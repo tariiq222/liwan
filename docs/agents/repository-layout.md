@@ -30,7 +30,10 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
 - `odoo-addons/liwan_core` depends on `base` only. It owns the access service, the system capabilities, the
   built-in `employee`, `system_admin` and `vendor_support` roles, assignments, access audit, migration and identity
   protection. Applications add their capabilities to the catalog through `liwan.access.service` hooks.
-- `odoo-addons/liwan_platform` owns the tenant profile singleton and `root_company_id`.
+- `odoo-addons/liwan_platform` owns the tenant profile singleton and `root_company_id`. It extends the stock
+  `web` session controller (`controllers/session.py`, hence `web` in its dependencies): the app-called
+  `/web/session/get_session_info` stays open as the bus worker probe and answers only
+  `websocket_worker_version`, with no session metadata.
 - `odoo-addons/liwan_shared_dbselect` (foundation, rank 2, `installable: False`) is a server-wide module of the shared runtime only: its `post_load` replaces how Odoo lists databases (by explicit `CONNECT` grant); the one allowed R9 exception, in `docs/agents/odoo-rules.md`.
 - `odoo-addons/liwan_api` owns shared `/api/v1` plumbing, common serializers,
   authentication, branding, and the shared test fixture. It does not import a
