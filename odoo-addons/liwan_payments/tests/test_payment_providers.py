@@ -2,6 +2,8 @@
 import json
 from unittest.mock import patch
 
+import requests
+
 from odoo import Command
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import new_test_user, tagged
@@ -18,6 +20,13 @@ LIST = '/api/v1/payments/providers'
 CONTROLLER_LOGGER = 'odoo.addons.liwan_payments.controllers.providers'
 PROVIDER_LOGGER = 'odoo.addons.payment.models.payment_provider'
 PAYMOB_TOKEN = 'paymob_bearer_token_never_logged'
+# A refusal built from synthetic values only: no real gateway, key or target is involved. Each
+# category is distinct so a failure log that repeats one of them is named without printing it.
+REJECTION_STATUS = 401
+REJECTION_REASON = 'synthetic_gateway_reason'
+REJECTION_URL = 'https://gateway.invalid/synthetic_gateway_path'
+REJECTION_BODY = 'synthetic_gateway_body'
+EXTERNAL_GATEWAY_TEXT = {'body': REJECTION_BODY, 'reason': REJECTION_REASON, 'url': REJECTION_URL}
 
 
 class FakeResponse:
@@ -49,6 +58,27 @@ def paymob_gateway(method, url, **kwargs):
             'created_at': '2026-10-28T10:00:00', 'integration_name': 'card',
         }]})
     return FakeResponse(url, {})
+
+
+class RejectedResponse(FakeResponse):
+    """A gateway answer that refuses the check, carrying text no failure log may repeat."""
+
+    ok = False
+    status_code = REJECTION_STATUS
+    reason = REJECTION_REASON
+
+    def __init__(self):
+        super().__init__(REJECTION_URL, {'detail': REJECTION_BODY})
+
+    def raise_for_status(self):
+        raise requests.exceptions.HTTPError(f'{self.status_code} {self.reason}')
+
+
+def rejecting_gateway(method, url, **kwargs):
+    """The stock Paymob calls with the token handshake accepted and the integration list refused."""
+    if url.endswith('/api/auth/tokens'):
+        return FakeResponse(url, {'token': PAYMOB_TOKEN})
+    return RejectedResponse()
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -286,6 +316,33 @@ class TestPaymentProviders(LiwanPaymentsCase):
         self.assert_no_secret_in('\n'.join(logs.output))
         renamed = [call.kwargs.get('json') for call in request.call_args_list if call.args[0] == 'PUT']
         self.assertEqual(renamed, [{'integration_name': 'cardtest'}])
+
+    def test_a_rejected_gateway_check_logs_provider_and_status_but_no_gateway_text(self):
+        """The stock path logs the refusal: keep the provider id and numeric status, drop the gateway's text."""
+        provider = self.paymob.with_user(self.admin)
+        provider._liwan_payments_set_credentials(PAYMOB_CREDENTIALS)
+        provider._liwan_payments_ensure_account_country()
+        provider._liwan_payments_set_state('test')
+        self.login_admin()
+        target = 'odoo.addons.payment.models.payment_provider.requests.request'
+        with patch(target, side_effect=rejecting_gateway), self.assertLogs(level='INFO') as logs:
+            response = self.api('POST', self.provider_url(suffix='/sync'))
+        self.assertEqual((response.status_code, response.json()['code']), (422, 'provider_sync_failed'))
+        rendered = [record.getMessage() for record in logs.records]
+        self.assert_no_secret_in(response.text)
+        self.assert_no_secret_in('\n'.join(rendered))
+        self.assertEqual(
+            {category for category, text in EXTERNAL_GATEWAY_TEXT.items() if text in response.text},
+            set(), 'the browser answer repeats the gateway text',
+        )
+        self.assertEqual(
+            {category for category, text in EXTERNAL_GATEWAY_TEXT.items() if any(text in line for line in rendered)},
+            set(), 'a failure log repeats the gateway text',
+        )
+        self.assertTrue(
+            any(str(provider.id) in line and str(REJECTION_STATUS) in line for line in rendered),
+            'the failure log states the provider id and the numeric HTTP status',
+        )
 
     def test_switching_on_runs_the_stock_side_effects(self):
         cron = self.env.ref('payment.cron_post_process_payment_tx')
