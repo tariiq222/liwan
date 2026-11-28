@@ -252,8 +252,11 @@ class TestSessionOdooSurface(HttpCase):
         self.authenticate('surface_emp', 'surface_emp_pass_123')
         self.assertEqual(self.url_open('/api/v1/me').status_code, 200)
         self.assertEqual(self.url_open('/web/health').status_code, 200)
-        info = self._rpc('/web/session/get_session_info', {}).json()
-        self.assertEqual(info['result']['uid'], self.user.id, info)
+        result = self._rpc('/web/session/get_session_info', {}).json()['result']
+        # The route exists only for the bus version probe: its result carries that one key and no session metadata.
+        self.assertEqual(set(result), {'websocket_worker_version'}, f'session_info keys: {sorted(result)}')
+        version = result['websocket_worker_version']
+        self.assertTrue(isinstance(version, str) and version, 'websocket_worker_version must be a nonempty string')
         destroyed = self._rpc('/web/session/destroy', {})
         self.assertNotIn('error', destroyed.json(), destroyed.text)
         after = self.url_open('/api/v1/me')
