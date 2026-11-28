@@ -145,4 +145,13 @@ adds its own definition by inheriting it. Paymob is the first.
 
 Stock Paymob logs its token request and response through the payment logger. `const.py` adds
 `api_key` and `token` to the stock list of masked keys, the same way stock Stripe adds its own.
-LiwanOS's own warning on a failed check carries only the provider and the error class.
+The controller's warning on a failed check carries only the provider and the error class.
+
+Stock `_log_response` writes the gateway's reason phrase, URL and body for a non-ok response, and a
+refused provider check is exactly that text, so this addon narrows that one stock hook: a refused
+check of a gateway LiwanOS offers (a non-ok response with no transaction reference) is logged with
+the provider id and the numeric HTTP status only. Every other response, and the success path, goes
+to stock unchanged, and a gateway LiwanOS does not offer is never intercepted. Regression evidence
+at the Odoo `HttpCase` layer:
+`test_a_rejected_gateway_check_logs_provider_and_status_but_no_gateway_text` in
+`tests/test_payment_providers.py`.

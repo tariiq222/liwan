@@ -1,9 +1,13 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import logging
+
 from odoo import api, fields, models
 from odoo.exceptions import AccessError
 
 from odoo.addons.liwan_core.models import secret_box
 from odoo.addons.liwan_payments.models.access_service import PROVIDERS_MANAGE
+
+_logger = logging.getLogger(__name__)
 
 MANAGER_GROUP = 'liwan_payments.group_cap_payments_providers_manage'
 # The fields that authenticate the gateway itself. Stock cofines only the secret key to system
@@ -180,3 +184,19 @@ class PaymentProvider(models.Model):
         elevated = self.sudo()
         notification = getattr(elevated, elevated._liwan_payments_definition()['sync_method'])()
         return 'methods_missing' if notification['params'].get('type') == 'warning' else 'synced'
+
+    def _log_response(self, response, *, reference=None):
+        """Log a rejected provider check with only the values LiwanOS controls.
+
+        Stock ``_log_response`` writes the gateway's reason phrase, URL and body for every
+        non-ok response, and a rejected provider check is exactly that text. This override
+        narrows one stock hook: a LiwanOS-offered provider's rejection on the check (no
+        transaction reference) keeps the provider id and the numeric HTTP status, and drops
+        the gateway-supplied text. Every other response, and the success path, goes to stock
+        unchanged. The regression test is
+        ``test_a_rejected_gateway_check_logs_provider_and_status_but_no_gateway_text``.
+        """
+        if response.ok or reference or not self._liwan_payments_definition():
+            super()._log_response(response, reference=reference)
+            return
+        _logger.warning("Gateway rejected provider %s with HTTP %s.", self.id, response.status_code)
