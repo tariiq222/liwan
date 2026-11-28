@@ -4,6 +4,7 @@ import {
   FinanceZatcaErrorCodeSchema,
   FinanceZatcaModeInputSchema,
   FinanceZatcaOnboardInputSchema,
+  FinanceZatcaReadinessSchema,
   FinanceZatcaStatusSchema,
   FinanceZatcaSubmissionSchema,
 } from '..'
@@ -25,6 +26,7 @@ const STATUS = {
   private_key_present: true,
   journals: [{ journal: { id: 7, name: 'Sales' }, onboarded: true, state: 'onboarded', expires_at: '2026-11-30T13:00:00Z', expiry_warning_days: 30 }],
   onboarded: true,
+  onboarding_available: true,
   backlog: BACKLOG,
   overdue_reporting: 2,
 }
@@ -38,6 +40,22 @@ describe('finance ZATCA contracts', () => {
     expect(() => FinanceZatcaBacklogSchema.parse({ ...BACKLOG, retry: -1 })).toThrow()
     expect(() => FinanceZatcaBacklogSchema.parse({ ...BACKLOG, sent: 1 })).toThrow()
     expect(() => FinanceZatcaBacklogSchema.parse({ to_send: 1, retry: 0, rejected: 0 })).toThrow()
+  })
+
+  it('requires the boolean onboarding availability on the status alone, whatever the mode label', () => {
+    for (const api_mode of ['sandbox', 'preprod', 'prod'] as const) {
+      for (const onboarding_available of [true, false]) {
+        const status = { ...STATUS, api_mode, onboarding_available }
+        expect(FinanceZatcaStatusSchema.parse(status)).toEqual(status)
+      }
+    }
+    const { onboarding_available: _missing, ...withoutAvailability } = STATUS
+    expect(() => FinanceZatcaStatusSchema.parse(withoutAvailability)).toThrow()
+    expect(() => FinanceZatcaStatusSchema.parse({ ...STATUS, onboarding_available: 'true' })).toThrow()
+    expect(() => FinanceZatcaStatusSchema.parse({ ...STATUS, onboarding_available: null })).toThrow()
+    const { backlog: _backlog, overdue_reporting: _overdue, ...readiness } = withoutAvailability
+    expect(FinanceZatcaReadinessSchema.parse(readiness)).toEqual(readiness)
+    expect(() => FinanceZatcaReadinessSchema.parse({ ...readiness, onboarding_available: true })).toThrow()
   })
 
   it('accepts a submission state with ZATCA messages, coded or not', () => {

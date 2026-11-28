@@ -82,7 +82,8 @@ class FinanceZatcaController(http.Controller):
     def get_status(self, **_):
         require_capability('finance.zatca.read')
         company = request.env.company
-        return {**dump_zatca_readiness(company), 'backlog': dump_zatca_backlog(company),
+        return {**dump_zatca_readiness(company), 'onboarding_available': company._liwan_zatca_mode_admitted(),
+                'backlog': dump_zatca_backlog(company),
                 'overdue_reporting': dump_zatca_overdue_reporting(company)}
 
     @http.route('/api/v1/finance/zatca/mode', type='json2', auth='user', methods=['POST'], readonly=False)

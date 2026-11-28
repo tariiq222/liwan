@@ -3,7 +3,8 @@ from odoo import api, models
 from odoo.exceptions import ValidationError
 
 SANDBOX_API_MODE = 'sandbox'
-RELEASED_ZATCA_MODES = ('sandbox', 'preprod', 'prod')
+PRODUCTION_API_MODE = 'prod'
+RELEASED_ZATCA_MODES = ('sandbox', 'preprod')
 ZATCA_MODE_FIELD = 'l10n_sa_api_mode'
 ZATCA_MODE_CHANGE_CONTEXT = 'liwan_zatca_mode_change'
 ZATCA_ENVIRONMENT_PERMISSION = 'finance.zatca.environment'
@@ -104,16 +105,19 @@ class ResCompany(models.Model):
             return super().write(vals)
         self.check_access('write')
         mode = vals[ZATCA_MODE_FIELD]
-        self._liwan_require_released_zatca_mode(mode)
         changed = self.filtered(lambda company: company.l10n_sa_api_mode != mode)
         if changed and not self.env.context.get(ZATCA_MODE_CHANGE_CONTEXT):
             raise ValidationError(self.env._('Changing the ZATCA environment requires the dedicated ZATCA environment flow.'))
+        if changed:
+            self._liwan_require_released_zatca_mode(mode)
+            changed._liwan_forbid_transition_from_production()
         unchanged = self - changed
         remaining = {key: value for key, value in vals.items() if key != ZATCA_MODE_FIELD}
         result = True
         if changed:
             result = super(ResCompany, changed).write(vals)
-        # Stock resets journal certificates and the hash even when the supplied mode is identical.
+        # Stock resets journal certificates and the hash on any write of the mode field, identical included, and a
+        # stored production mode is not a released value: the unchanged companies only receive the other fields.
         if unchanged and remaining:
             result = super(ResCompany, unchanged).write(remaining) and result
         return result
@@ -122,6 +126,17 @@ class ResCompany(models.Model):
     def _liwan_require_released_zatca_mode(self, mode):
         if mode not in RELEASED_ZATCA_MODES:
             raise ValidationError(self.env._('Unsupported ZATCA API mode.'))
+
+    def _liwan_forbid_transition_from_production(self):
+        """A stored production mode never moves: no released mode replaces it, and stock clears the CSID and hash on any change."""
+        for company in self:
+            if company._liwan_zatca_runtime_mode() == PRODUCTION_API_MODE:
+                raise ValidationError(self.env._('The ZATCA production environment cannot be changed.'))
+
+    def _liwan_zatca_mode_admitted(self):
+        """Whether this company's runtime environment is one the product may operate (never a stored production)."""
+        self.ensure_one()
+        return self._liwan_zatca_runtime_mode() in RELEASED_ZATCA_MODES
 
     @api.constrains('l10n_sa_api_mode')
     def _check_zatca_api_mode_is_released(self):

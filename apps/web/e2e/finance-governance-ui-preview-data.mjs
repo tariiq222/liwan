@@ -48,6 +48,7 @@ const zatcaStatus = {
   api_mode: 'sandbox',
   private_key_present: true,
   onboarded: false,
+  onboarding_available: true,
   journals: [
     { journal: { id: 21, name: 'مبيعات الرياض' }, onboarded: true, state: 'onboarded', expires_at: null, expiry_warning_days: null },
     { journal: { id: 22, name: 'مبيعات جدة' }, onboarded: false, state: 'not_started', expires_at: null, expiry_warning_days: null },

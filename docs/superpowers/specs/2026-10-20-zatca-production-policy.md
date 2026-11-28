@@ -1,9 +1,11 @@
 # ZATCA simulation and production policy
 
-Status as of 2026-11-10. The owner confirmed D2, D3, D4 and D6. D1 remains approved.
-The customer environment remains sandbox-only. The owner approved the simulation privilege widening on
-2026-11-10 (section 7); enabling simulation still requires that change and its release evidence. Production also requires the reference taxpayer outcome,
-accounting sign-off, terms review and a separate release authorization.
+Status as of 2026-11-28. D1 is approved; the owner confirmed D2, D3, D4 and D6 on 2026-11-10.
+The developer sandbox and the FATOORA simulation (`preprod`) are the available environments: the simulation widening
+of the documented onboarding and submission elevations, approved on 2026-11-10, is part of the approved environment
+gate (section 7). Entering production still answers 422 `zatca_mode_not_allowed`; production also requires the
+reference taxpayer outcome, accounting sign-off, terms review (D5) and a separate release authorization. No
+reference-taxpayer simulation acceptance is recorded yet.
 
 Scope: when and how a LiwanOS company leaves the ZATCA developer-portal sandbox for the Fatoora simulation
 environment and then production, through stock `l10n_sa_edi` driven by `liwan_finance`. It covers the
@@ -95,12 +97,16 @@ The CSR's functionality map limits what the unit may submit: `1000` standard onl
 - The public company write and create paths refuse unreleased modes before the stock certificate and hash reset.
   A same-mode sandbox write is a no-op for that field.
 - The mode endpoint is scoped to the current company and dedicated permission, with exact target confirmation.
-  It returns distinct release refusals for simulation and production and logs no credential values.
-- The existing elevated onboarding and submit paths remain sandbox-only. The stock onboarding wizard and EDI
-  posting callback also enforce the company fence before using stock network behavior. The fallback interval is
-  hourly. Stock activation, immediate triggers and callbacks for other formats remain unchanged.
+  It switches between sandbox and simulation and refuses production (422 `zatca_mode_not_allowed`) without touching
+  the stored mode, credentials or hash, and a stored production company refuses every change to a released mode; it
+  logs no credential values.
+- The elevated onboarding and submit paths serve sandbox and simulation; production is refused before any gateway
+  call. The stock onboarding wizard and EDI posting callback also enforce the company fence before using stock network
+  behavior. The fallback interval is hourly. Stock activation, immediate triggers and callbacks for other formats
+  remain unchanged.
 - Journal status shows expiry and the 30, 7 and 1 day warnings. The ZATCA page reports overdue simplified documents
-  and submission backlog. Responses do not carry credentials or the raw onboarding response.
+  and submission backlog, and the status answer carries `onboarding_available` (true in sandbox and simulation, false
+  while the stored mode is production). Responses do not carry credentials or the raw onboarding response.
 
 ## 4. Gaps between stock `l10n_sa_edi` and ZATCA's rules
 
@@ -184,13 +190,17 @@ The owner confirmed D2, D3, D4 and D6 on 2026-11-10. D5 remains a release gate.
 | D5 | Terms of service | add the P9 split to the SaaS terms | Yes, before the first production tenant. |
 | D6 | Who may approve a production switch for a tenant in SaaS | the customer alone; the customer plus a LiwanOS operations check | Approved. The authorized customer switches its own company once the product-level P11 gates and release authorization are met. |
 
-## 7. Privileged simulation follow-up
+## 7. Privileged simulation follow-up (historical planned delta)
 
-The existing documented onboarding and submission elevations in `zatca_service.py` permit sandbox only.
+This section records the delta as planned. The local product implementation of sandbox and simulation is
+owner-approved and in the code; no operational reference-taxpayer acceptance is recorded, and nothing here is a
+release claim.
+
+The documented onboarding and submission elevations in `zatca_service.py` permitted sandbox only before this follow-up.
 The owner approved widening them to simulation (`preprod`) on 2026-11-10. Per R7 (owner decision 2026-10-25),
 widening a documented `sudo()` case needs no approval trailer: the updated reason in
-`tools/arch_documented_sudo.json` and review of the actual diff are the record. The widening ships as its own
-change after the readiness slice, following the delta below. Production stays refused.
+`tools/arch_documented_sudo.json` and review of the actual diff are the record. The widened scope is implemented in the
+local product with the environment gate (2026-11-28): sandbox and simulation are served, and production stays refused.
 
 The reviewable simulation delta is one narrow company write through the stock API. The service would acquire
 the company fence, confirm current `sandbox` and requested `preprod`, enforce the dedicated permission,

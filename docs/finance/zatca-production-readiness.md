@@ -1,43 +1,49 @@
 # ZATCA: what is ready, and what only the owner can release
 
-Status: **preparation only** (2026-10-20). Nothing here changes the sandbox confinement of `liwan_finance`
-(`models/zatca_service.py`, `_liwan_require_sandbox`). The production policy
-([draft](../superpowers/specs/2026-10-20-zatca-production-policy.md)) is not approved and the owner deferred its decisions
-D2 to D6 until before the first production server deployment, so production invoicing for real tenants stays a release blocker.
+Status: **sandbox and simulation implemented; production paused** (2026-11-28). The owner approved the environment
+policy ([policy](../superpowers/specs/2026-10-20-zatca-production-policy.md)): D1, D2 to D4 and D6 are decided, D5
+remains a release gate, and the developer sandbox and the FATOORA simulation (`preprod`) are usable. Entering `prod`
+answers 422 `zatca_mode_not_allowed` until the policy's P11 go-live evidence (D1: the reference taxpayer's simulation
+set), the D5 terms update and a separate release authorization. Until then no production environment is entered and no
+onboarding, submission, retry or native stock cron call reaches the gateway; a company stored at `prod` refuses every
+environment change, and nothing resets its credentials or the submission hash. This page states the requirement and the
+local implementation; it is not a release or deployment approval.
 
-## Ready and tested (sandbox)
+## Ready and tested (sandbox and simulation)
 
 | Need | Where | Evidence |
 | --- | --- | --- |
-| Onboarding per sales journal (compliance CSID, compliance checks, production CSID) | `POST /zatca/journals/<id>/onboard`, `models/zatca_service.py` | `tests/test_finance_zatca_flow.py` against a fake gateway that only answers the sandbox URL |
+| Onboarding per sales journal (compliance CSID, compliance checks, production CSID) | `POST /zatca/journals/<id>/onboard`, `models/zatca_service.py` | `tests/test_finance_zatca_flow.py` against a fake gateway that answers the sandbox URL |
 | Submission, retry, no double submission, state kept on the document | `POST /invoices/<id>/zatca/submit`, `/retry` | same file; a document already accepted is `invalid_state` |
 | Rejection, outage and local failure told apart | `serializers/zatca.py` (`rejected`, `retry`, `blocked`, `unauthorized`) | same file |
 | Standard (clearance) and simplified (reporting) invoices, with their credit and debit notes | stock `l10n_sa_edi`, `mode` in the submission | `tests/test_finance_zatca.py` |
 | Backlog counts and the **work list of stuck documents** | `GET /zatca/status` (`backlog`), `GET /zatca/documents?state=` | `TestFinanceZatcaWorkList` |
+| Environment admission told to the client | `GET /zatca/status` (`onboarding_available`), `POST /zatca/mode` | `tests/test_zatca_environment.py` (the gate's run is recorded with its change) |
 | Keys, CSR, CSIDs and raw responses never leave the service | `secret_keys` assertions on every response and on the logs | `tests/test_finance_zatca*.py` |
 | Connection status per company | `liwan_finance` registers `zatca` as an external provider of `liwan_integrations_sa` | derived from the sales journals at read time, nothing stored |
 
+`onboarding_available` is the server's own mode-admission answer, not a reading of `api_mode`: true in sandbox and
+simulation, false for a runtime mode that is not admitted, including a stored production. The embedded finance setup
+readiness and the `api_mode` enum are unchanged, and a stored `prod` value is still recognized and reported.
+
 Secrets are per company already: the private key and the CSIDs live on the company and its journals in stock models, one
-database per tenant.
+database per tenant. Stock simulation support and its access stay: the gateway host is already on the Odoo egress
+allow-list for all three phases.
 
-## What a move to simulation and production needs
+## What a move to production needs
 
-These are the changes, listed so the owner can approve them; none is made.
-
-1. **Policy decisions D2 to D6** of the draft (environments, who may switch them, key custody and renewal, submission timing,
-   evidence before go-live). Until approved, `zatca_mode_not_allowed` stays.
-2. **A per-company environment switch** in the finance setup, behind a new capability that no built-in role other than the
-   manager holds and that is not granted to custom roles by default, writing `l10n_sa_api_mode` (`sandbox`, `preprod`, `prod`)
-   and logging an audit event. Leaving the sandbox must drop the onboarding of every sales journal (a device onboarded in one
-   environment is not onboarded in another).
-3. **`_liwan_require_sandbox` becomes a policy check** of the allowed modes of that company; `preprod` first, `prod` only
-   after a recorded go-live evidence step.
-4. **The `sudo()` case** in `tools/arch_documented_sudo.json` for `zatca_service.py` is worded "sandbox api mode only": widening
-   it needs the owner's `Architecture-approved-by:` trailer.
-5. **A real-gateway test lane** that is never part of CI (it needs a real OTP and taxpayer): a documented manual procedure with
-   its evidence, run by the owner or a delegate against the simulation environment.
-6. **A tax review** by a qualified Saudi accountant of the seller and buyer data, the document types and the tax categories the
-   company uses.
+1. **P11 go-live evidence**: the reference taxpayer's simulation set through the LiwanOS UI (a standard invoice
+   cleared, a simplified invoice reported, a credit and a debit note of each kind, one rejected document followed by a
+   corrected one, and a renewal), its FATOORA simulation statistics kept as release evidence, the Odoo tests of the
+   mode route, audit entry, alerts and refusals, and a passing independent review.
+2. **D5 terms**: the P9 responsibility split stated in the SaaS terms before the first production tenant.
+3. **A per-company production switch after P11** (D6: the authorized customer switches its own company), with
+   re-onboarding of every sales journal through the production portal. Production stays one-way once a production
+   submission succeeds.
+4. **A real-gateway test lane** that is never part of CI (it needs a real OTP and taxpayer): a documented manual procedure
+   with its evidence, run by the owner or a delegate against the simulation environment.
+5. **A tax review** by a qualified Saudi accountant of the seller and buyer data, the document types and the tax
+   categories the company uses.
 
 ## What stays outside the code
 

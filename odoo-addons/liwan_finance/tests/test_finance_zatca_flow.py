@@ -8,6 +8,7 @@ from odoo.tests import tagged
 
 from .common import OUTSIDER_LOGIN, OUTSIDER_PASSWORD
 from .test_finance_zatca import secret_keys
+from .write_common import PASSWORD
 from .zatca_common import (
     ERROR,
     SANDBOX_OTP,
@@ -27,6 +28,7 @@ from odoo.addons.liwan_finance.serializers.zatca import (
 )
 
 STATUS = '/api/v1/finance/zatca/status'
+MODE = '/api/v1/finance/zatca/mode'
 SUBMISSION_KEYS = {'state', 'mode', 'errors', 'warnings', 'qr_present', 'retry_count', 'last_attempt_at', 'next_retry_at'}
 JOURNAL_KEYS = {'journal', 'onboarded', 'state', 'expires_at', 'expiry_warning_days'}
 ONBOARDING_ENDPOINTS = ['compliance'] + ['compliance/invoices'] * 6 + ['production/csids']
@@ -229,6 +231,68 @@ class TestFinanceZatcaOnboarding(LiwanZatcaCase):
         self.assertRefused(self.onboard(), 422, 'zatca_mode_not_allowed')
         self.assertEqual(self.zatca.calls, [])
 
+    def _credentials(self):
+        """Whether the journal holds its credentials and until when, never their values."""
+        journal = self.sale_journal.sudo()
+        return (
+            bool(journal.l10n_sa_production_csid_json), journal.l10n_sa_production_csid_validity,
+            bool(journal.l10n_sa_latest_submission_hash), self.company.sudo().l10n_sa_private_key_id.id,
+        )
+
+    def _mode_change_events(self):
+        return self.env['liwan.finance.audit.event'].search_count([
+            ('company_id', '=', self.company.id), ('action', '=', 'company_written'),
+        ])
+
+    def test_a_production_environment_request_is_refused_without_touching_the_journal(self):
+        self.onboarded_journal()
+        before = self._credentials()
+        events = self._mode_change_events()
+        actor = self.user_with(
+            'zatca_environment_holder',
+            ['finance.invoices.read', 'finance.zatca.read', 'finance.zatca.environment'],
+        )
+        self.authenticate(actor.login, PASSWORD)
+        # The synthetic onboarding above already called the fake gateway; the guarded operations must add nothing.
+        calls = len(self.zatca.calls)
+        with patch.object(type(self.sale_journal), '_l10n_sa_reset_certificates', autospec=True) as reset, \
+                self.zatca.patched():
+            for _attempt in range(2):
+                response = self.api('POST', MODE, json={
+                    'mode': 'prod', 'confirmation': 'PRODUCTION',
+                })
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertRefused(response, 422, 'zatca_mode_not_allowed')
+            # The same refusal covers a company stored in production: it never moves to a released mode either.
+            with patch.object(type(self.company), '_liwan_zatca_runtime_mode', return_value='prod'):
+                response = self.api('POST', MODE, json={'mode': 'sandbox', 'confirmation': 'SANDBOX'})
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertRefused(response, 422, 'zatca_mode_not_allowed')
+        reset.assert_not_called()
+        self.assertEqual(len(self.zatca.calls), calls)
+        self.company.invalidate_recordset(['l10n_sa_api_mode'])
+        self.assertEqual(self.company.l10n_sa_api_mode, 'sandbox')
+        self.assertEqual(self._credentials(), before)
+        self.assertEqual(self._mode_change_events(), events)
+
+    def test_a_production_runtime_mode_refuses_onboarding_before_stock(self):
+        wizard = type(self.env['l10n_sa_edi.otp.wizard'])
+        with patch.object(type(self.company), '_liwan_zatca_runtime_mode', return_value='prod'), \
+                patch.object(wizard, 'validate', autospec=True) as validate, self.zatca.patched():
+            response = self.onboard()
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertRefused(response, 422, 'zatca_mode_not_allowed')
+        validate.assert_not_called()
+        self.assertEqual(self.zatca.calls, [])
+        self.company.invalidate_recordset(['l10n_sa_api_mode'])
+        self.assertEqual(self.company.l10n_sa_api_mode, 'sandbox')
+        # No onboarding started: no private key, no certificate, no audit row, no reset.
+        self.assertFalse(self.company.sudo().l10n_sa_private_key_id)
+        self.assertFalse(self.sale_journal.sudo().l10n_sa_production_csid_json)
+        self.assertEqual(self.env['liwan.finance.audit.event'].search_count([
+            ('action', '=', 'zatca_onboarded'),
+        ]), 0)
+
     def test_a_journal_of_another_company_or_type_is_404(self):
         for journal in (self._journal(self.other_company, 'sale'), self.bank, self.sale_journal.browse(999999)):
             with self.subTest(journal=journal.id):
@@ -378,6 +442,48 @@ class TestFinanceZatcaSubmission(LiwanZatcaCase):
         self.assertRefused(self.submit(invoice), 422, 'zatca_mode_not_allowed')
         self.assertEqual(len(self.zatca.calls), calls)
 
+    def test_a_production_runtime_mode_refuses_submission_and_retry_without_reset(self):
+        invoice = self.sale_invoice()
+        document = self._document(invoice)
+        before = (bool(self.sale_journal.sudo().l10n_sa_production_csid_json),
+                  self.sale_journal.sudo().l10n_sa_production_csid_validity)
+        # The class fixture's synthetic onboarding already called the fake gateway; these two are refused locally.
+        calls = len(self.zatca.calls)
+        with patch.object(type(self.company), '_liwan_zatca_runtime_mode', return_value='prod'), \
+                self.zatca.patched():
+            for action in ('submit', 'retry'):
+                with self.subTest(action=action):
+                    response = self.submit(invoice, action)
+                    self.assertEqual(response.status_code, 422, response.text)
+                    self.assertRefused(response, 422, 'zatca_mode_not_allowed')
+        self.assertEqual(len(self.zatca.calls), calls)
+        self.company.invalidate_recordset(['l10n_sa_api_mode'])
+        self.assertEqual(self.company.l10n_sa_api_mode, 'sandbox')
+        self.assertEqual(
+            (bool(self.sale_journal.sudo().l10n_sa_production_csid_json),
+             self.sale_journal.sudo().l10n_sa_production_csid_validity), before,
+        )
+        document.invalidate_recordset()
+        self.assertEqual((document.state, document.blocking_level, document.error), ('to_send', False, False))
+
+    def test_the_stock_edi_cron_does_not_delegate_a_production_runtime_mode(self):
+        invoice = self.sale_invoice()
+        document = self._document(invoice)
+        edi = self.env.ref('l10n_sa_edi.edi_sa_zatca')
+        move = self.env['account.move'].browse(invoice['id'])
+        # The class fixture's synthetic onboarding already called the fake gateway; the cron must add nothing.
+        calls = len(self.zatca.calls)
+        with patch.object(type(self.company), '_liwan_zatca_runtime_mode', return_value='prod'), \
+                patch.object(type(edi), '_l10n_sa_post_zatca_edi', autospec=True) as post, self.zatca.patched():
+            post.return_value = {move: {'success': True}}
+            self.env['account.edi.document']._cron_process_documents_web_services(job_count=20)
+        post.assert_not_called()
+        self.assertEqual(len(self.zatca.calls), calls)
+        document.invalidate_recordset()
+        self.assertEqual((document.state, document.blocking_level), ('to_send', 'error'))
+        self.company.invalidate_recordset(['l10n_sa_api_mode'])
+        self.assertEqual(self.company.l10n_sa_api_mode, 'sandbox')
+
     def test_the_capabilities_gate_the_submission(self):
         invoice = self.sale_invoice()
         for login in ('zatca_reader', OUTSIDER_LOGIN):
@@ -464,7 +570,7 @@ class TestFinanceZatcaSubmission(LiwanZatcaCase):
 @tagged('post_install', '-at_install', 'liwan')
 class TestFinanceZatcaApiModeGuard(LiwanZatcaCase):
 
-    def test_a_company_can_only_be_set_to_the_sandbox_mode(self):
+    def test_a_direct_write_refuses_switching_the_environment(self):
         for mode in ('preprod', 'prod'):
             with self.subTest(mode), self.assertRaises(ValidationError), self.env.cr.savepoint():
                 self.company.l10n_sa_api_mode = mode

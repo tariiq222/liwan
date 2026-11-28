@@ -9,6 +9,7 @@ from odoo.tests import new_test_user, tagged
 
 from .common import company_values
 from .write_common import PASSWORD, LiwanFinanceWriteCase
+from odoo.addons.liwan_finance.models.res_company import ZATCA_MODE_CHANGE_CONTEXT
 from odoo.addons.liwan_finance.models.zatca_runtime import (
     STOCK_JOURNAL_LOGGER,
     _omit_gateway_log_payloads,
@@ -16,10 +17,16 @@ from odoo.addons.liwan_finance.models.zatca_runtime import (
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 MODE_URL = '/api/v1/finance/zatca/mode'
+STATUS_URL = '/api/v1/finance/zatca/status'
 
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestZatcaEnvironment(LiwanFinanceWriteCase):
+
+    def _status(self):
+        result = self.api('GET', STATUS_URL)
+        self.assertEqual(result.status_code, 200, result.text)
+        return result.json()
 
     def test_mode_permission_is_independent_and_switches_released_modes(self):
         self.assertRefused(self.api('POST', MODE_URL, json={
@@ -36,11 +43,7 @@ class TestZatcaEnvironment(LiwanFinanceWriteCase):
         replay = self.api('POST', MODE_URL, json={'mode': 'sandbox', 'confirmation': 'SANDBOX'})
         self.assertEqual(replay.status_code, 200, replay.text)
         self.assertEqual(replay.json(), {'api_mode': 'sandbox', 'changed': False})
-        for mode, confirmation in (
-            ('preprod', 'SIMULATION'),
-            ('prod', 'PRODUCTION'),
-            ('sandbox', 'SANDBOX'),
-        ):
+        for mode, confirmation in (('preprod', 'SIMULATION'), ('sandbox', 'SANDBOX')):
             response = self.api('POST', MODE_URL, json={'mode': mode, 'confirmation': confirmation})
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json(), {'api_mode': mode, 'changed': True})
@@ -51,6 +54,29 @@ class TestZatcaEnvironment(LiwanFinanceWriteCase):
             self.assertEqual(again.status_code, 200, again.text)
             self.assertEqual(again.json(), {'api_mode': mode, 'changed': False})
         self.assertEqual(self.other_company.l10n_sa_api_mode, 'sandbox')
+
+    def test_status_reports_the_environment_admitted_for_onboarding(self):
+        body = self._status()
+        self.assertEqual(body['api_mode'], 'sandbox')
+        self.assertIn('onboarding_available', body)
+        self.assertIs(body['onboarding_available'], True)
+        # The environment permission is not granted to the finance manager: a synthetic actor holds it, plus the read
+        # capability the status needs and the invoices.read capability both depend on.
+        actor = self.user_with(
+            'zatca_environment_reader',
+            ['finance.invoices.read', 'finance.zatca.read', 'finance.zatca.environment'],
+        )
+        self.authenticate(actor.login, PASSWORD)
+        self.assertEqual(self.api('POST', MODE_URL, json={
+            'mode': 'preprod', 'confirmation': 'SIMULATION',
+        }).status_code, 200)
+        body = self._status()
+        self.assertEqual(body['api_mode'], 'preprod')
+        self.assertIs(body['onboarding_available'], True)
+        # A production runtime is reported as not admitted, whatever the stored read-only value says.
+        with patch.object(type(self.company), '_liwan_zatca_runtime_mode', return_value='prod'):
+            body = self._status()
+        self.assertIs(body['onboarding_available'], False)
 
     def test_vendor_support_does_not_hold_the_environment_permission(self):
         self.env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True}).write({
@@ -80,6 +106,23 @@ class TestZatcaEnvironment(LiwanFinanceWriteCase):
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             self.env['res.company'].with_context(default_l10n_sa_api_mode='invalid').create(company_values('Refused'))
 
+    def test_a_stored_production_mode_keeps_its_credentials_and_refuses_every_change(self):
+        # A company stored in production is readable and stable: its stored value only exists in older data, so the
+        # write guard is mocked once to create it; every check the mode reaches afterwards runs for real.
+        guard = patch.object(type(self.env['res.company']), '_liwan_require_released_zatca_mode', autospec=True)
+        with guard:
+            company = self.env['res.company'].create({**company_values('Zatca Production'), 'l10n_sa_api_mode': 'prod'})
+        with patch.object(type(self.env['account.journal']), '_l10n_sa_reset_certificates', autospec=True) as reset:
+            company.write({'l10n_sa_api_mode': 'prod', 'email': 'zatca@example.com'})
+            self.assertEqual(company.email, 'zatca@example.com')
+            for mode in ('sandbox', 'preprod'):
+                with self.subTest(mode=mode), self.env.cr.savepoint():
+                    with self.assertRaises(ValidationError) as refused:
+                        company.with_context(**{ZATCA_MODE_CHANGE_CONTEXT: True}).write({'l10n_sa_api_mode': mode})
+                    self.assertIn('production', str(refused.exception))
+        reset.assert_not_called()
+        self.assertEqual(company.l10n_sa_api_mode, 'prod')
+
     def test_native_sandbox_post_callback_delegates_and_other_operations_are_preserved(self):
         move = self.env['account.move'].browse(self.create_invoice()['id'])
         edi = self.env.ref('l10n_sa_edi.edi_sa_zatca')
@@ -92,21 +135,24 @@ class TestZatcaEnvironment(LiwanFinanceWriteCase):
         purchase = self.env['account.move'].browse(self.create_invoice(self.bill_body())['id'])
         self.assertFalse(edi._get_move_applicability(purchase))
 
-    def test_native_callback_and_wizard_refuse_legacy_unsupported_mode(self):
+    def test_native_callback_and_wizard_refuse_a_stored_unreleased_mode(self):
         move = self.env['account.move'].browse(self.create_invoice()['id'])
         journal = move.journal_id
         edi = self.env.ref('l10n_sa_edi.edi_sa_zatca')
+        # The wizard compares the journal company with the current one, so it runs with the invoice's company current.
         wizard = self.env['l10n_sa_edi.otp.wizard'].create({'journal_id': journal.id, 'l10n_sa_otp': '123345'})
-        for mode in (False, 'unknown'):
-            with self.subTest(mode=mode), patch.object(type(move.company_id), '_liwan_zatca_runtime_mode',
-                                                        create=True, return_value=mode):
+        for mode in (False, 'unknown', 'prod'):
+            with self.subTest(mode=mode), patch.object(
+                type(self.company), '_liwan_zatca_runtime_mode', return_value=mode,
+            ):
                 with patch.object(type(edi), '_l10n_sa_post_zatca_edi', autospec=True) as post:
                     result = edi._get_move_applicability(move)['post'](move)[move]
                     self.assertEqual(result['blocking_level'], 'error')
                     post.assert_not_called()
                 with patch.object(type(journal), '_l10n_sa_api_onboard_journal', autospec=True) as onboard:
-                    with self.assertRaises(UserError):
-                        wizard.validate()
+                    with self.assertRaises(UserError) as refused:
+                        wizard.with_context(allowed_company_ids=self.company.ids).validate()
+                    self.assertIn('not supported', str(refused.exception))
                     onboard.assert_not_called()
 
     def test_locked_company_prevents_native_post_callback(self):
