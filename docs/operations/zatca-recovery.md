@@ -1,6 +1,6 @@
 # ZATCA readiness and recovery
 
-LiwanOS currently permits ZATCA onboarding and submission in the developer sandbox. The simulation and production environments remain closed. An authorized user can read the current mode, pending work and journal expiry on the finance ZATCA page. The scheduler runs the stock EDI fallback hourly and preserves its immediate triggers and error handling.
+LiwanOS currently permits ZATCA onboarding and submission in the developer sandbox and the FATOORA simulation (`preprod`). Production entry is refused until the policy's P11 go-live evidence, the D5 terms and a separate release authorization; a company stored at production before that gate keeps its value read-only and refuses every environment change, and ZATCA onboarding, submission, retry and the native cron fail closed without resetting its credentials or the submission hash. An authorized user can read the current mode, whether that mode is admitted, pending work and journal expiry on the finance ZATCA page. The scheduler runs the stock EDI fallback hourly and preserves its immediate triggers and error handling.
 
 ## Before a release can enable a new environment
 

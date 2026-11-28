@@ -38555,6 +38555,9 @@
           "onboarded": {
             "type": "boolean"
           },
+          "onboarding_available": {
+            "type": "boolean"
+          },
           "overdue_reporting": {
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -38569,6 +38572,7 @@
           "private_key_present",
           "journals",
           "onboarded",
+          "onboarding_available",
           "backlog",
           "overdue_reporting"
         ],

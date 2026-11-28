@@ -44,6 +44,7 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `GET /budgets` (`state`, `q`), `GET /budgets/<id>`, `GET /reports/budget-vs-actual?budget_id[&date_to]` | `finance.budgets.read` |
 | `POST /budgets` (201), `PATCH /budgets/<id>`, `POST /budgets/<id>/lines/distribute` (201), `POST /budgets/<id>/confirm`, `/cancel`, `/reset-to-draft`, `POST /budgets/<id>/lines` (201), `PATCH` and `DELETE` (204) `/budgets/<id>/lines/<line_id>` | `finance.budgets.manage` |
 | `GET /zatca/status`, `GET /zatca/documents` (`state`), `GET /invoices/<id>/zatca` | `finance.zatca.read` |
+| `POST /zatca/mode` (`{mode, confirmation}`) | `finance.zatca.environment` |
 | `POST /zatca/journals/<id>/onboard` (`{otp}`) | `finance.zatca.manage` |
 | `POST /invoices/<id>/zatca/submit`, `POST /invoices/<id>/zatca/retry` | `finance.zatca.submit` |
 | `GET /analytic-plans` (`q`), `GET /analytic-plans/<id>`, `GET /analytic-accounts` (`q`, `plan_id`, `archived=true\|false`), `GET /analytic-accounts/<id>`, `GET /reports/analytic?date_from&date_to&plan_id?`, `GET /reports/analytic/lines?account_id&date_from&date_to` | `finance.analytic.read` |
@@ -594,15 +595,23 @@ override its access methods. The Saudi company needs a complete identity first (
 registry; the seller's commercial-registration identification and building number are what ZATCA warns about
 otherwise.
 
-**Developer sandbox only.** Simulation and production remain release-gated. The company model
-refuses unsupported values before stock changes certificates or the hash. The native wizard and
+**Sandbox and simulation; production paused.** The developer sandbox and the FATOORA simulation
+(`preprod`) are usable; entering `prod` is refused 422 `zatca_mode_not_allowed` until the policy's P11 go-live
+evidence and a separate release authorization. The company model refuses unsupported values before stock
+changes certificates or the hash; a company stored at `prod` before this gate reads `prod` and refuses every
+environment change, a direct mode write is refused before stock resets anything, and the ZATCA onboarding,
+submission, retry and native stock cron paths fail closed (422 `zatca_mode_not_allowed` on the routes) without
+resetting credentials or the submission hash. The native wizard and
 Saudi EDI post callback check the same company fence. `POST /zatca/mode` requires the independent
-`finance.zatca.environment` permission and the exact target name. It can confirm the current sandbox
-without resetting a journal. It returns separate release refusals for simulation and production.
-See the [release policy](../../docs/superpowers/specs/2026-10-20-zatca-production-policy.md) and
+`finance.zatca.environment` permission and the exact target name. It can confirm the current mode
+without resetting a journal and switches between sandbox and simulation. See the
+[release policy](../../docs/superpowers/specs/2026-10-20-zatca-production-policy.md) and
 [recovery runbook](../../docs/operations/zatca-recovery.md).
 
-- `GET /zatca/status`: `{api_mode, private_key_present, journals: [{journal, onboarded, state, expires_at, expiry_warning_days}], onboarded, backlog, overdue_reporting}`.
+- `GET /zatca/status`: `{api_mode, private_key_present, journals: [{journal, onboarded, state, expires_at, expiry_warning_days}], onboarded, onboarding_available, backlog, overdue_reporting}`.
+  `onboarding_available` is the server's own mode-admission answer, not a reading of `api_mode`: true in sandbox and
+  simulation, false for a runtime mode that is not admitted, including a stored production. The embedded finance setup
+  readiness is unchanged.
   `state` is `not_started`, `compliance_checked` or `onboarded`. `backlog` counts the posted ZATCA documents of the
   current company still waiting (read in the caller's environment, no `sudo()`): `to_send` (no attempt blocked yet),
   `retry` (blocked with a warning or info level: no verdict, the cron tries again), `rejected` (error with ZATCA validation codes) and
@@ -653,12 +662,13 @@ true activates it (`account.edi.format.create`); `l10n_sa_edi` creates `sa_zatca
 installing it leaves the cron active. Liwan Finance sets the shared stock fallback to one hour.
 Posting or retrying a document also triggers the cron right away (`_trigger()`), so the hourly interval is only the
 fallback. The cron skips documents blocked with `error` (the `rejected` and `blocked` backlog); `retry` and `to_send`
-ones are sent again in the company's own api mode, which the company constraint confines to `sandbox`.
+ones are sent again in the company's own api mode, which must be an admitted mode: a company whose runtime mode
+is production is skipped, not sent.
 
 **Elevation.** Stock needs `res.company`, `account.journal` and `ir.sequence` writes and system-only fields, which no
 finance group has, so `models/zatca_service.py` (`liwan.finance.zatca`) is the one documented `sudo()` place
 (two calls, one per public entry, R7 owner approval 2026-10-19). Each entry checks the capability, finds the journal or
-invoice in the current company, and refuses a non-sandbox mode before it elevates. No key, CSR, CSID, token or raw
+invoice in the current company, and refuses an unadmitted mode before it elevates. No key, CSR, CSID, token or raw
 ZATCA response leaves it (`tests/test_finance_zatca_flow.py` scans every response).
 
 Tests mock the gateway at `requests.request`, where stock calls it (`tests/zatca_common.py`; the fake issues real

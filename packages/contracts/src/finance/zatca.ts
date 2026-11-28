@@ -46,8 +46,13 @@ export const FinanceZatcaBacklogSchema = z.object({
   blocked: z.number().int().nonnegative(),
 }).strict()
 
-/** GET /finance/zatca/status: the onboarding readiness and the submission backlog. */
+/**
+ * GET /finance/zatca/status: the onboarding readiness, the submission backlog and whether the
+ * server allows onboarding. `onboarding_available` is the server's own answer, not a reading of
+ * `api_mode`: sandbox and simulation allow it, production stays paused pending approval.
+ */
 export const FinanceZatcaStatusSchema = FinanceZatcaReadinessSchema.extend({
+  onboarding_available: z.boolean(),
   backlog: FinanceZatcaBacklogSchema,
   overdue_reporting: z.number().int().nonnegative(),
 }).strict()

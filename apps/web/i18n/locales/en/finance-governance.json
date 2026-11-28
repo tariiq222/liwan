@@ -60,7 +60,7 @@
       "environment": {
         "title": "ZATCA environment",
         "modes": { "sandbox": "Developer sandbox", "preprod": "FATOORA simulation", "prod": "FATOORA production" },
-        "releaseGate": "Developer sandbox, FATOORA simulation and FATOORA production are supported. Switching environments resets journal certificates and requires the ZATCA environment permission."
+        "releaseGate": "Developer sandbox and FATOORA simulation are available; FATOORA production is paused pending approval. Switching environments resets journal certificates and requires the ZATCA environment permission."
       },
       "expiry": {
         "date": "Certificate expires",

@@ -5,8 +5,8 @@ Stock needs rights no finance group has (``res.company``, ``account.journal`` an
 system-only fields), so ``_liwan_elevated`` below is the one elevated entry of this module: the
 documented R7 case "finance ZATCA e-invoicing". Every caller checks its capability, resolves the
 company, journal or invoice inside the current company, acquires the company ZATCA lock and verifies
-a released api mode (``sandbox``, ``preprod`` or ``prod``) before elevating. No key material, CSR,
-CSID or raw ZATCA response leaves this model.
+the configured api mode is admitted (``sandbox`` or ``preprod``; a stored ``prod`` stays readable and is
+refused) before elevating. No key material, CSR, CSID or raw ZATCA response leaves this model.
 """
 import logging
 import re
@@ -67,20 +67,24 @@ class LiwanFinanceZatca(models.AbstractModel):
         """Lock the company ZATCA fence and verify the configured environment is supported."""
         company = self.env.company
         self._liwan_lock_environment(company)
-        if company._liwan_zatca_runtime_mode() not in RELEASED_ZATCA_MODES:
+        if not company._liwan_zatca_mode_admitted():
             raise ApiError(422, 'zatca_mode_not_allowed', 'unsupported ZATCA api mode')
 
     @api.model
     def _liwan_request_environment(self, mode):
-        """Switch the current company's ZATCA environment after capability, country and lock checks."""
+        """Switch the current company's ZATCA environment after capability, country and lock checks.
+
+        Production is never admitted: a request for it is refused, and a company already stored in production
+        refuses every change, so stock's credential and hash reset never runs on a production company.
+        """
         self.env['liwan.access.service']._liwan_require_capability(ZATCA_ENVIRONMENT_PERMISSION)
         company = self.env.company
         if (company.account_fiscal_country_id or company.country_id).code != SAUDI_COUNTRY_CODE:
             raise ApiError(422, 'zatca_not_applicable', 'ZATCA applies only to a Saudi company')
         self._liwan_lock_environment(company)
-        if mode not in RELEASED_ZATCA_MODES:
-            raise ApiError(422, 'zatca_mode_not_allowed', 'unsupported ZATCA api mode')
         current = company._liwan_zatca_runtime_mode()
+        if not company._liwan_zatca_mode_admitted() or mode not in RELEASED_ZATCA_MODES:
+            raise ApiError(422, 'zatca_mode_not_allowed', 'unsupported ZATCA api mode')
         if current == mode:
             return {'api_mode': current, 'changed': False}
         self._liwan_elevated().env['res.company'].browse(company.id).with_context(

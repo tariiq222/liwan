@@ -19,6 +19,7 @@
     }
   ],
   "onboarded": true,
+  "onboarding_available": true,
   "overdue_reporting": 0,
   "private_key_present": true
 }

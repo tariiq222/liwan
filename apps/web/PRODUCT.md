@@ -85,7 +85,7 @@ updating the definition does not implement or authorize them automatically.
 - Appointments (`liwan_appointments`, `/appointments`) with a public booking page at `/book/<id>`.
 - Online payments (`liwan_payments`): gateway settings under `/settings/apps/payments` and public payment pages under `/pay/`, each tenant using its own gateway account.
 - Notifications (`liwan_notify`): the bell and `/notifications`.
-- Finance: sales and purchase records, payments, partners, accounting, bank statements, budgets, assets and reports, with ZATCA e-invoicing in sandbox mode only; see the finance gap register for remaining work and verification status.
+- Finance: sales and purchase records, payments, partners, accounting, bank statements, budgets, assets and reports, with ZATCA e-invoicing in the developer sandbox and the FATOORA simulation (production entry is paused pending its release gates); see the finance gap register for remaining work and verification status.
 - Documents: document list, creation, editing and access routes.
 - Operations: request, pending-approval, monitoring and process-settings routes.
 - AI: `/ai` workspace backed by the configured LiwanOS AI service; provider, model and API-key configuration is held by that service.

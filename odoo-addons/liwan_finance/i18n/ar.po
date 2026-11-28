@@ -670,14 +670,6 @@ msgid "Note"
 msgstr "الملاحظة"
 
 #. module: liwan_finance
-#. odoo-python
-#: code:addons/liwan_finance/models/res_company.py:0
-msgid ""
-"Only the ZATCA sandbox api mode is allowed until the simulation and "
-"production policy is approved."
-msgstr "لا يُسمح إلا بوضع واجهة زاتكا التجريبي حتى تُعتمد سياسة المحاكاة والإنتاج."
-
-#. module: liwan_finance
 #: model:mis.report.kpi,description:liwan_finance.mis_pl_kpi_operating_expenses
 msgid "Operating expenses"
 msgstr "مصروفات التشغيل"
@@ -875,6 +867,12 @@ msgstr "لا يمكن تغيير بنود الميزانية إلا في حال�
 #: model:ir.model.fields,help:liwan_finance.field_liwan_finance_audit_event__outcome
 msgid "The resulting state, for example the ZATCA submission state."
 msgstr "الحالة الناتجة، مثل حالة الإرسال إلى زاتكا."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/res_company.py:0
+msgid "The ZATCA production environment cannot be changed."
+msgstr "لا يمكن تغيير بيئة زاتكا الإنتاجية."
 
 #. module: liwan_finance
 #: model:ir.model.fields,help:liwan_finance.field_liwan_finance_zakat_review__credential
