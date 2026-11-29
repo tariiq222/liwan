@@ -11,11 +11,11 @@ import { readdirSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { applyDocumentHeaders } from './securityHeaders.mjs'
 
-// The one tenant-host route that carries the visitor's address: the edge sets it from the socket peer (deploy/shared/Caddyfile)
-// and it is trusted only there, so the control plane can rate-limit "send me a new invitation" per real visitor.
+// The visitor's address as the edge derived it from the socket peer (deploy/stack/Caddyfile), never as the client sent it:
+// read only on the routes below and in the prospect plan, so the control plane can budget each real visitor.
 const CLIENT_ADDRESS_HEADER = 'x-liwan-client-ip'
-// The routes whose visitor address the edge sets and the guard passes to Nuxt: the new-invitation request and the workspace-deletion steps (the web server signs the address with the request).
-const clientAddressPaths = new Set(['/api/invitations/reissue', '/api/commercial/v1/deletion/request', '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw'])
+// The routes whose visitor address the edge sets and the guard passes to Nuxt: accepting an invitation and the workspace-deletion steps (the web server signs the address with the request).
+const clientAddressPaths = new Set(['/api/invitations/accept', '/api/commercial/v1/deletion/request', '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw'])
 const clientAddressRoute = url => clientAddressPaths.has(url?.split('?')[0])
 const forbidden = /^(x-odoo-|x-openerp-|x-liwan-|forwarded$|x-forwarded-)/i
 // The web's double-submit CSRF token (compared with its cookie, never trusted as identity); Nuxt hop only.
@@ -36,7 +36,7 @@ const integrationHookPath = /^\/api\/v1\/public\/integrations\/hooks\/[a-z][a-z0
 // Separate hop pools avoid a public BFF request deadlocking its internal continuation.
 const acquireExternalBody = createBodyAdmission('session')
 const acquireInternalBody = createBodyAdmission('session')
-const publicAuthBodyLimits = { '/api/auth/totp': 1024, '/api/auth/login': 64 * 1024 }
+const publicAuthBodyLimits = { '/api/auth/login': 64 * 1024 }
 const equal = (a, b) => typeof a === 'string' && typeof b === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b))
 /** The keyring from LIWAN_SESSION_KEYS. A parse error is replaced by a fixed message: Node's SyntaxError text quotes a
  * fragment of the input, which is a secret. The strength of each secret is checked by sessionCodec. */

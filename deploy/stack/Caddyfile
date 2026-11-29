@@ -32,7 +32,7 @@
 	@privateToken header X-Liwan-Proxy-Token *
 	@privateRevision header X-Liwan-Tenant-Revision *
 	@signup path /api/commercial/signup/*
-	@invitationReissue path /api/invitations/reissue
+	@invitationAccept path /api/invitations/accept
 	@workspaceLookup path /api/invitations/find-workspace
 	@publicContact path /api/commercial/public/contact
 	@tenantDeletion path /api/commercial/v1/deletion/request /api/commercial/v1/deletion/confirm /api/commercial/v1/deletion/withdraw
@@ -171,7 +171,7 @@
 		}
 		request_header -X-Liwan-Signup-Client
 		request_header -X-Liwan-Client-Ip
-		request_header @invitationReissue X-Liwan-Client-Ip {client_ip}
+		request_header @invitationAccept X-Liwan-Client-Ip {client_ip}
 		request_header @workspaceLookup X-Liwan-Client-Ip {client_ip}
 		request_header @publicContact X-Liwan-Client-Ip {client_ip}
 		request_header @tenantDeletion X-Liwan-Client-Ip {client_ip}
