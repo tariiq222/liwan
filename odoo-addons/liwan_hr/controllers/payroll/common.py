@@ -19,10 +19,15 @@ def payroll_employee(employee_id):
     return employee
 
 
+def shared_or_current():
+    """The rows of the current company, plus the shared seeds every company reads."""
+    return [('company_id', 'in', [False, current_company().id])]
+
+
 def scoped_profile(profile_id):
     """A salary file profile of the current company or a shared seed row → 404 otherwise."""
     profile = request.env['liwan.hr.payroll.bank.profile'].search([
-        ('id', '=', profile_id), ('company_id', 'in', [False, current_company().id]),
+        ('id', '=', profile_id), *shared_or_current(),
     ], limit=1)
     if not profile:
         raise MissingError(request.env._('liwan.hr.payroll.bank.profile %(id)s does not exist', id=profile_id))

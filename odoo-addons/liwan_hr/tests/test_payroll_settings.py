@@ -137,3 +137,34 @@ class TestPayrollSettings(PayrollCase):
             shared.with_user(self.config).write({'employee_rate': 0})
         with self.assertRaises(AccessError):
             shared.with_user(self.config).unlink()
+
+    def test_the_rate_and_profile_lists_are_scoped_to_the_current_company_and_the_shared_rows(self):
+        base = '/api/v1/hr/payroll/gosi-rates'
+        other = self.env['res.company'].create({'name': 'Lists Other Co'})
+        foreign_rate = self.env['liwan.hr.gosi.rate'].create({
+            **{key: GCC_RATE[key] for key in ('branch', 'nationality_class', 'employee_rate', 'employer_rate', 'wage_min', 'wage_max')},
+            'date_from': '2026-01-01', 'company_id': other.id,
+        })
+        foreign_profile = self.env['liwan.hr.payroll.bank.profile'].create({
+            'name': 'Other bank file', 'company_id': other.id,
+        })
+        self._login(self.reader)
+        rates = self.api('GET', base)
+        self.assertEqual(rates.status_code, 200, rates.text)
+        rate_ids = {item['id'] for item in rates.json()['items']}
+        self.assertNotIn(foreign_rate.id, rate_ids)
+        self.assertTrue(all(item['shared'] for item in rates.json()['items']))
+        profiles = self.api('GET', '/api/v1/hr/payroll/bank-profiles')
+        self.assertEqual(profiles.status_code, 200, profiles.text)
+        profile_ids = {item['id'] for item in profiles.json()['items']}
+        self.assertNotIn(foreign_profile.id, profile_ids)
+        self.assertTrue(profile_ids and all(item['shared'] for item in profiles.json()['items']))
+        self._login(self.config)
+        own = self.api('POST', base, json=GCC_RATE)
+        self.assertEqual(own.status_code, 201, own.text)
+        own_profile = self.api('POST', '/api/v1/hr/payroll/bank-profiles', json={
+            'name': 'Own bank file', 'kind': 'bank', 'columns': [{'source': 'iban', 'label': 'IBAN'}],
+        })
+        self.assertEqual(own_profile.status_code, 201, own_profile.text)
+        self.assertIn(own.json()['id'], {item['id'] for item in self.api('GET', base).json()['items']})
+        self.assertIn(own_profile.json()['id'], {item['id'] for item in self.api('GET', '/api/v1/hr/payroll/bank-profiles').json()['items']})

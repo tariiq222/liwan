@@ -271,3 +271,28 @@ class TestPayrollPayment(PayrollFinanceCase):
         res = self.api('POST', f'/api/v1/finance/entries/{first.id}/unreconcile')
         self.assertEqual(res.status_code, 200, res.text)
         self.assertFalse(first.line_ids.filtered(lambda line: line.account_id == receivable).reconciled)
+
+    def test_a_bank_statement_match_on_the_salary_payment_can_be_undone(self):
+        """A statement line matched by mistake with the payment's bank line is undone; only the payroll's own
+        payable match stays protected."""
+        run = self._paid_run()
+        payment = self.env['account.payment'].browse(run['finance']['payment_id'])
+        in_bank = payment.move_id.line_ids.filtered(lambda line: line.account_id == payment.outstanding_account_id)
+        self.assertTrue(in_bank and not in_bank.reconciled)
+        teller = self.user_with('pay_teller', [*PAYROLL_READ, 'finance.bank.read', 'finance.bank.manage'])
+        self.login_as(teller)
+        created = self.api('POST', '/api/v1/finance/bank-statements', json={
+            'journal_id': self.bank_journal.id, 'date': PAY_DAY,
+            'lines': [{'date': PAY_DAY, 'payment_ref': f'Salary {MONTH}', 'amount': -payment.amount}],
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+        line_id = created.json()['lines'][0]['id']
+        matched = self.api('POST', f'/api/v1/finance/bank-statement-lines/{line_id}/reconcile', json={
+            'move_line_ids': in_bank.ids,
+        })
+        self.assertEqual(matched.status_code, 200, matched.text)
+        self.assertTrue(in_bank.reconciled)
+        undone = self.api('POST', f'/api/v1/finance/bank-statement-lines/{line_id}/unreconcile')
+        self.assertEqual(undone.status_code, 200, undone.text)
+        self.assertFalse(in_bank.reconciled)
+        self._assert_still_paid(run)

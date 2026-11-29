@@ -45,6 +45,14 @@ def _find_payment(payment_id):
     return payment
 
 
+def _transfer_legs(payment):
+    """The legs a cancellation must cover together: a transfer's two payments, or the payment alone.
+
+    Half a transfer would leave the other leg posted against the transfer account and that account off zero.
+    """
+    return payment | payment.paired_internal_transfer_payment_id
+
+
 def _payable_invoices(invoice_ids):
     """The posted invoices of one partner, currency and kind: the registration pays them as a single batch.
 
@@ -231,10 +239,15 @@ class FinancePaymentController(http.Controller):
     def cancel_payment(self, payment_id, **_):
         require_capability('finance.payments.manage')
         payment = _find_payment(payment_id)
-        if payment.state in REVIVABLE_STATES:
-            raise ApiError(422, 'invalid_state', f'the payment is already {payment.state}')
-        attempt(payment.action_cancel, day=payment.date, journal=payment.journal_id, company=payment.company_id)
-        request.env['liwan.finance.audit.event']._liwan_log('payment_cancelled', payment, fields_written=('state',), outcome=payment.state)
+        legs = _transfer_legs(payment)
+        for leg in legs:
+            if leg.state in REVIVABLE_STATES:
+                raise ApiError(422, 'invalid_state', f'the payment is already {leg.state}')
+        for leg in legs:
+            attempt(leg.action_cancel, day=leg.date, journal=leg.journal_id, company=leg.company_id)
+            request.env['liwan.finance.audit.event']._liwan_log(
+                'payment_cancelled', leg, fields_written=('state',), outcome=leg.state,
+            )
         return dump_payment(payment)
 
     @http.route('/api/v1/finance/payments/<int:payment_id>/reset-to-draft', type='json2', auth='user', methods=['POST'], readonly=False)
