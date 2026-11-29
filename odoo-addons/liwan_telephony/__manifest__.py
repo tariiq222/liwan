@@ -8,8 +8,10 @@
     'license': 'LGPL-3',
     # liwan_api: shared api_handler/ApiError + LiwanApiCase. An application depends on liwan_api and no other
     # application (spec R3); it owns its capabilities, groups, role and record rules (spec R2).
+    # liwan_customers: the shared customer service, whose link and gate decide whether a call names its customer
+    # (R4: a shared service is above no application, so an application reaches it from inside its own addon).
     # phone_validation: the one phone normaliser; calls and line numbers are stored in E.164 with it.
-    'depends': ['liwan_api', 'phone_validation'],
+    'depends': ['liwan_api', 'liwan_customers', 'phone_validation'],
     'data': [
         'security/telephony_capability_groups.xml',
         'security/ir.model.access.csv',

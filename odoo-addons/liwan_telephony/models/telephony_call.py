@@ -67,7 +67,8 @@ class LiwanTelephonyCall(models.Model):
     _description = 'Telephony call'
     _liwan_scope = 'company'
     _check_company_auto = True
-    _order = 'started_at desc, id desc'
+    # Newest first, and a call Odoo never saw start (no start time) after every call that has one.
+    _order = 'started_at desc nulls last, id desc'
     _rec_name = 'linkedid'
 
     linkedid = fields.Char(required=True, index=True, readonly=True)

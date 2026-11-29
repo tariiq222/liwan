@@ -385,6 +385,34 @@ class TestTelephonyEvents(LiwanTelephonyEventsCase):
         # Savepoint rolled back the call creation too.
         self.assertFalse(self.call_of('1764050000.99'))
 
+    def test_a_concurrent_event_reuses_the_call_a_linkedid_race_created(self):
+        """Two events of one call can arrive at once: the losing insert meets the (linkedid, company) constraint.
+
+        This transaction runs REPEATABLE READ, so the row the winner committed stays invisible to its snapshot and no
+        lookup here can find it: the conflict is raised as retryable, and the request is replayed in a fresh snapshot
+        whose pre-check finds the row, so the event applies to it instead of answering 422. The patched first lookup
+        is that lost snapshot: the row is invisible to it and visible to the replayed request.
+        """
+        call_model = type(self.env['liwan.telephony.call'])
+        original = call_model._liwan_by_linkedid
+        lookups = []
+
+        def racing(model, linkedid, company=None):
+            lookups.append(linkedid)
+            return model.browse() if len(lookups) == 1 else original(model, linkedid, company)
+
+        self.patch(call_model, '_liwan_by_linkedid', racing)
+        with mute_logger('odoo.sql_db'):
+            result = self.post_event(self.make_envelope('race-2', linkedid='1764049999.1', state='ended'))
+        self.assertEqual(
+            (result.status_code, result.json()), (200, {'applied': True, 'callId': self.call.id}), result.text,
+        )
+        # The pre-check of the snapshot that lost the insert, and the pre-check of the replayed request; no lookup
+        # between them, because this snapshot could not have answered one.
+        self.assertEqual(len(lookups), 2)
+        self.assertEqual(self.call_of('1764049999.1').state, 'ended')
+        self.assertEqual(self.env['liwan.telephony.event'].search_count([('event_id', '=', 'race-2')]), 1)
+
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestTelephonyEventsIdentity(LiwanTelephonyCase):

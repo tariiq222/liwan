@@ -85,7 +85,10 @@ class TelephonyCallsController(http.Controller):
         """The caller card: the partner the number belongs to and the latest calls with it, newest first.
 
         The number is read in the current company's country (Saudi Arabia when it names none), the way calls store
-        it; a number that cannot be normalized matches nothing and is refused.
+        it; a number that cannot be normalized matches nothing and is refused. The partner is the customers
+        application's record, so it is resolved and shown only for a caller who may read customers, and it is named the
+        way that application names a linked customer (``_liwan_link_ref``), so one partner reads the same on the card
+        and on the call.
         """
         number = _arg('number')
         if not number:
@@ -95,13 +98,14 @@ class TelephonyCallsController(http.Controller):
         normalized = Call._liwan_e164(number, env.company)
         if not normalized:
             raise ApiError(422, 'invalid', 'The number is not a valid phone number.', field='number')
-        partner = Call._liwan_partner(normalized, env.company)
+        service = env['liwan.customers.service']
+        partner = Call._liwan_partner(normalized, env.company) if service._liwan_can_pick() else None
         calls = Call.search([('remote_number', '=', normalized)], limit=LOOKUP_CALLS)
         return {
             'number': normalized,
             'partner': {
                 'id': partner.id,
-                'name': partner.display_name,
+                'name': partner.name,
                 'isCompany': partner.is_company,
                 'company': {'id': partner.company_id.id, 'name': partner.company_id.display_name}
                 if partner.company_id else None,

@@ -5,6 +5,15 @@ def _ref(record):
     return {'id': record.id, 'name': record.display_name} if record else None
 
 
+def _customer(call):
+    """The customer the call is linked to, for a caller who may read customers.
+
+    The call log is telephony's; the customer behind a number is the customers application's, so the link and its
+    gate are read from ``liwan.customers.service`` and a caller without the capability gets no customer, never a name.
+    """
+    return call.env['liwan.customers.service']._liwan_link_ref(call.partner_id)
+
+
 def _dt(value):
     """An ISO instant with `Z`, the shape the contracts and the agent both use.
 
@@ -24,6 +33,7 @@ def dump_call(call):
     """The one wire shape of a call (packages/contracts/src/telephony/call.ts).
 
     The remote number is sent as stored: E.164, or null when none could be normalized. The detail adds ``canListen``.
+    ``partner`` is null for a caller who may not read customers.
     """
     return {
         'id': call.id,
@@ -31,7 +41,7 @@ def dump_call(call):
         'direction': call.direction,
         'state': call.state,
         'remoteNumber': call.remote_number or None,
-        'partner': _ref(call.partner_id),
+        'partner': _customer(call),
         'user': _ref(call.user_id),
         'extension': _ref(call.extension_id) if call.extension_id else None,
         'startedAt': _dt(call.started_at),

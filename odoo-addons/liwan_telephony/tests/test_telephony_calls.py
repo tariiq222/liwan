@@ -145,6 +145,52 @@ class TestTelephonyCalls(LiwanTelephonyCase):
         assert_refused(self, self.api('GET', f'{LOOKUP}?number='), 422, 'invalid', 'number')
         assert_refused(self, self.api('GET', f'{LOOKUP}?number=abc'), 422, 'invalid', 'number')
 
+    def test_a_use_only_user_reads_no_customer_name_and_a_customers_reader_does(self):
+        """The number, the call and its times are the telephony log's own; the customer behind the number is the
+        customers application's, so it is named only for a holder of ``customers.read``."""
+        self.sign_in(self.phone_user, PHONE_USER_PASSWORD)
+        mine = self.create_call(
+            '1764050000.4', user_id=self.phone_user.id, remote_number=PARTNER_NUMBER, partner_id=self.partner.id,
+        )
+        detail = self.api('GET', f'{CALLS}/{mine.id}').json()
+        self.assertEqual((detail['remoteNumber'], detail['partner']), (PARTNER_NUMBER, None))
+        self.assertIsNone(self.api('GET', CALLS).json()['items'][0]['partner'])
+        lookup = self.api('GET', f'{LOOKUP}?number=0500000000').json()
+        self.assertEqual((lookup['number'], lookup['partner']), (PARTNER_NUMBER, None))
+        self.assertEqual([call['id'] for call in lookup['calls']], [mine.id])
+        # The manager holds customers.read, so the same call names the customer there.
+        self.sign_in(self.manager, MANAGER_PASSWORD)
+        self.assertEqual(self.api('GET', f'{CALLS}/{mine.id}').json()['partner'], {
+            'id': self.partner.id, 'name': self.partner.name,
+        })
+        self.assertEqual(self.api('GET', f'{LOOKUP}?number=0500000000').json()['partner'], {
+            'id': self.partner.id, 'name': self.partner.name, 'isCompany': True, 'company': None,
+        })
+
+    def test_a_contact_of_a_company_is_named_the_same_on_the_card_and_the_call(self):
+        """One partner has one name on the surfaces of this application: the customers service's linked-customer name,
+        not the complete name that appends its company, which the card already carries as its own field."""
+        contact = self.env['res.partner'].create({
+            'name': 'Sara Contact', 'type': 'contact', 'parent_id': self.partner.id, 'phone': '+966500000001',
+        })
+        # A contact of a company is exactly the case where the two names differ.
+        self.assertNotEqual(contact.display_name, contact.name)
+        mine = self.create_call('1764050000.6', remote_number='+966500000001', partner_id=contact.id)
+        card = self.api('GET', f'{LOOKUP}?number=0500000001').json()
+        self.assertEqual(card['partner'], {
+            'id': contact.id, 'name': contact.name, 'isCompany': False, 'company': None,
+        })
+        self.assertEqual(self.api('GET', f'{CALLS}/{mine.id}').json()['partner'], {
+            'id': contact.id, 'name': contact.name,
+        })
+
+    def test_a_call_without_a_start_time_sorts_last(self):
+        """A call Odoo never saw start has no start time: it belongs after the dated calls, not in front of them."""
+        undated = self.create_call('1764050000.5', started_at=False)
+        listed = self.api('GET', CALLS).json()['items']
+        self.assertEqual([item['id'] for item in listed], [self.call.id, undated.id])
+        self.assertIsNone(listed[-1]['startedAt'])
+
     def test_a_closed_feature_answers_403(self):
         set_feature(self, EVENTS_FEATURE, False)
         for path in (

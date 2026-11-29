@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 from psycopg2 import IntegrityError
 
 from odoo import http
+from odoo.exceptions import ConcurrencyError
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import (
@@ -57,6 +58,8 @@ BAD_SIGNATURE = 'The signature does not match.'
 BAD_RECORDING = 'call.recording must be ready or absent.'
 BAD_LINKEDID = 'call.linkedid must be a call id: letters, digits, dot, underscore and dash.'
 BAD_DATABASE = 'The event database does not match this tenant.'
+# A competing transaction committed the call of this linkedid after this snapshot opened; Odoo replays the request.
+LINKEDID_RACE = 'the call of this linkedid was created concurrently; retry in a fresh snapshot'
 
 
 class _AlreadyApplied(Exception):
@@ -158,6 +161,30 @@ def _event_company(extension_number):
     return request.env.company.root_id
 
 
+def _new_call(Call, company, linkedid, values):
+    """The call this event creates under ``company``; a linkedid a concurrent event already took is a retry.
+
+    Two events of one call can arrive at once, and the losing insert meets the ``(linkedid, company_id)`` constraint.
+    This transaction runs REPEATABLE READ, so the winner's row stays invisible to its snapshot and cannot be looked up
+    here; the conflict is raised as retryable instead, and Odoo's request retry replays the event in a fresh snapshot,
+    whose own pre-check finds the winner's row and applies the event to it.
+    """
+    try:
+        with request.env.cr.savepoint():
+            return Call.with_company(company).create({'linkedid': linkedid, **values})
+    except IntegrityError as error:
+        if error.pgcode != UNIQUE_VIOLATION:
+            raise
+        raise ConcurrencyError(LINKEDID_RACE) from None
+
+
+def _apply_event(record, values, call):
+    """Write one event onto an existing call: a recording-ready event never moves the call's state."""
+    if call.get('recording') == RECORDING_READY:
+        values.pop('state', None)
+    record._liwan_apply(values)
+
+
 class TelephonyEventsController(http.Controller):
 
     @http.route(
@@ -176,7 +203,8 @@ class TelephonyEventsController(http.Controller):
         The parties follow the call's direction, which its first event fixes. The call is found, or created under the
         extension's company, and the receipt is written in the same transaction, so a retry that finds the receipt
         changes nothing. An event that carries ``call.recording == 'ready'`` is applied like any other and then
-        marks the recording available; it creates the call when the call is not known yet.
+        marks the recording available; it creates the call when the call is not known yet. Two events of one call
+        arriving at once keep one row: the loser's insert is retried and applies to the call the winner created.
         """
         raw = request.httprequest.get_data() or b'{}'
         headers = request.httprequest.headers
@@ -196,11 +224,9 @@ class TelephonyEventsController(http.Controller):
         try:
             with env.cr.savepoint():
                 if record:
-                    if call.get('recording') == RECORDING_READY:
-                        values.pop('state', None)
-                    record._liwan_apply(values)
+                    _apply_event(record, values, call)
                 else:
-                    record = Call.with_company(company).create({'linkedid': linkedid, **values})
+                    record = _new_call(Call, company, linkedid, values)
                 record._liwan_link_participants()
                 record.flush_recordset()
                 try:
