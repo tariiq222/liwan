@@ -143,10 +143,10 @@ test('actual HTTP guard login/MFA/content/BFF, cookie propagation and fresh disa
   const cookie = result.headers['set-cookie'][0].split(';')[0]
   assert.match(result.headers['set-cookie'][0], /HttpOnly; Secure; SameSite=Lax/)
   assert.equal(codec.open(cookie.slice(11), targets[0]), 'odoo_sid')
-  result = await call(url, '/api/v1/auth/totp', { host: targets[0].host, cookie })
+  result = await call(url, '/api/v1/me', { host: targets[0].host, cookie })
   assert.equal(result.status, 200); assert.equal(calls.at(-1).headers.cookie, cookie)
   assert.equal(calls.at(-1).headers.host, targets[0].host)
-  result = await call(url, '/api/v1/auth/totp', { ...trusted, cookie })
+  result = await call(url, '/api/v1/me', { ...trusted, cookie })
   assert.equal(result.status, 200); assert.equal(calls.at(-1).headers.cookie, 'session_id=odoo_sid')
   // Attachments are served only by the owning /api/v1 routes: stock /web/content never reaches Odoo.
   const beforeContent = calls.length
@@ -243,14 +243,15 @@ test('the UI language header passes only on the trusted hop with ar or en and re
   for (const value of ['fr', 'ar_001', '', 'AR']) assert.throws(() => requestPlan(req(0, { ...trusted, 'x-liwan-ui-locale': value }, '/api/v1/me'), registry, token, codec), /forbidden_header/)
   assert.throws(() => requestPlan(req(0, { 'x-liwan-ui-locale': 'ar' }, '/api/v1/me'), registry, token, codec), /forbidden_header/)
 })
-test('the visitor address header passes only on the new-invitation route and only as an IP address', () => {
-  const path = '/api/invitations/reissue'
+test('the visitor address header passes on the invitation accept route, and on no sibling invitation route, and only as an IP address', () => {
+  const path = '/api/invitations/accept'
   const plan = requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, path), registry, token, codec)
   assert.equal(plan.odoo, false)
   assert.equal(plan.headers['x-liwan-client-ip'], '203.0.113.7')
   assert.equal(requestPlan(req(0, {}, path), registry, token, codec).headers['x-liwan-client-ip'], undefined)
   assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': 'not-an-ip' }, path), registry, token, codec), /forbidden_header/)
-  assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, '/api/invitations/check'), registry, token, codec), /forbidden_header/)
+  for (const sibling of ['/api/invitations/check', '/api/invitations/find-workspace'])
+    assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, sibling), registry, token, codec), /forbidden_header/)
   assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, '/api/v1/me'), registry, token, codec), /forbidden_header/)
 })
 test('the visitor address header also passes on the three workspace-deletion steps, and on no other commercial route', () => {

@@ -14,7 +14,7 @@ const selectors = /^(db|database|session_id|sid)$/i
 // Separate hop pools avoid a public BFF request deadlocking its internal continuation.
 const acquireExternalBody = createBodyAdmission('session')
 const acquireInternalBody = createBodyAdmission('session')
-const publicAuthBodyLimits = { '/api/auth/totp': 1024, '/api/auth/login': 64 * 1024 }
+const publicAuthBodyLimits = { '/api/auth/login': 64 * 1024 }
 const pinNames = ['x-liwan-release-pool', 'x-liwan-release-revision', 'x-liwan-release-fence']
 const internalNames = new Set(['x-liwan-proxy-token', 'x-liwan-tenant-revision', ...pinNames, 'x-liwan-release-admission'])
 // The UI language the web proxy forwards on its trusted hop: ar or en, nothing else.
