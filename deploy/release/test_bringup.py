@@ -36,11 +36,18 @@ CONFIG_TEXT = (f'LIWAN_RELEASE_PROJECT=liwan-shared-staging\nLIWAN_SHARED_ENV_FI
                f'LIWAN_RELEASE_DISK_PATH=/var/lib/docker\nPGPASSFILE=/etc/liwan-release/pgpass\n'
                f'LIWAN_RELEASE_PROOF_KEY_FILE={PROOF_KEY}\nLIWAN_RELEASE_PROOF_DIR={PROOF_DIR}\n')
 USAGE_KEY = 'ab' * 32
+# A4.16 to A4.23: the operator values the served stack uses, each one as the env template declares it.
+REQUIRED_VALUES = (f'LIWAN_INBOX_SECRET_KEY={SECRET}inbox\nODOO_MAIL_SENDER=no-reply@example.test\n'
+                   'ODOO_MAIL_RESERVED_DOMAINS=example.test\nODOO_MAIL_UPSTREAM_HOST=smtp.example.test\n'
+                   f'ODOO_MAIL_UPSTREAM_USER=relay-user\nODOO_MAIL_UPSTREAM_PASSWORD={SECRET}relay\n'
+                   f'LIWAN_AUTHENTICA_API_KEY={SECRET}sms\nLIWAN_AUTHENTICA_TEMPLATE_ID=501234\n'
+                   f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/control/state/restore-registry\nAI_TOKEN_KEY={SECRET}ai\n')
 SHARED_TEXT = (f'LIWAN_CONTROL_CONFIG_DIR={SRV}/control/config\nLIWAN_CONTROL_PRIVATE_DIR={SRV}/control/private\n'
+               f'LIWAN_CONTROL_STATE_DIR={SRV}/control/state\n'
                f'LIWAN_TENANT_REGISTRY_DIR={SRV}/state/registry\nLIWAN_AI_PLATFORM_DIR={SRV}/control/state/ai-platform\n'
                f'LIWAN_SHARED_COMPOSE_FILE={SRV}/shared.compose.json\nDB_PASSWORD=runtime-pass\nDB_ADMIN_PASSWORD=admin-pass\n'
                f'LIWAN_AI_USAGE_KEY={USAGE_KEY}\nLIWAN_TENANT_STORAGE_FILES_DIR={SRV}/control/tenant-storage\n'
-               f'LIWAN_RELEASE_PROOF_DIR={PROOF_DIR}\n')
+               f'LIWAN_RELEASE_PROOF_DIR={PROOF_DIR}\n' + REQUIRED_VALUES)
 CREDENTIAL_TEXT = f'LIWAN_GHCR_READ_USER=reader\nLIWAN_GHCR_READ_TOKEN={SECRET}\nLIWAN_GITHUB_READ_TOKEN={SECRET}\n'
 GIB = 1024 ** 3
 SS_HEADER = 'State Recv-Q Send-Q Local Address:Port Peer Address:Port'
@@ -1188,6 +1195,32 @@ class PostRunTest(unittest.TestCase):
                 host = seeded_host()
                 host.files[f'{SRV}/shared.env'] = regular(0o600, text=text)
                 self.assertEqual(expected, statuses(run(host)[1])['shared-db-passwords'])
+
+    def test_required_operator_values_must_be_filled_in(self):
+        for name, key, text, expected in (
+                ('all set', None, SHARED_TEXT, 'ok'),
+                ('absent', 'LIWAN_INBOX_SECRET_KEY', SHARED_TEXT.replace(f'LIWAN_INBOX_SECRET_KEY={SECRET}inbox\n', ''), 'MISSING'),
+                ('empty mail', 'ODOO_MAIL_UPSTREAM_PASSWORD', SHARED_TEXT.replace(f'ODOO_MAIL_UPSTREAM_PASSWORD={SECRET}relay',
+                                                                                 'ODOO_MAIL_UPSTREAM_PASSWORD='), 'MISSING'),
+                ('placeholder', 'AI_TOKEN_KEY', SHARED_TEXT.replace(f'AI_TOKEN_KEY={SECRET}ai', 'AI_TOKEN_KEY=REPLACE_WITH_GENERATED_AI_TOKEN_KEY'),
+                 'MISSING'),
+                ('placeholder restored dir', 'LIWAN_RESTORE_REGISTRY_DIR',
+                 SHARED_TEXT.replace(f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/control/state/restore-registry',
+                                     'LIWAN_RESTORE_REGISTRY_DIR=REPLACE_WITH_RESTORE_REGISTRY_DIR'), 'MISSING'),
+                ('non-digit template id', 'LIWAN_AUTHENTICA_TEMPLATE_ID',
+                 SHARED_TEXT.replace('LIWAN_AUTHENTICA_TEMPLATE_ID=501234', 'LIWAN_AUTHENTICA_TEMPLATE_ID=template-1'),
+                 'MISSING'),
+                ('restore registry outside the state dir', 'LIWAN_RESTORE_REGISTRY_DIR',
+                 SHARED_TEXT.replace(f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/control/state/restore-registry',
+                                     f'LIWAN_RESTORE_REGISTRY_DIR={SRV}/data/restore-registry'), 'MISSING')):
+            with self.subTest(name):
+                host = seeded_host()
+                host.files[f'{SRV}/shared.env'] = regular(0o600, text=text)
+                code, lines = run(host)
+                self.assertEqual(expected, statuses(lines)['shared-required-values'])
+                if key is not None:
+                    self.assertIn(key, ' '.join(lines))
+                    self.assertNotIn(SECRET, ' '.join(lines))
 
     def test_ai_usage_key_must_be_64_hex(self):
         for name, text, expected in (('good', SHARED_TEXT, 'ok'), ('absent', SHARED_TEXT.replace(f'LIWAN_AI_USAGE_KEY={USAGE_KEY}\n', ''), 'MISSING'),
