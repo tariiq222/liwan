@@ -1,8 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
 
+from .crm_lead import PROPERTIES_FIELD
 from .visibility import READ_CAPABILITY
-from odoo.addons.liwan_customers.models.privacy_hooks import ACTION_ERASE
+from odoo.addons.liwan_customers.models.privacy_hooks import ACTION_ERASE, ERASED_NAME
 
 # The copy of the person a lead and a call keep next to the link to the customer.
 LEAD_PERSONAL_FIELDS = ('partner_name', 'contact_name', 'email_from', 'phone')
@@ -22,8 +23,9 @@ def call_domain(partners):
 
 
 class LiwanCrmPrivacyHooks(models.AbstractModel):
-    """What CRM holds about a customer: the opportunities and calls linked to it. Erasing clears the copied name, phone
-    and email and keeps the commercial facts (stage, package, prices, outcome) and the link to the customer.
+    """What CRM holds about a customer: the opportunities and calls linked to it. Erasing replaces the copied name with
+    the erase placeholder, clears the phone, the email and the company custom values, and keeps the commercial facts
+    (stage, package, prices, outcome) and the link to the customer.
 
     It runs as the caller, so it reaches the opportunities the visibility policy and the caller's companies show them
     (and a caller without ``crm.leads.read`` reaches none). The service compares that with what exists, through the
@@ -89,7 +91,12 @@ class LiwanCrmPrivacyHooks(models.AbstractModel):
     def _liwan_subject_erase(self, partners):
         counts = super()._liwan_subject_erase(partners)
         leads, calls = self._liwan_crm_subject(partners)
-        # No tracking: a tracked write would copy the old values into a new message.
-        leads.with_context(tracking_disable=True).write({name: False for name in LEAD_PERSONAL_FIELDS})
+        # No tracking: a tracked write would copy the old values into a new message. ``crm.lead.name`` is required and
+        # the create paths copy the contact name into it, so it takes the placeholder of the customer erase instead.
+        cleared = {name: False for name in LEAD_PERSONAL_FIELDS}
+        for lead in leads:
+            lead.with_context(tracking_disable=True).write({
+                **cleared, 'name': ERASED_NAME % lead.id, PROPERTIES_FIELD: False,
+            })
         calls.with_context(tracking_disable=True).write({name: False for name in CALL_PERSONAL_FIELDS})
         return {**counts, LEAD_KEY: len(leads), CALL_KEY: len(calls)}

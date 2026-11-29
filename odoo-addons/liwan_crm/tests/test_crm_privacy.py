@@ -119,6 +119,28 @@ class TestCrmPrivacy(LiwanCrmCase):
         self.assertEqual((call.name, call.partner_id.id, call.opportunity_id), ('First call', customer.id, self.lead))
         self.assertEqual(customer.with_context(active_test=False).name, privacy_hooks.ERASED_NAME % customer.id)
 
+    def test_erase_replaces_the_lead_name_with_the_customer_erase_placeholder(self):
+        customer = self.env['res.partner'].browse(self.customer.id)
+        preview = self.service._liwan_erase_preview(customer.id)
+        logged, counts = self.service._liwan_erase(customer.id, preview['token'], 'Ahmed Alharbi', 'Request')
+        self.assertEqual(counts['crm_leads'], 1)
+        self.assertEqual({item['key']: item['count'] for item in preview['items']}[LEAD_KEY], counts['crm_leads'])
+        self.env.invalidate_all()
+        lead = self.lead.with_context(active_test=False)
+        self.assertEqual(lead.name, privacy_hooks.ERASED_NAME % lead.id)
+        self.assertEqual(logged.counts['crm_leads'], 1)
+        self.assertEqual(self.other_lead.name, 'Someone Else')
+
+    def test_erase_clears_the_custom_field_values_of_the_opportunities(self):
+        self.company.write({'liwan_lead_properties_definition': [{'name': 'note', 'string': 'Note', 'type': 'char'}]})
+        self.lead.lead_properties = {'note': 'Prefers evening calls'}
+        self.other_lead.lead_properties = {'note': 'Someone else note'}
+        token = self.service._liwan_erase_preview(self.customer.id)['token']
+        self.service._liwan_erase(self.customer.id, token, 'Ahmed Alharbi', 'Request')
+        self.env.invalidate_all()
+        self.assertFalse(self.lead.lead_properties)
+        self.assertEqual(self.other_lead.lead_properties, {'note': 'Someone else note'})
+
     def test_erase_writes_no_tracking_message_that_would_copy_the_old_values(self):
         token = self.service._liwan_erase_preview(self.customer.id)['token']
         before = self.env['mail.tracking.value'].search_count([('mail_message_id.res_id', '=', self.lead.id)])
