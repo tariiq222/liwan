@@ -3,10 +3,11 @@ import importlib
 
 from odoo import api
 from odoo.exceptions import AccessError
-from odoo.tests import TransactionCase, tagged
+from odoo.tests import TransactionCase, new_test_user, tagged
 
 from odoo.addons.liwan_api.tests.common import skip_without_ai_engine
 from odoo.addons.liwan_crm.tests.common import LiwanCrmCase
+from odoo.addons.liwan_customers.models import privacy_hooks
 
 MODEL = 'crm.lead'
 
@@ -129,3 +130,22 @@ class TestCrmAiKnowledge(LiwanCrmCase):
         self.assertEqual(self._pending(), set())
         lead.write({'description': '<p>New</p>'})
         self.assertEqual(self._pending(), {(lead.id, self.company)})
+
+    def test_indexing_an_opportunity_of_an_erased_customer_holds_the_erase_placeholder_not_the_name(self):
+        admin = new_test_user(
+            self.env, login='crm_ai_privacy_admin', password='crm_ai_privacy_admin_pass_123',
+            name='CRM AI privacy admin', groups='liwan_core.group_employee',
+        )
+        self.env['liwan.access.service']._liwan_replace_assignments(admin, [
+            {'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': self.company.id},
+            {'role_id': self.env.ref('liwan_crm.role_crm_manager').id, 'company_id': self.company.id},
+        ])
+        customer = self.env['liwan.customers.service']._liwan_create({'name': 'Ahmed Alharbi', 'phone': '+966501234567'})
+        lead = self.make_lead(self.agent, partner_id=customer.id, contact_name='Ahmed Alharbi')
+        service = self.env['liwan.customers.privacy.service'].with_user(admin)
+        service._liwan_erase(customer.id, service._liwan_erase_preview(customer.id)['token'], 'Ahmed Alharbi', 'Request')
+        self.env.cr.execute('DELETE FROM liwan_ai.ai_knowledge_queue')
+        self._indexer_tick()
+        text = ' '.join(next(row[4] for row in self._queue(MODEL) if row[2] == lead.id and row[0] == 'upsert'))
+        self.assertNotIn('Ahmed', text)
+        self.assertIn(privacy_hooks.ERASED_NAME % lead.id, text)

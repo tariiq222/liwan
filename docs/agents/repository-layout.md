@@ -138,6 +138,9 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
   `crm` and OCA `crm_phonecall`, the `/api/v1/crm` routes, their serializers, `crm.enabled`, the `crm.*`
   capabilities and their groups, and the opportunity custom-field definition of the current company. It knows
   no other application; it registers its AI agent, tools, settings, knowledge source and readiness check in its own addon.
+  Its privacy hooks run inside the customer erase of `liwan_customers`: an opportunity keeps its stage, package, prices,
+  outcome and customer link, while its copied name becomes the erase placeholder, its copied phone and e-mail are cleared,
+  the copies on its calls are cleared and its custom field values are cleared.
 - `odoo-addons/liwan_sales` (application, rank 4) owns staff quotations and orders on stock `sale.order`
   (`sale_management`): the `/api/v1/sales` routes, their serializers, `sales.enabled`, the six `sales.*` capabilities
   with the agent and manager roles, the tenant's sales settings (visibility, quotation validity, discount limit,
