@@ -1,9 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The customer's page under its own token, and the automatic closing of an inactive ticket."""
 from datetime import timedelta
+from unittest.mock import patch
 
 from odoo import fields
-from odoo.exceptions import MissingError
+from odoo.exceptions import MissingError, UserError
 from odoo.tests import tagged
 from odoo.tests.common import HttpCase
 
@@ -245,6 +246,32 @@ class AutoCloseTest(HttpCase):
         self.assertEqual(self.env['liwan.helpdesk.cron']._liwan_auto_close(), 0)
         self.settings.write({'auto_close_days': 0})
         self.assertEqual(self.env['liwan.helpdesk.cron']._liwan_auto_close(), 0)
+
+    def test_a_ticket_that_fails_to_close_does_not_stop_the_run(self):
+        """One ticket refusing for a reason of its own is logged and left alone; the rest of the batch still closes."""
+        stubborn = self.env['helpdesk.ticket'].create({
+            'name': 'Stubborn', 'description': '<p>d</p>', 'company_id': self.company.id,
+            'team_id': self.team.id, 'stage_id': self.open_stage.id,
+        })
+        ordinary = self.env['helpdesk.ticket'].create({
+            'name': 'Ordinary', 'description': '<p>d</p>', 'company_id': self.company.id,
+            'team_id': self.team.id, 'stage_id': self.open_stage.id,
+        })
+        self._age(stubborn)
+        self._age(ordinary)
+        self.settings.write({'auto_close_days': 30})
+        deliver = self.env['liwan.notify.service']._liwan_deliver
+
+        def refuse_on_the_stubborn(self, model, res_id, kind, partners, body, **values):
+            if (model, res_id) == ('helpdesk.ticket', stubborn.id):
+                msg = 'the bell is broken'
+                raise UserError(msg)
+            return deliver(model, res_id, kind, partners, body, **values)
+
+        with patch.object(type(self.env['liwan.notify.service']), '_liwan_deliver', refuse_on_the_stubborn):
+            self.assertEqual(self.env['liwan.helpdesk.cron']._liwan_auto_close(), 1)
+        self.assertTrue(ordinary.stage_id.closed)
+        self.assertFalse(stubborn.stage_id.closed)
 
     def test_only_the_stages_the_policy_names_close(self):
         ticket = self.env['helpdesk.ticket'].create({

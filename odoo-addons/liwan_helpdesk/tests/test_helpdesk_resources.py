@@ -119,8 +119,12 @@ class ResourcesApiTest(LiwanHelpdeskCase):
         parent = self.save('categories', name='Network').json()
         child = self.save('categories', name='VPN', parent_id=parent['id'])
         self.assertEqual(child.status_code, 200, child.text)
-        self.assertEqual(child.json()['name'], 'Network / VPN')
+        # The row's own name is what an edit changes; the path is its own field, so a rename never repeats the parent.
+        self.assertEqual((child.json()['name'], child.json()['complete_name']), ('VPN', 'Network / VPN'))
         self.assertEqual(child.json()['parent_id'], parent['id'])
+        renamed = self.save('categories', id=child.json()['id'], name='SSL VPN')
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        self.assertEqual((renamed.json()['name'], renamed.json()['complete_name']), ('SSL VPN', 'Network / SSL VPN'))
         self_parent = self.save('categories', id=parent['id'], name='Network', parent_id=parent['id'])
         self.assertEqual((self_parent.status_code, self_parent.json()['field']), (422, 'parent_id'))
 

@@ -11,7 +11,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
-from odoo.addons.liwan_helpdesk.controllers.tickets import can_read_type
+from odoo.addons.liwan_helpdesk.controllers.tickets import is_desk_reader
 from odoo.addons.liwan_helpdesk.models.helpdesk_settings import (
     INTEGER_RANGES,
     PRESET_VALUES,
@@ -151,9 +151,11 @@ class HelpdeskSettingsController(http.Controller):
             'stages': [
                 {'id': stage.id, 'name': stage.name, 'closed': bool(stage.closed)} for stage in stages
             ],
-            'categories': named(request.env['helpdesk.ticket.category'].search(shared, order='name, id')),
+            # A nested category is picked and shown by its path; the resources route keeps the bare segment for editing.
+            'categories': [{'id': row.id, 'name': row.complete_name} for row in
+                           request.env['helpdesk.ticket.category'].search(shared, order='name, id')],
             # The type is an agent's classification: a requester neither sees it nor picks it (the list hides it too).
-            'types': named(request.env['helpdesk.ticket.type'].search([], order='name, id')) if can_read_type() else [],
+            'types': named(request.env['helpdesk.ticket.type'].search([], order='name, id')) if is_desk_reader() else [],
             'channels': named(request.env['helpdesk.ticket.channel'].search(shared, order='name, id')),
             'tags': named(request.env['helpdesk.ticket.tag'].search(shared, order='name, id')),
         }

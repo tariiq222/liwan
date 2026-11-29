@@ -95,10 +95,7 @@ class LiwanHelpdeskPortal(models.AbstractModel):
 
     def _liwan_dump(self, ticket):
         """The page as the customer reads it: the request, the public thread and the actions its state allows."""
-        messages = self.env['mail.message'].sudo().search([
-            ('model', '=', 'helpdesk.ticket'), ('res_id', '=', ticket.id), ('message_type', '=', 'comment'),
-            ('subtype_id.internal', '=', False),
-        ], order='date asc, id asc')
+        messages = self.env['mail.message'].sudo()._liwan_ticket_thread(ticket, public_only=True)
         return {
             'number': ticket.number,
             'subject': ticket.name,

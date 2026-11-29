@@ -142,6 +142,8 @@ export const HelpdeskStageResourceSchema = HelpdeskResourceSchema.extend({
 
 export const HelpdeskCategoryResourceSchema = HelpdeskResourceSchema.extend({
   parent_id: z.number().int().positive().nullable(),
+  // The path the screen shows; `name` is the row's own segment, which is what an edit sends.
+  complete_name: z.string(),
 }).strict()
 
 export const HelpdeskResourcesSchema = z.object({

@@ -87,7 +87,7 @@ class HelpdeskResourcesController(http.Controller):
     @requires_capability('helpdesk.settings.manage')
     def save_category(self, **_):
         record = save('categories', body('categories'))
-        return request.env['liwan.helpdesk.resources']._liwan_dump_named(record, complete=True)
+        return request.env['liwan.helpdesk.resources']._liwan_dump_category(record)
 
     @http.route('/api/v1/helpdesk/settings/tags', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler

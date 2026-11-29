@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import type { HelpdeskSettings, HelpdeskSlaPolicy, HelpdeskStageResource, HelpdeskTeamResource } from '@liwan/contracts'
+import type { HelpdeskCategoryResource, HelpdeskSettings, HelpdeskSlaPolicy, HelpdeskStageResource, HelpdeskTeamResource } from '@liwan/contracts'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as Vue from 'vue'
@@ -277,6 +277,23 @@ describe('Helpdesk settings sections structure', () => {
     } finally {
       createMount.stop()
       editMount.stop()
+    }
+  })
+
+  it('picks a nested category by its path, never by its own segment', () => {
+    const categories: HelpdeskCategoryResource[] = [
+      { id: 31, name: 'طابعات', complete_name: 'عتاد / طابعات', parent_id: null, sequence: 10, active: true },
+      { id: 32, name: 'تعريفات', complete_name: 'عتاد / طابعات / تعريفات', parent_id: 31, sequence: 20, active: true },
+    ]
+    const bindings = { useSaveHelpdeskSla: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }) }
+    const mount = mountSfc(slaFormFile, bindings, { stages: [], teams: [], categories, tags: [] })
+    try {
+      expect(mount.state.categoryItems).toEqual([
+        { value: 31, label: 'عتاد / طابعات' },
+        { value: 32, label: 'عتاد / طابعات / تعريفات' },
+      ])
+    } finally {
+      mount.stop()
     }
   })
 

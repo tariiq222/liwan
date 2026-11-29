@@ -31,12 +31,12 @@ export const stageRows: HelpdeskStageResource[] = [
 export const stageRefs = stageRows.filter(stage => stage.active).map(stage => ({ id: stage.id, name: stage.name, closed: stage.closed }))
 
 export const categoryRows: HelpdeskCategoryResource[] = [
-  { id: 31, name: 'الحساب والدخول', active: true, sequence: 10, parent_id: null },
-  { id: 32, name: 'الفوترة', active: true, sequence: 20, parent_id: null },
-  { id: 33, name: 'كلمة المرور', active: true, sequence: 11, parent_id: 31 },
-  { id: 34, name: 'تصنيف قديم', active: false, sequence: 90, parent_id: null },
+  { id: 31, name: 'الحساب والدخول', active: true, sequence: 10, parent_id: null, complete_name: 'الحساب والدخول' },
+  { id: 32, name: 'الفوترة', active: true, sequence: 20, parent_id: null, complete_name: 'الفوترة' },
+  { id: 33, name: 'كلمة المرور', active: true, sequence: 11, parent_id: 31, complete_name: 'الحساب والدخول / كلمة المرور' },
+  { id: 34, name: 'تصنيف قديم', active: false, sequence: 90, parent_id: null, complete_name: 'تصنيف قديم' },
 ]
-export const categoryRefs = categoryRows.filter(category => category.active).map(category => ({ id: category.id, name: category.name }))
+export const categoryRefs = categoryRows.filter(category => category.active).map(category => ({ id: category.id, name: category.complete_name }))
 
 export const tagRows: HelpdeskResource[] = [
   { id: 61, name: 'تسجيل الدخول', active: true, sequence: 10 },

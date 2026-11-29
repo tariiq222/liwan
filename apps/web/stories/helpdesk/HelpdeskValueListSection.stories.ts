@@ -9,10 +9,18 @@ const saveKind = (kind: string, rows: { id: number, name: string, active: boolea
   http.post(`/api/v1/helpdesk/settings/${kind}`, async ({ request }) => {
     const body = await request.json() as { id?: number, name: string, parent_id?: number | false }
     const saved = rows.find(row => row.id === body.id)
+    const parentId = typeof body.parent_id === 'number' ? body.parent_id : null
     return HttpResponse.json({
       ...(saved ?? { id: 90, active: true, sequence: 90 }),
       ...body,
-      ...(kind === 'categories' ? { parent_id: typeof body.parent_id === 'number' ? body.parent_id : null } : {}),
+      ...(kind === 'categories'
+        ? {
+            parent_id: parentId,
+            complete_name: [categoryRows.find(row => row.id === parentId)?.complete_name, body.name]
+              .filter(Boolean)
+              .join(' / '),
+          }
+        : {}),
     })
   })
 const saves = [saveKind('categories', categoryRows), saveKind('tags', tagRows), saveKind('channels', channelRows), saveKind('types', typeRows)]

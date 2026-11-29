@@ -6,13 +6,22 @@ and sit in one of the stages it named, measured on the ticket's own activity sta
 rather than on the row's last write, which the engine's bookkeeping also moves. A ticket already closed is
 never touched, and a run that has nothing to do writes nothing.
 """
+import logging
 from datetime import timedelta
 
+import psycopg2
+
 from odoo import api, fields, models
+from odoo.exceptions import MissingError, UserError
 
 AUTO_CLOSED_KIND = 'helpdesk.auto_closed'
 AUTO_CLOSE_FEATURE = 'helpdesk.auto_close'
 REQUEST_MODEL = 'helpdesk.ticket'
+# What one ticket's closing can refuse for a reason of its own (a stage, a validation, an access, a missing record or the
+# bell). Anything else is a programming error and stops the run.
+EXPECTED_FAILURES = (UserError, MissingError, psycopg2.Error)
+
+_logger = logging.getLogger(__name__)
 
 
 class LiwanHelpdeskCron(models.AbstractModel):
@@ -49,19 +58,29 @@ class LiwanHelpdeskCron(models.AbstractModel):
 
     @api.model
     def _liwan_close_batch(self, tickets):
+        """Close each ticket in its own savepoint: one that refuses is logged and left open, the rest still close."""
         closed_total = 0
         for ticket in tickets:
-            closed_stage = ticket.team_id._get_applicable_stages().filtered(lambda stage: stage.closed)[:1]
-            if not closed_stage:
-                continue
-            ticket.write({'stage_id': closed_stage.id})
-            closed_total += 1
-            for user in (ticket.user_id | ticket.liwan_requester_user_id):
-                if user and user.partner_id:
-                    self.env['liwan.notify.service']._liwan_deliver(
-                        ticket._name, ticket.id, AUTO_CLOSED_KIND, user.partner_id,
-                        self.env._('The inactive ticket %(ticket)s was closed', ticket=ticket.display_name),
-                        key='%s:%s:%s' % (AUTO_CLOSED_KIND, ticket.id, user.partner_id.id),
-                        values={'subject': ticket.display_name},
-                    )
+            try:
+                with self.env.cr.savepoint():
+                    if self._liwan_close_ticket(ticket):
+                        closed_total += 1
+            except EXPECTED_FAILURES as error:
+                _logger.warning('ticket %s not auto-closed: %s', ticket.id, error)
         return closed_total
+
+    @api.model
+    def _liwan_close_ticket(self, ticket):
+        closed_stage = ticket.team_id._get_applicable_stages().filtered(lambda stage: stage.closed)[:1]
+        if not closed_stage:
+            return False
+        ticket.write({'stage_id': closed_stage.id})
+        for user in (ticket.user_id | ticket.liwan_requester_user_id):
+            if user and user.partner_id:
+                self.env['liwan.notify.service']._liwan_deliver(
+                    ticket._name, ticket.id, AUTO_CLOSED_KIND, user.partner_id,
+                    self.env._('The inactive ticket %(ticket)s was closed', ticket=ticket.display_name),
+                    key='%s:%s:%s' % (AUTO_CLOSED_KIND, ticket.id, user.partner_id.id),
+                    values={'subject': ticket.display_name},
+                )
+        return True
