@@ -46,7 +46,7 @@ VALUE_ALLOWLIST = frozenset({
     'DOMAIN', 'LIWAN_PROSPECT_HOST', 'NUXT_CUSTOMER_COMMERCIAL_PUBLIC_ORIGIN', 'LIWAN_RESTORE_DOMAIN',
     'DB_NAME', 'DB_PASSWORD', 'DB_ADMIN_PASSWORD', 'LIWAN_SHARED_PROXY_TOKEN',
     'LIWAN_SESSION_KEYS', 'CUSTOMER_COMMERCIAL_SERVICE_KEY', 'LIWAN_SHARED_ODOO_CONFIG',
-    'LIWAN_TENANT_REGISTRY_DIR', 'LIWAN_COMMERCIAL_CONTROL_NETWORK', 'LIWAN_ADMIN_EDGE_NETWORK',
+    'LIWAN_TENANT_REGISTRY_DIR', 'LIWAN_RESTORE_REGISTRY_DIR', 'LIWAN_COMMERCIAL_CONTROL_NETWORK', 'LIWAN_ADMIN_EDGE_NETWORK',
     'LIWAN_CONTROL_EDGE_NETWORK',
     'LIWAN_CONTROL_CONFIG_DIR', 'LIWAN_CONTROL_STATE_DIR', 'LIWAN_CONTROL_PRIVATE_DIR', 'LIWAN_CONTROL_ENV_FILE',
     'LIWAN_VENDOR_ADMIN_ENV_FILE', 'LIWAN_SHARED_COMPOSE_FILE', 'LIWAN_SHARED_ENV_FILE', 'LIWAN_AI_PLATFORM_DIR',
@@ -186,7 +186,10 @@ class EnvironmentTemplates(unittest.TestCase):
                     for host in re.findall(r'[a-z0-9.-]+\.[a-z]{2,}', value):
                         self.assertTrue(host.endswith('example.test') or host.endswith('.json') or host.endswith('.env')
                                         or host.endswith('.conf'), host)
-                    self.assertFalse(re.search(r'[A-Za-z0-9+/]{32,}', value), 'long token-like value')
+                    # The absolute path of a *_DIR or *_FILE value is a location, never a secret: its slashes split the
+                    # run a random token has none. No other absolute value is exempt.
+                    if not (variable.endswith(('_DIR', '_FILE')) and value.startswith('/')):
+                        self.assertFalse(re.search(r'[A-Za-z0-9+/]{32,}', value), 'long token-like value')
 
     @unittest.skipIf(shutil.which('docker') is None, 'docker CLI not installed: cannot render the compose set')
     def test_compose_set_renders_and_differs_only_by_allowlist(self):

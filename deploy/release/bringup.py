@@ -114,6 +114,22 @@ DOCKER_DISK_PATH = '/var/lib/docker'
 MIN_MEMORY_MIB, MIN_SWAP_MIB = 11000, 4000
 MEMORY_KEY, SWAP_KEY = 'LIWAN_BRINGUP_MIN_MEMORY_MIB', 'LIWAN_BRINGUP_MIN_SWAP_MIB'
 BYTES_PER_MIB = 1024 * 1024
+# A4.16 to A4.23: the operator values a served stack uses, which an env template carries as a REPLACE_WITH placeholder.
+# Empty is not a neutral default: secret storage raises at the first stored secret, the mail relay refuses every message,
+# sign-in offers email only, AI tokens restore only until the web server restarts, and the restore registry mounts a
+# directory inside the per-commit checkout. A value that still carries the placeholder counts as empty.
+PLACEHOLDER_PREFIX = 'REPLACE_WITH'
+REQUIRED_SHARED_KEYS = (
+    'LIWAN_INBOX_SECRET_KEY', 'ODOO_MAIL_SENDER', 'ODOO_MAIL_RESERVED_DOMAINS', 'ODOO_MAIL_UPSTREAM_HOST',
+    'ODOO_MAIL_UPSTREAM_USER', 'ODOO_MAIL_UPSTREAM_PASSWORD', 'LIWAN_AUTHENTICA_API_KEY', 'LIWAN_AUTHENTICA_TEMPLATE_ID',
+    'LIWAN_RESTORE_REGISTRY_DIR', 'AI_TOKEN_KEY',
+)
+# The two values a shape decides: the sign-in gateway uses the SMS account only for an all-digit template id, and the
+# restore registry is the control plane's own directory under LIWAN_CONTROL_STATE_DIR.
+AUTHENTICA_TEMPLATE_KEY = 'LIWAN_AUTHENTICA_TEMPLATE_ID'
+CONTROL_STATE_KEY = 'LIWAN_CONTROL_STATE_DIR'
+RESTORE_REGISTRY_KEY = 'LIWAN_RESTORE_REGISTRY_DIR'
+RESTORE_REGISTRY_NAME = 'restore-registry'
 # A3.6, A6.1: the units and where systemd reads them.
 SYSTEMD_DIR = Path('/etc/systemd/system')
 FIREWALL_UNIT = 'liwan-firewall.service'
@@ -1375,6 +1391,33 @@ def check_ai_usage_key(ctx: Context) -> Status:
     return OK if re.fullmatch(r'[0-9a-f]{64}', values[0]) else missing('LIWAN_AI_USAGE_KEY must be 64 hex characters')
 
 
+def required_value_problem(shared: dict[str, str]) -> str:
+    """Every problem of the required values, by name only (a value is never printed)."""
+    absent = [key for key in REQUIRED_SHARED_KEYS if not shared.get(key)]
+    unfilled = [key for key in REQUIRED_SHARED_KEYS if shared.get(key, '').startswith(PLACEHOLDER_PREFIX)]
+    problems = []
+    if absent:
+        problems.append(f'the shared env file lacks {", ".join(absent)}')
+    if unfilled:
+        problems.append(f'the shared env file still holds a {PLACEHOLDER_PREFIX} placeholder for {", ".join(unfilled)}')
+    template = shared.get(AUTHENTICA_TEMPLATE_KEY, '').strip()
+    if template and not (template.isascii() and template.isdigit()):
+        problems.append(f'{AUTHENTICA_TEMPLATE_KEY} is not the all-digit id of an approved SMS template')
+    state, registry = shared.get(CONTROL_STATE_KEY, '').strip().rstrip('/'), shared.get(RESTORE_REGISTRY_KEY, '').strip().rstrip('/')
+    if state and registry and registry != f'{state}/{RESTORE_REGISTRY_NAME}':
+        problems.append(f'{RESTORE_REGISTRY_KEY} is not {CONTROL_STATE_KEY}/{RESTORE_REGISTRY_NAME}')
+    return '; '.join(problems)
+
+
+def check_required_values(ctx: Context) -> Status:
+    """A4.16 to A4.23: every operator value of the served stack holds a real one (the values are never printed)."""
+    shared = ctx.shared_env()
+    if shared is None:
+        return missing('the shared env file does not exist')
+    problem = required_value_problem(shared)
+    return missing(problem) if problem else OK
+
+
 def served_commit(ctx: Context, served: Path) -> str | None:
     try:
         record = json.loads(ctx.host.read_text(served))
@@ -1569,6 +1612,10 @@ REGISTRY: list[Item] = [
     Item('read-credential-access', check_credential_access, 'the read credential must read the repository, pull a release document and must not write (A5.2)'),
     Item('shared-db-passwords', check_db_passwords, 'put DB_PASSWORD and a different DB_ADMIN_PASSWORD in the shared env file (A4.1)'),
     Item('shared-ai-usage-key', check_ai_usage_key, 'put LIWAN_AI_USAGE_KEY (64 hex) in the shared env file (A4.8)'),
+    Item('shared-required-values', check_required_values,
+         'replace every REPLACE_WITH placeholder in the shared env file with a real value: LIWAN_INBOX_SECRET_KEY, the '
+         '`odoo-mail` relay (sender, reserved domains, upstream host and credentials), the Authentica pair (the template '
+         'id all digits), <LIWAN_CONTROL_STATE_DIR>/restore-registry and AI_TOKEN_KEY (A4.16 to A4.23)'),
     Item('shared-worker-unit', check_worker_unit, f'install and enable {SHARED_WORKER_UNIT} without starting it (A6.1)',
          apply_worker_unit),
     Item('post-run-shared-files', check_shared_file_owners,

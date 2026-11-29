@@ -24,6 +24,9 @@ EXPECTED_HOSTS = (
     '.tiktokcdn.com',  # liwan_inbox/adapters/tiktok.py MEDIA_DOMAINS
     '.tiktokcdn-us.com',
     '.tiktokv.com',
+    'api.twilio.com',  # liwan_integrations_sa/providers/twilio/client.py API_HOST (SMS and voice, the Twilio account API)
+    'lookups.twilio.com',  # liwan_integrations_sa/providers/twilio/lookup.py LOOKUP_HOST (phone-number lookup)
+    'content.twilio.com',  # liwan_integrations_sa/providers/twilio/messaging.py CONTENT_API (message templates)
     'ksa.paymob.com',  # stock payment_paymob const.API_MAPPING, the four account countries liwan_payments offers
     'uae.paymob.com',
     'accept.paymob.com',
