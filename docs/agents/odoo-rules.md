@@ -284,8 +284,9 @@ The scoped `odoo-addons/liwan_document_service/models/ir_binary.py` override of 
 required R9 exception: Odoo's `_find_record` accepts a limited-field token and elevates
 before ordinary ACL checks ([Odoo 19 binary source](/Users/tariq/code/odoo/odoo/addons/base/models/ir_binary.py:23)). The source calls
 this an extensible hook. The adapter checks the original actor, canonical attachment,
-company, feature and archive policy before delegating streaming; it wraps response
-headers with private/no-store and nosniff. No Odoo method body is copied.
+company, feature and archive policy before delegating streaming. Every document download
+response is built by `attachment_response` in `odoo-addons/liwan_api/controllers/attachment_download.py`,
+which sets the download filename and the private/no-store and nosniff headers. No Odoo method body is copied.
 Regression evidence: `odoo-addons/liwan_documents/tests/test_document_downloads.py` exercises real limited-field tokens,
 legacy tokens, unmanaged aliases, native portal routes, HEAD/Range, authorized reads
 and archive revocation. `odoo-addons/liwan_documents/tests/test_dms_boundaries.py` covers raw ORM and warm caches.
@@ -308,6 +309,8 @@ exclusive. Public routes perform one protected operation per transaction; future
 multi-operation transactions need an explicit lock-upgrade design and tests.
 Independent cursor tests cover parallel different-document edits, stale writers,
 role/grant/feature revocation and competing upload capacity.
+
+Decision 2026-11-29: a holder of `documents.items.manage` may upload with `as_version=true`; the earlier same-name file is archived inside that upload without `documents.items.archive`. Standalone archive and restore still require `documents.items.archive`. The code path is `_liwan_upload` in `odoo-addons/liwan_document_service/models/document_file.py` (line 46) and the `dms.file` write guard in `odoo-addons/liwan_document_service/models/dms_file.py` (line 112).
 
 Document/native rules embed the owned permission SQL subquery. The existing owned
 `_filtered_access` and read guard batch candidate checks; serializers batch page

@@ -42,12 +42,12 @@ class DocumentFiles(models.AbstractModel):
     def _liwan_upload(self, document, upload, expected_revision, *, as_version=False):
         document = document.with_env(self.env)
         parsed = parse_attachment_upload(upload)
-        if as_version:
-            # The previous file stays in the document as an archived earlier version.
-            for previous in self._liwan_same_name(document, parsed['name']):
-                self._liwan_set_file_active(document, previous.id, False, expected_revision)
-                expected_revision += 1
         with document._liwan_mutation(expected_revision, 'write', storage=True):
+            if as_version:
+                # The previous file stays in the document as an archived earlier version. Replacing
+                # a version is part of the upload, so the upload capability also covers the archive.
+                for previous in self._liwan_same_name(document, parsed['name']):
+                    self._liwan_write_active(previous, False)
             duplicate = self._liwan_same_name(document, parsed['name'])
             if duplicate:
                 msg = 'duplicate_name'
@@ -85,18 +85,22 @@ class DocumentFiles(models.AbstractModel):
             msg = 'invalid'
             raise LiwanAccessRule(msg, 'active must be boolean')
         with document._liwan_mutation(expected_revision, 'archive'):
-            file = self._liwan_file(document, file_id)
-            if file.locked_by and file.locked_by != self.env.user:
-                msg = 'file is locked by another editor'
-                raise AccessError(msg)
-            if file.active == active:
-                msg = 'invalid'
-                raise LiwanAccessRule(
-                    msg,
-                    'file is already archived' if not active else 'file is already active',
-                )
-            # An archived file keeps no editing lock.
-            file.write({'active': active} if active else {'active': False, 'locked_by': False})
+            return self._liwan_write_active(self._liwan_file(document, file_id), active)
+
+    @api.model
+    def _liwan_write_active(self, file, active):
+        """Set one file's active flag inside the caller's document mutation."""
+        if file.locked_by and file.locked_by != self.env.user:
+            msg = 'file is locked by another editor'
+            raise AccessError(msg)
+        if file.active == active:
+            msg = 'invalid'
+            raise LiwanAccessRule(
+                msg,
+                'file is already active' if active else 'file is already archived',
+            )
+        # An archived file keeps no editing lock.
+        file.write({'active': active} if active else {'active': False, 'locked_by': False})
         return file
 
     @api.model

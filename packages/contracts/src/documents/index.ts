@@ -7,6 +7,8 @@ const grantAccess = z.enum(['reader', 'editor'])
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 const tagIds = z.array(id).refine(value => new Set(value).size === value.length, 'Tag ids must be unique')
 const contextInput = z.object({ kind: z.string().trim().min(1), id }).strict()
+/** The three file routes that emit it: the library, the personal list and a document context. */
+const downloadPath = /^\/api\/v1\/(?:documents\/(?:employee\/me\/)?[1-9]\d*|document-contexts\/[a-z][a-z0-9_-]*\/[1-9]\d*\/[1-9]\d*)\/files\/[1-9]\d*\/download$/
 
 export const DocumentTagSchema = z.object({ id, name: z.string() }).strict()
 export const DocumentTagListSchema = z.object({ items: z.array(DocumentTagSchema), total: z.number().int().nonnegative() }).strict()
@@ -20,7 +22,7 @@ export const DocumentContextOptionListSchema = z.object({
 export const DocumentFileSchema = z.object({
   id, name: z.string(), mimetype: z.string(), file_size: z.number().int().nonnegative(), active: z.boolean(),
   is_locked: z.boolean(), is_lock_editor: z.boolean(),
-  download_url: z.string().regex(/^\/api\/v1\/documents\/(?:employee\/me\/)?[1-9]\d*\/files\/[1-9]\d*\/download$/),
+  download_url: z.string().regex(downloadPath),
   allowed_actions: z.object({ archive: z.boolean(), restore: z.boolean(), lock: z.boolean(), unlock: z.boolean() }).strict(),
 }).strict()
 export const DocumentFileListSchema = z.object({ items: z.array(DocumentFileSchema), total: z.number().int().nonnegative(), revision }).strict()
