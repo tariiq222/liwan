@@ -30,6 +30,23 @@ def attachment_disposition(filename):
     return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
 
 
+def attachment_response(attachment):
+    """The download response of one attachment its owner already authorized.
+
+    The owning application checks its parent record and capability first, then hands
+    the attachment here: this streams it with the download filename and the
+    download-only header policy.
+    """
+    stream = request.env['ir.binary']._get_stream_from(attachment)
+    response = stream.get_response(as_attachment=True)
+    response.headers['Content-Disposition'] = attachment_disposition(stream.download_name or attachment.name)
+    # A download is never rendered: no sniffing, no scripts, no shared cache.
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['Content-Security-Policy'] = 'sandbox'
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
 def download_linked_attachment(attachments, attachment_id):
     """Stream ``attachment_id`` when it is one of the caller-authorized ``attachments``.
 
@@ -40,10 +57,4 @@ def download_linked_attachment(attachments, attachment_id):
     if not attachment:
         raise MissingError(request.env._('Attachment %(id)s is not linked to this record', id=attachment_id))
     attachment.check_access('read')
-    response = request.env['ir.binary']._get_stream_from(attachment).get_response(as_attachment=True)
-    response.headers['Content-Disposition'] = attachment_disposition(attachment.name)
-    # A download is never rendered: no sniffing, no scripts, no shared cache.
-    response.headers['X-Content-Type-Options'] = 'nosniff'
-    response.headers['Content-Security-Policy'] = 'sandbox'
-    response.headers['Cache-Control'] = 'private, no-store'
-    return response
+    return attachment_response(attachment)

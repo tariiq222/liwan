@@ -109,7 +109,8 @@ class DmsFile(models.Model):
                 if managed_directory(file.directory_id):
                     document = file_document(file)
                     if 'active' in values and set(values) <= {'active', 'locked_by'}:
-                        require_resource_mutation(self.env, document.id, {'archive'})
+                        # Replacing a file version archives the previous one inside the upload operation.
+                        require_resource_mutation(self.env, document.id, {'archive', 'write'})
                     elif set(values) <= {'locked_by'}:
                         require_resource_mutation(self.env, document.id, {'write'})
                     else:

@@ -150,7 +150,7 @@ class TestDocumentDownloads(DocumentHttpCase):
         response = self.url_open(f'/api/v1/documents/{self.document.id}/files/{arabic.id}/download')
         self.assertEqual(response.status_code, 200)
         disposition = response.headers['Content-Disposition']
-        self.assertIn('filename="download.txt"', disposition)
+        self.assertIn('filename="attachment.txt"', disposition)
         self.assertIn("filename*=UTF-8''%D9%85", disposition)
 
     def test_base_and_expired_readers_keep_private_file_bytes(self):

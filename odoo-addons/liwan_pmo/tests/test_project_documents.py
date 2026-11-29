@@ -44,5 +44,58 @@ class TestProjectDocuments(LiwanPmoCase):
         self.assertEqual(self.api('GET', path).status_code, 404)
         self.assertEqual(self.api('GET', download).status_code, 404)
 
+    def test_a_manage_holder_without_archive_replaces_a_file_version(self):
+        set_probe_feature(self, key='pmo.enabled', enabled=True)
+        owner = new_test_user(self.env, login='project_docs_versioner', groups='liwan_core.group_employee')
+        policy = self.env['liwan.access.service']
+        permissions = self.env['liwan.access.permission'].search([
+            ('key', 'in', ['pmo.projects.read', 'documents.items.read', 'documents.items.manage']),
+        ])
+        role = self.env['liwan.access.role'].create({
+            'key': 'project_document_version_test', 'name_ar': 'نسخ ملفات المشروع', 'name_en': 'Project file versions',
+            'type': 'custom', 'assignable': True, 'permission_ids': [(6, 0, permissions.ids)],
+        })
+        policy._liwan_replace_assignments(owner, [{'role_id': role.id, 'company_id': self.env.company.id}])
+        self.assertTrue(policy._liwan_has_capability(owner, 'documents.items.manage'))
+        self.assertFalse(policy._liwan_has_capability(owner, 'documents.items.archive'))
+        project = self.env['project.project'].create({
+            'name': 'Versioned project documents', 'company_id': self.env.company.id, 'user_id': owner.id,
+            'privacy_visibility': 'followers',
+        })
+        self.authenticate(owner.login, owner.login)
+        path = f'/api/v1/document-contexts/project/{project.id}'
+        document = self.api('POST', path, {'name': 'Versioned record'}).json()
+        files_path = f'{path}/{document["id"]}/files'
+        first = self.api('POST', files_path, {
+            'name': 'record.txt', 'data': 'b2xk', 'expected_revision': document['revision'],
+        })
+        self.assertEqual(first.status_code, 200, first.text)
+        duplicate = self.api('POST', files_path, {
+            'name': 'record.txt', 'data': 'bmV3', 'expected_revision': first.json()['revision'],
+        })
+        self.assertEqual((duplicate.status_code, duplicate.json()['code']), (409, 'duplicate_name'))
+        replaced = self.api('POST', files_path, {
+            'name': 'record.txt', 'data': 'bmV3', 'as_version': True,
+            'expected_revision': first.json()['revision'],
+        })
+        self.assertEqual(replaced.status_code, 200, replaced.text)
+        listing = self.api('GET', files_path)
+        self.assertEqual(listing.status_code, 200, listing.text)
+        self.assertEqual(
+            [(item['name'], item['active'], item['allowed_actions']['restore']) for item in listing.json()['items']],
+            [('record.txt', True, False)],
+        )
+        self.assertEqual(self.api('GET', listing.json()['items'][0]['download_url']).content, b'new')
+        versions = self.env['dms.file'].sudo().with_context(active_test=False).search([
+            ('directory_id', '=', self.env['liwan.document'].browse(document['id']).directory_id.id),
+        ], order='id')
+        self.assertEqual([(file.name, file.active) for file in versions], [('record.txt', False), ('record.txt', True)])
+        denied = new_test_user(self.env, login='project_docs_version_denied', groups='liwan_core.group_employee')
+        self.authenticate(denied.login, denied.login)
+        self.assertEqual(self.api('POST', files_path, {
+            'name': 'record.txt', 'data': 'bmV3', 'as_version': True,
+            'expected_revision': listing.json()['revision'],
+        }).status_code, 403)
+
     def test_the_project_link_is_in_tenant_exports(self):
         self.assertIn('project_id', datasets_by_key(self.env)['documents']['header'])

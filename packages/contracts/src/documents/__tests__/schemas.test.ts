@@ -42,6 +42,23 @@ describe('document contracts', () => {
       expect(schema('DocumentFileSchema').safeParse({ ...file, download_url: url }).success).toBe(false)
     }
   })
+  it('parses the context document file list the context route emits', () => {
+    const contextFile = { ...file, download_url: '/api/v1/document-contexts/project/3/8/files/7/download' }
+    const payload = { items: [contextFile], total: 1, revision: 2 }
+    expect(schema('DocumentFileListSchema').parse(payload)).toEqual(payload)
+    const department = { ...file, download_url: '/api/v1/document-contexts/department/12/8/files/7/download' }
+    expect(schema('DocumentFileSchema').parse(department).download_url).toBe(department.download_url)
+    for (const url of [
+      '/api/v1/document-contexts/project/3/files/7/download',
+      '/api/v1/document-contexts/project/3/8/files/0/download',
+      '/api/v1/document-contexts/project/0/8/files/7/download',
+      '/api/v1/document-contexts/project/3/8/files/7/download?x=1',
+      '/api/v1/document-contexts/3/8/files/7/download',
+      '/api/v1/document-context/3/8/files/7/download',
+    ]) {
+      expect(schema('DocumentFileSchema').safeParse({ ...file, download_url: url }).success).toBe(false)
+    }
+  })
   it('requires positive integer revision and a nonempty strict patch', () => {
     const s = schema('DocumentPatchSchema')
     expect(s.parse({ expected_revision: 1, body: '' })).toEqual({ expected_revision: 1, body: '' })

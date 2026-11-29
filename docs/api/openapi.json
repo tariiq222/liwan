@@ -22498,7 +22498,7 @@
                   "type": "object"
                 },
                 "download_url": {
-                  "pattern": "^\\/api\\/v1\\/documents\\/(?:employee\\/me\\/)?[1-9]\\d*\\/files\\/[1-9]\\d*\\/download$",
+                  "pattern": "^\\/api\\/v1\\/(?:documents\\/(?:employee\\/me\\/)?[1-9]\\d*|document-contexts\\/[a-z][a-z0-9_-]*\\/[1-9]\\d*\\/[1-9]\\d*)\\/files\\/[1-9]\\d*\\/download$",
                   "type": "string"
                 },
                 "file_size": {
@@ -22589,7 +22589,7 @@
             "type": "object"
           },
           "download_url": {
-            "pattern": "^\\/api\\/v1\\/documents\\/(?:employee\\/me\\/)?[1-9]\\d*\\/files\\/[1-9]\\d*\\/download$",
+            "pattern": "^\\/api\\/v1\\/(?:documents\\/(?:employee\\/me\\/)?[1-9]\\d*|document-contexts\\/[a-z][a-z0-9_-]*\\/[1-9]\\d*\\/[1-9]\\d*)\\/files\\/[1-9]\\d*\\/download$",
             "type": "string"
           },
           "file_size": {

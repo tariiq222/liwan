@@ -159,7 +159,8 @@ class TestDocumentFiles(DocumentCase):
         self.assertEqual((previous.active, file.active), (False, True))
         self.assertEqual(base64.b64decode(previous.with_context(active_test=False).content), b'first')
         self.assertEqual(document.directory_id.file_ids.ids, [file.id])
-        self.assertEqual(document.revision, 4)
+        # One upload, one revision: the replacement archives the previous file in the same operation.
+        self.assertEqual(document.revision, 3)
 
     def test_archive_clears_the_lock_and_repeated_state_changes_are_rejected(self):
         document = self.create_document()
