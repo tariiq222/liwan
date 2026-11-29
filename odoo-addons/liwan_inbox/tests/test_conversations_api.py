@@ -1,8 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import timedelta
+from unittest.mock import patch
 
 from odoo import Command, fields
-from odoo.exceptions import ValidationError
+from odoo.exceptions import LockError, ValidationError
 from odoo.tests import new_test_user, tagged
 
 from .common import MESSAGE_KEYS, PASSWORD, TEMPLATE_KEYS, LiwanInboxCase
@@ -226,6 +227,39 @@ class TestConversationsApi(LiwanInboxCase):
         self.assertError(self.api('PATCH', self.path(), {'priority': 'low'}), 422, 'invalid')
         self.assertError(self.patch_conversation(self.conversation, {'priority': 'low'}, revision='1'), 422, 'invalid')
         self.assertError(self.patch_conversation(self.conversation, {'priority': 'low'}, revision=0), 422, 'invalid')
+
+    def test_a_save_racing_another_editor_is_never_written_over(self):
+        """INB-114: the row is locked before the revision is read, so a save that raced another editor answers 409."""
+        self.login(self.supervisor)
+        conversation = self.conversation
+        conversation.invalidate_recordset(['revision'])
+        revision = conversation.revision
+        lock = type(conversation).lock_for_update
+        calls = []
+
+        def racing_lock(records, **kwargs):
+            calls.append(records.ids)
+            lock(records, **kwargs)
+            # Another editor's save lands after this caller read the revision and before its own check runs.
+            records.write({'priority': 'urgent'})
+            # A committed save of another transaction leaves this cursor caching the revision it read before the lock.
+            records.env.cache.set(records, records._fields['revision'], revision)
+
+        with patch.object(type(conversation), 'lock_for_update', racing_lock):
+            stale = self.patch_conversation(conversation, {'priority': 'low'}, revision=revision)
+        self.assertEqual(calls, [conversation.ids])
+        self.assertError(stale, 409, 'stale_write')
+        self.assertNotEqual(self.reload(conversation).priority, 'low', 'the save that raced another editor writes nothing')
+
+    def test_a_save_that_cannot_lock_the_conversation_answers_409(self):
+        """The editor holding the row lock keeps it: the second save answers 409 instead of waiting and overwriting."""
+        self.login(self.supervisor)
+        conversation = self.conversation
+        before = conversation.priority
+        with patch.object(type(conversation), 'lock_for_update', side_effect=LockError('locked')):
+            busy = self.patch_conversation(conversation, {'priority': 'low'})
+        self.assertError(busy, 409, 'conversation_busy')
+        self.assertEqual(self.reload(conversation).priority, before)
 
     def test_every_change_of_an_edited_field_is_a_revision_and_nothing_else_is(self):
         before = self.conversation.revision

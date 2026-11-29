@@ -19,6 +19,7 @@ from odoo.addons.liwan_inbox.controllers.helpers import (
     find_ids,
     find_one,
     holds,
+    lock_conversation,
     no_content,
     not_found,
     parse_ids,
@@ -209,6 +210,7 @@ class ConversationController(http.Controller):
     @requires_capability(READ)
     def patch_conversation(self, conversation_id, **payload):
         conversation = visible_conversation(conversation_id)
+        lock_conversation(conversation, 'conversation_busy')
         previous, was_resolved = conversation.assignee_id, conversation.state == 'resolved'
         with unique_as_invalid('state', 'this customer already has an open conversation on the channel', 'inbox_customer_has_open_conversation'):
             conversation.write(parse_patch(conversation, payload))
