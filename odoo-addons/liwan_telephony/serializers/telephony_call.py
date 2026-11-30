@@ -1,8 +1,25 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo.addons.liwan_customers.models.access_service import CUSTOMERS_READ
 
 
 def _ref(record):
     return {'id': record.id, 'name': record.display_name} if record else None
+
+
+def _customer(call):
+    """The customer the call is linked to, for a caller who holds ``customers.read`` in the current company.
+
+    The call log is telephony's; the customer behind a number is the customers application's, so the link and its
+    gate are read from ``liwan.customers.service`` and a caller without the capability gets no customer, never a name.
+    Another application's picker grant (``_liwan_can_pick``) is not enough: it opens picking inside that application's
+    own action. The company is the current one (``env.company``), never a descendant branch the caller holds the
+    capability in, because the call log is read in the company the session works in.
+    """
+    env = call.env
+    access = env['liwan.access.service']
+    if not access._liwan_has_capability(env.user, CUSTOMERS_READ, company=env.company):
+        return None
+    return env['liwan.customers.service']._liwan_link_ref(call.partner_id)
 
 
 def _dt(value):
@@ -24,6 +41,7 @@ def dump_call(call):
     """The one wire shape of a call (packages/contracts/src/telephony/call.ts).
 
     The remote number is sent as stored: E.164, or null when none could be normalized. The detail adds ``canListen``.
+    ``partner`` is null for a caller who may not read customers.
     """
     return {
         'id': call.id,
@@ -31,7 +49,7 @@ def dump_call(call):
         'direction': call.direction,
         'state': call.state,
         'remoteNumber': call.remote_number or None,
-        'partner': _ref(call.partner_id),
+        'partner': _customer(call),
         'user': _ref(call.user_id),
         'extension': _ref(call.extension_id) if call.extension_id else None,
         'startedAt': _dt(call.started_at),

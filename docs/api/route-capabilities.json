@@ -7149,7 +7149,8 @@
       "addon": "liwan_telephony",
       "auth": "user",
       "capability_keys": [
-        "telephony.use"
+        "telephony.use",
+        "customers.read"
       ],
       "capability_match": "all",
       "capability_source": "decorator",

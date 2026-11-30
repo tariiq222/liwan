@@ -57,8 +57,12 @@ class TestTelephonyConstraints(LiwanTelephonyCase):
         for number in ('1', '12345678901', '10a1', ' 101', '١٠١'):
             self.refused('liwan.telephony.extension', {'number': number})
 
-    def test_a_second_call_with_the_same_linkedid_in_a_company_is_refused(self):
+    def test_a_second_call_with_the_same_linkedid_in_a_company_or_another_branch_is_refused(self):
         self.refused('liwan.telephony.call', {'linkedid': '1764049999.1', 'direction': 'in', 'state': 'ended'})
+        branch = self.env['res.company'].create({'name': 'Linkedid branch', 'parent_id': self.company.id})
+        self.refused('liwan.telephony.call', {
+            'linkedid': '1764049999.1', 'direction': 'in', 'state': 'ended', 'company_id': branch.id,
+        })
 
     def test_a_second_event_with_the_same_event_id_is_refused(self):
         self.env['liwan.telephony.event'].create({
@@ -384,6 +388,98 @@ class TestTelephonyEvents(LiwanTelephonyEventsCase):
         self.assertEqual((result.status_code, result.json()), (200, {'applied': False, 'reason': 'already applied'}))
         # Savepoint rolled back the call creation too.
         self.assertFalse(self.call_of('1764050000.99'))
+
+    def test_a_concurrent_event_reuses_the_call_a_linkedid_race_created(self):
+        """Two events of one call can arrive at once: the losing insert meets the tenant-wide linkedid constraint.
+
+        This transaction runs REPEATABLE READ, so the row the winner committed stays invisible to its snapshot and no
+        lookup here can find it: the conflict is raised as retryable, and the request is replayed in a fresh snapshot
+        whose pre-check finds the row, so the event applies to it instead of answering 422. The patched first lookup
+        is that lost snapshot: the row is invisible to it and visible to the replayed request.
+        """
+        call_model = type(self.env['liwan.telephony.call'])
+        original = call_model._liwan_by_linkedid
+        lookups = []
+
+        def racing(model, linkedid):
+            lookups.append(linkedid)
+            return model.browse() if len(lookups) == 1 else original(model, linkedid)
+
+        self.patch(call_model, '_liwan_by_linkedid', racing)
+        with mute_logger('odoo.sql_db'):
+            result = self.post_event(self.make_envelope('race-2', linkedid='1764049999.1', state='ended'))
+        self.assertEqual(
+            (result.status_code, result.json()), (200, {'applied': True, 'callId': self.call.id}), result.text,
+        )
+        # The pre-check of the snapshot that lost the insert, and the pre-check of the replayed request; no lookup
+        # between them, because this snapshot could not have answered one.
+        self.assertEqual(len(lookups), 2)
+        self.assertEqual(self.call_of('1764049999.1').state, 'ended')
+        self.assertEqual(self.env['liwan.telephony.event'].search_count([('event_id', '=', 'race-2')]), 1)
+
+    def test_concurrent_first_events_that_pick_different_companies_keep_one_call(self):
+        """The first events of one call can name different companies: one a branch extension, one an extension of the
+        main company. The branch event won the insert, and this event's snapshot could not see its row; its own insert
+        under the main company meets the tenant-wide key, so the replayed request applies it to the branch call
+        instead of splitting the call into a second row.
+        """
+        branch = self.env['res.company'].create({'name': 'Race branch', 'parent_id': self.company.id})
+        self.assertIn(branch, self.events_user.company_ids)
+        winner = self.env['liwan.telephony.call'].with_company(branch).create({
+            'linkedid': '1764050000.8', 'direction': 'in', 'state': 'ringing', 'company_id': branch.id,
+        })
+        call_model = type(self.env['liwan.telephony.call'])
+        original = call_model._liwan_by_linkedid
+        lookups = []
+
+        def racing(model, linkedid):
+            lookups.append(linkedid)
+            return model.browse() if len(lookups) == 1 else original(model, linkedid)
+
+        self.patch(call_model, '_liwan_by_linkedid', racing)
+        # The default envelope names extension 1001, which belongs to the main company, not the branch.
+        with mute_logger('odoo.sql_db'):
+            result = self.post_event(self.make_envelope('race-3', linkedid='1764050000.8', state='ended'))
+        self.assertEqual((result.status_code, result.json()), (200, {'applied': True, 'callId': winner.id}), result.text)
+        self.assertEqual(len(lookups), 2)
+        calls = self.call_of('1764050000.8')
+        self.assertEqual((calls, calls.company_id, calls.state), (winner, branch, 'ended'))
+
+    def test_the_last_events_of_a_call_apply_after_its_branch_is_archived(self):
+        """A branch can be archived while one of its calls is still open, and the agent then sends that call's end and
+        its recording. Odoo admits no archived company into a company context, so the call is found by its tenant-wide
+        key instead: the events apply to the branch's row and are answered once, rather than being refused on every
+        retry and left pending in the agent's queue.
+        """
+        branch = self.env['res.company'].create({'name': 'Archived branch', 'parent_id': self.company.id})
+        self.env['liwan.telephony.extension'].create({'number': '2002', 'company_id': branch.id})
+        self.post_event(self.make_envelope('archived-1', linkedid='1764050001.1', dialed_exten='2002'))
+        call = self.call_of('1764050001.1')
+        self.assertEqual((call.company_id, call.state), (branch, 'answered'))
+        branch.active = False
+        ended = self.post_event(self.make_envelope(
+            'archived-2', linkedid='1764050001.1', dialed_exten='2002', state='ended',
+            ended_at='2026-11-25T09:01:05.000000Z',
+        ))
+        self.assertEqual((ended.status_code, ended.json()), (200, {'applied': True, 'callId': call.id}), ended.text)
+        ready = self.post_event(self.make_envelope(
+            'archived-3', linkedid='1764050001.1', dialed_exten='2002', state='ended', recording='ready',
+        ))
+        self.assertEqual((ready.status_code, ready.json()), (200, {'applied': True, 'callId': call.id}), ready.text)
+        replay = self.post_event(self.make_envelope(
+            'archived-3', linkedid='1764050001.1', dialed_exten='2002', state='ended', recording='ready',
+        ))
+        self.assertEqual(replay.json(), {'applied': False, 'reason': 'already applied'})
+        calls = self.call_of('1764050001.1')
+        self.assertEqual(
+            (calls, calls.company_id, calls.state, calls.recording_state, calls.duration_seconds),
+            (call, branch, 'ended', 'available', 65),
+        )
+        receipts = self.env['liwan.telephony.event'].search([('linkedid', '=', '1764050001.1')])
+        self.assertEqual(
+            (sorted(receipts.mapped('event_id')), receipts.company_id),
+            (['archived-1', 'archived-2', 'archived-3'], branch),
+        )
 
 
 @tagged('post_install', '-at_install', 'liwan')

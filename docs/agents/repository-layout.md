@@ -82,7 +82,8 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
   search by phone, the tenant's customer settings (sharing between branches, phone country, party kinds, customer
   fields on stock `properties`), the CSV export and `/api/v1/customers`, opened by the feature keys its consumers
   register; it tells the web client so with the derived key `customers.enabled`. The directory is `/customers` in
-  `apps/web` (`modules/customers`), its settings `/settings/apps/customers`. Appointments, finance, customer messages and CRM call it;
+  `apps/web` (`modules/customers`), its settings `/settings/apps/customers`. Appointments, finance, customer messages,
+  CRM and telephony call it;
   `liwan.inbox.contact.partner_id` lives in `liwan_inbox`. Plan: `docs/superpowers/plans/2026-11-12-liwan-customers.md`.
 - `odoo-addons/liwan_products` (shared service, rank 3) is the only writer of a product's definition on
   `product.template` (`liwan_product`): name, type (goods or service), price, description, archive. It owns the
@@ -160,9 +161,10 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
   `docs/superpowers/plans/2026-11-14-liwan-sales.md`.
 - `odoo-addons/liwan_chat` (application, rank 4) owns member-private chat over the native `discuss.channel`:
   conversations, messages, reactions and the `/api/v1/chat` routes, `chat.enabled` and the `chat.*` capabilities.
-- `odoo-addons/liwan_telephony` (Telephony, `/api/v1/telephony`, rank 4) depends on the foundation `liwan_api`
-  and stock `phone_validation` (the one phone normaliser), and on no other application. It owns the call record
-  `liwan.telephony.call` (one row per Asterisk `linkedid` and company, `unique(linkedid, company_id)`; the state and
+- `odoo-addons/liwan_telephony` (Telephony, `/api/v1/telephony`, rank 4) depends on the foundation `liwan_api`,
+  the shared service `liwan_customers` (the customer behind a number: its link and its read gate) and stock
+  `phone_validation` (the one phone normaliser), and on no other application. It owns the call record
+  `liwan.telephony.call` (one row per Asterisk `linkedid` across the tenant, `unique(linkedid)`, because one pbx serves the tenant; the state and
   the recording state only move one way and a final value is final), extensions, lines and their numbers, the
   recording-listening audit, the machine event route `POST /api/v1/telephony/events` (`auth='telephony_events'`, HMAC
   signed, idempotent on `event_id`) with its event user and its `tools/route_gate_allowlist.json` entry, and the

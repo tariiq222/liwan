@@ -73,8 +73,9 @@ class LiwanTelephonyCase(LiwanApiCase):
     """The shared liwan_api fixture plus a telephony manager, a phone user, a customer, a line, extensions and a
     call.
 
-    ``manager`` holds the four telephony capabilities in the main company; ``phone_user`` holds ``telephony.use``
-    alone, so the own-calls rule is what decides what each of them sees.
+    ``manager`` holds the four telephony capabilities and ``customers.read`` in the main company; ``phone_user`` holds
+    ``telephony.use`` alone, so the own-calls rule is what decides what each of them sees, and no customer name is
+    readable without the customers capability.
     """
 
     @classmethod
@@ -90,9 +91,18 @@ class LiwanTelephonyCase(LiwanApiCase):
             name='Phone User', groups='liwan_core.group_employee',
         )
         service = cls.env['liwan.access.service']
-        service._liwan_replace_assignments(cls.manager, [{
-            'role_id': cls.env.ref('liwan_telephony.role_telephony_manager').id, 'company_id': cls.company.id,
-        }])
+        # Reading a customer's name needs the customers capability: the manager holds it beside the telephony role.
+        customers_reader = cls.env['liwan.access.role'].create({
+            'key': 'telephony_customers_reader', 'name_ar': 'قارئ العملاء', 'name_en': 'Customers reader',
+            'type': 'custom',
+            'permission_ids': [(6, 0, cls.env['liwan.access.permission'].search([
+                ('key', '=', 'customers.read'),
+            ]).ids)],
+        })
+        service._liwan_replace_assignments(cls.manager, [
+            {'role_id': cls.env.ref('liwan_telephony.role_telephony_manager').id, 'company_id': cls.company.id},
+            {'role_id': customers_reader.id, 'company_id': cls.company.id},
+        ])
         service._liwan_replace_assignments(cls.phone_user, [{
             'role_id': cls.env.ref('liwan_core.role_employee').id, 'company_id': cls.company.id,
         }])

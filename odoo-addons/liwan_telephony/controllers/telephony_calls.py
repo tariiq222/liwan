@@ -16,6 +16,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_customers.models.access_service import CUSTOMERS_READ
 from odoo.addons.liwan_telephony.controllers.telephony_recordings import can_listen
 from odoo.addons.liwan_telephony.models.feature_registry import EVENTS_FEATURE
 from odoo.addons.liwan_telephony.models.telephony_call import DIRECTIONS, STATES
@@ -80,17 +81,28 @@ class TelephonyCallsController(http.Controller):
     @http.route('/api/v1/telephony/lookup', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature(EVENTS_FEATURE, operation='read')
-    @requires_capability('telephony.use')
+    @requires_capability('telephony.use', CUSTOMERS_READ)
     def lookup(self, **_):
         """The caller card: the partner the number belongs to and the latest calls with it, newest first.
 
-        The number is read in the current company's country (Saudi Arabia when it names none), the way calls store
-        it; a number that cannot be normalized matches nothing and is refused.
+        The card is the customers application's surface as much as telephony's, so it needs ``telephony.use`` and
+        ``customers.read`` in the current company, and another application's picker grant (``_liwan_can_pick``) never
+        opens it: a caller without either capability there is refused 403 ``forbidden`` and reads no customer, no call
+        and no number. The capability gate above admits a grant held in a descendant branch, which is what lets an
+        application work across the companies it is granted in; the card serves the one company the session works in,
+        so both keys are checked again against ``env.company``. The number is read in the current company's country
+        (Saudi Arabia when it names none), the way calls store it; a number that cannot be normalized matches nothing
+        and is refused. The partner is named the way the customers application names a linked customer
+        (``_liwan_link_ref``), so one partner reads the same on the card and on the call.
         """
+        env = request.env
+        access = env['liwan.access.service']
+        for key in ('telephony.use', CUSTOMERS_READ):
+            if not access._liwan_has_capability(env.user, key, company=env.company):
+                raise ApiError(403, 'forbidden', f'{key} capability is required')
         number = _arg('number')
         if not number:
             raise ApiError(422, 'invalid', 'A number is required.', field='number')
-        env = request.env
         Call = env['liwan.telephony.call']
         normalized = Call._liwan_e164(number, env.company)
         if not normalized:
@@ -101,7 +113,7 @@ class TelephonyCallsController(http.Controller):
             'number': normalized,
             'partner': {
                 'id': partner.id,
-                'name': partner.display_name,
+                'name': partner.name,
                 'isCompany': partner.is_company,
                 'company': {'id': partner.company_id.id, 'name': partner.company_id.display_name}
                 if partner.company_id else None,

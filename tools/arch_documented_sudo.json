@@ -409,6 +409,11 @@
       "count": 1,
       "kind": "required",
       "reason": "liwan_telephony agent client: `self.env['ir.config_parameter'].sudo()` in `LiwanTelephonyAgent._liwan_config` reads `liwan.telephony.agent_url`, `liwan.telephony.events_key_root`, and `liwan.telephony.reverse_key`; `base/security/ir.model.access.csv` `access_ir_config_parameter_system` restricts `ir.config_parameter` read to `base.group_system` only, while authenticated telephony routes (`telephony.use`, `telephony.manage`, `telephony.recordings.listen`) hold no system group and no capability grants system parameters."
+    },
+    "odoo-addons/liwan_telephony/models/telephony_call.py": {
+      "count": 1,
+      "kind": "required",
+      "reason": "liwan_telephony call lookup of the events route: `self.sudo().search([('linkedid', '=', linkedid)], limit=1)` in `LiwanTelephonyCall._liwan_by_linkedid` finds a call by its tenant-wide key whatever company holds it. The global record rule `liwan_telephony_call_company_rule` (`[('company_id', '=', company_id)]`) admits one company context at a time, and Odoo's `Environment.company` raises AccessError for an archived company in `allowed_company_ids` because `res.users._get_company_ids` lists active companies only, so the events identity can enter no context that reaches the call of a branch archived while the call was open; its call-ended and recording-ready events would otherwise stay pending in the agent's queue forever. A call of an active company is handed back unelevated in that company; only a call of an archived company stays elevated."
     }
   }
 }
