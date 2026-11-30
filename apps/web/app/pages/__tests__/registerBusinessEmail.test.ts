@@ -98,6 +98,17 @@ describe('register page, free-mail refusal', () => {
     await state.complete()
     expect(state.step.value).toBe('preparing')
   })
+  it('does not reserve a taken address again after the visitor edits it to another taken one', async () => {
+    const state = mount(null, { ok: true })
+    state.signupId.value = 'signup-1'
+    state.step.value = 'verify'
+    state.verified.sms = true
+    state.verified.email = true
+    state.slugState.value = 'unavailable'
+    await state.complete()
+    // No completion request went out, so the page still shows the address step with the same refusal.
+    expect(state.step.value).toBe('verify')
+  })
   it('keeps both confirmations and returns to the address when someone took it first', async () => {
     const state = mount({ data: { code: 'slug_taken' } })
     state.signupId.value = 'signup-1'
@@ -109,7 +120,19 @@ describe('register page, free-mail refusal', () => {
     expect(state.slugState.value).toBe('unavailable')
     expect(state.errorKey.value).toBe('signup.errors.slugTaken')
     expect(state.verified.sms && state.verified.email).toBe(true)
+    // `complete` sends the address alone, so the details the codes were sent to stay as they are and are shown locked.
+    expect(state.detailsLocked.value).toBe(true)
     for (const locale of [ar, en]) expect(locale.signup.errors.slugTaken.length).toBeGreaterThan(20)
+    for (const locale of [ar, en]) expect(locale.signup.errors.detailsLocked.length).toBeGreaterThan(20)
+  })
+  it('leaves the details editable until both codes are confirmed', async () => {
+    const state = mount(null, { ok: true })
+    expect(state.detailsLocked.value).toBe(false)
+    state.signupId.value = 'signup-1'
+    state.verified.sms = true
+    expect(state.detailsLocked.value).toBe(false)
+    state.verified.email = true
+    expect(state.detailsLocked.value).toBe(true)
   })
   it('suggests an address from the company name until the visitor types their own', async () => {
     const state = mount(null, { result: 'available' })

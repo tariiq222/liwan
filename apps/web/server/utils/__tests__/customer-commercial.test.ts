@@ -420,16 +420,16 @@ describe('payment return relay', () => {
 })
 
 describe('issueCsrfCookie', () => {
-  it('sets the double-submit cookie on a browser-side GET when none exists and answers 204', () => {
+  it('sets the double-submit cookie on a browser-side GET when none exists and answers the same token', () => {
     setup({ cookies: { liwan_csrf: '' } })
-    expect(issueCsrfCookie({} as never)).toBeNull()
-    expect(setCookie).toHaveBeenCalledWith(expect.anything(), 'liwan_csrf', expect.stringMatching(/^[0-9a-f]{48}$/), expect.objectContaining({ httpOnly: false, sameSite: 'strict' }))
-    expect(setResponseStatus).toHaveBeenCalledWith(expect.anything(), 204)
+    const { token } = issueCsrfCookie({} as never)
+    expect(token).toMatch(/^[0-9a-f]{48}$/)
+    expect(setCookie).toHaveBeenCalledWith(expect.anything(), 'liwan_csrf', token, expect.objectContaining({ httpOnly: false, sameSite: 'strict' }))
     expect(setResponseHeader).toHaveBeenCalledWith(expect.anything(), 'Cache-Control', 'no-store')
   })
-  it('keeps an existing cookie and answers 404 when subscriptions are off', () => {
+  it('keeps an existing cookie, answering its token, and answers 404 when subscriptions are off', () => {
     setup()
-    issueCsrfCookie({} as never)
+    expect(issueCsrfCookie({} as never)).toEqual({ token: CSRF })
     expect(setCookie).not.toHaveBeenCalled()
     setup({ cfg: { customerCommercialEnabled: false } })
     expect(() => issueCsrfCookie({} as never)).toThrow()

@@ -11,10 +11,17 @@ const statusTo = computed(() => ({ path: '/subscription/status', query: { order:
 // Read-only: opening this page never creates an order, an attempt or a form session. Only "Continue" does.
 const { data: loaded, error, pending, refresh } = await useAsyncData(() => `subscription:pay:${orderId.value}`, async () => {
   const order = await api.order(orderId.value).catch((cause: any) => { if ((cause?.statusCode ?? cause?.status) === 404) return null; throw cause })
-  const invoices = order && can('billing.read') ? await api.invoices().then(list => list.items, () => []) : []
-  // Only the state is read: it says whether this is the trial checkout. A failed read never blocks the payment.
-  const subscription = order ? await api.subscription().catch(() => null) : null
-  return { order, invoice: invoices.find(item => item.order_id === orderId.value && item.status === 'issued') ?? null, subscriptionState: subscription?.state ?? null }
+  // Only an order that can still be paid needs the amount and the trial note. Any other order leaves for its status
+  // page, which reads what it needs itself: a failed read here must not hold that redirect on an error never shown.
+  if (!order || orderOutcome(order) !== 'awaiting_payment') return { order, invoice: null, subscriptionState: null }
+  // The amount, the period and the trial note come from these two reads: a failed one shows the page's error with
+  // a retry instead of a payment for a guess. The order itself was readable, so a refusal here (403, 404) is not
+  // "this page is forbidden" or "not found": it is raised without its status and the page offers the reload.
+  const detail = <T>(read: Promise<T>) => read.catch((cause: unknown) => { throw new Error('subscription_pay_details_unavailable', { cause }) })
+  const invoices = can('billing.read') ? (await detail(api.invoices())).items : []
+  // Only the state is read: it says whether this is the trial checkout.
+  const subscription = await detail(api.subscription())
+  return { order, invoice: invoices.find(item => item.order_id === orderId.value && item.status === 'issued') ?? null, subscriptionState: subscription.state ?? null }
 }, { immediate: allowed.value, watch: [orderId] })
 const order = computed(() => loaded.value?.order ?? null)
 const invoice = computed(() => loaded.value?.invoice ?? null)

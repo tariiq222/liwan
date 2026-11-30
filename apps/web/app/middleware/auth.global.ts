@@ -17,24 +17,43 @@ export default defineNuxtRouteMiddleware(async (to) => {
     }
     throw createError({ statusCode: 502, statusMessage: $i18n.t('errors.serverUnreachable'), fatal: true })
   }
+  // No identity carries no settled trial check. This runs before the guest pages return, so the sign-in page a
+  // signed-out or expired session lands on opens the check again for whoever signs in next.
+  if (!me.value) useTrialActivationChecked().value = null
   if (to.meta?.access === 'guest') {
     if (me.value) return navigateTo('/')
     return
   }
-  if (!me.value) useState<number | null>('trial-activation-checked', () => null).value = null
   if (!me.value && isTenantSuspendedError(error.value)) return navigateTo({ path: '/login', query: { reason: 'tenant_suspended' } })
   if (!me.value) return navigateTo({ path: '/login', query: to.fullPath === '/' ? {} : { next: to.fullPath } })
   if (to.path !== '/subscription/activate' && !me.value.mobile_required &&
       me.value.commercial?.mode === 'saas' && useRuntimeConfig().public.customerCommercialEnabled &&
       useCustomerCapabilities().can('subscription.manage')) {
-    const checked = useState<number | null>('trial-activation-checked', () => null)
+    const checked = useTrialActivationChecked()
     if (checked.value !== me.value.id) {
       const identity = me.value.id
-      const status = await useSubscriptionApi().trialActivation().catch(() => null)
-      if (status?.state === 'waiting' || status?.state === 'applying' || status?.state === 'failed') {
-        return navigateTo('/subscription/activate', { replace: true })
+      // A workspace the vendor onboarded has no commercial customer record, so `trial/activation` answers 404 for it:
+      // that is nothing to activate, not a failure, and must not send the founder there on every new session.
+      const notFound = (cause: unknown) => ((cause as { statusCode?: number } | null)?.statusCode ?? (cause as { status?: number } | null)?.status) === 404
+      const status = await useSubscriptionApi().trialActivation().catch((cause: unknown) => (notFound(cause) ? { state: 'not_required' as const } : null))
+      // Any other failure (the control plane is down, or answers 503 `commercial_unavailable`) is not a state: sending
+      // the founder to the activation page there would fire a POST `trial/activation` on a guess. The navigation goes
+      // through and the identity stays unchecked, so every navigation asks again until an answer settles it.
+      const state = status?.state ?? null
+      // `next` keeps the deep link: the activation page returns there, so a founder who was already activated does not
+      // land on the home page after one slow read.
+      if (state === 'waiting' || state === 'applying' || state === 'failed') {
+        return navigateTo({ path: '/subscription/activate', query: { next: to.fullPath } }, { replace: true })
       }
-      if (status) checked.value = identity
+      if (state === 'ready' || state === 'not_required') checked.value = identity
+      // A trial that became ready while the founder was away (the tab closed during activation) opens the setup wizard
+      // only for the home page, the one entry the founder did not choose. Any other target — a deep link, an unknown
+      // path, a page the identity may not open — opens as it is, its own page, 404 or 403: never bounced to `/setup`
+      // or to a fallback app.
+      if (state === 'ready' && to.path === '/') {
+        const target = await useTrialReadyDestination()(me.value, to.fullPath)
+        if (target !== to.fullPath) return navigateTo(target, { replace: true })
+      }
     }
   }
   const fallback = appRootFallback(me.value, to.path)

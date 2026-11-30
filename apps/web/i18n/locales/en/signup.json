@@ -46,6 +46,7 @@
       "offerChanged": "The trial offer changed. Review the apps and price before starting signup again.",
       "slugInvalid": "Use lowercase letters, digits and single hyphens, 3 to 30 characters.",
       "slugTaken": "Someone just took this address. Pick another one; your confirmations are kept.",
+      "detailsLocked": "Your name, email and mobile are fixed once both codes are confirmed. Change only the workspace address.",
       "verificationIncomplete": "Confirm both the mobile code and the email code first."
     },
     "humanCheck": "Security check",

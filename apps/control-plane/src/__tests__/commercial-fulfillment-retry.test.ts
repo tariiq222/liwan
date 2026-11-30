@@ -6,6 +6,15 @@ import { failEnqueueTerminally, failFulfillment, failFulfillmentOn, processFulfi
 import { recoverPaidFulfillment } from '../commercial/paid-fulfillment-recovery.js'
 import { completeOutbox, deferOutbox, failOutbox } from '../commercial/outbox.js'
 import { attention } from '../commercial/attention.js'
+import { SimulatorAdapter } from '../commercial/payment-simulator.js'
+import { processRefundOutbox } from '../commercial/settlements.js'
+import { onboardSharedTenant } from '../shared/onboarding.js'
+
+// The real onboarding runs in every test; one test below replaces it for its own enrollment request.
+vi.mock('../shared/onboarding.js', async original => {
+  const actual = await original<typeof import('../shared/onboarding.js')>()
+  return { ...actual, onboardSharedTenant: vi.fn(actual.onboardSharedTenant) }
+})
 
 const suite = url ? describe : describe.skip
 suite('fulfillment enqueue retry on scratch PostgreSQL', () => {
@@ -132,6 +141,66 @@ suite('fulfillment enqueue retry on scratch PostgreSQL', () => {
     expect(await row(s.order)).toMatchObject({ status: 'failed' })
     expect(await orderState(s.order)).toBe('queued')
     expect(await notes(s.order)).toHaveLength(0)
+  })
+
+  // Onboarding refuses this order's enrollment request with a taken slug; every other order reaches the real onboarding.
+  async function runWithTakenSlug(customer: string) {
+    const request = randomUUID()
+    await pool.query('UPDATE customers SET enrollment_request_id=$2 WHERE id=$1', [customer, request])
+    const actual = vi.mocked(onboardSharedTenant).getMockImplementation()!
+    vi.mocked(onboardSharedTenant).mockImplementation(async (...args) => {
+      if ((args[3] as { request_id: string }).request_id === request) throw Error('workspace_slug_unavailable')
+      return actual(...args)
+    })
+    try { return await run() } finally { vi.mocked(onboardSharedTenant).mockImplementation(actual) }
+  }
+  const retryRows = async (order: string) => (await pool.query("SELECT 1 FROM commercial_outbox WHERE aggregate_id=$1 AND dedupe_key LIKE 'retry:%'", [order])).rowCount
+
+  it('refunds a paid order whose workspace slug is taken exactly once, with no retry', async () => {
+    const s = await seed()
+    // The order was paid by a real payment held inside the simulator, so the refund worker can look it up and return it.
+    const attempt = randomUUID(), adapter = new SimulatorAdapter()
+    const invoice = (await pool.query('SELECT id,total_minor FROM invoices WHERE order_id=$1', [s.order])).rows[0]
+    const total = Number(invoice.total_minor)
+    const created = await adapter.createAttempt({ attempt_id: attempt, order_id: s.order, amount: { minor: total, currency: 'SAR', exponent: 2 },
+      description: 'x', success_url: '', back_url: '', callback_url: '' })
+    adapter.settle(created.provider_ref)
+    await pool.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,provider_ref,amount_minor,currency,exponent,status,succeeded_at,kind)
+      VALUES($1,$2,$3,'simulator','simulator',$4,$5,'SAR',2,'succeeded',now(),'hosted_invoice')`, [attempt, s.order, invoice.id, created.provider_ref, total])
+    await pool.query('UPDATE orders SET paid_attempt_id=$2 WHERE id=$1', [s.order, attempt])
+    const paymentId = created.provider_ref.replace('sim_inv_', 'sim_pay_')
+    const refund = vi.spyOn(adapter, 'refund')
+
+    expect(await runWithTakenSlug(s.customer)).toContainEqual({ order_id: s.order, reason: 'workspace_slug_unavailable' })
+    expect(await orderState(s.order)).toBe('failed')
+    expect(await row(s.order)).toMatchObject({ status: 'failed', attempts: 0 })
+    // Recovery and the refund worker each run twice: the second pass of either must find nothing left to do.
+    for (let pass = 0; pass < 2; pass++) {
+      await recoverPaidFulfillment(pool, new Date(Date.now() + 120 * 60_000))
+      await pool.query("UPDATE commercial_outbox SET next_attempt_at=now() WHERE aggregate_id=$1 AND kind='reconcile.refund'", [s.order])
+      await processRefundOutbox(pool, adapter)
+    }
+    expect(await retryRows(s.order)).toBe(0)
+    expect((await pool.query('SELECT fulfillment_state,cancelled,payment_state FROM orders WHERE id=$1', [s.order])).rows[0])
+      .toEqual({ fulfillment_state: 'failed', cancelled: true, payment_state: 'refunded' })
+    expect((await pool.query("SELECT status FROM commercial_outbox WHERE aggregate_id=$1 AND kind='reconcile.refund'", [s.order])).rows).toEqual([{ status: 'done' }])
+    expect(refund.mock.calls.filter(([payment]) => payment === paymentId)).toHaveLength(1)
+    // The provider's own cumulative figure: the payment was returned whole, once.
+    expect(await adapter.lookupAttempt(created.provider_ref)).toMatchObject({ status: 'refunded', refunded: { minor: total } })
+    expect((await pool.query(`SELECT a.status,a.amount_minor::int AS amount_minor,a.refund_reference FROM invoice_adjustments a
+      WHERE a.invoice_id=$1 AND a.kind='credit_note'`, [invoice.id])).rows).toEqual([{ status: 'refunded', amount_minor: total, refund_reference: paymentId }])
+  })
+
+  it('leaves a first trial whose workspace slug is taken stalled for the vendor, with no retry', async () => {
+    const s = await seed({ payment: 'not_required', invoice: false })
+    const stalled = async () => (await attention(pool, false)).counts.stalled
+    const stalledBefore = await stalled()
+    expect(await runWithTakenSlug(s.customer)).toContainEqual({ order_id: s.order, reason: 'workspace_slug_unavailable' })
+    // Well past every backoff step: a retryable failure would have been queued again by now.
+    await recoverPaidFulfillment(pool, new Date(Date.now() + 120 * 60_000))
+    expect(await retryRows(s.order)).toBe(0)
+    expect((await pool.query('SELECT fulfillment_state,cancelled FROM orders WHERE id=$1', [s.order])).rows[0]).toEqual({ fulfillment_state: 'failed', cancelled: false })
+    expect(await stalled()).toBe(stalledBefore + 1)
   })
 
   it('sends a stale target to needs_intervention without a credit note', async () => {

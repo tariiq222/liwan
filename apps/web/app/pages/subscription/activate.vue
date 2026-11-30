@@ -1,15 +1,20 @@
 <script setup lang="ts">
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
-import { canReachPath } from '@/utils/accessPolicy'
-import { SETUP_PATH, canUseSetup } from '@/composables/setup/setupSteps'
+import { trialActivationReturnPath } from '@/utils/subscription'
 
 definePageMeta({ layout: false, middleware: 'customer-commercial' })
 const { t } = useI18n()
 const api = useSubscriptionApi()
 const router = useRouter()
+const route = useRoute()
 const { me, refresh } = useMe()
 const { can } = useCustomerCapabilities()
-const checked = useState<number | null>('trial-activation-checked', () => null)
+const checked = useTrialActivationChecked()
+// The guard that sent a founder here records where they were going: every exit returns there instead of the home page.
+// Only a page of this workspace is followed, so a crafted link cannot bounce the browser off it.
+const deepLink = computed(() => trialActivationReturnPath(route.query.next))
+// A workspace that just became ready follows the readiness rule the route guard applies too.
+const readyDestination = useTrialReadyDestination()
 const POLL_LIMIT_MS = 5 * 60 * 1000
 let deadline = 0
 const busy = ref(false)
@@ -40,12 +45,12 @@ async function openTrial(start: boolean) {
       if (disposed) return
       const identity = me.value
       if (identity) checked.value = identity.id
-      // A workspace that just became ready starts its setup once; the guard sends the founder here only while the
-      // trial is pending, applying or failed, so this redirect cannot loop.
-      const target = status.state === 'ready' && identity
-        ? (canUseSetup(identity) ? SETUP_PATH : ['/inbox', '/crm'].find(path => canReachPath(identity, path)) ?? '/')
-        : '/'
+      // The guard sends the founder here only while the trial is pending, applying or failed, so this redirect cannot loop.
+      const target = status.state === 'ready' && identity ? await readyDestination(identity, route.query.next) : deepLink.value
+      // The destination read is awaited: leave only if the page is still open and the same user is still signed in.
+      if (disposed || (identity && me.value?.id !== identity.id)) return
       await router.replace(target)
+      if (disposed) return
     }
   } catch {
     if (disposed) return
@@ -58,7 +63,7 @@ async function openTrial(start: boolean) {
 
 async function continueWithoutTrial() {
   if (me.value) checked.value = me.value.id
-  await router.replace('/')
+  await router.replace(deepLink.value)
 }
 
 onMounted(() => { void openTrial(true) })

@@ -13,6 +13,10 @@ export function signupOfferTotals(offer: SignupOffer, selectedApps: readonly Sig
 }
 
 import { humanizeId } from '@liwan/ui/app/utils/humanizeId'
+import { safeSameAppPath } from '@liwan/ui/app/utils/safeReturnTo'
+import type { SetupProgress } from '@liwan/contracts'
+import { canReachPath, type AccessIdentity } from './accessPolicy'
+import { SETUP_PATH, canUseSetup, setupIsOpen } from '../composables/setup/setupSteps'
 import { statusBadgeEntry, type StatusBadgeEntry } from '@liwan/ui/app/utils/statusBadge'
 
 export type { SubscriptionDisplayState }
@@ -237,12 +241,11 @@ export function sanitizeBody<T extends Record<string, unknown>>(body: T): T {
  */
 /**
  * The double-submit token for a mutation. When the page's first read ran during SSR its Set-Cookie never
- * reached the browser, so a missing cookie is requested once over the browser before the request is sent.
+ * reached the browser, so a missing token is requested over the browser before the request is sent, and the
+ * token that request answers is the one used.
  */
-export async function csrfTokenFor(current: string | null | undefined, fetchCookie: () => Promise<void>, read: () => string | null | undefined): Promise<string | null> {
-  if (current) return current
-  await fetchCookie()
-  return read() ?? null
+export async function csrfTokenFor(current: string | null | undefined, issue: () => Promise<string | null | undefined>): Promise<string | null> {
+  return current || (await issue()) || null
 }
 
 export type KeyStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
@@ -253,6 +256,63 @@ export function idempotencyKey(store: KeyStore | null, action: string, make: () 
   const fresh = make()
   store?.setItem(name, fresh)
   return fresh
+}
+/** The session cookie that holds the settled trial-activation check: `{ value }` is what `useCookie` exposes. */
+export type TrialActivationCookie = { value: string | null }
+/** The user id whose trial-activation check this browser session settled; null when the check is still open (or the
+ *  stored value is not a user id). */
+export function trialActivationCheck(cookie: TrialActivationCookie | null): number | null {
+  const identity = Number(cookie?.value ?? Number.NaN)
+  return Number.isSafeInteger(identity) && identity > 0 ? identity : null
+}
+/** Settles the check for one identity; null opens it again (a signed-out visitor carries no settled check). */
+export function rememberTrialActivationCheck(cookie: TrialActivationCookie | null, identity: number | null) {
+  if (cookie) cookie.value = identity === null ? null : String(identity)
+}
+const TRIAL_ACTIVATION_PATH = '/subscription/activate'
+/** Only resolves `.` and `..` segments; its host is never used. */
+const RETURN_PATH_BASE = 'http://liwan.local'
+/** The page of this workspace `next` names, or null when it names none (a missing value, another origin, the
+ *  activation page). The path is judged as the browser will read it, decoded and with its `.` and `..` segments
+ *  resolved: an encoded separator (`/%2F%2Fhost`, `/%5Chost`) is refused like the plain one, and the activation page
+ *  is refused however its path is spelled (`/subscription/./activate`). The home page is a page like any other. */
+function trialActivationDeepLink(next: unknown): string | null {
+  const blocked = [TRIAL_ACTIVATION_PATH]
+  const path = safeSameAppPath(next, blocked)
+  if (!path) return null
+  try {
+    const decoded = decodeURIComponent(path.split(/[?#]/, 1)[0] ?? '')
+    if (decoded.includes('//') || !safeSameAppPath(decoded, blocked)) return null
+    return safeSameAppPath(new URL(decoded, RETURN_PATH_BASE).pathname, blocked) ? path : null
+  } catch { return null }
+}
+/** Where the trial activation page returns: the `next` the route guard recorded, or the home page when it names no
+ *  page of this workspace. */
+export function trialActivationReturnPath(next: unknown): string {
+  return trialActivationDeepLink(next) ?? '/'
+}
+/** The applications a founder whose trial is ready opens first, in this order, when no deep link applies: `/inbox`, then
+ *  `/crm`, else the home page `/` when the identity may open neither. */
+const TRIAL_FIRST_APPS = ['/inbox', '/crm']
+/** What the readiness rule reads from the running app: the setup wizard's progress, and whether a path is a page. */
+export type TrialReadyReads = {
+  setupProgress: () => Promise<SetupProgress | undefined>
+  routeExists: (path: string) => boolean
+}
+/** A `next` that names the home page: no page of its own was chosen, so the entry is the home one. */
+const isHomeEntry = (path: string) => (path.split(/[?#]/, 1)[0] ?? '') === '/'
+/** Where a founder goes once their trial workspace is ready; the route guard and the activation page share this one
+ *  rule. A deep link (`next`) the identity may open wins, a founder who chose that page keeps it; the setup wizard
+ *  takes only the home entry, `next` naming no page or naming `/`. Only a missing or refused deep link checks the
+ *  fallback apps `/inbox` then `/crm`, and the home page `/` when the identity may open neither. A failed setup
+ *  progress read counts as no open wizard, so it never holds the founder. */
+export async function trialReadyDestination(identity: NonNullable<AccessIdentity>, next: unknown, reads: TrialReadyReads): Promise<string> {
+  const deepLink = trialActivationDeepLink(next)
+  const reachable = deepLink && reads.routeExists(deepLink) && canReachPath(identity, deepLink) ? deepLink : null
+  if (reachable && !isHomeEntry(reachable)) return reachable
+  if (canUseSetup(identity) && setupIsOpen(await reads.setupProgress().catch(() => undefined))) return SETUP_PATH
+  if (reachable) return reachable
+  return TRIAL_FIRST_APPS.find(path => canReachPath(identity, path)) ?? '/'
 }
 export function forgetIdempotencyKey(store: KeyStore | null, action: string) { store?.removeItem(`liwan:idem:${action}`) }
 
