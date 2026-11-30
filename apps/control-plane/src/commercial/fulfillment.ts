@@ -7,6 +7,7 @@ import { e164MobileSchema, nextOrderState, riyadhDate, type EffectReceipt } from
 import { activateBranches, archiveBranches, listBranches } from './branches.js'
 import { claimOutbox, completeOutbox, deferOutbox, failOutbox, releaseOutbox, type OutboxRow } from './outbox.js'
 import { scheduleFulfillmentRecovery } from './paid-fulfillment-recovery.js'
+import { UNRETRYABLE_ENQUEUE_REFUSALS } from './fulfillment-codes.js'
 import { recoverableTrialPredecessors } from '../shared/commercial-recovery.js'
 import { enqueueReconfigureJob } from '../shared/job-store.js'
 import type { Config } from '../config.js'
@@ -70,7 +71,7 @@ export type SubscriptionReceipt = EffectReceipt & { database?: string; modules_i
 /** Needs a human to read Odoo back: no credit note, the operator settles the money. */
 const INTERVENTION_CODES = ['stale_target', 'observed_mismatch', 'provision_needs_intervention']
 /** Retrying cannot change the outcome: the order fails and a credit note is recorded. */
-const PERMANENT_CODES = ['renewal_missing', 'order_not_found', 'enrollment_base_catalog_missing', 'enrollment_link_conflict', 'idempotency_conflict', 'shared_replay_forbidden']
+const PERMANENT_CODES = [...UNRETRYABLE_ENQUEUE_REFUSALS, 'order_not_found']
 /** 1 minute doubling to a 60 minute cap: about four hours before a transient error becomes permanent. */
 export const FULFILLMENT_MAX_ATTEMPTS = 10
 

@@ -2,7 +2,8 @@ import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { SetupProgressSchema, type SetupProgressChange } from '@liwan/contracts'
 
-const ROUTE = '/api/v1/setup/progress'
+/** The wizard's progress route; the trial readiness rule reads it too (`useTrialReadyDestination`). */
+export const SETUP_PROGRESS_ROUTE = '/api/v1/setup/progress'
 /** The wizard belongs to the working company; each company keeps its own cache entry. */
 export const setupProgressKey = (companyId: number | undefined) => ['setup', 'progress', { companyId }] as const
 
@@ -13,7 +14,7 @@ export function useSetupProgress(enabled: MaybeRefOrGetter<boolean> = true) {
   return useQuery({
     queryKey: computed(() => setupProgressKey(me.value?.company?.id)),
     enabled: computed(() => toValue(enabled) && !!me.value),
-    queryFn: ({ signal }) => $api(ROUTE, { schema: SetupProgressSchema, signal }),
+    queryFn: ({ signal }) => $api(SETUP_PROGRESS_ROUTE, { schema: SetupProgressSchema, signal }),
     retry: false,
   })
 }
@@ -25,7 +26,7 @@ export function useChangeSetupProgress() {
   const queryClient = useQueryClient()
   return useMutation({
     gcTime: 0,
-    mutationFn: (change: SetupProgressChange) => $api(ROUTE, { method: 'PUT', body: change, schema: SetupProgressSchema }),
+    mutationFn: (change: SetupProgressChange) => $api(SETUP_PROGRESS_ROUTE, { method: 'PUT', body: change, schema: SetupProgressSchema }),
     onSuccess: progress => queryClient.setQueryData(setupProgressKey(me.value?.company?.id), progress),
   })
 }

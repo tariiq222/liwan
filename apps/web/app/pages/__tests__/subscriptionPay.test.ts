@@ -7,6 +7,7 @@ import * as Vue from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as cardPayment from '../../utils/cardPayment'
 import * as subscriptionUtils from '../../utils/subscription'
+import { errorStateKind } from '@liwan/ui/app/utils/errorState'
 
 // The pay page's own script runs here with a mocked API and the Nuxt auto-imports stood in for, and its template is rendered with
 // plain stand-ins for the components. This tests the page's state machine, not the source text.
@@ -28,13 +29,13 @@ const scopes: Vue.EffectScope[] = []
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.useRealTimers() })
 
-type Options = { capabilities?: string[]; rootCompany?: boolean; order?: Record<string, unknown> | null; hydrated?: boolean; subscriptionState?: string }
+type Options = { capabilities?: string[]; rootCompany?: boolean; order?: Record<string, unknown> | null; hydrated?: boolean; subscriptionState?: string; invoicesFail?: boolean; subscriptionFail?: boolean; failStatus?: number }
 async function mountPage(options: Options = {}) {
   const current = { order: options.order === undefined ? { ...unpaid } : options.order }
   const api = {
     order: vi.fn(async () => { if (!current.order) throw Object.assign(new Error('missing'), { statusCode: 404 }); return { ...current.order } }),
-    invoices: vi.fn(async () => ({ items: [invoice], total: 1 })),
-    subscription: vi.fn(async () => ({ state: options.subscriptionState ?? 'active' })),
+    invoices: vi.fn(async () => { if (options.invoicesFail) throw Object.assign(new Error('offline'), { statusCode: options.failStatus ?? 503 }); return { items: [invoice], total: 1 } }),
+    subscription: vi.fn(async () => { if (options.subscriptionFail) throw Object.assign(new Error('offline'), { statusCode: options.failStatus ?? 503 }); return { state: options.subscriptionState ?? 'active' } }),
     startCardPayment: vi.fn(async (_order: string, _saveCard: boolean) => session),
   }
   const capabilities = options.capabilities ?? ['subscription.read', 'subscription.manage', 'billing.read']
@@ -99,6 +100,51 @@ describe('the pay page opened', () => {
   it('an order that is already paid goes to its status page', async () => {
     const page = await mountPage({ order: { ...unpaid, payment_state: 'paid', fulfillment_state: 'queued' } })
     expect(page.navigateTo).toHaveBeenCalledWith({ path: '/subscription/status', query: { order: 'order-1' } }, { replace: true })
+  })
+  it('a settled order leaves for its status page without reading the amount or the trial state, even when those reads fail', async () => {
+    const page = await mountPage({ order: { ...unpaid, payment_state: 'paid', fulfillment_state: 'queued' }, invoicesFail: true, subscriptionFail: true })
+    expect(page.api.invoices).not.toHaveBeenCalled()
+    expect(page.api.subscription).not.toHaveBeenCalled()
+    expect(page.state.error.value).toBeNull()
+    expect(page.navigateTo).toHaveBeenCalledWith({ path: '/subscription/status', query: { order: 'order-1' } }, { replace: true })
+  })
+  it('a cancelled order shows its cancelled state without those reads', async () => {
+    const page = await mountPage({ order: { ...unpaid, cancelled: true }, invoicesFail: true, subscriptionFail: true })
+    expect(page.api.invoices).not.toHaveBeenCalled()
+    expect(page.api.subscription).not.toHaveBeenCalled()
+    expect(await page.html()).toContain('data-testid="pay-cancelled"')
+  })
+  it('a failed invoice read shows the page error and offers no payment', async () => {
+    const page = await mountPage({ invoicesFail: true })
+    expect(page.state.error.value).toBeTruthy()
+    const html = await page.html()
+    expect(html).toContain('LOADING')
+    expect(html).not.toContain('pay-continue')
+  })
+  it('a failed subscription read shows the page error instead of guessing the trial state', async () => {
+    const page = await mountPage({ subscriptionFail: true })
+    expect(page.state.error.value).toBeTruthy()
+    const html = await page.html()
+    expect(html).toContain('LOADING')
+    expect(html).not.toContain('pay-continue')
+  })
+  // The shared page state has no retry for a 403 or a 404; a refused detail read must not land there.
+  it.each([['invoicesFail', 403], ['invoicesFail', 404], ['subscriptionFail', 403], ['subscriptionFail', 404]] as const)('%s with %i keeps payment blocked and offers the reload', async (read, failStatus) => {
+    const page = await mountPage({ [read]: true, failStatus })
+    expect(errorStateKind(page.state.error.value)).toBe('generic')
+    expect(await page.html()).not.toContain('pay-continue')
+    // The reload reads again, and a recovered read opens the payment.
+    if (read === 'invoicesFail') page.api.invoices.mockImplementation(async () => ({ items: [invoice], total: 1 }))
+    else page.api.subscription.mockImplementation(async () => ({ state: 'active' }))
+    await page.state.refresh()
+    expect(page.state.error.value).toBeNull()
+    expect(await page.html()).toContain('pay-continue')
+  })
+  it('a forbidden order itself stays the forbidden state', async () => {
+    const page = await mountPage()
+    page.api.order.mockRejectedValueOnce(Object.assign(new Error('forbidden'), { statusCode: 403 }))
+    await page.state.refresh()
+    expect(errorStateKind(page.state.error.value)).toBe('forbidden')
   })
   it('an unknown order says so and offers no form', async () => {
     const page = await mountPage({ order: null })

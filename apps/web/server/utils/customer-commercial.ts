@@ -139,18 +139,24 @@ export function assertCustomerMutationOrigin(event: H3Event, config: CustomerCon
   if (!csrfMatches(getHeader(event, CSRF_HEADER), getCookie(event, CSRF_COOKIE))) fail(403, 'csrf_failed', 'CSRF token rejected')
 }
 
-export function ensureCsrfCookie(event: H3Event): void {
-  if (getCookie(event, CSRF_COOKIE)) return
-  setCookie(event, CSRF_COOKIE, randomBytes(24).toString('hex'), { sameSite: 'strict', secure: getRequestURL(event).protocol === 'https:', httpOnly: false, path: '/' })
+/** The double-submit token of this browser: the cookie it already holds, or a new one set on this response. */
+export function ensureCsrfCookie(event: H3Event): string {
+  const held = getCookie(event, CSRF_COOKIE)
+  if (held) return held
+  const token = randomBytes(24).toString('hex')
+  setCookie(event, CSRF_COOKIE, token, { sameSite: 'strict', secure: getRequestURL(event).protocol === 'https:', httpOnly: false, path: '/' })
+  return token
 }
 
-/** Browser-side token issue: a first read during SSR cannot deliver its Set-Cookie, so the page asks for it before its first mutation. */
-export function issueCsrfCookie(event: H3Event): null {
+/**
+ * Browser-side token issue: a first read during SSR cannot deliver its Set-Cookie, so the page asks for it before its
+ * first mutation. The answer carries the token the cookie holds, because the page's cookie reader learns of a cookie a
+ * response set only on a later task: the mutation that asked sends the answered token, not a value read too early.
+ */
+export function issueCsrfCookie(event: H3Event): { token: string } {
   if (!customerCommercialEnabled(useRuntimeConfig(event) as CustomerConfig)) fail(404, 'not_found', 'Not found')
-  ensureCsrfCookie(event)
   setResponseHeader(event, 'Cache-Control', 'no-store')
-  setResponseStatus(event, 204)
-  return null
+  return { token: ensureCsrfCookie(event) }
 }
 
 const WINDOW_MS = 60_000

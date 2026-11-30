@@ -328,6 +328,10 @@ async function run(action: string, execute: () => Promise<void>) {
   }
 }
 
+// Both codes were sent to the details the signup already holds, so after a taken address only the workspace address
+// is still open: editing a name or an address here would be dropped by `complete`, which sends the address alone.
+const detailsLocked = computed(() => !!signupId.value && verified.sms && verified.email)
+
 async function submitDetails() {
   // Back from the verification screen after a taken address: the codes are already confirmed, so only the address is reserved again.
   if (signupId.value && verified.sms && verified.email) { await complete(); return }
@@ -402,6 +406,9 @@ async function verifyCode(channel: Channel) {
 async function complete() {
   const id = signupId.value
   if (!id || !verified.sms || !verified.email) return
+  // The same refusal as the details step: an address the check already says is taken is answered here instead of
+  // spending the reservation on a round trip that ends in `slug_taken` again.
+  if (slugState.value === 'unavailable') return
   try {
     await run('complete', async () => {
       // After `slug_taken` the visitor picked another address on the details step; it goes with the completion.
@@ -453,7 +460,7 @@ const headingKey = computed(() => step.value === 'preparing' ? `signup.headings.
           </p>
           <div v-for="app in offer.apps" :key="app.id" class="rounded-inner border border-default p-3" :data-testid="`optional-app-${app.id}`">
             <UCheckbox
-              :model-value="selectedApps.includes(app.id)" :disabled="!hydrated || !!pending"
+              :model-value="selectedApps.includes(app.id)" :disabled="!hydrated || !!pending || detailsLocked"
               :label="appName(app)" @update:model-value="chooseApp(app.id, $event)"
             />
             <p v-if="te(`signup.offer.apps.${app.id}.description`)" class="mt-1 text-sm text-muted">{{ t(`signup.offer.apps.${app.id}.description`) }}</p>
@@ -477,16 +484,16 @@ const headingKey = computed(() => step.value === 'preparing' ? `signup.headings.
         <p v-else-if="offerLoading" role="status" class="text-sm text-muted">{{ t('signup.offer.loading') }}</p>
         <UButton v-if="!offerLoading && (!offer || !legal)" type="button" variant="outline" :label="t('signup.offer.retry')" @click="loadRegistration" />
         <UFormField name="company_name" :label="t('signup.companyName')" required>
-          <UInput v-model="details.company_name" autocomplete="organization" class="w-full" :disabled="!!pending" />
+          <UInput v-model="details.company_name" autocomplete="organization" class="w-full" :disabled="!!pending || detailsLocked" />
         </UFormField>
         <UFormField name="admin_name" :label="t('signup.adminName')" required>
-          <UInput v-model="details.admin_name" autocomplete="name" class="w-full" :disabled="!!pending" />
+          <UInput v-model="details.admin_name" autocomplete="name" class="w-full" :disabled="!!pending || detailsLocked" />
         </UFormField>
         <UFormField name="email" :label="t('signup.email')" :error="emailErrorKey ? t(emailErrorKey) : undefined" required>
-          <UInput v-model="details.email" type="email" autocomplete="email" dir="ltr" class="w-full text-start" :disabled="!!pending" />
+          <UInput v-model="details.email" type="email" autocomplete="email" dir="ltr" class="w-full text-start" :disabled="!!pending || detailsLocked" />
         </UFormField>
         <UFormField name="mobile" :label="t('signup.mobile')" required>
-          <UInput v-model="details.mobile" type="tel" autocomplete="tel" dir="ltr" class="w-full text-start" :disabled="!!pending" />
+          <UInput v-model="details.mobile" type="tel" autocomplete="tel" dir="ltr" class="w-full text-start" :disabled="!!pending || detailsLocked" />
         </UFormField>
         <UFormField name="slug" :label="t('signup.slug.label')" :help="slugMessage ?? t('signup.slug.help')" :error="slugError" required>
           <UInput
@@ -494,8 +501,9 @@ const headingKey = computed(() => step.value === 'preparing' ? `signup.headings.
             class="w-full text-start" :disabled="!!pending" data-testid="workspace-slug" @update:model-value="editSlug"
           />
         </UFormField>
+        <UAlert v-if="detailsLocked" color="info" variant="subtle" role="status" :title="t('signup.errors.detailsLocked')" />
         <UFormField name="accept_terms">
-          <UCheckbox v-model="details.accept_terms" :disabled="!!pending || !legal" data-testid="accept-terms">
+          <UCheckbox v-model="details.accept_terms" :disabled="!!pending || !legal || detailsLocked" data-testid="accept-terms">
             <template #label>
               <i18n-t keypath="signup.acceptTerms" tag="span">
                 <template #terms><a :href="termsUrl" target="_blank" rel="noopener" class="text-primary underline">{{ t('signup.termsLink') }}</a></template>

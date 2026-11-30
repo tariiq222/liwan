@@ -6,6 +6,7 @@ import { useCustomerCapabilities } from '../useSubscription'
 vi.mock('@/utils/customerCapabilities', async () => import('../../utils/customerCapabilities'))
 vi.mock('@/utils/subscription', async () => import('../../utils/subscription'))
 vi.mock('@/utils/cardPayment', async () => import('../../utils/cardPayment'))
+vi.mock('@/composables/setup/useSetupProgress', async () => import('../setup/useSetupProgress'))
 
 const withMe = (me: Record<string, unknown>) => {
   vi.stubGlobal('computed', computed)

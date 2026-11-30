@@ -45,6 +45,15 @@ suite('real shared onboarding SQL identity and fail-closed publication',()=>{
     await expect(onboardSharedTenant(pool,config,actor,{...input,admin_login:'other@example.test'})).rejects.toThrow('idempotency_conflict')
     await expect(onboardSharedTenant(pool,config,{...actor,actorUid:8},input)).rejects.toThrow('shared_replay_forbidden')
   })
+  it('refuses a second vendor onboarding for a taken slug and still replays the first',async()=>{
+    const other={...input,request_id:randomUUID(),name:'Second tenant',admin_login:'second@example.test'}
+    await expect(onboardSharedTenant(pool,config,actor,other)).rejects.toThrow('workspace_slug_unavailable')
+    expect((await pool.query('SELECT 1 FROM tenants WHERE id=$1',[other.request_id])).rowCount).toBe(0)
+    expect((await pool.query('SELECT 1 FROM shared_onboardings WHERE request_id=$1',[other.request_id])).rowCount).toBe(0)
+    expect((await pool.query('SELECT state,customer_id FROM workspace_slugs WHERE slug=$1',[input.slug])).rows).toEqual([{state:'active',customer_id:null}])
+    const replayed=await onboardSharedTenant(pool,config,actor,input)
+    expect(replayed.replay).toBe(true);expect(replayed.tenant_id).toBe(input.request_id)
+  })
   it('refuses unavailable adapter and does not reserve another tenant',async()=>{
     await expect(onboardSharedTenant(pool,{...config,sharedRuntimeConfigPath:undefined},actor,{...input,request_id:randomUUID()})).rejects.toThrow('shared_adapter_unavailable')
   })

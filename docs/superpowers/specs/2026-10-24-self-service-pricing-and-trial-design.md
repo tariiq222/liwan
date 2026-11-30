@@ -40,8 +40,11 @@ salesperson; and the owner changes a price between two customers without a deplo
    whole service. "Bring your own key" and self-service credit purchase are a later phase.
 8. **The subscription page is one screen** with a live, itemised total (visual option A in
    the 2026-10-24 brainstorm), not a wizard.
-9. **Refund policy is written text plus a documented manual procedure**; no field, no
-   automatic refund path in this phase.
+9. **Refund policy is written text plus a documented manual procedure** for every refund, with
+   one automatic case (owner decision 2026-11-30): a card payment for an order that was never
+   delivered is refunded by the system, without a customer request, while the provider's refund
+   adapter is available. When the adapter is unavailable the pending credit note stays with the
+   operator's manual procedure. Owning rule: [refund policy](../../finance/refund-policy.md).
 
 ## 3. What exists today, and what does not
 
@@ -56,7 +59,7 @@ Verified on `main` @ `6e355dce` unless stated. These are the gaps this design mu
 | Branches | Already priced: `included_extra_branches`, `extra_branch_prices`, `requested_extra_branches`, prorated on change | Reusable as the model for users and storage |
 | Trial | `trial_days` is stored on the plan and never read. **No code writes `trial_ends_at`.** No job ends a trial | Trial cannot start and, if started by hand, never ends |
 | Tax | `pricing_policy_revisions` seeded at 15% and locked in **three** layers: a table `CHECK` that accepts only `1500`, a trigger rejecting `UPDATE`/`DELETE`, and `rate_bps: z.literal(1500)` in the contract | VAT cannot be changed from the console at all — not even by inserting a new row |
-| Refund | `processRefundOutbox` writes `credit_note` rows with status `pending`; no route, no button | Refunds are invisible to the operator |
+| Refund | `processRefundOutbox` writes `credit_note` rows with status `pending`; no route and no button at `6e355dce` | Refunds reach the operator through the refund route and the console action, and an undelivered card order is refunded automatically (§2.9); every other refund stays manual |
 | Two revisions on sale | Publishing v2 leaves v1 `published AND available`; the customer query lists every such row | A plan shows twice at two prices (observed 2026-10-24) |
 | Admin pricing surface | Plans/bundles forms exist; prices are editable only on a **draft** revision | Published prices need the revision flow, by design |
 

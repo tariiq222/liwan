@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
-import { csrfTokenFor, FREE_BASE_BADGE, initialBundleSelection, isStaleTrialCheckout, orderOutcome, payKindKey, refusalCode, refusalKey, sameQuoteEconomics, signupOfferTotals, trialDaysRemaining, type SignupOffer } from '../subscription'
+import { csrfTokenFor, FREE_BASE_BADGE, rememberTrialActivationCheck, trialActivationCheck, trialActivationReturnPath, trialReadyDestination, initialBundleSelection, isStaleTrialCheckout, orderOutcome, payKindKey, refusalCode, refusalKey, sameQuoteEconomics, signupOfferTotals, trialDaysRemaining, type SignupOffer } from '../subscription'
 
 const money = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
 const t = (key: string) => `t:${key}`
@@ -71,19 +71,18 @@ describe('subscription dates', () => {
 })
 
 describe('csrfTokenFor', () => {
-  it('reuses the cookie the browser already holds', async () => {
-    const fetchCookie = vi.fn()
-    expect(await csrfTokenFor('abc', fetchCookie, () => 'other')).toBe('abc')
-    expect(fetchCookie).not.toHaveBeenCalled()
+  it('reuses the token the page already holds', async () => {
+    const issue = vi.fn(async () => 'other')
+    expect(await csrfTokenFor('abc', issue)).toBe('abc')
+    expect(issue).not.toHaveBeenCalled()
   })
-  it('asks the browser for the cookie when the first read ran in SSR and the cookie never arrived', async () => {
-    let cookie: string | null = null
-    const fetchCookie = vi.fn(async () => { cookie = 'issued' })
-    expect(await csrfTokenFor(cookie, fetchCookie, () => cookie)).toBe('issued')
-    expect(fetchCookie).toHaveBeenCalledTimes(1)
+  it('asks for a token when the first read ran in SSR and the cookie never arrived, and uses the one answered', async () => {
+    const issue = vi.fn(async () => 'issued')
+    expect(await csrfTokenFor(null, issue)).toBe('issued')
+    expect(issue).toHaveBeenCalledTimes(1)
   })
-  it('sends no token when the cookie still cannot be set, so the server refuses the request', async () => {
-    expect(await csrfTokenFor(undefined, async () => {}, () => undefined)).toBeNull()
+  it('sends no token when none is answered, so the server refuses the request', async () => {
+    expect(await csrfTokenFor(undefined, async () => undefined)).toBeNull()
   })
 })
 
@@ -238,5 +237,87 @@ describe('initialBundleSelection', () => {
       includedBundleIds: included,
       requestedAddId: null,
     })).toEqual(['b-crm'])
+  })
+})
+
+describe('trialActivationCheck', () => {
+  const cookie = () => ({ value: null as string | null })
+  it('survives a reload: what one visit remembers is what the next one reads', () => {
+    const session = cookie()
+    expect(trialActivationCheck(session)).toBeNull()
+    rememberTrialActivationCheck(session, 42)
+    expect(session.value).toBe('42')
+    expect(trialActivationCheck(session)).toBe(42)
+    rememberTrialActivationCheck(session, null)
+    expect(session.value).toBeNull()
+    expect(trialActivationCheck(session)).toBeNull()
+  })
+  it('reads no identity from a missing, empty or unusable value', () => {
+    expect(trialActivationCheck(null)).toBeNull()
+    for (const raw of ['', '0', '-1', 'not-a-number']) {
+      expect(trialActivationCheck({ value: raw })).toBeNull()
+    }
+  })
+})
+
+describe('trialActivationReturnPath', () => {
+  it('keeps a page of this workspace with its query and hash', () => {
+    for (const next of ['/crm', '/crm?view=board', '/projects/7/tasks/9#comments', '/customers/%D8%B9', '/subscription/activate-later', '/crm/./x'])
+      expect(trialActivationReturnPath(next)).toBe(next)
+  })
+  it('refuses another origin however its separator is written', () => {
+    for (const next of ['//h', '/\\h', '/%2F%2Fh', '/%2f/h', '/%5Ch', '/%5ch', '/crm/%5C%5Ch', 'https://h', 'javascript:alert(1)', 'crm', '', '/%E0%A4%A', '/crm\nx'])
+      expect(trialActivationReturnPath(next), next).toBe('/')
+  })
+  it('never returns to the activation page itself', () => {
+    for (const next of ['/subscription/activate', '/subscription/activate/', '/Subscription/Activate?next=/crm', '/subscription/%61ctivate',
+      '/subscription/./activate', '/subscription/x/../activate', '/./subscription/activate', '/subscription/%2E/activate', '/crm/../subscription/activate?next=/crm'])
+      expect(trialActivationReturnPath(next), next).toBe('/')
+  })
+  it('reads no path from a missing or non-text value', () => {
+    for (const next of [undefined, null, 7, {}]) expect(trialActivationReturnPath(next)).toBe('/')
+    // A repeated query parameter: the first entry is the one judged.
+    expect(trialActivationReturnPath(['/crm', '//h'])).toBe('/crm')
+  })
+})
+
+describe('trialReadyDestination', () => {
+  /** A founder: the root company, may open the setup page and the CRM, not finance or the inbox. */
+  const founder = { id: 42, is_root_company: true, capabilities: ['settings.company.manage', 'settings.company.read', 'crm.leads.read'], platform: { readable_features: ['crm.enabled'], writable_features: ['crm.enabled'], state: 'active', read_only: false } }
+  const pages = ['/', '/setup', '/crm', '/finance', '/inbox']
+  const progress = (closed_at: string | null) => ({ steps: [], closed_at, complete: false })
+  const reads = (setup: () => Promise<ReturnType<typeof progress> | undefined>) => ({
+    setupProgress: setup,
+    routeExists: (path: string) => pages.includes(path.split(/[?#]/, 1)[0] ?? ''),
+  })
+  const closed = reads(async () => progress('2026-11-30T09:00:00.000Z'))
+  it('follows a deep link the founder chose even while the setup wizard is open', async () => {
+    expect(await trialReadyDestination(founder, '/crm?view=board', reads(async () => progress(null)))).toBe('/crm?view=board')
+  })
+  it('opens the setup wizard while it is open for a founder who came from the home page', async () => {
+    expect(await trialReadyDestination(founder, '/', reads(async () => progress(null)))).toBe('/setup')
+    expect(await trialReadyDestination(founder, undefined, reads(async () => progress(null)))).toBe('/setup')
+  })
+  it('follows a deep link the founder may open once the wizard is closed', async () => {
+    expect(await trialReadyDestination(founder, '/crm?view=board', closed)).toBe('/crm?view=board')
+  })
+  it('does not hold the founder when the setup progress cannot be read', async () => {
+    expect(await trialReadyDestination(founder, '/crm', reads(async () => { throw new Error('offline') }))).toBe('/crm')
+    expect(await trialReadyDestination(founder, '/', reads(async () => { throw new Error('offline') }))).toBe('/')
+  })
+  it('replaces a deep link that is no page (a stale bookmark) with the first application', async () => {
+    expect(await trialReadyDestination(founder, '/old-module/7', closed)).toBe('/crm')
+  })
+  it('replaces a deep link the identity may not open with the first application', async () => {
+    expect(await trialReadyDestination(founder, '/finance', closed)).toBe('/crm')
+  })
+  it('opens the first application without a deep link, and the home page without any application', async () => {
+    expect(await trialReadyDestination(founder, undefined, closed)).toBe('/crm')
+    expect(await trialReadyDestination({ capabilities: [] }, '/crm', closed)).toBe('/')
+  })
+  it('keeps a founder who asked for the home page on it: only a missing or refused deep link opens the first application', async () => {
+    expect(await trialReadyDestination(founder, '/', closed)).toBe('/')
+    expect(await trialReadyDestination(founder, '/?welcome=1', closed)).toBe('/?welcome=1')
+    for (const next of [undefined, null, '', '//evil.example', '/subscription/activate']) expect(await trialReadyDestination(founder, next, closed), String(next)).toBe('/crm')
   })
 })

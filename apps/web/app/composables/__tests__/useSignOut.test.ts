@@ -18,6 +18,8 @@ const refresh = vi.fn()
 /** The `me` entry Nuxt's data cache resolves for a manual refresh: the same identity a signed-in person is leaving. */
 const nuxtMe = Vue.ref<{ id: number } | null>({ id: 7 })
 let logoutFailed = false
+/** The settled trial-activation check of the signed-in identity (the session cookie in the app). */
+const trialActivationChecked = Vue.ref<number | null>(7)
 
 function setup(fetch: ReturnType<typeof vi.fn>) {
   const states = new Map<string, ReturnType<typeof Vue.ref>>()
@@ -27,6 +29,7 @@ function setup(fetch: ReturnType<typeof vi.fn>) {
   })
   const me = Vue.ref({ id: 7, login: 'synthetic', company: { id: 1, name: 'Synthetic' } })
   vi.stubGlobal('useMe', () => ({ me }))
+  vi.stubGlobal('useTrialActivationChecked', () => trialActivationChecked)
   vi.stubGlobal('useNuxtData', (key: string) => {
     expect(key, 'the sign-out clears the shared me entry').toBe('me')
     return { data: nuxtMe }
@@ -57,6 +60,7 @@ beforeEach(() => {
   refresh.mockReset()
   logoutFailed = false
   nuxtMe.value = { id: 7 }
+  trialActivationChecked.value = 7
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -73,6 +77,8 @@ it('ends the session, forgets the local state of the user and goes to sign-in', 
   expect(cancelQueries).toHaveBeenCalledTimes(1)
   expect(clear).toHaveBeenCalledTimes(1)
   expect(navigate).toHaveBeenCalledWith('/login')
+  // The next sign-in on this browser, even by the same person, is checked for a pending trial again.
+  expect(trialActivationChecked.value).toBeNull()
 })
 
 /** The regression this pins: the app landed on `/` showing the old identity and re-requested `/api/v1/me` ~71 times. */
@@ -97,6 +103,7 @@ it('keeps the local state and resolves false when the server cannot end the sess
   // A session that still exists keeps its identity: the failure path never claims the user is gone.
   expect(nuxtMe.value).toEqual({ id: 7 })
   expect(refresh).toHaveBeenCalledWith('me')
+  expect(trialActivationChecked.value, 'the session is still open, so its settled check stays').toBe(7)
 })
 
 it('runs session teardown before logout and restores registered surfaces when logout fails', async () => {

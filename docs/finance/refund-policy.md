@@ -1,17 +1,28 @@
 # Refund policy (launch)
 
-Status: **operator-approved refunds for launch**. Owner decision 9 in section 2 of
+Status: **operator-approved refunds for launch, with the system refunds named below**. Owner decision 9 in section 2 of
 [the self-service pricing and trial design](../superpowers/specs/2026-10-24-self-service-pricing-and-trial-design.md)
 (2026-10-24): the refund policy is written text plus a documented manual procedure, with no field. Since
 2026-11-13 the 14-day refund of a card payment is made by the system through the payment provider when the vendor
-requests it (see "Refund of the first payment"); every other refund is still returned by the operator, who records
-the reference. Recording the refund of a first payment changes the subscription.
+requests it (see "Refund of the first payment"), and by the owner's decision of 2026-11-30 a card payment for an order
+that was never delivered is refunded by the system without a request while the provider's refund adapter is available
+(see "What triggers a refund"); every other refund is still
+returned by the operator, who records the reference. Recording the refund of a first payment changes the subscription.
 
 ## What triggers a refund
 
 - A paid order whose fulfillment ends as `failed` (a permanent error, or retries exhausted after about four hours).
   The control plane marks the invoice `credit_pending` and records one pending credit note
-  (`invoice_adjustments`, `kind='credit_note'`, `status='pending'`) for the full invoice total.
+  (`invoice_adjustments`, `kind='credit_note'`, `status='pending'`) for the full invoice total. The undelivered order
+  is refunded automatically (owner decision 2026-11-30): `recoverPaidFulfillment` cancels it, sets
+  `payment_state='refund_pending'` and queues one automatic `reconcile.refund` row. For a card payment the refund
+  worker returns the amount through the payment provider once and settles the credit note, with no operator step,
+  when the provider's refund adapter is available. If the adapter is unavailable before any money is sent
+  (`provider_refund_unavailable`), the worker closes the row as `failed` and leaves the pending credit note to the
+  operator, who follows it up by hand (see "Procedure"). A bank transfer has no provider payment to refund, so the
+  worker returns nothing: the credit note stays `pending` and the operator returns the money by transfer and records
+  its reference (see "Procedure"). The same steps are in
+  [the commercial runbook](../operations/saas-commercial-runbook.md).
 - A payment that arrives after the order was cancelled (`reconcile.refund`): the same pending credit note, reason
   "payment after cancellation — manual review".
 - A payment the provider refunds (`payment.intervention`): any provider refund of a paid invoice, whether the order was

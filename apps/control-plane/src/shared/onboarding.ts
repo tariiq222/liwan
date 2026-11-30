@@ -57,9 +57,11 @@ export async function onboardSharedTenant(pool:Pool,config:Config,actor:Registry
     if(!catalog.rowCount)throw Error('published_catalog_missing')
     deriveSharedPolicy(catalog.rows[0].solution,tier)
     // The host label is the chosen slug: a self-signup's held row turns active, a new one (team company) is inserted active.
-    // A taken, retired or other customer's slug stops the onboarding before anything is reserved.
+    // A taken, retired or other customer's slug stops the onboarding before anything is reserved. A slug with no
+    // customer belongs to the onboarding that inserted it, so two ownerless requests never share one: `=` on a NULL
+    // owner matches nothing, and the replay of that same request returned above before reaching this statement.
     const slug=await client.query(`INSERT INTO workspace_slugs(slug,customer_id,state) VALUES($1,(SELECT id FROM customers WHERE enrollment_request_id=$2),'active')
-      ON CONFLICT(slug) DO UPDATE SET state='active' WHERE workspace_slugs.state IN ('held','active') AND workspace_slugs.customer_id IS NOT DISTINCT FROM excluded.customer_id`,[input.slug,input.request_id])
+      ON CONFLICT(slug) DO UPDATE SET state='active' WHERE workspace_slugs.state IN ('held','active') AND workspace_slugs.customer_id = excluded.customer_id`,[input.slug,input.request_id])
     if(!slug.rowCount)throw Error('workspace_slug_unavailable')
     await client.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,catalog_version,catalog_tier,operations_enabled,status) VALUES($1,$2,'saas','shared_managed',$3,$4,$5,true,'provisioning')",[identity.tenantId,input.name,`shared-${identity.slug}`,version,tier])
     await client.query('INSERT INTO shared_onboardings(request_id,control_tenant_id,issuer,actor_uid,request_digest,admin_name,admin_login,admin_mobile,host,tenant_slug,database_name) VALUES($1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[input.request_id,actor.issuer,actor.actorUid,identity.digest,input.admin_name,input.admin_login,input.admin_mobile??null,identity.host,identity.slug,identity.database])
