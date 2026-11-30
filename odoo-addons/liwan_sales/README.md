@@ -172,6 +172,12 @@ product or a combo item) with 422 on its `product_id`.
 A line names a product template and takes its one variant: a template with more than one variant is refused with 422
 on `lines.<i>.product_id` in create, edit and duplicate until products with variants arrive.
 
+An archived product is refused like a missing one on every new line: a line whose product changes and a duplicate
+answer 422 `invalid` on `lines.<i>.product_id`. One line may still name it. An edit of a draft sends back the product
+a saved line already carries after that product was archived (`include_archived` of
+`liwan.products.service._liwan_usable_product`, the rule finance states too): the line keeps its product, its own
+variant (`product_variant_id` reads active variants only) and its stored unit price.
+
 ## Elevated line write
 
 A branch session cannot write `sale.order.line.tax_ids`: the branch fence hides the root's `account.tax`. The order

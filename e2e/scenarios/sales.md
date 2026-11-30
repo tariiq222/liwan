@@ -31,6 +31,7 @@ Persona note: the seed has no sales roles yet. Until it does, the scenarios use 
 | SALES-09 | Set a discount above the tenant's limit | crm_agent | The form shows the refusal at that line's discount (403 `forbidden`, reason `discount_above_limit`) | `PATCH /api/v1/sales/orders/<id>` `cap sales.discounts.approve` | planned | |
 | SALES-10 | The same discount by the manager | crm_manager | The quotation is saved with the discount | `PATCH /api/v1/sales/orders/<id>` `cap sales.discounts.approve` | planned | |
 | SALES-11 | A product line with quantity 0 or without a product | crm_agent | The form refuses before sending; a server 422 on `lines.<i>.quantity` shows at that line | `POST /api/v1/sales/orders` | planned | |
+| SALES-87 | Edit a draft whose saved line carries a product archived since | crm_agent | The edit page keeps that line with its product and amount, and the draft saves; a new line with that product, or a line changed to it, is refused with 422 `invalid` on `lines.<i>.product_id` | `page /sales/[id]/edit` `PATCH /api/v1/sales/orders/<id>` `POST /api/v1/sales/orders` | planned | Odoo tests cover the kept line and the refusals (`odoo-addons/liwan_sales/tests/test_sales_write.py`); the real-Odoo e2e is not run |
 
 ## Record and moves
 
