@@ -22,7 +22,7 @@
     "@tailwindcss/vite": "^4.3.5",
     "@vueuse/core": "^14.4.0",
     "@vueuse/nuxt": "^14.4.0",
-    "h3": "^1.15.11",
+    "h3": "^2.0.8",
     "nuxt": "^4.6.4",
     "qrcode-generator": "2.0.4",
     "tailwindcss": "^4.3.5",

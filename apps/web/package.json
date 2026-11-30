@@ -36,7 +36,7 @@
     "@unovis/vue": "^1.8.1",
     "@vueuse/core": "^14.4.0",
     "@vueuse/nuxt": "^14.4.0",
-    "h3": "^1.15.11",
+    "h3": "^2.0.8",
     "jssip": "3.12.0",
     "moyasar-payment-form": "2.3.1",
     "nuxt": "^4.6.4",
