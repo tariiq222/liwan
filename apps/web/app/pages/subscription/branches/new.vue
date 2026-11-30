@@ -4,6 +4,8 @@ import { QUOTE_IS_EXPIRED, refusalCode, refusalKey, safeIdemAction } from '@/uti
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t } = useI18n(); const api = useSubscriptionApi(); const { can } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('branches.manage'))
+// The quote is free, but placing the order is a purchase: only the root company buys (owner decision 2026-11-29).
+const canPurchase = computed(() => can('subscription.manage'))
 const { data: sub, error, pending, refresh } = await useAsyncData('subscription:branch-new', () => api.subscription(), { immediate: allowed.value })
 const names = ref<string[]>(['']); const quote = ref<any>(null); const busy = ref(false); const failure = ref<unknown>(null); const placed = ref(false)
 const failureCode = computed(() => refusalCode(failure.value))
@@ -18,7 +20,7 @@ async function review() {
   try { quote.value = await api.branchQuote({ subscription_id: sub.value.id, expected_subscription_revision: sub.value.revision, add: clean.value.map(name => ({ name })), archive: [] }) } catch (c) { failure.value = c } finally { busy.value = false }
 }
 async function accept() {
-  if (!hydrated.value || !allowed.value || busy.value || !quote.value || !sub.value) return
+  if (!hydrated.value || !allowed.value || !canPurchase.value || busy.value || !quote.value || !sub.value) return
   if (QUOTE_IS_EXPIRED(quote.value)) { quote.value = null; return }
   busy.value = true; failure.value = null
   try {
@@ -45,9 +47,10 @@ definePageMeta({ middleware: 'customer-commercial' })
           <template v-if="trialBlock" #actions><UButton to="/subscription#trial-end" size="sm" color="neutral" variant="outline">{{ t('subscription.trialEnd.openRecovery') }}</UButton></template>
         </UAlert>
         <SharedCommercePriceBreakdown :quote="quote" :pending="busy" />
+        <UAlert v-if="quote && !canPurchase" color="warning" variant="subtle" :title="t('subscription.change.rootCompanyRequired')" />
         <SharedFormActions>
           <UButton type="submit" :color="quote ? 'neutral' : 'primary'" :variant="quote ? 'outline' : 'solid'" :disabled="!hydrated || busy || !clean.length" :loading="busy && !quote">{{ t('subscription.branches.review') }}</UButton>
-          <UButton v-if="quote" type="button" :disabled="busy" :loading="busy" @click="accept">{{ t('subscription.branches.accept') }}</UButton>
+          <UButton v-if="quote && canPurchase" type="button" :disabled="busy" :loading="busy" @click="accept">{{ t('subscription.branches.accept') }}</UButton>
         </SharedFormActions>
       </form>
       <SharedUnsavedChanges :dirty="dirty" />

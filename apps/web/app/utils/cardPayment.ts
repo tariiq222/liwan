@@ -51,10 +51,11 @@ export function autoRenewBody(enabled: boolean): { enabled: boolean; consent_tex
 }
 
 /** What the page does about a refused attempt request. */
-export type PayRefusal = 'in_progress' | 'not_awaiting' | 'form_unavailable' | 'auto_renew_not_allowed' | 'forbidden' | 'not_found' | 'failed'
+export type PayRefusal = 'in_progress' | 'not_awaiting' | 'form_unavailable' | 'auto_renew_not_allowed' | 'forbidden' | 'not_found' | 'root_company_required' | 'failed'
 const REFUSALS: Record<string, PayRefusal> = {
   payment_in_progress: 'in_progress', payment_not_awaiting: 'not_awaiting', card_form_unavailable: 'form_unavailable',
   auto_renew_not_allowed: 'auto_renew_not_allowed', forbidden: 'forbidden', not_found: 'not_found',
+  root_company_required: 'root_company_required',
 }
 export function payRefusal(cause: unknown): PayRefusal {
   const code = refusalCode(cause)

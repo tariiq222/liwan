@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/vue-query'
 import { activeManifests } from '../modules/manifests'
 import type { AppIcon, AppManifest } from '../modules/types'
 import type { AccessIdentity } from '../utils/accessPolicy'
-import { deriveCustomerCapabilities } from '../utils/customerCapabilities'
+import { sessionCustomerCapabilities } from '../utils/customerCapabilities'
 
 export interface CatalogMoney {
   currency: string
@@ -318,10 +318,7 @@ export function useAvailableAddons(): {
   const hydrated = useHydrated()
   const api = useSubscriptionApi()
   const commercialOn = computed(() => readCommercialEnabled())
-  const capabilities = computed(() => {
-    const derived = deriveCustomerCapabilities(me.value?.capabilities)
-    return me.value?.read_only === true ? derived.filter(capability => capability !== 'subscription.manage') : derived
-  })
+  const capabilities = computed(() => sessionCustomerCapabilities(me.value))
   const can = (capability: string) => (capabilities.value as readonly string[]).includes(capability)
   const saas = computed(() => me.value !== null && commercialOn.value && me.value.commercial?.mode !== 'non_saas')
   const canRead = computed(() => saas.value && can('subscription.read'))

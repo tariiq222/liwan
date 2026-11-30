@@ -5,6 +5,8 @@ import { latestOnly, QUOTE_IS_EXPIRED, refusalCode, refusalKey, safeIdemAction }
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 const { t } = useI18n(); const api = useSubscriptionApi(); const { can } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('subscription.read'))
+// Adding and restoring a branch are purchases, and the root company is the only one that buys (owner decision 2026-11-29).
+const canPurchase = computed(() => can('subscription.manage'))
 const { data, error, pending, refresh } = await useAsyncData('subscription:branches', () => api.branches(), { immediate: allowed.value })
 definePageMeta({ middleware: 'customer-commercial' })
 
@@ -15,7 +17,7 @@ const archiving = ref<BranchChange | null>(null); const quote = ref<Quote | null
 const archiveBusy = ref(false); const archiveFailed = ref<string | null>(null)
 const archiveAction = computed(() => safeIdemAction(`branch-${archiving.value?.kind ?? 'archive'}`, quoteSubscription.value, quoteRevision.value, archiving.value?.branch.id ?? ''))
 // A refused restore says why (name taken, extra-branch limit); anything else is the generic failure.
-const REFUSALS = ['branch_name_taken', 'branch_limit_exceeded', 'branch_not_archived']
+const REFUSALS = ['branch_name_taken', 'branch_limit_exceeded', 'branch_not_archived', 'root_company_required']
 const trialBlock = computed(() => archiveFailed.value === 'lock_pending' || archiveFailed.value === 'trial_ending')
 const failureMessage = computed(() => t(refusalKey(archiveFailed.value) ?? `subscription.branches.refusals.${archiveFailed.value}`))
 function failureKey(cause: unknown): string {
@@ -53,12 +55,13 @@ async function archiveBranch() {
 <template>
   <SharedSettingsPage>
     <SharedPageHeader :title="t('subscription.branches.title')" back-to="/subscription">
-      <template #actions><UButton v-if="can('branches.manage')" to="/subscription/branches/new" icon="i-lucide-plus" :disabled="!hydrated">{{ t('subscription.branches.add') }}</UButton></template>
+      <template #actions><UButton v-if="canPurchase" to="/subscription/branches/new" icon="i-lucide-plus" :disabled="!hydrated">{{ t('subscription.branches.add') }}</UButton></template>
     </SharedPageHeader>
     <SharedForbiddenState v-if="!allowed" />
     <template v-else>
       <p v-if="!can('branches.manage')" class="text-sm text-muted">{{ t('subscription.branches.readOnly') }}</p>
-      <SharedPageState :loading="pending" :error="error" @retry="refresh"><SharedRecordSection v-if="data" variant="list"><SubscriptionBranchSummary :summary="data" :archivable="can('branches.manage') && hydrated && !archiveBusy" @archive="openChange('archive', $event)" @restore="openChange('restore', $event)" /></SharedRecordSection></SharedPageState>
+      <p v-else-if="!canPurchase" class="text-sm text-muted">{{ t('subscription.change.rootCompanyRequired') }}</p>
+      <SharedPageState :loading="pending" :error="error" @retry="refresh"><SharedRecordSection v-if="data" variant="list"><SubscriptionBranchSummary :summary="data" :archivable="canPurchase && hydrated && !archiveBusy" @archive="openChange('archive', $event)" @restore="openChange('restore', $event)" /></SharedRecordSection></SharedPageState>
       <SharedInlineConfirm v-if="archiving" :title="t(`subscription.branches.${archiving.kind}.title`, { name: archiving.branch.name })" :description="t(`subscription.branches.${archiving.kind}.description`)" :confirm-label="t(`subscription.branches.${archiving.kind}.action`)" :color="archiving.kind === 'archive' ? 'error' : 'primary'" :pending="archiveBusy" :disabled="!quote" @confirm="archiveBranch" @cancel="closeArchive">
         <SharedCommercePriceBreakdown :quote="quote" :pending="archiveBusy" class="mt-3" />
         <div v-if="archiveFailed" class="mt-3 flex flex-wrap items-center gap-2">

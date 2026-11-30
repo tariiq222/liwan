@@ -122,6 +122,9 @@ describe('change-page refusals', () => {
     expect(refusalKey('usage_unavailable')).toBe('subscription.change.usageUnavailable')
     expect(refusalKey('downgrade_below_usage')).toBe('subscription.change.downgradeBelowUsage')
   })
+  it('sends a branch session to the root company for every purchase refusal', () => {
+    expect(refusalKey('root_company_required')).toBe('subscription.change.rootCompanyRequired')
+  })
 })
 
 describe('signupOfferTotals', () => {
