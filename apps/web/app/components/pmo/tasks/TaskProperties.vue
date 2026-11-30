@@ -8,6 +8,7 @@ import { STATE_LABEL_KEY } from '@/composables/taskState'
 import { useMilestones } from '@/composables/useMilestones'
 import { useProject } from '@/composables/useProjects'
 import { validateTaskDates } from '@/utils/projectDateBounds'
+import { deadlineFromDay } from './taskDeadline'
 import AssigneePicker from './AssigneePicker.vue'
 import MilestoneSelect from './MilestoneSelect.vue'
 import PrioritySelect from './PrioritySelect.vue'
@@ -89,21 +90,12 @@ const deadlineButtonLabel = computed(() =>
 
 function setDeadline(date: CalendarDate | undefined, time: string) {
   if (!date) return
-  const [rawHours = '0', rawMinutes = '0'] = time.split(':')
-  const hours = Number(rawHours)
-  const minutes = Number(rawMinutes)
-  const local = new Date(
-    date.year, date.month - 1, date.day,
-    Number.isFinite(hours) ? hours : 0,
-    Number.isFinite(minutes) ? minutes : 0,
-    0, 0,
-  )
-  // Second precision: toISOString() emits milliseconds, and the API's contract shape (serializers/common.py::iso) has none.
-  const dateDeadline = `${local.toISOString().slice(0, 19)}Z`
+  const dateDeadline = deadlineFromDay(date.toString(), time)
   const boundsError = props.task.planning_enabled ? validateTaskDates({
     milestoneStart: milestoneStart.value,
     milestoneDeadline: milestoneDeadline.value,
     plannedStart: props.task.planned_start,
+    // The server checks the bounds on the UTC date of the instant it stores, so the same date is checked here.
     dateDeadline,
   }) : null
   if (boundsError) {

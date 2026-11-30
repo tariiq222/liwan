@@ -269,6 +269,56 @@ class TestTaskWrite(LiwanPmoCase):
         self.assertEqual(res.json()['planned_start'], '2026-10-05')
         self.assertEqual(res.json()['milestone']['id'], milestone.id)
 
+    def test_a_scheduled_task_deadline_sent_as_a_day_keeps_that_day(self):
+        # The web client sends the picked day of a scheduled task as an instant whose UTC date is that day: the
+        # last day of a milestone stays that day, where the instant of its local 23:59 west of UTC is already the
+        # next one.
+        project = self.env['project.project'].create({
+            'name': 'Last day project', 'company_id': self.env.company.id,
+            'user_id': self.manager.id, 'date_start': date(2030, 1, 1), 'date': date(2030, 2, 1),
+        })
+        self.authenticate('api_mgr', 'api_mgr_pass_123')
+        day = self.api('POST', '/api/v1/tasks', {
+            'name': 'Last day task', 'project_id': project.id, 'planned_start': '2030-01-10', 'date_deadline': '2030-02-01',
+        })
+        self.assertEqual(day.status_code, 201, day.text)
+        self.assertEqual(self.env['project.task'].browse(day.json()['id']).date_deadline, datetime(2030, 2, 1))
+        instant = self.api('POST', '/api/v1/tasks', {
+            'name': 'Next day task', 'project_id': project.id, 'planned_start': '2030-01-10', 'date_deadline': '2030-02-02T04:59:00Z',
+        })
+        self.assertEqual(instant.status_code, 422, instant.text)
+
+    def test_a_milestone_last_day_deadline_west_of_utc_is_checked_on_its_utc_date(self):
+        # In a planning project the web client sends a New York user's picked last day of a milestone as
+        # `<day>T23:59:00Z` (the picked day in both the UTC and the local reading): it stays inside the milestone,
+        # where the instant of that day's local 23:59 is already the next UTC date and is refused. An edit sends
+        # an instant and is checked the same way.
+        self.manager.tz = 'America/New_York'
+        project = self.env['project.project'].create({
+            'name': 'Milestone last day project', 'company_id': self.env.company.id,
+            'user_id': self.manager.id, 'date_start': date(2030, 1, 1), 'date': date(2030, 3, 1),
+        })
+        milestone = self.env['project.milestone'].create({
+            'name': 'Last day milestone', 'project_id': project.id,
+            'liwan_start_date': date(2030, 1, 5), 'deadline': date(2030, 2, 1),
+        })
+        payload = {'name': 'Last day task', 'project_id': project.id, 'milestone_id': milestone.id}
+        self.authenticate('api_mgr', 'api_mgr_pass_123')
+        day = self.api('POST', '/api/v1/tasks', {**payload, 'date_deadline': '2030-02-01'})
+        self.assertEqual(day.status_code, 201, day.text)
+        task = self.env['project.task'].browse(day.json()['id'])
+        self.assertEqual(task.date_deadline, datetime(2030, 2, 1))
+        scheduled = self.api('POST', '/api/v1/tasks', {**payload, 'date_deadline': '2030-02-01T23:59:00Z'})
+        self.assertEqual(scheduled.status_code, 201, scheduled.text)
+        self.assertEqual(self.env['project.task'].browse(scheduled.json()['id']).date_deadline, datetime(2030, 2, 1, 23, 59))
+        instant = self.api('POST', '/api/v1/tasks', {**payload, 'date_deadline': '2030-02-02T04:59:00Z'})
+        self.assertEqual(instant.status_code, 422, instant.text)
+        late = self.api('PATCH', f'/api/v1/tasks/{task.id}', {'date_deadline': '2030-02-02T04:59:00Z'})
+        self.assertEqual(late.status_code, 422, late.text)
+        morning = self.api('PATCH', f'/api/v1/tasks/{task.id}', {'date_deadline': '2030-02-01T14:00:00Z'})
+        self.assertEqual(morning.status_code, 200, morning.text)
+        self.assertEqual(task.date_deadline, datetime(2030, 2, 1, 14))
+
     def test_create_subtask(self):
         self.authenticate('api_emp', 'api_emp_pass_123')
         res = self.api('POST', '/api/v1/tasks', {'name': 'Child', 'project_id': self.project.id, 'parent_id': self.task_overdue.id})

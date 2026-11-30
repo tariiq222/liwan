@@ -9,6 +9,7 @@ import { isDirtySnapshot } from '../../../../lib/formDirty'
 import { validateMilestoneDates, validateTaskDates } from '../../../../utils/projectDateBounds'
 import { buildTaskCreatePayload, plainTextToTaskHtml, validateTaskCreatePolicy } from '../../../../utils/taskCreatePolicy'
 import { buildMilestonePatch } from '../../../../utils/milestonePayload'
+import { deadlineFromDay, scheduledDeadlineFromDay } from '../../tasks/taskDeadline'
 
 const forms = [
   { file: 'components/pmo/projects/MilestoneForm.vue', field: 'name', label: 'projects.milestones.name' },
@@ -46,7 +47,7 @@ async function load(file: string, locale = 'ar', props: Record<string, unknown> 
     useCreateProjectRegister: () => mutation, useUpdateProjectRegister: () => ({ ...mutation, mutateAsync: update }),
     usePeople: () => ({ data: Vue.ref([]), isLoading: Vue.ref(false), error: Vue.ref(null) }),
     useTasks: () => ({ data: Vue.ref({ pages: [] }), isLoading: Vue.ref(false), error: Vue.ref(null), hasNextPage: Vue.ref(false) }),
-    useSsrQuerySeed: () => {}, isDirtySnapshot, validateMilestoneDates, buildMilestonePatch, validateTaskDates, buildTaskCreatePayload, plainTextToTaskHtml, validateTaskCreatePolicy,
+    useSsrQuerySeed: () => {}, isDirtySnapshot, validateMilestoneDates, buildMilestonePatch, validateTaskDates, buildTaskCreatePayload, plainTextToTaskHtml, validateTaskCreatePolicy, deadlineFromDay, scheduledDeadlineFromDay,
     ApiError: class extends Error {}, DescriptionEditor: {},
   }
   const component = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings))
@@ -179,6 +180,9 @@ describe('required PMO form feedback', () => {
     view.state.plannedStart.value = '2029-01-01'; view.state.dateDeadline.value = '2030-03-01'
     await view.state.submit(); expect(view.mutate).not.toHaveBeenCalled()
     expect(view.state.errorField.value).toBe('planned_start')
+    view.state.plannedStart.value = '2030-02-10'
+    await view.state.submit()
+    expect(view.mutate).toHaveBeenCalledExactlyOnceWith({ name: 'Task', project_id: 7, milestone_id: 2, planned_start: '2030-02-10', date_deadline: scheduledDeadlineFromDay('2030-03-01') })
     view.stop()
   })
 })

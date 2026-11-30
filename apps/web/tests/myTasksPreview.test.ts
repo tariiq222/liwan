@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PersonalTaskSchema, MyTaskListPageSchema, TaskDetailSchema, TimelineEntrySchema } from '@liwan/contracts'
+import { PersonalTaskSchema, MyTaskListPageSchema, TaskDetailSchema, TimelinePageSchema } from '@liwan/contracts'
 import { createMyTasksPreview } from '../e2e/my-tasks-preview-state.mjs'
 
 describe('stateful synthetic My tasks preview contract', () => {
@@ -35,7 +35,27 @@ describe('stateful synthetic My tasks preview contract', () => {
     expect(task.name).toBe('اشترِ الورق')
     expect(task.project?.id).toBe(1)
     expect(task.subtasks.map(value => value.id)).toEqual([child.id])
-    expect(TimelineEntrySchema.array().parse(api('GET', '/api/v1/tasks/8/timeline')!.body)[0]?.body_html).toContain('تعليق محفوظ')
+    expect(TimelinePageSchema.parse(api('GET', '/api/v1/tasks/8/timeline')!.body).items[0]?.body_html).toContain('تعليق محفوظ')
     expect(MyTaskListPageSchema.parse(api('GET', '/api/v1/my-tasks')!.body).items.find(value => value.id === 8)?.source).toBe('project')
+  })
+  it('pages a converted task timeline newest first with limit, offset, kind and the full total', () => {
+    const api = createMyTasksPreview()
+    for (const body of ['الأول', 'الثاني', 'الثالث']) api('POST', '/api/v1/my-tasks/8/comments', { body })
+    api('POST', '/api/v1/my-tasks/8/convert', { project_id: 1 })
+    const page = (query: string) => TimelinePageSchema.parse(api('GET', `/api/v1/tasks/8/timeline${query}`)!.body)
+    const all = page('')
+    const ids = all.items.map(entry => entry.id)
+    expect(ids).toEqual([...ids].sort((a, b) => b - a))
+    expect(all.items[0]?.body_html).toContain('الثالث')
+    const first = page('?limit=1&offset=0')
+    const second = page('?limit=1&offset=1')
+    expect(first.items).toHaveLength(1)
+    expect(second.items).toHaveLength(1)
+    expect(first.items[0]?.id).not.toBe(second.items[0]?.id)
+    expect(first.total).toBe(all.total)
+    expect(second.total).toBe(all.total)
+    expect(page(`?offset=${all.total}`).items).toEqual([])
+    expect(page('?kind=tracking')).toEqual({ items: [], total: 0 })
+    expect(page('?kind=comment').total).toBe(all.total)
   })
 })

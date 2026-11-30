@@ -95,8 +95,11 @@ architecture rules R1-R10, authorization and Git workflow are in `AGENTS.md`.
   approval, and tool policies never bypass capabilities or entitlements.
 - Task comments are one conversation per task family: `/tasks/{id}/timeline`
   returns the comments of the topmost readable ancestor and every readable
-  descendant (each carries `task`), while tracking entries stay per task. A
-  comment is stored on the task it was posted from. `POST .../comments` takes
+  descendant (each carries `task`), while tracking entries stay per task. The
+  answer is one page of the list contract (`docs/api/pagination.md`), newest
+  first; `kind=comment|tracking` keeps one branch alone, so `items` hold it and
+  `total` counts it. A comment is stored on the task it was posted from.
+  `POST .../comments` takes
   plain-text `body` plus optional `mentions` (user ids, the `/people`
   population) and `task_refs` (family task ids from `.../thread-tasks`); the
   server marks up only declared `@name` / `/task name` tokens present in the

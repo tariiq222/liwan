@@ -47,6 +47,11 @@ No Odoo runtime is involved: routes are extracted statically (AST over
   and the session cookie security scheme (browser traffic is same-origin; no bearer tokens).
 - All contract schemas from `@liwan/contracts` under
   `components/schemas`, harvested live from the Zod sources.
+- The routes declared in `PAGED_ROUTES` in `tools/api_surface.py` — today only
+  `GET /api/v1/tasks/{task_id}/timeline` — carry the shared `limit` and `offset`
+  parameters, their own query parameters (`kind` for the timeline) and a 200
+  response bound by `$ref` to their contract schema (`TimelinePageSchema`). A
+  declaration whose handler no longer exists stops the generator.
 
 List paging is a separate contract: [pagination.md](pagination.md). The edge
 abuse limits are documented in
@@ -54,8 +59,10 @@ abuse limits are documented in
 
 ## v1 limitation (known, deliberate)
 
-Per-operation request/response bodies are not yet bound to named schema
-components. Where route ownership can be inferred, each operation carries an
-`x-liwan.contract_namespace` hint; the full schema catalog is browsable in the
-document's Schemas section. Wiring route → symbol refs requires a curated
-route-to-contract map; namespace hints and `--check` make current drift visible.
+Per-operation request bodies, and the responses of the routes not declared in
+`PAGED_ROUTES`, are not yet bound to named schema components. Where route
+ownership can be inferred, each operation carries an `x-liwan.contract_namespace`
+hint; the full schema catalog is browsable in the document's Schemas section.
+Wiring a route → symbol ref is a curated route-to-contract map, written one
+route at a time in `PAGED_ROUTES`; namespace hints and `--check` make current
+drift visible.
