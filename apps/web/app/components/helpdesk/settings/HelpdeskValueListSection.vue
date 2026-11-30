@@ -26,12 +26,15 @@ const busy = computed(() => save.isPending.value || adding.value || savingId.val
 const locked = computed(() => !hydrated.value || !props.canEdit || busy.value)
 const parentOf = (row: HelpdeskResource | HelpdeskCategoryResource) =>
   (row as HelpdeskCategoryResource).parent_id ?? null
+// The row edits its own segment (`name`); the tree it sits in is shown as the path (`complete_name`).
+const pathOf = (row: HelpdeskResource | HelpdeskCategoryResource) =>
+  (row as HelpdeskCategoryResource).complete_name ?? row.name
 
 const parentItemsFor = (excludeId?: number) => [
   { value: NO_PARENT, label: t('helpdesk.settings.values.noParent') },
   ...(props.rows as HelpdeskCategoryResource[])
     .filter(row => row.id !== excludeId)
-    .map(row => ({ value: String(row.id), label: row.name })),
+    .map(row => ({ value: String(row.id), label: pathOf(row) })),
 ]
 
 async function addRow() {
@@ -126,6 +129,11 @@ const title = computed(() => t(`helpdesk.settings.values.${props.kind}.title`))
       @rename="name => renameRow(row, name)"
       @toggle="active => archive(row, active)"
     >
+      <span
+        v-if="isCategories"
+        class="text-sm text-muted"
+        :data-testid="`helpdesk-category-path-${row.id}`"
+      >{{ pathOf(row) }}</span>
       <USelect
         v-if="isCategories"
         :model-value="parentOf(row) === null ? NO_PARENT : String(parentOf(row))"

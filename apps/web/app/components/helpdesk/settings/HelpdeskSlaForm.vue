@@ -28,7 +28,7 @@ const stageItems = computed(() => {
 })
 const pauseItems = computed(() => props.stages.map(stage => ({ value: stage.id, label: stage.name })))
 const teamItems = computed(() => props.teams.map(team => ({ value: team.id, label: team.name })))
-const categoryItems = computed(() => props.categories.map(row => ({ value: row.id, label: row.name })))
+const categoryItems = computed(() => props.categories.map(row => ({ value: row.id, label: row.complete_name })))
 const tagItems = computed(() => props.tags.map(row => ({ value: row.id, label: row.name })))
 
 const name = ref(props.policy?.name ?? '')

@@ -80,7 +80,7 @@ class LiwanHelpdeskResources(models.AbstractModel):
         return {
             'teams': [self._liwan_dump_team(team) for team in teams],
             'stages': [self._liwan_dump_stage(stage) for stage in stages],
-            'categories': [self._liwan_dump_named(row, complete=True)
+            'categories': [self._liwan_dump_category(row)
                            for row in every['helpdesk.ticket.category'].search(shared, order='sequence, name, id')],
             'tags': [self._liwan_dump_named(row) for row in every['helpdesk.ticket.tag'].search(shared, order='sequence, name, id')],
             'channels': [self._liwan_dump_named(row)
@@ -104,12 +104,18 @@ class LiwanHelpdeskResources(models.AbstractModel):
             'shared': not stage.company_id,
         }
 
-    def _liwan_dump_named(self, record, complete=False):
+    def _liwan_dump_named(self, record):
         return {
-            'id': record.id, 'name': record.complete_name if complete else record.name,
-            'active': record.active,
+            'id': record.id, 'name': record.name, 'active': record.active,
             'sequence': record.sequence if 'sequence' in record._fields else 10,
-            **({'parent_id': record.parent_id.id or None} if complete else {}),
+        }
+
+    def _liwan_dump_category(self, category):
+        """A category is renamed by its own ``name``; ``complete_name`` is the path the screen displays."""
+        return {
+            **self._liwan_dump_named(category),
+            'parent_id': category.parent_id.id or None,
+            'complete_name': category.complete_name,
         }
 
     @api.model

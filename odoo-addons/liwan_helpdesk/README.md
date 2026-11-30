@@ -92,9 +92,9 @@ the four values of the one `POST /api/v1/helpdesk/tickets/{id}/{action}` route (
 | `POST /api/v1/helpdesk/tickets/{id}/{assign,stage,close,reopen}` | `helpdesk.tickets.assign`, `.write`, `.close`, `.close` |
 | `POST /api/v1/helpdesk/tickets/{id}/merge` | `helpdesk.tickets.merge` (needs `helpdesk.merge`) |
 | `GET`, `POST /api/v1/helpdesk/tickets/{id}/messages` | read or requests read; an internal note needs the write capability |
-| `GET`, `POST /api/v1/helpdesk/tickets/{id}/attachments` | read or requests read; an upload needs the write or requests-create capability |
+| `GET`, `POST /api/v1/helpdesk/tickets/{id}/attachments` | read or requests read (a requester lists the visible files only); an upload needs the write or requests-create capability, and a closed ticket refuses it with 422 `invalid` |
 | `DELETE .../attachments/{attachment_id}` | read or requests read for the lookup, then `helpdesk.tickets.write` |
-| `GET .../attachments/{attachment_id}/download` (`type='http'`) | read or requests read |
+| `GET .../attachments/{attachment_id}/download` (`type='http'`) | read or requests read; a requester gets a 404 for a file only internal messages carry |
 | `GET`, `PATCH /api/v1/helpdesk/settings` | `helpdesk.settings.read` / `helpdesk.settings.manage` |
 | `GET /api/v1/helpdesk/reference`, `/summary` | read or requests read |
 | `GET /api/v1/helpdesk/settings/resources` | `helpdesk.settings.read` |
@@ -102,6 +102,17 @@ the four values of the one `POST /api/v1/helpdesk/tickets/{id}/{action}` route (
 | `GET`, `POST /api/v1/helpdesk/sla` | `helpdesk.settings.read` / `helpdesk.settings.manage` |
 | `POST /api/v1/helpdesk/sla/{id}/active` | `helpdesk.settings.manage` |
 | `GET /api/v1/helpdesk/reports` | `helpdesk.reports.read` (needs `helpdesk.reports`) |
+
+Thread and file visibility follows the ticket's company, never the company the browser has active. A caller
+holding `helpdesk.tickets.read` in that company reads the whole thread and every file; a requester reads only the
+public comments; files carried only by internal messages are hidden (404) from requesters. A message is internal when Odoo's employee-only flag
+(`is_internal`) is set or its subtype is internal or missing (Odoo's own share domain decides). Odoo links a note's
+files to the ticket, not to the note, and a merge moves a file while its note stays on the source ticket, so
+`ticket_attachments` asks `mail.message._liwan_internal_attachments` which of the ticket's files an internal message
+carries and no public message does, whatever ticket that message sits on (the one documented elevated read of this
+check, in `tools/arch_documented_sudo.json`). The requester's detail, `GET .../attachments` (200 with the visible
+files only) and download (404 for a hidden file) share that one function. A file a public message also carries, and
+a file uploaded through the attachment route, stays visible. The customer page lists no files.
 
 The list envelopes are `{items, total}` for `GET /tickets`, `GET /tickets/{id}/messages` and
 `GET /tickets/{id}/attachments`; the two `POST` routes of a ticket's thread and attachments answer `{items}`
@@ -163,7 +174,10 @@ The presets write `visibility`, `first_response_hours`, `reopen_days`, `resoluti
 | `education` | `team` | 12 h | 10 d | 96 h | Medium |
 
 Teams, stages, categories, tags, channels and types are edited through `/settings/resources` and the six
-`POST` routes; no route deletes one. Archiving a team or a stage is refused (422 `invalid` on `active`) while it
+`POST` routes; no route deletes one. A category there carries both names: `name` is the row's own segment, the
+value an edit sends back, and `complete_name` is the path through its parents (`Hardware / Laptops`) that the
+screen displays. A ticket's `category` and the `/reference` list are `{id, name}` whose `name` is that path,
+because a nested row's own segment does not say which sibling it is. Archiving a team or a stage is refused (422 `invalid` on `active`) while it
 still holds open tickets, the default team cannot be archived, and a record of another company is not found.
 SLA policies are edited through `/sla`: a target stage and a nonzero `days`/`hours` (at most 365 days and 23
 hours) are required, and a save recomputes the affected tickets through the engine's `refresh_sla`, so the
@@ -181,7 +195,7 @@ keys are the ones the Support Desk tier of `deploy/catalog/solutions/platform_v4
 | `helpdesk.merge` | `POST /api/v1/helpdesk/tickets/{id}/merge` (with `helpdesk.enabled`) |
 | `helpdesk.reports` | `GET /api/v1/helpdesk/reports` |
 | `helpdesk.portal` | the three public routes and `_liwan_require_enabled`, which also guards the customer link an agent copies |
-| `helpdesk.auto_close` | registered as a boolean with the same owner and module; `liwan.helpdesk.cron._liwan_auto_close` does not read it — whether the desk closes inactive tickets is decided by the company's `auto_close_days` setting |
+| `helpdesk.auto_close` | the automatic close: `liwan.helpdesk.cron._liwan_auto_close` reads it per company (`liwan.entitlement.service._liwan_feature_write` in that company) and skips a company whose plan does not carry it, whatever its `auto_close_days` says |
 
 ## The customer page
 
@@ -200,7 +214,7 @@ ticket's own token, never a session.
   same 404 `not_found`, so the page cannot be used to discover which numbers exist. The three elevated calls are
   documented in `tools/arch_documented_sudo.json`.
 - The page returns the number, subject, description, stage and its closed flag, priority, dates, the company
-  name and whether it has a logo, the public comments (internal notes are filtered out) and the three
+  name and whether it has a logo, the public comments (internal notes are filtered out; the page lists no files) and the three
   `actions` (`reply`, `close`). A reply is plain text escaped to HTML and limited to 5000 characters;
   a closed ticket refuses one with 422. A reply on an unattended stage (the engine's "waiting for the customer"
   flag) moves the ticket back to the team's first open stage. Closing writes the team's first closed stage.
@@ -210,13 +224,17 @@ The web page is `/support/<id>` in `apps/web`, which reads and writes the same r
 ## Automatic closing
 
 One `ir.cron` (`ir_cron_helpdesk_auto_close`, daily, `base.user_root`, code `model._liwan_auto_close()`) walks
-every active company. A company whose `auto_close_days` is zero is skipped. Otherwise the batch is every open
+every active company. A company whose `auto_close_days` is zero is skipped, and so is one whose plan does not
+carry `helpdesk.auto_close`, read in that company. Otherwise the batch is every open
 ticket of that company whose `liwan_last_activity_at` — the application's own stamp, written on create,
 edit, assign, stage move, close, reopen and comment, not the row's `write_date` that the engine's bookkeeping
 also moves — is older than the cutoff, restricted to `auto_close_stage_ids` when that list is not empty. Each
 ticket moves to its team's first closed stage; a team without one is skipped. The assignee and the requester
-each get one `helpdesk.auto_closed` bell row. The method returns the number of tickets it closed, and a run with
-nothing to do writes nothing.
+each get one `helpdesk.auto_closed` bell row. Each ticket closes in its own savepoint: one that refuses (a
+`UserError`, a missing record or a database error, raised by the stage write, the bell or the flush that
+releases the savepoint) is rolled back alone with its bell rows, logged as a warning and left open, and the rest
+of the batch still closes; any other exception stops the run. The method returns the number of tickets whose
+closing was kept, and a run with nothing to do writes nothing.
 
 ## Reports
 

@@ -39350,6 +39350,9 @@
           "active": {
             "type": "boolean"
           },
+          "complete_name": {
+            "type": "string"
+          },
           "id": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -39381,7 +39384,8 @@
           "name",
           "active",
           "sequence",
-          "parent_id"
+          "parent_id",
+          "complete_name"
         ],
         "type": "object"
       },
@@ -40054,6 +40058,9 @@
                 "active": {
                   "type": "boolean"
                 },
+                "complete_name": {
+                  "type": "string"
+                },
                 "id": {
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991,
@@ -40085,7 +40092,8 @@
                 "name",
                 "active",
                 "sequence",
-                "parent_id"
+                "parent_id",
+                "complete_name"
               ],
               "type": "object"
             },

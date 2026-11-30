@@ -83,7 +83,7 @@ describe('helpdesk contracts', () => {
     const body = {
       teams: [{ id: 3, name: 'Support', active: true, sequence: 10, member_ids: [], leader_id: null, calendar_id: null }],
       stages: [stage],
-      categories: [{ ...named, parent_id: null }],
+      categories: [{ ...named, parent_id: null, complete_name: 'Network' }],
       tags: [named], channels: [named], types: [named],
     }
     expect(HelpdeskResourcesSchema.parse(body).teams[0].name).toBe('Support')

@@ -32,6 +32,11 @@ def _ref(record):
     return {'id': record.id, 'name': record.name} if record else None
 
 
+def _category(record):
+    """A category travels by its path: a nested row's own segment does not say which sibling it is."""
+    return {'id': record.id, 'name': record.complete_name} if record else None
+
+
 def _refs(records):
     return [{'id': record.id, 'name': record.name} for record in records]
 
@@ -82,7 +87,7 @@ def first_response(ticket, settings):
     return {'at': iso(ticket.liwan_first_response_at), 'due': iso(due)}
 
 
-def dump_row(ticket, settings, can_read_type=True):
+def dump_row(ticket, reads_types=True):
     return {
         'id': ticket.id,
         'number': ticket.number,
@@ -92,8 +97,8 @@ def dump_row(ticket, settings, can_read_type=True):
         'priority': priority_name(ticket.priority),
         'assignee': {'id': ticket.user_id.id, 'name': ticket.user_id.name} if ticket.user_id else None,
         'requester': requester(ticket),
-        'category': _ref(ticket.category_id),
-        'type': _ref(ticket.type_id) if can_read_type and 'type_id' in ticket._fields else None,
+        'category': _category(ticket.category_id),
+        'type': _ref(ticket.type_id) if reads_types and 'type_id' in ticket._fields else None,
         'channel': _ref(ticket.channel_id),
         'tags': _refs(ticket.tag_ids),
         'sla': sla(ticket),
@@ -102,9 +107,9 @@ def dump_row(ticket, settings, can_read_type=True):
     }
 
 
-def dump_ticket(ticket, settings, can_read_type=True, portal_link=None):
+def dump_ticket(ticket, settings, reads_types=True, portal_link=None):
     return {
-        **dump_row(ticket, settings, can_read_type),
+        **dump_row(ticket, reads_types),
         'description': ticket.description or '',
         'related': [{'id': related.id, 'number': related.number, 'subject': related.name}
                     for related in ticket.liwan_related_ticket_ids],
