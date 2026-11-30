@@ -1,13 +1,22 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import importlib
 from datetime import datetime, timedelta
+from pathlib import Path
 
+from werkzeug.exceptions import NotFound
+
+from odoo.http import Application
 from odoo.tests import HttpCase, get_db_name, new_test_user, tagged
+from odoo.tools import config
 
 BROWSER_NAVIGATION = {
     'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate',
     'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-User': '?1',
 }
 JSON_HEADERS = {'Content-Type': 'application/json'}
+# The paths a request with no database would otherwise reach: stock ``rpc`` registers them server-wide.
+RPC_ROUTES = ('/xmlrpc/2/object', '/jsonrpc')
+STACK_CONF_TEMPLATE = Path(__file__).resolve().parents[3] / 'deploy' / 'stack' / 'odoo.conf.template'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -170,6 +179,44 @@ class TestSessionOdooSurface(HttpCase):
             headers=JSON_HEADERS,
         )
         self._assert_closed(jsonrpc)
+
+    def test_no_database_request_has_no_rpc_route(self):
+        """An RPC endpoint has no route when the request selected no database.
+
+        A request whose Host selects no database is served by Odoo's database-free router, which is built from
+        ``server_wide_modules`` alone and never passes through the ``ir.http`` guard: whatever that router knows is
+        served. The deployed stack therefore loads no module that registers ``/xmlrpc`` or ``/jsonrpc``; with a
+        database selected the guard answers the bare 404 (``test_password_rpc_is_closed_for_everyone``).
+        """
+        deployed = self._deployed_server_wide_modules()
+        self.assertEqual(deployed, ['base', 'web', 'liwan_shared_dbselect'])
+        router = self._database_free_router(deployed)
+        for path in RPC_ROUTES:
+            with self.subTest(path=path), self.assertRaises(NotFound):
+                router.bind('http://tenant.example').match(path, method='POST')
+        # The check has teeth: with stock ``rpc`` in the server-wide list, the same router routes both paths.
+        importlib.import_module('odoo.addons.rpc.controllers')
+        stock = self._database_free_router(['base', 'rpc', 'web'])
+        for path in RPC_ROUTES:
+            with self.subTest(path=path):
+                stock.bind('http://tenant.example').match(path, method='POST')
+
+    def _deployed_server_wide_modules(self):
+        """The server-wide module list the stack template deploys, as a list."""
+        for line in STACK_CONF_TEMPLATE.read_text(encoding='utf-8').splitlines():
+            key, _, value = line.partition('=')
+            if key.strip() == 'server_wide_modules':
+                return [name.strip() for name in value.split(',')]
+        raise AssertionError(f'no server_wide_modules in {STACK_CONF_TEMPLATE}')
+
+    def _database_free_router(self, server_wide_modules):
+        """The router Odoo builds for a request that selected no database, for the given server-wide modules."""
+        deployed = config['server_wide_modules']
+        config['server_wide_modules'] = list(server_wide_modules)
+        try:
+            return Application().nodb_routing_map
+        finally:
+            config['server_wide_modules'] = deployed
 
     def test_image_routes_are_limited_to_the_app_patterns(self):
         self.authenticate('surface_emp', 'surface_emp_pass_123')

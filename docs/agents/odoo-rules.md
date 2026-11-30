@@ -269,9 +269,12 @@ a database and no cron thread starts. The one allowed module-level replacement i
 `odoo-addons/liwan_shared_dbselect`, and only when `LIWAN_TENANCY_MODE` is `shared`. It lists databases by an explicit
 `CONNECT` grant of the current role (PUBLIC grants do not count; templates, the `postgres` database and databases that do
 not allow connections stay out); host selection still goes through `dbfilter = ^%h$`. The module is not installable, is
-named in `server_wide_modules = base,rpc,web,liwan_shared_dbselect` of the shared and restore configs (required by
+named in `server_wide_modules = base,web,liwan_shared_dbselect` of the shared and restore configs (required by
 `deploy/shared/validate_odoo_config.py`) and runs no SQL on Odoo tables. No other monkey patch of Odoo is allowed.
-Regression evidence: `deploy/shared/test_dbselect.py`. Do not widen the replacement to another function or mode.
+That list carries no `rpc`: Odoo builds its database-free router from it alone, so stock `rpc` would serve `/xmlrpc`
+and `/jsonrpc` to a request whose Host selects no database, before the `ir.http` guard exists. Nothing in LiwanOS calls
+them (the app and the tools use `/web/session/authenticate` and `/api/v1`), and a database that has `rpc` installed still
+answers the guard's bare 404. Regression evidence: `liwan_platform/tests/test_odoo_surface.py` and `deploy/shared/test_dbselect.py`. Do not widen the replacement to another function or mode.
 
 ## Managed document engine boundaries
 
