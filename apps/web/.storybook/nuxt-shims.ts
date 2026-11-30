@@ -16,6 +16,10 @@ export const $fetch = ofetch.create({})
 export function useRequestHeaders(_keys?: string[]): Record<string, string> { return {} }
 // Browser-only: there is never a server request event in Storybook.
 export function useRequestEvent(): undefined { return undefined }
+// In the browser Nuxt's `useRequestFetch` is `$fetch`: the request is the page's own fetch, which MSW intercepts.
+export const useRequestFetch = () => $fetch
+/** The address the page was opened at; in the browser that is the only request URL there is. */
+export function useRequestURL(): URL { return new URL(window.location.href) }
 
 // --- app / config ----------------------------------------------------------
 let router: Router | null = null
