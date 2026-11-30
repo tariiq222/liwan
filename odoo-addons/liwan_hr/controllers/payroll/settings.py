@@ -3,7 +3,7 @@ from odoo import http
 from odoo.exceptions import MissingError
 from odoo.http import request
 
-from .common import current_company, scoped_profile
+from .common import current_company, scoped_profile, shared_or_current
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
@@ -29,7 +29,7 @@ from odoo.addons.liwan_hr.serializers.payroll.settings import (
 def _writable_rate(rate_id):
     """A rate of the current company; a shared seed rate is read-only → 403, any other company's → 404."""
     rate = request.env['liwan.hr.gosi.rate'].search([
-        ('id', '=', rate_id), ('company_id', 'in', [False, current_company().id]),
+        ('id', '=', rate_id), *shared_or_current(),
     ], limit=1)
     if not rate:
         raise MissingError(request.env._('liwan.hr.gosi.rate %(id)s does not exist', id=rate_id))
@@ -118,7 +118,7 @@ class HrPayrollSettingsController(http.Controller):
     @requires_feature('hr.enabled', 'hr.payroll', operation='read')
     @requires_capability('hr.payroll.read')
     def list_gosi_rates(self, **_):
-        rates = request.env['liwan.hr.gosi.rate'].search([])
+        rates = request.env['liwan.hr.gosi.rate'].search(shared_or_current())
         return {'items': [dump_rate(rate) for rate in rates], 'total': len(rates)}
 
     @http.route('/api/v1/hr/payroll/gosi-rates', type='json2', auth='user', methods=['POST'], readonly=False)
@@ -170,7 +170,7 @@ class HrPayrollSettingsController(http.Controller):
     @requires_feature('hr.enabled', 'hr.payroll', operation='read')
     @requires_capability('hr.payroll.read')
     def list_bank_profiles(self, **_):
-        profiles = request.env['liwan.hr.payroll.bank.profile'].search([])
+        profiles = request.env['liwan.hr.payroll.bank.profile'].search(shared_or_current())
         return {'items': [dump_profile(profile) for profile in profiles], 'total': len(profiles)}
 
     @http.route('/api/v1/hr/payroll/bank-profiles', type='json2', auth='user', methods=['POST'], readonly=False)

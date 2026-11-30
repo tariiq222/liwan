@@ -146,11 +146,12 @@ class LiwanFinanceActions(models.AbstractModel):
         revivable = payment.state in ('canceled', 'rejected')
         posted = payment.state in ('in_process', 'paid')
         locked = 'period_locked' if is_period_locked(payment.date, payment.journal_id, company=payment.company_id) else None
+        editable = payment.state == 'draft' and not payment.paired_internal_transfer_payment_id
         offers = [
             ('cancel', 'finance.payments.manage', locked if posted else None) if not revivable else None,
             ('reset_to_draft', 'finance.payments.manage', None) if revivable else None,
             ('post', 'finance.payments.manage', locked) if payment.state == 'draft' else None,
-            ('edit', 'finance.payments.manage', None) if payment.state == 'draft' else None,
+            ('edit', 'finance.payments.manage', None) if editable else None,
             ('allocate', 'finance.payments.manage', None) if posted and unallocated > 0 else None,
             ('unallocate', 'finance.payments.manage', None) if posted and allocated else None,
         ]

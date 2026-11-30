@@ -35,6 +35,12 @@ msgid "A company has one year-end closing entry per fiscal year."
 msgstr "لكل شركة قيد إقفال سنة مالية واحد لكل سنة."
 
 #. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/controllers/finance_payments.py:0
+msgid "A transfer leg cannot be edited: cancel the transfer and create it again."
+msgstr "لا يمكن تعديل أحد طرفي التحويل: ألغِ التحويل وأنشئه من جديد."
+
+#. module: liwan_finance
 #: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_audit_event__action__account_archived
 msgid "Account archived"
 msgstr "أُرشف الحساب"

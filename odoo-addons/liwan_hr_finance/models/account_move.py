@@ -34,16 +34,16 @@ class AccountMove(models.Model):
 class AccountPartialReconcile(models.Model):
     """The match between a payroll entry's salaries payable and its salary payment stays as payroll made it.
 
-    The run is ``paid`` because of that match; removing it would reopen the payable while the run still reads
-    paid. Every unreconcile path (an entry's, a payment's) goes through this unlink.
+    Breaking it reopens a payable the run still reads paid. Only that match is protected: Odoo undoes a wrong
+    bank-statement match on the payment through the same unlink.
     """
 
     _inherit = 'account.partial.reconcile'
 
     def unlink(self):
-        payroll = (self.debit_move_id | self.credit_move_id).move_id.filtered(
-            lambda move: move.liwan_payroll_origin in ('run', 'payment'),
-        )
-        if payroll:
-            raise UserError(self.env._('The salary payment of a payroll run cannot be unreconciled.'))
+        for partial in self:
+            origins = (partial.debit_move_id.move_id.liwan_payroll_origin,
+                       partial.credit_move_id.move_id.liwan_payroll_origin)
+            if 'run' in origins and 'payment' in origins:
+                raise UserError(self.env._('The salary payment of a payroll run cannot be unreconciled.'))
         return super().unlink()

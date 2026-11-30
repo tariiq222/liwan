@@ -144,7 +144,7 @@ class FinanceBankController(http.Controller):
     """Bank statements and their reconciliation over stock statements and OCA account_reconcile_oca.
 
     CSV, OFX and CAMT files are imported by ``finance_bank_import``. Not covered: reconcile models and rules, matching a line
-    with several partners, foreign-currency exchange differences and undoing a reconciliation.
+    with several partners and foreign-currency exchange differences.
     """
 
     @http.route('/api/v1/finance/bank-statements', type='json2', auth='user', methods=['GET'], readonly=True)

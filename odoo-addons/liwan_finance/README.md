@@ -15,7 +15,7 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `POST /invoices/<id>/post`, `/cancel`, `/reset-to-draft` | `finance.invoices.post` |
 | `GET /invoices/<id>` also carries `source_order` (`{id, number}`, else `null`) when `liwan_sales_finance` is installed, for a caller who reads that order in Sales | `finance.invoices.read` |
 | `GET /payments` | `finance.payments.read` |
-| `POST /payments` (201), `POST /payments/standalone` (201), `PATCH /payments/<id>`, `POST /payments/<id>/cancel`, `/reset-to-draft`, `/post`, `/allocate`, `/unallocate` | `finance.payments.manage` |
+| `POST /payments` (201), `POST /payments/standalone` (201), `POST /payments/transfer` (201), `PATCH /payments/<id>`, `POST /payments/<id>/cancel`, `/reset-to-draft`, `/post`, `/allocate`, `/unallocate` | `finance.payments.manage` |
 | `GET /accounts` (`archived=true\|false`, `account_type`, `q`), `GET /accounts/<id>` | `finance.accounts.read` |
 | `POST /accounts` (201), `PATCH /accounts/<id>`, `POST /accounts/<id>/archive`, `/unarchive` | `finance.accounts.manage` |
 | `GET /taxes` (`type_tax_use`, `archived`, `q`), `GET /taxes/<id>` | `finance.taxes.read` |
@@ -93,8 +93,8 @@ An action in neither list is not offered. The routes still enforce everything; t
 
 ## Repeated requests (`Idempotency-Key`)
 
-The routes that create a document or a payment (`POST /invoices`, `/payments`, `/payments/standalone`, `/entries`,
-`/bank-statements` and `/bank-statements/import`) accept an optional `Idempotency-Key` header (8 to 128 of letters, digits
+The routes that create a document or a payment (`POST /invoices`, `/payments`, `/payments/standalone`, `/payments/transfer`,
+`/entries`, `/bank-statements` and `/bank-statements/import`) accept an optional `Idempotency-Key` header (8 to 128 of letters, digits
 and `_ . : -`). A client that lost the answer sends the request again with the same key and gets the first answer back; nothing
 is created twice. The key is claimed in the route's own transaction, so a refused request leaves no key and can be sent again
 corrected. The same key with another route, user or body is 422 `idempotency_key_reused`; the loser of two requests with one key
@@ -256,8 +256,31 @@ its reconciliations).
 - A cancelled payment reset to draft can be edited (`PATCH`, drafts only, else 422 `not_draft`) and posted again
   (`POST /payments/<id>/post`). Odoo forgets the invoice of a payment reset to draft, so posting it again leaves its amount
   unallocated; allocate it to the invoice again.
-- Odoo 19 Community has no internal-transfer payment: a transfer between bank and cash accounts is not covered yet (see
-  `docs/finance/finance-completion-gaps.md`).
+- `POST /payments/transfer` `{from_journal_id, to_journal_id, amount, payment_date, memo?}` moves money between two different
+  bank or cash journals of one currency. Odoo 19 Community has no transfer payment of its own, so it creates two payments
+  (out of one journal, into the other) against the company's `transfer_account_id`, links them as a pair and reconciles
+  their transfer-account items so that account nets to zero. A company without that account is 422
+  `transfer_account_missing`; a date in a locked period is 422 `period_locked`; journals of different currencies are 422
+  `journal_currency_mismatch`. Each leg leaves an audit event.
+- The two legs of a transfer are acted on together, in id order: `cancel`, `reset-to-draft` and `post` on either leg act on
+  both, each leg leaves its own audit event, and a standalone payment is unchanged. The pair must be two visible payments
+  of the same company that point at each other; any other pair is 422 `invalid` and nothing is acted on across companies.
+  Each action needs both legs eligible:
+  - `cancel` refuses with 422 `invalid_state` when either leg is already cancelled or rejected. It then cancels the legs one
+    after the other through Odoo, which decides about a locked period (422 `period_locked`); a refusal on any leg undoes the
+    whole request, so no leg stays cancelled alone.
+  - `reset-to-draft` accepts only a pair that is cancelled or rejected on both legs (else 422 `invalid_state`) and checks the
+    period lock of each leg's date and journal before either changes (422 `period_locked`).
+  - `post` accepts only a pair that is draft on both (else 422 `not_draft`) and checks the period lock of each leg before
+    posting either. It posts both and reconciles their transfer-account items on the account the legs were created
+    with, not the company's current setting, so changing that setting later does not move the transfer. Items that do not
+    net to zero and match are 422 `invalid`, and the posting is undone.
+  Use a dedicated transfer account: if a bank or cash journal uses the company's transfer account as its outstanding
+  payment account, the legs' items on it cannot be told apart from the two transfer items, so the pair is refused
+  (422 `invalid`) instead of matched.
+- A leg of a transfer is not edited on its own: `PATCH` on a draft leg is 422 `transfer_leg` (after the `not_draft` check,
+  so a leg that is not a draft keeps `not_draft`), with a message in the request's language, and its `allowed_actions`
+  carry no `edit`.
 - Every create, edit, post, allocation and unallocation leaves an audit event.
 
 ## Bank statement import (CSV, OFX, CAMT)
@@ -831,7 +854,7 @@ The reconcile and proposal routes call private methods of account_reconcile_oca 
 `_add_account_move_line`, `_recompute_suspense_line`): **a pin bump of `account_reconcile_oca` must re-run
 `test_finance_bank`.**
 Not covered: reconcile models and automatic rules, foreign-currency exchange
-differences, unreconciling, cash journals and editing a statement.
+differences and cash journals.
 
 ## Budgets (`finance.budgets.*`)
 
