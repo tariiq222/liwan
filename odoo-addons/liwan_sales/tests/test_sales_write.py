@@ -268,6 +268,25 @@ class TestSalesLines(SalesWriteCase):
         self.assertEqual(self.patch_order(self.agent, order.id, {'validity_date': '2099-01-31'})['validity_date'], '2099-01-31')
         self.assertIsNone(self.patch_order(self.agent, order.id, {'validity_date': None})['validity_date'])
 
+    def test_a_saved_line_keeps_its_product_after_it_is_archived(self):
+        body = self.post(self.agent, self.body(self.product_line(self.taxed), {'kind': 'note', 'name': 'N'}))
+        product_line = {**self.product_line(self.taxed), 'id': body['lines'][0]['id']}
+        note = {'kind': 'note', 'name': 'N', 'id': body['lines'][1]['id']}
+        self.taxed.active = False
+        kept = self.patch_order(self.agent, body['id'], {'terms': 'New terms', 'lines': [product_line, note]})
+        self.assertEqual(
+            (kept['terms'], kept['lines'][0]['product'], kept['lines'][0]['amount_total']),
+            ('New terms', {'id': self.taxed.id, 'name': 'Taxed service'}, body['lines'][0]['amount_total']),
+        )
+        added = self.api_as(self.agent, 'PATCH', f'{ORDERS}/{body["id"]}', {'lines': [product_line, note, self.product_line(self.taxed)]})
+        self.refused(added, 422, 'invalid', 'lines.2.product_id')
+        self.refused(self.api_as(self.agent, 'POST', ORDERS, self.body(self.product_line(self.taxed))),
+                     422, 'invalid', 'lines.0.product_id')
+        other = self.service_product('Other archived service', 10.0)
+        other.active = False
+        changed = self.api_as(self.agent, 'PATCH', f'{ORDERS}/{body["id"]}', {'lines': [{**self.product_line(other), 'id': product_line['id']}, note]})
+        self.refused(changed, 422, 'invalid', 'lines.0.product_id')
+
     def test_a_foreign_line_id_and_a_changed_kind_are_refused(self):
         body = self.post(self.agent, self.body(self.product_line(self.plain), {'kind': 'note', 'name': 'N'}))
         other = self.post(self.agent, self.body())

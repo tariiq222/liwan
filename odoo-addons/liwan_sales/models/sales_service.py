@@ -376,10 +376,14 @@ class LiwanSalesService(models.AbstractModel):
                     vals['display_type'] = DISPLAY_TYPES[entry['kind']]
                 plan.append((line, vals))
                 continue
+            # A saved line keeps the product it already carries after that product was archived; every other line
+            # takes an active one alone (the rule of `liwan.products.service._liwan_usable_product`). It keeps the
+            # line's own variant too: ``product_variant_id`` reads active variants only.
+            kept = bool(line and line.product_id and line.product_id.product_tmpl_id.id == entry['product_id'])
             product = self.env['liwan.products.service']._liwan_usable_product(
-                entry['product_id'], company, f'{field}.product_id',
+                entry['product_id'], company, f'{field}.product_id', include_archived=kept,
             )
-            variant = product.product_variant_id
+            variant = line.product_id if kept else product.product_variant_id
             vals.update(product_uom_qty=entry['quantity'], discount=entry['discount'])
             if line and line.product_id == variant:
                 vals['price_unit'] = line.price_unit
