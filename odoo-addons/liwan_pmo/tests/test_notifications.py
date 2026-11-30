@@ -2,12 +2,16 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from psycopg2.errors import DivisionByZero
+
 from odoo import fields
 from odoo.tests import new_test_user, tagged
 
 from odoo.addons.liwan_pmo.models.notification_types import readable_active_task_ids
 from odoo.addons.liwan_pmo.serializers.notification import notification_text
 from odoo.addons.liwan_pmo.tests.common import LiwanPmoCase
+
+DEADLINE_LOGGER = 'odoo.addons.liwan_pmo.models.task_notifications'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -205,6 +209,77 @@ class TestTaskNotifications(LiwanPmoCase):
         self.assertTrue(cron.active)
         self.assertEqual(cron.interval_number, 1)
         self.assertEqual(cron.interval_type, 'hours')
+
+    def test_one_company_failure_does_not_stop_the_others(self):
+        now = fields.Datetime.now()
+        branch = self.env['res.company'].create({'name': 'Cron branch'})
+        settings = self.env['liwan.pmo.settings'].with_company(branch)
+        for key, value in (('deadline_reminders_enabled', True), ('overdue_digest_enabled', False)):
+            settings._params().set_param(settings._company_key(f'liwan_pmo.{key}'), value)
+        recipient = new_test_user(
+            self.env, login='api_cron_branch', password='api_cron_pass_123', name='Huda',
+            groups='liwan_core.group_employee', company_id=branch.id, company_ids=[(6, 0, [branch.id])],
+        )
+        project = self.env['project.project'].create({'name': 'Cron branch project', 'company_id': branch.id})
+        task = self.env['project.task'].create({
+            'name': 'Branch due soon', 'project_id': project.id, 'company_id': branch.id,
+            'user_ids': [(4, recipient.id)], 'date_deadline': now + timedelta(hours=6),
+        })
+        Task = type(self.env['project.task'])
+        run_company = Task._liwan_run_deadline_notifications_for_company
+        failing = self.env.company
+        marker = 'liwan_pmo.cron_failure_marker'
+
+        def one_company_fails(model, when):
+            if model.env.company == failing:
+                # A row written and then a real failed statement: only the savepoint rolls the
+                # broken transaction back, so the loop can still reach the companies after this one.
+                model.env['ir.config_parameter'].sudo().create({'key': marker, 'value': '1'})
+                model.env.cr.execute('SELECT 1/0')
+            return run_company(model, when)
+
+        self.patch(Task, '_liwan_run_deadline_notifications_for_company', one_company_fails)
+        with self.assertLogs(DEADLINE_LOGGER, 'ERROR') as logs:
+            self.assertTrue(self.env['project.task']._liwan_run_deadline_notifications(now=now))
+        self.assertEqual([record.getMessage() for record in logs.records], [
+            'PMO deadline notifications failed for company %s' % failing.id,
+        ])
+        self.assertIs(logs.records[0].exc_info[0], DivisionByZero)
+        reminders = self.env['mail.message'].sudo().search([
+            ('liwan_notification_kind', '=', 'deadline'), ('liwan_task_id', '=', task.id),
+        ])
+        self.assertEqual(len(reminders), 1)
+        self.assertFalse(self.env['ir.config_parameter'].sudo().search_count([('key', '=', marker)]))
+
+    def test_a_run_where_every_company_fails_raises_for_the_cron(self):
+        now = fields.Datetime.now()
+        Task = type(self.env['project.task'])
+
+        def always_fails(model, when):
+            model.env.cr.execute('SELECT 1/0')
+
+        def failed_run():
+            """A run in which every company fails re-raises the last database error and logs one line per company."""
+            with self.assertRaises(DivisionByZero) as raised, self.assertLogs(DEADLINE_LOGGER, 'ERROR') as logs:
+                self.env['project.task']._liwan_run_deadline_notifications(now=now)
+            self.assertIs(type(raised.exception), DivisionByZero)
+            self.assertEqual(str(raised.exception), 'division by zero\n')
+            return [record.getMessage() for record in logs.records]
+
+        self.patch(Task, '_liwan_run_deadline_notifications_for_company', always_fails)
+        # Several companies: every one fails, so the run fails.
+        self.env['res.company'].create({'name': 'Cron second branch'})
+        companies = self.env['res.company'].search([], order='id')
+        self.assertGreater(len(companies), 1)
+        self.assertEqual(failed_run(), [
+            'PMO deadline notifications failed for company %s' % company.id for company in companies
+        ])
+        # A single-company tenant: its only company fails, so the run fails too.
+        only = self.env.company
+        Company = type(self.env['res.company'])
+        company_search = Company.search
+        self.patch(Company, 'search', lambda model, domain, *args, **kwargs: only if domain == [] else company_search(model, domain, *args, **kwargs))
+        self.assertEqual(failed_run(), ['PMO deadline notifications failed for company %s' % only.id])
 
     def test_unread_filter_selects_requested_state_and_keeps_global_count(self):
         tasks = [self.env['project.task'].with_user(self.manager).create({

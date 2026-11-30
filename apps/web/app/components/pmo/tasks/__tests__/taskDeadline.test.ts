@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { deadlineCellView, taskDaysRemaining } from '../taskDeadline'
+import { afterEach, describe, expect, it } from 'vitest'
+import { deadlineCellView, scheduledDeadlineFromDay, taskDaysRemaining } from '../taskDeadline'
 
 describe('taskDaysRemaining', () => {
   const now = new Date(2026, 9, 15, 10, 0, 0)
@@ -37,5 +37,27 @@ describe('deadlineCellView', () => {
 
   it('has no cell without a deadline', () => {
     expect(deadlineCellView({ date_deadline: null, days_remaining: null, is_closed: false }, now)).toBeNull()
+  })
+})
+
+describe('scheduledDeadlineFromDay', () => {
+  const original = process.env.TZ
+  afterEach(() => {
+    if (original === undefined) delete process.env.TZ
+    else process.env.TZ = original
+  })
+
+  // Every whole-hour zone from UTC-12 to UTC+14 plus the half-hour ones: the instant keeps the picked day in its
+  // UTC date (the server's bounds) and in its own local date. That local date is what the viewer reads only when
+  // the server stores the instant as sent (no `planned_start`); with one it stores the UTC date alone (midnight).
+  it.each([
+    'Etc/GMT+12', 'Pacific/Honolulu', 'America/New_York', 'America/Sao_Paulo', 'UTC', 'Europe/Paris', 'Asia/Riyadh',
+    'Asia/Kolkata', 'Asia/Kathmandu', 'Asia/Tokyo', 'Pacific/Auckland', 'Pacific/Kiritimati',
+  ])('stays on the picked day in UTC and locally in %s', (zone) => {
+    process.env.TZ = zone
+    const sent = scheduledDeadlineFromDay('2030-02-01')
+    expect(sent.slice(0, 10)).toBe('2030-02-01')
+    const local = new Date(sent)
+    expect([local.getFullYear(), local.getMonth() + 1, local.getDate()]).toEqual([2030, 2, 1])
   })
 })

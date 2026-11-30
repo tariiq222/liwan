@@ -2,6 +2,7 @@
 from markupsafe import Markup, escape
 
 from odoo import http
+from odoo.fields import Domain
 from odoo.http import request
 from odoo.tools.mail import plaintext2html
 
@@ -10,11 +11,14 @@ from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
     declare_read_capability_scope,
+    parse_page,
     requires_feature,
 )
 from odoo.addons.liwan_pmo.serializers.timeline import dump_message
 
 MAX_REFERENCES = 20
+MAX_TIMELINE = 200
+TIMELINE_KINDS = ('comment', 'tracking')
 
 
 def _parse_ids(value, field):
@@ -40,16 +44,37 @@ class TimelineController(http.Controller):
             root = root.parent_id
         return request.env['project.task'].search([('id', 'child_of', root.id)]) | task
 
-    def _timeline_messages(self, task):
-        # Comments are shared by the whole family; tracking stays the log of this task only.
-        # tracking_value_ids is group_system-only on mail.message (see mail_message.py); read it
-        # sudo'd purely to test presence, mirroring the pattern mail's own Store computation uses.
+    def _timeline_page(self, task, limit, offset, kind=None):
+        """One page of the family conversation, newest first, plus the whole conversation's size.
+
+        Comments are shared by the whole family; tracking stays the log of this task only. The
+        page and the count are two bounded queries, so the limit bounds the work and not only
+        the response: materializing the thread first would bill every request for the thread.
+        `kind` keeps one branch of the conversation (`comment` or `tracking`), so a client filtering
+        by kind pages through that kind alone and `total` counts it alone.
+        """
+        # The tasks decide visibility: the family search runs as the caller, and only messages
+        # of those tasks are in play.
+        family = self._thread_tasks(task)
         comment_subtype = request.env.ref('mail.mt_comment')
-        comments = self._thread_tasks(task).message_ids.filtered(
-            lambda m: m.message_type == 'comment' and m.subtype_id == comment_subtype and not m.sudo().tracking_value_ids,
+        # tracking_value_ids is group_system-only on mail.message (see mail_message.py); testing its
+        # presence in the domain needs the sudo'd search below, mirroring the pattern mail's own Store
+        # computation uses. The domain is fenced to the family's messages, so nothing else is reachable.
+        # Recipient-only notifications are not conversation: the stock chatter leaves them out the same way.
+        comments = (
+            Domain('message_type', '=', 'comment')
+            & Domain('subtype_id', '=', comment_subtype.id)
+            & Domain('tracking_value_ids', '=', False)
         )
-        tracking = task.message_ids.filtered(lambda m: m.sudo().tracking_value_ids)
-        return (comments | tracking).sorted(key=lambda m: (m.date, m.id), reverse=True)
+        tracking = Domain('res_id', '=', task.id) & Domain('tracking_value_ids', '!=', False)
+        branch = {'comment': comments, 'tracking': tracking}.get(kind, comments | tracking)
+        domain = Domain('model', '=', 'project.task') & Domain('res_id', 'in', family.ids) & Domain(
+            'message_type', '!=', 'user_notification',
+        ) & branch
+        Message = request.env['mail.message'].sudo()
+        page = Message.search(domain, order='date desc NULLS LAST, id desc', limit=limit, offset=offset)
+        # The ids are already the caller's readable set; read the page back in the caller's environment.
+        return request.env['mail.message'].browse(page.ids), Message.search_count(domain)
 
     def _mentioned_users(self, ids):
         # Same population as the /api/v1/people picker, in the caller's environment.
@@ -87,8 +112,13 @@ class TimelineController(http.Controller):
     @requires_feature('pmo.enabled', operation='read')
     def timeline(self, task_id):
         declare_read_capability_scope('pmo.tasks.read')
+        limit, offset = parse_page(request.httprequest.args, default=MAX_TIMELINE, maximum=MAX_TIMELINE)
+        kind = request.httprequest.args.get('kind') or None
+        if kind is not None and kind not in TIMELINE_KINDS:
+            raise ApiError(422, 'invalid', "kind must be comment or tracking", field='kind')
         task = get_visible_record('project.task', task_id)
-        return [dump_message(m) for m in self._timeline_messages(task)]
+        messages, total = self._timeline_page(task, limit, offset, kind)
+        return {'items': [dump_message(message) for message in messages], 'total': total}
 
     @http.route('/api/v1/tasks/<int:task_id>/thread-tasks', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler

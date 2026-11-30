@@ -31,7 +31,7 @@ not `404`.
 | --- | --- |
 | 50 default, 200 maximum | `/api/v1/people`, project updates, milestones, personal stages, and ordinary lists |
 | 100 default, 200 maximum | `/api/v1/tags`, whose datalist page is its own picker default |
-| 200 maximum | employees, departments, documents, projects, tasks, notifications, meetings |
+| 200 maximum | employees, departments, documents, projects, tasks, notifications, meetings, task timeline (200 default, optional `kind=comment\|tracking`) |
 | route-specific | a calendar month (`MAX_MONTH = 2000`) because it is a bounded date window, not an open list |
 
 `/api/v1/people` returns a user-id picker array, not the `{items, total}`

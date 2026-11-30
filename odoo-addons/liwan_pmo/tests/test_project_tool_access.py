@@ -6,6 +6,15 @@ from .common import LiwanPmoCase
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
 
+def leaf_values(value):
+    """Every scalar of a parsed JSON body, walking nested dicts and lists; keys are dropped."""
+    if isinstance(value, dict):
+        return [leaf for item in value.values() for leaf in leaf_values(item)]
+    if isinstance(value, list):
+        return [leaf for item in value for leaf in leaf_values(item)]
+    return [value]
+
+
 @tagged('post_install', '-at_install', 'liwan')
 class TestProjectToolAccess(LiwanPmoCase):
     project_tool_policies = {'planning': 'optional', 'governance': 'optional', 'finance': 'optional'}
@@ -80,7 +89,9 @@ class TestProjectToolAccess(LiwanPmoCase):
     def test_private_project_assignee_sees_only_authorized_task_scalars(self):
         private = self.env['project.project'].create({
             'name': 'Private project', 'privacy_visibility': 'followers',
-            'liwan_scope': 'Hidden charter', 'liwan_budget_state': 'estimate', 'liwan_budget_amount': 999,
+            'liwan_scope': 'Hidden charter', 'liwan_budget_state': 'estimate',
+            # A distinctive amount: the leak check compares parsed values, so it cannot match an id.
+            'liwan_budget_amount': 987654.32,
         })
         task = self.env['project.task'].create({
             'name': 'Assigned task', 'project_id': private.id, 'user_ids': [(4, self.employee.id)],
@@ -96,7 +107,7 @@ class TestProjectToolAccess(LiwanPmoCase):
         self.assertIsNone(body['milestone'])
         self.assertIsNone(body['planned_start'])
         self.assertIsNone(body['percent_complete'])
-        self.assertNotIn('999', response.text)
+        self.assertNotIn(private.liwan_budget_amount, leaf_values(body))
         self.assertNotIn('Hidden charter', response.text)
         company_b = self.env['res.company'].create({'name': 'Foreign company'})
         foreign = self.env['project.project'].create({'name': 'Foreign project', 'company_id': company_b.id})

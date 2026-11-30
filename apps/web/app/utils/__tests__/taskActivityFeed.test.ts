@@ -20,6 +20,10 @@ describe('activityFeed', () => {
     expect(ids(activityFeed(same, 'all'))).toEqual([1, 2])
     expect(ids(same)).toEqual([2, 1])
   })
+  it('shows an id once, keeping its first occurrence in input order', () => {
+    const repeated = [entry(4, 'comment', '2026-11-04T10:00:00Z'), entry(3, 'log', '2026-11-03T10:00:00Z'), entry(3, 'log', '2026-11-03T10:00:00Z'), entry(2, 'comment', '2026-11-02T10:00:00Z'), entry(4, 'comment', '2026-11-04T10:00:00Z')]
+    expect(ids(activityFeed(repeated, 'all'))).toEqual([2, 3, 4])
+  })
   it('is empty for an empty timeline', () => {
     expect(activityFeed([], 'all')).toEqual([])
   })

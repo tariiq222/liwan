@@ -349,6 +349,22 @@ SINGLETON_RECORD_404 = frozenset({
     ("liwan_telephony", "patch_settings"),
 })
 
+# Routes whose query parameters and `{items, total}` response schema are documented. Declared one route at a time, by
+# addon and handler, as above; a renamed handler or a missing contract schema stops the generator instead of dropping them.
+# Every list route takes the shared `limit`/`offset` page (docs/api/pagination.md); `query` adds the route's own parameters.
+PAGED_ROUTES = {
+    ("liwan_pmo", "timeline"): {
+        "default_limit": 200,
+        "max_limit": 200,
+        "schema": "TimelinePageSchema",
+        "query": [{
+            "in": "query", "name": "kind", "required": False,
+            "description": "Keep one kind of entry: `comment` or `tracking`; empty or absent keeps both. `total` counts the kept kind.",
+            "schema": {"type": "string", "enum": ["comment", "tracking"]},
+        }],
+    },
+}
+
 # What each route `auth` value really requires. `security` is the OpenAPI requirement list;
 # `description` is added to the operation when the requirement is not a declared scheme.
 AUTH_REQUIREMENTS = {
@@ -395,15 +411,32 @@ def documents_missing_record(route: dict) -> bool:
     return (route["addon"], route["handler"]) in SINGLETON_RECORD_404
 
 
-def refuse_stale_singleton_declarations(routes: list[dict]) -> None:
-    """Stop the generator when a declared handler is gone, so the answer is not silently undocumented again."""
+def refuse_stale_declarations(routes: list[dict]) -> None:
+    """Stop the generator when a declared handler is gone, so its documented 404 or page is not silently dropped."""
     handlers = {(route["addon"], route["handler"]) for route in routes}
-    stale = sorted(SINGLETON_RECORD_404 - handlers)
-    if stale:
-        raise SystemExit(
-            "api_surface: SINGLETON_RECORD_404 names no extracted route: %s"
-            % ", ".join("%s.%s" % pair for pair in stale)
-        )
+    for name, declared in (("SINGLETON_RECORD_404", SINGLETON_RECORD_404), ("PAGED_ROUTES", PAGED_ROUTES)):
+        stale = sorted(set(declared) - handlers)
+        if stale:
+            raise SystemExit(
+                "api_surface: %s names no extracted route: %s" % (name, ", ".join("%s.%s" % pair for pair in stale))
+            )
+
+
+def paged_parameters(paged: dict) -> list[dict]:
+    """The shared `limit` and `offset` page parameters of a list route, then the route's own.
+
+    `parse_page` (docs/api/pagination.md) reads any non-negative `limit`: `0` means the route default and a value
+    above the route maximum is capped, not refused, so the schema states no `maximum`."""
+    default, maximum = paged["default_limit"], paged["max_limit"]
+    return [
+        {"in": "query", "name": "limit", "required": False,
+         "description": (
+             f"Page size. Missing or `0` means {default}; a value above {maximum} is capped at {maximum}."
+         ),
+         "schema": {"type": "integer", "minimum": 0, "default": default}},
+        {"in": "query", "name": "offset", "required": False, "schema": {"type": "integer", "minimum": 0, "default": 0}},
+        *paged["query"],
+    ]
 
 
 def operation_slug(path: str) -> str:
@@ -454,6 +487,12 @@ def disambiguate_operation_ids(paths: dict) -> list[str]:
 def build_document(routes: list[dict], contract_schemas: dict) -> dict:
     paths: dict = {}
     for route in sorted(routes, key=lambda r: (r["addon"], r["paths"][0], r["handler"])):
+        paged = PAGED_ROUTES.get((route["addon"], route["handler"]))
+        if paged and paged["schema"] not in contract_schemas:
+            raise SystemExit(
+                "api_surface: %s.%s documents the contract schema %r, which the contracts do not define"
+                % (route["addon"], route["handler"], paged["schema"]),
+            )
         for odoo_path in route["paths"]:
             path, path_params = openapi_params(odoo_path)
             entry = paths.setdefault(path, {})
@@ -478,8 +517,14 @@ def build_document(routes: list[dict], contract_schemas: dict) -> dict:
                     },
                     "responses": {"200": {"description": "Success (serializer-whitelisted shape)."}},
                 }
-                if path_params:
-                    operation["parameters"] = path_params
+                parameters = path_params + (paged_parameters(paged) if paged else [])
+                if parameters:
+                    operation["parameters"] = parameters
+                if paged:
+                    operation["responses"]["200"] = {
+                        "description": "A page of `items` and the `total` the filter keeps.",
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/%s" % paged["schema"]}}},
+                    }
                 if route["http_type"] == "json2":
                     operation["x-liwan"]["body"] = "application/json (JSON-RPC style params)"
                 if secured:
@@ -636,7 +681,7 @@ def main() -> int:
     args = parser.parse_args()
 
     routes = extract_routes()
-    refuse_stale_singleton_declarations(routes)
+    refuse_stale_declarations(routes)
     doc = build_document(routes, harvest_contracts())
     rendered = serialize(doc)
 

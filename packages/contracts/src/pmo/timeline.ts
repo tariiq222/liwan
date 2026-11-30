@@ -8,5 +8,9 @@ export const TimelineEntrySchema = z.object({
   task: RefSchema.optional(),
   changes: z.array(z.object({ field: z.string(), label: z.string(), old: z.any(), new: z.any() }).strict()).optional(),
 }).strict()
+export const TimelinePageSchema = z.object({
+  items: z.array(TimelineEntrySchema),
+  total: z.number().int().nonnegative(),
+}).strict()
 export const ThreadTaskListSchema = z.array(RefSchema)
 export type TimelineEntry = z.infer<typeof TimelineEntrySchema>

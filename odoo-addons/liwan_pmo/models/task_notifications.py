@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import json
+import logging
 from datetime import datetime, time, timedelta
 
 from pytz import UTC
@@ -12,6 +13,8 @@ from odoo.exceptions import AccessError
 from odoo.addons.liwan_pmo.serializers.notification import notification_text
 
 SCAN_BATCH = 200
+
+_logger = logging.getLogger(__name__)
 
 
 def _liwan_iter_records(model, domain):
@@ -203,8 +206,24 @@ class ProjectTaskNotifications(models.Model):
     def _liwan_run_deadline_notifications(self, now=None):
         now = now or fields.Datetime.now()
         companies = self.env['res.company'].search([], order='id')
+        succeeded = 0
+        last_error = None
         for company in companies:
-            self.with_company(company)._liwan_run_deadline_notifications_for_company(now)
+            # One company's failure is its own: it rolls back to this savepoint and the
+            # loop carries on with the companies after it, so a broken row in one company
+            # never costs every later company its deadline reminders. Companies are branches
+            # of one tenant database, so this splits the run, not the tenant.
+            try:
+                with self.env.cr.savepoint():
+                    self.with_company(company)._liwan_run_deadline_notifications_for_company(now)
+                succeeded += 1
+            except Exception as exc:
+                _logger.exception('PMO deadline notifications failed for company %s', company.id)
+                last_error = exc
+        # A run in which every company failed is a failed cron run: re-raise so Odoo counts it
+        # and the failure is not reset by a quiet `True`. Healthy companies keep their delivery.
+        if companies and not succeeded and last_error is not None:
+            raise last_error
         return True
 
     @api.model

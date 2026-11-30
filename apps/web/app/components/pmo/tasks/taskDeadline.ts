@@ -15,6 +15,40 @@ export function taskDaysRemaining(task: Pick<Task, 'date_deadline' | 'days_remai
   return Math.round((deadlineDay - today) / 86_400_000)
 }
 
+/**
+ * The deadline the API stores for a picked local day: that day's wall clock in the viewer's zone at `time`
+ * (23:59, the last minute of the day, unless the caller names another), converted to an instant. Writing the
+ * picked day as a literal UTC wall clock (`${day}T23:59:00Z`) saves an instant one offset away, so a UTC+3
+ * viewer's "1 March" comes back as 29 February or 2 March.
+ *
+ * Second precision: toISOString() emits milliseconds and the API's `iso` shape has none.
+ */
+export function deadlineFromDay(day: string, time = '23:59'): string {
+  const [year = 0, month = 1, date = 1] = day.split('-').map(Number)
+  const [hours = 0, minutes = 0] = time.split(':').map(Number)
+  const local = new Date(
+    Number.isFinite(year) ? year : 0,
+    (Number.isFinite(month) ? month : 1) - 1,
+    Number.isFinite(date) ? date : 1,
+    Number.isFinite(hours) ? hours : 0,
+    Number.isFinite(minutes) ? minutes : 0,
+    0, 0,
+  )
+  return `${local.toISOString().slice(0, 19)}Z`
+}
+
+/**
+ * The deadline sent for a task in a project with planning enabled: an instant whose UTC date is the picked day, because
+ * the server checks the milestone and schedule bounds on the UTC date of `date_deadline`. East of UTC the local last
+ * minute already lands on that date; west of it that instant is the next UTC day, so 23:59 UTC of the picked day is
+ * sent instead. Sent without a `planned_start`, the instant is stored as it is. Sent with one, the server stores the
+ * UTC date alone (midnight), so west of UTC the stored deadline then reads as the previous local day.
+ */
+export function scheduledDeadlineFromDay(day: string): string {
+  const localEnd = deadlineFromDay(day)
+  return localEnd.slice(0, 10) === day ? localEnd : `${day}T23:59:00Z`
+}
+
 /** The deadline tag of a task (tone, icon, label and the full date as tooltip), or null without a deadline (no tag is drawn). */
 export function deadlineTagView(task: Pick<Task, 'date_deadline' | 'days_remaining' | 'is_closed'>, t: Parameters<typeof deadlineLabel>[1]) {
   const days = taskDaysRemaining(task)

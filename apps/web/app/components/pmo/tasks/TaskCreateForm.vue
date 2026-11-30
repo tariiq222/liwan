@@ -6,6 +6,7 @@ import { useCreateTask, useTransitionTask, useUpdateTask } from '@/composables/u
 import { isDirtySnapshot } from '@/lib/formDirty'
 import { validateTaskDates } from '@/utils/projectDateBounds'
 import { buildTaskCreatePayload, plainTextToTaskHtml, validateTaskCreatePolicy, type TaskCreatePreset, type TaskDeliverable } from '@/utils/taskCreatePolicy'
+import { deadlineFromDay, scheduledDeadlineFromDay } from './taskDeadline'
 
 const props = defineProps<{
   mode?: 'default' | 'project'
@@ -65,7 +66,7 @@ const policyError = computed(() => validateTaskCreatePolicy({
   hasDatedMilestones: hasDatedMilestones.value,
   selectedMilestone: !!selectedMilestone.value,
   plannedStart: plannedStart.value || null,
-  dateDeadline: dateDeadline.value ? `${dateDeadline.value}T23:59:00Z` : null,
+  dateDeadline: dateDeadline.value,
 }))
 const projectQuick = computed(() => props.mode === 'project')
 // Non-quick hosts never collapse; quick-create starts folded.
@@ -112,7 +113,7 @@ const dateError = computed(() => !planningEnabled.value ? null : validateTaskDat
   milestoneStart: selectedMilestone.value?.start_date ?? projectStart.value,
   milestoneDeadline: selectedMilestone.value?.deadline ?? projectEnd.value,
   plannedStart: plannedStart.value || null,
-  dateDeadline: dateDeadline.value ? `${dateDeadline.value}T23:59:00Z` : null,
+  dateDeadline: dateDeadline.value,
 }))
 
 function dateErrorText(key: string): string {
@@ -205,7 +206,9 @@ async function submit() {
       projectId: selectedProjectId.value,
       milestoneId: planningEnabled.value ? selectedMilestoneId.value : undefined,
       plannedStart: planningEnabled.value ? plannedStart.value || undefined : undefined,
-      dateDeadline: dateDeadline.value ? `${dateDeadline.value}T23:59:00Z` : undefined,
+      // With planning on, the server checks the milestone and schedule bounds on the deadline's UTC date, while the
+      // viewer reads the local one: the helper keeps the picked day in both. Without planning it is the local day's end.
+      dateDeadline: !dateDeadline.value ? undefined : planningEnabled.value ? scheduledDeadlineFromDay(dateDeadline.value) : deadlineFromDay(dateDeadline.value),
       description: descriptionText ? plainTextToTaskHtml(descriptionText) : undefined,
       deliverables: deliverables.value,
     }))

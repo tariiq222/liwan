@@ -178,7 +178,8 @@
       "activeField": "نشطة",
       "filter": "تصفية النشاط",
       "filterAll": "الكل",
-      "emptyAll": "لا نشاط بعد"
+      "emptyAll": "لا نشاط بعد",
+      "loadError": "تعذر تحميل النشاط"
     },
     "kanban": {
       "groupBy": "تجميع اللوحة",

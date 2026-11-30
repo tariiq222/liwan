@@ -178,7 +178,8 @@
       "activeField": "Active",
       "filter": "Filter activity",
       "filterAll": "All",
-      "emptyAll": "No activity yet"
+      "emptyAll": "No activity yet",
+      "loadError": "Could not load the activity"
     },
     "kanban": {
       "groupBy": "Group board by",

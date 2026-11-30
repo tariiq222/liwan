@@ -39,6 +39,15 @@ export function createMyTasksPreview() {
     if ('assignees' in body) task.assignees = body.assignees.map(person).filter(Boolean)
     task.updated_at = stamp()
   }
+  // The server's timeline page: newest first, optional `kind`, limit (default and maximum 200) and offset; `total` is the filtered size.
+  function timelinePage(task, params) {
+    const kind = params.get('kind')
+    const limit = Math.min(200, Math.max(1, Number(params.get('limit')) || 200)), offset = Math.max(0, Number(params.get('offset')) || 0)
+    const entries = rows(comments, task.id).map(comment => ({ id: comment.id, kind: 'comment', author: comment.author ? { id: comment.author.id, name: comment.author.name } : null, at: comment.created_at, body_html: `<p>${escapeHtml(comment.body)}</p>` }))
+      .filter(entry => !kind || entry.kind === kind)
+      .sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id)
+    return { items: entries.slice(offset, offset + limit), total: entries.length }
+  }
   return function handle(method, rawUrl, body = {}) {
     const url = new URL(rawUrl, 'http://preview.local'), path = url.pathname
     if (method === 'GET' && path === '/api/v1/people') return reply([ADMIN, SARA].filter(value => !url.searchParams.get('q') || value.name.includes(url.searchParams.get('q'))))
@@ -50,7 +59,7 @@ export function createMyTasksPreview() {
     const pmo = /^\/api\/v1\/tasks\/(\d+)(?:\/(timeline|attachments|dependencies))?$/.exec(path)
     if (method === 'GET' && pmo && converted.has(Number(pmo[1]))) {
       const task = converted.get(Number(pmo[1]))
-      if (pmo[2] === 'timeline') return reply(rows(comments, task.id).map(comment => ({ id: comment.id, kind: 'comment', author: comment.author ? { id: comment.author.id, name: comment.author.name } : null, at: comment.created_at, body_html: `<p>${escapeHtml(comment.body)}</p>` })))
+      if (pmo[2] === 'timeline') return reply(timelinePage(task, url.searchParams))
       if (pmo[2] === 'dependencies') return reply({ items: [], total: 0, can_manage: false, enabled: false })
       if (pmo[2] === 'attachments') return reply(envelope(rows(attachments, task.id).map(({ data: _data, ...item }) => item)))
       return reply(pmoDetail(task))

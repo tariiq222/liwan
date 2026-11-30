@@ -1,6 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import ast
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,6 +27,12 @@ class Probe:
     def row_level(self):
         return None
 '''
+
+
+def paged_contract_schemas():
+    """A stub for every schema ``PAGED_ROUTES`` names, so ``build_document`` can document the extracted routes
+    without the Node harvest of the real contracts."""
+    return {paged['schema']: {} for paged in api_surface.PAGED_ROUTES.values()}
 
 
 class TestFeatureMetadata(unittest.TestCase):
@@ -425,7 +430,7 @@ class TestOperationIds(unittest.TestCase):
         branch can legitimately hold an older document; building the document here still proves the
         generator cannot emit a collision.
         """
-        document = api_surface.build_document(api_surface.extract_routes(), {})
+        document = api_surface.build_document(api_surface.extract_routes(), paged_contract_schemas())
         ids = [operation['operationId'] for item in document['paths'].values()
                for operation in item.values() if 'operationId' in operation]
         duplicates = {value for value in ids if ids.count(value) > 1}
@@ -505,18 +510,70 @@ class TestMissingRecord404(unittest.TestCase):
         """A renamed handler must fail loudly instead of silently dropping the documented answer."""
         with mock.patch.object(api_surface, 'SINGLETON_RECORD_404', {('liwan_x', 'renamed')}):
             with self.assertRaises(SystemExit) as raised:
-                api_surface.refuse_stale_singleton_declarations([self.route('settings')])
+                api_surface.refuse_stale_declarations([self.route('settings')])
         self.assertIn('liwan_x.renamed', str(raised.exception))
 
     def test_the_declared_handlers_are_all_on_the_extracted_surface(self):
-        api_surface.refuse_stale_singleton_declarations(api_surface.extract_routes())
+        api_surface.refuse_stale_declarations(api_surface.extract_routes())
 
     def test_the_telephony_settings_routes_document_404_on_get_and_patch(self):
         """Both methods answer 404 `not_found` when the installed settings row is missing."""
-        document = api_surface.build_document(api_surface.extract_routes(), {})
+        document = api_surface.build_document(api_surface.extract_routes(), paged_contract_schemas())
         entry = document['paths']['/api/v1/telephony/settings']
         for method in ('get', 'patch'):
             self.assertEqual(entry[method]['responses']['404'], {'$ref': '#/components/responses/NotFound'})
+
+
+class TestPagedRoutes(unittest.TestCase):
+    """A declared list route documents its page and filter parameters and its `{items, total}` response."""
+
+    def timeline(self, contract_schemas=None):
+        document = api_surface.build_document(
+            api_surface.extract_routes(),
+            paged_contract_schemas() if contract_schemas is None else contract_schemas,
+        )
+        return document, document['paths']['/api/v1/tasks/{task_id}/timeline']['get']
+
+    def test_the_task_timeline_documents_limit_offset_kind_and_its_page_schema(self):
+        document, operation = self.timeline()
+        names = [parameter['name'] for parameter in operation['parameters']]
+        self.assertEqual(names, ['task_id', 'limit', 'offset', 'kind'])
+        kind = operation['parameters'][-1]
+        self.assertEqual(kind['schema']['enum'], ['comment', 'tracking'])
+        ref = operation['responses']['200']['content']['application/json']['schema']['$ref']
+        self.assertEqual(ref, '#/components/schemas/TimelinePageSchema')
+        self.assertIn('TimelinePageSchema', document['components']['schemas'], 'the published $ref must resolve')
+
+    def test_a_schema_no_contract_defines_stops_the_generator(self):
+        """A missing schema stops the generator instead of publishing a `$ref` that resolves to nothing."""
+        schemas = paged_contract_schemas()
+        del schemas['TimelinePageSchema']
+        with self.assertRaises(SystemExit) as raised:
+            self.timeline(schemas)
+        self.assertIn('TimelinePageSchema', str(raised.exception))
+
+    def test_limit_is_any_non_negative_integer_as_parse_page_reads_it(self):
+        """`parse_page` takes `0` as the route default and caps a larger value, so no `maximum` is stated."""
+        _document, operation = self.timeline()
+        limit = next(parameter for parameter in operation['parameters'] if parameter['name'] == 'limit')
+        self.assertEqual(limit['schema'], {'type': 'integer', 'minimum': 0, 'default': 200})
+        self.assertEqual(
+            limit['description'],
+            'Page size. Missing or `0` means 200; a value above 200 is capped at 200.',
+        )
+
+    def test_the_limit_description_takes_default_and_cap_from_the_declaration(self):
+        limit = api_surface.paged_parameters({'default_limit': 50, 'max_limit': 200, 'query': []})[0]
+        self.assertEqual(limit['schema']['default'], 50)
+        self.assertEqual(
+            limit['description'],
+            'Page size. Missing or `0` means 50; a value above 200 is capped at 200.',
+        )
+
+    def test_a_declaration_that_matches_no_route_stops_the_generator(self):
+        with mock.patch.object(api_surface, 'PAGED_ROUTES', {('liwan_x', 'renamed'): {}}):
+            with self.assertRaises(SystemExit):
+                api_surface.refuse_stale_declarations(api_surface.extract_routes())
 
 
 class NestedPackageTests(unittest.TestCase):
