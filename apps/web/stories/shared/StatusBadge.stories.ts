@@ -59,6 +59,6 @@ export const HrAccess: Story = {
 }
 export const SubscriptionState: Story = {
   name: 'حالة الاشتراك',
-  parameters: storyContext('apps/web/app/pages/subscription/index.vue:162'),
+  parameters: storyContext('apps/web/app/pages/subscription/index.vue:161'),
   render: row('<StatusBadge v-for="s in states" :key="s" :tone="subscriptionStateBadge(s).tone" :label="t(subscriptionStateBadge(s).labelKey)" />', () => ({ states: ['awaiting_payment', 'activating', 'active', 'failed', 'inactive'], subscriptionStateBadge })),
 }

@@ -8,7 +8,7 @@ const meta = {
   component: CustomerConflictStep,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/components/customers/CustomerForm.vue:149', 'الخطوة التي يتوقف عندها إنشاء العميل حين يوجد عملاء بالرقم نفسه: يفتح الموظف أحدهم أو ينشئ عميلًا جديدًا، ثم يُكرَّر الإنشاء بالاختيار. يظهر الاسم وآخر أربعة أرقام فقط.'),
+    ...storyContext('apps/web/app/components/customers/CustomerForm.vue:160', 'الخطوة التي يتوقف عندها إنشاء العميل حين يوجد عملاء بالرقم نفسه: يفتح الموظف أحدهم أو ينشئ عميلًا جديدًا، ثم يُكرَّر الإنشاء بالاختيار. يظهر الاسم وآخر أربعة أرقام فقط.'),
   },
   args: { candidates: [{ id: 41, name: 'منى العتيبي', phone_last4: '0001' }], onOpen: fn(), onCreateNew: fn(), onCancel: fn() },
 } satisfies Meta<typeof CustomerConflictStep>
