@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   ProjectScheduleSchema, FinanceEntryListSchema, MilestoneListSchema, ProjectCharterReferenceListSchema, ProjectRaciListSchema,
-  ProjectRegisterListSchema, ProjectStakeholderListSchema, TaskListSchema,
+  ProjectRegisterListSchema, ProjectStakeholderListSchema, TaskListSchema, TimelinePageSchema,
 } from '@liwan/contracts'
 // the preview module is plain ESM shared with the mock server, so its inferred types are cast loose below
 import { pmoPreviewData } from '../../../e2e/pmo-ui-preview-data.mjs'
@@ -18,6 +18,12 @@ const get = (path: string) => {
   const url = new URL(`http://x${path}`)
   return preview(url.pathname, url, { PROJECTS: [], TASKS, CURRENCY })
 }
+// The projects preview module reads the pilot fixtures too; `projectDetail` and `reportRow` serve other routes only.
+// Like the mock server it is called with the route path and the full URL apart, since the module matches on the path.
+const projectsPreview = (path: string, { query = '', projects = [] }: { query?: string; projects?: unknown[] } = {}) => projectsPreviewData(
+  path, new URL(`${path}${query}`, 'http://localhost'),
+  { PROJECTS: projects, TASKS, CURRENCY, projectDetail: () => null, reportRow: (project: unknown) => project },
+)
 
 describe('the PMO preview fixtures parse with the wire contracts', () => {
   it.each([
@@ -60,11 +66,38 @@ describe('the PMO preview fixtures parse with the wire contracts', () => {
 
 describe('schedule fixture capabilities', () => {
   it.each([[2, true], [3, false]] as const)('project %i carries can_manage=%s through its schedule', (projectId, canManage) => {
-    const path = `/api/v1/projects/${projectId}/schedule`
-    const result = projectsPreviewData(path, new URL(path, 'http://localhost'), {
-      PROJECTS: [{ id: 2, can_manage: true }, { id: 3, can_manage: false }], TASKS, CURRENCY,
-      projectDetail: () => null, reportRow: (project: unknown) => project,
-    })
+    const result = projectsPreview(`/api/v1/projects/${projectId}/schedule`, { projects: [{ id: 2, can_manage: true }, { id: 3, can_manage: false }] })
     expect(ProjectScheduleSchema.parse(result).can_manage).toBe(canManage)
+  })
+})
+
+describe('task timeline preview page', () => {
+  const page = (query: string) => projectsPreview('/api/v1/tasks/8/timeline', { query })
+
+  it.each([
+    ['', ['comment', 'tracking'], 2],
+    ['?kind=', ['comment', 'tracking'], 2],
+  ] as const)('`%s` keeps both branches of the conversation', (query, kinds, total) => {
+    const body = TimelinePageSchema.parse(page(query))
+    expect(body.items.map(item => item.kind)).toEqual(kinds)
+    expect(body.total).toBe(total)
+  })
+
+  it.each([
+    ['?kind=comment', ['comment'], 1],
+    ['?kind=tracking', ['tracking'], 1],
+  ] as const)('`%s` keeps one branch of the conversation and counts it alone', (query, kinds, total) => {
+    const body = TimelinePageSchema.parse(page(query))
+    expect(body.items.map(item => item.kind)).toEqual(kinds)
+    expect(body.total).toBe(total)
+  })
+
+  it.each([
+    ['?kind=tracking&limit=1&offset=0', ['tracking'], 1],
+    ['?kind=comment&limit=1&offset=1', [], 1],
+  ] as const)('pages inside the kept branch for `%s`', (query, kinds, total) => {
+    const body = TimelinePageSchema.parse(page(query))
+    expect(body.items.map(item => item.kind)).toEqual(kinds)
+    expect(body.total).toBe(total)
   })
 })
