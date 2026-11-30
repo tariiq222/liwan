@@ -1,12 +1,14 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import timedelta
+from unittest.mock import patch
 
 from odoo import Command, fields
-from odoo.exceptions import ValidationError
+from odoo.exceptions import LockError, ValidationError
 from odoo.tests import new_test_user, tagged
 
 from .common import MESSAGE_KEYS, PASSWORD, TEMPLATE_KEYS, LiwanInboxCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_inbox.controllers import conversations
 from odoo.addons.liwan_inbox.models.constants import AUTOMATION_FEATURE
 from odoo.addons.liwan_inbox.models.privacy_hooks import ERASED_CONTACT
 
@@ -226,6 +228,63 @@ class TestConversationsApi(LiwanInboxCase):
         self.assertError(self.api('PATCH', self.path(), {'priority': 'low'}), 422, 'invalid')
         self.assertError(self.patch_conversation(self.conversation, {'priority': 'low'}, revision='1'), 422, 'invalid')
         self.assertError(self.patch_conversation(self.conversation, {'priority': 'low'}, revision=0), 422, 'invalid')
+
+    def test_a_save_from_a_revision_another_editor_moved_past_is_stale_under_a_held_lock(self):
+        """INB-114: a stale revision is refused before the row lock is tried, so a concurrent save holding the row never
+        turns it into `conversation_busy`, and the first edit stays."""
+        self.login(self.supervisor)
+        conversation = self.conversation
+        revision = conversation.revision
+        # The first editor's save is written in the test transaction, outside the savepoint a refused request rolls back.
+        conversation.write({'priority': 'high'})
+        self.assertEqual((self.reload(conversation).priority, conversation.revision), ('high', revision + 1))
+        with patch.object(type(conversation), 'lock_for_update', side_effect=LockError('held')) as lock:
+            stale = self.patch_conversation(conversation, {'priority': 'low'}, revision=revision)
+        lock.assert_not_called()
+        self.assertError(stale, 409, 'stale_write')
+        self.assertEqual((self.reload(conversation).priority, conversation.revision), ('high', revision + 1), 'the first edit stays')
+
+    def test_a_save_that_lost_the_race_between_its_read_and_its_lock_is_stale(self):
+        """INB-114: another editor's save lands after this caller read a current revision and before its lock; the
+        revision read again under the lock answers 409, and the loser's save goes through without that second read."""
+        self.login(self.supervisor)
+        conversation = self.conversation
+        conversation.invalidate_recordset(['revision'])
+        before = (conversation.priority, conversation.revision)
+        lock = type(conversation).lock_for_update
+
+        def racing_lock(records, **kwargs):
+            lock(records, **kwargs)
+            records.write({'priority': 'high'})
+
+        with patch.object(type(conversation), 'lock_for_update', racing_lock):
+            stale = self.patch_conversation(conversation, {'priority': 'low'})
+        self.assertError(stale, 409, 'stale_write')
+        # The refused request rolls back everything written while it ran, the simulated first editor included.
+        self.assertEqual((self.reload(conversation).priority, conversation.revision), before, 'the racing save wrote nothing')
+
+    def test_a_save_that_cannot_lock_the_conversation_answers_409(self):
+        """A save whose revision is current cannot take a row lock another request holds: 409, and nothing is written."""
+        self.login(self.supervisor)
+        conversation = self.conversation
+        before = (conversation.priority, conversation.revision)
+        with patch.object(type(conversation), 'lock_for_update', side_effect=LockError('held')) as lock:
+            busy = self.patch_conversation(conversation, {'priority': 'low'})
+        lock.assert_called_once_with(allow_referencing=True)
+        self.assertError(busy, 409, 'conversation_busy')
+        self.assertEqual((self.reload(conversation).priority, conversation.revision), before)
+
+    def test_a_save_without_the_write_capability_is_forbidden_before_the_row_lock_is_tried(self):
+        """A user who cannot write a conversation is refused before its row is locked: an authorized save racing that
+        request is never answered `conversation_busy`."""
+        self.login(self.reader_only)
+        conversation = self.conversation
+        before = (conversation.priority, conversation.revision)
+        with patch.object(conversations, 'lock_conversation') as lock:
+            refused = self.patch_conversation(conversation, {'priority': 'high'})
+        lock.assert_not_called()
+        self.assertError(refused, 403, 'forbidden')
+        self.assertEqual((self.reload(conversation).priority, conversation.revision), before)
 
     def test_every_change_of_an_edited_field_is_a_revision_and_nothing_else_is(self):
         before = self.conversation.revision

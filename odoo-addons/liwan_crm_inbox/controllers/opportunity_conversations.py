@@ -1,6 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import http
-from odoo.exceptions import LockError
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import (
@@ -18,7 +17,11 @@ from odoo.addons.liwan_crm.controllers.opportunities import (
     visible_domain,
 )
 from odoo.addons.liwan_crm.serializers.opportunity import dump_opportunity_ref
-from odoo.addons.liwan_inbox.controllers.helpers import no_content, visible_conversation
+from odoo.addons.liwan_inbox.controllers.helpers import (
+    lock_conversation,
+    no_content,
+    visible_conversation,
+)
 from odoo.addons.liwan_inbox.models.access_service import READ, REPLY
 from odoo.addons.liwan_inbox.serializers.conversation import dump_conversation
 
@@ -44,12 +47,10 @@ def writable_lead(lead_id):
     return lead
 
 
-def lock_conversation(conversation):
+def lock_writable_conversation(conversation):
+    """A conversation the caller may change, locked for the link change that follows."""
     conversation.check_access('write')
-    try:
-        conversation.lock_for_update(allow_referencing=True)
-    except LockError:
-        raise ApiError(409, 'opportunity_busy', 'this conversation is being updated') from None
+    lock_conversation(conversation, 'opportunity_busy')
 
 
 class OpportunityConversationsController(http.Controller):
@@ -101,7 +102,7 @@ class OpportunityConversationsController(http.Controller):
         conversation = visible_conversation(conversation_id)
         if conversation.company_id != request.env.company:
             raise ApiError(404, 'not_found', 'conversation does not exist in this company')
-        lock_conversation(conversation)
+        lock_writable_conversation(conversation)
         if conversation.lead_id:
             raise ApiError(409, 'already_linked', 'the conversation is already linked to an opportunity')
         lead = create_opportunity_from_payload(
@@ -130,7 +131,7 @@ class OpportunityConversationsController(http.Controller):
             raise ApiError(422, 'invalid', 'the opportunity belongs to another company', field='opportunity_id')
         if not lead.active:
             raise ApiError(422, 'invalid', 'an archived opportunity takes no conversation', field='opportunity_id')
-        lock_conversation(conversation)
+        lock_writable_conversation(conversation)
         if conversation.lead_id and conversation.lead_id != lead:
             raise ApiError(409, 'already_linked', 'the conversation is already linked to an opportunity')
         require_same_customer(conversation, lead)
@@ -144,7 +145,7 @@ class OpportunityConversationsController(http.Controller):
     @requires_capability('crm.leads.work', REPLY)
     def unlink_conversation_opportunity(self, conversation_id, **_):
         conversation = visible_conversation(conversation_id)
-        lock_conversation(conversation)
+        lock_writable_conversation(conversation)
         if conversation.lead_id:
             writable_lead(conversation.lead_id.id)
             conversation.lead_id = False

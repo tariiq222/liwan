@@ -5,7 +5,7 @@ from contextlib import contextmanager
 
 from psycopg2.errors import UniqueViolation
 
-from odoo.exceptions import MissingError
+from odoo.exceptions import LockError, MissingError
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import ApiError, parse_positive_int
@@ -95,6 +95,18 @@ def visible_conversation(conversation_id):
     if not conversation:
         raise not_found()
     return conversation
+
+
+def lock_conversation(conversation, busy_code):
+    """The row lock of a conversation a request is about to change; 409 `busy_code` when another request holds it.
+
+    A row another transaction holds is skipped, never waited for. The caller's cached copy of the row is dropped, so
+    whatever it reads next is the row as the lock left it."""
+    try:
+        conversation.lock_for_update(allow_referencing=True)
+    except LockError:
+        raise ApiError(409, busy_code, 'the conversation is being updated') from None
+    conversation.invalidate_recordset()
 
 
 def require_kind(channel, kind):

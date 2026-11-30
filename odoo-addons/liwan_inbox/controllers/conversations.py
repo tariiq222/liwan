@@ -19,6 +19,7 @@ from odoo.addons.liwan_inbox.controllers.helpers import (
     find_ids,
     find_one,
     holds,
+    lock_conversation,
     no_content,
     not_found,
     parse_ids,
@@ -133,18 +134,23 @@ def parse_assignment(conversation, payload):
     return values
 
 
-def check_revision(conversation, payload):
-    """A second editor of a conversation changed since the caller read it: 409, so the first edit is never overwritten."""
+def parse_revision(payload):
+    """The revision a PATCH is made from, removed from the payload: a positive integer, 422 otherwise."""
     revision = payload.pop('revision')
     if type(revision) is not int or revision < 1:
         reject('revision must be a positive integer', 'revision')
+    return revision
+
+
+def check_revision(conversation, revision):
+    """409 ``stale_write`` unless the conversation is still at `revision`: a second editor never overwrites the first edit."""
     if revision != conversation.revision:
         raise ApiError(409, 'stale_write', 'the conversation changed; reload before saving', field='revision', details={'reason': 'inbox_conversation_stale'})
 
 
 def parse_patch(conversation, payload):
-    check_fields(payload, PATCH_FIELDS, required=('revision',))
-    check_revision(conversation, payload)
+    """The ORM values of a PATCH body whose fields `check_fields` accepted and whose `revision` was removed; 403 when the
+    caller lacks the capability of a field it names, 422 for a value that is not accepted."""
     if not payload:
         reject('no fields to update')
     if REPLY_FIELDS & set(payload):
@@ -209,9 +215,21 @@ class ConversationController(http.Controller):
     @requires_capability(READ)
     def patch_conversation(self, conversation_id, **payload):
         conversation = visible_conversation(conversation_id)
+        check_fields(payload, PATCH_FIELDS, required=('revision',))
+        revision = parse_revision(payload)
+        # Every refusal that needs no lock comes first, so a request that cannot save never holds the row against an
+        # authorized one: the record and field write rights, then the values.
+        conversation.check_access('write')
+        values = parse_patch(conversation, payload)
+        # A revision another editor already moved past is stale whether or not a concurrent save holds the row: it is
+        # refused before the lock is tried, so a stale save is never reported as busy.
+        check_revision(conversation, revision)
+        lock_conversation(conversation, 'conversation_busy')
+        # Another editor's save may land between the read above and the lock: the locked row is read again.
+        check_revision(conversation, revision)
         previous, was_resolved = conversation.assignee_id, conversation.state == 'resolved'
         with unique_as_invalid('state', 'this customer already has an open conversation on the channel', 'inbox_customer_has_open_conversation'):
-            conversation.write(parse_patch(conversation, payload))
+            conversation.write(values)
         if conversation.assignee_id != previous:
             conversation._liwan_notify_assigned(actor=request.env.user)
         if conversation.state == 'resolved' and not was_resolved:
