@@ -26,7 +26,10 @@ SESSION_PREFIXES = (
     '/web/image',
 )
 # Credentials travel in the body of these routes (auth='none'); they are closed
-# before any other rule.
+# before any other rule. This guard runs per database: a request whose Host selects none is
+# served by Odoo's database-free router before it, which is built from ``server_wide_modules``
+# alone, so stock ``rpc`` is kept out of that list (deploy/stack/odoo.conf.template) and these
+# paths are absent altogether; the per-database routes stock ``rpc`` installs still land here.
 RPC_PREFIXES = ('/xmlrpc', '/jsonrpc')
 # LiwanOS's own Odoo routes: /api/v1 and the customer-commercial stub (R5 exception).
 API_PREFIXES = ('/api/v1/', '/api/commercial/v1/')
