@@ -98,13 +98,15 @@ def visible_conversation(conversation_id):
 
 
 def lock_conversation(conversation, busy_code):
-    """The exclusive row lock of a conversation being edited, taken before its revision is read: a save that raced
-    another editor answers 409 `busy_code` instead of overwriting it, and the revision is read as the lock left it."""
+    """The row lock of a conversation a request is about to change; 409 `busy_code` when another request holds it.
+
+    A row another transaction holds is skipped, never waited for. The caller's cached copy of the row is dropped, so
+    whatever it reads next is the row as the lock left it."""
     try:
         conversation.lock_for_update(allow_referencing=True)
     except LockError:
         raise ApiError(409, busy_code, 'the conversation is being updated') from None
-    conversation.invalidate_recordset(['revision'])
+    conversation.invalidate_recordset()
 
 
 def require_kind(channel, kind):
