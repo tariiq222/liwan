@@ -75,6 +75,18 @@ describe('subscription navigation', () => {
       expect(activeShellModule('/subscription/invoices/1')).toBe('settings')
     } finally { vi.unstubAllGlobals() }
   })
+  it('keeps the reads in a branch session and drops every purchase step', () => {
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
+    try {
+      const branch = { ...settingsAdmin, is_root_company: false }
+      const root = useNav({ ...settingsAdmin, is_root_company: true }).map(i => i.to)
+      const paths = useNav(branch).map(i => i.to)
+      // The root company buys; the branch reads the plan, its invoices and its branches, and quotes branch changes.
+      expect(root).toEqual(expect.arrayContaining(['/subscription', '/subscription/change', '/subscription/branches']))
+      expect(paths).toEqual(expect.arrayContaining(['/subscription', '/subscription/status', '/subscription/branches']))
+      expect(paths).not.toContain('/subscription/change')
+    } finally { vi.unstubAllGlobals() }
+  })
 })
 
 describe('contextual module links', () => {
@@ -160,7 +172,8 @@ describe('contextual module links', () => {
     expect(contextLinksForModule('projects', employee).map(link => link.id)).not.toContain('project-settings')
   })
   it('lists the subscription pages in the settings sidebar only where the commercial flag is on', () => {
-    const settingsAdmin = { role: 'admin', capabilities: ['settings.branding.manage'] }
+    // The settings administrator in the root company: only an explicit `is_root_company: true` buys (owner decision 2026-11-29).
+    const settingsAdmin = { role: 'admin', capabilities: ['settings.branding.manage'], is_root_company: true }
     expect(contextLinksForModule('settings', settingsAdmin, '/subscription').map(link => link.id)).not.toContain('settings-billing')
     vi.stubGlobal('useRuntimeConfig', () => ({ public: { customerCommercialEnabled: true } }))
     try {
@@ -363,5 +376,18 @@ describe('settings groups follow their application feature', () => {
     const ids = visiblePageIds(identityWithout(allFeatures))
     for (const manifest of always) expect(ids).toContain(settingsOf(manifest).id)
     for (const manifest of gated) expect(ids).not.toContain(settingsOf(manifest).id)
+  })
+})
+
+describe('root-only settings parts', () => {
+  const systemParts = (identity: Parameters<typeof visibleSettingsPages>[0]) =>
+    visibleSettingsPages(identity).find(({ page }) => page.id === 'system')?.parts.map(part => part.id) ?? []
+  const tenantExport = { capabilities: ['tenant.export'] }
+  it('keeps the data export to the root company and to the identity-less breadcrumb', () => {
+    expect(systemParts({ ...tenantExport, is_root_company: true })).toContain('export')
+    expect(systemParts({ ...tenantExport, is_root_company: false })).not.toContain('export')
+    // A session that never states the flag is a branch, as the /me contract defaults it.
+    expect(systemParts(tenantExport)).not.toContain('export')
+    expect(systemParts(undefined)).toContain('export')
   })
 })

@@ -9,10 +9,17 @@ const locale = (name: 'ar' | 'en') => JSON.parse(read(`i18n/locales/${name}/subs
 
 describe('branch archive on the subscription branches page', () => {
   const list = read('app/pages/subscription/branches.vue'), row = read('app/components/subscription/BranchSummary.vue'), panel = list
-  it('offers archive only to a branches manager, on active extra branches, never on the headquarters', () => {
-    expect(list).toContain(`:archivable="can('branches.manage') && hydrated && !archiveBusy"`)
+  it('offers archive only to a root-company subscription manager, on active extra branches, never on the headquarters', () => {
+    expect(list).toContain(':archivable="canPurchase && hydrated && !archiveBusy"')
     expect(row).toContain(`v-if="archivable && b.state === 'active'"`)
     expect(row).toContain("summary.items.filter(i => i.kind === 'extra')")
+  })
+  it('hides the purchase steps from a branch session and names the root company instead', () => {
+    expect(list).toContain('<UButton v-if="canPurchase" to="/subscription/branches/new"')
+    expect(list).toContain("t('subscription.change.rootCompanyRequired')")
+    const created = read('app/pages/subscription/branches/new.vue')
+    expect(created).toContain('v-if="quote && canPurchase"')
+    expect(created).toContain("t('subscription.change.rootCompanyRequired')")
   })
   it('quotes the archive, confirms inline, then places the order and follows it to its status', () => {
     expect(panel).toContain("archive: kind === 'archive' ? [branch.id] : []")
@@ -51,7 +58,7 @@ describe('branch restore on the subscription branches page', () => {
     expect(list).toContain('QUOTE_IS_EXPIRED(quote.value)')
   })
   it('explains a refusal for a taken name or the extra-branch limit in both languages', () => {
-    expect(list).toContain("['branch_name_taken', 'branch_limit_exceeded', 'branch_not_archived']")
+    expect(list).toContain("['branch_name_taken', 'branch_limit_exceeded', 'branch_not_archived', 'root_company_required']")
     for (const name of ['ar', 'en'] as const) {
       const strings = locale(name).branches
       for (const key of ['open', 'title', 'description', 'action']) expect(strings.restore[key], `${name}.${key}`).toBeTruthy()

@@ -20,10 +20,17 @@ describe('useCustomerCapabilities and workspace deletion', () => {
   it('keeps tenant.delete for the root company', () => {
     expect(withMe({ ...admin, is_root_company: true }).can('tenant.delete')).toBe(true)
   })
-  it('drops tenant.delete in a branch, keeping the rest', () => {
+  it('drops the root company writes in a branch, keeping reads and branch quoting', () => {
     const { can } = withMe({ ...admin, is_root_company: false })
     expect(can('tenant.delete')).toBe(false)
-    expect(can('subscription.manage')).toBe(true)
+    expect(can('subscription.manage')).toBe(false)
+    expect(can('branches.manage')).toBe(true)
+    expect(can('subscription.read')).toBe(true)
+  })
+  it('treats a session that never states the flag as a branch, as the contract default does', () => {
+    const { can } = withMe(admin)
+    expect(can('subscription.manage')).toBe(false)
+    expect(can('branches.manage')).toBe(true)
   })
   it('still drops the write capabilities for a read-only account', () => {
     const { can } = withMe({ ...admin, read_only: true })

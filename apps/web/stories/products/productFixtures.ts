@@ -34,5 +34,5 @@ export const meWith = (capabilities: string[], branch?: { id: number; name: stri
   ...me,
   capabilities,
   home_capabilities: capabilities,
-  ...(branch ? { company: branch, companies: [{ id: 1, name: 'ليوان' }, branch], is_root_company: false } : {}),
+  ...(branch ? { company: branch, companies: [{ id: 1, name: 'ليوان' }, branch], is_root_company: false } : { is_root_company: true }),
 })

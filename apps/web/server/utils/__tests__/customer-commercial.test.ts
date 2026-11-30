@@ -19,7 +19,7 @@ import { boundedTenantBody } from '../tenantTransport'
 const KEY = 'k'.repeat(48)
 const CSRF = 'c'.repeat(40)
 const config = { customerCommercialEnabled: true, customerCommercialControlUrl: 'https://control.example', customerCommercialServiceKey: KEY, customerCommercialIssuer: 'customer-web', customerCommercialPublicOrigin: 'https://acme.example', customerCommercialTenantId: 'tenant-acme', odooUrl: 'https://odoo.example' }
-const me = (capabilities: string[]) => ({ id: 7, name: 'U', login: 'u', email: '', lang: 'ar_001', tz: 'UTC', role: 'employee', capabilities, home_capabilities: capabilities, company: { id: 1, name: 'C' }, companies: [{ id: 1, name: 'C' }], home_company_id: 1 })
+const me = (capabilities: string[]) => ({ id: 7, name: 'U', login: 'u', email: '', lang: 'ar_001', tz: 'UTC', role: 'employee', capabilities, home_capabilities: capabilities, company: { id: 1, name: 'C' }, companies: [{ id: 1, name: 'C' }], home_company_id: 1, is_root_company: true })
 
 function setup(opts: { method?: string; url?: string; body?: string; headers?: Record<string, string>; cookies?: Record<string, string>; caps?: string[]; cfg?: Record<string, unknown> } = {}) {
   const headers: Record<string, string> = { cookie: 'session_id=s', origin: 'https://acme.example', 'content-type': 'application/json', 'x-liwan-csrf': CSRF, ...opts.headers }
@@ -544,5 +544,66 @@ describe('signup relay', () => {
     })
     await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: 404 })
     expect(raw).not.toHaveBeenCalled()
+  })
+})
+
+describe('root company only: workspace deletion and subscription writes', () => {
+  const ADMIN = ['settings.branding.manage', 'access.roles.manage', 'settings.company.vat.manage']
+  // A branch session of the same administrator: the capabilities are the tenant's, the workspace is the root company's.
+  const branch = (caps: string[]) => ({ ...me(caps), is_root_company: false })
+
+  it.each([
+    ['POST', 'deletion/request', '{}'],
+    ['POST', 'deletion/confirm', '{"code":"123456","company_name":"C"}'],
+    ['POST', 'deletion/withdraw', '{}'],
+    ['POST', 'orders/o1/payment-attempts', '{}'],
+    ['POST', 'subscription/cancel', '{}'],
+    ['POST', 'auto-renew', '{"enabled":false}'],
+  ] as const)('refuses a branch session on %s %s before anything reaches the control plane', async (method, rest, body) => {
+    const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${rest}`, body })
+    vi.mocked($fetch).mockResolvedValueOnce(branch(ADMIN))
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'root_company_required' } })
+    expect(raw).not.toHaveBeenCalled()
+  })
+
+  it('still lets a branch session read its subscription and its deletion countdown', async () => {
+    const subscription = setup({ url: 'https://acme.example/api/commercial/v1/subscription' })
+    vi.mocked($fetch).mockResolvedValueOnce(branch(ADMIN))
+    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
+    expect(subscription).toHaveBeenCalledOnce()
+    const deletion = setup({ url: 'https://acme.example/api/commercial/v1/deletion' })
+    vi.mocked($fetch).mockResolvedValueOnce(branch(ADMIN))
+    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
+    expect(deletion).toHaveBeenCalledOnce()
+  })
+
+  it('still lets a branch session quote its own branch changes, which buys nothing', async () => {
+    const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/branch-quotes', body: '{"add":[]}' })
+    vi.mocked($fetch).mockResolvedValueOnce(branch(ADMIN))
+    expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
+    expect(raw).toHaveBeenCalledOnce()
+  })
+
+  it('forwards the same calls for a root company session', async () => {
+    for (const [method, rest, body] of [['POST', 'deletion/request', '{}'], ['POST', 'subscription/cancel', '{}']] as const) {
+      const raw = setup({ method, url: `https://acme.example/api/commercial/v1/${rest}`, body })
+      vi.mocked($fetch).mockResolvedValueOnce({ ...me(ADMIN), is_root_company: true })
+      expect(await forwardCustomerRequest({} as never)).toEqual({ ok: true })
+      expect(raw).toHaveBeenCalledOnce()
+    }
+  })
+
+  it('refuses a session whose /me omits the flag, so the contract default fails closed', async () => {
+    const raw = setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/deletion/request', body: '{}' })
+    const { is_root_company: _omitted, ...silent } = me(ADMIN)
+    vi.mocked($fetch).mockResolvedValueOnce(silent)
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'root_company_required' } })
+    expect(raw).not.toHaveBeenCalled()
+  })
+
+  it('keeps a read-only administrator at 403 before the root company rule', async () => {
+    setup({ method: 'POST', url: 'https://acme.example/api/commercial/v1/subscription/cancel', body: '{}' })
+    vi.mocked($fetch).mockResolvedValueOnce({ ...me(ADMIN), read_only: true })
+    await expect(forwardCustomerRequest({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'user_read_only' } })
   })
 })

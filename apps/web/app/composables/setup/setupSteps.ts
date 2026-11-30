@@ -1,6 +1,7 @@
 // Relative imports: unit-tested directly under plain vitest.
 import { SETUP_STEP_KEYS, type SetupProgress, type SetupStepKey } from '@liwan/contracts'
 import { canReach, canReachPath, type AccessIdentity } from '../../utils/accessPolicy'
+import { isRootCompanySession } from '../../utils/customerCapabilities'
 import { hasFeature } from '../../modules/registry'
 
 /** Path of the wizard and the capability that opens it (the server's `settings.company.manage`, on the root company). */
@@ -34,7 +35,7 @@ export const handledSteps = (progress: SetupProgress): number => progress.steps.
 export const SETUP_STEP_COUNT = SETUP_STEP_KEYS.length
 
 /** The wizard belongs to the root company: a branch session never uses it, whatever it holds. */
-export const isBranchSession = (identity: AccessIdentity): boolean => identity?.is_root_company === false
+export const isBranchSession = (identity: AccessIdentity): boolean => !isRootCompanySession(identity)
 
 /** The home card shows while the wizard is open, the session is in the root company and the user may use its route. */
 export const canUseSetup = (identity: AccessIdentity): boolean => !isBranchSession(identity) && canReachPath(identity, SETUP_PATH)

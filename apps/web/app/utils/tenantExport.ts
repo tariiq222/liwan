@@ -1,4 +1,5 @@
 import type { TenantExport } from '@liwan/contracts'
+import { isRootCompanySession } from './customerCapabilities'
 
 export type { TenantExport }
 
@@ -35,7 +36,7 @@ export const exportRowsTotal = (counts: NonNullable<TenantExport['counts']>): nu
   Object.values(counts.rows).reduce((sum, value) => sum + value, 0)
 
 /** The export page is for the root company only; a session of a branch gets the "main company" state. */
-export const isBranchIdentity = (identity: { is_root_company?: boolean } | null | undefined): boolean => identity?.is_root_company === false
+export const isBranchIdentity = (identity: { is_root_company?: boolean } | null | undefined): boolean => !isRootCompanySession(identity)
 
 /** The percentage of a running build that is done, or null when the server does not report steps. */
 export function exportProgress(job: Partial<Pick<TenantExport, 'steps_done' | 'steps_total'>>): number | null {

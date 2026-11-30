@@ -19,8 +19,8 @@ const template = compileTemplate({ source: descriptor.template!.content, filenam
 const render = new Function('Vue', transpile(template.code))(Vue)
 
 const identity = { id: 42 }
-/** A founder: may open the setup page and the CRM. */
-const founder = { id: 42, capabilities: ['settings.company.manage', 'settings.company.read', 'crm.leads.read'], platform: { readable_features: ['crm.enabled'], writable_features: ['crm.enabled'], state: 'active', read_only: false } }
+/** A founder: the root company, may open the setup page and the CRM. */
+const founder = { id: 42, is_root_company: true, capabilities: ['settings.company.manage', 'settings.company.read', 'crm.leads.read'], platform: { readable_features: ['crm.enabled'], writable_features: ['crm.enabled'], state: 'active', read_only: false } }
 type Setup = { me?: Record<string, unknown>; setupClosedAt?: string | null; setupFails?: boolean; holdSetup?: Promise<void> }
 /** The pages of this app the router resolves; anything else matches no route record. */
 const pages = [SETUP_PATH, '/crm', '/finance', '/inbox']

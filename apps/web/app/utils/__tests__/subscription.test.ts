@@ -121,6 +121,9 @@ describe('change-page refusals', () => {
     expect(refusalKey('usage_unavailable')).toBe('subscription.change.usageUnavailable')
     expect(refusalKey('downgrade_below_usage')).toBe('subscription.change.downgradeBelowUsage')
   })
+  it('sends a branch session to the root company for every purchase refusal', () => {
+    expect(refusalKey('root_company_required')).toBe('subscription.change.rootCompanyRequired')
+  })
 })
 
 describe('signupOfferTotals', () => {
@@ -279,8 +282,8 @@ describe('trialActivationReturnPath', () => {
 })
 
 describe('trialReadyDestination', () => {
-  /** A founder: may open the setup page and the CRM, not finance or the inbox. */
-  const founder = { id: 42, capabilities: ['settings.company.manage', 'settings.company.read', 'crm.leads.read'], platform: { readable_features: ['crm.enabled'], writable_features: ['crm.enabled'], state: 'active', read_only: false } }
+  /** A founder: the root company, may open the setup page and the CRM, not finance or the inbox. */
+  const founder = { id: 42, is_root_company: true, capabilities: ['settings.company.manage', 'settings.company.read', 'crm.leads.read'], platform: { readable_features: ['crm.enabled'], writable_features: ['crm.enabled'], state: 'active', read_only: false } }
   const pages = ['/', '/setup', '/crm', '/finance', '/inbox']
   const progress = (closed_at: string | null) => ({ steps: [], closed_at, complete: false })
   const reads = (setup: () => Promise<ReturnType<typeof progress> | undefined>) => ({

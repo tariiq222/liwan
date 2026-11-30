@@ -8,7 +8,7 @@ import { normalizedPath } from '../../utils/routePath'
 import { LAUNCHER_MODULE_ID } from './activeRoute'
 import { partIsExact, settingsPageForPath, settingsPartPath, settingsPartTarget, settingsPages, type SettingsPage } from './settingsSections'
 import type { AppSettingsPart, AppSidebarMenu } from '../../modules/types'
-import { CUSTOMER_COMMERCIAL_CAPABILITIES, deriveCustomerCapabilities } from '../../utils/customerCapabilities'
+import { CUSTOMER_COMMERCIAL_CAPABILITIES, isRootCompanySession, sessionCustomerCapabilities } from '../../utils/customerCapabilities'
 import type { AppIcon } from '../../modules/types'
 
 // UIcon resolves these names from the local Lucide Iconify collection. Keep
@@ -82,7 +82,7 @@ const COMMERCIAL_CAPABILITIES: readonly string[] = CUSTOMER_COMMERCIAL_CAPABILIT
 /** Whether the identity may see a nav or context target: the customer commercial capabilities are derived and flag-gated. */
 function navAllowed(identity: AccessIdentity, capability: string, to?: string, feature?: string): boolean {
   return COMMERCIAL_CAPABILITIES.includes(capability)
-    ? customerCommercialOn() && (deriveCustomerCapabilities(identity?.capabilities) as string[]).includes(capability)
+    ? customerCommercialOn() && (sessionCustomerCapabilities(identity) as string[]).includes(capability)
     : canReach(identity, capability, to, feature) && (!to || canReachPath(identity, to.split(/[?#]/, 1)[0]!))
 }
 export function useNav(identity: AccessIdentity): NavItem[] {
@@ -168,7 +168,8 @@ export function visibleSettingsPages(identity?: AccessIdentity): { page: Setting
     .map(page => ({
       page,
       parts: page.parts
-        .filter(part => !(part.rootOnly && identity?.is_root_company === false))
+        // A root-only part (the data export) needs the root company; without an identity the breadcrumb lists every part.
+        .filter(part => !part.rootOnly || !identity || isRootCompanySession(identity))
         .filter(part => {
           if (identity === undefined) return true
           const path = partNavPath(page, part)

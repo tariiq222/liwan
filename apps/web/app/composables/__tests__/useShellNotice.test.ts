@@ -8,7 +8,7 @@ afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); clients.splic
 
 const view = (over: Record<string, unknown> = {}) => ({ state: 'trialing', trial_ends_at: new Date(Date.now() + 2 * 86_400_000).toISOString(), grace_ends_at: null, cancellation: null, pending_free_base_lock: null, ...over })
 async function mount(meOver: Record<string, unknown>, subscription = vi.fn(async () => view())) {
-  const me = ref({ id: 1, company: { id: 2 }, capabilities: [], read_only: false, platform: { state: 'active' }, commercial: { mode: 'saas' }, ...meOver })
+  const me = ref({ id: 1, company: { id: 2 }, capabilities: [], read_only: false, is_root_company: true, platform: { state: 'active' }, commercial: { mode: 'saas' }, ...meOver })
   vi.stubGlobal('useMe', () => ({ me: { get value() { return me.value } } }))
   vi.stubGlobal('useHydrated', () => ref(true))
   vi.stubGlobal('useSubscriptionApi', () => ({ subscription }))

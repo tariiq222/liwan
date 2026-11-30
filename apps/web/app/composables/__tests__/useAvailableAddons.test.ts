@@ -254,6 +254,7 @@ async function mountComposable(options: {
     company: { id: 2 },
     capabilities: ['settings.branding.manage'],
     read_only: false,
+    is_root_company: true,
     entitlements: { 'tasks.enabled': true, 'crm.enabled': true },
     platform: { state: 'active', readable_features: ['tasks.enabled'], writable_features: ['tasks.enabled'] },
     commercial: { mode: 'saas' },
@@ -326,6 +327,10 @@ describe('useAvailableAddons', () => {
     const readOnlyAdmin = await mountComposable({ me: { read_only: true } })
     expect(readOnlyAdmin.canManage).toBe(false)
     expect(readOnlyAdmin.addons.map(item => item.bundleId)).toEqual(['b-pmo', 'b-hr'])
+
+    const branchAdmin = await mountComposable({ me: { is_root_company: false } })
+    expect(branchAdmin.canManage).toBe(false)
+    expect(branchAdmin.addons.map(item => item.bundleId)).toEqual(['b-pmo', 'b-hr'])
 
     const reader = await mountComposable({ me: { capabilities: ['access.users.read'] } })
     expect(reader.canManage).toBe(false)

@@ -24,3 +24,38 @@ export function deriveCustomerCapabilities(liwanCapabilities: readonly string[] 
   if (has('access.users.read')) return ['subscription.read']
   return []
 }
+
+/** The parts of the session the commercial capabilities depend on; a `MeSchema` read fills all three. */
+export type CustomerSession = {
+  capabilities?: readonly string[] | null
+  /** `read_only` on `/me`; the shell's navigation identity keeps the same fact under `platform`. */
+  read_only?: boolean
+  is_root_company?: boolean
+  platform?: { read_only?: boolean }
+}
+
+/**
+ * The session's company kind: only an explicit `is_root_company: true` is the root company. The `/me` contract defaults the
+ * flag to false, so a missing flag is a branch session — the one reading every customer UI consumer uses.
+ */
+export function isRootCompanySession(session: { is_root_company?: boolean } | null | undefined): boolean {
+  return session?.is_root_company === true
+}
+
+/**
+ * The session's commercial capabilities: the one derivation every customer UI consumer uses (the BFF repeats it
+ * authoritatively). Read-only takes no write capability. A branch session takes none of the writes the root company
+ * owns (owner decision 2026-11-29: buying and accepting, automatic renewal, the saved card, restoring and archiving a
+ * branch, and deleting the workspace); `branches.manage` stays so a branch can still quote its own branch changes,
+ * and every read stays. Only an explicit `is_root_company: true` is the root company: the `/me` contract defaults the
+ * flag to false, so a session that never states it is treated as a branch and shows no purchase step.
+ */
+export function sessionCustomerCapabilities(session: CustomerSession | null | undefined): CustomerCommercialCapability[] {
+  const rootCompany = isRootCompanySession(session)
+  const readOnly = session?.read_only === true || session?.platform?.read_only === true
+  return deriveCustomerCapabilities(session?.capabilities).filter(capability => {
+    if (capability === 'subscription.read' || capability === 'billing.read') return true
+    if (readOnly) return false
+    return rootCompany || capability === 'branches.manage'
+  })
+}
