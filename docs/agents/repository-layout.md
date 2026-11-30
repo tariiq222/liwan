@@ -164,7 +164,7 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
 - `odoo-addons/liwan_telephony` (Telephony, `/api/v1/telephony`, rank 4) depends on the foundation `liwan_api`,
   the shared service `liwan_customers` (the customer behind a number: its link and its read gate) and stock
   `phone_validation` (the one phone normaliser), and on no other application. It owns the call record
-  `liwan.telephony.call` (one row per Asterisk `linkedid` and company, `unique(linkedid, company_id)`; the state and
+  `liwan.telephony.call` (one row per Asterisk `linkedid` across the tenant, `unique(linkedid)`, because one pbx serves the tenant; the state and
   the recording state only move one way and a final value is final), extensions, lines and their numbers, the
   recording-listening audit, the machine event route `POST /api/v1/telephony/events` (`auth='telephony_events'`, HMAC
   signed, idempotent on `event_id`) with its event user and its `tools/route_gate_allowlist.json` entry, and the

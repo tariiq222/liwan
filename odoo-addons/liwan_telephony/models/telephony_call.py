@@ -12,7 +12,6 @@ from datetime import datetime, timezone
 from odoo import api, fields, models
 from odoo.exceptions import UserError
 
-from .res_company import lookup_order
 from odoo.addons.phone_validation.tools.phone_validation import phone_format
 
 DIRECTIONS = (('in', 'Incoming'), ('out', 'Outgoing'), ('internal', 'Internal'))
@@ -89,7 +88,9 @@ class LiwanTelephonyCall(models.Model):
         'res.company', required=True, default=lambda self: self.env.company, index=True,
     )
 
-    _linkedid_company_unique = models.Constraint('unique(linkedid, company_id)', 'A call has one row per linkedid.')
+    # One pbx serves the tenant (design D2), so its linkedid names one call whatever company's extension it reached:
+    # the key is tenant-wide, and two first events of one call naming different companies still meet on one row.
+    _linkedid_unique = models.Constraint('unique(linkedid)', 'A call has one row per linkedid across the tenant.')
 
     @api.depends('started_at', 'ended_at')
     def _compute_duration_seconds(self):
@@ -160,14 +161,19 @@ class LiwanTelephonyCall(models.Model):
         return values
 
     @api.model
-    def _liwan_by_linkedid(self, linkedid, company=None):
-        """The call Asterisk keys ``linkedid`` in the tenant, or none: of ``company`` when it has one, else of any
-        other company the caller belongs to. One call has one row, whatever branch's extension made it."""
-        for company_id in lookup_order(self.env.user, company):
-            found = self.with_company(company_id).search([('linkedid', '=', linkedid)], limit=1)
-            if found:
-                return found
-        return self.browse()
+    def _liwan_by_linkedid(self, linkedid):
+        """The call Asterisk keys ``linkedid`` in the tenant, or none, in the environment that reaches its row.
+
+        One call has one row, whatever branch's extension made it, and the tenant can archive that branch while the
+        call is still open. Odoo admits no archived company into a company context, so a walk over the caller's
+        companies never meets such a call: the tenant-wide key is searched elevated instead. A call of an active
+        company is handed back as the caller in that company, under its record rules; a call of an archived one stays
+        elevated, the only environment that can write its last events onto it.
+        """
+        found = self.sudo().search([('linkedid', '=', linkedid)], limit=1)
+        if not found or not found.company_id.active:
+            return found
+        return self.with_company(found.company_id).browse(found.id)
 
     def _liwan_apply(self, values):
         """Write an event onto this call without letting it move backwards or forget what it knows.

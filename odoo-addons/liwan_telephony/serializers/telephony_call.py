@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo.addons.liwan_customers.models.access_service import CUSTOMERS_READ
 
 
 def _ref(record):
@@ -6,12 +7,19 @@ def _ref(record):
 
 
 def _customer(call):
-    """The customer the call is linked to, for a caller who may read customers.
+    """The customer the call is linked to, for a caller who holds ``customers.read`` in the current company.
 
     The call log is telephony's; the customer behind a number is the customers application's, so the link and its
     gate are read from ``liwan.customers.service`` and a caller without the capability gets no customer, never a name.
+    Another application's picker grant (``_liwan_can_pick``) is not enough: it opens picking inside that application's
+    own action. The company is the current one (``env.company``), never a descendant branch the caller holds the
+    capability in, because the call log is read in the company the session works in.
     """
-    return call.env['liwan.customers.service']._liwan_link_ref(call.partner_id)
+    env = call.env
+    access = env['liwan.access.service']
+    if not access._liwan_has_capability(env.user, CUSTOMERS_READ, company=env.company):
+        return None
+    return env['liwan.customers.service']._liwan_link_ref(call.partner_id)
 
 
 def _dt(value):
