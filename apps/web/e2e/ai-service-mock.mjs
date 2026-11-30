@@ -13,12 +13,14 @@ const titleOf = message => { const text = message.split(/\s+/).filter(Boolean).j
 const generatedTitle = message => (/مشروع/.test(message) ? 'مسودة مشروع' : 'ملخص المهام')
 const summary = (run_id, run) => ({ run_id, title: run.title, status: run.status, updated_at: run.updatedAt, archived: run.archived })
 // Provider usage the real service reports before every model call (plan) and after the first answer (title); the Nuxt server forwards it to Odoo and never to the browser.
+// Each call names the turn and the billing of the message its run continues (the Odoo start row the request named in `turn_id`
+// and its policy's provider mode), a resume included.
 let callSeq = 0
-function modelPair(kind, inputTokens, outputTokens) {
+function modelPair(run, kind, inputTokens, outputTokens) {
   const call_id = (++callSeq).toString(16).padStart(16, '0')
   const called_at = new Date(Date.UTC(2026, 9, 16, 8, 0, ++clock)).toISOString()
   return [
-    ['model_call', { call_id, kind, capability: kind === 'title' ? 'quick' : 'standard', billing: 'platform', provider: 'mock', model: 'mock-model', called_at }],
+    ['model_call', { call_id, turn_id: run.turn, kind, capability: kind === 'title' ? 'quick' : 'standard', billing: run.billing, provider: 'mock', model: 'mock-model', called_at }],
     ['model_usage', { call_id, outcome: 'ok', input_tokens: inputTokens, output_tokens: outputTokens, cost: null, charge: null }],
   ]
 }
@@ -42,7 +44,7 @@ function finish(run, text, records) {
   run.messages.push({ role: 'assistant', content: text })
   const users = run.messages.filter(message => message.role === 'user')
   if (users.length === 1 && !run.titleLocked) run.title = generatedTitle(users[0].content)
-  return [...modelPair('plan', 120, 12), ['token', { text: text.slice(0, 5) }], ['answer', { text, records }], ...(users.length === 1 ? modelPair('title', 40, 4) : []), ['done', { status: 'done' }]]
+  return [...modelPair(run, 'plan', 120, 12), ['token', { text: text.slice(0, 5) }], ['answer', { text, records }], ...(users.length === 1 ? modelPair(run, 'title', 40, 4) : []), ['done', { status: 'done' }]]
 }
 
 function start(run, id, message) {
@@ -51,11 +53,11 @@ function start(run, id, message) {
     if (!hasDraftTool) return [['run', { run_id: id }], ...finish(run, 'لا أملك أداة لتجهيز مسودة مشروع لك، فصلاحياتك لا تسمح بإنشاء المشاريع.', [])]
     run.pending = { call_id: `c_${run.messages.length}`, tool: 'pmo.draft_project', kind: 'draft', agent: 'pmo', requires_approval: true, input: { name: 'بوابة إرادة', objectives: [{goal:'إطلاق البوابة'}], success_criteria:'تشغيل البوابة خلال شهر' } }
     run.status = 'waiting_user'
-    return [['run', { run_id: id }], ...modelPair('plan', 90, 20), ['tool_request', { ...run.pending, summary_ar: 'سأجهّز مسودة مشروع', summary_en: 'I will prepare a project draft' }], ['done', { status: 'waiting_user' }]]
+    return [['run', { run_id: id }], ...modelPair(run, 'plan', 90, 20), ['tool_request', { ...run.pending, summary_ar: 'سأجهّز مسودة مشروع', summary_en: 'I will prepare a project draft' }], ['done', { status: 'waiting_user' }]]
   }
   run.pending = { call_id: `c_${run.messages.length}`, tool: 'pmo.list_my_tasks', kind: 'read', agent: 'pmo', requires_approval: false, input: { limit: 10 } }
   run.status = 'waiting_tool'
-  return [['run', { run_id: id }], ...modelPair('plan', 90, 20), ['tool_request', { ...run.pending, summary_ar: 'سأقرأ مهامك', summary_en: 'I will read your tasks' }], ['done', { status: 'waiting_tool' }]]
+  return [['run', { run_id: id }], ...modelPair(run, 'plan', 90, 20), ['tool_request', { ...run.pending, summary_ar: 'سأقرأ مهامك', summary_en: 'I will read your tasks' }], ['done', { status: 'waiting_tool' }]]
 }
 
 function resume(run, id, result) {
@@ -94,6 +96,8 @@ http.createServer(async (req, res) => {
     runs.set(id, run)
     touch(run)
     run.tools = body.tools ?? run.tools
+    run.turn = body.turn_id
+    run.billing = body.policy?.provider_mode ?? 'platform'
     run.messages.push({ role: 'user', content: body.message })
     return sse(res, start(run, id, body.message))
   }

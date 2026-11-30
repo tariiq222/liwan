@@ -24,7 +24,7 @@ def make(responses, policy=None):
     model = ScriptedChatModel(responses)
     graph = BoundGraph(model, InMemorySaver())
     request = RunRequest.model_validate({
-        "new_run_id": new_id(), "tenant": "t1", "user_ref": "42", "locale": "ar", "message": "وش مهامي؟", "context": None,
+        "new_run_id": new_id(), "tenant": "t1", "turn_id": 7, "user_ref": "42", "locale": "ar", "message": "وش مهامي؟", "context": None,
         "tools": [READ_TOOL, DRAFT_TOOL], "agents": [PMO_AGENT],
         "limits": {"max_steps": 6, "max_tool_calls": 2, "timeout_seconds": 60},
         "policy": {**PLATFORM_POLICY, **(policy or {})},
@@ -104,7 +104,7 @@ async def test_a_provider_reporting_no_input_tokens_is_logged_and_the_run_goes_o
 def test_the_ceiling_is_bounded(cap):
     with pytest.raises(ValueError):
         RunRequest.model_validate({
-            "new_run_id": new_id(), "tenant": "t1", "user_ref": "42", "locale": "ar", "message": "x", "context": None,
+            "new_run_id": new_id(), "tenant": "t1", "turn_id": 7, "user_ref": "42", "locale": "ar", "message": "x", "context": None,
             "tools": [], "agents": [], "limits": {"max_steps": 6, "max_tool_calls": 2, "timeout_seconds": 60},
             "policy": {**PLATFORM_POLICY, "max_input_tokens": cap},
         })

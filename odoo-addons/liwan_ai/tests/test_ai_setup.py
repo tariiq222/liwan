@@ -10,7 +10,7 @@ from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTE
 
 MESSAGE = {
     'conversation_id': 'r_setup_01', 'kind': 'setup', 'tool_name': None, 'input': None,
-    'result': 'ok', 'http_status': None, 'draft': None, 'approved': None,
+    'result': 'ok', 'http_status': None, 'draft': None, 'approved': None, 'expected_billing': 'setup',
 }
 
 
@@ -114,7 +114,7 @@ class TestAiSetupAgent(AiProbe, LiwanApiCase):
         Audit = self.env['liwan.ai.audit'].with_user(self.manager)
         Audit.create(MESSAGE)
         with self.assertRaises(ValidationError) as caught:
-            Audit.create({**MESSAGE, 'kind': 'message'})
+            Audit.create({**MESSAGE, 'kind': 'message', 'expected_billing': 'platform'})
         self.assertEqual(caught.exception.liwan_code, 'mode_mismatch')
         self.assertEqual(Audit._liwan_ai_conversation_mode('r_setup_01'), 'setup')
         self.assertIsNone(Audit._liwan_ai_conversation_mode('r_unknown'))

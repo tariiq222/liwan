@@ -507,7 +507,15 @@ async function handle(req, res) {
     if (!batch.items.length) return json(res, 200, { items: [], total: 0 })
     if (!Number.isInteger(batch.user_id) || batch.user_id < 1) return json(res, 422, { code: 'invalid', message: 'user_id is required', field: 'user_id' })
     if (!Number.isInteger(batch.user_company_id) || batch.user_company_id < 1) return json(res, 422, { code: 'invalid', message: 'user_company_id is required', field: 'user_company_id' })
-    const rows = batch.items.map((item, index) => ({ ...item, id: AI_USAGE.length + index + 1 }))
+    // Like Odoo, a row is taken only against the turn it names: a start row of the same conversation and billing. The row
+    // records the call itself; the turn is not part of it.
+    const START_KINDS = ['message', 'setup', 'help']
+    const unproven = batch.items.findIndex(item => {
+      const turn = AI_AUDIT[item.turn_id - 1]
+      return !turn || !START_KINDS.includes(turn.kind) || turn.conversation_id !== item.conversation_id || turn.expected_billing !== item.billing
+    })
+    if (unproven !== -1) return json(res, 422, { code: 'not_found', message: 'this call belongs to no turn its user started', field: `items.${unproven}.turn_id` })
+    const rows = batch.items.map(({ turn_id: _turn, ...item }, index) => ({ ...item, id: AI_USAGE.length + index + 1 }))
     AI_USAGE.push(...rows)
     return json(res, 200, { items: rows, total: rows.length })
   }
@@ -572,7 +580,7 @@ async function handle(req, res) {
       { name: 'pmo.list_my_tasks', kind: 'read', description: { ar: 'يعرض مهامي', en: 'List my tasks' }, input_schema: { type: 'object', properties: { limit: { type: 'integer' } } }, route: { method: 'GET', path: '/api/v1/tasks' }, input_map: { query: { filter: 'mine', limit: '$limit' } }, result_summary: ['items[].id', 'items[].name', 'items[].state', 'total'], draft_target: null, draft_model: null, requires_approval: AI_AGENT_SETTINGS.pmo.tools['pmo.list_my_tasks'] === 'approval', platform: false },
       ...(canCreate ? [{ name: 'pmo.draft_project', kind: 'draft', description: { ar: 'مسودة مشروع', en: 'Project draft' }, input_schema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] }, route: null, input_map: {}, result_summary: [], draft_target: '/projects/new', draft_model: 'project.project', requires_approval: true, platform: false }] : []),
     ]
-    return json(res, 200, { items, total: items.length, agents: [{ ...PMO_AGENT, memory: AI_AGENT_SETTINGS.pmo.memory }], limits: { tool_calls_per_run: 8, messages_monthly: 500, messages_used: AI_AUDIT.filter(a => a.kind === 'message').length, assist_monthly: null, assist_used: 0, policy: { provider_mode: 'platform', consent_signed: true, output_tokens_per_run: null, input_tokens_per_run: null, balance_granted: null, balance_left: null, allowance: null, allowance_left: null, allowance_resets_at: null, blocked: null, blocked_resets_at: null, spend_ceiling: null, spend_this_month: null } }, blocked_fields: [] })
+    return json(res, 200, { items, total: items.length, agents: [{ ...PMO_AGENT, memory: AI_AGENT_SETTINGS.pmo.memory }], limits: { tool_calls_per_run: 8, messages_monthly: 500, messages_used: AI_AUDIT.filter(a => a.kind === 'message').length, assist_monthly: null, assist_used: 0, policy: { provider_mode: 'platform', consent_signed: true, read_only: null, output_tokens_per_run: null, input_tokens_per_run: null, balance_granted: null, balance_left: null, allowance: null, allowance_left: null, allowance_resets_at: null, blocked: null, blocked_resets_at: null, spend_ceiling: null, spend_this_month: null } }, blocked_fields: [] })
   }
   // The AI settings of the tenant (ai.settings.manage): provider mode, the AI acknowledgement and this month's use.
   if (path === '/api/v1/ai/settings' || path === '/api/v1/ai/consent' || path === '/api/v1/ai/consent/revoke') {
@@ -600,7 +608,7 @@ async function handle(req, res) {
     })
   }
   // The company whose notes a settings manager reviews: the current one.
-  if (method === 'POST' && path === '/api/v1/ai/company-memory/authorize') return json(res, 200, { company_id: 1 })
+  if ((method === 'GET' || method === 'POST') && path === '/api/v1/ai/company-memory/authorize') return json(res, 200, { company_id: 1 })
   // The agents of the enabled applications and how the administrator narrowed them (ai.settings.manage).
   if (path === '/api/v1/ai/agents' || path.startsWith('/api/v1/ai/agents/')) {
     if (method === 'PATCH') {

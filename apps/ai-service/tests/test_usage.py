@@ -304,9 +304,9 @@ def test_a_usage_event_without_tokens_or_prices_carries_no_cost():
 def test_a_call_reports_the_capability_of_the_identity_it_runs_on():
     plain = usage.ModelIdentity("ollama", "m", "platform")
     assert plain.capability == "standard" and plain.margin_bps == 0 and plain.input_units is None
-    assert usage.call_event("ab" * 8, "plan", plain)["data"]["capability"] == "standard"
-    assert usage.call_event("ab" * 8, "plan", replace(plain, capability="analysis"))["data"]["capability"] == "analysis"
-    assert usage.call_event("ab" * 8, "title", replace(plain, capability="quick"))["data"]["capability"] == "quick"
+    assert usage.call_event("ab" * 8, "plan", plain, 7)["data"]["capability"] == "standard"
+    assert usage.call_event("ab" * 8, "plan", replace(plain, capability="analysis"), 7)["data"]["capability"] == "analysis"
+    assert usage.call_event("ab" * 8, "title", replace(plain, capability="quick"), 7)["data"]["capability"] == "quick"
 
 
 async def test_a_setup_run_reports_every_call_as_quick_and_billed_to_setup():
@@ -350,7 +350,7 @@ async def test_a_run_whose_price_overflows_still_answers():
     identity = usage.ModelIdentity("ollama", "m", "platform", input_units=300_000_000, output_units=0)
     model = ScriptedChatModel([ai_usage(ai_text("تم"), 100_000_000, 1)])
     emitted = []
-    answer = await usage.invoke_planned(model, [], identity, emitted.append)
+    answer = await usage.invoke_planned(model, [], identity, 7, emitted.append)
     assert answer.content == "تم"
     done = [item["data"] for item in emitted if item["event"] == "model_usage"][0]
     assert done["outcome"] == "ok" and done["cost"] is None and done["charge"] is None

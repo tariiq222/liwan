@@ -30,7 +30,13 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
 - `odoo-addons/liwan_core` depends on `base` only. It owns the access service, the system capabilities, the
   built-in `employee`, `system_admin` and `vendor_support` roles, assignments, access audit, migration and identity
   protection. Applications add their capabilities to the catalog through `liwan.access.service` hooks.
-- `odoo-addons/liwan_platform` owns the tenant profile singleton and `root_company_id`. It extends the stock
+- `odoo-addons/liwan_platform` owns the tenant profile singleton and `root_company_id`, the tenant lifecycle
+  (`liwan.entitlement.service`) and the read-only write fence (`models/read_only_guard.py`, which `LiwanBase` asks on every
+  `create`, `write` and `unlink`): a write by or inside a read-only tenant, seat or branch is refused with 403
+  `tenant_read_only`, `user_read_only` or `branch_read_only`. An addon extends the service through `super()` (each in its own
+  `models/entitlement_service.py`) to register what a read still writes, the POSTs a read-only tenant keeps and the receipt
+  routes that pass the tenant guard in every state; a model that must refuse with the fence's own code before its insert asks
+  `write_refusal`. It extends the stock
   `web` session controller (`controllers/session.py`, hence `web` in its dependencies): the app-called
   `/web/session/get_session_info` stays open as the bus worker probe and answers only
   `websocket_worker_version`, with no session metadata.
@@ -64,8 +70,11 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
   setup agent (`liwan.ai.readiness`: users without a role, unsaved settings, and the applications' main records declared
   through `_liwan_ai_record_checks`), the single `ai.assist.monthly` budget the setup and help conversations
   share (they never count against the package's messages), the
-  per-user audit log `liwan.ai.audit`, the `ai.*` features and limits, the `ai.use` capability (granted to the employee role; its ACL and own-rows rule follow that capability group, and the monthly message limit counts tenant-wide), and the two
-  routes `GET /api/v1/ai/tools` and `POST /api/v1/ai/audit`. It knows no application and
+  per-user audit log `liwan.ai.audit`, the `ai.*` features and limits, the `ai.use` capability (granted to the employee role; its ACL and own-rows rule follow that capability group, and the monthly message limit counts tenant-wide), and
+  the `/api/v1/ai/*` routes. A read-only tenant, seat or branch keeps the free help run (its audit and usage rows) and the
+  withdrawal of the acknowledgement, which `liwan_ai` registers with the platform's read-only fence in its own
+  `models/entitlement_service.py`; a paid or setup run is refused where it starts (`liwan.ai.audit`, 403
+  `tenant_read_only`, `user_read_only` or `branch_read_only`). It knows no application and
   holds no language-model code. An application registers its agent, tools, knowledge sources, settings and readiness
   checks inside its own addon, in the `liwan_api` registries, without depending on `liwan_ai`; no AI bridge remains, and
   `tools/new_app.py` generates that registration inside every new application. The group of the knowledge indexer,

@@ -17,7 +17,7 @@ from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 MESSAGE = {
     'conversation_id': 'r_agents_01', 'kind': 'message', 'tool_name': None, 'input': None,
-    'result': 'ok', 'http_status': None, 'draft': None, 'approved': None,
+    'result': 'ok', 'http_status': None, 'draft': None, 'approved': None, 'expected_billing': 'platform',
 }
 EXTERNAL_TOOL = {
     **PROBE_TOOLS[1],
@@ -205,7 +205,7 @@ class TestAiAgentSettings(AiProbe, LiwanApiCase):
 
     def test_a_tool_audit_names_a_known_agent(self):
         Audit = self.env['liwan.ai.audit'].with_user(self.employee)
-        row = {**MESSAGE, 'kind': 'read', 'tool_name': 'probe.list_things', 'result': 'ok'}
+        row = {**MESSAGE, 'kind': 'read', 'tool_name': 'probe.list_things', 'result': 'ok', 'expected_billing': None}
         with self.assertRaises(ValidationError):
             Audit.create({**row, 'agent': 'ghost'})
         self.assertEqual(Audit.create({**row, 'agent': 'core'}).agent_key, 'core')

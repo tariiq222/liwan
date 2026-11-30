@@ -23,7 +23,7 @@ describe('the usage service size rules', () => {
     // `ModelUsageEvent` is the only producer of a row's counts; if it ever allows more than Odoo accepts, a legitimate row would be refused.
     const counts = [...wire.matchAll(/^\s+(input_tokens|output_tokens): int \| None = Field\(ge=0, le=([0-9_]+)\)/gm)].map(match => [match[1], Number(match[2]!.replaceAll('_', ''))])
     expect(counts).toEqual([['input_tokens', AI_USAGE_SERVICE_LIMITS.max_row_tokens], ['output_tokens', AI_USAGE_SERVICE_LIMITS.max_row_tokens]])
-    const row = { conversation_id: 'r_1', call_id: '0123456789abcdef', kind: 'plan', capability: 'standard', billing: 'platform', provider: 'x', model: 'm', outcome: 'ok', cost: null, charge: null, called_at: '2026-11-10T10:00:00Z' }
+    const row = { conversation_id: 'r_1', turn_id: 1, call_id: '0123456789abcdef', kind: 'plan', capability: 'standard', billing: 'platform', provider: 'x', model: 'm', outcome: 'ok', cost: null, charge: null, called_at: '2026-11-10T10:00:00Z' }
     const max = AI_USAGE_SERVICE_LIMITS.max_row_tokens
     expect(AiUsageRecordSchema.safeParse({ ...row, input_tokens: max, output_tokens: max }).success).toBe(true)
     expect(AiUsageRecordSchema.safeParse({ ...row, input_tokens: max + 1, output_tokens: 0 }).success).toBe(false)

@@ -25,6 +25,8 @@ CALL_ID = r"^[0-9a-f]{16}$"
 PROVIDER_NAME = r"^[a-z][a-z0-9_-]{0,31}$"
 BASE_URL_MAX_LENGTH = 512
 MODEL_NAME = r"^[^\x00-\x1f\x7f-\x9f]{1,128}$"  # the same rule as the Odoo usage ledger and the zod contract
+# The largest id of the Odoo start row a turn is (``liwan.ai.audit``, an integer column).
+MAX_TURN_ID = 2_147_483_647
 RUN_STATUSES = ("running", "executing", "waiting_tool", "waiting_user", "done", "failed", "limit_reached")
 RunStatusValue = Literal["running", "executing", "waiting_tool", "waiting_user", "done", "failed", "limit_reached"]
 
@@ -161,6 +163,9 @@ class RunRequest(Strict):
     limits: Limits
     policy: Policy
     run_id: str | None = Field(default=None, min_length=1)  # continues this run
+    # The id of the start row Odoo wrote for this message: the turn every call of the run bills against, kept in the run
+    # state so a resume continues it, until the next message starts another.
+    turn_id: int = Field(ge=1, le=MAX_TURN_ID)
     new_run_id: str | None = Field(default=None, pattern=NEW_RUN_ID)  # starts a run under the caller's id
 
     @model_validator(mode="after")
@@ -248,6 +253,12 @@ class RunStatus(Strict):
     status: RunStatusValue
     messages: list[RunMessage]
     pending: PendingCall | None
+    # The company the run's latest message was admitted in: a resume continues the checkpoint there, so the caller resumes it
+    # only from a session in that company (its usage is reported and billed in the session's company).
+    company: str | None
+    # How the run's latest message was admitted to be billed: a resume continues under it, so the caller resumes it only
+    # with a policy of the same provider mode (Odoo takes a usage receipt only against a start of the same billing).
+    billing: Billing | None
 
 
 class RunSummary(Strict):
@@ -298,9 +309,14 @@ ModelCallOutcome = Literal["ok", "failed", "retried", "aborted"]
 
 
 class ModelCallEvent(Strict):
-    """``model_call``: a provider attempt is about to start (service to the Nuxt server only, never to the browser)."""
+    """``model_call``: a provider attempt is about to start (service to the Nuxt server only, never to the browser).
+
+    ``turn_id`` names the turn the attempt belongs to (``RunRequest.turn_id`` of the message the run continues): Odoo takes
+    its usage receipt only against that turn's start row.
+    """
 
     call_id: str = Field(pattern=CALL_ID)
+    turn_id: int = Field(ge=1, le=MAX_TURN_ID)
     kind: ModelCallKind
     capability: Capability
     billing: Billing

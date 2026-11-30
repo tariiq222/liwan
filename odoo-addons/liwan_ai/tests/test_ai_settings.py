@@ -18,7 +18,7 @@ from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTE
 
 MESSAGE = {
     'conversation_id': 'r_settings_01', 'kind': 'message', 'tool_name': None, 'input': None,
-    'result': 'ok', 'http_status': None, 'draft': None, 'approved': None,
+    'result': 'ok', 'http_status': None, 'draft': None, 'approved': None, 'expected_billing': 'platform',
 }
 SIGNATURE = {'text_version': consent_text.CONSENT_VERSION, 'text_hash': consent_text.CONSENT_TEXT_HASH}
 
@@ -194,7 +194,7 @@ class TestAiSettings(AiProbe, LiwanApiCase):
         self._set_feature('ai.assist.monthly', 300)
         self.authenticate('api_emp', 'api_emp_pass_123')
         self.api('POST', '/api/v1/ai/audit', MESSAGE)
-        self.api('POST', '/api/v1/ai/audit', {**MESSAGE, 'conversation_id': 'r_help_usage', 'kind': 'help'})
+        self.api('POST', '/api/v1/ai/audit', {**MESSAGE, 'conversation_id': 'r_help_usage', 'kind': 'help', 'expected_billing': 'setup'})
         self._as_manager()
         usage = self.api('GET', '/api/v1/ai/settings').json()['usage']
         self.assertEqual((usage['messages_used'], usage['assist_used'], usage['assist_limit']), (1, 1, 300))

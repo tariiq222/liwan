@@ -350,7 +350,7 @@ def create_app(platform: PlatformModel, states: TenantStates, control: ControlSt
         detail = redact(str(error), secrets())
         log.warning("run %s could not be titled: %s: %s", run_id, type(error).__name__, detail)
 
-    async def name_run(tenant: TenantState, run_id: str, messages: list, run_models: RunModels) -> AsyncIterator[bytes]:
+    async def name_run(tenant: TenantState, run_id: str, messages: list, turn: int, run_models: RunModels) -> AsyncIterator[bytes]:
         """Replace the provisional title with a model-written one after the first answer; best effort, never blocks the run's outcome.
 
         The title call is reported like the plan calls: ``model_call`` before it, ``model_usage`` after it (``aborted`` on its timeout).
@@ -362,7 +362,7 @@ def create_app(platform: PlatformModel, states: TenantStates, control: ControlSt
             return
         titler = run_models.for_capability("quick")
         call_id = new_call_id()
-        yield format_event(*_pair(call_event(call_id, "title", titler.identity)))
+        yield format_event(*_pair(call_event(call_id, "title", titler.identity, turn)))
         outcome, generated = "ok", None
         timeout = asyncio.timeout(TITLE_TIMEOUT_SECONDS)
         try:
@@ -474,7 +474,7 @@ def create_app(platform: PlatformModel, states: TenantStates, control: ControlSt
                     answer_text = text_of(last.content) if last else ""
                     yield format_event("answer", {"text": answer_text, "records": records_from_results(values["results"], answer_text)})
                     # After the answer is on the wire, before the stream ends: the list refetch sees the title.
-                    async for event in name_run(tenant, run_id, values["messages"], run_models):
+                    async for event in name_run(tenant, run_id, values["messages"], values["turn"], run_models):
                         yield event
         except Exception as error:  # noqa: BLE001 - every failure must reach the client as an event, without its text
             if isinstance(error, TimeoutError) and deadline.expired():  # the run's deadline; a provider's own TimeoutError is a failure
@@ -555,6 +555,12 @@ def create_app(platform: PlatformModel, states: TenantStates, control: ControlSt
             pending = pending_of(state)
             if pending is None or pending.call_id != body.call_id:
                 raise HTTPException(409, "no pending call with this call_id")
+            # The run continues under the billing its latest message was admitted with: a policy that names another one (the
+            # tenant switched its provider while the run waited) would bill the rest of the run where nothing admitted it.
+            # It continues that message's turn too: a checkpoint written before the turn was kept has none to report its
+            # calls against, so it is refused the same way.
+            if state.values.get("billing") != body.policy.provider_mode or state.values.get("turn") is None:
+                raise HTTPException(409, "the run was admitted under another billing; send a new message")
             run_models = await run_models_for(tenant, body.policy)
             if await is_draining() and record.status not in (EXECUTING, "waiting_tool"):
                 raise HTTPException(503, "AI generation is draining; resume on the accepting generation")
@@ -623,9 +629,12 @@ def create_app(platform: PlatformModel, states: TenantStates, control: ControlSt
             for m in state.values.get("messages", [])
             if isinstance(m, HumanMessage) or (isinstance(m, AIMessage) and text_of(m.content) and not m.tool_calls)
         ]
+        company, billing = state.values.get("company"), state.values.get("billing")
         if stale_executing(record):  # settled-unknown: its write may have run, so it is neither pending nor retried
-            return RunStatus(run_id=record.run_id, status="failed", messages=messages, pending=None)
-        return RunStatus(run_id=record.run_id, status=record.status, messages=messages, pending=pending_of(state))
+            return RunStatus(run_id=record.run_id, status="failed", messages=messages, pending=None, company=company, billing=billing)
+        return RunStatus(
+            run_id=record.run_id, status=record.status, messages=messages, pending=pending_of(state), company=company, billing=billing,
+        )
 
     def config_view(config: TenantConfig) -> TenantConfigView:
         key = config.key

@@ -77,11 +77,22 @@ export function forwardUpstream(upstream: Upstream): never {
 }
 
 const EXPECTED_COMPANY_HEADER = 'x-liwan-expected-company-id'
+const pinnedCompanies = new WeakMap<H3Event, string>()
 
 /**
- * One Odoo call as the caller: the request cookie travels, plus the company the browser's tab was loaded for when it stated one.
- * Odoo refuses a call whose stated company is no longer the session's working company (409 `request_context_changed`), so every
- * call of a run, the first `/api/v1/me` and each later tool and audit call, is checked by Odoo itself.
+ * Pins COMPANY, the session's working company that `/api/v1/me` answered for this request, as the company every later Odoo
+ * call of the request states. A run's tool calls, audit rows and usage then stay in the company it was admitted in: a session
+ * switched meanwhile is refused by Odoo (409 `request_context_changed`) even when the browser stated no company.
+ */
+export function pinCompany(event: H3Event, company: string): void {
+  pinnedCompanies.set(event, company)
+}
+
+/**
+ * One Odoo call as the caller: the request cookie travels, plus the company it states: the one pinned for this request
+ * (`pinCompany`), else the one the browser's tab was loaded for when it stated one. Odoo refuses a call whose stated company is
+ * no longer the session's working company (409 `request_context_changed`), so every call of a run, the first `/api/v1/me`
+ * (checked against the tab's company) and each later tool and audit call (against the pinned one), is checked by Odoo itself.
  */
 export async function odooJson(event: H3Event, method: 'GET' | 'POST' | 'PATCH', path: string, options: { query?: Record<string, unknown>; body?: unknown; signal?: SignalOption } = {}): Promise<Upstream> {
   const dispatch = async (): Promise<Upstream> => {
@@ -89,7 +100,7 @@ export async function odooJson(event: H3Event, method: 'GET' | 'POST' | 'PATCH',
     const cookie = getHeader(event, 'cookie')
     if (!cookie) throw createError({ statusCode: 401, data: { code: 'unauthorized', message: 'no session' } })
     const target = withQuery(path, (options.query ?? {}) as QueryObject)
-    const expectedCompany = getHeader(event, EXPECTED_COMPANY_HEADER)
+    const expectedCompany = pinnedCompanies.get(event) ?? getHeader(event, EXPECTED_COMPANY_HEADER)
     const headers: Record<string, string> = { cookie, accept: 'application/json', ...uiLocaleHeaders(event), ...(expectedCompany ? { [EXPECTED_COMPANY_HEADER]: expectedCompany } : {}), ...(options.body !== undefined ? { 'content-type': 'application/json' } : {}) }
     const body = options.body !== undefined ? JSON.stringify(options.body) : undefined
     const tenantHeaders = tenantUpstreamHeaders(event)

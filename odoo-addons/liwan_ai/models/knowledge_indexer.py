@@ -16,6 +16,7 @@ import logging
 from odoo import Command, api, models
 
 from odoo.addons.liwan_ai.models.knowledge_chunker import record_chunks
+from odoo.addons.liwan_platform.models.read_only_guard import assert_writable
 
 _logger = logging.getLogger(__name__)
 QUEUE = 'liwan_ai.ai_knowledge_queue'
@@ -70,7 +71,13 @@ class LiwanAiKnowledgeIndexer(models.AbstractModel):
 
     @api.model
     def _liwan_rebuild(self):
-        """Drop the whole index and read every source again: clear the cursors and the pending rows, and queue one reset."""
+        """Drop the whole index and read every source again: clear the cursors and the pending rows, and queue one reset.
+
+        The reset goes to the queue in plain SQL, outside the ORM's read-only fence, and the cursor and pending rows may all
+        be gone already: the session's own company is asked first, so a read-only seat or branch, or a tenant suspended for
+        non-payment, queues nothing (the consent revocation's pass covers its own reset).
+        """
+        assert_writable(self.env.company, 'write')
         if not self._liwan_queue_insertable():
             return False
         self.env['liwan.ai.knowledge.cursor'].search([]).unlink()

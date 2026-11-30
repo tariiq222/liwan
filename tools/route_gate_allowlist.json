@@ -18,6 +18,12 @@
       "routes": [
         "liwan_integrations_sa/controllers/hooks.py:provider_callback"
       ]
+    },
+    {
+      "reason": "Usage receipts keep reaching the tenant after the assistant is removed from its policy or the tenant is suspended: a model call already made must still be recorded and charged. Every receipt is bound to its own turn: the model admits each row only against the start row in liwan.ai.audit that the receipt names in turn_id, of the same user, company, conversation and billing (liwan.ai.usage._liwan_ai_require_turns); the empty probe still requires the assistant as the policy has it now.",
+      "routes": [
+        "liwan_ai/controllers/ai.py:record_usage_service"
+      ]
     }
   ],
   "no_capability": [

@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from odoo.tests import new_test_user, tagged
 
@@ -9,7 +9,7 @@ from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTE
 
 MESSAGE = {
     'conversation_id': 'r_warn_01', 'kind': 'message', 'tool_name': None, 'input': None,
-    'result': 'ok', 'http_status': None, 'draft': None, 'approved': None,
+    'result': 'ok', 'http_status': None, 'draft': None, 'approved': None, 'expected_billing': 'platform',
 }
 
 
@@ -68,9 +68,9 @@ class TestAiLimitWarning(AiProbe, LiwanApiCase):
         self._set_feature('ai.messages.monthly', 1000)
         Audit = self.env['liwan.ai.audit'].with_user(self.employee)
         for index in range(3):
-            Audit.create({**MESSAGE, 'kind': 'help', 'conversation_id': f'r_assist_{index}'})
+            Audit.create({**MESSAGE, 'kind': 'help', 'expected_billing': 'setup', 'conversation_id': f'r_assist_{index}'})
         self.assertEqual(self._bell(self.manager), [])
-        Audit.create({**MESSAGE, 'kind': 'help', 'conversation_id': 'r_assist_4'})
+        Audit.create({**MESSAGE, 'kind': 'help', 'expected_billing': 'setup', 'conversation_id': 'r_assist_4'})
         items = self._bell(self.manager)
         self.assertEqual([item['kind'] for item in items], ['ai.limit_warning'])
         self.assertIn('مساعدَي', items[0]['title'])
@@ -84,8 +84,12 @@ class TestAiLimitWarning(AiProbe, LiwanApiCase):
     def _record(self, charge, billing='platform', **values):
         """One usage row as the recorder account writes it (only the recorder carries a cost and a charge)."""
         self._calls = getattr(self, '_calls', 0) + 1
+        # The turn the call belongs to (the recorder's proof), started before it and no longer in flight.
+        started_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=3)
+        kind = 'help' if billing == 'setup' else 'message'
+        turn = self._start_run(self.employee, f'r_warn_{billing}', kind, at=started_at, billing=billing)
         item = {
-            'conversation_id': 'r_warn', 'call_id': f'{self._calls:016x}', 'kind': 'plan', 'capability': 'standard', 'billing': billing,
+            'conversation_id': f'r_warn_{billing}', 'turn_id': turn, 'call_id': f'{self._calls:016x}', 'kind': 'plan', 'capability': 'standard', 'billing': billing,
             'provider': 'acme-ai', 'model': 'acme-1', 'outcome': 'ok', 'input_tokens': 9, 'output_tokens': 3, 'cost': charge,
             'charge': charge, 'called_at': self._now(), **values,
         }

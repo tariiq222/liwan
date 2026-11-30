@@ -94,12 +94,15 @@ class LiwanAiToolRegistry(models.AbstractModel):
         the free allowance and the spend ceiling.
 
         ``input_tokens_per_run`` is the tenant's own ceiling on the input tokens of one request (issue #554), in both
-        provider modes; null means no ceiling. The package's ``ai.output_tokens.per_run`` stays the platform run's cap."""
+        provider modes; null means no ceiling. The package's ``ai.output_tokens.per_run`` stays the platform run's cap.
+        ``read_only`` is the refusal a paid or setup run meets now (``tenant_read_only``, ``user_read_only`` or
+        ``branch_read_only``), or null: the free help run is the only one such a caller starts or resumes."""
         entitlement = self.env['liwan.entitlement.service']
         settings = self.env['liwan.ai.settings']._liwan_current()
         return {
             'provider_mode': settings.provider_mode,
             'consent_signed': bool(self.env['liwan.ai.consent']._liwan_valid()),
+            'read_only': self.env['liwan.ai.audit']._liwan_ai_read_only() or None,
             'output_tokens_per_run': entitlement._liwan_limit_value('ai.output_tokens.per_run'),
             'input_tokens_per_run': settings.input_tokens_per_run or None,
             # The prepaid balance, the free allowance of the current window and the monthly spend ceiling, in cost units; null

@@ -55,8 +55,10 @@ export function featureForCapability(capability: string): string | null {
 const READ_ACTIONS: ReadonlySet<string> = new Set(['read', 'export'])
 
 export function isWriteCapability(capability: string): boolean {
-  // An aliased capability (chat's `liwan.internal`) only opens its application for reading.
+  // An aliased capability (chat's `liwan.internal`) only opens its application for reading, as does one its application
+  // declares in `readCapabilities` (the assistant's `ai.use`).
   if (aliasedFeature(capability)) return false
+  if (activeManifests().some(manifest => manifest.readCapabilities?.includes(capability))) return false
   return !READ_ACTIONS.has(capability.slice(capability.lastIndexOf('.') + 1))
 }
 
@@ -93,9 +95,18 @@ export function subFeatureForCapability(
   return matched === null ? null : subFeatures[matched] ?? null
 }
 
-/** An application's settings page changes its configuration, so it needs the feature writable, not only readable. */
+/** A path under a settings page its application declared `opensReadOnly`. */
+export function settingsPageOpensReadOnly(path: string): boolean {
+  return settingsPartForPath(path)?.page.opensReadOnly === true
+}
+
+/**
+ * An application's settings page changes its configuration, so it needs the feature writable, not only readable, unless
+ * the application declared that the page opens read-only.
+ */
 export function pathIsWrite(path: string): boolean {
-  return /\/(new|edit|access)(?:\/|$)/.test(path) || settingsPartForPath(path) !== null
+  if (/\/(new|edit|access)(?:\/|$)/.test(path)) return true
+  return settingsPartForPath(path) !== null && !settingsPageOpensReadOnly(path)
 }
 
 export function hasFeature(identity: TenantIdentity, key: string | null, write = false): boolean {

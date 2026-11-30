@@ -66,6 +66,8 @@ class AgentState(TypedDict):
     agent: str  # the active agent: a specialist's key or ``core``
     handoffs: int  # hand-overs made for this request
     company: str | None  # the user's current company: whose approved notes the prompt carries
+    billing: str  # the policy's provider mode the latest message was admitted with; a resume must name the same one
+    turn: int  # the Odoo start row of the latest message (``RunRequest.turn_id``): every call of the run reports it, a resume included
     capability: str  # the kind of task this message's plan calls serve, set by ``route``; the model is picked from it, never stored
     on_default_model: bool  # a routed model failed transiently for this message: its remaining plan calls run on the default model
     knowledge: dict[str, list[dict[str, Any]]]  # the references found for the pending knowledge search: {call_id: refs}, never text
@@ -217,6 +219,8 @@ def request_state(request: RunRequest) -> dict[str, Any]:
         "capability": DEFAULT_CAPABILITY,
         "on_default_model": False,
         "company": request.company,
+        "billing": request.policy.provider_mode,
+        "turn": request.turn_id,
         "knowledge": {},
     }
 
@@ -363,8 +367,8 @@ async def knowledge_candidates(query: str, run_knowledge: RunKnowledge | None) -
 
 
 async def invoke_with_fallback(
-    run_models: RunModels, capability: str, on_default_model: bool, tool_defs: list[dict[str, Any]], messages: list, emit: Emit,
-    deadline_at: float | None,
+    run_models: RunModels, capability: str, on_default_model: bool, tool_defs: list[dict[str, Any]], messages: list, turn_id: int,
+    emit: Emit, deadline_at: float | None,
 ) -> tuple[AIMessage, bool]:
     """The plan call, and whether the default model served it because the routed one failed.
 
@@ -375,17 +379,17 @@ async def invoke_with_fallback(
     """
     default = run_models.default_as(capability)
     if on_default_model:
-        return await invoke_planned(default.model.bind_tools(tool_defs), messages, default.identity, emit, deadline_at), True
+        return await invoke_planned(default.model.bind_tools(tool_defs), messages, default.identity, turn_id, emit, deadline_at), True
     routed = run_models.for_capability(capability)
     try:
-        return await invoke_planned(routed.model.bind_tools(tool_defs), messages, routed.identity, emit, deadline_at), False
+        return await invoke_planned(routed.model.bind_tools(tool_defs), messages, routed.identity, turn_id, emit, deadline_at), False
     except Exception as error:
         remaining = None if deadline_at is None else deadline_at - asyncio.get_running_loop().time()
         if routed.model is default.model or not is_transient_provider_error(error) or (remaining is not None and remaining <= 0):
             raise
         log.warning("%s model failed (%s); trying the default model once", capability, type(error).__name__)
         async with asyncio.timeout(remaining):
-            response = await invoke_planned(default.model.bind_tools(tool_defs), messages, default.identity, emit, deadline_at, attempts=1)
+            response = await invoke_planned(default.model.bind_tools(tool_defs), messages, default.identity, turn_id, emit, deadline_at, attempts=1)
         return response, True
 
 
@@ -405,7 +409,7 @@ def build_graph(checkpointer):
         quick = run_models.for_capability("quick")
         request = route_messages(text_of(message.content), state.get("agent", CORE_AGENT), state.get("capability", DEFAULT_CAPABILITY))
         try:
-            reply = await invoke_once("route", quick.model, request, quick.identity, get_stream_writer(), ROUTE_TIMEOUT_SECONDS,
+            reply = await invoke_once("route", quick.model, request, quick.identity, state["turn"], get_stream_writer(), ROUTE_TIMEOUT_SECONDS,
                                       config["configurable"].get(DEADLINE_KEY))
         except Exception as error:  # noqa: BLE001 - classification is best effort; the cause is logged by class only, never its text
             log.warning("classification failed: %s", type(error).__name__)
@@ -433,7 +437,7 @@ def build_graph(checkpointer):
         quick = config["configurable"][RUN_MODELS_KEY].for_capability("quick")
         try:
             reply = await invoke_once("summary", quick.model, summary_messages(state.get("summary", ""), included, item_chars), quick.identity,
-                                      get_stream_writer(), SUMMARY_TIMEOUT_SECONDS, config["configurable"].get(DEADLINE_KEY))
+                                      state["turn"], get_stream_writer(), SUMMARY_TIMEOUT_SECONDS, config["configurable"].get(DEADLINE_KEY))
             summary = text_of(reply.content).strip()[:SUMMARY_MAX_CHARS]
         except Exception as error:  # noqa: BLE001 - the summary is best effort; the cause is logged by class only, never its text
             log.warning("summary failed: %s", type(error).__name__)
@@ -474,7 +478,7 @@ def build_graph(checkpointer):
         tool_defs = [*_openai_tools(visible), *([handoff_tool(targets)] if targets else []), *memory_tools(state, config)]
         response, on_default = await invoke_with_fallback(
             config["configurable"][RUN_MODELS_KEY], state.get("capability", DEFAULT_CAPABILITY), state.get("on_default_model", False),
-            tool_defs, [prompt, *history], get_stream_writer(), config["configurable"].get(DEADLINE_KEY),
+            tool_defs, [prompt, *history], state["turn"], get_stream_writer(), config["configurable"].get(DEADLINE_KEY),
         )
         used, spent = tokens_of([response])
         if spent is None and cap is not None:

@@ -1,7 +1,8 @@
 import type { H3Event } from 'h3'
 import { createError } from 'h3'
 import { AiCompanyNoteListSchema, AiNoteListSchema, type AiCompanyNoteList, type AiNoteList } from '@liwan/contracts'
-import { ownerFor } from './session'
+import { callerFor, ownerFor } from './session'
+import { assertTenantWritable } from './policy'
 import { aiTokenKey, restoreValue } from './outbound'
 import { forwardUpstream, odooJson, serviceFetch } from './upstream'
 
@@ -15,22 +16,28 @@ async function answered(response: Response): Promise<unknown> {
 /**
  * The caller's own notes. The AI service takes the owner from the service headers this server sets from the session,
  * never from the request, so one employee can neither read nor delete another's. Odoo first confirms the caller may use
- * the assistant (the tools route forwards its 403).
+ * the assistant (the tools route forwards its 403), which a read-only tenant keeps; deleting is a change of the tenant's
+ * data, refused while Odoo says the tenant is read-only (403 `tenant_read_only`).
  */
 export async function ownNotes(event: H3Event, method: 'GET' | 'DELETE', path = '/v1/memory'): Promise<AiNoteList> {
   const allowed = await odooJson(event, 'GET', '/api/v1/ai/tools')
   if (allowed.status !== 200) forwardUpstream(allowed)
-  const owner = await ownerFor(event)
+  const caller = await callerFor(event)
+  if (method === 'DELETE') assertTenantWritable(caller)
+  const owner = caller.owner
   // A note the assistant wrote from a conversation can carry that owner's tokens: their own page shows the real values.
   return restoreValue(AiNoteListSchema.parse(await answered(await serviceFetch(event, method, path, owner))), aiTokenKey(event, owner))
 }
 
 /**
  * The current company's notes, for a settings manager of that company: Odoo names the company it authorized, and only
- * that company's notes are read, approved or deleted.
+ * that company's notes are read, approved or deleted. Reading asks Odoo with a GET, which a read-only tenant keeps;
+ * approving or deleting asks with the POST Odoo gates as a write.
  */
 export async function companyNotes(event: H3Event, method: 'GET' | 'POST' | 'DELETE', suffix = ''): Promise<AiCompanyNoteList> {
-  const allowed = await odooJson(event, 'POST', '/api/v1/ai/company-memory/authorize', { body: {} })
+  const allowed = method === 'GET'
+    ? await odooJson(event, 'GET', '/api/v1/ai/company-memory/authorize')
+    : await odooJson(event, 'POST', '/api/v1/ai/company-memory/authorize', { body: {} })
   if (allowed.status !== 200) forwardUpstream(allowed)
   const { company_id: company } = allowed.body as { company_id: number }
   const response = await serviceFetch(event, method, `/v1/company-memory/${company}${suffix}`, await ownerFor(event))

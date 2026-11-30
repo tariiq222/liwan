@@ -47,9 +47,19 @@ class TestAiUsageService(AiProbe, LiwanApiCase):
         return self.url_open(path, json=body, headers={'Content-Type': 'application/json', **auth, **(headers or {})})
 
     def _batch(self, user=None, company=None, *items):
+        """A report of ``items`` for ``user`` in ``company``, each naming the turn that user started there (the recorder's proof)."""
         user = user or self.employee
         company = company or user.company_id
-        return {'user_id': user.id, 'user_company_id': company.id, 'items': list(items) or [ITEM]}
+        items = list(items) or [ITEM]
+        # Started a minute before the earliest call the batch names, as a real run starts before its calls.
+        calls = [ai_usage.parse_called_at(item['called_at']) for item in items]
+        started_at = min((call for call in calls if call), default=datetime.now(timezone.utc)) - timedelta(minutes=1)
+        turns = [
+            self._start_run(user, item['conversation_id'], 'help' if item['billing'] == 'setup' else 'message', company,
+                            at=started_at.replace(tzinfo=None), billing=item['billing'])
+            for item in items
+        ]
+        return {'user_id': user.id, 'user_company_id': company.id, 'items': [{'turn_id': turn, **item} for item, turn in zip(items, turns)]}
 
     def _assert_422(self, response, field):
         self.assertEqual(response.status_code, 422, response.text)
@@ -109,7 +119,7 @@ class TestAiUsageService(AiProbe, LiwanApiCase):
         self._assert_422(self._post({'user_company_id': self.employee.company_id.id, 'items': [ITEM]}), 'user_id')
         self._assert_422(self._post({'user_id': self.employee.id, 'items': [ITEM]}), 'user_company_id')
         self._assert_422(self._post({**self._batch(), 'items': []}), 'items')
-        self._assert_422(self._post({**self._batch(), 'items': [{**ITEM, 'call_id': 'bad'}]}), 'items.0.call_id')
+        self._assert_422(self._post(self._batch(None, None, {**ITEM, 'call_id': 'bad'})), 'items.0.call_id')
         # A row cannot name its own owner: user_id belongs to the batch.
         self._assert_422(self._post(self._batch(None, None, {**ITEM, 'user_id': self.employee.id})), 'items.0.user_id')
 
@@ -147,11 +157,11 @@ class TestAiUsageService(AiProbe, LiwanApiCase):
         configure_usage_root(self, None)
         for kind in ('message', 'setup', 'help'):
             with self.subTest(kind=kind):
-                response = self.api('POST', '/api/v1/ai/audit', {**message, 'kind': kind, 'conversation_id': f'r_no_root_{kind}'})
+                response = self.api('POST', '/api/v1/ai/audit', {**message, 'kind': kind, 'conversation_id': f'r_no_root_{kind}', 'expected_billing': 'platform' if kind == 'message' else 'setup'})
                 self.assertEqual((response.status_code, response.json()['code']), (503, 'ai_unavailable'), response.text)
         self.assertFalse(self.env['liwan.ai.audit'].search([('conversation_id', 'like', 'r_no_root%')]))
         configure_usage_root(self)
-        self.assertEqual(self.api('POST', '/api/v1/ai/audit', message).status_code, 200)
+        self.assertEqual(self.api('POST', '/api/v1/ai/audit', {**message, 'expected_billing': 'platform'}).status_code, 200)
 
     def test_the_empty_probe_is_a_200_that_writes_nothing(self):
         for body in ({'items': []},):
@@ -279,7 +289,7 @@ class TestAiUsageService(AiProbe, LiwanApiCase):
         ):
             with self.subTest(change=change):
                 self._assert_422(self._post(self._batch(None, None, self._attempt(200, **change))), field)
-        ok = self._post(self._batch(None, None, self._attempt(201, billing='setup', cost=5, charge=None), self._attempt(202, billing='tenant_key', cost=None, charge=None)))
+        ok = self._post(self._batch(None, None, self._attempt(201, billing='setup', cost=5, charge=None, conversation_id='r_help_01'), self._attempt(202, billing='tenant_key', cost=None, charge=None, conversation_id='r_key_01')))
         self.assertEqual(ok.status_code, 200, ok.text)
 
     def test_a_row_larger_than_the_old_ceiling_is_recorded(self):
@@ -467,12 +477,15 @@ class TestAiUsageService(AiProbe, LiwanApiCase):
             self.env['liwan.access.service']._liwan_assert_account_reactivation(self.recorder)
         self.assertEqual(caught.exception.status, 403)
 
-    def test_ai_disabled_is_403_and_writes_nothing(self):
+    def test_ai_disabled_takes_the_receipt_of_a_started_run_only(self):
+        started = self._batch()
         profile = self.env.ref('liwan_platform.tenant_profile')
         profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'features': {**(profile.features or {}), 'ai.enabled': False}})
-        response = self._post(self._batch())
-        self.assertEqual(response.status_code, 403, response.text)
-        self.assertFalse(self.Usage.search([]))
+        # The call of a run that never started is no call the tenant owes for: the turn it names is another conversation's.
+        never = dict(started['items'][0], conversation_id='r_never_started')
+        self._assert_422(self._post({**started, 'items': [never]}), 'items.0.turn_id')
+        # The run started while the assistant was included: its call was made and is still recorded.
+        self.assertEqual(self._post(started).status_code, 200)
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -493,12 +506,15 @@ class TestAiUsageServiceLock(AiProbe, LiwanApiCase):
 
     def test_a_parallel_report_is_refused_while_another_holds_the_recorder_lock(self):
         """Admission and insertion are serialized per recorder, so parallel requests cannot each spend the same budget."""
+        # Started before the call `ITEM` names (its time is fixed when this module loads, before the test runs).
+        started_at = ai_usage.parse_called_at(ITEM['called_at']) - timedelta(minutes=1)
+        item = dict(ITEM, call_id=f'{60:016x}', turn_id=self._start_run(self.employee, ITEM['conversation_id'], at=started_at.replace(tzinfo=None)))
         cursor = db_connect(self.env.cr.dbname).cursor()
         try:
             other = api.Environment(cursor, SUPERUSER_ID, {})
             # A second real connection plays the request that is mid-flight: it holds the recorder's row until it ends.
             other['res.users'].browse(self.recorder.id).lock_for_update(allow_referencing=True)
-            refused = self._post({'user_id': self.employee.id, 'user_company_id': self.employee.company_id.id, 'items': [dict(ITEM, call_id=f'{60:016x}')]})
+            refused = self._post({'user_id': self.employee.id, 'user_company_id': self.employee.company_id.id, 'items': [item]})
             self.assertEqual(refused.status_code, 429, refused.text)
             self.assertEqual((refused.json()['code'], refused.json()['details']), ('rate_limited', {'retry_after_seconds': 1}))
             self.assertFalse(self.Usage.search([]))
@@ -507,4 +523,4 @@ class TestAiUsageServiceLock(AiProbe, LiwanApiCase):
         finally:
             cursor.rollback()
             cursor.close()
-        self.assertEqual(self._post({'user_id': self.employee.id, 'user_company_id': self.employee.company_id.id, 'items': [dict(ITEM, call_id=f'{60:016x}')]}).status_code, 200)
+        self.assertEqual(self._post({'user_id': self.employee.id, 'user_company_id': self.employee.company_id.id, 'items': [item]}).status_code, 200)

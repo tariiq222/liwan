@@ -13,7 +13,7 @@ const NO_KEY = { configured: false, provider: null, model: null, last4: null, up
 const KEY = { configured: true, provider: 'anthropic', model: 'claude-test', last4: 'abcd', updated_at: '2026-11-05T10:00:00Z', base_url: null }
 
 function session(policy: Record<string, unknown>, mode: 'assistant' | 'setup' | 'help' = 'assistant') {
-  return { owner: OWNER, mode, policy: { provider_mode: 'platform', consent_signed: true, balance_granted: null, balance_left: null, allowance: null, allowance_left: null, allowance_resets_at: null, blocked: null, blocked_resets_at: null, spend_ceiling: null, spend_this_month: null, output_tokens_per_run: 8000, input_tokens_per_run: 100000, ...policy } } as any
+  return { owner: OWNER, mode, tenantActive: true, tools: [{ name: 'ai_help.search_guide' }], policy: { provider_mode: 'platform', consent_signed: true, read_only: null, balance_granted: null, balance_left: null, allowance: null, allowance_left: null, allowance_resets_at: null, blocked: null, blocked_resets_at: null, spend_ceiling: null, spend_this_month: null, output_tokens_per_run: 8000, input_tokens_per_run: 100000, ...policy } } as any
 }
 function serviceConfig(key: object) {
   // A body is read once: each call gets its own response.
@@ -44,6 +44,22 @@ describe('assertRunnable', () => {
     await assertRunnable({} as any, session({}))
     await assertRunnable({} as any, session({ provider_mode: 'tenant_key' }, 'setup'))
     await assertRunnable({} as any, session({ provider_mode: 'tenant_key' }, 'help'))
+    expect(serviceFetch).not.toHaveBeenCalled()
+  })
+
+  it('refuses a paid or setup run in every read-only state Odoo names, and keeps the free help agent', async () => {
+    const { assertRunnable } = await import('../policy')
+    for (const code of ['tenant_read_only', 'user_read_only', 'branch_read_only'] as const) {
+      const readOnly = { read_only: code }
+      await expect(assertRunnable({} as any, session(readOnly))).rejects.toMatchObject({ statusCode: 403, data: { code } })
+      // A resume is refused the same way: the balance is not what decides it.
+      await expect(assertRunnable({} as any, session(readOnly), { resuming: true })).rejects.toMatchObject({ statusCode: 403, data: { code } })
+      await expect(assertRunnable({} as any, session(readOnly, 'setup'))).rejects.toMatchObject({ statusCode: 403, data: { code } })
+      await assertRunnable({} as any, session(readOnly, 'help'))
+      // No help tool for this caller (the agent is off or kept from their roles): the service would answer from the general
+      // coordinator, so the run is refused like a paid one.
+      await expect(assertRunnable({} as any, { ...session(readOnly, 'help'), tools: [] })).rejects.toMatchObject({ statusCode: 403, data: { code } })
+    }
     expect(serviceFetch).not.toHaveBeenCalled()
   })
 

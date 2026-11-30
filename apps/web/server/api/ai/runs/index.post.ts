@@ -29,11 +29,18 @@ export default defineEventHandler(async (event) => {
   // This server names a new run, so its first `message` audit already carries the run id and the message is still counted before the service is reached.
   const runId = continued ?? `r_${randomBytes(12).toString('hex')}`
   // A setup or help message spends the vendor's assistance budget, never the package's messages; its audit kind is its mode.
-  await audit(event, { conversation_id: runId, kind: session.mode === 'assistant' ? 'message' : session.mode, tool_name: null, input: null, result: 'ok', http_status: null, draft: null, approved: null })
+  // Odoo admits the run under the billing it stamps on that row, from the tenant's settings at that moment; the policy read
+  // above may be older. The row names the provider mode this request sends the service, and Odoo writes nothing and answers
+  // 409 `run_billing_changed` when the provider was switched in between: no run starts whose start Odoo never checked (the
+  // balance, for the platform provider) and whose receipts it would refuse. The user sends the message again.
+  // The row Odoo writes is the turn: the service keeps its id for the run (a resume continues it) and names it on every
+  // call it reports, so each usage receipt is billed against its own turn, never a later start in the conversation.
+  const policy = runPolicy(session)
+  const turn = await audit(event, { conversation_id: runId, kind: session.mode === 'assistant' ? 'message' : session.mode, tool_name: null, input: null, result: 'ok', http_status: null, draft: null, approved: null, expected_billing: policy.provider_mode })
   const locale = runLocale(getCookie(event, 'liwan-locale'))
   const response = await serviceFetch(event, 'POST', '/v1/runs', session.owner, {
     tenant: session.owner.tenant, user_ref: session.owner.user, locale, message: outbound,
-    context: context ?? null, tools: session.tools, agents: session.agents, company: session.company, limits: session.limits, policy: runPolicy(session), ...(continued ? { run_id: continued } : { new_run_id: runId }),
+    context: context ?? null, tools: session.tools, agents: session.agents, company: session.company, limits: session.limits, policy, turn_id: turn.id, ...(continued ? { run_id: continued } : { new_run_id: runId }),
   })
   return relay(event, session, createEventStream(event), response, { runId })
 })

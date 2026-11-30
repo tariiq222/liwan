@@ -16,6 +16,7 @@ from odoo.fields import Command
 from odoo.addons.liwan_ai.models import consent_text
 from odoo.addons.liwan_ai.models.access_service import AI_SETTINGS_MANAGE
 from odoo.addons.liwan_ai.models.knowledge_indexer import KNOWLEDGE_FEATURE
+from odoo.addons.liwan_ai.models.tool_registry import ASSIST_KINDS
 from odoo.addons.liwan_ai.models.usage_key import USAGE_KEY_ENV, usage_bearer
 from odoo.addons.liwan_api.tests.common import (
     PROBE_FEATURE,
@@ -175,6 +176,28 @@ class AiProbe:
     ``self.granted`` is the set of capability keys the patched access service
     grants to every user; tests add and remove keys to shape what a user sees.
     """
+
+    def _start_run(self, user, conversation_id, kind='message', company=None, at=None, billing='platform'):
+        """The id of the message row that started a turn of ``user`` in ``company`` (``at``, naive UTC, defaults to now), the
+        turn's existing row when it already has one: the proof every usage receipt of the turn names in ``turn_id``
+        (``liwan.ai.usage._liwan_ai_require_turns``). A ``message`` row is billed ``billing``, a free agent's ``setup``.
+        Written in SQL because a test of the recorder is not about the gates a real start passes."""
+        company = company or user.company_id
+        billing = 'setup' if kind in ASSIST_KINDS else billing
+        self.env.cr.execute(
+            'SELECT id FROM liwan_ai_audit WHERE company_id = %s AND user_id = %s AND conversation_id = %s AND kind = %s AND billing = %s',
+            [company.id, user.id, conversation_id, kind, billing],
+        )
+        existing = self.env.cr.fetchone()
+        if existing:
+            return existing[0]
+        at = at or fields.Datetime.now()
+        self.env.cr.execute(
+            'INSERT INTO liwan_ai_audit (company_id, user_id, conversation_id, kind, billing, result, create_uid, create_date, write_uid, write_date)'
+            " VALUES (%s, %s, %s, %s, %s, 'ok', %s, %s, %s, %s) RETURNING id",
+            [company.id, user.id, conversation_id, kind, billing, user.id, at, user.id, at],
+        )
+        return self.env.cr.fetchone()[0]
 
     def _grant_ai_use(self, user):
         """Give ``user`` the capability group that the ACL and record rule of ``liwan.ai.audit`` follow."""

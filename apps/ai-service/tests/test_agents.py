@@ -25,7 +25,7 @@ HR_WRITE = {
 
 def request(context=None, tools=(READ_TOOL, DRAFT_TOOL, HR_READ, HR_WRITE), agents=(PMO_AGENT, HR_AGENT)):
     return RunRequest.model_validate({
-        "new_run_id": new_id(), "tenant": "t1", "user_ref": "42", "locale": "en", "message": "help", "context": context,
+        "new_run_id": new_id(), "tenant": "t1", "turn_id": 7, "user_ref": "42", "locale": "en", "message": "help", "context": context,
         "tools": list(tools), "agents": list(agents), "limits": {"max_steps": 10, "max_tool_calls": 2, "timeout_seconds": 60},
         "policy": PLATFORM_POLICY,
     })

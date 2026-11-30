@@ -7,16 +7,20 @@ from datetime import timedelta
 
 import httpx
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
 
 from liwan_ai_service import service
+from liwan_ai_service.contracts import RunRequest
 from liwan_ai_service.control import StateCompatibilityError
+from liwan_ai_service.graph import request_state, run_config
 from liwan_ai_service.settings import Settings
 from liwan_ai_service.store import EXECUTING, MemoryRunStore
 from liwan_ai_service.tenancy import UnknownTenant
 from liwan_ai_service.tenant_state import TenantStateUnavailable
 from tests.fakes import (
     PLATFORM_POLICY,
+    BoundGraph,
     FailingChatModel,
     RenamingChatModel,
     ScriptedChatModel,
@@ -34,7 +38,7 @@ from tests.test_contracts import DRAFT_TOOL, PMO_AGENT, READ_TOOL
 
 HEADERS = {"X-Liwan-Tenant": "t1", "X-Liwan-User": "42"}
 BODY = {
-    "tenant": "t1", "user_ref": "42", "locale": "ar", "message": "وش مهامي؟", "context": {"page": "project", "id": 1},
+    "tenant": "t1", "turn_id": 7, "user_ref": "42", "locale": "ar", "message": "وش مهامي؟", "context": {"page": "project", "id": 1},
     "tools": [READ_TOOL, DRAFT_TOOL], "agents": [PMO_AGENT], "limits": {"max_steps": 6, "max_tool_calls": 2, "timeout_seconds": 60}, "policy": PLATFORM_POLICY,
 }
 
@@ -115,6 +119,50 @@ async def test_resume_with_a_wrong_call_id_is_409_and_changes_nothing(client_fac
         response = await client.post(f"/v1/runs/{run_id}/resume", json={"policy": PLATFORM_POLICY, "call_id": "c_other", "result": {"ok": True, "data": {}}}, headers=HEADERS)
         assert response.status_code == 409
         assert (await client.get(f"/v1/runs/{run_id}", headers=HEADERS)).json()["pending"]["call_id"] == "c_1"
+
+
+async def test_the_status_names_the_company_the_latest_message_was_admitted_in(client_factory):
+    # A resume continues the checkpoint in this company: the web server refuses it from a session in another one.
+    async with client_factory([ai_tool_call("pmo__list_my_tasks", {}, "c_1"), ai_text("x"), ai_tool_call("pmo__list_my_tasks", {}, "c_2")]) as client:
+        run_id = parse_sse((await client.post("/v1/runs", json={**fresh(), "company": "1"}, headers=HEADERS)).text)[0][1]["run_id"]
+        assert (await client.get(f"/v1/runs/{run_id}", headers=HEADERS)).json()["company"] == "1"
+        await client.post(f"/v1/runs/{run_id}/resume", json={"policy": PLATFORM_POLICY, "call_id": "c_1", "result": {"ok": True, "data": {}}}, headers=HEADERS)
+        continued = {**BODY, "company": "2", "run_id": run_id}
+        assert parse_sse((await client.post("/v1/runs", json=continued, headers=HEADERS)).text)[-1][1] == {"status": "waiting_tool"}
+        assert (await client.get(f"/v1/runs/{run_id}", headers=HEADERS)).json()["company"] == "2"
+
+
+async def test_every_model_call_names_the_turn_of_its_message_and_a_resume_continues_it():
+    # The turn is the Odoo start row of a message: the run keeps it, a resume reports its calls under it, and only the next
+    # message starts another. Odoo bills each receipt against the turn it names, never against the latest start row.
+    model = ScriptedChatModel([ai_tool_call("pmo__list_my_tasks", {}, "c_1"), ai_text("x"), ai_text("y")], title_responses=[ai_text("مهامي")])
+    async with make_client(model) as client:
+        started = parse_sse((await client.post("/v1/runs", json=fresh(), headers=HEADERS)).text)
+        run_id = started[0][1]["run_id"]
+        resumed = parse_sse((await client.post(f"/v1/runs/{run_id}/resume", json=RESUME_C1, headers=HEADERS)).text)
+        continued = parse_sse((await client.post("/v1/runs", json={**BODY, "turn_id": 9, "run_id": run_id}, headers=HEADERS)).text)
+    turns = [[data["turn_id"] for name, data in events if name == "model_call"] for events in (started, resumed, continued)]
+    assert turns == [[7], [7, 7], [9]]  # the plan call; the plan and title calls of the resume; the next message's plan call
+
+
+async def test_a_resume_of_a_checkpoint_without_a_turn_is_refused_and_calls_no_model():
+    # A run checkpointed before the turn was kept has none to report its calls against: Odoo would refuse every receipt,
+    # leaving platform calls unbilled. The caller continues with a new message, which starts a turn.
+    checkpointer, store = InMemorySaver(), MemoryRunStore()
+    model = ScriptedChatModel([ai_text("لن يصل")])
+    app = make_memory_app(model, SETTINGS, store=store, checkpointer=checkpointer)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://ai") as client:
+        record = await store.create(new_id(), "42")
+        graph = BoundGraph(model, checkpointer)
+        legacy = {key: value for key, value in request_state(RunRequest.model_validate(fresh())).items() if key != "turn"}
+        thread = run_config(record.run_id, 6)
+        await graph.aupdate_state(thread, {**legacy, "messages": [HumanMessage("وش مهامي؟"), ai_tool_call("pmo__list_my_tasks", {}, "c_1")]}, as_node="plan")
+        await graph.ainvoke(None, thread)
+        await store.finish(record.run_id, "waiting_tool", record.lease, "c_1")
+        refused = await client.post(f"/v1/runs/{record.run_id}/resume", json=RESUME_C1, headers=HEADERS)
+        assert refused.status_code == 409, refused.text
+        status = (await client.get(f"/v1/runs/{record.run_id}", headers=HEADERS)).json()
+    assert status["status"] == "waiting_tool" and status["pending"]["call_id"] == "c_1" and model.calls == []
 
 
 async def test_another_user_cannot_see_or_resume_the_run(client_factory):

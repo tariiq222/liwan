@@ -276,7 +276,7 @@ export function createUsageLedger() {
   }
 
   const records = (conversationId: string): AiUsageRecord[] => [...attempts.values()].flatMap(({ call, usage }) => usage
-    ? [{ conversation_id: conversationId, call_id: call.call_id, kind: call.kind, capability: call.capability, billing: call.billing, provider: call.provider, model: call.model, outcome: usage.outcome, input_tokens: usage.input_tokens, output_tokens: usage.output_tokens, cost: usage.cost, charge: usage.charge, called_at: call.called_at }]
+    ? [{ conversation_id: conversationId, turn_id: call.turn_id, call_id: call.call_id, kind: call.kind, capability: call.capability, billing: call.billing, provider: call.provider, model: call.model, outcome: usage.outcome, input_tokens: usage.input_tokens, output_tokens: usage.output_tokens, cost: usage.cost, charge: usage.charge, called_at: call.called_at }]
     : [])
 
   /**

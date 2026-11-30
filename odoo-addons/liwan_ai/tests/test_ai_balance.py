@@ -19,7 +19,7 @@ from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTE
 
 MESSAGE = {
     'conversation_id': 'r_balance_01', 'kind': 'message', 'tool_name': None, 'input': None,
-    'result': 'ok', 'http_status': None, 'draft': None, 'approved': None,
+    'result': 'ok', 'http_status': None, 'draft': None, 'approved': None, 'expected_billing': 'platform',
 }
 AI_KEYS = ('ai.balance.granted', 'ai.allowance.trial', 'ai.allowance.monthly')
 GRANTED = 'ai.balance.granted'
@@ -47,6 +47,14 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         self.now = datetime.now(timezone.utc)
         self._set_features({GRANTED: 1_000_000, TRIAL: 0, MONTHLY: 0})
         self._calls = 0
+        # The turns the calls below belong to (the recorder's proof), started before them and no longer in flight, by
+        # conversation and billing: a receipt names its own (`_item`).
+        self.started_at = (self.now - timedelta(minutes=3)).replace(tzinfo=None)
+        self.turns = {
+            ('r_balance', 'platform'): self._start_run(self.employee, 'r_balance', at=self.started_at),
+            ('r_balance_help', 'setup'): self._start_run(self.employee, 'r_balance_help', 'help', at=self.started_at),
+            ('r_balance_key', 'tenant_key'): self._start_run(self.employee, 'r_balance_key', at=self.started_at, billing='tenant_key'),
+        }
 
     def _set_features(self, values):
         self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'features': {**(self.profile.features or {}), **values}})
@@ -64,7 +72,10 @@ class TestAiBalance(AiProbe, LiwanApiCase):
             'provider': 'acme-ai', 'model': 'acme-1', 'outcome': 'ok', 'input_tokens': 10, 'output_tokens': 5, 'cost': charge,
             'charge': charge, 'called_at': self.now.isoformat(),
         }
-        return {**item, **values}
+        item = {**item, **values}
+        # The turn of its conversation and billing; a call of no such turn names the paid turn of `r_balance`, which is not its own.
+        item.setdefault('turn_id', self.turns.get((item['conversation_id'], item['billing']), self.turns['r_balance', 'platform']))
+        return item
 
     def _record(self, *items):
         """Rows as the recorder account writes them, in this transaction."""
@@ -134,7 +145,7 @@ class TestAiBalance(AiProbe, LiwanApiCase):
     def test_only_charged_platform_calls_are_deducted(self):
         self.assertEqual(self._record(
             self._item(None, cost=None), self._item(0),
-            self._item(None, billing='tenant_key', cost=None), self._item(None, billing='setup', cost=9),
+            self._item(None, billing='tenant_key', cost=None, conversation_id='r_balance_key'), self._item(None, billing='setup', cost=9, conversation_id='r_balance_help'),
         ), [0, 0, 0, 0])
 
     def test_a_tenant_without_a_balance_deducts_nothing(self):
@@ -204,6 +215,157 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         self.profile.invalidate_recordset()
         self.assertEqual((self.profile.ai_paid_total, self.Balance._liwan_ai_paid_total()), (15, 15))
 
+    def test_a_call_made_before_the_tenant_became_read_only_is_still_charged(self):
+        # The run started while the tenant was active; its receipt arrives after the suspension. The row and the running
+        # total are both recorded, so the call is billed, and a new paid message is refused where it starts.
+        self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'status': 'suspended', 'suspension_reason': 'non_payment'})
+        response = self._report(self._item(15))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['items'][0]['charge_paid'], 15)
+        self.assertEqual(self.Usage.search([]).mapped('charge_paid'), [15])
+        self.profile.invalidate_recordset()
+        self.assertEqual((self.profile.ai_paid_total, self.Balance._liwan_ai_paid_total()), (15, 15))
+        refused = self._send()
+        self.assertEqual((refused.status_code, refused.json()['code']), (403, 'tenant_read_only'))
+
+    def _started_then(self, change):
+        """A paid run started while the tenant allowed it, then ``change`` (operator values) before its receipt arrives."""
+        started = self._send()
+        self.assertEqual(started.status_code, 200, started.text)
+        self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write(change)
+        return self._item(15, conversation_id=MESSAGE['conversation_id'], turn_id=started.json()['id'])
+
+    def _assert_charged(self, response):
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['items'][0]['charge_paid'], 15)
+        self.assertEqual(self.Usage.search([]).mapped('charge_paid'), [15])
+        self.profile.invalidate_recordset()
+        self.assertEqual((self.profile.ai_paid_total, self.Balance._liwan_ai_paid_total()), (15, 15))
+
+    def test_a_call_made_before_the_assistant_was_removed_is_still_charged(self):
+        item = self._started_then({'features': {**(self.profile.features or {}), 'ai.enabled': False}})
+        self._assert_charged(self._report(item))
+
+    def test_a_call_made_before_a_full_suspension_is_still_charged(self):
+        item = self._started_then({'status': 'suspended', 'suspension_reason': 'vendor'})
+        self._assert_charged(self._report(item))
+
+    def _assert_refused(self, response, index=0):
+        """The row at INDEX names no turn of its own: 422 ``not_found`` on its ``turn_id``."""
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual((response.json()['code'], response.json()['field']), ('not_found', f'items.{index}.turn_id'))
+
+    def _assert_unproven(self, response, index=0):
+        """Refused, and nothing recorded or charged."""
+        self._assert_refused(response, index)
+        self.assertFalse(self.Usage.search([]))
+        self.profile.invalidate_recordset()
+        self.assertEqual(self.profile.ai_paid_total, 0)
+
+    def test_a_receipt_of_no_started_run_is_refused_in_every_tenant_state(self):
+        for change in ({}, {'features': {**(self.profile.features or {}), 'ai.enabled': False}}, {'status': 'suspended', 'suspension_reason': 'non_payment'}, {'status': 'suspended', 'suspension_reason': 'vendor'}):
+            with self.subTest(change=sorted(change)):
+                self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write(change)
+                # No message row names this conversation for this user: nothing proves the call was made.
+                self._assert_unproven(self._report(self._item(15), self._item(15, conversation_id='r_never_started')), index=1)
+
+    def test_a_receipt_is_proven_only_by_its_own_turn_of_the_same_user_company_conversation_and_billing(self):
+        other = new_test_user(self.env, login='ai_balance_other', groups='liwan_core.group_employee')
+        branch = self.env['res.company'].create({'name': 'Balance Branch'})
+        self.employee.write({'company_ids': [(4, branch.id)]})
+        of_another_user = self._start_run(other, 'r_balance', at=self.started_at)
+        of_another_company = self._start_run(self.employee, 'r_balance', company=branch, at=self.started_at)
+        self.env.cr.execute(
+            'INSERT INTO liwan_ai_audit (company_id, user_id, conversation_id, kind, agent_key, tool_name, result, create_date)'
+            " VALUES (%s, %s, 'r_balance', 'read', 'probe', 'probe.read_thing', 'ok', %s) RETURNING id",
+            [self.employee.company_id.id, self.employee.id, self.started_at],
+        )
+        tool_row = self.env.cr.fetchone()[0]
+        self.env.cr.execute('SELECT max(id) FROM liwan_ai_audit')
+        missing = self.env.cr.fetchone()[0] + 1000
+        of_another_conversation = self._start_run(self.employee, 'r_balance_other', at=self.started_at)
+        self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'status': 'suspended', 'suspension_reason': 'non_payment'})
+        for name, turn in (
+            ('another user\'s turn', of_another_user), ('the same user\'s turn in another company', of_another_company),
+            ('a tool row', tool_row), ('no row', missing), ('another conversation\'s turn', of_another_conversation),
+        ):
+            with self.subTest(name):
+                self._assert_unproven(self._report(self._item(15, turn_id=turn)))
+        with self.subTest('a free agent\'s turn billed as paid'):
+            self._assert_unproven(self._report(self._item(15, conversation_id='r_balance_help', turn_id=self.turns['r_balance_help', 'setup'])))
+        with self.subTest('a paid turn billed to the vendor budget'):
+            self._assert_unproven(self._report(self._item(None, billing='setup', cost=9, turn_id=self.turns['r_balance', 'platform'])))
+        for value in (None, 0, -1, True, '1', 2_147_483_648):
+            with self.subTest(turn_id=value):
+                response = self._report(self._item(15, turn_id=value))
+                self.assertEqual((response.status_code, response.json()['field']), (422, 'items.0.turn_id'), response.text)
+        # The free agent's own call is proven by its own turn.
+        self.assertEqual(self._report(self._item(None, billing='setup', cost=9, conversation_id='r_balance_help')).status_code, 200)
+
+    def test_a_turn_started_on_the_tenant_key_is_never_charged_to_the_balance(self):
+        # `r_balance_key` started on the tenant's own key; the tenant then switched to the platform provider. A platform receipt
+        # of a call of that turn (a resume that named the new provider, or a report the recorder was handed) charges nothing.
+        on_key = self.turns['r_balance_key', 'tenant_key']
+        self._assert_unproven(self._report(self._item(15, conversation_id='r_balance_key', turn_id=on_key)))
+        self._assert_unproven(self._report(self._item(None, billing='setup', cost=9, conversation_id='r_balance_key', turn_id=on_key)))
+        # The receipt of its own billing is taken.
+        self.assertEqual(self._report(self._item(None, billing='tenant_key', cost=None, conversation_id='r_balance_key')).status_code, 200)
+        # A new message after the switch is a new turn on the platform provider, the balance checked: its calls are charged,
+        # and a call billed to the tenant's key never belongs to it.
+        on_platform = self._start_run(self.employee, 'r_balance_key', at=self.started_at + timedelta(minutes=1), billing='platform')
+        charged = self._report(self._item(15, conversation_id='r_balance_key', turn_id=on_platform))
+        self.assertEqual((charged.status_code, charged.json()['items'][0]['charge_paid']), (200, 15), charged.text)
+        self._assert_refused(self._report(self._item(None, billing='tenant_key', cost=None, conversation_id='r_balance_key', turn_id=on_platform)))
+        # A call of the first turn, reported after the second one started, is still taken under its own billing.
+        late = self._item(None, billing='tenant_key', cost=None, conversation_id='r_balance_key', turn_id=on_key)
+        self.assertEqual(self._report(late).status_code, 200)
+
+    def test_a_later_start_under_another_billing_never_takes_over_the_turn_in_flight(self):
+        # A turn starts on the platform provider; the tenant switches to its own key and the user sends again while the run
+        # is going. The AI service refuses a message for a run that is not finished, but the start row of that message is
+        # written: it never changes the turn the run in flight bills against, whose calls name their own turn.
+        settings = self.env['liwan.ai.settings']._liwan_current()
+        conversation = MESSAGE['conversation_id']
+        first = self._send()
+        self.assertEqual(first.status_code, 200, first.text)
+        settings.provider_mode = 'tenant_key'
+        second = self._send(expected_billing='tenant_key')
+        self.assertEqual(second.status_code, 200, second.text)
+        charged = self._report(self._item(15, conversation_id=conversation, turn_id=first.json()['id']))
+        self.assertEqual((charged.status_code, charged.json()['items'][0]['charge_paid']), (200, 15), charged.text)
+        # The second turn's own receipts are taken under its own billing, never charged.
+        on_key = self._report(self._item(None, billing='tenant_key', cost=None, conversation_id=conversation, turn_id=second.json()['id']))
+        self.assertEqual((on_key.status_code, on_key.json()['items'][0]['charge_paid']), (200, 0), on_key.text)
+
+    def test_a_resumed_turn_is_charged_after_starts_of_both_billings_in_its_conversation(self):
+        # A turn starts on the platform provider and waits for an approval. Meanwhile the provider is toggled twice and a
+        # message is sent under each billing (the AI service refuses both: the run is waiting); the approval then resumes
+        # the run, possibly without any audit row (a rejected read). Every receipt of the resumed run names its own turn and is
+        # charged, whatever starts were written after it.
+        settings = self.env['liwan.ai.settings']._liwan_current()
+        conversation = MESSAGE['conversation_id']
+        first = self._send()
+        self.assertEqual(first.status_code, 200, first.text)
+        settings.provider_mode = 'tenant_key'
+        self.assertEqual(self._send(expected_billing='tenant_key').status_code, 200)
+        settings.provider_mode = 'platform'
+        self.assertEqual(self._send().status_code, 200)
+        self.assertEqual(
+            self.env['liwan.ai.audit'].search([('conversation_id', '=', conversation)], order='id').mapped('billing'),
+            ['platform', 'tenant_key', 'platform'],
+        )
+        resumed = self._report(self._item(15, conversation_id=conversation, turn_id=first.json()['id']))
+        self.assertEqual((resumed.status_code, resumed.json()['items'][0]['charge_paid']), (200, 15), resumed.text)
+
+    def test_a_malformed_conversation_id_is_a_422_on_its_field_in_a_read_only_tenant(self):
+        self.profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'status': 'suspended', 'suspension_reason': 'non_payment'})
+        # An unpaired surrogate is no text PostgreSQL stores: refused on its field, never a 500 from the query.
+        for value in (7, '', 'a' * 65, None, '\ud800', 'r_\udfff_1'):
+            with self.subTest(value=value):
+                response = self._report(self._item(15, conversation_id=value))
+                self.assertEqual((response.status_code, response.json()['field']), (422, 'items.0.conversation_id'), response.text)
+        self.assertFalse(self.Usage.search([]))
+
     def test_the_serializer_returns_the_paid_part(self):
         row = self.Usage.with_user(self.recorder)._liwan_ai_record_for([self._item(15)], self.employee.id, self.employee.company_id.id)
         self.assertEqual(dump_usage(row.sudo())['charge_paid'], 15)
@@ -228,7 +390,7 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         refused = self._send()
         self.assertEqual((refused.status_code, refused.json()['code']), (403, 'ai_balance_empty'))
         self.assertIsNone(refused.json()['details']['resets_at'])
-        self.assertEqual(self.env['liwan.ai.audit'].search_count([('kind', '=', 'message')]), 0)
+        self.assertFalse(self.env['liwan.ai.audit'].search([('conversation_id', '=', MESSAGE['conversation_id'])]))
 
     def test_the_refusal_names_when_an_existing_allowance_renews(self):
         self._empty_balance()
@@ -246,9 +408,9 @@ class TestAiBalance(AiProbe, LiwanApiCase):
 
     def test_the_free_agents_the_tenant_key_and_a_tenant_without_a_balance_are_never_refused(self):
         self._empty_balance()
-        self.assertEqual(self._send(conversation_id='r_help', kind='help').status_code, 200)
+        self.assertEqual(self._send(conversation_id='r_help', kind='help', expected_billing='setup').status_code, 200)
         self.env['liwan.ai.settings']._liwan_current().provider_mode = 'tenant_key'
-        self.assertEqual(self._send(conversation_id='r_key').status_code, 200)
+        self.assertEqual(self._send(conversation_id='r_key', expected_billing='tenant_key').status_code, 200)
         self.env['liwan.ai.settings']._liwan_current().provider_mode = 'platform'
         self._set_features({GRANTED: None})
         self.assertEqual(self._send(conversation_id='r_unlimited').status_code, 200)
@@ -440,7 +602,7 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         self._set_features({MONTHLY: 20})
         self._record(self._item(15), self._item(15))
         self._record(self._item(7), self._item(None, cost=None))
-        self._record(self._item(3), self._item(0), self._item(None, billing='setup', cost=9))
+        self._record(self._item(3), self._item(0), self._item(None, billing='setup', cost=9, conversation_id='r_balance_help'))
         self.env.cr.execute('SELECT COALESCE(SUM(charge_paid), 0) FROM liwan_ai_usage')
         rows_sum = self.env.cr.fetchone()[0]
         self.profile.invalidate_recordset()
@@ -491,7 +653,8 @@ class TestAiBalance(AiProbe, LiwanApiCase):
         self._raw(5, 0, fields.Datetime.now(), user=user)
         self._raw(5, 0, fields.Datetime.now(), company=company)
         self.env.cr.execute(
-            "INSERT INTO liwan_ai_audit (company_id, user_id, conversation_id, kind, result) VALUES (%s, %s, 'r_gone', 'message', 'ok')",
+            "INSERT INTO liwan_ai_audit (company_id, user_id, conversation_id, kind, billing, result)"
+            " VALUES (%s, %s, 'r_gone', 'message', 'platform', 'ok')",
             [self.env.company.id, user.id],
         )
         for record in (user, company):

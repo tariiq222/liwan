@@ -9,13 +9,13 @@ const PMO_AGENT = { key: 'pmo', name: { ar: 'وكيل المشاريع', en: 'Pr
 
 describe('LiwanOS AI contracts', () => {
   it('parses the tools response with limits', () => {
-    const parsed = AiToolsResponseSchema.parse({ items: [READ], total: 1, agents: [PMO_AGENT], limits: { tool_calls_per_run: 8, messages_monthly: null, messages_used: 2, assist_monthly: null, assist_used: 0, policy: { provider_mode: 'platform', consent_signed: false, balance_granted: null, balance_left: null, allowance: null, allowance_left: null, allowance_resets_at: null, blocked: null, blocked_resets_at: null, spend_ceiling: null, spend_this_month: null, output_tokens_per_run: null, input_tokens_per_run: null } }, blocked_fields: ['wage'] })
+    const parsed = AiToolsResponseSchema.parse({ items: [READ], total: 1, agents: [PMO_AGENT], limits: { tool_calls_per_run: 8, messages_monthly: null, messages_used: 2, assist_monthly: null, assist_used: 0, policy: { provider_mode: 'platform', consent_signed: false, read_only: null, balance_granted: null, balance_left: null, allowance: null, allowance_left: null, allowance_resets_at: null, blocked: null, blocked_resets_at: null, spend_ceiling: null, spend_this_month: null, output_tokens_per_run: null, input_tokens_per_run: null } }, blocked_fields: ['wage'] })
     expect(parsed.items[0]!.route?.method).toBe('GET')
     expect(parsed.limits.messages_monthly).toBeNull()
   })
 
   it('carries the balance figures for a manager and only the refusal for anyone else', () => {
-    const base = { provider_mode: 'platform', consent_signed: true, output_tokens_per_run: 8000, input_tokens_per_run: 100000 }
+    const base = { provider_mode: 'platform', consent_signed: true, read_only: null, output_tokens_per_run: 8000, input_tokens_per_run: 100000 }
     const manager = { ...base, balance_granted: 5_000_000, balance_left: 1_200_000, allowance: 500_000, allowance_left: 0, allowance_resets_at: '2026-11-15T21:00:00Z', spend_ceiling: 2_000_000, spend_this_month: 300_000, blocked: null, blocked_resets_at: null }
     const other = { ...base, balance_granted: null, balance_left: null, allowance: null, allowance_left: null, allowance_resets_at: '2026-11-15T21:00:00Z', spend_ceiling: null, spend_this_month: null, blocked: 'ai_balance_empty', blocked_resets_at: '2026-11-15T21:00:00Z' }
     expect(AiPolicySchema.parse(manager).balance_left).toBe(1_200_000)
@@ -25,9 +25,15 @@ describe('LiwanOS AI contracts', () => {
     for (const bad of [{ balance_left: -1 }, { blocked: 'ai_consent_required' }, { blocked: undefined }, { allowance_resets_at: 'tomorrow' }, { balance_granted: undefined }]) expect(() => AiPolicySchema.parse({ ...manager, ...bad })).toThrow()
   })
 
+  it('names the read-only state a paid or setup run meets, and nothing else', () => {
+    const policy = { provider_mode: 'platform', consent_signed: true, read_only: null, output_tokens_per_run: 8000, input_tokens_per_run: 100000, balance_granted: null, balance_left: null, allowance: null, allowance_left: null, allowance_resets_at: null, spend_ceiling: null, spend_this_month: null, blocked: null, blocked_resets_at: null }
+    for (const code of ['tenant_read_only', 'user_read_only', 'branch_read_only'] as const) expect(AiPolicySchema.parse({ ...policy, read_only: code }).read_only).toBe(code)
+    for (const bad of [{ read_only: 'forbidden' }, { read_only: false }, { read_only: undefined }]) expect(() => AiPolicySchema.parse({ ...policy, ...bad })).toThrow()
+  })
+
   it('rejects a draft tool with a route and an unknown kind', () => {
-    expect(() => AiToolsResponseSchema.parse({ items: [{ ...READ, kind: 'draft' }], total: 1, agents: [], limits: { tool_calls_per_run: null, messages_monthly: null, messages_used: 0, assist_monthly: null, assist_used: 0, policy: { provider_mode: 'platform', consent_signed: false, balance_granted: null, balance_left: null, allowance: null, allowance_left: null, allowance_resets_at: null, blocked: null, blocked_resets_at: null, spend_ceiling: null, spend_this_month: null, output_tokens_per_run: null, input_tokens_per_run: null } }, blocked_fields: ['wage'] })).toThrow()
-    expect(() => AiToolsResponseSchema.parse({ items: [{ ...READ, kind: 'delete' }], total: 1, agents: [], limits: { tool_calls_per_run: null, messages_monthly: null, messages_used: 0, assist_monthly: null, assist_used: 0, policy: { provider_mode: 'platform', consent_signed: false, balance_granted: null, balance_left: null, allowance: null, allowance_left: null, allowance_resets_at: null, blocked: null, blocked_resets_at: null, spend_ceiling: null, spend_this_month: null, output_tokens_per_run: null, input_tokens_per_run: null } }, blocked_fields: ['wage'] })).toThrow()
+    expect(() => AiToolsResponseSchema.parse({ items: [{ ...READ, kind: 'draft' }], total: 1, agents: [], limits: { tool_calls_per_run: null, messages_monthly: null, messages_used: 0, assist_monthly: null, assist_used: 0, policy: { provider_mode: 'platform', consent_signed: false, read_only: null, balance_granted: null, balance_left: null, allowance: null, allowance_left: null, allowance_resets_at: null, blocked: null, blocked_resets_at: null, spend_ceiling: null, spend_this_month: null, output_tokens_per_run: null, input_tokens_per_run: null } }, blocked_fields: ['wage'] })).toThrow()
+    expect(() => AiToolsResponseSchema.parse({ items: [{ ...READ, kind: 'delete' }], total: 1, agents: [], limits: { tool_calls_per_run: null, messages_monthly: null, messages_used: 0, assist_monthly: null, assist_used: 0, policy: { provider_mode: 'platform', consent_signed: false, read_only: null, balance_granted: null, balance_left: null, allowance: null, allowance_left: null, allowance_resets_at: null, blocked: null, blocked_resets_at: null, spend_ceiling: null, spend_this_month: null, output_tokens_per_run: null, input_tokens_per_run: null } }, blocked_fields: ['wage'] })).toThrow()
   })
 
   it('types every SSE event by name', () => {
@@ -46,7 +52,7 @@ describe('LiwanOS AI contracts', () => {
     expect(() => AiAuditRequestSchema.parse({ ...row, attested: true })).toThrow()
     expect(() => AiAuditRequestSchema.parse({ ...row, attested_at: '2026-11-01T00:00:00Z' })).toThrow()
     expect(() => AiAuditRequestSchema.parse({ ...row, surprise: 1 })).toThrow()
-    expect(AiAuditRequestSchema.parse({ conversation_id: 'r_1', kind: 'message', tool_name: null, input: null, result: 'ok', http_status: null, draft: null, approved: null }).kind).toBe('message')
+    expect(AiAuditRequestSchema.parse({ conversation_id: 'r_1', kind: 'message', tool_name: null, input: null, result: 'ok', http_status: null, draft: null, approved: null, expected_billing: 'platform' }).kind).toBe('message')
   })
 
   it('keeps only known draft keys and needs a name', () => {
@@ -62,7 +68,7 @@ describe('LiwanOS AI contracts', () => {
   })
 
   it('accepts the executing run status but keeps the done event statuses unchanged', () => {
-    expect(AiRunStatusSchema.parse({ run_id: 'r_1', status: 'executing', messages: [], pending: null }).status).toBe('executing')
+    expect(AiRunStatusSchema.parse({ run_id: 'r_1', status: 'executing', messages: [], pending: null, company: '1', billing: 'tenant_key' }).status).toBe('executing')
     expect(() => AiEventSchema.parse({ event: 'done', data: { status: 'executing' } })).toThrow()
     expect(AiEventSchema.parse({ event: 'done', data: { status: 'waiting_user' } }).event).toBe('done')
   })
@@ -96,7 +102,7 @@ describe('LiwanOS AI contracts', () => {
     expect(AiStartRequestSchema.parse({ message: 'x', context: { page: 'home' } }).context).toEqual({ page: 'home' })
     expect(AiStartRequestSchema.parse({ message: 'x', context: null, run_id: null }).context).toBeNull()
     for (const mode of ['setup', 'help']) expect(AiStartRequestSchema.parse({ message: 'x', mode }).mode).toBe(mode)
-    expect(AiAuditRequestSchema.parse({ conversation_id: 'r_1', kind: 'help', tool_name: null, input: null, result: 'ok', http_status: null, draft: null, approved: null }).kind).toBe('help')
+    expect(AiAuditRequestSchema.parse({ conversation_id: 'r_1', kind: 'help', tool_name: null, input: null, result: 'ok', http_status: null, draft: null, approved: null, expected_billing: 'setup' }).kind).toBe('help')
     for (const bad of [
       { message: 'x', mode: 'chat' }, { message: 5 }, { message: '  ' }, { message: 'x'.repeat(8001) }, { message: 'x', run_id: 7 }, { message: 'x', run_id: '' },
       { message: 'x', context: 'project' }, { message: 'x', context: { page: 3 } }, { message: 'x', context: { page: 'a/b' } },
@@ -107,9 +113,11 @@ describe('LiwanOS AI contracts', () => {
 })
 
 describe('LiwanOS AI usage contracts', () => {
-  const call = { call_id: 'ab12cd34ef56ab78', kind: 'plan', capability: 'standard', billing: 'platform', provider: 'openrouter', model: 'anthropic/claude-sonnet-4.5', called_at: '2026-10-27T10:00:00Z' }
+  const call = { call_id: 'ab12cd34ef56ab78', turn_id: 7, kind: 'plan', capability: 'standard', billing: 'platform', provider: 'openrouter', model: 'anthropic/claude-sonnet-4.5', called_at: '2026-10-27T10:00:00Z' }
   const usage = { call_id: 'ab12cd34ef56ab78', outcome: 'ok', input_tokens: 120, output_tokens: 7, cost: 4, charge: 5 }
-  const record = { conversation_id: 'r_1', call_id: 'ab12cd34ef56ab78', kind: 'plan', capability: 'standard', billing: 'platform', provider: 'openrouter', model: 'm', outcome: 'ok', input_tokens: 1, output_tokens: 2, cost: 3, charge: 4, called_at: '2026-10-27T10:00:00+03:00' }
+  // What Odoo records of a call (`recorded`), and the receipt that reports it, which also names its turn (`record`).
+  const recorded = { conversation_id: 'r_1', call_id: 'ab12cd34ef56ab78', kind: 'plan', capability: 'standard', billing: 'platform', provider: 'openrouter', model: 'm', outcome: 'ok', input_tokens: 1, output_tokens: 2, cost: 3, charge: 4, called_at: '2026-10-27T10:00:00+03:00' }
+  const record = { ...recorded, turn_id: 7 }
 
   it('parses a model_call and rejects loose ids, providers, models and offsets', () => {
     expect(AiModelCallEventSchema.parse(call).kind).toBe('plan')
@@ -120,6 +128,18 @@ describe('LiwanOS AI usage contracts', () => {
     }
   })
 
+  it('names the turn of every call and receipt, and keeps it out of the recorded row', () => {
+    for (const turn_id of [1, 2_147_483_647]) {
+      expect(AiModelCallEventSchema.parse({ ...call, turn_id }).turn_id).toBe(turn_id)
+      expect(AiUsageRecordSchema.parse({ ...record, turn_id }).turn_id).toBe(turn_id)
+    }
+    for (const turn_id of [0, -1, 1.5, 2_147_483_648, '7', null, undefined]) {
+      expect(AiModelCallEventSchema.safeParse({ ...call, turn_id }).success, String(turn_id)).toBe(false)
+      expect(AiUsageRecordSchema.safeParse({ ...record, turn_id }).success, String(turn_id)).toBe(false)
+    }
+    expect(AiUsageRowSchema.safeParse({ ...record, id: 5, charge_paid: 0 }).success).toBe(false)
+  })
+
   it('pairs the token counts and bounds them', () => {
     expect(AiModelUsageEventSchema.parse(usage).output_tokens).toBe(7)
     expect(AiModelUsageEventSchema.parse({ ...usage, outcome: 'aborted', input_tokens: null, output_tokens: null, cost: null, charge: null }).input_tokens).toBeNull()
@@ -127,6 +147,16 @@ describe('LiwanOS AI usage contracts', () => {
       expect(() => AiModelUsageEventSchema.parse({ ...usage, ...bad })).toThrow()
     }
     expect(() => AiUsageRecordSchema.parse({ ...record, input_tokens: null })).toThrow()
+  })
+
+  it('requires the expected billing on a row that starts a run and refuses it on a tool row', () => {
+    const start = { conversation_id: 'r_1', kind: 'message', tool_name: null, input: null, result: 'ok', http_status: null, draft: null, approved: null }
+    for (const billing of ['platform', 'tenant_key', 'setup']) expect(AiAuditRequestSchema.parse({ ...start, expected_billing: billing }).expected_billing).toBe(billing)
+    for (const kind of ['message', 'setup', 'help']) expect(() => AiAuditRequestSchema.parse({ ...start, kind })).toThrow()
+    for (const bad of ['free', null, 1]) expect(() => AiAuditRequestSchema.parse({ ...start, expected_billing: bad })).toThrow()
+    const tool = { ...start, kind: 'read', agent: 'pmo', tool_name: 'pmo.list_my_tasks', http_status: 200 }
+    expect(AiAuditRequestSchema.parse(tool).expected_billing).toBeUndefined()
+    expect(() => AiAuditRequestSchema.parse({ ...tool, expected_billing: 'platform' })).toThrow()
   })
 
   it('ties cost and charge to the token counts', () => {
@@ -146,7 +176,7 @@ describe('LiwanOS AI usage contracts', () => {
     expect(AiUsageRecordSchema.parse({ ...record, billing: 'setup', cost: 1, charge: null }).cost).toBe(1)
     expect(AiUsageRecordSchema.parse({ ...record, billing: 'tenant_key', cost: null, charge: null }).cost).toBeNull()
     expect(() => AiUsageRecordSchema.parse({ ...record, input_tokens: null, output_tokens: null })).toThrow()
-    expect(AiUsageRowSchema.parse({ ...record, id: 5, cost: null, charge: null, charge_paid: 0 }).cost).toBeNull()
+    expect(AiUsageRowSchema.parse({ ...recorded, id: 5, cost: null, charge: null, charge_paid: 0 }).cost).toBeNull()
   })
 
   it('keeps the model events out of the browser stream', () => {
@@ -177,10 +207,10 @@ describe('LiwanOS AI usage contracts', () => {
     expect(AiUsageRecordSchema.safeParse({ ...record, call_id: undefined }).success).toBe(false)
     // The part taken from the balance is the server's: a report never carries it.
     expect(() => AiUsageRecordSchema.parse({ ...record, charge_paid: 1 })).toThrow()
-    expect(AiUsageRowSchema.parse({ ...record, id: 5, charge_paid: 3 }).charge_paid).toBe(3)
-    expect(AiUsageBatchResponseSchema.parse({ items: [{ ...record, id: 5, charge_paid: 0 }], total: 1 }).total).toBe(1)
-    expect(() => AiUsageRowSchema.parse({ ...record, id: 5 })).toThrow()
-    expect(() => AiUsageRowSchema.parse({ ...record, id: 5, charge_paid: -1 })).toThrow()
+    expect(AiUsageRowSchema.parse({ ...recorded, id: 5, charge_paid: 3 }).charge_paid).toBe(3)
+    expect(AiUsageBatchResponseSchema.parse({ items: [{ ...recorded, id: 5, charge_paid: 0 }], total: 1 }).total).toBe(1)
+    expect(() => AiUsageRowSchema.parse({ ...recorded, id: 5 })).toThrow()
+    expect(() => AiUsageRowSchema.parse({ ...recorded, id: 5, charge_paid: -1 })).toThrow()
   })
 
   it('accepts the recorder probe as its own request shape: empty items and nothing else', () => {

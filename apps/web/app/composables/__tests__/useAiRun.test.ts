@@ -136,6 +136,15 @@ describe('useAiRun', () => {
     expect(ai.error.value).toBe('errors.codes.request_context_changed')
   })
 
+  it('asks for the message again when the billing mode changed while it was starting', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(409, { data: { code: 'run_billing_changed', message: 'raw' } }))
+    const ai = useAiRun()
+    await ai.send('هلا')
+    expect(ai.error.value).toBe('ai.errors.runBillingChanged')
+    expect(ai.status.value).toBe('failed')
+    expect(ai.unavailable.value).toBe(false)
+  })
+
   it('keeps streaming on waiting_tool and moves to waiting_user on a pending card', async () => {
     fetchMock.mockResolvedValueOnce(streamResponse(sse(['run', { run_id: 'r_1' }], ['done', { status: 'waiting_tool' }])))
     const ai = useAiRun()
@@ -446,6 +455,32 @@ describe('useAiRun', () => {
       expect(ai.unavailable.value).toBe(false)
       expect(ai.status.value).toBe('waiting_user')
       expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+
+    it('asks the user to switch back when the run waits in another company', async () => {
+      fetchMock.mockResolvedValueOnce(pendingRun.clone())
+      const ai = useAiRun()
+      await ai.load('r_9')
+      fetchMock.mockResolvedValueOnce(jsonResponse(409, { data: { code: 'run_company_mismatch', message: 'raw' } }))
+      await ai.decide('c_7', 'approved', { id: 1 })
+      expect(ai.items.value[0]).toMatchObject({ kind: 'draft', state: 'pending' })
+      expect(ai.error.value).toBe('ai.errors.runCompanyMismatch')
+      // A later failure of another kind is not named as the company mismatch.
+      fetchMock.mockRejectedValueOnce(new TypeError('offline'))
+      await ai.decide('c_7', 'approved', { id: 1 })
+      expect(ai.error.value).toBe('ai.errors.decide')
+    })
+
+    it('asks for a new message when the billing mode changed since the run started', async () => {
+      fetchMock.mockResolvedValueOnce(pendingRun.clone())
+      const ai = useAiRun()
+      await ai.load('r_9')
+      fetchMock.mockResolvedValueOnce(jsonResponse(409, { data: { code: 'run_billing_changed', message: 'raw' } }))
+      await ai.decide('c_7', 'approved', { id: 1 })
+      expect(ai.items.value[0]).toMatchObject({ kind: 'draft', state: 'pending' })
+      expect(ai.error.value).toBe('ai.errors.runBillingChanged')
+      expect(ai.unavailable.value).toBe(false)
+      expect(ai.status.value).toBe('waiting_user')
     })
 
     it('reverts the card to pending on a network failure', async () => {

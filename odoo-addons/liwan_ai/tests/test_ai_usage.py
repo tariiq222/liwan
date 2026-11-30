@@ -5,6 +5,7 @@ from odoo.exceptions import AccessError
 from odoo.fields import Command
 from odoo.tests import new_test_user, tagged
 
+from odoo.addons.liwan_ai.models.ai_audit import BILLINGS, is_conversation_id
 from odoo.addons.liwan_ai.models.ai_usage import USAGE_SERVICE_PATH
 from odoo.addons.liwan_ai.tests.common import AiProbe, usage_key
 from odoo.addons.liwan_api.tests.common import LiwanApiCase
@@ -19,7 +20,7 @@ ITEM = {
 }
 MESSAGE = {
     'conversation_id': 'r_test_01', 'kind': 'message', 'tool_name': None, 'input': None,
-    'result': 'ok', 'http_status': None, 'draft': None, 'approved': None,
+    'result': 'ok', 'http_status': None, 'draft': None, 'approved': None, 'expected_billing': 'platform',
 }
 
 
@@ -56,8 +57,23 @@ class TestAiUsage(AiProbe, LiwanApiCase):
                 self.opener.cookies.set_cookie(cookie)
 
     def _post(self, *items, user=None, company=None):
+        """A report of ``items``, whose turns ``user`` started in ``company``: each item names its turn (the recorder's proof)
+        unless it names one already; a malformed item starts none and names none."""
         user = user or self.employee
-        return self._send({'user_id': user.id, 'user_company_id': (company or user.company_id).id, 'items': list(items)})
+        company = company or user.company_id
+        return self._send({'user_id': user.id, 'user_company_id': company.id, 'items': [self._with_turn(item, user, company) for item in items]})
+
+    def _with_turn(self, item, user, company):
+        """ITEM naming the turn ``user`` started for its conversation and billing in ``company``; an item with a malformed
+        conversation or billing names the turn of ``ITEM``, so the field under test is the one refused."""
+        if not isinstance(item, dict) or 'turn_id' in item:
+            return item
+        valid = is_conversation_id(item.get('conversation_id')) and item.get('billing') in BILLINGS
+        conversation, billing = (item['conversation_id'], item['billing']) if valid else (ITEM['conversation_id'], ITEM['billing'])
+        # Started a minute before the earliest call of the cases (`CALLED`, naive UTC as the ORM stores it).
+        started_at = (CALLED - timedelta(minutes=1)).replace(tzinfo=None)
+        kind = 'help' if billing == 'setup' else 'message'
+        return {**item, 'turn_id': self._start_run(user, conversation, kind, company, at=started_at, billing=billing)}
 
     @staticmethod
     def _attempt(index):
@@ -180,6 +196,7 @@ class TestAiUsage(AiProbe, LiwanApiCase):
             ({'model': 'x' * 129}, 'model', None),
             ({'model': 'bad\x07model'}, 'model', None),
             ({'model': 'bad\x00model'}, 'model', None),
+            ({'model': 'bad\ud800model'}, 'model', None),
             ({'input_tokens': None}, 'input_tokens', None),
             ({'output_tokens': None}, 'output_tokens', None),
             ({'input_tokens': True}, 'input_tokens', None),
@@ -199,6 +216,9 @@ class TestAiUsage(AiProbe, LiwanApiCase):
             ({'conversation_id': 'a' * 65}, 'conversation_id', None),
             ({'conversation_id': ''}, 'conversation_id', None),
             ({'conversation_id': 'a\x00b'}, 'conversation_id', None),
+            # An unpaired surrogate is no text PostgreSQL stores: refused on its field, never a 500 from the admission query.
+            ({'conversation_id': '\ud800'}, 'conversation_id', None),
+            ({'conversation_id': 'r_\udfff_1'}, 'conversation_id', None),
             ({'conversation_id': 7}, 'conversation_id', None),
             ({'called_at': future}, 'called_at', None),
             ({'called_at': '2026-10-27T09:30:00'}, 'called_at', None),
@@ -220,6 +240,14 @@ class TestAiUsage(AiProbe, LiwanApiCase):
     def test_a_missing_key_is_422(self):
         item = {key: value for key, value in ITEM.items() if key != 'model'}
         self._assert_422(self._post(item), 'items.0.model')
+        # A receipt that names no turn is refused on that key: a call is billed only against its own turn.
+        self._start_run(self.employee, ITEM['conversation_id'])
+        self._assert_422(self._send({'user_id': self.employee.id, 'user_company_id': self.employee.company_id.id, 'items': [ITEM]}), 'items.0.turn_id')
+
+    def test_the_turn_id_is_not_part_of_the_recorded_row(self):
+        # The turn proves the call was admitted; the row records the call itself, and the response names no turn.
+        body = self._post(ITEM).json()
+        self.assertNotIn('turn_id', body['items'][0])
 
     def test_item_count_and_shape(self):
         company = self.employee.company_id.id
@@ -239,17 +267,16 @@ class TestAiUsage(AiProbe, LiwanApiCase):
         self.assertEqual(self.api('POST', '/api/v1/ai/audit', MESSAGE).json()['messages_used'], 1)
         self._set_feature('ai.messages.monthly', 1)
         self.assertEqual(self.api('POST', '/api/v1/ai/audit', MESSAGE).status_code, 403)
-        self.assertEqual(self._post(ITEM).status_code, 200)
+        # The call of the run the first message started, made after it.
+        self.assertEqual(self._post({**ITEM, 'called_at': datetime.now(timezone.utc).isoformat()}).status_code, 200)
         self.assertEqual(self.api('GET', '/api/v1/ai/tools').json()['limits']['messages_used'], 1)
         self.assertEqual(self.env['liwan.ai.audit']._liwan_ai_count_messages(), 1)
         self.assertEqual(self.Usage.search_count([]), 1)
 
-    def test_ai_disabled_is_403_and_writes_nothing(self):
+    def test_ai_disabled_still_records_the_call_of_a_started_run(self):
         self._set_feature('ai.enabled', False)
-        response = self._post(ITEM)
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(response.json()['details'], {'reason': 'feature', 'feature': 'ai.enabled'})
-        self.assertFalse(self.Usage.search([]))
+        self.assertEqual(self._post(ITEM).status_code, 200)
+        self.assertEqual(self.Usage.search_count([]), 1)
 
     def test_a_user_with_ai_use_cannot_create_a_row(self):
         """The right to create usage rows is the recorder's alone: a user's balance and quota are settled from them."""

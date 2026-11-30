@@ -36,6 +36,12 @@ const ERROR_MESSAGES: Record<string, string> = {
   audit_failed: 'ai.errors.auditFailed',
   resume_failed: 'ai.errors.resumeFailed',
 }
+// The refusals a retry of the same request cannot lift: the run was admitted under another company or another billing mode
+// (a resume), or the billing mode changed while a new message was starting, so the user is told the one action that works.
+const RUN_REFUSALS: Record<string, string> = {
+  run_company_mismatch: 'ai.errors.runCompanyMismatch',
+  run_billing_changed: 'ai.errors.runBillingChanged',
+}
 
 export function parseSseChunk(buffer: string): { events: AiEvent[]; rest: string } {
   const events: AiEvent[] = []
@@ -125,6 +131,8 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
   let lifecycle = new AbortController()
   if (getCurrentScope()) onScopeDispose(() => lifecycle.abort())
   let busy = false
+  // The code of the last refusal `post` met, for a decision to name the one the user can act on.
+  let refusedCode: string | undefined
   const deciding = new Set<string>()
   let loadGeneration = 0
 
@@ -184,9 +192,11 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
   async function refuse(response: Response) {
     const body = await response.json().catch(() => null)
     const code: string | undefined = body?.data?.code ?? body?.code
+    refusedCode = code
     const details = body?.data?.details ?? body?.details
     const limitKey: string | undefined = details?.limit_key
     const refused = response.status === 403 && code === 'feature_not_included' && limitKey ? MONTHLY_LIMITS[limitKey] : code ? POLICY_REFUSALS[code] : undefined
+    const runRefusal = response.status === 409 && code ? RUN_REFUSALS[code] : undefined
     if (refused) {
       setLimit(refused, typeof details?.resets_at === 'string' ? details.resets_at : null)
       status.value = 'limit_reached'
@@ -196,6 +206,8 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
       fail(t('errors.codes.request_context_changed'))
     } else if (response.status === 503 && code === 'ai_unavailable') {
       markUnavailable()
+    } else if (runRefusal) {
+      fail(t(runRefusal))
     } else {
       fail(t('errors.generic'))
     }
@@ -237,6 +249,7 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
   /** True when the server took the request (even if the stream broke later); false when it never got there. */
   async function post(url: string, body: unknown): Promise<boolean> {
     busy = true
+    refusedCode = undefined
     const { signal } = lifecycle
     let accepted = false
     try {
@@ -285,7 +298,9 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
         items.value = applyEvent(items.value, { event: 'decided', data: { call_id: callId, decision: 'pending' } })
         unavailable.value = false
         setLimit(null)
-        error.value = t('ai.errors.decide')
+        // A run refused for a state only the user can change (another company, another billing mode) is not retried: say what to do.
+        const refusal = refusedCode === undefined ? undefined : RUN_REFUSALS[refusedCode]
+        error.value = t(refusal ?? 'ai.errors.decide')
         status.value = 'waiting_user'
       }
       return reached

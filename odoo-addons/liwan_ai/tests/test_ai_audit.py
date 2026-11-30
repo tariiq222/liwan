@@ -23,7 +23,7 @@ from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTE
 
 MESSAGE = {
     'conversation_id': 'r_test_01', 'kind': 'message', 'tool_name': None, 'input': None,
-    'result': 'ok', 'http_status': None, 'draft': None, 'approved': None,
+    'result': 'ok', 'http_status': None, 'draft': None, 'approved': None, 'expected_billing': 'platform',
 }
 READ = {
     'conversation_id': 'r_test_01', 'kind': 'read', 'agent': 'probe', 'tool_name': 'probe.list_things',
@@ -484,6 +484,57 @@ class TestAiAuditHardening(AiProbe, LiwanApiCase):
         plain = self.audit_a.create(DRAFT)
         self.assertFalse(plain.attested_at)
 
+    def test_the_message_row_records_the_billing_its_run_starts_under(self):
+        settings = self.env['liwan.ai.settings']._liwan_current()
+        settings.provider_mode = 'tenant_key'
+        on_key = self.audit_a.create({**MESSAGE, 'conversation_id': 'r_billed_key', 'expected_billing': 'tenant_key'})
+        settings.provider_mode = 'platform'
+        on_platform = self.audit_a.create({**MESSAGE, 'conversation_id': 'r_billed_platform'})
+        on_help = self.audit_a.create({**MESSAGE, 'kind': 'help', 'conversation_id': 'r_billed_help', 'expected_billing': 'setup'})
+        self.assertEqual((on_key.billing, on_platform.billing, on_help.billing), ('tenant_key', 'platform', 'setup'))
+        # The server decides it: the wire carries no billing.
+        with self.assertRaises(ValidationError) as caught:
+            self.audit_a.create({**MESSAGE, 'conversation_id': 'r_billed_forged', 'billing': 'tenant_key'})
+        self.assertEqual(caught.exception.liwan_field, 'billing')
+
+    def test_a_start_under_another_billing_than_the_caller_expects_writes_nothing(self):
+        # apps/web read the provider mode, then the tenant switched it: the run would go to a provider this start never
+        # admitted. The start is refused before the insert, so it spends no message and holds no reserve, in both directions.
+        settings = self.env['liwan.ai.settings']._liwan_current()
+        Audit = self.env['liwan.ai.audit']
+        balance = self.env['liwan.ai.balance']
+        for read, now in (('platform', 'tenant_key'), ('tenant_key', 'platform')):
+            with self.subTest(read=read, now=now):
+                settings.provider_mode = now
+                start = {**MESSAGE, 'conversation_id': f'r_switched_{read}'}
+                spent = (Audit._liwan_ai_count_messages(), balance._liwan_ai_in_flight())
+                refused = self.api('POST', '/api/v1/ai/audit', {**start, 'expected_billing': read})
+                self.assertEqual((refused.status_code, refused.json()['code']), (409, 'run_billing_changed'), refused.text)
+                self.assertFalse(Audit.search([('conversation_id', '=', start['conversation_id'])]))
+                self.assertEqual((Audit._liwan_ai_count_messages(), balance._liwan_ai_in_flight()), spent)
+                # The same message is taken once it names the billing it is stamped with.
+                taken = self.api('POST', '/api/v1/ai/audit', {**start, 'expected_billing': now})
+                self.assertEqual(taken.status_code, 200, taken.text)
+                self.assertEqual(Audit.search([('conversation_id', '=', start['conversation_id'])]).mapped('billing'), [now])
+        # A free agent's start is billed to the vendor's budget, whatever the provider.
+        free = self.api('POST', '/api/v1/ai/audit', {**MESSAGE, 'kind': 'help', 'conversation_id': 'r_switched_help', 'expected_billing': 'platform'})
+        self.assertEqual((free.status_code, free.json()['code']), (409, 'run_billing_changed'), free.text)
+        self.assertEqual(self.api('POST', '/api/v1/ai/audit', {**MESSAGE, 'kind': 'help', 'conversation_id': 'r_switched_help', 'expected_billing': 'setup'}).status_code, 200)
+
+    def test_a_start_row_names_a_known_expected_billing_and_a_tool_row_none(self):
+        unnamed = {key: value for key, value in MESSAGE.items() if key != 'expected_billing'}
+        rows = (
+            {**MESSAGE, 'expected_billing': 'free'}, {**MESSAGE, 'expected_billing': 7}, {**MESSAGE, 'expected_billing': None},
+            # Every row that starts a run names it, the free agents' too; a tool row never does.
+            unnamed, {**unnamed, 'kind': 'setup'}, {**unnamed, 'kind': 'help'},
+            {**READ, 'expected_billing': 'platform'}, {**READ, 'expected_billing': 'free'},
+        )
+        for row in rows:
+            with self.subTest(kind=row['kind'], expected=row.get('expected_billing', 'absent')):
+                refused = self.api('POST', '/api/v1/ai/audit', row)
+                self.assertEqual((refused.status_code, refused.json()['field']), (422, 'expected_billing'), refused.text)
+        self.assertFalse(self.env['liwan.ai.audit'].search([]))
+
     def test_direct_create_obeys_the_ai_feature_gate(self):
         self._set_feature('ai.enabled', False)
         with self.assertRaises(LiwanAccessRule) as caught:
@@ -491,13 +542,17 @@ class TestAiAuditHardening(AiProbe, LiwanApiCase):
         self.assertEqual(caught.exception.code, 'feature_not_included')
         self.assertFalse(self.env['liwan.ai.audit'].search([]))
 
-    # 6. NUL characters and non-finite numbers
+    # 6. NUL characters, unpaired surrogates and non-finite numbers: none is text or a number PostgreSQL stores
     def test_nul_characters_are_422_never_500(self):
         for change, field in (
             ({'input': {'name': 'a\x00b'}}, 'input'),
             ({'input': {'a\x00b': 1}}, 'input'),
             ({'input': {'rows': [{'name': 'x\x00'}]}}, 'input'),
             ({'conversation_id': 'r\x00_1'}, 'conversation_id'),
+            ({'conversation_id': '\ud800'}, 'conversation_id'),
+            ({'conversation_id': 'r_\udfff_1'}, 'conversation_id'),
+            ({'input': {'name': 'a\ud800b'}}, 'input'),
+            ({'input': {'\udc00': 1}}, 'input'),
         ):
             self._assert_422(self._post(**change), field)
         self._assert_422(self.api('POST', '/api/v1/ai/audit', {**DRAFT, 'draft': {'name': 'a\x00'}}), 'draft')

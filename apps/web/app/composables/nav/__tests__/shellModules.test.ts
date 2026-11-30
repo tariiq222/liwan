@@ -359,7 +359,13 @@ describe('settings groups follow their application feature', () => {
     }
   })
 
-  it.each(gated.map(manifest => [manifest.id, manifest] as const))('%s: its settings group is gone while its feature is readable but not writable', (_id, manifest) => {
+  // A page its application declares `opensReadOnly` holds an act a read-only tenant keeps (the AI acknowledgement is withdrawn there).
+  const opensReadOnly = gated.filter(manifest => settingsOf(manifest).opensReadOnly)
+  it.each(opensReadOnly.map(manifest => [manifest.id, manifest] as const))('%s: its settings group stays listed while its feature is readable but not writable', (_id, manifest) => {
+    expect(visiblePageIds(readOnlyIdentity(manifest.feature!))).toContain(settingsOf(manifest).id)
+  })
+
+  it.each(gated.filter(manifest => !settingsOf(manifest).opensReadOnly).map(manifest => [manifest.id, manifest] as const))('%s: its settings group is gone while its feature is readable but not writable', (_id, manifest) => {
     const page = settingsOf(manifest)
     const readOnly = visibleSettingsPages(readOnlyIdentity(manifest.feature!))
     expect(readOnly.map(entry => entry.page.id)).not.toContain(page.id)

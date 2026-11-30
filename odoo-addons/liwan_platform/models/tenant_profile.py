@@ -7,6 +7,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
 from .entitlement_service_seats import DEFER_BRANCH_REOPENING
+from .read_only_guard import PROFILE_COUNTER_CONTEXT, PROFILE_COUNTER_TOKEN
 from odoo.addons.liwan_platform.commercial_config import SOURCES, load_classification
 from odoo.addons.liwan_platform.models.bigint import BigInteger
 from odoo.addons.liwan_platform.models.entitlement_service import (
@@ -318,7 +319,11 @@ class LiwanTenantProfile(models.Model):
         if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
             raise ValidationError(self.env._('The AI paid total only increases by a positive amount.'))
         locked = self._liwan_lock()
-        locked.with_context(**{AI_PAID_CONTEXT: True}).write({'ai_paid_total': locked.ai_paid_total + amount})
+        # The read-only fence lets this one field through: the charge belongs to a call already made, so its receipt is
+        # recorded whatever the tenant's state became since, and a new paid call is refused where it starts.
+        locked.with_context(**{
+            AI_PAID_CONTEXT: True, PROFILE_COUNTER_CONTEXT: PROFILE_COUNTER_TOKEN,
+        }).write({'ai_paid_total': locked.ai_paid_total + amount})
 
     def _liwan_set_storage_used(self, total):
         """Write the storage total under the row lock. The only writer of ``storage_used_bytes``; returns the previous total."""
@@ -331,9 +336,11 @@ class LiwanTenantProfile(models.Model):
     def _liwan_bump_quota_revision(self):
         self.ensure_one()
         locked = self._liwan_lock()
-        locked.with_context(**{OPERATOR_CONTEXT: True}).write({
-            'quota_revision': locked.quota_revision + 1,
-        })
+        # The read-only fence lets this one field through: a run a read-only tenant keeps (the free help agent) claims the
+        # same budget, and the counter is the platform's bookkeeping, not a change to what the tenant may do.
+        locked.with_context(**{
+            OPERATOR_CONTEXT: True, PROFILE_COUNTER_CONTEXT: PROFILE_COUNTER_TOKEN,
+        }).write({'quota_revision': locked.quota_revision + 1})
         return locked.quota_revision
 
     def _liwan_require_policy_source(self, source):

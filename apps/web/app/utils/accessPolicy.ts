@@ -1,4 +1,4 @@
-import { canUse, featureForPath, hasFeature, pathIsWrite } from '../modules/registry'
+import { canUse, capabilityAllowed, featureForPath, hasFeature, pathIsWrite, settingsPageOpensReadOnly } from '../modules/registry'
 import { activeManifests, bellSources, manifestForPath, settingsPartForPath } from '../modules/manifests'
 import { appSettingsPages, settingsPageForPath, settingsPages, type SettingsPage } from '../composables/nav/settingsSections'
 import { normalizedPath } from './routePath'
@@ -69,6 +69,14 @@ function destinations(): readonly Destination[] {
     ...pageDestinations(settingsPage('system')),
   ]
 }
+/**
+ * A capability's own feature gate on `path`. A write capability needs its feature writable, except on a settings page that
+ * opens read-only: there the capability only names who may open the page, so the readable feature is enough.
+ */
+function capabilityOpenOn(identity: AccessIdentity, capability: string, path: string | undefined, write: boolean): boolean {
+  if (path && !write && settingsPageOpensReadOnly(path)) return capabilityAllowed(identity, capability, false)
+  return canUse(identity, capability, write)
+}
 /** `feature` is an entry's explicit sub-feature (manifest `feature`), required on top of the capability's own gates. */
 export function canReach(identity: AccessIdentity, capability: string, path?: string, feature?: string): boolean {
   if (path && isPersonalPath(path)) identity = personalIdentity(identity)
@@ -82,7 +90,7 @@ export function canReach(identity: AccessIdentity, capability: string, path?: st
   const capabilityFeature = rule?.capability === capability ? rule.capabilityFeature : undefined
   const pathFeature = path ? featureForPath(path) : null
   if (capabilityFeature) return hasFeature(identity, capabilityFeature, write) && hasFeature(identity, feature ?? null, write)
-  if (!canUse(identity, capability, write)) return false
+  if (!capabilityOpenOn(identity, capability, path, write)) return false
   return hasFeature(identity, pathFeature, write) && hasFeature(identity, feature ?? null, write)
 }
 /**
@@ -98,7 +106,7 @@ export function planDenialCode(identity: AccessIdentity, path: string): 'feature
   const featuresClosed = (write: boolean) => [capabilityFeature ?? featureForPath(path), requiredFeatureForPath(path)].some(key => !hasFeature(identity, key ?? null, write))
   if (featuresClosed(false)) return 'feature_not_included'
   // A write capability or a write page is open only while the tenant allows writes of its features.
-  const writeClosed = (pathIsWrite(path) && featuresClosed(true)) || Boolean(capability && !capabilityFeature && !canUse(identity, capability))
+  const writeClosed = (pathIsWrite(path) && featuresClosed(true)) || Boolean(capability && !capabilityFeature && !capabilityOpenOn(identity, capability, path, pathIsWrite(path)))
   if (writeClosed) return identity?.platform?.read_only ? 'tenant_read_only' : 'feature_not_included'
   return null
 }

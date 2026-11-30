@@ -119,9 +119,9 @@ def call_charge(cost: int | None, margin_bps: int) -> int | None:
     return charge if charge <= MAX_COST_UNITS else None
 
 
-def call_event(call_id: str, kind: ModelCallKind, identity: ModelIdentity) -> dict[str, Any]:
+def call_event(call_id: str, kind: ModelCallKind, identity: ModelIdentity, turn_id: int) -> dict[str, Any]:
     event = ModelCallEvent(
-        call_id=call_id, kind=kind, capability=identity.capability, billing=identity.billing, provider=identity.provider,
+        call_id=call_id, turn_id=turn_id, kind=kind, capability=identity.capability, billing=identity.billing, provider=identity.provider,
         model=identity.model, called_at=datetime.now(UTC),
     )
     return {"event": "model_call", "data": event.model_dump(mode="json")}
@@ -171,17 +171,17 @@ def retry_wait(error: BaseException, attempt: int) -> float:
 
 
 async def invoke_once(
-    kind: ModelCallKind, model: BaseChatModel, messages: list[BaseMessage], identity: ModelIdentity, emit: Emit, timeout_seconds: float,
-    deadline_at: float | None = None,
+    kind: ModelCallKind, model: BaseChatModel, messages: list[BaseMessage], identity: ModelIdentity, turn_id: int, emit: Emit,
+    timeout_seconds: float, deadline_at: float | None = None,
 ) -> AIMessage:
-    """A side call (``route`` or ``summary``): one attempt, reported as a ``kind`` call.
+    """A side call (``route`` or ``summary``): one attempt, reported as a ``kind`` call of the turn ``turn_id``.
 
     The outcome is ``aborted`` when it outlasts ``timeout_seconds`` or the run deadline.
 
     A failure is reported and then raised; the caller decides what a failed call means.
     """
     call_id = new_call_id()
-    emit(call_event(call_id, kind, identity))
+    emit(call_event(call_id, kind, identity, turn_id))
     seconds = timeout_seconds if deadline_at is None else min(timeout_seconds, deadline_at - asyncio.get_running_loop().time())
     timeout = asyncio.timeout(seconds)
     try:
@@ -195,10 +195,11 @@ async def invoke_once(
 
 
 async def invoke_planned(
-    model: Runnable, messages: list[BaseMessage], identity: ModelIdentity, emit: Emit, deadline_at: float | None = None,
+    model: Runnable, messages: list[BaseMessage], identity: ModelIdentity, turn_id: int, emit: Emit, deadline_at: float | None = None,
     attempts: int = PLAN_ATTEMPTS,
 ) -> AIMessage:
-    """The planning call: up to ``attempts`` attempts (``PLAN_ATTEMPTS`` unless the caller bounds it), each reported.
+    """The planning call: up to ``attempts`` attempts (``PLAN_ATTEMPTS`` unless the caller bounds it), each reported as a call
+    of the turn ``turn_id``.
 
     A wait honours the provider's ``Retry-After`` and is jittered; one that would not end before ``deadline_at`` (the run deadline, on
     the event loop clock; None: unbounded) is not started: the failure is final instead.
@@ -208,7 +209,7 @@ async def invoke_planned(
     """
     for attempt in range(attempts):
         call_id = new_call_id()
-        emit(call_event(call_id, "plan", identity))
+        emit(call_event(call_id, "plan", identity, turn_id))
         try:
             response = await model.ainvoke(messages)
         except Exception as error:
