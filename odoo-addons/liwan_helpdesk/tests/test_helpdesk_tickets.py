@@ -113,6 +113,91 @@ class TicketApiTest(LiwanHelpdeskCase):
         self.assertEqual([message['body'] for message in answered.json()['items']],
                          ['<p>We are on it.</p>', '<p>Thanks</p>'])
 
+    def test_a_requester_never_sees_or_downloads_an_internal_note_attachment(self):
+        """Odoo links a note's files to the ticket: the requester's lists and downloads must still leave them out."""
+        self.as_user(self.requester)
+        ticket = self.ticket_body(subject='Laptop battery', description='It drains in an hour.')
+        record = self.env['helpdesk.ticket'].browse(ticket['id'])
+        reply = record.with_user(self.agent).message_post(
+            body='See the guide.', message_type='comment', subtype_xmlid='mail.mt_comment',
+            author_id=self.agent.partner_id.id, attachments=[('guide.txt', b'public guide')],
+        )
+        note = record.with_user(self.agent).message_post(
+            body='Cost sheet.', message_type='comment', subtype_xmlid='mail.mt_note',
+            author_id=self.agent.partner_id.id, attachments=[('cost.txt', b'internal cost')],
+        )
+        flagged = record.with_user(self.agent).message_post(
+            body='Flagged.', message_type='comment', subtype_xmlid='mail.mt_comment',
+            author_id=self.agent.partner_id.id, attachments=[('flagged.txt', b'employee only')],
+        )
+        flagged.is_internal = True
+        public = reply.attachment_ids
+        hidden = note.attachment_ids | flagged.attachment_ids
+        self.assertEqual(len(hidden), 2)
+        base = f'/api/v1/helpdesk/tickets/{ticket["id"]}'
+
+        self.as_user(self.requester)
+        names = [item['name'] for item in self.api('GET', base).json()['attachments']]
+        self.assertEqual(names, ['guide.txt'])
+        listed = self.api('GET', f'{base}/attachments')
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual([(item['name'], listed.json()['total']) for item in listed.json()['items']], [('guide.txt', 1)])
+        self.assertEqual(self.url_open(f'{base}/attachments/{public.id}/download').status_code, 200)
+        for attachment in hidden:
+            self.assertEqual(self.url_open(f'{base}/attachments/{attachment.id}/download').status_code, 404)
+        self.assertEqual(self.api('POST', f'{base}/messages', json={'body': 'Thanks'}).status_code, 200)
+        self.assertEqual([item['name'] for item in self.api('GET', base).json()['attachments']], ['guide.txt'])
+
+        self.as_user(self.agent)
+        self.assertEqual(
+            sorted(item['name'] for item in self.api('GET', f'{base}/attachments').json()['items']),
+            ['cost.txt', 'flagged.txt', 'guide.txt'],
+        )
+        for attachment in hidden:
+            self.assertEqual(self.url_open(f'{base}/attachments/{attachment.id}/download').status_code, 200)
+
+    def test_an_employee_only_comment_is_hidden_from_the_requester_and_shown_to_staff(self):
+        """Odoo's employee-only flag hides a message whatever its subtype says."""
+        self.as_user(self.requester)
+        ticket = self.ticket_body(subject='Laptop battery', description='It drains in an hour.')
+        record = self.env['helpdesk.ticket'].browse(ticket['id'])
+        for body, flagged in (('Public answer.', False), ('Flagged answer.', True)):
+            message = record.with_user(self.agent).message_post(
+                body=body, message_type='comment', subtype_xmlid='mail.mt_comment',
+                author_id=self.agent.partner_id.id,
+            )
+            message.is_internal = flagged
+        url = f'/api/v1/helpdesk/tickets/{ticket["id"]}/messages'
+        self.as_user(self.requester)
+        seen = self.api('GET', url).json()
+        self.assertEqual([item['body'] for item in seen['items']], ['<p>Public answer.</p>'])
+        self.as_user(self.agent)
+        whole = self.api('GET', url).json()
+        self.assertEqual([(item['body'], item['internal']) for item in whole['items']],
+                         [('<p>Public answer.</p>', False), ('<p>Flagged answer.</p>', True)])
+
+    def test_a_comment_without_a_subtype_is_internal_for_the_requester_and_for_the_badge(self):
+        """One rule decides both: what the requester's thread leaves out is what the desk reads as internal."""
+        self.as_user(self.requester)
+        ticket = self.ticket_body(subject='Laptop battery', description='It drains in an hour.')
+        record = self.env['helpdesk.ticket'].browse(ticket['id'])
+        for body, has_subtype in (('Public answer.', True), ('Untyped answer.', False)):
+            message = record.with_user(self.agent).message_post(
+                body=body, message_type='comment', subtype_xmlid='mail.mt_comment',
+                author_id=self.agent.partner_id.id,
+            )
+            if not has_subtype:
+                message.subtype_id = False
+        url = f'/api/v1/helpdesk/tickets/{ticket["id"]}/messages'
+        self.as_user(self.requester)
+        seen = self.api('GET', url).json()
+        self.assertEqual([(item['body'], item['internal']) for item in seen['items']],
+                         [('<p>Public answer.</p>', False)])
+        self.as_user(self.agent)
+        whole = self.api('GET', url).json()
+        self.assertEqual([(item['body'], item['internal']) for item in whole['items']],
+                         [('<p>Public answer.</p>', False), ('<p>Untyped answer.</p>', True)])
+
     def test_an_employee_opens_and_follows_their_own_request(self):
         self.as_user(self.requester)
         body = self.ticket_body(subject='Laptop battery', description='It drains in an hour.')
@@ -196,7 +281,7 @@ class TicketApiTest(LiwanHelpdeskCase):
         user.company_ids = [(6, 0, [self.company.id, self.other_company.id])]
         asking_company = self.other_company if agent_company == self.company else self.company
         # The service role writer takes one company at a time, so the two grants are written row by row.
-        Assignment = self.env['liwan.access.assignment'].sudo()
+        Assignment = self.env['liwan.access.assignment']
         Assignment.create({'user_id': user.id, 'company_id': agent_company.id,
                            'role_id': self.env.ref('liwan_helpdesk.role_helpdesk_agent').id})
         Assignment.create({'user_id': user.id, 'company_id': asking_company.id,
@@ -316,6 +401,35 @@ class TicketApiTest(LiwanHelpdeskCase):
         denied = self.api('POST', f'/api/v1/helpdesk/tickets/{target["id"]}/merge',
                           json={'source_ids': [source['id']]})
         self.assertEqual((denied.status_code, denied.json()['code']), (403, 'forbidden'))
+
+    def test_a_merge_keeps_an_internal_note_file_away_from_the_target_requester(self):
+        """A merge moves the file to the target and leaves its note on the source: the file stays internal."""
+        self.as_user(self.requester)
+        target = self.ticket_body(subject='Printer is down')
+        self.as_user(self.supervisor)
+        source = self.ticket_body(subject='Printer does not print')
+        source_record = self.env['helpdesk.ticket'].browse(source['id'])
+        note = source_record.with_user(self.agent).message_post(
+            body='Cost sheet.', message_type='comment', subtype_xmlid='mail.mt_note',
+            author_id=self.agent.partner_id.id, attachments=[('cost.txt', b'internal cost')],
+        )
+        reply = source_record.with_user(self.agent).message_post(
+            body='See the guide.', message_type='comment', subtype_xmlid='mail.mt_comment',
+            author_id=self.agent.partner_id.id, attachments=[('guide.txt', b'public guide')],
+        )
+        merged = self.api('POST', f'/api/v1/helpdesk/tickets/{target["id"]}/merge',
+                          json={'source_ids': [source['id']]})
+        self.assertEqual(merged.status_code, 200, merged.text)
+        self.assertEqual(note.attachment_ids.res_id, target['id'])
+        base = f'/api/v1/helpdesk/tickets/{target["id"]}'
+
+        self.as_user(self.requester)
+        self.assertEqual([item['name'] for item in self.api('GET', f'{base}/attachments').json()['items']], ['guide.txt'])
+        self.assertEqual(self.url_open(f'{base}/attachments/{reply.attachment_ids.id}/download').status_code, 200)
+        self.assertEqual(self.url_open(f'{base}/attachments/{note.attachment_ids.id}/download').status_code, 404)
+
+        self.as_user(self.agent)
+        self.assertEqual(self.api('GET', f'{base}/attachments').json()['total'], 2)
 
     def test_the_customer_link_travels_to_a_writer_only(self):
         self.as_user(self.agent)

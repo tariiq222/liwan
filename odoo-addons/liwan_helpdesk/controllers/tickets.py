@@ -239,7 +239,7 @@ class HelpdeskTicketsController(http.Controller):
     def list_messages(self, ticket_id, **_):
         ticket = find(ticket_id, READ, REQUESTS_READ)
         messages = thread(ticket)
-        return {'items': [dump_message(message) for message in messages], 'total': len(messages)}
+        return {'items': dump_thread(messages), 'total': len(messages)}
 
     @http.route('/api/v1/helpdesk/tickets/<int:ticket_id>/messages', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -249,7 +249,7 @@ class HelpdeskTicketsController(http.Controller):
         ticket = find(ticket_id, READ, REQUESTS_READ)
         payload = parse_comment(body())
         service()._liwan_comment(ticket, payload['body'], internal=payload['internal'])
-        return {'items': [dump_message(message) for message in thread(ticket)]}
+        return {'items': dump_thread(thread(ticket))}
 
     # ---------------------------------------------------------------- attachments
 
@@ -258,7 +258,7 @@ class HelpdeskTicketsController(http.Controller):
     @requires_feature('helpdesk.enabled', operation='read')
     @requires_capability(READ, REQUESTS_READ, match='any')
     def list_attachments(self, ticket_id, **_):
-        items = attachments(find(ticket_id, READ))
+        items = attachments(find(ticket_id, READ, REQUESTS_READ))
         return {'items': items, 'total': len(items)}
 
     @http.route('/api/v1/helpdesk/tickets/<int:ticket_id>/attachments', type='json2', auth='user', methods=['POST'], readonly=False)
@@ -300,9 +300,13 @@ class HelpdeskTicketsController(http.Controller):
 
 
 def ticket_attachments(ticket):
-    return request.env['ir.attachment'].search([
+    """The ticket's files as this caller may read them: a requester never sees what an internal note carries."""
+    found = request.env['ir.attachment'].search([
         ('res_model', '=', ATTACHMENT_MODEL), ('res_id', '=', ticket.id), ('type', '=', 'binary'),
     ], order='id')
+    if is_desk_reader(ticket.company_id):
+        return found
+    return found - request.env['mail.message']._liwan_internal_attachments(found)
 
 
 def attachments(ticket):
@@ -313,12 +317,17 @@ def attachments(ticket):
     ]
 
 
-def dump_message(message):
-    return {
-        'id': message.id,
-        'body': message.body or '',
-        'author': message.author_id.display_name or '',
-        'author_id': message.author_id.id or None,
-        'internal': bool(message.subtype_id and message.subtype_id.internal),
-        'created_at': iso(message.date),
-    }
+def dump_thread(messages):
+    """The thread's rows; ``internal`` is the verdict of the rule that hides a message from a requester."""
+    internal = messages._liwan_internal()
+    return [
+        {
+            'id': message.id,
+            'body': message.body or '',
+            'author': message.author_id.display_name or '',
+            'author_id': message.author_id.id or None,
+            'internal': message in internal,
+            'created_at': iso(message.date),
+        }
+        for message in messages
+    ]

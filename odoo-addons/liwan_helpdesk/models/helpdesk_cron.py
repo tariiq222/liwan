@@ -58,15 +58,21 @@ class LiwanHelpdeskCron(models.AbstractModel):
 
     @api.model
     def _liwan_close_batch(self, tickets):
-        """Close each ticket in its own savepoint: one that refuses is logged and left open, the rest still close."""
+        """Close each ticket in its own savepoint: one that refuses is logged and left open, the rest still close.
+
+        A ticket counts only once its savepoint is released: the release flushes the pending writes, and a refusal
+        there rolls the closing back like any other.
+        """
         closed_total = 0
         for ticket in tickets:
             try:
                 with self.env.cr.savepoint():
-                    if self._liwan_close_ticket(ticket):
-                        closed_total += 1
+                    closed = self._liwan_close_ticket(ticket)
             except EXPECTED_FAILURES as error:
                 _logger.warning('ticket %s not auto-closed: %s', ticket.id, error)
+                continue
+            if closed:
+                closed_total += 1
         return closed_total
 
     @api.model

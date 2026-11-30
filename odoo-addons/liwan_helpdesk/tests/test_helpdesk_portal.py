@@ -7,6 +7,7 @@ from odoo import fields
 from odoo.exceptions import MissingError, UserError
 from odoo.tests import tagged
 from odoo.tests.common import HttpCase
+from odoo.tools import mute_logger
 
 from odoo.addons.liwan_helpdesk.models.helpdesk_portal import TOKEN_FIELD
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
@@ -85,6 +86,18 @@ class PortalApiTest(HttpCase):
         answered = self.page(ticket, suffix='/messages', method='POST', json={'body': 'Still broken.'})
         self.assertEqual(answered.status_code, 200, answered.text)
         self.assertEqual(len(answered.json()['messages']), 2)
+
+    def test_an_employee_only_comment_stays_off_the_customer_page(self):
+        """Odoo's employee-only flag hides a comment whatever its subtype says; so does an internal subtype."""
+        ticket = self.ticket()
+        for body, subtype, flagged in (
+            ('Public answer.', 'mail.mt_comment', False),
+            ('Flagged answer.', 'mail.mt_comment', True),
+            ('Internal note.', 'mail.mt_note', False),
+        ):
+            ticket.message_post(body=body, message_type='comment', subtype_xmlid=subtype).is_internal = flagged
+        messages = self.page(ticket).json()['messages']
+        self.assertEqual([message['body'] for message in messages], ['<p>Public answer.</p>'])
 
     def test_a_wrong_token_and_a_missing_ticket_are_the_same_404(self):
         ticket = self.ticket()
@@ -272,6 +285,37 @@ class AutoCloseTest(HttpCase):
             self.assertEqual(self.env['liwan.helpdesk.cron']._liwan_auto_close(), 1)
         self.assertTrue(ordinary.stage_id.closed)
         self.assertFalse(stubborn.stage_id.closed)
+
+    def test_a_closing_the_database_refuses_at_the_flush_is_not_counted(self):
+        """A write the savepoint's own flush refuses rolls the closing back, so that ticket is not counted as closed."""
+        stubborn = self.env['helpdesk.ticket'].create({
+            'name': 'Stubborn', 'description': '<p>d</p>', 'company_id': self.company.id,
+            'team_id': self.team.id, 'stage_id': self.open_stage.id,
+        })
+        ordinary = self.env['helpdesk.ticket'].create({
+            'name': 'Ordinary', 'description': '<p>d</p>', 'company_id': self.company.id,
+            'team_id': self.team.id, 'stage_id': self.open_stage.id,
+        })
+        self._age(stubborn)
+        self._age(ordinary)
+        self.settings.write({'auto_close_days': 30})
+        cron = type(self.env['liwan.helpdesk.cron'])
+        close = cron._liwan_close_ticket
+
+        def close_then_leave_a_refused_write(self, ticket):
+            closed = close(self, ticket)
+            if ticket == stubborn:
+                # Nothing flushes this before the savepoint is released: the NOT NULL column refuses it there.
+                ticket.name = False
+            return closed
+
+        with patch.object(cron, '_liwan_close_ticket', close_then_leave_a_refused_write), \
+                mute_logger('odoo.sql_db'), \
+                self.assertLogs('odoo.addons.liwan_helpdesk.models.helpdesk_cron', level='WARNING'):
+            self.assertEqual(self.env['liwan.helpdesk.cron']._liwan_auto_close(), 1)
+        self.assertTrue(ordinary.stage_id.closed)
+        self.assertFalse(stubborn.stage_id.closed)
+        self.assertEqual(stubborn.name, 'Stubborn')
 
     def test_only_the_stages_the_policy_names_close(self):
         ticket = self.env['helpdesk.ticket'].create({
