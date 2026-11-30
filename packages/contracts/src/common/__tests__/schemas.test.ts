@@ -61,12 +61,13 @@ describe('MeSchema', () => {
     expect(() => MeSchema.parse({ ...base, home_capabilities: 'hr.self.read' })).toThrow()
     expect(() => MeSchema.parse({ ...base, home_capabilities: [1] })).toThrow()
   })
-  it('says whether the working company is the tenant root, true when the server is silent', () => {
+  it('says whether the working company is the tenant root, false when the server is silent', () => {
     const base = {
       id: 2, name: 'Sara', login: 'emp', email: '', lang: 'ar_001', tz: '', role: 'employee',
       company: { id: 2, name: 'Branch B' }, companies: [{ id: 2, name: 'Branch B' }], home_company_id: 2, home_capabilities: [],
     }
-    expect(MeSchema.parse(base).is_root_company).toBe(true)
+    expect(MeSchema.parse(base).is_root_company).toBe(false)
+    expect(MeSchema.parse({ ...base, is_root_company: true }).is_root_company).toBe(true)
     expect(MeSchema.parse({ ...base, is_root_company: false }).is_root_company).toBe(false)
     expect(() => MeSchema.parse({ ...base, is_root_company: 'no' })).toThrow()
   })

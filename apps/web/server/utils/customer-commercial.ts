@@ -92,7 +92,7 @@ const ROUTES: Route[] = [
   { method: 'GET', pattern: /^deletion$/ },
   { method: 'POST', pattern: /^deletion\/(request|confirm|withdraw)$/ },
 ]
-/** Capability each route needs (authoritative check also repeats in the control plane). */
+/** Capability each route needs; the control plane repeats this check, and the root-company rule below lives only here. */
 const NEEDS: Array<[RegExp, string, CustomerCommercialCapability]> = [
   [/^trial\/activation$/, 'GET', 'subscription.manage'],
   [/^trial\/activation$/, 'POST', 'subscription.manage'],
@@ -214,7 +214,11 @@ function boundTenantId(tenant: ReturnType<typeof tenantRequest>, config: Custome
   return tenant ? tenant.tenantId : config.customerCommercialTenantId
 }
 
-export async function customerPrincipal(event: H3Event, config: CustomerConfig, write = false): Promise<CustomerPrincipal> {
+/** Workspace deletion and every subscription write are the root company's: a branch session is refused here, not only hidden in the UI. */
+const ROOT_COMPANY_CAPABILITIES: ReadonlySet<CustomerCommercialCapability> = new Set(['tenant.delete', 'subscription.manage'])
+
+export async function customerPrincipal(event: H3Event, config: CustomerConfig, options: { write?: boolean; needs?: CustomerCommercialCapability } = {}): Promise<CustomerPrincipal> {
+  const { write = false, needs } = options
   const cookie = getHeader(event, 'cookie')
   if (!cookie) fail(401, 'unauthorized', 'A signed-in company session is required')
   const tenant = tenantRequest(event)
@@ -236,6 +240,7 @@ export async function customerPrincipal(event: H3Event, config: CustomerConfig, 
   const parsed = MeSchema.safeParse(me)
   if (!parsed.success) fail(401, 'unauthorized', 'The company session is not valid')
   if (write && parsed.data.read_only) fail(403, 'user_read_only', 'This account has read-only access')
+  if (write && needs && ROOT_COMPANY_CAPABILITIES.has(needs) && !parsed.data.is_root_company) fail(403, 'root_company_required', 'Only the root company can change or delete the workspace subscription')
   return { actor_id: String(parsed.data.id), kind: 'customer', tenant_id: String(tenantId), capabilities: deriveCustomerCapabilities(parsed.data.capabilities) }
 }
 
@@ -254,7 +259,7 @@ export async function forwardCustomerRequest(event: H3Event): Promise<unknown> {
   else ensureCsrfCookie(event)
 
   const write = isMutation && route.upstream !== '/v1/customer/preview'
-  const principal = await customerPrincipal(event, config, write)
+  const principal = await customerPrincipal(event, config, { write, needs: route.needs })
   if (!principal.capabilities.includes(route.needs)) fail(403, 'forbidden', 'You do not have access to this subscription action')
 
   let rawBody: string | undefined

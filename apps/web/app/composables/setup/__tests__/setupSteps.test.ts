@@ -4,7 +4,7 @@ import { canUseSetup, handledSteps, setupIsOpen, setupTargetAccess } from '../se
 
 const everything = ['settings.company.manage', 'settings.company.read', 'access.users.read', 'inbox.channels.manage', 'customers.read']
 const platform = (features: string[]) => ({ readable_features: features, writable_features: features, state: 'active', read_only: false })
-const admin = { capabilities: everything, platform: platform(['inbox.enabled', 'customers.enabled']) }
+const admin = { capabilities: everything, is_root_company: true, platform: platform(['inbox.enabled', 'customers.enabled']) }
 const progress = (outcomes: Array<'done' | 'skipped' | null>, closed_at: string | null = null) => SetupProgressSchema.parse({
   steps: SETUP_STEP_KEYS.map((key, index) => ({ key, outcome: outcomes[index] ?? null, recorded_by: null, recorded_at: null })),
   closed_at, complete: false,
@@ -20,6 +20,10 @@ describe('who may use the setup page', () => {
   it('refuses a branch session even with the capability', () => {
     expect(canUseSetup({ ...admin, is_root_company: false })).toBe(false)
     expect(canUseSetup({ ...admin, is_root_company: true })).toBe(true)
+  })
+
+  it('reads a session that never states the flag as a branch, as the contract default does', () => {
+    expect(canUseSetup({ ...admin, is_root_company: undefined })).toBe(false)
   })
 })
 

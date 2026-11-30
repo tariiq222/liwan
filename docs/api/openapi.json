@@ -89604,7 +89604,7 @@
             "type": "integer"
           },
           "is_root_company": {
-            "default": true,
+            "default": false,
             "type": "boolean"
           },
           "lang": {
@@ -91118,7 +91118,7 @@
             "type": "integer"
           },
           "is_root_company": {
-            "default": true,
+            "default": false,
             "type": "boolean"
           },
           "lang": {

@@ -17,11 +17,11 @@ describe('tenant export helpers', () => {
     expect(exportStateTone('expired')).toBe('neutral')
     expect(exportRowsTotal({ rows: { 'pmo.project': 3, 'hr.employee': 4 }, files: 2, file_bytes: 1, overflow_cells: 0 })).toBe(7)
   })
-  it('treats only an explicit non-root company as a branch session', () => {
+  it('counts every session but an explicit root company as a branch, as the contract default does', () => {
     expect(isBranchIdentity({ is_root_company: false })).toBe(true)
     expect(isBranchIdentity({ is_root_company: true })).toBe(false)
-    expect(isBranchIdentity({})).toBe(false)
-    expect(isBranchIdentity(null)).toBe(false)
+    expect(isBranchIdentity({})).toBe(true)
+    expect(isBranchIdentity(null)).toBe(true)
   })
   it('names the refusal the user can act on', () => {
     expect(exportErrorKey({ status: 409, code: 'export_in_progress' })).toBe('inProgress')

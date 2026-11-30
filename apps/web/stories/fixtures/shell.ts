@@ -11,7 +11,7 @@ const SHELL_CAPABILITIES = [
 export const shellMe = MeSchema.parse({
   id: 7, name: 'سارة القحطاني', login: 'sara', email: 'sara@example.com', lang: 'ar_001', tz: 'Asia/Riyadh',
   role: 'admin', roles: [], access_policy_version: 1, company: { id: 1, name: 'شركة المثال' }, companies: [{ id: 1, name: 'شركة المثال' }], home_company_id: 1,
-  capabilities: SHELL_CAPABILITIES, home_capabilities: SHELL_CAPABILITIES,
+  capabilities: SHELL_CAPABILITIES, home_capabilities: SHELL_CAPABILITIES, is_root_company: true,
   modules: ['liwan_pmo', 'liwan_meetings', 'liwan_hr', 'liwan_documents'],
   platform: {
     schema_version: 1, policy_revision: 1, state: 'active', valid_until: null, read_only: false,

@@ -5,9 +5,11 @@ import { cadenceLabel, formatCommercialMoney } from '@liwan/commercial-ui/app/ut
 import { queryText } from '@/utils/routeQuery'
 import { fitStorageMb, hasTrialPreview, initialBundleSelection, QUOTE_IS_EXPIRED, refusalCode, refusalKey, safeIdemAction, sameQuoteEconomics, storageOptions, storageUnlisted, trialBundleNames, trialEndActions, usersOverCap } from '@/utils/subscription'
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
-const { t, locale } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can } = useCustomerCapabilities(); const hydrated = useHydrated()
+const { t, locale } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can, rootCompany } = useCustomerCapabilities(); const hydrated = useHydrated()
 const requestedAddId = computed(() => queryText(route.query.add))
 const allowed = computed(() => can('subscription.manage'))
+// A branch session reads the subscription but places no order: name the root company instead of a generic refusal (owner decision 2026-11-29).
+const rootRequired = computed(() => !allowed.value && can('subscription.read') && !rootCompany.value)
 const isMissing = (cause: any) => (cause?.statusCode ?? cause?.status ?? cause?.response?.status) === 404
 const { data, error, pending, refresh } = await useAsyncData('subscription:change', async () => {
   const catalog = await api.catalog()
@@ -193,7 +195,11 @@ definePageMeta({ middleware: 'customer-commercial' })
 <template>
   <SharedSettingsPage>
     <SharedPageHeader :title="t('subscription.change.title')" back-to="/subscription" />
-    <SharedForbiddenState v-if="!allowed" />
+    <SharedForbiddenState v-if="!allowed && !rootRequired" />
+    <div v-else-if="rootRequired" class="space-y-3" data-testid="change-root-company-required">
+      <UAlert color="warning" variant="subtle" role="status" :title="t('subscription.change.rootCompanyRequired')" />
+      <UButton to="/subscription" color="neutral" variant="outline">{{ t('subscription.status.viewSubscription') }}</UButton>
+    </div>
     <SharedPageState empty-icon="i-lucide-credit-card" v-else :loading="pending" :error="error" :empty="!pending && !error && !orderBlocked && !plans.length" :empty-text="t('subscription.change.empty')" @retry="refresh">
       <UAlert v-if="orderBlocked" class="mb-4" color="warning" variant="subtle" :title="t('subscription.trialEnd.ordersBlocked')">
         <template #actions><UButton to="/subscription#trial-end" size="sm" color="neutral" variant="outline">{{ t('subscription.trialEnd.openRecovery') }}</UButton></template>

@@ -12,7 +12,7 @@ import { boundedTenantBody } from '../tenantTransport'
 const KEY = 'k'.repeat(48)
 const CSRF = 'c'.repeat(40)
 const config = { customerCommercialEnabled: true, customerCommercialControlUrl: 'https://control.example', customerCommercialServiceKey: KEY, customerCommercialIssuer: 'customer-web', customerCommercialPublicOrigin: 'https://acme.example', customerCommercialTenantId: 'tenant-acme', odooUrl: 'https://odoo.example' }
-const me = (capabilities: string[]) => ({ id: 7, name: 'U', login: 'u', email: '', lang: 'ar_001', tz: 'UTC', role: 'employee', capabilities, home_capabilities: capabilities, company: { id: 1, name: 'C' }, companies: [{ id: 1, name: 'C' }], home_company_id: 1 })
+const me = (capabilities: string[], isRootCompany = true) => ({ id: 7, name: 'U', login: 'u', email: '', lang: 'ar_001', tz: 'UTC', role: 'employee', capabilities, home_capabilities: capabilities, company: { id: 1, name: 'C' }, companies: [{ id: 1, name: 'C' }], home_company_id: 1, is_root_company: isRootCompany })
 const MANAGER = ['settings.branding.manage', 'access.roles.manage']
 const ADMIN = [...MANAGER, 'settings.company.vat.manage']
 

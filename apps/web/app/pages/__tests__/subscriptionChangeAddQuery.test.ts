@@ -69,7 +69,8 @@ const subscriberFixture = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 })
 
-async function mountChangePage(options: { sub: Record<string, unknown> | null; add?: string } = { sub: null }) {
+async function mountChangePage(options: { sub: Record<string, unknown> | null; add?: string; capabilities?: string[]; rootCompany?: boolean } = { sub: null }) {
+  const capabilities = options.capabilities ?? ['subscription.read', 'subscription.manage', 'billing.read']
   const api = {
     catalog: vi.fn(async () => catalogFixture()),
     subscription: vi.fn(async () => {
@@ -103,7 +104,7 @@ async function mountChangePage(options: { sub: Record<string, unknown> | null; a
     useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('ar') }),
     useHydrated: () => Vue.ref(true),
     useSubscriptionApi: () => api,
-    useCustomerCapabilities: () => ({ can: (capability: string) => capability === 'subscription.manage', readOnly: Vue.ref(false) }),
+    useCustomerCapabilities: () => ({ can: (capability: string) => capabilities.includes(capability), readOnly: Vue.ref(false), rootCompany: Vue.ref(options.rootCompany ?? true) }),
     useAsyncData: async (_key: unknown, fn: () => Promise<unknown>) => {
       const data = Vue.ref<unknown>(null)
       const error = Vue.ref<unknown>(null)
@@ -161,6 +162,12 @@ describe('/subscription/change ?add= pre-selection', () => {
     expect(res.body).toMatchObject({ kind: 'new', plan_revision_id: 'plan-1', bundle_revision_ids: ['b-hr'], cadence: M })
     expect(res.html).toContain('data-component="SharedUnsavedChanges" data-dirty="false"')
     expect(res.html).toMatch(/data-component="UCheckbox" data-label="HR[^"]*" data-checked="true"/)
+  })
+
+  it('sends a branch session to the root company instead of a generic refusal', async () => {
+    const res = await mountChangePage({ sub: subscriberFixture(), capabilities: ['subscription.read', 'branches.manage'], rootCompany: false })
+    expect(res.html).toContain('change-root-company-required')
+    expect(res.html).not.toContain('data-component="SharedForbiddenState"')
   })
 
   it('preserves existing applied bundles and adds a valid ?add= bundle for an existing subscriber with dirty=false', async () => {

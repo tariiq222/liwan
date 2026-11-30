@@ -1,5 +1,5 @@
 import { formPaymentSessionSchema, paymentAttemptRequestSchema, trialEndPreviewSchema, type TenantDeletion, type Branch, type Order, type BankTransferClaim, type BranchSummary, type CustomerInvoice, type FormPaymentSession, type Invoice, type Quote, type SubscriptionView, type UsageSnapshot } from '@liwan/commercial-contracts'
-import { deriveCustomerCapabilities } from '@/utils/customerCapabilities'
+import { isRootCompanySession, sessionCustomerCapabilities } from '@/utils/customerCapabilities'
 import { autoRenewBody, paymentAttemptBody } from '@/utils/cardPayment'
 import { csrfTokenFor, forgetIdempotencyKey, idempotencyKey, sanitizeBody } from '@/utils/subscription'
 
@@ -79,12 +79,7 @@ export function useSubscriptionApi() {
 export function useCustomerCapabilities() {
   const { me } = useMe()
   const readOnly = computed(() => me.value?.read_only === true)
-  const caps = computed(() => {
-    const derived = deriveCustomerCapabilities(me.value?.capabilities)
-    const dropped = new Set<string>()
-    if (readOnly.value) ['subscription.manage', 'branches.manage', 'tenant.delete'].forEach(capability => dropped.add(capability))
-    if (me.value?.is_root_company === false) dropped.add('tenant.delete')
-    return derived.filter(capability => !dropped.has(capability))
-  })
-  return { caps, readOnly, can: (c: string) => (caps.value as string[]).includes(c) }
+  const rootCompany = computed(() => isRootCompanySession(me.value))
+  const caps = computed(() => sessionCustomerCapabilities(me.value))
+  return { caps, readOnly, rootCompany, can: (c: string) => (caps.value as string[]).includes(c) }
 }

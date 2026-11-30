@@ -1,6 +1,6 @@
 import { computed, ref, type ComputedRef } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
-import { deriveCustomerCapabilities } from '../utils/customerCapabilities'
+import { sessionCustomerCapabilities } from '../utils/customerCapabilities'
 import { dismissNotice, isNoticeDismissed, noticeStorage, selectNotice, type NoticeSubscription, type ShellNotice } from '../utils/shellNotices'
 
 const SUBSCRIPTION_STALE_MS = 5 * 60_000
@@ -27,10 +27,10 @@ export function useShellNotice(): { notice: ComputedRef<ShellNotice | null>, dis
   const hydrated = useHydrated()
   const api = useSubscriptionApi()
   const saas = computed(() => me.value !== null && me.value.commercial?.mode !== 'non_saas')
-  const capabilities = computed(() => deriveCustomerCapabilities(me.value?.capabilities))
-  // The same rule as the subscription page: a read-only user keeps no manage right.
+  const capabilities = computed(() => sessionCustomerCapabilities(me.value))
+  // The same rule as the subscription page: a read-only or branch session keeps no manage right.
   const canRead = computed(() => capabilities.value.includes('subscription.read'))
-  const canManage = computed(() => !me.value?.read_only && capabilities.value.includes('subscription.manage'))
+  const canManage = computed(() => capabilities.value.includes('subscription.manage'))
   const subscription = useQuery({
     queryKey: computed(() => [...SUBSCRIPTION_KEY, me.value?.company.id ?? null, me.value?.id ?? null]),
     queryFn: async (): Promise<NoticeSubscription | null> => {

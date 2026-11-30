@@ -28,7 +28,7 @@ const scopes: Vue.EffectScope[] = []
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.useRealTimers() })
 
-type Options = { capabilities?: string[]; order?: Record<string, unknown> | null; hydrated?: boolean; subscriptionState?: string }
+type Options = { capabilities?: string[]; rootCompany?: boolean; order?: Record<string, unknown> | null; hydrated?: boolean; subscriptionState?: string }
 async function mountPage(options: Options = {}) {
   const current = { order: options.order === undefined ? { ...unpaid } : options.order }
   const api = {
@@ -52,7 +52,7 @@ async function mountPage(options: Options = {}) {
     useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }),
     useRoute: () => ({ params: { order: 'order-1' }, path: '/subscription/pay/order-1' }),
     useSubscriptionApi: () => api,
-    useCustomerCapabilities: () => ({ can: (capability: string) => capabilities.includes(capability) }),
+    useCustomerCapabilities: () => ({ can: (capability: string) => capabilities.includes(capability), rootCompany: Vue.ref(options.rootCompany ?? true) }),
     useHydrated: () => Vue.ref(options.hydrated ?? true),
     useAsyncData: async (_key: unknown, fn: () => Promise<unknown>) => {
       const data = Vue.ref<unknown>(null); const error = Vue.ref<unknown>(null); const pending = Vue.ref(false)
@@ -109,6 +109,15 @@ describe('the pay page opened', () => {
     const page = await mountPage({ capabilities: ['subscription.read', 'billing.read'] })
     const html = await page.html()
     expect(html).toContain('data-testid="pay-no-permission"'); expect(html).not.toContain('pay-continue'); expect(html).not.toContain('pay-by-card')
+    await page.state.start()
+    expect(page.api.startCardPayment).not.toHaveBeenCalled()
+  })
+  it('a branch session is sent to the root company, not told to ask an administrator', async () => {
+    const page = await mountPage({ capabilities: ['subscription.read', 'branches.manage'], rootCompany: false })
+    const html = await page.html()
+    expect(html).toContain('data-testid="pay-root-company-required"')
+    expect(html).not.toContain('data-testid="pay-no-permission"')
+    expect(html).not.toContain('pay-by-card')
     await page.state.start()
     expect(page.api.startCardPayment).not.toHaveBeenCalled()
   })
