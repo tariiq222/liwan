@@ -1,0 +1,88 @@
+# Translation of Odoo Server.
+# This file contains the translation of the following modules:
+# 	* liwan_operations_pmo
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Odoo Server 19.0\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-10-13 23:44+0000\n"
+"PO-Revision-Date: 2026-11-29 00:00+0000\n"
+"Last-Translator: LiwanOS\n"
+"Language-Team: Arabic\n"
+"Language: ar\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=6; plural=n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 "
+"&& n%100<=10 ? 3 : n%100>=11 && n%100<=99 ? 4 : 5;\n"
+
+#. module: liwan_operations_pmo
+#. odoo-python
+#: code:addons/liwan_operations_pmo/models/operations.py:0
+msgid "Choose a valid task."
+msgstr "اختر مهمة صالحة."
+
+#. module: liwan_operations_pmo
+#. odoo-python
+#: code:addons/liwan_operations_pmo/models/operations.py:0
+msgid "Complete a project task"
+msgstr "إكمال مهمة في مشروع"
+
+#. module: liwan_operations_pmo
+#: model:ir.model.fields,field_description:liwan_operations_pmo.field_liwan_operation_process__display_name
+#: model:ir.model.fields,field_description:liwan_operations_pmo.field_liwan_operation_request__display_name
+msgid "Display Name"
+msgstr "اسم العرض"
+
+#. module: liwan_operations_pmo
+#: model:ir.model.fields,field_description:liwan_operations_pmo.field_liwan_operation_process__id
+#: model:ir.model.fields,field_description:liwan_operations_pmo.field_liwan_operation_request__id
+msgid "ID"
+msgstr "المعرف"
+
+#. module: liwan_operations_pmo
+#. odoo-python
+#: code:addons/liwan_operations_pmo/models/operations.py:0
+msgid "Only the original completion requester can submit this operation."
+msgstr "لا يمكن إلا لمقدّم طلب الإنجاز الأصلي إرسال هذه العملية."
+
+#. module: liwan_operations_pmo
+#: model:ir.model,name:liwan_operations_pmo.model_liwan_operation_process
+msgid "Operation process"
+msgstr "عملية اعتماد"
+
+#. module: liwan_operations_pmo
+#: model:ir.model,name:liwan_operations_pmo.model_liwan_operation_request
+msgid "Operation request"
+msgstr "طلب اعتماد"
+
+#. module: liwan_operations_pmo
+#. odoo-python
+#: code:addons/liwan_operations_pmo/models/operations.py:0
+msgid "The designated completion reviewer of the task"
+msgstr "المراجع المعيّن لإكمال المهمة"
+
+#. module: liwan_operations_pmo
+#. odoo-python
+#: code:addons/liwan_operations_pmo/models/operations.py:0
+msgid "The final stage must use the designated PMO completion reviewer. Choose that reviewer as the final stage and publish again."
+msgstr "يجب أن تستخدم المرحلة الأخيرة مراجع إكمال المهام المعيّن. اختر هذا المراجع للمرحلة الأخيرة ثم انشر العملية من جديد."
+
+#. module: liwan_operations_pmo
+#. odoo-python
+#: code:addons/liwan_operations_pmo/models/operations.py:0
+msgid "The task is not available."
+msgstr "المهمة غير متاحة."
+
+#. module: liwan_operations_pmo
+#. odoo-python
+#: code:addons/liwan_operations_pmo/models/operations.py:0
+msgid "You cannot request completion for this task."
+msgstr "لا يمكنك طلب إكمال هذه المهمة."
+
+#. module: liwan_operations_pmo
+#. odoo-python
+#: code:addons/liwan_operations_pmo/models/operations.py:0
+msgid "The designated completion reviewer of this task is unavailable. Ask a project administrator to confirm the designated reviewer and that they hold the operations review capability."
+msgstr "مراجع إكمال هذه المهمة المعيّن غير متاح. اطلب من مسؤول المشروع تأكيد المراجع المعيّن وأنه يملك صلاحية مراجعة العمليات."

@@ -69,6 +69,13 @@ class OperationProcess(models.Model):
         resolvers = (entry for kind in self._operations_execution_kind_keys() for entry in self._operations_reviewer_resolvers(kind))
         return ('operations.requests.read', 'operations.requests.review', *sorted({entry['capability'] for entry in resolvers}))
 
+    def _operations_missing_reviewer(self, definition):
+        """The error a stage of this process raises when it resolves no eligible reviewer."""
+        return ValidationError(self.env._('The stage "%(stage)s" has no eligible reviewer other than the requester.', stage=definition.name))
+
+    def _operations_check_publishable(self):
+        """Refuse publishing a draft the owning application could never submit; the base process has no such rule."""
+
     @api.model
     def _operations_reviewer_resolver(self, execution_kind, key):
         return next((entry for entry in self._operations_reviewer_resolvers(execution_kind) if entry['key'] == key), None)
@@ -169,6 +176,7 @@ class OperationProcess(models.Model):
         check_revision(self, revision)
         if self.state != 'draft' or not self.step_ids:
             raise ValidationError(self.env._('Configure the stages before publishing.'))
+        self._operations_check_publishable()
         definitions = []
         for step in self.step_ids.sorted('sequence'):
             if step.reviewer_resolver:

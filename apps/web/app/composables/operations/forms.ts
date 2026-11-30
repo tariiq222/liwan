@@ -45,9 +45,17 @@ export function createOperationSubmitGuard() {
   }
   return { pending, run }
 }
+const OPERATION_ERROR_KEYS: Record<string, string> = {
+  execution_failed: 'executionFailed',
+  reviewer_not_eligible: 'reviewerNotEligible',
+  pmo_completion_final_reviewer_required: 'completionFinalReviewerRequired',
+  pmo_completion_reviewer_unavailable: 'completionReviewerUnavailable',
+}
 export function operationErrorKey(error: unknown) {
   const e = error as { status?: number; code?: string } | null
-  return e?.status === 409 ? 'conflict' : e?.code === 'execution_failed' ? 'executionFailed' : e?.code === 'reviewer_not_eligible' ? 'reviewerNotEligible' : e?.status === 403 ? 'forbidden' : 'save'
+  if (e?.status === 409) return 'conflict'
+  if (e?.code && Object.hasOwn(OPERATION_ERROR_KEYS, e.code)) return OPERATION_ERROR_KEYS[e.code]
+  return e?.status === 403 ? 'forbidden' : 'save'
 }
 export function operationId(value: unknown) {
   const id = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN

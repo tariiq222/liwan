@@ -203,7 +203,7 @@ class OperationRequest(models.Model):
                 users = users.filtered(lambda u: self.env['liwan.access.service']._liwan_has_capability(u, capability, company=self.company_id))
                 skipped = not users and bool(entry and entry.get('skip_when_empty'))
                 if not users and not skipped:
-                    raise ValidationError(self.env._('The stage "%(stage)s" has no eligible reviewer other than the requester.', stage=definition.name))
+                    raise process._operations_missing_reviewer(definition)
                 participants |= users
                 snapshot.append({'sequence': sequence, 'name': definition.name, 'reviewer_ids': users.ids, 'resolver': resolver, 'capability': capability, 'skipped': skipped})
             if all(stage['skipped'] for stage in snapshot):

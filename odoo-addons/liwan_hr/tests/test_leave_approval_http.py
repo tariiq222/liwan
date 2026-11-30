@@ -1,7 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from datetime import timedelta
+
 from odoo.tests import tagged
 
-from .leave_approval_case import LEAVES, PROCESS, LeaveApprovalCase
+from .leave_approval_case import LEAVES, PROCESS, LeaveApprovalCase, next_monday
 
 APPROVAL_KEYS = {'request_id', 'revision', 'can_review', 'state', 'steps'}
 
@@ -20,6 +22,17 @@ class TestLeaveApprovalRoutes(LeaveApprovalCase):
             self.assertEqual(set(body), APPROVAL_KEYS)
             self.assertEqual((body['state'], [step['status'] for step in body['steps']]), ('pending', ['approved', 'pending']))
             self.assertEqual(body['steps'][0]['reviewers'][0]['user_id'], self.manager_user.id)
+
+    def test_submitting_without_an_hr_reviewer_answers_no_reviewer(self):
+        self.service._liwan_replace_assignments(self.officer, [{'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': self.env.company.id}])
+        self.service._liwan_replace_assignments(self.officer_two, [{'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': self.env.company.id}])
+        self.login_as(self.employee)
+        start = next_monday(11)
+        response = self.api('POST', LEAVES, json={'leave_type_id': self.annual.id, 'date_from': start.isoformat(), 'date_to': (start + timedelta(days=1)).isoformat(), 'notes': 'No reviewer'})
+        self.assertEqual(response.status_code, 422, response.text)
+        body = response.json()
+        self.assertEqual(body['code'], 'no_reviewer')
+        self.assertTrue(body['message'].strip())
 
     def test_approval_is_404_without_a_workflow_or_outside_the_company(self):
         self.archive_process()

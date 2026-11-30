@@ -23,7 +23,7 @@ class TestPmoFeatureLock(LiwanPmoCase):
         cls.service._liwan_replace_assignments(cls.employee, [{'role_id': cls.env.ref('liwan_core.role_employee').id, 'company_id': company}])
         cls.project = cls.env['project.project'].create({'name': 'Lock project', 'user_id': cls.manager.id, 'liwan_completion_approval': 'project_manager', 'company_id': company})
         cls.process = cls.env['liwan.operation.process'].with_user(cls.manager).create({'name': 'Complete a task'})
-        cls.process.with_user(cls.manager).action_configure(0, 'Complete a task', '', 'pmo_completion', [{'name': 'PMO approval', 'reviewer_ids': [cls.manager.id]}])
+        cls.process.with_user(cls.manager).action_configure(0, 'Complete a task', '', 'pmo_completion', [{'name': 'PMO approval', 'reviewer_ids': [], 'resolver': 'pmo_completion_reviewer'}])
         cls.process.with_user(cls.manager).action_publish(1)
         cls.task = cls.env['project.task'].create({'name': 'Lock task', 'project_id': cls.project.id, 'company_id': company, 'user_ids': [(4, cls.employee.id)]})
         cls.request = cls.env['liwan.operation.request'].with_user(cls.employee).create({'name': 'Lock request', 'process_id': cls.process.id, 'target_id': cls.task.id})
@@ -53,6 +53,9 @@ class TestPmoFeatureLock(LiwanPmoCase):
     def _execute(self):
         return self.request.with_user(self.manager)._execute_approved()
 
+    def _execute_rejection(self):
+        return self.request.with_user(self.manager)._execute_rejected()
+
     def test_targets_are_refused_when_pmo_is_closed(self):
         self.assertIn(self.task.id, [target['id'] for target in self._targets()])
         set_probe_feature(self, key=FEATURE, enabled=False)
@@ -81,11 +84,18 @@ class TestPmoFeatureLock(LiwanPmoCase):
         self._assert_feature_refused(error)
         self._assert_untouched()
 
+    def test_rejection_is_refused_and_changes_nothing_when_pmo_is_closed(self):
+        set_probe_feature(self, key=FEATURE, enabled=False)
+        with self.assertRaises(LiwanAccessRule) as error:
+            self._execute_rejection()
+        self._assert_feature_refused(error)
+        self._assert_untouched()
+
     def test_retained_reads_stay_open_while_writes_are_refused(self):
         set_probe_feature(self, key=FEATURE, enabled=False, retained=True)
         self.assertIn(self.task.id, [target['id'] for target in self._targets()])
         self.assertEqual(self._task(), self.task)
-        for call in (self._prepare, self._execute):
+        for call in (self._prepare, self._execute, self._execute_rejection):
             with self.subTest(call=call.__name__), self.assertRaises(LiwanAccessRule) as error:
                 call()
             self._assert_feature_refused(error)

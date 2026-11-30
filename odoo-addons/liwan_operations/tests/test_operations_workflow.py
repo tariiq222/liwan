@@ -97,6 +97,15 @@ class TestOperationsWorkflow(LiwanApiCase):
         pending = self.api('GET', '/api/v1/operations/requests?scope=pending')
         self.assertEqual({item['id'] for item in pending.json()['items']}, {work.id, personal.id})
 
+    def test_pending_scope_keeps_its_own_state_whatever_filter_is_sent(self):
+        record = self._pending()
+        self.authenticate('ops_reviewer_1', 'ops_reviewer_1_test_123')
+        for state in ('pending', 'draft', 'done', 'nonsense'):
+            response = self.api('GET', f'/api/v1/operations/requests?scope=pending&state={state}')
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual([item['id'] for item in response.json()['items']], [record.id])
+        self.assertEqual(self.api('GET', '/api/v1/operations/requests?scope=mine&state=nonsense').status_code, 422)
+
     def test_self_service_process_api_configures_and_validates_purpose(self):
         self.assertIn('purpose', self.process._fields)
         self.authenticate('ops_manager', 'ops_manager_test_123')

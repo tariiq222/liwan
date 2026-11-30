@@ -186,7 +186,9 @@ class OperationsController(http.Controller):
             domain += [('state', '=', 'pending'), ('can_review', '=', True)]
         if args.get('q'):
             domain.append(('name', 'ilike', args['q'][:200]))
-        if args.get('state'):
+        # The pending queue owns its state: forcing 'pending' here is the only definition of that scope,
+        # so any state parameter, even an invalid one, is ignored on it and cannot contradict its rows.
+        if args.get('state') and scope != 'pending':
             if args['state'] not in ('draft', 'pending', 'returned', 'rejected', 'withdrawn', 'done'):
                 raise ApiError(422, 'invalid', 'Invalid request state.', field='state')
             domain.append(('state', '=', args['state']))
