@@ -21,7 +21,9 @@ const timeZone = computed(() => me.value?.tz || 'UTC')
 const path = computed(() => props.personal ? '/account/requests' : props.scope === 'mine' ? '/operations' : `/operations/${props.scope}`)
 const { hydrated, filterQuery, page, search, committedSearch, update } = useRouteListFilters({ background: () => props.background, fallbackPath: () => path.value, safeReturnTo: safeOperationReturnTo })
 const allowed = computed(() => can(props.scope === 'pending' ? 'operations.requests.read' : props.scope === 'monitoring' ? 'operations.monitoring.read' : 'operations.requests.read'))
-const selectedState = computed(() => operationStateFromSelection(filterQuery.value.state))
+// The pending queue is defined by its state on the server, so it offers no state filter; one source of truth.
+const stateFilter = computed(() => props.scope !== 'pending')
+const selectedState = computed(() => stateFilter.value ? operationStateFromSelection(filterQuery.value.state) : undefined)
 const purposeFilter = computed(() => !props.personal && props.scope !== 'mine')
 const selectedPurpose = computed(() => purposeFilter.value ? operationPurposeFromSelection(filterQuery.value.purpose) : undefined)
 const params = computed(() => ({ ...operationRequestListParams(props.scope, props.personal, selectedPurpose.value), q: committedSearch.value || undefined, state: selectedState.value || undefined, limit: PAGE_SIZE, offset: (page.value - 1) * PAGE_SIZE }))
@@ -71,7 +73,7 @@ const columns = computed<TableColumn<OperationRequestSummary>[]>(() => [
     <template #filters>
       <SharedFilterBar embedded class="w-full" :active-count="activeCount" :default-open="!!selectedState || !!selectedPurpose" :disabled="!hydrated" @clear="clearFilters">
         <template #search><form @submit.prevent="update({ q: search.trim() || undefined, page: undefined })"><UInput v-model="search" class="w-full" icon="i-lucide-search" :placeholder="t('operations.searchRequests')" :aria-label="t('operations.searchRequests')" :disabled="!hydrated" /></form></template>
-        <USelect class="w-full md:w-48" :model-value="selectedState ?? 'all'" :items="stateItems" :aria-label="t('operations.state')" :disabled="!hydrated" @update:model-value="value => update({ state: operationStateFromSelection(value), page: undefined })" />
+        <USelect v-if="stateFilter" class="w-full md:w-48" :model-value="selectedState ?? 'all'" :items="stateItems" :aria-label="t('operations.state')" :disabled="!hydrated" @update:model-value="value => update({ state: operationStateFromSelection(value), page: undefined })" />
         <USelect v-if="purposeFilter" class="w-full md:w-56" :model-value="selectedPurpose ?? 'all'" :items="purposeItems" :aria-label="t('operations.purpose')" :disabled="!hydrated" @update:model-value="value => update({ purpose: operationPurposeFromSelection(value), page: undefined })" />
       </SharedFilterBar>
     </template>

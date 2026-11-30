@@ -22,6 +22,12 @@ msgid "Choose a valid task."
 msgstr ""
 
 #. module: liwan_operations_pmo
+#. odoo-python
+#: code:addons/liwan_operations_pmo/models/operations.py:0
+msgid "Complete a project task"
+msgstr ""
+
+#. module: liwan_operations_pmo
 #: model:ir.model.fields,field_description:liwan_operations_pmo.field_liwan_operation_process__display_name
 #: model:ir.model.fields,field_description:liwan_operations_pmo.field_liwan_operation_request__display_name
 msgid "Display Name"
@@ -52,7 +58,7 @@ msgstr ""
 #. module: liwan_operations_pmo
 #. odoo-python
 #: code:addons/liwan_operations_pmo/models/operations.py:0
-msgid "The final stage must use the designated PMO completion reviewer."
+msgid "The final stage must use the designated PMO completion reviewer. Choose that reviewer as the final stage and publish again."
 msgstr ""
 
 #. module: liwan_operations_pmo
@@ -65,4 +71,16 @@ msgstr ""
 #. odoo-python
 #: code:addons/liwan_operations_pmo/models/operations.py:0
 msgid "You cannot request completion for this task."
+msgstr ""
+
+#. module: liwan_operations_pmo
+#. odoo-python
+#: code:addons/liwan_operations_pmo/models/operations.py:0
+msgid "The designated completion reviewer of the task"
+msgstr ""
+
+#. module: liwan_operations_pmo
+#. odoo-python
+#: code:addons/liwan_operations_pmo/models/operations.py:0
+msgid "The designated completion reviewer of this task is unavailable. Ask a project administrator to confirm the designated reviewer and that they hold the operations review capability."
 msgstr ""

@@ -818,3 +818,9 @@ msgstr "يجب أن تكون المرحلة الأخيرة مسؤولي الإج
 #: code:addons/liwan_hr/models/leave_approval_process.py:0
 msgid "This reviewer resolver is not available."
 msgstr "محدّد المراجعين هذا غير متاح."
+
+#. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/leave_approval_process.py:0
+msgid "No one can approve leave in this company yet. Ask an HR administrator to assign the leave approval permission."
+msgstr "لا يوجد من يعتمد الإجازات في هذه الشركة بعد. اطلب من مسؤول الموارد البشرية منح صلاحية اعتماد الإجازات."

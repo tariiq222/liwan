@@ -3,6 +3,7 @@ from odoo import api, models
 from odoo.exceptions import ValidationError
 
 from .leave_approval_constants import APPROVER, KIND, LEAVE_APPROVE, OFFICERS
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 
 class HrOperationsProcess(models.Model):
@@ -44,6 +45,12 @@ class HrOperationsProcess(models.Model):
             {'key': APPROVER, 'label': self.env._('Direct manager (time-off approver)'), 'capability': 'operations.requests.read', 'skip_when_empty': True},
             {'key': OFFICERS, 'label': self.env._('HR leave officers'), 'capability': LEAVE_APPROVE},
         )
+
+    def _operations_missing_reviewer(self, definition):
+        if self.execution_kind != KIND or definition.operations_reviewer_resolver != OFFICERS:
+            return super()._operations_missing_reviewer(definition)
+        # A leave nobody may approve is not a broken form: say which permission is missing so HR can grant it.
+        return LiwanAccessRule('no_reviewer', self.env._('No one can approve leave in this company yet. Ask an HR administrator to assign the leave approval permission.'))
 
     @api.model
     def _hr_leave_governing_process(self, company):

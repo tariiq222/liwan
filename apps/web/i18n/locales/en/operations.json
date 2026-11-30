@@ -116,7 +116,9 @@
       "save": "Could not save changes. Try again.",
       "conflict": "This record has changed. Refresh and review it before trying again.",
       "executionFailed": "The request could not be completed and the final approval was not saved. Review the record and explicitly try again.",
-      "reviewerNotEligible": "One of the chosen reviewers lacks the operations review capability. Grant it or pick someone else, then publish again."
+      "reviewerNotEligible": "One of the chosen reviewers lacks the operations review capability. Grant it or pick someone else, then publish again.",
+      "completionFinalReviewerRequired": "The final stage of this completion process has no designated reviewer. Select the PMO task completion reviewer resolver for the final stage, then publish again.",
+      "completionReviewerUnavailable": "No eligible reviewer is available for this completion request. Ask the project manager to confirm the project reviewer and that they hold the operations review capability, then submit again."
     },
     "reloadDraft": "Refresh data and replace this draft?",
     "reloadDraftHelp": "Your unsaved changes will be replaced with the latest record.",

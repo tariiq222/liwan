@@ -133,7 +133,10 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
   Leave routes check the HR feature and the acting user's rights, review notifications link to the HR
   leave record when the recipient can read it, archiving the published leave process stops new requests
   entering it, open requests retain their submitted stage snapshots, and HR settings reuse the process
-  form to edit and republish the process.
+  form to edit and republish the process. Submitting a leave whose stage uses the HR leave officers
+  resolver and finds no officer holding the leave approval capability answers 422 `no_reviewer` naming
+  the permission HR must grant; any other stage that resolves no reviewer keeps the engine's generic
+  stage message.
 - `odoo-addons/liwan_crm` (application, rank 4) owns the CRM: opportunities, calls and follow-up over stock
   `crm` and OCA `crm_phonecall`, the `/api/v1/crm` routes, their serializers, `crm.enabled`, the `crm.*`
   capabilities and their groups, and the opportunity custom-field definition of the current company. It knows
@@ -226,9 +229,24 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
 - `odoo-addons/liwan_operations` (application, rank 4) owns the central process editor, queues,
   monitoring and notification presentation. The catalog lists the addon in `base_modules` for
   every installation. Access to the central routes follows tenant lifecycle, capabilities and
-  request visibility.
+  request visibility. The pending queue is single-state: its scope fixes `pending` on the server,
+  so it ignores any `state` parameter, even an invalid one, and returns the same rows whatever
+  state is sent; the other scopes still validate and apply `state`.
 - `odoo-addons/liwan_operations_pmo` (bridge, rank 5, `auto_install`) adapts the central
-  workflow to the existing designated-reviewer rule of project task completion.
+  workflow to the existing designated-reviewer rule of project task completion: the process's final
+  stage names the `pmo_completion_reviewer` resolver, which resolves per task to the project's
+  designated reviewer under the submit-time eligibility check, so one process serves every project.
+  Publishing a completion process refuses a final stage that does not use that resolver (422
+  `pmo_completion_final_reviewer_required`), and submission checks the same rule again; a process
+  configured before this check is edited and published again, nothing is rewritten for it. When the
+  designated reviewer of a task cannot be resolved, submission answers 422
+  `pmo_completion_reviewer_unavailable`; the web operations locales carry text for both codes. The
+  native task decisions of `liwan_pmo` are unchanged: only the designated reviewer decides there. Any
+  reviewer the approval engine accepts for the current stage, with task visibility, may reject a
+  central request, and only the designated reviewer may accept the final stage. A rejection always
+  closes its own request; it clears the task's pending completion only while that request is still
+  the pending one at its own revision, so a stale or closed matching request (after a native
+  decision, a closed task or a newer request) leaves the task untouched.
 - `odoo-addons/liwan_pmo_finance` (bridge, rank 5, `auto_install`) is installed whenever `liwan_pmo`
   and `liwan_finance` both are. While `finance.enabled` is on, a project's actual cost is the posted
   expense of its cost center (an analytic account linked by `liwan_project_id`) instead of manual

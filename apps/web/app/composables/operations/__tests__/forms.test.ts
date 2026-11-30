@@ -72,6 +72,8 @@ it('keeps the all-status control valid while omitting the API status filter', as
 describe('operation error helpers', () => {
   it('names the unavailable-reviewer error instead of the generic save failure', () => {
     expect(operationErrorKey({ status: 422, code: 'reviewer_not_eligible' })).toBe('reviewerNotEligible')
+    expect(operationErrorKey({ status: 422, code: 'pmo_completion_final_reviewer_required' })).toBe('completionFinalReviewerRequired')
+    expect(operationErrorKey({ status: 422, code: 'pmo_completion_reviewer_unavailable' })).toBe('completionReviewerUnavailable')
     expect(operationErrorKey({ status: 409, code: 'conflict' })).toBe('conflict')
     expect(operationErrorKey({ status: 422, code: 'invalid' })).toBe('save')
   })

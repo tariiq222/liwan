@@ -2,6 +2,12 @@
 from odoo import api, models
 from odoo.exceptions import AccessError, ValidationError
 
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+
+# The final stage of a completion process never names users: it names the reviewer the task's own
+# project designates, so one process serves every project and every project manager.
+COMPLETION_REVIEWER = 'pmo_completion_reviewer'
+
 
 class OperationsPmoProcess(models.Model):
     _inherit = 'liwan.operation.process'
@@ -11,6 +17,36 @@ class OperationsPmoProcess(models.Model):
         if execution_kind == 'pmo_completion':
             return 'pmo.enabled'
         return super()._operations_feature(execution_kind)
+
+    @api.model
+    def _operations_reviewer_resolvers(self, execution_kind):
+        resolvers = super()._operations_reviewer_resolvers(execution_kind)
+        if execution_kind != 'pmo_completion':
+            return resolvers
+        return (*resolvers, {'key': COMPLETION_REVIEWER, 'label': self.env._('The designated completion reviewer of the task'), 'capability': 'operations.requests.review'})
+
+    def _operations_require_designated_final_stage(self):
+        final = self.step_ids.sorted('sequence')[-1:]
+        if final.reviewer_resolver != COMPLETION_REVIEWER:
+            code = 'pmo_completion_final_reviewer_required'
+            raise LiwanAccessRule(
+                code,
+                self.env._('The final stage must use the designated PMO completion reviewer. Choose that reviewer as the final stage and publish again.'),
+                field='steps',
+            )
+
+    def _operations_check_publishable(self):
+        super()._operations_check_publishable()
+        if self.execution_kind == 'pmo_completion':
+            self._operations_require_designated_final_stage()
+
+    def _operations_missing_reviewer(self, definition):
+        if self.execution_kind != 'pmo_completion' or definition.operations_reviewer_resolver != COMPLETION_REVIEWER:
+            return super()._operations_missing_reviewer(definition)
+        return LiwanAccessRule(
+            'pmo_completion_reviewer_unavailable',
+            self.env._('The designated completion reviewer of this task is unavailable. Ask a project administrator to confirm the designated reviewer and that they hold the operations review capability.'),
+        )
 
     @api.model
     def _operations_execution_kinds(self):
@@ -50,15 +86,19 @@ class OperationsPmoRequest(models.Model):
             raise AccessError(self.env._('You cannot request completion for this task.'))
         return {'target_ref': {'id': task.id, 'revision': 0}}
 
+    def _operations_resolve_reviewers(self, key):
+        if self.execution_kind != 'pmo_completion' or key != COMPLETION_REVIEWER:
+            return super()._operations_resolve_reviewers(key)
+        task = self._operations_task((self.target_ref or {}).get('id'))
+        reviewer = task._liwan_completion_reviewer()
+        return reviewer if reviewer and task._liwan_reviewer_eligible(reviewer) else self.env['res.users']
+
     def _operations_prepare_submission(self, process):
         if process.execution_kind != 'pmo_completion':
             return super()._operations_prepare_submission(process)
         self.env['liwan.entitlement.service'].require('pmo.enabled')
         task = self._operations_task((self.target_ref or {}).get('id'))
-        reviewer = task._liwan_completion_reviewer()
-        final = process.step_ids.sorted('sequence')[-1:]
-        if not reviewer or final.reviewer_ids != reviewer:
-            raise ValidationError(self.env._('The final stage must use the designated PMO completion reviewer.'))
+        process._operations_require_designated_final_stage()
         if not task.liwan_completion_pending:
             task.with_context(liwan_skip_completion_notice=True)._liwan_request_completion()
         elif task.liwan_completion_requested_by != self.env.user:
@@ -75,6 +115,23 @@ class OperationsPmoRequest(models.Model):
         # The native method locks and rechecks revision, current designated
         # reviewer and original PMO capability, in this caller's real identity.
         task.with_context(liwan_skip_completion_notice=True)._liwan_accept_completion(target.get('revision'))
+        return True
+
+    def _execute_rejected(self):
+        if self.execution_kind != 'pmo_completion':
+            return super()._execute_rejected()
+        self.env['liwan.entitlement.service'].require('pmo.enabled')
+        target = self.target_ref or {}
+        task = self._operations_task(target.get('id'))
+        # The approval engine already proved the caller is the current stage reviewer (any stage, with
+        # the review capability), so the designated PMO reviewer is not needed to release the task. A
+        # rejection must also close its own operation after the task moved on (a native PMO decision,
+        # a closed task or a newer request), so the task is released only while this exact request is
+        # still the pending one and is never written otherwise.
+        revision = target.get('revision')
+        task._liwan_refresh_completion(revision)
+        if task._liwan_completion_request_is_current(revision):
+            task._liwan_clear_completion_request(invalidate=True)
         return True
 
     def _operations_target(self):

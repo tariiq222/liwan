@@ -158,7 +158,8 @@ class ProjectTaskCompletion(models.Model):
             'liwan_completion_return_note': False,
         })
 
-    def _liwan_check_completion_decision(self, revision):
+    def _liwan_refresh_completion(self, revision):
+        """Lock the task (project first) and reload it; the revision must be an integer."""
         self.ensure_one()
         self._liwan_check_visible_current()
         self._liwan_lock_completion()
@@ -167,12 +168,28 @@ class ProjectTaskCompletion(models.Model):
             self.project_id.invalidate_recordset()
         if not isinstance(revision, int) or isinstance(revision, bool):
             raise UserError(self.env._("A completion revision is required."))
+
+    def _liwan_completion_request_is_current(self, revision):
+        """Whether an open task still holds the pending request this revision belongs to."""
+        self.ensure_one()
+        return bool(
+            self._liwan_task_is_open_for_completion()
+            and self.liwan_completion_pending
+            and revision == self.liwan_completion_revision,
+        )
+
+    def _liwan_check_completion_pending(self, revision):
+        """Lock the task and require an open, pending request at this revision. Decides nothing about who may act."""
+        self._liwan_refresh_completion(revision)
         if not self._liwan_task_is_open_for_completion():
             raise UserError(self.env._("This task is not open for a completion decision."))
         if not self.liwan_completion_pending:
             raise UserError(self.env._("There is no pending completion request."))
         if revision != self.liwan_completion_revision:
             raise UserError(self.env._("This completion request is stale."))
+
+    def _liwan_check_completion_decision(self, revision):
+        self._liwan_check_completion_pending(revision)
         if not self._liwan_reviewer_is_current():
             raise AccessError(self.env._("Only the designated reviewer can decide this request."))
 
@@ -201,20 +218,7 @@ class ProjectTaskCompletion(models.Model):
         return self._liwan_clear_completion_request(note=note.strip())
 
     def _liwan_withdraw_completion(self, revision):
-        self.ensure_one()
-        self._liwan_check_visible_current()
-        self._liwan_lock_completion()
-        self.invalidate_recordset()
-        if self.project_id:
-            self.project_id.invalidate_recordset()
-        if not isinstance(revision, int) or isinstance(revision, bool):
-            raise UserError(self.env._("A completion revision is required."))
-        if not self._liwan_task_is_open_for_completion():
-            raise UserError(self.env._("This task is not open for a completion decision."))
-        if not self.liwan_completion_pending:
-            raise UserError(self.env._("There is no pending completion request."))
-        if revision != self.liwan_completion_revision:
-            raise UserError(self.env._("This completion request is stale."))
+        self._liwan_check_completion_pending(revision)
         if self.liwan_completion_requested_by != self.env.user or not self._liwan_can_write():
             raise AccessError(self.env._("Only the requester can withdraw this completion request."))
         return self._liwan_clear_completion_request()
