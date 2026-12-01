@@ -4,83 +4,11 @@ import { describe, expect, it } from 'vitest'
 import { FinanceBalanceSheetSchema, FinanceProfitLossSchema, FinanceZakatBaseSchema } from '@liwan/contracts'
 import { financeReportsPreviewData } from '../../../../e2e/finance-reports-ui-preview-data.mjs'
 
-// The finance report page and its tables stay on the list template. This is a source guard, not a behaviour test.
+// The finance reports locale keys and the MIS report preview data. The page template guards live in PAGE_TEMPLATES in tools/ui_policy.py.
 const app = resolve(import.meta.dirname, '../../..')
 const read = (path: string) => readFileSync(resolve(app, path), 'utf8')
 const TABLES = ['TrialBalanceTable', 'GeneralLedgerTable', 'AgedBalanceTable', 'PartnerStatementTable', 'VatTable', 'WithholdingTable', 'AnalyticTable', 'MisLinesTable', 'CashFlowTable', 'VatReturnTable']
 const FILES = ['pages/finance/reports/[report].vue', 'components/finance/reports/ReportView.vue', 'components/finance/reports/ReportFilters.vue', ...TABLES.map(name => `components/finance/reports/${name}.vue`), 'components/finance/reports/ZakatBaseTable.vue', 'components/finance/reports/VatReturnItems.vue', 'components/finance/reports/ZakatAdjustments.vue', 'components/finance/reports/ZakatReview.vue', 'composables/finance/useFinanceZakat.ts', 'components/finance/budgets/BudgetVarianceTable.vue']
-
-describe('the finance report pages stay on their templates', () => {
-  it.each([
-    ['pages/finance/reports/[report].vue', ['<ReportView', '<SharedNotFoundState', 'reportSlug']],
-    ['components/finance/reports/ReportView.vue', ['<SharedListPage', 'kpi-toggle', '<SharedKpiStrip', 'kpisShown', '<SharedListCard', '<SharedPageState', '<SharedForbiddenState', '<SharedEmptyState', '<SharedListFooter', 'useRouteListFilters', 'can(config.value.capability)']],
-    ['components/finance/reports/ReportFilters.vue', ['<SharedFilterBar embedded', '<SharedDateField', '<SharedSegmentedControl', '<PartnerPicker', 'finance-report-plan']],
-  ])('%s uses its template', (file, needles) => {
-    const source = read(file)
-    for (const needle of needles) expect(source, needle).toContain(needle)
-  })
-
-  it.each(TABLES)('%s draws a bare data table with a phone row and a totals footer', (name) => {
-    const source = read(`components/finance/reports/${name}.vue`)
-    for (const needle of ['<SharedDataTable bare', '#mobile-row', 'amountColumn', 'Money']) expect(source, needle).toContain(needle)
-    if (!['GeneralLedgerTable', 'MisLinesTable', 'VatReturnTable'].includes(name)) expect(source).toContain('#footer')
-  })
-
-  it('draws the Zakat base with its disclaimer always shown above the table', () => {
-    const source = read('components/finance/reports/ZakatBaseTable.vue')
-    for (const needle of ['<UAlert', 'color="warning"', 'variant="subtle"', 'financeReports.zakat.disclaimerBody', '<MisLinesTable']) expect(source, needle).toContain(needle)
-    expect(source).not.toContain('report.disclaimer')
-    expect(source).not.toMatch(/v-if=/)
-    expect(source.indexOf('<UAlert')).toBeLessThan(source.indexOf('<MisLinesTable'))
-  })
-
-  it('shows the VAT return and cash flow notices always, never behind a condition', () => {
-    for (const [file, id] of [['VatReturnTable', 'finance-vat-return-notice'], ['CashFlowTable', 'finance-cash-flow-notice']] as const) {
-      const source = read(`components/finance/reports/${file}.vue`)
-      const alert = source.slice(source.indexOf('<UAlert'), source.indexOf('/>', source.indexOf(id)))
-      expect(alert, file).not.toMatch(/v-if=/)
-      expect(source.indexOf(id), file).toBeLessThan(source.indexOf('<SharedDataTable'))
-    }
-    expect(read('components/finance/reports/VatReturnTable.vue')).toContain('<VatReturnItems')
-  })
-
-  it('puts the Zakat adjustments and review under the table, each gated by its own capability and never filing', () => {
-    expect(read('components/finance/reports/ZakatBaseTable.vue')).toContain('<ZakatAdjustments')
-    expect(read('components/finance/reports/ZakatBaseTable.vue')).toContain('<ZakatReview')
-    expect(read('components/finance/reports/ZakatAdjustments.vue')).toContain("can('finance.zakat.manage')")
-    expect(read('components/finance/reports/ZakatReview.vue')).toContain("can('finance.zakat.review')")
-    expect(read('components/finance/reports/ZakatAdjustments.vue')).toContain('<SharedInlineConfirm')
-  })
-
-  it('shares the budget variance table between the budget record and the report', () => {
-    const table = read('components/finance/budgets/BudgetVarianceTable.vue')
-    for (const needle of ['<SharedDataTable bare', '#mobile-row', 'Money']) expect(table, needle).toContain(needle)
-    expect(read('components/finance/reports/ReportView.vue')).toContain('<BudgetVarianceTable')
-    expect(read('components/finance/budgets/BudgetVsActualPanel.vue')).toContain('<BudgetVarianceTable')
-  })
-
-  it('asks for a budget with a select and an empty state until one is chosen', () => {
-    expect(read('components/finance/reports/ReportFilters.vue')).toContain('finance-report-budget')
-    expect(read('components/finance/reports/ReportView.vue')).toContain('financeReports.pickBudget')
-  })
-
-  it('draws no hand-made table, skeleton, dialog or physical-direction class', () => {
-    for (const file of FILES) {
-      const source = read(file)
-      expect(source, file).not.toMatch(/<UTable\b|<USkeleton\b|<table\b|<UModal\b|v-html/)
-      expect(source, file).not.toMatch(/<style\b/)
-      expect(source, file).not.toMatch(/\b(?:ml|mr|pl|pr|left|right)-\d/)
-      expect(source, file).not.toMatch(/rounded-(md|lg|xl|\[)/)
-    }
-  })
-
-  it('takes every report from the one config table', () => {
-    const view = read('components/finance/reports/ReportView.vue')
-    expect(view).toContain('REPORTS[props.slug]')
-    for (const table of TABLES) expect(view).toContain(`<${table}`)
-  })
-
-})
 
 describe('the finance reports locale', () => {
   const locales = resolve(app, '../i18n/locales')

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { FinanceAssetDetailSchema, FinanceAssetListSchema, FinanceAssetProfileListSchema } from '@liwan/contracts'
 import { financeAssetsPreviewData } from '../../../../e2e/finance-assets-ui-preview-data.mjs'
 
-// The finance assets pages stay on their templates. This is a source guard, not a behaviour test.
+// The finance assets locale keys and the assets preview data. The page template guards live in PAGE_TEMPLATES in tools/ui_policy.py.
 const app = resolve(import.meta.dirname, '../../..')
 const locales = resolve(app, '../i18n/locales')
 const read = (path: string) => readFileSync(resolve(app, path), 'utf8')
@@ -28,47 +28,6 @@ function leafKeys(value: unknown, prefix = ''): string[] {
   return Object.entries(value).flatMap(([key, child]) => leafKeys(child, prefix ? `${prefix}.${key}` : key))
 }
 const locale = (code: string) => JSON.parse(readFileSync(resolve(locales, `${code}/finance-assets.json`), 'utf8')) as Record<string, unknown>
-
-describe('the finance assets pages stay on their templates', () => {
-  it.each([
-    ['pages/finance/assets/index.vue', ['<SharedListPage', 'v-bind="page.header"', '#kpis', '<SharedKpiStrip', 'data-testid="finance-asset-kpis"', '#actions', '<AssetComputeButton']],
-    ['components/finance/assets/useAssetListPage.ts', ['useKpiVisibility', "kind: 'count'", "can('finance.assets.manage')", 'returnTo']],
-    ['components/finance/assets/AssetList.vue', ['<SharedListCard', 'embedded', '<SharedFilterBar', '<SharedDataTable', ' bare', '<SharedRecordNumber', '#mobile-row', '<SharedStatusBadge', '<SharedListFooter', '<SharedPageState', '<SharedEmptyState', '<AssetComputeSection']],
-    ['components/finance/assets/AssetComputeSection.vue', ['<SharedInlineConfirm', '<SharedDateField', '<UAlert']],
-    ['pages/finance/assets/new.vue', ['<SharedCreatePanel', '<SharedForbiddenState', '<SharedKpiStrip', '<AssetList background']],
-    ['components/finance/assets/AssetForm.vue', ['<SharedFormSection panel', '<SharedFormActions', '<SharedUnsavedChanges', '<SharedDateField', '<PartnerPicker', 'color="error" variant="subtle"', ':error=']],
-    ['pages/finance/assets/[id].vue', ['<SharedRecordPage', '#aside', '#actions']],
-    ['components/finance/assets/useAssetRecord.ts', ["kind: 'category'", 'statusTag(', 'readFinanceActions(']],
-    ['components/finance/assets/AssetRecordActions.vue', ['finance-asset-validate', 'finance-asset-edit', '<SharedRowActions']],
-    ['components/finance/assets/AssetRecordBody.vue', ['<AssetForm', '<SharedInlineConfirm', '<FinanceBlockedNotice']],
-    ['components/finance/assets/AssetRecordBody.vue', ['<SharedInlineConfirm', '<UAlert', 'variant="tinted"']],
-    ['components/finance/assets/AssetRecordAside.vue', ['<SharedPropertiesPanel', '<SharedPropertyRow']],
-    ['components/finance/assets/AssetBoardPanel.vue', ['<SharedDataTable', ' bare', '#mobile-row', '<SharedStatusBadge']],
-  ])('%s uses its template', (file, needles) => {
-    const source = read(file)
-    for (const needle of needles) expect(source, needle).toContain(needle)
-  })
-
-  it('draws no hand-made table, skeleton, badge or physical-direction class', () => {
-    for (const file of FILES) {
-      const source = read(file)
-      expect(source, file).not.toMatch(/<UTable\b/)
-      expect(source, file).not.toMatch(/<USkeleton\b/)
-      expect(source, file).not.toMatch(/v-html/)
-      expect(source, file).not.toMatch(/<style\b/)
-      expect(source, file).not.toMatch(/md:hidden/)
-      expect(source, file).not.toMatch(/\b(?:ml|mr|pl|pr|left|right)-\d/)
-      expect(source, file).not.toMatch(/rounded-(md|lg|xl|\[)/)
-      expect(file, file).not.toMatch(/Badge\.vue$/)
-    }
-  })
-
-  it('gates every write control behind its capability', () => {
-    expect(read('components/finance/assets/useAssetCreatePage.ts')).toContain("can('finance.assets.manage')")
-    expect(read('components/finance/assets/useAssetCompute.ts')).toContain("can('finance.assets.manage')")
-    expect(read('components/finance/assets/AssetList.vue')).toContain("can('finance.assets.read')")
-  })
-})
 
 describe('the finance assets locale', () => {
   it('has the same keys in Arabic and English', () => {

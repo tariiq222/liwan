@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { FinanceBudgetDetailSchema, FinanceBudgetListSchema, FinanceBudgetVsActualSchema } from '@liwan/contracts'
 import { financeBudgetsPreviewData } from '../../../../e2e/finance-budgets-ui-preview-data.mjs'
 
-// The finance budgets pages stay on their templates. This is a source guard, not a behaviour test.
+// The finance budgets locale keys and the budgets preview data. The page template guards live in PAGE_TEMPLATES in tools/ui_policy.py.
 const app = resolve(import.meta.dirname, '../../..')
 const locales = resolve(app, '../i18n/locales')
 const read = (path: string) => readFileSync(resolve(app, path), 'utf8')
@@ -28,46 +28,6 @@ function leafKeys(value: unknown, prefix = ''): string[] {
   return Object.entries(value).flatMap(([key, child]) => leafKeys(child, prefix ? `${prefix}.${key}` : key))
 }
 const locale = (code: string) => JSON.parse(readFileSync(resolve(locales, `${code}/finance-budgets.json`), 'utf8')) as Record<string, unknown>
-
-describe('the finance budgets pages stay on their templates', () => {
-  it.each([
-    ['pages/finance/budgets/index.vue', ['<SharedListPage', 'v-bind="page.header"', '#kpis', '<SharedKpiStrip', 'data-testid="finance-budget-kpis"']],
-    ['components/finance/budgets/useBudgetListPage.ts', ['useKpiVisibility', "kind: 'count'", "can('finance.budgets.manage')", 'returnTo']],
-    ['components/finance/budgets/BudgetList.vue', ['<SharedListCard', 'embedded', '<SharedFilterBar', '<SharedDataTable', ' bare', '<SharedRecordNumber', '#mobile-row', '<SharedStatusBadge', '<SharedListFooter', '<SharedPageState', '<SharedEmptyState', "can('finance.budgets.read')"]],
-    ['pages/finance/budgets/new.vue', ['<SharedCreatePanel', '<SharedForbiddenState', '<SharedKpiStrip', '<BudgetList background']],
-    ['components/finance/budgets/BudgetForm.vue', ['<SharedFormSection panel', '<SharedFormActions', '<SharedUnsavedChanges', '<SharedDateField', 'color="error" variant="subtle"', ':error=']],
-    ['pages/finance/budgets/[id].vue', ['<SharedRecordPage', '#aside', '#actions']],
-    ['components/finance/budgets/useBudgetRecord.ts', ["kind: 'category'", "kind: 'schedule'", 'statusTag(', 'readFinanceActions(']],
-    ['components/finance/budgets/BudgetRecordActions.vue', ['<SharedRowActions']],
-    ['components/finance/budgets/BudgetRecordBody.vue', ['<SharedInlineConfirm', '<UAlert', '<BudgetLinesPanel', '<BudgetVsActualPanel']],
-    ['components/finance/budgets/BudgetRecordAside.vue', ['<SharedPropertiesPanel', '<SharedPropertyRow']],
-    ['components/finance/budgets/BudgetLinesPanel.vue', ['<SharedRecordSection', '<SharedDataTable', ' bare', '#mobile-row', '<BudgetLineForm']],
-    ['components/finance/budgets/BudgetLineForm.vue', ['<AccountPicker', 'color="error" variant="subtle"', ':error=']],
-    ['components/finance/budgets/BudgetVsActualPanel.vue', ['<SharedRecordSection', '<BudgetVarianceTable', '#actions', '/finance/reports/budget-vs-actual?budget_id=', '<SharedMetricTile', 'density="compact"', '<SharedPageState']],
-    ['components/finance/budgets/BudgetVarianceTable.vue', ['<SharedDataTable', ' bare', '#mobile-row', '<SharedStatusBadge']],
-  ])('%s uses its template', (file, needles) => {
-    const source = read(file)
-    for (const needle of needles) expect(source, needle).toContain(needle)
-  })
-
-  it('draws no hand-made table, skeleton, badge or physical-direction class', () => {
-    for (const file of FILES) {
-      const source = read(file)
-      expect(source, file).not.toMatch(/<UTable\b/)
-      expect(source, file).not.toMatch(/<USkeleton\b/)
-      expect(source, file).not.toMatch(/v-html/)
-      expect(source, file).not.toMatch(/<style\b/)
-      expect(source, file).not.toMatch(/md:hidden/)
-      expect(source, file).not.toMatch(/\b(?:ml|mr|pl|pr|left|right)-\d/)
-      expect(source, file).not.toMatch(/rounded-(md|lg|xl|\[)/)
-      expect(file, file).not.toMatch(/Badge\.vue$/)
-    }
-  })
-
-  it('gates every write control behind its capability', () => {
-    expect(read('components/finance/budgets/useBudgetCreatePage.ts')).toContain("can('finance.budgets.manage')")
-  })
-})
 
 describe('the finance budgets locale', () => {
   it('has the same keys in Arabic and English', () => {

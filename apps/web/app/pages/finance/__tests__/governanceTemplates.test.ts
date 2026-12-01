@@ -6,7 +6,7 @@ import {
 } from '@liwan/contracts'
 import { financeGovernancePreviewData } from '../../../../e2e/finance-governance-ui-preview-data.mjs'
 
-// The finance governance settings pages stay on their templates. This is a source guard, not a behaviour test.
+// The finance governance locale keys and the governance preview data. The page template guards live in PAGE_TEMPLATES in tools/ui_policy.py.
 const app = resolve(import.meta.dirname, '../../..')
 const locales = resolve(app, '../i18n/locales')
 const read = (path: string) => readFileSync(resolve(app, path), 'utf8')
@@ -33,51 +33,6 @@ function leafKeys(value: unknown, prefix = ''): string[] {
   return Object.entries(value).flatMap(([key, child]) => leafKeys(child, prefix ? `${prefix}.${key}` : key))
 }
 const locale = (code: string) => JSON.parse(readFileSync(resolve(locales, `${code}/finance-governance.json`), 'utf8')) as Record<string, unknown>
-
-describe('the finance governance pages stay on their templates', () => {
-  it.each([
-    ['pages/settings/apps/finance/index.vue', ['<ClosingView', 'id="closing"', "shows('closing')", '<ZatcaView', 'id="zatca"', "shows('zatca')", '<SettingsPreviewCard', '<AuditPreview', "shows('audit')"]],
-    ['components/finance/governance/AuditPreview.vue', ['<SettingsPreviewList', "can('finance.audit.read')"]],
-    ['pages/settings/apps/finance/audit.vue', ['<SharedListPage', "kind: 'count'"]],
-    ['components/finance/governance/ClosingYears.vue', ['<SharedRecordSection', '<SharedDataTable', ' bare', '#mobile-row', '<SharedStatusBadge']],
-    ['components/finance/governance/ClosingPreview.vue', ['variant="action"', '<SharedInlineConfirm', 'color="error" variant="subtle"', '<SharedDataTable', ' bare', '#mobile-row', "can('finance.closing.manage')", "can('finance.setup.manage')"]],
-    ['components/finance/governance/ZatcaBacklog.vue', ['<SharedMetricTile', 'density="compact"']],
-    ['components/finance/governance/ZatcaWorkList.vue', ['<SharedRecordSection', '<SharedDataTable', ' bare', '#mobile-row', '<SharedListFooter', '<SharedPageState', '<SharedEmptyState', "can('finance.zatca.read')"]],
-    ['components/finance/governance/ZatcaJournals.vue', ['<SharedStatusBadge', "can('finance.zatca.manage')"]],
-    ['components/finance/governance/ZatcaOnboardForm.vue', ['inputmode="numeric"', '<SharedInlineConfirm', 'color="error" variant="subtle"', "can('finance.zatca.manage')"]],
-    ['components/finance/governance/AuditList.vue', ['<SharedListCard', 'embedded', '<SharedFilterBar', '<SharedDateField', '<SharedDataTable', ' bare', '#mobile-row', '<SharedListFooter', '<SharedPageState', '<SharedEmptyState', 'useRouteListFilters', "can('finance.audit.read')"]],
-  ])('%s uses its template', (file, needles) => {
-    const source = read(file)
-    for (const needle of needles) expect(source, needle).toContain(needle)
-  })
-
-  it('keeps the close button in view but disabled while something blocks the close, and shows no raw server text under a blocker', () => {
-    const source = read('components/finance/governance/ClosingPreview.vue')
-    expect(source).toContain('confirming || blocked')
-    expect(source).toContain('finance-closing-blocked-hint')
-    expect(source).not.toMatch(/blocker\.message/)
-    expect(source).not.toContain('blockers.value.length === 0')
-  })
-
-  it('shows no KPI strip on a settings page', () => {
-    for (const file of FILES) expect(read(file), file).not.toMatch(/SharedKpiStrip|kpiToggle/)
-  })
-
-  it('draws no hand-made table, skeleton, badge or physical-direction class', () => {
-    for (const file of FILES) {
-      const source = read(file)
-      expect(source, file).not.toMatch(/<UTable\b/)
-      expect(source, file).not.toMatch(/<USkeleton\b/)
-      expect(source, file).not.toMatch(/v-html/)
-      expect(source, file).not.toMatch(/<style\b/)
-      expect(source, file).not.toMatch(/md:hidden/)
-      expect(source, file).not.toMatch(/\b(?:ml|mr|pl|pr|left|right)-\d/)
-      expect(source, file).not.toMatch(/rounded-(md|lg|xl|\[)/)
-      expect(source, file).not.toMatch(/confirm\(/)
-      expect(file, file).not.toMatch(/Badge\.vue$/)
-    }
-  })
-})
 
 describe('the finance governance locale', () => {
   it('has the same keys in Arabic and English', () => {
