@@ -305,11 +305,11 @@ describe('payment return relay', () => {
     const saved = { mode: process.env.LIWAN_TENANCY_MODE, token: process.env.LIWAN_SHARED_PROXY_TOKEN }
     beforeEach(() => { process.env.LIWAN_TENANCY_MODE = 'shared'; process.env.LIWAN_SHARED_PROXY_TOKEN = TOKEN })
     afterEach(() => { for (const [name, value] of [['LIWAN_TENANCY_MODE', saved.mode], ['LIWAN_SHARED_PROXY_TOKEN', saved.token]] as const) { if (value === undefined) delete process.env[name]; else process.env[name] = value } })
-    const publicReturn = (state = 'paid') => {
+    const publicReturn = (state = 'paid', attemptStatus?: string) => {
       const ctx = returnSetup({ cfg: { customerCommercialPublicOrigin: 'https://app.liwan.example', customerCommercialTenantId: '' } })
       vi.stubGlobal('getRequestURL', () => new URL(`https://app.liwan.example/api/commercial/payment-callback?attempt=${ATTEMPT}`))
       vi.stubGlobal('getHeader', (_e: unknown, n: string) => ({ host: 'app.liwan.example', 'x-liwan-proxy-token': TOKEN }[n]))
-      ctx.raw.mockResolvedValue({ status: 200, _data: { order_id: ORDER, payment_state: state, fulfillment_state: 'not_started' } })
+      ctx.raw.mockResolvedValue({ status: 200, _data: { order_id: ORDER, payment_state: state, fulfillment_state: 'not_started', ...(attemptStatus ? { attempt_status: attemptStatus } : {}) } })
       return ctx
     }
     it('signs the lookup for the public tenant, with no tenant host, and lands on the payment-done page', async () => {
@@ -323,10 +323,34 @@ describe('payment return relay', () => {
       expect(verifyServiceRequest({ method: 'POST', path: `/v1/customer/payment-returns/${ATTEMPT}`, body: 'liwan-payment-return:public\n', key: KEY, headers: h, anonymous: true })).toMatchObject({ actor: 'anonymous' })
       expect(tenantRequest).not.toHaveBeenCalled()
     })
-    it.each([['refunded', '/payment-done?result=failed'], ['awaiting_payment', '/payment-done']])('lands a %s order on %s', async (state, location) => {
-      const { headers } = publicReturn(state)
+    it.each([
+      ['paid', 'succeeded', '/payment-done?result=paid'],
+      ['paid', 'canceled', '/payment-done?result=paid'],
+      ['not_required', undefined, '/payment-done?result=paid'],
+      ['refund_pending', 'succeeded', '/payment-done?result=failed'],
+      ['refunded', undefined, '/payment-done?result=failed'],
+      ['awaiting_payment', 'failed', '/payment-done?result=failed'],
+      ['awaiting_payment', 'canceled', '/payment-done?result=failed'],
+      ['awaiting_payment', 'pending', '/payment-done'],
+      ['awaiting_payment', 'redirected', '/payment-done'],
+      ['awaiting_payment', 'created', '/payment-done'],
+      ['awaiting_payment', 'unknown', '/payment-done'],
+      ['awaiting_payment', undefined, '/payment-done'],
+    ])('lands a %s order (attempt=%s) on %s', async (state, attemptStatus, location) => {
+      const { headers } = publicReturn(state, attemptStatus)
       await relayPaymentReturn({} as never)
       expect(headers.location).toBe(location)
+    })
+    it('classifies prospectLanding directly for paid, refunded, terminal failed/canceled and pending attempts', () => {
+      expect(prospectLanding({ orderId: ORDER, paymentState: 'paid', attemptStatus: 'canceled' })).toBe('/payment-done?result=paid')
+      expect(prospectLanding({ orderId: ORDER, paymentState: 'not_required' })).toBe('/payment-done?result=paid')
+      expect(prospectLanding({ orderId: ORDER, paymentState: 'refund_pending' })).toBe('/payment-done?result=failed')
+      expect(prospectLanding({ orderId: ORDER, paymentState: 'refunded' })).toBe('/payment-done?result=failed')
+      expect(prospectLanding({ orderId: ORDER, paymentState: 'awaiting_payment', attemptStatus: 'failed' })).toBe('/payment-done?result=failed')
+      expect(prospectLanding({ orderId: ORDER, paymentState: 'awaiting_payment', attemptStatus: 'canceled' })).toBe('/payment-done?result=failed')
+      expect(prospectLanding({ orderId: ORDER, paymentState: 'awaiting_payment', attemptStatus: 'pending' })).toBe('/payment-done')
+      expect(prospectLanding({ orderId: ORDER, paymentState: 'awaiting_payment' })).toBe('/payment-done')
+      expect(prospectLanding(null)).toBe('/payment-done')
     })
     it('never claims a payment it could not verify, and answers a provider POST with 204', async () => {
       const failed = publicReturn(); failed.raw.mockRejectedValue(Object.assign(new Error('down'), { statusCode: 503 }))

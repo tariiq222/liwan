@@ -2,7 +2,8 @@
 import type { FormError } from '@nuxt/ui'
 import { LoginChannelsSchema, LoginStepSchema, LoginVerifyResultSchema, type LoginChannel, type LoginChannels, type LoginCodeSent } from '@liwan/contracts'
 import LoginCodeStep from '@/components/auth/LoginCodeStep.vue'
-import { errorCode, errorKey, errorSeconds, offeredChannels, preferredChannel } from '~/components/auth/loginFlow'
+import { errorCode, errorKey, errorSeconds, errorStatus, offeredChannels, preferredChannel } from '~/components/auth/loginFlow'
+import { findWorkspaceUrl } from '~/components/auth/workspaceHost'
 import { postLoginPath } from '~/utils/accessPolicy'
 
 definePageMeta({ layout: false, access: 'guest' })
@@ -11,6 +12,10 @@ const { t } = useI18n()
 const { branding } = useBranding()
 const productName = computed(() => branding.value?.name ?? t('app.productName'))
 const route = useRoute()
+const runtimeConfig = useRuntimeConfig()
+const requestUrl = useRequestURL()
+const isSaasMode = computed(() => String(runtimeConfig.public.customerCommercialEnabled) === 'true')
+const findWorkspaceHref = computed(() => findWorkspaceUrl(requestUrl))
 const { me, refresh } = useMe()
 
 // ?login= only prefills the username (the invitation page links here); it is never trusted beyond that.
@@ -23,7 +28,10 @@ const channels = ref<LoginChannels | null>(null)
 const channel = ref<LoginChannel | null>(null)
 const sent = ref<LoginCodeSent | null>(null)
 const wait = ref<{ seconds: number } | null>(null)
+const fallbackTitle = computed(() => (step.value === 'password' ? t('auth.signInTitle') : t('auth.codeTitle')))
 const headerHint = computed(() => (step.value === 'password' ? t('auth.signInToContinue') : t('auth.codeTitle')))
+
+useHead(() => ({ title: `${branding.value?.name ?? fallbackTitle.value} — ${productName.value}` }))
 
 // Guards the submit button until the client has hydrated: submitting before hydration falls through to a
 // native, unhandled form POST. See useHydrated() for why. The inputs stay enabled so a password manager can
@@ -55,6 +63,15 @@ function validate(value: Partial<typeof state>): FormError[] {
 function showError(error: unknown, fallback = 'auth.loginFailed') {
   const code = errorCode(error)
   if (code === 'no_pending_login') return backToPassword(t(errorKey(code)))
+  const status = errorStatus(error)
+  if (!code && status === 429) {
+    errorMessage.value = t('auth.rateLimited')
+    return
+  }
+  if (!code && (status === 502 || status === 503 || status === 504)) {
+    errorMessage.value = t('auth.serviceUnavailable')
+    return
+  }
   errorMessage.value = t(errorKey(code, fallback))
 }
 
@@ -87,6 +104,7 @@ function backToPassword(message: string | null = null) {
 }
 
 async function submit() {
+  if (!hydrated.value || pending.value) return
   pending.value = true
   errorMessage.value = null
   try {
@@ -124,22 +142,9 @@ async function rememberedDevice(): Promise<unknown | null> {
   } catch { return null }
 }
 
-// Ask where the code should go. An account with no usable channel is told so instead of being offered a send
-// that cannot happen.
-async function openCodeStep() {
-  const answer = LoginChannelsSchema.parse(await $fetch('/api/auth/channels'))
-  const first = preferredChannel(offeredChannels(answer))
-  if (!first) return backToPassword(t('auth.channelUnavailable'))
-  channels.value = answer
-  channel.value = first
-  sent.value = null
-  wait.value = null
-  step.value = 'code'
-}
-
-async function sendCode() {
+/** Request a verification code on the currently selected channel. */
+async function requestCode() {
   if (!channel.value) return
-  pending.value = true
   errorMessage.value = null
   try {
     sent.value = await $fetch<LoginCodeSent>('/api/auth/code', { method: 'POST', body: { channel: channel.value } })
@@ -150,6 +155,29 @@ async function sendCode() {
     const cooldown = errorCode(error) === 'resend_cooldown' ? errorSeconds(error) : 0
     if (cooldown) wait.value = { seconds: cooldown }
     else showError(error, 'errors.generic')
+  }
+}
+
+// Ask where the code should go. An account with no usable channel is told so instead of being offered a send
+// that cannot happen. When only one channel is usable, send the code immediately so the visitor does not tap an extra step.
+async function openCodeStep() {
+  const answer = LoginChannelsSchema.parse(await $fetch('/api/auth/channels'))
+  const offered = offeredChannels(answer)
+  const first = preferredChannel(offered)
+  if (!first) return backToPassword(t('auth.noChannelsAvailable'))
+  channels.value = answer
+  channel.value = first
+  sent.value = null
+  wait.value = null
+  step.value = 'code'
+  if (offered.length === 1) await requestCode()
+}
+
+async function sendCode() {
+  if (!channel.value || pending.value) return
+  pending.value = true
+  try {
+    await requestCode()
   } finally {
     pending.value = false
   }
@@ -164,6 +192,7 @@ function chooseChannel(next: LoginChannel) {
 }
 
 async function verify(payload: { code: string; remember: boolean }) {
+  if (pending.value) return
   pending.value = true
   errorMessage.value = null
   try {
@@ -186,22 +215,50 @@ async function verify(payload: { code: string; remember: boolean }) {
       <SharedBrandWordmark size="xl" inverted animated data-testid="login-brand" />
     </template>
     <template #header>
-      <div class="flex flex-col items-center text-center">
-        <img v-if="branding?.logo_url" :src="branding.logo_url" :alt="branding.name" class="mb-4 h-14 w-auto max-w-full object-contain" >
-        <h1 class="text-2xl font-semibold text-highlighted" :class="{ 'sr-only': !branding?.name }">{{ productName }}</h1>
-        <p class="text-sm text-muted">{{ headerHint }}</p>
+      <div class="flex flex-col items-center gap-2 text-center">
+        <div class="flex w-full justify-end">
+          <AuthLocaleToggle />
+        </div>
+        <img v-if="branding?.logo_url" :src="branding.logo_url" :alt="branding.name" class="mb-2 h-14 w-auto max-w-full object-contain">
+        <h1 class="font-display text-2xl font-bold text-highlighted" :class="{ 'sr-only': !branding?.name }">{{ productName }}</h1>
+        <p v-if="!branding?.name" class="font-display text-2xl font-bold text-highlighted">{{ fallbackTitle }}</p>
+        <p v-if="branding?.name || step === 'password'" class="text-sm text-muted">{{ headerHint }}</p>
       </div>
     </template>
     <UForm v-if="step === 'password'" novalidate :state="state" :validate="validate" class="liwan-form" @submit="submit">
       <UFormField :label="$t('auth.username')" name="login" required>
-        <UInput id="login" v-model="state.login" autocomplete="username" dir="ltr" class="w-full text-start" />
+        <UInput
+          id="login"
+          v-model="state.login"
+          inputmode="email"
+          autocomplete="username"
+          :placeholder="$t('auth.usernamePlaceholder')"
+          dir="ltr"
+          class="w-full text-start"
+          :disabled="pending"
+        />
       </UFormField>
       <UFormField :label="$t('auth.password')" name="password" required>
-        <UInput id="password" v-model="state.password" type="password" autocomplete="current-password" dir="ltr" class="w-full" />
+        <AuthPasswordInput
+          id="password"
+          v-model="state.password"
+          autocomplete="current-password"
+          :disabled="pending"
+        />
       </UFormField>
       <UAlert v-if="errorMessage" role="alert" color="error" variant="subtle" :title="errorMessage" />
       <UButton type="submit" size="lg" class="w-full justify-center" :disabled="!hydrated" :loading="pending" :label="$t('auth.signIn')" />
       <UButton to="/forgot-password" color="neutral" variant="link" class="justify-center" :label="$t('auth.forgotPassword')" />
+      <UButton
+        v-if="isSaasMode"
+        :to="findWorkspaceHref"
+        :external="findWorkspaceHref.startsWith('http')"
+        color="neutral"
+        variant="link"
+        class="justify-center"
+        :label="$t('auth.wrongWorkspace')"
+        data-testid="login-find-workspace"
+      />
     </UForm>
     <LoginCodeStep
       v-else-if="channels" :channels="channels" :channel="channel" :sent="sent" :wait="wait" :pending="pending"

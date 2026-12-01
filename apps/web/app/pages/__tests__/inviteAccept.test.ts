@@ -13,8 +13,9 @@ describe('invite accept page', () => {
     expect(page).not.toContain('<main')
     expect(page).toContain('window.location.hash')
     expect(page).toContain('history.replaceState')
+    expect(page).toContain('sessionStorage')
     expect(page).not.toContain('route.query.token')
-    expect(page).toContain('MIN_LENGTH = 12')
+    expect(page).toContain('MIN_PASSWORD_LENGTH')
     expect(page.match(/<UFormField/g)?.length).toBe(2)
     expect(page).toContain('useHydrated')
     expect(page).toContain("access: 'public'")
@@ -38,13 +39,13 @@ describe('invite accept page', () => {
   })
   it('checks the link before showing the form and falls back to the form when the check is unavailable', () => {
     expect(page).toContain("'/api/invitations/check'")
-    expect(page).toContain("state.value = res?.usable === true ? 'form' : 'invalid'")
+    expect(page).toContain("if (res?.usable === true)")
     expect(page).toMatch(/catch \{\s*state\.value = 'form'/)
     expect(page).toContain("v-if=\"state === 'checking'\"")
     expect(page).toMatch(/<form v-else-if="state === 'form'"/)
   })
-  it('offers sign-in and forgot-password when the link cannot be used, and no new-invitation form', () => {
-    expect(page).toContain("ref<'checking' | 'form' | 'invalid' | 'accountUnavailable' | 'success'>(token.value ? 'checking' : 'invalid')")
+  it('offers sign-in and forgot-password when the link cannot be used, and starts in checking for SSR safety', () => {
+    expect(page).toContain("ref<'checking' | 'form' | 'invalid' | 'accountUnavailable' | 'success'>('checking')")
     expect(page).toContain("state === 'invalid'")
     expect(page).not.toContain("'/api/invitations/reissue'")
     expect(page).not.toContain('invite.resend')

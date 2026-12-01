@@ -20,10 +20,26 @@ export const ERROR_KEYS: Record<DoubleStepErrorCode, string> = {
   login_refused: 'auth.loginRefused',
 }
 
+const TRANSPORT_ERROR_KEYS: Record<string, string> = {
+  rate_limited: 'auth.rateLimited',
+  unavailable: 'auth.serviceUnavailable',
+  tenant_upstream_unavailable: 'auth.serviceUnavailable',
+}
+
 /** The key of a refusal: the code's own sentence, else the caller's fallback (the generic sign-in failure by default). */
 export function errorKey(code: string | null | undefined, fallback = 'auth.loginFailed'): string {
   const known = code && (DOUBLE_STEP_ERROR_CODES as readonly string[]).includes(code) ? code as DoubleStepErrorCode : null
-  return known ? ERROR_KEYS[known] : fallback
+  if (known) return ERROR_KEYS[known]
+  if (code && Object.hasOwn(TRANSPORT_ERROR_KEYS, code)) return TRANSPORT_ERROR_KEYS[code]!
+  return fallback
+}
+
+/** The HTTP status a Nitro/ofetch error carries, or 0 when none is present. */
+export function errorStatus(error: unknown): number {
+  const record = error as { statusCode?: unknown; status?: unknown; response?: { status?: unknown } } | null | undefined
+  const raw = record?.statusCode ?? record?.status ?? record?.response?.status
+  const status = typeof raw === 'number' ? raw : Number(raw)
+  return Number.isFinite(status) && status > 0 ? status : 0
 }
 
 /** The machine code a Nitro refusal carries: `{ statusCode, data: { code } }` (an upstream body may nest it once). */

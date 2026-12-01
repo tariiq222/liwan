@@ -332,7 +332,7 @@ d('admin invitations', () => {
       expect(set).toHaveLength(0)
       expect((await pool.query('SELECT consumed_at FROM admin_invitations')).rows[0].consumed_at).toBeNull()
       const ok = await accept(h.token, setPassword)
-      expect(ok.status).toBe(200); expect(ok.data).toEqual({ ok: true })
+      expect(ok.status).toBe(200); expect(ok.data).toEqual({ ok: true, login: 'admin@x.test' })
       expect(set).toHaveLength(1)
     })
     it('over HTTP the accept must carry the signed workspace header: another workspace, unsigned or malformed is 400, the right one succeeds', async () => {
@@ -354,7 +354,9 @@ d('admin invitations', () => {
         expect((await post({ 'x-liwan-tenant': tenant })).status).toBe(400)
         expect((await post(signed('Not A Tenant'))).status).toBe(400)
         // The address is part of the signed body: a signature over another address, or none at all, is the same generic 400.
-        expect((await post(signed(tenant, '203.0.113.9'))).status).toBe(200)
+        const accepted = await post(signed(tenant, '203.0.113.9'))
+        expect(accepted.status).toBe(200)
+        expect(await accepted.json()).toEqual({ ok: true, login: 'admin@x.test' })
         expect((await post({ 'x-liwan-tenant': tenant, ...signServiceRequest({ method: 'POST', path: ACCEPT_PATH, body: `liwan-invitation-accept:${tenant}\n`, actor: 'anonymous', anonymous: true, issuer: 'i', key }) })).status).toBe(400)
         expect(effectSet).toHaveLength(1)
         expect((await post(signed(tenant))).status).toBe(400)

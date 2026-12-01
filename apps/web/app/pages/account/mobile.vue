@@ -19,13 +19,16 @@ const requestCode = useRequestMobileCode()
 const verifyCode = useVerifyMobileCode()
 const signOutOfSession = useSignOut()
 const required = computed(() => me.value?.mobile_required === true)
+const pageTitle = computed(() => (required.value ? t('accountLink.mobileStep.title') : t('accountLink.mobileStep.titleChange')))
 const step = ref<'number' | 'code'>('number')
 const mobile = ref(me.value?.mobile ?? '')
+const mobileTouched = ref(false)
+const mobileSubmitted = ref(false)
 const code = ref('')
 const pending = ref(false)
 const refusal = ref<'mobileInvalid' | 'mobileTaken' | null>(null)
 const sendRefusal = ref<'cooldown' | 'sendLimitReached' | 'dailySendCap' | 'channelUnavailable' | null>(null)
-const codeRefusal = ref<'invalidCode' | null>(null)
+const codeRefusal = ref<'invalidCode' | 'codeFormat' | null>(null)
 const failed = ref(false)
 const signOutFailed = ref(false)
 const resendIn = ref(0)
@@ -35,15 +38,18 @@ let ticker: ReturnType<typeof setInterval> | undefined
 // The window the button counts down after an accepted send; a refusal names its own wait instead.
 const RESEND_SECONDS = 60
 
+useHead(() => ({ title: `${pageTitle.value} — ${t('app.productName')}` }))
+
 const mobileValue = computed(() => normalizeMobileInput(mobile.value))
 const mobileOk = computed(() => MobileSchema.safeParse(mobileValue.value).success)
-const mobileError = computed(() => refusal.value ?? (mobile.value.trim() && !mobileOk.value ? 'mobileInvalid' : null))
+const mobileError = computed(() => refusal.value ?? ((mobileTouched.value || mobileSubmitted.value) && !mobileOk.value ? 'mobileInvalid' : null))
 // Arabic-Indic digits from a phone keyboard are codes too: the shared normalizer is what the sign-in step trusts.
 const codeDigits = computed(() => normalizeCode(code.value))
 // A cooldown answer holds the send button for the seconds the server named, on whichever step it came from.
 const sendWaiting = computed(() => resendIn.value > 0)
-const canSend = computed(() => mobileOk.value && !pending.value && !sendWaiting.value && hydrated.value)
-const canVerify = computed(() => codeDigits.value !== null && !pending.value && hydrated.value)
+
+watch(mobile, () => { refusal.value = null })
+watch(code, () => { codeRefusal.value = null })
 
 /** The sentence of a refused send: the cooldown's own countdown, else the refusal's own text. */
 const sendRefusalText = computed(() => (sendRefusal.value === 'cooldown'
@@ -75,7 +81,8 @@ function waitOf(error: unknown): number {
 }
 
 async function send() {
-  if (!canSend.value) return
+  mobileSubmitted.value = true
+  if (!hydrated.value || pending.value || sendWaiting.value || !mobileOk.value) return
   pending.value = true
   refusal.value = null
   sendRefusal.value = null
@@ -104,7 +111,11 @@ async function send() {
 }
 
 async function verify() {
-  if (!canVerify.value || !codeDigits.value) return
+  if (!hydrated.value || pending.value) return
+  if (!codeDigits.value) {
+    codeRefusal.value = 'codeFormat'
+    return
+  }
   pending.value = true
   codeRefusal.value = null
   failed.value = false
@@ -140,28 +151,54 @@ async function signOut() {
 </script>
 
 <template>
-  <SharedStandalonePage :title="required ? t('accountLink.mobileStep.title') : t('accountLink.mobileStep.titleChange')">
+  <SharedStandalonePage>
+    <template #header>
+      <div class="flex flex-col items-center gap-2 text-center">
+        <div class="flex w-full items-center justify-between gap-2">
+          <SharedBrandWordmark size="md" />
+          <AuthLocaleToggle />
+        </div>
+        <h1 class="font-display text-2xl font-bold text-highlighted">{{ pageTitle }}</h1>
+      </div>
+    </template>
+
     <form v-if="step === 'number'" class="liwan-form" novalidate @submit.prevent="send">
       <p class="-mt-2 text-center text-sm text-muted">{{ t('accountLink.mobileStep.subtitle') }}</p>
       <UFormField :label="t('accountLink.mobileLabel')" name="mobile" :help="t('accountLink.mobileHint')" :error="mobileError ? t(`accountLink.${mobileError}`) : undefined" required>
-        <UInput id="mobile" v-model="mobile" type="tel" inputmode="tel" autocomplete="tel" placeholder="+966 5X XXX XXXX" dir="ltr" class="w-full text-start" :disabled="!hydrated" />
+        <UInput
+          id="mobile"
+          v-model="mobile"
+          type="tel"
+          inputmode="tel"
+          autocomplete="tel"
+          placeholder="+966 5X XXX XXXX"
+          dir="ltr"
+          class="w-full text-start"
+          :disabled="pending"
+          @blur="mobileTouched = true"
+        />
       </UFormField>
       <UAlert v-if="failed" role="alert" color="warning" variant="subtle" icon="i-lucide-cloud-off" :title="t('accountLink.unavailableTitle')" :description="t('accountLink.unavailableBody')" />
       <UAlert v-else-if="sendRefusal" role="alert" color="warning" variant="subtle" icon="i-lucide-clock" :title="sendRefusalText" />
-      <UButton type="submit" size="lg" class="w-full justify-center" :disabled="!canSend" :loading="pending" :label="t('accountLink.mobileStep.sendCode')" />
+      <UButton type="submit" size="lg" class="w-full justify-center" :disabled="!hydrated || pending || sendWaiting" :loading="pending" :label="t('accountLink.mobileStep.sendCode')" />
       <UButton v-if="required" type="button" color="neutral" variant="link" class="justify-center" :disabled="!hydrated" :label="t('accountLink.mobileStep.signOut')" @click="signOut" />
       <UButton v-else to="/account/settings" color="neutral" variant="link" class="justify-center" :label="t('accountLink.mobileStep.back')" />
       <UAlert v-if="signOutFailed" role="alert" color="error" variant="subtle" :title="t('accountLink.mobileStep.signOutFailed')" />
     </form>
+
     <form v-else class="liwan-form" novalidate @submit.prevent="verify">
-      <p class="-mt-2 text-center text-sm text-muted">{{ t('accountLink.mobileStep.codeSubtitle', { mobile: mobileValue }) }}</p>
+      <p class="-mt-2 text-center text-sm text-muted">
+        <i18n-t keypath="accountLink.mobileStep.codeSubtitle" tag="span">
+          <template #mobile><bdi dir="ltr" class="font-medium text-highlighted">{{ mobileValue }}</bdi></template>
+        </i18n-t>
+      </p>
       <UFormField :label="t('accountLink.mobileStep.codeLabel')" name="code" :error="codeRefusal ? t(`accountLink.mobileStep.${codeRefusal}`) : undefined" required>
-        <UInput id="mobile-code" v-model="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" dir="ltr" class="w-full text-center tracking-widest" :disabled="!hydrated" />
+        <UInput id="mobile-code" v-model="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" dir="ltr" class="w-full text-center tracking-widest" :disabled="pending" />
       </UFormField>
       <p class="text-center text-sm text-muted">{{ t('accountLink.mobileStep.codeValidity') }}</p>
       <UAlert v-if="failed" role="alert" color="warning" variant="subtle" icon="i-lucide-cloud-off" :title="t('accountLink.unavailableTitle')" :description="t('accountLink.unavailableBody')" />
       <UAlert v-else-if="sendRefusal && sendRefusal !== 'cooldown'" role="alert" color="warning" variant="subtle" icon="i-lucide-clock" :title="sendRefusalText" />
-      <UButton type="submit" size="lg" class="w-full justify-center" :disabled="!canVerify" :loading="pending" :label="t('accountLink.mobileStep.verify')" />
+      <UButton type="submit" size="lg" class="w-full justify-center" :disabled="!hydrated || pending" :loading="pending" :label="t('accountLink.mobileStep.verify')" />
       <UButton type="button" color="neutral" variant="outline" class="w-full justify-center" :disabled="resendIn > 0 || pending || !hydrated" :label="resendIn > 0 ? t('accountLink.mobileStep.resendIn', { seconds: resendIn }) : t('accountLink.mobileStep.resend')" @click="send" />
       <UButton type="button" color="neutral" variant="link" class="justify-center" :disabled="!hydrated" :label="t('accountLink.mobileStep.changeNumber')" @click="backToNumber" />
     </form>

@@ -37,6 +37,24 @@ const { seconds, waiting, start } = useResendWait()
 
 // Each answer restarts the wait the server asked for; the countdown is that deadline, never a local guess.
 watch(() => props.wait, next => start(next?.seconds ?? 0), { immediate: true })
+watch(code, () => { fieldError.value = null })
+
+function focusCodeInput() {
+  if (typeof document === 'undefined') return
+  document.getElementById('login-code')?.focus()
+}
+
+watch(() => props.sent, async (next) => {
+  if (!next) return
+  await nextTick()
+  focusCodeInput()
+}, { flush: 'post' })
+
+onMounted(async () => {
+  if (!props.sent) return
+  await nextTick()
+  focusCodeInput()
+})
 
 function choose(next: string) {
   const option = next as LoginChannel
@@ -46,7 +64,8 @@ function choose(next: string) {
 }
 
 function submit() {
-  const digits = normalizeCode(code.value)
+  if (!hydrated.value || props.pending) return
+  const digits = isCompleteCode(code.value) ? normalizeCode(code.value) : null
   fieldError.value = digits ? null : t(code.value.trim() ? 'auth.codeFormat' : 'auth.codeRequired')
   if (digits) emit('verify', { code: digits, remember: remember.value })
 }
@@ -56,8 +75,9 @@ function submit() {
   <div class="grid gap-4">
     <UAlert v-if="props.error" role="alert" color="error" variant="subtle" :title="props.error" />
 
-    <div class="grid gap-2">
+    <div v-if="offered.length > 1 || smsUnavailable(props.channels)" class="grid gap-2">
       <SharedSegmentedControl
+        v-if="offered.length > 1"
         :model-value="props.channel ?? undefined" :items="channelItems" :label="t('auth.channelTitle')"
         :disabled="props.pending" @update:model-value="choose"
       />
@@ -66,7 +86,9 @@ function submit() {
 
     <template v-if="props.sent">
       <p class="text-sm text-muted" data-testid="login-destination">
-        {{ t(props.sent.channel === 'sms' ? 'auth.codeSentToSms' : 'auth.codeSentToEmail', { destination: props.sent.destination }) }}
+        <i18n-t :keypath="props.sent.channel === 'sms' ? 'auth.codeSentToSms' : 'auth.codeSentToEmail'" tag="span">
+          <template #destination><bdi dir="ltr" class="font-medium text-highlighted">{{ props.sent.destination }}</bdi></template>
+        </i18n-t>
       </p>
       <UForm :state="{ code }" class="liwan-form" novalidate @submit="submit">
         <UFormField
@@ -74,7 +96,7 @@ function submit() {
           :hint="t('auth.codeHint')"
         >
           <UInput
-            id="login-code" v-model="code" inputmode="numeric" autocomplete="one-time-code" dir="ltr"
+            id="login-code" v-model="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" dir="ltr"
             class="w-full text-start" data-testid="login-code" :disabled="!hydrated || props.pending"
           />
           <template #error><span v-if="fieldError" role="alert">{{ fieldError }}</span></template>
@@ -86,7 +108,7 @@ function submit() {
         <p class="text-xs text-muted">{{ t('auth.verifyHint') }}</p>
         <UButton
           type="submit" size="lg" class="w-full justify-center" :label="t('auth.verify')"
-          :disabled="!hydrated || props.pending || !isCompleteCode(code)" :loading="props.pending"
+          :disabled="!hydrated || props.pending" :loading="props.pending"
         />
       </UForm>
     </template>
@@ -96,15 +118,17 @@ function submit() {
       v-if="props.sent || waiting" class="text-sm text-muted tabular-nums" role="status" aria-live="polite"
       aria-atomic="true" data-testid="login-resend-wait"
     >
-      {{ waiting ? t('auth.resendIn', { seconds }) : t('auth.resendReady') }}
+      {{ waiting ? t('auth.resendIn', { seconds }, seconds) : t('auth.resendReady') }}
     </p>
 
     <UButton
-      type="button" :color="props.sent ? 'neutral' : 'primary'" :variant="props.sent ? 'outline' : 'solid'"
+      type="button" size="lg" class="w-full justify-center"
+      :color="props.sent ? 'neutral' : 'primary'" :variant="props.sent ? 'outline' : 'solid'"
       :label="props.sent ? t('auth.resendCode') : t('auth.sendCode')"
-      :disabled="!hydrated || props.pending || !props.channel || waiting" data-testid="login-send"
+      :disabled="!hydrated || props.pending || !props.channel || waiting" :loading="props.pending"
+      data-testid="login-send"
       @click="emit('send')"
     />
-    <UButton type="button" color="neutral" variant="link" :label="t('auth.useAnotherAccount')" :disabled="!hydrated || props.pending" data-testid="login-another" @click="emit('another')" />
+    <UButton type="button" size="lg" color="neutral" variant="link" class="w-full justify-center" :label="t('auth.useAnotherAccount')" :disabled="!hydrated || props.pending" data-testid="login-another" @click="emit('another')" />
   </div>
 </template>

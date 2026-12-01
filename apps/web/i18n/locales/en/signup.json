@@ -12,18 +12,25 @@
       "failed": "We could not prepare the workspace",
       "ready": "Your workspace is ready"
     },
-    "trial": "Try Liwan free for {days} days. No payment card required.",
+    "trial": "Try Liwan free for {days} day. No payment card required. | Try Liwan free for {days} days. No payment card required.",
     "companyName": "Company name",
     "adminName": "Administrator’s full name",
     "email": "Work email",
+    "emailPlaceholder": "name{'@'}company.com",
     "mobile": "Saudi mobile number",
+    "mobileHelp": "Enter a Saudi mobile number, such as 0500000000 or +966500000000.",
     "acceptTerms": "I accept the {terms} and the {privacy}",
     "termsLink": "Terms of Service",
     "privacyLink": "Privacy Policy",
     "verify": "Verify code",
     "resend": "Resend code",
-    "resendIn": "Resend in {seconds} s",
+    "resendIn": "Resend in {seconds} second | Resend in {seconds} seconds",
     "editDetails": "Change registration details",
+    "editDetailsConfirmTitle": "Change registration details?",
+    "editDetailsConfirmBody": "Going back to edit your details clears the codes you already verified, and you will need to verify again.",
+    "editDetailsConfirmAction": "Yes, edit details",
+    "alreadyHaveWorkspace": "Already have a workspace? Find your workspace",
+    "retryHumanCheck": "Retry security check",
     "trialStarts": "Your trial starts the first time you sign in to the workspace.",
     "findLater": "Find my workspace",
     "errors": {
@@ -55,7 +62,11 @@
       "includedApps": "Included in the plan",
       "basePrice": "Base plan price: {price} per month after the trial",
       "month": "{price} per month after the trial",
-      "base": "The free workspace includes {users} users, {storage} GB of storage and {branches} extra branches.",
+      "base": "The free workspace includes {users}, {storage}, and {branches}.",
+      "baseUsers": "{count} user | {count} users",
+      "baseStorage": "{count} GB of storage",
+      "baseBranches": "{count} extra branch | {count} extra branches",
+      "selectAtLeastOne": "Select at least one app to continue.",
       "after": "Your workspace and data stay available after the trial. Paid apps start when you choose to subscribe and pay.",
       "total": "Today {today} · If you subscribe after the trial {monthly} per month",
       "vatNote": "Includes {rate}% VAT ({tax})",
@@ -68,7 +79,7 @@
           "description": "Create and track sales opportunities from first contact to close."
         },
         "inbox": {
-          "description": "Receive and reply to customer messages from one inbox."
+          "description": "Receive and reply to customer messages in one place."
         },
         "projects": {
           "description": "Plan projects and track tasks and deadlines with your team."
@@ -82,13 +93,14 @@
       },
       "limits": {
         "inbox_channels": "Channels: {count}",
-        "inbox_messages_out": "Outgoing messages per month (UTC): {count}",
+        "inbox_messages_out": "Outgoing messages per month: {count}",
         "inbox_campaign_recipients": "Campaign recipients: {count}",
         "projects_max_projects": "Projects: {count}"
       }
     },
     "slug": {
       "label": "Workspace address",
+      "preview": "Your workspace link: {address}",
       "help": "Lowercase letters, digits and hyphens, 3 to 30. It becomes your company sign-in link.",
       "checking": "Checking the address...",
       "available": "The address is available.",
@@ -112,6 +124,7 @@
       "body": "We are preparing your workspace. You will move on to set your password automatically when it is ready.",
       "delayedTitle": "This is slower than usual",
       "delayedBody": "We are still working on it and will move you on automatically. If you close this page, come back later through \"Find my workspace\" and then \"Forgot password\".",
+      "checkStatusNow": "Check status now",
       "failedTitle": "We could not prepare the workspace",
       "failedBody": "The Liwan team has been told and will follow up. You will get an email when it is ready, then sign in through \"Forgot password\".",
       "readyTitle": "Your workspace is ready",
