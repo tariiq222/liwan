@@ -50,13 +50,15 @@ from deploy.release.source import (  # noqa: E402
 EXIT_INCOMPLETE, EXIT_USAGE = 1, 2
 ROOT_UID = 0
 PRIVATE_FILE_MODE = 0o600
-# A3.1: the worker account, the Oracle image's default login that must leave the docker group, and the group itself.
+# A3.1: the two accounts the effect boundary needs (`liwan-shared-worker.service` runs as `liwan-worker` without docker,
+# `liwan-effect@.service` runs the effects as `liwan-effect` with `SupplementaryGroups=docker`), the group that carries the
+# docker access, and the Oracle image's default login that must leave it.
 WORKER_USER = 'liwan-worker'
 WORKER_HOME = '/var/lib/liwan-worker'
 NOLOGIN_SHELL = '/usr/sbin/nologin'
+EFFECT_USER = 'liwan-effect'
 DOCKER_GROUP = 'docker'
 COMMAND_TIMEOUT_SECONDS = 120
-IMAGE_DOCKER_USER = 'ubuntu'
 # A3.3: the fixed parents (the others come from the release config) and their modes.
 ETC_LIWAN = Path('/etc/liwan')
 PUBLIC_DIR_MODE, STATE_DIR_MODE, WORKER_DIR_MODE = 0o755, 0o700, 0o750
@@ -64,7 +66,8 @@ PUBLIC_DIR_MODE, STATE_DIR_MODE, WORKER_DIR_MODE = 0o755, 0o700, 0o750
 # signing environment's proof URL and public key file refuses a release without a valid proof (deploy/release/proof.py).
 PROOF_DIR_MODE, PROOF_KEY_MODE, PROOF_PUBLIC_KEY_MODE = 0o755, 0o600, 0o644
 PROOF_PUBLIC_KEY_SUFFIX = '.pub'
-PROOF_PROBE_MESSAGE = 'liwan'
+# The payload the A4.7a openssl probe signs and verifies: the release's own signer takes a payload, not a bare message.
+PROOF_PROBE_PAYLOAD = {'probe': 'liwan'}
 # A commit no release can serve: its proof must answer 404 with the route's own marker header, proving the transport and
 # the Caddy release-proof route instead of accepting any 404 from a wrong host or an older edge.
 PROOF_PROBE_COMMIT = '0' * 40
@@ -154,6 +157,8 @@ HOST_NETWORK_MARKER = 'openship'
 TICK_MARKER = 'commercial_scheduler_tick'
 HTTP_OK = re.compile(r'^[23]\d\d 0$')
 STATUS_LINE = re.compile(r'^\s*HTTP/\d(?:\.\d)?\s+(\d{3})\b')
+# The first column of a listening row: `LISTEN` from `ss -ltn`, the protocol from busybox `netstat -ltn` (A8.4a).
+LISTENING_ROW = re.compile(r'^(?:LISTEN|tcp6?)$')
 RESTORE_PROXY_PORT = '443'
 FIRST_NUMBER = re.compile(r'\d+')
 POSTGRES_VERSION = re.compile(r'(\d+)\.(\d+)')
@@ -312,6 +317,9 @@ class Host:
             return None
         return entry.pw_uid, entry.pw_gid
 
+    def users_with_primary_groups(self):
+        return [(entry.pw_name, entry.pw_gid) for entry in pwd.getpwall()]
+
     def group(self, name: str):
         try:
             entry = grp.getgrnam(name)
@@ -463,31 +471,70 @@ def docker_members(ctx: Context) -> list[str] | None:
     return None if group is None else group[1]
 
 
+def group_member(ctx: Context, account: str, group_name: str) -> bool:
+    """Effective membership as `id -Gn` reports it: an account whose primary gid is the group's is in it, listed or not.
+
+    A primary `docker` gid grants the same dockerd access as a member-list entry, so the list alone reads a docker-free
+    worker out of an account that has docker. An absent account or group is no member: the caller names it instead.
+    """
+    found, group = ctx.host.user(account), ctx.host.group(group_name)
+    return found is not None and group is not None and (found[1] == group[0] or account in group[1])
+
+
 def check_worker_user(ctx: Context) -> Status:
+    """A3.1: `liwan-worker` runs the worker and is not in `docker`; `liwan-effect` runs the effects and is its only member.
+
+    The worker drives the commercial scheduler and the socket, never the docker API, so docker access is the effect
+    account's alone: a member of `docker` is root-equivalent through dockerd.
+    """
     problems = []
-    if ctx.host.user(WORKER_USER) is None:
-        problems.append(f'account {WORKER_USER} does not exist')
+    accounts = {account: ctx.host.user(account) for account in (WORKER_USER, EFFECT_USER)}
+    for account, found in accounts.items():
+        if found is None:
+            problems.append(f'account {account} does not exist')
+    worker_group = ctx.host.group(WORKER_USER)
+    if worker_group is None:
+        problems.append(f'group {WORKER_USER} does not exist')
+    elif accounts[EFFECT_USER] is not None and accounts[EFFECT_USER][1] != worker_group[0]:
+        problems.append(f'{EFFECT_USER} primary group is not {WORKER_USER}')
     members = docker_members(ctx)
     if members is None:
-        return missing(f'group {DOCKER_GROUP} does not exist: install Docker first')
-    if WORKER_USER not in members:
-        problems.append(f'{WORKER_USER} is not in group {DOCKER_GROUP}')
-    others = [name for name in members if name != WORKER_USER]
+        problems.append(f'group {DOCKER_GROUP} does not exist: install Docker first')
+        return missing('; '.join(problems))
+    if accounts[WORKER_USER] is not None and group_member(ctx, WORKER_USER, DOCKER_GROUP):
+        problems.append(f'{WORKER_USER} is in group {DOCKER_GROUP}: only {EFFECT_USER} may be')
+    if accounts[EFFECT_USER] is not None and not group_member(ctx, EFFECT_USER, DOCKER_GROUP):
+        problems.append(f'{EFFECT_USER} is not in group {DOCKER_GROUP}')
+    docker_gid = ctx.host.group(DOCKER_GROUP)[0]
+    effective = set(members) | {name for name, gid in ctx.host.users_with_primary_groups() if gid == docker_gid}
+    others = sorted(effective - {EFFECT_USER, WORKER_USER})
     if others:
-        problems.append(f'{DOCKER_GROUP} also lists {", ".join(others)}')
+        problems.append(f'{DOCKER_GROUP} also has members {", ".join(others)}')
     return missing('; '.join(problems)) if problems else OK
 
 
 def apply_worker_user(ctx: Context) -> None:
+    """Create the accounts and repair their memberships; foreign members remain for the operator to remove."""
     members = docker_members(ctx)
     if members is None:
         raise ItemError(f'group {DOCKER_GROUP} does not exist: install Docker first')
+    docker_gid = ctx.host.group(DOCKER_GROUP)[0]
+    if ctx.host.group(WORKER_USER) is None:
+        ctx.must(['groupadd', '--system', WORKER_USER])
+    worker_gid = ctx.host.group(WORKER_USER)[0]
     if ctx.host.user(WORKER_USER) is None:
-        ctx.must(['useradd', '--system', '--create-home', '--home-dir', WORKER_HOME, '--shell', NOLOGIN_SHELL, WORKER_USER])
-    if WORKER_USER not in members:
-        ctx.must(['usermod', '-aG', DOCKER_GROUP, WORKER_USER])
-    if IMAGE_DOCKER_USER in members:
-        ctx.must(['gpasswd', '-d', IMAGE_DOCKER_USER, DOCKER_GROUP])
+        ctx.must(['useradd', '--system', '--create-home', '--home-dir', WORKER_HOME, '--shell', NOLOGIN_SHELL,
+                  '--gid', WORKER_USER, WORKER_USER])
+    elif ctx.host.user(WORKER_USER)[1] == docker_gid:
+        ctx.must(['usermod', '-g', WORKER_USER, WORKER_USER])
+    if ctx.host.user(EFFECT_USER) is None:
+        ctx.must(['useradd', '--system', '--no-create-home', '--shell', NOLOGIN_SHELL, '--gid', WORKER_USER, EFFECT_USER])
+    elif ctx.host.user(EFFECT_USER)[1] != worker_gid:
+        ctx.must(['usermod', '-g', WORKER_USER, EFFECT_USER])
+    if WORKER_USER in members:
+        ctx.must(['gpasswd', '-d', WORKER_USER, DOCKER_GROUP])
+    if EFFECT_USER not in members:
+        ctx.must(['usermod', '-aG', DOCKER_GROUP, EFFECT_USER])
 
 
 # --- the release config (A4.4, existence and mode only) --------------------------------------------------------------
@@ -991,17 +1038,47 @@ def proof_pair_missing(ctx: Context) -> str:
             f'{TAG_POLICY_KEY}=explicit releases only with the proof its source environment served')
 
 
+def proof_run(ctx: Context):
+    """The command contract of the release's own ``Runner``: a non-zero exit raises ``CommandFailed`` unless ``check``.
+
+    ``proof`` is handed this rather than ``ctx.host.run`` (which always returns the code) so the probe fails exactly
+    where a release fails, and so the verifier can ask for the code of a failing key with ``check=False``.
+    """
+    def run(argv: list[str], env=None, cwd=None, stdin=None, check: bool = True) -> tuple[int, str]:
+        code, output = ctx.host.run(argv, env=env, cwd=cwd, stdin=stdin)
+        if check and code != 0:
+            raise common.CommandFailed(argv, code)
+        return code, output
+    return run
+
+
 def check_proof_openssl(ctx: Context) -> Status:
-    """A4.7a: this host's openssl signs and verifies Ed25519 (LibreSSL, and an openssl without ``pkeyutl -rawin``, cannot)."""
+    """A4.7a: this host's openssl signs and verifies Ed25519 (LibreSSL, and an openssl without ``pkeyutl -rawin``, cannot).
+
+    The probe generates a throwaway key and then runs the release's own signer and verifier (``deploy/release/proof.py``)
+    on a payload, so it exercises the calls a release makes and a proof check re-runs, never a copy of them of its own
+    making. ``pkeyutl -rawin`` signs a message *file*: handed the message on stdin it fails with "unable to determine file
+    size for oneshot operation" on a host whose real signing works, which is what this item reported as MISSING.
+    """
+    run = proof_run(ctx)
     with ctx.host.scratch_dir() as work:
-        key, public, signature = (str(Path(work, name)) for name in ('probe.key', 'probe.pub', 'probe.signature'))
-        for argv in (['openssl', 'genpkey', '-algorithm', 'ED25519', '-out', key],
-                     ['openssl', 'pkey', '-in', key, '-pubout', '-out', public],
-                     ['openssl', 'pkeyutl', '-sign', '-rawin', '-inkey', key, '-out', signature],
-                     ['openssl', 'pkeyutl', '-verify', '-pubin', '-inkey', public, '-rawin', '-sigfile', signature]):
-            code, _ = ctx.host.run(argv, stdin=PROOF_PROBE_MESSAGE)
-            if code != 0:
-                return missing('openssl cannot sign and verify Ed25519: install OpenSSL 3 (A4.7a)')
+        key, public = (Path(work, name) for name in ('probe.key', 'probe-public.der'))
+        try:
+            run(['openssl', 'genpkey', '-algorithm', 'ED25519', '-out', str(key)])
+            key.chmod(PROOF_KEY_MODE)
+            if proof.public_key_der(key, public, run=run, private=True) is None:
+                return missing('openssl cannot read the probe key it just made: install OpenSSL 3 (A4.7a)')
+            # The probe's own files must satisfy the modes the release applies, whatever the caller's umask is: the
+            # pinned-public-key check refuses a key any other account could write.
+            public.chmod(PROOF_PUBLIC_KEY_MODE)
+            signature = json.loads(proof.sign(PROOF_PROBE_PAYLOAD, key, run=run))['signature']
+            proof.verify(PROOF_PROBE_PAYLOAD, signature, [public], run=run)
+        except proof.ProofError as error:
+            # The reason code only: a proof error's detail can name the scratch file the caller must never see.
+            return missing(f'openssl signed the probe but the proof check refused it ({error.reason}): '
+                           'install OpenSSL 3 (A4.7a)')
+        except (common.CommandFailed, ItemError, OSError, ValueError):
+            return missing('openssl cannot sign and verify Ed25519: install OpenSSL 3 (A4.7a)')
     return OK
 
 
@@ -1484,12 +1561,17 @@ def check_pg_dump(ctx: Context) -> Status:
 
 
 def listeners(output: str) -> list[tuple[str, str]]:
-    """(address, port) of each line of ``ss -ltn``."""
+    """(address, port) of each listening TCP row of ``ss -ltn`` or of the proxy image's busybox ``netstat -ltn``.
+
+    Both tools print the same two columns this reads: the local address fourth, as ``address:port``. They only differ in
+    the first column, which ``ss`` fills with the state ``LISTEN`` and busybox ``netstat`` with the protocol ``tcp``, so
+    the first column is the row test: the headings and any other family are skipped.
+    """
     found = []
-    for line in output.splitlines()[1:]:
+    for line in output.splitlines():
         fields = line.split()
-        if len(fields) >= 4:
-            address, _, port = fields[3].rpartition(':')
+        address, separator, port = fields[3].rpartition(':') if len(fields) >= 4 else ('', '', '')
+        if separator and LISTENING_ROW.match(fields[0]):
             found.append((address, port))
     return found
 
@@ -1535,9 +1617,9 @@ def check_restore_route(ctx: Context) -> Status:
     _, output = ctx.host.run(argv)
     if http_status(output) != '404':
         return missing('the closed restore route did not answer 404')
-    code, output = ctx.host.run(['docker', 'exec', proxy, 'ss', '-ltn'])
+    code, output = ctx.host.run(['docker', 'exec', proxy, 'netstat', '-ltn'])
     if code != 0:
-        return missing('ss -ltn failed inside the proxy container')
+        return missing('netstat -ltn failed inside the proxy container')
     return missing(f'the proxy container listens on :{RESTORE_PROXY_PORT}') \
         if any(port == RESTORE_PROXY_PORT for _, port in listeners(output)) else OK
 
@@ -1570,7 +1652,9 @@ def check_worker_ticks(ctx: Context) -> Status:
 REGISTRY: list[Item] = [
     Item('release-config', check_release_config,
          'write /etc/liwan-release/<environment>.env (A4.4) as root, mode 0600, with the keys of release/README.md "Config"'),
-    Item('worker-user', check_worker_user, f'as root: create {WORKER_USER} and fix the docker group (A3.1)', apply_worker_user),
+    Item('worker-user', check_worker_user,
+         f'as root: create {WORKER_USER} (not in {DOCKER_GROUP}) and {EFFECT_USER} (in {DOCKER_GROUP} only), the effect '
+         'boundary of A3.1', apply_worker_user),
     Item('directories', check_directories, 'create the directories of A3.3 with the stated modes and owners', apply_directories),
     Item('current-checkout', check_checkout,
          f'as root: git clone {REPOSITORY_URL} to {Paths().releases}/<commit> at the bootstrap commit of main '

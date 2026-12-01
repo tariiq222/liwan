@@ -19,6 +19,7 @@ from contextlib import redirect_stderr
 from pathlib import Path
 
 from deploy.telephony.edge import render_edge
+from deploy.test_edge_rate_limit import ACCESS_LOG_CASES, _access_lines
 
 ROOT = Path(__file__).resolve().parents[3]
 SHARED_CADDYFILE = ROOT / 'deploy' / 'stack' / 'Caddyfile'
@@ -83,16 +84,30 @@ def _maintenance_page() -> str:
     return text[start:end]
 
 
-def _probe(snippet: str, cases: list[tuple[str, str, str, int]]) -> list[int]:
+def _access_log() -> str:
+    """The shared access-log snippets, verbatim, in dependency order: the tenant block imports `access_log`, which
+    imports the `access_log_format` its encoder comes from. The probe must define both, as the deployed file does."""
+    text = SHARED_CADDYFILE.read_text(encoding='utf-8')
+    snippets = []
+    for name in ('(access_log_format) {', '(access_log) {'):
+        start = text.index(name)
+        end = text.index('\n}\n', start) + len('\n}\n')
+        snippets.append(text[start:end])
+    return ''.join(snippets)
+
+
+def _probe(snippet: str, cases: list[tuple[str, str, str, int]]) -> tuple[list[int], str]:
     """Serve the shared Caddyfile with this snippet imported, and request each (host, method, path, expected) on loopback.
 
-    The expected status is the caller's to compare; the probe returns only what the request answered, in case order.
+    The expected status is the caller's to compare; the probe returns what the requests answered, in case order, and
+    everything Caddy wrote to its standard error, where the deployed `(access_log)` snippet sends the access log.
 
     The site is the one that ships: `_tenant_site()` copies the tenant block from `deploy/stack/Caddyfile` itself, so
     the deny route under test is the deployed text, not a paraphrase. Only `guarded_site` is a stand-in, because it
     needs the guard container; it answers a plain 200, so the probe shows whether a request reached liwan or was
     decided by the telephony route first. `maintenance_page` is the shared block verbatim, so a forwarded upstream
-    failure keeps Caddy's own 502 instead of becoming the maintenance 503. `http_port` moves the site onto
+    failure keeps Caddy's own 502 instead of becoming the maintenance 503, and `access_log` is the shared block
+    verbatim because the tenant block imports it. `http_port` moves the site onto
     `PROBE_PORT` on container loopback. Everything runs inside the one container (`--network none`), as the other edge
     tests do, so no host port is taken.
     """
@@ -103,7 +118,7 @@ def _probe(snippet: str, cases: list[tuple[str, str, str, int]]) -> list[int]:
         (directory / 'Caddyfile').write_text(
             f'{{\n\tauto_https off\n\tadmin off\n\thttp_port {PROBE_PORT}\n}}\n'
             '(guarded_site) {\n\troute {\n\t\trespond "liwan" 200\n\t}\n}\n'
-            + _maintenance_page() + _tenant_site(), encoding='utf-8')
+            + _maintenance_page() + _access_log() + _tenant_site(), encoding='utf-8')
         script = (
             'set -eu\n'
             f'export DOMAIN={shlex.quote(DOMAIN)}\n'
@@ -122,20 +137,21 @@ def _probe(snippet: str, cases: list[tuple[str, str, str, int]]) -> list[int]:
             script += (f'printf \'%s\\n\' "$(curl -s --path-as-is --max-time 5 --noproxy "*" '
                        f'-o /dev/null -w "%{{http_code}}" -X {shlex.quote(method)} '
                        f'-H {shlex.quote("Host: " + host)} '
-                       f'{shlex.quote(f"http://127.0.0.1:{PROBE_PORT}{path}")})"\n')
+                       f'--request-target {shlex.quote(path)} http://127.0.0.1:{PROBE_PORT}/)"\n')
+        script += "printf 'LIWAN_ACCESS_LOG\\n'\ncat /tmp/caddy.log\n"
         result = _docker(['run', '--rm', '--network', 'none',
                           '-v', f'{directory / "Caddyfile"}:/etc/caddy/Caddyfile:ro',
                           '-v', f'{directory / "etc" / "caddy" / "telephony"}:/etc/caddy/telephony:ro', _caddy_image(),
                           'sh', '-c', script], timeout=600)
         if result.returncode:
             raise AssertionError(f'probe failed: {(result.stdout + result.stderr).strip()[:600]}')
-        answers = []
-        for line in result.stdout.splitlines():
-            if line.isdigit():
-                answers.append(int(line))
-        if len(answers) != len(cases):
-            raise AssertionError(f'probe answered {len(answers)} of {len(cases)} cases: {result.stdout[:400]}')
-        return answers
+        answers, marker, log = result.stdout.partition('LIWAN_ACCESS_LOG\n')
+        if not marker:
+            raise AssertionError(f'probe wrote no access log marker: {result.stdout[:400]}')
+        statuses = [int(line) for line in answers.splitlines() if line.isdigit()]
+        if len(statuses) != len(cases):
+            raise AssertionError(f'probe answered {len(statuses)} of {len(cases)} cases: {result.stdout[:400]}')
+        return statuses, log
 
 
 def _rendered(snapshot: object | None = SNAPSHOT) -> str:
@@ -336,18 +352,37 @@ class TestCaddy(unittest.TestCase):
     def test_the_two_paths_forward_and_every_other_path_answers_404(self):
         # The upstream is a reserved TEST-NET address: a forwarded request answers Caddy's own 502, which is the proof
         # the request was handed to that company's package and not answered locally.
-        answers = _probe(_rendered({'companies': {COMPANY_HOST: SNAPSHOT['companies'][COMPANY_HOST]}}), self.CASES)
+        answers, _ = _probe(_rendered({'companies': {COMPANY_HOST: SNAPSHOT['companies'][COMPANY_HOST]}}),
+                            self.CASES)
         for (host, method, path, expected), status in zip(self.CASES, answers):
             with self.subTest(case=f'{host} {method} {path}'):
                 self.assertEqual(status, expected)
 
+    def test_the_access_log_uses_fixed_labels_on_the_recording_site(self):
+        # Encoded slashes can reach the rendered recording proxy, but the raw target must not get the /pbx label.
+        cases = [(COMPANY_HOST, 'GET', target.format(host=COMPANY_HOST), 502 if target.startswith('/pbx') else 200)
+                 for _, target, _ in ACCESS_LOG_CASES]
+        answers, log = _probe(_rendered({'companies': {COMPANY_HOST: SNAPSHOT['companies'][COMPANY_HOST]}}), cases)
+        lines = _access_lines(log, COMPANY_HOST)
+        self.assertEqual(len(lines), len(cases))
+        for (case, target, uri), (_, _, _, expected), status, line in zip(ACCESS_LOG_CASES, cases, answers, lines):
+            with self.subTest(case=case):
+                record = json.loads(line)
+                self.assertEqual(record['request']['uri'], uri)
+                self.assertNotIn('headers', record['request'])
+                self.assertNotIn('resp_headers', record)
+                if target.startswith('/pbx'):
+                    self.assertEqual(status, expected)
+        self.assertNotIn('TOK', log)
+
     def test_an_unknown_host_answers_the_same_404_as_the_absent_path(self):
-        answers = _probe(_rendered({'companies': {COMPANY_HOST: SNAPSHOT['companies'][COMPANY_HOST]}}), self.UNKNOWN)
+        answers, _ = _probe(_rendered({'companies': {COMPANY_HOST: SNAPSHOT['companies'][COMPANY_HOST]}}),
+                            self.UNKNOWN)
         for (host, method, path, expected), status in zip(self.UNKNOWN, answers):
             with self.subTest(case=f'{host} {method} {path}'):
                 self.assertEqual(status, expected)
         # And it is the same 404 the Caddyfile gives an absent snapshot: no upstream and no local answer differ.
-        absent = _probe('', self.UNKNOWN)
+        absent, _ = _probe('', self.UNKNOWN)
         self.assertEqual(absent, [expected for *_, expected in self.UNKNOWN])
 
 

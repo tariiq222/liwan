@@ -25,6 +25,11 @@ and contracts are in `AGENTS.md`.
   exemption, is in DESIGN.md. Mechanics: register the component path in `STORYBOOK_COMPONENTS`
   (and a page template in `CONTRACT_TEMPLATES`) in `tools/ui_policy.py`; every story cites
   `storyContext(<file:line>|unused)`; `node tools/ui_catalog.mjs` generates the catalog.
+- A rule about what a page, component or composable source must or must not contain (a
+  shared template part, a hand-made table, a dialog tag) is a row of `PAGE_TEMPLATES` in
+  `tools/ui_policy.py`: target, parts it must contain, parts it forbids. It is never a vitest
+  file that reads its own source; the test files under `apps/web/app/pages/**/__tests__/` and
+  the component test folders hold behaviour tests only.
 - Component folders (this file owns the folder conventions): `components/pmo/projects` and
   `components/pmo/tasks` (PMO), `components/personal-tasks`, and one folder per other application.
   Presentational building blocks live in the `packages/ui` layer

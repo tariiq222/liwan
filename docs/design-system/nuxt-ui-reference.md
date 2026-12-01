@@ -42,8 +42,11 @@
   المصدر المقارن إلى المستودع.
 
 الفحص الساكن المحلي هو `python3 -B tools/ui_policy.py`. يراجع الفحص مسارات
-المكونات والتبعيات والاستيرادات والألوان؛ لا يثبت وحده الشكل أو السلوك أو صحة
-Odoo أو API أو النشر. الاختبارات والبناء ومراجعة المتصفح مسؤولية المنسق.
+المكونات والتبعيات والاستيرادات والألوان، وقواعد قوالب الصفحات في `PAGE_TEMPLATES`:
+ما يجب أن يتضمنه وما يُمنع أن يتضمنه كل صفحة أو مكوّن أو composable مذكور من أجزاء
+القوالب المشتركة (تعليق في المصدر ليس تضمينًا). لا يثبت وحده الشكل أو السلوك أو صحة
+Odoo أو API أو النشر؛ السلوك يبقى لاختبارات vitest. الاختبارات والبناء ومراجعة
+المتصفح مسؤولية المنسق.
 
 ## الوصفات
 
@@ -61,6 +64,7 @@ Storybook في `apps/web` يعرض المكونات المتكررة وتوكن�
 | القصص | `apps/web/stories/**`؛ كل قصة مكوّن تذكر سياقها الحقيقي بـ `storyContext('ملف:سطر')` |
 | البيانات والـ API | `apps/web/stories/fixtures/**` تمر عبر مخططات `@liwan/contracts`؛ `apps/web/stories/handlers/api.ts` يحاكي `/api/v1` عبر MSW |
 | قائمة التغطية | `STORYBOOK_COMPONENTS` في `tools/ui_policy.py` |
+| قواعد قوالب الصفحات | `PAGE_TEMPLATES` في `tools/ui_policy.py` |
 
 التشغيل: `npm -w apps/web run storybook` (منفذ 6006، أو `-- -p <port>`). البناء: `npm -w apps/web run build-storybook`. الفحص: `cd apps/web && npx playwright test e2e/storybook-smoke.spec.ts` بعد البناء (بلا فلترة grep؛ فحص الأنواع `cd apps/web && npx vue-tsc --noEmit -p .storybook/tsconfig.json` يجب أن يخرج بـ 0 مباشرة (لا تستخدم `npx -w`؛ `npx` لا يدعمها فيفحص لا شيء ويخرج بـ 0 كاذب)).
 

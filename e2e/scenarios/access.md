@@ -33,18 +33,18 @@ lists it in Covers; the registered surfaces are checked by `python3 -B tools/e2e
 
 | ID | Scenario | Persona | Expected | Covers | Status | Test / notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| ACC-31 | Request without a session | every persona | Any `/api/v1/admin/*` and `/api/v1/me*` call without a session cookie is refused (401); no data returned | `GET /api/v1/me` `GET /api/v1/admin/users` | fail | #177; anonymous call to /api/v1/admin/* and /api/v1/me through the web server answers 403 {code: session_required} (dev response also carries a stack), not 401; no data returned |
+| ACC-31 | Request without a session | every persona | Any `/api/v1/admin/*` and `/api/v1/me*` call without a session cookie is refused (401); no data returned | `GET /api/v1/me` `GET /api/v1/admin/users` | planned | #177; fixed in code on `main`: a request without a session cookie is refused by the Nuxt session admission with 401 `session_required` before it reaches Odoo (`apps/web/server/utils/apiSessionAdmission.ts`), and no data is returned; retest on the web server; previous finding: anonymous call to /api/v1/admin/* and /api/v1/me through the web server answers 403 {code: session_required} (dev response also carries a stack), not 401; no data returned |
 
 ## Own account pages (`/account`, `/account/settings`)
 
 | ID | Scenario | Persona | Expected | Covers | Status | Test / notes |
 | --- | --- | --- | --- | --- | --- | --- |
 
-## Two-factor sign-in (`/auth/totp`)
+## Second sign-in step (code)
 
 | ID | Scenario | Persona | Expected | Covers | Status | Test / notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| ACC-67 | Two-factor step for an account that may not sign in | staff1 | 403 `login_refused` | `POST /api/v1/auth/totp` | fail | #197; vendor-support account with TOTP (own user): login step answers {ok:false, mfa:totp}, then POST /api/v1/auth/totp -> 403 code `forbidden` with the raw Odoo English message «Sorry, Public user (id=3) doesn't have 'read' access to: User (res.users)…» instead of 403 `login_refused`; see findings3/access.md; not run: needs a pending two-factor login (no TOTP account on the stack) |
+| ACC-67 | Second sign-in step (code) for an account that may not sign in | staff1 | 403 `login_refused`, no Odoo text | `POST /api/v1/auth/code` `POST /api/v1/auth/verify` | planned | #197; row rewritten: the authenticator step is gone and the second step is a code; fixed in code on `main`: the pending second step checks again that the account may sign in and answers 403 `login_refused` (`_assert_login_allowed` in `odoo-addons/liwan_api/controllers/auth.py`; `test_a_support_account_without_support_access_is_login_refused` in `odoo-addons/liwan_api/tests/test_login_code_routes.py`); not yet re-run in the UI; needs a vendor-support account without support access, pending a code; previous finding (on the removed authenticator step): vendor-support account with TOTP (own user): login step answers {ok:false, mfa:totp}, then the second-step route answers 403 code `forbidden` with the raw Odoo English message «Sorry, Public user (id=3) doesn't have 'read' access to: User (res.users)…» instead of 403 `login_refused`; see findings3/access.md |
 
 ## Settings overview and navigation
 
@@ -86,7 +86,7 @@ lists it in Covers; the registered surfaces are checked by `python3 -B tools/e2e
 | ID | Scenario | Persona | Expected | Covers | Status | Test / notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | ACC-169 | Open the security page | it_admin | The reset-link button «إرسال رابط إعادة تعيين» and the disable button with the hint «يُبطل الجلسات القائمة.»; no password fields | re-run needed date kept in notes | planned | re-run needed 2026-11-06 (account invitations); |
-| ACC-170 | Security page read-only | custom role (access.users.read) | Notice «للقراءة فقط»; no buttons | `page /settings/team/users/[id]/security` `cap access.users.read` | fail | users.read-only account opens /settings/team/users/<id>/security: shows the generic forbidden text «ليس لديك صلاحية لعرض هذه الصفحة»; expected the read-only notice «للقراءة فقط» with no buttons (same root cause as #173 / users.read detail 403); #173 |
+| ACC-170 | Security page read-only | custom role (access.users.read) | Notice «للقراءة فقط»; no buttons | `page /settings/team/users/[id]/security` `cap access.users.read` | planned | #173; fixed in code on `main`: the security page opens for `access.users.read`, its buttons follow the server's `allowed_actions`, and with none the page shows «للقراءة فقط» and no button (`apps/web/app/components/access/users/UserSecurityForm.vue`); retest as the read-only custom role; previous finding: users.read-only account opens /settings/team/users/<id>/security: shows the generic forbidden text «ليس لديك صلاحية لعرض هذه الصفحة»; expected the read-only notice «للقراءة فقط» with no buttons (same root cause as #173 / users.read detail 403); #173 |
 | ACC-172 | Send a reset link with inline confirmation | it_admin | First click asks inline «تأكيد»; confirm sends the mail; success alert «أرسلنا رابط إعادة التعيين إلى بريد المستخدم» | re-run needed date kept in notes | planned | re-run needed 2026-11-06 (account invitations); Mocked in `apps/web/e2e/tasmim6-settings-user-forms.spec.ts` up to the confirmation |
 | ACC-173 | Reset link effect | it_admin | Using the link sets the new password; the old password and open sessions stop working; log `user.password_reset` with `sessions_revoked` | re-run needed date kept in notes | planned | re-run needed 2026-11-06 (account invitations); |
 | ACC-174 | One reset mail reaches the user | it_admin | Exactly one mail with the link goes to the user; no other security mail | re-run needed date kept in notes | planned | re-run needed 2026-11-06 (account invitations); Replaces the no-mail check of the old administrator reset |
@@ -154,7 +154,7 @@ lists it in Covers; the registered surfaces are checked by `python3 -B tools/e2e
 
 | ID | Scenario | Persona | Expected | Covers | Status | Test / notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| ACC-384 | Company profile edits are for the session company only | it_admin | A branch session edits the branch's own profile; a payload `company_id` is rejected as not writable | `PATCH /api/v1/admin/company` | fail | #176; PATCH /admin/company {company_id:2} answers 404 not_found «Record does not exist», not 422 «field is not writable» |
+| ACC-384 | Company profile edits are for the session company only | it_admin | A branch session edits the branch's own profile; a payload `company_id` is rejected as not writable | `PATCH /api/v1/admin/company` | planned | #176; fixed in code on `main`: `PATCH /api/v1/admin/company` edits the session company only, and an unknown key such as `company_id` is 422 `invalid` on that field (`parse_company_profile_vals` in `odoo-addons/liwan_api/serializers/company_profile.py`); retest in a branch session; previous finding: PATCH /admin/company {company_id:2} answers 404 not_found «Record does not exist», not 422 «field is not writable» |
 
 ## Branding (`هوية` card, `/api/v1/admin/branding`, public `/api/v1/branding`)
 
