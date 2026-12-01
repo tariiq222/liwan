@@ -496,6 +496,40 @@ if 'deploy.backup' in args and 'verify' in args:
         self.assertIn('LIWAN_TENANCY_MODE=shared', web)
         self.assertIn('LIWAN_TENANCY_MODE=shared', builds['liwan-web:ci-123'])
 
+    def test_image_gate_runs_the_catalog_check_inside_the_control_plane_image(self):
+        """The release syncs a catalog with this check from inside that image, so the stage runs it there.
+
+        Release `.12` rolled back with `catalog_sync_failed` after the image passed CI: the check imports
+        `arch_policy`, which the image did not copy, and nothing in this stage ever ran the check in it.
+        """
+        process = self.execute('image')
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+        checks = [x for x in calls if x[:2] == ['docker', 'run'] and 'liwan-control-plane:ci-123' in x]
+        self.assertEqual(len(checks), 1, checks)
+        check = checks[0]
+        self.assertIn('--rm', check)
+        self.assertEqual(check[check.index('--network') + 1], 'none')
+        self.assertEqual(check[check.index('-w') + 1], '/app')
+        self.assertEqual(check[check.index('--entrypoint') + 1], 'sh')
+        self.assertEqual(check[-1], 'python3 -B tools/catalog_check.py --root .')
+
+    def test_image_gate_fails_when_the_catalog_check_fails_in_the_image(self):
+        # A check that cannot run must fail this stage, not the release that syncs a catalog months later.
+        self.fake('docker', """
+joined = ' '.join(args)
+if args[:1] == ['inspect']: print('true')
+if args[:1] == ['exec'] and joined.endswith('id -u'): print(10001)
+if args[:1] == ['exec'] and 'unknown.invalid' in joined: print(403)
+if args[:1] == ['exec'] and 'wget' in joined: print('wget: server returned error: HTTP/1.1 502 Bad Gateway')
+if args[:1] == ['run'] and 'tools/catalog_check.py' in joined: sys.exit(1)
+""")
+        process = self.execute('image')
+        calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+        self.assertTrue(any(x[:2] == ['docker', 'run'] and 'tools/catalog_check.py' in ' '.join(x) for x in calls),
+                        'the stage never ran the check in the image')
+        self.assertNotEqual(process.returncode, 0, process.stdout + process.stderr)
+
     def test_image_gate_fails_when_an_image_runs_as_root(self):
         self.fake('docker', "if args[:1] == ['inspect']: print('true')\nif args[:1] == ['exec'] and ' '.join(args).endswith('id -u'): print(0)\n")
         process = self.execute('image')

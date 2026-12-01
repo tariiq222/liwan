@@ -4,11 +4,15 @@
 Every negative case builds the smallest repository that must fail, so a passing run
 proves the rule fires instead of merely proving the committed catalog is accepted.
 """
+from __future__ import annotations
+
 import ast
 import contextlib
 import io
 import json
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +21,7 @@ import catalog_check
 
 ROOT = Path(__file__).resolve().parents[1]
 REAL_CATALOG = ROOT / catalog_check.CATALOG_DIR
+CONTROL_PLANE_DOCKERFILE = ROOT / 'deploy' / 'control-plane' / 'Dockerfile'
 
 MANIFEST = """# Part of Odoo. See LICENSE file for full copyright and licensing details.
 {
@@ -124,6 +129,132 @@ class CatalogFixture:
             any(fragment in error for error in errors),
             f'expected an error mentioning {fragment!r}, got {errors}',
         )
+
+
+def image_copy_sources(dockerfile: Path = CONTROL_PLANE_DOCKERFILE) -> list[Path]:
+    """The build-context paths the image copies: every COPY source, with the destination (the last word) dropped.
+
+    A `--from` copy takes nothing from the build context, so it names no source a tree of this repository must hold.
+    """
+    sources = []
+    for line in dockerfile.read_text(encoding='utf-8').splitlines():
+        words = line.split()
+        if not words or words[0] != 'COPY' or any(word.startswith('--from=') for word in words):
+            continue
+        sources.extend(ROOT / word for word in words[1:-1])
+    return sources
+
+
+def imported_files(module: Path, root: Path = ROOT) -> set[Path]:
+    """Every repository-local file `module` imports, transitively: `arch_policy`, `liwan_cli.module_closure`, ..."""
+    found: set[Path] = set()
+    pending = [module]
+    while pending:
+        path = pending.pop()
+        if path in found:
+            continue
+        found.add(path)
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+                names = [node.module]
+            else:
+                continue
+            for name in names:
+                target = module_file(name, root)
+                if target is not None and target not in found:
+                    pending.append(target)
+    return found
+
+
+def module_file(name: str, root: Path = ROOT) -> Path | None:
+    """The file a repository-local module name resolves to, or None for a standard-library or installed module."""
+    for base in (root, root / 'tools'):
+        relative = name.replace('.', '/')
+        for candidate in (base / f'{relative}.py', base / relative / '__init__.py'):
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+IMPORT_AUDIT = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+opened = []
+def audit(event, args):
+    if event == 'open' and isinstance(args[0], str):
+        opened.append(args[0])
+sys.addaudithook(audit)
+import catalog_check
+print(json.dumps(sorted(set(opened))))
+"""
+
+
+def import_time_reads(root: Path = ROOT) -> set[Path]:
+    """The files importing `catalog_check` opens, so a data file read while a module loads is copied too."""
+    result = subprocess.run([sys.executable, '-B', '-c', IMPORT_AUDIT, str(root / 'tools')], cwd=root,
+                            capture_output=True, check=False, text=True)
+    if result.returncode:
+        raise AssertionError(f'the import audit failed: {result.stderr.strip()[-2000:]}')
+    reads = set()
+    for opened in json.loads(result.stdout):
+        path = (root / opened).resolve()
+        if path.is_file() and root in path.parents:
+            reads.add(path)
+    return reads
+
+
+def run_time_reads(root: Path = ROOT) -> set[Path]:
+    """The repository files the check opens while it runs, taken from the constant that names them.
+
+    `_check_release_apps` (`catalog_check.py:471-472`) returns silently when `tools/arch_layers.json` is absent, so a
+    tree without it still exits 0 while the architecture check did nothing: the file is required by the image, not
+    optional for it.
+    """
+    return {root / catalog_check.ARCH_LAYERS}
+
+
+class ControlPlaneImage(unittest.TestCase):
+    """The published image can run `python3 -B tools/catalog_check.py --root .`, which is what the release expects.
+
+    The image is built from a COPY list, so a module or data file the check needs but the list leaves out fails only
+    when a release syncs a catalog: `.12` rolled back with `catalog_sync_failed` because `catalog_check.py` imports
+    `arch_policy` and the image copied only the check and `tools/liwan_cli`.
+    """
+
+    def test_the_image_copies_every_file_catalog_check_needs(self) -> None:
+        sources = image_copy_sources()
+        copied = {source.resolve() for source in sources}
+        required = imported_files(ROOT / 'tools' / 'catalog_check.py') | import_time_reads() | run_time_reads()
+        self.assertIn(ROOT / 'tools' / 'catalog_check.py', required)
+        for path in sorted(required):
+            with self.subTest(required=str(path.relative_to(ROOT))):
+                self.assertTrue(any(path == source or source in path.parents for source in copied),
+                                f'the image does not copy {path.relative_to(ROOT)}')
+
+    def test_the_check_runs_on_exactly_what_the_image_copies(self) -> None:
+        """Nothing else of the repository exists in this tree: a file the Dockerfile leaves out is missing here.
+
+        The command is the image's own, from the tree's root, so a missing module fails with the same traceback the
+        published image raised for release `.12`.
+        """
+        sources = image_copy_sources()
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / 'app'
+            for source in sources:
+                target = image / source.relative_to(ROOT)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if source.is_dir():
+                    shutil.copytree(source, target, dirs_exist_ok=True)
+                else:
+                    shutil.copy2(source, target)
+            for path in sorted(run_time_reads()):
+                self.assertTrue((image / path.relative_to(ROOT)).is_file(), f'the image does not copy {path.relative_to(ROOT)}')
+            result = subprocess.run([sys.executable, '-B', str(image / 'tools' / 'catalog_check.py'),
+                                     '--root', str(image)], cwd=image, capture_output=True, check=False, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr.strip()[-2000:])
+            self.assertIn('CATALOG_OK', result.stdout)
 
 
 class CatalogCase(CatalogFixture, unittest.TestCase):
@@ -646,6 +777,7 @@ class SyncReleaseCopiesTest(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             self.assertEqual(catalog_check.main(['--sync-release-copies', '--root', str(self.root)]), 0)
         self.assertIn('SYNCED deploy/OPERATIONS.md', output.getvalue())
+
 
 if __name__ == '__main__':
     unittest.main()
