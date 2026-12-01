@@ -47,7 +47,8 @@ function createHarness(options: MountOptions = {}) {
   const $api = vi.fn()
   const heads: Array<() => { title?: string }> = []
   let queryConfig: { enabled: Vue.ComputedRef<boolean>; queryKey: Vue.ComputedRef<readonly unknown[]> } | null = null
-  const mutations: Array<{ mutationFn: (...args: unknown[]) => Promise<unknown>; onSuccess: (saved: HelpdeskPortalTicket) => void }> = []
+  const mutations: Array<{ mutationFn: (vars: unknown) => Promise<unknown>; onSuccess: (saved: HelpdeskPortalTicket, vars: unknown) => void }> = []
+  const route = Vue.reactive({ params: { ...(options.params ?? { id: '14' }) }, query: { ...(options.query ?? { token: 'tok-14' }) } })
 
   const pageState = {
     data: Vue.ref(options.data ?? null),
@@ -63,7 +64,7 @@ function createHarness(options: MountOptions = {}) {
     HelpdeskPortalTicketSchema,
     definePageMeta: () => {},
     formatDateTime: (value: string, tz?: string) => `${value.slice(0, 16)}@${tz ?? 'local'}`,
-    useRoute: () => ({ params: options.params ?? { id: '14' }, query: options.query ?? { token: 'tok-14' } }),
+    useRoute: () => route,
     useI18n: () => ({ t: (key: string, params?: Record<string, string>) => (params ? `${key}:${Object.values(params).join(',')}` : key) }),
     useApi: () => ({ $api }),
     useQueryClient: () => ({ setQueryData }),
@@ -75,17 +76,28 @@ function createHarness(options: MountOptions = {}) {
       queryConfig = config
       return pageState
     },
-    useMutation: (config: { mutationFn: (...args: unknown[]) => Promise<unknown>; onSuccess: (saved: HelpdeskPortalTicket) => void }) => {
+    useMutation: (config: { mutationFn: (vars: unknown) => Promise<unknown>; onSuccess: (saved: HelpdeskPortalTicket, vars: unknown) => void }) => {
       mutations.push(config)
       return {
         isPending: Vue.ref(false),
-        mutateAsync: async (...args: unknown[]) => {
-          const saved = await config.mutationFn(...args) as HelpdeskPortalTicket
-          config.onSuccess(saved)
+        mutateAsync: async (vars: unknown) => {
+          const saved = await config.mutationFn(vars) as HelpdeskPortalTicket
+          config.onSuccess(saved, vars)
           return saved
         },
       }
     },
+  }
+
+  const setup = () => {
+    const component = new Function(...Object.keys(globals), compile(false))(...Object.values(globals))
+    return component.setup({}, { expose: () => {}, emit: () => {} }) as {
+      body: Vue.Ref<string>
+      failure: Vue.Ref<string | null>
+      confirming: Vue.Ref<boolean>
+      send: () => Promise<void>
+      closeTicket: () => Promise<void>
+    }
   }
 
   const render = async () => {
@@ -108,7 +120,7 @@ function createHarness(options: MountOptions = {}) {
     return renderToString(app)
   }
 
-  return { render, setQueryData, $api, heads, getQueryConfig: () => queryConfig, mutations }
+  return { render, setup, route, setQueryData, $api, heads, getQueryConfig: () => queryConfig, mutations }
 }
 
 describe('support/[id] customer portal', () => {
@@ -134,7 +146,7 @@ describe('support/[id] customer portal', () => {
     }
   })
 
-  it('renders branded ticket header, isolated number, message role styling, empty author fallback, and company contact', async () => {
+  it('renders branded ticket header, isolated number, message role styling without duplicate blank author, and company contact', async () => {
     const harness = createHarness({ data: TICKET })
     const html = await harness.render()
     expect(harness.heads.at(-1)?.().title).toBe('helpdesk.portal.ticketTitle:HD-0014 — شركة المدار')
@@ -143,10 +155,10 @@ describe('support/[id] customer portal', () => {
     expect(html).toContain('2026-11-15T08:00@Asia/Riyadh')
     expect(html).toContain('data-testid="helpdesk-portal-refresh"')
     expect(html).toContain('data-testid="helpdesk-portal-message-101" data-tone="tinted"')
-    expect(html).toContain('helpdesk.portal.you')
+    expect(html.match(/helpdesk\.portal\.you/g)).toHaveLength(1)
     expect(html).toContain('data-testid="helpdesk-portal-message-102" data-tone="default"')
     expect(html).toContain('helpdesk.portal.supportTeam')
-    expect(html).toContain('فهد السالم')
+    expect(html).toContain('data-testid="helpdesk-portal-author">فهد السالم</span>')
     expect(html).toContain('tel:+966501112233')
     expect(html).toContain('mailto:support@almadar.sa')
     expect(html).not.toContain('data-size="xs"')
@@ -168,13 +180,40 @@ describe('support/[id] customer portal', () => {
     expect(html).not.toContain('data-testid="helpdesk-portal-close"')
   })
 
-  it('updates the ticket cache directly with setQueryData after replying or closing', async () => {
+  it('writes reply/close results to the originating ticket cache key and resets or preserves state safely across route changes', async () => {
     const harness = createHarness({ data: TICKET })
-    await harness.render()
+    const state = harness.setup()
     const updated = { ...TICKET, stage: { name: 'مغلقة', closed: true }, actions: { reply: false, close: false } }
-    harness.mutations[0]!.onSuccess(updated)
-    harness.mutations[1]!.onSuccess(updated)
+
+    // Same-ticket completion updates cache and clears local state.
+    state.body.value = 'مرحبا'
+    state.confirming.value = true
+    harness.mutations[0]!.onSuccess(updated, { ticketId: 14, token: 'tok-14', body: 'مرحبا' })
+    harness.mutations[1]!.onSuccess(updated, { ticketId: 14, token: 'tok-14' })
     expect(harness.setQueryData).toHaveBeenNthCalledWith(1, ['helpdesk', 'portal', 14, 'tok-14'], updated)
     expect(harness.setQueryData).toHaveBeenNthCalledWith(2, ['helpdesk', 'portal', 14, 'tok-14'], updated)
+    expect(state.body.value).toBe('')
+    expect(state.confirming.value).toBe(false)
+
+    // Route change resets draft, error, and close confirmation.
+    state.body.value = 'مسودة التذكرة 14'
+    state.failure.value = 'خطأ قديم'
+    state.confirming.value = true
+    harness.route.params.id = '15'
+    harness.route.query.token = 'tok-15'
+    await Vue.nextTick()
+    expect(state.body.value).toBe('')
+    expect(state.failure.value).toBeNull()
+    expect(state.confirming.value).toBe(false)
+
+    // Late completion from ticket 14 must write to ticket 14's cache key and leave ticket 15's local draft intact.
+    state.body.value = 'مسودة التذكرة 15'
+    state.confirming.value = true
+    harness.mutations[0]!.onSuccess(updated, { ticketId: 14, token: 'tok-14', body: 'رد متأخر' })
+    harness.mutations[1]!.onSuccess(updated, { ticketId: 14, token: 'tok-14' })
+    expect(harness.setQueryData).toHaveBeenNthCalledWith(3, ['helpdesk', 'portal', 14, 'tok-14'], updated)
+    expect(harness.setQueryData).toHaveBeenNthCalledWith(4, ['helpdesk', 'portal', 14, 'tok-14'], updated)
+    expect(state.body.value).toBe('مسودة التذكرة 15')
+    expect(state.confirming.value).toBe(true)
   })
 })

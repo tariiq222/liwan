@@ -13,7 +13,7 @@ const hydrated = useHydrated()
 const timeZone = computed(() => (hydrated.value ? payViewerTimeZone() : 'Asia/Riyadh'))
 const deadline = computed(() => payDeadline(props.payable, locale.value, props.kind === 'order' ? timeZone.value : undefined))
 const paid = computed(() => props.payable.status === 'paid')
-const heroAmount = computed(() => (paid.value ? (props.payable.receipt?.amount ?? props.payable.amount_total) : props.payable.amount_due))
+const heroAmount = computed(() => (paid.value ? props.payable.amount_paid : props.payable.amount_due))
 // The server says whether tax shows on this document: its company is registered for VAT, or the document already
 // carries tax. A registered zero-rated document shows its tax lines at zero. The total is shown whenever it differs
 // from the hero amount (a part payment or a deposit), taxed or not.
@@ -37,11 +37,18 @@ const remainingMinutes = computed(() => {
 })
 
 const receiptMethod = computed(() => {
-  const raw = props.payable.receipt?.method_name
-  if (!raw) return null
-  const presentation = paymentMethodPresentation(raw)
-  return presentation.labelKey ? t(presentation.labelKey) : raw
+  const receipt = props.payable.receipt
+  if (!receipt) return null
+  const lookup = receipt.method ?? receipt.method_name
+  if (!lookup) return null
+  const presentation = paymentMethodPresentation(lookup)
+  return presentation.labelKey ? t(presentation.labelKey) : (receipt.method_name ?? receipt.method)
 })
+const receiptAmountLabel = computed(() => (
+  props.payable.receipt && props.payable.receipt.amount !== props.payable.amount_paid
+    ? t('payments.receipt.lastAmount')
+    : t('payments.receipt.amount')
+))
 
 function printReceipt() {
   if (typeof window !== 'undefined') window.print()
@@ -69,7 +76,7 @@ function printReceipt() {
             <span>{{ deadline }}</span>
             <span class="text-xs text-muted">{{ t('payments.pay.order.timezoneNote', { tz: timeZone }) }}</span>
             <span v-if="remainingMinutes !== null" class="text-xs font-medium text-warning" data-testid="pay-order-remaining">
-              {{ t('payments.pay.order.remainingMinutes', { count: remainingMinutes }, remainingMinutes) }}
+              {{ remainingMinutes === 0 ? t('payments.pay.order.lessThanMinute') : t('payments.pay.order.remainingMinutes', { count: remainingMinutes }, remainingMinutes) }}
             </span>
           </span>
         </template>
@@ -94,7 +101,7 @@ function printReceipt() {
           <bdi dir="ltr" class="tabular-nums">{{ formatPayDateTime(payable.receipt.paid_at, locale, timeZone) }}</bdi>
         </SharedPropertyRow>
         <SharedPropertyRow v-if="receiptMethod" :label="t('payments.receipt.method')" :value="receiptMethod" data-testid="pay-receipt-method" />
-        <SharedPropertyRow :label="t('payments.receipt.amount')" data-testid="pay-receipt-amount">
+        <SharedPropertyRow :label="receiptAmountLabel" data-testid="pay-receipt-amount">
           <bdi dir="ltr" class="tabular-nums">{{ formatPayAmount(payable.receipt.amount, payable.currency) }} {{ payable.currency }}</bdi>
         </SharedPropertyRow>
       </dl>

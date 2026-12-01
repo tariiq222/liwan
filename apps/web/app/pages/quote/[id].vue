@@ -45,8 +45,8 @@ async function downloadPdf() {
   pdfError.value = null
   try {
     const response = await fetch(quotePdfHref(link.value), { credentials: 'omit' })
-    const contentType = response.headers.get('content-type') ?? ''
-    if (!response.ok || contentType.includes('application/json')) {
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
+    if (!response.ok || !contentType.includes('application/pdf')) {
       pdfError.value = t(response.status === 429 ? 'sales.quote.errors.rateLimited' : 'sales.quote.pdfError')
       return
     }
@@ -54,11 +54,12 @@ async function downloadPdf() {
     const blobUrl = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
     anchor.href = blobUrl
-    anchor.download = `${quote.value?.number ?? 'quotation'}.pdf`
+    const stem = (quote.value?.number ?? '').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '') || 'quotation'
+    anchor.download = `${stem}.pdf`
     document.body.appendChild(anchor)
     anchor.click()
     anchor.remove()
-    URL.revokeObjectURL(blobUrl)
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000)
   } catch {
     pdfError.value = t('sales.quote.pdfError')
   } finally {

@@ -179,11 +179,13 @@ describe('paymentMethodPresentation', () => {
 })
 
 describe('paymentOrderRemainingMinutes', () => {
-  it('returns remaining minutes when expiry is within 24 hours, and null when past or far away', () => {
+  it('returns remaining minutes within the 1-hour cap, 0 under a minute, and null when past or beyond 1 hour', () => {
     const now = Date.parse('2026-10-31T10:00:00Z')
+    expect(paymentOrderRemainingMinutes('2026-10-31T10:00:45Z', now)).toBe(0)
     expect(paymentOrderRemainingMinutes('2026-10-31T10:45:00Z', now)).toBe(45)
+    expect(paymentOrderRemainingMinutes('2026-10-31T11:00:00Z', now)).toBe(60)
+    expect(paymentOrderRemainingMinutes('2026-10-31T12:00:00Z', now)).toBeNull()
     expect(paymentOrderRemainingMinutes('2026-10-31T09:55:00Z', now)).toBeNull()
-    expect(paymentOrderRemainingMinutes('2026-11-02T12:00:00Z', now)).toBeNull()
     expect(paymentOrderRemainingMinutes(null, now)).toBeNull()
   })
 })
@@ -226,7 +228,7 @@ describe('formatPayDateTime', () => {
 describe('payDeadline', () => {
   const shared = {
     id: 2, merchant: 'M', company_contact: { phone: null, email: null }, company_vat: null, company_registry: null,
-    number: 'N/1', currency: 'SAR', amount_untaxed: 8.7, amount_tax: 1.3, amount_total: 10, tax_applies: true, amount_due: 10,
+    number: 'N/1', currency: 'SAR', amount_untaxed: 8.7, amount_tax: 1.3, amount_total: 10, tax_applies: true, amount_due: 10, amount_paid: 0,
     status: 'payable' as const, options: [], receipt: null, last_attempt_failed: false,
   }
   const invoice: PayableInvoice = { ...shared, due_date: '2026-10-31' }

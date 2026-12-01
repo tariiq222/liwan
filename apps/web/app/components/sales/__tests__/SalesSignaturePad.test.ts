@@ -173,15 +173,37 @@ describe('SalesSignaturePad keyboard route', () => {
     expect(hand.methods).toEqual(['drawn'])
   })
 
-  it('ignores an accidental single tap without enough stroke movement', () => {
-    const { emitted, methods, find } = mount({})
+  it('ignores an accidental short tap on an empty box and after an existing signature without drawing stray ink', async () => {
+    vi.stubGlobal('document', { fonts: { load: async () => [] } })
+    const { emitted, methods, find } = mount({ signerName: 'Mona' })
     const pad = find('quote-signature-pad')!.props
+
+    // Short tap on empty box draws nothing and emits nothing.
     ;(pad.onPointerdown as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 10, clientY: 10 })
     ;(pad.onPointermove as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 14, clientY: 12 })
     ;(pad.onPointerup as () => void)()
     expect(emitted).toEqual([])
     expect(methods).toEqual([])
-    expect(drawn).toContainEqual(['clear', 0, 0, 480, 200])
+    expect(drawn.filter(([kind]) => kind === 'stroke')).toEqual([])
+
+    // After a typed signature exists, a short tap must not paint un-persisted ink or alter model/method.
+    await (find('quote-signature-typed')!.props.onClick as () => Promise<void>)()
+    const drawnCountAfterTyped = drawn.length
+    ;(pad.onPointerdown as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 20, clientY: 20 })
+    ;(pad.onPointermove as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 25, clientY: 23 })
+    ;(pad.onPointerup as () => void)()
+    expect(drawn.length).toBe(drawnCountAfterTyped)
+    expect(emitted).toEqual(['iVBORw0KGgoAAAANSUhEUg'])
+    expect(methods).toEqual(['typed'])
+
+    // Once movement crosses 12px across multiple small steps, buffered points flush and draw cleanly.
+    ;(pad.onPointerdown as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 20, clientY: 20 })
+    ;(pad.onPointermove as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 26, clientY: 20 })
+    expect(drawn.filter(([kind]) => kind === 'stroke')).toHaveLength(0)
+    ;(pad.onPointermove as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 35, clientY: 20 })
+    expect(drawn.filter(([kind]) => kind === 'stroke')).toHaveLength(2)
+    ;(pad.onPointerup as () => void)()
+    expect(methods).toEqual(['typed', 'drawn'])
   })
 
   it('drops a typed signature whose name changed while the font loaded', async () => {

@@ -93,7 +93,7 @@ function downloadCalendar() {
   document.body.appendChild(anchor)
   anchor.click()
   anchor.remove()
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 const schedule = (start: string) => {

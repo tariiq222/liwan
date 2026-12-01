@@ -83,6 +83,7 @@ export const PaymentCompanyContactSchema = z.object({
 export const PaymentReceiptSchema = z.object({
   reference: z.string().min(1),
   paid_at: z.string().datetime().nullable(),
+  method: z.string().nullable(),
   method_name: z.string().nullable(),
   amount: z.number(),
 }).strict()
@@ -107,6 +108,8 @@ const PayableDocumentShape = {
   tax_applies: z.boolean(),
   /** Zero while the document cannot be paid (cancelled, expired). */
   amount_due: z.number(),
+  /** Total settled across all payments on this document (invoice total less residual, or order's net settled payments). */
+  amount_paid: z.number().nonnegative(),
   status: PayableStatusSchema,
   receipt: PaymentReceiptSchema.nullable(),
   /** True when the latest payment attempt on a still-payable document ended in cancel or error. */

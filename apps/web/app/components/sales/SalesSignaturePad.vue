@@ -27,6 +27,7 @@ const ARABIC = /\p{Script=Arabic}/u
 const canvas = useTemplateRef<HTMLCanvasElement>('canvas')
 let last: { x: number; y: number } | null = null
 let strokeDistance = 0
+let bufferedPoints: { x: number; y: number }[] = []
 const hintId = useId()
 const typedName = computed(() => (props.signerName ?? '').trim())
 
@@ -61,13 +62,29 @@ function start(event: PointerEvent) {
   canvas.value!.setPointerCapture(event.pointerId)
   last = point(event)
   strokeDistance = 0
+  bufferedPoints = [last]
 }
 
 function move(event: PointerEvent) {
   if (!last) return
   const next = point(event)
+  const previousDistance = strokeDistance
   strokeDistance += Math.hypot(next.x - last.x, next.y - last.y)
-  line(last, next)
+  if (strokeDistance < MIN_STROKE_DISTANCE) {
+    // Buffer until the pointer actually draws a stroke so accidental taps never leave stray ink on the canvas.
+    bufferedPoints.push(next)
+    last = next
+    return
+  }
+  if (previousDistance < MIN_STROKE_DISTANCE && bufferedPoints.length) {
+    for (let index = 0; index < bufferedPoints.length - 1; index += 1) {
+      line(bufferedPoints[index]!, bufferedPoints[index + 1]!)
+    }
+    line(bufferedPoints[bufferedPoints.length - 1]!, next)
+    bufferedPoints = []
+  } else {
+    line(last, next)
+  }
   last = next
 }
 
@@ -76,11 +93,8 @@ function end() {
   const moved = strokeDistance
   last = null
   strokeDistance = 0
-  if (moved < MIN_STROKE_DISTANCE) {
-    // An accidental single tap during scrolling clears stray pixels instead of passing as a signature.
-    if (!model.value) context()?.clearRect(0, 0, WIDTH, HEIGHT)
-    return
-  }
+  bufferedPoints = []
+  if (moved < MIN_STROKE_DISTANCE) return
   method.value = 'drawn'
   model.value = pngBase64(canvas.value!.toDataURL('image/png'))
 }

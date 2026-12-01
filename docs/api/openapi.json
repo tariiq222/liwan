@@ -100097,6 +100097,10 @@
           "amount_due": {
             "type": "number"
           },
+          "amount_paid": {
+            "minimum": 0,
+            "type": "number"
+          },
           "amount_tax": {
             "type": "number"
           },
@@ -100213,6 +100217,12 @@
                   "amount": {
                     "type": "number"
                   },
+                  "method": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "method_name": {
                     "type": [
                       "string",
@@ -100239,6 +100249,7 @@
                 "required": [
                   "reference",
                   "paid_at",
+                  "method",
                   "method_name",
                   "amount"
                 ],
@@ -100275,6 +100286,7 @@
           "amount_total",
           "tax_applies",
           "amount_due",
+          "amount_paid",
           "status",
           "receipt",
           "last_attempt_failed",
@@ -100288,6 +100300,10 @@
         "additionalProperties": false,
         "properties": {
           "amount_due": {
+            "type": "number"
+          },
+          "amount_paid": {
+            "minimum": 0,
             "type": "number"
           },
           "amount_tax": {
@@ -100412,6 +100428,12 @@
                   "amount": {
                     "type": "number"
                   },
+                  "method": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "method_name": {
                     "type": [
                       "string",
@@ -100438,6 +100460,7 @@
                 "required": [
                   "reference",
                   "paid_at",
+                  "method",
                   "method_name",
                   "amount"
                 ],
@@ -100474,6 +100497,7 @@
           "amount_total",
           "tax_applies",
           "amount_due",
+          "amount_paid",
           "status",
           "receipt",
           "last_attempt_failed",
@@ -101400,6 +101424,12 @@
           "amount": {
             "type": "number"
           },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "method_name": {
             "type": [
               "string",
@@ -101426,6 +101456,7 @@
         "required": [
           "reference",
           "paid_at",
+          "method",
           "method_name",
           "amount"
         ],

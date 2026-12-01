@@ -45,15 +45,22 @@ const { mutateAsync: requestShareLink, isPending: sharingLink } = useShareSalesO
 const busy = computed(() => !hydrated.value || moving.value || duplicating.value || sharingLink.value)
 const shareUrl = ref<string | null>(null)
 const shareCopied = ref(false)
-watch(id, () => {
+function clearShareLink() {
   shareUrl.value = null
   shareCopied.value = false
+}
+watch(id, clearShareLink)
+watch(() => order.value?.state, (state, previous) => {
+  if (state === 'cancelled' || (state === 'draft' && previous !== undefined && previous !== 'draft')) clearShareLink()
 })
 const canShareLink = computed(() => {
   const current = order.value
   if (!current || current.source !== 'staff' || current.state === 'cancelled') return false
   if (!can('sales.quotations.manage')) return false
   return can('sales.documents.assign') || current.salesperson?.user_id === me.value?.id
+})
+watch(canShareLink, allowed => {
+  if (!allowed) clearShareLink()
 })
 const actionError = ref<unknown>(null)
 const actionMessage = computed(() => {
@@ -104,6 +111,7 @@ async function move(name: SalesTransition) {
   try {
     await transition({ id: order.value.id, transition: name })
     confirming.value = null
+    if (name === 'cancel' || name === 'reopen') clearShareLink()
   } catch (failure) { actionError.value = failure }
 }
 // The first send is one click; sending again asks first, because the server clears the customer's earlier answer.

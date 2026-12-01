@@ -48,9 +48,13 @@ const failure = ref<string | null>(null)
 const confirming = ref<'cancel' | 'confirm' | 'attendance' | null>(null)
 const shareUrl = ref<string | null>(null)
 const shareCopied = ref(false)
-watch(id, () => {
+function clearShareUrl() {
   shareUrl.value = null
   shareCopied.value = false
+}
+watch(id, clearShareUrl)
+watch(() => [record.value?.state, record.value?.is_modifiable] as const, ([state, modifiable]) => {
+  if (state === 'canceled' || modifiable === false) clearShareUrl()
 })
 
 async function copyShareUrl(url: string) {
@@ -85,6 +89,7 @@ async function run(command: Parameters<typeof mutation.mutateAsync>[0]) {
   try {
     await mutation.mutateAsync(command)
     confirming.value = null
+    if (command.action === 'cancel') clearShareUrl()
     await booking.refetch()
   } catch (cause) {
     failure.value = cause instanceof Error ? cause.message : t('errors.generic')

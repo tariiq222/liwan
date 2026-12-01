@@ -32,6 +32,7 @@ def _dump_receipt(document, status):
     return {
         'reference': tx.reference,
         'paid_at': iso(tx.last_state_change),
+        'method': tx.payment_method_id.code or None,
         'method_name': tx.payment_method_id.name or None,
         'amount': tx.amount,
     }
@@ -73,6 +74,8 @@ def _dump_document(document, status, options):
         'tax_applies': company._liwan_vat_registered() or not document.currency_id.is_zero(document.amount_tax),
         # A document nobody can pay (cancelled, expired) owes nothing; the payer is told so, not shown a stale amount.
         'amount_due': 0.0 if status == 'not_payable' else document._liwan_pay_amount(),
+        # Total settled across all payments on this document (invoice total less residual, or order's net settled payments).
+        'amount_paid': document._liwan_amount_paid(),
         'status': status,
         'receipt': _dump_receipt(document, status),
         'last_attempt_failed': _last_attempt_failed(document, status),

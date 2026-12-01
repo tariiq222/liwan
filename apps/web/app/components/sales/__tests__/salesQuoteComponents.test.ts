@@ -32,8 +32,8 @@ const globals = {
 function stubs(app: Vue.App) {
   const passthrough = (name: string) => Vue.defineComponent({ name, inheritAttrs: true, setup: (_, { slots }) => () => Vue.h('div', { 'data-stub': name }, [slots.default?.(), slots.description?.()]) })
   const alert = Vue.defineComponent({ props: ['title', 'description'], setup: (props, { attrs, slots }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'] }, [props.title, props.description, slots.description?.(), slots.actions?.()]) })
-  const button = Vue.defineComponent({ props: ['label', 'color', 'variant'], setup: (props, { attrs }) => () => Vue.h('button', { 'data-testid': attrs['data-testid'], 'data-color': props.color }, props.label) })
-  const confirm = Vue.defineComponent({ props: ['color', 'title'], setup: (props, { attrs }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'], 'data-confirm-color': props.color }, props.title) })
+  const button = Vue.defineComponent({ props: ['label', 'color', 'variant'], setup: (props, { attrs }) => () => Vue.h('button', { ...attrs, 'data-testid': attrs['data-testid'], 'data-color': props.color, 'data-variant': props.variant }, props.label) })
+  const confirm = Vue.defineComponent({ props: ['color', 'title'], setup: (props, { attrs }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'] ?? 'inline-confirm', 'data-confirm-color': props.color }, props.title) })
   app.component('UAlert', alert)
   app.component('UButton', button)
   app.component('SharedInlineConfirm', confirm)
@@ -142,12 +142,36 @@ describe('SalesQuoteAnswer', () => {
     expect(state.accepting.value).toBe(false)
   })
 
-  it('uses primary color on acceptance confirmation and neutral outline on decline', async () => {
-    const template = readFileSync(resolve(import.meta.dirname, '../SalesQuoteAnswer.vue'), 'utf8')
-    expect(template).toContain('v-if="accepting"')
-    expect(template).toMatch(/v-if="accepting"[\s\S]*?color="primary"/)
-    expect(template).toMatch(/data-testid="quote-decline"/)
-    expect(template).toMatch(/color="neutral"\s+variant="outline"[^>]*data-testid="quote-decline"/)
+  it('renders neutral outline on decline and primary color on acceptance confirmation', async () => {
+    const component = new Function(...Object.keys(globals), compile('SalesQuoteAnswer.vue', true))(...Object.values(globals))
+    const initialHtml = await renderToString(stubs(Vue.createSSRApp(component, { quote: QUOTE, pending: null, error: null })))
+    expect(initialHtml).toContain('data-testid="quote-decline"')
+    expect(initialHtml).toContain('data-color="neutral"')
+    expect(initialHtml).toContain('data-variant="outline"')
+
+    type Node = { type: string; props: Record<string, unknown>; children: Node[]; text?: string; parent?: Node }
+    const renderer = Vue.createRenderer<Node, Node>({
+      createElement: type => ({ type, props: {}, children: [] }),
+      createText: text => ({ type: '#text', props: {}, children: [], text }),
+      createComment: text => ({ type: '#comment', props: {}, children: [], text }),
+      setText: (node, text) => { node.text = text },
+      setElementText: (node, text) => { node.children = [{ type: '#text', props: {}, children: [], text, parent: node }] },
+      insert: (child, parent, anchor) => { child.parent = parent; const at = anchor ? parent.children.indexOf(anchor) : -1; if (at < 0) parent.children.push(child); else parent.children.splice(at, 0, child) },
+      remove: child => { child.parent?.children.splice(child.parent.children.indexOf(child), 1) },
+      patchProp: (node, key, _old, value) => { node.props[key] = value },
+      parentNode: node => node.parent ?? null,
+      nextSibling: node => node.parent?.children[node.parent.children.indexOf(node) + 1] ?? null,
+    })
+    const find = (match: (node: Node) => boolean, from: Node): Node | undefined => (match(from) ? from : from.children.map(child => find(match, child)).find(Boolean))
+
+    const root: Node = { type: 'root', props: {}, children: [] }
+    const app = stubs(renderer.createApp(component, { quote: QUOTE, pending: null, error: null }))
+    app.mount(root)
+    const form = find(node => node.type === 'form', root)!
+    ;(form.props.onSubmit as (event: { preventDefault: () => void }) => void)({ preventDefault: () => {} })
+    await Vue.nextTick()
+    const acceptConfirm = find(node => node.props['data-testid'] === 'inline-confirm', root)
+    expect(acceptConfirm?.props['data-confirm-color']).toBe('primary')
   })
 
   it('does not send the confirmed acceptance while another answer is being sent', () => {

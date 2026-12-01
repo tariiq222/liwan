@@ -156,7 +156,7 @@ test.describe('the pay page', () => {
     await page.route('**/api/v1/public/payments/invoices/2?*', route => route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ id: 2, merchant: 'ليوان', company_contact: { phone: null, email: null }, company_vat: null, company_registry: null, number: 'INV/2026/0002', due_date: '2026-10-31', currency: 'SAR', amount_untaxed: 14700, amount_tax: 2205, amount_total: 16905, tax_applies: true, amount_due: 0, status: 'paid', receipt: null, last_attempt_failed: false, options: [] }),
+      body: JSON.stringify({ id: 2, merchant: 'ليوان', company_contact: { phone: null, email: null }, company_vat: null, company_registry: null, number: 'INV/2026/0002', due_date: '2026-10-31', currency: 'SAR', amount_untaxed: 14700, amount_tax: 2205, amount_total: 16905, tax_applies: true, amount_due: 0, amount_paid: 16905, status: 'paid', receipt: null, last_attempt_failed: false, options: [] }),
     }))
     await payButton(page).click()
     await expect.poll(() => started).toBe(true)
@@ -264,7 +264,7 @@ test.describe('the status page', () => {
     let reads = 0
     await page.route('**/api/v1/public/payments/invoices/2?*', async (route) => {
       const status = answers[Math.min(reads++, answers.length - 1)]
-      const body = { id: 2, merchant: 'ليوان', company_contact: { phone: null, email: null }, company_vat: null, company_registry: null, number: 'INV/2026/0002', due_date: '2026-10-31', currency: 'SAR', amount_untaxed: 14700, amount_tax: 2205, amount_total: 16905, tax_applies: true, amount_due: status === 'paid' ? 0 : 16905, status, receipt: null, last_attempt_failed: false, options: [] }
+      const body = { id: 2, merchant: 'ليوان', company_contact: { phone: null, email: null }, company_vat: null, company_registry: null, number: 'INV/2026/0002', due_date: '2026-10-31', currency: 'SAR', amount_untaxed: 14700, amount_tax: 2205, amount_total: 16905, tax_applies: true, amount_due: status === 'paid' ? 0 : 16905, amount_paid: status === 'paid' ? 16905 : 0, status, receipt: null, last_attempt_failed: false, options: [] }
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PayableInvoiceSchema.parse(body)) })
     })
     await page.goto(STATUS(2))

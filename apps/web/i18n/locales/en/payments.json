@@ -143,6 +143,7 @@
         "number": "Order number",
         "deadline": "Pay by",
         "timezoneNote": "{tz} time",
+        "lessThanMinute": "Less than a minute left",
         "remainingMinutes": "{count} minute left | {count} minutes left",
         "total": "Order total",
         "states": {
@@ -207,6 +208,7 @@
       "paidAt": "Paid on",
       "method": "Payment method",
       "amount": "Amount paid",
+      "lastAmount": "Last payment amount",
       "print": "Print receipt"
     },
     "returned": {

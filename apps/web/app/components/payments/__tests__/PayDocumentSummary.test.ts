@@ -28,7 +28,7 @@ async function render(payable: PayableInvoice) {
 
 const invoice: PayableInvoice = {
   id: 2, merchant: 'ليوان', company_contact: { phone: '+966500000000', email: 'billing@liwan.sa' }, company_vat: '300000000000003', company_registry: '1010123456',
-  number: 'INV/2026/0002', due_date: '2026-10-31', currency: 'SAR', amount_untaxed: 14700, amount_tax: 2205, amount_total: 16905, tax_applies: true, amount_due: 16905,
+  number: 'INV/2026/0002', due_date: '2026-10-31', currency: 'SAR', amount_untaxed: 14700, amount_tax: 2205, amount_total: 16905, tax_applies: true, amount_due: 16905, amount_paid: 0,
   status: 'payable', options: [], receipt: null, last_attempt_failed: false,
 }
 // An unregistered company's document: no tax, and the server says tax does not apply.
@@ -88,14 +88,42 @@ describe('PayDocumentSummary', () => {
       ...invoice,
       status: 'paid',
       amount_due: 0,
-      receipt: { reference: 'TX-4001', paid_at: '2026-10-31T12:30:00Z', method_name: 'mada', amount: 16905 },
+      amount_paid: 16905,
+      receipt: { reference: 'TX-4001', paid_at: '2026-10-31T12:30:00Z', method: 'mada', method_name: 'مدى', amount: 16905 },
     })
     expect(html).toContain('payments.pay.amountPaid')
     expect(html).toContain('16,905.00')
     expect(html).toContain('pay-receipt')
     expect(html).toContain('TX-4001')
     expect(html).toContain('payments.pay.methodNames.mada')
+    expect(html).toContain('payments.receipt.amount')
     expect(html).toContain('pay-print-receipt')
+  })
+
+  it('shows total amount_paid in the hero for multi-installment paid documents and resolves receipt.method over localized method_name', async () => {
+    const html = await render({
+      ...invoice,
+      amount_total: 1000,
+      amount_untaxed: 869.57,
+      amount_tax: 130.43,
+      amount_due: 0,
+      amount_paid: 1000,
+      status: 'paid',
+      receipt: { reference: 'TX-4002', paid_at: '2026-10-31T12:30:00Z', method: 'card', method_name: 'بطاقة', amount: 600 },
+    })
+    expect(html).toMatch(/data-testid="pay-amount-due"[^>]*>1,000\.00/)
+    expect(html).toContain('payments.pay.methodNames.card')
+    expect(html).toContain('payments.receipt.lastAmount')
+    expect(html).toContain('600.00')
+
+    const unknownMethodHtml = await render({
+      ...invoice,
+      amount_due: 0,
+      amount_paid: 16905,
+      status: 'paid',
+      receipt: { reference: 'TX-4003', paid_at: null, method: 'custom_pos', method_name: 'نقطة بيع', amount: 16905 },
+    })
+    expect(unknownMethodHtml).toContain('نقطة بيع')
   })
 
   it('shows VAT, commercial registry and merchant contact details when present', async () => {

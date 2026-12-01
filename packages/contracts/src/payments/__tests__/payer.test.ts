@@ -24,6 +24,7 @@ const INVOICE = {
   amount_total: 115,
   tax_applies: true,
   amount_due: 115,
+  amount_paid: 0,
   status: 'payable',
   receipt: null,
   last_attempt_failed: false,
@@ -35,7 +36,7 @@ describe('PayableInvoiceSchema', () => {
     expect(PayableInvoiceSchema.parse(INVOICE)).toEqual(INVOICE)
     expect(Object.keys(PayableInvoiceSchema.shape).sort()).toEqual(
       [
-        'amount_due', 'amount_tax', 'amount_total', 'amount_untaxed', 'company_contact', 'company_registry',
+        'amount_due', 'amount_paid', 'amount_tax', 'amount_total', 'amount_untaxed', 'company_contact', 'company_registry',
         'company_vat', 'currency', 'due_date', 'id', 'last_attempt_failed', 'merchant', 'number', 'options',
         'receipt', 'status', 'tax_applies',
       ],
@@ -43,12 +44,16 @@ describe('PayableInvoiceSchema', () => {
     const paid = {
       ...INVOICE,
       status: 'paid',
+      amount_total: 1000,
       amount_due: 0,
+      amount_paid: 1000,
       options: [],
-      receipt: { reference: 'INV/2026/00001-1', paid_at: '2026-11-27T10:00:00Z', method_name: 'Card', amount: 115 },
+      receipt: { reference: 'INV/2026/00001-2', paid_at: '2026-11-27T10:00:00Z', method: 'card', method_name: 'بطاقة', amount: 600 },
     }
     expect(PayableInvoiceSchema.parse(paid)).toEqual(paid)
+    expect(PayableInvoiceSchema.parse({ ...paid, receipt: { ...paid.receipt, method: null, method_name: null } }).receipt?.method).toBeNull()
     expect(PayableInvoiceSchema.parse({ ...INVOICE, last_attempt_failed: true }).last_attempt_failed).toBe(true)
+    expect(() => PayableInvoiceSchema.parse({ ...INVOICE, amount_paid: -1 })).toThrow()
     expect(() => PayableInvoiceSchema.parse({ ...INVOICE, partner: 'Payer' })).toThrow()
     expect(() => PayableInvoiceSchema.parse({ ...INVOICE, status: 'refunded' })).toThrow()
     expect(() => PayableInvoiceSchema.parse({ ...paid, receipt: { ...paid.receipt, secret: 'x' } })).toThrow()

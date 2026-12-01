@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { HelpdeskPortalTicketSchema, type HelpdeskPortalMessage } from '@liwan/contracts'
+import { HelpdeskPortalTicketSchema } from '@liwan/contracts'
 import { useLocaleChoice } from '@/composables/useLocaleChoice'
 
 // The page an invited customer opens from their ticket link: no account, no session. The token in the address is the
@@ -61,53 +61,61 @@ const failure = ref<string | null>(null)
 const confirming = ref(false)
 const replyLimitHint = computed(() => (body.value.length >= REPLY_HINT_THRESHOLD ? `${body.value.length} / ${REPLY_MAX_LENGTH}` : undefined))
 
+watch([ticketId, token], () => {
+  body.value = ''
+  failure.value = null
+  confirming.value = false
+})
+
+type ReplyVariables = { ticketId: number; token: string; body: string }
+type CloseVariables = { ticketId: number; token: string }
+
 const reply = useMutation({
-  mutationFn: (text: string) => $api(`${path.value}/messages`, {
-    method: 'POST', query: { token: token.value }, body: { body: text }, schema: HelpdeskPortalTicketSchema,
+  mutationFn: (vars: ReplyVariables) => $api(`/api/v1/public/helpdesk/tickets/${vars.ticketId}/messages`, {
+    method: 'POST', query: { token: vars.token }, body: { body: vars.body }, schema: HelpdeskPortalTicketSchema,
   }),
-  onSuccess: saved => {
-    body.value = ''
-    queryClient.setQueryData(queryKey.value, saved)
+  onSuccess: (saved, vars) => {
+    queryClient.setQueryData(['helpdesk', 'portal', vars.ticketId, vars.token], saved)
+    if (ticketId.value === vars.ticketId && token.value === vars.token) body.value = ''
   },
 })
 
 const close = useMutation({
-  mutationFn: () => $api(`${path.value}/close`, {
-    method: 'POST', query: { token: token.value }, body: {}, schema: HelpdeskPortalTicketSchema,
+  mutationFn: (vars: CloseVariables) => $api(`/api/v1/public/helpdesk/tickets/${vars.ticketId}/close`, {
+    method: 'POST', query: { token: vars.token }, body: {}, schema: HelpdeskPortalTicketSchema,
   }),
-  onSuccess: saved => {
-    confirming.value = false
-    queryClient.setQueryData(queryKey.value, saved)
+  onSuccess: (saved, vars) => {
+    queryClient.setQueryData(['helpdesk', 'portal', vars.ticketId, vars.token], saved)
+    if (ticketId.value === vars.ticketId && token.value === vars.token) confirming.value = false
   },
 })
 
 const busy = computed(() => reply.isPending.value || close.isPending.value)
 
-function authorLabel(message: HelpdeskPortalMessage): string {
-  const trimmed = message.author.trim()
-  return trimmed || t(message.from_customer ? 'helpdesk.portal.you' : 'helpdesk.portal.supportTeam')
-}
-
 async function send() {
   const text = body.value.trim()
   if (!text || !hydrated.value || busy.value) return
+  const targetId = ticketId.value
+  const targetToken = token.value
   failure.value = null
   try {
-    await reply.mutateAsync(text)
+    await reply.mutateAsync({ ticketId: targetId, token: targetToken, body: text })
   } catch {
     // A customer without an account never sees an internal refusal («your session expired», «the subscription is
     // read-only»): those belong to the tenant, so the portal answers with one neutral line whatever came back.
-    failure.value = t('helpdesk.portal.failed')
+    if (ticketId.value === targetId && token.value === targetToken) failure.value = t('helpdesk.portal.failed')
   }
 }
 
 async function closeTicket() {
   if (!hydrated.value || busy.value) return
+  const targetId = ticketId.value
+  const targetToken = token.value
   failure.value = null
   try {
-    await close.mutateAsync()
+    await close.mutateAsync({ ticketId: targetId, token: targetToken })
   } catch {
-    failure.value = t('helpdesk.portal.failed')
+    if (ticketId.value === targetId && token.value === targetToken) failure.value = t('helpdesk.portal.failed')
   }
 }
 </script>
@@ -236,7 +244,7 @@ async function closeTicket() {
                     :tone="message.from_customer ? 'neutral' : 'info'"
                     :label="t(message.from_customer ? 'helpdesk.portal.you' : 'helpdesk.portal.supportTeam')"
                   />
-                  <span class="text-sm font-medium text-highlighted">{{ authorLabel(message) }}</span>
+                  <span v-if="message.author.trim()" class="text-sm font-medium text-highlighted" data-testid="helpdesk-portal-author">{{ message.author.trim() }}</span>
                 </div>
                 <bdi dir="ltr" class="text-xs text-muted tabular-nums">{{ formatDateTime(message.created_at, 'Asia/Riyadh') }}</bdi>
               </div>

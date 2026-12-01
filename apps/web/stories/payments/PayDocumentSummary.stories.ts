@@ -15,6 +15,7 @@ const shared = {
   amount_total: 16905,
   tax_applies: true,
   amount_due: 16905,
+  amount_paid: 0,
   status: 'payable' as const,
   receipt: null,
   last_attempt_failed: false,
@@ -50,7 +51,8 @@ export const InvoicePaidWithReceipt: Story = {
       ...invoice,
       status: 'paid',
       amount_due: 0,
-      receipt: { reference: 'PAY-INV-2', paid_at: '2026-10-31T10:15:00Z', method_name: 'mada', amount: 16905 },
+      amount_paid: 16905,
+      receipt: { reference: 'PAY-INV-2', paid_at: '2026-10-31T10:15:00Z', method: 'mada', method_name: 'مدى', amount: 16905 },
     } satisfies PayableInvoice,
   },
 }
