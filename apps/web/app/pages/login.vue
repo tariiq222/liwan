@@ -3,19 +3,29 @@ import type { FormError } from '@nuxt/ui'
 import { LoginChannelsSchema, LoginStepSchema, LoginVerifyResultSchema, type LoginChannel, type LoginChannels, type LoginCodeSent } from '@liwan/contracts'
 import LoginCodeStep from '@/components/auth/LoginCodeStep.vue'
 import { errorCode, errorKey, errorSeconds, errorStatus, offeredChannels, preferredChannel } from '~/components/auth/loginFlow'
-import { findWorkspaceUrl } from '~/components/auth/workspaceHost'
+import { findWorkspaceUrlFromOrigin } from '~/components/auth/workspaceHost'
 import { postLoginPath } from '~/utils/accessPolicy'
 
 definePageMeta({ layout: false, access: 'guest' })
+
+function flagEnabled(value: unknown): boolean {
+  return value === true || value === 'true'
+}
 
 const { t } = useI18n()
 const { branding } = useBranding()
 const productName = computed(() => branding.value?.name ?? t('app.productName'))
 const route = useRoute()
-const runtimeConfig = useRuntimeConfig()
-const requestUrl = useRequestURL()
-const isSaasMode = computed(() => String(runtimeConfig.public.customerCommercialEnabled) === 'true')
-const findWorkspaceHref = computed(() => findWorkspaceUrl(requestUrl))
+// `/find-workspace` is served only on the shared common host when commercial + public signup are enabled (see prospectHost.ts).
+// Resolved on the server from the configured `customerCommercialPublicOrigin` and transferred via `useState` so the client
+// never guesses a domain from `window.location` and receives no other server runtime config.
+const findWorkspaceHref = useState<string | null>('liwan:find-workspace-url', () => {
+  if (!import.meta.server) return null
+  if ((process.env.LIWAN_TENANCY_MODE ?? 'dedicated') !== 'shared') return null
+  const config = useRuntimeConfig()
+  if (!flagEnabled(config.customerCommercialEnabled) || !flagEnabled(config.publicSignupEnabled)) return null
+  return findWorkspaceUrlFromOrigin(typeof config.customerCommercialPublicOrigin === 'string' ? config.customerCommercialPublicOrigin : '')
+})
 const { me, refresh } = useMe()
 
 // ?login= only prefills the username (the invitation page links here); it is never trusted beyond that.
@@ -31,7 +41,7 @@ const wait = ref<{ seconds: number } | null>(null)
 const fallbackTitle = computed(() => (step.value === 'password' ? t('auth.signInTitle') : t('auth.codeTitle')))
 const headerHint = computed(() => (step.value === 'password' ? t('auth.signInToContinue') : t('auth.codeTitle')))
 
-useHead(() => ({ title: `${branding.value?.name ?? fallbackTitle.value} — ${productName.value}` }))
+useHead(() => ({ title: `${fallbackTitle.value} — ${productName.value}` }))
 
 // Guards the submit button until the client has hydrated: submitting before hydration falls through to a
 // native, unhandled form POST. See useHydrated() for why. The inputs stay enabled so a password manager can
@@ -250,9 +260,9 @@ async function verify(payload: { code: string; remember: boolean }) {
       <UButton type="submit" size="lg" class="w-full justify-center" :disabled="!hydrated" :loading="pending" :label="$t('auth.signIn')" />
       <UButton to="/forgot-password" color="neutral" variant="link" class="justify-center" :label="$t('auth.forgotPassword')" />
       <UButton
-        v-if="isSaasMode"
+        v-if="findWorkspaceHref"
         :to="findWorkspaceHref"
-        :external="findWorkspaceHref.startsWith('http')"
+        external
         color="neutral"
         variant="link"
         class="justify-center"

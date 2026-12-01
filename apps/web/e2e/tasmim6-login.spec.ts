@@ -67,8 +67,9 @@ test.describe('Plan 6d: the sign-in page', () => {
     await page.locator('#login').fill('admin')
     await page.locator('#password').fill('mock-secret')
     await page.getByRole('button', { name: 'دخول', exact: true }).click()
-    // Single usable channel: hides the 1-item channel selector, auto-sends the code, shows the input and enters cooldown.
+    // Single usable channel: hides the 1-item channel selector, auto-sends the code, focuses the input and enters cooldown.
     await expect(page.locator('#login-code')).toBeVisible()
+    await expect(page.locator('#login-code')).toBeFocused()
     await expect(page.getByTestId('login-channel-sms')).toHaveCount(0)
     await expect(page.getByTestId('login-destination')).toContainText('***011')
     await expect(page.getByTestId('login-resend-wait')).toBeVisible()

@@ -12,16 +12,15 @@ function isLocalOrIp(host: string): boolean {
 }
 
 /**
- * The workspace domain suffix derived from the current public host.
- * `app.liwan.example` → `.liwan.example`, `app.staging.liwan.test` → `.staging.liwan.test`,
- * and `null` when no hosted domain is present (e.g. `localhost` or an IP address).
+ * The workspace domain suffix derived from the common public host (served on `/register` and `/find-workspace`).
+ * Strips only an explicit `app.` prefix (`app.liwan.example` → `.liwan.example`, `app.staging.liwan.test` → `.staging.liwan.test`,
+ * `app.liwan.com.test` → `.liwan.com.test`) so multi-label ccTLD apex domains like `liwan.com.test` keep their full apex
+ * (`.liwan.com.test`). Returns `null` when no hosted domain is present (e.g. `localhost` or an IP address).
  */
 export function workspaceSuffixFromHost(hostname: string): string | null {
   const host = normalizeHost(hostname)
   if (isLocalOrIp(host) || !host.includes('.')) return null
   if (host.startsWith('app.') && host.slice(4).includes('.')) return `.${host.slice(4)}`
-  const labels = host.split('.')
-  if (labels.length >= 3) return `.${labels.slice(1).join('.')}`
   return `.${host}`
 }
 
@@ -41,15 +40,18 @@ export function workspaceLoginUrl(rawSlug: string, currentUrl: Pick<URL, 'protoc
 }
 
 /**
- * Link from a tenant `/login` page back to the common host's `/find-workspace` page (SaaS mode only).
- * On `acme.liwan.example` → `https://app.liwan.example/find-workspace`; on `localhost` or `app.*` → `/find-workspace`.
+ * Build the `/find-workspace` URL from the configured `customerCommercialPublicOrigin`.
+ * Accepts only valid `http:` or `https:` origins; returns `null` when absent or malformed.
  */
-export function findWorkspaceUrl(currentUrl: Pick<URL, 'protocol' | 'hostname' | 'port'>): string {
-  const host = normalizeHost(currentUrl.hostname)
-  if (isLocalOrIp(host)) return '/find-workspace'
-  const labels = host.split('.')
-  if (labels.length < 3 || labels[0] === 'app') return '/find-workspace'
-  const protocol = currentUrl.protocol === 'http:' ? 'http:' : 'https:'
-  const port = currentUrl.port ? `:${currentUrl.port}` : ''
-  return `${protocol}//app.${labels.slice(1).join('.')}${port}/find-workspace`
+export function findWorkspaceUrlFromOrigin(origin: string | null | undefined): string | null {
+  const trimmed = origin?.trim()
+  if (!trimmed) return null
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return null
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+  return new URL('/find-workspace', parsed.origin).toString()
 }

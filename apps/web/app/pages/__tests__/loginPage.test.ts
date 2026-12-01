@@ -3,34 +3,62 @@ import { resolve } from 'node:path'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import * as Vue from 'vue'
 import ts from 'typescript'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LoginChannelsSchema, LoginStepSchema, LoginVerifyResultSchema } from '@liwan/contracts'
 import { errorCode, errorKey, errorSeconds, errorStatus, offeredChannels, preferredChannel } from '../../components/auth/loginFlow'
-import { findWorkspaceUrl } from '../../components/auth/workspaceHost'
+import { findWorkspaceUrlFromOrigin } from '../../components/auth/workspaceHost'
 import { postLoginPath } from '../../utils/accessPolicy'
 
 const transpile = (s: string) => ts.transpileModule(s, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText
 const stripImports = (s: string) => s.replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '')
 const filename = resolve(import.meta.dirname, '../login.vue')
 const source = readFileSync(filename, 'utf8')
+const originalTenancyMode = process.env.LIWAN_TENANCY_MODE
 
-function mountLogin(fetch: ReturnType<typeof vi.fn>, options: { saas?: boolean; url?: string; hydrated?: boolean } = {}) {
+afterEach(() => {
+  if (originalTenancyMode === undefined) delete process.env.LIWAN_TENANCY_MODE
+  else process.env.LIWAN_TENANCY_MODE = originalTenancyMode
+})
+
+interface MountLoginOptions {
+  hydrated?: boolean
+  branding?: { name: string; logo_url: string | null } | null
+  isServer?: boolean
+  tenancyMode?: string
+  customerCommercialEnabled?: boolean | string
+  publicSignupEnabled?: boolean | string
+  customerCommercialPublicOrigin?: string
+}
+
+function mountLogin(fetch: ReturnType<typeof vi.fn>, options: MountLoginOptions = {}) {
+  if (options.tenancyMode === undefined) delete process.env.LIWAN_TENANCY_MODE
+  else process.env.LIWAN_TENANCY_MODE = options.tenancyMode
   const descriptor = parse(source, { filename }).descriptor
-  const script = stripImports(compileScript(descriptor, { id: 'login-page' }).content).replace('export default', 'return')
+  const script = stripImports(compileScript(descriptor, { id: 'login-page' }).content)
+    .replace(/\bimport\.meta\.server\b/g, '__isServer')
+    .replace('export default', 'return')
   const navigateTo = vi.fn()
   const refresh = vi.fn().mockResolvedValue(undefined)
+  let headFactory: (() => { title: string }) | undefined
   const bindings = {
+    __isServer: options.isServer ?? true,
     LoginChannelsSchema, LoginStepSchema, LoginVerifyResultSchema,
     LoginCodeStep: {},
-    errorCode, errorKey, errorSeconds, errorStatus, offeredChannels, preferredChannel, findWorkspaceUrl, postLoginPath,
+    errorCode, errorKey, errorSeconds, errorStatus, offeredChannels, preferredChannel, findWorkspaceUrlFromOrigin, postLoginPath,
     _defineComponent: Vue.defineComponent, computed: Vue.computed, reactive: Vue.reactive, ref: Vue.ref,
     onBeforeMount: () => {}, onMounted: () => {},
-    definePageMeta: () => {}, useHead: () => {}, useHydrated: () => Vue.ref(options.hydrated ?? true),
+    definePageMeta: () => {},
+    useHead: (fn: () => { title: string }) => { headFactory = fn },
+    useHydrated: () => Vue.ref(options.hydrated ?? true),
     useI18n: () => ({ t: (key: string) => key }),
-    useBranding: () => ({ branding: Vue.ref(null) }),
+    useBranding: () => ({ branding: Vue.ref(options.branding ?? null) }),
     useRoute: () => ({ query: {} }),
-    useRuntimeConfig: () => ({ public: { customerCommercialEnabled: options.saas ?? false } }),
-    useRequestURL: () => new URL(options.url ?? 'https://acme.liwan.example/login'),
+    useState: <T>(_key: string, init: () => T) => Vue.ref(init()),
+    useRuntimeConfig: () => ({
+      customerCommercialEnabled: options.customerCommercialEnabled ?? false,
+      publicSignupEnabled: options.publicSignupEnabled ?? false,
+      customerCommercialPublicOrigin: options.customerCommercialPublicOrigin ?? '',
+    }),
     useMe: () => ({ me: Vue.ref(null), refresh }),
     navigateTo,
     $fetch: fetch,
@@ -38,7 +66,7 @@ function mountLogin(fetch: ReturnType<typeof vi.fn>, options: { saas?: boolean; 
   const state = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings)).setup({}, { expose: () => {} })
   state.state.login = 'sara@acme.sa'
   state.state.password = 'secret-password'
-  return { state, navigateTo }
+  return { state, navigateTo, headTitle: () => headFactory?.().title }
 }
 
 describe('login page UX behaviors', () => {
@@ -110,12 +138,37 @@ describe('login page UX behaviors', () => {
     await Promise.all([first, second])
   })
 
-  it('exposes the find-workspace link only in SaaS mode and points to the common host', () => {
-    const saas = mountLogin(vi.fn(), { saas: true, url: 'https://acme.liwan.example/login' }).state
-    expect(saas.isSaasMode.value).toBe(true)
-    expect(saas.findWorkspaceHref.value).toBe('https://app.liwan.example/find-workspace')
+  it('composes a non-duplicated document title for both branded and unbranded workspaces across steps', () => {
+    const branded = mountLogin(vi.fn(), { branding: { name: 'Acme', logo_url: null } })
+    expect(branded.headTitle()).toBe('auth.signInTitle — Acme')
+    branded.state.step.value = 'code'
+    expect(branded.headTitle()).toBe('auth.codeTitle — Acme')
 
-    const nonSaas = mountLogin(vi.fn(), { saas: false, url: 'https://acme.liwan.example/login' }).state
-    expect(nonSaas.isSaasMode.value).toBe(false)
+    const unbranded = mountLogin(vi.fn(), { branding: null })
+    expect(unbranded.headTitle()).toBe('auth.signInTitle — app.productName')
+    unbranded.state.step.value = 'code'
+    expect(unbranded.headTitle()).toBe('auth.codeTitle — app.productName')
+  })
+
+  it('exposes the find-workspace link only on shared SaaS when commercial + public signup + origin are configured', () => {
+    const shared = mountLogin(vi.fn(), {
+      isServer: true,
+      tenancyMode: 'shared',
+      customerCommercialEnabled: true,
+      publicSignupEnabled: true,
+      customerCommercialPublicOrigin: 'https://app.liwan.example',
+    }).state
+    expect(shared.findWorkspaceHref.value).toBe('https://app.liwan.example/find-workspace')
+
+    for (const disabled of [
+      { tenancyMode: 'dedicated', customerCommercialEnabled: true, publicSignupEnabled: true, customerCommercialPublicOrigin: 'https://app.liwan.example' },
+      { tenancyMode: 'shared', customerCommercialEnabled: false, publicSignupEnabled: true, customerCommercialPublicOrigin: 'https://app.liwan.example' },
+      { tenancyMode: 'shared', customerCommercialEnabled: true, publicSignupEnabled: false, customerCommercialPublicOrigin: 'https://app.liwan.example' },
+      { tenancyMode: 'shared', customerCommercialEnabled: true, publicSignupEnabled: true, customerCommercialPublicOrigin: '' },
+      { tenancyMode: 'shared', customerCommercialEnabled: true, publicSignupEnabled: true, customerCommercialPublicOrigin: 'javascript:alert(1)' },
+      { isServer: false, tenancyMode: 'shared', customerCommercialEnabled: true, publicSignupEnabled: true, customerCommercialPublicOrigin: 'https://app.liwan.example' },
+    ] satisfies MountLoginOptions[]) {
+      expect(mountLogin(vi.fn(), disabled).state.findWorkspaceHref.value).toBeNull()
+    }
   })
 })

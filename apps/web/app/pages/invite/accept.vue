@@ -91,12 +91,12 @@ async function submit() {
     clearStoredToken()
     state.value = 'success'
   } catch (e: any) {
-    const code = e?.data?.data?.code
-    const status = e?.statusCode ?? e?.status
+    const code = e?.data?.data?.code ?? e?.data?.code
+    const status = Number(e?.statusCode ?? e?.status ?? e?.response?.status ?? 0)
     if (code === 'password_rejected') formError.value = 'passwordRejected'
     else if (code === 'in_progress') { formError.value = 'inProgress'; keepPassword = true }
     else if (code === 'account_unavailable') { clearStoredToken(); state.value = 'accountUnavailable' }
-    else if (!status || status === 503) { formError.value = 'unavailable'; keepPassword = true }
+    else if (!Number.isFinite(status) || status === 0 || status === 429 || status >= 500) { formError.value = 'unavailable'; keepPassword = true }
     else { clearStoredToken(); state.value = 'invalid' }
   } finally {
     if (!keepPassword) {

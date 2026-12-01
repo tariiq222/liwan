@@ -5,16 +5,11 @@ definePageMeta({ layout: false, access: 'public', middleware: 'customer-commerci
 
 const { t } = useI18n()
 const route = useRoute()
-const hydrated = useHydrated()
 const result = computed(() => (route.query.result === 'paid' || route.query.result === 'failed' ? route.query.result : 'pending'))
 const color = { paid: 'success', failed: 'error', pending: 'info' } as const
 const icon = { paid: 'i-lucide-circle-check', failed: 'i-lucide-circle-x', pending: 'i-lucide-clock' } as const
 
 useHead(() => ({ title: `${t('subscription.paymentDone.title')} — ${t('app.productName')}` }))
-
-function refreshPage() {
-  if (typeof window !== 'undefined') window.location.reload()
-}
 </script>
 
 <template>
@@ -48,10 +43,7 @@ function refreshPage() {
         </div>
       </template>
       <template v-else>
-        <div class="grid gap-2">
-          <UButton type="button" color="neutral" variant="outline" size="lg" class="w-full justify-center" :disabled="!hydrated" :label="t('subscription.paymentDone.pending.refresh')" data-testid="payment-done-refresh" @click="refreshPage" />
-          <UButton to="/find-workspace" color="neutral" variant="link" class="w-full justify-center" :label="t('subscription.paymentDone.pending.findWorkspace')" data-testid="payment-done-find-workspace" />
-        </div>
+        <UButton to="/find-workspace" color="neutral" variant="outline" size="lg" class="w-full justify-center" :label="t('subscription.paymentDone.pending.findWorkspace')" data-testid="payment-done-find-workspace" />
       </template>
     </div>
   </SharedStandalonePage>

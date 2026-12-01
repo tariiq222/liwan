@@ -99,7 +99,7 @@
       "sendCode": "Send the code",
       "verify": "Confirm the number",
       "resend": "Send the code again",
-      "resendIn": "Send again in {seconds}s",
+      "resendIn": "Send again in {seconds} second | Send again in {seconds} seconds",
       "sendLimitReached": "You have had too many codes this hour. Try again in a moment.",
       "dailySendCap": "The service reached its daily limit for codes. Try again tomorrow.",
       "channelUnavailable": "Text messages cannot go out right now. Try again in a moment, or ask your company administrator.",

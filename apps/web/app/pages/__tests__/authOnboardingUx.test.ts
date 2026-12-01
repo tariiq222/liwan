@@ -68,6 +68,49 @@ describe('register UX enhancements', () => {
     expect(state.formatMoney(9900)).toMatch(/99\.00/)
   })
 
+  it('does not pre-disable submit on invalid slug and reveals the inline slug error on submit', async () => {
+    const registerSource = readFileSync(resolve(import.meta.dirname, '../register.vue'), 'utf8')
+    expect(registerSource).not.toContain("slugState === 'invalid' || (!(signupId")
+    const submitTag = registerSource.match(/<UButton[\s\S]*?type="submit"[\s\S]*?\/>/)?.[0] ?? ''
+    expect(submitTag).not.toContain("slugState === 'invalid'")
+
+    const fetch = vi.fn()
+    const state = mountRegister(fetch)
+    state.offer.value = {
+      offer_revision: 'rev-1',
+      currency: 'SAR',
+      currency_exponent: 2,
+      trial_days: 14,
+      base_monthly_minor: 0,
+      included_users: 5,
+      included_storage_mb: 5120,
+      included_extra_branches: 0,
+      included_apps: [],
+      apps: [],
+      tax: { kind: 'none' },
+    }
+    state.legal.value = { legal_base_url: 'https://legal.liwan.example', terms_version: 'v1' }
+    state.humanToken.value = 'tok-human'
+    state.details.company_name = 'شركة المثال'
+    state.details.admin_name = 'سارة'
+    state.details.email = 'sara@acme.example'
+    state.details.mobile = '0500000001'
+    state.details.accept_terms = true
+
+    // Typing a short invalid slug without blurring hides the error until submit.
+    state.editSlug('a')
+    await Vue.nextTick()
+    expect(state.slugState.value).toBe('invalid')
+    expect(state.slugError.value).toBeUndefined()
+    expect(state.validateDetails(state.details)).toEqual([{ name: 'slug', message: 'signup.errors.slugInvalid' }])
+
+    // Submitting sets slugTouched, reveals the inline slug error, and does not send a network request.
+    await state.submitDetails()
+    expect(state.slugTouched.value).toBe(true)
+    expect(state.slugError.value).toBe('signup.errors.slugInvalid')
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('auto-completes once both channels are verified and guards Edit details behind confirmation', async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: true })
     const state = mountRegister(fetch)
@@ -242,15 +285,18 @@ describe('join, reset-password and account/mobile UX behaviors', () => {
     }
   })
 
-  it('defers mobile validation error on account/mobile until blur or submit and accepts spaced pasted codes', async () => {
-    const requestCode = vi.fn().mockResolvedValue(undefined)
+  it('defers mobile validation error on account/mobile until blur or submit, accepts spaced pasted codes, and passes plural count to resendIn', async () => {
+    const requestCode = vi.fn()
+      .mockRejectedValueOnce(new ApiError(429, 'resend_cooldown', 'wait', undefined, { resend_after: 2 }))
+      .mockResolvedValue(undefined)
     const verifyCode = vi.fn().mockResolvedValue(undefined)
     const navigateTo = vi.fn()
+    const tSpy = vi.fn((key: string, _params?: Record<string, unknown>, count?: number) => (count === undefined ? key : `${key}#${count}`))
     const state = compilePage('../account/mobile.vue', 'mobile-ux', {
       MobileSchema, errorSeconds, normalizeCode, ApiError, normalizeMobileInput, postLoginPath,
       _defineComponent: Vue.defineComponent, computed: Vue.computed, ref: Vue.ref, watch: Vue.watch, onBeforeUnmount: () => {},
       definePageMeta: () => {}, useHead: () => {}, useHydrated: () => Vue.ref(true),
-      useI18n: () => ({ t: (key: string) => key }),
+      useI18n: () => ({ t: tSpy }),
       useRoute: () => ({ query: {} }),
       useToast: () => ({ add: vi.fn() }),
       useMe: () => ({ me: Vue.ref({ mobile: null, mobile_required: true }) }),
@@ -269,6 +315,11 @@ describe('join, reset-password and account/mobile UX behaviors', () => {
     expect(requestCode).not.toHaveBeenCalled()
 
     state.mobile.value = '0500000001'
+    await state.send()
+    expect(state.sendRefusal.value).toBe('cooldown')
+    expect(state.sendRefusalText.value).toBe('accountLink.mobileStep.resendIn#2')
+
+    state.resendIn.value = 0
     await state.send()
     expect(requestCode).toHaveBeenCalledWith('+966500000001')
     expect(state.step.value).toBe('code')

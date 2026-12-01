@@ -395,11 +395,15 @@ const detailsLocked = computed(() => !!signupId.value && verified.sms && verifie
 async function submitDetails() {
   slugTouched.value = true
   // Back from the verification screen after a taken address: the codes are already confirmed, so only the address is reserved again.
-  if (signupId.value && verified.sms && verified.email) { await complete(); return }
+  if (signupId.value && verified.sms && verified.email) {
+    if (!workspaceSlugShapeOk(currentSlug())) return
+    await complete()
+    return
+  }
   const version = legal.value?.terms_version
   const token = humanToken.value
   const revision = offer.value?.offer_revision
-  if (!revision || !canSubmitApps.value || !version || !details.accept_terms || !token || slugState.value === 'checking' || slugState.value === 'unavailable') return
+  if (!revision || !canSubmitApps.value || !version || !details.accept_terms || !token || slugState.value === 'checking' || slugState.value === 'unavailable' || slugState.value === 'invalid') return
   try {
     await run('start', async () => {
       const answer = await request<{ signup_id: string }>('start', {
@@ -609,7 +613,7 @@ const destination = (channel: Channel) => channel === 'sms' ? normalizeMobileInp
         />
         <UButton
           type="submit" size="lg" class="w-full justify-center"
-          :disabled="!hydrated || !!pending || !offer || !canSubmitApps || slugState === 'checking' || slugState === 'unavailable' || slugState === 'invalid' || (!(signupId && verified.sms && verified.email) && !checkReady)"
+          :disabled="!hydrated || !!pending || !offer || !canSubmitApps || slugState === 'checking' || slugState === 'unavailable' || (!(signupId && verified.sms && verified.email) && !checkReady)"
           :loading="pending === 'start' || pending === 'complete'" :label="t('signup.offer.begin')"
         />
         <UButton to="/find-workspace" color="neutral" variant="link" class="w-full justify-center" :label="t('signup.alreadyHaveWorkspace')" data-testid="signup-find-workspace" />

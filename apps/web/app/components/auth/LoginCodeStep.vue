@@ -39,19 +39,28 @@ const { seconds, waiting, start } = useResendWait()
 watch(() => props.wait, next => start(next?.seconds ?? 0), { immediate: true })
 watch(code, () => { fieldError.value = null })
 
+const pendingFocus = ref(Boolean(props.sent))
+
 function focusCodeInput() {
-  if (typeof document === 'undefined') return
-  document.getElementById('login-code')?.focus()
+  if (typeof document === 'undefined' || !pendingFocus.value || !props.sent || props.pending || !hydrated.value) return
+  const input = document.getElementById('login-code') as HTMLInputElement | null
+  if (!input || input.disabled) return
+  input.focus()
+  pendingFocus.value = false
 }
 
-watch(() => props.sent, async (next) => {
-  if (!next) return
+watch(() => props.sent, (next) => {
+  pendingFocus.value = Boolean(next)
+})
+
+watch([() => props.sent, () => props.pending, hydrated], async ([sent, pending, isHydrated]) => {
+  if (!pendingFocus.value || !sent || pending || !isHydrated) return
   await nextTick()
   focusCodeInput()
 }, { flush: 'post' })
 
 onMounted(async () => {
-  if (!props.sent) return
+  if (!pendingFocus.value || !props.sent || props.pending || !hydrated.value) return
   await nextTick()
   focusCodeInput()
 })

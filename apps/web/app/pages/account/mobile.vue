@@ -53,7 +53,7 @@ watch(code, () => { codeRefusal.value = null })
 
 /** The sentence of a refused send: the cooldown's own countdown, else the refusal's own text. */
 const sendRefusalText = computed(() => (sendRefusal.value === 'cooldown'
-  ? t('accountLink.mobileStep.resendIn', { seconds: resendIn.value })
+  ? t('accountLink.mobileStep.resendIn', { seconds: resendIn.value }, resendIn.value)
   : sendRefusal.value ? t(`accountLink.mobileStep.${sendRefusal.value}`) : undefined))
 
 function countDown(seconds: number) {
@@ -199,7 +199,7 @@ async function signOut() {
       <UAlert v-if="failed" role="alert" color="warning" variant="subtle" icon="i-lucide-cloud-off" :title="t('accountLink.unavailableTitle')" :description="t('accountLink.unavailableBody')" />
       <UAlert v-else-if="sendRefusal && sendRefusal !== 'cooldown'" role="alert" color="warning" variant="subtle" icon="i-lucide-clock" :title="sendRefusalText" />
       <UButton type="submit" size="lg" class="w-full justify-center" :disabled="!hydrated || pending" :loading="pending" :label="t('accountLink.mobileStep.verify')" />
-      <UButton type="button" color="neutral" variant="outline" class="w-full justify-center" :disabled="resendIn > 0 || pending || !hydrated" :label="resendIn > 0 ? t('accountLink.mobileStep.resendIn', { seconds: resendIn }) : t('accountLink.mobileStep.resend')" @click="send" />
+      <UButton type="button" color="neutral" variant="outline" class="w-full justify-center" :disabled="resendIn > 0 || pending || !hydrated" :label="resendIn > 0 ? t('accountLink.mobileStep.resendIn', { seconds: resendIn }, resendIn) : t('accountLink.mobileStep.resend')" @click="send" />
       <UButton type="button" color="neutral" variant="link" class="justify-center" :disabled="!hydrated" :label="t('accountLink.mobileStep.changeNumber')" @click="backToNumber" />
     </form>
   </SharedStandalonePage>
