@@ -92,11 +92,12 @@ http.createServer(async (req, res) => {
   const body = JSON.parse((await readBody(req)) || '{}')
   if (req.method === 'POST' && url.pathname === '/v1/runs') {
     const id = body.run_id ?? body.new_run_id
-    const run = runs.get(id) ?? { owner: owner(req), title: titleOf(body.message), titleLocked: false, archived: false, messages: [], pending: null, status: 'running', tools: [] }
+    const run = runs.get(id) ?? { owner: owner(req), title: titleOf(body.message), titleLocked: false, archived: false, messages: [], pending: null, status: 'running', tools: [], company: null, billing: null }
     runs.set(id, run)
     touch(run)
     run.tools = body.tools ?? run.tools
     run.turn = body.turn_id
+    run.company = body.company ?? null
     run.billing = body.policy?.provider_mode ?? 'platform'
     run.messages.push({ role: 'user', content: body.message })
     return sse(res, start(run, id, body.message))
@@ -127,7 +128,7 @@ http.createServer(async (req, res) => {
   if (req.method === 'GET' && get) {
     const run = runs.get(get[1])
     if (!run || run.owner !== owner(req)) return reply(res, 404, {})
-    return reply(res, 200, { run_id: get[1], status: run.status, messages: run.messages, pending: run.pending })
+    return reply(res, 200, { run_id: get[1], status: run.status, messages: run.messages, pending: run.pending, company: run.company ?? null, billing: run.billing ?? null })
   }
   if (url.pathname === '/v1/tenant/config' || url.pathname.startsWith('/v1/tenant/config/')) {
     if (req.method === 'PUT' && url.pathname === '/v1/tenant/config/retention') TENANT.retention_days = body.retention_days
