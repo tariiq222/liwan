@@ -33,12 +33,17 @@ class TestSetupStep(TransactionCase):
         model = self.env['liwan.setup.step'].with_user(user).with_company(company)
         return model, model._liwan_progress()
 
-    def test_five_generic_steps_and_two_outcomes(self):
-        self.assertEqual(SETUP_STEP_KEYS, ('company', 'sector', 'channels', 'team', 'contacts'))
+    def test_four_generic_steps_and_two_outcomes(self):
+        self.assertEqual(SETUP_STEP_KEYS, ('company', 'channels', 'team', 'contacts'))
         self.assertEqual(SETUP_OUTCOMES, ('done', 'skipped'))
         fields = self.env['liwan.setup.step']._fields
         self.assertEqual([key for key, _label in fields['step_key'].selection], list(SETUP_STEP_KEYS))
         self.assertEqual([key for key, _label in fields['outcome'].selection], list(SETUP_OUTCOMES))
+        stored_selections = self.env['ir.model.fields.selection'].search([
+            ('field_id.model', '=', 'liwan.setup.step'),
+            ('field_id.name', '=', 'step_key'),
+        ]).mapped('value')
+        self.assertEqual(stored_selections, list(SETUP_STEP_KEYS))
 
     def test_fresh_company_has_every_step_open_and_the_wizard_open(self):
         _model, (steps, closed_at) = self.steps(self.admin, self.company)
@@ -48,20 +53,21 @@ class TestSetupStep(TransactionCase):
 
     def test_outcome_is_recorded_replaced_and_cleared(self):
         model, _progress = self.steps(self.admin, self.company)
-        model._liwan_set_outcome('sector', 'skipped')
-        model._liwan_set_outcome('sector', 'done')
+        model._liwan_set_outcome('channels', 'skipped')
+        model._liwan_set_outcome('channels', 'done')
         rows = self.env['liwan.setup.step'].search([('company_id', '=', self.company.id)])
-        self.assertEqual(rows.mapped('step_key'), ['sector'])
+        self.assertEqual(rows.mapped('step_key'), ['channels'])
         self.assertEqual(rows.outcome, 'done')
         self.assertEqual(rows.user_id, self.admin)
         self.assertTrue(rows.recorded_at)
-        model._liwan_set_outcome('sector', None)
+        model._liwan_set_outcome('channels', None)
         self.assertFalse(self.env['liwan.setup.step'].search([('company_id', '=', self.company.id)]))
 
     def test_unknown_step_or_outcome_is_refused(self):
         model, _progress = self.steps(self.admin, self.company)
-        with self.assertRaises(ValidationError):
-            model._liwan_set_outcome('payroll', 'done')
+        for bad_step in ('payroll', 'sector'):
+            with self.assertRaises(ValidationError):
+                model._liwan_set_outcome(bad_step, 'done')
         with self.assertRaises(ValidationError):
             model._liwan_set_outcome('team', 'later')
 

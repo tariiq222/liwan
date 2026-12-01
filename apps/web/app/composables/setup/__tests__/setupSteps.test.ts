@@ -28,15 +28,12 @@ describe('who may use the setup page', () => {
 })
 
 describe('setupTargetAccess', () => {
-  it('links each step to the page that owns its work', () => {
+  it('links each of the four steps to the page that owns its work', () => {
+    expect(SETUP_STEP_KEYS).toEqual(['company', 'channels', 'team', 'contacts'])
     expect(setupTargetAccess(admin, 'company')).toEqual({ kind: 'open', to: '/settings/company' })
+    expect(setupTargetAccess(admin, 'channels')).toEqual({ kind: 'open', to: '/settings/apps/inbox?tab=channels#channels' })
     expect(setupTargetAccess(admin, 'team')).toEqual({ kind: 'open', to: '/settings/team/users' })
     expect(setupTargetAccess(admin, 'contacts')).toEqual({ kind: 'open', to: '/customers' })
-    expect(setupTargetAccess(admin, 'channels')).toEqual({ kind: 'open', to: '/settings/apps/inbox?tab=channels#channels' })
-  })
-
-  it('has no page for the sector step', () => {
-    expect(setupTargetAccess(admin, 'sector')).toEqual({ kind: 'none' })
   })
 
   it('says the application is not in the plan instead of linking to a closed page', () => {

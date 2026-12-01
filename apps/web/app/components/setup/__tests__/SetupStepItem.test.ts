@@ -2,26 +2,48 @@ import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_STUBS, renderShared } from '@liwan/ui/test/helpers/renderShared'
+import type { SetupOutcome } from '@liwan/contracts'
 import type { SetupTargetAccess } from '../../../composables/setup/setupSteps'
 
 const file = resolve(import.meta.dirname, '../SetupStepItem.vue')
-const UButton = Vue.defineComponent({ inheritAttrs: false, props: { to: { type: String, default: '' }, label: { type: String, default: '' } }, setup: (props, { attrs }) => () => Vue.h(props.to ? 'a' : 'button', { ...attrs, href: props.to || undefined }, props.label) })
-const SharedStatusBadge = Vue.defineComponent({ props: { label: { type: String, default: '' } }, setup: props => () => Vue.h('b', props.label) })
+const UButton = Vue.defineComponent({
+  inheritAttrs: false,
+  props: { to: { type: String, default: '' }, label: { type: String, default: '' }, loading: { type: Boolean, default: false }, disabled: { type: Boolean, default: false } },
+  setup: (props, { attrs }) => () => Vue.h(props.to ? 'a' : 'button', {
+    ...attrs,
+    href: props.to || undefined,
+    'data-loading': props.loading ? 'true' : undefined,
+    disabled: props.to ? undefined : props.disabled || undefined,
+  }, props.label),
+})
+const SharedStatusBadge = Vue.defineComponent({
+  props: { label: { type: String, default: '' }, tone: { type: String, default: '' } },
+  setup: props => () => Vue.h('b', { 'data-tone': props.tone }, props.label),
+})
 const messages = {
   'setup.steps.team.title': 'الفريق', 'setup.steps.team.purpose': 'أضف زملاءك', 'setup.steps.team.action': 'افتح المستخدمين',
   'setup.state.todo': 'للإنجاز', 'setup.state.done': 'منجزة', 'setup.state.skipped': 'متخطّاة',
   'setup.actions.done': 'تمت', 'setup.actions.skip': 'تخطَّ', 'setup.actions.reopen': 'أعدها للإنجاز',
-  'setup.notes.feature': 'غير مضمَّن في باقتك', 'setup.notes.none': 'لا توجد صفحة', 'setup.notes.permission': 'لا صلاحية', 'setup.notes.permissionHolder': 'يكملها {holder}', 'setup.steps.team.holder': 'مدير الفريق',
+  'setup.notes.feature': 'غير مضمَّن في باقتك', 'setup.notes.permission': 'لا صلاحية', 'setup.notes.permissionHolder': 'يكملها {holder}', 'setup.steps.team.holder': 'مدير الفريق',
 }
 
-const render = (props: { outcome: 'done' | 'skipped' | null; access: SetupTargetAccess }) => renderShared(file, { stepKey: 'team', busy: false, ...props }, {}, {
+const render = (props: {
+  outcome: SetupOutcome | null
+  access: SetupTargetAccess
+  index?: number
+  busy?: boolean
+  loadingAction?: SetupOutcome | 'reopen' | null
+  disabled?: boolean
+}) => renderShared(file, { stepKey: 'team', index: 3, busy: false, ...props }, {}, {
   messages, stubs: { ...DEFAULT_STUBS, UButton, SharedStatusBadge },
   globals: { useHydrated: () => Vue.ref(true) },
 })
 
 describe('SetupStepItem', () => {
-  it('shows the purpose, the state, the link to the owning page, and done and skip while open', async () => {
+  it('shows the step number, purpose, state, link to the owning page, and done/skip while open', async () => {
     const html = await render({ outcome: null, access: { kind: 'open', to: '/settings/team/users' } })
+    expect(html).toContain('data-testid="setup-step-indicator"')
+    expect(html).toContain('>3<')
     expect(html).toContain('أضف زملاءك')
     expect(html).toContain('للإنجاز')
     expect(html).toMatch(/href="\/settings\/team\/users"/)
@@ -29,25 +51,42 @@ describe('SetupStepItem', () => {
     expect(html).not.toContain('setup-step-reopen')
   })
 
-  it('offers only a way back once the step has an outcome', async () => {
+  it('uses neutral tone (never warning) for skipped steps and offers reopen once handled', async () => {
     const html = await render({ outcome: 'skipped', access: { kind: 'open', to: '/x' } })
     expect(html).toContain('متخطّاة')
+    expect(html).toContain('data-tone="neutral"')
+    expect(html).not.toContain('data-tone="warning"')
     expect(html).toContain('setup-step-reopen')
     expect(html).not.toContain('setup-step-done')
   })
 
-  it('says why there is no link instead of drawing a dead one', async () => {
+  it('shows a neutral note instead of warning text or a dead link when the application is outside the plan', async () => {
     const feature = await render({ outcome: null, access: { kind: 'feature' } })
     expect(feature).toContain('غير مضمَّن في باقتك')
+    expect(feature).not.toContain('text-warning')
     expect(feature).not.toContain('setup-step-open')
     expect(feature).toContain('setup-step-skip')
-    expect(await render({ outcome: null, access: { kind: 'none' } })).toContain('لا توجد صفحة')
   })
 
   it('names who can complete a step the viewer lacks the permission for, and keeps it skippable', async () => {
     const html = await render({ outcome: null, access: { kind: 'permission' } })
     expect(html).toContain('يكملها مدير الفريق')
+    expect(html).not.toContain('text-warning')
     expect(html).not.toContain('setup-step-open')
     expect(html).toContain('setup-step-skip')
+  })
+
+  it('shows loading only on the clicked action while disabling concurrent mutations', async () => {
+    const html = await render({ outcome: null, access: { kind: 'open', to: '/x' }, busy: true, loadingAction: 'done' })
+    expect(html).toMatch(/data-loading="true"[^>]*data-testid="setup-step-done"|data-testid="setup-step-done"[^>]*data-loading="true"/)
+    expect(html).not.toMatch(/data-loading="true"[^>]*data-testid="setup-step-skip"|data-testid="setup-step-skip"[^>]*data-loading="true"/)
+  })
+
+  it('hides step mutation buttons while the wizard is closed (disabled) while keeping the direct page link', async () => {
+    const html = await render({ outcome: 'done', access: { kind: 'open', to: '/settings/team/users' }, disabled: true })
+    expect(html).toMatch(/href="\/settings\/team\/users"/)
+    expect(html).not.toContain('setup-step-done')
+    expect(html).not.toContain('setup-step-skip')
+    expect(html).not.toContain('setup-step-reopen')
   })
 })

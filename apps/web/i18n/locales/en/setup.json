@@ -1,9 +1,10 @@
 {
   "setup": {
     "title": "LiwanOS setup",
-    "description": "Five short steps to get your company ready. Open the right page, then mark the step done or skip it.",
-    "progress": "{done} of {total}",
+    "description": "Four short steps to get your company ready. Open the right page, then mark the step done or skip it.",
+    "progress": "{done} of {total} step | {done} of {total} steps",
     "progressLabel": "Setup progress",
+    "reopenEntry": "Initial setup wizard",
     "state": {
       "todo": "To do",
       "done": "Done",
@@ -14,10 +15,6 @@
         "title": "Company details",
         "purpose": "Your company name, logo and address appear on invoices and messages.",
         "action": "Open company details"
-      },
-      "sector": {
-        "title": "Company activity",
-        "purpose": "Note what fits your activity before you adjust the apps."
       },
       "channels": {
         "title": "Contact channels",
@@ -37,7 +34,6 @@
       }
     },
     "notes": {
-      "none": "This step has no page yet. Mark it done or skip it.",
       "feature": "This app is not included in your plan. You can skip the step.",
       "permission": "You do not have permission to open this page. You can skip the step.",
       "permissionHolder": "{holder} completes this step. You can skip it."
@@ -47,21 +43,30 @@
       "skip": "Skip",
       "reopen": "Back to to do",
       "finish": "Finish setup",
-      "reopenWizard": "Reopen setup"
+      "finishAndGoHome": "Finish setup and go to Today",
+      "reopenWizard": "Reopen setup",
+      "goHome": "Go to Today"
+    },
+    "complete": {
+      "title": "All setup steps are complete",
+      "description": "LiwanOS is ready for your team. Finish setup now to hide the card from Today — you can reopen it any time from company settings."
     },
     "closed": {
       "title": "Setup is finished",
-      "description": "The setup card no longer shows on the home page. You can reopen it any time."
+      "description": "The setup card no longer shows on Today. Reopen setup above if you want to update step statuses."
     },
     "branch": {
       "title": "Setup is not available in a branch",
-      "description": "The setup checklist belongs to the main company. Switch to the main company to continue it."
+      "description": "The setup checklist belongs to the main company only. Switch to the main company to continue setup."
     },
     "failed": "The change could not be saved. Try again.",
     "home": {
       "title": "Finish setting up your company",
       "description": "A few steps are left to get LiwanOS ready for your team.",
-      "open": "Continue setup"
+      "open": "Continue setup",
+      "completeTitle": "Setup steps are complete",
+      "completeDescription": "Review your steps and finish setup to hide this card.",
+      "finish": "Finish setup"
     }
   }
 }

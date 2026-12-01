@@ -115826,7 +115826,6 @@
               "step": {
                 "enum": [
                   "company",
-                  "sector",
                   "channels",
                   "team",
                   "contacts"
@@ -115874,7 +115873,6 @@
                 "key": {
                   "enum": [
                     "company",
-                    "sector",
                     "channels",
                     "team",
                     "contacts"
@@ -115935,8 +115933,8 @@
               ],
               "type": "object"
             },
-            "maxItems": 5,
-            "minItems": 5,
+            "maxItems": 4,
+            "minItems": 4,
             "type": "array"
           }
         },
@@ -115951,7 +115949,6 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
           "company",
-          "sector",
           "channels",
           "team",
           "contacts"
@@ -115965,7 +115962,6 @@
           "key": {
             "enum": [
               "company",
-              "sector",
               "channels",
               "team",
               "contacts"
