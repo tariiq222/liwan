@@ -53,11 +53,15 @@ describe('isTenantSuspendedError', () => {
 })
 
 describe('isSchemaError', () => {
-  it('flags the H3Error-wrapped ZodError that useAsyncData actually delivers', () => {
-    // This is exactly what happens at runtime: `transform` throws the ZodError,
-    // and Nuxt's useAsyncData catches it and rewraps it via h3's createError(error).
-    const wrapped = createError(zodError)
+  it('flags the H3Error-wrapped ZodError that useMe transform throws', () => {
+    // Under Nuxt 4.7, `transform` catches ZodError and rethrows via `createError(...)`
+    // so the deliberate H3Error survives SSR error masking with the ZodError as `.cause`.
+    const wrapped = createError({ statusCode: 502, statusMessage: 'invalid_response', cause: zodError })
     expect(isSchemaError(wrapped)).toBe(true)
+  })
+
+  it('flags a directly createError-wrapped ZodError', () => {
+    expect(isSchemaError(createError(zodError))).toBe(true)
   })
 
   it('flags a bare ZodError', () => {

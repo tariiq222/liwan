@@ -1573,8 +1573,8 @@ def check(current: dict[str, str], baseline: dict[str, str], head: dict[str, str
     # components, so it cannot become the second UI library this guard exists
     # to catch.
     allowed_source = dependencies(baseline) | REVIEWED_ERROR_REPORTING_SDKS | {
-        # The browser softphone (design 4.1): the SIP stack over WebSocket, MIT, pinned to 3.12.0, the version the
-        # local call gate proved. It renders nothing and is the only SIP implementation in the product.
+        # The browser softphone (design 4.1): the SIP stack over WebSocket, MIT, pinned in apps/web/package.json
+        # (the local call gate originally proved 3.12.0). It renders nothing and is the only SIP implementation in the product.
         'jssip',
         '@nuxt/ui', '@iconify-json/lucide', '@internationalized/date', '@nuxt/schema',
         # Internal schemas and server-only signing; no visual components or UI library.

@@ -99,6 +99,50 @@ export async function refreshNuxtData(keys?: string | string[]) {
   await Promise.all(list.map(k => asyncData.get(k)?.refresh()))
 }
 
+// --- errors (browser-safe stand-in for Nuxt/h3 createError; avoids bundling server-only h3) ---
+type ErrorInput = {
+  statusCode?: number
+  status?: number
+  statusMessage?: string
+  statusText?: string
+  message?: string
+  data?: unknown
+  cause?: unknown
+  fatal?: boolean
+  unhandled?: boolean
+}
+type ShimError = Error & {
+  readonly __nuxt_error: true
+  statusCode: number
+  readonly status: number
+  statusMessage?: string
+  readonly statusText?: string
+  data?: unknown
+  cause?: unknown
+  fatal: boolean
+  unhandled: boolean
+}
+export function createError(input: string | Error | ErrorInput = {}): ShimError {
+  if (typeof input === 'object' && input !== null && '__nuxt_error' in input) return input as ShimError
+  const src: ErrorInput = typeof input === 'string' ? { message: input } : ((input ?? {}) as ErrorInput)
+  const statusCode = src.statusCode || src.status || 500
+  const statusMessage = src.statusMessage ?? src.statusText
+  const message = src.message || statusMessage || ''
+  const cause = src.cause !== undefined ? src.cause : (input instanceof Error ? input : undefined)
+  const err = new Error(message, cause !== undefined ? { cause } : undefined) as ShimError
+  if (input instanceof Error && input.stack) err.stack = input.stack
+  Object.defineProperty(err, '__nuxt_error', { value: true, configurable: false, writable: false })
+  err.statusCode = statusCode
+  err.statusMessage = statusMessage
+  if (src.data !== undefined) err.data = src.data
+  if (cause !== undefined) err.cause = cause
+  err.fatal = src.fatal ?? false
+  err.unhandled = src.unhandled ?? false
+  Object.defineProperty(err, 'status', { get: () => err.statusCode, enumerable: true, configurable: true })
+  Object.defineProperty(err, 'statusText', { get: () => err.statusMessage, enumerable: true, configurable: true })
+  return err
+}
+
 // --- built-in Nuxt components used by app components ------------------------
 import { defineComponent, h, onMounted as _onMounted } from 'vue'
 import { RouterLink, RouterView } from 'vue-router'
