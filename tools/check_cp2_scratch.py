@@ -18,8 +18,10 @@ import sys
 import uuid
 from pathlib import Path
 
+from liwan_cli.managed_policy import _catalog_compositions
+
 ROOT = Path(__file__).resolve().parents[1]
-CATALOG = ROOT / 'deploy' / 'catalog' / 'solutions' / 'platform.json'
+CATALOG = ROOT / 'deploy' / 'catalog' / 'solutions' / 'platform_v5.json'
 PG_BIN_DEFAULT = Path('/opt/homebrew/opt/postgresql@16/bin')
 DB_RE = re.compile(r'^liwan_scratch_[a-z0-9_]{1,42}$')
 
@@ -33,19 +35,21 @@ def _write_private(path, value):
         os.fsync(stream.fileno())
 
 
+def catalog_tiers():
+    """The ``--tier`` choices: every tier of the current catalog, as the existing v5 policy parser validates it."""
+    catalog = json.loads(CATALOG.read_text(encoding='utf-8'))
+    _catalog_compositions(catalog)
+    return tuple(tier['id'] for tier in catalog['tiers'])
+
+
 def _catalog_policy(tier_id, channel):
     catalog = json.loads(CATALOG.read_text(encoding='utf-8'))
-    tiers = {item['id']: item for item in catalog['tiers']}
-    if tier_id not in tiers:
-        msg = 'tier must be one of the published catalog tiers'
-        raise ValueError(msg)
-    tier = tiers[tier_id]
-    modules = catalog['base_modules'] + tier['modules']
-    descriptors = tiers['core']['features'] + ([] if tier_id == 'core' else tier['features'])
-    features = {}
-    for item in descriptors:
-        kind, key = item.split(':', 1)
-        features[key] = kind == 'boolean' if kind == 'boolean' else None
+    compositions = _catalog_compositions(catalog)
+    for tier, (modules, features) in zip(catalog['tiers'], compositions):
+        if tier['id'] == tier_id:
+            break
+    else:
+        raise ValueError('tier must be one of the published catalog tiers')
     return {'schema_version': 1, 'channel': channel,
             'modules': modules, 'features': features}
 
@@ -213,8 +217,7 @@ def main(argv=None):
     parser.add_argument('--db-prefix', required=True,
                         help='new prefix such as liwan_scratch_cp2_abc123')
     parser.add_argument('--target-prefix', default='cp2')
-    parser.add_argument('--tier', choices=('core', 'projects', 'people', 'messaging'),
-                        default='projects')
+    parser.add_argument('--tier', choices=catalog_tiers(), default='projects')
     parser.add_argument('--odoo-python', required=True)
     parser.add_argument('--odoo-bin', required=True)
     parser.add_argument('--addons-path', action='append', required=True)

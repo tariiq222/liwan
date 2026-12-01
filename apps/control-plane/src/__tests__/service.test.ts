@@ -42,7 +42,7 @@ else describe('control-plane PostgreSQL integration', () => {
     await writeFile(classification2, JSON.stringify({ schema_version:1,database:'scratch_control_b',commercial_mode:'saas',entitlement_source:'control_plane',expected_valid_until:null,valid_until_action:'preserve' }))
     config.inventoryPath = join(fixtureDir, 'inventory.json')
     await writeFile(config.inventoryPath, JSON.stringify({ version:2,targets:{'scratch-one':{database:'scratch_control_a',kind:'scratch',classification_file:classification},'scratch-two':{database:'scratch_control_b',kind:'scratch',classification_file:classification2}} }))
-    const source = await readFile(join(repositoryRoot, 'deploy/catalog/solutions/platform.json'))
+    const source = await readFile(join(repositoryRoot, 'deploy/catalog/solutions/platform_v5.json'))
     await pool.query('INSERT INTO catalog_entries(id,version,status,solution,source_sha256,published_at) VALUES($1,$2,$3,$4,$5,now())', [crypto.randomUUID(),'test-v1','published',JSON.parse(source.toString('utf8')),createHash('sha256').update(source).digest('hex')])
     s7 = await vendorSession(pool, config.installationId, ['customer_success','operations'])
     server = createApp(pool, config).listen(0, '127.0.0.1')

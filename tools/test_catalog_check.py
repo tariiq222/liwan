@@ -370,17 +370,17 @@ class CatalogCase(CatalogFixture, unittest.TestCase):
     def test_committed_registry_matches_the_committed_catalog(self):
         features, _ = catalog_check.read_registry(ROOT)
         solution = json.loads(
-            (REAL_CATALOG / 'solutions' / 'platform.json').read_text(encoding='utf-8'),
+            (REAL_CATALOG / 'solutions' / 'platform_v5.json').read_text(encoding='utf-8'),
         )
         named = {
-            entry.partition(':')[2]
+            entry.split(':')[1]
             for tier in solution['tiers']
             for entry in tier['features']
         }
         self.assertTrue(named.issubset(set(features)), sorted(named - set(features)))
 
     def test_solution_files_exist(self):
-        self.assertTrue((REAL_CATALOG / 'solutions' / 'platform.json').is_file())
+        self.assertTrue((REAL_CATALOG / 'solutions' / 'platform_v5.json').is_file())
         self.assertTrue((REAL_CATALOG / 'industries' / 'none.json').is_file())
 
     def test_no_solution_file_is_an_error(self):
@@ -403,7 +403,7 @@ class CatalogCase(CatalogFixture, unittest.TestCase):
 
     def test_committed_catalog_declares_no_commercial_field(self):
         """Prices are a later decision (D16/D09); the catalog must not carry a field for them."""
-        catalog = json.loads((REAL_CATALOG / 'solutions' / 'platform.json').read_text(encoding='utf-8'))
+        catalog = json.loads((REAL_CATALOG / 'solutions' / 'platform_v5.json').read_text(encoding='utf-8'))
         commercial = ('price', 'amount', 'currency', 'sar', 'usd', 'discount', 'invoice')
         keys = set(catalog)
         for tier in catalog['tiers']:

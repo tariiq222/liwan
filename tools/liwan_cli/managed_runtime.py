@@ -79,22 +79,9 @@ from .managed_verify import (
     parse_snapshot,
 )
 
-CATALOG_PATH = Path(__file__).resolve().parents[2] / 'deploy/catalog/solutions/platform.json'
-
-
 def _resolved_catalog_path(descriptor):
-    """Catalog bytes pinned by the descriptor's sha256 (per-version resolution).
-
-    CATALOG_PATH stays the legacy default and is used when it already matches or
-    when nothing known matches, so a mismatch still surfaces as digest mismatch.
-    """
-    pinned = descriptor['release_ref']['catalog_sha256']
-    try:
-        if 'sha256:' + hashlib.sha256(CATALOG_PATH.read_bytes()).hexdigest() == pinned:
-            return CATALOG_PATH
-        return resolve_catalog_path(pinned)
-    except (OSError, CatalogSourceError):
-        return CATALOG_PATH
+    """Resolve only catalog bytes pinned by the descriptor's sha256."""
+    return resolve_catalog_path(descriptor['release_ref']['catalog_sha256'])
 INVENTORY_SCHEMA_VERSION = 3
 PROJECTION_SCHEMA_VERSION = 1
 MANAGED_INVENTORY_ENV = 'LIWAN_MANAGED_INVENTORY'
@@ -1042,13 +1029,13 @@ def _dispatch(fields, *, runner, probe, resolver, clock):
     document = load_managed_inventory(inventory_path)
     descriptor, fingerprint = descriptor_for(target_id, document)
     validate_descriptor(target_id, descriptor)
-    if probe is None:
-        probe = DockerProbe(descriptor, catalog_path=_resolved_catalog_path(descriptor), runner=runner)
     # Receipt operations are admissible before the target allowlist, the
     # commercial-mode gate and the static resource checks: reading durable
     # evidence must not depend on the target's current world.
     if operation in RECEIPT_OPERATIONS:
         return _status(fields, target_id, descriptor, fingerprint, state_root)
+    if probe is None:
+        probe = DockerProbe(descriptor, catalog_path=_resolved_catalog_path(descriptor), runner=runner)
     _authorize_operation(operation, descriptor)
     root = Path(inventory_path).resolve().parent
     _static_checks(target_id, descriptor, document, root)
@@ -1140,6 +1127,11 @@ def managed_adapter(fields, *, runner=None, probe=None, resolver=None, clock=Non
             probe=probe,
             resolver=resolver if resolver is not None else _resolve_handle,
             clock=clock if clock is not None else _utc_now,
+        )
+    except CatalogSourceError as failure:
+        return EXIT_INVALID_INPUT, _payload(
+            fields, 'error', 'catalog',
+            error={'code': failure.code, 'message': 'The pinned catalog source is unavailable'},
         )
     except ManagedFailure as failure:
         if failure.exit_code == EXIT_NEEDS_INTERVENTION:

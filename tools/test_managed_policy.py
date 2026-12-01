@@ -14,7 +14,7 @@ if importlib.util.find_spec('liwan_cli.managed_policy') is None:
 else:
     from liwan_cli import managed_policy
 
-CATALOG_PATH = Path(__file__).resolve().parents[1] / 'deploy/catalog/solutions/platform.json'
+CATALOG_PATH = Path(__file__).resolve().parents[1] / 'deploy/catalog/solutions/platform_v5.json'
 POLICY_MAX_BYTES = 16384
 
 
@@ -27,14 +27,11 @@ class ManagedPolicyCase(unittest.TestCase):
         self.policy = self.policy_for('projects')
 
     def policy_for(self, tier_id):
-        tier = next(item for item in self.catalog['tiers'] if item['id'] == tier_id)
-        features = {'users.limit': None, 'storage.limit_mb': None}
-        for descriptor in tier['features']:
-            kind, key = descriptor.split(':')
-            features[key] = True if kind == 'boolean' else None
+        tiers = self.catalog['tiers']
+        ids = [tier['id'] for tier in tiers]
+        modules, features = managed_policy._catalog_compositions(self.catalog)[ids.index(tier_id)]
         return {'schema_version': 1, 'channel': 'control_plane',
-                'modules': self.catalog['base_modules'] + tier['modules'],
-                'features': features}
+                'modules': modules, 'features': features}
 
     def parse(self, policy=None, *, raw=None, **kwargs):
         if raw is None:
@@ -59,16 +56,21 @@ class ManagedPolicyCase(unittest.TestCase):
 
     def test_all_current_catalog_tiers_round_trip(self):
         self.assertEqual({tier['id'] for tier in self.catalog['tiers']},
-                         {'core', 'projects', 'people', 'messaging'})
+                         {'core', 'crm', 'inbox', 'projects', 'people', 'finance',
+                          'appointments', 'sales', 'helpdesk', 'telephony'})
         for tier in self.catalog['tiers']:
             with self.subTest(tier=tier['id']):
                 policy = self.policy_for(tier['id'])
                 self.assertEqual(self.parse(policy), policy)
 
-    def test_base_only_core_does_not_add_pillars(self):
+    def test_core_composition_opens_the_included_set_and_closes_every_application(self):
         result = self.parse(self.policy_for('core'))
-        self.assertEqual(result['modules'], ['liwan_core', 'liwan_platform', 'liwan_api'])
-        self.assertEqual(result['features'], {'users.limit': None, 'storage.limit_mb': None})
+        self.assertEqual(len(result['modules']), 20)
+        self.assertEqual(result['modules'][:5],
+                         ['liwan_core', 'liwan_platform', 'liwan_api', 'liwan_documents', 'liwan_operations'])
+        self.assertIs(result['features']['tasks.enabled'], True)
+        self.assertIs(result['features']['crm.enabled'], False)
+        self.assertEqual(result['features']['branches.extra_limit'], 0)
 
     def test_repeated_calls_are_independent_and_catalog_is_read_only(self):
         original = copy.deepcopy(self.policy)
@@ -178,10 +180,15 @@ class ManagedPolicyCase(unittest.TestCase):
 
     def test_feature_values_require_exact_bool_or_null(self):
         for key in ('pmo.enabled', 'users.limit', 'projects.max_projects'):
-            for value in (0, 1, 1.0, -1, 'true', 'null', [], {}):
+            for value in ('true', 'null', 1.0, [], {}):
                 with self.subTest(key=key, value=value):
                     features = {**self.policy['features'], key: value}
                     self.refuse('policy_invalid', {**self.policy, 'features': features})
+            # A number is a valid limit value, never the value this catalog composes.
+            for value in (0, 1, -1):
+                with self.subTest(key=key, value=value):
+                    features = {**self.policy['features'], key: value}
+                    self.refuse('policy_composition_mismatch', {**self.policy, 'features': features})
 
     def test_feature_defaults_cannot_be_changed(self):
         for key, value in (('pmo.enabled', False), ('pmo.enabled', None),
@@ -241,7 +248,8 @@ class ManagedPolicyCase(unittest.TestCase):
 
     def test_catalog_required_structure_and_schema_types(self):
         for value in (None, [], True, {}, {**self.catalog, 'schema_version': True},
-                      {**self.catalog, 'schema_version': 2}):
+                      {**self.catalog, 'schema_version': 1},
+                      {**self.catalog, 'schema_version': 4}):
             with self.subTest(value=value):
                 self.catalog_refuse(value)
         for key in ('schema_version', 'base_modules', 'tiers'):
@@ -288,7 +296,7 @@ class ManagedPolicyCase(unittest.TestCase):
         catalog = copy.deepcopy(self.catalog)
         catalog['base_modules'].append('liwan_extra_base')
         policy = copy.deepcopy(self.policy)
-        policy['modules'].insert(3, 'liwan_extra_base')
+        policy['modules'].insert(len(self.catalog['base_modules']), 'liwan_extra_base')
         raw = json.dumps(catalog).encode()
         with patch.object(Path, 'read_bytes', return_value=raw):
             self.assertEqual(self.parse(policy, catalog_sha256='sha256:' + hashlib.sha256(raw).hexdigest()), policy)
@@ -301,45 +309,33 @@ class ManagedPolicyCase(unittest.TestCase):
         self.assertNotIn('sensitive-value', repr(caught))
 
 
-
-
-V2_PATH = CATALOG_PATH.with_name('platform_v2.json')
-
-
-class ManagedPolicyV2Case(unittest.TestCase):
+class ManagedPolicyReleaseCase(unittest.TestCase):
     def setUp(self):
-        self.raw = V2_PATH.read_bytes()
+        self.raw = CATALOG_PATH.read_bytes()
         self.catalog = json.loads(self.raw)
         self.digest = 'sha256:' + hashlib.sha256(self.raw).hexdigest()
 
     def policy_for(self, tier_id):
-        core = self.catalog['tiers'][0]
-        tier = next(item for item in self.catalog['tiers'] if item['id'] == tier_id)
-        descriptors = core['features'] + ([] if tier is core else tier['features'])
-        features = {}
-        for descriptor in descriptors:
-            parts = descriptor.split(':')
-            features[parts[1]] = (True if parts[0] == 'boolean'
-                                  else int(parts[2]) if len(parts) == 3 else None)
-        return {'schema_version': 1, 'channel': 'control_plane',
-                'modules': self.catalog['base_modules'] + tier['modules'], 'features': features}
+        ids = [tier['id'] for tier in self.catalog['tiers']]
+        modules, features = managed_policy._catalog_compositions(self.catalog)[ids.index(tier_id)]
+        return {'schema_version': 1, 'channel': 'control_plane', 'modules': modules, 'features': features}
 
     def parse(self, policy, catalog_raw=None):
         raw = self.raw if catalog_raw is None else catalog_raw
         digest = 'sha256:' + hashlib.sha256(raw).hexdigest()
         with patch.object(Path, 'read_bytes', return_value=raw):
             return managed_policy.parse_create_policy(
-                json.dumps(policy).encode(), catalog_path=V2_PATH,
+                json.dumps(policy).encode(), catalog_path=CATALOG_PATH,
                 catalog_sha256=digest, commercial_mode='saas')
 
-    def test_v2_complete_policy_round_trips_with_zero_branch_ceiling(self):
+    def test_release_policy_round_trips_with_zero_branch_ceiling(self):
         for tier in self.catalog['tiers']:
             policy = self.policy_for(tier['id'])
             self.assertEqual(policy['features']['branches.extra_limit'], 0)
             self.assertIs(type(policy['features']['branches.extra_limit']), int)
             self.assertEqual(self.parse(policy), policy)
 
-    def test_v2_refuses_missing_wrong_or_boolean_branch_ceiling(self):
+    def test_refuses_missing_wrong_or_boolean_branch_ceiling(self):
         for mutate in (lambda f: f.pop('branches.extra_limit'),
                        lambda f: f.update({'branches.extra_limit': None}),
                        lambda f: f.update({'branches.extra_limit': 3}),
@@ -350,17 +346,6 @@ class ManagedPolicyV2Case(unittest.TestCase):
                 self.parse(policy)
             self.assertEqual(caught.exception.code, 'policy_composition_mismatch')
 
-    def test_legacy_bytes_still_parse_to_two_limit_policy(self):
-        raw = CATALOG_PATH.read_bytes()
-        catalog = json.loads(raw)
-        policy = {'schema_version': 1, 'channel': 'control_plane', 'modules': catalog['base_modules'],
-                  'features': {'users.limit': None, 'storage.limit_mb': None}}
-        with patch.object(Path, 'read_bytes', return_value=raw):
-            self.assertEqual(managed_policy.parse_create_policy(
-                json.dumps(policy).encode(), catalog_path=CATALOG_PATH,
-                catalog_sha256='sha256:' + hashlib.sha256(raw).hexdigest(),
-                commercial_mode='saas'), policy)
-
     def test_malformed_descriptors_are_catalog_invalid(self):
         for descriptor in ('limit:branches.extra_limit:0:1', 'limit:branches.extra_limit:-1',
                            'limit:branches.extra_limit:x', 'boolean:pmo.enabled:1'):
@@ -369,19 +354,6 @@ class ManagedPolicyV2Case(unittest.TestCase):
             with self.assertRaises(managed_policy.PolicyError) as caught:
                 self.parse(self.policy_for('core'), json.dumps(catalog).encode())
             self.assertEqual(caught.exception.code, 'catalog_invalid', descriptor)
-
-    def test_legacy_schema_rejects_numeric_ceiling_descriptor(self):
-        catalog = json.loads(CATALOG_PATH.read_bytes())
-        catalog['tiers'][0]['features'].append('limit:branches.extra_limit:0')
-        raw = json.dumps(catalog).encode()
-        policy = {'schema_version': 1, 'channel': 'control_plane', 'modules': catalog['base_modules'],
-                  'features': {'users.limit': None, 'storage.limit_mb': None, 'branches.extra_limit': 0}}
-        with patch.object(Path, 'read_bytes', return_value=raw):
-            with self.assertRaises(managed_policy.PolicyError) as caught:
-                managed_policy.parse_create_policy(
-                    json.dumps(policy).encode(), catalog_path=CATALOG_PATH,
-                    catalog_sha256='sha256:' + hashlib.sha256(raw).hexdigest(), commercial_mode='saas')
-        self.assertEqual(caught.exception.code, 'catalog_invalid')
 
     def test_catalog_features_cover_platform_registry_required_limits(self):
         import re
@@ -424,8 +396,8 @@ class DescriptorParityFixtureCase(unittest.TestCase):
                         managed_policy._catalog_compositions(copy.deepcopy(case['catalog']))
                     self.assertEqual(caught.exception.code, case['error'])
 
-    def test_platform_v2_initial_branch_ceiling_is_integer_zero(self):
-        core = json.loads(V2_PATH.read_bytes())['tiers'][0]
+    def test_current_catalog_initial_branch_ceiling_is_integer_zero(self):
+        core = json.loads(CATALOG_PATH.read_bytes())['tiers'][0]
         self.assertIn('limit:branches.extra_limit:0', core['features'])
 
 

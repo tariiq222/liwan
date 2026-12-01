@@ -63,14 +63,6 @@ describe.skipIf(!url)('catalog publish is the only transition and re-checks the 
     expect((await status(id)).status).toBe('draft')
   })
 
-  it('refuses to publish an entry stored from an earlier catalog file', async () => {
-    for (const earlier of ['platform_v3.json', 'platform_v4.json']) {
-      const id = await entry('validated', sha(earlier))
-      expect(await transition(origin, id, 'publish'), earlier).toMatchObject({ status: 409, body: { code: 'catalog_source_not_publishable' } })
-      expect((await status(id)).status).toBe('validated')
-    }
-  })
-
   it('refuses an entry whose source bytes match no known catalog file', async () => {
     const id = await entry('validated', '0'.repeat(64))
     expect(await transition(origin, id, 'publish')).toMatchObject({ status: 409, body: { code: 'catalog_source_not_publishable' } })

@@ -18,6 +18,7 @@ suite('real shared onboarding SQL identity and fail-closed publication',()=>{
   const actor={issuer:vendorActorIssuer(`onboarding-${randomUUID()}`),actorUid:7}
   const input={request_id:randomUUID(),name:'First tenant',catalog_version:`onboarding-${randomUUID()}`,catalog_tier:'projects',admin_name:'First administrator',admin_login:'first@example.test',slug:`first${randomUUID().replaceAll('-','').slice(0,12)}`,reason:'First scratch tenant'}
   let config:any
+  let catalog:any
   beforeAll(async()=>{
     vi.stubEnv('LIWAN_TENANCY_MODE','shared')
     await migrate(pool)
@@ -26,8 +27,9 @@ suite('real shared onboarding SQL identity and fail-closed publication',()=>{
     await writeFile(runtime.composeFile,'services: {}\n');await writeFile(runtime.envFile,'')
     await writeFile(join(root,'runtime.json'),JSON.stringify(runtime))
     config={installationId:actor.issuer,key:'test-key'.repeat(8),inventoryPath:'/unused',stateDir:root,repositoryRoot:fileURLToPath(new URL('../../../..',import.meta.url)),python:'python3',sharedRuntimeConfigPath:join(root,'runtime.json'),tenantRegistryPath:join(root,'registry.json')}
-    const source=await readFile(join(config.repositoryRoot,'deploy/catalog/solutions/platform.json'))
-    await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,'published',$3,$4)",[randomUUID(),input.catalog_version,JSON.parse(source.toString()),createHash('sha256').update(source).digest('hex')])
+    const source=await readFile(join(config.repositoryRoot,'deploy/catalog/solutions/platform_v5.json'))
+    catalog=JSON.parse(source.toString())
+    await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,'published',$3,$4)",[randomUUID(),input.catalog_version,catalog,createHash('sha256').update(source).digest('hex')])
     await vendorAccount(pool,['customer_success','operations'],7);await vendorAccount(pool,['customer_success','operations'],8)
   })
   afterAll(async()=>{vi.unstubAllEnvs();await pool.end()})
@@ -36,8 +38,11 @@ suite('real shared onboarding SQL identity and fail-closed publication',()=>{
     const replayed=await onboardSharedTenant(pool,config,actor,input)
     expect(replayed.tenant_id).toBe(first.tenant_id);expect(replayed.job_id).toBe(first.job_id);expect(replayed.replay).toBe(true)
     const jobs=await pool.query('SELECT payload FROM shared_jobs WHERE control_tenant_id=$1',[first.tenant_id])
-    expect(jobs.rowCount).toBe(1);expect(jobs.rows[0].payload.policy.modules).toEqual(['liwan_core','liwan_platform','liwan_api','liwan_pmo','liwan_meetings'])
+    // A schema-3 release installs the whole release: the base modules plus every tier's modules, in catalog order.
+    const releaseModules=[...catalog.base_modules,...catalog.tiers.flatMap((tier:any)=>tier.modules)]
+    expect(jobs.rowCount).toBe(1);expect(jobs.rows[0].payload.policy.modules).toEqual(releaseModules)
     expect(jobs.rows[0].payload.policy.features['pmo.enabled']).toBe(true)
+    expect(jobs.rows[0].payload.policy.features['hr.enabled']).toBe(false)
     const registry=JSON.parse(await readFile(config.tenantRegistryPath,'utf8'))
     expect(registry.targets.find((target:any)=>target.database===jobs.rows[0].payload.binding.database).enabled).toBe(false)
   })

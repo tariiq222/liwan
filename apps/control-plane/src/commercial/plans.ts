@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { planViewSchema, planCreateSchema, planEditSchema, lifecycleActionSchema, planPublishActionSchema, storageStepsAligned, STORAGE_STEP_MISALIGNED, type PlanView, type PlanRevision, type Price } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
-import { audit, CommercialHttpError, customerCountSql, digestOf, iso, lockRevision, nextVersion, pageParams, referenceCount, requireStatus, statusSql, type CommercialActor, type Kind } from './lifecycle.js'
+import { audit, CommercialHttpError, customerCountSql, digestOf, iso, lockRevision, lockRevisionParent, nextVersion, pageParams, referenceCount, requireStatus, statusSql, type CommercialActor, type Kind } from './lifecycle.js'
 import { DERIVED_LIMITS, priceIssues, bundleRevision, loadRelease } from './bundles.js'
 import { latestPublishedRelease } from './catalog-releases.js'
 import { compileEntitlements, CommercialError } from '@liwan/commercial-contracts/server'
@@ -209,6 +209,8 @@ export async function mutatePlan(pool: Pool, actor: CommercialActor, id: string,
       ? planPublishActionSchema.parse(value)
       : lifecycleActionSchema.parse(value)
   return transaction(pool, async client => {
+    // Allocation, publication and restoration touch more than one row of the plan; lock the parent first as migration 084 does.
+    if (action === 'revisions' || action === 'publish' || action === 'restore') await lockRevisionParent(client, PLAN_KIND, id)
     const row = await lockRevision(client, PLAN_KIND, id, input.edit_revision)
     const reason: string = input.reason
     if (action === 'revisions') {

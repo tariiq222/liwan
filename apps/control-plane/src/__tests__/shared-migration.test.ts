@@ -310,8 +310,9 @@ it('registers version eighty-three once and drops the retired Package-6 sandbox 
   const sql = f.query.mock.calls.map(([s]) => String(s))
   expect(sql.filter((s) => s === 'INSERT INTO schema_migrations(version) VALUES(83)')).toHaveLength(1)
   const mark83 = sql.indexOf('INSERT INTO schema_migrations(version) VALUES(83)')
-  // The file is sent as one batch, and the run commits right after its ledger row: it has no transaction control of its own.
-  expect(sql.slice(mark83, mark83 + 2)).toEqual(['INSERT INTO schema_migrations(version) VALUES(83)', 'COMMIT'])
+  // The file is sent as one batch and has no transaction control of its own; the run moves on to the next version.
+  expect(sql.slice(mark83, mark83 + 2)).toEqual(['INSERT INTO schema_migrations(version) VALUES(83)',
+    'SELECT version FROM schema_migrations WHERE version=84'])
   const body83 = sql[mark83 - 1]!
   expect(body83).not.toMatch(/\b(COMMIT|ROLLBACK)\b/i)
   // Exactly the two guards: no rows left in shared_payment_events or shared_orders.
@@ -330,4 +331,34 @@ it('registers version eighty-three once and drops the retired Package-6 sandbox 
   const g = fixture([...applied, 83])
   await migrate(g.pool)
   expect(g.query.mock.calls.map(([s]) => s)).not.toContain('INSERT INTO schema_migrations(version) VALUES(83)')
+})
+it('registers version eighty-four once and supersedes the trial-less seed revision', async () => {
+  const applied = Array.from({ length: 83 }, (_, i) => i + 1).filter((v) => v !== 40 && v !== 41)
+  const f = fixture(applied)
+  await migrate(f.pool)
+  const sql = f.query.mock.calls.map(([s]) => String(s))
+  expect(sql.filter((s) => s === 'INSERT INTO schema_migrations(version) VALUES(84)')).toHaveLength(1)
+  const mark84 = sql.indexOf('INSERT INTO schema_migrations(version) VALUES(84)')
+  // The file is sent as one batch, and the run commits right after its ledger row: it has no transaction control of its own.
+  expect(sql.slice(mark84, mark84 + 2)).toEqual(['INSERT INTO schema_migrations(version) VALUES(84)', 'COMMIT'])
+  const body84 = sql[mark84 - 1]!
+  expect(body84).not.toMatch(/\b(COMMIT|ROLLBACK)\b/i)
+  // The lock is a separate statement before reading revision state, so the reads see the publisher's commit.
+  expect(body84).toMatch(/SELECT id FROM commercial_plans\s+WHERE id = '00000000-0000-4000-8000-0000000000b1'\s+FOR UPDATE;\s+CREATE TEMP TABLE liwan_seed_trial AS/)
+  // Only the current available seed plan is read, and only a revision without a trial is superseded.
+  expect(body84).toContain('CREATE TEMP TABLE liwan_seed_trial')
+  expect(body84).toContain("p.plan_id = '00000000-0000-4000-8000-0000000000b1'")
+  expect(body84).toContain('WHERE r.trial_days < 1')
+  // An operator-managed trial on any published revision of the plan makes the migration a no-op.
+  expect(body84).toContain("x.status = 'published'")
+  expect(body84).toContain('x.trial_days >= 1')
+  expect(body84).toContain('SET available = false')
+  expect(body84).toContain("'liwan-seed-trial-14:'")
+  expect(body84).toContain('DROP TABLE liwan_seed_trial_map, liwan_seed_trial')
+  // The version is allocated by the plan's next_version, never by max(version)+1, so a deleted draft's number is not reused.
+  expect(body84).toContain('next_version = next_version + 1')
+  expect(body84).toContain('RETURNING next_version - 1 AS version')
+  const g = fixture([...applied, 84])
+  await migrate(g.pool)
+  expect(g.query.mock.calls.map(([s]) => s)).not.toContain('INSERT INTO schema_migrations(version) VALUES(84)')
 })

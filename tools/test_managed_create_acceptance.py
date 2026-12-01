@@ -7,19 +7,16 @@ from pathlib import Path
 from unittest.mock import patch
 
 from liwan_cli.managed_runtime import OUTPUT_LIMIT, _subprocess, managed_adapter
-from test_managed_runtime import FakeProbe, ManagedRuntimeCase, RecordingRunner
+from liwan_cli.managed_verify import expected_modules
+from test_managed_runtime import FakeProbe, ManagedRuntimeCase, RecordingRunner, catalog_policy
 
 
 class ManagedCreatePolicyCase(ManagedRuntimeCase):
     def setUp(self):
         super().setUp()
-        self.catalog_source = Path(__file__).resolve().parents[1] / 'deploy/catalog/solutions/platform.json'
+        self.catalog_source = Path(__file__).resolve().parents[1] / 'deploy/catalog/solutions/platform_v5.json'
         self.catalog_sha = 'sha256:' + hashlib.sha256(self.catalog_source.read_bytes()).hexdigest()
-        self.policy_value = {
-            'schema_version': 1, 'channel': 'control_plane',
-            'modules': ['liwan_core', 'liwan_platform', 'liwan_api', 'liwan_hr'],
-            'features': {'users.limit': None, 'storage.limit_mb': None, 'hr.enabled': True},
-        }
+        self.policy_value = catalog_policy('people')
         self.policy.write_text(json.dumps(self.policy_value))
         self.base = self.rewrite(release_ref={'catalog_sha256': self.catalog_sha})
 
@@ -36,7 +33,7 @@ class ManagedCreatePolicyCase(ManagedRuntimeCase):
 
     def test_catalog_identity_is_checked_before_mutation(self):
         self.rewrite(release_ref={'catalog_sha256': 'sha256:' + '0' * 64})
-        self.refuse(2, 'catalog_digest_mismatch')
+        self.refuse(2, 'catalog_source_unavailable')
         self.assertEqual(self.journal_rows(), [])
 
     def test_people_tier_installs_no_unselected_liwan_pillars(self):
@@ -53,7 +50,7 @@ class ManagedCreatePolicyCase(ManagedRuntimeCase):
             'commercial_mode': 'saas', 'entitlement_source': 'control_plane',
             'status': 'active', 'valid_until': None,
             'features': self.policy_value['features'], 'policy_revision': 1,
-            'modules': ['base', 'project', 'hr', 'liwan_notify', 'liwan_document_service', 'liwan_approval_service'] + self.policy_value['modules'],
+            'modules': sorted(expected_modules(self.policy_value)),
         }) + '\n'
 
     def credential_snapshot(self, changed):

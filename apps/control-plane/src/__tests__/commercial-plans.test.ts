@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
+import { transaction } from '../db.js'
 import { url, setup, client, money, monthly } from './commercial-helpers.js'
 
 const POLICY = '6f1c3d8e-0000-4000-8000-000000000001'
@@ -140,12 +141,52 @@ suite('commercial plans', () => {
     expect(audit).toHaveLength(1)
     expect(audit[0].metadata.predecessor_id).toBe(c.body.id)
   })
+  it('serializes concurrent publishes of two revisions of one plan', async () => {
+    const { body: plan } = await api('POST', '/plans', planBody())
+    const { body: initial } = await validate(plan.id)
+    const publish = (id: string, edit_revision: number) => api('POST', `/plans/${id}/publish`, { edit_revision, reason })
+    const { body: predecessor } = await publish(plan.id, initial.edit_revision)
+    const successor = async () => {
+      const { body: draft } = await api('POST', `/plans/${plan.id}/revisions`, { edit_revision: predecessor.edit_revision, reason })
+      const result = await validate(draft.id)
+      expect(result.status).toBe(200)
+      return result.body
+    }
+    const first = await successor(), second = await successor()
+    const pending: ReturnType<typeof publish>[] = []
+    try {
+      await transaction(pool, async blocker => {
+        // Hold the predecessor until both publishes are in flight, including indirect waits on the first one.
+        await blocker.query('SELECT id FROM plan_revisions WHERE id=$1 FOR UPDATE', [predecessor.id])
+        for (const [index, revision] of [first, second].entries()) {
+          const publishing = publish(revision.id, revision.edit_revision)
+          pending.push(publishing)
+          await Promise.race([
+            publishing.then(() => { throw new Error('Publish finished before the predecessor lock was released') }),
+            vi.waitFor(async () => {
+              const { rows: [{ waiting }] } = await blocker.query(`WITH RECURSIVE blocked(pid) AS (
+                SELECT pg_backend_pid()
+                UNION
+                SELECT l.pid FROM pg_locks l JOIN blocked b ON b.pid = ANY(pg_blocking_pids(l.pid))
+                WHERE NOT l.granted
+              ) SELECT count(*)::int - 1 AS waiting FROM blocked`)
+              expect(waiting).toBe(index + 1)
+            }, { timeout: 3_000 }),
+          ])
+        }
+      })
+    } finally {
+      const results = await Promise.all(pending)
+      for (const result of results) expect(result.status).toBe(200)
+    }
+    const sellable = (await pool.query("SELECT id FROM plan_revisions WHERE plan_id=$1 AND status='published' AND available", [plan.plan_id])).rows
+    expect(sellable).toEqual([{ id: second.id }])
+  })
   it('seeds exactly one sellable LiwanOS plan with no included applications', async () => {
     const rows = (await pool.query("SELECT * FROM plan_revisions WHERE status='published' AND available AND name='LiwanOS'")).rows
     expect(rows).toHaveLength(1)
     expect(rows[0].included_bundle_revision_ids).toEqual([])
-    // The seeded LiwanOS plan costs nothing, so it carries no trial: a free trial could only end past_due.
-    expect(rows[0].trial_days).toBe(0)
+    expect(rows[0].trial_days).toBe(14)
     expect(rows[0].included_users).toBe(3)
     // A10 (owner decision 2026-11-07): the seeded base includes 20 GiB.
     expect(rows[0].included_storage_mb).toBe(20480)

@@ -98,7 +98,7 @@ function returnedProfile(receipt: Record<string, unknown>) {
 }
 
 async function publishedCatalog() {
-  const source = await readFile(join(repo, 'deploy/catalog/solutions/platform.json'))
+  const source = await readFile(join(repo, 'deploy/catalog/solutions/platform_v5.json'))
   return { solution: JSON.parse(source.toString()), source_sha256: createHash('sha256').update(source).digest('hex') }
 }
 
@@ -481,7 +481,7 @@ describe('executeClaimed lanes', () => {
 
   it('routes managed create and its status check to managed adapter with the identical policy bytes', async () => {
     const calls: OperatorInvocation[] = []
-    const catalogSource = await readFile(join(repo, 'deploy/catalog/solutions/platform.json'))
+    const catalogSource = await readFile(join(repo, 'deploy/catalog/solutions/platform_v5.json'))
     const solution = JSON.parse(catalogSource.toString())
     const claim = fakeClaim('tenant.create')
     const config = await managedConfig(async (invocation) => {
@@ -502,7 +502,7 @@ describe('executeClaimed lanes', () => {
 
   it('quarantines create when the status receipt is absent or mismatched', async () => {
     const claim = fakeClaim('tenant.create')
-    const catalogSource = await readFile(join(repo, 'deploy/catalog/solutions/platform.json'))
+    const catalogSource = await readFile(join(repo, 'deploy/catalog/solutions/platform_v5.json'))
     const solution = JSON.parse(catalogSource.toString())
     let calls = 0
     const config = await managedConfig(async (invocation) => {

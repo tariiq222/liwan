@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 from . import journal
 from .cli import SCHEMA_VERSION
 from .cli import main as cli_main
+from .managed_policy import _catalog_compositions, _same_features
 from .managed_verify import _features_match
 from .module_closure import ClosureError, install_closure
 
@@ -62,7 +63,7 @@ CREATE_MODULES = (
     'liwan_helpdesk_documents', 'liwan_helpdesk_inbox', 'liwan_helpdesk_sales',
     'liwan_helpdesk_tasks', 'liwan_telephony',
 )
-CATALOG_PATH = Path(__file__).resolve().parents[2] / 'deploy' / 'catalog' / 'solutions' / 'platform.json'
+CATALOG_PATH = Path(__file__).resolve().parents[2] / 'deploy' / 'catalog' / 'solutions' / 'platform_v5.json'
 PROFILE_SQL = (
     "SELECT commercial_mode, entitlement_source, COALESCE(valid_until::text, ''), "
     "policy_revision, quota_revision, status FROM liwan_tenant_profile "
@@ -300,21 +301,9 @@ def _policy(path, *, create=False):
 def _catalog_composition(policy):
     try:
         catalog = json.loads(CATALOG_PATH.read_bytes())
-        base = catalog['base_modules']
-        core = next(tier for tier in catalog['tiers'] if tier['id'] == 'core')
-        modules = policy['modules']
-        if (isinstance(modules, list) and all(isinstance(item, str) for item in modules)
-                and len(set(modules)) == len(modules)):
-            for tier in catalog['tiers']:
-                candidate = base + tier['modules']
-                if modules != candidate:
-                    continue
-                expected = {}
-                for descriptor in core['features'] + ([] if tier['id'] == 'core' else tier['features']):
-                    kind, key = descriptor.split(':', 1)
-                    expected[key] = True if kind == 'boolean' else None
-                if policy['features'] == expected:
-                    return modules
+        for modules, features in _catalog_compositions(catalog):
+            if policy['modules'] == modules and _same_features(policy['features'], features):
+                return modules
     except (OSError, ValueError, KeyError, StopIteration, TypeError):
         pass
     return _fail(2, 'invalid_input', 'policy',

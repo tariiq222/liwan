@@ -162,7 +162,7 @@ else describe('shared restore queue', () => {
       [tenantId, 'Restore source', 'restore-source', otherTenantId, 'Restore other tenant', 'restore-other',
        registeredTenantId, 'Registered target owner', 'registered-target', lateBoundTenantId, 'Late binding owner', 'late-binding',
        registryRaceTenantId, 'Registry race owner', 'registry-race'])
-    const source = await readFile(join(repositoryRoot, 'deploy/catalog/solutions/platform.json'))
+    const source = await readFile(join(repositoryRoot, 'deploy/catalog/solutions/platform_v5.json'))
     await pool.query('INSERT INTO catalog_entries(id,version,status,solution,source_sha256,published_at) VALUES($1,\'live-v1\',\'published\',$2,$3,now())',
       [randomUUID(), JSON.parse(source.toString('utf8')), createHash('sha256').update(source).digest('hex')])
     // Every scratch database this suite owns is emptied before use, exactly as

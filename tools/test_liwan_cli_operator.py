@@ -12,6 +12,15 @@ from pathlib import Path
 
 import check_cp2_scratch
 from liwan_cli import journal, operator
+from liwan_cli.managed_policy import _catalog_compositions
+
+
+def catalog_policy(tier_id='core'):
+    """The trusted create policy the current catalog composes for one tier."""
+    catalog = json.loads(operator.CATALOG_PATH.read_bytes())
+    ids = [item['id'] for item in catalog['tiers']]
+    modules, features = _catalog_compositions(catalog)[ids.index(tier_id)]
+    return {'schema_version': 1, 'channel': 'local_policy', 'modules': modules, 'features': features}
 
 from deploy.backup import snapshot as backup_snapshot
 
@@ -464,13 +473,8 @@ class OperatorCase(unittest.TestCase):
         self.assertEqual(replay['operation_id'], payload['operation_id'])
 
     def test_create_initializes_only_absent_scratch_and_applies_policy(self):
-        self.policy.write_text(json.dumps({
-            'schema_version': 1, 'channel': 'local_policy',
-            'modules': ['liwan_core', 'liwan_platform', 'liwan_api', 'liwan_pmo', 'liwan_meetings'],
-            'features': {'users.limit': None, 'storage.limit_mb': None,
-                         'pmo.enabled': True, 'meetings.enabled': True,
-                         'projects.max_projects': None},
-        }))
+        policy = catalog_policy()
+        self.policy.write_text(json.dumps(policy))
         calls = []
 
         def runner(argv, env=None, stdin_text=None):
@@ -478,11 +482,9 @@ class OperatorCase(unittest.TestCase):
             if 'pg_database' in argv[-1]:
                 return 0, '', ''
             if 'features::text' in argv[-1]:
-                return 0, json.dumps({'users.limit': None, 'storage.limit_mb': None,
-                                       'pmo.enabled': True, 'meetings.enabled': True,
-                                       'projects.max_projects': None}) + '\n', ''
+                return 0, json.dumps(policy['features']) + '\n', ''
             if "state = 'installed'" in argv[-1]:
-                return 0, 'liwan_core\nliwan_platform\nliwan_api\nliwan_pmo\nliwan_meetings\n', ''
+                return 0, ''.join(name + '\n' for name in policy['modules']), ''
             if 'shell' in argv:
                 return 0, 'LIWAN_OPERATOR_RESULT:{"status":"ok","changed":true,"policy_revision":1}\n', ''
             if '-i' in argv:
@@ -497,8 +499,7 @@ class OperatorCase(unittest.TestCase):
         self.assertTrue(payload['changed'])
         self.assertEqual(payload['policy_revision'], 1)
         self.assertEqual(payload['database'], 'liwan_scratch_demo')
-        self.assertEqual(payload['installed_modules'], ['liwan_core', 'liwan_platform',
-                                                        'liwan_api', 'liwan_pmo', 'liwan_meetings'])
+        self.assertEqual(payload['installed_modules'], policy['modules'])
         self.assertEqual(payload['commercial_mode'], 'non_saas')
         self.assertFalse(payload['deployment_ready'])
         create, _env, create_sql = next(item for item in calls if item[2] and 'CREATE DATABASE' in item[2])
@@ -509,26 +510,23 @@ class OperatorCase(unittest.TestCase):
         self.assertIn('--stop-after-init', install)
         self.assertIn('--no-http', install)
         self.assertIn('--addons-path=' + str(self.addons), install)
-        self.assertEqual(install[install.index('-i') + 1],
-                         'liwan_core,liwan_platform,liwan_api,liwan_pmo,liwan_meetings')
+        self.assertEqual(install[install.index('-i') + 1], ','.join(policy['modules']))
         self.assertNotIn('hidden-password', ' '.join(install))
         replay_code, replay = operator.operation_adapter(fields, runner=runner)
         self.assertEqual(replay_code, 0)
         self.assertEqual(replay['operation_id'], payload['operation_id'])
         self.assertEqual(len([c for c in calls if '-i' in c[0]]), 1)
 
-    def test_create_independent_readback_accepts_only_legacy_null_extension(self):
-        policy = {'schema_version': 1, 'channel': 'local_policy',
-                  'modules': ['liwan_core', 'liwan_platform', 'liwan_api'],
-                  'features': {'users.limit': None, 'storage.limit_mb': None}}
+    def test_create_independent_readback_accepts_only_the_exact_policy(self):
+        policy = catalog_policy()
         self.policy.write_text(json.dumps(policy))
         original_bytes = self.policy.read_bytes()
         for index, (extra, expected_code) in enumerate([
-            ({'branches.extra_limit': None}, 0),
-            ({'branches.extra_limit': 0}, 6),
+            ({}, 0),
+            ({'branches.extra_limit': 1}, 6),
             ({'branches.extra_limit': False}, 6),
-            ({'branches.extra_limit': None, 'other.limit': None}, 6),
-            ({'branches.extra_limit': None, 'users.limit': False}, 6),
+            ({'other.limit': None}, 6),
+            ({'users.limit': False}, 6),
         ]):
             with self.subTest(extra=extra):
                 os.environ[operator.STATE_ENV] = str(self.root / f'legacy-state-{index}')
@@ -539,7 +537,7 @@ class OperatorCase(unittest.TestCase):
                     if 'features::text' in argv[-1]:
                         return 0, json.dumps(observed) + '\n', ''
                     if "state = 'installed'" in argv[-1]:
-                        return 0, 'liwan_core\nliwan_platform\nliwan_api\n', ''
+                        return 0, ''.join(name + '\n' for name in policy['modules']), ''
                     if 'shell' in argv:
                         return 0, 'LIWAN_OPERATOR_RESULT:{"status":"ok","changed":false,"policy_revision":1}\n', ''
                     if '-i' in argv:
@@ -555,9 +553,9 @@ class OperatorCase(unittest.TestCase):
 
     def create_runner(self, calls, ai_python, *, fail=None):
         """Fake child commands of a full ``tenant.create``; ``fail`` names one AI step to reject."""
-        features = {'users.limit': None, 'storage.limit_mb': None, 'pmo.enabled': True,
-                    'meetings.enabled': True, 'projects.max_projects': None}
-        modules = ['liwan_core', 'liwan_platform', 'liwan_api', 'liwan_pmo', 'liwan_meetings']
+        policy = catalog_policy()
+        features = policy['features']
+        modules = policy['modules']
 
         def runner(argv, env=None, stdin_text=None):
             calls.append((argv, env, stdin_text))
@@ -594,12 +592,7 @@ class OperatorCase(unittest.TestCase):
         which would make a later request on the same journal a refusal instead of a new attempt.
         """
         os.environ[operator.STATE_ENV] = str(self.root / f'state-{request_id}')
-        self.policy.write_text(json.dumps({
-            'schema_version': 1, 'channel': 'local_policy',
-            'modules': ['liwan_core', 'liwan_platform', 'liwan_api', 'liwan_pmo', 'liwan_meetings'],
-            'features': {'users.limit': None, 'storage.limit_mb': None, 'pmo.enabled': True,
-                         'meetings.enabled': True, 'projects.max_projects': None},
-        }))
+        self.policy.write_text(json.dumps(catalog_policy()))
         entry = dict(self.entry)
         if ai_python is not None:
             entry['ai_python'] = ai_python
@@ -960,10 +953,26 @@ class OperatorCase(unittest.TestCase):
         for name, entry in prepared['targets'].items():
             policy = json.loads((self.root / 'evidence' /
                                  f"{'non_saas' if name.endswith('non_saas') else 'saas'}-create-policy.json").read_text())
-            self.assertEqual(policy['modules'], ['liwan_core', 'liwan_platform',
-                                                  'liwan_api', 'liwan_pmo', 'liwan_meetings'])
+            self.assertEqual(policy['modules'], catalog_policy()['modules'])
             self.assertEqual(policy['features']['pmo.enabled'], True)
+            self.assertEqual(policy['features']['crm.enabled'], False)
             self.assertEqual(entry['kind'], 'scratch')
+
+    def test_scratch_tier_choices_are_the_current_catalog_tiers(self):
+        tiers = check_cp2_scratch.catalog_tiers()
+        self.assertEqual(tiers, ('core', 'crm', 'inbox', 'projects', 'people', 'finance',
+                                  'appointments', 'sales', 'helpdesk', 'telephony'))
+        self.assertNotIn('messaging', tiers)
+        # The parser derives the choices from the same v5 composition it validates.
+        self.assertEqual(len(check_cp2_scratch._catalog_policy('telephony', 'control_plane')['modules']), 20)
+
+    def test_scratch_cli_refuses_a_tier_the_current_catalog_does_not_have(self):
+        argv = ['--evidence-dir', str(self.root / 'evidence'), '--db-prefix', 'liwan_scratch_cp2_unit',
+                '--odoo-python', sys.executable, '--odoo-bin', self.tools['odoo-bin'],
+                '--addons-path', str(self.addons), '--pg-host', '127.0.0.1', '--pg-port', '5432',
+                '--pg-user', 'scratch_user', '--tier', 'messaging']
+        with self.assertRaises(SystemExit):
+            check_cp2_scratch.main(argv)
 
 
 
