@@ -8,7 +8,7 @@ import { hrSelfServiceHandlers } from './selfServiceFixtures'
 const meta = {
   title: 'HR/LeaveList',
   component: LeaveList,
-  parameters: { layout: 'fullscreen', ...storyContext('apps/web/app/pages/hr/self/leave.vue:9', 'قائمة الإجازات المشتركة؛ الخدمة الذاتية تعرض الطلبات والرصيد للموظف نفسه، والإدارة تعرض قائمة انتظار بلا رصيد شخصي.'), msw: { handlers: { api: hrSelfServiceHandlers } } },
+  parameters: { layout: 'fullscreen', ...storyContext('apps/web/app/pages/hr/self/leave.vue:12', 'قائمة الإجازات المشتركة؛ الخدمة الذاتية تعرض الطلبات والرصيد للموظف نفسه، والإدارة تعرض قائمة انتظار بلا رصيد شخصي.'), msw: { handlers: { api: hrSelfServiceHandlers } } },
   args: { personal: true },
   loaders: [async context => { await __getRouter()?.replace(context.args.personal ? '/account/leave?scope=all' : '/hr/leave') }],
 } satisfies Meta<typeof LeaveList>

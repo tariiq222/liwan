@@ -13,7 +13,7 @@ const meta = {
   component: CreatePanel,
   parameters: {
     layout: 'fullscreen',
-    ...storyContext('apps/web/app/pages/hr/recruitment/new.vue:62', 'لوحة إنشاء المتقدم: `SharedFormSection panel` مع حقول الاسم والوظيفة والتواصل والجاهزية، وتذييل واحد `SharedFormActions`.'),
+    ...storyContext('apps/web/app/pages/hr/recruitment/new.vue:82', 'لوحة إنشاء المتقدم: `SharedFormSection panel` مع حقول الاسم والوظيفة والتواصل والجاهزية، وتذييل واحد `SharedFormActions`.'),
   },
   args: { title: 'متقدم جديد', backTo: '/hr/recruitment' },
   render: args => ({

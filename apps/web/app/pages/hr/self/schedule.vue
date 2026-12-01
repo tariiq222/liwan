@@ -13,6 +13,12 @@ const week = useMyHrShiftWeek(
 )
 const weeks = computed(() => (week.data.value ? [week.data.value] : []))
 const items = computed(() => assignments.data.value?.items ?? [])
+const weekLoading = computed(() => settings.isLoading.value || week.isLoading.value)
+const weekError = computed(() => settings.error.value ?? week.error.value)
+function retryWeek() {
+  if (settings.error.value) void settings.refetch()
+  else void week.refetch()
+}
 </script>
 
 <template>
@@ -20,16 +26,22 @@ const items = computed(() => assignments.data.value?.items ?? [])
     <SharedPageState :loading="profile.isLoading.value" :error="profile.error.value" @retry="profile.refetch">
       <SharedEmptyState icon="i-lucide-user-x" v-if="profile.data.value === null" bordered :title="t('hr.self.noEmployee')" :description="t('hr.self.noEmployeeHint')" />
     </SharedPageState>
-    <SharedListCard v-if="profile.data.value">
-      <SharedPageState :loading="week.isLoading.value" :error="week.error.value" @retry="week.refetch">
-        <ShiftWeekGrid v-if="weeks.length" :weeks="weeks" :caption="t('hrShifts.myWeek')" :show-employee="false" />
-      </SharedPageState>
-    </SharedListCard>
-    <SharedListCard v-if="profile.data.value">
-      <SharedPageState :loading="assignments.isLoading.value" :error="assignments.error.value" @retry="assignments.refetch">
-        <SharedEmptyState icon="i-lucide-calendar-clock" v-if="!items.length" class="m-(--liwan-card-pad-dense)" :title="t('hrShifts.emptyMine')" :description="t('hrShifts.emptyMineHint')" />
-        <ShiftAssignmentTable v-else :assignments="items" :caption="t('hr.self.schedule')" />
-      </SharedPageState>
-    </SharedListCard>
+    <div v-if="profile.data.value" class="liwan-page-stack">
+      <SharedRecordSection :title="t('hrShifts.myWeek')">
+        <SharedListCard>
+          <SharedPageState :loading="weekLoading" :error="weekError" @retry="retryWeek">
+            <ShiftWeekGrid v-if="weeks.length" :weeks="weeks" :caption="t('hrShifts.myWeek')" :show-employee="false" />
+          </SharedPageState>
+        </SharedListCard>
+      </SharedRecordSection>
+      <SharedRecordSection :title="t('hrShifts.myAssignments')">
+        <SharedListCard>
+          <SharedPageState :loading="assignments.isLoading.value" :error="assignments.error.value" @retry="assignments.refetch">
+            <SharedEmptyState icon="i-lucide-calendar-clock" v-if="!items.length" class="m-(--liwan-card-pad-dense)" :title="t('hrShifts.emptyMine')" :description="t('hrShifts.emptyMineHint')" />
+            <ShiftAssignmentTable v-else :assignments="items" :caption="t('hrShifts.myAssignments')" />
+          </SharedPageState>
+        </SharedListCard>
+      </SharedRecordSection>
+    </div>
   </SharedListPage>
 </template>

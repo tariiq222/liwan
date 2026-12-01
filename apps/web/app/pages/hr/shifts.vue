@@ -12,6 +12,7 @@ import {
 import EmployeeSearchSelect from '@/components/hr/EmployeeSearchSelect.vue'
 import ShiftAssignmentTable from '@/components/hr/shifts/ShiftAssignmentTable.vue'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
+import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import { hrShiftKpiQueries, hrShiftKpiTiles } from '@/utils/hrKpis'
 
 const ALL = '__all__'
@@ -25,7 +26,10 @@ const { shown: kpisShown } = useKpiVisibility()
 
 const canRead = computed(() => can('hr.shifts.read'))
 const canManage = computed(() => can('hr.shifts.manage'))
-const isListRoute = computed(() => (route.path.replace(/\/+$/, '') || '/') === '/hr/shifts')
+const isListRoute = computed(() => {
+  const path = route.path.replace(/\/+$/, '') || '/'
+  return path === '/hr/shifts' || path === '/hr/shifts/new'
+})
 
 function positiveInt(value: unknown): number | null {
   const parsed = Number(Array.isArray(value) ? value[0] : value)
@@ -46,7 +50,8 @@ const params = computed(() => ({
   offset: offset.value,
 }))
 
-const source = useHrShiftAssignments(params)
+const source = useHrShiftAssignments(params, computed(() => isListRoute.value && canRead.value))
+const selectedEmployee = useHrEmployee(computed(() => (isListRoute.value && canRead.value ? employeeId.value : null)))
 const items = computed(() => source.data.value?.items ?? [])
 const total = computed(() => source.data.value?.total ?? 0)
 const page = computed(() => Math.floor(offset.value / HR_SHIFTS_PAGE_SIZE) + 1)
@@ -58,12 +63,14 @@ const scheduleOptions = computed(() => [
   { value: ALL, label: t('hrShifts.filters.allSchedules') },
   ...(schedules.data.value?.items ?? []).map(schedule => ({ value: String(schedule.id), label: schedule.name })),
 ])
+const selectedEmployeeLabel = computed(() => selectedEmployee.data.value?.name ?? (employeeId.value ? `#${employeeId.value}` : ''))
+const selectedScheduleLabel = computed(() => scheduleOptions.value.find(option => option.value === String(scheduleId.value))?.label ?? '')
 const activeFilterCount = computed(() => Number(Boolean(employeeId.value)) + Number(Boolean(scheduleId.value)) + Number(Boolean(onDate.value)))
 const showFilters = computed(() => canRead.value)
 
 // The tiles: every planned assignment, and the ones running on the company's calendar day. The planned tile reuses the
 // unfiltered list's own total; the day's tile needs the shift settings' day and asks only once it has arrived.
-const kpisEnabled = computed(() => canRead.value && kpisShown.value)
+const kpisEnabled = computed(() => isListRoute.value && canRead.value && kpisShown.value)
 const settings = useHrShiftSettings(kpisEnabled)
 const today = computed(() => settings.data.value?.today ?? '')
 const kpiQueries = computed(() => hrShiftKpiQueries(today.value))
@@ -178,7 +185,7 @@ async function confirmRemove() {
         v-if="removing"
         :title="t('hrShifts.removeConfirm', { name: removing.employee.name })"
         :confirm-label="t('hrShifts.remove')"
-        :cancel-label="t('app.back')"
+        :cancel-label="t('app.cancel')"
         :pending="removingPending"
         :disabled="!hydrated"
         color="error"
@@ -227,16 +234,55 @@ async function confirmRemove() {
                 @update:model-value="pickDate"
               />
             </SharedFilterField>
+            <template #active>
+              <SharedFilterChip
+                v-if="employeeId"
+                :label="t('hrShifts.filters.employeeChip', { name: selectedEmployeeLabel })"
+                @remove="writeQuery({ employee_id: null, offset: 0 })"
+              />
+              <SharedFilterChip
+                v-if="scheduleId && selectedScheduleLabel"
+                :label="t('hrShifts.filters.scheduleChip', { name: selectedScheduleLabel })"
+                @remove="writeQuery({ schedule_id: null, offset: 0 })"
+              />
+              <SharedFilterChip
+                v-if="onDate"
+                :label="t('hrShifts.filters.dateChip', { date: formatDate(onDate) })"
+                @remove="writeQuery({ on_date: null, offset: 0 })"
+              />
+            </template>
           </FilterBar>
         </template>
 
         <SharedPageState :error="source.error.value" :keep-content="items.length > 0" @retry="source.refetch">
-          <SharedEmptyState icon="i-lucide-calendar-clock"
+          <SharedEmptyState
             v-if="showEmpty"
+            icon="i-lucide-calendar-clock"
             class="m-(--liwan-card-pad-dense)"
-            :title="t('hrShifts.empty')"
-            :description="t('hrShifts.emptyHint')"
-          />
+            :title="activeFilterCount > 0 ? t('hrShifts.emptyFiltered') : t('hrShifts.empty')"
+            :description="activeFilterCount > 0 ? undefined : t('hrShifts.emptyHint')"
+          >
+            <template v-if="activeFilterCount > 0 || createTo" #action>
+              <UButton
+                v-if="activeFilterCount > 0"
+                type="button"
+                color="neutral"
+                variant="outline"
+                icon="i-lucide-rotate-ccw"
+                :disabled="!hydrated"
+                :label="t('filterCard.clear')"
+                @click="clearFilters"
+              />
+              <UButton
+                v-else-if="createTo"
+                color="primary"
+                icon="i-lucide-plus"
+                :to="createTo"
+                :disabled="!hydrated"
+                :label="t('hrShifts.new')"
+              />
+            </template>
+          </SharedEmptyState>
           <ShiftAssignmentTable
             v-else
             :assignments="items"

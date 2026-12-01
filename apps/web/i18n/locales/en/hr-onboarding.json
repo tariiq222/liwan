@@ -15,6 +15,8 @@
     "runs": {
       "title": "Onboarding",
       "empty": "No onboarding runs yet",
+      "emptyFiltered": "No onboarding runs match the filters",
+      "stateChip": "State: {state}",
       "new": "Onboard an employee",
       "employee": "Employee",
       "plan": "Plan",
@@ -99,7 +101,7 @@
       "notFound": "The run does not exist or you may not read it."
     },
     "footer": {
-      "results": "Showing {shown} of {total}"
+      "results": "Showing {shown} of 1 result | Showing {shown} of {total} results"
     },
     "cancel": {
       "action": "Cancel plan",

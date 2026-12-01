@@ -12,6 +12,7 @@
     "noDepartment": "No department",
     "emptyTitle": "No applicants yet",
     "emptyHint": "Add an applicant to start the recruitment pipeline.",
+    "emptyFiltered": "No applicants match the filters",
     "footer": "{shown} of 1 applicant | {shown} of {total} applicants",
     "columns": {
       "applicant": "Applicant",

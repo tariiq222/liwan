@@ -103,7 +103,7 @@ watch(() => props.confirming, (now, was) => { if (was && !now) asking.value = fa
     </SharedPropertiesPanel>
     <SharedFormActions v-if="editable">
       <UButton color="primary" icon="i-lucide-save" :loading="props.saving" :disabled="busy || !figures" :label="t('hrPayroll.eos.save')" data-testid="hr-eos-save" @click="save" />
-      <UButton v-if="settlement && canApprove" color="primary" variant="outline" icon="i-lucide-badge-check" :disabled="busy" :label="t('hrPayroll.eos.confirm')" data-testid="hr-eos-confirm" @click="asking = true" />
+      <UButton v-if="settlement && canApprove" color="neutral" variant="outline" icon="i-lucide-badge-check" :disabled="busy" :label="t('hrPayroll.eos.confirm')" data-testid="hr-eos-confirm" @click="asking = true" />
     </SharedFormActions>
     <SharedInlineConfirm
       v-if="asking && settlement && canApprove && !confirmed"

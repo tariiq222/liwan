@@ -26,4 +26,9 @@ describe('the lifecycle record pages back link', () => {
   it('keeps an HR path with its query', () => {
     expect(safeReturnTo('/hr/onboarding?state=open', '/hr/onboarding', ['/hr'])).toBe('/hr/onboarding?state=open')
   })
+
+  it.each(['pages/hr/onboarding.vue', 'pages/hr/offboarding.vue'])('%s forwards returnToQuery(route.fullPath) on record links', (page) => {
+    const source = read(page)
+    expect(source).toContain('returnToQuery(route.fullPath)')
+  })
 })

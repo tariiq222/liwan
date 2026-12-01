@@ -12,11 +12,12 @@
     "removeConfirm": "Remove the shift assignment from {name}?",
     "empty": "No shift assignments yet",
     "emptyHint": "Assign a work schedule to an employee and it appears here.",
+    "emptyFiltered": "No shift assignments match the filters",
     "emptyMine": "No shifts planned for you",
     "emptyMineHint": "The shifts HR assigns to you appear here.",
     "schedulesEmpty": "No work schedules yet",
     "schedulesEmptyHint": "Create a work schedule, then assign it to employees.",
-    "footer": "{shown} of {total}",
+    "footer": "Showing {shown} of 1 result | Showing {shown} of {total} results",
     "kpi": {
       "label": "Shift figures",
       "planned": "Planned shifts",
@@ -26,7 +27,7 @@
     "rangeFrom": "From {from}",
     "rangeUntil": "Until {to}",
     "rangeOpen": "No end date",
-    "lines": "{count} lines",
+    "lines": "{count} line | {count} lines",
     "stateActive": "Active",
     "stateArchived": "Archived",
     "actionsFor": "Actions for {name}'s assignment",
@@ -48,6 +49,9 @@
       "onDate": "On date",
       "allEmployees": "All employees",
       "allSchedules": "All schedules",
+      "employeeChip": "Employee: {name}",
+      "scheduleChip": "Schedule: {name}",
+      "dateChip": "Date: {date}",
       "state": "Status",
       "active": "Active",
       "allStates": "All",
@@ -118,6 +122,7 @@
     "setWeekFor": "Work schedule for {name}'s week",
     "weekSaved": "Week updated",
     "myWeek": "My week",
+    "myAssignments": "Shift assignments",
     "weekEmpty": "No employees to plan yet"
   }
 }

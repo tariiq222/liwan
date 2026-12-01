@@ -48,12 +48,14 @@ async function finish(step: HrOwnOnboardingStep) {
             <SharedStatusBadge size="sm" :tone="stateTone(row.original.state)" :label="formatDate(row.original.date_deadline)" />
           </template>
           <template #action-cell="{ row }">
-            <UButton size="sm" color="primary" variant="outline" :disabled="!hydrated || complete.isPending.value" :loading="pendingId === row.original.id" :label="t('hr.self.onboardingDone')" data-testid="hr-onboarding-mine-done" @click="finish(row.original)" />
+            <UButton size="sm" color="neutral" variant="outline" :disabled="!hydrated || complete.isPending.value" :loading="pendingId === row.original.id" :label="t('hr.self.onboardingDone')" data-testid="hr-onboarding-mine-done" @click="finish(row.original)" />
           </template>
           <template #mobile-row="{ row }">
             <p class="font-semibold text-highlighted">{{ row.summary }}</p>
-            <p class="mt-1 text-sm text-muted">{{ formatDate(row.date_deadline) }}</p>
-            <UButton class="mt-2" size="sm" color="primary" variant="outline" :disabled="!hydrated || complete.isPending.value" :loading="pendingId === row.id" :label="t('hr.self.onboardingDone')" @click="finish(row)" />
+            <div class="mt-1">
+              <SharedStatusBadge size="sm" :tone="stateTone(row.state)" :label="formatDate(row.date_deadline)" />
+            </div>
+            <UButton class="mt-2" size="sm" color="neutral" variant="outline" :disabled="!hydrated || complete.isPending.value" :loading="pendingId === row.id" :label="t('hr.self.onboardingDone')" @click="finish(row)" />
           </template>
         </SharedDataTable>
       </SharedPageState>

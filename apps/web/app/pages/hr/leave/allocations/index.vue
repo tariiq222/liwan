@@ -89,15 +89,16 @@ const createTo = computed(() => ({ path: '/hr/leave/allocations/new', query: ret
           </template>
         </SharedDataTable>
       </SharedPageState>
-      <SharedListFooter
-        v-if="allocations.data.value && pages > 1"
-        :count-label="t('hr.leave.allocation.footer', { shown: items.length, total }, total)"
-        :page="page"
-        :pages="pages"
-        :disabled="allocations.isFetching.value"
-        count-test-id="hr-allocations-count"
-        @update:page="setPage"
-      />
+      <template v-if="allocations.data.value && !showEmpty" #footer>
+        <SharedListFooter
+          :count-label="t('hr.leave.allocation.footer', { shown: items.length, total }, total)"
+          :page="page"
+          :pages="pages"
+          :disabled="allocations.isFetching.value"
+          count-test-id="hr-allocations-count"
+          @update:page="setPage"
+        />
+      </template>
     </SharedListCard>
   </SharedListPage>
 </template>

@@ -16,9 +16,12 @@ const { can } = useAccess()
 const hydrated = useHydrated()
 
 const canManage = computed(() => can('hr.shifts.manage'))
-// The schedule record and its create panel are children of this route; only the list
-// itself renders here, so `/hr/shifts/schedules/<id>` opens one page, not two.
-const isListRoute = computed(() => (route.path.replace(/\/+$/, '') || '/') === '/hr/shifts/schedules')
+// The schedule record and its create panel are children of this route; the list stays mounted behind
+// its create panel, while `/hr/shifts/schedules/<id>` opens one page, not two.
+const isListRoute = computed(() => {
+  const path = route.path.replace(/\/+$/, '') || '/'
+  return path === '/hr/shifts/schedules' || path === '/hr/shifts/schedules/new'
+})
 const activeFilter = computed<HrShiftScheduleActive>(() => {
   const asked = Array.isArray(route.query.active) ? route.query.active[0] : route.query.active
   return asked === 'false' || asked === 'all' ? asked : 'true'
@@ -90,7 +93,7 @@ const createTo = computed(() => canManage.value ? { path: '/hr/shifts/schedules/
         v-if="archiving"
         :title="t('hrShifts.archiveConfirm', { name: archiving.name })"
         :confirm-label="t('hrShifts.archive')"
-        :cancel-label="t('app.back')"
+        :cancel-label="t('app.cancel')"
         :pending="archivingPending"
         :disabled="!hydrated"
         color="error"
@@ -109,7 +112,34 @@ const createTo = computed(() => canManage.value ? { path: '/hr/shifts/schedules/
           />
         </template>
         <SharedPageState :error="query.error.value" :keep-content="schedules.length > 0" @retry="query.refetch">
-          <SharedEmptyState icon="i-lucide-calendar-clock" v-if="showEmpty" class="m-(--liwan-card-pad-dense)" :title="t('hrShifts.schedulesEmpty')" :description="t('hrShifts.schedulesEmptyHint')" />
+          <SharedEmptyState
+            v-if="showEmpty"
+            icon="i-lucide-calendar-clock"
+            class="m-(--liwan-card-pad-dense)"
+            :title="t('hrShifts.schedulesEmpty')"
+            :description="activeFilter === 'true' ? t('hrShifts.schedulesEmptyHint') : undefined"
+          >
+            <template v-if="activeFilter !== 'true' || createTo" #action>
+              <UButton
+                v-if="activeFilter !== 'true'"
+                type="button"
+                color="neutral"
+                variant="outline"
+                icon="i-lucide-rotate-ccw"
+                :disabled="!hydrated"
+                :label="t('filterCard.clear')"
+                @click="setState('true')"
+              />
+              <UButton
+                v-else-if="createTo"
+                color="primary"
+                icon="i-lucide-plus"
+                :to="createTo"
+                :disabled="!hydrated"
+                :label="t('hrShifts.newSchedule')"
+              />
+            </template>
+          </SharedEmptyState>
           <ShiftScheduleTable
             v-else
             :schedules="schedules"

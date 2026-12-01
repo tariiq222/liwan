@@ -47,6 +47,9 @@
     "departures": {
       "title": "Departures",
       "empty": "No departures yet",
+      "emptyFiltered": "No departures match the filters",
+      "searchValue": "Search: {value}",
+      "clearedChip": "Clearance: {state}",
       "new": "Register departure",
       "employee": "Employee",
       "date": "Last working day",
@@ -128,7 +131,7 @@
       "notFound": "The record does not exist or you may not read it."
     },
     "footer": {
-      "results": "Showing {shown} of {total}"
+      "results": "Showing {shown} of 1 result | Showing {shown} of {total} results"
     },
     "cancel": {
       "action": "Cancel plan",

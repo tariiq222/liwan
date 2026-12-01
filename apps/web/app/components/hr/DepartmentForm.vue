@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { focusFormField } from '@liwan/ui/app/utils/formErrors'
 import { saveErrorMessage } from '@/utils/formFeedback'
 import { ApiError } from '@/composables/useApi'
 import { useCreateDepartment, useUpdateDepartment, type HrDepartment } from '@/composables/useHrDepartments'
-import { useHrEmployees, useHrEmployee, type HrEmployee } from '@/composables/useHrEmployees'
-import { refDebounced } from '@vueuse/core'
+import type { HrEmployee } from '@/composables/useHrEmployees'
+import EmployeeSearchSelect from '@/components/hr/EmployeeSearchSelect.vue'
 import { getAllowedParentIds } from '@/lib/departmentTree'
 import type { RouteLocationRaw } from 'vue-router'
 
@@ -18,6 +19,7 @@ const emit = defineEmits<{ saved: [department: HrDepartment] }>()
 const { t } = useI18n()
 const hydrated = useHydrated()
 const { can } = useAccess()
+const toast = useToast()
 const formError = ref<unknown>(null)
 const errorMessage = computed(() => formError.value ? saveErrorMessage(formError.value, t('errors.generic'), t('errors.saveUncertain')) : undefined)
 const nameError = ref<string>()
@@ -28,20 +30,7 @@ const name = ref('')
 watch(name, () => { nameError.value = undefined })
 const parentId = ref<number | null>(null)
 const managerId = ref<number | null>(null)
-const managerSearch = ref('')
-const debouncedManagerSearch = refDebounced(managerSearch, 250)
-const employeeQuery = useHrEmployees(computed(() => ({ q: debouncedManagerSearch.value || undefined })))
-const selectedManagerQuery = useHrEmployee(managerId)
-const managerOptions = computed(() => {
-  const options = new Map<number, { id: number; name: string }>()
-  const employees = managerSearch.value ? employeeQuery.data.value?.items ?? [] : employeeQuery.data.value?.items ?? props.employees
-  for (const employee of employees) options.set(employee.id, employee)
-  if (props.department?.manager) options.set(props.department.manager.id, props.department.manager)
-  if (selectedManagerQuery.data.value) options.set(selectedManagerQuery.data.value.id, selectedManagerQuery.data.value)
-  return [...options.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id)
-})
 const parentSelectOptions = computed(() => [{ value: 'none', label: t('hr.depts.none') }, ...parentOptions.value.map(department => ({ value: String(department.id), label: department.name }))])
-const managerSelectOptions = computed(() => [{ value: 'none', label: t('hr.depts.none') }, ...managerOptions.value.map(employee => ({ value: String(employee.id), label: employee.name }))])
 const savedState = ref('')
 const { mutateAsync: create, isPending: creating } = useCreateDepartment()
 const { mutateAsync: update, isPending: updating } = useUpdateDepartment()
@@ -65,7 +54,7 @@ async function submit() {
   if (!trimmed) {
     nameError.value = t('hr.depts.nameRequired')
     await nextTick()
-    document.getElementById('hr-dept-name')?.focus()
+    if (typeof document !== 'undefined') focusFormField(document, 'name')
     return
   }
   submitting = true
@@ -76,8 +65,13 @@ async function submit() {
     savedState.value = state()
     formError.value = null
     emit('saved', department)
+    toast.add({ title: t('hr.depts.saved'), color: 'success' })
   } catch (error) {
     formError.value = error
+    if (error instanceof ApiError && error.field && typeof document !== 'undefined') {
+      await nextTick()
+      focusFormField(document, error.field)
+    }
   } finally { submitting = false }
 }
 </script>
@@ -88,26 +82,28 @@ async function submit() {
     <UAlert v-if="formError" role="alert" color="error" variant="subtle" :title="t('hr.form.saveError')" :description="errorMessage" />
     <SharedFormSection panel :title="t('hr.depts.general')" :description="t('hr.depts.formDescription')">
       <div class="liwan-auto-grid">
-        <UFormField :label="t('hr.depts.name')" name="hr-dept-name" required :error="fieldError('name')">
+        <UFormField :label="t('hr.depts.name')" name="hr-dept-name" data-field="name" required :error="fieldError('name')">
           <UInput id="hr-dept-name" v-model="name" class="w-full" :disabled="!canManage || !hydrated || pending" required />
         </UFormField>
       </div>
     </SharedFormSection>
     <SharedFormSection panel :title="t('hr.depts.assignment')">
       <div class="liwan-auto-grid">
-        <UFormField :label="t('hr.depts.parent')" name="hr-dept-parent" :error="fieldError('parent_id')">
+        <UFormField :label="t('hr.depts.parent')" name="hr-dept-parent" data-field="parent_id" :error="fieldError('parent_id')">
           <USelect id="hr-dept-parent" :model-value="parentId ? String(parentId) : 'none'" :items="parentSelectOptions" class="w-full" :disabled="!canManage || !hydrated || pending" @update:model-value="parentId = idOrNull($event)" />
         </UFormField>
-        <UFormField :label="t('hr.depts.manager')" name="hr-dept-manager-search" class="min-w-0" :error="fieldError('manager_id')">
-          <div class="grid gap-2">
-            <UInput id="hr-dept-manager-search" v-model="managerSearch" class="w-full" :disabled="!canManage || !hydrated || pending" :aria-label="t('hr.depts.managerSearch')" :placeholder="t('hr.depts.managerSearch')" icon="i-lucide-search" />
-            <UAlert v-if="employeeQuery.error.value || selectedManagerQuery.error.value" role="alert" color="error" variant="subtle" :title="t('hr.depts.managerLoadError')">
-              <template #actions><UButton type="button" color="neutral" variant="outline" size="sm" :disabled="!canManage || !hydrated || pending" :label="t('hr.depts.retry')" @click="employeeQuery.refetch(); selectedManagerQuery.refetch()" /></template>
-            </UAlert>
-            <p v-else-if="employeeQuery.isFetching.value" class="text-sm text-muted">{{ t('hr.depts.managerLoading') }}</p>
-            <p v-else-if="(employeeQuery.data.value?.total ?? 0) > managerOptions.length" class="text-sm text-muted">{{ t('hr.depts.managerLimitNotice') }}</p>
-            <USelect id="hr-dept-manager" class="w-full" :model-value="managerId ? String(managerId) : 'none'" :items="managerSelectOptions" :disabled="!canManage || !hydrated || pending" @update:model-value="managerId = idOrNull($event)" />
-          </div>
+        <UFormField :label="t('hr.depts.manager')" name="hr-dept-manager" data-field="manager_id" class="min-w-0" :error="fieldError('manager_id')">
+          <EmployeeSearchSelect
+            id="hr-dept-manager"
+            :model-value="managerId"
+            :any-label="t('hr.depts.none')"
+            :placeholder="t('hr.depts.none')"
+            :initial-options="props.employees"
+            :current-option="props.department?.manager"
+            :disabled="!canManage || !hydrated || pending"
+            test-id="hr-dept-manager"
+            @update:model-value="managerId = $event"
+          />
         </UFormField>
       </div>
     </SharedFormSection>

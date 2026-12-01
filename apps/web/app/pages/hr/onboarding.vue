@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import RunTable from '@/components/hr/lifecycle/RunTable.vue'
 import FilterBar from '@liwan/ui/app/components/shared/data/FilterBar.vue'
+import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 import { useHrOnboardingRuns, type HrRunListParams } from '@/composables/useHrOnboarding'
 import { hrRunKpiQueries, hrRunKpiTiles } from '@/utils/hrStaffingKpis'
 
@@ -26,7 +27,7 @@ const offset = computed(() => {
   return Number.isSafeInteger(value) && value > 0 ? value : 0
 })
 const params = computed<HrRunListParams>(() => ({ state: state.value, limit: PAGE_SIZE, offset: offset.value }))
-const query = useHrOnboardingRuns(params, computed(() => !forbidden.value))
+const query = useHrOnboardingRuns(params, computed(() => !forbidden.value && isListRoute.value))
 const runs = computed(() => query.data.value?.items ?? [])
 const total = computed(() => query.data.value?.total ?? 0)
 const page = computed(() => Math.floor(offset.value / PAGE_SIZE) + 1)
@@ -59,7 +60,7 @@ const listQuery = computed(() => {
   return rest
 })
 const createTo = computed(() => canManage.value ? { path: '/hr/onboarding/new', query: listQuery.value } : undefined)
-const runTo = (run: { id: number }) => ({ path: `/hr/onboarding/${run.id}`, query: listQuery.value })
+const runTo = (run: { id: number }) => ({ path: `/hr/onboarding/${run.id}`, query: returnToQuery(route.fullPath) })
 function syncQuery(next: { state?: string, offset?: number }) {
   if (!isListRoute.value) return
   void router.replace({ query: {
@@ -106,18 +107,47 @@ function setPage(next: number) {
                 @update:model-value="setState"
               />
             </template>
+            <template #active>
+              <SharedFilterChip
+                v-if="state"
+                :label="t(`${NAMESPACE}.runs.stateChip`, { state: t(`${NAMESPACE}.states.${state}`) })"
+                @remove="setState('all')"
+              />
+            </template>
           </FilterBar>
         </div>
       </template>
-      <SharedPageState empty-icon="i-lucide-user-plus"
+      <SharedPageState
         v-if="query.isLoading.value || query.error.value || !runs.length"
+        empty-icon="i-lucide-user-plus"
         class="m-(--liwan-card-pad-dense)"
         :loading="query.isLoading.value"
         :error="query.error.value"
         :empty="!runs.length"
-        :empty-text="t(`${NAMESPACE}.runs.empty`)"
+        :empty-text="state ? t(`${NAMESPACE}.runs.emptyFiltered`) : t(`${NAMESPACE}.runs.empty`)"
         @retry="query.refetch"
-      />
+      >
+        <template v-if="state || createTo" #emptyAction>
+          <UButton
+            v-if="state"
+            type="button"
+            color="neutral"
+            variant="outline"
+            icon="i-lucide-rotate-ccw"
+            :disabled="!hydrated"
+            :label="t('filterCard.clear')"
+            @click="setState('all')"
+          />
+          <UButton
+            v-else-if="createTo"
+            color="primary"
+            icon="i-lucide-plus"
+            :to="createTo"
+            :disabled="!hydrated"
+            :label="t(`${NAMESPACE}.runs.new`)"
+          />
+        </template>
+      </SharedPageState>
       <RunTable v-else :runs="runs" :namespace="NAMESPACE" :to-for="runTo" />
       <template v-if="runs.length" #footer>
         <SharedListFooter
