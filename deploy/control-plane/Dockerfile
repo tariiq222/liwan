@@ -25,9 +25,10 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY package.json package-lock.json ./
 COPY apps/control-plane apps/control-plane
 COPY packages/commercial-contracts packages/commercial-contracts
-# LIWAN_REPOSITORY_ROOT=/app: the catalog sources, the catalog check and the Odoo manifests it cross-checks.
+# LIWAN_REPOSITORY_ROOT=/app: the catalog sources, the catalog check with the modules and data it imports (the
+# architecture policy and the layer file both it and the check read), and the Odoo manifests it cross-checks.
 COPY deploy/catalog deploy/catalog
-COPY tools/catalog_check.py tools/
+COPY tools/catalog_check.py tools/arch_policy.py tools/arch_layers.json tools/
 COPY tools/liwan_cli tools/liwan_cli
 COPY odoo-addons odoo-addons
 USER node

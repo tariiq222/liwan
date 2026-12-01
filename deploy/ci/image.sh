@@ -124,6 +124,11 @@ SMOKE_TAG="$(files_tag_of web)" smoke_started web \
 # asset that Nitro serves from .output/public.
 PROBE=(node -e "$HTTP_PROBE" http://127.0.0.1:3100/robots.txt)
 smoke_started vendor-admin
+# control-plane: a catalog sync runs `python3 -B tools/catalog_check.py --root .` from inside this image, so the check
+# runs there too. Release .12 rolled back with `catalog_sync_failed`: the check imported a module the image did not
+# copy, and this stage had only built the image and scanned it.
+docker run --rm --name "$(container_of control-plane)" --network none -w /app --entrypoint sh "$(tag_of control-plane)" \
+  -c 'python3 -B tools/catalog_check.py --root .'
 # ai-service: /healthz answers (ollama needs no key; in-memory state needs no database; no model call is made).
 # The service requires its service token outside development. AI_DEV_INSECURE=true is the only token-free mode, accepted
 # only with AI_ALLOW_MEMORY_STATE=true and no AI_DATABASE_URL, which is exactly this smoke run.
