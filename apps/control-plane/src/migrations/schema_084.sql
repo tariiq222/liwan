@@ -1,7 +1,8 @@
 -- Preserve published revisions and existing subscriptions; only replace a sellable seed plan without a trial.
 -- No-op when any published revision of that plan already carries a trial (available or superseded):
 -- that means an operator managed the trial on purpose.
--- Match vendor publication's lock order and read revisions in a later statement with a fresh snapshot.
+-- Match vendor availability changes' lock order and read revisions in a later statement with a fresh snapshot.
+-- If the vendor has taken the plan off sale, there is no available revision to replace.
 SELECT id FROM commercial_plans
 WHERE id = '00000000-0000-4000-8000-0000000000b1'
 FOR UPDATE;

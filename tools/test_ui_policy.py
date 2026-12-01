@@ -1088,6 +1088,17 @@ class StaticGateTest(unittest.TestCase):
                 self.assertNotIn(error, self.row_errors(row, policy.APP + path, ordered))
                 self.assertIn(error, self.row_errors(row, policy.APP + path, reordered))
 
+    def test_assignment_comment_does_not_satisfy_accounts_guard(self):
+        page = 'pages/settings/apps/finance/accounts/new.vue'
+        capability = "can('finance.accounts.manage')"
+        row = (page, (capability,), ())
+        source = 'const canManage=// ' + capability + '\ncomputed(() => true)'
+        self.assertIn(self.template_error(page, 'needs', capability), self.row_errors(row, policy.APP + page, source))
+        for prefix in ('<img src=//host>', '<img src="//host">', "'https://x'", '"//cdn/x.js"', '`//host`'):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(policy.uncommented(prefix), prefix)
+                self.assertEqual(self.row_errors(row, policy.APP + page, prefix + '\n' + capability), [])
+
     def test_adjacent_line_comments_do_not_satisfy_accounts_guard(self):
         page = 'pages/settings/apps/finance/accounts/new.vue'
         capability = "can('finance.accounts.manage')"

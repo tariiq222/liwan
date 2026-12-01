@@ -2,8 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { Pool, type PoolClient } from 'pg'
-import { lockRevisionParent, nextVersion } from '../commercial/lifecycle.js'
-import { PLAN_KIND } from '../commercial/plans.js'
+import { digestOf, lockRevisionParent, nextVersion } from '../commercial/lifecycle.js'
+import { PLAN_KIND, planContent } from '../commercial/plans.js'
 import { loadMigrations, migrate, transaction } from '../db.js'
 import { loadSignupOffer } from '../signup/offer.js'
 import { client, url } from './commercial-helpers.js'
@@ -48,16 +48,21 @@ suite('seed trial migration', () => {
   const revisions = async () => (await pool.query('SELECT * FROM plan_revisions WHERE plan_id=$1 ORDER BY version', [PLAN])).rows
   const current = async () => (await pool.query("SELECT * FROM plan_revisions WHERE plan_id=$1 AND status='published' AND available ORDER BY version DESC LIMIT 1", [PLAN])).rows[0]
 
-  it('fresh migrations seed a 14-day trial and signup offer once a catalog exists', async () => {
-    await migrate(pool)
-    const plan = await current()
-    expect(plan.trial_days).toBe(14)
+  async function publishCatalog() {
     const version = `seed-trial-${randomUUID()}`
     const raw = await readFile(new URL('../../../../deploy/catalog/solutions/platform_v5.json', import.meta.url))
     await pool.query("INSERT INTO catalog_entries(id,version,status,solution,source_sha256) VALUES($1,$2,'published',$3,$4)",
       [randomUUID(), version, JSON.parse(raw.toString()), createHash('sha256').update(raw).digest('hex')])
     const release = await client(pool)('POST', '/catalog/releases', { catalog_version: version, reason: 'Seed trial acceptance' })
     expect(release.status).toBe(201)
+    return release.body.id as string
+  }
+
+  it('fresh migrations seed a 14-day trial and signup offer once a catalog exists', async () => {
+    await migrate(pool)
+    const plan = await current()
+    expect(plan.trial_days).toBe(14)
+    await publishCatalog()
     const offer = await loadSignupOffer(pool, PLAN)
     expect(offer.offer.trial_days).toBe(14)
     expect(offer.offer.offer_revision).toBe(plan.id)
@@ -151,9 +156,11 @@ suite('seed trial migration', () => {
     expect((await pool.query('SELECT next_version FROM commercial_plans WHERE id=$1', [PLAN])).rows[0].next_version).toBe(4)
   })
 
-  async function publishTrial(c: PoolClient, seedId: string, trialId: string) {
+  async function publishOperatorRevision(c: PoolClient, seedId: string, revisionId: string, trialDays: number) {
     await lockRevisionParent(c, PLAN_KIND, seedId)
     const version = await nextVersion(c, PLAN_KIND, PLAN)
+    const { rows: [source] } = await c.query('SELECT * FROM plan_revisions WHERE id=$1', [seedId])
+    const digest = digestOf(planContent({ ...source, id: revisionId, version, trial_days: trialDays }))
     await c.query(`INSERT INTO plan_revisions(id,plan_id,version,name,audience,audience_customer_id,status,available,term_months,currency,
       prices,platform_limits,included_bundle_revision_ids,optional_bundle_revision_ids,included_extra_branches,extra_branch_prices,extra_branches_limit,
       included_users,included_storage_mb,storage_step_mb,storage_step_threshold_mb,storage_large_step_mb,user_prices,storage_prices,
@@ -161,14 +168,14 @@ suite('seed trial migration', () => {
       SELECT $2,plan_id,$3,name,audience,audience_customer_id,'published',true,term_months,currency,
       prices,platform_limits,included_bundle_revision_ids,optional_bundle_revision_ids,included_extra_branches,extra_branch_prices,extra_branches_limit,
       included_users,included_storage_mb,storage_step_mb,storage_step_threshold_mb,storage_large_step_mb,user_prices,storage_prices,
-      policy_revision_id,30,grace_days,auto_suspend,auto_renew_allowed,'operator','operator',now() FROM plan_revisions WHERE id=$1`, [seedId, trialId, version])
+      policy_revision_id,$4,grace_days,auto_suspend,auto_renew_allowed,$5,$5,now() FROM plan_revisions WHERE id=$1`, [seedId, revisionId, version, trialDays, digest])
     await c.query('UPDATE plan_revisions SET available=false, edit_revision=edit_revision+1 WHERE id=$1', [seedId])
   }
 
   it('does not change an operator-published revision with a trial', async () => {
     await migrateThrough83()
     const old = await current()
-    await transaction(pool, c => publishTrial(c, old.id, randomUUID()))
+    await transaction(pool, c => publishOperatorRevision(c, old.id, randomUUID(), 30))
     const before = await revisions()
     const planBefore = (await pool.query('SELECT * FROM commercial_plans WHERE id=$1', [PLAN])).rows[0]
     await migrate(pool)
@@ -177,6 +184,13 @@ suite('seed trial migration', () => {
     expect((await pool.query('SELECT * FROM commercial_plans WHERE id=$1', [PLAN])).rows[0]).toEqual(planBefore)
   })
 
+  // A test-only trigger takes this lock at the transaction boundary being exercised.
+  const barrier = 84001
+  const withBarrier = (run: (blocker: PoolClient, pid: number) => Promise<void>) => transaction(pool, async blocker => {
+    await blocker.query('SELECT pg_advisory_xact_lock($1)', [barrier])
+    const { rows: [{ pid }] } = await blocker.query('SELECT pg_backend_pid() AS pid')
+    await run(blocker, pid)
+  })
   const waitForBlockedBy = (observer: PoolClient, blockerPid: number) => vi.waitFor(async () => {
     const { rows } = await observer.query<{ pid: number }>(`SELECT DISTINCT pid FROM pg_locks
       WHERE NOT granted AND $1 = ANY(pg_blocking_pids(pid))`, [blockerPid])
@@ -191,7 +205,7 @@ suite('seed trial migration', () => {
     let migration: Promise<void> | undefined
     try {
       await transaction(pool, async publisher => {
-        await publishTrial(publisher, seed.id, trialId)
+        await publishOperatorRevision(publisher, seed.id, trialId, 30)
         migration = migrate(pool)
         // Commit only once migrate() has reached the contended write or lock, not after an arbitrary delay.
         const { rows: [{ pid }] } = await publisher.query('SELECT pg_backend_pid() AS pid')
@@ -209,21 +223,93 @@ suite('seed trial migration', () => {
     expect(after.map(r => r.trial_days)).toEqual([0, 30])
   })
 
+  it('does not put a vendor-withdrawn zero-day plan back on sale', async () => {
+    await migrateThrough83()
+    const seed = await current()
+    const operatorId = randomUUID()
+    await transaction(pool, publisher => publishOperatorRevision(publisher, seed.id, operatorId, 0))
+    const operator = await current()
+    expect(operator).toMatchObject({ id: operatorId, trial_days: 0 })
+    const planBefore = (await pool.query('SELECT next_version FROM commercial_plans WHERE id=$1', [PLAN])).rows[0]
+    // Park the real withdrawal at its audit insert, after it has changed the revision but before it commits.
+    await pool.query(`CREATE FUNCTION pause_plan_withdrawal() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN PERFORM pg_advisory_xact_lock(${barrier}); RETURN NEW; END $$;
+      CREATE TRIGGER pause_plan_withdrawal BEFORE INSERT ON audit_events
+      FOR EACH ROW WHEN (NEW.action = 'plan.withdraw') EXECUTE FUNCTION pause_plan_withdrawal()`)
+    const withdraw = () => client(pool)('POST', `/plans/${operatorId}/withdraw`, { edit_revision: operator.edit_revision, reason: 'Take plan off sale' })
+    let withdrawal: ReturnType<typeof withdraw> | undefined
+    let migration: Promise<void> | undefined
+    try {
+      await withBarrier(async (blocker, pid) => {
+        withdrawal = withdraw()
+        const withdrawalPid = await Promise.race([
+          withdrawal.then(() => { throw new Error('Withdrawal did not reach the audit barrier') }),
+          waitForBlockedBy(blocker, pid),
+        ])
+        migration = migrate(pool)
+        await Promise.race([
+          migration.then(() => { throw new Error('Migration did not wait for the withdrawal') }),
+          waitForBlockedBy(blocker, withdrawalPid),
+        ])
+      })
+    } finally {
+      await Promise.allSettled([withdrawal, migration])
+    }
+    expect(await withdrawal).toMatchObject({ status: 200, body: { available: false } })
+    await migration
+    expect((await revisions()).map(r => ({ id: r.id, available: r.available })))
+      .toEqual([{ id: seed.id, available: false }, { id: operatorId, available: false }])
+    expect((await pool.query('SELECT next_version FROM commercial_plans WHERE id=$1', [PLAN])).rows[0]).toEqual(planBefore)
+  })
+
+  it('refuses default-bundle seeding from a revision superseded by migration', async () => {
+    await migrateThrough83()
+    expect(await current()).toMatchObject({ trial_days: 0 })
+    const release = await publishCatalog()
+    const seedBundles = () => client(pool)('POST', `/catalog/releases/${release}/default-bundles`, { reason: 'Seed default bundles during migration' })
+    // Pause validation after the zero-day draft exists. Migration can replace its published source before seed publication.
+    await pool.query(`CREATE FUNCTION pause_seed_validation() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN PERFORM pg_advisory_xact_lock(${barrier}); RETURN NEW; END $$;
+      CREATE TRIGGER pause_seed_validation BEFORE UPDATE OF status ON plan_revisions
+      FOR EACH ROW WHEN (NEW.status = 'validated') EXECUTE FUNCTION pause_seed_validation()`)
+    let seeding: ReturnType<typeof seedBundles> | undefined
+    let migratedId: string | undefined
+    try {
+      await withBarrier(async (blocker, pid) => {
+        seeding = seedBundles()
+        await Promise.race([
+          seeding.then(() => { throw new Error('Default-bundle seeding did not reach the validation barrier') }),
+          waitForBlockedBy(blocker, pid),
+        ])
+        expect((await revisions()).find(r => r.status === 'draft')).toMatchObject({ trial_days: 0 })
+        await migrate(pool)
+        const migrated = await current()
+        expect(migrated).toMatchObject({ trial_days: 14 })
+        migratedId = migrated.id
+      })
+    } finally {
+      await seeding
+    }
+    expect((await revisions()).filter(r => r.status === 'published' && r.available).map(r => r.id)).toEqual([migratedId])
+    expect(await seeding).toMatchObject({ status: 409, body: { code: 'revision_conflict' } })
+    const retried = await seedBundles()
+    expect(retried).toMatchObject({ status: 200, body: { created: [], plan_created: true } })
+    expect(await current()).toMatchObject({ id: retried.body.plan_revision_id, trial_days: 14 })
+  })
+
   it('serializes draft allocation behind migration without deadlocking on the source revision', async () => {
     await migrateThrough83()
     const seed = await current()
     const allocate = (edit_revision: number) => client(pool)('POST', `/plans/${seed.id}/revisions`, { edit_revision, reason: 'Draft during seed trial migration' })
     // Stop the migration before it locks the source revision, not after the withdrawal has already locked it.
     await pool.query(`CREATE FUNCTION pause_seed_withdrawal() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN PERFORM pg_advisory_xact_lock(84001); RETURN NULL; END $$;
+      BEGIN PERFORM pg_advisory_xact_lock(${barrier}); RETURN NULL; END $$;
       CREATE TRIGGER pause_seed_withdrawal BEFORE UPDATE ON plan_revisions
       FOR EACH STATEMENT EXECUTE FUNCTION pause_seed_withdrawal()`)
     let migration: Promise<void> | undefined
     let draft: ReturnType<typeof allocate> | undefined
     try {
-      await transaction(pool, async blocker => {
-        await blocker.query('SELECT pg_advisory_xact_lock(84001)')
-        const { rows: [{ pid }] } = await blocker.query('SELECT pg_backend_pid() AS pid')
+      await withBarrier(async (blocker, pid) => {
         migration = migrate(pool)
         const migrationPid = await Promise.race([
           migration.then(() => { throw new Error('Migration did not reach the withdrawal barrier') }),

@@ -168,6 +168,9 @@ class FakeHost:
     def users_with_primary_groups(self):
         return [(name, user[1]) for name, user in self.users.items()]
 
+    def all_groups(self):
+        return [(group[0], list(group[1])) for group in self.groups.values()]
+
     def group(self, name):
         found = self.groups.get(name)
         return None if found is None else (found[0], list(found[1]))
@@ -885,6 +888,21 @@ class SafetyTest(unittest.TestCase):
         self.assertEqual(['ubuntu', 'bob', 'liwan-effect'], host.groups['docker'][1])
         self.assertEqual({(990, 990), (991, 990)}, set(host.users.values()))  # no account was deleted
         self.assertNotIn('userdel', [call[0] for call in host.calls])
+
+    def test_duplicate_docker_gid_group_members_are_reported(self):
+        host = seeded_host()
+        host.users['liwan-worker'], host.groups['liwan-worker'] = (990, 990), [990, []]
+        host.users['liwan-effect'] = (991, 990)
+        host.users['ci-runner'] = (992, 992)
+        host.groups['docker'] = [999, ['liwan-effect']]
+        host.groups['docker-alias'] = [999, ['ci-runner', 'liwan-worker']]
+        for args in ((), ('--apply',)):
+            line = line_of(run(host, *args)[1], 'worker-user')
+            self.assertTrue(line.startswith('MISSING'), line)
+            self.assertIn('ci-runner', line)
+            self.assertIn('liwan-worker is in group docker', line)
+        self.assertEqual(['ci-runner', 'liwan-worker'], host.groups['docker-alias'][1])
+        self.assertFalse([call for call in host.calls if 'ci-runner' in call])
 
     def test_foreign_primary_docker_members_are_reported_and_never_modified(self):
         host = seeded_host()

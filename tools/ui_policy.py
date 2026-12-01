@@ -1429,7 +1429,8 @@ def uncommented(source: str) -> str:
                 end += 2 if source[end] == '\\' else 1
             out.append(source[i:end + 1])
             i = end + 1
-        elif source.startswith('//', i) and not re.search(r'(?:[A-Za-z][A-Za-z0-9+.-]*:|\b[\w:-]+=)$', source[:i]):
+        elif source.startswith('//', i) and not (re.search(r'[A-Za-z][A-Za-z0-9+.-]*:$', source[:i])
+                                               or re.search(r'<[A-Za-z][^<>]*\s[\w:-]+\s*=\s*$', source[:i])):
             end = source.find('\n', i)
             i = size if end < 0 else end
         else:

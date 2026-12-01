@@ -320,6 +320,9 @@ class Host:
     def users_with_primary_groups(self):
         return [(entry.pw_name, entry.pw_gid) for entry in pwd.getpwall()]
 
+    def all_groups(self):
+        return [(entry.gr_gid, list(entry.gr_mem)) for entry in grp.getgrall()]
+
     def group(self, name: str):
         try:
             entry = grp.getgrnam(name)
@@ -471,16 +474,6 @@ def docker_members(ctx: Context) -> list[str] | None:
     return None if group is None else group[1]
 
 
-def group_member(ctx: Context, account: str, group_name: str) -> bool:
-    """Effective membership as `id -Gn` reports it: an account whose primary gid is the group's is in it, listed or not.
-
-    A primary `docker` gid grants the same dockerd access as a member-list entry, so the list alone reads a docker-free
-    worker out of an account that has docker. An absent account or group is no member: the caller names it instead.
-    """
-    found, group = ctx.host.user(account), ctx.host.group(group_name)
-    return found is not None and group is not None and (found[1] == group[0] or account in group[1])
-
-
 def check_worker_user(ctx: Context) -> Status:
     """A3.1: `liwan-worker` runs the worker and is not in `docker`; `liwan-effect` runs the effects and is its only member.
 
@@ -501,12 +494,13 @@ def check_worker_user(ctx: Context) -> Status:
     if members is None:
         problems.append(f'group {DOCKER_GROUP} does not exist: install Docker first')
         return missing('; '.join(problems))
-    if accounts[WORKER_USER] is not None and group_member(ctx, WORKER_USER, DOCKER_GROUP):
-        problems.append(f'{WORKER_USER} is in group {DOCKER_GROUP}: only {EFFECT_USER} may be')
-    if accounts[EFFECT_USER] is not None and not group_member(ctx, EFFECT_USER, DOCKER_GROUP):
-        problems.append(f'{EFFECT_USER} is not in group {DOCKER_GROUP}')
     docker_gid = ctx.host.group(DOCKER_GROUP)[0]
     effective = set(members) | {name for name, gid in ctx.host.users_with_primary_groups() if gid == docker_gid}
+    effective.update(name for gid, names in ctx.host.all_groups() if gid == docker_gid for name in names)
+    if accounts[WORKER_USER] is not None and WORKER_USER in effective:
+        problems.append(f'{WORKER_USER} is in group {DOCKER_GROUP}: only {EFFECT_USER} may be')
+    if accounts[EFFECT_USER] is not None and EFFECT_USER not in effective:
+        problems.append(f'{EFFECT_USER} is not in group {DOCKER_GROUP}')
     others = sorted(effective - {EFFECT_USER, WORKER_USER})
     if others:
         problems.append(f'{DOCKER_GROUP} also has members {", ".join(others)}')

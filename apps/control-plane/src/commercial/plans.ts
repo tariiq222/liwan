@@ -202,15 +202,15 @@ async function withdrawOtherAvailable(client: PoolClient, actor: CommercialActor
   for (const predecessor of withdrawn.rows)
     await audit(client, actor, 'plan.withdrawn_by_publish', row.id, reason, { predecessor_id: predecessor.id, plan_id: row.plan_id })
 }
-export async function mutatePlan(pool: Pool, actor: CommercialActor, id: string, action: Action, value: unknown) {
+export async function mutatePlan(pool: Pool, actor: CommercialActor, id: string, action: Action, value: unknown, { expectedCurrentRevisionId }: { expectedCurrentRevisionId?: string } = {}) {
   const input: Record<string, any> = action === 'edit'
     ? parsePlanInput<Record<string, any>>(planEditSchema, value)
     : action === 'publish'
       ? planPublishActionSchema.parse(value)
       : lifecycleActionSchema.parse(value)
   return transaction(pool, async client => {
-    // Allocation, publication and restoration touch more than one row of the plan; lock the parent first as migration 084 does.
-    if (action === 'revisions' || action === 'publish' || action === 'restore') await lockRevisionParent(client, PLAN_KIND, id)
+    // Version allocation and every availability change share migration 084's parent-first lock order.
+    if (action === 'revisions' || action === 'publish' || action === 'withdraw' || action === 'restore') await lockRevisionParent(client, PLAN_KIND, id)
     const row = await lockRevision(client, PLAN_KIND, id, input.edit_revision)
     const reason: string = input.reason
     if (action === 'revisions') {
@@ -242,9 +242,12 @@ export async function mutatePlan(pool: Pool, actor: CommercialActor, id: string,
       if (action === 'validate') { if (!(await client.query("UPDATE plan_revisions SET status='validated',validated_digest=content_digest,edit_revision=edit_revision+1 WHERE id=$1 AND edit_revision=$2", [id, row.edit_revision])).rowCount) throw new CommercialHttpError('revision_conflict', 409) }
       else {
         const currentPublished = await client.query(
-          "SELECT id, included_bundle_revision_ids, optional_bundle_revision_ids FROM plan_revisions WHERE plan_id=$1 AND id<>$2 AND status='published' AND available",
+          "SELECT id, included_bundle_revision_ids, optional_bundle_revision_ids FROM plan_revisions WHERE plan_id=$1 AND id<>$2 AND status='published' AND available ORDER BY version DESC",
           [row.plan_id, id],
         )
+        if (expectedCurrentRevisionId !== undefined && currentPublished.rows[0]?.id !== expectedCurrentRevisionId) {
+          throw new CommercialHttpError('revision_conflict', 409)
+        }
         if (currentPublished.rowCount && !input.keep_for_existing) {
           const oldIncludedRevIds = [...new Set<string>(currentPublished.rows.flatMap((r: Row) => r.included_bundle_revision_ids))]
           const oldOptionalRevIds = [...new Set<string>(currentPublished.rows.flatMap((r: Row) => r.optional_bundle_revision_ids))]
