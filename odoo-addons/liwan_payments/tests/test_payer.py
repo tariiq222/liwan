@@ -1,10 +1,15 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import Command
 from odoo.tests import tagged
 
 from .common import LiwanPayerCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 
-INVOICE_KEYS = {'id', 'merchant', 'number', 'due_date', 'currency', 'amount_untaxed', 'amount_tax', 'amount_total', 'tax_applies', 'amount_due', 'status', 'options'}
+INVOICE_KEYS = {
+    'id', 'merchant', 'company_contact', 'company_vat', 'company_registry', 'number', 'due_date',
+    'currency', 'amount_untaxed', 'amount_tax', 'amount_total', 'tax_applies', 'amount_due',
+    'status', 'receipt', 'last_attempt_failed', 'options',
+}
 OPTION_KEYS = {'provider_id', 'provider', 'method_id', 'method', 'method_name'}
 CHECKOUT = 'https://ksa.paymob.com/unifiedcheckout/'
 
@@ -136,9 +141,38 @@ class TestPayer(LiwanPayerCase):
     def test_a_paid_invoice_is_not_payable_again(self):
         self.invoice.payment_state = 'paid'
         summary = self.api('GET', self.summary_url()).json()
-        self.assertEqual((summary['status'], summary['options']), ('paid', []))
+        self.assertEqual((summary['status'], summary['options'], summary['receipt'], summary['last_attempt_failed']), ('paid', [], None, False))
         refused = self.start()
         self.assertEqual((refused.status_code, refused.json()['code']), (409, 'not_payable'))
+
+    def test_company_identity_receipt_and_last_attempt_failed(self):
+        self.env.company.write({'phone': '+966114445555', 'email': 'billing@liwan.test', 'vat': '300000000000003', 'company_registry': '1010999999'})
+        initial = self.api('GET', self.summary_url()).json()
+        self.assertEqual(initial['company_contact'], {'phone': '+966114445555', 'email': 'billing@liwan.test'})
+        self.assertEqual((initial['company_vat'], initial['company_registry']), ('300000000000003', '1010999999'))
+        self.assertIsNone(initial['receipt'])
+        self.assertFalse(initial['last_attempt_failed'])
+        # A declined attempt sets last_attempt_failed and does not block a fresh retry.
+        failed = self.paymob_transaction(115.0, invoice_ids=[Command.set(self.invoice.ids)])
+        failed._set_error('Declined')
+        after_fail = self.api('GET', self.summary_url()).json()
+        self.assertEqual((after_fail['status'], after_fail['last_attempt_failed'], after_fail['receipt']), ('payable', True, None))
+        # Starting a fresh checkout clears last_attempt_failed while the new attempt is open.
+        self.stub_checkout()
+        self.assertEqual(self.start().status_code, 200)
+        while_open = self.api('GET', self.summary_url()).json()
+        self.assertEqual((while_open['status'], while_open['last_attempt_failed']), ('payable', False))
+        # Settling the attempt returns the receipt and clears last_attempt_failed.
+        retry = (self.invoice.transaction_ids - failed)[:1]
+        retry._set_done()
+        retry._post_process()
+        paid = self.api('GET', self.summary_url()).json()
+        self.assertEqual((paid['status'], paid['last_attempt_failed']), ('paid', False))
+        self.assertEqual(
+            (paid['receipt']['reference'], paid['receipt']['method_name'], paid['receipt']['amount']),
+            (retry.reference, retry.payment_method_id.name, 115.0),
+        )
+        self.assertTrue(paid['receipt']['paid_at'].endswith('Z'))
 
     def test_a_gateway_in_test_mode_is_never_offered_to_a_customer(self):
         self.paymob.sudo().write({'state': 'test', 'is_published': False})

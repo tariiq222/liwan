@@ -125,6 +125,9 @@ const accessToken = id => `tok-${id}`
 const payerInvoice = (id, status, extra = {}) => ({
   id,
   merchant: 'ليوان',
+  company_contact: { phone: '+966110000000', email: 'billing@liwan.example' },
+  company_vat: '300000000000003',
+  company_registry: '1010000001',
   number: `INV/2026/${String(id).padStart(4, '0')}`,
   due_date: '2026-10-31',
   currency: 'SAR',
@@ -134,6 +137,8 @@ const payerInvoice = (id, status, extra = {}) => ({
   tax_applies: true,
   amount_due: 16905,
   status,
+  receipt: status === 'paid' ? { reference: `PAY-INV-${id}`, paid_at: '2026-10-31T10:15:00Z', method_name: 'mada', amount: 16905 } : null,
+  last_attempt_failed: false,
   options: status === 'payable' ? PAYER_OPTIONS : [],
   ...extra,
 })
@@ -149,6 +154,9 @@ const PAYER_INVOICES = new Map([
 const payerOrder = (id, status, extra = {}) => ({
   id,
   merchant: 'ليوان',
+  company_contact: { phone: '+966110000000', email: 'billing@liwan.example' },
+  company_vat: '300000000000003',
+  company_registry: '1010000001',
   number: `S${String(id).padStart(5, '0')}`,
   expires_at: '2026-10-31T12:30:00Z',
   currency: 'SAR',
@@ -158,6 +166,8 @@ const payerOrder = (id, status, extra = {}) => ({
   tax_applies: true,
   amount_due: 16905,
   status,
+  receipt: status === 'paid' ? { reference: `PAY-ORD-${id}`, paid_at: '2026-10-31T10:15:00Z', method_name: 'mada', amount: 16905 } : null,
+  last_attempt_failed: false,
   options: status === 'payable' ? PAYER_OPTIONS : [],
   ...extra,
 })

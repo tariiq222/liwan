@@ -38,7 +38,7 @@ export function usePayableDocument(options: { settle?: boolean } = {}) {
     enabled: computed(() => link.value !== null),
     queryFn: () => $api(documentPath(link.value!), { query: { access_token: link.value!.token }, schema: DOCUMENTS[link.value!.kind].schema }),
     retry: false,
-    refetchInterval: current => pollDelay(current.state.data?.status, windowOpen.value),
+    refetchInterval: current => pollDelay(current.state.data?.status, windowOpen.value, current.state.data?.last_attempt_failed ?? false),
   })
   return { kind, link, windowOpen, ...query }
 }

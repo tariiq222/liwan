@@ -7,7 +7,7 @@ import { storyContext } from '../support/context'
 const meta = {
   title: 'Sales/SalesSignaturePad',
   component: SalesSignaturePad,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/components/sales/SalesQuoteAnswer.vue:59', 'مربع يرسم فيه العميل توقيعه بإصبعه أو قلمه أو الفأرة، أو يكتب اسمه بلوحة المفاتيح ليصير توقيعه، وزر لمسحه.') },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/components/sales/SalesQuoteAnswer.vue:77', 'مربع يرسم فيه العميل توقيعه بإصبعه أو قلمه أو الفأرة، أو يكتب اسمه بلوحة المفاتيح ليصير توقيعه، وزر لمسحه.') },
   args: { disabled: false, signerName: '' },
   render: args => ({ components: { SalesSignaturePad }, setup: () => ({ args, signature: ref<string | null>(null) }), template: '<SalesSignaturePad v-bind="args" v-model="signature" />' }),
 } satisfies Meta<typeof SalesSignaturePad>

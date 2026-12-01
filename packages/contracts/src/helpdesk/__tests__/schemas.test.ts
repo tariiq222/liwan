@@ -125,11 +125,16 @@ describe('helpdesk contracts', () => {
     const page = {
       number: 'HD00001', subject: 'Printer', description: '<p>d</p>',
       stage: { name: 'New', closed: false }, priority: '1', created_at: '2026-11-16T08:00:00Z',
-      closed_at: null, company: { name: 'Acme', logo: true },
-      messages: [{ id: 1, body: '<p>Any update?</p>', author: 'Acme', created_at: '2026-11-16T09:00:00Z' }],
+      closed_at: null, company: { name: 'Acme', logo: true, phone: '+966113334444', email: 'support@acme.test' },
+      messages: [
+        { id: 1, body: '<p>Any update?</p>', author: 'Acme', created_at: '2026-11-16T09:00:00Z', from_customer: true },
+        { id: 2, body: '<p>On it.</p>', author: 'Agent', created_at: '2026-11-16T09:05:00Z', from_customer: false },
+      ],
       actions: { reply: true, close: true },
     }
     expect(HelpdeskPortalTicketSchema.parse(page).actions.reply).toBe(true)
+    expect(HelpdeskPortalTicketSchema.parse({ ...page, company: { name: 'Acme', logo: false, phone: null, email: null } }).company.phone).toBeNull()
     expect(HelpdeskPortalTicketSchema.safeParse({ ...page, actions: { reply: 'yes' } }).success).toBe(false)
+    expect(HelpdeskPortalTicketSchema.safeParse({ ...page, messages: [{ id: 1, body: 'x', author: 'A', created_at: '2026-11-16T09:00:00Z' }] }).success).toBe(false)
   })
 })

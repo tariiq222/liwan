@@ -21,7 +21,11 @@ from odoo.addons.liwan_payments.models.order_service import (
     NotPayable,
 )
 
-ORDER_KEYS = {'id', 'merchant', 'number', 'expires_at', 'currency', 'amount_untaxed', 'amount_tax', 'amount_total', 'tax_applies', 'amount_due', 'status', 'options'}
+ORDER_KEYS = {
+    'id', 'merchant', 'company_contact', 'company_vat', 'company_registry', 'number', 'expires_at',
+    'currency', 'amount_untaxed', 'amount_tax', 'amount_total', 'tax_applies', 'amount_due',
+    'status', 'receipt', 'last_attempt_failed', 'options',
+}
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -97,7 +101,12 @@ class TestOnlineOrders(LiwanOrderCase):
         invoice = order.invoice_ids
         self.assertEqual((len(invoice), invoice.state), (1, 'posted'))
         self.assertIn(invoice.payment_state, ('in_payment', 'paid'))
-        self.assertEqual(self.summary(order).json()['status'], 'paid')
+        paid_summary = self.summary(order).json()
+        self.assertEqual(paid_summary['status'], 'paid')
+        self.assertEqual(
+            (paid_summary['receipt']['reference'], paid_summary['receipt']['amount'], paid_summary['last_attempt_failed']),
+            (tx.reference, 115.0, False),
+        )
         tx._process('paymob', self.paymob_notification(tx, 11500))
         tx._post_process()
         self.assertEqual(len(order.invoice_ids), 1)

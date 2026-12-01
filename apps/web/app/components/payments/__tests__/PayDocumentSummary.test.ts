@@ -6,6 +6,7 @@ import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
 import type { PayableInvoice } from '@liwan/contracts'
 import * as pay from '../../../composables/paymentPay'
+import { vueBindings } from '../../../../tests/vueBindings'
 
 // The summary component compiled with its template and rendered on the server, with the shared pieces stubbed to plain rows.
 async function render(payable: PayableInvoice) {
@@ -13,16 +14,23 @@ async function render(payable: PayableInvoice) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'PayDocumentSummary', inlineTemplate: true }).content
     .replace(/^import\s*\{([^}]*)\}\s*from\s*['"]vue['"];?\s*$/gm, (_, names: string) => `const {${names.replace(/ as /g, ': ')}} = Vue`)
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
-  const base = { Vue, computed: Vue.computed, useHydrated: () => Vue.ref(true), useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }), ...pay }
+  const base = { Vue, ...vueBindings, useHydrated: () => Vue.ref(true), useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }), ...pay }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
   const component = new Function(...Object.keys(base), code)(...Object.values(base))
-  const row = Vue.defineComponent({ props: { label: { type: String, default: '' }, value: { type: String, default: null } }, setup: (props, { slots }) => () => Vue.h('div', [props.label, props.value, slots.default?.()]) })
+  const row = Vue.defineComponent({ props: { label: { type: String, default: '' }, value: { type: String, default: null } }, setup: (props, { slots, attrs }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'] }, [props.label, props.value, slots.default?.()]) })
   const app = Vue.createSSRApp(component, { kind: 'invoice', payable })
-  app.component('SharedSubCard', Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) })).component('SharedPropertyRow', row)
+  app.component('SharedSubCard', Vue.defineComponent({ inheritAttrs: true, setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) }))
+    .component('SharedPropertyRow', row)
+    .component('UButton', Vue.defineComponent({ props: ['label'], setup: (props, { attrs }) => () => Vue.h('button', attrs, props.label) }))
+    .component('UIcon', Vue.defineComponent({ setup: () => () => Vue.h('span') }))
   return renderToString(app)
 }
 
-const invoice: PayableInvoice = { id: 2, merchant: 'ليوان', number: 'INV/2026/0002', due_date: '2026-10-31', currency: 'SAR', amount_untaxed: 14700, amount_tax: 2205, amount_total: 16905, tax_applies: true, amount_due: 16905, status: 'payable', options: [] }
+const invoice: PayableInvoice = {
+  id: 2, merchant: 'ليوان', company_contact: { phone: '+966500000000', email: 'billing@liwan.sa' }, company_vat: '300000000000003', company_registry: '1010123456',
+  number: 'INV/2026/0002', due_date: '2026-10-31', currency: 'SAR', amount_untaxed: 14700, amount_tax: 2205, amount_total: 16905, tax_applies: true, amount_due: 16905,
+  status: 'payable', options: [], receipt: null, last_attempt_failed: false,
+}
 // An unregistered company's document: no tax, and the server says tax does not apply.
 const untaxed: PayableInvoice = { ...invoice, amount_untaxed: 16905, amount_tax: 0, tax_applies: false }
 
@@ -73,5 +81,30 @@ describe('PayDocumentSummary', () => {
     const html = await render({ ...invoice, tax_applies: false })
     expect(html).not.toContain('pay-untaxed')
     expect(html).not.toContain('pay-tax')
+  })
+
+  it('shows the amount paid, receipt details and print action when paid, instead of 0.00 due', async () => {
+    const html = await render({
+      ...invoice,
+      status: 'paid',
+      amount_due: 0,
+      receipt: { reference: 'TX-4001', paid_at: '2026-10-31T12:30:00Z', method_name: 'mada', amount: 16905 },
+    })
+    expect(html).toContain('payments.pay.amountPaid')
+    expect(html).toContain('16,905.00')
+    expect(html).toContain('pay-receipt')
+    expect(html).toContain('TX-4001')
+    expect(html).toContain('payments.pay.methodNames.mada')
+    expect(html).toContain('pay-print-receipt')
+  })
+
+  it('shows VAT, commercial registry and merchant contact details when present', async () => {
+    const html = await render(invoice)
+    expect(html).toContain('pay-company-vat')
+    expect(html).toContain('300000000000003')
+    expect(html).toContain('pay-company-registry')
+    expect(html).toContain('1010123456')
+    expect(html).toContain('tel:+966500000000')
+    expect(html).toContain('mailto:billing@liwan.sa')
   })
 })

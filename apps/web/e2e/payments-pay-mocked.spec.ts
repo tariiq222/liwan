@@ -61,7 +61,8 @@ test.describe('the pay page', () => {
     await expect(page.getByTestId('pay-total')).toHaveCount(0)
     await expect(option(page, /بطاقة بنكية/)).toBeChecked()
     await expect(option(page, /مدى/)).not.toBeChecked()
-    await expect(page.getByTestId('pay-options')).toContainText('paymob')
+    await expect(page.getByTestId('pay-options')).not.toContainText('paymob')
+    await expect(page.getByTestId('pay-options')).toContainText('بطاقة مدى البنكية')
     await expect(payButton(page)).toBeEnabled()
     await expect(page).toHaveURL(/\/pay\/invoice\/2\?access_token=tok-2$/)
     // The mock's answer is the contract the page reads.
@@ -155,7 +156,7 @@ test.describe('the pay page', () => {
     await page.route('**/api/v1/public/payments/invoices/2?*', route => route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ id: 2, merchant: 'ليوان', number: 'INV/2026/0002', due_date: '2026-10-31', currency: 'SAR', amount_untaxed: 14700, amount_tax: 2205, amount_total: 16905, tax_applies: true, amount_due: 0, status: 'paid', options: [] }),
+      body: JSON.stringify({ id: 2, merchant: 'ليوان', company_contact: { phone: null, email: null }, company_vat: null, company_registry: null, number: 'INV/2026/0002', due_date: '2026-10-31', currency: 'SAR', amount_untaxed: 14700, amount_tax: 2205, amount_total: 16905, tax_applies: true, amount_due: 0, status: 'paid', receipt: null, last_attempt_failed: false, options: [] }),
     }))
     await payButton(page).click()
     await expect.poll(() => started).toBe(true)
@@ -164,10 +165,12 @@ test.describe('the pay page', () => {
     errors = withoutRefusals(errors)
   })
 
-  test('says the invoice is paid, with no way to pay again', async ({ page }) => {
+  test('says the invoice is paid with the paid amount and receipt, and no way to pay again', async ({ page }) => {
     await page.goto(PAY(4))
     await expect(page.getByTestId('pay-paid')).toContainText('تم سداد هذه الفاتورة')
-    await expect(page.getByTestId('pay-amount-due')).toHaveText('0.00 SAR')
+    await expect(page.getByTestId('pay-amount-label')).toHaveText('المبلغ المدفوع')
+    await expect(page.getByTestId('pay-amount-due')).toHaveText('16,905.00 SAR')
+    await expect(page.getByTestId('pay-receipt')).toContainText('PAY-INV-4')
     await expect(payButton(page)).toHaveCount(0)
     await expect(page.getByTestId('pay-options')).toHaveCount(0)
   })
@@ -261,7 +264,7 @@ test.describe('the status page', () => {
     let reads = 0
     await page.route('**/api/v1/public/payments/invoices/2?*', async (route) => {
       const status = answers[Math.min(reads++, answers.length - 1)]
-      const body = { id: 2, merchant: 'ليوان', number: 'INV/2026/0002', due_date: '2026-10-31', currency: 'SAR', amount_untaxed: 14700, amount_tax: 2205, amount_total: 16905, tax_applies: true, amount_due: status === 'paid' ? 0 : 16905, status, options: [] }
+      const body = { id: 2, merchant: 'ليوان', company_contact: { phone: null, email: null }, company_vat: null, company_registry: null, number: 'INV/2026/0002', due_date: '2026-10-31', currency: 'SAR', amount_untaxed: 14700, amount_tax: 2205, amount_total: 16905, tax_applies: true, amount_due: status === 'paid' ? 0 : 16905, status, receipt: null, last_attempt_failed: false, options: [] }
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PayableInvoiceSchema.parse(body)) })
     })
     await page.goto(STATUS(2))
@@ -365,10 +368,12 @@ test.describe('the pay page of an online order', () => {
     errors = withoutRefusals(errors)
   })
 
-  test('says the order is paid, with no way to pay again', async ({ page }) => {
+  test('says the order is paid with the paid amount and receipt, and no way to pay again', async ({ page }) => {
     await page.goto(PAY(23, undefined, 'order'))
     await expect(page.getByTestId('pay-paid')).toContainText('تم دفع هذا الطلب')
-    await expect(page.getByTestId('pay-amount-due')).toHaveText('0.00 SAR')
+    await expect(page.getByTestId('pay-amount-label')).toHaveText('المبلغ المدفوع')
+    await expect(page.getByTestId('pay-amount-due')).toHaveText('16,905.00 SAR')
+    await expect(page.getByTestId('pay-receipt')).toContainText('PAY-ORD-23')
     await expect(payButton(page)).toHaveCount(0)
   })
 
@@ -429,12 +434,12 @@ test.describe('the pay page of an online order', () => {
   })
 })
 
-test('the returned page says the result was received and what to do next', async ({ page }) => {
+test('the returned page stays neutral without implying payment succeeded, and tells what to do next', async ({ page }) => {
   await page.goto('/pay/returned')
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
-  await expect(heading(page, 'تم استلام نتيجة الدفع')).toBeVisible()
-  await expect(page.getByTestId('pay-returned')).toContainText('يمكنك إغلاق هذه الصفحة')
-  await expect(page.getByTestId('pay-returned')).toContainText('افتح رابط الدفع الذي وصلك مرة أخرى')
+  await expect(heading(page, 'العودة من بوابة الدفع')).toBeVisible()
+  await expect(page.getByTestId('pay-returned')).toContainText('يتعذّر تأكيد حالة الدفع من هذا المتصفح')
+  await expect(page.getByTestId('pay-returned')).toContainText('افتح رابط الدفع الأصلي الذي وصلك مرة أخرى')
 })
 
 test('the return without a remembered link lands on the returned page', async ({ page }) => {

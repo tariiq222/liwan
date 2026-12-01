@@ -14762,6 +14762,20 @@
       "handler": "send_order",
       "no_capability_reason": null
     },
+    "POST /api/v1/sales/orders/{order_id}/share-link": {
+      "addon": "liwan_sales",
+      "auth": "user",
+      "capability_keys": [
+        "sales.quotations.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "sales.enabled"
+      ],
+      "handler": "share_link",
+      "no_capability_reason": null
+    },
     "POST /api/v1/sales/orders/{order_id}/unlock": {
       "addon": "liwan_sales",
       "auth": "user",

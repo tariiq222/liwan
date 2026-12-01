@@ -6,7 +6,7 @@ import { publicPayment } from './salesFixtures'
 const meta = {
   title: 'Sales/SalesQuotePayment',
   component: SalesQuotePayment,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/quote/[id].vue:56', 'دفع عرض السعر عند العميل: المبلغ المطلوب ورابط صفحة الدفع، أو التوقيع أولًا، أو دفعة قيد المعالجة، أو مدفوع، أو الدفع غير متاح.') },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/quote/[id].vue:133', 'دفع عرض السعر عند العميل: المبلغ المطلوب ورابط صفحة الدفع، أو التوقيع أولًا، أو دفعة قيد المعالجة، أو مدفوع، أو الدفع غير متاح.') },
   args: { payment: publicPayment },
 } satisfies Meta<typeof SalesQuotePayment>
 export default meta
