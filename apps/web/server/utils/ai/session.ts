@@ -4,12 +4,17 @@ import { AI_HELP_AGENT, AI_SETUP_AGENT, AiToolsResponseSchema, type AiAgent, typ
 import { tenantRequest } from '../tenantRequest'
 import { toolCallBudget } from './executor'
 import { aiTokenKey, type TokenKey } from './outbound'
-import { forwardUpstream, odooJson, type Owner } from './upstream'
+import { forwardUpstream, odooJson, pinCompany, type Owner } from './upstream'
 
 export type RunLimits = { max_steps: number; max_tool_calls: number; timeout_seconds: number }
 /** `assistant` is the ordinary conversation; `setup` and `help` are the free agents' own conversations. */
 export type RunMode = 'assistant' | AiConversationMode
-export type RunSession = { mode: RunMode; owner: Owner; company: string; tools: AiTool[]; agents: AiAgent[]; byName: Map<string, AiTool>; blockedFields: ReadonlySet<string>; tokenKey: TokenKey; limits: RunLimits; policy: AiPolicy }
+/**
+ * `tenantActive` is Odoo's lifecycle answer for the tenant (`/api/v1/me` `platform.state`): a conversation's title or archive
+ * flag is only changed while it is true (`assertTenantWritable`). Whether a paid or setup run may start or resume is the run
+ * policy's `read_only` (`assertRunnable`), which also names a read-only seat or branch.
+ */
+export type RunSession = { mode: RunMode; owner: Owner; company: string; tenantActive: boolean; tools: AiTool[]; agents: AiAgent[]; byName: Map<string, AiTool>; blockedFields: ReadonlySet<string>; tokenKey: TokenKey; limits: RunLimits; policy: AiPolicy }
 
 const MAX_STEPS = 12
 const TIMEOUT_SECONDS = 120
@@ -28,12 +33,20 @@ function ownerTenant(event: H3Event, companyId: number): string {
 }
 
 /** The caller as the AI service knows them (the tenant and the user id), and their current company. Any upstream denial is forwarded as is. */
-async function callerFor(event: H3Event): Promise<{ owner: Owner; company: string }> {
-  // Odoo checks the tab's stated company on this call and on every later one of the run (`odooJson`), so a switched session is refused here too.
+export async function callerFor(event: H3Event): Promise<{ owner: Owner; company: string; tenantActive: boolean }> {
+  // Odoo checks the tab's stated company on this call, then the company it answers is pinned for every later call of the
+  // request (`pinCompany`): a session switched while a run executes is refused by Odoo, whether or not the browser stated one.
   const me = await odooJson(event, 'GET', '/api/v1/me')
   if (me.status !== 200) forwardUpstream(me)
-  const meBody = me.body as { id: number; company: { id: number } }
-  return { owner: { tenant: ownerTenant(event, meBody.company.id), user: String(meBody.id) }, company: String(meBody.company.id) }
+  const meBody = me.body as { id: number; company: { id: number }; platform?: { state?: string } }
+  const company = String(meBody.company.id)
+  pinCompany(event, company)
+  return {
+    owner: { tenant: ownerTenant(event, meBody.company.id), user: String(meBody.id) },
+    company,
+    // Fail closed: a body without the platform block is not proof of an active tenant.
+    tenantActive: meBody.platform?.state === 'active',
+  }
 }
 
 /** The caller as the AI service knows them: the tenant and the user id. */
@@ -59,7 +72,7 @@ export async function conversationMode(event: H3Event, runId: string): Promise<R
 
 /** The caller's identity, tool catalog, agents and AI policy for this request only. Any upstream denial is forwarded as is. */
 export async function runSession(event: H3Event, mode: RunMode = 'assistant'): Promise<RunSession> {
-  const { owner, company } = await callerFor(event)
+  const { owner, company, tenantActive } = await callerFor(event)
   // A setup or help conversation gets that free agent's catalog only; an ordinary one never gets it (Odoo decides both).
   const tools = await odooJson(event, 'GET', '/api/v1/ai/tools', mode === 'assistant' ? undefined : { query: { mode } })
   if (tools.status !== 200) forwardUpstream(tools)
@@ -68,6 +81,7 @@ export async function runSession(event: H3Event, mode: RunMode = 'assistant'): P
     mode,
     owner,
     company,
+    tenantActive,
     tools: parsed.items,
     agents: parsed.agents,
     byName: new Map(parsed.items.map(tool => [tool.name, tool])),

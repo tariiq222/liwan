@@ -35,7 +35,7 @@ DRAFT_TOOL = {
 
 def run_request(**overrides):
     body = {
-        "tenant": "t1", "user_ref": "42", "locale": "ar", "message": "وش مهامي؟",
+        "tenant": "t1", "turn_id": 7, "user_ref": "42", "locale": "ar", "message": "وش مهامي؟",
         "context": None, "tools": [READ_TOOL, DRAFT_TOOL], "agents": [PMO_AGENT],
         "limits": {"max_steps": 12, "max_tool_calls": 8, "timeout_seconds": 120}, "policy": PLATFORM_POLICY, "new_run_id": "r_" + "ab" * 12,
     }
@@ -136,6 +136,14 @@ def test_a_request_names_exactly_one_run():
     assert run_request(new_run_id=None, run_id="r_" + "cd" * 12).run_id == "r_" + "cd" * 12
 
 
+def test_a_request_names_the_turn_its_message_started():
+    assert run_request().turn_id == 7
+    assert run_request(turn_id=2_147_483_647).turn_id == 2_147_483_647
+    for bad in (None, 0, -1, 2_147_483_648):
+        with pytest.raises(ValidationError):
+            run_request(turn_id=bad)
+
+
 def test_a_new_run_id_has_the_service_shape():
     for bad in ("r_abc", "R_" + "ab" * 12, "r_" + "zz" * 12, "r_" + "ab" * 13):
         with pytest.raises(ValidationError):
@@ -143,11 +151,13 @@ def test_a_new_run_id_has_the_service_shape():
 
 
 def test_model_events_are_strict_and_pair_their_tokens():
-    call = {"call_id": "ab" * 8, "kind": "plan", "capability": "standard", "billing": "platform", "provider": "openrouter", "model": "anthropic/claude-sonnet-4.5", "called_at": "2026-10-27T10:00:00Z"}
+    call = {"call_id": "ab" * 8, "turn_id": 7, "kind": "plan", "capability": "standard", "billing": "platform", "provider": "openrouter", "model": "anthropic/claude-sonnet-4.5", "called_at": "2026-10-27T10:00:00Z"}
     assert [ModelCallEvent.model_validate({**call, "kind": kind}).kind for kind in ("plan", "title", "route", "summary")] == ["plan", "title", "route", "summary"]
-    for bad in ({"kind": "other"}, {"capability": "fast"}, {"capability": None}, {"billing": "free"}, {"provider": "Open AI"}, {"model": ""}, {"model": "a\nb"}, {"model": "a\x85b"}, {"model": "a\x9fb"}, {"model": "a\x7fb"}, {"call_id": "xyz"}, {"called_at": "2026-10-27T10:00:00"}, {"extra": 1}):
+    for bad in ({"kind": "other"}, {"capability": "fast"}, {"capability": None}, {"billing": "free"}, {"provider": "Open AI"}, {"model": ""}, {"model": "a\nb"}, {"model": "a\x85b"}, {"model": "a\x9fb"}, {"model": "a\x7fb"}, {"call_id": "xyz"}, {"called_at": "2026-10-27T10:00:00"}, {"extra": 1}, {"turn_id": 0}, {"turn_id": None}, {"turn_id": 2_147_483_648}):
         with pytest.raises(ValidationError):
             ModelCallEvent.model_validate({**call, **bad})
+    with pytest.raises(ValidationError):
+        ModelCallEvent.model_validate({key: value for key, value in call.items() if key != "turn_id"})
     usage = {"call_id": "ab" * 8, "outcome": "ok", "input_tokens": 3, "output_tokens": 5, "cost": 4, "charge": 5}
     assert ModelUsageEvent.model_validate(usage).output_tokens == 5
     no_tokens = {"input_tokens": None, "output_tokens": None, "cost": None, "charge": None}

@@ -8,11 +8,12 @@ from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
 from odoo.addons.liwan_ai.models.ai_audit import (
+    BILLINGS,
     CONVERSATION_ID_MESSAGE,
     is_conversation_id,
+    is_storable_text,
     raise_invalid,
 )
-from odoo.addons.liwan_api.models.ai_agent_registry import AI_SERVICE_FEATURE
 
 # The one route the usage recorder's derived bearer may reach (models/ir_http.py registers it with the platform guard).
 USAGE_SERVICE_PATH = '/api/v1/ai/usage/service'
@@ -20,14 +21,12 @@ USAGE_KINDS = ('plan', 'title', 'route', 'summary')
 # What kind of task a call served (the AI service's ``Capability`` and the zod ``AiCapabilitySchema``).
 USAGE_CAPABILITIES = ('quick', 'standard', 'analysis', 'writing')
 USAGE_OUTCOMES = ('ok', 'failed', 'retried', 'aborted')
-# Who paid a provider call: the platform within the package (paid from the free allowance and the prepaid balance), the tenant's own key,
-# or the vendor's assistance budget (the free setup and help agents run on the platform provider outside the package,
-# spec §6.5); the AI service names that last billing ``setup``.
-USAGE_BILLINGS = ('platform', 'tenant_key', 'setup')
 WIRE_KEYS = frozenset({
-    'conversation_id', 'call_id', 'kind', 'capability', 'billing', 'provider', 'model', 'outcome', 'input_tokens', 'output_tokens',
-    'cost', 'charge', 'called_at',
+    'conversation_id', 'turn_id', 'call_id', 'kind', 'capability', 'billing', 'provider', 'model', 'outcome', 'input_tokens',
+    'output_tokens', 'cost', 'charge', 'called_at',
 })
+# The largest id of a ``liwan.ai.audit`` row (an integer column): a turn id above it names no row.
+MAX_ROW_ID = 2_147_483_647
 # The same provider attempt reported twice is the same row: the spool retries a batch whose answer it never saw.
 CALL_ID_PATTERN = re.compile(r'[0-9a-f]{16}')
 PROVIDER_PATTERN = re.compile(r'[a-z][a-z0-9_-]{0,31}')
@@ -108,7 +107,9 @@ class LiwanAiUsage(models.Model):
     call_id = fields.Char(required=True)
     kind = fields.Selection([(kind, kind) for kind in USAGE_KINDS], required=True)
     capability = fields.Selection([(capability, capability) for capability in USAGE_CAPABILITIES], required=True, default='standard')
-    billing = fields.Selection([(billing, billing) for billing in USAGE_BILLINGS], required=True)
+    # Who paid the call (`BILLINGS`): the platform within the package (the free allowance and the prepaid balance), the
+    # tenant's own key, or the vendor's assistance budget of the free agents (spec §6.5), which the AI service names ``setup``.
+    billing = fields.Selection([(billing, billing) for billing in BILLINGS], required=True)
     provider = fields.Char(required=True)
     model = fields.Char(required=True)
     outcome = fields.Selection([(outcome, outcome) for outcome in USAGE_OUTCOMES], required=True)
@@ -157,6 +158,9 @@ class LiwanAiUsage(models.Model):
         conversation_id = values['conversation_id']
         if not is_conversation_id(conversation_id):
             invalid('conversation_id', CONVERSATION_ID_MESSAGE)
+        turn_id = values['turn_id']
+        if not isinstance(turn_id, int) or isinstance(turn_id, bool) or not 0 < turn_id <= MAX_ROW_ID:
+            invalid('turn_id', 'turn_id must be the id of the row that started the turn')
         call_id = values['call_id']
         if not isinstance(call_id, str) or not CALL_ID_PATTERN.fullmatch(call_id):
             invalid('call_id', 'call_id must be 16 lowercase hex characters')
@@ -167,14 +171,17 @@ class LiwanAiUsage(models.Model):
         if not isinstance(capability, str) or capability not in USAGE_CAPABILITIES:
             invalid('capability', f'capability must be one of {USAGE_CAPABILITIES}')
         billing = values['billing']
-        if not isinstance(billing, str) or billing not in USAGE_BILLINGS:
-            invalid('billing', f'billing must be one of {USAGE_BILLINGS}')
+        if not isinstance(billing, str) or billing not in BILLINGS:
+            invalid('billing', f'billing must be one of {BILLINGS}')
         provider = values['provider']
         if not isinstance(provider, str) or not PROVIDER_PATTERN.fullmatch(provider):
             invalid('provider', f'provider must match {PROVIDER_PATTERN.pattern}')
         model = values['model']
-        if not isinstance(model, str) or not 0 < len(model) <= MAX_MODEL_LENGTH or CONTROL_CHARACTERS.search(model):
-            invalid('model', f'model must be 1 to {MAX_MODEL_LENGTH} characters, without control characters')
+        if (
+            not isinstance(model, str) or not 0 < len(model) <= MAX_MODEL_LENGTH or CONTROL_CHARACTERS.search(model)
+            or not is_storable_text(model)
+        ):
+            invalid('model', f'model must be 1 to {MAX_MODEL_LENGTH} characters, without control characters or an unpaired surrogate')
         outcome = values['outcome']
         if not isinstance(outcome, str) or outcome not in USAGE_OUTCOMES:
             invalid('outcome', f'outcome must be one of {USAGE_OUTCOMES}')
@@ -226,6 +233,38 @@ class LiwanAiUsage(models.Model):
         }
 
     @api.model
+    def _liwan_ai_require_turns(self, rows, turn_ids):
+        """Refuse a validated row whose call belongs to no turn its user started under its billing (422 ``not_found`` on its
+        ``turn_id``).
+
+        A turn is the start row of ``liwan.ai.audit`` (a ``message``, ``setup`` or ``help`` row, the only kinds that carry a
+        ``billing``): written by the user's own session (``/api/v1/ai/audit``) before the AI service is asked, and only while
+        the turn is allowed (a paid ``message`` needs a tenant, a seat and a branch that may write, the package and, on the
+        platform provider, the balance). Its ``billing`` is stamped by the server from the tenant's settings at that moment.
+        The AI service keeps the turn's id in the run state, so a resume continues the same turn, and names it on every call
+        it reports. A row is taken only when TURN_IDS names, for it, a start row of the same user, company and conversation
+        (the run id) and of the same billing. So the recorder cannot bill a call to a conversation that never started, to a
+        free agent's conversation, in another company of the user, or under another billing than its turn started with (a
+        turn started on the tenant's key is never charged to the balance, nor a free agent's to the package), and a later
+        start in the conversation never changes which turn an earlier call is billed against. The receipt of a call made
+        before the assistant was removed or the tenant suspended is still taken: the start row proved the call lawful when it
+        began. A row already recorded is answered as before (one row per call).
+        """
+        user_id, company_id = rows[0]['user_id'], rows[0]['company_id']
+        # Plain SQL on this addon's own table: the recorder account holds no access to the audit rows.
+        self.env.cr.execute(
+            'SELECT id, conversation_id, billing FROM liwan_ai_audit'
+            ' WHERE id = ANY(%s) AND user_id = %s AND company_id = %s AND billing IS NOT NULL',
+            [list(set(turn_ids)), user_id, company_id],
+        )
+        turns = {turn_id: (conversation, billing) for turn_id, conversation, billing in self.env.cr.fetchall()}
+        for index, (row, turn_id) in enumerate(zip(rows, turn_ids)):
+            if turns.get(turn_id) != (row['conversation_id'], row['billing']):
+                error = ValidationError(self.env._('This call belongs to no turn its user started under this billing.'))
+                error.liwan_field, error.liwan_code, error.liwan_index = 'turn_id', 'not_found', index
+                raise error
+
+    @api.model
     def _liwan_ai_record_for(self, vals_list, user_id, company_id):
         """Record the attempts of a batch for ``user_id`` as the technical recorder (the service-identity path).
 
@@ -234,7 +273,6 @@ class LiwanAiUsage(models.Model):
         belong to ``company_id``, so a row is never attributed to a user or company it does not belong to. The whole
         write runs in that one company, so its record rules apply to it and to no other.
         """
-        self.env['liwan.entitlement.service'].require(AI_SERVICE_FEATURE)
         if not isinstance(user_id, int) or isinstance(user_id, bool):
             raise_invalid(self.env, 'user_id', 'user_id must be an integer')
         if not isinstance(company_id, int) or isinstance(company_id, bool):
@@ -265,6 +303,7 @@ class LiwanAiUsage(models.Model):
             except ValidationError as error:
                 error.liwan_index = index
                 raise
+        self._liwan_ai_require_turns(rows, [values['turn_id'] for values in vals_list])
         created = []
         balance = self.env['liwan.ai.balance']
         profile = self.env['liwan.entitlement.service']._liwan_profile()

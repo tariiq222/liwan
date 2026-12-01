@@ -247,6 +247,31 @@ describe('why a closed page is closed', () => {
     }
     expect(canReachPath(unpaid, '/account/leave/new')).toBe(false)
   })
+  it('opens the AI settings page to the manager of a read-only tenant, and to nobody without the feature or the capability', () => {
+    // The acknowledgement is withdrawn from this page, and the server refuses every other change made from it.
+    const platform = { state: 'payment_suspended', readable_features: ['ai.enabled'], writable_features: [], read_only: true }
+    const manager = { capabilities: ['ai.settings.manage'], platform }
+    expect(canReachPath(manager, '/settings/apps/ai')).toBe(true)
+    expect(planDenialCode(manager, '/settings/apps/ai')).toBeNull()
+    expect(canReach(manager, 'ai.settings.manage')).toBe(false)
+    expect(canReachPath({ capabilities: ['ai.use'], platform }, '/settings/apps/ai')).toBe(false)
+    const off = { capabilities: ['ai.settings.manage'], platform: { ...platform, readable_features: [] } }
+    expect(canReachPath(off, '/settings/apps/ai')).toBe(false)
+    expect(planDenialCode(off, '/settings/apps/ai')).toBe('feature_not_included')
+  })
+  it('opens the assistant page, its history and the caller\'s notes to a read-only tenant', () => {
+    // The server serves `ai.use` reads and the free help agent while the tenant may only read; a paid message is refused there.
+    const platform = { state: 'payment_suspended', readable_features: ['ai.enabled'], writable_features: [], read_only: true }
+    const user = { capabilities: ['ai.use'], platform }
+    for (const path of ['/ai', '/ai/memory']) {
+      expect(canReachPath(user, path), path).toBe(true)
+      expect(planDenialCode(user, path), path).toBeNull()
+    }
+    expect(canReach(user, 'ai.use', '/ai')).toBe(true)
+    const off = { capabilities: ['ai.use'], platform: { ...platform, readable_features: [] } }
+    expect(canReachPath(off, '/ai')).toBe(false)
+    expect(canReachPath({ capabilities: [], platform }, '/ai')).toBe(false)
+  })
   it('names the plan when an application settings page is opened while its feature is only readable', () => {
     const settingsPath = activeManifests().find(manifest => manifest.id === 'hr')!.settings!.to
     const readOnlyApp = { capabilities: ['hr.employees.read', 'hr.leave.config'], platform: { readable_features: ['hr.enabled'], writable_features: [] } }

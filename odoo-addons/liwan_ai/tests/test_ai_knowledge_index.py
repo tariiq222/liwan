@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.liwan_ai.models import knowledge_indexer
@@ -273,6 +274,15 @@ class TestAiKnowledgeIndex(AiProbe, TransactionCase):
         self.env['liwan.ai.consent']._liwan_valid_all().write({'revoked_at': '2026-01-01 00:00:00', 'revoked_by_id': self.env.uid})
         self.assertEqual(self._queue(), [('reset', None, None, None, None)])
         self.assertFalse(self.cursors.search([]))
+
+    def test_a_revocation_of_no_consent_is_refused_and_resets_nothing(self):
+        self._partner()
+        self._tick()
+        self._clear_queue()
+        with self.assertRaises(UserError):
+            self.env['liwan.ai.consent'].browse().write({'revoked_at': '2026-01-01 00:00:00', 'revoked_by_id': self.env.uid})
+        self.assertEqual(self._queue(), [])
+        self.assertTrue(self.cursors.search([]))
 
     def test_turning_it_off_or_revoking_without_the_queue_table_is_harmless(self):
         self.env.cr.execute('DROP SCHEMA liwan_ai CASCADE')

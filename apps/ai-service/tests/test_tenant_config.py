@@ -84,6 +84,27 @@ async def test_a_tenant_key_run_uses_the_tenants_model_and_is_billed_to_the_tena
     assert platform.calls == [] and events[-1][1] == {"status": "done"}
 
 
+async def test_a_run_started_on_the_tenant_key_is_never_resumed_on_the_platform(monkeypatch):
+    # The tenant switches its provider while a tool call waits: the run keeps the billing it was admitted with, so a resume
+    # that names the platform provider continues nothing and calls no model, and the status names the admitted billing.
+    tenant_model = ScriptedChatModel([ai_tool_call("pmo__list_my_tasks", {}, "c_1"), ai_text("تم")])
+    monkeypatch.setattr(service, "build_tenant_model", lambda *_args: tenant_model)
+    platform = ScriptedChatModel([ai_text("x")])
+    async with client_for(make_memory_app(platform, replace(SETTINGS, keyring=KEYRING))) as client:
+        await client.put("/v1/tenant/config/key", json=KEY_BODY, headers=HEADERS)
+        run_id = parse_sse((await client.post("/v1/runs", json=run_body(TENANT_POLICY), headers=HEADERS)).text)[0][1]["run_id"]
+        assert (await client.get(f"/v1/runs/{run_id}", headers=HEADERS)).json()["billing"] == "tenant_key"
+        result = {"call_id": "c_1", "result": {"ok": True, "data": {}}}
+        for policy in (PLATFORM_POLICY, {**PLATFORM_POLICY, "provider_mode": "setup"}):
+            refused = await client.post(f"/v1/runs/{run_id}/resume", json={**result, "policy": policy}, headers=HEADERS)
+            assert refused.status_code == 409, policy
+        assert platform.calls == []
+        assert (await client.get(f"/v1/runs/{run_id}", headers=HEADERS)).json()["pending"]["call_id"] == "c_1"
+        resumed = parse_sse((await client.post(f"/v1/runs/{run_id}/resume", json={**result, "policy": TENANT_POLICY}, headers=HEADERS)).text)
+    assert resumed[-1][1] == {"status": "done"}
+    assert all(data["billing"] == "tenant_key" for name, data in resumed if name == "model_call")
+
+
 UNSIGNED = {**PLATFORM_POLICY, "consent_signed": False}
 
 

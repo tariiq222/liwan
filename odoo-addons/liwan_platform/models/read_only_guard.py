@@ -36,6 +36,15 @@ SETTLE_FIELDS = {
     'ir.attachment': frozenset({'liwan_over_storage_limit'}),
 }
 
+# The platform's own counters on the tenant profile, each written by one method under the row lock and never business data:
+# the quota fence of a capped counter (``_liwan_bump_quota_revision``), which a run a read-only tenant keeps (the free help
+# agent) also claims, and the running total of AI charges (``_liwan_add_ai_paid``), which the receipt of a call made before
+# the tenant became read-only still has to move. Those writes pass the fence; the field list keeps the allowance to the
+# counters themselves.
+PROFILE_COUNTER_CONTEXT = 'liwan_platform.profile_counter'
+PROFILE_COUNTER_TOKEN = object()
+PROFILE_COUNTER_FIELDS = {'liwan.tenant.profile': frozenset({'quota_revision', 'ai_paid_total'})}
+
 # Rows the system writes about the session itself or about a sign-in: a plain read triggers them, and the
 # person has to be able to sign in, prove the second step and forget their own devices.
 PLUMBING_MODELS = frozenset({
@@ -74,6 +83,11 @@ def _root_uid(env):
 def _settle_write(env, model, keys):
     flags = SETTLE_FIELDS.get(model)
     return bool(flags and env.cr.precommit.data.get(SETTLE_MARKER) and keys and keys <= flags)
+
+
+def _profile_counter_write(env, model, keys):
+    fields = PROFILE_COUNTER_FIELDS.get(model)
+    return bool(fields and keys and keys <= fields and env.context.get(PROFILE_COUNTER_CONTEXT) is PROFILE_COUNTER_TOKEN)
 
 
 def _own_security_mail(records, vals_list):
@@ -194,10 +208,6 @@ def _registered_allowance(records, vals, vals_list):
     return False
 
 
-def _refuse(code):
-    raise LiwanAccessRule(code, status=403)
-
-
 def _target_companies(records, vals, vals_list):
     path = _owner_path(records)
     if not path:
@@ -213,20 +223,26 @@ def _target_companies(records, vals, vals_list):
     return _own_companies(targets) if related else targets
 
 
-def assert_writable(records, operation, vals=None, vals_list=None):
-    """Refuse a create, write or unlink by or inside a read-only identity.
+def write_refusal(records, operation, vals=None, vals_list=None):
+    """The code (``tenant_read_only``, ``user_read_only`` or ``branch_read_only``) that refuses a create, write or unlink
+    by or inside a read-only identity, or None when the write may happen.
 
-    VALS is the written dict of a write and VALS_LIST the values of a create. A create calls this twice:
+    VALS is the written dict of a write and VALS_LIST the values of a create. A create is asked twice:
     before the insert with no records (the identity check and the companies the values name) and after it
-    with the new rows (the company they ended up with); the raise rolls the insert back.
+    with the new rows (the company they ended up with). An owning model may ask before its own create, to refuse a row
+    with its own rule before the generic fence does.
     """
     env = records.env
     if _root_uid(env):
-        return
+        return None
     model = records._name
     keys = set(vals or ())
-    if _settle_write(env, model, keys) or _allowed_for_read_only_user(records, keys, vals_list):
-        return
+    if (
+        _settle_write(env, model, keys)
+        or _profile_counter_write(env, model, keys)
+        or _allowed_for_read_only_user(records, keys, vals_list)
+    ):
+        return None
     # A create checks the identity before the insert; the second call, with the new rows, only asks about the company.
     identity_checked = operation == 'create' and bool(records)
     service = env['liwan.entitlement.service']
@@ -238,14 +254,12 @@ def assert_writable(records, operation, vals=None, vals_list=None):
         and service._liwan_effective_state() == 'payment_suspended'
         and not _registered_allowance(records, vals, vals_list)
     ):
-        _refuse('tenant_read_only')
+        return 'tenant_read_only'
     due = service._liwan_post_trial_due()
     if not identity_checked and service._liwan_actor_read_only(env.user, trial_due=due):
-        if not _registered_allowance(records, vals, vals_list):
-            _refuse('user_read_only')
-        return
+        return None if _registered_allowance(records, vals, vals_list) else 'user_read_only'
     if model in BRANCH_EXEMPT_MODELS or env.context.get(INBOUND_EVENT_CONTEXT) is INBOUND_EVENT_TOKEN:
-        return
+        return None
     companies = _target_companies(records, vals, vals_list)
     if records:
         companies |= _bound_companies(records)
@@ -257,4 +271,12 @@ def assert_writable(records, operation, vals=None, vals_list=None):
         demote, reopen = service._liwan_branch_flag_changes()
         restricted = (restricted | (companies & demote.company_id)) - reopen.company_id
     if restricted and not _registered_allowance(records, vals, vals_list):
-        _refuse('branch_read_only')
+        return 'branch_read_only'
+    return None
+
+
+def assert_writable(records, operation, vals=None, vals_list=None):
+    """Refuse (403) what :func:`write_refusal` refuses; in a create, the raise rolls the insert back."""
+    code = write_refusal(records, operation, vals=vals, vals_list=vals_list)
+    if code:
+        raise LiwanAccessRule(code, status=403)

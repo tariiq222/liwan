@@ -6,7 +6,7 @@ import { appendResponseHeader, createApp, createError, createEventStream, define
 
 let odoo: http.Server, service: http.Server, deadService: http.Server, app: http.Server
 let odooUrl: string, serviceUrl: string, url: string
-let odooCalls: { method: string; url: string; cookie?: string; authorization?: string; body?: string }[] = []
+let odooCalls: { method: string; url: string; cookie?: string; authorization?: string; body?: string; company?: string }[] = []
 let serviceCalls: { method: string; url: string; headers: http.IncomingHttpHeaders; body: string; at: number }[] = []
 let scenario: 'read' | 'draft' | 'limit' | 'unknown' | 'draft_as_read' | 'write_light' | 'bogus_draft' | 'draft_wrong_kind' | 'abort' | 'read_slow_done' | 'error_only' | 'usage' | 'usage_cut' | 'usage_gone' | 'wrong_run' | 'malformed_usage' | 'echo' = 'read'
 let pending: Record<string, unknown> | null = null
@@ -20,6 +20,13 @@ let doneSentAt = 0
 let odooMode: 'normal' | 'destroy_writes' | 'hang_writes' | 'destroy_reads' = 'normal'
 let auditFailKind: string | null = null
 let runStatus = 'waiting_user'
+let runCompany: string | null = '1' // the company the fake run's checkpoint was admitted in
+let runBilling: string | null = 'platform' // the billing the fake run's latest message was admitted with
+let sessionCompany = 1 // the session's working company in the fake Odoo
+let policyReadOnly: string | null = null // the read-only state Odoo's run policy names for the caller
+let policyProviderMode = 'platform' // the provider mode Odoo's run policy names when the request reads it
+let settingsProviderMode = 'platform' // the tenant's provider mode when the start row is written: what Odoo stamps as its billing
+let switchCompanyOn: string | null = null // the Odoo path on which the fake session switches to company 2, before it answers
 let resumeMode: 'ok' | 'http500' | 'destroy' | 'slow' | 'usage_slow' = 'ok'
 let resumeStreamFinished = false
 let resumeStreamCancelled = false
@@ -44,16 +51,18 @@ const TOOLS = {
   ],
   total: 3,
   agents: [],
-  limits: { tool_calls_per_run: 8, messages_monthly: 100, messages_used: 1, assist_monthly: null, assist_used: 0, policy: { provider_mode: 'platform', consent_signed: true, balance_granted: null, balance_left: null, allowance: null, allowance_left: null, allowance_resets_at: null, blocked: null, blocked_resets_at: null, spend_ceiling: null, spend_this_month: null, output_tokens_per_run: 8000, input_tokens_per_run: 100000 } }, blocked_fields: [],
+  limits: { tool_calls_per_run: 8, messages_monthly: 100, messages_used: 1, assist_monthly: null, assist_used: 0, policy: { provider_mode: 'platform', consent_signed: true, read_only: null, balance_granted: null, balance_left: null, allowance: null, allowance_left: null, allowance_resets_at: null, blocked: null, blocked_resets_at: null, spend_ceiling: null, spend_this_month: null, output_tokens_per_run: 8000, input_tokens_per_run: 100000 } }, blocked_fields: [],
 }
 /** The deployment root and the database the recorder derives its credential for; every run of this file needs them (D2). */
 const ROOT = 'ab'.repeat(32), DATABASE = 'liwan_wire_db'
-const ME = { id: 42, name: 'سارة', company: { id: 1, name: 'ليوان' } }
+const ME = { id: 42, name: 'سارة', company: { id: 1, name: 'ليوان' }, platform: { state: 'active' } }
 
 const CALL_A = '00000000000000a1', CALL_B = '00000000000000b2', CALL_C = '00000000000000c3', CALL_D = '00000000000000d4'
 // The policy every resume sends: the tools response's, with the platform output cap and the tenant's input ceiling.
 const POLICY = { provider_mode: 'platform', consent_signed: true, max_output_tokens: 8000, max_input_tokens: 100000 }
-const modelCall = (id: string, kind = 'plan'): [string, unknown] => ['model_call', { call_id: id, kind, capability: 'standard', billing: 'platform', provider: 'openrouter', model: 'anthropic/claude-sonnet-4.5', called_at: '2026-10-27T10:00:00Z' }]
+// The id Odoo answers for every audit row it writes: on a start row, the turn the run's calls are billed against.
+const AUDIT_ID = 314
+const modelCall = (id: string, kind = 'plan'): [string, unknown] => ['model_call', { call_id: id, turn_id: AUDIT_ID, kind, capability: 'standard', billing: 'platform', provider: 'openrouter', model: 'anthropic/claude-sonnet-4.5', called_at: '2026-10-27T10:00:00Z' }]
 const modelUsage = (id: string, outcome: string, input: number | null, output: number | null): [string, unknown] => ['model_usage', { call_id: id, outcome, input_tokens: input, output_tokens: output, cost: input === null ? null : 4, charge: input === null ? null : 5 }]
 const MODEL_PLAN_RETRIED = [modelCall(CALL_A), modelUsage(CALL_A, 'retried', null, null)]
 const MODEL_PLAN_OK = [modelCall(CALL_B), modelUsage(CALL_B, 'ok', 120, 7)]
@@ -71,16 +80,20 @@ beforeAll(async () => {
   odoo = http.createServer(async (req, res) => {
     let body = ''
     for await (const chunk of req) body += chunk
-    odooCalls.push({ method: req.method!, url: req.url!, cookie: req.headers.cookie, authorization: req.headers.authorization, body })
+    const stated = req.headers['x-liwan-expected-company-id'] as string | undefined
+    odooCalls.push({ method: req.method!, url: req.url!, cookie: req.headers.cookie, authorization: req.headers.authorization, body, company: stated })
     res.setHeader('content-type', 'application/json')
-    if (req.url === '/api/v1/me') return res.end(JSON.stringify(ME))
+    if (switchCompanyOn && req.url?.split('?')[0] === switchCompanyOn) sessionCompany = 2
+    // Odoo's `require_expected_company`: a stated company that is no longer the session's is refused before anything runs.
+    if (stated !== undefined && stated !== String(sessionCompany)) { res.statusCode = 409; return res.end(JSON.stringify({ code: 'request_context_changed', message: 'reload' })) }
+    if (req.url === '/api/v1/me') return res.end(JSON.stringify({ ...ME, company: { ...ME.company, id: sessionCompany } }))
     if (req.url === '/api/v1/ai/company-memory/authorize') {
       res.statusCode = companyAuthorizeStatus
       return res.end(JSON.stringify(companyAuthorizeStatus === 200 ? { company_id: 1 } : { code: 'forbidden', message: 'no' }))
     }
     const modeMatch = req.url?.match(/^\/api\/v1\/ai\/conversations\/([^/]+)\/mode$/)
     if (modeMatch) return res.end(JSON.stringify({ mode: conversationModes[decodeURIComponent(modeMatch[1]!)] ?? null }))
-    if (req.url?.split('?')[0] === '/api/v1/ai/tools') { res.statusCode = odooToolsStatus; return res.end(JSON.stringify(odooToolsStatus === 200 ? TOOLS : { code: 'feature_not_included', message: 'limit', details: { reason: 'limit', limit_key: 'ai.messages.monthly' } })) }
+    if (req.url?.split('?')[0] === '/api/v1/ai/tools') { res.statusCode = odooToolsStatus; return res.end(JSON.stringify(odooToolsStatus === 200 ? { ...TOOLS, limits: { ...TOOLS.limits, policy: { ...TOOLS.limits.policy, provider_mode: policyProviderMode, read_only: policyReadOnly } } } : { code: 'feature_not_included', message: 'limit', details: { reason: 'limit', limit_key: 'ai.messages.monthly' } })) }
     if (req.url === '/api/v1/ai/audit') {
       if (auditFailKind && JSON.parse(body).kind === auditFailKind) { res.statusCode = 500; return res.end(JSON.stringify({ code: 'boom', message: 'secret detail from odoo' })) }
       // The approval payload is verified against a real record, as Odoo does (issue #556): only id 42 exists.
@@ -88,7 +101,12 @@ beforeAll(async () => {
         res.statusCode = 422
         return res.end(JSON.stringify({ code: 'not_found', message: 'record does not exist', field: 'approved' }))
       }
-      odooToolsStatus === 200 ? res.end(JSON.stringify({ id: 1, messages_used: 2, messages_limit: 100 })) : (res.statusCode = 403, res.end(JSON.stringify({ code: 'feature_not_included', message: 'limit', details: { reason: 'limit', limit_key: 'ai.messages.monthly' } }))); return }
+      // Odoo stamps the billing of a row that starts a run from the settings at that moment, and writes no row for a caller
+      // about to run it under another one.
+      const start = JSON.parse(body) as { kind: string; expected_billing?: string }
+      const stamped = start.kind === 'message' ? settingsProviderMode : 'setup'
+      if (start.expected_billing !== undefined && start.expected_billing !== stamped) { res.statusCode = 409; return res.end(JSON.stringify({ code: 'run_billing_changed', message: 'send it again' })) }
+      odooToolsStatus === 200 ? res.end(JSON.stringify({ id: AUDIT_ID, messages_used: 2, messages_limit: 100 })) : (res.statusCode = 403, res.end(JSON.stringify({ code: 'feature_not_included', message: 'limit', details: { reason: 'limit', limit_key: 'ai.messages.monthly' } }))); return }
     if (req.url === '/api/v1/ai/usage/service') {
       // No items is the web gate's probe of the recorder: answered at once, never counted as a report.
       if (!JSON.parse(body).items?.length) return res.end(JSON.stringify({ items: [], total: 0 }))
@@ -127,6 +145,10 @@ beforeAll(async () => {
       res.setHeader('content-type', 'application/json')
       return res.end(JSON.stringify({ items: [], total: 0 }))
     }
+    if (req.url === '/v1/tenant/config') {
+      res.setHeader('content-type', 'application/json')
+      return res.end(JSON.stringify({ retention_days: 30, leaver_retention_days: 30, key: { configured: true, provider: 'openrouter', model: 'anthropic/claude-sonnet-4.5', last4: 'abcd', updated_at: null, base_url: null }, platform: null, providers: [] }))
+    }
     if (req.url === '/v1/runs/r_1/claim') {
       const ok = claimMode === 'atomic' && !claimed
       claimed ||= ok
@@ -161,7 +183,7 @@ beforeAll(async () => {
       res.setHeader('content-type', 'application/json')
       return res.end(JSON.stringify(runList))
     }
-    if (req.method === 'GET') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ run_id: 'r_1', status: runStatus, messages: [{ role: 'user', content: 'هلا' }], pending })) }
+    if (req.method === 'GET') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ run_id: 'r_1', status: runStatus, messages: [{ role: 'user', content: 'هلا' }], pending, company: runCompany, billing: runBilling })) }
     if (req.url === '/v1/runs') {
       if (scenario === 'abort') { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write(`event: run\ndata: {"run_id":"${runId}"}\n\n`); setTimeout(() => res.destroy(), 20); return }
       if (scenario === 'read_slow_done') {
@@ -254,7 +276,7 @@ beforeAll(async () => {
 afterAll(() => { odoo.close(); service.close(); deadService.close(); app.close() })
 const DRAFT_PENDING = { call_id: 'c_2', tool: 'pmo.draft_project', kind: 'draft', agent: 'pmo', requires_approval: true, input: { name: 'بوابة' } }
 const WRITE_PENDING = { call_id: 'c_3', tool: 'pmo.update_task_state', kind: 'write_light', agent: 'pmo', requires_approval: true, input: { task_id: 7, state: 'done' } }
-beforeEach(() => { vi.stubEnv('LIWAN_AI_USAGE_KEY', ROOT); vi.stubEnv('LIWAN_TENANCY_MODE', 'dedicated'); vi.stubEnv('NUXT_ODOO_DB', DATABASE); odooCalls = []; serviceCalls = []; scenario = 'read'; serviceDown = false; odooToolsStatus = 200; pending = DRAFT_PENDING; serviceToken = ''; claimMode = 'atomic'; claimed = false; doneSentAt = 0; odooMode = 'normal'; auditFailKind = null; runStatus = 'waiting_user'; resumeMode = 'ok'; resumeStreamFinished = false; resumeStreamCancelled = false; runList = RUN_LIST; patchStatus = 200; runId = 'r_1'; usageStatus = 200; usageDelayMs = 0; usageAnsweredAt = 0; usageBatches = []; usageInvalid = []; companyAuthorizeStatus = 200; conversationModes = {}; taskName = 'تقرير' })
+beforeEach(() => { vi.stubEnv('LIWAN_AI_USAGE_KEY', ROOT); vi.stubEnv('LIWAN_TENANCY_MODE', 'dedicated'); vi.stubEnv('NUXT_ODOO_DB', DATABASE); odooCalls = []; serviceCalls = []; scenario = 'read'; serviceDown = false; odooToolsStatus = 200; pending = DRAFT_PENDING; serviceToken = ''; claimMode = 'atomic'; claimed = false; doneSentAt = 0; odooMode = 'normal'; auditFailKind = null; runStatus = 'waiting_user'; runCompany = '1'; runBilling = 'platform'; sessionCompany = 1; switchCompanyOn = null; policyReadOnly = null; policyProviderMode = 'platform'; settingsProviderMode = 'platform'; resumeMode = 'ok'; resumeStreamFinished = false; resumeStreamCancelled = false; runList = RUN_LIST; patchStatus = 200; runId = 'r_1'; usageStatus = 200; usageDelayMs = 0; usageAnsweredAt = 0; usageBatches = []; usageInvalid = []; companyAuthorizeStatus = 200; conversationModes = {}; taskName = 'تقرير'; ME.platform.state = 'active' })
 
 const post = (path: string, body: unknown, cookie = 'session_id=s1') => fetch(`${url}${path}`, {
   method: 'POST', headers: { 'content-type': 'application/json', cookie, origin: url, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify(body),
@@ -279,6 +301,49 @@ describe('POST /api/ai/runs', () => {
     } finally {
       tool.requires_approval = false
     }
+  })
+
+  it('starts nothing when the provider was switched between the policy read and the start row', async () => {
+    // The policy read says one provider and Odoo, a moment later, would stamp the start row with the other. Running on the
+    // first would be a platform run whose balance was never checked and whose receipts Odoo refuses (or a run on the tenant's
+    // key whose usage rows are lost). The start row names the provider this request would run on, so Odoo refuses it
+    // unwritten and the service is never asked, in both directions.
+    for (const [read, stamped] of [['platform', 'tenant_key'], ['tenant_key', 'platform']] as const) {
+      odooCalls = []
+      serviceCalls = []
+      policyProviderMode = read
+      settingsProviderMode = stamped
+      const response = await post('/api/ai/runs', { message: 'هلا' })
+      expect(response.status, read).toBe(409)
+      expect((await response.json()).data).toMatchObject({ code: 'run_billing_changed' })
+      expect(odooCalls.filter(c => c.url === '/api/v1/ai/audit').map(c => JSON.parse(c.body!).expected_billing)).toEqual([read])
+      expect(serviceCalls.filter(c => c.method === 'POST')).toEqual([])
+    }
+  })
+
+  it('starts the run under the turn Odoo wrote for the message: the start row\'s id travels to the service as turn_id', async () => {
+    for (const continued of [undefined, 'r_continued']) {
+      serviceCalls = []
+      const response = await post('/api/ai/runs', { message: 'هلا', ...(continued ? { run_id: continued } : {}) })
+      expect(response.status, continued).toBe(200)
+      await response.text()
+      expect(JSON.parse(serviceCalls.find(c => c.url === '/v1/runs')!.body).turn_id, continued).toBe(AUDIT_ID)
+    }
+  })
+
+  it('names the provider it runs on in the start row, and the free agents\' budget for theirs', async () => {
+    for (const mode of ['platform', 'tenant_key']) {
+      serviceCalls = []
+      policyProviderMode = mode
+      settingsProviderMode = mode
+      const response = await post('/api/ai/runs', { message: 'هلا' })
+      expect(response.status, mode).toBe(200)
+      await response.text()
+      expect(JSON.parse(serviceCalls.find(c => c.url === '/v1/runs')!.body).policy.provider_mode).toBe(mode)
+    }
+    odooCalls = []
+    await events(await post('/api/ai/runs', { message: 'كيف أضيف موظفًا؟', mode: 'help' }))
+    expect(JSON.parse(odooCalls.find(c => c.url === '/api/v1/ai/audit')!.body!).expected_billing).toBe('setup')
   })
 
   it('runs a setup conversation on the setup catalog, the setup budget and the platform provider', async () => {
@@ -420,6 +485,18 @@ describe('POST /api/ai/runs', () => {
     expect(serviceCalls).toEqual([])
   })
 
+  it('refuses a resume from a read-only tenant, seat or branch, before any tool or model call', async () => {
+    pending = { call_id: 'c_1', tool: 'pmo.list_my_tasks', kind: 'read', agent: 'pmo', requires_approval: true, input: {} }
+    for (const code of ['tenant_read_only', 'user_read_only', 'branch_read_only']) {
+      policyReadOnly = code
+      const response = await post('/api/ai/runs/r_1/resume', { call_id: 'c_1', decision: 'approved' })
+      expect(response.status, code).toBe(403)
+      expect(await response.json()).toMatchObject({ data: { code } })
+    }
+    expect(odooCalls.some(c => c.url.startsWith('/api/v1/tasks') || c.url === '/api/v1/ai/audit')).toBe(false)
+    expect(serviceCalls.some(c => c.url.endsWith('/resume'))).toBe(false)
+  })
+
   it('answers 503 ai_unavailable when the service refuses the connection', async () => {
     serviceDown = true
     const response = await post('/api/ai/runs', { message: 'هلا' })
@@ -495,6 +572,8 @@ describe('provider usage', () => {
     expect(usageBatches[0]!.items.map(item => [item.conversation_id, item.kind, item.outcome, item.input_tokens, item.output_tokens])).toEqual([
       [id, 'plan', 'retried', null, null], [id, 'plan', 'ok', 120, 7], [id, 'plan', 'ok', 200, 15], [id, 'title', 'ok', 20, 3],
     ])
+    // Every row, the resume's included, names the turn the service named for its call: the start row of the message.
+    expect(usageBatches[0]!.items.map(item => item.turn_id)).toEqual([AUDIT_ID, AUDIT_ID, AUDIT_ID, AUDIT_ID])
     const report = odooCalls.filter(call => call.url === '/api/v1/ai/usage/service' && JSON.parse(call.body ?? '{}').items?.length)
     expect(report).toHaveLength(1)
     expect(report[0]).toMatchObject({ method: 'POST', authorization: `Bearer ${usageBearer(ROOT, DATABASE)}`, cookie: undefined })
@@ -611,6 +690,73 @@ describe('resume and status', () => {
     conversationModes = {}
     expect((await (await fetch(`${url}/api/ai/runs/r_1`, { headers: { cookie: 'session_id=s1' } })).json()).mode).toBe('assistant')
   })
+  it('keeps the run company on the server', async () => {
+    const run = await (await fetch(`${url}/api/ai/runs/r_1`, { headers: { cookie: 'session_id=s1' } })).json()
+    expect(run).not.toHaveProperty('company')
+  })
+  it('resumes nothing from a session switched to another company than the run was admitted in', async () => {
+    // The checkpoint continues in company 2 while this session reports the usage in company 1, where no start row bills it.
+    for (const [company, waiting] of [['2', WRITE_PENDING], [null, DRAFT_PENDING]] as const) {
+      runCompany = company
+      pending = waiting
+      const response = await post('/api/ai/runs/r_1/resume', { call_id: waiting.call_id, decision: 'approved', data: waiting === DRAFT_PENDING ? { id: 42 } : undefined })
+      expect(response.status, String(company)).toBe(409)
+      expect((await response.json()).data).toMatchObject({ code: 'run_company_mismatch' })
+    }
+    expect(odooCalls.some(c => c.url === '/api/v1/ai/audit' || c.url.startsWith('/api/v1/tasks'))).toBe(false)
+    expect(serviceCalls.filter(c => c.method === 'POST')).toEqual([])
+  })
+  it('resumes nothing under another billing than the run was admitted with', async () => {
+    // A run started on the tenant's key waits for a tool; the tenant switches to the platform provider. Resuming it now would
+    // bill the rest of the run to the balance, which its start never checked: refused before any tool, audit or service write.
+    runBilling = 'tenant_key'
+    for (const waiting of [WRITE_PENDING, DRAFT_PENDING]) {
+      pending = waiting
+      const response = await post('/api/ai/runs/r_1/resume', { call_id: waiting.call_id, decision: 'approved', data: waiting === DRAFT_PENDING ? { id: 42 } : undefined })
+      expect(response.status, waiting.call_id).toBe(409)
+      expect((await response.json()).data).toMatchObject({ code: 'run_billing_changed' })
+    }
+    expect(odooCalls.some(c => c.url === '/api/v1/ai/audit' || c.url.startsWith('/api/v1/tasks'))).toBe(false)
+    expect(serviceCalls.filter(c => c.method === 'POST')).toEqual([])
+  })
+  describe('a company pinned for the whole request', () => {
+    it('states the run\'s company on the tool and audit calls when the browser stated none', async () => {
+      pending = WRITE_PENDING
+      await events(await post('/api/ai/runs/r_1/resume', { call_id: 'c_3', decision: 'approved' }))
+      const calls = odooCalls.filter(c => c.url === '/api/v1/tasks/7/transition' || c.url === '/api/v1/ai/audit')
+      expect(calls.map(c => [c.url, c.company])).toEqual([['/api/v1/tasks/7/transition', '1'], ['/api/v1/ai/audit', '1']])
+      // Only the first `/api/v1/me` of the user's session goes out unpinned: it names the company the rest of the request
+      // states. The usage recorder's probe is no session call and states none.
+      expect(odooCalls.filter(c => c.company === undefined && c.url !== '/api/v1/ai/usage/service').map(c => c.url)).toEqual(['/api/v1/me'])
+    })
+    it('stops a read whose session switched company after the run\'s company was checked, and resumes nothing', async () => {
+      pending = { call_id: 'c_6', tool: 'pmo.list_my_tasks', kind: 'read', agent: 'pmo', requires_approval: false, input: {} }
+      switchCompanyOn = '/api/v1/ai/tools'
+      // The switch happens while this request loads the catalog: that call itself states company 1 and is refused.
+      const refused = await post('/api/ai/runs/r_1/resume', { call_id: 'c_6', decision: 'approved' })
+      expect(refused.status).toBe(409)
+      expect((await refused.json()).data).toMatchObject({ code: 'request_context_changed' })
+      expect(odooCalls.some(c => c.url.startsWith('/api/v1/tasks') || c.url === '/api/v1/ai/audit')).toBe(false)
+      expect(serviceCalls.some(c => c.url.endsWith('/resume'))).toBe(false)
+    })
+    it('refuses the tool call itself when the session switches just before it, and resumes nothing', async () => {
+      pending = { call_id: 'c_6', tool: 'pmo.list_my_tasks', kind: 'read', agent: 'pmo', requires_approval: false, input: {} }
+      switchCompanyOn = '/api/v1/tasks'
+      const refused = await post('/api/ai/runs/r_1/resume', { call_id: 'c_6', decision: 'approved' })
+      expect(refused.status).toBe(409)
+      expect((await refused.json()).data).toMatchObject({ code: 'request_context_changed' })
+      // The tool and its audit row were both refused in company 2: nothing ran or was recorded there.
+      expect(odooCalls.filter(c => c.url.startsWith('/api/v1/tasks') || c.url === '/api/v1/ai/audit').map(c => c.company)).toEqual(['1', '1'])
+      expect(serviceCalls.some(c => c.url.endsWith('/resume'))).toBe(false)
+    })
+    it('records no approval and resumes nothing when the session switched before the draft\'s audit', async () => {
+      switchCompanyOn = '/api/v1/ai/audit'
+      const refused = await post('/api/ai/runs/r_1/resume', { call_id: 'c_2', decision: 'approved', data: { id: 42 } })
+      expect(refused.status).toBe(409)
+      expect((await refused.json()).data).toMatchObject({ code: 'request_context_changed' })
+      expect(serviceCalls.some(c => c.url.endsWith('/resume'))).toBe(false)
+    })
+  })
   it('resumes with the user decision and relays the stream', async () => {
     const list = await events(await post('/api/ai/runs/r_1/resume', { call_id: 'c_2', decision: 'approved', data: { id: 42 } }))
     expect(list.map(([n]) => n)).toEqual(['run', 'token', 'answer', 'done'])
@@ -711,6 +857,8 @@ describe('resume and status', () => {
   })
 
   it('resumes a setup conversation on the setup catalog and the setup provider', async () => {
+    // A free agent's run is admitted under the vendor's assistance budget, the billing its resume names.
+    runBilling = 'setup'
     pending = { call_id: 'c_9', tool: 'ai.apply_setting', kind: 'write_light', agent: 'ai', requires_approval: true, input: { key: 'crm.visibility', value: 'all' } }
     await events(await post('/api/ai/runs/r_1/resume', { call_id: 'c_9', decision: 'rejected' }))
     expect(odooCalls.some(c => c.url === '/api/v1/ai/tools?mode=setup')).toBe(true)
@@ -718,6 +866,7 @@ describe('resume and status', () => {
   })
 
   it('resumes a help conversation on the help catalog and the platform provider', async () => {
+    runBilling = 'setup'
     pending = { call_id: 'c_8', tool: 'ai_help.search_guide', kind: 'read', agent: 'ai_help', requires_approval: true, input: { query: 'x' } }
     await events(await post('/api/ai/runs/r_1/resume', { call_id: 'c_8', decision: 'rejected' }))
     expect(odooCalls.some(c => c.url === '/api/v1/ai/tools?mode=help')).toBe(true)
@@ -865,6 +1014,13 @@ describe('PATCH /api/ai/runs/{id}', () => {
     expect([response.status, (await response.json()).data.code]).toEqual([422, 'invalid'])
     expect(serviceCalls).toEqual([])
     expect(odooCalls).toEqual([])
+  })
+
+  it('refuses a rename or an archive in a read-only tenant before the service stores it', async () => {
+    ME.platform.state = 'payment_suspended'
+    const response = await patch({ title: 'x', archived: true })
+    expect([response.status, (await response.json()).data.code]).toEqual([403, 'tenant_read_only'])
+    expect(serviceCalls).toEqual([])
   })
 
   it('refuses a cross-site or non-JSON request', async () => {
@@ -1164,6 +1320,17 @@ describe('memory', () => {
     expect((await call('DELETE', '/api/ai/memory/..%2Fruns')).status).toBe(422)
   })
 
+  it('keeps the caller\'s own notes readable but not erasable while the tenant is read-only', async () => {
+    ME.platform.state = 'payment_suspended'
+    expect((await call('GET', '/api/ai/memory')).status).toBe(200)
+    for (const path of ['/api/ai/memory', '/api/ai/memory/5']) {
+      const response = await call('DELETE', path)
+      expect(response.status, path).toBe(403)
+      expect((await response.json()).data).toMatchObject({ code: 'tenant_read_only' })
+    }
+    expect(serviceCalls.filter(c => c.url.startsWith('/v1/memory')).map(c => c.method)).toEqual(['GET'])
+  })
+
   it('reviews company notes only for the company Odoo authorized', async () => {
     companyAuthorizeStatus = 403
     expect((await call('GET', '/api/ai/company-memory')).status).toBe(403)
@@ -1171,5 +1338,8 @@ describe('memory', () => {
     companyAuthorizeStatus = 200
     expect((await call('POST', '/api/ai/company-memory/7/approve')).status).toBe(200)
     expect(serviceCalls.filter(c => c.url.startsWith('/v1/company-memory')).map(c => c.url)).toEqual(['/v1/company-memory/1/7/approve'])
+    // Reading asks Odoo with a GET (a read-only tenant keeps it); a change asks with the POST Odoo gates as a write.
+    expect((await call('GET', '/api/ai/company-memory')).status).toBe(200)
+    expect(odooCalls.filter(c => c.url === '/api/v1/ai/company-memory/authorize').map(c => c.method)).toEqual(['GET', 'POST', 'GET'])
   })
 })

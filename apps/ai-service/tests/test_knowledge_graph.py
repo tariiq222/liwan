@@ -63,7 +63,7 @@ def make(responses, tools=(SEARCH_TOOL, READ_TOOL)):
     model = ScriptedChatModel(responses)
     graph = BoundGraph(model, InMemorySaver())
     request = RunRequest.model_validate({
-        "new_run_id": new_id(), "tenant": "t1", "user_ref": "42", "locale": "en", "message": "what is the Acme deal?", "context": None,
+        "new_run_id": new_id(), "tenant": "t1", "turn_id": 7, "user_ref": "42", "locale": "en", "message": "what is the Acme deal?", "context": None,
         "tools": list(tools), "agents": [PMO_AGENT], "company": "9",
         "limits": {"max_steps": 6, "max_tool_calls": 2, "timeout_seconds": 60}, "policy": PLATFORM_POLICY,
     })
@@ -158,7 +158,7 @@ async def test_a_resume_never_searches_again_and_keeps_the_result_the_caller_alr
 def test_a_platform_tool_needs_no_owning_agent_but_an_ordinary_one_does():
     from pydantic import ValidationError
 
-    base = {"tenant": "t1", "user_ref": "42", "locale": "en", "message": "hi", "context": None, "agents": [PMO_AGENT], "new_run_id": new_id(),
+    base = {"tenant": "t1", "turn_id": 7, "user_ref": "42", "locale": "en", "message": "hi", "context": None, "agents": [PMO_AGENT], "new_run_id": new_id(),
             "limits": {"max_steps": 6, "max_tool_calls": 2, "timeout_seconds": 60}, "policy": PLATFORM_POLICY}
     request = RunRequest.model_validate({**base, "tools": [READ_TOOL, SEARCH_TOOL]})  # an ordinary catalog: no "ai" agent in it
     assert [tool.platform for tool in request.tools] == [False, True] and request.tools[1].agent is None

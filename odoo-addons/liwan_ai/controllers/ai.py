@@ -16,7 +16,6 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_feature,
 )
 from odoo.addons.liwan_api.models.ai_agent_registry import AI_SERVICE_FEATURE
-from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 MAX_USAGE_ITEMS = 64
 
@@ -45,10 +44,8 @@ class AiController(http.Controller):
         mode = request.httprequest.args.get('mode')
         if mode is not None and mode not in MODE_AGENTS:
             raise ApiError(422, 'invalid', f"mode must be one of {', '.join(MODE_AGENTS)} or absent", field='mode')
-        # An assistant run is a paid model call; the tool catalog is its gate. The free help and setup agents stay open.
-        if mode is None and not request.env['liwan.entitlement.service']._liwan_may_act_outward():
-            code = 'tenant_read_only'
-            raise LiwanAccessRule(code, 'this tenant is read-only', status=403)
+        # A read: the caller's own history, notes and limits are served whatever the tenant's state. A run starts at the
+        # audit row (`liwan.ai.audit`), which refuses a message of a read-only tenant.
         registry = request.env['liwan.ai.tool.registry']
         tools = registry._liwan_ai_tools_for_user(mode=mode)
         items = [dump_tool(item) for item in tools]
@@ -69,8 +66,10 @@ class AiController(http.Controller):
 
     @http.route('/api/v1/ai/audit', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature(AI_SERVICE_FEATURE, operation='write')
+    @requires_feature(AI_SERVICE_FEATURE, operation='read')
     def record_audit(self, **payload):
+        # The trail of the caller's own run is a read-level record of this tenant; the model decides per kind whether a run
+        # may start, so a `message` of a read-only tenant is still refused there and the free help row is not.
         request.env['liwan.access.service']._liwan_require_capability(AI_USE)
         Audit = request.env['liwan.ai.audit']
         try:
@@ -82,10 +81,16 @@ class AiController(http.Controller):
 
     @http.route(USAGE_SERVICE_PATH, type='json2', auth='bearer', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature(AI_SERVICE_FEATURE, operation='write')
     @requires_capability(AI_USAGE_RECORD)
     def record_usage_service(self, **payload):
         """Record the usage rows of a finished run for the user who made the calls, without that user's session.
+
+        The rows are the tenant's own accounting of the tokens it spent, written by its recorder account, never a business
+        write: the free help run of a read-only tenant is recorded too, and a paid run cannot start in that state anyway.
+        The route carries no feature gate of its own (tools/route_gate_allowlist.json): the probe below asks for the
+        assistant as the policy has it now, and a report is admitted row by row by ``liwan.ai.usage._liwan_ai_require_turns``:
+        only for the turn the row names, which its user started in the same company, conversation and billing; that still
+        holds for a call made before the assistant was removed or the tenant suspended.
 
         Two checks, both required: the caller holds ``ai.usage.record`` AND is the recorder account itself
         (``liwan_ai.user_ai_usage``). The capability alone is not enough, because liwan_core gives the superuser every
@@ -99,7 +104,8 @@ class AiController(http.Controller):
             raise ApiError(403, 'forbidden', 'this route is for the usage recorder account only')
         if payload == {'items': []}:
             # The probe `web` uses to learn that the recorder works (credential, feature, capability and identity all passed) before it
-            # starts a run; it writes nothing and takes no lock.
+            # starts a run; it writes nothing and takes no lock. A run about to start needs the assistant as the policy has it now.
+            request.env['liwan.entitlement.service'].require_read(AI_SERVICE_FEATURE, retained=False)
             return {'items': [], 'total': 0}
         unknown = sorted(set(payload) - {'items', 'user_id', 'user_company_id'})
         if unknown:

@@ -61,7 +61,8 @@ class LiwanEntitlementSeats(models.AbstractModel):
         ``plumbing``: models whose writes are the system's own bookkeeping, never fenced.
         ``own``: models whose rows carry a ``user_id``; the acting user's own rows (a view log, personal stages)
         stay writable.
-        ``seed``: context key -> token an addon sets while it seeds defaults on the first read of a page.
+        ``seed``: context key -> token an addon sets around a write it has itself admitted for a read-only identity: the
+        defaults it seeds on the first read of a page, or a row its own model checked against the read-only state first.
         """
         return {'plumbing': frozenset(), 'own': frozenset(), 'seed': {}}
 

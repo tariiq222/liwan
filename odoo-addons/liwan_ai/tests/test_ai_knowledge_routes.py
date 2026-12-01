@@ -182,6 +182,26 @@ class TestAiKnowledgeRebuild(AiProbe, LiwanApiCase):
         self.assertEqual(self.api('POST', REBUILD).status_code, 403)
         self.assertEqual(self._queue(), [])
 
+    def test_a_read_only_seat_or_branch_queues_no_rebuild(self):
+        # Nothing to clear (no cursor or pending row): the reset itself is the write, refused like any other from a seat or a
+        # branch that may only read.
+        service = self.env['liwan.entitlement.service'].sudo()
+        self.authenticate('ai_kb_admin', 'ai_kb_admin_pass_123')
+        with self.subTest('read-only seat'):
+            service._liwan_apply_flags(self.manager, {'liwan_read_only': True})
+            refused = self.api('POST', REBUILD)
+            self.assertEqual((refused.status_code, refused.json()['code']), (403, 'user_read_only'), refused.text)
+            self.assertEqual(self._queue(), [])
+            service._liwan_apply_flags(self.manager, {'liwan_read_only': False})
+        with self.subTest('read-only branch'):
+            binding = self.env['liwan.tenant.branch'].sudo().create({
+                'branch_uid': 'ai-kb-read-only-branch', 'company_id': self.manager.company_id.id, 'operation_id': 'fixture',
+            })
+            service._liwan_apply_flags(binding, {'read_only': True})
+            refused = self.api('POST', REBUILD)
+            self.assertEqual((refused.status_code, refused.json()['code']), (403, 'branch_read_only'), refused.text)
+            self.assertEqual(self._queue(), [])
+
     def test_a_deployment_without_the_queue_answers_409(self):
         self.env.cr.execute('DROP SCHEMA liwan_ai CASCADE')
         self.authenticate('ai_kb_admin', 'ai_kb_admin_pass_123')

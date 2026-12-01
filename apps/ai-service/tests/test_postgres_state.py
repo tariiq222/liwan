@@ -22,7 +22,7 @@ from tests.test_contracts import PMO_AGENT, READ_TOOL
 pytestmark = pytest.mark.skipif(not os.environ.get("AI_TEST_DATABASE_URL"), reason="needs AI_TEST_DATABASE_URL")
 
 REQUEST = {
-    "tenant": "t1", "user_ref": "42", "locale": "ar", "message": "؟", "context": None,
+    "tenant": "t1", "turn_id": 7, "user_ref": "42", "locale": "ar", "message": "؟", "context": None,
     "tools": [READ_TOOL], "agents": [PMO_AGENT], "limits": {"max_steps": 6, "max_tool_calls": 2, "timeout_seconds": 60}, "policy": PLATFORM_POLICY,
     "new_run_id": "r_" + "ab" * 12,
 }

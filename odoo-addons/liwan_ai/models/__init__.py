@@ -9,6 +9,7 @@ from . import (
     ai_settings,
     ai_tool_setting,
     ai_usage,
+    entitlement_service,
     feature_registry,
     help_agent,
     help_guide,

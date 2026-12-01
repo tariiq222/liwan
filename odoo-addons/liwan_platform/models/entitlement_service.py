@@ -143,6 +143,15 @@ class LiwanEntitlementService(models.AbstractModel):
             or bool(NOTIFICATION_READ_PATH.fullmatch(path))
 
     @api.model
+    def _liwan_api_receipt_path(self, path):
+        """PATH is a machine route that records what the tenant already did (a call it already made and owes for).
+
+        It is served whatever the tenant's state became since, a full suspension included, and decides itself which rows
+        it takes. No session reaches such a route: the application that owns it registers its one path through ``super()``.
+        """
+        return False
+
+    @api.model
     def _liwan_guard_api(self):
         user = self.env.user
         if not user or user._is_public():
@@ -150,7 +159,7 @@ class LiwanEntitlementService(models.AbstractModel):
         path = request.httprequest.path
         method = (request.httprequest.method or 'GET').upper()
         write = method not in {'GET', 'HEAD', 'OPTIONS'} and not self._liwan_api_write_allowed(path)
-        if path == '/api/v1/auth/totp':
+        if path == '/api/v1/auth/totp' or self._liwan_api_receipt_path(path):
             return True
         if self._liwan_session_forbidden(user):
             if request and request.session:
@@ -248,27 +257,33 @@ class LiwanEntitlementService(models.AbstractModel):
         return None
 
     @api.model
-    def _liwan_feature_read(self, key):
+    def _liwan_feature_registered(self, key):
+        """KEY is a boolean feature of an application installed on this database."""
         definition = self._liwan_registry()._liwan_feature_map().get(key)
-        if not definition or definition['type'] != 'boolean':
+        return bool(definition and definition['type'] == 'boolean' and self._liwan_owner_installed(key))
+
+    @api.model
+    def _liwan_feature_read(self, key):
+        """KEY is enabled by the policy now or was left in the retained-read list by an earlier write."""
+        if not self._liwan_feature_registered(key):
             return False
-        if not self._liwan_owner_installed(key):
-            return False
-        payload = self._liwan_features_payload()
-        if payload.get(key) is True:
-            return True
-        return key in self._liwan_retained()
+        return self._liwan_feature_included(key) or key in self._liwan_retained()
+
+    @api.model
+    def _liwan_feature_included(self, key):
+        """The tenant's own policy enables KEY, whatever its lifecycle state.
+
+        Unlike `_liwan_feature_read`, a feature the policy turned off is not included just because an earlier write left it
+        in the retained-read list. This is the check of a route that a read-only tenant still runs (its own trail, its own
+        consent), where `_liwan_feature_write` cannot be used because it requires an active tenant.
+        """
+        return self._liwan_feature_registered(key) and self._liwan_features_payload().get(key) is True
 
     @api.model
     def _liwan_feature_write(self, key):
-        definition = self._liwan_registry()._liwan_feature_map().get(key)
-        if not definition or definition['type'] != 'boolean':
-            return False
-        if not self._liwan_owner_installed(key):
-            return False
         if self._liwan_effective_state() != 'active':
             return False
-        return self._liwan_features_payload().get(key) is True
+        return self._liwan_feature_included(key)
 
     @api.model
     def _liwan_assert_lifecycle(self, write=False):
@@ -298,9 +313,14 @@ class LiwanEntitlementService(models.AbstractModel):
         return True
 
     @api.model
-    def require_read(self, key):
+    def require_read(self, key, *, retained=True):
+        """KEY may be read and the tenant may at least read.
+
+        ``retained=False`` drops the retained-read allowance: the gate of a route a read-only tenant keeps running
+        (its own trail, its own consent) where a feature the current policy no longer includes must still refuse.
+        """
         self._liwan_assert_lifecycle(write=False)
-        if not self._liwan_feature_read(key):
+        if not (self._liwan_feature_read(key) if retained else self._liwan_feature_included(key)):
             code = 'feature_not_included'
             raise LiwanAccessRule(
                 code, 'this feature is not included', status=403,
@@ -309,8 +329,10 @@ class LiwanEntitlementService(models.AbstractModel):
         return True
 
     @api.model
-    def require_within_limit(self, key, count):
-        self._liwan_assert_lifecycle(write=True)
+    def require_within_limit(self, key, count, *, write=True):
+        """The limit KEY allows COUNT more. ``write=False`` is the read-only allowance of a counter that a read-only tenant
+        still spends (the free help agent runs while the tenant may read); it asserts the read lifecycle instead."""
+        self._liwan_assert_lifecycle(write=write)
         definition = self._liwan_registry()._liwan_feature_map().get(key)
         if not definition or definition['type'] != 'limit':
             code = 'feature_not_included'

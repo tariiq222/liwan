@@ -55,10 +55,17 @@ export const AiBlockedSchema = z.enum(['ai_balance_empty', 'ai_spend_ceiling']).
 const AiResetSchema = z.iso.datetime({ offset: true }).nullable()
 
 /** What a run needs from the tenant's AI policy (Odoo `liwan_ai`); the Nuxt server passes it to the AI service. */
+export const AiReadOnlySchema = z.enum(['tenant_read_only', 'user_read_only', 'branch_read_only']).nullable()
 export const AiPolicySchema = z.object({
   provider_mode: AiProviderModeSchema,
   /** The tenant signed the current AI acknowledgement: no provider runs a request without it (spec 2026-11-04 §6.8). */
   consent_signed: z.boolean(),
+  /**
+   * The refusal a paid or setup run meets now, or null: the tenant may not act outward (`tenant_read_only`), the caller's seat
+   * is read-only (`user_read_only`) or their current company is a read-only branch (`branch_read_only`). Such a caller
+   * starts or resumes only the free help run; Odoo refuses the audit row of any other the same way.
+   */
+  read_only: AiReadOnlySchema,
   output_tokens_per_run: AiLimitValueSchema,
   /** The tenant's own ceiling on the input tokens of one request (issue #554); null means no ceiling of its own. */
   input_tokens_per_run: AiLimitValueSchema,
@@ -98,8 +105,12 @@ export const AiToolsResponseSchema = z.object({
 }).strict()
 export type AiToolsResponse = z.infer<typeof AiToolsResponseSchema>
 
+/** Whose account paid a call: the platform's, the tenant's own key, or the vendor's setup budget (the free setup agent). */
+export const AiBillingSchema = z.enum([...AiProviderModeSchema.options, 'setup'])
 /** `setup` and `help`: a user message of a free agent's conversation, counted against the assistance budget instead of the package. */
 export const AiAuditKindSchema = z.enum(['message', 'setup', 'help', 'read', 'write_light', 'draft'])
+/** The audit kinds that start a run: the user's message, in the paid assistant or with a free agent. */
+const AI_START_KINDS: ReadonlySet<string> = new Set(['message', 'setup', 'help'])
 export const AiAuditResultSchema = z.enum(['ok', 'denied', 'failed', 'proposed', 'approved', 'rejected'])
 export const AiAuditRequestSchema = z.object({
   conversation_id: z.string().min(1).max(64),
@@ -112,8 +123,15 @@ export const AiAuditRequestSchema = z.object({
   http_status: z.number().int().min(100).max(599).nullable(),
   draft: z.record(z.string(), z.unknown()).nullable(),
   approved: z.record(z.string(), z.unknown()).nullable(),
-}).strict()
+  /**
+   * On a row that starts a run (`message`, `setup`, `help`), and only there: the billing the caller is about to run it under
+   * (the provider mode of the policy it read, `setup` for a free agent). Odoo writes no row and answers 409
+   * `run_billing_changed` when it is not the billing it would stamp.
+   */
+  expected_billing: AiBillingSchema.optional(),
+}).strict().refine(row => (row.expected_billing !== undefined) === AI_START_KINDS.has(row.kind), { path: ['expected_billing'], message: 'a row that starts a run names its expected billing; a tool row has none' })
 export type AiAuditRequest = z.infer<typeof AiAuditRequestSchema>
+/** `id` is the row's own id; on a row that starts a run it is the turn every usage receipt of that run names (`turn_id`). */
 export const AiAuditReceiptSchema = z.object({ id: z.number().int().positive(), messages_used: z.number().int().nonnegative(), messages_limit: z.number().int().nonnegative().nullable() }).strict()
 export type AiAuditReceipt = z.infer<typeof AiAuditReceiptSchema>
 
@@ -159,10 +177,14 @@ export const AiModelCallKindSchema = z.enum(['plan', 'title', 'route', 'summary'
 /** What kind of task a call served; the same four values as the AI service's `Capability` and Odoo's `USAGE_CAPABILITIES`. */
 export const AiCapabilitySchema = z.enum(['quick', 'standard', 'analysis', 'writing'])
 export type AiCapability = z.infer<typeof AiCapabilitySchema>
-/** Whose account paid a call: the platform's, the tenant's own key, or the vendor's setup budget (the free setup agent). */
-export const AiBillingSchema = z.enum([...AiProviderModeSchema.options, 'setup'])
 export const AiModelCallOutcomeSchema = z.enum(['ok', 'failed', 'retried', 'aborted'])
 const AiCallIdSchema = z.string().regex(/^[0-9a-f]{16}$/)
+/**
+ * The turn a provider call belongs to: the id of the start row (`message`, `setup`, `help`) Odoo wrote for the message whose
+ * run made the call (`AiAuditReceipt.id`). Odoo takes a usage receipt only against that row, of the same user, company,
+ * conversation and billing, so a later start in the conversation never shadows an earlier turn.
+ */
+const AiTurnIdSchema = z.number().int().positive().max(2_147_483_647)
 const AiProviderNameSchema = z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/)
 const AiModelNameSchema = z.string().min(1).max(128).refine(value => !/[\u0000-\u001f\u007f-\u009f]/.test(value), 'no control characters')
 const AiTokenCountSchema = z.number().int().nonnegative().max(100_000_000).nullable()
@@ -179,7 +201,7 @@ const PRICED_BY_BILLING = { message: 'tenant_key calls carry no cost or charge a
 const COST_FOLLOWS_TOKENS = { message: 'cost needs token counts and charge needs a cost', path: ['cost'] }
 
 export const AiModelCallEventSchema = z.object({
-  call_id: AiCallIdSchema, kind: AiModelCallKindSchema, capability: AiCapabilitySchema, billing: AiBillingSchema, provider: AiProviderNameSchema, model: AiModelNameSchema,
+  call_id: AiCallIdSchema, turn_id: AiTurnIdSchema, kind: AiModelCallKindSchema, capability: AiCapabilitySchema, billing: AiBillingSchema, provider: AiProviderNameSchema, model: AiModelNameSchema,
   called_at: z.iso.datetime({ offset: true }),
 }).strict()
 export type AiModelCallEvent = z.infer<typeof AiModelCallEventSchema>
@@ -194,8 +216,8 @@ const AiUsageFields = {
   provider: AiProviderNameSchema, model: AiModelNameSchema, outcome: AiModelCallOutcomeSchema, input_tokens: AiTokenCountSchema, output_tokens: AiTokenCountSchema,
   cost: AiCostUnitsSchema, charge: AiCostUnitsSchema, called_at: z.iso.datetime({ offset: true }),
 }
-/** One provider attempt as `POST /api/v1/ai/usage/service` records it. */
-export const AiUsageRecordSchema = z.object(AiUsageFields).strict().refine(tokensComeInPairs, TOKENS_IN_PAIRS).refine(costFollowsTokens, COST_FOLLOWS_TOKENS).refine(pricedByBilling, PRICED_BY_BILLING)
+/** One provider attempt as `POST /api/v1/ai/usage/service` takes it: the recorded fields and the turn that proves it was admitted. */
+export const AiUsageRecordSchema = z.object({ ...AiUsageFields, turn_id: AiTurnIdSchema }).strict().refine(tokensComeInPairs, TOKENS_IN_PAIRS).refine(costFollowsTokens, COST_FOLLOWS_TOKENS).refine(pricedByBilling, PRICED_BY_BILLING)
 export type AiUsageRecord = z.infer<typeof AiUsageRecordSchema>
 /**
  * One batch as `POST /api/v1/ai/usage/service` records it: the Nuxt server reports it with the credential derived for the tenant's
@@ -238,13 +260,23 @@ export const AiRunStatusSchema = z.object({
     call_id: z.string(), tool: z.string(), kind: AiToolKindSchema, input: z.record(z.string(), z.unknown()),
     agent: AiAgentKeySchema, requires_approval: z.boolean(),
   }).strict().nullable(),
+  /** The company the run's latest message was admitted in; a resume continues there, so only a session in that company resumes it. */
+  company: z.string().nullable(),
+  /**
+   * How the run's latest message was admitted to be billed; a resume continues under it, so a policy that names another
+   * billing (the tenant switched its provider while the run waited) resumes nothing.
+   */
+  billing: AiBillingSchema.nullable(),
 }).strict()
 export type AiRunStatus = z.infer<typeof AiRunStatusSchema>
 /** The mode of a conversation: `assistant` is the ordinary one. */
 export const AiRunModeSchema = z.enum(['assistant', ...AiConversationModeSchema.options])
 export type AiRunMode = z.infer<typeof AiRunModeSchema>
-/** `GET /api/ai/runs/{id}`: the service's run status plus the mode the conversation started in (decided by Odoo, never by the URL). */
-export const AiRunDetailSchema = AiRunStatusSchema.extend({ mode: AiRunModeSchema })
+/**
+ * `GET /api/ai/runs/{id}`: the service's run status plus the mode the conversation started in (decided by Odoo, never by the URL).
+ * The run's company and billing stay on the server, where the resume checks them.
+ */
+export const AiRunDetailSchema = AiRunStatusSchema.omit({ company: true, billing: true }).extend({ mode: AiRunModeSchema })
 export type AiRunDetail = z.infer<typeof AiRunDetailSchema>
 
 /** One row of the caller's own conversation history (`GET /api/ai/runs`); `title` is null for a run started before titles existed. */

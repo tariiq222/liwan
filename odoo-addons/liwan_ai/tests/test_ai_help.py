@@ -51,7 +51,7 @@ page: /projects/new
 """
 MESSAGE = {
     'conversation_id': 'r_help_01', 'kind': 'help', 'tool_name': None, 'input': None,
-    'result': 'ok', 'http_status': None, 'draft': None, 'approved': None,
+    'result': 'ok', 'http_status': None, 'draft': None, 'approved': None, 'expected_billing': 'setup',
 }
 
 
@@ -205,9 +205,9 @@ class TestHelpAgent(AiProbe, LiwanApiCase):
         Audit.create(MESSAGE)
         for kind in ('message', 'setup'):
             with self.assertRaises(ValidationError) as caught:
-                Audit.create({**MESSAGE, 'kind': kind})
+                Audit.create({**MESSAGE, 'kind': kind, 'expected_billing': 'platform' if kind == 'message' else 'setup'})
             self.assertEqual(caught.exception.liwan_code, 'mode_mismatch')
-        Audit.create({**MESSAGE, 'conversation_id': 'r_plain', 'kind': 'message'})
+        Audit.create({**MESSAGE, 'conversation_id': 'r_plain', 'kind': 'message', 'expected_billing': 'platform'})
         with self.assertRaises(ValidationError):
             Audit.create({**MESSAGE, 'conversation_id': 'r_plain'})
         self.assertEqual(Audit._liwan_ai_conversation_mode('r_help_01'), 'help')

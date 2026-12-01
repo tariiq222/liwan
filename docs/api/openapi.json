@@ -2352,6 +2352,14 @@
               }
             ]
           },
+          "expected_billing": {
+            "enum": [
+              "platform",
+              "tenant_key",
+              "setup"
+            ],
+            "type": "string"
+          },
           "http_status": {
             "anyOf": [
               {
@@ -3382,6 +3390,21 @@
                 ],
                 "type": "string"
               },
+              "read_only": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "tenant_read_only",
+                      "user_read_only",
+                      "branch_read_only"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "spend_ceiling": {
                 "anyOf": [
                   {
@@ -3410,6 +3433,7 @@
             "required": [
               "provider_mode",
               "consent_signed",
+              "read_only",
               "output_tokens_per_run",
               "input_tokens_per_run",
               "blocked",
@@ -3494,10 +3518,16 @@
           "provider": {
             "pattern": "^[a-z][a-z0-9_-]{0,31}$",
             "type": "string"
+          },
+          "turn_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 2147483647,
+            "type": "integer"
           }
         },
         "required": [
           "call_id",
+          "turn_id",
           "kind",
           "capability",
           "billing",
@@ -3985,6 +4015,21 @@
             ],
             "type": "string"
           },
+          "read_only": {
+            "anyOf": [
+              {
+                "enum": [
+                  "tenant_read_only",
+                  "user_read_only",
+                  "branch_read_only"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "spend_ceiling": {
             "anyOf": [
               {
@@ -4013,6 +4058,7 @@
         "required": [
           "provider_mode",
           "consent_signed",
+          "read_only",
           "output_tokens_per_run",
           "input_tokens_per_run",
           "blocked",
@@ -4034,6 +4080,22 @@
           "tenant_key"
         ],
         "type": "string"
+      },
+      "AiReadOnlySchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "enum": [
+              "tenant_read_only",
+              "user_read_only",
+              "branch_read_only"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "AiRecordRefSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4309,6 +4371,27 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "billing": {
+            "anyOf": [
+              {
+                "enum": [
+                  "platform",
+                  "tenant_key",
+                  "setup"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "company": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "messages": {
             "items": {
               "additionalProperties": false,
@@ -4401,7 +4484,9 @@
           "run_id",
           "status",
           "messages",
-          "pending"
+          "pending",
+          "company",
+          "billing"
         ],
         "type": "object"
       },
@@ -5528,6 +5613,21 @@
                     ],
                     "type": "string"
                   },
+                  "read_only": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "tenant_read_only",
+                          "user_read_only",
+                          "branch_read_only"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "spend_ceiling": {
                     "anyOf": [
                       {
@@ -5556,6 +5656,7 @@
                 "required": [
                   "provider_mode",
                   "consent_signed",
+                  "read_only",
                   "output_tokens_per_run",
                   "input_tokens_per_run",
                   "blocked",
@@ -5891,6 +5992,11 @@
           "provider": {
             "pattern": "^[a-z][a-z0-9_-]{0,31}$",
             "type": "string"
+          },
+          "turn_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 2147483647,
+            "type": "integer"
           }
         },
         "required": [
@@ -5906,7 +6012,8 @@
           "output_tokens",
           "cost",
           "charge",
-          "called_at"
+          "called_at",
+          "turn_id"
         ],
         "type": "object"
       },
@@ -6163,6 +6270,11 @@
                 "provider": {
                   "pattern": "^[a-z][a-z0-9_-]{0,31}$",
                   "type": "string"
+                },
+                "turn_id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 2147483647,
+                  "type": "integer"
                 }
               },
               "required": [
@@ -6178,7 +6290,8 @@
                 "output_tokens",
                 "cost",
                 "charge",
-                "called_at"
+                "called_at",
+                "turn_id"
               ],
               "type": "object"
             },
@@ -6319,6 +6432,11 @@
                     "provider": {
                       "pattern": "^[a-z][a-z0-9_-]{0,31}$",
                       "type": "string"
+                    },
+                    "turn_id": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 2147483647,
+                      "type": "integer"
                     }
                   },
                   "required": [
@@ -6334,7 +6452,8 @@
                     "output_tokens",
                     "cost",
                     "charge",
-                    "called_at"
+                    "called_at",
+                    "turn_id"
                   ],
                   "type": "object"
                 },
@@ -123538,7 +123657,7 @@
           "feature_keys": [
             "ai.enabled"
           ],
-          "feature_operation": "write",
+          "feature_operation": "read",
           "handler": "record_audit",
           "readonly": false,
           "route_type": "json2"
@@ -123546,6 +123665,44 @@
       }
     },
     "/api/v1/ai/company-memory/authorize": {
+      "get": {
+        "operationId": "liwan_ai.AiSettingsController.authorize_company_memory_read.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Names the company whose notes the caller may read: the current one, where they manage AI settings. The Nuxt",
+        "tags": [
+          "liwan_ai"
+        ],
+        "x-liwan": {
+          "addon": "liwan_ai",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": null,
+          "controller": "AiSettingsController",
+          "feature_keys": [
+            "ai.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "authorize_company_memory_read",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
       "post": {
         "operationId": "liwan_ai.AiSettingsController.authorize_company_memory.post",
         "responses": {
@@ -123564,7 +123721,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Names the company whose notes the caller may review: the current one, where they manage AI settings. The Nuxt",
+        "summary": "Names the company whose notes the caller may change: the current one, where they manage AI settings. The Nuxt",
         "tags": [
           "liwan_ai"
         ],
@@ -123698,7 +123855,7 @@
           "feature_keys": [
             "ai.enabled"
           ],
-          "feature_operation": "write",
+          "feature_operation": "read",
           "handler": "revoke_consent",
           "readonly": false,
           "route_type": "json2"
@@ -124199,10 +124356,8 @@
           "body": "application/json (JSON-RPC style params)",
           "contract_namespace": null,
           "controller": "AiController",
-          "feature_keys": [
-            "ai.enabled"
-          ],
-          "feature_operation": "write",
+          "feature_keys": [],
+          "feature_operation": null,
           "handler": "record_usage_service",
           "readonly": false,
           "route_type": "json2"

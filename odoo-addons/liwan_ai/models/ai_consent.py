@@ -3,8 +3,13 @@ from odoo import api, fields, models
 from odoo.exceptions import UserError
 
 from odoo.addons.liwan_ai.models import consent_text
+from odoo.addons.liwan_api.models.ai_agent_registry import AI_SERVICE_FEATURE
 
 REVOCATION_FIELDS = frozenset({'revoked_at', 'revoked_by_id'})
+# Set to the token by `LiwanAiConsent.write` around the revocation it has just validated and the index reset that follows
+# it: the one write of this model a read-only tenant, seat or branch keeps (`liwan.entitlement.service._liwan_read_only_allowances`).
+REVOCATION_CONTEXT = 'liwan_ai.consent_revocation'
+REVOCATION_TOKEN = object()
 
 
 class LiwanAiConsent(models.Model):
@@ -29,13 +34,29 @@ class LiwanAiConsent(models.Model):
     # One live consent per text version: two concurrent signatures cannot leave a second row behind a revocation.
     _one_live_consent = models.UniqueIndex('(text_version) WHERE revoked_at IS NULL')
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        # Signing is the tenant's own write, not a read's bookkeeping: the read-only allowance covers the revocation below
+        # only, so a signature needs a tenant that may write and a policy that includes the assistant, and the platform's
+        # fence refuses it from a read-only seat or in a read-only branch like any other write.
+        self.env['liwan.entitlement.service'].require(AI_SERVICE_FEATURE)
+        return super().create(vals_list)
+
     def write(self, vals):
-        if set(vals) - REVOCATION_FIELDS:
+        if not self:
+            # A revocation of nothing revokes nothing: the pass through the read-only fence and the index reset are for a
+            # live consent only, never for an empty write that would reset the index under it.
+            raise UserError(self.env._('There is no consent to revoke.'))
+        if set(vals) - REVOCATION_FIELDS or not vals.get('revoked_at') or any(consent.revoked_at for consent in self):
+            # The one write is the revocation of a live consent: nothing clears or restamps it afterwards, so a withdrawn
+            # acknowledgement comes back only as a new signature (`create`, which needs a tenant that may write).
             raise UserError(self.env._('A signed consent cannot be changed, only revoked.'))
-        result = super().write(vals)
-        if vals.get('revoked_at'):
-            # Revoked: no text may stay queued for a provider, and the index is dropped until the next signature.
-            self.env['liwan.ai.knowledge.indexer']._liwan_rebuild()
+        # Withdrawing the acknowledgement is open to whoever may manage it, whatever may be written otherwise (a PDPL
+        # withdrawal): the pass through the read-only fence covers this validated write and the reset below, nothing else.
+        revoking = self.with_context(**{REVOCATION_CONTEXT: REVOCATION_TOKEN})
+        result = super(LiwanAiConsent, revoking).write(vals)
+        # Revoked: no text may stay queued for a provider, and the index is dropped until the next signature.
+        revoking.env['liwan.ai.knowledge.indexer']._liwan_rebuild()
         return result
 
     @api.model

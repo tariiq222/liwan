@@ -14,11 +14,15 @@ const manifest: AppManifest = {
   assistant: { capability: 'ai.use', labelKey: 'nav.ai', to: '/ai', load: () => import('../../components/ai/AiSheet.vue') },
   landing: [{ path: '/ai', capability: 'ai.use', late: true }],
   returnToPaths: ['/ai'],
+  // `ai.use` opens the page and the caller's own history, notes and the free help agent, which the server serves to a
+  // read-only tenant; a paid message is refused where it starts.
+  readCapabilities: ['ai.use'],
   // The monthly limit warning goes to AI settings managers (the server filters by `ai.settings.manage`); it opens their settings.
   bell: { capabilities: ['ai.settings.manage'], kinds: [{ kind: 'ai.limit_warning', href: () => '/settings/apps/ai' }] },
   // The tenant administrator's AI settings (`ai.settings.manage`): provider, use acknowledgement, retention, agents and usage.
+  // A read-only tenant still opens the page: it withdraws its acknowledgement there and reads its usage and company notes.
   settings: {
-    id: 'ai', labelKey: 'ai.settings.title', icon: 'i-lucide-sparkles', to: '/settings/apps/ai',
+    id: 'ai', labelKey: 'ai.settings.title', icon: 'i-lucide-sparkles', to: '/settings/apps/ai', opensReadOnly: true,
     parts: [
       { id: 'provider', labelKey: 'ai.settings.provider.title', icon: 'i-lucide-plug-zap', capability: 'ai.settings.manage' },
       { id: 'consent', labelKey: 'ai.settings.consent.title', icon: 'i-lucide-file-signature', capability: 'ai.settings.manage' },

@@ -50,7 +50,15 @@ class TestAiMemory(AiProbe, LiwanApiCase):
 
     def test_company_notes_are_reviewed_by_a_settings_manager_of_the_current_company(self):
         self.authenticate('api_emp', 'api_emp_pass_123')
-        self.assertEqual(self.api('POST', '/api/v1/ai/company-memory/authorize').status_code, 403)
+        for method in ('GET', 'POST'):
+            self.assertEqual(self.api(method, '/api/v1/ai/company-memory/authorize').status_code, 403, method)
         self.authenticate('ai_memory_admin', 'ai_memory_admin_pass_123')
-        response = self.api('POST', '/api/v1/ai/company-memory/authorize')
-        self.assertEqual(response.json(), {'company_id': self.env.company.id})
+        for method in ('GET', 'POST'):
+            response = self.api(method, '/api/v1/ai/company-memory/authorize')
+            self.assertEqual(response.json(), {'company_id': self.env.company.id}, method)
+        # A grant held only in a branch below does not open the notes of the company the session works in.
+        self.settings_managers -= self.manager
+        self.branch_settings_managers |= self.manager
+        for method in ('GET', 'POST'):
+            refused = self.api(method, '/api/v1/ai/company-memory/authorize')
+            self.assertEqual((refused.status_code, refused.json()['code']), (403, 'forbidden'), method)

@@ -15,18 +15,22 @@ from odoo.addons.liwan_api.models.ai_agent_registry import (
 )
 from odoo.addons.liwan_api.models.ai_tool_registry import TOOL_KINDS
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_platform.models.read_only_guard import write_refusal
 from odoo.addons.liwan_platform.models.usage_window import month_label, month_window
 
 # A user message of an ordinary conversation, or of a setup or help conversation (counted against the vendor's assistance budget).
 MESSAGE_KINDS = ('message', *ASSIST_KINDS)
 AUDIT_KINDS = (*MESSAGE_KINDS, *TOOL_KINDS)
+# The kinds of a message that starts a run: the paid assistant's `message` and the setup agent's `setup`, which changes settings.
+# A `help` message starts the free agent that a read-only tenant keeps, while that agent is available to the caller.
+RUN_KINDS = ('message', 'setup')
 MONTHLY_MESSAGES = 'ai.messages.monthly'
 ASSIST_MONTHLY = 'ai.assist.monthly'
 PER_USER_MESSAGES = 'ai.messages.per_user_monthly'
 AUDIT_RESULTS = ('ok', 'denied', 'failed', 'proposed', 'approved', 'rejected')
 DRAFT_RESULTS = ('proposed', 'approved', 'rejected')
 WIRE_KEYS = frozenset({
-    'conversation_id', 'kind', 'agent', 'tool_name', 'input', 'result', 'http_status', 'draft', 'approved',
+    'conversation_id', 'kind', 'agent', 'tool_name', 'input', 'result', 'http_status', 'draft', 'approved', 'expected_billing',
 })
 SECRET_FRAGMENTS = ('password', 'passwd', 'token', 'secret', 'apikey', 'authorization', 'credential')
 NUL = '\x00'
@@ -37,12 +41,31 @@ MAX_CONVERSATION_ID = 64
 # `_liwan_ai_check_approved`.
 APPROVAL_FALLBACK_HOURS = 24
 CONVERSATION_ID_MESSAGE = (
-    f'conversation_id must be a non-empty string of at most {MAX_CONVERSATION_ID} characters, without NUL'
+    f'conversation_id must be a non-empty string of at most {MAX_CONVERSATION_ID} characters, without NUL or an unpaired surrogate'
 )
+# Whose account pays the calls of a run, stamped on the message row that starts it and named by each call's usage receipt:
+# the platform provider within the package, the tenant's own key, or the vendor's assistance budget of the free agents.
+BILLINGS = ('platform', 'tenant_key', 'setup')
+# Set by `create` alone, around the insert of the free help run's trail it admitted for a read-only tenant, seat or branch
+# (`_liwan_ai_require_help_trail`); `liwan.entitlement.service._liwan_read_only_allowances` lets that insert through. A row
+# that starts a paid or setup run never carries it, so the read-only fence refuses it like any business write.
+HELP_TRAIL_CONTEXT = 'liwan_ai.help_trail'
+HELP_TRAIL_TOKEN = object()
+
+
+def is_storable_text(value):
+    """VALUE is text PostgreSQL stores: no NUL, and valid UTF-8 (a lone surrogate such as ``'\\ud800'`` is not)."""
+    if NUL in value:
+        return False
+    try:
+        value.encode('utf-8')
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def is_conversation_id(value):
-    return isinstance(value, str) and 0 < len(value) <= MAX_CONVERSATION_ID and NUL not in value
+    return isinstance(value, str) and 0 < len(value) <= MAX_CONVERSATION_ID and is_storable_text(value)
 
 
 def raise_invalid(env, field, message, code='invalid'):
@@ -59,8 +82,8 @@ def is_secret_key(key):
 
 
 def check_scalar(value):
-    if isinstance(value, str) and NUL in value:
-        message = 'NUL characters are not allowed'
+    if isinstance(value, str) and not is_storable_text(value):
+        message = 'NUL characters and unpaired surrogates are not allowed'
         raise ValueError(message)
     if isinstance(value, float) and not math.isfinite(value):
         message = 'numbers must be finite'
@@ -72,7 +95,7 @@ def scrub(value, depth=1):
     """Drop secret-looking keys anywhere in a JSON value; everything else is kept verbatim.
 
     Raises ``ValueError`` for a container nested deeper than ``MAX_JSON_DEPTH``, a non-string key,
-    a NUL character in a key or string (PostgreSQL cannot store it) or a non-finite number.
+    a NUL character or an unpaired surrogate in a key or string (PostgreSQL cannot store either) or a non-finite number.
     """
     if not isinstance(value, (dict, list)):
         return check_scalar(value)
@@ -115,12 +138,18 @@ class LiwanAiAudit(models.Model):
     input = fields.Json()
     result = fields.Selection([(result, result) for result in AUDIT_RESULTS], required=True, index=True)
     http_status = fields.Integer()
+    # Set by the server on a message row only: how the turn it starts is billed (`BILLINGS`). The row is the turn: every
+    # usage receipt of the turn names its id and is taken only when its billing matches (`liwan.ai.usage._liwan_ai_require_turns`).
+    billing = fields.Selection([(billing, billing) for billing in BILLINGS])
     draft = fields.Json()
     approved = fields.Json()
     attested_at = fields.Datetime()
 
     # The runs in flight are the message rows of the last minutes (`liwan.ai.balance._liwan_ai_in_flight`), and the monthly counts read them by month.
     _kind_created_idx = models.Index('(kind, create_date)')
+    _billing_on_messages = models.Constraint(
+        "CHECK ((kind IN ('message', 'setup', 'help')) = (billing IS NOT NULL))", 'a message row names its billing, a tool row none',
+    )
 
     @api.model
     def _liwan_ai_invalid(self, field, message, code='invalid'):
@@ -148,8 +177,8 @@ class LiwanAiAudit(models.Model):
 
         Single choke point: ``create`` runs it for every row, so the route and a
         direct ORM create enforce the same rules. Raises ``ValidationError``
-        with ``liwan_field`` for a bad value and ``AccessError`` when the user
-        lacks the tool's capability or its feature is off.
+        with ``liwan_field`` for a bad value; who may record the row is decided
+        after the tenant gate (``_liwan_ai_authorize``).
         """
         invalid = self._liwan_ai_invalid
         unknown = set(values) - WIRE_KEYS
@@ -169,6 +198,11 @@ class LiwanAiAudit(models.Model):
         http_status = values.get('http_status')
         if http_status is not None and (not isinstance(http_status, int) or isinstance(http_status, bool) or not 100 <= http_status <= 599):
             invalid('http_status', 'http_status must be an HTTP status code')
+        expected_billing = values.get('expected_billing')
+        if kind in MESSAGE_KINDS and expected_billing not in BILLINGS:
+            invalid('expected_billing', f'a row that starts a run names its expected_billing, one of {BILLINGS}')
+        if kind not in MESSAGE_KINDS and expected_billing is not None:
+            invalid('expected_billing', 'a tool row has no expected_billing')
         tool = None
         agent = values.get('agent')
         if kind in MESSAGE_KINDS:
@@ -195,13 +229,6 @@ class LiwanAiAudit(models.Model):
         if result == 'approved' and not isinstance(values.get('approved'), dict):
             invalid('approved', 'an approved draft carries the approved payload')
         payload = {field: self._liwan_ai_json(field, values.get(field)) for field in ('input', 'draft', 'approved')}
-        if result == 'approved':
-            self._liwan_ai_check_approved(tool, payload['approved'], conversation_id, tool_name)
-        if tool is not None:
-            if not self.env['liwan.access.service']._liwan_has_capability(self.env.user, tool['capability']):
-                raise AccessError(self.env._('You do not have access to the tool %(tool)s.', tool=tool_name))
-            # A tool of an application the tenant does not have is refused like that application's own routes.
-            self.env['liwan.entitlement.service'].require_read(tool['feature_key'])
         return {
             'company_id': self.env.company.id,
             'user_id': self.env.user.id,
@@ -211,11 +238,51 @@ class LiwanAiAudit(models.Model):
             'tool_name': tool_name,
             'result': result,
             'http_status': http_status,
+            'billing': self._liwan_ai_billing(kind),
             # The server stamps the acknowledgement, never the caller (issue #556): an `approved` draft is approved by the
             # session that recorded it, at this transaction's time.
             'attested_at': fields.Datetime.now() if result == 'approved' else False,
             **payload,
         }
+
+    @api.model
+    def _liwan_ai_billing(self, kind):
+        """How a run started by a message of KIND is billed, from the tenant's settings now; a tool row has none."""
+        if kind not in MESSAGE_KINDS:
+            return False
+        return 'setup' if kind in ASSIST_KINDS else self.env['liwan.ai.settings']._liwan_current().provider_mode
+
+    @api.model
+    def _liwan_ai_require_expected_billing(self, vals_list, rows):
+        """Refuse (409 ``run_billing_changed``) a start whose caller is about to run it under another billing than the one
+        stamped on its row.
+
+        The caller (apps/web) read the tenant's provider mode before this request and sends the AI service that mode; the
+        row is stamped from the settings now. When the provider was switched in between, the run would be one this start
+        never admitted (the balance is checked for a platform run only) and whose receipts are refused
+        (``liwan.ai.usage._liwan_ai_require_turns``). ``create`` asks before any quota is counted and before the insert,
+        so the refused start writes no row, spends no message and holds no reserve; the user sends the message again.
+        """
+        for values, row in zip(vals_list, rows):
+            if row['kind'] in MESSAGE_KINDS and values['expected_billing'] != row['billing']:
+                code = 'run_billing_changed'
+                raise LiwanAccessRule(code, 'the assistant provider changed while this message was starting; send it again', status=409)
+
+    @api.model
+    def _liwan_ai_authorize(self, row):
+        """Refuse a tool row the caller may not record: a tool whose capability they lack, a tool of an application the
+        tenant does not have, or an approval of a record this session did not create. ``create`` runs it after the tenant
+        gate, so a read-only tenant learns ``tenant_read_only`` before anything about the tool or the record."""
+        if row['kind'] in MESSAGE_KINDS:
+            return
+        tool_name = row['tool_name']
+        tool = self.env['liwan.ai.tool.registry']._liwan_ai_tool_map()[tool_name]
+        if row['result'] == 'approved':
+            self._liwan_ai_check_approved(tool, row['approved'], row['conversation_id'], tool_name)
+        if not self.env['liwan.access.service']._liwan_has_capability(self.env.user, tool['capability']):
+            raise AccessError(self.env._('You do not have access to the tool %(tool)s.', tool=tool_name))
+        # A tool of an application the tenant does not have is refused like that application's own routes.
+        self.env['liwan.entitlement.service'].require_read(tool['feature_key'])
 
     @api.model
     def _liwan_ai_check_approved(self, tool, approved, conversation_id, tool_name):
@@ -283,9 +350,31 @@ class LiwanAiAudit(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         # The single choke point: the route and a direct /json/2 create obey the same feature gate.
-        self.env['liwan.entitlement.service'].require(AI_SERVICE_FEATURE)
         self.env['liwan.access.service']._liwan_require_capability(AI_USE)
         rows = [self._liwan_ai_prepare(values) for values in vals_list]
+        # A row that starts a run is a business write: `message` spends the package and `setup` changes the tenant's settings.
+        # The rest of the trail (a help message, a tool call) is the caller's own record and stays open while they may read,
+        # so the free help agent starts and its tool rows are audited in a read-only tenant, from a read-only seat and in a
+        # read-only branch; there only the help run's own read rows are taken (`_liwan_ai_require_help_trail`).
+        entitlement = self.env['liwan.entitlement.service']
+        read_only = self._liwan_ai_read_only()
+        starts_run = any(row['kind'] in RUN_KINDS for row in rows) or (
+            # A help message with no help tool for this user (the agent is off, kept from their roles, or its tool is off)
+            # would be answered by the general coordinator: that is no free help run, so it is gated as a paid one.
+            any(row['kind'] == 'help' for row in rows)
+            and not self.env['liwan.ai.tool.registry']._liwan_ai_tools_for_user(mode='help')
+        )
+        if starts_run:
+            entitlement.require(AI_SERVICE_FEATURE)
+            if read_only:
+                raise LiwanAccessRule(read_only, status=403)
+        else:
+            entitlement.require_read(AI_SERVICE_FEATURE, retained=False)
+            if read_only:
+                self._liwan_ai_require_help_trail(rows, read_only)
+        for row in rows:
+            self._liwan_ai_authorize(row)
+        self._liwan_ai_require_expected_billing(vals_list, rows)
         if any(row['kind'] in MESSAGE_KINDS for row in rows) and not usage_recordable():
             # A run starts here, and its usage cannot be recorded without the deployment's root: refuse it rather than lose the rows.
             code = 'ai_unavailable'
@@ -302,7 +391,9 @@ class LiwanAiAudit(models.Model):
             entitlement = self.env['liwan.entitlement.service']
             if entitlement._liwan_limit_value(ASSIST_MONTHLY) is not None:
                 entitlement._liwan_profile()._liwan_bump_quota_revision()
-            entitlement.require_within_limit(ASSIST_MONTHLY, self._liwan_ai_count_messages(kinds=ASSIST_KINDS) + assist)
+            entitlement.require_within_limit(
+                ASSIST_MONTHLY, self._liwan_ai_count_messages(kinds=ASSIST_KINDS) + assist, write=starts_run,
+            )
         if messages:
             entitlement = self.env['liwan.entitlement.service']
             settings = self.env['liwan.ai.settings']._liwan_current()
@@ -333,7 +424,43 @@ class LiwanAiAudit(models.Model):
                 # A run on the vendor's provider starts only while the spend ceiling is not reached and the free allowance or the
                 # balance covers the reserve of every run in flight and this one (spec 2026-11-10 §5.4); a tenant on its own key pays its provider.
                 balance._liwan_ai_require_runnable(messages)
+        if read_only:
+            # Only the help trail admitted above reaches here in a read-only state. The pass covers this insert alone: the
+            # rows go back in the caller's own environment, so no later write through them passes the read-only fence.
+            return super(LiwanAiAudit, self.with_context(**{HELP_TRAIL_CONTEXT: HELP_TRAIL_TOKEN})).create(rows).with_env(self.env)
         return super().create(rows)
+
+    @api.model
+    def _liwan_ai_read_only(self):
+        """The read-only state the caller is in, as the code that refuses a run they would start or resume, or None.
+
+        ``tenant_read_only`` while the tenant may not act outward, else the platform fence's own answer for a row of this
+        trail in the current company: a read-only seat (``user_read_only``) or a read-only branch (``branch_read_only``).
+        The run policy names it (``liwan.ai.tool.registry._liwan_ai_policy``), so apps/web refuses a resume the same way.
+        """
+        if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
+            return 'tenant_read_only'
+        return write_refusal(self.browse(), 'create', vals_list=[{'company_id': self.env.company.id, 'user_id': self.env.uid}])
+
+    @api.model
+    def _liwan_ai_require_help_trail(self, rows, code):
+        """In a read-only state (CODE: the tenant, the seat or the branch), the trail takes the free help run alone: its
+        ``help`` message, and the rows of the help agent's own tools (reads, offered to this user) in a conversation this user
+        started as ``help`` in this company. No other run starts or resumes in that state, so a tool row of any other
+        conversation or tool (a draft or a write among them) records nothing that happened and is refused with CODE like the
+        write it would record."""
+        tools = [row for row in rows if row['kind'] not in MESSAGE_KINDS]
+        if not tools:
+            return
+        self.env.cr.execute(
+            "SELECT DISTINCT conversation_id FROM liwan_ai_audit"
+            " WHERE user_id = %s AND company_id = %s AND kind = 'help' AND conversation_id = ANY(%s)",
+            [self.env.uid, self.env.company.id, list({row['conversation_id'] for row in tools})],
+        )
+        started = {conversation for (conversation,) in self.env.cr.fetchall()}
+        help_tools = {tool['name'] for tool in self.env['liwan.ai.tool.registry']._liwan_ai_tools_for_user(mode='help')}
+        if any(row['tool_name'] not in help_tools or row['conversation_id'] not in started for row in tools):
+            raise LiwanAccessRule(code, status=403)
 
     @api.model
     def _liwan_ai_check_mode(self, rows):

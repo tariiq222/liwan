@@ -14,7 +14,7 @@ const ROOT = 'c3'.repeat(32)
 let tests = 0
 let DATABASE = ''
 let BEARER = ''
-const callEvent = (id: string, extra: Record<string, unknown> = {}) => ({ call_id: id.padStart(16, '0'), kind: 'plan', capability: 'standard', billing: 'platform', provider: 'openrouter', model: 'anthropic/claude-sonnet-4.5', called_at: '2026-10-27T10:00:00Z', ...extra })
+const callEvent = (id: string, extra: Record<string, unknown> = {}) => ({ call_id: id.padStart(16, '0'), turn_id: 41, kind: 'plan', capability: 'standard', billing: 'platform', provider: 'openrouter', model: 'anthropic/claude-sonnet-4.5', called_at: '2026-10-27T10:00:00Z', ...extra })
 const usageEvent = (id: string, extra: Record<string, unknown> = {}) => ({ call_id: id.padStart(16, '0'), outcome: 'ok', input_tokens: 120, output_tokens: 7, cost: 4, charge: 5, ...extra })
 /** A request whose session is gone (no cookie at all): the report never needs one. */
 const noSession = {} as unknown as H3Event
@@ -72,6 +72,17 @@ describe('usage ledger', () => {
     ])
   })
 
+  it('reports each call under the turn the service named for it, unchanged', async () => {
+    // A resumed run's calls name the turn of the message that started it, even after a later start in the conversation.
+    const ledger = createUsageLedger()
+    ledger.observe('model_call', callEvent('a1'))
+    ledger.observe('model_usage', usageEvent('a1'))
+    ledger.observe('model_call', callEvent('b2', { turn_id: 42 }))
+    ledger.observe('model_usage', usageEvent('b2'))
+    await ledger.flush(noSession, 'r_1', { owner: { user: '7' }, company: '1' })
+    expect(AiUsageServiceBatchSchema.parse(sent()[0]).items.map(item => [item.call_id, item.turn_id])).toEqual([['00000000000000a1', 41], ['00000000000000b2', 42]])
+  })
+
   it('does not consume the events of the browser stream', () => {
     const ledger = createUsageLedger()
     for (const name of ['token', 'answer', 'tool_request', 'run', 'done']) expect(ledger.observe(name, { text: 'x' })).toBe(false)
@@ -91,6 +102,8 @@ describe('usage ledger', () => {
     ['a call with an unknown kind', { kind: 'other' }],
     ['a call with an extra key', { extra: 1 }],
     ['a call without an offset', { called_at: '2026-10-27T10:00:00' }],
+    ['a call that names no turn', { turn_id: undefined }],
+    ['a call whose turn is no row id', { turn_id: 0 }],
   ])('logs and skips %s without failing the turn', async (_label, patch) => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const ledger = createUsageLedger()

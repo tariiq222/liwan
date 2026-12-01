@@ -1,5 +1,5 @@
 import { isError, type createEventStream, type H3Event } from 'h3'
-import type { AiAuditRequest, AiTool } from '@liwan/contracts'
+import { AiAuditReceiptSchema, type AiAuditReceipt, type AiAuditRequest, type AiTool } from '@liwan/contracts'
 import { buildToolRequest, toolError, toolResultFromUpstream, type ToolResult } from './executor'
 import { clientSignal, forwardUpstream, logFailure, odooJson, readSse, serviceFetch, type SignalOption } from './upstream'
 import { createUsageLedger, type UsageLedger } from './usage'
@@ -10,10 +10,14 @@ import { restoreValue, streamRestorer } from './outbound'
 export type ExecutableKind = 'read' | 'write_light'
 export type ToolCall = { call_id: string; tool: string; agent: string; input: Record<string, unknown> }
 
-/** Record one audit row as the caller. Odoo's refusal (limit reached, unknown tool, no capability) is forwarded. */
-export async function audit(event: H3Event, body: AiAuditRequest, signal?: SignalOption): Promise<void> {
+/**
+ * Record one audit row as the caller and return Odoo's receipt; the receipt of a row that starts a run names the turn
+ * (`id`) every usage receipt of that run is billed against. Odoo's refusal (limit reached, unknown tool, no capability) is forwarded.
+ */
+export async function audit(event: H3Event, body: AiAuditRequest, signal?: SignalOption): Promise<AiAuditReceipt> {
   const receipt = await odooJson(event, 'POST', '/api/v1/ai/audit', { body, signal })
   if (receipt.status !== 200) forwardUpstream(receipt)
+  return AiAuditReceiptSchema.parse(receipt.body)
 }
 
 /** Audit one row without ever throwing; returns whether Odoo recorded it. */

@@ -39,7 +39,18 @@ function assertBalance(policy: AiPolicy): void {
 }
 
 /**
- * Refuses a request the service would refuse, before the message is counted or a write is claimed: any request of a tenant
+ * Refuses a change the caller would persist in the AI service (a conversation's title or archive flag, an own note's deletion) while Odoo says the
+ * tenant may not act outward: 403 `tenant_read_only`, as Odoo answers a write of a read-only tenant.
+ */
+export function assertTenantWritable(session: Pick<RunSession, 'tenantActive'>): void {
+  if (!session.tenantActive) throw createError({ statusCode: 403, data: { code: 'tenant_read_only', message: 'this tenant is read-only' } })
+}
+
+/**
+ * Refuses a request the service would refuse, before the message is counted or a write is claimed: a paid assistant run or
+ * a setup run, started or resumed, while Odoo's policy names a read-only state (403 with its code, `tenant_read_only`,
+ * `user_read_only` or `branch_read_only`, as `liwan.ai.audit` refuses the row that starts either; the catalog stays readable
+ * and the free help agent keeps running while it is available to the caller), any request of a tenant
  * that has not signed the current AI acknowledgement (403 `ai_consent_required`, whatever the provider, spec 2026-11-04 §6.8),
  * a new run of the paid assistant with no balance left (`assertBalance`), or a tenant-key policy without a key (409
  * `ai_tenant_key_missing`). Every run and resume also needs a working usage recorder (503 `ai_unavailable`, `assertUsageRecordable`),
@@ -47,6 +58,11 @@ function assertBalance(policy: AiPolicy): void {
  * user's quota or running a tool. A run in progress (`resuming`) is never stopped by the balance: it may overdraw it.
  */
 export async function assertRunnable(event: H3Event, session: RunSession, { resuming = false } = {}): Promise<void> {
+  // The help run is free only while the help agent has a tool for this caller: with none (the agent is off, kept from
+  // their roles, or its tool is off) the service would answer from the general coordinator, which is no free help run.
+  const freeHelp = session.mode === 'help' && session.tools.length > 0
+  const readOnly = session.policy.read_only
+  if (!freeHelp && readOnly) throw createError({ statusCode: 403, data: { code: readOnly, message: 'this run is refused while you may only read' } })
   if (!session.policy.consent_signed) {
     throw createError({ statusCode: 403, data: { code: 'ai_consent_required', message: 'the organization has not signed the AI acknowledgement' } })
   }

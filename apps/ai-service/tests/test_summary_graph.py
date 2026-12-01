@@ -17,7 +17,7 @@ from tests.fakes import PLATFORM_POLICY, BoundGraph, FaultySummaryChatModel, Scr
 from tests.test_contracts import PMO_AGENT, READ_TOOL
 from tests.test_graph import config
 
-REQUEST = RunRequest.model_validate({"new_run_id": new_id(), "tenant": "t1", "user_ref": "42", "locale": "ar", "message": "question 0", "context": None,
+REQUEST = RunRequest.model_validate({"new_run_id": new_id(), "tenant": "t1", "turn_id": 7, "user_ref": "42", "locale": "ar", "message": "question 0", "context": None,
     "tools": [READ_TOOL], "agents": [PMO_AGENT], "limits": {"max_steps": 6, "max_tool_calls": 2, "timeout_seconds": 60}, "policy": PLATFORM_POLICY})
 FIRST = SUMMARY_BATCH_USER_MESSAGES + RECENT_USER_MESSAGES  # the user message that first leaves a full batch behind the recent window
 RESULT = ToolResult(ok=True, data={"items": [{"id": 5, "name": "تقرير"}], "total": 1}).model_dump()

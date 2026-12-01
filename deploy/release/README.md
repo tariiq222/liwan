@@ -146,7 +146,10 @@ Each phase is written to `run.json` before it acts, so a killed run resumes from
    the control ingress, the edge's own control network and the console's `admin_edge`, so a fresh host needs this
    order; the console waits for the API's health). The console's health gates the customer release: a console that fails
    its health check fails the start and rolls the release back, because it is the only service on `admin_edge`, which `proxy`
-   joins as external, so the stack cannot start without it. Then `proxy`, `odoo`, `web` and `ai`, wait for health, then start `guard` (the commit point). The
+   joins as external, so the stack cannot start without it. Then `proxy`, `odoo`, `web` and `ai`, wait for health, then start `guard` (the commit point).
+   `web` and `ai` always come from the same release and restart in this one window. Never update `web` alone ahead of `ai`:
+   an older `ai` reports provider calls without `turn_id`, which `web` drops as malformed, so those calls go unbilled (each
+   drop is logged as `skipped a malformed model_call event`). A manual or partial rollout updates `ai` before `web`, or both together. The
    phase `opened` is written, then the maintenance marker is removed. From `opened` on a failure never rolls back
    (customers may have written to the new release); the next run resumes.
 9. Record `served.json`, start the shared worker and check it is active after a 5 second settle (the unit restarts a crashed

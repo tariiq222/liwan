@@ -38,11 +38,18 @@ class TestAiToolsRoute(AiProbe, LiwanApiCase):
         self.assertNotIn('capability', tool)
         self.assertNotIn('owner', tool)
 
-    def test_a_tenant_suspended_for_non_payment_gets_no_assistant_catalog_but_keeps_the_free_agents(self):
+    def test_a_tenant_suspended_for_non_payment_reads_the_catalog_but_cannot_start_a_paid_run(self):
         self.granted = {READ_CAP}
         profile = self.env.ref('liwan_platform.tenant_profile')
         profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({'status': 'suspended', 'suspension_reason': 'non_payment'})
-        refused = self.api('GET', '/api/v1/ai/tools')
+        # The catalog is a read (the caller's history and own notes are served from it), and a run starts at its audit row.
+        catalog = self.api('GET', '/api/v1/ai/tools')
+        self.assertEqual(catalog.status_code, 200, catalog.text)
+        self.assertEqual(catalog.json()['total'], 1)
+        refused = self.api('POST', '/api/v1/ai/audit', {
+            'conversation_id': 'r_paid_01', 'kind': 'message', 'tool_name': None, 'input': None,
+            'result': 'ok', 'http_status': None, 'draft': None, 'approved': None, 'expected_billing': 'platform',
+        })
         self.assertEqual((refused.status_code, refused.json()['code']), (403, 'tenant_read_only'))
         self.assertEqual(self.api('GET', '/api/v1/ai/tools?mode=help').status_code, 200)
         # The conversation's mode is a read of the caller's own audit row, no model call.
@@ -73,7 +80,7 @@ class TestAiToolsRoute(AiProbe, LiwanApiCase):
         self.assertEqual(body['limits'], {
             'tool_calls_per_run': 5, 'messages_monthly': None, 'messages_used': 0, 'assist_monthly': None, 'assist_used': 0,
             'policy': {
-                'provider_mode': 'platform', 'consent_signed': False,
+                'provider_mode': 'platform', 'consent_signed': False, 'read_only': None,
                 'output_tokens_per_run': None,
                 # The tenant's own ceiling on the input tokens of one request (issue #554); the default applies until set.
                 'input_tokens_per_run': DEFAULT_INPUT_TOKENS_PER_RUN,

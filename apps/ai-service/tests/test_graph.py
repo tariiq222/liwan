@@ -25,7 +25,7 @@ def make(responses):
     model = ScriptedChatModel(responses)
     graph = BoundGraph(model, InMemorySaver())
     request = RunRequest.model_validate({"new_run_id": new_id(),
-        "tenant": "t1", "user_ref": "42", "locale": "ar", "message": "وش مهامي؟", "context": None,
+        "tenant": "t1", "turn_id": 7, "user_ref": "42", "locale": "ar", "message": "وش مهامي؟", "context": None,
         "tools": [READ_TOOL, DRAFT_TOOL], "agents": [PMO_AGENT], "limits": {"max_steps": 6, "max_tool_calls": 2, "timeout_seconds": 60}, "policy": PLATFORM_POLICY,
     })
     return model, graph, request
@@ -157,7 +157,7 @@ async def test_error_only_loops_stop_at_max_steps_not_at_the_graph_recursion_lim
     model = ScriptedChatModel(responses)
     graph = BoundGraph(model, InMemorySaver())
     request = RunRequest.model_validate({"new_run_id": new_id(),
-        "tenant": "t1", "user_ref": "42", "locale": "ar", "message": "؟", "context": None, "tools": [READ_TOOL], "agents": [PMO_AGENT],
+        "tenant": "t1", "turn_id": 7, "user_ref": "42", "locale": "ar", "message": "؟", "context": None, "tools": [READ_TOOL], "agents": [PMO_AGENT],
         "limits": {"max_steps": 30, "max_tool_calls": 2, "timeout_seconds": 60}, "policy": PLATFORM_POLICY,
     })
     final = await graph.ainvoke(initial_state(request), run_config("r11", 30))
@@ -207,7 +207,7 @@ def routed(classified, *, default_model=None, deep_model=None, deep_identity=Non
 
 
 def new_request(message, tools=None):
-    request = RunRequest.model_validate({"new_run_id": new_id(), "tenant": "t1", "user_ref": "42", "locale": "ar", "message": message, "context": None,
+    request = RunRequest.model_validate({"new_run_id": new_id(), "tenant": "t1", "turn_id": 7, "user_ref": "42", "locale": "ar", "message": message, "context": None,
         "tools": tools or [READ_TOOL], "agents": [PMO_AGENT], "limits": {"max_steps": 6, "max_tool_calls": 2, "timeout_seconds": 60}, "policy": PLATFORM_POLICY})
     return initial_state(request)
 
@@ -253,7 +253,7 @@ async def test_a_second_user_message_is_classified_again_and_an_unclear_reply_is
     default.route_responses.append(ai_text("لا أعرف"))
     first = await graph.ainvoke(state, config("m4"))
     assert first["capability"] == "analysis" and first["messages"][-1].content == "أول"
-    request = RunRequest.model_validate({"new_run_id": new_id(), "tenant": "t1", "user_ref": "42", "locale": "ar", "message": "وش اسمك؟", "context": None,
+    request = RunRequest.model_validate({"new_run_id": new_id(), "tenant": "t1", "turn_id": 7, "user_ref": "42", "locale": "ar", "message": "وش اسمك؟", "context": None,
         "tools": [READ_TOOL], "agents": [PMO_AGENT], "limits": {"max_steps": 6, "max_tool_calls": 2, "timeout_seconds": 60}, "policy": PLATFORM_POLICY})
     second = await graph.ainvoke({"messages": [HumanMessage("وش اسمك؟")], **continued_state(request, first)}, config("m4"))
     assert len(default.route_calls) == 2 and "Previous capability: analysis" in default.route_calls[1][1].content
@@ -402,7 +402,7 @@ async def test_the_next_message_classifies_again_and_uses_the_mapped_model_again
     default.route_responses.append(ai_text("standard"))
     default.responses[:] = []
     standard.responses[:] = [ai_text("من القياسي")]
-    request = RunRequest.model_validate({"new_run_id": new_id(), "tenant": "t1", "user_ref": "42", "locale": "ar", "message": "ثاني", "context": None,
+    request = RunRequest.model_validate({"new_run_id": new_id(), "tenant": "t1", "turn_id": 7, "user_ref": "42", "locale": "ar", "message": "ثاني", "context": None,
         "tools": [READ_TOOL], "agents": [PMO_AGENT], "limits": {"max_steps": 6, "max_tool_calls": 2, "timeout_seconds": 60}, "policy": PLATFORM_POLICY})
     second = await graph.ainvoke({"messages": [HumanMessage("ثاني")], **continued_state(request, first)}, config("g2"))
     assert second["on_default_model"] is False and second["messages"][-1].content == "من القياسي"

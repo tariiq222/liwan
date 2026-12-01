@@ -1046,6 +1046,20 @@
       "handler": "list_agents",
       "no_capability_reason": null
     },
+    "GET /api/v1/ai/company-memory/authorize": {
+      "addon": "liwan_ai",
+      "auth": "user",
+      "capability_keys": [
+        "ai.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "ai.enabled"
+      ],
+      "handler": "authorize_company_memory_read",
+      "no_capability_reason": null
+    },
     "GET /api/v1/ai/conversations/{conversation_id}/mode": {
       "addon": "liwan_ai",
       "auth": "user",
@@ -9554,9 +9568,7 @@
       ],
       "capability_match": "all",
       "capability_source": "decorator",
-      "feature_keys": [
-        "ai.enabled"
-      ],
+      "feature_keys": [],
       "handler": "record_usage_service",
       "no_capability_reason": null
     },

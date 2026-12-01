@@ -27,6 +27,15 @@ def require_tenant_manager():
         raise ApiError(403, 'forbidden', 'the AI settings belong to the managers of the root company')
 
 
+def require_company_manager():
+    """Company notes belong to one company: only a settings manager of the session's own company reviews them. The route
+    gate also admits a grant held in a branch below it, which must not open the notes of the company above."""
+    env = request.env
+    if not env['liwan.access.service']._liwan_has_capability(env.user, AI_SETTINGS_MANAGE, company=env.company):
+        raise ApiError(403, 'forbidden', 'the company notes belong to the AI settings managers of this company')
+    return env.company
+
+
 class AiSettingsController(http.Controller):
     """The tenant administrator's AI policy: provider mode, AI acknowledgement, usage and monitoring."""
 
@@ -70,9 +79,11 @@ class AiSettingsController(http.Controller):
 
     @http.route('/api/v1/ai/consent/revoke', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
-    @requires_feature(AI_SERVICE_FEATURE, operation='write')
+    @requires_feature(AI_SERVICE_FEATURE, operation='read')
     @requires_capability(AI_SETTINGS_MANAGE)
     def revoke_consent(self, **_):
+        # Withdrawing the acknowledgement is the tenant's own erase of its AI consent, not a business write: it must work
+        # while the tenant is read-only, so the data it protects leaves the platform whatever the invoice says.
         require_tenant_manager()
         # Every valid row, not one: a consent signed twice must not survive its revocation.
         consent = request.env['liwan.ai.consent']._liwan_valid_all()
@@ -91,14 +102,23 @@ class AiSettingsController(http.Controller):
         require_tenant_manager()
         return {'ok': True}
 
+    @http.route('/api/v1/ai/company-memory/authorize', type='json2', auth='user', methods=['GET'], readonly=True)
+    @api_handler
+    @requires_feature(AI_SERVICE_FEATURE, operation='read')
+    @requires_capability(AI_SETTINGS_MANAGE)
+    def authorize_company_memory_read(self, **_):
+        """Names the company whose notes the caller may read: the current one, where they manage AI settings. The Nuxt
+        server asks before it lists company notes in the AI service, which a read-only tenant still does."""
+        return {'company_id': require_company_manager().id}
+
     @http.route('/api/v1/ai/company-memory/authorize', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
     @requires_feature(AI_SERVICE_FEATURE, operation='write')
     @requires_capability(AI_SETTINGS_MANAGE)
     def authorize_company_memory(self, **_):
-        """Names the company whose notes the caller may review: the current one, where they manage AI settings. The Nuxt
-        server asks before it reads, approves or deletes company notes in the AI service, and uses only this answer."""
-        return {'company_id': request.env.company.id}
+        """Names the company whose notes the caller may change: the current one, where they manage AI settings. The Nuxt
+        server asks before it approves or deletes company notes in the AI service, and uses only this answer."""
+        return {'company_id': require_company_manager().id}
 
     @http.route('/api/v1/ai/monitoring', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler

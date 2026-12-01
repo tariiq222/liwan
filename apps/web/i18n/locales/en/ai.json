@@ -101,7 +101,9 @@
       "provider": "Could not reach the AI model. Try again later.",
       "decide": "Could not save your decision. Try again.",
       "auditFailed": "The action was done but logging it failed.",
-      "resumeFailed": "The action was done but the assistant could not finish its reply."
+      "resumeFailed": "The action was done but the assistant could not finish its reply.",
+      "runCompanyMismatch": "This conversation is running in another company. Switch back to it to continue.",
+      "runBillingChanged": "The assistant's billing mode changed since this run started. Send a new message to continue."
     },
     "history": {
       "title": "Recent conversations",

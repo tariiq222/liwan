@@ -244,9 +244,30 @@ without a key is refused with 409 `ai_tenant_key_missing`; there is no fallback 
 signed AI acknowledgement (`consent_signed` false) is refused with 403 `ai_consent_required` before any provider call,
 whatever the provider (spec 2026-11-04 §6.8); what may reach a provider is limited by the Nuxt server's outbound data
 policy (§6.12), never by a provider's location. `max_output_tokens` stops a platform run with `limit_reached`
-(`output_tokens`) once its plan calls reached the cap. Every `model_call` event names its `billing`. The routes
+(`output_tokens`) once its plan calls reached the cap. Every `model_call` event names its `billing` and its `turn_id`. The routes
 `GET /v1/tenant/config`, `PUT /v1/tenant/config/retention`, `PUT|DELETE /v1/tenant/config/key` never return the key, only
 `configured`, the provider, the model, the base URL and its last four characters.
+
+**Billing and company of a resume.** The run state keeps the provider mode each message was admitted with (`billing`, the
+request policy's `provider_mode`) and the company of the latest message (`company`); `GET /v1/runs/{run_id}` returns both beside
+the status, so the caller checks them before it resumes. A resume continues under the billing it was admitted with: a policy that
+names another mode (the tenant switched its provider while the run waited) is refused with 409 before the lease is taken and
+resumes nothing, so the caller continues with a new message. `billing` is read with a default, so a checkpoint written before the
+key existed still loads and `AI_STATE_VERSION` stays `1`; a run whose checkpoint predates the key has no billing and is refused
+the same way.
+
+**Turn of a call.** `POST /v1/runs` requires `turn_id`: the id of the start row Odoo wrote for the message
+(`liwan.ai.audit`, the receipt of `POST /api/v1/ai/audit`). The run state keeps it as `turn`, so a resume continues the turn
+of the message that started the run, and only the next message replaces it. Every `model_call` event (plan, route, summary
+and title calls alike) names it in `turn_id`, and Odoo takes the call's usage receipt only against that start row, of the same
+user, company, conversation and billing; a later start in the conversation never changes which turn an earlier call is billed
+against. `turn` is read with a default like `billing`, so `AI_STATE_VERSION` stays `1`: a waiting run whose checkpoint
+predates the key has no turn to report its calls against and its resume is refused with the same 409, so the caller continues
+with a new message.
+
+Rollout order: `web` requires `turn_id` on every `model_call` and drops a call without it (logged as `skipped a malformed
+model_call event`), so a call an older service reports would go unbilled. Deploy this service before `web` or together with
+it, never after; the release command restarts both from one release in the same window (`deploy/release/README.md`, step 8).
 
 A tenant key's provider is any provider that takes an API key. `openai_compatible` is the generic one and takes the tenant's `base_url`
 beside the key (required for it, refused for every other provider, which keep their own endpoints); the URL is stored in

@@ -85,6 +85,11 @@ export interface AppSettingsPage {
   parts: AppSettingsPart[]
   /** Tabs of a long page; absent when every part is one scrolled list. */
   groups?: AppSettingsGroup[]
+  /**
+   * The page opens while the application's feature is only readable (a read-only tenant): it holds an act such a tenant
+   * keeps, and the server refuses every other change made from it. Its `new`/`edit` sub-pages stay write pages.
+   */
+  opensReadOnly?: boolean
 }
 /**
  * `shortLabelKey` names the entry under its rail icon when the full label (still the tooltip) needs two lines.
@@ -410,6 +415,11 @@ export interface AppManifest {
   recordListSources?: Array<{ pattern: RegExp; capability: string }>
   landing?: AppLandingEntry[]                                     // firstAllowedPath order within the app
   capabilityAliases?: Record<string, string>                      // chat: { 'liwan.internal': 'chat.enabled' }
+  /**
+   * Capabilities the server serves at read level although their action is not named `read` or `export`: they open the
+   * application while its feature is only readable (a read-only tenant), and the server refuses each write made with them.
+   */
+  readCapabilities?: string[]
   /**
    * Capability prefix → feature key for an application whose areas are features of their
    * own, e.g. hr's `{ 'hr.recruitment.': 'hr.recruitment' }`. A capability that matches a
