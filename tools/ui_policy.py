@@ -212,9 +212,12 @@ REVIEWED_VERSIONS = {
     'tailwindcss': '^4.3.5',
     # Owner approval 2026-11-24 (Tariq, in chat), Dependabot PR #817: minor and patch updates only.
     '@playwright/test': '^1.65.1',
-    # Owner approval 2026-12-01 (Tariq, in chat), Dependabot PR #954: minor and patch updates only.
-    # vue-router is pinned exact: nuxt 4.7 requires 5.5.1, and a second copy (5.5.3) gave two router injection
-    # keys, so every story using RouterLink failed to render in rtl-stories.
+    # Owner approval 2026-12-01 (Tariq, in chat), Dependabot PR #954: minor and patch updates of the declared packages.
+    # The same resolve also lifts transitive majors of the parents that moved (nuxt 4.7, @nuxtjs/i18n 10.7, vite), which
+    # `npm ci` carries; no downgrade is in the tree.
+    # vue-router is pinned exact, not by range: nuxt 4.7 wants 5.5.1 while a caret range resolves a later 5.5.x, and two
+    # copies give two router injection keys, so every story rendering RouterLink failed in rtl-stories. An exact pin also
+    # needs a manual bump if a later nuxt raises its floor.
     '@nuxtjs/i18n': '^10.7.0',
     '@tanstack/vue-query': '^5.108.4',
     '@tiptap/extension-link': '^3.35.0',

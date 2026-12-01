@@ -166,8 +166,9 @@ function tail(file, lines = 30) {
   }
 }
 
-// Nuxt 4.6 resolves an unset `devServer.host` to an empty object, and @nuxt/cli 4.0.1 then fails with
-// `options.hostname.toLowerCase is not a function`. An explicit host (NUXT_HOST, HOST or --host) avoids it.
+// `--host` keeps the dev address fixed. The flag dates from Nuxt 4.6, which resolved an unset `devServer.host`
+// to an empty object and made @nuxt/cli 4.0.1 fail with `options.hostname.toLowerCase is not a function`;
+// @nuxt/cli 4.1.0 takes the host as a string only, so it no longer guards that failure (docs/e2e.md).
 export function nuxtDevArgs(port) {
   return ['nuxt', 'dev', '--port', String(port), '--host', '127.0.0.1']
 }

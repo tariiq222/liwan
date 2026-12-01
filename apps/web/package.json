@@ -64,7 +64,7 @@
     "@vue/compiler-sfc": "^3.5.45",
     "@vue/runtime-core": "^3.5.45",
     "@vue/server-renderer": "^3.5.45",
-    "devalue": "^5.9.4",
+    "devalue": "^6.0.4",
     "esbuild": "^0.28.2",
     "hookable": "^6.1.2",
     "msw": "3.0.8",
