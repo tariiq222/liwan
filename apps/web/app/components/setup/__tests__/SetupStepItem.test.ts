@@ -82,11 +82,15 @@ describe('SetupStepItem', () => {
     expect(html).not.toMatch(/data-loading="true"[^>]*data-testid="setup-step-skip"|data-testid="setup-step-skip"[^>]*data-loading="true"/)
   })
 
-  it('hides step mutation buttons while the wizard is closed (disabled) while keeping the direct page link', async () => {
-    const html = await render({ outcome: 'done', access: { kind: 'open', to: '/settings/team/users' }, disabled: true })
-    expect(html).toMatch(/href="\/settings\/team\/users"/)
-    expect(html).not.toContain('setup-step-done')
-    expect(html).not.toContain('setup-step-skip')
-    expect(html).not.toContain('setup-step-reopen')
+  it('hides step mutation buttons and skip notes while the wizard is closed (disabled) while keeping the direct page link', async () => {
+    const openStep = await render({ outcome: 'done', access: { kind: 'open', to: '/settings/team/users' }, disabled: true })
+    expect(openStep).toMatch(/href="\/settings\/team\/users"/)
+    expect(openStep).not.toContain('setup-step-done')
+    expect(openStep).not.toContain('setup-step-skip')
+    expect(openStep).not.toContain('setup-step-reopen')
+
+    const gatedOpenStep = await render({ outcome: null, access: { kind: 'feature' }, disabled: true })
+    expect(gatedOpenStep).not.toContain('setup-step-note')
+    expect(gatedOpenStep).not.toContain('setup-step-skip')
   })
 })

@@ -167,21 +167,21 @@ describe('setup page', () => {
     expect(html).toContain('تعذّر حفظ التغيير.')
   })
 
-  it('tracks the clicked action for loading and navigates home after finishAndGoHome succeeds', async () => {
-    const mutateCalls: Array<{ body: SetupProgressChange; options?: { onSuccess?: () => void; onSettled?: () => void } }> = []
+  it('tracks the clicked action for loading while pending and navigates home after finishAndGoHome succeeds', async () => {
+    const mutateCalls: Array<{ body: SetupProgressChange; resolve: () => void }> = []
     const isPending = Vue.ref(false)
     const navigateTo = vi.fn()
-    const captured = new Map<string, { onClick?: () => void; loading?: boolean }>()
+    const buttons = new Map<string, { onClick?: () => void; loading: boolean; disabled: boolean }>()
     const CapturingButton = Vue.defineComponent({
       inheritAttrs: false,
       props: { to: { type: String, default: '' }, label: { type: String, default: '' }, loading: { type: Boolean, default: false }, disabled: { type: Boolean, default: false } },
       setup: (props, { attrs }) => () => {
         const testid = String(attrs['data-testid'] ?? '')
-        if (testid) captured.set(testid, { onClick: attrs.onClick as (() => void) | undefined, loading: props.loading })
-        return Vue.h(props.to ? 'a' : 'button', { ...attrs, href: props.to || undefined, 'data-loading': props.loading ? 'true' : undefined }, props.label)
+        if (testid) buttons.set(testid, { onClick: attrs.onClick as (() => void) | undefined, loading: props.loading, disabled: props.disabled })
+        return Vue.h(props.to ? 'a' : 'button', { ...attrs, href: props.to || undefined }, props.label)
       },
     })
-    let emitStepChange: ((outcome: SetupOutcome | null) => void) | undefined
+    const stepEmitters = new Map<string, (outcome: SetupOutcome | null) => void>()
     const stepStates = new Map<string, { loadingAction: SetupOutcome | 'reopen' | null; busy: boolean }>()
     const CapturingStep = Vue.defineComponent({
       props: {
@@ -195,11 +195,10 @@ describe('setup page', () => {
       emits: ['change'],
       setup: (props, { emit }) => () => {
         stepStates.set(props.stepKey, { loadingAction: props.loadingAction, busy: props.busy })
-        if (props.stepKey === 'company') emitStepChange = (outcome: SetupOutcome | null) => emit('change', outcome)
+        stepEmitters.set(props.stepKey, (outcome: SetupOutcome | null) => emit('change', outcome))
         return Vue.h('li', { 'data-testid': `step-stub-${props.stepKey}` })
       },
     })
-    const { renderToString } = await import('@vue/server-renderer')
     const progress = Vue.ref(makeProgress(['done', 'done', 'done', 'done']))
     const comp = loadShared(file, {
       messages,
@@ -218,7 +217,14 @@ describe('setup page', () => {
           useChangeSetupProgress: () => ({
             mutate: (body: SetupProgressChange, options?: { onSuccess?: () => void; onSettled?: () => void }) => {
               isPending.value = true
-              mutateCalls.push({ body, options })
+              let finish!: () => void
+              const deferred = new Promise<void>(resolve => { finish = resolve })
+              void deferred.then(() => {
+                options?.onSuccess?.()
+                isPending.value = false
+                options?.onSettled?.()
+              })
+              mutateCalls.push({ body, resolve: finish })
             },
             isPending,
             isError: Vue.ref(false),
@@ -226,31 +232,94 @@ describe('setup page', () => {
         },
       },
     })
-    const app = Vue.createSSRApp({ render: () => Vue.h(comp) })
+    interface HostNode { children: HostNode[]; parent: HostNode | null }
+    const makeNode = (): HostNode => ({ children: [], parent: null })
+    const renderer = Vue.createRenderer<HostNode, HostNode>({
+      patchProp() {},
+      insert(child, parent, anchor) {
+        if (child.parent) {
+          const prev = child.parent.children.indexOf(child)
+          if (prev >= 0) child.parent.children.splice(prev, 1)
+        }
+        child.parent = parent
+        const idx = anchor ? parent.children.indexOf(anchor) : -1
+        if (idx >= 0) parent.children.splice(idx, 0, child)
+        else parent.children.push(child)
+      },
+      remove(child) {
+        if (!child.parent) return
+        const i = child.parent.children.indexOf(child)
+        if (i >= 0) child.parent.children.splice(i, 1)
+        child.parent = null
+      },
+      createElement: makeNode,
+      createText: makeNode,
+      createComment: makeNode,
+      setText() {},
+      setElementText() {},
+      parentNode: node => node.parent,
+      nextSibling: node => {
+        if (!node.parent) return null
+        const i = node.parent.children.indexOf(node)
+        return i >= 0 ? (node.parent.children[i + 1] ?? null) : null
+      },
+    })
+    let resolved!: () => void
+    const mounted = new Promise<void>(resolve => { resolved = resolve })
+    const app = renderer.createApp({ render: () => Vue.h(Vue.Suspense, { onResolve: resolved }, { default: () => Vue.h(comp) }) })
     for (const [tag, stub] of Object.entries({ ...DEFAULT_STUBS, UButton: CapturingButton, SharedPageContainer, SharedPageHeader, SharedPageState, SharedEmptyState, SharedProgress })) {
       app.component(tag, stub)
     }
-    await renderToString(app)
+    app.mount(makeNode())
+    await mounted
+    await Vue.nextTick()
 
-    // Click finishAndGoHome: sends { closed: true }, navigates to `/` on success.
-    expect(captured.get('setup-finish-home')?.onClick).toBeTypeOf('function')
-    captured.get('setup-finish-home')!.onClick!()
-    expect(mutateCalls).toHaveLength(1)
-    expect(mutateCalls[0]!.body).toEqual({ closed: true })
-    // Concurrent click while pending is ignored.
-    captured.get('setup-toggle-closed')!.onClick!()
-    expect(mutateCalls).toHaveLength(1)
-    mutateCalls[0]!.options?.onSuccess?.()
-    isPending.value = false
-    mutateCalls[0]!.options?.onSettled?.()
-    expect(navigateTo).toHaveBeenCalledWith('/')
+    try {
+      expect(buttons.get('setup-finish-home')).toMatchObject({ loading: false, disabled: false })
+      expect(buttons.get('setup-toggle-closed')).toMatchObject({ loading: false, disabled: false })
 
-    // Step mutation also sends the exact payload and blocks concurrent calls while pending.
-    expect(emitStepChange).toBeTypeOf('function')
-    emitStepChange!('skipped')
-    expect(mutateCalls).toHaveLength(2)
-    expect(mutateCalls[1]!.body).toEqual({ step: 'company', outcome: 'skipped' })
-    isPending.value = false
-    mutateCalls[1]!.options?.onSettled?.()
+      // Click finishAndGoHome: while deferred promise is pending, only setup-finish-home shows loading=true.
+      buttons.get('setup-finish-home')!.onClick!()
+      await Vue.nextTick()
+      expect(mutateCalls).toHaveLength(1)
+      expect(mutateCalls[0]!.body).toEqual({ closed: true })
+      expect(buttons.get('setup-finish-home')).toMatchObject({ loading: true, disabled: true })
+      expect(buttons.get('setup-toggle-closed')).toMatchObject({ loading: false, disabled: true })
+      for (const key of SETUP_STEP_KEYS) {
+        expect(stepStates.get(key)).toEqual({ loadingAction: null, busy: true })
+      }
+
+      // Concurrent click while pending is ignored.
+      buttons.get('setup-toggle-closed')!.onClick!()
+      expect(mutateCalls).toHaveLength(1)
+
+      // Resolving navigates to `/` and clears loading/disabled state.
+      mutateCalls[0]!.resolve()
+      await Promise.resolve()
+      await Vue.nextTick()
+      expect(navigateTo).toHaveBeenCalledWith('/')
+      expect(buttons.get('setup-finish-home')).toMatchObject({ loading: false, disabled: false })
+      expect(buttons.get('setup-toggle-closed')).toMatchObject({ loading: false, disabled: false })
+
+      // Step mutation: while deferred promise is pending, only the clicked step receives loadingAction.
+      stepEmitters.get('company')!('skipped')
+      await Vue.nextTick()
+      expect(mutateCalls).toHaveLength(2)
+      expect(mutateCalls[1]!.body).toEqual({ step: 'company', outcome: 'skipped' })
+      expect(stepStates.get('company')).toEqual({ loadingAction: 'skipped', busy: true })
+      expect(stepStates.get('channels')).toEqual({ loadingAction: null, busy: true })
+      expect(stepStates.get('team')).toEqual({ loadingAction: null, busy: true })
+      expect(stepStates.get('contacts')).toEqual({ loadingAction: null, busy: true })
+      expect(buttons.get('setup-finish-home')).toMatchObject({ loading: false, disabled: true })
+      expect(buttons.get('setup-toggle-closed')).toMatchObject({ loading: false, disabled: true })
+
+      // Resolving clears step loadingAction and busy.
+      mutateCalls[1]!.resolve()
+      await Promise.resolve()
+      await Vue.nextTick()
+      expect(stepStates.get('company')).toEqual({ loadingAction: null, busy: false })
+    } finally {
+      app.unmount()
+    }
   })
 })

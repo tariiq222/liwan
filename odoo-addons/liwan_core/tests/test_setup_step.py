@@ -1,4 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import importlib.util
+from pathlib import Path
+
 from psycopg2 import IntegrityError
 
 from odoo.exceptions import AccessError, ValidationError
@@ -6,6 +9,15 @@ from odoo.tests import TransactionCase, new_test_user, tagged
 from odoo.tools import mute_logger
 
 from odoo.addons.liwan_core.models.setup_step import SETUP_OUTCOMES, SETUP_STEP_KEYS
+
+MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.21.0' / 'pre-remove_sector_setup_step.py'
+
+
+def load_migration():
+    spec = importlib.util.spec_from_file_location('pre_remove_sector_setup_step', MIGRATION)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -114,3 +126,33 @@ class TestSetupStep(TransactionCase):
             branch_model._liwan_set_outcome('company', 'done')
         with self.assertRaises(AccessError):
             self.branch.with_user(self.admin).with_company(self.branch)._liwan_set_setup_closed(True)
+
+    def test_migration_removes_legacy_sector_rows_and_is_idempotent(self):
+        self.env['liwan.setup.step'].create({
+            'company_id': self.company.id, 'step_key': 'company', 'outcome': 'done',
+        })
+        self.env.flush_all()
+        self.cr.execute(
+            """
+            INSERT INTO liwan_setup_step (company_id, step_key, outcome, recorded_at)
+            VALUES (%s, 'sector', 'done', NOW())
+            """,
+            [self.company.id],
+        )
+
+        def step_keys():
+            self.cr.execute(
+                'SELECT step_key FROM liwan_setup_step WHERE company_id = %s ORDER BY step_key',
+                [self.company.id],
+            )
+            return [row[0] for row in self.cr.fetchall()]
+
+        migration = load_migration()
+        migration.migrate(self.cr, '')
+        self.assertEqual(step_keys(), ['company', 'sector'])
+
+        migration.migrate(self.cr, '19.0.1.20.0')
+        self.assertEqual(step_keys(), ['company'])
+
+        migration.migrate(self.cr, '19.0.1.20.0')
+        self.assertEqual(step_keys(), ['company'])

@@ -56,7 +56,7 @@ const note = computed(() => {
           <SharedStatusBadge :tone="TONES[state]" :label="t(`setup.state.${state}`)" size="sm" data-testid="setup-step-state" />
         </div>
         <p class="mt-1 text-sm text-muted">{{ t(`setup.steps.${props.stepKey}.purpose`) }}</p>
-        <p v-if="note && props.outcome === null" class="mt-1 text-sm text-muted" data-testid="setup-step-note">{{ note }}</p>
+        <p v-if="note && props.outcome === null && !props.disabled" class="mt-1 text-sm text-muted" data-testid="setup-step-note">{{ note }}</p>
       </div>
     </div>
     <div class="flex flex-wrap items-center gap-2">
