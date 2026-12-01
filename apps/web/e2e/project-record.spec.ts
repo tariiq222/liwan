@@ -121,16 +121,30 @@ test.describe('a project record', () => {
       const filter = page.getByTestId('task-activity-filter')
       await expect(filter.getByRole('button', { name: 'الكل', exact: true })).toHaveAttribute('aria-pressed', 'true')
       const feed = activity.getByTestId('task-activity-feed')
+      const timelineResponse = (kind: 'comment' | 'tracking') => page.waitForResponse((response) => {
+        const url = new URL(response.url())
+        return url.pathname === '/api/v1/tasks/101/timeline' && url.searchParams.get('kind') === kind && response.ok()
+      })
+      await expect(feed.locator('li').first()).toBeVisible()
       const all = await feed.locator('li').count()
       expect(all).toBeGreaterThan(1)
-      await filter.getByRole('button', { name: 'التعليقات', exact: true }).click()
+      await Promise.all([
+        timelineResponse('comment'),
+        filter.getByRole('button', { name: 'التعليقات', exact: true }).click(),
+      ])
+      await expect(feed.locator('li').first()).toBeVisible()
       const comments = await feed.locator('li').count()
-      await filter.getByRole('button', { name: 'السجل', exact: true }).click()
+      await Promise.all([
+        timelineResponse('tracking'),
+        filter.getByRole('button', { name: 'السجل', exact: true }).click(),
+      ])
+      await expect(feed.locator('li').first()).toBeVisible()
       const log = await feed.locator('li').count()
       expect(comments).toBeGreaterThan(0)
       expect(log).toBeGreaterThan(0)
       expect(comments + log).toBe(all)
       await filter.getByRole('button', { name: 'الكل', exact: true }).click()
+      await expect(feed).toBeVisible()
       const composer = activity.getByPlaceholder(/^اكتب تعليقًا…/)
       await expect(composer).toBeVisible()
       const feedBox = (await feed.boundingBox())!
