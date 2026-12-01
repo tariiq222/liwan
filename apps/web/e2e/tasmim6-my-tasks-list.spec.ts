@@ -118,10 +118,15 @@ test.describe('Plan 6a: my tasks list', () => {
     test('C opens the new-task panel and / focuses the search', async ({ page }) => {
       await mockList(page, fixtureList)
       await open(page, '/my-tasks')
-      await page.getByRole('heading', { level: 1 }).click()
+      // `/my-tasks` forwards client-side to `/work?view=tasks` inside <Suspense>; while that resolves,
+      // `/projects` stays mounted with its own h1, search input and `c` create shortcut.
+      const heading = page.getByRole('heading', { level: 1, name: 'أعمالي' })
+      await expect(heading).toBeVisible()
+      await expect(page.getByTestId('my-tasks-new')).toBeVisible()
+      await heading.click()
       await page.keyboard.press('/')
       await expect(page.locator('[data-shortcut-search] input')).toBeFocused()
-      await page.getByRole('heading', { level: 1 }).click()
+      await heading.click()
       await page.keyboard.press('c')
       await expect(page).toHaveURL(/\/my-tasks\/new/)
     })

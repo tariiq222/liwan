@@ -18,8 +18,10 @@ cd apps/web && nohup env NODE_OPTIONS=--max-old-space-size=8192 \
   npx nuxt dev --port 43300 --host 127.0.0.1 > ../../.e2e/logs/shared-nuxt.log 2>&1 &
 ```
 
-`--host 127.0.0.1` is required: without it Nuxt 4.6 with @nuxt/cli 4.0.1 stops with
-`options.hostname.toLowerCase is not a function`. Ready when `http://localhost:43300/login` answers 200. Stop with
+`--host 127.0.0.1` keeps the Nuxt dev address fixed. The flag dates from Nuxt 4.6, where an unset
+`devServer.host` made @nuxt/cli 4.0.1 stop with `options.hostname.toLowerCase is not a function`; the
+installed Nuxt 4.7.0 and @nuxt/cli 4.1.0 take the host as a string only, so it no longer guards that
+failure ([docs/e2e.md](../../../../docs/e2e.md)). Ready when `http://localhost:43300/login` answers 200. Stop with
 `pkill -f "odoo-bin -c .e2e/odoo/odoo.conf"` and `pkill -f "nuxt dev --port 43300"`.
 
 Odoo shell (cron runner, tenant state, data fixtures):

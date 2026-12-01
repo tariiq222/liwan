@@ -74,7 +74,9 @@ export function createDevLaunch({ root = ROOT, env = process.env, args = [] } = 
   return {
     cwd,
     env: { ...env, ...profile, LIWAN_TENANCY_MODE: 'dedicated' },
-    // An explicit host: left unset, Nuxt resolves it to an empty object and `nuxt dev` fails on `hostname.toLowerCase`.
+    // `--host` keeps the dev address fixed. The flag dates from Nuxt 4.6, which resolved an unset `devServer.host`
+    // to an empty object and made @nuxt/cli 4.0.1 fail with `options.hostname.toLowerCase is not a function`;
+    // @nuxt/cli 4.1.0 takes the host as a string only, so it no longer guards that failure.
     args: [cli, 'dev', '--dotenv', profilePath, '--port', String(frontendPort), '--host', 'localhost', '--strictPort', '--no-takeover'],
     worktree,
   }

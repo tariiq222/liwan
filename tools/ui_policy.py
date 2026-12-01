@@ -205,7 +205,6 @@ REVIEWED_VERSIONS = {
     'vitest': '4.1.12',
     'zod': '^4.6.7',
     # Owner approval 2026-11-07 (Tariq, in chat), npm group bump PR #428: minor and patch updates only.
-    'nuxt': '^4.6.4',
     '@tailwindcss/vite': '^4.3.5',
     '@unovis/ts': '^1.8.1',
     '@unovis/vue': '^1.8.1',
@@ -213,13 +212,20 @@ REVIEWED_VERSIONS = {
     'tailwindcss': '^4.3.5',
     # Owner approval 2026-11-24 (Tariq, in chat), Dependabot PR #817: minor and patch updates only.
     '@playwright/test': '^1.65.1',
-    '@tanstack/vue-query': '^5.108.1',
-    '@tiptap/extension-link': '^3.34.0',
-    '@tiptap/starter-kit': '^3.34.0',
-    '@tiptap/vue-3': '^3.34.0',
-    'vue-router': '^5.5.1',
-    # Owner approval 2026-11-16 (Tariq, in chat), Dependabot PR #746: minor and patch updates only.
-    'vue': '^3.5.45',
+    # Owner approval 2026-12-01 (Tariq, in chat), Dependabot PR #954: minor and patch updates of the declared packages.
+    # The same resolve also lifts transitive majors of the parents that moved (nuxt 4.7, @nuxtjs/i18n 10.7, vite), which
+    # `npm ci` carries; no downgrade is in the tree.
+    # vue-router is pinned exact, not by range: nuxt 4.7 wants 5.5.1 while a caret range resolves a later 5.5.x, and two
+    # copies give two router injection keys, so every story rendering RouterLink failed in rtl-stories. An exact pin also
+    # needs a manual bump if a later nuxt raises its floor.
+    '@nuxtjs/i18n': '^10.7.0',
+    '@tanstack/vue-query': '^5.108.4',
+    '@tiptap/extension-link': '^3.35.0',
+    '@tiptap/starter-kit': '^3.35.0',
+    '@tiptap/vue-3': '^3.35.0',
+    'nuxt': '^4.7.0',
+    'vue': '^3.5.46',
+    'vue-router': '5.5.1',
 }
 
 
@@ -1567,8 +1573,8 @@ def check(current: dict[str, str], baseline: dict[str, str], head: dict[str, str
     # components, so it cannot become the second UI library this guard exists
     # to catch.
     allowed_source = dependencies(baseline) | REVIEWED_ERROR_REPORTING_SDKS | {
-        # The browser softphone (design 4.1): the SIP stack over WebSocket, MIT, pinned to 3.12.0, the version the
-        # local call gate proved. It renders nothing and is the only SIP implementation in the product.
+        # The browser softphone (design 4.1): the SIP stack over WebSocket, MIT, pinned in apps/web/package.json
+        # (the local call gate originally proved 3.12.0). It renders nothing and is the only SIP implementation in the product.
         'jssip',
         '@nuxt/ui', '@iconify-json/lucide', '@internationalized/date', '@nuxt/schema',
         # Internal schemas and server-only signing; no visual components or UI library.

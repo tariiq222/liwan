@@ -16,12 +16,13 @@ export function isTenantSuspendedError(error: unknown): boolean {
   return isLoggedOutError(e) && (e?.data?.code ?? e?.data?.data?.code) === 'tenant_suspended'
 }
 
-// A zod failure thrown inside `transform` reaches us wrapped: Nuxt's useAsyncData
-// catches the thrown ZodError and rewraps it with h3's `createError(error)`, which
-// produces an H3Error (statusCode: 500) that preserves the original as `.cause`.
+// A zod failure thrown inside `transform` reaches us wrapped: our transform rethrows
+// it with Nuxt's `createError(...)` (h3's, auto-imported), which produces an H3Error (statusCode: 502) that
+// preserves the original as `.cause`. Deliberate h3 errors survive Nuxt's SSR error
+// masking, while a bare ZodError would be replaced by a generic 500 with no `cause`.
 // So a schema error is never a bare ZodError in practice - it's an H3Error wrapper
 // around one. Detect both the wrapped and bare shapes without gating on statusCode,
-// since the wrapper's statusCode (500) does not distinguish it from other server errors.
+// since the wrapper's statusCode (502) does not distinguish it from other server errors.
 export function isSchemaError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false
   const e = error as { name?: string; cause?: unknown; data?: { name?: string } }
@@ -47,7 +48,13 @@ export function useMe(options: { immediate?: boolean } = {}) {
     retry: 0,
     dedupe: import.meta.server ? 'defer' : 'cancel',
     // 401 = not logged in: the request still errors, and `me` resolves to null below.
-    transform: (raw) => (raw ? MeSchema.parse(raw) : null),
+    transform: (raw) => {
+      try {
+        return raw ? MeSchema.parse(raw) : null
+      } catch (error) {
+        throw createError({ statusCode: 502, statusMessage: 'invalid_response', cause: error })
+      }
+    },
   })
   const { data, refresh, error } = request
   const me = computed(() => (error.value ? null : data.value ?? null))
