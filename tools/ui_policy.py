@@ -205,7 +205,6 @@ REVIEWED_VERSIONS = {
     'vitest': '4.1.12',
     'zod': '^4.6.7',
     # Owner approval 2026-11-07 (Tariq, in chat), npm group bump PR #428: minor and patch updates only.
-    'nuxt': '^4.6.4',
     '@tailwindcss/vite': '^4.3.5',
     '@unovis/ts': '^1.8.1',
     '@unovis/vue': '^1.8.1',
@@ -213,13 +212,17 @@ REVIEWED_VERSIONS = {
     'tailwindcss': '^4.3.5',
     # Owner approval 2026-11-24 (Tariq, in chat), Dependabot PR #817: minor and patch updates only.
     '@playwright/test': '^1.65.1',
-    '@tanstack/vue-query': '^5.108.1',
-    '@tiptap/extension-link': '^3.34.0',
-    '@tiptap/starter-kit': '^3.34.0',
-    '@tiptap/vue-3': '^3.34.0',
-    'vue-router': '^5.5.1',
-    # Owner approval 2026-11-16 (Tariq, in chat), Dependabot PR #746: minor and patch updates only.
-    'vue': '^3.5.45',
+    # Owner approval 2026-12-01 (Tariq, in chat), Dependabot PR #954: minor and patch updates only.
+    # vue-router is pinned exact: nuxt 4.7 requires 5.5.1, and a second copy (5.5.3) gave two router injection
+    # keys, so every story using RouterLink failed to render in rtl-stories.
+    '@nuxtjs/i18n': '^10.7.0',
+    '@tanstack/vue-query': '^5.108.4',
+    '@tiptap/extension-link': '^3.35.0',
+    '@tiptap/starter-kit': '^3.35.0',
+    '@tiptap/vue-3': '^3.35.0',
+    'nuxt': '^4.7.0',
+    'vue': '^3.5.46',
+    'vue-router': '5.5.1',
 }
 
 

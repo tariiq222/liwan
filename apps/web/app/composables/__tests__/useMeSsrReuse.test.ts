@@ -39,10 +39,10 @@ function runtime(server: boolean, transport: (url: string, options: any) => unkn
     static: { data: {} }, isHydrating: false, _asyncData: Vue.shallowReactive({}), _asyncDataPromises: {}, hook: hooks.hook, hooks,
   }
   const debounceTick = installed('dist/app/utils/debounce-tick.js', { queuePostFlushCb: Vue.queuePostFlushCb }, server, 'debounceTick')
-  const error = installed('dist/app/error.js', { createError$1: createError }, server, 'createError')
+  const errorModule = installed('dist/app/error.js', { createError$1: createError }, server, '({ createError, isUntrustedError })')
   const clientServerPrefetch = installed('dist/app/composables/server-prefetch.js', { getCurrentInstance: Vue.getCurrentInstance }, server, 'onServerPrefetch')
   const bindings = {
-    ...vueBindings, useNuxtApp: () => app, createError: error, debounceTick, onServerPrefetch$1: clientServerPrefetch,
+    ...vueBindings, useNuxtApp: () => app, createError: errorModule.createError, isUntrustedError: errorModule.isUntrustedError, debounceTick, onServerPrefetch$1: clientServerPrefetch,
     defineKeyedFunctionFactory: (descriptor: { factory: unknown }) => descriptor.factory,
     asyncDataDefaults: { deep: false }, granularCachedData: true, pendingWhenIdle: false, purgeCachedData: true,
     stripNeverHydratedData: false, tracingChannelNuxt: false, vapor: false,
@@ -59,7 +59,7 @@ function runtime(server: boolean, transport: (url: string, options: any) => unkn
 function subject(server: boolean) {
   let active!: ReturnType<typeof runtime>
   const useMe = evaluate(readFileSync(resolve(import.meta.dirname, '../useMe.ts'), 'utf8'), {
-    computed: Vue.computed, MeSchema,
+    computed: Vue.computed, MeSchema, createError,
     useRequestHeaders: () => server ? { cookie: active.cookie } : {},
     useNuxtData: (key: string) => active.useNuxtData(key),
     useNuxtApp: () => active.app,
