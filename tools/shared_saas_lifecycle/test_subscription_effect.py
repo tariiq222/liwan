@@ -8,7 +8,7 @@ import signal
 import sys
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -813,7 +813,7 @@ class TrialEndEffectTests(Base):
 
     def request(self, **over):
         return make_request(**{
-            'trial_ends_at': '2026-12-01T00:00:00Z',
+            'trial_ends_at': (datetime.now(timezone.utc) + timedelta(days=365)).strftime('%Y-%m-%dT%H:%M:%SZ'),
             'post_trial_features': {'users.limit': 3, 'storage.limit_mb': 20, 'branches.extra_limit': 0},
             'post_trial_modules': ['liwan_core', 'liwan_platform', 'liwan_api'],
             'post_trial_digest': 'd' * 64, **over,
