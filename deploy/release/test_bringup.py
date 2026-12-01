@@ -51,12 +51,15 @@ SHARED_TEXT = (f'LIWAN_CONTROL_CONFIG_DIR={SRV}/control/config\nLIWAN_CONTROL_PR
 CREDENTIAL_TEXT = f'LIWAN_GHCR_READ_USER=reader\nLIWAN_GHCR_READ_TOKEN={SECRET}\nLIWAN_GITHUB_READ_TOKEN={SECRET}\n'
 GIB = 1024 ** 3
 SS_HEADER = 'State Recv-Q Send-Q Local Address:Port Peer Address:Port'
+# The proxy image's busybox `netstat -ltn` (the stock Caddy image has no `ss`): the first column is the protocol.
+NETSTAT_HEADER = ('Active Internet connections (only servers)\n'
+                  'Proto Recv-Q Send-Q Local Address           Foreign Address         State')
+NETSTAT_80 = 'tcp        0      0 0.0.0.0:80              0.0.0.0:*               LISTEN'
+NETSTAT_443 = 'tcp        0      0 :::443                  :::*                    LISTEN'
 SYSTEMD = '/etc/systemd/system'
 STATE = '/var/lib/liwan-release/staging'
 # The owner pool's directory under the pool root (`pools.PoolPaths`): the state files of the release live here.
 POOL_ROOT, POOL_STATE = f'{STATE}/pools', f'{STATE}/pools/default/state'
-# The fake's scratch directory: a capability probe writes here and nothing it writes is kept or reused.
-SCRATCH = '/scratch/docker-config'
 # The five rules of A3.6, as the arguments after the chain name.
 FIREWALL_RULES = [
     ['DOCKER-USER', '-i', 'liwan-dbhost', '-m', 'conntrack', '--ctstate', 'NEW', '-j', 'DROP'],
@@ -106,6 +109,9 @@ class FakeHost:
         self.overrides: list = []  # (predicate(argv), (code, output)) answered before everything else
         self.disk: dict[str, tuple[int, int]] = {}
         self.memory = (12 * GIB, 4 * GIB)
+        # The ids `groupadd`/`useradd` hand out, in the order they run: uid and gid are separate spaces.
+        self.next_uid, self.next_gid = 990, 990
+        self.scratches: list[str] = []  # the real directories a check was handed, in order
         # A host whose openssl can make and use an Ed25519 key; an empty host is the one that may lack it.
         self.openssl_ed25519 = False
 
@@ -159,6 +165,12 @@ class FakeHost:
     def user(self, name):
         return self.users.get(name)
 
+    def users_with_primary_groups(self):
+        return [(name, user[1]) for name, user in self.users.items()]
+
+    def all_groups(self):
+        return [(group[0], list(group[1])) for group in self.groups.values()]
+
     def group(self, name):
         found = self.groups.get(name)
         return None if found is None else (found[0], list(found[1]))
@@ -169,13 +181,17 @@ class FakeHost:
     def meminfo(self):
         return self.memory
 
+    def hand_out(self, space: str) -> int:
+        handed = getattr(self, space)
+        setattr(self, space, handed + 1)
+        return handed
+
     @contextlib.contextmanager
     def scratch_dir(self):
-        try:
-            yield SCRATCH
-        finally:
-            for key in [k for k in self.files if k.startswith(f'{SCRATCH}/')]:
-                del self.files[key]
+        """A real private directory, as the host's is: the openssl probe writes a key there and the proof check reads it."""
+        with tempfile.TemporaryDirectory(prefix='liwan-bringup-') as path:
+            self.scratches.append(path)
+            yield path
 
     # --- changes
     def make_dir(self, path, mode, uid, gid):
@@ -208,13 +224,24 @@ class FakeHost:
             if matches(argv):
                 return result
         command = argv[0]
-        if command == 'useradd':
+        if command == 'groupadd':
+            self.mutations.append('groupadd')
+            self.groups[argv[-1]] = [self.hand_out('next_gid'), []]
+        elif command == 'useradd':
             self.mutations.append('useradd')
-            self.users[argv[-1]] = (990, 990)
-            self.groups[argv[-1]] = [990, []]
+            if '--gid' in argv:
+                primary = self.groups[argv[argv.index('--gid') + 1]][0]
+            else:
+                self.groups[argv[-1]] = [self.hand_out('next_gid'), []]
+                primary = self.groups[argv[-1]][0]
+            self.users[argv[-1]] = (self.hand_out('next_uid'), primary)
         elif command == 'usermod':
             self.mutations.append('usermod')
-            self.groups[argv[2]][1].append(argv[3])
+            if argv[1] == '-g':
+                uid = self.users[argv[3]][0]
+                self.users[argv[3]] = (uid, self.groups[argv[2]][0])
+            else:
+                self.groups[argv[2]][1].append(argv[3])
         elif command == 'gpasswd':
             self.mutations.append('gpasswd')
             self.groups[argv[3]][1].remove(argv[2])
@@ -287,23 +314,31 @@ class FakeHost:
             body = entry.text.replace('\r\n', '\n').strip()
             content = 'der:' + (body if body.startswith('pub:') else 'pub:' + body)
         elif 'pkey' in argv and '-pubout' in argv:
-            if entry is None and not source.startswith(SCRATCH):
+            if entry is None:
                 return 1, 'Unable to load key\n'
-            content = f'pub:{entry.text}' if entry is not None else 'pub:probe'
+            content = f'pub:{entry.text}'
         else:
-            content = 'openssl-sig'
+            # The release reads a signature back as base64 (`proof.verify`), so the made one is base64 too.
+            content = 'b3BlbnNzbC1zaWc='
         if out:
-            if out.startswith(SCRATCH):
-                self.files[out] = regular(0o644, text=content)
-            else:
-                self.write_new(out, content, 0o644)
+            self.record_output(out, content)
         return 0, ''
+
+    def record_output(self, path, text):
+        """An openssl `-out` file: known to the fake, and written for real when its directory exists.
+
+        The scratch directory is a real one, as on the host, and `proof` keeps its own temporary directories: a check that
+        re-reads what openssl wrote finds the bytes there. A path the fake alone knows never reaches the disk.
+        """
+        self.files[path] = regular(0o644, text=text)
+        if Path(path).parent.is_dir():
+            Path(path).write_text(text, encoding='utf-8')
 
 
 def seeded_host(euid: int = 0) -> FakeHost:
     """A host that a human prepared up to the hand-written files; everything the tool may create is still missing."""
     host = FakeHost(euid)
-    host.groups['docker'] = [999, ['ubuntu']]
+    host.groups['docker'] = [999, []]
     host.files['/etc/liwan-release'] = directory(0o700)
     host.files[CONFIG] = regular(0o600, text=CONFIG_TEXT)
     host.files[f'{SRV}/shared.env'] = regular(0o600, text=SHARED_TEXT)
@@ -340,7 +375,7 @@ class BringupTest(unittest.TestCase):
 
     def test_apply_on_empty_host_creates_what_it_may_and_reports_the_rest(self):
         host = FakeHost()
-        host.groups['docker'] = [999, ['ubuntu']]
+        host.groups['docker'] = [999, []]
         code, lines = run(host, '--apply')
         found = statuses(lines)
         self.assertEqual(1, code)
@@ -348,7 +383,7 @@ class BringupTest(unittest.TestCase):
             self.assertEqual('created', found[name], name)
         for name in ('release-config', 'directories', 'current-checkout', 'read-credential-file'):
             self.assertEqual('MISSING', found[name], name)
-        self.assertEqual(['liwan-worker'], host.groups['docker'][1])
+        self.assertEqual(['liwan-effect'], host.groups['docker'][1])
 
     def test_second_apply_changes_nothing(self):
         host = seeded_host()
@@ -833,16 +868,179 @@ class SafetyTest(unittest.TestCase):
                 self.assertEqual(('MISSING', 'MISSING'), (found['read-credential-file'], found['read-credential-access']))
                 self.assertFalse([call for call in host.calls if 'ls-remote' in call or 'login' in call])
 
-    def test_extra_docker_group_members_are_reported_and_only_the_image_user_is_removed(self):
+    def test_the_worker_must_leave_docker_and_the_effect_account_is_its_only_member(self):
+        """A3.1: the worker runs without docker, `liwan-effect` runs the effects with it, and no other account joins."""
         host = seeded_host()
         host.users['liwan-worker'] = (990, 990)
+        host.users['liwan-effect'] = (991, 990)
         host.groups['docker'] = [999, ['liwan-worker', 'ubuntu', 'bob']]
         _, lines = run(host)
-        self.assertIn('also lists ubuntu, bob', line_of(lines, 'worker-user'))
+        line = line_of(lines, 'worker-user')
+        self.assertTrue(line.startswith('MISSING'), line)
+        self.assertIn('liwan-worker is in group docker', line)
+        self.assertIn('liwan-effect is not in group docker', line)
+        self.assertIn('also has members bob, ubuntu', line)
         _, lines = run(host, '--apply')
-        self.assertTrue(line_of(lines, 'worker-user').startswith('MISSING'))
-        self.assertIn('also lists bob', line_of(lines, 'worker-user'))
-        self.assertEqual(['liwan-worker', 'bob'], host.groups['docker'][1])
+        line = line_of(lines, 'worker-user')
+        self.assertIn('also has members bob, ubuntu', line)  # foreign members are the operator's to remove
+        self.assertNotIn('liwan-worker is in group docker', line)
+        self.assertNotIn('liwan-effect is not in group docker', line)
+        self.assertEqual(['ubuntu', 'bob', 'liwan-effect'], host.groups['docker'][1])
+        self.assertEqual({(990, 990), (991, 990)}, set(host.users.values()))  # no account was deleted
+        self.assertNotIn('userdel', [call[0] for call in host.calls])
+
+    def test_duplicate_docker_gid_group_members_are_reported(self):
+        host = seeded_host()
+        host.users['liwan-worker'], host.groups['liwan-worker'] = (990, 990), [990, []]
+        host.users['liwan-effect'] = (991, 990)
+        host.users['ci-runner'] = (992, 992)
+        host.groups['docker'] = [999, ['liwan-effect']]
+        host.groups['docker-alias'] = [999, ['ci-runner', 'liwan-worker']]
+        for args in ((), ('--apply',)):
+            line = line_of(run(host, *args)[1], 'worker-user')
+            self.assertTrue(line.startswith('MISSING'), line)
+            self.assertIn('ci-runner', line)
+            self.assertIn('liwan-worker is in group docker', line)
+        self.assertEqual(['ci-runner', 'liwan-worker'], host.groups['docker-alias'][1])
+        self.assertFalse([call for call in host.calls if 'ci-runner' in call])
+
+    def test_foreign_primary_docker_members_are_reported_and_never_modified(self):
+        host = seeded_host()
+        host.users['liwan-worker'], host.groups['liwan-worker'] = (990, 990), [990, []]
+        host.users['liwan-effect'] = (991, 990)
+        host.users['ci-runner'] = (992, 999)
+        host.users['daemon'] = (993, 999)
+        host.groups['docker'] = [999, ['liwan-effect', 'listed']]
+        for args in ((), ('--apply',)):
+            line = line_of(run(host, *args)[1], 'worker-user')
+            self.assertTrue(line.startswith('MISSING'), line)
+            for name in ('ci-runner', 'daemon', 'listed'):
+                self.assertIn(name, line)
+        self.assertEqual((992, 999), host.users['ci-runner'])
+        self.assertFalse([call for call in host.calls if call[0] in ('usermod', 'userdel', 'gpasswd')
+                          and any(name in call for name in ('ci-runner', 'daemon', 'listed'))])
+
+    def test_the_effect_account_primary_group_must_be_the_worker_group(self):
+        """A3.1: an existing `liwan-effect` whose primary group is its own cannot read the 0640 root:liwan-worker config."""
+        host = seeded_host()
+        host.users['liwan-worker'], host.groups['liwan-worker'] = (990, 990), [990, []]
+        host.users['liwan-effect'] = (991, 991)  # a primary group of its own, not liwan-worker
+        host.groups['docker'] = [999, ['liwan-effect']]
+        line = line_of(run(host)[1], 'worker-user')
+        self.assertTrue(line.startswith('MISSING'), line)
+        self.assertIn('liwan-effect primary group is not liwan-worker', line)
+        code, lines = run(host, '--apply')
+        self.assertEqual(0, code, lines)
+        self.assertIn(['usermod', '-g', 'liwan-worker', 'liwan-effect'], host.calls)
+        self.assertEqual((991, 990), host.users['liwan-effect'])
+        self.assertEqual('created', statuses(lines)['worker-user'])
+        # A second apply has nothing left to correct.
+        host.mutations.clear()
+        code, lines = run(host, '--apply')
+        self.assertEqual(0, code, lines)
+        self.assertEqual('ok', statuses(lines)['worker-user'])
+        self.assertEqual([], host.mutations)
+
+    def test_the_pre_cutover_state_of_one_docker_member_is_no_longer_accepted(self):
+        """The state A3.1 asks for until 2026-11-25 (`liwan-worker` the only `docker` member) was the wrong way round."""
+        host = seeded_host()
+        host.users['liwan-worker'] = (990, 990)
+        host.groups['docker'] = [999, ['liwan-worker']]
+        line = line_of(run(host)[1], 'worker-user')
+        self.assertTrue(line.startswith('MISSING'), line)
+        self.assertIn('liwan-effect does not exist', line)
+        self.assertIn('liwan-worker is in group docker', line)
+
+    def test_the_worker_primary_group_docker_is_reported_even_when_unlisted(self):
+        """A3.1: a `docker` primary gid grants docker access as much as a member-list entry, and `--apply` moves it."""
+        host = seeded_host()
+        host.users['liwan-worker'], host.groups['liwan-worker'] = (990, 999), [990, []]  # 999 is docker's gid
+        host.users['liwan-effect'] = (991, 990)
+        host.groups['docker'] = [999, ['liwan-effect']]
+        line = line_of(run(host)[1], 'worker-user')
+        self.assertTrue(line.startswith('MISSING'), line)
+        self.assertIn('liwan-worker is in group docker', line)
+        _, lines = run(host, '--apply')
+        self.assertEqual('created', statuses(lines)['worker-user'])
+        self.assertIn(['usermod', '-g', 'liwan-worker', 'liwan-worker'], host.calls)
+        self.assertEqual((990, 990), host.users['liwan-worker'])
+        # A second apply has nothing left to correct.
+        host.mutations.clear()
+        code, lines = run(host, '--apply')
+        self.assertEqual((0, 'ok', []), (code, statuses(lines)['worker-user'], host.mutations))
+
+    def test_a_missing_worker_group_fails_closed_and_apply_creates_it(self):
+        """A3.1: the `liwan-worker` group is what the effect account's primary gid and the host's gid must name."""
+        host = seeded_host()
+        host.users['liwan-worker'] = (990, 999)  # primary gid is docker's; no `liwan-worker` group exists
+        host.users['liwan-effect'] = (991, 999)
+        host.groups['docker'] = [999, ['liwan-effect']]
+        line = line_of(run(host)[1], 'worker-user')
+        self.assertTrue(line.startswith('MISSING'), line)
+        self.assertIn('group liwan-worker does not exist', line)
+        self.assertIn('liwan-worker is in group docker', line)
+        _, lines = run(host, '--apply')
+        self.assertEqual('created', statuses(lines)['worker-user'])
+        self.assertIn(['groupadd', '--system', 'liwan-worker'], host.calls)
+        worker_gid = host.groups['liwan-worker'][0]
+        self.assertEqual((worker_gid, worker_gid), (host.users['liwan-worker'][1], host.users['liwan-effect'][1]))
+        host.mutations.clear()
+        code, lines = run(host, '--apply')
+        self.assertEqual((0, 'ok', []), (code, statuses(lines)['worker-user'], host.mutations))
+
+    def test_the_effect_primary_group_docker_is_reported_as_the_primary_group(self):
+        """A3.1: a `docker` primary gid is membership (`id -Gn`), and `--apply` gives the effect its worker group."""
+        host = seeded_host()
+        host.users['liwan-worker'], host.groups['liwan-worker'] = (990, 990), [990, []]
+        host.users['liwan-effect'] = (991, 999)  # docker as the primary group, absent from the member list
+        host.groups['docker'] = [999, []]
+        line = line_of(run(host)[1], 'worker-user')
+        self.assertTrue(line.startswith('MISSING'), line)
+        self.assertIn('liwan-effect primary group is not liwan-worker', line)
+        self.assertNotIn('liwan-effect is not in group docker', line)
+        _, lines = run(host, '--apply')
+        self.assertEqual('created', statuses(lines)['worker-user'])
+        self.assertIn(['usermod', '-g', 'liwan-worker', 'liwan-effect'], host.calls)
+        self.assertIn(['usermod', '-aG', 'docker', 'liwan-effect'], host.calls)
+        self.assertEqual((991, 990), host.users['liwan-effect'])
+        self.assertEqual(['liwan-effect'], host.groups['docker'][1])
+        host.mutations.clear()
+        code, lines = run(host, '--apply')
+        self.assertEqual((0, 'ok', []), (code, statuses(lines)['worker-user'], host.mutations))
+
+    def test_the_correct_a3_1_state_passes(self):
+        """A3.1: the worker without docker, the effect with `liwan-worker` as its primary group and docker only."""
+        host = seeded_host()
+        host.users['liwan-worker'], host.groups['liwan-worker'] = (990, 990), [990, ['liwan-effect']]
+        host.users['liwan-effect'] = (991, 990)
+        host.groups['docker'] = [999, ['liwan-effect']]
+        self.assertEqual('ok', statuses(run(host)[1])['worker-user'])
+
+    def test_apply_never_deletes_an_account_or_a_group(self):
+        """A3.1: correcting the boundary leaves every account and group on the host, foreign ones included."""
+        host = seeded_host()
+        host.users['liwan-worker'], host.groups['liwan-worker'] = (990, 999), [990, []]
+        host.users['liwan-effect'], host.users['bob'] = (991, 999), (1000, 1000)
+        host.groups['bob'] = [1000, []]
+        host.groups['docker'] = [999, []]
+        _, lines = run(host, '--apply')
+        self.assertEqual('created', statuses(lines)['worker-user'])
+        self.assertEqual({'bob', 'liwan-effect', 'liwan-worker'}, set(host.users))
+        self.assertTrue({'root', 'docker', 'liwan-worker', 'bob'} <= set(host.groups))
+        self.assertEqual([], [call for call in host.calls if call[0] in ('userdel', 'groupdel')])
+
+    def test_apply_creates_the_effect_boundary_on_a_bare_host(self):
+        host = FakeHost()
+        host.groups['docker'] = [999, ['ubuntu']]
+        run(host, '--apply')
+        self.assertIn(['groupadd', '--system', 'liwan-worker'], host.calls)
+        self.assertIn(['useradd', '--system', '--create-home', '--home-dir', '/var/lib/liwan-worker', '--shell',
+                       '/usr/sbin/nologin', '--gid', 'liwan-worker', 'liwan-worker'], host.calls)
+        self.assertIn(['useradd', '--system', '--no-create-home', '--shell', '/usr/sbin/nologin', '--gid', 'liwan-worker',
+                       'liwan-effect'], host.calls)
+        self.assertNotIn(['gpasswd', '-d', 'ubuntu', 'docker'], host.calls)
+        self.assertIn(['usermod', '-aG', 'docker', 'liwan-effect'], host.calls)
+        self.assertEqual(['ubuntu', 'liwan-effect'], host.groups['docker'][1])
 
 
 class ThresholdTest(unittest.TestCase):
@@ -892,12 +1090,12 @@ class CredentialProbeTest(unittest.TestCase):
         run(host)
         image = f'ghcr.io/tariiq222/liwan-release:{TAG_COMMIT}'
         inspect = host.calls.index(['docker', 'manifest', 'inspect', image])
-        self.assertEqual('/scratch/docker-config', host.envs[inspect]['DOCKER_CONFIG'])
+        self.assertEqual(host.scratches[-1], host.envs[inspect]['DOCKER_CONFIG'])
         self.assertEqual([], [call for call in host.calls if 'pull' in call or 'rmi' in call])
         self.assertEqual([], [call for call in host.calls if SECRET in ' '.join(call)])
         login = host.calls.index(['docker', 'login', 'ghcr.io', '--username', 'reader', '--password-stdin'])
         self.assertEqual(SECRET + '\n', host.stdins[login])
-        self.assertEqual('/scratch/docker-config', host.envs[login]['DOCKER_CONFIG'])
+        self.assertEqual(host.scratches[-1], host.envs[login]['DOCKER_CONFIG'])
 
     def test_a_registry_refusal_is_reported(self):
         for command, text in (('login', 'cannot log in'), ('manifest', 'either the release document of')):
@@ -992,18 +1190,29 @@ class PostRunTest(unittest.TestCase):
         host.files[f'{SRV}/shared.env'] = regular(0o600, text=SHARED_TEXT + extra)
         return host
 
-    def restore(self, host, wget, ss=(0, f'{SS_HEADER}\nLISTEN 0 4096 0.0.0.0:80 0.0.0.0:*\n')):
-        host.overrides = [(lambda argv: 'wget' in argv, wget), (lambda argv: 'ss' in argv, ss)]
+    def restore(self, host, wget, netstat=(0, f'{NETSTAT_HEADER}\n{NETSTAT_80}\n')):
+        host.overrides = [(lambda argv: 'wget' in argv, wget), (lambda argv: 'netstat' in argv, netstat)]
         return statuses(run(host, '--post-run')[1])['post-run-restore-route']
 
     def test_restore_route_needs_a_404_status_line_and_no_443_listener(self):
+        """A8.4a: the proxy image has no `ss`, so the listener list comes from busybox `netstat -ltn`."""
         host = self.post_host('LIWAN_RESTORE_DOMAIN=staging.liwanos.com\n')
         self.assertEqual('ok', self.restore(host, (8, '  HTTP/1.1 404 Not Found\n  Content-Length: 12\n')))
         self.assertEqual('MISSING', self.restore(host, (0, '  HTTP/1.1 200 OK\n  Content-Length: 1404\n  X: y\n')))
         self.assertEqual('MISSING', self.restore(host, (0, 'Content-Length: 1404\n')))
         ok_status = (8, '  HTTP/1.1 404 Not Found\n')
-        self.assertEqual('MISSING', self.restore(host, ok_status, (0, f'{SS_HEADER}\nLISTEN 0 4096 *:443 *:*\n')))
+        self.assertEqual('MISSING', self.restore(host, ok_status, (0, f'{NETSTAT_HEADER}\n{NETSTAT_443}\n')))
         self.assertEqual('MISSING', self.restore(host, ok_status, (1, '')))
+        self.assertIn(['docker', 'exec', 'liwan-shared-staging-proxy-1', 'netstat', '-ltn'], host.calls)
+        self.assertEqual([], [call for call in host.calls if call[:2] == ['docker', 'exec'] and 'ss' in call])
+
+    def test_listeners_reads_the_busybox_netstat_rows_and_the_ss_ones(self):
+        busybox = [('0.0.0.0', '80'), ('::', '443'), ('127.0.0.1', '18080')]  # busybox prints `:::443`
+        output = (f'{NETSTAT_HEADER}\n{NETSTAT_80}\n{NETSTAT_443}\n'
+                  'tcp        0      0 127.0.0.1:18080         0.0.0.0:*               LISTEN\n'
+                  'udp        0      0 0.0.0.0:53              0.0.0.0:*\n')
+        self.assertEqual(busybox, bringup.listeners(output))
+        self.assertEqual(busybox[2:], bringup.listeners(f'{SS_HEADER}\nLISTEN 0 4096 127.0.0.1:18080 0.0.0.0:*\n'))
 
     def served(self, host, **record):
         host.files[f'{STATE}/served.json'] = regular(0o600, text=json.dumps({'commit': COMMIT, **record}))
@@ -1347,9 +1556,38 @@ class ReleaseProofTest(unittest.TestCase):
         _, lines = run(host)
         self.assertEqual('ok', statuses(lines)['release-proof-openssl'])
         probe = [call for call in host.calls if call[:2] == ['openssl', 'genpkey']][0]
-        self.assertTrue(probe[probe.index('-out') + 1].startswith(f'{SCRATCH}/'))
+        probe_out = probe[probe.index('-out') + 1]
+        self.assertTrue(any(probe_out.startswith(f'{path}/') for path in host.scratches), probe_out)
         self.assertTrue(any(call[:2] == ['openssl', 'pkeyutl'] for call in host.calls))
-        self.assertNotIn(f'{SCRATCH}/probe', '\n'.join(lines))
+        # The probe leaves nothing behind and never prints a path it used.
+        self.assertEqual([], [path for path in host.scratches if os.path.exists(path)])
+        self.assertNotIn(probe_out, '\n'.join(lines))
+
+    def test_the_openssl_probe_passes_whatever_the_caller_umask_is(self):
+        """A4.7a: the probe key files get the mode the proof check accepts, so a host umask of 0002 cannot make it MISSING."""
+        for umask in (0o002, 0o022):
+            with self.subTest(umask=oct(umask)):
+                previous = os.umask(umask)
+                try:
+                    host = seeded_host()
+                    _, lines = run(host)
+                finally:
+                    os.umask(previous)
+                self.assertEqual('ok', statuses(lines)['release-proof-openssl'])
+                scratch = host.scratches[-1]
+                self.assertEqual([], [line for line in lines if scratch in line])
+
+    def test_the_openssl_probe_signs_a_message_file_exactly_as_the_release_does(self):
+        """A4.7a: `pkeyutl -rawin` cannot size a pipe, so a probe that fed the message on stdin was MISSING on a host
+        whose real signing worked; the probe now makes the release's own calls through proof.py."""
+        host = seeded_host()
+        run(host)
+        pkeyutl = [call for call in host.calls if call[:2] == ['openssl', 'pkeyutl']]
+        self.assertEqual(2, len(pkeyutl), pkeyutl)
+        for call in pkeyutl:
+            self.assertIn('-rawin', call)
+            self.assertIn('-in', call)  # a seekable file: `-rawin` reads the message from it
+            self.assertIsNone(host.stdins[host.calls.index(call)])
 
     def test_apply_makes_the_directory_and_the_key_pair_once(self):
         host = seeded_host()

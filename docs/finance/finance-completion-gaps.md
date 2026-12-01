@@ -97,8 +97,8 @@ Not yet in the cycle: depreciation, returns of a purchase, a second company, the
 
 ## Screens (2026-10-21)
 
-The LiwanOS screens for the functions above. Evidence for all of them is type checking, unit tests of the models and source guards of the
-templates; none was opened in a browser (no Chromium in the session), so they are **not visually verified**.
+The LiwanOS screens for the functions above. Evidence for all of them is type checking, unit tests of the models and the page-template rules of
+`tools/ui_policy.py` (`PAGE_TEMPLATES`); none was opened in a browser (no Chromium in the session), so they are **not visually verified**.
 
 | Area | Screen | Status |
 | --- | --- | --- |

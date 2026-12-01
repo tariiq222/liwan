@@ -47,8 +47,13 @@ export async function referenceCount(client: Pool | PoolClient, id: string): Pro
   const r = await client.query('SELECT count(*)::int AS n FROM revision_references WHERE revision_id=$1', [id])
   return r.rows[0].n
 }
+/** Resolve the immutable parent ID without locking revision rows, then lock the parent. */
+export async function lockRevisionParent(client: PoolClient, kind: Kind, revisionId: string) {
+  const r = await client.query(`SELECT id FROM ${kind.parent}
+    WHERE id=(SELECT ${kind.parentCol} FROM ${kind.table} WHERE id=$1) FOR UPDATE`, [revisionId])
+  if (!r.rowCount) throw new CommercialHttpError(`${kind.label}_missing`, 404)
+}
 export async function nextVersion(client: PoolClient, kind: Kind, parentId: string): Promise<number> {
-  await client.query(`SELECT id FROM ${kind.parent} WHERE id=$1 FOR UPDATE`, [parentId])
   const n = await client.query(`UPDATE ${kind.parent} SET next_version=next_version+1 WHERE id=$1 RETURNING next_version-1 AS version`, [parentId])
   return n.rows[0].version
 }

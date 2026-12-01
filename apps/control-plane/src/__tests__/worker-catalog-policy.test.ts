@@ -72,15 +72,18 @@ async function published(name: string) {
 }
 
 describe('worker catalog policy wire', () => {
-  it.each([
-    ['platform_v2.json', { 'branches.extra_limit': 0 }],
-    ['platform.json', { 'users.limit': null, 'storage.limit_mb': null }],
-  ])('keeps the trusted %s catalog intact through create policy derivation', async (source, expected) => {
+  it('keeps the trusted v5 catalog intact through create policy derivation', async () => {
     const calls: OperatorInvocation[] = []
     const cfg = await config(async invocation => { calls.push(invocation); return { code: 0, receipt: receipt(invocation) } })
-    const c = claim(source)
-    await executeClaimed(pool(c, await published(source)), c, cfg)
-    expect(calls[0].policyBytes && JSON.parse(calls[0].policyBytes.toString())).toMatchObject({ features: expect.objectContaining(expected) })
-    expect(calls[0].policyBytes && JSON.parse(calls[0].policyBytes.toString()).modules).toEqual(['liwan_core', 'liwan_platform', 'liwan_api'])
+    const c = claim('platform_v5.json')
+    await executeClaimed(pool(c, await published('platform_v5.json')), c, cfg)
+    expect(calls[0].policyBytes && JSON.parse(calls[0].policyBytes.toString())).toMatchObject({
+      features: expect.objectContaining({ 'users.limit': null, 'storage.limit_mb': null, 'branches.extra_limit': 0, 'tasks.enabled': true, 'crm.enabled': false }),
+    })
+    expect(calls[0].policyBytes && JSON.parse(calls[0].policyBytes.toString()).modules).toEqual([
+      'liwan_core', 'liwan_platform', 'liwan_api', 'liwan_documents', 'liwan_operations',
+      'liwan_ai', 'liwan_chat', 'liwan_integrations_sa', 'liwan_meetings', 'liwan_payments', 'liwan_tasks',
+      'liwan_crm', 'liwan_inbox', 'liwan_pmo', 'liwan_hr', 'liwan_finance', 'liwan_appointments', 'liwan_sales', 'liwan_helpdesk', 'liwan_telephony',
+    ])
   })
 })

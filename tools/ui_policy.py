@@ -922,9 +922,10 @@ CONTRACT_TEMPLATES: tuple[str, ...] = tuple(component_file('shared/' + name + '.
 
 
 def template_errors(current: dict[str, str]) -> list[str]:
+    # DESIGN.md: no *Badge.vue but the shared one, wherever the file sits (a page or a composable folder too).
     errors = [path + ': one StatusBadge (shared/data/StatusBadge.vue) with an application tone map; no per-app badge'
               for path in sorted(current)
-              if path.startswith(COMPONENT_ROOTS) and BADGE_FILE.search(path) and path not in BADGE_ALLOWED]
+              if path.startswith(APP_SOURCES) and path.endswith('.vue') and BADGE_FILE.search(path) and path not in BADGE_ALLOWED]
     errors.extend(path + ': FilterCard is folded into FilterBar' for path in FILTER_CARD_FILES if path in current)
     errors.extend(path + ': FilterCard is folded into FilterBar; use SharedFilterBar'
                   for path, source in sorted(current.items())
@@ -933,6 +934,540 @@ def template_errors(current: dict[str, str]) -> list[str]:
         listed = set(STORYBOOK_COMPONENTS)
         errors.extend(path + ': contract template must be listed in STORYBOOK_COMPONENTS'
                       for path in CONTRACT_TEMPLATES if path not in listed)
+    return errors
+
+
+# Every page, its components and its composables stay on the shared templates they were built on. The rows moved here
+# from the vitest "source guard" files under apps/web/app/pages/**/__tests__/, which keep only their behaviour tests.
+# A row is (target, must contain, must not contain). A target is a path under apps/web/app/, a folder when it ends
+# with /, several of either, or (path, regex) for the part of the file the regex first matches; a file without that
+# part fails the row. A pattern is a literal or a regex; a comment is not an occurrence. The *Badge.vue file-name
+# check of the old finance loops is the rule in template_errors.
+PHYSICAL_EDGE = re.compile(r'\b(?:ml|mr|pl|pr|left|right)-\d')
+HAND_MADE_RADIUS = re.compile(r'rounded-(md|lg|xl|\[)')
+# Hand-made parts a source leaves to the shared templates; each folder forbids the set its rows name.
+OWN_TABLE = (re.compile(r'<UTable\b'), re.compile(r'<USkeleton\b'), re.compile(r'v-html'))
+RAW_TABLE = (re.compile(r'<UTable\b|<USkeleton\b|<table\b|<UModal\b|v-html'),)
+SCOPED_STYLE = (re.compile(r'<style\b'),)
+PHONE_HIDE = (re.compile(r'md:hidden'),)
+NATIVE_CONFIRM = (re.compile(r'confirm\('),)
+HAND_EDGES = (PHYSICAL_EDGE, HAND_MADE_RADIUS)
+NO_DELETE = re.compile(r"method: 'DELETE'")
+# A settings page shows no KPI strip.
+NO_KPI_STRIP = re.compile(r'SharedKpiStrip|kpiToggle')
+REPORT_PARTS = RAW_TABLE + SCOPED_STYLE + HAND_EDGES
+RECORD_PARTS = REPORT_PARTS + NATIVE_CONFIRM
+BANK_PARTS = OWN_TABLE + SCOPED_STYLE + HAND_EDGES
+LIST_PARTS = BANK_PARTS + PHONE_HIDE
+GOVERNANCE_PARTS = LIST_PARTS + NATIVE_CONFIRM
+PARTNER_PARTS = OWN_TABLE + PHONE_HIDE + HAND_EDGES
+HR_LIST_PARTS = OWN_TABLE + PHONE_HIDE
+HAND_MADE_CARD = re.compile(r'rounded-lg ring ring-default bg-default overflow-hidden')
+CARD_CLASS = re.compile(r'<UCard[^>]*rounded-lg ring ring-default bg-default overflow-hidden')
+KPI_TOGGLE_PROP = re.compile(r'<SharedListPage[^>]*\bkpi-toggle\b')
+OLD_TASK_TABS = re.compile(r'<UTabs\s+:model-value="activeTab"')
+DIALOG_TAG = re.compile(r'</?(?:Dialog|AlertDialog|Sheet|Drawer|UModal)\b')
+# The parts of a file some rows are about: the line that defines a DataTable column, the opening tag of a notice
+# alert, the meeting aside slot and create button, and the remembered-device hop of the sign-in page (through the
+# end of that function). A file without the part fails its row.
+CALENDAR_CREATE_BUTTON = re.compile(r'<UButton[^>]*data-testid="meeting-calendar-new"[^>]*/>')
+ASIDE_SLOT = re.compile(r'<template[^>]*#aside>[\s\S]*?</template>')
+REMEMBERED_DEVICE_HOP = re.compile(r'async function rememberedDevice(?:(?!\n}\n)[\s\S])*\n}\n')
+SETTINGS_CARD = r'<SharedSettingsCard (?:v-if="[^"]+" )?id="project-[a-z]+"'
+
+
+def column_line(key: str) -> re.Pattern:
+    """The line that defines a DataTable column with this accessor or id."""
+    return re.compile(r"^[^\n]*(?:accessorKey|id): '" + re.escape(key) + r"'[^\n]*$", re.M)
+
+
+def notice_alert(test_id: str) -> re.Pattern:
+    """The opening tag of the alert with this test id, self-closing or with children.
+
+    A quoted attribute value is stepped over whole, so a `>` inside one does not end the tag.
+    """
+    attributes = r'''(?:"[^"]*"|'[^']*'|[^>'"])*?'''
+    return re.compile(r'<UAlert' + attributes + 'data-testid="' + re.escape(test_id) + r'"' + attributes + '>')
+
+
+def before(anchor: str, following: str) -> re.Pattern:
+    """The first `anchor` precedes the first `following`; both are regexes.
+
+    The scan may not cross a `following`, so one that comes later does not excuse one that comes first.
+    """
+    scan = r'(?:(?!' + following + r')[\s\S])*?'
+    return re.compile(r'\A' + scan + anchor + scan + following)
+
+
+def notice_first(test_id: str) -> re.Pattern:
+    """The notice alert opens before the first report table."""
+    return before(notice_alert(test_id).pattern, r'<SharedDataTable')
+
+
+# The Zakat disclaimer sits above its result lines; the preset chips sit above the list card.
+DISCLAIMER_ABOVE_RESULTS = before(r'<UAlert', r'<MisLinesTable')
+CHIPS_ABOVE_LIST_CARD = before(r'<ProjectListChips', r'<SharedListCard>')
+
+
+# Finance setup records: (route, section component, editor component, manage capability).
+FINANCE_RECORDS = (
+    ('accounts', 'Accounts', 'AccountEditor', 'accounts.manage'),
+    ('journals', 'Journals', 'JournalEditor', 'journals.manage'),
+    ('taxes', 'Taxes', 'TaxEditor', 'taxes.manage'),
+    ('payment-terms', 'PaymentTerms', 'PaymentTermEditor', 'payment_terms.manage'),
+    ('asset-profiles', 'AssetProfiles', 'AssetProfileEditor', 'assets.manage'),
+)
+RECORD_LIST_PAGES = tuple(f'pages/settings/apps/finance/{route}/index.vue' for route, _, _, _ in FINANCE_RECORDS)
+RECORD_CREATE_PAGES = tuple(f'pages/settings/apps/finance/{route}/new.vue' for route, _, _, _ in FINANCE_RECORDS)
+RECORD_EDIT_PAGES = tuple(f'pages/settings/apps/finance/{route}/[id]/edit.vue' for route, _, _, _ in FINANCE_RECORDS)
+RECORD_SECTIONS = tuple(f'components/finance/records/{section}Section.vue' for _, section, _, _ in FINANCE_RECORDS)
+RECORD_EDITORS = tuple(f'components/finance/records/{editor}.vue' for _, _, editor, _ in FINANCE_RECORDS)
+REPORT_TABLES = tuple('components/finance/reports/' + name + '.vue' for name in (
+    'TrialBalanceTable', 'GeneralLedgerTable', 'AgedBalanceTable', 'PartnerStatementTable', 'VatTable', 'WithholdingTable',
+    'AnalyticTable', 'MisLinesTable', 'CashFlowTable', 'VatReturnTable'))
+REPORT_FOOTER_TABLES = tuple(path for path in REPORT_TABLES
+                             if not path.endswith(('GeneralLedgerTable.vue', 'MisLinesTable.vue', 'VatReturnTable.vue')))
+HR_AREA_PAGES = tuple('pages/hr/' + area + '.vue' for area in ('onboarding', 'offboarding', 'recruitment', 'shifts', 'assets', 'warnings'))
+HR_CREATE_PAGES = ('pages/hr/employees/new.vue', 'pages/hr/departments/new.vue', 'pages/hr/self/leave/new.vue', 'pages/hr/leave/allocations/new.vue')
+HR_FORM_EDGES = (HAND_MADE_RADIUS, re.compile(r'h-\[calc|min-h-\[|min-w-52'), re.compile(r'<SharedFormSection[^>]*(mt-4|space-y-)'),
+                 re.compile(r'liwan-auto-grid mt-4'))
+BANK_FILES = ('pages/finance/bank/statements/index.vue', 'pages/finance/bank/statements/new.vue', 'pages/finance/bank/statements/[id]/index.vue',
+              'pages/finance/bank/statements/[id]/lines/[lineId].vue', 'components/finance/bank/BankStatementList.vue',
+              'components/finance/bank/BankStatementForm.vue', 'components/finance/bank/BankStatementBody.vue', 'components/finance/bank/BankStatementAside.vue',
+              'components/finance/bank/ReconcileBody.vue')
+
+PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tuple[str | re.Pattern[str], ...]], ...] = (
+    # --- finance setup records: chart of accounts, journals, taxes, payment terms, asset profiles ------------------
+    (RECORD_LIST_PAGES, ('<SharedListPage', ':create-to="allowed && canManage ?', 'returnToQuery', '<SharedForbiddenState', "can('finance."),
+     RECORD_PARTS + ('<SharedSettingsPage', '<SharedPageHeader')),
+    (RECORD_CREATE_PAGES, ('<SharedListPage', 'hide-header', 'background', '<SharedCreatePanel', '<SharedForbiddenState', 'safeReturnTo', "can('finance."),
+     RECORD_PARTS),
+    (RECORD_EDIT_PAGES, ('<SharedPageContainer', '<SharedPageHeader', '<SharedPageState', '<SharedFormSection', 'panel', '<SharedForbiddenState', 'safeReturnTo',
+                         "can('finance."), RECORD_PARTS),
+    ('pages/settings/apps/finance/payment-terms/[id]/edit.vue', ('?.shared', 'financeRecords.paymentTerms.sharedReadOnly'), ()),
+    ('components/finance/records/', (), RECORD_PARTS),
+    (RECORD_SECTIONS, ('<SharedListCard', 'defineProps<{ background?: boolean }>()', 'useRecordList', '<RecordsFilters', '<SharedDataTable', ' bare', '#mobile-row',
+                       '<SharedRowActions', '<SharedStatusBadge', '<SharedListFooter', '<SharedPageState', '<SharedEmptyState', '<RecordArchiveConfirm', 'returnToQuery'),
+     ('<SharedRecordSection', re.compile(r'Editor\.vue'))),
+    ('components/finance/records/AccountsSection.vue', ("can('finance.accounts.manage')",), ()),
+    ('components/finance/records/JournalsSection.vue', ("can('finance.journals.manage')",), ()),
+    ('components/finance/records/TaxesSection.vue', ("can('finance.taxes.manage')",), ()),
+    ('components/finance/records/PaymentTermsSection.vue', ("can('finance.payment_terms.manage')",), ()),
+    ('components/finance/records/AssetProfilesSection.vue', ("can('finance.assets.manage')",), ()),
+    ('components/finance/records/RecordsFilters.vue', ('<SharedFilterBar embedded',), ('<SharedFilterBar inline',)),
+    (RECORD_EDITORS, ('<SharedUnsavedChanges', '<SharedFormActions', 'color="error" variant="subtle"', 'saveErrorMessage', ':disabled="!hydrated',
+                      'app.saveChanges', 'app.create'), ()),
+    ('components/finance/records/RecordArchiveConfirm.vue', ('<SharedInlineConfirm',), ()),
+    ('composables/finance/useFinanceRecords.ts', (), RECORD_PARTS + (NO_DELETE,)),
+    # --- finance settings page: setup checklist, analytic cards, closing, ZATCA, audit and the fiscal cards -----------
+    ('pages/settings/apps/finance/index.vue',
+     ('<SharedSettingsPage', '<SharedPageHeader', '<SharedRecordSection', '<SharedPropertiesPanel', '<SetupChecklist', '<AnalyticPlansSection',
+      '<AnalyticAccountsSection', 'id="analytic"', "shows('analytic')", '<ClosingView', 'id="closing"', "shows('closing')", '<ZatcaView', 'id="zatca"',
+      "shows('zatca')", '<SettingsPreviewCard', '<AuditPreview', "shows('audit')", 'id="setup"', '<FiscalSetupCard', '<FiscalHardLockCard',
+      "const canManage = computed(() => can('finance.setup.manage'))", ':can-edit="canManage"', ':key="financeSetupScopeToken(fiscalScope)"'),
+     GOVERNANCE_PARTS + (NO_KPI_STRIP, '<SharedCreatePanel', 'SharedModal', '/settings/apps/finance/fiscal')),
+    # --- finance analytic plans and cost centers --------------------------------------------------------------
+    ('components/finance/analytic/', (), RECORD_PARTS + ('SharedKpiStrip',)),
+    ('components/finance/analytic/AnalyticPlansSection.vue',
+     ('<SharedRecordSection variant="list"', '<SharedRowActions', '<SharedPageState', '<SharedEmptyState', 'canWritePlan(can', 'mustChooseParent(can)',
+      '/settings/apps/finance/analytic-plans/new', '/edit'),
+     ('AnalyticPlanEditor',)),
+    (('components/finance/analytic/AnalyticPlanEditor.vue', 'components/finance/analytic/AnalyticAccountEditor.vue'),
+     ('color="error" variant="subtle"', 'saveErrorMessage', ':disabled="!hydrated', '<SharedUnsavedChanges', '<SharedFormActions'), ()),
+    ('components/finance/analytic/AnalyticAccountsSection.vue',
+     ('<SharedRecordSection variant="flat"', '<SharedListCard', 'useRouteListFilters', '<SharedFilterBar embedded', '<SharedDataTable', ' bare', '#mobile-row',
+      '<SharedRowActions', '<SharedStatusBadge', '<SharedListFooter', '<SharedPageState', '<SharedEmptyState', "can('finance.analytic.manage')",
+      '/settings/apps/finance/analytic-accounts/new', '/edit'),
+     ('AnalyticAccountEditor',)),
+    ('components/finance/analytic/AnalyticArchiveConfirm.vue', ('<SharedInlineConfirm',), ()),
+    ('pages/settings/apps/finance/analytic-plans/new.vue',
+     ('<SharedCreatePanel', '<AnalyticPlanEditor', '<SharedForbiddenState', "can('finance.analytic.manage')", "can('finance.analytic.read')", 'safeReturnTo'),
+     RECORD_PARTS + ('SharedKpiStrip',)),
+    ('pages/settings/apps/finance/analytic-plans/[id]/edit.vue',
+     ('<SharedPageContainer', '<SharedPageHeader', '<SharedFormSection', 'panel', '<AnalyticPlanEditor', '<SharedForbiddenState', 'canWritePlan(can',
+      'useFinanceAnalyticPlan', 'safeReturnTo'),
+     RECORD_PARTS + ('SharedKpiStrip',)),
+    ('pages/settings/apps/finance/analytic-accounts/new.vue',
+     ('<SharedCreatePanel', '<AnalyticAccountEditor', '<SharedForbiddenState', "can('finance.analytic.manage')", "can('finance.analytic.read')", 'safeReturnTo'),
+     RECORD_PARTS + ('SharedKpiStrip',)),
+    ('pages/settings/apps/finance/analytic-accounts/[id]/edit.vue',
+     ('<SharedPageContainer', '<SharedPageHeader', '<SharedFormSection', 'panel', '<AnalyticAccountEditor', '<SharedForbiddenState',
+      "can('finance.analytic.manage')", 'useFinanceAnalyticAccount', 'safeReturnTo'),
+     RECORD_PARTS + ('SharedKpiStrip',)),
+    ('composables/finance/useFinanceAnalytic.ts', (), RECORD_PARTS + (NO_DELETE,)),
+    # --- finance fiscal year: an inline card of the setup page, never a screen or a dialog of its own ---------------
+    ('components/finance/FiscalSetupCard.vue',
+     ('id="setup-fiscal"', 'data-testid="finance-setup-fiscal"', '<SharedSettingsCard', 'useSettingsForm', '@save="submit"', ':disabled="locked"',
+      '!props.canEdit', 'FINANCE_FISCAL_LOCK_FIELDS', '<SharedDateField', 'v-model="draft[field]"',
+      'financeFiscalDelta(values, financeFiscalDraftFromValues(latest.fiscal))', 'if (!delta) return latest', 'saveFiscal({ delta, scope: props.scope })',
+      'sameFinanceSetupScope(props.scope, readScope())', 'onBeforeRouteLeave(() => !state.value.saving)'),
+     ('<SharedCreatePanel', 'SharedModal', '/settings/apps/finance/fiscal', '<SharedPropertiesPanel', '<SharedFormActions', ':min-value=', 'hard_lock_date',
+      'company_id')),
+    ('components/finance/FiscalHardLockCard.vue',
+     ('id="setup-hard-lock"', '<SharedInlineConfirm', 'v-model="acknowledged"', ':disabled="!acknowledged"', ':max-value="today"', ':min-value="current"',
+      'useLockFinanceFiscal'),
+     ('SharedModal', 'UModal', 'company_id')),
+    ('composables/finance/useFinanceSetup.ts',
+     ("'/api/v1/finance/setup/fiscal/lock'", 'confirm: true', 'financeExpectedContextHeaders(request.scope)', 'sameFinanceSetupScope(request.scope, scope.value)'),
+     ('company_id', re.compile(r'tenant|authority', re.I))),
+    # --- finance partners --------------------------------------------------------------------------------------
+    ('pages/finance/index.vue', ('<SharedListPage', 'kpi-toggle', '<SharedKpiStrip', '<SharedRecordSection', '<SharedPageState'), PARTNER_PARTS),
+    ('pages/finance/partners/index.vue',
+     ('<SharedListPage', 'create-test-id="finance-partner-new"', ':tags="headerTags"', "kind: 'count'", '<SharedListCard', '<SharedListFooter', 'embedded',
+      '<SharedFilterChoice', '<SharedSegmentedControl', '<SharedInlineConfirm', '<SharedEmptyState', "can('finance.partners.manage')"),
+     PARTNER_PARTS),
+    ('pages/finance/partners/[partnerId].vue',
+     ('<SharedRecordPage', '<SharedIdentityCard', '<SharedInlineConfirm', '<SharedRowActions', ':tags="headerTags"', "kind: 'category'", '#aside',
+      "can('finance.partners.manage')"),
+     ()),
+    ('pages/finance/partners/[partnerId]/edit.vue', ('<PartnerForm', ':back-to="backTo"', '<SharedPageContainer'), ()),
+    ('pages/finance/partners/new.vue', ('<SharedCreatePanel', "can('finance.partners.manage')"), ()),
+    ('pages/finance/partners.vue', ("'/finance/partners/new'", '<PartnerList v-if="isCreateRoute" />'), ()),
+    ('components/finance/PartnerTable.vue', ('<SharedDataTable', ' bare', '#mobile-row', '<SharedRowActions', '<SharedStatusBadge'), PARTNER_PARTS),
+    ('components/finance/PartnerProperties.vue', ('<SharedPropertiesPanel', '<SharedPropertyRow'), ()),
+    ('components/finance/PartnerForm.vue', ('<SharedFormSection panel', '<SharedFormActions', '<SharedUnsavedChanges'), PARTNER_PARTS),
+    ('components/finance/DraftDocumentList.vue', (), PARTNER_PARTS),
+    ('components/finance/SetupChecklist.vue', ('<SharedChecklist',), ()),
+    # --- finance reports ---------------------------------------------------------------------------------------
+    ('pages/finance/reports/[report].vue', ('<ReportView', '<SharedNotFoundState', 'reportSlug'), REPORT_PARTS),
+    ('components/finance/reports/ReportView.vue',
+     ('<SharedListPage', 'kpi-toggle', '<SharedKpiStrip', 'kpisShown', '<SharedListCard', '<SharedPageState', '<SharedForbiddenState', '<SharedEmptyState',
+      '<SharedListFooter', 'useRouteListFilters', 'can(config.value.capability)', '<BudgetVarianceTable', 'financeReports.pickBudget', 'REPORTS[props.slug]',
+      '<TrialBalanceTable', '<GeneralLedgerTable', '<AgedBalanceTable', '<PartnerStatementTable', '<VatTable', '<WithholdingTable', '<AnalyticTable',
+      '<MisLinesTable', '<CashFlowTable', '<VatReturnTable'),
+     REPORT_PARTS),
+    ('components/finance/reports/ReportFilters.vue',
+     ('<SharedFilterBar embedded', '<SharedDateField', '<SharedSegmentedControl', '<PartnerPicker', 'finance-report-plan', 'finance-report-budget'), REPORT_PARTS),
+    (REPORT_TABLES, ('<SharedDataTable bare', '#mobile-row', 'amountColumn', 'Money'), REPORT_PARTS),
+    (REPORT_FOOTER_TABLES, ('#footer',), ()),
+    ('components/finance/reports/ZakatBaseTable.vue',
+     ('<UAlert', 'color="warning"', 'variant="subtle"', 'financeReports.zakat.disclaimerBody', '<MisLinesTable', '<ZakatAdjustments', '<ZakatReview',
+      DISCLAIMER_ABOVE_RESULTS),
+     REPORT_PARTS + (re.compile(r'v-if='), 'report.disclaimer')),
+    ('components/finance/reports/ZakatAdjustments.vue', ("can('finance.zakat.manage')", '<SharedInlineConfirm'), REPORT_PARTS),
+    ('components/finance/reports/ZakatReview.vue', ("can('finance.zakat.review')",), REPORT_PARTS),
+    ('components/finance/reports/VatReturnTable.vue', ('<VatReturnItems', notice_first('finance-vat-return-notice')), ()),
+    (('components/finance/reports/VatReturnTable.vue', notice_alert('finance-vat-return-notice')), (), (re.compile(r'v-if='),)),
+    ('components/finance/reports/CashFlowTable.vue', (notice_first('finance-cash-flow-notice'),), ()),
+    (('components/finance/reports/CashFlowTable.vue', notice_alert('finance-cash-flow-notice')), (), (re.compile(r'v-if='),)),
+    ('components/finance/reports/VatReturnItems.vue', (), REPORT_PARTS),
+    ('composables/finance/useFinanceZakat.ts', (), REPORT_PARTS),
+    # The cost center report belongs to the analytic guards as well as the report ones.
+    ('components/finance/reports/AnalyticTable.vue', ('accountToggleTo',), NATIVE_CONFIRM),
+    ('components/finance/budgets/BudgetVarianceTable.vue', ('<SharedDataTable bare', '#mobile-row', '<SharedStatusBadge', 'Money'),
+     RAW_TABLE + SCOPED_STYLE + PHONE_HIDE + HAND_EDGES),
+    # --- finance budgets ---------------------------------------------------------------------------------------
+    ('pages/finance/budgets/', (), LIST_PARTS),
+    ('components/finance/budgets/', (), LIST_PARTS),
+    ('composables/finance/useFinanceBudgets.ts', (), LIST_PARTS),
+    ('pages/finance/budgets/index.vue', ('<SharedListPage', 'v-bind="page.header"', '#kpis', '<SharedKpiStrip', 'data-testid="finance-budget-kpis"'), ()),
+    ('components/finance/budgets/useBudgetListPage.ts', ('useKpiVisibility', "kind: 'count'", "can('finance.budgets.manage')", 'returnTo'), ()),
+    ('components/finance/budgets/BudgetList.vue',
+     ('<SharedListCard', 'embedded', '<SharedFilterBar', '<SharedDataTable', ' bare', '<SharedRecordNumber', '#mobile-row', '<SharedStatusBadge', '<SharedListFooter',
+      '<SharedPageState', '<SharedEmptyState', "can('finance.budgets.read')"),
+     ()),
+    ('pages/finance/budgets/new.vue', ('<SharedCreatePanel', '<SharedForbiddenState', '<SharedKpiStrip', '<BudgetList background'), ()),
+    ('components/finance/budgets/BudgetForm.vue',
+     ('<SharedFormSection panel', '<SharedFormActions', '<SharedUnsavedChanges', '<SharedDateField', 'color="error" variant="subtle"', ':error='), ()),
+    (('pages/finance/budgets/[id].vue', 'pages/finance/accounting/entries/[id].vue', 'pages/finance/assets/[id].vue'),
+     ('<SharedRecordPage', '#aside', '#actions'), ()),
+    ('components/finance/budgets/useBudgetRecord.ts', ("kind: 'category'", "kind: 'schedule'", 'statusTag(', 'readFinanceActions('), ()),
+    (('components/finance/budgets/BudgetRecordActions.vue', 'components/finance/accounting/EntryRecordActions.vue'), ('<SharedRowActions',), ()),
+    ('components/finance/budgets/BudgetRecordBody.vue', ('<SharedInlineConfirm', '<UAlert', '<BudgetLinesPanel', '<BudgetVsActualPanel'), ()),
+    (('components/finance/budgets/BudgetRecordAside.vue', 'components/finance/accounting/EntryRecordAside.vue', 'components/finance/assets/AssetRecordAside.vue',
+      'components/finance/bank/BankStatementAside.vue'),
+     ('<SharedPropertiesPanel', '<SharedPropertyRow'), ()),
+    ('components/finance/budgets/BudgetLinesPanel.vue', ('<SharedRecordSection', '<SharedDataTable', ' bare', '#mobile-row', '<BudgetLineForm'), ()),
+    ('components/finance/budgets/BudgetLineForm.vue', ('<AccountPicker', 'color="error" variant="subtle"', ':error='), ()),
+    ('components/finance/budgets/BudgetVsActualPanel.vue',
+     ('<SharedRecordSection', '<BudgetVarianceTable', '#actions', '/finance/reports/budget-vs-actual?budget_id=', '<SharedMetricTile', 'density="compact"',
+      '<SharedPageState'),
+     ()),
+    ('components/finance/budgets/useBudgetCreatePage.ts', ("can('finance.budgets.manage')",), ()),
+    # --- finance accounting ------------------------------------------------------------------------------------
+    ('pages/finance/accounting/', (), LIST_PARTS),
+    ('components/finance/accounting/', (), LIST_PARTS),
+    (('components/finance/AccountPicker.vue', 'composables/finance/useFinanceEntries.ts', 'composables/finance/useFinanceAccounts.ts'), (), LIST_PARTS),
+    ('pages/finance/accounting/entries/index.vue', ('<SharedListPage', 'v-bind="page.header"', '#kpis', '<SharedKpiStrip', 'data-testid="finance-entry-kpis"'), ()),
+    ('components/finance/accounting/useEntryListPage.ts', ('useKpiVisibility', "kind: 'count'", "can('finance.entries.manage')", 'returnTo'), ()),
+    ('components/finance/accounting/EntryList.vue',
+     ('<SharedListCard', 'embedded', '<SharedFilterBar', '<SharedDateField', '<SharedDataTable', ' bare', '<SharedRecordNumber', '#mobile-row', '<SharedStatusBadge',
+      '<SharedListFooter', '<SharedPageState', '<SharedEmptyState'),
+     ()),
+    ('pages/finance/accounting/entries/new.vue', ('<SharedCreatePanel', '<SharedForbiddenState', '<SharedKpiStrip', '<EntryList background'), ()),
+    ('components/finance/accounting/EntryForm.vue',
+     ('<SharedFormSection panel', '<SharedFormActions', '<SharedUnsavedChanges', 'color="error" variant="subtle"', ':error='), ()),
+    ('components/finance/accounting/useEntryRecord.ts', ("kind: 'category'", 'statusTag(', 'readFinanceActions('), ()),
+    ('components/finance/accounting/EntryRecordBody.vue', ('<SharedInlineConfirm', '<UAlert'), ()),
+    ('components/finance/accounting/EntryLinesPanel.vue', ('<SharedDataTable', ' bare', '#mobile-row'), ()),
+    ('pages/finance/accounting/accounts/index.vue', ('<SharedListPage',), ()),
+    ('components/finance/accounting/AccountList.vue',
+     ('<SharedListCard', '<SharedDataTable', ' bare', '#mobile-row', '<SharedListFooter', '<SharedPageState', '<SharedEmptyState', "can('finance.accounts.read')"), ()),
+    ('components/finance/accounting/useEntryCreatePage.ts', ("can('finance.entries.manage')",), ()),
+    # --- finance assets ----------------------------------------------------------------------------------------
+    ('pages/finance/assets/', (), LIST_PARTS),
+    ('components/finance/assets/', (), LIST_PARTS),
+    ('composables/finance/useFinanceAssets.ts', (), LIST_PARTS),
+    ('pages/finance/assets/index.vue',
+     ('<SharedListPage', 'v-bind="page.header"', '#kpis', '<SharedKpiStrip', 'data-testid="finance-asset-kpis"', '#actions', '<AssetComputeButton'), ()),
+    ('components/finance/assets/useAssetListPage.ts', ('useKpiVisibility', "kind: 'count'", "can('finance.assets.manage')", 'returnTo'), ()),
+    ('components/finance/assets/AssetList.vue',
+     ('<SharedListCard', 'embedded', '<SharedFilterBar', '<SharedDataTable', ' bare', '<SharedRecordNumber', '#mobile-row', '<SharedStatusBadge', '<SharedListFooter',
+      '<SharedPageState', '<SharedEmptyState', '<AssetComputeSection', "can('finance.assets.read')"),
+     ()),
+    ('components/finance/assets/AssetComputeSection.vue', ('<SharedInlineConfirm', '<SharedDateField', '<UAlert'), ()),
+    ('pages/finance/assets/new.vue', ('<SharedCreatePanel', '<SharedForbiddenState', '<SharedKpiStrip', '<AssetList background'), ()),
+    ('components/finance/assets/AssetForm.vue',
+     ('<SharedFormSection panel', '<SharedFormActions', '<SharedUnsavedChanges', '<SharedDateField', '<PartnerPicker', 'color="error" variant="subtle"', ':error='), ()),
+    ('components/finance/assets/useAssetRecord.ts', ("kind: 'category'", 'statusTag(', 'readFinanceActions('), ()),
+    ('components/finance/assets/AssetRecordActions.vue', ('finance-asset-validate', 'finance-asset-edit', '<SharedRowActions'), ()),
+    ('components/finance/assets/AssetRecordBody.vue', ('<AssetForm', '<SharedInlineConfirm', '<FinanceBlockedNotice', '<UAlert', 'variant="tinted"'), ()),
+    ('components/finance/assets/AssetBoardPanel.vue', ('<SharedDataTable', ' bare', '#mobile-row', '<SharedStatusBadge'), ()),
+    (('components/finance/assets/useAssetCreatePage.ts', 'components/finance/assets/useAssetCompute.ts'), ("can('finance.assets.manage')",), ()),
+    # --- finance bank statements --------------------------------------------------------------------------------
+    (BANK_FILES, (), BANK_PARTS),
+    ('pages/finance/bank/statements/index.vue', ('<SharedListPage', '<BankStatementList'), ()),
+    ('pages/finance/bank/statements/new.vue', ('<SharedListPage', '<SharedCreatePanel', 'background', '<SharedForbiddenState'), ()),
+    ('pages/finance/bank/statements/[id]/index.vue', ('<SharedRecordPage', '#aside'), ()),
+    ('pages/finance/bank/statements/[id]/lines/[lineId].vue', ('<SharedRecordPage', '<SharedForbiddenState'), ()),
+    ('components/finance/bank/useBankListPage.ts', ("kind: 'count'", "can('finance.bank.manage')", 'returnTo'), ()),
+    ('components/finance/bank/BankStatementList.vue',
+     ('<SharedListCard', 'embedded', '<SharedDateField', '<SharedDataTable', ' bare', '#mobile-row', '<SharedListFooter', '<SharedRecordNumber', '<SharedStatusBadge',
+      '<SharedPageState', '<SharedEmptyState'),
+     ()),
+    ('components/finance/bank/BankStatementForm.vue',
+     ('<SharedUnsavedChanges', '<SharedFormSection panel', '<SharedFormActions', 'color="error" variant="subtle"', '<PartnerPicker', '<UFormField'), ()),
+    ('components/finance/bank/useBankStatementRecord.ts', ("kind: 'category'", "kind: 'count'", 'statusTag('), ()),
+    ('components/finance/bank/BankStatementBody.vue', ('<SharedDataTable', "can('finance.bank.manage')", '#mobile-row'), ()),
+    ('components/finance/bank/ReconcileBody.vue',
+     ('<SharedRecordSection variant="action"', '<SharedRecordSection v-if="!page.open" variant="tinted"', '<SharedDataTable', 'selectable', '<SharedInlineConfirm',
+      '<SharedStatusBadge', '<AccountPicker'),
+     ()),
+    ('components/finance/bank/useBankCreatePage.ts', ("can('finance.bank.manage')", 'useBankListPage(true)'), ()),
+    ('components/finance/bank/useBankReconcilePage.ts', ("can('finance.bank.manage')",), ()),
+    # --- finance governance: closing, ZATCA and the audit log ---------------------------------------------------
+    ('pages/settings/apps/finance/audit.vue', ('<SharedListPage', "kind: 'count'"), GOVERNANCE_PARTS + (NO_KPI_STRIP,)),
+    ('components/finance/governance/', (), GOVERNANCE_PARTS + (NO_KPI_STRIP,)),
+    (('composables/finance/useFinanceClosing.ts', 'composables/finance/useFinanceZatca.ts', 'composables/finance/useFinanceAudit.ts'), (), GOVERNANCE_PARTS + (NO_KPI_STRIP,)),
+    ('components/finance/governance/AuditPreview.vue', ('<SettingsPreviewList', "can('finance.audit.read')"), ()),
+    ('components/finance/governance/ClosingYears.vue', ('<SharedRecordSection', '<SharedDataTable', ' bare', '#mobile-row', '<SharedStatusBadge'), ()),
+    ('components/finance/governance/ClosingPreview.vue',
+     ('variant="action"', '<SharedInlineConfirm', 'color="error" variant="subtle"', '<SharedDataTable', ' bare', '#mobile-row', "can('finance.closing.manage')",
+      "can('finance.setup.manage')", 'confirming || blocked', 'finance-closing-blocked-hint'),
+     (re.compile(r'blocker\.message'), 'blockers.value.length === 0')),
+    ('components/finance/governance/ZatcaBacklog.vue', ('<SharedMetricTile', 'density="compact"'), ()),
+    ('components/finance/governance/ZatcaWorkList.vue',
+     ('<SharedRecordSection', '<SharedDataTable', ' bare', '#mobile-row', '<SharedListFooter', '<SharedPageState', '<SharedEmptyState', "can('finance.zatca.read')"), ()),
+    ('components/finance/governance/ZatcaJournals.vue', ('<SharedStatusBadge', "can('finance.zatca.manage')"), ()),
+    ('components/finance/governance/ZatcaOnboardForm.vue', ('inputmode="numeric"', '<SharedInlineConfirm', 'color="error" variant="subtle"', "can('finance.zatca.manage')"), ()),
+    ('components/finance/governance/AuditList.vue',
+     ('<SharedListCard', 'embedded', '<SharedFilterBar', '<SharedDateField', '<SharedDataTable', ' bare', '#mobile-row', '<SharedListFooter', '<SharedPageState',
+      '<SharedEmptyState', 'useRouteListFilters', "can('finance.audit.read')"),
+     ()),
+    # --- access and settings pages: list, record, settings and standalone templates --------------------------
+    (('pages/settings/team/users/index.vue', 'pages/settings/team/roles/index.vue', 'pages/settings/team/access-log/index.vue'),
+     ('<SharedListPage', 'data-testid="settings-layout"'), ('<SharedPageHeader',)),
+    ('pages/notifications.vue', ('<SharedListPage', 'useRowNavigation'), ('<SharedPageHeader', '<style', CARD_CLASS)),
+    (('pages/settings/team/roles/[roleId]/index.vue', 'pages/settings/team/users/[userId]/index.vue', 'pages/settings/team/access-log/[eventId].vue',
+      'pages/notification-digests/[id].vue'),
+     ('<SharedRecordPage',), ('<SharedPageHeader', HAND_MADE_CARD)),
+    ('pages/search.vue', ('<SharedRecordPage',), ('<SharedPageHeader', HAND_MADE_CARD, '<style', CARD_CLASS)),
+    (('pages/settings/company/index.vue', 'pages/settings/system.vue', 'pages/settings/team/users/[userId]/access.vue',
+      'pages/settings/team/users/[userId]/security.vue', 'pages/settings/team/roles/[roleId]/edit.vue'),
+     ('<SharedSettingsPage',), (HAND_MADE_CARD,)),
+    ('pages/account/settings.vue', ('<SharedSettingsPage', '<RememberedDevicesSection'), (HAND_MADE_CARD, '<style', CARD_CLASS)),
+    ('components/account/RememberedDevicesSection.vue', ('<SharedInlineConfirm', 'useForgetDevices'), (DIALOG_TAG,)),
+    (('components/access/users/UserTable.vue', 'components/access/roles/RoleTable.vue', 'components/access/audit/AuditTable.vue'),
+     ('<SharedDataTable', '#mobile-row'), ('<UTable',)),
+    # The title column takes the width the other columns leave, so a record number keeps its own.
+    (('components/access/users/UserTable.vue', column_line('name')), ('meta: { title: true',), ()),
+    (('components/access/roles/RoleTable.vue', column_line('name')), ('meta: { title: true',), ()),
+    (('components/access/audit/AuditTable.vue', column_line('occurred_at')), ('meta: { title: true',), ()),
+    (('pages/settings/system/storage.vue', column_line('name')), ('meta: { title: true',), ()),
+    ('components/access/users/UserTable.vue', (), ('<style', CARD_CLASS)),
+    ('components/access/users/UserSecurityForm.vue', ('<SharedFormSection panel', ''':title="t('access.users.securityTitle')"'''), ('<UCard', '<style', CARD_CLASS)),
+    # --- sign-in: a standalone card with a password step and a code step, never an authenticator step -----------
+    ('pages/login.vue',
+     ('<SharedStandalonePage surface="brand"', '<SharedBrandWordmark', '<SharedBrandWordmark size="xl" inverted', 'v-if="branding?.logo_url"', 'surface="brand"',
+      "'sr-only': !branding?.name", 'route.query.login', 'useHydrated', "access: 'guest'", 'LoginStepSchema.parse', "'/api/auth/login'", "'/api/auth/channels'",
+      "'/api/auth/code'", "'/api/auth/verify'", 'sent.value.resend_after', "$t('auth.password')"),
+     ('<main', '<style', CARD_CLASS, re.compile(r'totp', re.I), re.compile(r'authenticator', re.I), re.compile(r'\b60\b'),
+      re.compile(r'\b(?:ml|mr|pl|pr)-(?:\d|px|auto)'))),
+    # A throwing device hop would leave a person with a working code unable to sign in.
+    (('pages/login.vue', REMEMBERED_DEVICE_HOP), ("$fetch('/api/auth/device'", re.compile(r'catch \{ return null \}')), (re.compile(r'throw'),)),
+    ('components/auth/LoginCodeStep.vue',
+     ('autocomplete="one-time-code"', 'inputmode="numeric"', 'dir="ltr"', 'id="login-code"', 'isCompleteCode', "t('auth.rememberDevice')",
+      "t('auth.useAnotherAccount')"),
+     (re.compile(r'totp', re.I), re.compile(r'authenticator', re.I), re.compile(r'\b60\b'), re.compile(r'\{6\}|maxlength="6"'),
+      re.compile(r'\b(?:ml|mr|pl|pr)-(?:\d|px|auto)'))),
+    (('pages/invite/accept.vue', 'error.vue'), ('<SharedStandalonePage',), ('<main',)),
+    # --- branding without a logo: the wordmark or the initial, never the stock logo ----------------------------
+    ('pages/meetings/[id]/print.vue', ('<SharedStandalonePage', 'variant="print"', 'liwan-print-landscape', 'v-if="branding?.logo_url"'),
+     ('<SharedPageHeader', '<SharedPageContainer', '<style')),
+    ('components/shell/AppSidebar.vue', (':logo-url="branding?.logo_url"',), ()),
+    (UI_COMPONENTS + 'shell/ShellOrgCard.vue', ('v-if="props.logoUrl"', 'v-else data-slot="initial"'), ()),
+    # --- projects list, charts and settings --------------------------------------------------------------------
+    # One chip row above the card and one pager in its footer: a second is forbidden.
+    ('pages/projects/index.vue',
+     ('<SharedListPage', 'create-test-id="project-new"', '<SharedListCard>', '<FilterBar embedded', 'views-in-filters', 'data-testid="projects-toolbar"',
+      '#footer', 'count-test-id="projects-result-count"', '<ProjectListChips', '<SharedListFooter', CHIPS_ABOVE_LIST_CARD),
+     ('<SharedPageHeader', '<SharedFilterChip', 'SharedFilterChoice', '<UTabs', 'projects-status-filter', 'projects-scope',
+      'projects.refresh.workspace.resultCount', re.compile(r'<ProjectListChips[\s\S]*<ProjectListChips'), re.compile(r'<SharedListFooter[\s\S]*<SharedListFooter'))),
+    ('pages/tasks.vue', ('<SharedListPage', ':views="views"'), ('<SharedPageHeader',)),
+    ('pages/projects/[id]/tasks.vue', ('<SharedListPage', 'hide-header', 'create-test-id="project-header-create"'), ('<SharedPageHeader',)),
+    ('pages/projects/[id]/index.vue', ('<SharedRecordPage', 'hide-header', '<ProjectOverview'), ('<SharedPageHeader',)),
+    ('pages/projects/dashboard.vue', ('<SharedDashboardPage', '#filters'), ('<SharedPageHeader',)),
+    ('components/pmo/projects/ProjectTable.vue', ('<SharedDataTable bare', '#mobile-row'), ('<UTable', '<UProgress')),
+    ('components/pmo/tasks/TaskTable.vue', ('<SharedDataTable', '#mobile-row'), ('<UTable',)),
+    (('components/pmo/projects/ProjectCardBody.vue', 'components/pmo/projects/ProjectProgress.vue'), ('<SharedProgress',), ('<UProgress',)),
+    ('components/pmo/projects/dashboard/DashboardChartPanel.vue', ('<ChartPanel',), ()),
+    ('components/pmo/projects/dashboard/ProjectDashboardCharts.vue', ('<SharedChartPanel',), ('<UCard', '<style')),
+    ('components/pmo/projects/ProjectOverview.vue', (), ('<style', 'liwan-page-width')),
+    ('pages/settings/apps/projects/catalogs/[resource]/index.vue',
+     ('<SharedListCard>', '<FilterBar embedded', '<SharedDataTable\n          bare', '<SharedRowActions'), ('<UTabs',)),
+    # Four settings cards, one per section: a fifth is forbidden.
+    ('components/settings/ProjectSettingsForm.vue',
+     (re.compile(r'(?:' + SETTINGS_CARD + r'[\s\S]*?){4}'),),
+     (re.compile(r'(?:' + SETTINGS_CARD + r'[\s\S]*?){5}'), re.compile(r'SharedSettingsCard[^>]*space-y-'))),
+    ('pages/settings/apps/projects.vue', (), ('space-y-',)),
+    (('components/pmo/projects/ProjectCopyForm.vue', 'components/pmo/projects/settings/ProjectCharterReferenceForm.vue'),
+     (re.compile(r'<SharedFormActions>\s*<div class="ms-auto flex items-center gap-2">'),), ()),
+    # --- meetings and chat -------------------------------------------------------------------------------------
+    (('pages/meetings/index.vue', 'pages/meetings/series.vue', 'pages/meetings/follow-up.vue'),
+     ('<SharedListPage', '<template #kpis>', '<SharedDataTable'), ('<SharedPageHeader', '<SharedPageContainer', KPI_TOGGLE_PROP)),
+    ('pages/meetings/index.vue', ('data-testid="meeting-kpi-strip"', 'create-test-id="meeting-new"'), ('<UTable',)),
+    ('pages/meetings/series.vue', ('data-testid="meeting-series-kpi-strip"', 'create-test-id="meeting-series-new"'), ('<UTable',)),
+    ('pages/meetings/follow-up.vue', ('data-testid="meeting-followup-kpi-strip"',), ()),
+    ('pages/meetings/calendar.vue', ('<SharedTimelineFrame', '<FilterBar embedded', '#scope', 'data-testid="meeting-scope"'), ('<SharedPageHeader', '<SharedPageContainer')),
+    (('pages/meetings/calendar.vue', CALENDAR_CREATE_BUTTON), ('data-shortcut-create', 'aria-keyshortcuts="c"', ':disabled="!hydrated"'), ()),
+    ('pages/meetings/[id].vue',
+     ('<SharedRecordWorkspace', '<SharedRecordHero', 'data-testid="meeting-hero"', '<SharedRouteTabs data-testid="meeting-tabs"', 'separatorBefore',
+      'data-testid="meeting-properties"', '<SharedRecordSection',
+      re.compile(r'''<div\s+v-show="activeTab === 'resolutions'"[\s\S]*?<MeetingResolutionsTab'''),
+      re.compile(r'''<MeetingAttachmentsTab\s+v-show="activeTab === 'attachments'"''')),
+     ('<SharedPageHeader', '<SharedPageContainer', OLD_TASK_TABS)),
+    ('pages/meetings/series/[id].vue',
+     ('<SharedRecordPage', '<SharedRouteTabs data-testid="meeting-series-tabs"', '#aside', '<SharedPropertiesPanel'),
+     ('<SharedPageHeader', '<SharedPageContainer', OLD_TASK_TABS, '#summary')),
+    (('pages/meetings/series/[id].vue', ASIDE_SLOT), ('<SharedPropertiesPanel',), ()),
+    ('components/meetings/MeetingTimeline.vue', (), ('<UTable',)),
+    (('components/meetings/MeetingEventList.vue', 'components/meetings/MeetingVersionList.vue'), ('<SharedPageState',), ('<USkeleton',)),
+    ('components/chat/ChatWorkspace.vue',
+     ('<SharedPageHeader', ':compact="hasSelection"', '<SharedConversationLayout', 'data-testid="chat-thread"', 'data-testid="chat-thread-header"'),
+     ('data-template="conversation-layout"',)),
+    ('components/chat/MessageComposer.vue', ("defineModel<string>('draft'", 'mentionIdsInText(body'), ("mentionIds'",)),
+    # --- HR ----------------------------------------------------------------------------------------------------
+    ('pages/hr/index.vue', ('<SharedListPage', 'create-test-id="hr-employee-new"'), HR_LIST_PARTS),
+    ('pages/hr/departments/index.vue',
+     ('<SharedListPage', 'create-test-id="hr-department-new"', ':views="views"', 'views-in-filters', '<SharedListCard', '<SharedListFooter', 'embedded'),
+     HR_LIST_PARTS),
+    ('pages/hr/leave.vue', (), HR_LIST_PARTS),
+    ('pages/hr/reports.vue',
+     ('<SharedListPage', '<SharedForbiddenState', '<SharedListCard', '<SharedMetricTile', '<SharedProgress', '<SharedDataTable', ' bare', '#mobile-row',
+      '<SharedSegmentedControl', '<SharedListFooter'),
+     HR_LIST_PARTS),
+    ('components/hr/DirectoryTable.vue',
+     ('<SharedListCard', '<SharedListFooter', '<SharedDataTable', ' bare', '#mobile-row', 'data-testid="hr-employee-name"'), HR_LIST_PARTS),
+    ('components/hr/DepartmentTable.vue', ('<SharedDataTable', ' bare', '#mobile-row'), HR_LIST_PARTS),
+    ('components/hr/EmployeeCard.vue', ('<SharedIdentityCard',), HR_LIST_PARTS + HR_FORM_EDGES),
+    (('components/hr/DepartmentTree.vue', 'components/hr/DepartmentOrgChart.vue'), (), HR_FORM_EDGES),
+    ('components/hr/LeaveList.vue',
+     ('<SharedListPage', 'create-test-id="hr-leave-new"', '<SharedListCard', '<SharedDataTable', ' bare', '#mobile-row', '<SharedListFooter',
+      '<SharedSegmentedControl', '<HrLeaveDecisionConfirm', '<SharedRowActions', '<SharedMetricTile'),
+     ()),
+    ('components/hr/LeaveRecord.vue',
+     ('<SharedRecordPage', '<SharedIdentityCard', '<SharedPropertiesPanel', '<SharedPropertyRow', '#aside', '<HrLeaveDecisionConfirm'), ()),
+    ('components/hr/LeaveDecisionConfirm.vue', ('<SharedInlineConfirm', '<UTextarea'), ()),
+    ('components/hr/LeaveRequestForm.vue', ('<SharedFormSection panel', '<SharedFormActions', '<SharedUnsavedChanges', '<SharedDateField'), ()),
+    ('components/hr/LeaveAllocationForm.vue', ('<SharedFormSection panel', '<SharedFormActions', '<SharedUnsavedChanges'), ()),
+    ('pages/hr/leave/allocations/index.vue', ('<SharedListPage', '<SharedListCard', '<SharedDataTable', ' bare', '#mobile-row', '<SharedListFooter'), ()),
+    ('pages/hr/leave/allocations/[allocationId].vue',
+     ('<SharedRecordPage', '<SharedIdentityCard', '<SharedPropertiesPanel', '#aside', '<LeaveAllocationForm'), ()),
+    ('pages/hr/shifts/assignments/[assignmentId].vue',
+     ('<SharedRecordPage', '<SharedIdentityCard', '<SharedPropertiesPanel', '#aside', '<ShiftAssignmentForm'), ()),
+    ('pages/hr/onboarding/new.vue', ('<SharedCreatePanel', '<SharedUnsavedChanges :dirty="dirty"'), ()),
+    ('components/hr/lifecycle/DepartureForm.vue', ('<SharedUnsavedChanges :dirty="dirty"', '<SharedFormSection panel'), ()),
+    ('components/hr/lifecycle/RunCancel.vue', ('<SharedInlineConfirm', '<UTextarea', 'color="error"'), ()),
+    ('pages/hr/departments/[departmentId].vue',
+     ('<SharedRecordPage', '<SharedIdentityCard', '<SharedPropertiesPanel', '#aside', '/hr/documents/department-'), (re.compile(r'<SharedDataTable\b'),)),
+    ('pages/hr/employees/[employeeId].vue',
+     ('<SharedRecordPage', '<EmployeeCard', '<EmployeeProperties', 'variant="tinted"', 'data-testid="hr-access-badge"', '<CompensationSection', '#aside',
+      '<SharedRowActions'),
+     ()),
+    ('components/hr/EmployeeProperties.vue', ('<SharedPropertiesPanel', '<SharedPropertyRow'), ()),
+    ('pages/hr/employees/[employeeId]/edit.vue', ('<EmployeeGeneralForm', ':back-to="backTo"'), ()),
+    ('pages/hr/departments/[departmentId]/edit.vue', ('<DepartmentForm', ':back-to="backTo"'), ()),
+    ('components/hr/EmployeeGeneralForm.vue', ('<SharedFormSection panel', '<SharedFormActions'), HR_FORM_EDGES),
+    ('components/hr/DepartmentForm.vue', ('<SharedFormSection panel', '<SharedFormActions'), HR_FORM_EDGES),
+    (HR_AREA_PAGES, ('v-if="isListRoute"', '<NuxtPage'), ()),
+    (HR_CREATE_PAGES, ('<SharedCreatePanel',), ()),
+)
+
+
+def contains(text: str, pattern: str | re.Pattern) -> bool:
+    return pattern in text if isinstance(pattern, str) else bool(pattern.search(text))
+
+
+def pattern_name(pattern: str | re.Pattern) -> str:
+    return f"'{pattern}'" if isinstance(pattern, str) else f'/{pattern.pattern}/'
+
+
+def uncommented(source: str) -> str:
+    """The source without its comments, for the required and the forbidden patterns alike.
+
+    COMMENTS removes the block and page comments and a // at the start of a line; this removes a // after code too.
+    Quoted text is stepped over whole, so a // inside a string (an address, a path) stays. URL schemes and
+    unquoted protocol-relative attribute values are not comments.
+    """
+    out = []
+    i, size = 0, len(source)
+    while i < size:
+        char = source[i]
+        if char in "'\"`":
+            end = i + 1
+            while end < size and source[end] != char:
+                end += 2 if source[end] == '\\' else 1
+            out.append(source[i:end + 1])
+            i = end + 1
+        elif source.startswith('//', i) and not (re.search(r'[A-Za-z][A-Za-z0-9+.-]*:$', source[:i])
+                                               or re.search(r'<[A-Za-z][^<>]*\s[\w:-]+\s*=\s*$', source[:i])):
+            end = source.find('\n', i)
+            i = size if end < 0 else end
+        else:
+            out.append(char)
+            i += 1
+    return ''.join(out)
+
+
+def page_template_errors(current: dict[str, str]) -> list[str]:
+    errors = []
+    complete = whole_tree(current)
+    for target, required, forbidden in PAGE_TEMPLATES:
+        part = target[1] if isinstance(target, tuple) and isinstance(target[1], re.Pattern) else None
+        paths = (target[0],) if part else target if isinstance(target, tuple) else (target,)
+        for path in paths:
+            path = path if path.startswith(APP_SOURCES) else APP + path
+            if path.endswith('/'):
+                files = sorted(file for file in current if file.startswith(path) and file.endswith(('.vue', '.ts')))
+            elif path in current:
+                files = [path]
+            elif complete:
+                errors.append(path + ': page template row names a file that does not exist')
+                continue
+            else:
+                files = []
+            for file in files:
+                text = uncommented(COMMENTS.sub('', current[file]))
+                if part:
+                    # A row about a part of the file never passes because the part is gone: an empty part would
+                    # satisfy every forbidden pattern.
+                    found = part.search(text)
+                    if not found or not found.group():
+                        errors.append(f'{file}: page template part {pattern_name(part)} is missing')
+                        continue
+                    text = found.group()
+                errors.extend(f'{file}: page template needs {pattern_name(pattern)}' for pattern in required if not contains(text, pattern))
+                errors.extend(f'{file}: page template forbids {pattern_name(pattern)}' for pattern in forbidden if contains(text, pattern))
     return errors
 
 
@@ -1097,6 +1632,7 @@ def check(current: dict[str, str], baseline: dict[str, str], head: dict[str, str
     errors.extend(hr_boundary_errors(current))
     errors.extend(toolbar_errors(current))
     errors.extend(template_errors(current))
+    errors.extend(page_template_errors(current))
     errors.extend(override_errors(current))
     return errors
 

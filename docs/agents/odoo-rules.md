@@ -126,7 +126,13 @@ architecture rules R1-R10, authorization and Git workflow are in `AGENTS.md`.
   `RELEASE_COPIES` of `tools/catalog_check.py`. Nothing is written when any target exists or a check fails.
   It edits the active catalog in place only while that catalog is unpublished; after the
   first publish a new application needs a new `platform_vN.json`, decided before the first
-  server deploy.
+  server deploy. The tree holds the current catalog alone (today
+  `deploy/catalog/solutions/platform_v5.json`): the earlier pre-release catalogs were removed,
+  not kept as parallel copies. A published catalog row pins the sha256 of the bytes it was
+  imported from, so every file that may answer a pinned digest is listed in both
+  `KNOWN_SOURCES` registries (`apps/control-plane/src/shared/catalog-source.ts` and
+  `tools/liwan_cli/catalog_source.py`); a digest none of them carries is refused as
+  `catalog_source_unavailable`.
 
 
 ## Odoo development

@@ -2,6 +2,7 @@
 """Policy regression checks: stdlib only; no app, database or Git mutations."""
 import io
 import json
+import re
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
@@ -13,7 +14,8 @@ APP = "apps/web/app/"
 UI = "packages/ui/app/"
 VENDOR = "apps/vendor-admin/app/"
 VENDOR_LOCALES = "apps/vendor-admin/i18n/locales/"
-PAGE = APP + "pages/tasks.vue"
+# Probe paths: PAGE_TEMPLATES names the real pages, so a synthetic page does not sit under a row.
+PAGE = APP + "pages/probe.vue"
 COMPONENT = APP + "components/shared/Example.vue"
 MANIFEST = "apps/web/package.json"
 CATALOG = "docs/design-system/components.md"
@@ -22,7 +24,7 @@ LEGACY_CSS = UI + "assets/css/approved-shell.css"
 LEGACY_CHART = APP + "components/ui/chart/ChartContainer.vue"
 MIGRATED_CHART = APP + "components/charts/ChartContainer.vue"
 PREVIEW_PAGE = "apps/web/design-preview/app/components/Example.vue"
-ACCESS_EVENT = APP + "pages/settings/team/access-log/[eventId].vue"
+ACCESS_EVENT = APP + "pages/settings/team/access-log/probe.vue"
 REVIEWED_DATE = "@internationalized/date"
 RETIRED_RENDERER = "@lucide/vue"
 STORY = "apps/web/stories/shared/Example.stories.ts"
@@ -303,6 +305,10 @@ class UiPolicyTest(unittest.TestCase):
         manifest['dependencies']['left-pad'] = '1.0.0'
         self.assertTrue(self.errors({MANIFEST: json.dumps(manifest)}))
 
+    def test_page_templates_are_reported_with_the_other_rules(self):
+        tasks = APP + "pages/tasks.vue"
+        self.assertIn(tasks + ": page template needs '<SharedListPage'", self.errors({tasks: "<template><div /></template>"}))
+
     def test_access_log_string_values_are_not_import_specifiers(self):
         source = "const returnTo = adminListQuery(route.query, ['from', 'to', 'actor_id'])"
         self.assertEqual(self.errors({ACCESS_EVENT: source}), [])
@@ -332,7 +338,7 @@ class UiPolicyTest(unittest.TestCase):
 
     def test_app_source_importing_storybook_tooling_is_still_reported(self):
         changes = self.with_dev_dependencies(self.STORYBOOK_TOOLING) | {PAGE: "import { http } from 'msw'"}
-        self.assertIn("apps/web/app/pages/tasks.vue: unreviewed import: msw (+1)", self.errors(changes))
+        self.assertIn(PAGE + ": unreviewed import: msw (+1)", self.errors(changes))
 
     def test_unreviewed_storybook_addon_still_needs_review(self):
         self.assertEqual(
@@ -859,6 +865,272 @@ class StaticGateTest(unittest.TestCase):
         # Other vendor pages are not settings pages: they keep their grid until the rollout reaches them.
         other = "apps/vendor-admin/app/pages/plans.vue"
         self.assertEqual(policy.settings_form_errors({other: '<template><div class="grid sm:grid-cols-2" /></template>'}), [])
+
+    # --- page templates ---------------------------------------------------------
+
+    # A text that satisfies each regex pattern of PAGE_TEMPLATES.
+    TEMPLATE_SAMPLES = {
+        r"<UTable\b|<USkeleton\b|<table\b|<UModal\b|v-html": "<UTable",
+        r"<UTable\b": "<UTable",
+        r"<USkeleton\b": "<USkeleton",
+        r"v-html": "v-html",
+        r"md:hidden": "md:hidden",
+        r"v-if=": "v-if=",
+        r"<style\b": "<style",
+        r"\b(?:ml|mr|pl|pr|left|right)-\d": "ml-2",
+        r"rounded-(md|lg|xl|\[)": "rounded-lg",
+        r"confirm\(": "confirm(",
+        r"Editor\.vue": "Editor.vue",
+        r"method: 'DELETE'": "method: 'DELETE'",
+        r"SharedKpiStrip|kpiToggle": "kpiToggle",
+        r"tenant|authority": "Tenant",
+        policy.DISCLAIMER_ABOVE_RESULTS.pattern: "<UAlert />\n<MisLinesTable />",
+        policy.notice_first("finance-vat-return-notice").pattern: '<UAlert data-testid="finance-vat-return-notice" />\n<SharedDataTable',
+        policy.notice_first("finance-cash-flow-notice").pattern: '<UAlert data-testid="finance-cash-flow-notice" />\n<SharedDataTable',
+        r"blocker\.message": "blocker.message",
+        r"<UCard[^>]*rounded-lg ring ring-default bg-default overflow-hidden": '<UCard class="rounded-lg ring ring-default bg-default overflow-hidden">',
+        r"rounded-lg ring ring-default bg-default overflow-hidden": "rounded-lg ring ring-default bg-default overflow-hidden",
+        r"</?(?:Dialog|AlertDialog|Sheet|Drawer|UModal)\b": "<UModal",
+        r"totp": "TOTP",
+        r"authenticator": "Authenticator",
+        r"\b60\b": "60",
+        r"\b(?:ml|mr|pl|pr)-(?:\d|px|auto)": "pl-px",
+        r'\{6\}|maxlength="6"': "{6}",
+        policy.CHIPS_ABOVE_LIST_CARD.pattern: "<ProjectListChips />\n<SharedListCard>",
+        r"<ProjectListChips[\s\S]*<ProjectListChips": "<ProjectListChips />\n<ProjectListChips />",
+        r"<SharedListFooter[\s\S]*<SharedListFooter": "<SharedListFooter />\n<SharedListFooter />",
+        r'(?:<SharedSettingsCard (?:v-if="[^"]+" )?id="project-[a-z]+"[\s\S]*?){4}': "\n".join(f'<SharedSettingsCard id="project-{name}">' for name in "abcd"),
+        r'(?:<SharedSettingsCard (?:v-if="[^"]+" )?id="project-[a-z]+"[\s\S]*?){5}': "\n".join(f'<SharedSettingsCard id="project-{name}">' for name in "abcde"),
+        r"SharedSettingsCard[^>]*space-y-": '<SharedSettingsCard class="space-y-2">',
+        r'<SharedFormActions>\s*<div class="ms-auto flex items-center gap-2">': '<SharedFormActions>\n  <div class="ms-auto flex items-center gap-2">',
+        r"<SharedListPage[^>]*\bkpi-toggle\b": "<SharedListPage kpi-toggle",
+        r'''<div\s+v-show="activeTab === 'resolutions'"[\s\S]*?<MeetingResolutionsTab''': "<div v-show=\"activeTab === 'resolutions'\">\n<MeetingResolutionsTab />",
+        r'''<MeetingAttachmentsTab\s+v-show="activeTab === 'attachments'"''': "<MeetingAttachmentsTab v-show=\"activeTab === 'attachments'\" />",
+        r'<UTabs\s+:model-value="activeTab"': '<UTabs :model-value="activeTab">',
+        r"h-\[calc|min-h-\[|min-w-52": "min-h-[2rem]",
+        r"<SharedFormSection[^>]*(mt-4|space-y-)": '<SharedFormSection class="mt-4">',
+        r"liwan-auto-grid mt-4": "liwan-auto-grid mt-4",
+        r"<SharedDataTable\b": "<SharedDataTable",
+        r"throw": "throw",
+    }
+
+    def template_error(self, path, side, pattern):
+        return (path if path.startswith(policy.APP_SOURCES) else policy.APP + path) + ": page template " + side + " " + policy.pattern_name(pattern)
+
+    def template_good_text(self, required):
+        samples = [self.TEMPLATE_SAMPLES[pattern.pattern] for pattern in required if not isinstance(pattern, str)]
+        # A literal that a sample already carries is not written a second time: an "exactly one" row would see two.
+        literals = [pattern for pattern in required if isinstance(pattern, str) and not any(pattern in sample for sample in samples)]
+        return "\n".join(literals + samples)
+
+    def row_errors(self, row, path, text):
+        """What one row reports for one file, with the other rows put aside."""
+        with patch.object(policy, "PAGE_TEMPLATES", (row,)):
+            return policy.page_template_errors({path: text})
+
+    def test_every_page_template_pattern_fails_when_it_is_broken(self):
+        for row in policy.PAGE_TEMPLATES:
+            target, required, forbidden = row
+            if isinstance(target, tuple) and isinstance(target[1], re.Pattern):
+                continue  # The part of a file has its own test below.
+            path = target[0] if isinstance(target, tuple) else target
+            path += "Probe.vue" if path.endswith("/") else ""
+            path = path if path.startswith(policy.APP_SOURCES) else policy.APP + path
+            good = self.template_good_text(required)
+            clean = self.row_errors(row, path, good)
+            with self.subTest(path=path):
+                for pattern in required:
+                    error = self.template_error(path, "needs", pattern)
+                    self.assertNotIn(error, clean)
+                    broken = good.replace(pattern, "") if isinstance(pattern, str) else pattern.sub("", good)
+                    self.assertIn(error, self.row_errors(row, path, broken))
+                for pattern in forbidden:
+                    error = self.template_error(path, "forbids", pattern)
+                    self.assertNotIn(error, clean)
+                    sample = pattern if isinstance(pattern, str) else self.TEMPLATE_SAMPLES[pattern.pattern]
+                    self.assertIn(error, self.row_errors(row, path, good + "\n" + sample))
+
+    def test_a_part_of_a_file_is_read_inside_its_scope(self):
+        def errors(path, text):
+            return policy.page_template_errors({policy.APP + path: text})
+
+        # The title column: the line that defines it carries the flag, wherever another line puts it.
+        flagged = "meta: { title: true"
+        columns = (("components/access/users/UserTable.vue", "accessorKey", "name"), ("components/access/roles/RoleTable.vue", "accessorKey", "name"),
+                   ("components/access/audit/AuditTable.vue", "accessorKey", "occurred_at"), ("pages/settings/system/storage.vue", "accessorKey", "name"),
+                   ("components/access/users/UserTable.vue", "id", "name"))
+        for path, key, name in columns:
+            self.assertNotIn(self.template_error(path, "needs", flagged),
+                             errors(path, "  { " + key + ": '" + name + "', meta: { title: true } },"), (path, key))
+            self.assertIn(self.template_error(path, "needs", flagged),
+                          errors(path, "  { " + key + ": '" + name + "' },\n  { other: 'x', meta: { title: true } },"), (path, key))
+        self.assertIn(self.template_part_error("components/access/users/UserTable.vue", policy.column_line("name")),
+                      errors("components/access/users/UserTable.vue", ""))  # no such column at all
+
+        # The calendar create button: the shortcut and the hydration guard sit on that button, not on another one.
+        calendar = "pages/meetings/calendar.vue"
+        button = 'data-shortcut-create aria-keyshortcuts="c" :disabled="!hydrated"'
+        for literal in ("data-shortcut-create", 'aria-keyshortcuts="c"', ':disabled="!hydrated"'):
+            self.assertNotIn(self.template_error(calendar, "needs", literal), errors(calendar, '<UButton data-testid="meeting-calendar-new" ' + button + ' />'))
+            self.assertIn(self.template_error(calendar, "needs", literal),
+                          errors(calendar, "<UButton " + button + " />\n<UButton data-testid=\"meeting-calendar-new\" />"), literal)
+
+        # The series record keeps the properties panel in the aside; a summary slot is not allowed at all.
+        series = "pages/meetings/series/[id].vue"
+        panel = "<SharedPropertiesPanel"
+        self.assertIn(self.template_part_error(series, policy.ASIDE_SLOT), errors(series, panel + " />"))  # no aside slot at all
+        self.assertIn(self.template_error(series, "needs", panel), errors(series, "<template #aside>\n  <p />\n</template>"))
+        self.assertNotIn(self.template_error(series, "needs", panel), errors(series, "<template #aside>\n  " + panel + " />\n</template>"))
+        self.assertIn(self.template_error(series, "forbids", "#summary"), errors(series, "<template #summary>\n  " + panel + " />\n</template>"))
+
+        # The remembered-device hop never throws: a throwing one would block a person with a working code.
+        login = "pages/login.vue"
+        throw = re.compile(r"throw")
+        rules = (("needs", "$fetch('/api/auth/device'"), ("needs", re.compile(r"catch \{ return null \}")), ("forbids", throw))
+        for text in (self.HOP, self.HOP + "async function signOut() { throw signedOut }\n"):  # a later function may throw
+            for side, pattern in rules:
+                self.assertNotIn(self.template_error(login, side, pattern), errors(login, text))
+        self.assertIn(self.template_error(login, "forbids", throw),
+                      errors(login, self.HOP.replace("catch { return null }", "catch (error) {\n    throw error\n  }")))
+
+        # A notice is never behind a condition, self-closing or with children; a child's condition is its own.
+        condition = re.compile(r"v-if=")
+        for table, notice in (("VatReturnTable", "finance-vat-return-notice"), ("CashFlowTable", "finance-cash-flow-notice")):
+            path = "components/finance/reports/" + table + ".vue"
+            error = self.template_error(path, "forbids", condition)
+            shown = '<UAlert data-testid="' + notice + '" />'
+            self.assertNotIn(error, errors(path, '<UAlert v-if="difference" />\n' + shown), table)
+            self.assertIn(error, errors(path, shown.replace("<UAlert ", '<UAlert v-if="shown" ')), table)
+            for clean in ('<UAlert data-testid="' + notice + '">body</UAlert>',
+                          '<UAlert data-testid="' + notice + '"><UButton v-if="open" /></UAlert>'):
+                self.assertNotIn(error, errors(path, clean), table)
+            self.assertIn(error, errors(path, '<UAlert v-if="cond" data-testid="' + notice + '">body</UAlert>'), table)
+            self.assertIn(error, errors(path, '<UAlert data-testid="' + notice + '" v-if="cond">body</UAlert>'), table)
+
+    # The part of a file each scoped row reads: the text that satisfies the row, the token that names the part and a
+    # different one that hides it, and where a forbidden pattern may be put inside the part.
+    HOP = "async function rememberedDevice(): Promise<unknown | null> {\n  try {\n    return await $fetch('/api/auth/device', { method: 'POST', body: {} })\n  } catch { return null }\n}\n"
+    PART_SAMPLES = {
+        policy.column_line("name").pattern: ("  { accessorKey: 'name', meta: { title: true } },", "'name'", "'title'", "{ "),
+        policy.column_line("occurred_at").pattern: ("  { accessorKey: 'occurred_at', meta: { title: true } },", "'occurred_at'", "'when'", "{ "),
+        policy.CALENDAR_CREATE_BUTTON.pattern: ('<UButton data-testid="meeting-calendar-new" data-shortcut-create aria-keyshortcuts="c" :disabled="!hydrated" />',
+                                                "meeting-calendar-new", "meeting-calendar-other", "<UButton "),
+        policy.ASIDE_SLOT.pattern: ("<template #aside>\n  <SharedPropertiesPanel />\n</template>", "#aside", "#other", "#aside>"),
+        policy.REMEMBERED_DEVICE_HOP.pattern: (HOP, "rememberedDevice", "otherHop", "null> {\n"),
+        policy.notice_alert("finance-vat-return-notice").pattern: ('<UAlert data-testid="finance-vat-return-notice" />', "finance-vat-return-notice", "another-notice", "<UAlert "),
+        policy.notice_alert("finance-cash-flow-notice").pattern: ('<UAlert data-testid="finance-cash-flow-notice" />', "finance-cash-flow-notice", "another-notice", "<UAlert "),
+    }
+
+    def template_part_error(self, path, part):
+        return (path if path.startswith(policy.APP_SOURCES) else policy.APP + path) + ": page template part " + policy.pattern_name(part) + " is missing"
+
+    def test_a_scoped_row_never_passes_because_its_part_is_missing(self):
+        scoped = [row for row in policy.PAGE_TEMPLATES if isinstance(row[0], tuple) and isinstance(row[0][1], re.Pattern)]
+        self.assertEqual({row[0][1].pattern for row in scoped}, set(self.PART_SAMPLES))
+        for row in scoped:
+            (path, part), required, forbidden = row
+            path = path if path.startswith(policy.APP_SOURCES) else policy.APP + path
+            good, named, hidden, inside = self.PART_SAMPLES[part.pattern]
+            missing = self.template_part_error(path, part)
+            with self.subTest(path=path):
+                self.assertEqual(self.row_errors(row, path, good), [])
+                # Removed, or reshaped past what the row recognises: the row fails instead of passing on an empty part.
+                self.assertEqual(self.row_errors(row, path, "<template><div /></template>"), [missing])
+                self.assertEqual(self.row_errors(row, path, good.replace(named, hidden)), [missing])
+                # The row's patterns are read inside the part.
+                for pattern in required:
+                    broken = good.replace(pattern, "") if isinstance(pattern, str) else pattern.sub("", good)
+                    self.assertIn(self.template_error(path, "needs", pattern), self.row_errors(row, path, broken))
+                for pattern in forbidden:
+                    sample = pattern if isinstance(pattern, str) else self.TEMPLATE_SAMPLES[pattern.pattern]
+                    self.assertIn(self.template_error(path, "forbids", pattern), self.row_errors(row, path, good.replace(inside, inside + sample, 1)))
+        # A part that matches nothing is missing as well: an empty part would pass every forbidden pattern.
+        page = policy.APP + "pages/probe.vue"
+        nothing = re.compile(r"(?!)")
+        row = ((page, nothing), (), ("<UTable",))
+        self.assertEqual(self.row_errors(row, page, "<SharedListPage />"), [self.template_part_error(page, nothing)])
+
+    def test_a_page_template_row_naming_a_missing_file_fails_on_a_whole_tree(self):
+        page = policy.APP + "pages/tasks.vue"
+        missing = page + ": page template row names a file that does not exist"
+        self.assertIn(missing, policy.page_template_errors(self.whole()))
+        self.assertNotIn(missing, policy.page_template_errors(self.whole(**{page: '<SharedListPage :views="views" />'})))
+        # A partial snapshot says nothing about the files the caller did not pass.
+        self.assertEqual(policy.page_template_errors({}), [])
+
+    def test_the_finance_badge_file_name_stays_with_the_shared_badge_rule(self):
+        # The old finance loops walked the page folders and the finance composables too: a page or a composable folder
+        # file named *Badge.vue failed like a component, and the one StatusBadge rule owns that guard for all three.
+        elsewhere = ("apps/web/app/pages/finance/assets/CostBadge.vue", "apps/web/app/pages/settings/apps/finance/StateBadge.vue",
+                     "apps/web/app/pages/hr/WarningsBadge.vue", "apps/web/app/pages/meetings/[id]/StatusBadge.vue",
+                     "apps/web/app/composables/finance/CostBadge.vue", "apps/web/app/layouts/Badge.vue")
+        for path in [self.COMPONENTS + "finance/" + area + "/CostBadge.vue" for area in ("analytic", "budgets", "accounting", "assets", "governance")] + list(elsewhere):
+            self.assertTrue(policy.template_errors({path: "<template><UBadge /></template>"}), path)
+
+    def test_an_ordering_row_asks_for_the_first_before_the_first(self):
+        # The old guards compared indexOf: the first anchor precedes the first follower. A follower that also comes
+        # later must not excuse one that comes first.
+        cases = (
+            ("components/finance/reports/ZakatBaseTable.vue", "<MisLinesTable", "<UAlert />\n<MisLinesTable />",
+             "<MisLinesTable />\n<UAlert />\n<MisLinesTable />"),
+            ("pages/projects/index.vue", "<SharedListCard>", "<ProjectListChips />\n<SharedListCard>",
+             "<SharedListCard>\n<ProjectListChips />\n<SharedListCard>"),
+            ("components/finance/reports/VatReturnTable.vue", "<SharedDataTable", '<UAlert data-testid="finance-vat-return-notice" />\n<SharedDataTable />',
+             '<SharedDataTable />\n<UAlert data-testid="finance-vat-return-notice" />\n<SharedDataTable />'),
+            ("components/finance/reports/CashFlowTable.vue", "<SharedDataTable", '<UAlert data-testid="finance-cash-flow-notice" />\n<SharedDataTable />',
+             '<SharedDataTable />\n<UAlert data-testid="finance-cash-flow-notice" />\n<SharedDataTable />'),
+        )
+        for path, follower, ordered, reordered in cases:
+            row = next(r for r in policy.PAGE_TEMPLATES if r[0] == path and any(isinstance(p, re.Pattern) and p.pattern.endswith(follower) for p in r[1]))
+            pattern = next(p for p in row[1] if isinstance(p, re.Pattern) and p.pattern.endswith(follower))
+            error = self.template_error(path, "needs", pattern)
+            with self.subTest(path=path):
+                self.assertNotIn(error, self.row_errors(row, policy.APP + path, ordered))
+                self.assertIn(error, self.row_errors(row, policy.APP + path, reordered))
+
+    def test_assignment_comment_does_not_satisfy_accounts_guard(self):
+        page = 'pages/settings/apps/finance/accounts/new.vue'
+        capability = "can('finance.accounts.manage')"
+        row = (page, (capability,), ())
+        source = 'const canManage=// ' + capability + '\ncomputed(() => true)'
+        self.assertIn(self.template_error(page, 'needs', capability), self.row_errors(row, policy.APP + page, source))
+        for prefix in ('<img src=//host>', '<img src="//host">', "'https://x'", '"//cdn/x.js"', '`//host`'):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(policy.uncommented(prefix), prefix)
+                self.assertEqual(self.row_errors(row, policy.APP + page, prefix + '\n' + capability), [])
+
+    def test_adjacent_line_comments_do_not_satisfy_accounts_guard(self):
+        page = 'pages/settings/apps/finance/accounts/new.vue'
+        capability = "can('finance.accounts.manage')"
+        row = (page, (capability,), ())
+        for prefix in ('computed(() => true)', '}', ']', ';', '1', 'letter '):
+            with self.subTest(prefix=prefix):
+                self.assertIn(self.template_error(page, 'needs', capability),
+                              self.row_errors(row, policy.APP + page, prefix + '// ' + capability))
+        for value in ("'https://x'", '"//cdn/x.js"', '`template // value`', "'a // b'", '"[^/]*//[^/]*"'):
+            with self.subTest(value=value):
+                self.assertEqual(self.row_errors(row, policy.APP + page, value + '; ' + capability), [])
+
+    def test_a_comment_is_not_an_occurrence_even_after_code(self):
+        page = "components/finance/budgets/useBudgetCreatePage.ts"
+        needs = lambda pattern: ("components/finance/budgets/useBudgetCreatePage.ts", (pattern,), ())
+        capability = "can('finance.budgets.manage')"
+        full = policy.APP + page
+        # A capability check that survives only in a trailing comment is gone; one in a block or page comment too.
+        for source in ("const allowed = false // was: " + capability + "\n", "/* " + capability + " */", "<!-- " + capability + " -->",
+                       "// " + capability + "\nconst allowed = false\n"):
+            with self.subTest(source=source):
+                self.assertIn(self.template_error(page, "needs", capability), self.row_errors(needs(capability), full, source), source)
+        self.assertEqual(self.row_errors(needs(capability), full, "const allowed = " + capability + " // the write gate\n"), [])
+        # A // inside a string, or inside an address, is text: the rest of its line stays.
+        for source in ("const link = 'https://example.com/a?b=1'; " + capability + "\n",
+                       "const pattern = \"[^/]*//[^/]*\"; " + capability + "\n",
+                       '<a href=https://fonts.example.com/css> ' + capability + ' </a>'):
+            with self.subTest(source=source):
+                self.assertEqual(self.row_errors(needs(capability), full, source), [], source)
+        # The same text serves the forbidden side: a pattern that survives only in a comment is not an occurrence.
+        forbids = ("components/finance/budgets/useBudgetCreatePage.ts", (), ("<UTable", "<style"))
+        self.assertEqual(self.row_errors(forbids, full, "<SharedDataTable /> // <UTable />\n/* <style /> <UTable /> */\n<!-- <UTable /> -->"), [])
 
 
 if __name__ == '__main__':

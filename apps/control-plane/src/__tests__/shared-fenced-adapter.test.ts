@@ -60,7 +60,7 @@ else describe('fenced adapter live PostgreSQL integration', () => {
     await vendorAccount(pool, ['customer_success', 'operations'], 7)
     await pool.query('INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,catalog_version,catalog_tier,operations_enabled) VALUES ($1,$2,\'saas\',\'shared_managed\',$3,\'live-v1\',\'core\',true),($4,$5,\'saas\',\'shared_managed\',$6,\'live-v1\',\'core\',true)',
       [tenantA, 'Fenced A', 'fenced-a', tenantB, 'Fenced B', 'fenced-b'])
-    const source = await readFile(join(repositoryRoot, 'deploy/catalog/solutions/platform.json'))
+    const source = await readFile(join(repositoryRoot, 'deploy/catalog/solutions/platform_v5.json'))
     await pool.query('INSERT INTO catalog_entries(id,version,status,solution,source_sha256,published_at) VALUES($1,\'live-v1\',\'published\',$2,$3,now())',
       [randomUUID(), JSON.parse(source.toString('utf8')), createHash('sha256').update(source).digest('hex')])
     const registryPath = join(registryDir, 'registry.json')

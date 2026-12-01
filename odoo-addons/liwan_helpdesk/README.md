@@ -187,7 +187,7 @@ the clock, because the serializer reads only the rows of an active policy.
 ## Features
 
 Registered in `liwan.feature.registry` with `owner` `liwan_helpdesk` and module `liwan_helpdesk`; the five
-keys are the ones the Support Desk tier of `deploy/catalog/solutions/platform_v4.json` carries.
+keys are the ones the Support Desk tier of `deploy/catalog/solutions/platform_v5.json` carries.
 
 | Feature | What it gates |
 | --- | --- |

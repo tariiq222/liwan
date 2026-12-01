@@ -88,11 +88,11 @@ describe('AI entitlement keys', () => {
     expect(err(() => aiEntitlementFeatures({ granted_units: AI_UNITS_MAX + 1, trial_units: 0, monthly_units: 0 }))).toBe('ai_balance_limit_exceeded')
     expect(err(() => aiEntitlementFeatures({ granted_units: -1, trial_units: 0, monthly_units: 0 }))).toBe('ai_balance_limit_exceeded')
   })
-  const legacy = JSON.parse(readFileSync(new URL('../../../../deploy/catalog/solutions/platform.json', import.meta.url), 'utf8'))
-  const solution = { ...legacy, tiers: legacy.tiers.map((t: { id: string }) => (t.id === 'core' ? t : { ...t, sellable: true })) }
+  const solution = JSON.parse(readFileSync(new URL('../../../../deploy/catalog/solutions/platform_v5.json', import.meta.url), 'utf8'))
   const release: CatalogRelease = { id: '00000000-0000-4000-8000-000000000001', version: 'v1', source_digest: 'a'.repeat(64), artifact_digest: 'b'.repeat(64), applications: catalogApplicationsFromSolution(solution, 'v1') }
+  const CATALOG_LIMITS = { 'ai.messages.monthly': 500, 'ai.tokens.monthly': 2500000, 'ai.assist.monthly': 100, 'ai.tool_calls.per_run': 8, 'ai.output_tokens.per_run': 2000 }
   const compile = (platform_limits: PlanRevision['platform_limits'], terms: unknown = null) =>
-    compileEntitlements({ release, plan: plan({ platform_limits, optional_bundle_revision_ids: [] }), bundles: [], terms: terms as never, quantities: { users: 5, storage_mb: 0 } })
+    compileEntitlements({ release, plan: plan({ platform_limits: { ...CATALOG_LIMITS, ...platform_limits }, optional_bundle_revision_ids: [] }), bundles: [], terms: terms as never, quantities: { users: 5, storage_mb: 0 } })
   it('a plan or terms revision cannot set them, the same refusal as users.limit', () => {
     for (const key of [AI_BALANCE_GRANTED_KEY, AI_ALLOWANCE_TRIAL_KEY, AI_ALLOWANCE_MONTHLY_KEY]) {
       expect(() => compile({ [key]: 1 })).toThrowError(expect.objectContaining({ code: 'platform_limit_derived', field: 'platform_limits' }))

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { FinanceAnalyticAccountListSchema, FinanceAnalyticAccountSchema, FinanceAnalyticPlanListSchema, FinanceAnalyticPlanSchema, FinanceAnalyticReportLineListSchema, FinanceAnalyticReportSchema } from '@liwan/contracts'
 import { financeAnalyticPreviewData } from '../../../../e2e/finance-analytic-ui-preview-data.mjs'
 
-// The analytic cards of the finance settings page and the cost center report stay on their templates. This is a source guard, not a behaviour test.
+// The finance analytic locale keys and the analytic preview data. The page template guards live in PAGE_TEMPLATES in tools/ui_policy.py.
 const app = resolve(import.meta.dirname, '../../..')
 const locales = resolve(app, '../i18n/locales')
 const read = (path: string) => readFileSync(resolve(app, path), 'utf8')
@@ -36,50 +36,6 @@ function leafKeys(value: unknown, prefix = ''): string[] {
   return Object.entries(value).flatMap(([key, child]) => leafKeys(child, prefix ? `${prefix}.${key}` : key))
 }
 const locale = (code: string) => JSON.parse(readFileSync(resolve(locales, `${code}/finance-analytic.json`), 'utf8')) as Record<string, unknown>
-
-describe('the finance analytic pages stay on their templates', () => {
-  it.each([
-    ['pages/settings/apps/finance/index.vue', ['<SharedSettingsPage', '<AnalyticPlansSection', '<AnalyticAccountsSection', 'id="analytic"', "shows('analytic')"]],
-    ['components/finance/analytic/AnalyticPlansSection.vue', ['<SharedRecordSection variant="list"', '<SharedRowActions', '<SharedPageState', '<SharedEmptyState', 'canWritePlan(can', 'mustChooseParent(can)', '/settings/apps/finance/analytic-plans/new', '/edit']],
-    ['components/finance/analytic/AnalyticPlanEditor.vue', ['color="error" variant="subtle"', 'saveErrorMessage', ':disabled="!hydrated', '<SharedUnsavedChanges', '<SharedFormActions']],
-    ['components/finance/analytic/AnalyticAccountsSection.vue', ['<SharedRecordSection variant="flat"', '<SharedListCard', 'useRouteListFilters', '<SharedFilterBar embedded', '<SharedDataTable', ' bare', '#mobile-row', '<SharedRowActions', '<SharedStatusBadge', '<SharedListFooter', '<SharedPageState', '<SharedEmptyState', "can('finance.analytic.manage')", '/settings/apps/finance/analytic-accounts/new', '/edit']],
-    ['components/finance/analytic/AnalyticAccountEditor.vue', ['color="error" variant="subtle"', 'saveErrorMessage', ':disabled="!hydrated', '<SharedUnsavedChanges', '<SharedFormActions']],
-    ['components/finance/analytic/AnalyticArchiveConfirm.vue', ['<SharedInlineConfirm']],
-    ['pages/settings/apps/finance/analytic-plans/new.vue', ['<SharedCreatePanel', '<AnalyticPlanEditor', '<SharedForbiddenState', "can('finance.analytic.manage')", "can('finance.analytic.read')", 'safeReturnTo']],
-    ['pages/settings/apps/finance/analytic-plans/[id]/edit.vue', ['<SharedPageContainer', '<SharedPageHeader', '<SharedFormSection', 'panel', '<AnalyticPlanEditor', '<SharedForbiddenState', 'canWritePlan(can', 'useFinanceAnalyticPlan', 'safeReturnTo']],
-    ['pages/settings/apps/finance/analytic-accounts/new.vue', ['<SharedCreatePanel', '<AnalyticAccountEditor', '<SharedForbiddenState', "can('finance.analytic.manage')", "can('finance.analytic.read')", 'safeReturnTo']],
-    ['pages/settings/apps/finance/analytic-accounts/[id]/edit.vue', ['<SharedPageContainer', '<SharedPageHeader', '<SharedFormSection', 'panel', '<AnalyticAccountEditor', '<SharedForbiddenState', "can('finance.analytic.manage')", 'useFinanceAnalyticAccount', 'safeReturnTo']],
-    ['components/finance/reports/AnalyticTable.vue', ['<SharedDataTable bare', '#mobile-row', '#footer', 'amountColumn', 'Money', 'accountToggleTo']],
-  ])('%s uses its template', (file, needles) => {
-    const source = read(file)
-    for (const needle of needles) expect(source, needle).toContain(needle)
-  })
-
-  it('navigates to dedicated create/edit routes instead of rendering inline editors in the list sections', () => {
-    expect(read('components/finance/analytic/AnalyticPlansSection.vue')).not.toContain('AnalyticPlanEditor')
-    expect(read('components/finance/analytic/AnalyticAccountsSection.vue')).not.toContain('AnalyticAccountEditor')
-  })
-
-  it('draws no hand-made table, skeleton, dialog, native confirm or physical-direction class', () => {
-    for (const file of FILES) {
-      const source = read(file)
-      expect(source, file).not.toMatch(/<UTable\b|<USkeleton\b|<table\b|<UModal\b|v-html/)
-      expect(source, file).not.toMatch(/<style\b/)
-      expect(source, file).not.toMatch(/confirm\(/)
-      expect(source, file).not.toMatch(/\b(?:ml|mr|pl|pr|left|right)-\d/)
-      expect(source, file).not.toMatch(/rounded-(md|lg|xl|\[)/)
-      expect(file, file).not.toMatch(/Badge\.vue$/)
-    }
-  })
-
-  it('has no delete: the API has none', () => {
-    expect(read('composables/finance/useFinanceAnalytic.ts')).not.toMatch(/method: 'DELETE'/)
-  })
-
-  it('has no KPI strip on the settings page', () => {
-    for (const file of ['pages/settings/apps/finance/index.vue', ...ANALYTIC_PAGES, ...sources('components/finance/analytic')]) expect(read(file), file).not.toContain('SharedKpiStrip')
-  })
-})
 
 describe('the finance analytic locale', () => {
   it('has the same keys in Arabic and English', () => {

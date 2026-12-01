@@ -377,7 +377,7 @@ def _edge_run(host: str, targets, *, env: dict[str, str | None] | None = None, c
     stub_body = 'stub-upstream:{http.request.method}:{http.request.uri}'
     # An upstream value of its own, so a test can prove the edge replaces it rather than passing it through.
     upstream_cache = {'Cache-Control': ['public, max-age=60']} if asset_probe else {}
-    stub = {'listen': ['127.0.0.1:8081'], 'logs': {}, 'routes': [{'handle': [
+    stub = {'listen': ['127.0.0.1:8081'], 'logs': {'default_logger_name': 'stub'}, 'routes': [{'handle': [
         {'handler': 'static_response', 'body': stub_body, 'headers': upstream_cache}]}]}
     if asset_probe:
         # A revalidation answer and a missing file from the upstream, so the edge's treatment of both is observable.
@@ -388,8 +388,11 @@ def _edge_run(host: str, targets, *, env: dict[str, str | None] | None = None, c
                 {'handler': 'static_response', 'status_code': 404, 'headers': upstream_cache}]},
         ]
     adapted['admin'] = {'disabled': True}
+    # Only the stub's own requests land in this file. The edge logs its own access lines under `http.log.access` and
+    # `http.log.access.log<N>` names, and an `http.log.access` include would collect those too, counting a request the
+    # stub never received; the stub's logger name is its own, so the include names exactly it.
     adapted['logging'] = {'logs': {'stub': {'writer': {'output': 'file', 'filename': '/tmp/stub.log'},
-                                            'include': ['http.log.access']}}}
+                                            'include': ['http.log.access.stub']}}}
     if upstream_tls:
         stub['tls_connection_policies'] = [{}]
         stub['automatic_https'] = {'disable': True}

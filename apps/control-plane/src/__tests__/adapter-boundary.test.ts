@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { deriveSharedPolicy } from '../shared/job-store.js'
 import { spawnSync } from 'node:child_process'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -96,7 +97,7 @@ describe('real managed adapter subprocess boundary', () => {
     temporaryRoot = await mkdtemp(join(tmpdir(), 'liwan-adapter-boundary-'))
     const stateDir = join(temporaryRoot, 'state')
     const fake = await fakeDocker(temporaryRoot)
-    const catalogBytes = await readFile(join(repositoryRoot, 'deploy/catalog/solutions/platform.json'))
+    const catalogBytes = await readFile(join(repositoryRoot, 'deploy/catalog/solutions/platform_v5.json'))
     const catalogDigest = `sha256:${createHash('sha256').update(catalogBytes).digest('hex')}`
     const inventoryRoot = join(temporaryRoot, 'inventory')
     await import('node:fs/promises').then(({ mkdir }) => mkdir(inventoryRoot, { mode: 0o700 }))
@@ -132,7 +133,7 @@ describe('real managed adapter subprocess boundary', () => {
     const inventoryPath = join(inventoryRoot, 'managed.json')
     await privateFile(inventoryPath, JSON.stringify({ schema_version: 3, targets: { [target]: { ...descriptorWithoutDigest, descriptor_digest: descriptorDigest } } }))
 
-    const policyBytes = Buffer.from('{"schema_version":1,"channel":"control_plane","modules":["liwan_core","liwan_platform","liwan_api"],"features":{"users.limit":null,"storage.limit_mb":null}}', 'utf8')
+    const policyBytes = Buffer.from(JSON.stringify(deriveSharedPolicy(JSON.parse(catalogBytes.toString('utf8')), 'core')), 'utf8')
     const firstPolicyPath = join(temporaryRoot, 'policy-original.json')
     await privateFile(firstPolicyPath, policyBytes)
     expect((await import('node:fs/promises').then(({ stat }) => stat(firstPolicyPath))).mode & 0o777).toBe(0o600)

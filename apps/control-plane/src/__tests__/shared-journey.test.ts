@@ -60,7 +60,7 @@ else describe('shared SaaS full journey', () => {
     await vendorAccount(pool, ['customer_success', 'operations'], 7)
     await pool.query('INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,catalog_version,catalog_tier,operations_enabled) VALUES ($1,$2,\'saas\',\'shared_managed\',$3,\'live-v1\',\'core\',true)',
       [tenantId, 'Journey tenant', 'journey-tenant'])
-    const source = await readFile(join(repositoryRoot, 'deploy/catalog/solutions/platform.json'))
+    const source = await readFile(join(repositoryRoot, 'deploy/catalog/solutions/platform_v5.json'))
     await pool.query('INSERT INTO catalog_entries(id,version,status,solution,source_sha256,published_at) VALUES($1,\'live-v1\',\'published\',$2,$3,now())',
       [randomUUID(), JSON.parse(source.toString('utf8')), createHash('sha256').update(source).digest('hex')])
     await publishRegistryMutation(pool, registryPath, actor, { controlTenantId: tenantId, expectedSnapshotRevision: 0, target: { host: 't10.journey.invalid', tenantId: 't10', database: sourceDatabase, filestore: sourceDatabase, enabled: true, registryRevision: 1 }, reason: 'Journey tenant' })

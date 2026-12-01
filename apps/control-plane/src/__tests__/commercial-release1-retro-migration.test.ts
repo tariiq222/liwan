@@ -78,6 +78,8 @@ suite('schema_033 carries a database that ran origin/main\'s schema_001..032', (
     expect(live[0].policy_revision_id).toBe('6f1c3d8e-0000-4000-8000-000000000002')
     expect(live[0].platform_limits['ai.setup.monthly']).toBeUndefined()
     expect(live[0].platform_limits['ai.assist.monthly']).toBe(100)
+    // The historical v1 revision was published with a 14-day trial and is only withdrawn, so 084 correctly makes no
+    // change: an operator already managed the trial on this plan.
     expect(live[0].trial_days).toBe(0)
     // The stale revision is withdrawn, never edited: a published revision is immutable.
     expect((await pool.query('SELECT available FROM plan_revisions WHERE id=$1', [before[0].id])).rows[0].available).toBe(false)

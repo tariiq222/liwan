@@ -8,6 +8,7 @@ import type { Pool, PoolClient } from 'pg'
 import type { Config } from '../config.js'
 import { executeClaimed, type Claimed } from '../worker.js'
 import { vendorActorIssuer } from '../admin-auth/grants.js'
+import { deriveSharedPolicy } from '../shared/job-store.js'
 
 const repo = join(import.meta.dirname, '../../../../')
 const target = 'tgt_worker_e2e'
@@ -59,7 +60,7 @@ async function setup(): Promise<{ config: Config; managedInventory: string; poli
   fixture = await mkdtemp(join(tmpdir(), 'liwan-worker-real-adapter-'))
   const fake = await fakeDocker(fixture)
   process.env.PATH = `${fake.path}:${originalPath ?? ''}`
-  const catalogBytes = await readFile(join(repo, 'deploy/catalog/solutions/platform.json'))
+  const catalogBytes = await readFile(join(repo, 'deploy/catalog/solutions/platform_v5.json'))
   const catalogDigest = `sha256:${createHash('sha256').update(catalogBytes).digest('hex')}`
   const inventoryRoot = join(fixture, 'inventory')
   await mkdir(inventoryRoot, { mode: 0o700 })
@@ -75,7 +76,7 @@ async function setup(): Promise<{ config: Config; managedInventory: string; poli
   const descriptorDigest = `sha256:${createHash('sha256').update(canonical({ target, descriptor })).digest('hex')}`
   const managedInventory = join(inventoryRoot, 'managed.json')
   await privateWrite(managedInventory, JSON.stringify({ schema_version: 3, targets: { [target]: { ...descriptor, descriptor_digest: descriptorDigest } } }))
-  const policyBytes = Buffer.from('{"schema_version":1,"channel":"control_plane","modules":["liwan_core","liwan_platform","liwan_api"],"features":{"users.limit":null,"storage.limit_mb":null}}')
+  const policyBytes = Buffer.from(JSON.stringify(deriveSharedPolicy(JSON.parse(catalogBytes.toString('utf8')), 'core')))
   await mkdir(join(fixture, 'worker-state'), { mode: 0o700 })
   const policyPath = join(fixture, 'catalog-policy.json')
   await privateWrite(policyPath, policyBytes)
@@ -156,7 +157,7 @@ describe('executeClaimed with the real managed adapter process', () => {
 
   it('records the real create preflight refusal once without worker_error or activation (deployment_incomplete remains unproven)', async () => {
     const { config, dockerCalls } = await setup()
-    const catalogBytes = await readFile(join(repo, 'deploy/catalog/solutions/platform.json'))
+    const catalogBytes = await readFile(join(repo, 'deploy/catalog/solutions/platform_v5.json'))
     const solution = JSON.parse(catalogBytes.toString())
     const work = claim('tenant.create')
     work.tenant.catalog_version = 'worker-v1'

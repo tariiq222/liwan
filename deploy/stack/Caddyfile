@@ -17,12 +17,54 @@
 # Caddy keeps issuing and redirecting for site names that carry TLS). `off` is for an environment whose outer edge
 # terminates TLS: sites are given as `http://host` in `DOMAIN`, and the restore and relay sites, which carry no scheme,
 # must not start certificate issuance or an HTTP redirect either.
+# The encoder of every request the edge writes (A8.6) keeps the timestamp, client address, method, host, status and
+# duration. It drops both header maps, including response Location. `request.uri` is a fixed label, not a copy of
+# any free-form path segment. Keep `/` for a root request (A8.6 greps `"uri":"/"`), or an exact first segment from the
+# edge's explicit path matchers, including the imported telephony and commercial routes. The first regexp matches
+# the entire raw target and emits an empty string for anything else; the second maps that to `/-`. Query values,
+# absolute-form targets, and tokens (including paths with encoded slashes) never enter the label.
+#
+# Two loggers write these lines, so both carry this encoder and the snippet stays the one place the fields are decided:
+# a site that imports `access_log` logs under its own name, and a request whose Host matches no site is logged by the
+# server's default logger (the global `log` below), whose encoder is otherwise Caddy's plain JSON — which would write
+# the query string, every header and the whole path of a request the edge never routed.
+(access_log_format) {
+	format filter {
+		wrap json
+		fields {
+			request>headers delete
+			request>uri multi_regexp {
+				regexp "(?s)^(?:(/)(?:[?].*)?|(/(?:_i18n|_liwan|_nuxt|api|ari|bus|discuss|favicon[.]ico|fonts|jsonrpc|mail|odoo|pbx|report|robots[.]txt|tiktok|v1|web|websocket|ws|xmlrpc))(?:[/?].*)?|.*)$" "$1$2"
+				regexp "^$" "/-"
+			}
+			resp_headers delete
+		}
+	}
+}
+
 {
 	auto_https {$LIWAN_AUTO_HTTPS:ignore_loaded_certs}
 	servers {
 		trusted_proxies static {$LIWAN_TRUSTED_PROXIES:192.0.2.1/32}
 		trusted_proxies_strict
 		client_ip_headers X-Forwarded-For
+	}
+	log {
+		output stderr
+		import access_log_format
+	}
+}
+
+# The access log of a site that serves client traffic (A8.6): one JSON line per request on stderr, so a line exists for
+# the answer a request gets at the edge (a guarded `respond 403` and the closed restore route included), and
+# `request.client_ip` names the address the `trusted_proxies` rules above derived. The encoder is `access_log_format`,
+# shared with the default logger the unmatched hosts are written to. `log` is a server-level directive, so it cannot sit
+# in a snippet a site imports inside a `handle` block (the restore site imports the guard that way); each site imports
+# this one beside the guard instead.
+(access_log) {
+	log {
+		output stderr
+		import access_log_format
 	}
 }
 
@@ -230,6 +272,7 @@
 		respond @telephonyReservedRaw 404
 	}
 	import guarded_site
+	import access_log
 	import maintenance_page
 }
 
@@ -260,6 +303,7 @@
 	handle {
 		import guarded_site
 	}
+	import access_log
 }
 
 # The platform TikTok app's single delivery host (D13/D14): the webhook and the OAuth bounce only.

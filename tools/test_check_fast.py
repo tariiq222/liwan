@@ -90,9 +90,9 @@ class TestCheckFast(unittest.TestCase):
         self.assertEqual(extra(['packages/commercial-contracts/src/a.ts']), {'commercial_contracts_test'} | VENDOR_EXTRA)
 
     def test_catalog_change_runs_the_commercial_contracts_tests(self):
-        # The entitlement compiler tests read deploy/catalog/solutions/platform.json.
+        # The entitlement compiler tests read the current solution.
         self.assertEqual(
-            extra(['deploy/catalog/solutions/platform.json']),
+            extra(['deploy/catalog/solutions/platform_v5.json']),
             {'catalog_check', 'deploy_unittest', 'commercial_contracts_test'},
         )
         self.assertNotIn('commercial_contracts_test', extra(['deploy/backup/cli.py']))

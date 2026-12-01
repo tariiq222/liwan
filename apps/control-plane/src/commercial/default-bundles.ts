@@ -74,6 +74,6 @@ export async function seedDefaultBundles(pool: Pool, actor: CommercialActor, inp
   body.platform_limits = platformLimits
   const edited = await mutatePlan(pool, actor, draft.id, 'edit', { ...body, edit_revision: draft.edit_revision, reason }) as unknown as { edit_revision: number }
   const validated = await mutatePlan(pool, actor, draft.id, 'validate', { edit_revision: edited.edit_revision, reason }) as unknown as { edit_revision: number }
-  await mutatePlan(pool, actor, draft.id, 'publish', { edit_revision: validated.edit_revision, reason })
+  await mutatePlan(pool, actor, draft.id, 'publish', { edit_revision: validated.edit_revision, reason }, { expectedCurrentRevisionId: current.id })
   return { bundles: bundleIds, created, plan_revision_id: draft.id, plan_created: true }
 }

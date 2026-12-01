@@ -59,6 +59,8 @@ else:
     from liwan_cli import managed_runtime
 
 from liwan_cli import journal, operator
+from liwan_cli import managed_policy
+from liwan_cli.managed_verify import expected_modules
 
 FIXED_CLOCK = '2026-09-23T00:00:00Z'
 _DEFAULT_RECEIPT_BODY = object()
@@ -72,12 +74,18 @@ IMAGE_PROXY = 'sha256:' + 'c' * 64
 DB_A = 'liwan_scratch_accept_a'
 DB_B = 'liwan_scratch_accept_b'
 PROJECT_A = 'liwan-saas-accept-a-local'
-CATALOG_PATH = Path(__file__).resolve().parents[1] / 'deploy/catalog/solutions/platform.json'
-CORE_POLICY = {
-    'schema_version': 1, 'channel': 'control_plane',
-    'modules': ['liwan_core', 'liwan_platform', 'liwan_api'],
-    'features': {'users.limit': None, 'storage.limit_mb': None},
-}
+CATALOG_PATH = Path(__file__).resolve().parents[1] / 'deploy/catalog/solutions/platform_v5.json'
+
+
+def catalog_policy(tier_id):
+    """The trusted create policy the current catalog composes for one tier."""
+    catalog = json.loads(CATALOG_PATH.read_text(encoding='utf-8'))
+    ids = [tier['id'] for tier in catalog['tiers']]
+    modules, features = managed_policy._catalog_compositions(catalog)[ids.index(tier_id)]
+    return {'schema_version': 1, 'channel': 'control_plane', 'modules': modules, 'features': features}
+
+
+CORE_POLICY = catalog_policy('core')
 
 INVENTORY_ENV = 'LIWAN_MANAGED_INVENTORY'
 
@@ -152,7 +160,7 @@ class RecordingRunner:
                 'database': argv[argv.index('-d') + 1],
                 'commercial_mode': 'saas', 'entitlement_source': 'control_plane',
                 'status': 'active', 'valid_until': None, 'policy_revision': 1,
-                'features': CORE_POLICY['features'], 'modules': CORE_POLICY['modules'],
+                'features': CORE_POLICY['features'], 'modules': sorted(expected_modules(CORE_POLICY)),
             }
             return 0, 'LIWAN_MANAGED_POLICY:' + json.dumps(snapshot) + '\n', ''
         return 0, '', ''
@@ -446,7 +454,7 @@ class ManagedRuntimeCase(unittest.TestCase):
         self.assertEqual(runner.argv[-1][-2:], ['up', '-d'])
         self.assertIs(payload['policy_verified'], True)
         self.assertEqual(payload['profile']['features'], CORE_POLICY['features'])
-        self.assertEqual(payload['expected_modules'], ['liwan_api', 'liwan_core', 'liwan_platform'])
+        self.assertEqual(payload['expected_modules'], sorted(expected_modules(CORE_POLICY)))
         return code, payload, runner
 
     def failed_create(self, runner=None, request_id='req_0001'):
@@ -1122,7 +1130,7 @@ class StatusReceiptCase(ManagedRuntimeCase):
         self.assertIs(payload['policy_verified'], True)
         self.assertIs(payload['deployment_ready'], True)
         self.assertEqual(payload['profile']['features'], CORE_POLICY['features'])
-        self.assertEqual(payload['expected_modules'], ['liwan_api', 'liwan_core', 'liwan_platform'])
+        self.assertEqual(payload['expected_modules'], sorted(expected_modules(CORE_POLICY)))
         self.assertEqual(payload['profile']['policy_revision'], 1)
 
     def test_status_ignores_a_forged_journal_expected_modules(self):
@@ -1138,7 +1146,7 @@ class StatusReceiptCase(ManagedRuntimeCase):
             connection.close()
         code, payload = self.adapter(self.status_fields(), runner=ForbiddenRunner(), probe=ForbiddenProbe())
         self.assertEqual(code, 0, payload)
-        self.assertEqual(payload['expected_modules'], ['liwan_api', 'liwan_core', 'liwan_platform'])
+        self.assertEqual(payload['expected_modules'], sorted(expected_modules(CORE_POLICY)))
 
     def test_legacy_incomplete_receipt_stays_unverified_and_read_only(self):
         self.seed_journal_row('req_legacy')
@@ -1327,7 +1335,7 @@ class LifecycleCase(ManagedRuntimeCase):
         code, payload = self.adapter(self.fields('tenant.inspect'), runner=runner)
         self.assertEqual(code, 0, payload)
         self.assertEqual(payload['stage'], 'snapshot')
-        self.assertEqual(payload['profile']['modules'], CORE_POLICY['modules'])
+        self.assertEqual(payload['profile']['modules'], sorted(expected_modules(CORE_POLICY)))
         self.assertEqual(payload['profile']['features'], CORE_POLICY['features'])
         self.assertEqual(payload['policy_revision'], 1)
         self.assertEqual(len(runner.calls), 1)

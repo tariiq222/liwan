@@ -46,37 +46,56 @@ describe('catalog feature descriptor grammar', () => {
   })
 })
 
-describe('policy derivation per catalog version', () => {
-  it('legacy bytes still derive the two-limit policy (platform.json)', () => {
-    const policy = deriveSharedPolicy(read('platform.json'), 'core')
-    expect(policy.features).toEqual({ 'users.limit': null, 'storage.limit_mb': null })
+describe('policy derivation from the release catalog', () => {
+  const release = read('platform_v5.json')
+  it('derives the complete core policy: the included set opens, every application closes', () => {
+    const policy = deriveSharedPolicy(release, 'core')
+    const entries = Object.entries(policy.features)
+    expect(entries.filter(([, value]) => value === true).map(([key]) => key).sort()).toEqual([
+      'ai.enabled', 'ai.knowledge', 'chat.enabled', 'integrations.enabled', 'meetings.enabled', 'payments.enabled', 'tasks.enabled',
+    ])
+    expect(entries.filter(([, value]) => value === null).map(([key]) => key).sort()).toEqual([
+      'ai.messages.monthly', 'ai.output_tokens.per_run', 'ai.tokens.monthly', 'ai.tool_calls.per_run', 'storage.limit_mb', 'users.limit',
+    ])
+    expect(Object.fromEntries(entries.filter(([, value]) => typeof value === 'number'))).toEqual({
+      'branches.extra_limit': 0, 'ai.assist.monthly': 100, 'ai.balance.granted': 0, 'ai.allowance.trial': 0, 'ai.allowance.monthly': 0,
+      'inbox.channels': 0, 'inbox.messages_out': 0, 'inbox.campaign_recipients': 0, 'projects.max_projects': 0, 'telephony.extensions': 0,
+    })
+    // Everything the catalog names and the core tier does not open is closed, boolean or limit alike.
+    expect(entries.filter(([, value]) => value === false).map(([key]) => key)).toContain('hr.payroll')
+    expect(entries.filter(([, value]) => value === false).map(([key]) => key)).toContain('helpdesk.enabled')
+    expect(entries.length).toBe(59)
   })
-  it('v2 bytes derive the complete policy including branches.extra_limit=0', () => {
-    const policy = deriveSharedPolicy(read('platform_v2.json'), 'core')
-    expect(policy.features).toEqual({ 'users.limit': null, 'storage.limit_mb': null, 'branches.extra_limit': 0 })
-    expect(deriveSharedPolicy(read('platform_v2.json'), 'projects').features['branches.extra_limit']).toBe(0)
+  it('opens exactly the bought application over the whole release module list', () => {
+    const policy = deriveSharedPolicy(release, 'people')
+    expect(policy.modules).toHaveLength(20)
+    expect(policy.features['branches.extra_limit']).toBe(0)
+    expect(policy.features['hr.payroll']).toBe(true)
+    expect(policy.features['pmo.enabled']).toBe(false)
+    expect(policy.features['crm.import']).toBe(false)
+    expect(policy.features['inbox.channels']).toBe(0)
+    expect(policy.features['telephony.extensions']).toBe(0)
   })
-  it('legacy catalog without tiers inheriting is unchanged for non-core tiers', () => {
-    const legacy = read('platform.json')
-    expect(deriveFeatures(legacy, legacy.tiers[1]).features).toEqual({ 'users.limit': null, 'storage.limit_mb': null, 'pmo.enabled': true, 'meetings.enabled': true, 'projects.max_projects': null })
-  })
-  it('malformed four-part descriptor throws catalog_feature_invalid', () => {
-    const bad = { ...read('platform_v2.json'), tiers: [{ id: 'core', modules: [], features: ['limit:users.limit:1:2'] }] }
+  it('rejects a malformed four-part descriptor as catalog_invalid', () => {
+    const bad = { ...release, tiers: [{ id: 'core', modules: [], features: ['limit:users.limit:1:2'] }] }
     expect(() => deriveSharedPolicy(bad, 'core')).toThrow('catalog_invalid')
   })
   it('rejects cases the Python gate rejects (parity)', () => {
-    const v2 = read('platform_v2.json')
     const tierOf = (features: string[]) => ({ id: 'core', modules: [], features })
-    // Duplicate core keys overwrite silently otherwise.
-    expect(() => deriveFeatures({ ...v2, tiers: [tierOf(['limit:users.limit:5', 'limit:users.limit:7'])] }, tierOf(['limit:users.limit:5', 'limit:users.limit:7']))).toThrow('catalog_invalid')
+    // Duplicate core keys would overwrite silently otherwise.
+    const duplicate = tierOf(['limit:users.limit:5', 'limit:users.limit:7'])
+    expect(() => deriveFeatures({ ...release, tiers: [duplicate] }, duplicate)).toThrow('catalog_invalid')
     // Schema-1 bytes never carry numeric ceilings.
-    expect(() => deriveFeatures({ ...read('platform.json'), tiers: [tierOf(['limit:users.limit:5'])] }, tierOf(['limit:users.limit:5']))).toThrow('catalog_invalid')
+    const legacyCeiling = tierOf(['limit:users.limit:5'])
+    expect(() => deriveFeatures({ ...release, schema_version: 1, tiers: [legacyCeiling] }, legacyCeiling)).toThrow('catalog_invalid')
     // Unknown schema versions refuse outright.
-    expect(() => deriveFeatures({ ...v2, schema_version: 4 }, v2.tiers[0])).toThrow('catalog_invalid')
+    expect(() => deriveFeatures({ ...release, schema_version: 4 }, release.tiers[0])).toThrow('catalog_invalid')
     // Schema-2 core must declare both required platform limits.
-    expect(() => deriveFeatures({ ...v2, tiers: [tierOf(['limit:users.limit:5'])] }, tierOf(['limit:users.limit:5']))).toThrow('catalog_invalid')
+    const missingStorage = tierOf(['limit:users.limit:5'])
+    expect(() => deriveFeatures({ ...release, schema_version: 2, tiers: [missingStorage] }, missingStorage)).toThrow('catalog_invalid')
     // The required limits are limits, never booleans.
-    expect(() => deriveFeatures({ ...v2, tiers: [tierOf(['boolean:users.limit', 'limit:storage.limit_mb'])] }, tierOf(['boolean:users.limit', 'limit:storage.limit_mb']))).toThrow('catalog_invalid')
+    const booleanUsers = tierOf(['boolean:users.limit', 'limit:storage.limit_mb'])
+    expect(() => deriveFeatures({ ...release, schema_version: 2, tiers: [booleanUsers] }, booleanUsers)).toThrow('catalog_invalid')
   })
 })
 
@@ -87,7 +106,8 @@ describe('schema-3 release-complete policies through every control-plane derivat
     expect(policy.modules).toEqual(['liwan_core', 'liwan_platform', 'liwan_api', 'liwan_pmo', 'liwan_meetings', 'liwan_hr'])
     expect(policy.features).toEqual({ 'users.limit': null, 'storage.limit_mb': null, 'branches.extra_limit': 0, 'pmo.enabled': false, 'meetings.enabled': false, 'projects.max_projects': 0, 'hr.enabled': true })
   })
-  it('v2 stays base plus tier modules', () => {
-    expect(deriveSharedPolicy(read('platform_v2.json'), 'people').modules).toEqual(['liwan_core', 'liwan_platform', 'liwan_api', 'liwan_hr'])
+  it('a schema-2 catalog stays base plus tier modules', () => {
+    expect(deriveSharedPolicy({ ...read('platform_v5.json'), schema_version: 2 }, 'people').modules)
+      .toEqual(['liwan_core', 'liwan_platform', 'liwan_api', 'liwan_documents', 'liwan_operations', 'liwan_hr'])
   })
 })

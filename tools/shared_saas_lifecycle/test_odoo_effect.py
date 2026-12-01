@@ -493,19 +493,20 @@ class DiagnosticsAndCatalogTests(unittest.TestCase):
 
     def test_policy_payload_is_checked_against_sha_pinned_catalog_bytes(self):
         import hashlib
-        from tools.liwan_cli.managed_policy import PolicyError, parse_create_policy
+        from tools.liwan_cli.managed_policy import PolicyError, _catalog_compositions, parse_create_policy
         from tools.shared_saas_lifecycle.catalog_source import resolve_catalog_path
         root = Path(__file__).resolve().parents[2]
-        raw = (root / 'deploy/catalog/solutions/platform_v2.json').read_bytes()
+        raw = (root / 'deploy/catalog/solutions/platform_v5.json').read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
         catalog = json.loads(raw)
-        policy = {'schema_version': 1, 'channel': 'control_plane', 'modules': catalog['base_modules'],
-                  'features': {'users.limit': None, 'storage.limit_mb': None, 'branches.extra_limit': 0}}
+        modules, features = _catalog_compositions(catalog)[0]
+        policy = {'schema_version': 1, 'channel': 'control_plane', 'modules': modules,
+                  'features': features}
         path = resolve_catalog_path(digest, root)
-        self.assertEqual(path.name, 'platform_v2.json')
+        self.assertEqual(path.name, 'platform_v5.json')
         parse_create_policy(json.dumps(policy).encode(), catalog_path=path,
                             catalog_sha256='sha256:' + digest, commercial_mode='saas')
-        # The legacy two-limit payload is no longer a complete v2 policy.
+        # The two-limit payload is no longer a complete release policy.
         del policy['features']['branches.extra_limit']
         with self.assertRaises(PolicyError):
             parse_create_policy(json.dumps(policy).encode(), catalog_path=path,

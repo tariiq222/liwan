@@ -24,7 +24,7 @@ const KEYS_OF: Record<string, string[]> = {
   projects: ['pmo.enabled', 'pmo.change_control', 'pmo.baselines', 'pmo.evm'],
 }
 
-function releaseOf(name = 'platform_v4.json'): CatalogRelease {
+function releaseOf(name = 'platform_v5.json'): CatalogRelease {
   return { id: id(1), version: name, source_digest: 'a'.repeat(64), artifact_digest: 'b'.repeat(64), applications: catalogApplicationsFromSolution(read(name), name) }
 }
 
@@ -47,7 +47,7 @@ function features(purchased: BundleRevision[]) {
   return compileEntitlements({ release, plan: plan(release, purchased), bundles: purchased, terms: null, quantities: { users: 3, storage_mb: 5120 } }).features
 }
 
-describe('release 1 catalog composition (platform_v4)', () => {
+describe('release 1 catalog composition (platform_v5)', () => {
   it('sells CRM, customer messages, HR, finance and projects', () => {
     const sold = releaseOf().applications.filter(app => app.sellable).map(app => app.id)
     expect(sold).toEqual(['crm', 'inbox', 'projects', 'people', 'finance'])
@@ -146,15 +146,9 @@ describe('release 1 entitlement boundaries', () => {
   })
 })
 
-describe('the release keeps the previous catalogs untouched', () => {
-  it('leaves platform_v3 exactly as it was', () => {
-    const v3 = read('platform_v3.json') as { tiers: Array<{ id: string; sellable?: boolean }> }
-    expect(v3.tiers.map(tier => tier.id)).toEqual(['core', 'projects', 'people', 'messaging', 'tasks'])
-    expect(v3.tiers.some(tier => tier.sellable !== undefined)).toBe(false)
-  })
-
+describe('the release declares exactly the AI keys the AI addon registers', () => {
   it('declares no AI limit the AI addon does not register', () => {
-    const registered = read('platform_v4.json').tiers.find((tier: { id: string }) => tier.id === 'core').features as string[]
+    const registered = read('platform_v5.json').tiers.find((tier: { id: string }) => tier.id === 'core').features as string[]
     const ai = registered.filter(entry => entry.split(':')[1]!.startsWith('ai.') && entry.startsWith('limit:'))
     expect(ai.map(entry => entry.split(':')[1])).toEqual(['ai.messages.monthly', 'ai.tool_calls.per_run', 'ai.tokens.monthly', 'ai.assist.monthly', 'ai.output_tokens.per_run', ...AI_ENTITLEMENT_KEYS])
     expect(registered).not.toContain('limit:ai.setup.monthly')
@@ -163,7 +157,7 @@ describe('the release keeps the previous catalogs untouched', () => {
   it('declares exactly the AI keys the AI addon registers, and the delivered ones are registered closed', () => {
     const registry = readFileSync(new URL('../../../../odoo-addons/liwan_ai/models/feature_registry.py', import.meta.url), 'utf8')
     const registeredKeys = [...registry.matchAll(/'key': '(ai\.[a-z_.]+)'/g)].map(m => m[1])
-    const core = read('platform_v4.json').tiers.find((tier: { id: string }) => tier.id === 'core').features as string[]
+    const core = read('platform_v5.json').tiers.find((tier: { id: string }) => tier.id === 'core').features as string[]
     const declared = core.map(entry => entry.split(':')[1]!).filter(key => key.startsWith('ai.'))
     expect([...declared].sort()).toEqual([...registeredKeys].sort())
     for (const key of AI_ENTITLEMENT_KEYS) expect(core, key).toContain(`limit:${key}:0`)

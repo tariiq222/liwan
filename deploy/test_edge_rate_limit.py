@@ -262,6 +262,89 @@ def _probe_downloads(config: dict, cases: list[tuple[str, dict[str, str], str]],
     return results
 
 
+def _probe_log(config: dict, host: str, targets: list[str], headers: dict[str, str], *,
+               port: int = PROBE_PORT) -> tuple[list[int], str]:
+    """Send raw request targets to the real Caddy and return the statuses and stderr log."""
+    url = f'http://127.0.0.1:{port}/'
+    script = (
+        "set -eu\ncat > /tmp/probe.json <<'LIWAN_PROBE'\n" + json.dumps(config)
+        + "\nLIWAN_PROBE\ncaddy run --config /tmp/probe.json >/tmp/caddy.log 2>&1 &\n"
+        + "pid=$!\ntrap 'kill \"$pid\" 2>/dev/null || true' EXIT\n"
+        + "ready=0\nfor attempt in $(seq 1 50); do\n"
+        + f"  if curl -s --max-time 1 --noproxy '*' -o /dev/null {url}; then ready=1; break; fi\n"
+        + "  sleep 0.1\ndone\n[ \"$ready\" = 1 ] || { cat /tmp/caddy.log >&2; exit 1; }\n"
+    )
+    for target in targets:
+        script += ('curl --silent --show-error --max-time 5 --noproxy "*" --path-as-is '
+                   '--output /dev/null --write-out "%{http_code}\\n" '
+                   + ''.join(f'--header {shlex.quote(f"{name}: {value}")} ' for name, value in headers.items())
+                   + f'--header {shlex.quote("Host: " + host)} --request-target {shlex.quote(target)} {url}\n')
+    script += "printf 'LIWAN_PROBE_LOG\n'\ncat /tmp/caddy.log\n"
+    output = _caddy_container(script).stdout
+    statuses, marker, log = output.partition('LIWAN_PROBE_LOG\n')
+    if not marker or len(statuses.splitlines()) != len(targets):
+        raise AssertionError(f'invalid access-log probe: {output[:600]}')
+    return [int(status) for status in statuses.splitlines()], log
+
+
+def _access_lines(log: str, host: str) -> list[str]:
+    """Exclude startup diagnostics and the readiness request to a different host."""
+    return [line for line in log.splitlines()
+            if '"logger":"http.log.access' in line and json.loads(line)['request']['host'] == host]
+
+
+ACCESS_LOG_CASES = (
+    ('root', '/', '/'),
+    ('root query', '/?x=1', '/'),
+    ('api query', '/api/v1/foo?token=S', '/api'),
+    ('api with no suffix', '/api', '/api'),
+    ('api with only query', '/api?token=SECRET-QS', '/api'),
+    ('recording', '/pbx/recordings/TOK', '/pbx'),
+    ('recording upper escape', '/pbx%2Frecordings%2FTOK', '/-'),
+    ('recording lower escape', '/pbx%2frecordings%2fTOK', '/-'),
+    ('secret first segment', '/SECRETFIRSTSEG', '/-'),
+    ('api prefix', '/apix', '/-'),
+    ('double slash', '//evil/TOK', '/-'),
+    ('absolute form', 'http://u:pw@{host}/p?t', '/-'),
+    ('absolute form with allowed path', 'http://u:SECRET-USER@{host}/api?token=SECRET-QS', '/-'),
+    ('asterisk form', '*', '/-'),
+    ('upper escape', '/%2F', '/-'),
+    ('lower escape', '/%2f', '/-'),
+    ('semicolon', '/;x', '/-'),
+    ('long path', '/' + 'x' * 5000, '/-'),
+    ('join link', '/join?token=SECRET-QS', '/-'),
+    ('reset link', '/reset-password?token=SECRET-QS', '/-'),
+    ('cased label', '/API/v1/foo', '/-'),
+    ('Nuxt asset', '/_nuxt/asset.js', '/_nuxt'),
+    ('favicon', '/favicon.ico', '/favicon.ico'),
+    ('nonliteral dot', '/faviconXico', '/-'),
+)
+
+
+def _site_probe_config(adapted: dict, site: str) -> dict:
+    """The adapted `site` block alone, on container loopback with HTTPS off, keeping its logger and the trust rules.
+
+    `site` is the host pattern in the adapted configuration, so a restore site is exercised through its wildcard the
+    way a browse request reaches it. A Host the block does not match falls to the server's default logger, which is the
+    second place a request is written.
+    """
+    server = next(server for server in adapted['apps']['http']['servers'].values()
+                  if any(route['match'][0]['host'] == [site] for route in server['routes']))
+    probe = {key: server[key] for key in TRUST_KEYS if key in server}
+    probe.update({'listen': [f'127.0.0.1:{PROBE_PORT}'],
+                  'routes': [route for route in server['routes'] if route['match'][0]['host'] == [site]],
+                  'logs': server['logs'], 'automatic_https': {'disable': True}})
+    return {'admin': {'disabled': True}, 'logging': adapted['logging'],
+            'apps': {'http': {'servers': {'probe': probe}}}}
+
+
+def _redirect_probe_config(text: str) -> dict:
+    """Keep the real automatic HTTP-to-HTTPS redirect on port 80 inside the container."""
+    adapted = _adapt_shared_caddyfile(text, domain='example.test', env={'LIWAN_AUTO_HTTPS': 'disable_certs'})
+    adapted['admin'] = {'disabled': True}
+    return adapted
+
+
 def _tenant_rate_limits(adapted: dict) -> dict:
     """The rate limits of the guarded sites (the hooks host has its own handler).
 
@@ -777,6 +860,56 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
         api = text.split('zone liwan_api {', 1)[1].split('zone liwan_public_appointments_ip {', 1)[0]
         self.assertIn('path /api/v1/inbox/hooks/*', hook)
         self.assertIn('/api/v1/inbox/hooks/*', api.split('not path', 1)[1].split('}', 1)[0])
+
+
+class TestAccessLog(unittest.TestCase):
+    """The shipped encoders emit only fixed URI labels and keep the other fields A8.6 reads."""
+
+    SECRETS = ('SECRET-QS', 'SECRET-USER', 'SECRET-REF', 'SECRET-HDR', 'SECRET-COOKIE', 'SECRET-AUTH')
+    HEADERS = {'Referer': 'https://x/?token=SECRET-REF',
+               'X-Liwan-Proxy-Token': 'SECRET-HDR',
+               'Cookie': 's=SECRET-COOKIE',
+               'Authorization': 'Bearer SECRET-AUTH'}
+
+    def _assert_labels(self, config: dict, host: str, *, status_override: tuple[int, int] | None = None,
+                       port: int = PROBE_PORT) -> None:
+        statuses, log = _probe_log(config, host, [target.format(host=host) for _, target, _ in ACCESS_LOG_CASES],
+                                   self.HEADERS, port=port)
+        lines = _access_lines(log, host)
+        self.assertEqual(len(lines), len(ACCESS_LOG_CASES))
+        for (case, _, uri), status, line in zip(ACCESS_LOG_CASES, statuses, lines):
+            with self.subTest(host=host, case=case):
+                record = json.loads(line)
+                request = record['request']
+                self.assertEqual(request['uri'], uri)
+                if uri == '/':
+                    self.assertIn('"uri":"/"', line)  # A8.6's literal grep.
+                self.assertEqual(request['client_ip'], '127.0.0.1')
+                self.assertEqual(request['method'], 'GET')
+                self.assertIn('ts', record)
+                self.assertIn('duration', record)
+                self.assertNotIn('headers', request)
+                self.assertNotIn('resp_headers', record)
+                self.assertNotIn('"Location"', line)
+                if status_override is None:
+                    self.assertEqual(record['status'], status)
+                else:
+                    self.assertEqual((status, record['status']), status_override)
+        for secret in self.SECRETS:
+            self.assertNotIn(secret, log, f'{secret} reached the log')
+
+    def test_the_access_log_keeps_the_a86_fields_and_no_secret(self) -> None:
+        adapted = _adapt_shared_caddyfile(SHARED_CADDYFILE.read_text(encoding='utf-8'))
+        tenant = _site_probe_config(adapted, 'a.example.test')
+        self._assert_labels(tenant, 'a.example.test')
+        self._assert_labels(_site_probe_config(adapted, '*.restore.invalid.invalid'),
+                            'r0123456789abcdef.restore.invalid.invalid')
+        # No handler answers an unmatched Host: Caddy logs status 0 and Go sends an empty 200.
+        self._assert_labels(tenant, 'h', status_override=(200, 0))
+
+    def test_the_http_to_https_redirect_log_is_clean_too(self) -> None:
+        config = _redirect_probe_config(SHARED_CADDYFILE.read_text(encoding='utf-8'))
+        self._assert_labels(config, 'example.test', status_override=(308, 308), port=80)
 
 
 class TestReleaseProofRoute(unittest.TestCase):

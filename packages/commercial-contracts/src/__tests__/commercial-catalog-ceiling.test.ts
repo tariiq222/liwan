@@ -4,8 +4,7 @@ import { catalogApplicationsFromSolution, catalogDigest } from '../commercial/ca
 import { catalogFeatureSchema } from '../commercial/schemas.js'
 import type { CatalogRelease } from '../commercial/types.js'
 
-const legacySolution = JSON.parse(readFileSync(new URL('../../../../deploy/catalog/solutions/platform.json', import.meta.url), 'utf8'))
-const v2Solution = JSON.parse(readFileSync(new URL('../../../../deploy/catalog/solutions/platform_v2.json', import.meta.url), 'utf8'))
+const solution = JSON.parse(readFileSync(new URL('../../../../deploy/catalog/solutions/platform_v5.json', import.meta.url), 'utf8'))
 const featureFields = { key: 'branches.extra_limit', selectable: false, requires: [], enforcement_refs: [] }
 const release = (solution: unknown): CatalogRelease => ({
   id: '00000000-0000-4000-8000-000000000001', version: 'v1', source_digest: 'a'.repeat(64), artifact_digest: 'b'.repeat(64),
@@ -23,15 +22,9 @@ describe('catalog feature ceilings', () => {
   })
 
   it('gives distinct canonical digests to distinct numeric ceilings', () => {
-    const zero = release(v2Solution)
-    const sevenSolution = structuredClone(v2Solution)
+    const zero = release(solution)
+    const sevenSolution = structuredClone(solution)
     sevenSolution.tiers[0].features[2] = 'limit:branches.extra_limit:7'
     expect(catalogDigest(zero)).not.toBe(catalogDigest(release(sevenSolution)))
-  })
-
-  it('keeps the legacy fieldless artifact digest unchanged', () => {
-    const parsed = catalogFeatureSchema.parse({ ...featureFields, kind: 'limit' })
-    expect(parsed).not.toHaveProperty('ceiling')
-    expect(catalogDigest(release(legacySolution))).toBe('b6e57a6c111bbf20c4ef939f167449e4f026645d1873de06771aa1144e880735')
   })
 })

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { FinanceAccountListSchema, JournalEntryDetailSchema } from '@liwan/contracts'
 import { financeAccountingPreviewData } from '../../../../e2e/finance-accounting-ui-preview-data.mjs'
 
-// The finance accounting pages stay on their templates. This is a source guard, not a behaviour test.
+// The finance accounting locale keys and the accounting preview data. The page template guards live in PAGE_TEMPLATES in tools/ui_policy.py.
 const app = resolve(import.meta.dirname, '../../..')
 const locales = resolve(app, '../i18n/locales')
 const read = (path: string) => readFileSync(resolve(app, path), 'utf8')
@@ -30,46 +30,6 @@ function leafKeys(value: unknown, prefix = ''): string[] {
   return Object.entries(value).flatMap(([key, child]) => leafKeys(child, prefix ? `${prefix}.${key}` : key))
 }
 const locale = (code: string) => JSON.parse(readFileSync(resolve(locales, `${code}/finance-accounting.json`), 'utf8')) as Record<string, unknown>
-
-describe('the finance accounting pages stay on their templates', () => {
-  it.each([
-    ['pages/finance/accounting/entries/index.vue', ['<SharedListPage', 'v-bind="page.header"', '#kpis', '<SharedKpiStrip', 'data-testid="finance-entry-kpis"']],
-    ['components/finance/accounting/useEntryListPage.ts', ['useKpiVisibility', "kind: 'count'", "can('finance.entries.manage')", 'returnTo']],
-    ['components/finance/accounting/EntryList.vue', ['<SharedListCard', 'embedded', '<SharedFilterBar', '<SharedDateField', '<SharedDataTable', ' bare', '<SharedRecordNumber', '#mobile-row', '<SharedStatusBadge', '<SharedListFooter', '<SharedPageState', '<SharedEmptyState']],
-    ['pages/finance/accounting/entries/new.vue', ['<SharedCreatePanel', '<SharedForbiddenState', '<SharedKpiStrip', '<EntryList background']],
-    ['components/finance/accounting/EntryForm.vue', ['<SharedFormSection panel', '<SharedFormActions', '<SharedUnsavedChanges', 'color="error" variant="subtle"', ':error=']],
-    ['pages/finance/accounting/entries/[id].vue', ['<SharedRecordPage', '#aside', '#actions']],
-    ['components/finance/accounting/useEntryRecord.ts', ["kind: 'category'", 'statusTag(', 'readFinanceActions(']],
-    ['components/finance/accounting/EntryRecordActions.vue', ['<SharedRowActions']],
-    ['components/finance/accounting/EntryRecordBody.vue', ['<SharedInlineConfirm', '<UAlert']],
-    ['components/finance/accounting/EntryRecordAside.vue', ['<SharedPropertiesPanel', '<SharedPropertyRow']],
-    ['components/finance/accounting/EntryLinesPanel.vue', ['<SharedDataTable', ' bare', '#mobile-row']],
-    ['pages/finance/accounting/accounts/index.vue', ['<SharedListPage']],
-    ['components/finance/accounting/AccountList.vue', ['<SharedListCard', '<SharedDataTable', ' bare', '#mobile-row', '<SharedListFooter', '<SharedPageState', '<SharedEmptyState']],
-  ])('%s uses its template', (file, needles) => {
-    const source = read(file)
-    for (const needle of needles) expect(source, needle).toContain(needle)
-  })
-
-  it('draws no hand-made table, skeleton, badge or physical-direction class', () => {
-    for (const file of FILES) {
-      const source = read(file)
-      expect(source, file).not.toMatch(/<UTable\b/)
-      expect(source, file).not.toMatch(/<USkeleton\b/)
-      expect(source, file).not.toMatch(/v-html/)
-      expect(source, file).not.toMatch(/<style\b/)
-      expect(source, file).not.toMatch(/md:hidden/)
-      expect(source, file).not.toMatch(/\b(?:ml|mr|pl|pr|left|right)-\d/)
-      expect(source, file).not.toMatch(/rounded-(md|lg|xl|\[)/)
-      expect(file, file).not.toMatch(/Badge\.vue$/)
-    }
-  })
-
-  it('gates every write control behind its capability', () => {
-    expect(read('components/finance/accounting/useEntryCreatePage.ts')).toContain("can('finance.entries.manage')")
-    expect(read('components/finance/accounting/AccountList.vue')).toContain("can('finance.accounts.read')")
-  })
-})
 
 describe('the finance accounting locale', () => {
   it('has the same keys in Arabic and English', () => {
