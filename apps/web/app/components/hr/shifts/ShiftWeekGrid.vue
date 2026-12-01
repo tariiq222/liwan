@@ -28,7 +28,8 @@ const scheduleItems = computed(() => (props.schedules ?? []).map(schedule => ({ 
 const scheduleIds = computed(() => new Set((props.schedules ?? []).map(schedule => schedule.id)))
 
 function activeScheduleId(week: HrShiftWeek): number | undefined {
-  const ids = new Set(week.days.map(day => day.schedule?.id).filter((id): id is number => id !== undefined))
+  if (!week.days.length || week.days.some(day => !day.schedule)) return undefined
+  const ids = new Set(week.days.map(day => day.schedule!.id))
   if (ids.size !== 1) return undefined
   const [only] = ids
   return only !== undefined && scheduleIds.value.has(only) ? only : undefined

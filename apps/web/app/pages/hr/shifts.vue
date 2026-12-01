@@ -64,7 +64,7 @@ const scheduleOptions = computed(() => [
   ...(schedules.data.value?.items ?? []).map(schedule => ({ value: String(schedule.id), label: schedule.name })),
 ])
 const selectedEmployeeLabel = computed(() => selectedEmployee.data.value?.name ?? (employeeId.value ? `#${employeeId.value}` : ''))
-const selectedScheduleLabel = computed(() => scheduleOptions.value.find(option => option.value === String(scheduleId.value))?.label ?? '')
+const selectedScheduleLabel = computed(() => scheduleOptions.value.find(option => option.value === String(scheduleId.value))?.label ?? (scheduleId.value ? `#${scheduleId.value}` : ''))
 const activeFilterCount = computed(() => Number(Boolean(employeeId.value)) + Number(Boolean(scheduleId.value)) + Number(Boolean(onDate.value)))
 const showFilters = computed(() => canRead.value)
 
@@ -241,7 +241,7 @@ async function confirmRemove() {
                 @remove="writeQuery({ employee_id: null, offset: 0 })"
               />
               <SharedFilterChip
-                v-if="scheduleId && selectedScheduleLabel"
+                v-if="scheduleId"
                 :label="t('hrShifts.filters.scheduleChip', { name: selectedScheduleLabel })"
                 @remove="writeQuery({ schedule_id: null, offset: 0 })"
               />

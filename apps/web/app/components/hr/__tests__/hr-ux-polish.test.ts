@@ -28,14 +28,14 @@ function compileSfc(relPath: string, bindings: Record<string, unknown>) {
     compilerOptions: { mode: 'function', expressionPlugins: ['typescript'] },
   })
   const render = new Function('Vue', transpile(template.code))(Vue)
-  return { component, descriptor, render }
+  return { component, render }
 }
 
 describe('HR UX polish regressions', () => {
-  it('renders contract dates and pluralized notice period on EmployeeProperties', async () => {
+  it('renders contract dates in LTR bdi and pluralized notice period on EmployeeProperties', async () => {
     const t = (key: string, params?: Record<string, unknown>, plural?: number) =>
       plural !== undefined ? `${key}:${plural}:${params?.count ?? ''}` : key
-    const { component, descriptor, render } = compileSfc('EmployeeProperties.vue', {
+    const { component, render } = compileSfc('EmployeeProperties.vue', {
       _defineComponent: Vue.defineComponent,
       useI18n: () => ({ t }),
       formatDate,
@@ -77,19 +77,22 @@ describe('HR UX polish regressions', () => {
       },
     }))
     const html = await renderToString(app)
-    expect(descriptor.template!.content).toContain('<bdi dir="ltr">')
     expect(rows.map(row => row.label)).toContain('hr.employee.contract.start')
     expect(rows.map(row => row.label)).toContain('hr.employee.contract.end')
     expect(rows.map(row => row.label)).toContain('hr.employee.contract.probationEnd')
     expect(rows.map(row => row.label)).toContain('hr.employee.contract.identityExpiry')
     expect(rows.find(row => row.label === 'hr.employee.contract.noticePeriod')?.value).toBe('hr.employee.contract.noticePeriodValue:60:60')
-    expect(html).toContain(formatDate('2026-01-01'))
-    expect(html).toContain(formatDate('2028-05-15'))
+    expect(html).toContain('<bdi dir="ltr">noura@example.test</bdi>')
+    expect(html).toContain('<bdi dir="ltr">+966500000001</bdi>')
+    expect(html).toContain(`<bdi dir="ltr">${formatDate('2026-01-01')}</bdi>`)
+    expect(html).toContain(`<bdi dir="ltr">${formatDate('2027-01-01')}</bdi>`)
+    expect(html).toContain(`<bdi dir="ltr">${formatDate('2026-04-01')}</bdi>`)
+    expect(html).toContain(`<bdi dir="ltr">${formatDate('2028-05-15')}</bdi>`)
   })
 
-  it('tracks unsaved drafts and inline save status transitions in PayrollInputsTable', async () => {
+  it('tracks unsaved drafts, prunes off-page drafts on page switch, and avoids orphaned labels on read-only mobile rows in PayrollInputsTable', async () => {
     const emit = vi.fn()
-    const { component } = compileSfc('payroll/PayrollInputsTable.vue', {
+    const { component, render } = compileSfc('payroll/PayrollInputsTable.vue', {
       _defineComponent: Vue.defineComponent,
       computed: Vue.computed,
       reactive: Vue.reactive,
@@ -141,9 +144,34 @@ describe('HR UX polish regressions', () => {
     expect(state.hasPendingDrafts.value).toBe(false)
     expect(state.hasUnsavedChanges.value).toBe(false)
     expect(state.justSaved.value).toBe(true)
+
+    // Uncommitted draft on page 1 is cleared when props.rows swaps to page 2 without falsely marking saved.
+    state.edit(row, 'overtime_amount', '50')
+    expect(state.hasPendingDrafts.value).toBe(true)
+    props.rows = [{ ...row, id: 12, employee: { id: 4, name: 'Omar' } }]
+    await Vue.nextTick()
+    expect(state.hasPendingDrafts.value).toBe(false)
+    expect(state.justSaved.value).toBe(false)
+
+    // Read-only mobile rows render plain spans instead of orphaned <label for=...>.
+    props.editable = false
+    const app = Vue.createSSRApp(Vue.defineComponent({ setup: () => ({ props, ...state }), render }))
+    app.component('SharedUnsavedChanges', Vue.defineComponent({ render: () => null }))
+    app.component('SharedStatusBadge', Vue.defineComponent({ render: () => null }))
+    app.component('NuxtLink', Vue.defineComponent({ setup(_, { slots }) { return () => Vue.h('a', slots.default?.()) } }))
+    app.component('UInput', Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs }) { return () => Vue.h('input', attrs) } }))
+    app.component('SharedDataTable', Vue.defineComponent({
+      props: ['rows'],
+      setup(tableProps, { slots }) {
+        return () => Vue.h('div', (tableProps.rows as unknown[]).map(item => slots['mobile-row']?.({ row: item })))
+      },
+    }))
+    const readOnlyHtml = await renderToString(app)
+    expect(readOnlyHtml).not.toContain('<label')
+    expect(readOnlyHtml).toContain('hrPayroll.register.inputs.bonus_amount')
   })
 
-  it('derives activeScheduleId in ShiftWeekGrid only when all scheduled days share one active schedule', () => {
+  it('derives activeScheduleId in ShiftWeekGrid only when every day in the week shares one active schedule', () => {
     const { component } = compileSfc('shifts/ShiftWeekGrid.vue', {
       _defineComponent: Vue.defineComponent,
       computed: Vue.computed,
@@ -155,8 +183,15 @@ describe('HR UX polish regressions', () => {
       schedules: [{ id: 5, name: 'Day' }, { id: 6, name: 'Night' }],
     })
     const state = component.setup(props, { expose: () => {}, emit: () => {} })
-    const uniformWeek = {
+    const fullWeek = {
       employee: { id: 1, name: 'Ali' },
+      days: [
+        { date: '2026-11-01', schedule: { id: 5, name: 'Day' }, shifts: [{ hour_from: 8, hour_to: 16, day_period: 'full_day' }] },
+        { date: '2026-11-02', schedule: { id: 5, name: 'Day' }, shifts: [] },
+      ],
+    }
+    const partialWeek = {
+      employee: { id: 4, name: 'Lama' },
       days: [
         { date: '2026-11-01', schedule: { id: 5, name: 'Day' }, shifts: [{ hour_from: 8, hour_to: 16, day_period: 'full_day' }] },
         { date: '2026-11-02', schedule: null, shifts: [] },
@@ -173,8 +208,11 @@ describe('HR UX polish regressions', () => {
       employee: { id: 3, name: 'Omar' },
       days: [{ date: '2026-11-01', schedule: { id: 99, name: 'Old' }, shifts: [] }],
     }
-    expect(state.activeScheduleId(uniformWeek)).toBe(5)
+    const emptyWeek = { employee: { id: 5, name: 'Empty' }, days: [] }
+    expect(state.activeScheduleId(fullWeek)).toBe(5)
+    expect(state.activeScheduleId(partialWeek)).toBeUndefined()
     expect(state.activeScheduleId(mixedWeek)).toBeUndefined()
     expect(state.activeScheduleId(archivedWeek)).toBeUndefined()
+    expect(state.activeScheduleId(emptyWeek)).toBeUndefined()
   })
 })

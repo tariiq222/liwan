@@ -64,8 +64,18 @@ function commit(row: HrPayslipRow, field: InputField) {
   emit('save', { payslipId: row.id, body: { [field]: parsed.value } })
 }
 
-// The server's row is the truth: a draft that now equals it is done, and a refused one stays for the user to fix.
+// The server's row is the truth: a draft that now equals it is done, a refused one stays for the user to fix,
+// and off-page drafts (after switching page or search) are discarded unless their save is still in flight.
 watch(() => props.rows, (rows) => {
+  const visibleIds = new Set(rows.map(row => row.id))
+  const savingSet = new Set(props.saving ?? [])
+  for (const key of Object.keys(drafts)) {
+    const id = Number(key.split(':')[0])
+    if (!visibleIds.has(id) && !savingSet.has(key)) {
+      delete drafts[key]
+      delete invalid[key]
+    }
+  }
   let cleared = false
   for (const row of rows) {
     for (const field of INPUT_FIELDS) {
@@ -90,7 +100,7 @@ watch(isSaving, (now, was) => {
 
 <template>
   <div class="min-w-0">
-    <SharedUnsavedChanges v-if="props.editable" :dirty="hasUnsavedChanges" />
+    <SharedUnsavedChanges v-if="props.editable" :dirty="hasUnsavedChanges" guard-route-updates />
     <div
       v-if="props.editable"
       class="flex min-h-6 items-center justify-end px-4 pt-2 text-xs text-muted"
@@ -160,9 +170,12 @@ watch(isSaving, (now, was) => {
         </p>
         <div class="mt-3 grid grid-cols-2 gap-2">
           <div v-for="field in INPUT_FIELDS" :key="field" class="grid gap-1">
-            <label :for="`hr-payroll-mobile-input-${row.id}-${field}`" class="text-xs text-muted">
+            <label v-if="props.editable" :for="`hr-payroll-mobile-input-${row.id}-${field}`" class="text-xs text-muted">
               {{ t(`hrPayroll.register.inputs.${field}`) }}
             </label>
+            <span v-else class="text-xs text-muted">
+              {{ t(`hrPayroll.register.inputs.${field}`) }}
+            </span>
             <UInput
               v-if="props.editable"
               :id="`hr-payroll-mobile-input-${row.id}-${field}`"
