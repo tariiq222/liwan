@@ -142,7 +142,7 @@ function another() {
 
       <UForm v-if="!sent" :state="state" :validate="validate" novalidate class="liwan-form" @submit="submit">
         <UFormField name="email" :label="t('findWorkspace.email')" required>
-          <UInput v-model="state.email" type="email" inputmode="email" autocomplete="email" dir="ltr" class="w-full text-start" :disabled="pending" />
+          <UInput v-model="state.email" type="email" inputmode="email" autocomplete="email" dir="ltr" class="w-full text-start" :disabled="!hydrated || pending" />
         </UFormField>
         <AuthTurnstileWidget
           v-if="humanCheck" ref="widget" :site-key="humanCheck.site_key" :script-url="humanCheck.script_url" :language="widgetLanguage"
@@ -172,7 +172,7 @@ function another() {
             <UInput
               id="direct-slug" v-model="directSlug" autocomplete="off" autocapitalize="off" spellcheck="false"
               dir="ltr" maxlength="30" :placeholder="t('findWorkspace.directPlaceholder')"
-              class="w-full text-start" data-testid="find-workspace-slug"
+              class="w-full text-start" :disabled="!hydrated" data-testid="find-workspace-slug"
               @blur="directSlugTouched = true"
             />
             <template #help>

@@ -137,7 +137,7 @@ function tryAnother() {
           autofocus
           dir="ltr"
           class="w-full text-start"
-          :disabled="pending"
+          :disabled="!hydrated || pending"
           @blur="emailTouched = true"
         />
       </UFormField>

@@ -563,21 +563,21 @@ const destination = (channel: Channel) => channel === 'sms' ? normalizeMobileInp
         <p v-else-if="offerLoading" role="status" class="text-sm text-muted">{{ t('signup.offer.loading') }}</p>
         <UButton v-if="!offerLoading && (!offer || !legal)" type="button" color="neutral" variant="outline" :disabled="!hydrated" :label="t('signup.offer.retry')" @click="loadRegistration" />
         <UFormField name="company_name" :label="t('signup.companyName')" required>
-          <UInput v-model="details.company_name" autocomplete="organization" class="w-full" :disabled="!!pending || detailsLocked" />
+          <UInput v-model="details.company_name" autocomplete="organization" class="w-full" :disabled="!hydrated || !!pending || detailsLocked" />
         </UFormField>
         <UFormField name="admin_name" :label="t('signup.adminName')" required>
-          <UInput v-model="details.admin_name" autocomplete="name" class="w-full" :disabled="!!pending || detailsLocked" />
+          <UInput v-model="details.admin_name" autocomplete="name" class="w-full" :disabled="!hydrated || !!pending || detailsLocked" />
         </UFormField>
         <UFormField name="email" :label="t('signup.email')" :error="emailErrorKey ? t(emailErrorKey) : undefined" required>
-          <UInput v-model="details.email" type="email" inputmode="email" :placeholder="t('signup.emailPlaceholder')" autocomplete="email" dir="ltr" class="w-full text-start" :disabled="!!pending || detailsLocked" />
+          <UInput v-model="details.email" type="email" inputmode="email" :placeholder="t('signup.emailPlaceholder')" autocomplete="email" dir="ltr" class="w-full text-start" :disabled="!hydrated || !!pending || detailsLocked" />
         </UFormField>
         <UFormField name="mobile" :label="t('signup.mobile')" :help="t('signup.mobileHelp')" required>
-          <UInput v-model="details.mobile" type="tel" inputmode="tel" placeholder="+966 5X XXX XXXX" autocomplete="tel" dir="ltr" class="w-full text-start" :disabled="!!pending || detailsLocked" />
+          <UInput v-model="details.mobile" type="tel" inputmode="tel" placeholder="+966 5X XXX XXXX" autocomplete="tel" dir="ltr" class="w-full text-start" :disabled="!hydrated || !!pending || detailsLocked" />
         </UFormField>
         <UFormField name="slug" :label="t('signup.slug.label')" :error="slugError" required>
           <UInput
             id="slug" :model-value="details.slug" autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr" maxlength="30"
-            class="w-full text-start" :disabled="!!pending" data-testid="workspace-slug" @update:model-value="editSlug" @blur="slugTouched = true"
+            class="w-full text-start" :disabled="!hydrated || !!pending" data-testid="workspace-slug" @update:model-value="editSlug" @blur="slugTouched = true"
           />
           <template #help>
             <span class="grid gap-1">
@@ -633,7 +633,7 @@ const destination = (channel: Channel) => channel === 'sms' ? normalizeMobileInp
           </p>
           <form v-else class="grid gap-2" novalidate @submit.prevent="verifyCode(channel)">
             <UFormField :name="`code-${channel}`" :label="t(`signup.codeLabel.${channel}`)" :error="codeErrors[channel]" required>
-              <UInput :id="`code-${channel}`" v-model="codes[channel]" inputmode="numeric" autocomplete="one-time-code" maxlength="12" dir="ltr" class="w-full text-start" :disabled="!!pending" />
+              <UInput :id="`code-${channel}`" v-model="codes[channel]" inputmode="numeric" autocomplete="one-time-code" maxlength="12" dir="ltr" class="w-full text-start" :disabled="!hydrated || !!pending" />
             </UFormField>
             <div class="flex flex-wrap gap-2">
               <UButton type="submit" :disabled="!hydrated || !!pending" :loading="pending === `verify-${channel}`" :label="t('signup.verify')" />

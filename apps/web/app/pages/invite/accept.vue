@@ -140,7 +140,7 @@ async function submit() {
           maxlength="256"
           autofocus
           required
-          :disabled="pending"
+          :disabled="!hydrated || pending"
           @blur="passwordTouched = true"
         />
       </UFormField>
@@ -151,7 +151,7 @@ async function submit() {
           autocomplete="new-password"
           maxlength="256"
           required
-          :disabled="pending"
+          :disabled="!hydrated || pending"
           @blur="confirmTouched = true"
         />
       </UFormField>

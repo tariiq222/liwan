@@ -1,17 +1,28 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { compileScript, parse } from '@vue/compiler-sfc'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
+import { renderToString } from '@vue/server-renderer'
 import * as Vue from 'vue'
 import ts from 'typescript'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as contracts from '@liwan/contracts'
 import { ForgotPasswordInputSchema, MIN_PASSWORD_LENGTH, MobileSchema } from '@liwan/contracts'
+import { DEFAULT_STUBS, renderShared } from '../../../../../packages/ui/test/helpers/renderShared'
+import * as loginFlow from '../../components/auth/loginFlow'
 import { errorCode, errorSeconds, normalizeCode } from '../../components/auth/loginFlow'
+import * as workspaceHost from '../../components/auth/workspaceHost'
 import { workspaceSuffixFromHost } from '../../components/auth/workspaceHost'
+import * as accountPublic from '../../composables/useAccountPublic'
 import { accountLinkFailure } from '../../composables/useAccountPublic'
+import * as apiModule from '../../composables/useApi'
 import { ApiError } from '../../composables/useApi'
+import * as meModule from '../../composables/useMe'
 import { normalizeMobileInput } from '../../composables/useMe'
+import * as accessPolicy from '../../utils/accessPolicy'
 import { postLoginPath } from '../../utils/accessPolicy'
+import * as subscriptionUtils from '../../utils/subscription'
 import { signupOfferTotals } from '../../utils/subscription'
+import * as workspaceSlug from '../../utils/workspaceSlug'
 import { suggestWorkspaceSlug, workspaceSlugShapeOk } from '../../utils/workspaceSlug'
 
 const transpile = (s: string) => ts.transpileModule(s, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText
@@ -22,6 +33,63 @@ function compilePage(relPath: string, id: string, bindings: Record<string, unkno
   const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
   const script = stripImports(compileScript(descriptor, { id }).content).replace('export default', 'return')
   return new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings)).setup({}, { expose: () => {} })
+}
+
+const passthrough = (tag: string) => Vue.defineComponent({
+  inheritAttrs: false,
+  setup(_, { attrs, slots }) { return () => Vue.h(tag, attrs, slots.default?.()) },
+})
+
+const pageStubs: Record<string, Vue.Component> = {
+  ...DEFAULT_STUBS,
+  SharedStandalonePage: Vue.defineComponent({
+    inheritAttrs: false,
+    setup(_, { slots }) { return () => Vue.h('main', [slots.brand?.(), slots.header?.(), slots.default?.(), slots.footer?.()]) },
+  }),
+  SharedBrandWordmark: passthrough('span'),
+  SharedSaduDivider: passthrough('hr'),
+  SharedSaduLoader: passthrough('span'),
+  SharedSubCard: passthrough('div'),
+  SharedInlineConfirm: passthrough('div'),
+  AuthLocaleToggle: passthrough('button'),
+  AuthTurnstileWidget: passthrough('div'),
+  UForm: passthrough('form'),
+  UFormField: passthrough('div'),
+  UCheckbox: Vue.defineComponent({
+    inheritAttrs: false,
+    props: { disabled: Boolean },
+    setup(props, { attrs }) { return () => Vue.h('input', { ...attrs, type: 'checkbox', disabled: props.disabled }) },
+  }),
+  UInput: Vue.defineComponent({
+    inheritAttrs: false,
+    props: { disabled: Boolean },
+    setup(props, { attrs }) { return () => Vue.h('input', { ...attrs, disabled: props.disabled }) },
+  }),
+  AuthPasswordInput: Vue.defineComponent({
+    inheritAttrs: false,
+    props: { id: String, disabled: Boolean },
+    setup(props, { attrs }) { return () => Vue.h('input', { ...attrs, id: props.id, type: 'password', disabled: props.disabled }) },
+  }),
+  UButton: Vue.defineComponent({
+    inheritAttrs: false,
+    props: { label: String, disabled: Boolean, type: String },
+    setup(props, { attrs }) { return () => Vue.h('button', { ...attrs, type: props.type, disabled: props.disabled }, props.label) },
+  }),
+  'i18n-t': passthrough('span'),
+}
+
+const sharedModules: Record<string, unknown> = {
+  '@liwan/contracts': contracts,
+  '@/components/auth/loginFlow': loginFlow,
+  '@/components/auth/workspaceHost': workspaceHost,
+  '@/components/auth/useResendWait': { useResendWait: () => ({ seconds: Vue.ref(0), waiting: Vue.ref(false), start: () => {}, stop: () => {} }) },
+  '@/composables/useAccountPublic': { ...accountPublic, useAccountPublic: () => ({ checkToken: () => Promise.resolve(true), acceptInvitation: vi.fn(), requestPasswordReset: vi.fn(), resetPassword: vi.fn() }) },
+  '@/composables/useApi': apiModule,
+  '@/composables/useMe': { ...meModule, useRequestMobileCode: () => vi.fn(), useVerifyMobileCode: () => vi.fn() },
+  '@/composables/useSignOut': { useSignOut: () => vi.fn() },
+  '@/utils/subscription': subscriptionUtils,
+  '@/utils/workspaceSlug': workspaceSlug,
+  '~/utils/accessPolicy': accessPolicy,
 }
 
 function makeStorage(initial: Record<string, string> = {}) {
@@ -69,12 +137,20 @@ describe('register UX enhancements', () => {
   })
 
   it('does not pre-disable submit on invalid slug and reveals the inline slug error on submit', async () => {
-    const registerSource = readFileSync(resolve(import.meta.dirname, '../register.vue'), 'utf8')
-    expect(registerSource).not.toContain("slugState === 'invalid' || (!(signupId")
-    const submitTag = registerSource.match(/<UButton[\s\S]*?type="submit"[\s\S]*?\/>/)?.[0] ?? ''
-    expect(submitTag).not.toContain("slugState === 'invalid'")
-
     const fetch = vi.fn()
+    const filename = resolve(import.meta.dirname, '../register.vue')
+    const descriptor = parse(readFileSync(filename, 'utf8'), { filename }).descriptor
+    const compiled = compileScript(descriptor, { id: 'register-invalid-slug' })
+    const templateCode = compileTemplate({
+      source: descriptor.template!.content,
+      filename,
+      id: 'register-invalid-slug',
+      compilerOptions: { bindingMetadata: compiled.bindings },
+    }).code
+    const templateJs = ts.transpileModule(templateCode, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } }).outputText
+    const tplExports: { render?: Vue.RenderFunction } = {}
+    new Function('require', 'exports', templateJs)(() => Vue, tplExports)
+
     const state = mountRegister(fetch)
     state.offer.value = {
       offer_revision: 'rev-1',
@@ -89,7 +165,11 @@ describe('register UX enhancements', () => {
       apps: [],
       tax: { kind: 'none' },
     }
-    state.legal.value = { legal_base_url: 'https://legal.liwan.example', terms_version: 'v1' }
+    state.legal.value = {
+      legal_base_url: 'https://legal.liwan.example',
+      terms_version: 'v1',
+      human_check: { site_key: 'site-key', script_url: 'https://widget.liwan.example/api.js' },
+    }
     state.humanToken.value = 'tok-human'
     state.details.company_name = 'شركة المثال'
     state.details.admin_name = 'سارة'
@@ -97,11 +177,21 @@ describe('register UX enhancements', () => {
     state.details.mobile = '0500000001'
     state.details.accept_terms = true
 
-    // Typing a short invalid slug without blurring hides the error until submit.
+    const renderCurrent = () => {
+      const app = Vue.createSSRApp(Vue.defineComponent({ setup: () => state, render: tplExports.render }))
+      for (const [tag, comp] of Object.entries(pageStubs)) app.component(tag, comp)
+      return renderToString(app)
+    }
+
+    // Typing a short invalid slug without blurring keeps Submit enabled and hides the error until submit.
     state.editSlug('a')
     await Vue.nextTick()
     expect(state.slugState.value).toBe('invalid')
     expect(state.slugError.value).toBeUndefined()
+    const invalidSlugHtml = await renderCurrent()
+    const submitBtn = invalidSlugHtml.match(/<button[^>]*type="submit"[^>]*>/)?.[0] ?? ''
+    expect(submitBtn).toBeTruthy()
+    expect(submitBtn).not.toMatch(/\bdisabled\b/)
     expect(state.validateDetails(state.details)).toEqual([{ name: 'slug', message: 'signup.errors.slugInvalid' }])
 
     // Submitting sets slugTouched, reveals the inline slug error, and does not send a network request.
@@ -109,6 +199,11 @@ describe('register UX enhancements', () => {
     expect(state.slugTouched.value).toBe(true)
     expect(state.slugError.value).toBe('signup.errors.slugInvalid')
     expect(fetch).not.toHaveBeenCalled()
+
+    // Contrast: an unavailable slug still disables Submit in the rendered output.
+    state.slugState.value = 'unavailable'
+    const unavailableHtml = await renderCurrent()
+    expect(unavailableHtml.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).toMatch(/\bdisabled\b/)
   })
 
   it('auto-completes once both channels are verified and guards Edit details behind confirmation', async () => {
@@ -327,5 +422,51 @@ describe('join, reset-password and account/mobile UX behaviors', () => {
     state.code.value = '123 456'
     await state.verify()
     expect(verifyCode).toHaveBeenCalledWith('123456')
+  })
+
+  it('renders inputs disabled before hydration and enabled after hydration across standalone auth and onboarding pages', async () => {
+    vi.stubGlobal('sessionStorage', makeStorage())
+    vi.stubGlobal('history', { replaceState: vi.fn() })
+    vi.stubGlobal('window', { location: { href: 'https://acme.liwan.example/join?token=tok-1', hash: '#token=tok-1', pathname: '/invite/accept', search: '' } })
+
+    const baseGlobals = {
+      unref: Vue.unref,
+      reactive: Vue.reactive,
+      definePageMeta: () => {},
+      useHead: () => {},
+      useBranding: () => ({ branding: Vue.ref(null) }),
+      useRequestURL: () => new URL('https://app.liwan.example/find-workspace'),
+      useRoute: () => ({ query: { token: 'tok-1' } }),
+      useToast: () => ({ add: vi.fn() }),
+      useMe: () => ({ me: Vue.ref({ mobile: null, mobile_required: true }) }),
+      $fetch: () => Promise.resolve({ usable: true }),
+    }
+
+    const pages: Array<{ rel: string; runMount?: boolean; minInputs: number }> = [
+      { rel: '../forgot-password.vue', minInputs: 1 },
+      { rel: '../find-workspace.vue', minInputs: 2 },
+      { rel: '../register.vue', minInputs: 5 },
+      { rel: '../account/mobile.vue', minInputs: 1 },
+      { rel: '../join.vue', runMount: true, minInputs: 2 },
+      { rel: '../reset-password.vue', runMount: true, minInputs: 2 },
+      { rel: '../invite/accept.vue', runMount: true, minInputs: 2 },
+    ]
+
+    for (const { rel, runMount, minInputs } of pages) {
+      const globals = runMount ? { ...baseGlobals, onMounted: Vue.onServerPrefetch } : baseGlobals
+      const beforeHtml = await renderShared(resolve(import.meta.dirname, rel), {}, {}, { hydrated: false, modules: sharedModules, stubs: pageStubs, globals })
+      const beforeInputs = [...beforeHtml.matchAll(/<input\b[^>]*>/g)].map(m => m[0]).filter(tag => !tag.includes('type="checkbox"'))
+      expect(beforeInputs.length, `${rel} before hydration`).toBeGreaterThanOrEqual(minInputs)
+      for (const tag of beforeInputs) {
+        expect(tag, `${rel} must disable before hydration: ${tag}`).toMatch(/\bdisabled\b/)
+      }
+
+      const afterHtml = await renderShared(resolve(import.meta.dirname, rel), {}, {}, { hydrated: true, modules: sharedModules, stubs: pageStubs, globals })
+      const afterInputs = [...afterHtml.matchAll(/<input\b[^>]*>/g)].map(m => m[0]).filter(tag => !tag.includes('type="checkbox"'))
+      expect(afterInputs.length, `${rel} after hydration`).toBeGreaterThanOrEqual(minInputs)
+      for (const tag of afterInputs) {
+        expect(tag, `${rel} must enable after hydration: ${tag}`).not.toMatch(/\bdisabled\b/)
+      }
+    }
   })
 })

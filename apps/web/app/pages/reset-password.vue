@@ -143,7 +143,7 @@ async function submit() {
           autocomplete="new-password"
           maxlength="256"
           autofocus
-          :disabled="pending"
+          :disabled="!hydrated || pending"
           @blur="passwordTouched = true"
         />
       </UFormField>
@@ -153,7 +153,7 @@ async function submit() {
           v-model="confirm"
           autocomplete="new-password"
           maxlength="256"
-          :disabled="pending"
+          :disabled="!hydrated || pending"
           @blur="confirmTouched = true"
         />
       </UFormField>

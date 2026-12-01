@@ -56,7 +56,7 @@ test.describe('Plan 6d: accepting an invitation', () => {
     await page.route('**/api/invitations/check', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{"usable":true}' }))
     await page.goto('/invite/accept#token=abc-reload')
     await expect(page.locator('#password')).toBeVisible()
-    expect(page.url()).not.toContain('#token=')
+    await expect(page).not.toHaveURL(/#token=/)
     await page.reload()
     await expect(page.locator('#password')).toBeVisible()
     await expect(page.getByRole('alert')).toHaveCount(0)

@@ -174,7 +174,7 @@ async function signOut() {
           placeholder="+966 5X XXX XXXX"
           dir="ltr"
           class="w-full text-start"
-          :disabled="pending"
+          :disabled="!hydrated || pending"
           @blur="mobileTouched = true"
         />
       </UFormField>
@@ -193,7 +193,7 @@ async function signOut() {
         </i18n-t>
       </p>
       <UFormField :label="t('accountLink.mobileStep.codeLabel')" name="code" :error="codeRefusal ? t(`accountLink.mobileStep.${codeRefusal}`) : undefined" required>
-        <UInput id="mobile-code" v-model="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" dir="ltr" class="w-full text-center tracking-widest" :disabled="pending" />
+        <UInput id="mobile-code" v-model="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" dir="ltr" class="w-full text-center tracking-widest" :disabled="!hydrated || pending" />
       </UFormField>
       <p class="text-center text-sm text-muted">{{ t('accountLink.mobileStep.codeValidity') }}</p>
       <UAlert v-if="failed" role="alert" color="warning" variant="subtle" icon="i-lucide-cloud-off" :title="t('accountLink.unavailableTitle')" :description="t('accountLink.unavailableBody')" />
