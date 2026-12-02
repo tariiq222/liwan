@@ -73,6 +73,21 @@ export const PayDocumentKindSchema = z.enum(['invoice', 'order'])
 
 export const PayableStatusSchema = z.enum(['payable', 'processing', 'paid', 'not_payable'])
 
+/** Public merchant contact details shown on the pay page. */
+export const PaymentCompanyContactSchema = z.object({
+  phone: z.string().nullable(),
+  email: z.string().nullable(),
+}).strict()
+
+/** Settled payment receipt details shown once the document is paid online. */
+export const PaymentReceiptSchema = z.object({
+  reference: z.string().min(1),
+  paid_at: z.string().datetime().nullable(),
+  method: z.string().nullable(),
+  method_name: z.string().nullable(),
+  amount: z.number(),
+}).strict()
+
 /**
  * What the holder of a document's access token sees on the public pay page. No partner name or
  * address; `options` is empty unless the document is payable. `amount_due` is what is paid now.
@@ -80,6 +95,9 @@ export const PayableStatusSchema = z.enum(['payable', 'processing', 'paid', 'not
 const PayableDocumentShape = {
   id: z.number().int().positive(),
   merchant: z.string().min(1),
+  company_contact: PaymentCompanyContactSchema,
+  company_vat: z.string().nullable(),
+  company_registry: z.string().nullable(),
   number: z.string().min(1),
   currency: z.string().length(3),
   /** The tax is always a line of its own: `amount_untaxed + amount_tax = amount_total`, whether the price contains the tax or has it added. */
@@ -90,7 +108,12 @@ const PayableDocumentShape = {
   tax_applies: z.boolean(),
   /** Zero while the document cannot be paid (cancelled, expired). */
   amount_due: z.number(),
+  /** Total settled across all payments on this document (invoice total less residual, or order's net settled payments). */
+  amount_paid: z.number().nonnegative(),
   status: PayableStatusSchema,
+  receipt: PaymentReceiptSchema.nullable(),
+  /** True when the latest payment attempt on a still-payable document ended in cancel or error. */
+  last_attempt_failed: z.boolean(),
   options: z.array(PaymentOptionSchema),
 }
 
@@ -132,6 +155,8 @@ export const PaymentLinkSchema = z.object({
 
 export type PaymentOption = z.infer<typeof PaymentOptionSchema>
 export type PayDocumentKind = z.infer<typeof PayDocumentKindSchema>
+export type PaymentCompanyContact = z.infer<typeof PaymentCompanyContactSchema>
+export type PaymentReceipt = z.infer<typeof PaymentReceiptSchema>
 export type PayableStatus = z.infer<typeof PayableStatusSchema>
 export type PayableInvoice = z.infer<typeof PayableInvoiceSchema>
 export type PayableOrder = z.infer<typeof PayableOrderSchema>

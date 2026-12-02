@@ -78,7 +78,7 @@ suite('simulated payment settlement on live PostgreSQL', () => {
   it('a return alone is not payment and the return origin must be a bare origin',async () => {
     const f=await fixture(),a=await createPaymentAttempt(pool,f.input)
     await pool.query("UPDATE payment_attempts SET updated_at=now()-interval '10 seconds' WHERE id=$1",[a.id])
-    expect(await verifyReturnedAttempt(pool,{attempt_id:a.id,customer_id:f.input.customer_id,adapter:f.adapter})).toEqual({order_id:f.order_id,payment_state:'awaiting_payment',fulfillment_state:'not_started'})
+    expect(await verifyReturnedAttempt(pool,{attempt_id:a.id,customer_id:f.input.customer_id,adapter:f.adapter})).toEqual({order_id:f.order_id,payment_state:'awaiting_payment',fulfillment_state:'not_started',attempt_status:'redirected'})
     expect((await pool.query('SELECT status FROM payment_attempts WHERE id=$1',[a.id])).rows[0].status).toBe('redirected')
     await expect(createPaymentAttempt(pool,{...f.input,returnOrigin: fixedReturnOrigin('https://liwan.test/path')})).rejects.toMatchObject({status:422})
     expect((await pool.query('SELECT count(*)::int AS n FROM payment_attempts WHERE order_id=$1',[f.order_id])).rows[0].n).toBe(1)
@@ -105,12 +105,20 @@ suite('simulated payment settlement on live PostgreSQL', () => {
     const concurrent=await Promise.all([verifyReturnedAttempt(pool,input),verifyReturnedAttempt(pool,input)])
     expect(concurrent.map(r=>r.payment_state)).toContain('paid')
     expect(lookup).toHaveBeenCalledTimes(2) // one claim wins; the loser does not call the provider
-    expect(await verifyReturnedAttempt(pool,input)).toEqual({order_id:f.order_id,payment_state:'paid',fulfillment_state:'queued'})
+    expect(await verifyReturnedAttempt(pool,input)).toEqual({order_id:f.order_id,payment_state:'paid',fulfillment_state:'queued',attempt_status:'succeeded'})
     await pool.query("UPDATE payment_attempts SET updated_at=now()-interval '10 seconds' WHERE id=$1",[a.id])
     await verifyReturnedAttempt(pool,input)
     expect(lookup).toHaveBeenCalledTimes(2) // a settled attempt is never looked up again
     await deliver(f.adapter,f.adapter.webhookBody(a.provider_ref))
     expect(await counts(f.order_id)).toEqual({payments:1,outbox:1})
+  })
+  it.each(['failed', 'canceled'] as const)('a return after a %s provider state reports that attempt_status while keeping the order awaiting_payment', async (outcome) => {
+    const f = await fixture(), a = await createPaymentAttempt(pool, f.input)
+    f.adapter.settle(a.provider_ref, outcome)
+    await pool.query("UPDATE payment_attempts SET updated_at=now()-interval '10 seconds' WHERE id=$1", [a.id])
+    expect(await verifyReturnedAttempt(pool, { attempt_id: a.id, customer_id: f.input.customer_id, adapter: f.adapter })).toEqual({
+      order_id: f.order_id, payment_state: 'awaiting_payment', fulfillment_state: 'not_started', attempt_status: outcome,
+    })
   })
   it('a failing provider lookup on return is swallowed and leaves the attempt for the reconciler',async () => {
     const f=await fixture(),a=await createPaymentAttempt(pool,f.input)

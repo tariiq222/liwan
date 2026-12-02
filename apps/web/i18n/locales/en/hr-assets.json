@@ -11,6 +11,7 @@
     "noSerial": "No serial number",
     "emptyTitle": "No assets yet",
     "emptyHint": "Add an asset to see it here and assign it to an employee.",
+    "emptyFiltered": "No assets match the filters",
     "mine": {
       "emptyTitle": "You hold no assets",
       "emptyHint": "Assets handed to you appear here."

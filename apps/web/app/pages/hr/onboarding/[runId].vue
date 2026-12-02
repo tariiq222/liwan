@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
+import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import RunCancel from '@/components/hr/lifecycle/RunCancel.vue'
 import RunSteps from '@/components/hr/lifecycle/RunSteps.vue'
 import { useCancelHrOnboardingRun, useCompleteHrOnboardingStep, useHrOnboardingRun } from '@/composables/useHrOnboarding'
@@ -60,7 +61,7 @@ const STATE_TONES = { open: 'info', done: 'success', cancelled: 'neutral' } as c
     </SharedRecordSection>
     <template v-if="run" #aside>
       <SharedPropertiesPanel>
-        <SharedPropertyRow :label="t(`${NAMESPACE}.runs.planDate`)" :value="run.plan_date" />
+        <SharedPropertyRow :label="t(`${NAMESPACE}.runs.planDate`)"><bdi dir="ltr">{{ formatDate(run.plan_date) }}</bdi></SharedPropertyRow>
         <SharedPropertyRow :label="t(`${NAMESPACE}.run.launchedBy`)" :value="run.launched_by.name" />
         <SharedPropertyRow :label="t(`${NAMESPACE}.runs.progress`)" :value="`${run.done} / ${run.total}`" />
       </SharedPropertiesPanel>

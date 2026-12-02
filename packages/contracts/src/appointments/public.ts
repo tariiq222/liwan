@@ -15,6 +15,12 @@ export const AppointmentPublicCancelReasonSchema = z.object({
   name: z.string(),
 }).strict()
 
+/** Public company contact shown on the requester booking page. */
+export const AppointmentPublicCompanyContactSchema = z.object({
+  phone: z.string().nullable(),
+  email: z.string().nullable(),
+}).strict()
+
 /**
  * A booking as the invited requester sees it (GET /public/appointments/bookings/{id}): the requester's own name,
  * phone and email only, each null while the company hides that field. Never a partner id, the national id, notes
@@ -25,10 +31,13 @@ export const AppointmentPublicCancelReasonSchema = z.object({
  */
 export const AppointmentPublicBookingSchema = z.object({
   id: z.number().int().positive(),
+  reference: z.string().nullable(),
   state: z.enum(['pending', 'scheduled', 'confirmed', 'canceled']),
   type_name: z.string(),
   duration_minutes: z.number().int().nonnegative(),
   location: z.string().nullable(),
+  videocall_location: z.string().nullable(),
+  timezone: z.string().min(1),
   start: utcTimestamp.nullable(),
   stop: utcTimestamp.nullable(),
   is_modifiable: z.boolean(),
@@ -36,6 +45,7 @@ export const AppointmentPublicBookingSchema = z.object({
   last_bookable_date: isoDate,
   awaits_confirmation: z.boolean(),
   company_name: z.string(),
+  company_contact: AppointmentPublicCompanyContactSchema,
   cancel_reason_required: z.boolean(),
   cancel_reasons: z.array(AppointmentPublicCancelReasonSchema),
   requester: z.object({
@@ -75,6 +85,7 @@ export const AppointmentPublicCancelSchema = z.object({
 }).partial().required({ access_token: true }).strict()
 
 export type AppointmentInvitation = z.infer<typeof AppointmentInvitationSchema>
+export type AppointmentPublicCompanyContact = z.infer<typeof AppointmentPublicCompanyContactSchema>
 export type AppointmentPublicBooking = z.infer<typeof AppointmentPublicBookingSchema>
 export type AppointmentPublicBookingQuery = z.infer<typeof AppointmentPublicBookingQuerySchema>
 export type AppointmentPublicSlotQuery = z.infer<typeof AppointmentPublicSlotQuerySchema>

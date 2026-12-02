@@ -13,6 +13,9 @@ import {
 const INVOICE = {
   id: 11,
   merchant: 'My Company',
+  company_contact: { phone: '+966114445555', email: 'billing@liwan.test' },
+  company_vat: '300000000000003',
+  company_registry: '1010999999',
   number: 'INV/2026/00001',
   due_date: '2026-11-27',
   currency: 'SAR',
@@ -21,7 +24,10 @@ const INVOICE = {
   amount_total: 115,
   tax_applies: true,
   amount_due: 115,
+  amount_paid: 0,
   status: 'payable',
+  receipt: null,
+  last_attempt_failed: false,
   options: [{ provider_id: 14, provider: 'Paymob', method_id: 3, method: 'card', method_name: 'Card' }],
 }
 
@@ -29,10 +35,28 @@ describe('PayableInvoiceSchema', () => {
   it('is strict and carries no partner data', () => {
     expect(PayableInvoiceSchema.parse(INVOICE)).toEqual(INVOICE)
     expect(Object.keys(PayableInvoiceSchema.shape).sort()).toEqual(
-      ['amount_due', 'amount_tax', 'amount_total', 'amount_untaxed', 'currency', 'due_date', 'id', 'merchant', 'number', 'options', 'status', 'tax_applies'],
+      [
+        'amount_due', 'amount_paid', 'amount_tax', 'amount_total', 'amount_untaxed', 'company_contact', 'company_registry',
+        'company_vat', 'currency', 'due_date', 'id', 'last_attempt_failed', 'merchant', 'number', 'options',
+        'receipt', 'status', 'tax_applies',
+      ],
     )
+    const paid = {
+      ...INVOICE,
+      status: 'paid',
+      amount_total: 1000,
+      amount_due: 0,
+      amount_paid: 1000,
+      options: [],
+      receipt: { reference: 'INV/2026/00001-2', paid_at: '2026-11-27T10:00:00Z', method: 'card', method_name: 'بطاقة', amount: 600 },
+    }
+    expect(PayableInvoiceSchema.parse(paid)).toEqual(paid)
+    expect(PayableInvoiceSchema.parse({ ...paid, receipt: { ...paid.receipt, method: null, method_name: null } }).receipt?.method).toBeNull()
+    expect(PayableInvoiceSchema.parse({ ...INVOICE, last_attempt_failed: true }).last_attempt_failed).toBe(true)
+    expect(() => PayableInvoiceSchema.parse({ ...INVOICE, amount_paid: -1 })).toThrow()
     expect(() => PayableInvoiceSchema.parse({ ...INVOICE, partner: 'Payer' })).toThrow()
     expect(() => PayableInvoiceSchema.parse({ ...INVOICE, status: 'refunded' })).toThrow()
+    expect(() => PayableInvoiceSchema.parse({ ...paid, receipt: { ...paid.receipt, secret: 'x' } })).toThrow()
   })
 })
 

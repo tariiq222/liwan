@@ -594,7 +594,10 @@ export function invitationAcceptHeaders(event: H3Event, config: CustomerConfig, 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PAYMENT_RETURN_BODY = (tenantId: string) => `liwan-payment-return:${tenantId}\n`
 
-type PaymentReturn = { orderId: string; paymentState: string }
+type PaymentReturn = { orderId: string; paymentState: string; attemptStatus?: string }
+
+/** Terminal attempt states where the provider closed the attempt without payment (`payment_attempts.status`). */
+const TERMINAL_FAILED_ATTEMPT_STATUSES: ReadonlySet<string> = new Set(['failed', 'canceled'])
 
 /** What a provider payment id looks like (the control plane's own check): an opaque id, never a place for anything else. */
 const PAYMENT_HINT = /^[A-Za-z0-9_-]{8,100}$/
@@ -611,8 +614,14 @@ async function verifyPaymentReturn(event: H3Event, config: CustomerConfig, attem
     // Anonymous signature: the return carries no user, so it proves only that this web server asked.
     const signed = signServiceRequest({ method: 'POST', path: `${target.pathname}${target.search}`, body: PAYMENT_RETURN_BODY(tenantId), actor: 'anonymous', anonymous: true, issuer: config.customerCommercialIssuer, key: config.customerCommercialServiceKey })
     const response = await $fetch.raw(target.toString(), { method: 'POST', headers: { ...signed, 'x-liwan-tenant': tenantId, accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(8000) })
-    const data = response._data as { order_id?: unknown; payment_state?: unknown } | null
-    return typeof data?.order_id === 'string' && UUID.test(data.order_id) ? { orderId: data.order_id, paymentState: typeof data.payment_state === 'string' ? data.payment_state : '' } : null
+    const data = response._data as { order_id?: unknown; payment_state?: unknown; attempt_status?: unknown } | null
+    return typeof data?.order_id === 'string' && UUID.test(data.order_id)
+      ? {
+          orderId: data.order_id,
+          paymentState: typeof data.payment_state === 'string' ? data.payment_state : '',
+          ...(typeof data.attempt_status === 'string' ? { attemptStatus: data.attempt_status } : {}),
+        }
+      : null
   } catch (cause: any) {
     // Never the attempt id: it is the only secret-like value this route handles.
     const status = Number(cause?.statusCode ?? cause?.response?.status)
@@ -625,7 +634,11 @@ async function verifyPaymentReturn(event: H3Event, config: CustomerConfig, attem
 export function prospectLanding(result: PaymentReturn | null): string {
   if (!result) return '/payment-done'
   if (['paid', 'not_required'].includes(result.paymentState)) return '/payment-done?result=paid'
-  return ['refund_pending', 'refunded'].includes(result.paymentState) ? '/payment-done?result=failed' : '/payment-done'
+  if (['refund_pending', 'refunded'].includes(result.paymentState)) return '/payment-done?result=failed'
+  if (result.paymentState === 'awaiting_payment' && result.attemptStatus && TERMINAL_FAILED_ATTEMPT_STATUSES.has(result.attemptStatus)) {
+    return '/payment-done?result=failed'
+  }
+  return '/payment-done'
 }
 
 /**

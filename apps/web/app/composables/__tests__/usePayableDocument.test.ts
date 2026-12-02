@@ -15,7 +15,7 @@ type QueryOptions = {
   enabled: { value: boolean }
   queryFn: () => Promise<unknown>
   retry: boolean
-  refetchInterval: (query: { state: { data?: { status: string } } }) => number | false
+  refetchInterval: (query: { state: { data?: { status: string; last_attempt_failed?: boolean } } }) => number | false
 }
 type Read = ReturnType<typeof usePayableDocument> & QueryOptions & { kind: { value: unknown }; link: { value: unknown }; windowOpen: { value: boolean } }
 
@@ -77,8 +77,9 @@ describe('usePayableDocument', () => {
     expect(plain.refetchInterval({ state: { data: { status: 'payable' } } })).toBe(false)
     const settling = read({ kind: 'order', id: '42' }, { access_token: 'tok-42' }, true)
     expect(settling.windowOpen.value).toBe(true)
-    expect(settling.refetchInterval({ state: { data: { status: 'payable' } } })).toBe(PAY_POLL_INTERVAL_MS)
-    expect(settling.refetchInterval({ state: { data: { status: 'processing' } } })).toBe(PAY_POLL_INTERVAL_MS)
+    expect(settling.refetchInterval({ state: { data: { status: 'payable', last_attempt_failed: false } } })).toBe(PAY_POLL_INTERVAL_MS)
+    expect(settling.refetchInterval({ state: { data: { status: 'payable', last_attempt_failed: true } } })).toBe(false)
+    expect(settling.refetchInterval({ state: { data: { status: 'processing', last_attempt_failed: false } } })).toBe(PAY_POLL_INTERVAL_MS)
     expect(settling.refetchInterval({ state: { data: { status: 'paid' } } })).toBe(false)
     expect(settling.refetchInterval({ state: {} })).toBe(false)
   })

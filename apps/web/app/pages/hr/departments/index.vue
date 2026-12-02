@@ -96,11 +96,35 @@ async function confirmDelete() {
         @confirm="confirmDelete"
         @cancel="deleting = null"
       />
-      <SharedPageState empty-icon="i-lucide-network" v-if="query.isLoading.value || query.error.value || !departments.length" class="m-(--liwan-card-pad-dense)" :loading="query.isLoading.value" :error="query.error.value" :empty="!departments.length" @retry="query.refetch" />
+      <SharedPageState
+        v-if="query.isLoading.value || query.error.value || !departments.length"
+        empty-icon="i-lucide-network"
+        class="m-(--liwan-card-pad-dense)"
+        :loading="query.isLoading.value"
+        :error="query.error.value"
+        :empty="!departments.length"
+        :empty-text="t('hr.depts.empty')"
+        @retry="query.refetch"
+      >
+        <template v-if="createTo" #emptyAction>
+          <UButton color="primary" icon="i-lucide-plus" :to="createTo" :disabled="!hydrated" :label="t('hr.depts.new')" />
+        </template>
+      </SharedPageState>
+      <SharedEmptyState
+        v-else-if="!filtered.length"
+        icon="i-lucide-filter-x"
+        class="m-(--liwan-card-pad-dense)"
+        :title="t('hr.depts.filteredEmpty')"
+        :description="t('hr.depts.filteredEmptyHint')"
+      >
+        <template #action>
+          <UButton type="button" color="neutral" variant="outline" icon="i-lucide-rotate-ccw" :disabled="!hydrated" :label="t('filterCard.clear')" @click="clearFilters" />
+        </template>
+      </SharedEmptyState>
       <DepartmentOrgChart v-else-if="canvasView" :roots="roots" :query="search" :hydrated="hydrated" :return-to="route.fullPath" />
       <DepartmentTree v-else-if="treeView" :roots="roots" :query="search" :hydrated="hydrated" :can-manage="can('hr.departments.manage')" :can-read-employees="can('hr.employees.read')" :can-read-documents="can('documents.items.read')" @select="openDepartment" @edit="editDepartment" @create-child="createChild" />
       <DepartmentTable v-else :departments="filtered" :can-manage="can('hr.departments.manage')" @delete="askDelete" />
-      <template v-if="departments.length" #footer>
+      <template v-if="departments.length && filtered.length" #footer>
         <SharedListFooter :count-label="t('hr.depts.footer.results', { count: filtered.length }, filtered.length)" :page="1" :pages="1" />
       </template>
     </SharedListCard>

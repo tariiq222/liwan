@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
+import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import RunCancel from '@/components/hr/lifecycle/RunCancel.vue'
 import RunSteps from '@/components/hr/lifecycle/RunSteps.vue'
 import DepartureForm from '@/components/hr/lifecycle/DepartureForm.vue'
@@ -200,7 +201,7 @@ async function confirmEos() {
     <DepartureForm v-if="departure && can('hr.offboarding.manage')" :namespace="NAMESPACE" :departure="departure" :back-to="backTo" />
     <template v-if="departure" #aside>
       <SharedPropertiesPanel>
-        <SharedPropertyRow :label="t(`${NAMESPACE}.departures.date`)" :value="departure.departure_date" />
+        <SharedPropertyRow :label="t(`${NAMESPACE}.departures.date`)"><bdi dir="ltr">{{ formatDate(departure.departure_date) }}</bdi></SharedPropertyRow>
         <SharedPropertyRow :label="t(`${NAMESPACE}.departures.clearance`)" :value="`${departure.clearance.done} / ${departure.clearance.total}`" />
         <SharedPropertyRow :label="t(`${NAMESPACE}.departures.employee`)" :value="departure.employee.name" />
       </SharedPropertiesPanel>

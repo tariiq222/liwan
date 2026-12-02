@@ -294,46 +294,51 @@ const partial = computed(() => !!run.value && !payslips.isLoading.value && rows.
         </template>
       </UAlert>
 
-      <SharedRecordSection variant="panel" :title="t('hrPayroll.register.title')" :description="t('hrPayroll.register.hint')">
-        <SharedPageState :error="payslips.error.value" :keep-content="rows.length > 0" @retry="payslips.refetch">
-          <SharedFilterBar inline class="liwan-print-hide mb-3" :active-count="search.trim() ? 1 : 0" :disabled="!hydrated" @clear="writeQuery({ q: '' })">
-            <template #search>
-              <UInput
-                :model-value="search"
-                class="min-w-48 flex-1"
-                icon="i-lucide-search"
-                :disabled="!hydrated"
-                :aria-label="t('hrPayroll.register.search')"
-                :placeholder="t('hrPayroll.register.search')"
-                data-testid="hr-payroll-search"
-                @update:model-value="writeQuery({ q: String($event ?? '') })"
-              />
-            </template>
-          </SharedFilterBar>
-          <p v-if="partial && run" class="liwan-print-hide mb-2 text-sm text-muted" data-testid="hr-payroll-register-note">{{ t('hrPayroll.register.footer', { shown: rows.length, total: run.employee_count }) }}</p>
-          <SharedEmptyState v-if="!payslips.isLoading.value && (printRows ?? rows).length === 0" compact :title="t('hrPayroll.register.emptyTitle')" :description="t(run.state === 'draft' ? 'hrPayroll.register.emptyDraftHint' : 'hrPayroll.register.emptyHint')" />
-          <PayrollInputsTable
-            v-else
-            :rows="printRows ?? rows"
-            :row-to="payslipTo"
-            :totals="run.totals"
-            :editable="editable"
-            :saving="savingCells"
-            :loading="payslips.isLoading.value"
-            :caption="t('hrPayroll.register.title')"
-            @save="saveInputs"
-          />
-        </SharedPageState>
-        <SharedListFooter
-          v-if="payslips.data.value && pages > 1"
-          class="liwan-print-hide"
-          :count-label="t('hrPayroll.register.footer', { shown: rows.length, total }, total)"
-          :page="page"
-          :pages="pages"
-          :disabled="payslips.isFetching.value"
-          count-test-id="hr-payroll-payslip-count"
-          @update:page="setPage"
-        />
+      <SharedRecordSection :title="t('hrPayroll.register.title')" :description="t('hrPayroll.register.hint')">
+        <SharedListCard>
+          <template #filters>
+            <SharedFilterBar embedded class="liwan-print-hide w-full" :active-count="search.trim() ? 1 : 0" :disabled="!hydrated" @clear="writeQuery({ q: '' })">
+              <template #search>
+                <UInput
+                  :model-value="search"
+                  class="min-w-48 flex-1"
+                  icon="i-lucide-search"
+                  :disabled="!hydrated"
+                  :aria-label="t('hrPayroll.register.search')"
+                  :placeholder="t('hrPayroll.register.search')"
+                  data-testid="hr-payroll-search"
+                  @update:model-value="writeQuery({ q: String($event ?? '') })"
+                />
+              </template>
+            </SharedFilterBar>
+          </template>
+          <SharedPageState :error="payslips.error.value" :keep-content="rows.length > 0" @retry="payslips.refetch">
+            <p v-if="partial && run" class="liwan-print-hide px-(--liwan-card-pad-dense) pt-3 text-sm text-muted" data-testid="hr-payroll-register-note">{{ t('hrPayroll.register.footer', { shown: rows.length, total: run.employee_count }, run.employee_count) }}</p>
+            <SharedEmptyState v-if="!payslips.isLoading.value && (printRows ?? rows).length === 0" class="m-(--liwan-card-pad-dense)" compact :title="t('hrPayroll.register.emptyTitle')" :description="t(run.state === 'draft' ? 'hrPayroll.register.emptyDraftHint' : 'hrPayroll.register.emptyHint')" />
+            <PayrollInputsTable
+              v-else
+              :rows="printRows ?? rows"
+              :row-to="payslipTo"
+              :totals="run.totals"
+              :editable="editable"
+              :saving="savingCells"
+              :loading="payslips.isLoading.value"
+              :caption="t('hrPayroll.register.title')"
+              @save="saveInputs"
+            />
+          </SharedPageState>
+          <template v-if="payslips.data.value && (printRows ?? rows).length > 0" #footer>
+            <SharedListFooter
+              class="liwan-print-hide"
+              :count-label="t('hrPayroll.register.footer', { shown: rows.length, total }, total)"
+              :page="page"
+              :pages="pages"
+              :disabled="payslips.isFetching.value"
+              count-test-id="hr-payroll-payslip-count"
+              @update:page="setPage"
+            />
+          </template>
+        </SharedListCard>
       </SharedRecordSection>
     </template>
   </SharedRecordPage>

@@ -54,8 +54,8 @@ function download(kind: Kind) {
       </UFormField>
     </div>
     <div class="flex flex-wrap items-center gap-2">
-      <UButton v-if="props.canIssue" color="primary" variant="outline" icon="i-lucide-landmark" :disabled="!canDownload('bank')" :loading="props.pending === 'bank'" :label="t('hrPayroll.files.downloadBank')" data-testid="hr-payroll-download-bank" @click="download('bank')" />
-      <UButton v-if="props.canIssue" color="primary" variant="outline" icon="i-lucide-file-spreadsheet" :disabled="!canDownload('wps')" :loading="props.pending === 'wps'" :label="t('hrPayroll.files.downloadWps')" data-testid="hr-payroll-download-wps" @click="download('wps')" />
+      <UButton v-if="props.canIssue" color="neutral" variant="outline" icon="i-lucide-landmark" :disabled="!canDownload('bank')" :loading="props.pending === 'bank'" :label="t('hrPayroll.files.downloadBank')" data-testid="hr-payroll-download-bank" @click="download('bank')" />
+      <UButton v-if="props.canIssue" color="neutral" variant="outline" icon="i-lucide-file-spreadsheet" :disabled="!canDownload('wps')" :loading="props.pending === 'wps'" :label="t('hrPayroll.files.downloadWps')" data-testid="hr-payroll-download-wps" @click="download('wps')" />
       <UButton color="neutral" variant="outline" icon="i-lucide-shield-check" :to="props.gosiTo" :label="t('hrPayroll.gosiStatement.open')" data-testid="hr-payroll-open-gosi" />
     </div>
     <p v-if="!props.canIssue" class="text-sm text-muted" data-testid="hr-payroll-files-finance-only">{{ t('hrPayroll.files.financeOnly') }}</p>

@@ -2,12 +2,11 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { compileScript, parse } from '@vue/compiler-sfc'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as Vue from 'vue'
 import ts from 'typescript'
 import { saveErrorMessage } from '../../../utils/formFeedback'
 import { ApiError } from '../../../composables/useApi'
-import { hrManagerOptions, type HrEmployee } from '../../../composables/useHrEmployees'
 
 const filename = resolve(dirname(fileURLToPath(import.meta.url)), '../EmployeeGeneralForm.vue')
 const source = readFileSync(filename, 'utf8')
@@ -19,30 +18,22 @@ function loadComponent() {
   }).outputText
   const module = { exports: {} as Record<string, unknown> }
   const createMutation = () => ({ mutateAsync: async () => ({}), isPending: Vue.ref(false) })
-  const selectedManager = Vue.computed(() => ({ id: 99, name: 'Current manager' } as Pick<HrEmployee, 'id' | 'name'>))
-  const useHrEmployees = () => ({
-    data: Vue.ref({ items: [{ id: 1, name: 'First page employee' }], total: 1 }),
-    isFetching: Vue.ref(false),
-    error: Vue.ref(null),
-    refetch: () => Promise.resolve(),
-  })
+  const focusFormField = vi.fn(() => true)
   const require = (name: string) => {
     if (name === 'vue') return Vue
+    if (name === '@liwan/ui/app/utils/formErrors') return { focusFormField }
     if (name === '@/utils/formFeedback') return { saveErrorMessage }
     if (name === '@/composables/useApi') return { ApiError }
     if (name === '@/composables/useHrCountries') return { useHrCountries: () => ({ data: Vue.ref({ items: [{ id: 192, name: 'Saudi Arabia', code: 'SA' }], total: 1 }), isFetching: Vue.ref(false) }) }
+    if (name === '@/components/hr/EmployeeSearchSelect.vue') return { __esModule: true, default: {} }
     if (name === '@vueuse/core') return { refDebounced: (value: Vue.Ref<string>) => value }
     if (name === '@/composables/useHrEmployees') return {
       useCreateHrEmployee: createMutation,
       useUpdateHrEmployee: createMutation,
-      useHrEmployees,
-      useHrEmployee: () => ({ data: selectedManager, error: Vue.ref(null), refetch: () => Promise.resolve() }),
-      hrManagerOptions,
-      retryHrManagerQueries: () => {},
     }
     throw new Error(`Unexpected import: ${name}`)
   }
-  new Function('require', 'module', 'exports', 'useI18n', 'useHydrated', 'useAccess', 'useToast', 'ref', 'computed', 'watch', code)(
+  new Function('require', 'module', 'exports', 'useI18n', 'useHydrated', 'useAccess', 'useToast', 'ref', 'computed', 'watch', 'nextTick', code)(
     require,
     module,
     module.exports,
@@ -53,31 +44,34 @@ function loadComponent() {
     Vue.ref,
     Vue.computed,
     Vue.watch,
+    Vue.nextTick,
   )
   return module.exports.default as { setup: (props: unknown, context: unknown) => Record<string, unknown> }
 }
 
 describe('EmployeeGeneralForm production setup', () => {
-  it('keeps the selected remote manager in the consumer options when it is outside the first page', () => {
+  it('seeds managerId from the saved remote manager and exposes multiple validation errors for summary', async () => {
     const component = loadComponent()
     const props = Vue.reactive({
       employee: {
         id: 7,
-        name: 'Employee',
+        name: '',
         work_email: '',
         work_phone: '',
         job_title: '',
         department: null,
         manager: { id: 99, name: 'Current manager' },
         nationality: { id: 66, name: 'Egypt' },
+        contract: { start_date: '2026-06-01', end_date: '2026-05-01', probation_end_date: null, identity_expiry_date: null, notice_period_days: 30 },
         access: null,
       },
       departments: [],
       employees: [{ id: 1, name: 'First page employee' }],
     })
     const state = component.setup(props, { emit: () => {}, expose: () => {} })
-    const options = (state.managerOptions as Vue.ComputedRef<Array<{ id: number; name: string }>>).value
-    expect(options.map(option => option.id)).toContain(99)
+    expect((state.managerId as Vue.Ref<number | null>).value).toBe(99)
+    await (state.submit as () => Promise<void>)()
+    expect((state.summaryErrors as Vue.ComputedRef<Array<{ field: string }>>).value.map(item => item.field)).toEqual(['name', 'contract.end_date'])
   })
 
   it('offers the saved nationality beside the searched countries and loads it into the form state', () => {

@@ -18,13 +18,16 @@ import SalesOrderPayment from '@/components/sales/SalesOrderPayment.vue'
 import SalesOrderRefund from '@/components/sales/SalesOrderRefund.vue'
 import { SALES_STATE_TONE } from '@/components/sales/salesStatus'
 import { salesRefusalKey } from '@/composables/sales/salesErrors'
-import { useDuplicateSalesOrder, useSalesOrder, useSalesTransition, type SalesTransition } from '@/composables/sales/useSalesOrders'
+import { useDuplicateSalesOrder, useSalesOrder, useSalesTransition, useShareSalesOrderLink, type SalesTransition } from '@/composables/sales/useSalesOrders'
 
 // A quotation or order. The buttons are exactly what the server says the caller may do now (`order.actions`); an online
 // order has none and says where it is managed.
 const route = useRoute()
 const sourcePaths = useRecordListPaths(['/sales'])
 const { t } = useI18n()
+const { can } = useAccess()
+const { me } = useMe()
+const toast = useToast()
 const hydrated = useHydrated()
 const id = computed(() => Number(route.params.id))
 const validId = computed(() => Number.isSafeInteger(id.value) && id.value > 0)
@@ -38,7 +41,27 @@ const backTo = computed(() => owningListBack(route.query, sourcePaths.value, rou
 
 const { mutateAsync: transition, isPending: moving, variables: moveArgs } = useSalesTransition()
 const { mutateAsync: duplicate, isPending: duplicating } = useDuplicateSalesOrder()
-const busy = computed(() => !hydrated.value || moving.value || duplicating.value)
+const { mutateAsync: requestShareLink, isPending: sharingLink } = useShareSalesOrderLink()
+const busy = computed(() => !hydrated.value || moving.value || duplicating.value || sharingLink.value)
+const shareUrl = ref<string | null>(null)
+const shareCopied = ref(false)
+function clearShareLink() {
+  shareUrl.value = null
+  shareCopied.value = false
+}
+watch(id, clearShareLink)
+watch(() => order.value?.state, (state, previous) => {
+  if (state === 'cancelled' || (state === 'draft' && previous !== undefined && previous !== 'draft')) clearShareLink()
+})
+const canShareLink = computed(() => {
+  const current = order.value
+  if (!current || current.source !== 'staff' || current.state === 'cancelled') return false
+  if (!can('sales.quotations.manage')) return false
+  return can('sales.documents.assign') || current.salesperson?.user_id === me.value?.id
+})
+watch(canShareLink, allowed => {
+  if (!allowed) clearShareLink()
+})
 const actionError = ref<unknown>(null)
 const actionMessage = computed(() => {
   const key = salesRefusalKey(actionError.value)
@@ -88,6 +111,7 @@ async function move(name: SalesTransition) {
   try {
     await transition({ id: order.value.id, transition: name })
     confirming.value = null
+    if (name === 'cancel' || name === 'reopen') clearShareLink()
   } catch (failure) { actionError.value = failure }
 }
 // The first send is one click; sending again asks first, because the server clears the customer's earlier answer.
@@ -99,6 +123,28 @@ async function copy() {
     const created = await duplicate(order.value.id)
     // The copy keeps the way back to the same list.
     await navigateTo({ path: `/sales/${created.id}`, query: route.query })
+  } catch (failure) { actionError.value = failure }
+}
+
+async function copyShareText(url: string) {
+  try {
+    await navigator.clipboard.writeText(url)
+    shareCopied.value = true
+    toast.add({ title: t('sales.shareLink.copied'), description: t('sales.shareLink.copiedHint'), color: 'success' })
+  } catch {
+    shareCopied.value = false
+    toast.add({ title: t('sales.shareLink.copyFailed'), color: 'warning' })
+  }
+}
+
+async function copyShareLink() {
+  if (!order.value || busy.value) return
+  actionError.value = null
+  try {
+    const { path } = await requestShareLink(order.value.id)
+    const fullUrl = `${window.location.origin}${path}`
+    shareUrl.value = fullUrl
+    await copyShareText(fullUrl)
   } catch (failure) { actionError.value = failure }
 }
 
@@ -148,6 +194,7 @@ const headerTags = computed<PageHeaderTag[]>(() => {
       <UButton v-if="order.actions.assign" color="neutral" variant="outline" icon="i-lucide-user-round-cog" :label="t('sales.actions.assign')" :disabled="busy" data-testid="sales-assign-open" @click="assigning = !assigning" />
       <UButton v-if="canInvoice" color="neutral" variant="outline" icon="i-lucide-receipt" :label="t('sales.invoicing.open')" :disabled="busy" data-testid="sales-invoice-open" @click="toggleInvoice" />
       <UButton v-if="order.payment?.can_refund" color="neutral" variant="outline" icon="i-lucide-hand-coins" :label="t('sales.refund.open')" :disabled="busy" data-testid="sales-refund-open" @click="refunding = !refunding" />
+      <UButton v-if="canShareLink" color="neutral" variant="outline" icon="i-lucide-link" :label="t('sales.actions.shareLink')" :loading="sharingLink" :disabled="busy" data-testid="sales-share-link" @click="copyShareLink" />
       <UButton v-if="order.source === 'staff'" color="neutral" variant="outline" icon="i-lucide-download" :href="`/api/v1/sales/orders/${order.id}/pdf`" external :label="t('sales.actions.pdf')" data-testid="sales-pdf" />
       <UButton v-if="order.actions.duplicate" color="neutral" variant="outline" icon="i-lucide-copy" :label="t('sales.actions.duplicate')" :loading="duplicating" :disabled="busy" data-testid="sales-duplicate" @click="copy" />
       <UButton v-if="order.actions.cancel" color="error" variant="outline" icon="i-lucide-x" :label="t('sales.actions.cancel')" :disabled="busy" data-testid="sales-cancel" @click="toggleConfirm('cancel')" />
@@ -178,6 +225,14 @@ const headerTags = computed<PageHeaderTag[]>(() => {
     <SalesOrderLinesPanel v-if="order" :order="order" />
     <SalesOrderInvoicing v-if="order && invoicing && (order.state === 'confirmed' || invoicing.invoices.length)" :invoicing="invoicing" :currency="order.currency.name" :order-id="order.id" :online="order.source === 'online'" />
     <template v-if="order" #aside>
+      <SharedRecordSection v-if="shareUrl" variant="panel" :title="t('sales.shareLink.title')" data-testid="sales-share-link-panel">
+        <template #actions>
+          <UButton type="button" color="neutral" variant="outline" size="sm" icon="i-lucide-copy" :disabled="!hydrated" :label="t('sales.shareLink.copy')" data-testid="sales-share-link-copy" @click="copyShareText(shareUrl)" />
+        </template>
+        <p class="text-sm text-muted">{{ t('sales.shareLink.copiedHint') }}</p>
+        <UInput :model-value="shareUrl" dir="ltr" readonly class="mt-2 w-full" :aria-label="t('sales.shareLink.title')" data-testid="sales-share-link-url" />
+        <p v-if="shareCopied" role="status" class="mt-2 text-xs text-muted" data-testid="sales-share-link-copied">{{ t('sales.shareLink.copied') }}</p>
+      </SharedRecordSection>
       <SalesCustomerAnswer v-if="order.customer_answer" :answer="order.customer_answer" />
       <SalesOrderPayment v-if="order.payment && (order.payment.mode !== 'off' || order.payment.amount_received > 0)" :payment="order.payment" />
       <SalesOrderOpportunity v-if="order.opportunity" :opportunity="order.opportunity" />

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AppointmentPublicBooking } from '@liwan/contracts'
-import { addDays, bookingLinkOf, canChange, collectSlots, formatDay, formatMoment, formatSlot, formatSlotTime, isBusyRefusal, isInvalidBookingLink, localDay, refusalStatus, slotsByDay, windowDays } from '../appointmentBook'
+import { addDays, bookingLinkOf, buildBookingIcs, canChange, collectSlots, formatBookingTimeZone, formatDay, formatMoment, formatMomentRange, formatSlot, formatSlotTime, isBusyRefusal, isInvalidBookingLink, localDay, refusalStatus, safeExternalUrl, slotsByDay, windowDays } from '../appointmentBook'
 
 describe('bookingLinkOf', () => {
   it('reads the booking and token of a well-formed address', () => {
@@ -152,9 +152,58 @@ describe('formatting', () => {
     expect(formatSlotTime(start.toISOString(), 'ar')).toMatch(/^10:30\s/)
   })
 
-  it('writes a moment as a long date with its time', () => {
-    const text = formatMoment(new Date(2026, 9, 29, 14, 5).toISOString(), 'en')
+  it('writes a moment as a long date with its time, and a range with both start and end times', () => {
+    const start = new Date(2026, 9, 29, 14, 5).toISOString()
+    const stop = new Date(2026, 9, 29, 14, 35).toISOString()
+    const text = formatMoment(start, 'en')
     expect(text).toContain('October 29, 2026')
     expect(text).toContain('2:05 PM')
+    const range = formatMomentRange(start, stop, 'en')
+    expect(range).toContain('October 29, 2026')
+    expect(range).toContain('2:05 PM')
+    expect(range).toContain('2:35 PM')
+  })
+
+  it('formats a readable timezone label with its offset and accepts only safe https URLs', () => {
+    expect(formatBookingTimeZone('Asia/Riyadh', 'en')).toContain('Asia/Riyadh')
+    expect(safeExternalUrl('https://meet.example/abc')).toBe('https://meet.example/abc')
+    expect(safeExternalUrl('http://meet.example/abc')).toBeNull()
+    expect(safeExternalUrl('javascript:alert(1)')).toBeNull()
+    expect(safeExternalUrl('not a url')).toBeNull()
+    expect(safeExternalUrl(null)).toBeNull()
+  })
+
+  it('builds a valid RFC 5545 .ics calendar payload when a booking has a scheduled window', () => {
+    const base: AppointmentPublicBooking = {
+      id: 3,
+      reference: 'APT/2026/0003',
+      state: 'confirmed',
+      type_name: 'استشارة',
+      duration_minutes: 30,
+      location: 'الرياض، العليا',
+      videocall_location: 'https://meet.example/room-3',
+      timezone: 'Asia/Riyadh',
+      start: '2026-11-01T07:00:00Z',
+      stop: '2026-11-01T07:30:00Z',
+      is_modifiable: true,
+      first_bookable_date: '2026-11-01',
+      last_bookable_date: '2026-11-30',
+      awaits_confirmation: false,
+      company_name: 'ليوان',
+      company_contact: { phone: '+966500000000', email: 'care@liwan.sa' },
+      cancel_reason_required: false,
+      cancel_reasons: [],
+      requester: { name: 'سارة العتيبي', phone: null, email: null },
+    }
+    const ics = buildBookingIcs(base)
+    expect(ics).toContain('BEGIN:VCALENDAR')
+    expect(ics).toContain('UID:liwan-booking-3@liwan')
+    expect(ics).toContain('DTSTART:20261101T070000Z')
+    expect(ics).toContain('DTEND:20261101T073000Z')
+    expect(ics).toContain('SUMMARY:استشارة — ليوان')
+    expect(ics).toContain('LOCATION:https://meet.example/room-3')
+    expect(ics).toContain('DESCRIPTION:Ref: APT/2026/0003\\nhttps://meet.example/room-3\\nالرياض، العليا\\n+966500000000\\ncare@liwan.sa')
+    expect(ics).toContain('END:VCALENDAR')
+    expect(buildBookingIcs({ ...base, id: 1, reference: null, start: null, stop: null, location: null, videocall_location: null })).toBeNull()
   })
 })

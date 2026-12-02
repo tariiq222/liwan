@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import PlanTable from '@/components/hr/lifecycle/PlanTable.vue'
 import FilterBar from '@liwan/ui/app/components/shared/data/FilterBar.vue'
+import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 import type { HrPlanListParams } from '@/composables/useHrOnboarding'
 import { useHrOffboardingPlans } from '@/composables/useHrOffboarding'
 import { hrPlanKpiQueries, hrPlanKpiTiles } from '@/utils/hrStaffingKpis'
@@ -53,7 +54,7 @@ const listQuery = computed(() => {
   return rest
 })
 const createTo = computed(() => canManage.value ? { path: '/hr/offboarding/plans/new', query: listQuery.value } : undefined)
-const planTo = (plan: { id: number }) => ({ path: `/hr/offboarding/plans/${plan.id}`, query: listQuery.value })
+const planTo = (plan: { id: number }) => ({ path: `/hr/offboarding/plans/${plan.id}`, query: returnToQuery(route.fullPath) })
 function syncQuery(next: { active?: string, offset?: number }) {
   if (!isList.value) return
   void router.replace({ query: {

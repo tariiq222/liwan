@@ -49,7 +49,7 @@ describe('app manifests', () => {
 
   it.each([
     ['/projects', 'pmo.enabled'], ['/projects/5/tasks/new', 'pmo.enabled'], ['/tasks/4', 'pmo.enabled'],
-    ['/meetings/series', 'meetings.enabled'], ['/hr/employees/3', 'hr.enabled'], ['/chat/3', 'chat.enabled'],
+    ['/meetings/series', 'meetings.enabled'], ['/hr/employees/3', 'hr.enabled'], ['/account/onboarding', 'hr.enabled'], ['/chat/3', 'chat.enabled'],
     ['/settings/team/users', null], ['/notifications', null], ['/account', null], ['/chatx', null], ['/zzz', null],
   ])('maps %s to its feature', (path, feature) => {
     expect(featureForPath(path)).toBe(feature)
@@ -70,7 +70,7 @@ describe('app manifests', () => {
     ['/hr/leave', 'hr.leave.read'], ['/hr/leave/5', 'hr.leave.read'], ['/hr/reports', 'hr.employees.read'], ['/account/leave/new', 'hr.leave.request'], ['/hr/leave/allocations/new', 'hr.leave.manage'], ['/hr/leave/allocations', 'hr.leave.manage'], ['/hr/leave/allocations/9', 'hr.leave.manage'],
     ['/hr/recruitment', 'hr.recruitment.read'], ['/hr/recruitment/new', 'hr.recruitment.manage'], ['/hr/recruitment/jobs/new', 'hr.recruitment.manage'],
     ['/hr/shifts', 'hr.shifts.read'], ['/hr/shifts/schedules/new', 'hr.shifts.manage'],
-    ['/hr/onboarding/9', 'hr.onboarding.read'], ['/hr/onboarding/plans/new', 'hr.onboarding.manage'],
+    ['/hr/onboarding/9', 'hr.onboarding.read'], ['/hr/onboarding/plans/new', 'hr.onboarding.manage'], ['/account/onboarding', 'hr.employees.read'],
     ['/hr/offboarding', 'hr.offboarding.read'], ['/hr/offboarding/new', 'hr.offboarding.manage'],
     ['/hr/assets/4', 'hr.assets.read'], ['/account/assets', 'hr.employees.read'], ['/hr/assets/categories/new', 'hr.assets.manage'],
     ['/hr/warnings', 'hr.warnings.read'], ['/hr/warnings/new', 'hr.employees.read'], ['/hr/warnings/4', 'hr.employees.read'], ['/hr/warnings/4/extra', 'hr.warnings.read'], ['/account/warnings', 'hr.employees.read'],
@@ -360,6 +360,26 @@ describe('palette declarations', () => {
       const listed = ['/hr', '/hr/recruitment', '/hr/leave', '/hr/payroll']
         .flatMap(path => links(path).filter(link => link.section).map(link => link.to))
       expect(new Set(hr.nav.map(item => item.to))).toEqual(new Set(listed.filter(to => !['/account/assets', '/hr/recruitment/jobs'].includes(to))))
+    })
+
+    it('gates /account/onboarding by hr.employees.read and the hr.onboarding sub-feature instead of failing open', () => {
+      expect(manifestForPath('/account/onboarding')?.id).toBe('hr')
+      expect(canReachPath({
+        capabilities: ['hr.employees.read'],
+        platform: { readable_features: ['hr.enabled', 'hr.onboarding'], writable_features: ['hr.enabled', 'hr.onboarding'] },
+      }, '/account/onboarding')).toBe(true)
+      expect(canReachPath({
+        capabilities: ['hr.employees.read'],
+        platform: { readable_features: ['hr.enabled'], writable_features: ['hr.enabled'] },
+      }, '/account/onboarding')).toBe(false)
+      expect(canReachPath({
+        capabilities: ['hr.employees.read'],
+        platform: { readable_features: ['hr.onboarding'], writable_features: ['hr.onboarding'] },
+      }, '/account/onboarding')).toBe(false)
+      expect(canReachPath({
+        capabilities: [],
+        platform: { readable_features: ['hr.enabled', 'hr.onboarding'], writable_features: ['hr.enabled', 'hr.onboarding'] },
+      }, '/account/onboarding')).toBe(false)
     })
   })
 })

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 /** The first-run wizard's steps in their fixed order, as `liwan.setup.step` keeps them. */
-export const SETUP_STEP_KEYS = ['company', 'sector', 'channels', 'team', 'contacts'] as const
+export const SETUP_STEP_KEYS = ['company', 'channels', 'team', 'contacts'] as const
 export const SetupStepKeySchema = z.enum(SETUP_STEP_KEYS)
 export type SetupStepKey = z.infer<typeof SetupStepKeySchema>
 

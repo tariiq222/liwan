@@ -5,6 +5,7 @@ import * as Vue from 'vue'
 import ts from 'typescript'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { errorCode, errorSeconds, normalizeCode } from '../../components/auth/loginFlow'
+import { workspaceSuffixFromHost } from '../../components/auth/workspaceHost'
 import { normalizeMobileInput } from '../../composables/useMe'
 import { signupOfferTotals } from '../../utils/subscription'
 import { suggestWorkspaceSlug, workspaceSlugShapeOk } from '../../utils/workspaceSlug'
@@ -21,11 +22,12 @@ function mount(fetch: ReturnType<typeof vi.fn>) {
   const script = stripImports(compileScript(descriptor, { id: 'register-waiting' }).content).replace('export default', 'return')
   const mounted: Array<() => unknown> = []
   const bindings = {
-    errorCode, errorSeconds, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk,
+    errorCode, errorSeconds, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk, workspaceSuffixFromHost,
     ForgotPasswordInputSchema: { safeParse: () => ({ success: true }) },
     _defineComponent: Vue.defineComponent, computed: Vue.computed, onMounted: (fn: () => unknown) => mounted.push(fn), onBeforeUnmount: () => {},
     reactive: Vue.reactive, ref: Vue.ref, watch: Vue.watch, $fetch: fetch,
-    definePageMeta: () => {}, useHydrated: () => Vue.ref(true),
+    definePageMeta: () => {}, useHead: () => {}, useHydrated: () => Vue.ref(true),
+    useRequestURL: () => new URL('https://app.liwan.example/register'),
     useI18n: () => ({ t: (key: string) => key, te: () => true, locale: Vue.ref('ar'), setLocale: () => {} }),
     useResendWait: () => ({ seconds: Vue.ref(0), waiting: Vue.ref(false), start: () => {}, stop: () => {} }),
   }

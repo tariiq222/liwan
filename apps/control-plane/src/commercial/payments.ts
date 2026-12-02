@@ -592,8 +592,8 @@ export async function verifyReturnedAttempt(pool: Pool, input: { attempt_id: str
       else await lookup(pool, input.adapter, claimed)
     } catch { /* the reconciler retries an unresolved lookup */ }
   }
-  const order = (await pool.query('SELECT o.id,o.payment_state,o.fulfillment_state FROM orders o JOIN payment_attempts a ON a.order_id=o.id WHERE a.id=$1', [input.attempt_id])).rows[0]
-  return { order_id: order.id as string, payment_state: order.payment_state as string, fulfillment_state: order.fulfillment_state as string }
+  const order = (await pool.query('SELECT o.id,o.payment_state,o.fulfillment_state,a.status AS attempt_status FROM orders o JOIN payment_attempts a ON a.order_id=o.id WHERE a.id=$1', [input.attempt_id])).rows[0]
+  return { order_id: order.id as string, payment_state: order.payment_state as string, fulfillment_state: order.fulfillment_state as string, attempt_status: order.attempt_status as string }
 }
 
 async function settleReturnedFormPayment(pool: Pool, adapter: PaymentAdapter, attempt: any, hint: string) {

@@ -10,6 +10,7 @@ import {
   HrShiftSettingsSchema,
   HrWarningListSchema,
 } from '@liwan/contracts'
+import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import type { AppPersonalEntry, AppPersonalSummary, AppSearchApi } from '../types'
 
 type Translate = (key: string, params?: Record<string, unknown>) => string
@@ -37,7 +38,7 @@ export const hrPersonalEntries: AppPersonalEntry[] = [
       queryKey: ['hr', 'onboarding', 'personal'],
       async load(api, t) {
         const steps = await api('/api/v1/hr/self/onboarding-steps', { schema: HrOwnOnboardingStepListSchema })
-        return { value: String(steps.total), caption: t('hr.self.openOnboardingSteps'), rows: steps.items.slice(0, 3).map(step => ({ id: step.id, label: step.summary, to: '/account/onboarding', caption: step.date_deadline })) }
+        return { value: String(steps.total), caption: t('hr.self.openOnboardingSteps'), rows: steps.items.slice(0, 3).map(step => ({ id: step.id, label: step.summary, to: '/account/onboarding', caption: formatDate(step.date_deadline) })) }
       },
     },
   },
@@ -53,7 +54,7 @@ export const hrPersonalEntries: AppPersonalEntry[] = [
           api('/api/v1/hr/leave/requests', { query: { mine: '1', limit: 3, offset: 0 }, schema: HrLeaveListSchema }),
         ])
         return {
-          caption: balances.items.length ? balances.items.map(balance => t('hr.self.balance', { name: balance.leave_type.name, days: balance.remaining })).join(' · ') : t('hr.leave.noBalances'),
+          caption: balances.items.length ? balances.items.map(balance => t('hr.self.balance', { name: balance.leave_type.name, days: balance.remaining, count: balance.remaining })).join(' · ') : t('hr.leave.noBalances'),
           rows: requests.items.map(leave => ({ id: leave.id, label: leave.leave_type.name, to: `/account/leave/${leave.id}`, caption: t(`hr.leave.state.${leave.state}`) })),
         }
       },
@@ -120,7 +121,7 @@ export const hrPersonalEntries: AppPersonalEntry[] = [
         ])
         const today = settings.today
         const upcoming = assignments.items.filter(item => !item.date_end || item.date_end >= today).sort((a, b) => (a.date_start ?? '').localeCompare(b.date_start ?? ''))
-        return { caption: upcoming.length ? t('hr.self.scheduleDesc') : t('hrShifts.emptyMine'), rows: upcoming.slice(0, 3).map(item => ({ id: item.id, label: item.schedule.name, to: '/account/schedule', caption: item.date_start ?? t('hrShifts.rangeOpen') })) }
+        return { caption: upcoming.length ? t('hr.self.scheduleDesc') : t('hrShifts.emptyMine'), rows: upcoming.slice(0, 3).map(item => ({ id: item.id, label: item.schedule.name, to: '/account/schedule', caption: item.date_start ? formatDate(item.date_start) : t('hrShifts.rangeOpen') })) }
       },
     },
   },

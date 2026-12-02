@@ -10,7 +10,7 @@ SETTINGS = '/api/v1/sales/settings'
 SALESPEOPLE = '/api/v1/sales/salespeople'
 TEMPLATES = '/api/v1/sales/templates'
 PRESETS = '/api/v1/sales/settings/presets'
-WRITE_ACTIONS = ('send', 'confirm', 'cancel', 'reopen', 'lock', 'unlock', 'duplicate')
+WRITE_ACTIONS = ('send', 'share-link', 'confirm', 'cancel', 'reopen', 'lock', 'unlock', 'duplicate')
 
 
 @tagged('post_install', '-at_install', 'liwan')
