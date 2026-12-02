@@ -381,10 +381,13 @@ describe('AppointmentBooking schemas', () => {
 
 const PUBLIC_BOOKING = {
   id: 7,
+  reference: 'APT/2026/000007',
   state: 'confirmed',
   type_name: 'Consultation',
   duration_minutes: 30,
   location: null,
+  videocall_location: 'https://meet.example.com/room',
+  timezone: 'Asia/Riyadh',
   start: '2026-10-30T08:00:00Z',
   stop: '2026-10-30T08:30:00Z',
   is_modifiable: true,
@@ -392,6 +395,7 @@ const PUBLIC_BOOKING = {
   last_bookable_date: '2026-12-29',
   awaits_confirmation: false,
   company_name: 'Clinic',
+  company_contact: { phone: '+966117778888', email: 'clinic@example.test' },
   cancel_reason_required: false,
   cancel_reasons: [],
   requester: { name: 'Sara Ali', phone: '+966500000001', email: null },
@@ -400,6 +404,11 @@ const PUBLIC_BOOKING = {
 describe('public appointment schemas', () => {
   it('the requester view accepts exactly the whitelist', () => {
     expect(AppointmentPublicBookingSchema.parse(PUBLIC_BOOKING)).toEqual(PUBLIC_BOOKING)
+    expect(AppointmentPublicBookingSchema.parse({
+      ...PUBLIC_BOOKING, reference: null, videocall_location: null, company_contact: { phone: null, email: null },
+    }).reference).toBeNull()
+    expect(() => AppointmentPublicBookingSchema.parse({ ...PUBLIC_BOOKING, timezone: '' })).toThrow()
+    expect(() => AppointmentPublicBookingSchema.parse({ ...PUBLIC_BOOKING, company_contact: { phone: null, email: null, address: 'x' } })).toThrow()
     expect(() => AppointmentPublicBookingSchema.parse({ ...PUBLIC_BOOKING, national_id: '1' })).toThrow()
     expect(() => AppointmentPublicBookingSchema.parse({ ...PUBLIC_BOOKING, requester: { ...PUBLIC_BOOKING.requester, id: 3 } })).toThrow()
     expect(() => AppointmentPublicBookingSchema.parse({ ...PUBLIC_BOOKING, state: 'draft' })).toThrow()

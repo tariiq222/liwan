@@ -277,7 +277,8 @@ function clearFilters() {
               <p v-if="row.job_title" class="truncate text-xs text-muted">{{ row.job_title }}</p>
               <p v-if="row.department?.name || row.manager?.name" class="mt-1 truncate text-xs text-muted">{{ [row.department?.name, row.manager?.name].filter(Boolean).join(' · ') }}</p>
             </div>
-            <div class="flex shrink-0 items-center gap-1">
+            <div class="flex shrink-0 flex-wrap items-center justify-end gap-1">
+              <SharedStatusBadge size="sm" data-testid="hr-employee-status" :tone="row.active ? 'success' : 'neutral'" :label="t(row.active ? 'hr.directory.status.active' : 'hr.directory.status.archived')" />
               <SharedStatusBadge v-if="canSeeAccess" size="sm" data-testid="hr-access-badge" :tone="hrAccessBadge(row.access).tone" :label="t(hrAccessBadge(row.access).labelKey)" />
               <SharedRowActions v-if="showActions" :actions="actionsFor(row)" :label="t('hr.directory.rowActions', { name: row.name })" />
             </div>

@@ -31,14 +31,18 @@ const addMinutes = (value, minutes) => new Date(new Date(value).getTime() + minu
 
 const booking = (id, extra = {}) => ({
   id,
+  reference: `APT/2026/${String(id).padStart(4, '0')}`,
   state: 'pending',
   type_name: 'استشارة',
   duration_minutes: SLOT_MINUTES,
   location: null,
+  videocall_location: null,
+  timezone: 'Asia/Riyadh',
   start: null,
   stop: null,
   is_modifiable: true,
   company_name: 'ليوان',
+  company_contact: { phone: '+966110000000', email: 'care@liwan.example' },
   cancel_reason_required: false,
   cancel_reasons: [],
   requester: { name: 'سارة العتيبي', phone: '+966500000009', email: 'sara@example.com' },

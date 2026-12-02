@@ -7,6 +7,64 @@ import { uiLocaleHeaders } from '../../utils/uiLocale'
 // Credential JSON is small; 64KiB leaves generous room for long credentials and encoding.
 const MAX_LOGIN_BODY = 64 * 1024
 
+type LoginUpstreamBody = {
+  result?: { uid?: number | null | false }
+  code?: unknown
+  retry_after?: unknown
+  details?: { retry_after?: unknown; retry_after_seconds?: unknown }
+  error?: {
+    code?: unknown
+    message?: unknown
+    data?: {
+      name?: unknown
+      message?: unknown
+      retry_after?: unknown
+    }
+  }
+}
+
+function parsePositiveSeconds(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return Math.ceil(value)
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return undefined
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      const seconds = Number(trimmed)
+      return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : undefined
+    }
+    const at = Date.parse(trimmed)
+    if (Number.isFinite(at)) {
+      const delta = Math.ceil((at - Date.now()) / 1000)
+      return delta > 0 ? delta : undefined
+    }
+  }
+  return undefined
+}
+
+function retryAfterSeconds(headers: Headers, body: LoginUpstreamBody | null): number | undefined {
+  return parsePositiveSeconds(headers.get('retry-after'))
+    ?? parsePositiveSeconds(body?.retry_after)
+    ?? parsePositiveSeconds(body?.details?.retry_after)
+    ?? parsePositiveSeconds(body?.details?.retry_after_seconds)
+    ?? parsePositiveSeconds(body?.error?.data?.retry_after)
+}
+
+function isRateLimitError(status: number, body: LoginUpstreamBody | null, errorName: string): boolean {
+  return status === 429
+    || body?.code === 'rate_limited'
+    || body?.error?.code === 429
+    || errorName === 'TooManyRequests'
+    || errorName.endsWith('.TooManyRequests')
+    || errorName === 'RateLimitExceeded'
+    || errorName.endsWith('.RateLimitExceeded')
+}
+
+function isAccessDeniedError(status: number, body: LoginUpstreamBody, errorName: string): boolean {
+  if (errorName === 'AccessDenied' || errorName.endsWith('.AccessDenied')) return true
+  if (!errorName && body.error && (body.error.message === 'Access Denied' || status === 401)) return true
+  return false
+}
+
 export default defineEventHandler(async (event) => {
   assertSameSiteJson(event)
   return withTenantBody(event, 'public', async () => {
@@ -24,22 +82,52 @@ export default defineEventHandler(async (event) => {
       headers: { 'Content-Type': 'application/json', ...uiLocaleHeaders(event), ...identityHeaders },
       body: JSON.stringify({ jsonrpc: '2.0', method: 'call', params: { db: tenant?.database ?? odooDb, login, password } }),
     })
+
+    if (upstream.status === 429) {
+      const raw = await upstream.json().catch(() => null)
+      const parsed = raw && typeof raw === 'object' ? raw as LoginUpstreamBody : null
+      const retryAfter = retryAfterSeconds(upstream.headers, parsed)
+      throw createError({ statusCode: 429, data: { code: 'rate_limited', ...(retryAfter !== undefined ? { retry_after: retryAfter } : {}) } })
+    }
+
     // A proxy error page or an empty body is an unavailable upstream, never a raw SyntaxError.
-    const body = await upstream.json().catch(() => {
+    const rawBody = await upstream.json().catch(() => {
       throw createError({ statusCode: 502, message: 'tenant_upstream_unavailable', data: { code: 'tenant_upstream_unavailable' } })
-    }) as { result?: { uid?: number | null }; error?: { data?: { name?: unknown } } }
+    })
+    if (!rawBody || typeof rawBody !== 'object') {
+      throw createError({ statusCode: 502, message: 'tenant_upstream_unavailable', data: { code: 'tenant_upstream_unavailable' } })
+    }
+    const body = rawBody as LoginUpstreamBody
+
+    if (upstream.status >= 500) {
+      throw createError({ statusCode: 503, data: { code: 'unavailable' } })
+    }
 
     // Odoo raises LiwanTenantSuspended only after the password checked out, so naming
     // the suspension reveals nothing to a caller without valid credentials.
-    const errorName = body.error?.data?.name
-    if (typeof errorName === 'string' && errorName.endsWith('.LiwanTenantSuspended')) {
+    const errorName = typeof body.error?.data?.name === 'string' ? body.error.data.name : ''
+    if (errorName.endsWith('.LiwanTenantSuspended')) {
       throw createError({ statusCode: 403, data: { code: 'tenant_suspended' } })
     }
-    if (body.error || body.result?.uid === undefined) {
-      // Code only, no message: the *client* owns the wording so it lands in the
-      // active locale. A literal here was rendered verbatim, so an `en` user was
-      // shown Arabic.
+    if (isRateLimitError(upstream.status, body, errorName)) {
+      const retryAfter = retryAfterSeconds(upstream.headers, body)
+      throw createError({ statusCode: 429, data: { code: 'rate_limited', ...(retryAfter !== undefined ? { retry_after: retryAfter } : {}) } })
+    }
+    if (body.error) {
+      // Code only, no message: the *client* owns the wording so it lands in the active locale.
+      // Only AccessDenied (including Odoo's per-account throttle, which raises plain AccessDenied
+      // to avoid account enumeration) maps to invalid_credentials; unexpected server exceptions
+      // map to 503 unavailable so outages are never misreported as wrong credentials.
+      if (isAccessDeniedError(upstream.status, body, errorName)) {
+        throw createError({ statusCode: 401, data: { code: 'invalid_credentials' } })
+      }
+      throw createError({ statusCode: 503, data: { code: 'unavailable' } })
+    }
+    if (body.result?.uid === false) {
       throw createError({ statusCode: 401, data: { code: 'invalid_credentials' } })
+    }
+    if (body.result?.uid === undefined) {
+      throw createError({ statusCode: 503, data: { code: 'unavailable' } })
     }
 
     forwardAuthCookies(event, upstream.headers, authCookiesAreSecure(event, identityHeaders))

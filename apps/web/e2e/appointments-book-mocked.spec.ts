@@ -158,19 +158,24 @@ test.describe('the booking page', () => {
   })
 
   test('reschedules a confirmed booking to another time', async ({ page }) => {
-    await openBooking(page, 3)
+    await page.goto(BOOK(3))
     await expect(page.getByTestId('book-state')).toHaveText('مؤكد')
+    await expect(page.getByTestId('book-picker')).toHaveCount(0)
+    await page.getByTestId('book-reschedule-toggle').click()
+    await expect(freeDays(page).first()).toBeVisible()
     await expect(submit(page)).toContainText('نقل الموعد')
     await freeDays(page).nth(4).click()
     await slot(page, /^12:00/).click()
     await submit(page).click()
     await expect(page.getByTestId('book-when')).toContainText('12:00')
+    await expect(page.getByTestId('book-picker')).toHaveCount(0)
   })
 
   test('asks the requester to confirm a scheduled time, and confirming makes it confirmed', async ({ page }) => {
-    await openBooking(page, 2)
+    await page.goto(BOOK(2))
     await expect(page.getByTestId('book-state')).toHaveText('محجوز')
     await expect(page.getByTestId('book-awaits')).toContainText('بانتظار تأكيدك')
+    await expect(page.getByTestId('book-confirm')).toBeEnabled()
     await page.getByTestId('book-confirm').click()
     await expect(page.getByTestId('book-state')).toHaveText('مؤكد')
     await expect(page.getByTestId('book-awaits')).toHaveCount(0)
@@ -187,7 +192,8 @@ test.describe('the booking page', () => {
   })
 
   test('cancels only after an inline confirmation, then shows the canceled state without reading the booking again', async ({ page }) => {
-    await openBooking(page, 3)
+    await page.goto(BOOK(3))
+    await expect(page.getByTestId('book-cancel')).toBeEnabled()
     const reads: string[] = []
     page.on('request', request => { if (request.method() === 'GET' && /\/bookings\/3\?/.test(request.url())) reads.push(request.url()) })
     await page.getByTestId('book-cancel').click()

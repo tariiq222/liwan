@@ -115,3 +115,89 @@ export function formatSlot(slot: { start: string; stop: string }, locale: string
 export function formatMoment(value: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { ...latin, dateStyle: 'long', timeStyle: 'short' }).format(new Date(value))
 }
+
+/** A scheduled booking's full time range (`start – stop`) in the requester's own time zone. */
+export function formatMomentRange(start: string, stop: string | null, locale: string): string {
+  const head = formatMoment(start, locale)
+  return stop ? `${head} – ${formatSlotTime(stop, locale)}` : head
+}
+
+/** The viewer's active IANA time zone when available, falling back to the booking's company time zone. */
+export function bookingViewerTimeZone(fallback = 'Asia/Riyadh'): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || fallback
+  } catch {
+    return fallback
+  }
+}
+
+/** Human-readable time zone label in the current UI locale (e.g. `التوقيت العربي الرسمي (Asia/Riyadh)`). */
+export function formatBookingTimeZone(timeZone: string, locale: string): string {
+  try {
+    const name = new Intl.DateTimeFormat(locale, { timeZone, timeZoneName: 'long' })
+      .formatToParts(new Date())
+      .find(part => part.type === 'timeZoneName')?.value
+    return name && name !== timeZone ? `${name} (${timeZone})` : timeZone
+  } catch {
+    return timeZone
+  }
+}
+
+/** Validates an external meeting or location URL so only `https:` links become clickable anchors. */
+export function safeExternalUrl(value: string | null | undefined): string | null {
+  const trimmed = value?.trim()
+  if (!trimmed) return null
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'https:' ? parsed.toString() : null
+  } catch {
+    return null
+  }
+}
+
+function icsUtcStamp(value: string): string | null {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return null
+  return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z')
+}
+
+function icsEscape(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/\r\n|\r|\n/g, '\\n').replace(/;/g, '\\;').replace(/,/g, '\\,')
+}
+
+/** Builds a pure-client RFC 5545 `.ics` calendar file for a scheduled/confirmed booking, or null if not exportable. */
+export function buildBookingIcs(booking: AppointmentPublicBooking, now: Date = new Date()): string | null {
+  if (!booking.start || !booking.stop || booking.state === 'canceled') return null
+  const dtStart = icsUtcStamp(booking.start)
+  const dtEnd = icsUtcStamp(booking.stop)
+  const dtStamp = icsUtcStamp(now.toISOString())
+  if (!dtStart || !dtEnd || !dtStamp) return null
+
+  const summary = booking.company_name ? `${booking.type_name} — ${booking.company_name}` : booking.type_name
+  const location = booking.videocall_location || booking.location || ''
+  const descriptionParts: string[] = []
+  if (booking.reference) descriptionParts.push(`Ref: ${booking.reference}`)
+  if (booking.videocall_location) descriptionParts.push(booking.videocall_location)
+  if (booking.location && booking.location !== booking.videocall_location) descriptionParts.push(booking.location)
+  if (booking.company_contact.phone) descriptionParts.push(booking.company_contact.phone)
+  if (booking.company_contact.email) descriptionParts.push(booking.company_contact.email)
+
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//LiwanOS//Appointments//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    `UID:liwan-booking-${booking.id}@liwan`,
+    `DTSTAMP:${dtStamp}`,
+    `DTSTART:${dtStart}`,
+    `DTEND:${dtEnd}`,
+    `SUMMARY:${icsEscape(summary)}`,
+    ...(location ? [`LOCATION:${icsEscape(location)}`] : []),
+    ...(descriptionParts.length ? [`DESCRIPTION:${icsEscape(descriptionParts.join('\n'))}`] : []),
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ]
+  return `${lines.join('\r\n')}\r\n`
+}

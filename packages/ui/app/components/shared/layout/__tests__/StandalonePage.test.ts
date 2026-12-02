@@ -5,14 +5,22 @@ import { renderShared } from '../../../../../test/helpers/renderShared'
 const body = { default: () => h('form', { 'data-body': '' }), footer: () => h('button', 'Print') }
 
 describe('SharedStandalonePage', () => {
-  it('card is the page main with a centred card, its title as h1 and the footer in the card', async () => {
+  it('card is the page main with a centred card, display h1 and the footer in the card', async () => {
     const html = await renderShared('StandalonePage', { title: 'Sign in' }, body)
     expect(html.startsWith('<main')).toBe(true)
     expect(html).toContain('data-variant="card"')
     expect(html).toContain('min-h-svh')
-    expect(html).toMatch(/<h1[^>]*>Sign in<\/h1>/)
+    expect(html).toContain('max-w-md')
+    expect(html).not.toContain('max-w-xl')
+    expect(html).toMatch(/<h1[^>]*class="[^"]*font-display[^"]*font-bold[^"]*"[^>]*>Sign in<\/h1>/)
     expect(html.indexOf('data-body')).toBeLessThan(html.indexOf('>Print<'))
     expect(html).not.toContain('liwan-print')
+  })
+
+  it('supports cardWidth="lg" for wider standalone forms', async () => {
+    const html = await renderShared('StandalonePage', { title: 'Register', cardWidth: 'lg' }, body)
+    expect(html).toContain('max-w-xl')
+    expect(html).not.toContain('max-w-md')
   })
 
   it('brand surface fills the page with the ink token and draws the brand slot above the card', async () => {
@@ -21,24 +29,26 @@ describe('SharedStandalonePage', () => {
     // One fixed ink surface in both modes: the dark solid-active fill left the white wordmark at 1.48:1.
     expect(html).toContain('bg-(--liwan-brand-surface)')
     expect(html).not.toContain('--primary-solid-active')
+    expect(html).not.toContain('bg-(--liwan-canvas)')
     expect(html).not.toContain('bg-default')
     expect(html.indexOf('data-logo')).toBeLessThan(html.indexOf('data-body'))
   })
 
-  it('default surface keeps the default background and ignores the brand slot', async () => {
+  it('default surface uses the canvas token so dark cards lift above the canvas and ignores the brand slot', async () => {
     const html = await renderShared('StandalonePage', {}, { ...body, brand: () => h('span', { 'data-logo': '' }) })
     expect(html).toContain('data-surface="default"')
-    expect(html).toContain('bg-default')
+    expect(html).toContain('bg-(--liwan-canvas)')
+    expect(html).not.toContain('bg-default')
     expect(html).not.toContain('data-logo')
   })
 
-  it('print is an article inside the shell main, black-on-white class, footer not printed', async () => {
+  it('print is an article inside the shell main, black-on-white class, display h1, footer not printed', async () => {
     const html = await renderShared('StandalonePage', { variant: 'print', title: 'Minutes' }, body)
     expect(html.startsWith('<article')).toBe(true)
     expect(html).not.toContain('<main')
     expect(html).toMatch(/class="liwan-print[ "]/)
     expect(html).toContain('data-variant="print"')
-    expect(html).toMatch(/<h1[^>]*>Minutes<\/h1>/)
+    expect(html).toMatch(/<h1[^>]*class="[^"]*font-display[^"]*font-bold[^"]*"[^>]*>Minutes<\/h1>/)
     expect(html).toMatch(/<footer class="liwan-print-hide[^"]*">(?:<!--\[-->)?<button>Print<\/button>/)
   })
 

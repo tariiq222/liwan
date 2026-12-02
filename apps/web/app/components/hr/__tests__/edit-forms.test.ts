@@ -19,7 +19,8 @@ function setup(file: string, props: Record<string, unknown>, bindings: Record<st
     .replace('export default', 'return')
   const all = {
     _defineComponent: Vue.defineComponent, ref: Vue.ref, computed: Vue.computed, nextTick: Vue.nextTick, onMounted: () => undefined,
-    useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), ApiError, ...bindings,
+    useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), ApiError,
+    focusFormField: vi.fn(), EmployeeSearchSelect: {}, ...bindings,
   }
   const js = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText
   const component = new Function(...Object.keys(all), js)(...Object.values(all))
@@ -71,8 +72,7 @@ describe('leave request form', () => {
 
 describe('leave allocation edit', () => {
   it('starts from the grant, is clean until a field changes and patches only days and validity', async () => {
-    const { state, update, create, emit, employees, types } = allocationForm()
-    expect(Vue.toValue(employees.mock.calls[0]![1])).toBe(false)
+    const { state, update, create, emit, types } = allocationForm()
     expect(Vue.toValue((types.mock.calls[0]![0] as { enabled: unknown }).enabled)).toBe(false)
     expect(state.dirty.value).toBe(false)
     state.days.value = 8

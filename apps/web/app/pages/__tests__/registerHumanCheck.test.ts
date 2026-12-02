@@ -5,6 +5,7 @@ import * as Vue from 'vue'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import { errorCode, errorSeconds, normalizeCode } from '../../components/auth/loginFlow'
+import { workspaceSuffixFromHost } from '../../components/auth/workspaceHost'
 import { normalizeMobileInput } from '../../composables/useMe'
 import { signupOfferTotals, type SignupOffer } from '../../utils/subscription'
 import { suggestWorkspaceSlug, workspaceSlugShapeOk } from '../../utils/workspaceSlug'
@@ -35,21 +36,23 @@ function mount(fetch: ReturnType<typeof vi.fn>) {
   const descriptor = parse(page, { filename }).descriptor
   const script = stripImports(compileScript(descriptor, { id: 'register-human' }).content).replace('export default', 'return')
   const bindings = {
-    errorCode, errorSeconds, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk, onBeforeUnmount: () => {},
+    errorCode, errorSeconds, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk, workspaceSuffixFromHost, onBeforeUnmount: () => {},
     ForgotPasswordInputSchema: { safeParse: () => ({ success: true }) },
     _defineComponent: Vue.defineComponent, computed: Vue.computed, onMounted: () => {}, reactive: Vue.reactive, ref: Vue.ref, watch: Vue.watch, $fetch: fetch,
-    definePageMeta: () => {}, useHydrated: () => Vue.ref(true),
+    definePageMeta: () => {}, useHead: () => {}, useHydrated: () => Vue.ref(true),
+    useRequestURL: () => new URL('https://app.liwan.example/register'),
     useI18n: () => ({ t: (key: string) => key, te: () => true, locale: Vue.ref('ar'), setLocale: () => {} }),
     useResendWait: () => ({ seconds: Vue.ref(0), waiting: Vue.ref(false), start: () => {}, stop: () => {} }),
   }
   const state = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings)).setup({}, { expose: () => {} })
   const reset = vi.fn()
-  state.widget.value = { reset }
+  const retry = vi.fn()
+  state.widget.value = { reset, retry }
   state.legal.value = config
   state.details.accept_terms = true
   state.offer.value = offerFixture
   state.selectedApps.value = ['crm']
-  return { state, reset }
+  return { state, reset, retry }
 }
 
 describe('register page, bot check', () => {

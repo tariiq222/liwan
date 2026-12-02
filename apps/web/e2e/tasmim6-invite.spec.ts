@@ -23,27 +23,50 @@ test.describe('Plan 6d: accepting an invitation', () => {
     await expect(page.locator('#password')).toHaveCount(0)
   })
 
-  test('the form disables submit until the rules pass, then shows success with a sign-in link', async ({ page }) => {
-    await page.route('**/api/invitations/accept', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{"login":"sara"}' }))
+  test('the form surfaces inline validation errors before accepting, then shows success with a sign-in link', async ({ page }) => {
+    let acceptCalls = 0
+    await page.route('**/api/invitations/check', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{"usable":true}' }))
+    await page.route('**/api/invitations/accept', route => {
+      acceptCalls++
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"login":"sara"}' })
+    })
     await page.goto('/invite/accept#token=abc')
     await page.waitForFunction(() => { const app = (window as unknown as { useNuxtApp?: () => { isHydrating: boolean } }).useNuxtApp; return typeof app === 'function' && !app().isHydrating })
     const submit = page.locator('form button[type="submit"]')
-    await expect(submit).toBeDisabled()
-    await page.locator('#password').fill('Short-1')
-    await page.locator('#confirm').fill('Short-1')
-    await expect(submit).toBeDisabled()
-    await page.locator('#password').fill('A-long-enough-secret-1')
-    await page.locator('#confirm').fill('A-long-enough-secret-1')
     await expect(submit).toBeEnabled({ timeout: 20_000 })
     await submit.click()
+    await expect(page.locator('[data-slot="error"]').filter({ hasText: '12 حرفًا على الأقل' })).toBeVisible()
+    await expect(page.locator('[data-slot="error"]').filter({ hasText: 'تطابق كلمتي المرور' })).toBeVisible()
+    expect(acceptCalls).toBe(0)
+    await page.locator('#password').fill('Short-1')
+    await page.locator('#confirm').fill('Short-1')
+    await submit.click()
+    await expect(page.locator('[data-slot="error"]').filter({ hasText: '12 حرفًا على الأقل' })).toBeVisible()
+    expect(acceptCalls).toBe(0)
+    await page.locator('#password').fill('A-long-enough-secret-1')
+    await page.locator('#confirm').fill('A-long-enough-secret-1')
+    await submit.click()
     await expect(page.getByRole('status')).toBeVisible()
+    expect(acceptCalls).toBe(1)
+    await expect(page.getByRole('status')).toContainText('sara')
     await expect(page.getByRole('link').last()).toHaveAttribute('href', /\/login\?login=sara/)
   })
 
+  test('reloading after the hash is stripped keeps the token via sessionStorage without flashing invalid', async ({ page }) => {
+    await page.route('**/api/invitations/check', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{"usable":true}' }))
+    await page.goto('/invite/accept#token=abc-reload')
+    await expect(page.locator('#password')).toBeVisible()
+    await expect(page).not.toHaveURL(/#token=/)
+    await page.reload()
+    await expect(page.locator('#password')).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+  })
+
   test('an unavailable service shows its own alert', async ({ page }) => {
+    await page.route('**/api/invitations/check', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{"usable":true}' }))
     await page.route('**/api/invitations/accept', route => route.fulfill({ status: 503, contentType: 'application/json', body: '{}' }))
     await page.goto('/invite/accept#token=abc')
-    await page.waitForFunction(() => { const app = (window as unknown as { useNuxtApp?: () => { isHydrating: boolean } }).useNuxtApp; return typeof app === 'function' && !app().isHydrating })
+    await expect(page.locator('#password')).toBeVisible()
     await page.locator('#password').fill('A-long-enough-secret-1')
     await page.locator('#confirm').fill('A-long-enough-secret-1')
     await expect(page.locator('form button[type="submit"]')).toBeEnabled({ timeout: 20_000 })
@@ -52,9 +75,10 @@ test.describe('Plan 6d: accepting an invitation', () => {
   })
 
   test('on a 390px phone the card fits the width', async ({ page }) => {
+    await page.route('**/api/invitations/check', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{"usable":true}' }))
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/invite/accept#token=abc')
-    await page.waitForFunction(() => { const app = (window as unknown as { useNuxtApp?: () => { isHydrating: boolean } }).useNuxtApp; return typeof app === 'function' && !app().isHydrating })
+    await expect(page.locator('#password')).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   })
 })

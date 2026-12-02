@@ -21,7 +21,11 @@ from odoo.addons.liwan_payments.models.order_service import (
     NotPayable,
 )
 
-ORDER_KEYS = {'id', 'merchant', 'number', 'expires_at', 'currency', 'amount_untaxed', 'amount_tax', 'amount_total', 'tax_applies', 'amount_due', 'status', 'options'}
+ORDER_KEYS = {
+    'id', 'merchant', 'company_contact', 'company_vat', 'company_registry', 'number', 'expires_at',
+    'currency', 'amount_untaxed', 'amount_tax', 'amount_total', 'tax_applies', 'amount_due', 'amount_paid',
+    'status', 'receipt', 'last_attempt_failed', 'options',
+}
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -97,7 +101,12 @@ class TestOnlineOrders(LiwanOrderCase):
         invoice = order.invoice_ids
         self.assertEqual((len(invoice), invoice.state), (1, 'posted'))
         self.assertIn(invoice.payment_state, ('in_payment', 'paid'))
-        self.assertEqual(self.summary(order).json()['status'], 'paid')
+        paid_summary = self.summary(order).json()
+        self.assertEqual((paid_summary['status'], paid_summary['amount_paid']), ('paid', 115.0))
+        self.assertEqual(
+            (paid_summary['receipt']['reference'], paid_summary['receipt']['method'], paid_summary['receipt']['amount'], paid_summary['last_attempt_failed']),
+            (tx.reference, 'card', 115.0, False),
+        )
         tx._process('paymob', self.paymob_notification(tx, 11500))
         tx._post_process()
         self.assertEqual(len(order.invoice_ids), 1)
@@ -108,7 +117,23 @@ class TestOnlineOrders(LiwanOrderCase):
         self.pay(order, 34.5)
         self.assertEqual(order.state, 'sale')
         body = self.summary(order).json()
-        self.assertEqual((body['status'], body['amount_due']), ('paid', 0.0))
+        self.assertEqual((body['status'], body['amount_due'], body['amount_paid']), ('paid', 0.0, 34.5))
+
+    def test_a_multi_transaction_deposit_order_reports_total_amount_paid_and_latest_receipt(self):
+        package = self.env['product.product'].create({
+            'name': 'Retainer', 'type': 'service', 'list_price': 1000.0, 'taxes_id': [Command.clear()],
+        })
+        order = self.online_order(prepayment_percent=0.5, product=package)
+        self.pay(order, 200.0)
+        partial = self.summary(order).json()
+        self.assertEqual((partial['status'], partial['amount_due'], partial['amount_paid'], partial['receipt']), ('payable', 300.0, 200.0, None))
+        second = self.pay(order, 300.0)
+        settled = self.summary(order).json()
+        self.assertEqual((settled['status'], settled['amount_total'], settled['amount_due'], settled['amount_paid']), ('paid', 1000.0, 0.0, 500.0))
+        self.assertEqual(
+            (settled['receipt']['reference'], settled['receipt']['method'], settled['receipt']['amount']),
+            (second.reference, 'card', 300.0),
+        )
 
     def test_an_order_past_its_deadline_is_not_payable_and_the_cron_cancels_it(self):
         order = self.online_order()

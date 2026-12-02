@@ -56,14 +56,15 @@ export async function invitationPublicHttp(pool: Pool, i: { method: string; path
   let body: { token: string; password: string }
   try { body = parseBody(i.raw, z.strictObject({ token: z.string().min(20).max(MAX_TOKEN_LENGTH), password: z.string().min(MIN_PASSWORD_LENGTH) })) }
   catch { throw new CommercialHttpError('invalid_invitation', 400) }
-  try { await acceptInvitation(pool, { ...body, tenant_id: i.tenant, setPassword: i.setPassword }) }
+  let accepted: { tenant_id: string; admin_login: string }
+  try { accepted = await acceptInvitation(pool, { ...body, tenant_id: i.tenant, setPassword: i.setPassword }) }
   catch (e) {
     if (!(e instanceof InvitationError)) throw e
     const mapped = INVITATION_ERRORS[e.code]
     if (mapped) throw new CommercialHttpError(mapped[0], mapped[1])
     throw new CommercialHttpError('unavailable', 503)
   }
-  return { status: 200, data: { ok: true } }
+  return { status: 200, data: { ok: true, login: accepted.admin_login } }
 }
 
 /** Vendor: POST /v1/commercial/customers/:id/invitations (vendor.subscriptions.manage). Requires an applied first fulfillment. */

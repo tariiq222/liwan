@@ -1,22 +1,57 @@
 <script setup lang="ts">
 import type { SalesPublicQuotation } from '@liwan/contracts'
+import type { StatusTone } from '@liwan/ui/app/utils/statusTone'
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
+import { quoteView, type QuoteView } from '@/composables/sales/salesQuote'
+import { formatCurrency } from '@/utils/formatCurrency'
 import SalesOrderLinesPanel from './SalesOrderLinesPanel.vue'
 
-// The quotation as its customer reads it: who it is for and its dates, the lines with the totals, and the terms.
+// The quotation as its customer reads it: an above-the-fold summary hero (status, grand total and validity), who it is
+// for with the issuer's registration details and dates, the lines with the totals, and the terms.
 const props = defineProps<{ quote: SalesPublicQuotation }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
+
+const VIEW_TONE: Record<QuoteView, StatusTone> = {
+  open: 'info',
+  accepted: 'success',
+  declined: 'destructive',
+  confirmed: 'success',
+  cancelled: 'neutral',
+  expired: 'warning',
+  notOffered: 'neutral',
+}
+const view = computed(() => quoteView(props.quote))
+const totalText = computed(() => formatCurrency(props.quote.amount_total, props.quote.currency.name, locale.value))
+const issuedDate = computed(() => formatDate(props.quote.date, 'Asia/Riyadh'))
 </script>
 
 <template>
-  <div class="grid gap-4" data-testid="quote-document">
+  <div class="grid gap-(--liwan-gap-card)" data-testid="quote-document">
+    <SharedSubCard tone="tinted" class="flex flex-wrap items-center justify-between gap-(--liwan-gap-card)" data-testid="quote-hero">
+      <div class="grid gap-1">
+        <span class="text-xs text-muted">{{ t('sales.quote.summaryTotal') }}</span>
+        <bdi dir="ltr" class="font-display text-2xl font-bold text-highlighted tabular-nums" data-testid="quote-hero-total">{{ totalText }}</bdi>
+      </div>
+      <div class="flex flex-col items-end gap-1.5">
+        <SharedStatusBadge :tone="VIEW_TONE[view]" :label="t(`sales.quote.statusLabel.${view}`)" size="sm" data-testid="quote-hero-status" />
+        <p v-if="props.quote.validity_date" class="text-xs text-muted" data-testid="quote-hero-validity">
+          {{ t('sales.quote.validUntil') }}: <bdi dir="ltr" class="tabular-nums">{{ formatDate(props.quote.validity_date) }}</bdi>
+        </p>
+      </div>
+    </SharedSubCard>
     <SharedPropertiesPanel :title="t('sales.quote.details')">
-      <SharedPropertyRow :label="t('sales.quote.number')" data-testid="quote-number"><bdi dir="ltr">{{ props.quote.number }}</bdi></SharedPropertyRow>
+      <SharedPropertyRow :label="t('sales.quote.number')" data-testid="quote-number"><bdi dir="ltr" class="tabular-nums">{{ props.quote.number }}</bdi></SharedPropertyRow>
       <SharedPropertyRow :label="t('sales.columns.customer')" :value="props.quote.customer_name" data-testid="quote-customer" />
-      <SharedPropertyRow :label="t('sales.columns.date')"><bdi dir="ltr">{{ formatDate(props.quote.date) }}</bdi></SharedPropertyRow>
+      <SharedPropertyRow :label="t('sales.columns.date')"><bdi dir="ltr" class="tabular-nums">{{ issuedDate }}</bdi></SharedPropertyRow>
       <SharedPropertyRow :label="t('sales.quote.validUntil')" data-testid="quote-validity">
-        <bdi v-if="props.quote.validity_date" dir="ltr">{{ formatDate(props.quote.validity_date) }}</bdi>
+        <bdi v-if="props.quote.validity_date" dir="ltr" class="tabular-nums">{{ formatDate(props.quote.validity_date) }}</bdi>
         <template v-else>{{ t('sales.record.noValidity') }}</template>
+      </SharedPropertyRow>
+      <SharedPropertyRow v-if="props.quote.company_vat" :label="t('sales.quote.vatNumber')" data-testid="quote-company-vat">
+        <bdi dir="ltr" class="tabular-nums">{{ props.quote.company_vat }}</bdi>
+      </SharedPropertyRow>
+      <SharedPropertyRow v-if="props.quote.company_registry" :label="t('sales.quote.registryNumber')" data-testid="quote-company-registry">
+        <bdi dir="ltr" class="tabular-nums">{{ props.quote.company_registry }}</bdi>
       </SharedPropertyRow>
     </SharedPropertiesPanel>
     <SalesOrderLinesPanel :order="props.quote" />

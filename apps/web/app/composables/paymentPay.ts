@@ -27,6 +27,13 @@ export interface PayLink {
   token: string
 }
 
+/** Localized display metadata for a payment method code, never exposing raw gateway provider names. */
+export interface PaymentMethodPresentation {
+  labelKey: string | null
+  hintKey: string | null
+  icon: string
+}
+
 const DOCUMENT_ID = /^[1-9]\d{0,11}$/
 const ACCESS_TOKEN = /^[\w-]{1,128}$/
 
@@ -53,6 +60,29 @@ export function isInvalidLink(error: unknown): boolean {
 /** The identity of one way to pay, for a choice control: provider and payment method together. */
 export function optionKey(option: PaymentOption): string {
   return `${option.provider_id}:${option.method_id}`
+}
+
+const METHOD_PRESENTATION: Readonly<Record<string, PaymentMethodPresentation>> = {
+  mada: { labelKey: 'payments.pay.methodNames.mada', hintKey: 'payments.pay.methodHints.mada', icon: 'i-lucide-credit-card' },
+  apple_pay: { labelKey: 'payments.pay.methodNames.apple_pay', hintKey: 'payments.pay.methodHints.apple_pay', icon: 'i-lucide-smartphone' },
+  applepay: { labelKey: 'payments.pay.methodNames.apple_pay', hintKey: 'payments.pay.methodHints.apple_pay', icon: 'i-lucide-smartphone' },
+  card: { labelKey: 'payments.pay.methodNames.card', hintKey: 'payments.pay.methodHints.card', icon: 'i-lucide-credit-card' },
+  credit_card: { labelKey: 'payments.pay.methodNames.card', hintKey: 'payments.pay.methodHints.card', icon: 'i-lucide-credit-card' },
+  debit_card: { labelKey: 'payments.pay.methodNames.card', hintKey: 'payments.pay.methodHints.card', icon: 'i-lucide-credit-card' },
+  visa: { labelKey: 'payments.pay.methodNames.visa', hintKey: 'payments.pay.methodHints.card', icon: 'i-lucide-credit-card' },
+  mastercard: { labelKey: 'payments.pay.methodNames.mastercard', hintKey: 'payments.pay.methodHints.card', icon: 'i-lucide-credit-card' },
+  stc_pay: { labelKey: 'payments.pay.methodNames.stc_pay', hintKey: 'payments.pay.methodHints.wallet', icon: 'i-lucide-wallet' },
+  stcpay: { labelKey: 'payments.pay.methodNames.stc_pay', hintKey: 'payments.pay.methodHints.wallet', icon: 'i-lucide-wallet' },
+  tabby: { labelKey: 'payments.pay.methodNames.tabby', hintKey: 'payments.pay.methodHints.installments', icon: 'i-lucide-calendar-clock' },
+  tamara: { labelKey: 'payments.pay.methodNames.tamara', hintKey: 'payments.pay.methodHints.installments', icon: 'i-lucide-calendar-clock' },
+}
+
+const UNKNOWN_METHOD: PaymentMethodPresentation = { labelKey: null, hintKey: null, icon: 'i-lucide-credit-card' }
+
+/** Clean localized label, hint and icon for a known payment method code; unknown codes fall back to the server label. */
+export function paymentMethodPresentation(method: string): PaymentMethodPresentation {
+  const normalized = method.trim().toLowerCase().replace(/[\s-]+/g, '_')
+  return Object.hasOwn(METHOD_PRESENTATION, normalized) ? METHOD_PRESENTATION[normalized]! : UNKNOWN_METHOD
 }
 
 /** The start request body: the amount, currency and payer always come from the document, so only the token and the choice travel. */
@@ -95,18 +125,24 @@ export function redirectUrl(redirect: GatewayRedirect): string {
 export const PAY_POLL_INTERVAL_MS = 3000
 export const PAY_POLL_WINDOW_MS = 60_000
 
-/** The wait before the next re-read, or false to stop: only a document still waiting for its payment (payable right after the return, or processing) is re-read, and only while the window is open. */
-export function pollDelay(status: PayableStatus | undefined, windowOpen: boolean): number | false {
+/**
+ * The wait before the next re-read, or false to stop: only a document still waiting for its payment (payable right after
+ * the return, or processing) is re-read, and only while the window is open. When the server already recorded a cancelled
+ * or failed latest attempt on a still-payable document, polling stops at once so the payer can retry immediately.
+ */
+export function pollDelay(status: PayableStatus | undefined, windowOpen: boolean, lastAttemptFailed = false): number | false {
+  if (status === 'payable' && lastAttemptFailed) return false
   return windowOpen && (status === 'payable' || status === 'processing') ? PAY_POLL_INTERVAL_MS : false
 }
 
-/** What the status page tells the payer. `confirming`: the gateway's answer has not reached us yet. `notPaid`: it never came in the window. */
+/** What the status page tells the payer. `confirming`: the gateway's answer has not reached us yet. `notPaid`: it never came in the window or the last attempt failed. */
 export type PayStatusView = 'paid' | 'processing' | 'confirming' | 'notPaid' | 'notPayable'
 
-export function payStatusView(status: PayableStatus, windowOpen: boolean): PayStatusView {
+export function payStatusView(status: PayableStatus, windowOpen: boolean, lastAttemptFailed = false): PayStatusView {
   if (status === 'paid') return 'paid'
   if (status === 'processing') return 'processing'
   if (status === 'not_payable') return 'notPayable'
+  if (lastAttemptFailed) return 'notPaid'
   return windowOpen ? 'confirming' : 'notPaid'
 }
 
@@ -132,15 +168,40 @@ export function formatPayDate(value: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: 'long', calendar: 'gregory', numberingSystem: 'latn', timeZone: 'UTC' }).format(date)
 }
 
-/** A moment as a long date with the time of day, in the payer's own time zone and with Latin digits, or the server's text unchanged when it is not a moment. */
-export function formatPayDateTime(value: string, locale: string): string {
+/** The viewer's active IANA time zone when available, falling back to Saudi Arabia time for SSR consistency. */
+export function payViewerTimeZone(fallback = 'Asia/Riyadh'): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || fallback
+  } catch {
+    return fallback
+  }
+}
+
+/** A moment as a long date with the time of day, in the given or viewer's own time zone and with Latin digits, or the server's text unchanged when it is not a moment. */
+export function formatPayDateTime(value: string, locale: string, timeZone?: string): string {
   const moment = new Date(value)
   if (Number.isNaN(moment.getTime())) return value
-  return new Intl.DateTimeFormat(locale, { dateStyle: 'long', timeStyle: 'short', calendar: 'gregory', numberingSystem: 'latn' }).format(moment)
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: 'long',
+    timeStyle: 'short',
+    calendar: 'gregory',
+    numberingSystem: 'latn',
+    ...(timeZone ? { timeZone } : {}),
+  }).format(moment)
+}
+
+/** Minutes left until an unpaid order expires when within an hour (`0` when under a minute), or null otherwise. */
+export function paymentOrderRemainingMinutes(expiresAt: string | null | undefined, nowMs = Date.now()): number | null {
+  if (!expiresAt) return null
+  const expiryMs = new Date(expiresAt).getTime()
+  if (Number.isNaN(expiryMs)) return null
+  const remainingMs = expiryMs - nowMs
+  if (remainingMs <= 0 || remainingMs > 60 * 60_000) return null
+  return remainingMs < 60_000 ? 0 : Math.ceil(remainingMs / 60_000)
 }
 
 /** The date a pay page shows beside the number: when an invoice falls due (a day) or when an unpaid order expires (a moment). Null when the document has none. */
-export function payDeadline(document: PayableDocument, locale: string): string | null {
-  if ('expires_at' in document) return document.expires_at ? formatPayDateTime(document.expires_at, locale) : null
+export function payDeadline(document: PayableDocument, locale: string, timeZone?: string): string | null {
+  if ('expires_at' in document) return document.expires_at ? formatPayDateTime(document.expires_at, locale, timeZone) : null
   return document.due_date ? formatPayDate(document.due_date, locale) : null
 }

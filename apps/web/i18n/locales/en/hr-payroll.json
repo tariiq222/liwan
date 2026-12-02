@@ -30,7 +30,7 @@
       "emptyHint": "Create the month's run to compute the employees' pay and approve it.",
       "emptyFiltered": "No payroll runs match the filters",
       "clearFilters": "Clear filters",
-      "footer": "Showing {shown} of {total}",
+      "footer": "Showing {shown} of 1 run | Showing {shown} of {total} runs",
       "employeeCount": "{count} employee | {count} employees",
       "columns": {
         "month": "Month",
@@ -97,7 +97,10 @@
       "emptyTitle": "No payslips in this run",
       "emptyHint": "No payslips match the search.",
       "emptyDraftHint": "Compute the payroll to see each employee's payslip.",
-      "footer": "Showing {shown} of {total}",
+      "saving": "Saving…",
+      "saved": "Saved",
+      "unsaved": "Unsaved changes",
+      "footer": "Showing {shown} of 1 payslip | Showing {shown} of {total} payslips",
       "ibanMissing": "No IBAN",
       "columns": {
         "employee": "Employee",
@@ -122,7 +125,7 @@
         "number": "Number",
         "net": "Net pay"
       },
-      "footer": "Showing {shown} of {total}"
+      "footer": "Showing {shown} of 1 payslip | Showing {shown} of {total} payslips"
     },
     "payslip": {
       "title": "Payslip",
@@ -292,7 +295,7 @@
     },
     "errors": {
       "duplicate": "A run already exists for this month.",
-      "negative_net": "The net pay is negative for {count} employees ({names}). Adjust the deductions and compute again.",
+      "negative_net": "The net pay is negative for 1 employee ({names}). Adjust the deductions and compute again. | The net pay is negative for {count} employees ({names}). Adjust the deductions and compute again.",
       "transition_forbidden": "This action is not possible in the run's current state.",
       "structure_missing": "The salary structure is not set in the settings.",
       "contract_missing": "An employee has no active contract in this month, or no contract with a start date.",
@@ -306,16 +309,16 @@
       "period_locked": "The accounting period of this action is locked.",
       "missing_cost_center": "One or more departments have no cost center. Set them in the payroll settings.",
       "settings_incomplete": "The payroll accounting settings are incomplete. Complete the journal and accounts in the payroll settings.",
-      "missing_iban": "{count} employee(s) have no IBAN ({names}). Complete the IBAN in the compensation before approving.",
+      "missing_iban": "1 employee has no IBAN ({names}). Complete the IBAN in the compensation before approving. | {count} employees have no IBAN ({names}). Complete the IBAN in the compensation before approving.",
       "missing_iban_snapshot": "The file could not be created because the payment data snapshot taken when this run was approved is incomplete for {names}. Changing the IBAN in the compensation now will not change this run. Contact the payroll administrator or support for a documented correction.",
       "wps_totals_mismatch": "The WPS file totals do not match the run totals. Review the run before downloading.",
-      "missing_iban_count": "{count} employee(s) have no IBAN. Complete the IBAN in the compensation before approving.",
-      "missing_iban_snapshot_count": "The file could not be created because the payment data snapshot taken when this run was approved is incomplete for {count} employee(s). Changing the IBAN in the compensation now will not change this run. Contact the payroll administrator or support for a documented correction.",
-      "negative_net_count": "The net pay is negative for {count} employee(s). Adjust the deductions and compute again.",
+      "missing_iban_count": "1 employee has no IBAN. Complete the IBAN in the compensation before approving. | {count} employees have no IBAN. Complete the IBAN in the compensation before approving.",
+      "missing_iban_snapshot_count": "The file could not be created because the payment data snapshot taken when this run was approved is incomplete for 1 employee. Changing the IBAN in the compensation now will not change this run. Contact the payroll administrator or support for a documented correction. | The file could not be created because the payment data snapshot taken when this run was approved is incomplete for {count} employees. Changing the IBAN in the compensation now will not change this run. Contact the payroll administrator or support for a documented correction.",
+      "negative_net_count": "The net pay is negative for 1 employee. Adjust the deductions and compute again. | The net pay is negative for {count} employees. Adjust the deductions and compute again.",
       "eos_case_missing": "The departure reason has no award case. Pick the case here or map it in the payroll settings.",
-      "run_stale": "The figures of {count} employees ({names}) changed after the last compute. Compute the run again.",
+      "run_stale": "The figures of 1 employee ({names}) changed after the last compute. Compute the run again. | The figures of {count} employees ({names}) changed after the last compute. Compute the run again.",
       "run_empty": "This run has no payslip: no employee with a compensation record is due this month.",
-      "run_stale_count": "The figures of {count} employees changed after the last compute. Compute the run again.",
+      "run_stale_count": "The figures of 1 employee changed after the last compute. Compute the run again. | The figures of {count} employees changed after the last compute. Compute the run again.",
       "settlement_changed": "The settlement figures changed since the draft was saved. Review them and save the draft again before confirming.",
       "annual_leave_type_missing": "The annual leave type is not set in the payroll settings.",
       "departure_missing": "This employee has no departure date.",

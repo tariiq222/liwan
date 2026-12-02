@@ -68,7 +68,7 @@ const SUB_LISTS: Record<HrSection, AppContextLink[]> = {
 const manifest: AppManifest = {
   id: 'hr',
   feature: 'hr.enabled',
-  routePrefixes: ['/hr', '/account/profile', '/account/leave', '/account/pay', '/account/assets', '/account/schedule', '/account/warnings', '/account/insurance'],
+  routePrefixes: ['/hr', '/account/profile', '/account/leave', '/account/pay', '/account/assets', '/account/schedule', '/account/warnings', '/account/insurance', '/account/onboarding'],
   appCard: { category: 'team', plan: 'addon', surface: 'coral' },
   rail: [{ id: 'hr', labelKey: 'nav.hr', shortLabelKey: 'nav.rail.hr', icon: 'i-lucide-users', to: '/hr', order: 50 }],
   nav: [

@@ -16,8 +16,9 @@ from odoo.addons.liwan_appointments.controllers.appointment_guest import (
 PUBLIC = '/api/v1/public/appointments/bookings'
 UTC_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 GUEST_KEYS = {
-    'id', 'state', 'type_name', 'duration_minutes', 'location', 'start', 'stop', 'is_modifiable', 'first_bookable_date', 'last_bookable_date',
-    'awaits_confirmation', 'company_name', 'cancel_reason_required', 'cancel_reasons', 'requester',
+    'id', 'reference', 'state', 'type_name', 'duration_minutes', 'location', 'videocall_location', 'timezone',
+    'start', 'stop', 'is_modifiable', 'first_bookable_date', 'last_bookable_date',
+    'awaits_confirmation', 'company_name', 'company_contact', 'cancel_reason_required', 'cancel_reasons', 'requester',
 }
 REQUESTER_KEYS = {'name', 'phone', 'email'}
 NATIONAL_ID = '1098765432'
@@ -97,6 +98,16 @@ class TestAppointmentGuest(LiwanAppointmentsCase):
             (self.invited.id, 'pending', 'Consultation', 30, None, None),
         )
         self.assertEqual(body['company_name'], self.env.company.name)
+        self.assertEqual(body['reference'], self.invited.liwan_reference)
+        self.assertEqual(body['videocall_location'], self.booking_type.videocall_location or None)
+        self.assertEqual(
+            body['timezone'],
+            self.booking_type.resource_calendar_id.tz or self.env.company.partner_id.tz or 'Asia/Riyadh',
+        )
+        self.assertEqual(
+            body['company_contact'],
+            {'phone': self.env.company.phone or None, 'email': self.env.company.email or None},
+        )
         self.assertEqual(body['requester'], {
             'name': 'Sara Guest', 'phone': '+966500000009', 'email': 'sara.guest@example.com',
         })
@@ -104,6 +115,17 @@ class TestAppointmentGuest(LiwanAppointmentsCase):
         self.assertFalse(body['awaits_confirmation'])
         for secret in (NATIONAL_ID, INTERNAL_NOTE, self.invited.access_token, self.combination.display_name):
             self.assertNotIn(secret, response.text)
+
+    def test_public_booking_exposes_reference_videocall_timezone_and_company_contact(self):
+        self.env.company.write({'phone': '+966117778888', 'email': 'clinic@liwan.test'})
+        self.booking_type.write({'videocall_location': 'https://meet.liwan.test/room-1'})
+        self.booking_type.resource_calendar_id.write({'tz': 'Asia/Riyadh'})
+        self.env.flush_all()
+        body = self._call('GET', self.invited).json()
+        self.assertEqual(body['reference'], self.invited.liwan_reference)
+        self.assertEqual(body['videocall_location'], 'https://meet.liwan.test/room-1')
+        self.assertEqual(body['timezone'], 'Asia/Riyadh')
+        self.assertEqual(body['company_contact'], {'phone': '+966117778888', 'email': 'clinic@liwan.test'})
 
     def test_a_hidden_contact_field_is_not_returned(self):
         self._settings(phone_field='hidden', email_field='hidden')

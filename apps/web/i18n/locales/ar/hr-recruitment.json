@@ -12,6 +12,7 @@
     "noDepartment": "بلا قسم",
     "emptyTitle": "لا متقدمون بعد",
     "emptyHint": "أضف متقدمًا ليظهر هنا في مراحل التوظيف.",
+    "emptyFiltered": "لا متقدمون مطابقون للفلاتر",
     "footer": "لا متقدمين | عرض {shown} من متقدم واحد | عرض {shown} من متقدمين | عرض {shown} من {total} متقدمين | عرض {shown} من {total} متقدمًا | عرض {shown} من {total} متقدم",
     "columns": {
       "applicant": "المتقدم",

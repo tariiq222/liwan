@@ -39,7 +39,7 @@ const context = {
 const renderer = Vue.createRenderer<Node, Node>({
   createElement: type => {
     const node: Node = { type, props: {}, children: [] }
-    return type === 'canvas' ? Object.assign(node, { getContext: () => context, toDataURL: () => PNG, setPointerCapture: () => {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 480, height: 160 }) }) : node
+    return type === 'canvas' ? Object.assign(node, { getContext: () => context, toDataURL: () => PNG, setPointerCapture: () => {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 480, height: 200 }) }) : node
   },
   createText: text => ({ type: '#text', props: {}, children: [], text }),
   createComment: text => ({ type: '#comment', props: {}, children: [], text }),
@@ -73,9 +73,11 @@ function mount(initial: { signerName?: string; disabled?: boolean; methods?: 'dr
 afterEach(() => { drawn.length = 0; vi.unstubAllGlobals() })
 
 describe('SalesSignaturePad keyboard route', () => {
-  it('has a typed-name button that stays disabled until a name is written, and names the box and its state for a screen reader', () => {
+  it('has a typed-name button and clear button that stay disabled until usable, and names the box and its state for a screen reader', () => {
     const { find, state } = mount({ signerName: '   ' })
     expect(find('quote-signature-typed')!.props.disabled).toBe(true)
+    expect(find('quote-signature-clear')!.props.disabled).toBe(true)
+    expect(find('quote-signature-cue')).toBeDefined()
     expect(find('quote-signature-pad')!.props).toMatchObject({ role: 'img', 'aria-label': 'sales.quote.signatureLabel' })
     expect(find('quote-signature-state')!.props).toMatchObject({ role: 'status', 'aria-live': 'polite' })
     expect(state()).toBe('sales.quote.signatureEmpty')
@@ -88,10 +90,12 @@ describe('SalesSignaturePad keyboard route', () => {
     expect(button.props.disabled).toBe(false)
     await (button.props.onClick as () => Promise<void>)()
     await Vue.nextTick()
-    expect(drawn).toContainEqual(['fillText', 'منى العتيبي', 240, 80, 432])
+    expect(drawn).toContainEqual(['fillText', 'منى العتيبي', 240, 100, 432])
     expect(drawn).toContainEqual(['direction', 'rtl'])
     expect(emitted).toEqual(['iVBORw0KGgoAAAANSUhEUg'])
     expect(state()).toBe('sales.quote.signatureSigned')
+    expect(find('quote-signature-clear')!.props.disabled).toBe(false)
+    expect(find('quote-signature-cue')).toBeUndefined()
   })
 
   it('writes a Latin name left to right, and the clear button empties the box', async () => {
@@ -138,6 +142,7 @@ describe('SalesSignaturePad keyboard route', () => {
     const hand = mount({ signerName: 'Mona' })
     const pad = hand.find('quote-signature-pad')!.props
     ;(pad.onPointerdown as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 10, clientY: 10 })
+    ;(pad.onPointermove as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 30, clientY: 20 })
     ;(pad.onPointerup as () => void)()
     hand.props.signerName = 'Mona Q'
     await Vue.nextTick()
@@ -159,12 +164,46 @@ describe('SalesSignaturePad keyboard route', () => {
     const hand = mount({ signerName: 'Mona' })
     const pad = hand.find('quote-signature-pad')!.props
     ;(pad.onPointerdown as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 10, clientY: 10 })
+    ;(pad.onPointermove as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 30, clientY: 20 })
     ;(pad.onPointerup as () => void)()
     hand.props.methods = 'draw'
     await Vue.nextTick()
     await Vue.nextTick()
     expect(hand.emitted).toEqual(['iVBORw0KGgoAAAANSUhEUg'])
     expect(hand.methods).toEqual(['drawn'])
+  })
+
+  it('ignores an accidental short tap on an empty box and after an existing signature without drawing stray ink', async () => {
+    vi.stubGlobal('document', { fonts: { load: async () => [] } })
+    const { emitted, methods, find } = mount({ signerName: 'Mona' })
+    const pad = find('quote-signature-pad')!.props
+
+    // Short tap on empty box draws nothing and emits nothing.
+    ;(pad.onPointerdown as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 10, clientY: 10 })
+    ;(pad.onPointermove as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 14, clientY: 12 })
+    ;(pad.onPointerup as () => void)()
+    expect(emitted).toEqual([])
+    expect(methods).toEqual([])
+    expect(drawn.filter(([kind]) => kind === 'stroke')).toEqual([])
+
+    // After a typed signature exists, a short tap must not paint un-persisted ink or alter model/method.
+    await (find('quote-signature-typed')!.props.onClick as () => Promise<void>)()
+    const drawnCountAfterTyped = drawn.length
+    ;(pad.onPointerdown as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 20, clientY: 20 })
+    ;(pad.onPointermove as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 25, clientY: 23 })
+    ;(pad.onPointerup as () => void)()
+    expect(drawn.length).toBe(drawnCountAfterTyped)
+    expect(emitted).toEqual(['iVBORw0KGgoAAAANSUhEUg'])
+    expect(methods).toEqual(['typed'])
+
+    // Once movement crosses 12px across multiple small steps, buffered points flush and draw cleanly.
+    ;(pad.onPointerdown as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 20, clientY: 20 })
+    ;(pad.onPointermove as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 26, clientY: 20 })
+    expect(drawn.filter(([kind]) => kind === 'stroke')).toHaveLength(0)
+    ;(pad.onPointermove as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 35, clientY: 20 })
+    expect(drawn.filter(([kind]) => kind === 'stroke')).toHaveLength(2)
+    ;(pad.onPointerup as () => void)()
+    expect(methods).toEqual(['typed', 'drawn'])
   })
 
   it('drops a typed signature whose name changed while the font loaded', async () => {
@@ -182,7 +221,11 @@ describe('SalesSignaturePad keyboard route', () => {
   it('starts a stroke only for the primary pointer and, for a mouse, the main button', () => {
     const { emitted, find } = mount({})
     const pad = find('quote-signature-pad')!.props
-    const stroke = (event: Record<string, unknown>) => { (pad.onPointerdown as (event: unknown) => void)({ pointerId: 1, clientX: 5, clientY: 5, ...event }); (pad.onPointerup as () => void)() }
+    const stroke = (event: Record<string, unknown>) => {
+      ;(pad.onPointerdown as (event: unknown) => void)({ pointerId: 1, clientX: 5, clientY: 5, ...event })
+      ;(pad.onPointermove as (event: unknown) => void)({ pointerId: 1, clientX: 25, clientY: 15, ...event })
+      ;(pad.onPointerup as () => void)()
+    }
     stroke({ isPrimary: false, pointerType: 'touch', button: 0 })
     stroke({ isPrimary: true, pointerType: 'mouse', button: 2 })
     expect(emitted).toEqual([])
@@ -196,6 +239,7 @@ describe('SalesSignaturePad keyboard route', () => {
     const stroke = () => {
       const pad = find('quote-signature-pad')!.props
       ;(pad.onPointerdown as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 10, clientY: 10 })
+      ;(pad.onPointermove as (event: unknown) => void)({ isPrimary: true, pointerType: 'touch', button: 0, pointerId: 1, clientX: 30, clientY: 20 })
       ;(pad.onPointerup as () => void)()
     }
     stroke()
@@ -210,7 +254,7 @@ describe('SalesSignaturePad keyboard route', () => {
     const drawOnly = mount({ signerName: 'Mona', methods: 'draw' })
     expect(drawOnly.find('quote-signature-typed')).toBeUndefined()
     expect(drawOnly.find('quote-signature-clear')).toBeDefined()
-    expect(JSON.stringify(drawOnly.find('quote-signature-pad')!.parent!.children.map(child => child.children.map(node => node.children.map(inner => inner.text))))).toContain('sales.quote.signatureHintDraw')
+    expect(JSON.stringify(drawOnly.find('quote-signature-pad')!.parent!.parent!.children.map(child => child.children.map(node => node.children.map(inner => inner.text))))).toContain('sales.quote.signatureHintDraw')
     expect(mount({ signerName: 'Mona' }).find('quote-signature-typed')).toBeDefined()
   })
 })

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import DepartureTable from '@/components/hr/lifecycle/DepartureTable.vue'
 import FilterBar from '@liwan/ui/app/components/shared/data/FilterBar.vue'
+import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 import { useHrDepartures, type HrDepartureListParams } from '@/composables/useHrOffboarding'
 import { hrDepartureKpiQueries, hrDepartureKpiTiles } from '@/utils/hrStaffingKpis'
 
@@ -26,7 +27,7 @@ const offset = computed(() => {
   return Number.isSafeInteger(value) && value > 0 ? value : 0
 })
 const params = computed<HrDepartureListParams>(() => ({ q: search.value || undefined, cleared: cleared.value, limit: PAGE_SIZE, offset: offset.value }))
-const query = useHrDepartures(params, computed(() => !forbidden.value))
+const query = useHrDepartures(params, computed(() => !forbidden.value && isListRoute.value))
 const departures = computed(() => query.data.value?.items ?? [])
 const total = computed(() => query.data.value?.total ?? 0)
 const page = computed(() => Math.floor(offset.value / PAGE_SIZE) + 1)
@@ -65,7 +66,7 @@ const listQuery = computed(() => {
   return rest
 })
 const createTo = computed(() => canManage.value ? { path: '/hr/offboarding/new', query: listQuery.value } : undefined)
-const departureTo = (departure: { employee: { id: number } }) => ({ path: `/hr/offboarding/${departure.employee.id}`, query: listQuery.value })
+const departureTo = (departure: { employee: { id: number } }) => ({ path: `/hr/offboarding/${departure.employee.id}`, query: returnToQuery(route.fullPath) })
 function syncQuery(next: { q?: string, cleared?: string, offset?: number }) {
   if (!isListRoute.value) return
   const trimmed = (next.q ?? search.value).trim()
@@ -127,22 +128,51 @@ function setPage(next: number) {
               />
             </template>
             <template #active>
-              <div v-if="search.trim()" class="flex flex-wrap items-center gap-2">
-                <SharedFilterChip :label="t(`${NAMESPACE}.departures.search`) + ': ' + search" @remove="setSearch('')" />
-              </div>
+              <SharedFilterChip
+                v-if="search.trim()"
+                :label="t(`${NAMESPACE}.departures.searchValue`, { value: search.trim() })"
+                @remove="setSearch('')"
+              />
+              <SharedFilterChip
+                v-if="cleared"
+                :label="t(`${NAMESPACE}.departures.clearedChip`, { state: t(`${NAMESPACE}.departures.${cleared === 'true' ? 'clearedOnly' : 'unclearedOnly'}`) })"
+                @remove="setCleared('all')"
+              />
             </template>
           </FilterBar>
         </div>
       </template>
-      <SharedPageState empty-icon="i-lucide-user-minus"
+      <SharedPageState
         v-if="query.isLoading.value || query.error.value || !departures.length"
+        empty-icon="i-lucide-user-minus"
         class="m-(--liwan-card-pad-dense)"
         :loading="query.isLoading.value"
         :error="query.error.value"
         :empty="!departures.length"
-        :empty-text="t(`${NAMESPACE}.departures.empty`)"
+        :empty-text="activeFilterCount > 0 ? t(`${NAMESPACE}.departures.emptyFiltered`) : t(`${NAMESPACE}.departures.empty`)"
         @retry="query.refetch"
-      />
+      >
+        <template v-if="activeFilterCount > 0 || createTo" #emptyAction>
+          <UButton
+            v-if="activeFilterCount > 0"
+            type="button"
+            color="neutral"
+            variant="outline"
+            icon="i-lucide-rotate-ccw"
+            :disabled="!hydrated"
+            :label="t('filterCard.clear')"
+            @click="clearFilters"
+          />
+          <UButton
+            v-else-if="createTo"
+            color="primary"
+            icon="i-lucide-plus"
+            :to="createTo"
+            :disabled="!hydrated"
+            :label="t(`${NAMESPACE}.departures.new`)"
+          />
+        </template>
+      </SharedPageState>
       <DepartureTable v-else :departures="departures" :namespace="NAMESPACE" :to-for="departureTo" />
       <template v-if="departures.length" #footer>
         <SharedListFooter

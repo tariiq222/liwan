@@ -166,6 +166,11 @@ export const SalesOrderPatchSchema = z.object({ customer_id: Id.optional(), ...W
 /** The body of `POST /sales/orders/<id>/assign` (`sales.documents.assign`): the new salesperson of a staff document. */
 export const SalesOrderAssignSchema = z.object({ salesperson_id: Id }).strict()
 
+/** Response of `POST /sales/orders/<id>/share-link`: the public quotation page path with its access token. */
+export const SalesOrderShareLinkSchema = z.object({
+  path: z.string().regex(/^\/quote\/\d+\?access_token=[^&#\s]+$/),
+}).strict()
+
 export const SalesSettingsSchema = z.object({
   visibility: SalesVisibilitySchema,
   validity_days: z.number().int().nonnegative(),
@@ -253,6 +258,12 @@ export const SalesPublicLineSchema = z.object({
   amount_total: Amount,
 }).strict()
 
+/** Public company contact shown on the customer quotation page. */
+export const SalesPublicCompanyContactSchema = z.object({
+  phone: z.string().nullable(),
+  email: z.string().nullable(),
+}).strict()
+
 /** What the holder of a quotation link reads (`/api/v1/public/sales/quotations/<id>`) and every answer to it returns. */
 export const SalesPublicQuotationSchema = z.object({
   id: Id,
@@ -260,6 +271,9 @@ export const SalesPublicQuotationSchema = z.object({
   state: z.enum(['sent', 'confirmed', 'cancelled']),
   expired: z.boolean(),
   company_name: z.string(),
+  company_contact: SalesPublicCompanyContactSchema,
+  company_vat: z.string().nullable(),
+  company_registry: z.string().nullable(),
   customer_name: z.string(),
   date: z.string().min(1),
   validity_date: IsoDay.nullable(),
@@ -268,6 +282,7 @@ export const SalesPublicQuotationSchema = z.object({
   amount_untaxed: Amount,
   amount_tax: Amount,
   amount_total: Amount,
+  tax_applies: z.boolean(),
   lines: z.array(SalesPublicLineSchema),
   answer_mode: SalesAnswerModeSchema,
   // The signing methods in force when the quotation was sent; null only for an order that was never sent.
@@ -310,8 +325,10 @@ export type SalesAnsweredResend = z.infer<typeof SalesAnsweredResendSchema>
 export type SalesSignatureMethods = z.infer<typeof SalesSignatureMethodsSchema>
 export type SalesSignatureMethod = z.infer<typeof SalesSignatureMethodSchema>
 export type SalesCustomerAnswer = z.infer<typeof SalesCustomerAnswerSchema>
+export type SalesPublicCompanyContact = z.infer<typeof SalesPublicCompanyContactSchema>
 export type SalesPublicLine = z.infer<typeof SalesPublicLineSchema>
 export type SalesPublicQuotation = z.infer<typeof SalesPublicQuotationSchema>
+export type SalesOrderShareLink = z.infer<typeof SalesOrderShareLinkSchema>
 export type SalesQuotationAccept = z.infer<typeof SalesQuotationAcceptSchema>
 export type SalesQuotationDecline = z.infer<typeof SalesQuotationDeclineSchema>
 export type SalesCurrency = z.infer<typeof SalesCurrencySchema>

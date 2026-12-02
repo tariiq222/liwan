@@ -70,19 +70,28 @@ def dump_guest_booking(booking, settings, cancel_reasons, now):
     requester = booking.partner_ids[:1]
     aware_now = now.replace(tzinfo=UTC)
     requires_reason = bool(settings['cancel_reason_required'])
+    booking_type = booking.type_id
+    company = booking_type.company_id
     return {
         'id': booking.id,
+        'reference': booking.liwan_reference or None,
         'state': booking.state,
-        'type_name': booking.type_id.name,
+        'type_name': booking_type.name,
         'duration_minutes': round(booking.duration * MINUTES_PER_HOUR),
         'location': booking.location or None,
+        'videocall_location': booking_type.videocall_location or None,
+        'timezone': booking_type.resource_calendar_id.tz or company.partner_id.tz or 'Asia/Riyadh',
         'start': timestamp(booking.start),
         'stop': timestamp(booking.stop),
         'is_modifiable': is_modifiable(booking, now),
-        'first_bookable_date': type_today(booking.type_id, aware_now).isoformat(),
-        'last_bookable_date': last_bookable_date(booking.type_id, settings, aware_now).isoformat(),
+        'first_bookable_date': type_today(booking_type, aware_now).isoformat(),
+        'last_bookable_date': last_bookable_date(booking_type, settings, aware_now).isoformat(),
         'awaits_confirmation': awaits_confirmation(booking),
-        'company_name': booking.type_id.company_id.name,
+        'company_name': company.name,
+        'company_contact': {
+            'phone': company.phone or None,
+            'email': company.email or None,
+        },
         'cancel_reason_required': requires_reason,
         'cancel_reasons': cancel_reasons if requires_reason else [],
         'requester': {

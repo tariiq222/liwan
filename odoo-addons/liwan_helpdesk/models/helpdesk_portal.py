@@ -96,6 +96,7 @@ class LiwanHelpdeskPortal(models.AbstractModel):
     def _liwan_dump(self, ticket):
         """The page as the customer reads it: the request, the public thread and the actions its state allows."""
         messages = self.env['mail.message'].sudo()._liwan_ticket_thread(ticket, public_only=True)
+        company = ticket.company_id
         return {
             'number': ticket.number,
             'subject': ticket.name,
@@ -104,10 +105,20 @@ class LiwanHelpdeskPortal(models.AbstractModel):
             'priority': ticket.priority,
             'created_at': iso(ticket.create_date),
             'closed_at': iso(ticket.closed_date),
-            'company': {'name': ticket.company_id.name, 'logo': bool(ticket.company_id.logo)},
+            'company': {
+                'name': company.name,
+                'logo': bool(company.logo),
+                'phone': company.phone or None,
+                'email': company.email or None,
+            },
             'messages': [
-                {'id': message.id, 'body': message.body or '', 'author': message.author_id.display_name or '',
-                 'created_at': iso(message.date)}
+                {
+                    'id': message.id,
+                    'body': message.body or '',
+                    'author': message.author_id.display_name or '',
+                    'created_at': iso(message.date),
+                    'from_customer': bool(ticket.partner_id and message.author_id == ticket.partner_id),
+                }
                 for message in messages
             ],
             'actions': {

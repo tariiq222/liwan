@@ -63,7 +63,7 @@ const SETTINGS_PATH = '/api/v1/sales/settings'
 const SALESPEOPLE_PATH = '/api/v1/sales/salespeople'
 const SALESPEOPLE_LIMIT = 50
 const LEAD_ORDERS_PATH = /^\/api\/v1\/crm\/opportunities\/(\d+)\/orders$/
-const RECORD_PATH = /^\/api\/v1\/sales\/orders\/(\d+)(?:\/(confirm|cancel|reopen|lock|unlock|duplicate|assign|send|pdf|refunds|invoices))?$/
+const RECORD_PATH = /^\/api\/v1\/sales\/orders\/(\d+)(?:\/(confirm|cancel|reopen|lock|unlock|duplicate|assign|send|share-link|pdf|refunds|invoices))?$/
 const PUBLIC_PATH = /^\/api\/v1\/public\/sales\/quotations\/(\d+)(?:\/(accept|decline|pdf))?$/
 // The day of the mock's documents: a quotation whose validity date is before it has expired.
 const TODAY = '2026-11-14'
@@ -541,6 +541,23 @@ export async function handleSales(req, res, path, url, { json, readBody }) {
     send(sendQuotation(order, caps) ?? { status: 200, body: dump(order, caps) })
     return true
   }
+  if (action === 'share-link') {
+    if (!need('sales.quotations.manage')) return true
+    if (order.source !== 'staff' || !own(order, caps)) return send(refusal(403, 'forbidden', 'only the salesperson of a staff document may change it')), true
+    if (order.state === 'cancelled') return send(refusal(403, 'transition_forbidden', 'a cancelled quotation cannot be shared')), true
+    if (order.state === 'draft') {
+      if (expired(order)) return send(refusal(422, 'quotation_expired', 'the quotation has expired')), true
+      if (!order.lines.some(item => item.kind === 'product')) return send(invalid('lines', 'a quotation needs a product line to be sent')), true
+      order.state = 'sent'
+      order.answer = { ...waiting(settings.customer_answer), acceptance_confirms: settings.acceptance_confirms }
+      order.signature_methods = settings.signature_methods
+    } else if (!order.answer) {
+      order.answer = { ...waiting(order.state === 'sent' ? settings.customer_answer : 'none'), acceptance_confirms: settings.acceptance_confirms }
+      order.signature_methods = settings.signature_methods
+    }
+    send({ status: 200, body: { path: `/quote/${order.id}?access_token=tok-${order.id}` } })
+    return true
+  }
   if (action === 'duplicate') {
     if (!need('sales.quotations.manage')) return true
     const lines = order.lines.map(({ id: _id, unit_price: _price, ...rest }) => rest)
@@ -606,9 +623,12 @@ function publicQuotation(order) {
   const item = dumpItem(order)
   const open = order.state === 'sent' && !expired(order) && !order.answer.answer && order.answer.mode !== 'none'
   return {
-    id: order.id, number: order.number, state: order.state, expired: item.expired, company_name: 'ليوان', customer_name: order.customer_name, date: order.date,
+    id: order.id, number: order.number, state: order.state, expired: item.expired, company_name: 'ليوان',
+    company_contact: { phone: '+966110000000', email: 'sales@liwan.example' },
+    company_vat: '300000000000003', company_registry: '1010000001',
+    customer_name: order.customer_name, date: order.date,
     validity_date: order.validity_date, terms: order.terms, currency: CURRENCY, amount_untaxed: item.amount_untaxed, amount_tax: item.amount_tax,
-    amount_total: item.amount_total, lines: order.lines.map(publicLine), answer_mode: order.answer.mode, signature_methods: order.signature_methods, answer: order.answer.answer,
+    amount_total: item.amount_total, tax_applies: true, lines: order.lines.map(publicLine), answer_mode: order.answer.mode, signature_methods: order.signature_methods, answer: order.answer.answer,
     answered_at: order.answer.answered_at, signed_by: order.answer.signed_by, can_accept: open, can_decline: open,
     payment: publicPayment(order, item.amount_total),
   }

@@ -1,15 +1,42 @@
 <script setup lang="ts">
-// The head of the public booking page's card: the tenant's own logo and name above the page title, and none of LiwanOS's shell.
-// It fills the `#header` slot of SharedStandalonePage, which the page uses as its shell.
-defineProps<{ title: string }>()
+import { useLocaleChoice } from '@/composables/useLocaleChoice'
+
+// The head of the public booking page's card: the tenant's own logo and the organizing company's name above the page
+// title, a compact language switcher, and none of LiwanOS's shell. It fills the `#header` slot of SharedStandalonePage.
+const props = defineProps<{ title: string; company?: string | null; reference?: string | null }>()
 const { t } = useI18n()
+const hydrated = useHydrated()
+const { other, choose } = useLocaleChoice()
 const { branding } = useBranding()
+const company = computed(() => props.company ?? branding.value?.name ?? t('app.productName'))
+
+useHead(() => ({
+  title: props.reference ? `${props.title} ${props.reference} — ${company.value}` : `${props.title} — ${company.value}`,
+}))
 </script>
 
 <template>
-  <div class="flex flex-col items-center text-center">
-    <img v-if="branding?.logo_url" :src="branding.logo_url" :alt="branding.name" class="mb-3 h-12 w-auto max-w-full object-contain" />
-    <p class="text-sm text-muted" data-testid="book-brand">{{ branding?.name ?? t('app.productName') }}</p>
-    <h1 class="mt-1 text-xl font-semibold text-highlighted">{{ title }}</h1>
+  <div class="grid gap-2">
+    <div class="liwan-print-hide flex justify-end">
+      <UButton
+        type="button"
+        size="sm"
+        color="neutral"
+        variant="ghost"
+        icon="i-lucide-languages"
+        :disabled="!hydrated"
+        :label="other.name"
+        :aria-label="t('nav.language')"
+        data-testid="portal-locale-switch"
+        @click="choose(other.code)"
+      />
+    </div>
+    <div class="flex flex-col items-center text-center">
+      <div v-if="branding?.logo_url" class="mb-3 inline-flex items-center justify-center rounded-inner bg-white p-1.5">
+        <img :src="branding.logo_url" :alt="company" class="h-12 w-auto max-w-full object-contain" />
+      </div>
+      <p class="text-sm text-muted" data-testid="book-brand">{{ company }}</p>
+      <h1 class="mt-1 font-display text-xl font-bold text-highlighted">{{ props.title }}</h1>
+    </div>
   </div>
 </template>

@@ -37,8 +37,9 @@ test.describe('Plan 6d: the sign-in page', () => {
     await expect(page.getByLabel('اسم المستخدم')).toHaveValue('admin')
   })
 
-  test('the second step keeps its code field and translated invalid-code alert', async ({ page }) => {
+  test('the second step auto-sends on a single channel, hides the 1-item selector, and shows translated code errors', async ({ page }) => {
     let loginCalls = 0
+    let codeCalls = 0
     let verifyCalls = 0
     await page.route('**/api/auth/login', route => {
       loginCalls++
@@ -49,11 +50,14 @@ test.describe('Plan 6d: the sign-in page', () => {
       contentType: 'application/json',
       body: '{"channels":["sms"],"sms_available":true,"has_mobile":true,"has_email":false}',
     }))
-    await page.route('**/api/auth/code', route => route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: '{"channel":"sms","destination":"***011","resend_after":60}',
-    }))
+    await page.route('**/api/auth/code', route => {
+      codeCalls++
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: '{"channel":"sms","destination":"***011","resend_after":60}',
+      })
+    })
     await page.route('**/api/auth/verify', route => {
       verifyCalls++
       return route.fulfill({ status: 401, contentType: 'application/json', body: '{"data":{"code":"invalid_code"}}' })
@@ -63,8 +67,20 @@ test.describe('Plan 6d: the sign-in page', () => {
     await page.locator('#login').fill('admin')
     await page.locator('#password').fill('mock-secret')
     await page.getByRole('button', { name: 'دخول', exact: true }).click()
-    await page.getByTestId('login-send').click()
+    // Single usable channel: hides the 1-item channel selector, auto-sends the code, focuses the input and enters cooldown.
     await expect(page.locator('#login-code')).toBeVisible()
+    await expect(page.locator('#login-code')).toBeFocused()
+    await expect(page.getByTestId('login-channel-sms')).toHaveCount(0)
+    await expect(page.getByTestId('login-destination')).toContainText('***011')
+    await expect(page.getByTestId('login-resend-wait')).toBeVisible()
+    await expect(page.getByTestId('login-send')).toBeDisabled()
+    expect(codeCalls).toBe(1)
+
+    // Submitting before typing a full 6-digit code surfaces inline validation instead of pre-disabling the button.
+    await page.getByRole('button', { name: 'تحقق', exact: true }).click()
+    await expect(page.getByRole('alert')).toContainText('6 أرقام')
+    expect(verifyCalls).toBe(0)
+
     await page.locator('#login-code').fill('123456')
     await page.getByRole('button', { name: 'تحقق', exact: true }).click()
     await expect(page.getByRole('alert')).toContainText('رمز التحقق غير صحيح')

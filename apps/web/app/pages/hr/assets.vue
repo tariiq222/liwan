@@ -59,11 +59,11 @@ const equipment = useHrEquipmentList(computed(() => ({
   active: active.value,
   limit: LIMIT,
   offset: offset.value,
-})))
+})), isListRoute)
 const categories = useHrAssetCategories()
 // The holder filter searches employees; every assets role carries hr.employees.read through the
 // catalog dependency. The chip names the chosen holder by id, wherever it sits in the directory.
-const holder = useHrEmployee(computed(() => canReadEmployees.value ? employeeId.value : null))
+const holder = useHrEmployee(computed(() => isListRoute.value && canReadEmployees.value ? employeeId.value : null))
 
 const items = computed(() => equipment.data.value?.items ?? [])
 const total = computed(() => equipment.data.value?.total ?? 0)
@@ -82,7 +82,7 @@ const activeFilterCount = computed(() => [
 // The asset tile reuses the unfiltered list's own total, so it asks nothing extra until a filter narrows the list.
 const kpiQueries = hrEquipmentKpiQueries()
 const listFiltered = computed(() => activeFilterCount.value > 0)
-const kpisEnabled = computed(() => kpisShown.value && can('hr.assets.read'))
+const kpisEnabled = computed(() => isListRoute.value && kpisShown.value && can('hr.assets.read'))
 const allAssetsKpi = useHrEquipmentList({ limit: 1 }, computed(() => kpisEnabled.value && listFiltered.value))
 const assignedKpi = useHrEquipmentList(kpiQueries.assigned, kpisEnabled)
 const availableKpi = useHrEquipmentList(kpiQueries.available, kpisEnabled)
@@ -241,7 +241,34 @@ function equipmentTo(row: HrEquipment) {
       </template>
 
       <SharedPageState :error="equipment.error.value" :keep-content="items.length > 0" @retry="equipment.refetch">
-        <SharedEmptyState icon="i-lucide-laptop" v-if="showEmpty" class="m-(--liwan-card-pad-dense)" :title="t('hrAssets.emptyTitle')" :description="t('hrAssets.emptyHint')" />
+        <SharedEmptyState
+          v-if="showEmpty"
+          icon="i-lucide-laptop"
+          class="m-(--liwan-card-pad-dense)"
+          :title="activeFilterCount > 0 ? t('hrAssets.emptyFiltered') : t('hrAssets.emptyTitle')"
+          :description="activeFilterCount > 0 ? undefined : t('hrAssets.emptyHint')"
+        >
+          <template v-if="activeFilterCount > 0 || createTo" #action>
+            <UButton
+              v-if="activeFilterCount > 0"
+              type="button"
+              color="neutral"
+              variant="outline"
+              icon="i-lucide-rotate-ccw"
+              :disabled="!hydrated"
+              :label="t('filterCard.clear')"
+              @click="clearFilters"
+            />
+            <UButton
+              v-else-if="createTo"
+              color="primary"
+              icon="i-lucide-plus"
+              :to="createTo"
+              :disabled="!hydrated"
+              :label="t('hrAssets.new')"
+            />
+          </template>
+        </SharedEmptyState>
         <EquipmentTable v-else :equipment="items" :row-to="equipmentTo" :loading="equipment.isLoading.value" :caption="t('hrAssets.title')" />
       </SharedPageState>
       <template v-if="equipment.data.value && !showEmpty" #footer>
