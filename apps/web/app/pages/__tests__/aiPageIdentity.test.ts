@@ -172,6 +172,15 @@ describe('actual full AI page and sheet identity lifecycle', () => {
     expect(textOf(view.root)).not.toContain('Identity A private transcript')
     expect(fetch).toHaveBeenCalledTimes(1)
   })
+
+  it('mounts exactly one AiRunList instance on the page (never duplicated across breakpoints)', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => new Response(JSON.stringify(responseBody)))
+    const view = mountActualPage(fetch)
+    await settle()
+    const countTestId = (node: HostNode, id: string): number =>
+      (node.props['data-testid'] === id ? 1 : 0) + node.children.reduce((sum, child) => sum + countTestId(child, id), 0)
+    expect(countTestId(view.root, 'ai-new-run')).toBe(1)
+  })
 })
 
 describe('actual full AI page and sheet while one of them streams', () => {

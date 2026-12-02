@@ -55,13 +55,17 @@ function selectProject(value: unknown) {
       :aria-label="t('meetingsFilters.project')"
       @update:model-value="selectProject"
     >
-      <template #empty>
-        <span v-if="projectQuery.isLoading.value" class="text-xs text-muted" role="status">{{ t('meetingsFilters.projectsLoading') }}</span>
-        <div v-else-if="projectQuery.error.value" class="flex items-center gap-2 text-xs text-error" role="alert">
-          <span>{{ t('meetingsFilters.projectsError') }}</span>
-          <UButton type="button" color="neutral" variant="outline" size="sm" :disabled="!hydrated || disabled" :label="t('meetingsFilters.retry')" @click="projectQuery.refetch()" />
+      <template v-if="projectQuery.isLoading.value || projectQuery.error.value" #content-bottom>
+        <div class="border-t border-default px-2.5 py-2">
+          <span v-if="projectQuery.isLoading.value" class="text-xs text-muted" role="status">{{ t('meetingsFilters.projectsLoading') }}</span>
+          <div v-else-if="projectQuery.error.value" class="flex items-center justify-between gap-2 text-xs text-error" role="alert">
+            <span>{{ t('meetingsFilters.projectsError') }}</span>
+            <UButton type="button" color="neutral" variant="outline" size="xs" :disabled="!hydrated || disabled" :label="t('meetingsFilters.retry')" data-testid="meeting-project-retry" @click="projectQuery.refetch()" />
+          </div>
         </div>
-        <template v-else>{{ t('meetingsFilters.noProjects') }}</template>
+      </template>
+      <template #empty>
+        <span class="text-xs text-muted">{{ t('meetingsFilters.noProjects') }}</span>
       </template>
     </USelectMenu>
   </UFormField>
@@ -81,14 +85,18 @@ function selectProject(value: unknown) {
       :aria-label="t('meetingsFilters.project')"
       @update:model-value="selectProject"
     >
-      <!-- No project, loading, or error answers inside the open menu, never as a layout-jumping line under the filter. -->
-      <template #empty>
-        <span v-if="projectQuery.isLoading.value" class="text-xs text-muted" role="status">{{ t('meetingsFilters.projectsLoading') }}</span>
-        <div v-else-if="projectQuery.error.value" class="flex items-center gap-2 text-xs text-error" role="alert">
-          <span>{{ t('meetingsFilters.projectsError') }}</span>
-          <UButton type="button" color="neutral" variant="outline" size="sm" :disabled="!hydrated || disabled" :label="t('meetingsFilters.retry')" @click="projectQuery.refetch()" />
+      <!-- Loading and error answers stay inside #content-bottom so they remain reachable even while the default "all" option is present. -->
+      <template v-if="projectQuery.isLoading.value || projectQuery.error.value" #content-bottom>
+        <div class="border-t border-default px-2.5 py-2">
+          <span v-if="projectQuery.isLoading.value" class="text-xs text-muted" role="status">{{ t('meetingsFilters.projectsLoading') }}</span>
+          <div v-else-if="projectQuery.error.value" class="flex items-center justify-between gap-2 text-xs text-error" role="alert">
+            <span>{{ t('meetingsFilters.projectsError') }}</span>
+            <UButton type="button" color="neutral" variant="outline" size="xs" :disabled="!hydrated || disabled" :label="t('meetingsFilters.retry')" data-testid="meeting-project-retry" @click="projectQuery.refetch()" />
+          </div>
         </div>
-        <template v-else>{{ t('meetingsFilters.noProjects') }}</template>
+      </template>
+      <template #empty>
+        <span class="text-xs text-muted">{{ t('meetingsFilters.noProjects') }}</span>
       </template>
     </USelectMenu>
   </div>

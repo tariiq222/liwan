@@ -24,7 +24,7 @@ const kindItems = computed(() => [
 ])
 function setKind(next: string) {
   if (next === kind.value) return
-  void router.push({ path: '/chat/new', query: { ...listQuery.value, kind: next } })
+  void router.push({ path: '/chat/new', query: { ...route.query, kind: next } })
 }
 const copy = computed(() => ({
   direct: { title: 'chat.newTitle', description: 'chat.newDescription', submit: 'chat.create', error: 'chat.needDirectRecipient' },

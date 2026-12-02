@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMediaQuery } from '@vueuse/core'
 import { useQueryClient } from '@tanstack/vue-query'
 import AiComposer from '@/components/ai/AiComposer.vue'
 import AiAvatar from '@/components/ai/AiAvatar.vue'
@@ -39,6 +40,9 @@ const decidingDraftId = ref<string | null>(null)
 
 const disabledByConfig = computed(() => !config.public.aiEnabled)
 const showUnavailable = computed(() => disabledByConfig.value || unavailable.value)
+
+// One mounted AiRunList switches between the inline disclosure below 1024px and the side pane from 1024px.
+const isWide = useMediaQuery('(min-width: 1024px)', { ssrWidth: 1280 })
 
 // `?context=project:12` comes from the page the user opened the assistant from.
 const context = computed(() => parseAiContext(route.query.context))
@@ -158,7 +162,7 @@ function openDraft(item: { callId: string; tool: string; payload: Record<string,
 
 async function onSend(text: string) {
   const ok = await send(text, context.value, mode.value ?? undefined)
-  if (!ok && status.value === 'failed' && !composerText.value.trim()) composerText.value = text
+  if (!ok && failedPrompt.value === text && !composerText.value.trim()) composerText.value = text
 }
 
 async function retryLastPrompt() {
@@ -217,9 +221,23 @@ watch(status, (now, before) => {
   <SharedPageContainer data-template="ai-conversation">
     <SharedPageHeader :title="t('ai.title')" :compact="conversation" />
     <SharedEmptyState icon="i-lucide-sparkles" v-if="showUnavailable" bordered :title="t('ai.errors.unavailable')" data-testid="ai-unavailable" />
-    <div v-else :class="['grid min-h-0 min-w-0 gap-(--liwan-gap-card) lg:grid-cols-[minmax(0,1fr)_320px]', conversation ? 'liwan-conversation-fill liwan-conversation-fill--open' : 'items-start']">
-      <div class="flex min-h-0 min-w-0 flex-col gap-(--liwan-gap-card)">
-        <AiRunList class="lg:hidden" disclosure @new="startNew" />
+    <div
+      v-else
+      :class="[
+        'grid min-h-0 min-w-0 gap-(--liwan-gap-card) lg:grid-cols-[minmax(0,1fr)_320px]',
+        conversation ? 'liwan-conversation-fill liwan-conversation-fill--open grid-rows-[auto_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]' : 'items-start',
+      ]"
+    >
+      <aside
+        :class="[
+          'order-1 min-h-0 min-w-0 lg:order-2 lg:flex lg:flex-col',
+          conversation ? 'lg:h-full' : 'lg:sticky lg:top-[calc(var(--shell-top)+var(--liwan-pad-top))] lg:max-h-[calc(100svh-var(--shell-top)-var(--liwan-pad-top)-var(--shell-inset))]',
+        ]"
+        :aria-label="t('ai.history.title')"
+      >
+        <AiRunList :disclosure="!isWide" :class="{ 'min-h-0 flex-1': isWide }" @new="startNew" />
+      </aside>
+      <div class="order-2 flex min-h-0 min-w-0 flex-col gap-(--liwan-gap-card) lg:order-1">
         <p v-if="mode" class="flex items-center gap-2 rounded-control bg-elevated px-4 py-2 text-sm text-muted" :data-testid="`ai-${mode}-banner`">
           <UIcon :name="mode === 'help' ? 'i-lucide-circle-help' : 'i-lucide-wand-sparkles'" aria-hidden="true" class="size-4 shrink-0" />
           <span>{{ t(`ai.${mode}.banner`) }}</span>
@@ -308,9 +326,6 @@ watch(status, (now, before) => {
           </div>
         </div>
       </div>
-      <aside :class="['hidden min-h-0 lg:flex lg:flex-col', conversation ? 'h-full' : 'sticky top-4 max-h-[calc(100svh-var(--shell-top)-var(--liwan-pad-top)-var(--shell-inset))]']" :aria-label="t('ai.history.title')">
-        <AiRunList class="min-h-0 flex-1" @new="startNew" />
-      </aside>
     </div>
   </SharedPageContainer>
 </template>

@@ -345,14 +345,18 @@ function setPage(next: number) {
               :aria-label="t('meetingsFilters.organizer')"
               @update:model-value="setOrganizer($event === 'all' ? '' : $event)"
             >
-              <!-- Loading and failure answers stay inside the open menu so typing never shifts the filter row or drops focus. -->
-              <template #empty>
-                <span v-if="organizerQuery.isLoading.value" class="text-xs text-muted" role="status">{{ t('meetingsFilters.organizersLoading') }}</span>
-                <div v-else-if="organizerQuery.error.value" class="flex items-center gap-2 text-xs text-error" role="alert">
-                  <span>{{ t('meetingsFilters.organizersError') }}</span>
-                  <UButton type="button" color="neutral" variant="outline" size="sm" :disabled="!hydrated || organizerQuery.isLoading.value" :label="t('meetingsFilters.retry')" data-testid="meeting-organizer-retry" @click="organizerQuery.refetch()" />
+              <!-- Loading and failure answers stay in #content-bottom so they remain visible even while the default "all" option is present. -->
+              <template v-if="organizerQuery.isLoading.value || organizerQuery.error.value" #content-bottom>
+                <div class="border-t border-default px-2.5 py-2">
+                  <span v-if="organizerQuery.isLoading.value" class="text-xs text-muted" role="status">{{ t('meetingsFilters.organizersLoading') }}</span>
+                  <div v-else-if="organizerQuery.error.value" class="flex items-center justify-between gap-2 text-xs text-error" role="alert">
+                    <span>{{ t('meetingsFilters.organizersError') }}</span>
+                    <UButton type="button" color="neutral" variant="outline" size="xs" :disabled="!hydrated || organizerQuery.isLoading.value" :label="t('meetingsFilters.retry')" data-testid="meeting-organizer-retry" @click="organizerQuery.refetch()" />
+                  </div>
                 </div>
-                <template v-else>{{ t('meetingsFilters.noOrganizers') }}</template>
+              </template>
+              <template #empty>
+                <span class="text-xs text-muted">{{ t('meetingsFilters.noOrganizers') }}</span>
               </template>
             </USelectMenu>
             <SharedDateField id="meeting-date-from" v-model="dateFromField" class="w-full md:w-40" :label="dateFromField ? undefined : t('meetingsFilters.fromDateLabel')" :aria-label="t('meetingsFilters.fromDateLabel')" :disabled="!hydrated" />

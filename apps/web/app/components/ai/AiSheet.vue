@@ -67,7 +67,7 @@ const { startNew } = followSharedConversation({ runId, streaming, load, reset },
 
 async function onSend(text: string) {
   const ok = await send(text, context.value)
-  if (!ok && status.value === 'failed' && !composerText.value.trim()) composerText.value = text
+  if (!ok && failedPrompt.value === text && !composerText.value.trim()) composerText.value = text
 }
 
 async function retryLastPrompt() {
