@@ -87,8 +87,8 @@ const sourceItems = computed(() => [
   { value: 'all', label: t('myTasks.work.allSources') },
   ...sourcesOf(rows.value).map(module => ({ value: module, label: sourceLabel(module) })),
 ])
-// A source that no longer has rows (after a refresh of the data) falls back to all, so the list is never hidden by a stale filter.
-watch(sourceItems, (items) => { if (settled.value && !items.some(item => item.value === source.value)) source.value = 'all' })
+// A source that no longer has rows (after all providers settle) falls back to all, so the list is never hidden by a stale filter.
+watch([sourceItems, pending], ([items, isPending]) => { if (!isPending && !items.some(item => item.value === source.value)) source.value = 'all' })
 const shown = computed(() => filterWorkRows(grouped.value[kind.value], { source: source.value, query: search.value }))
 const activeFilters = computed(() => (source.value !== 'all' ? 1 : 0) + (search.value.trim() !== '' ? 1 : 0))
 const filtering = computed(() => activeFilters.value > 0)

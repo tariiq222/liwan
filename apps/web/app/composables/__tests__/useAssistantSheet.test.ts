@@ -117,13 +117,33 @@ describe('useAssistantSheet', () => {
     expect(read([assistantManifest, projects], () => sheet.fullPageTo(null))).toEqual({ path: '/ai' })
   })
 
-  it('queues a contextual prompt when opened via openWithPrompt and clears it on consumePrompt', () => {
+  it('queues a contextual prompt when opened via openWithPrompt and clears it on consumePrompt or close', () => {
     const sheet = setup()
     read([assistantManifest], () => {
       sheet.openWithPrompt('  ما مهامي المتأخرة؟  ', element())
       expect(sheet.shown.value).toBe(true)
       expect(sheet.pendingPrompt.value).toBe('ما مهامي المتأخرة؟')
       expect(sheet.consumePrompt()).toBe('ما مهامي المتأخرة؟')
+      expect(sheet.pendingPrompt.value).toBeNull()
+
+      // Closing while an unconsumed prompt is still queued clears it so reopening later never auto-submits it.
+      sheet.openWithPrompt('تابع مهمة متأخرة', element())
+      expect(sheet.pendingPrompt.value).toBe('تابع مهمة متأخرة')
+      sheet.close()
+      expect(sheet.shown.value).toBe(false)
+      expect(sheet.pendingPrompt.value).toBeNull()
+
+      // Switching to another slide-over panel or navigating to /ai also clears any unconsumed prompt.
+      sheet.openWithPrompt('لخّص اجتماعات اليوم', element())
+      expect(sheet.pendingPrompt.value).toBe('لخّص اجتماعات اليوم')
+      state.get('slide-over')!.value = 'notifications'
+      expect(sheet.shown.value).toBe(false)
+      expect(sheet.pendingPrompt.value).toBeNull()
+
+      sheet.openWithPrompt('راجع المشاريع', element())
+      expect(sheet.pendingPrompt.value).toBe('راجع المشاريع')
+      route.path = '/ai'
+      expect(sheet.shown.value).toBe(false)
       expect(sheet.pendingPrompt.value).toBeNull()
     })
   })

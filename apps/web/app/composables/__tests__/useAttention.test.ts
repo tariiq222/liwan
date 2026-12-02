@@ -174,6 +174,7 @@ describe('useAttention', () => {
     expect(load).not.toHaveBeenCalled()
     expect(mounted.rows.value).toEqual([])
     expect(mounted.pending.value).toBe(false)
+    expect(mounted.settled.value).toBe(true)
     expect(mounted.failed.value).toBe(false)
   })
 

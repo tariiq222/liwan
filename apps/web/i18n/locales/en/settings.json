@@ -14,7 +14,7 @@
       "overLimitSize": "Storage currently over the limit",
       "unlimited": "Unlimited",
       "mib": "{value} MB",
-      "kib": "{value} KiB",
+      "kib": "{value} KB",
       "bytes": "{value} B",
       "filter": "File status",
       "filters": {

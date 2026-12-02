@@ -27,7 +27,11 @@ function renderPage(options: {
   }
   const CompanyTaxCard = Vue.defineComponent({
     props: ['tax', 'vatNumber'],
-    setup: props => () => Vue.h('section', { id: 'tax', 'data-testid': 'company-tax-card', 'data-vat': props.vatNumber ?? 'none' }),
+    setup: props => () => Vue.h('section', {
+      id: 'tax',
+      'data-testid': 'company-tax-card',
+      'data-vat': props.vatNumber === undefined ? 'unset' : props.vatNumber === null ? 'null' : props.vatNumber,
+    }),
   })
   const noopCard = (id: string) => Vue.defineComponent({ setup: () => () => Vue.h('section', { 'data-testid': id }) })
 
@@ -55,21 +59,24 @@ function renderPage(options: {
 }
 
 describe('settings/company page', () => {
-  it('renders CompanyTaxCard for tax-only users even when company profile is not visible or loaded', async () => {
+  it('renders CompanyTaxCard with vatNumber=undefined for tax-only users when company profile is not loaded', async () => {
     const html = await renderPage({ visibleParts: ['tax'], profile: null, taxData: TAX })
     expect(html).toContain('data-testid="company-tax-card"')
+    expect(html).toContain('data-vat="unset"')
     expect(html).not.toContain('data-testid="forbidden"')
     expect(html.match(/id="tax"/g)).toHaveLength(1)
   })
 
-  it('keeps CompanyTaxCard visible when company profile fails to load', async () => {
+  it('keeps CompanyTaxCard visible with vatNumber=undefined when company profile fails to load', async () => {
     const html = await renderPage({ visibleParts: ['profile', 'tax'], profile: null, profileError: new Error('boom'), taxData: TAX })
     expect(html).toContain('data-testid="company-tax-card"')
-    expect(html).toContain('data-vat="none"')
+    expect(html).toContain('data-vat="unset"')
     expect(html.match(/id="tax"/g)).toHaveLength(1)
   })
 
-  it('passes profile.vat to CompanyTaxCard when profile is available', async () => {
+  it('passes null when profile is loaded without a VAT number, and profile.vat when present', async () => {
+    const emptyVat = await renderPage({ visibleParts: ['profile', 'tax'], profile: { vat: null }, taxData: TAX })
+    expect(emptyVat).toContain('data-vat="null"')
     const html = await renderPage({ visibleParts: ['profile', 'tax'], profile: { vat: '300000000000003' }, taxData: TAX })
     expect(html).toContain('data-testid="company-tax-card"')
     expect(html).toContain('data-vat="300000000000003"')

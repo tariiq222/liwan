@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref } from 'vue'
 // A horizontal rail that snaps card by card, with prev/next scroll controls and edge fades (DESIGN.md §3).
 // It is a focusable labelled region, so keyboard users can scroll it directly too.
 defineProps<{ label: string }>()
@@ -44,14 +45,23 @@ function step(direction: -1 | 1) {
 }
 
 let observer: ResizeObserver | undefined
+let mutations: MutationObserver | undefined
 onMounted(() => {
   syncScroll()
   if (rail.value && typeof ResizeObserver !== 'undefined') {
     observer = new ResizeObserver(syncScroll)
     observer.observe(rail.value)
   }
+  if (rail.value && typeof MutationObserver !== 'undefined') {
+    mutations = new MutationObserver(() => { syncScroll() })
+    mutations.observe(rail.value, { childList: true })
+  }
 })
-onBeforeUnmount(() => observer?.disconnect())
+onUpdated(() => { void nextTick(syncScroll) })
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  mutations?.disconnect()
+})
 </script>
 
 <template>

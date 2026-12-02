@@ -54,7 +54,7 @@ async function reloadTax() {
         </template>
       </SharedPageState>
       <template v-if="taxShown">
-        <CompanyTaxCard v-if="tax.data.value" :tax="tax.data.value" :vat-number="profile?.vat ?? null" :reload-tax="reloadTax" />
+        <CompanyTaxCard v-if="tax.data.value" :tax="tax.data.value" :vat-number="profile ? (profile.vat ?? null) : undefined" :reload-tax="reloadTax" />
         <!-- The card carries the anchor once it exists; until then a target keeps a direct link to #tax landing here. -->
         <div v-else id="tax" class="liwan-settings-anchor">
           <SharedPageState :loading="tax.isLoading.value" :error="tax.error.value" :empty="false" @retry="tax.refetch()" />

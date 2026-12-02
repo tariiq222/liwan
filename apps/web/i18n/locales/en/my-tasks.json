@@ -21,12 +21,6 @@
         "assigned": "Assigned to me",
         "created": "Created by me"
       },
-      "source": {
-        "label": "Source",
-        "all": "All",
-        "personal": "Personal",
-        "project": "Projects"
-      },
       "search": "Search tasks",
       "personal": "Personal task",
       "noDeadline": "No deadline",
@@ -36,7 +30,6 @@
         "closed": "No closed tasks yet.",
         "archived": "No archived tasks.",
         "scope": "No tasks in this scope. Try showing all.",
-        "source": "No tasks from this source. Try showing all.",
         "page": "No visible results on this page."
       },
       "total": "{count} task | {count} tasks",

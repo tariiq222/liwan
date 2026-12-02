@@ -14,7 +14,7 @@
       "overLimitSize": "مساحة الملفات فوق الحد حاليًا",
       "unlimited": "غير محدود",
       "mib": "{value} ميجابايت",
-      "kib": "{value} كيبيبايت",
+      "kib": "{value} كيلوبايت",
       "bytes": "{value} بايت",
       "filter": "حالة الملفات",
       "filters": {

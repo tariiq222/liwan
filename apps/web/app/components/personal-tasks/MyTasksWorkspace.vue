@@ -29,7 +29,6 @@ import { useRowNavigation } from '@liwan/ui/app/composables/useRowNavigation'
 import {
   listPatch,
   MY_TASK_SCOPES,
-  MY_TASK_SOURCES,
   MY_TASK_SORTS,
   MY_TASK_TABS,
   MY_TASK_PAGE_SIZE,
@@ -46,7 +45,7 @@ const hydrated = useHydrated()
 const { can } = useAccess()
 const toast = useToast()
 
-// The URL is the single source of truth for tab, scope, source, sort and search.
+// The URL is the single source of truth for tab, scope, sort and search.
 const state = computed(() => parseListState(route.query))
 const search = ref(state.value.q)
 const debouncedSearch = refDebounced(search, 250)
@@ -56,11 +55,10 @@ const lastPage = shallowRef<MyTaskListPage | null>(null)
 watch(query.data, value => { if (value) lastPage.value = value }, { immediate: true })
 const restricted = computed(() => ['forbidden', 'notFound'].includes(errorStateKind(query.error.value)))
 const displayed = computed(() => restricted.value ? null : query.data.value ?? (query.error.value ? lastPage.value : null))
-const rawItems = computed(() => displayed.value?.items ?? [])
-const items = computed(() => state.value.source === 'all' ? rawItems.value : rawItems.value.filter(task => task.source === state.value.source))
-const total = computed(() => state.value.source === 'all' ? (displayed.value?.total ?? 0) : items.value.length)
+const items = computed(() => displayed.value?.items ?? [])
+const total = computed(() => displayed.value?.total ?? 0)
 const page = computed(() => Math.floor(state.value.offset / MY_TASK_PAGE_SIZE) + 1)
-const pages = computed(() => Math.ceil((displayed.value?.total ?? 0) / MY_TASK_PAGE_SIZE))
+const pages = computed(() => Math.ceil(total.value / MY_TASK_PAGE_SIZE))
 
 // The local date is unknown on the server and can differ from the browser's: it is read after mount (so
 // hydration matches, with no overdue styling during SSR) and again when the tab becomes visible.
@@ -143,18 +141,16 @@ watch(debouncedSearch, value => {
 
 const tabItems = computed(() => MY_TASK_TABS.map(value => ({ value, label: t(`myTasks.list.tabs.${value}`) })))
 const scopeItems = computed(() => MY_TASK_SCOPES.map(value => ({ value, label: t(`myTasks.list.filters.${value}`) })))
-const sourceItems = computed(() => MY_TASK_SOURCES.map(value => ({ value, label: t(`myTasks.list.source.${value}`) })))
 const sortItems = computed(() => MY_TASK_SORTS.map(value => ({ value, label: t(`myTasks.list.sort.${value}`) })))
 
-const activeFilterCount = computed(() => Number(Boolean(state.value.q)) + Number(state.value.scope !== 'all') + Number(state.value.source !== 'all'))
+const activeFilterCount = computed(() => Number(Boolean(state.value.q)) + Number(state.value.scope !== 'all'))
 const emptyText = computed(() => state.value.q ? t('myTasks.list.empty.search')
-  : state.value.source !== 'all' ? t('myTasks.list.empty.source')
   : total.value > 0 ? t('myTasks.list.empty.page')
   : state.value.scope !== 'all' ? t('myTasks.list.empty.scope') : t(`myTasks.list.empty.${state.value.tab}`))
 
 function clearFilters() {
   search.value = ''
-  update({ q: '', scope: 'all', source: 'all' })
+  update({ q: '', scope: 'all' })
 }
 // The list URL as it will be once the debounced search lands: every row carries it as its `returnTo`.
 const liveListPath = computed(() => router.resolve({ path: listPath, query: listPatch(route.query, { q: search.value.trim() }), hash: route.hash }).fullPath)
@@ -185,7 +181,7 @@ const columns = computed<TableColumn<(typeof items.value)[number]>[]>(() => [
   { id: 'assignees', header: t('tasks.columns.assignees'), meta: { class: { th: 'w-40', td: 'py-3' } } },
 ])
 const createTo = computed(() => can('tasks.tasks.create') ? { path: '/my-tasks/new', query: { returnTo: liveListPath.value } } : undefined)
-const showEmptyAction = computed(() => !!(state.value.q || state.value.scope !== 'all' || state.value.source !== 'all' || (state.value.tab === 'open' && createTo.value)))
+const showEmptyAction = computed(() => !!(state.value.q || state.value.scope !== 'all' || (state.value.tab === 'open' && createTo.value)))
 function openLiveTask(_event: MouseEvent, task: (typeof items.value)[number]) { void router.push(rowTo(task)).catch(() => undefined) }
 
 // Inline quick-add and one-click completion toggle (DESIGN.md §3, 2026-11-21).
@@ -239,7 +235,6 @@ async function toggleComplete(task: (typeof items.value)[number]) {
                 <UInput v-model="search" :disabled="!hydrated" type="search" :placeholder="t('myTasks.list.search')" :aria-label="t('myTasks.list.search')" icon="i-lucide-search" class="w-full" />
               </template>
               <SharedSegmentedControl :disabled="!hydrated" :label="t('myTasks.list.scope')" :items="scopeItems" :model-value="state.scope" @update:model-value="update({ scope: $event as MyTaskListState['scope'] })" />
-              <USelect id="my-tasks-source" :model-value="state.source" :items="sourceItems" class="w-full md:w-36" :aria-label="t('myTasks.list.source.label')" :disabled="!hydrated" data-testid="my-tasks-source" @update:model-value="update({ source: $event as MyTaskListState['source'] })" />
               <USelect id="my-tasks-sort" :model-value="state.sort" :items="sortItems" class="w-full md:w-44" :aria-label="t('myTasks.list.sort.label')" :disabled="!hydrated" @update:model-value="update({ sort: $event as MyTaskListState['sort'] })" />
               <template #view>
                 <SharedSegmentedControl :disabled="!hydrated" data-testid="my-tasks-tabs" :label="t('myTasks.title')" :items="tabItems" :model-value="state.tab" @update:model-value="update({ tab: $event as MyTaskListState['tab'] })" />
@@ -269,7 +264,7 @@ async function toggleComplete(task: (typeof items.value)[number]) {
         @retry="query.refetch()"
       >
         <template v-if="showEmptyAction" #emptyAction>
-          <UButton v-if="state.q || state.scope !== 'all' || state.source !== 'all'" type="button" color="neutral" variant="outline" :label="t('filterCard.clear')" :disabled="!hydrated" @click="clearFilters" />
+          <UButton v-if="state.q || state.scope !== 'all'" type="button" color="neutral" variant="outline" :label="t('filterCard.clear')" :disabled="!hydrated" @click="clearFilters" />
           <UButton v-else :to="createTo" icon="i-lucide-plus" :label="t('myTasks.new')" />
         </template>
         <template #name-cell="{ row }"><MyTaskRow :task="row.original" :to="rowTo(row.original)" :today="today" part="name" :can-complete="can('tasks.tasks.write') && state.tab !== 'archived'" :completing="completingId === row.original.id" :hydrated="hydrated" @open="openLiveTask" @toggle-complete="toggleComplete" /></template>
@@ -279,7 +274,7 @@ async function toggleComplete(task: (typeof items.value)[number]) {
       </SharedDataTable>
       <SharedPageState :empty-icon="state.q ? 'i-lucide-filter-x' : 'i-lucide-check-square'" v-else :loading="query.isLoading.value" :error="query.error.value" :keep-content="items.length > 0" :empty="!items.length" :empty-text="emptyText" @retry="query.refetch()">
         <template v-if="showEmptyAction" #emptyAction>
-          <UButton v-if="state.q || state.scope !== 'all' || state.source !== 'all'" type="button" color="neutral" variant="outline" :label="t('filterCard.clear')" :disabled="!hydrated" @click="clearFilters" />
+          <UButton v-if="state.q || state.scope !== 'all'" type="button" color="neutral" variant="outline" :label="t('filterCard.clear')" :disabled="!hydrated" @click="clearFilters" />
           <UButton v-else :to="createTo" icon="i-lucide-plus" :label="t('myTasks.new')" />
         </template>
         <ul ref="cardList" class="liwan-card-grid min-w-0 gap-(--liwan-gap-card) p-(--liwan-card-pad-dense)" :aria-label="t('myTasks.title')" data-testid="my-tasks-cards">

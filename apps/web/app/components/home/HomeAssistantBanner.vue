@@ -20,24 +20,35 @@ const surface = computed(() => {
 })
 const { rows } = useAttention(() => (surface.value ? 'all' : null), { limit: WORK_ROWS_LIMIT })
 const suggestions = computed(() => {
-  const unique = new Set<string>()
+  const seen = new Set<string>()
+  const list: Array<{ id: string; label: string; prompt: string }> = []
   for (const row of rows.value) {
-    const prompt = row.suggestion?.trim()
-    if (prompt) unique.add(prompt)
-    if (unique.size >= MAX_SUGGESTIONS) break
+    const title = row.label.trim()
+    if (!title) continue
+    const detail = row.suggestion?.trim()
+    const label = t('home.banner.followUpPrompt', { title })
+    const prompt = detail ? t('home.banner.followUpDetailPrompt', { title, detail }) : label
+    if (seen.has(prompt)) continue
+    seen.add(prompt)
+    list.push({ id: `row:${row.id}`, label, prompt })
+    if (list.length >= MAX_SUGGESTIONS) break
   }
-  if (unique.size < MAX_SUGGESTIONS) {
+  if (list.length < MAX_SUGGESTIONS) {
     for (const key of AI_STARTER_KEYS) {
-      unique.add(t(`ai.starters.${key}`))
-      if (unique.size >= MAX_SUGGESTIONS) break
+      const text = t(`ai.starters.${key}`)
+      if (seen.has(text)) continue
+      seen.add(text)
+      list.push({ id: `starter:${key}`, label: text, prompt: text })
+      if (list.length >= MAX_SUGGESTIONS) break
     }
   }
-  return [...unique]
+  return list
 })
 const title = computed(() => (rows.value.length ? t('home.banner.title', { n: rows.value.length }, rows.value.length) : t('home.banner.idle')))
 
 function runSuggestion(prompt: string, event: MouseEvent) {
-  assistant.openWithPrompt(prompt, event.currentTarget instanceof HTMLElement ? event.currentTarget : null)
+  const from = typeof HTMLElement !== 'undefined' && event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  assistant.openWithPrompt(prompt, from)
 }
 </script>
 
@@ -52,7 +63,7 @@ function runSuggestion(prompt: string, event: MouseEvent) {
     <div class="min-w-0 flex-1 basis-64">
       <h2 class="text-base font-semibold leading-snug">{{ title }}</h2>
       <ul v-if="suggestions.length" class="mt-2 flex flex-wrap gap-2 text-sm" data-testid="home-assistant-rows">
-        <li v-for="prompt in suggestions" :key="prompt" class="min-w-0" data-testid="home-assistant-row">
+        <li v-for="item in suggestions" :key="item.id" class="min-w-0" data-testid="home-assistant-row">
           <UButton
             type="button"
             color="neutral"
@@ -60,9 +71,9 @@ function runSuggestion(prompt: string, event: MouseEvent) {
             size="xs"
             icon="i-lucide-sparkles"
             :disabled="!hydrated"
-            :label="prompt"
+            :label="item.label"
             data-testid="home-assistant-prompt"
-            @click="runSuggestion(prompt, $event)"
+            @click="runSuggestion(item.prompt, $event)"
           />
         </li>
       </ul>

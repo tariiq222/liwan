@@ -124,7 +124,9 @@
     },
     "banner": {
       "title": "One thing worth your time today | {n} things worth your time today",
-      "idle": "Ask about your customers, tasks and meetings"
+      "idle": "Ask about your customers, tasks and meetings",
+      "followUpPrompt": "Help me follow up on: {title}",
+      "followUpDetailPrompt": "Help me follow up on \"{title}\" ({detail})"
     },
     "due": {
       "overdue": "Overdue",

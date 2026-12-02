@@ -9,7 +9,7 @@ import { chooseOption, chosenOption, optionLocked, taxDraft, taxErrorKey, taxUpd
 // Stock stores the price mode once and locks it after the first accounting entry, so the card states the lock before
 // anything is saved and disables the mode that can no longer change. A branch session reads it and says it is changed
 // from the main company; a holder without the VAT right reads it and says so.
-const props = defineProps<{ tax: CompanyTax; vatNumber: string | null; reloadTax: () => Promise<CompanyTax> }>()
+const props = defineProps<{ tax: CompanyTax; vatNumber?: string | null; reloadTax: () => Promise<CompanyTax> }>()
 const { t } = useI18n()
 const { can } = useAccess()
 const hydrated = useHydrated()
@@ -32,7 +32,8 @@ const { draft, state, save, revert, reload } = useSettingsForm<CompanyTax, Compa
     const patch = taxUpdate(latest, values)
     if (!patch) return latest
     // Registering needs the VAT number of the company profile, the same rule the profile card states first.
-    if (patch.registered && !String(props.vatNumber ?? '').trim()) {
+    // When the profile is not loaded (undefined), let the server validate authoritatively instead of blocking locally.
+    if (patch.registered && props.vatNumber !== undefined && !String(props.vatNumber ?? '').trim()) {
       throw new ApiError(422, 'invalid_vat', t('settings.company.errors.vatRequired'), 'vat')
     }
     try {

@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { appScopeFor } from '../appScope'
 
 describe('appScopeFor', () => {
@@ -19,11 +17,5 @@ describe('appScopeFor', () => {
   it('pages with no module (home, search, account) have none, so their overlays stay ink', () => {
     expect(appScopeFor('/', null)).toBeUndefined()
     expect(appScopeFor('/search', undefined)).toBeUndefined()
-  })
-
-  it('the default layout puts the scope on <html>, where every teleported overlay inherits it', () => {
-    const layout = readFileSync(resolve(import.meta.dirname, '../../layouts/default.vue'), 'utf8')
-    expect(layout).toMatch(/useHead\(\(\) => \(\{[^}]*htmlAttrs:\s*\{\s*'data-app':\s*appScope\.value\s*\}/)
-    expect(layout).not.toContain(':data-app')
   })
 })

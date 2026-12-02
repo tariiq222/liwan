@@ -2,6 +2,7 @@ import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import * as Vue from 'vue'
 import { DEFAULT_STUBS, loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { createHostNode, hostRenderer } from '@liwan/ui/test/helpers/hostRenderer'
 import { filterWorkRows, groupByWork, mergeAttentionRows, parseWorkKind, sourcesOf, WORK_ROWS_LIMIT, workCountLabel } from '../../composables/nav/attentionModel'
 import type { AppAttentionProvider, AppWorkKind } from '../../modules/types'
 
@@ -177,5 +178,63 @@ describe('work page', () => {
     const failed = (await render({ failed: true })).html
     expect(failed).toContain('data-testid="work-error"')
     expect(failed).not.toContain('work-empty')
+  })
+
+  it('preserves URL ?source=<module> while slower attention providers are still pending, and resets only once all settle', async () => {
+    const rows = Vue.ref<ReturnType<typeof rowsOf>>([])
+    const pending = Vue.ref(true)
+    const settled = Vue.ref(false)
+    const route = Vue.reactive({ path: '/work', fullPath: '/work?source=projects', query: { source: 'projects' } as Record<string, unknown> })
+    const replace = vi.fn(async (next: { query?: Record<string, unknown> }) => { route.query = { ...(next.query ?? {}) } })
+    const WorkRow = { __esModule: true, default: loadShared(rowFile, { messages, stubs: { ...DEFAULT_STUBS, NuxtLink, UBadge, UButton } }) }
+    const stubs = {
+      ...DEFAULT_STUBS, NuxtLink, UButton, UBadge, UInput, USelect,
+      SharedPageContainer: slot('main'), SharedPageHeader, SharedListCard: slot('section'),
+      SharedSegmentedControl, SharedFilterBar, SharedEmptyState, SharedErrorState, SharedLoadingSkeleton,
+      SharedSaduLoader: Vue.defineComponent({ setup: (_, { attrs }) => () => Vue.h('span', attrs) }),
+    }
+    const Page = loadShared(file, {
+      messages, hydrated: true, stubs,
+      globals: {
+        useRoute: () => route,
+        useRouter: () => ({ push: vi.fn(), replace }),
+        useAccess: () => ({ can: () => true }),
+        useToast: () => ({ add: vi.fn() }),
+        onMounted: Vue.onMounted,
+      },
+      modules: {
+        '@/composables/useAttention': {
+          useAttention: () => ({ rows, pending, settled, failed: Vue.ref(false), cappedKinds: Vue.ref([]), refetch: vi.fn() }),
+        },
+        '@/composables/useMyTasks': {
+          useCreateMyTask: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }),
+          useMyTaskTransition: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }),
+        },
+        '@/composables/useApi': { ApiError: class extends Error {} },
+        '@/composables/useModuleLabel': { useModuleLabel: () => (module: string) => ({ tasks: 'مهامي', projects: 'المشاريع' })[module] ?? module },
+        '@/composables/nav/attentionModel': { groupByWork, parseWorkKind, WORK_ROWS_LIMIT, WORK_KINDS: ['execute', 'decide', 'follow'], filterWorkRows, sourcesOf, workCountLabel },
+        '@/components/work/WorkRow.vue': WorkRow,
+      },
+    })
+    const app = hostRenderer.createApp(Vue.defineComponent({ render: () => Vue.h(Page) }))
+    for (const [name, component] of Object.entries(stubs)) app.component(name, component as Vue.Component)
+    const host = createHostNode()
+    app.mount(host)
+    try {
+      // Partial settlement: fast `tasks` provider arrives while `projects` is still loading.
+      rows.value = rowsOf([['execute', 'tasks', 'مهمة عادية', 'normal']])
+      settled.value = true
+      await Vue.nextTick()
+      expect(replace).not.toHaveBeenCalled()
+      expect(route.query.source).toBe('projects')
+
+      // All providers settle and `projects` genuinely has no rows -> falls back cleanly to `all`.
+      pending.value = false
+      await Vue.nextTick()
+      expect(replace).toHaveBeenCalledWith({ path: '/work', query: {} })
+      expect(route.query.source).toBeUndefined()
+    } finally {
+      app.unmount()
+    }
   })
 })
