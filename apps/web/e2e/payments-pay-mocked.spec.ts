@@ -60,7 +60,7 @@ test.describe('the pay page', () => {
     await expect(page.getByTestId('pay-due-date')).toContainText('31 أكتوبر 2026')
     await expect(page.getByTestId('pay-total')).toHaveCount(0)
     await expect(option(page, /بطاقة بنكية/)).toBeChecked()
-    await expect(option(page, /مدى/)).not.toBeChecked()
+    await expect(option(page, /^مدى/)).not.toBeChecked()
     await expect(page.getByTestId('pay-options')).not.toContainText('paymob')
     await expect(page.getByTestId('pay-options')).toContainText('بطاقة مدى البنكية')
     await expect(payButton(page)).toBeEnabled()
@@ -102,8 +102,8 @@ test.describe('the pay page', () => {
   test('a post redirect: stores the return cookie first, then submits the fields as a form', async ({ page }) => {
     const seen = await captureGateway(page)
     await openPayable(page)
-    await option(page, /مدى/).click()
-    await expect(option(page, /مدى/)).toBeChecked()
+    await option(page, /^مدى/).click()
+    await expect(option(page, /^مدى/)).toBeChecked()
     await payButton(page).click()
     await expect.poll(() => seen.length).toBe(1)
     expect(seen[0]).toMatchObject({ url: 'https://gateway.example/checkout', method: 'POST', cookie: 'invoice.2.tok-2 /payment' })
@@ -116,7 +116,7 @@ test.describe('the pay page', () => {
     const bodies: unknown[] = []
     page.on('request', request => { if (request.method() === 'POST' && request.url().includes('/transactions')) bodies.push(request.postDataJSON()) })
     await openPayable(page)
-    await option(page, /مدى/).click()
+    await option(page, /^مدى/).click()
     await payButton(page).click()
     await expect.poll(() => bodies.length).toBe(1)
     expect(bodies).toEqual([{ access_token: 'tok-2', provider_id: 7, payment_method_id: 12 }])

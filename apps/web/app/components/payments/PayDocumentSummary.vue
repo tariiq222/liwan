@@ -70,17 +70,16 @@ function printReceipt() {
         <bdi dir="ltr" class="tabular-nums">{{ payable.company_registry }}</bdi>
       </SharedPropertyRow>
       <SharedPropertyRow :label="t(`payments.pay.${kind}.number`)" data-testid="pay-number"><bdi dir="ltr" class="tabular-nums">{{ payable.number }}</bdi></SharedPropertyRow>
-      <SharedPropertyRow :label="t(`payments.pay.${kind}.deadline`)" :value="kind === 'order' && deadline ? undefined : deadline" :data-testid="kind === 'order' ? 'pay-expires-at' : 'pay-due-date'">
-        <template v-if="kind === 'order' && deadline">
-          <span class="grid justify-items-end gap-0.5 text-end">
-            <span>{{ deadline }}</span>
-            <span class="text-xs text-muted">{{ t('payments.pay.order.timezoneNote', { tz: timeZone }) }}</span>
-            <span v-if="remainingMinutes !== null" class="text-xs font-medium text-warning" data-testid="pay-order-remaining">
-              {{ remainingMinutes === 0 ? t('payments.pay.order.lessThanMinute') : t('payments.pay.order.remainingMinutes', { count: remainingMinutes }, remainingMinutes) }}
-            </span>
+      <SharedPropertyRow v-if="kind === 'order' && deadline" :label="t('payments.pay.order.deadline')" data-testid="pay-expires-at">
+        <span class="grid justify-items-end gap-0.5 text-end">
+          <span>{{ deadline }}</span>
+          <span class="text-xs text-muted">{{ t('payments.pay.order.timezoneNote', { tz: timeZone }) }}</span>
+          <span v-if="remainingMinutes !== null" class="text-xs font-medium text-warning" data-testid="pay-order-remaining">
+            {{ remainingMinutes === 0 ? t('payments.pay.order.lessThanMinute') : t('payments.pay.order.remainingMinutes', { count: remainingMinutes }, remainingMinutes) }}
           </span>
-        </template>
+        </span>
       </SharedPropertyRow>
+      <SharedPropertyRow v-else :label="t(`payments.pay.${kind}.deadline`)" :value="deadline" :data-testid="kind === 'order' ? 'pay-expires-at' : 'pay-due-date'" />
       <SharedPropertyRow v-if="taxed" :label="t('payments.pay.untaxed')" data-testid="pay-untaxed">
         <bdi dir="ltr" class="tabular-nums">{{ formatPayAmount(payable.amount_untaxed, payable.currency) }} {{ payable.currency }}</bdi>
       </SharedPropertyRow>

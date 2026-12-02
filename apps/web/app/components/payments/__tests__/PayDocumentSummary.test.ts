@@ -4,12 +4,12 @@ import { renderToString } from 'vue/server-renderer'
 import ts from 'typescript'
 import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
-import type { PayableInvoice } from '@liwan/contracts'
+import type { PayableInvoice, PayableOrder, PayDocumentKind } from '@liwan/contracts'
 import * as pay from '../../../composables/paymentPay'
 import { vueBindings } from '../../../../tests/vueBindings'
 
 // The summary component compiled with its template and rendered on the server, with the shared pieces stubbed to plain rows.
-async function render(payable: PayableInvoice) {
+async function render(payable: PayableInvoice | PayableOrder, kind: PayDocumentKind = 'invoice') {
   const filename = new URL('../PayDocumentSummary.vue', import.meta.url).pathname
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'PayDocumentSummary', inlineTemplate: true }).content
     .replace(/^import\s*\{([^}]*)\}\s*from\s*['"]vue['"];?\s*$/gm, (_, names: string) => `const {${names.replace(/ as /g, ': ')}} = Vue`)
@@ -17,8 +17,18 @@ async function render(payable: PayableInvoice) {
   const base = { Vue, ...vueBindings, useHydrated: () => Vue.ref(true), useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('en') }), ...pay }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
   const component = new Function(...Object.keys(base), code)(...Object.values(base))
-  const row = Vue.defineComponent({ props: { label: { type: String, default: '' }, value: { type: String, default: null } }, setup: (props, { slots, attrs }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'] }, [props.label, props.value, slots.default?.()]) })
-  const app = Vue.createSSRApp(component, { kind: 'invoice', payable })
+  // Mirrors PropertyRow.vue: empty fallback renders only when no default slot is provided and value is null/empty.
+  const row = Vue.defineComponent({
+    props: { label: { type: String, default: '' }, value: { type: [String, Number], default: null } },
+    setup: (props, { slots, attrs }) => () => {
+      const empty = !slots.default && (props.value === null || props.value === undefined || String(props.value).trim() === '')
+      return Vue.h('div', { 'data-testid': attrs['data-testid'] }, [
+        props.label,
+        slots.default ? slots.default() : (empty ? 'states.noValue' : props.value),
+      ])
+    },
+  })
+  const app = Vue.createSSRApp(component, { kind, payable })
   app.component('SharedSubCard', Vue.defineComponent({ inheritAttrs: true, setup: (_, { slots }) => () => Vue.h('div', slots.default?.()) }))
     .component('SharedPropertyRow', row)
     .component('UButton', Vue.defineComponent({ props: ['label'], setup: (props, { attrs }) => () => Vue.h('button', attrs, props.label) }))
@@ -134,5 +144,14 @@ describe('PayDocumentSummary', () => {
     expect(html).toContain('1010123456')
     expect(html).toContain('tel:+966500000000')
     expect(html).toContain('mailto:billing@liwan.sa')
+  })
+
+  it('leaves SharedPropertyRow slot-free when due_date or expires_at is null so the empty-value fallback renders', async () => {
+    const invoiceHtml = await render({ ...invoice, due_date: null })
+    expect(invoiceHtml).toMatch(/data-testid="pay-due-date"[^>]*>payments\.pay\.invoice\.deadlinestates\.noValue</)
+
+    const { due_date: _dueDate, ...base } = invoice
+    const orderHtml = await render({ ...base, number: 'S00021', expires_at: null }, 'order')
+    expect(orderHtml).toMatch(/data-testid="pay-expires-at"[^>]*>payments\.pay\.order\.deadlinestates\.noValue</)
   })
 })
