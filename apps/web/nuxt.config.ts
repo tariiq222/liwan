@@ -140,6 +140,8 @@ export default defineNuxtConfig({
     '/quote/**': { headers: { 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' } },
     // The booking page carries a booking's access token in its address: the same rule.
     '/book/**': { headers: { 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' } },
+    // The support page carries a ticket's access token in its address: the same rule.
+    '/support/**': { headers: { 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' } },
     // The invitation and password-reset pages carry a one-time token in their address: the same rule.
     '/join': { headers: { 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' } },
     '/reset-password': { headers: { 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' } },

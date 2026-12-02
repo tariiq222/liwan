@@ -273,7 +273,11 @@ export type HelpdeskReport = z.infer<typeof HelpdeskReportSchema>
 // ---------------------------------------------------------------- the customer's page
 
 export const HelpdeskPortalMessageSchema = z.object({
-  id: z.number().int().positive(), body: z.string(), author: z.string(), created_at: z.string(),
+  id: z.number().int().positive(),
+  body: z.string(),
+  author: z.string(),
+  created_at: z.string(),
+  from_customer: z.boolean(),
 }).strict()
 
 export const HelpdeskPortalTicketSchema = z.object({
@@ -284,9 +288,15 @@ export const HelpdeskPortalTicketSchema = z.object({
   priority: z.string(),
   created_at: z.string(),
   closed_at: z.string().nullable(),
-  company: z.object({ name: z.string(), logo: z.boolean() }).strict(),
+  company: z.object({
+    name: z.string(),
+    logo: z.boolean(),
+    phone: z.string().nullable(),
+    email: z.string().nullable(),
+  }).strict(),
   messages: z.array(HelpdeskPortalMessageSchema),
   actions: z.object({ reply: z.boolean(), close: z.boolean() }).strict(),
 }).strict()
 
+export type HelpdeskPortalMessage = z.infer<typeof HelpdeskPortalMessageSchema>
 export type HelpdeskPortalTicket = z.infer<typeof HelpdeskPortalTicketSchema>

@@ -134,6 +134,20 @@ class TestGatewayCallbacks(LiwanPayerCase):
         self.env.invalidate_all()
         self.assertEqual(self.tx.state, 'done')
 
+    @mute_logger('odoo.addons.payment_paymob.controllers.main')
+    def test_a_declined_return_marks_last_attempt_failed_and_keeps_document_payable(self):
+        payload = self.payload()
+        payload['obj']['success'] = False
+        payload['obj']['data']['message'] = 'Declined'
+        normalized = PaymobController._normalize_response(payload['obj'], None)
+        query = {**normalized, 'hmac': self.signature(payload)}
+        response = self.url_open(f'{HOOK % "return"}?' + '&'.join(f'{key}={value}' for key, value in query.items()))
+        self.assertEqual(response.status_code, 204)
+        self.env.invalidate_all()
+        self.assertEqual(self.tx.state, 'error')
+        summary = self.api('GET', self.summary_url()).json()
+        self.assertEqual((summary['status'], summary['last_attempt_failed'], summary['receipt']), ('payable', True, None))
+
     @mute_logger('odoo.addons.liwan_payments.controllers.hooks', 'odoo.http')
     def test_a_body_that_is_not_a_json_object_is_refused_before_stock_reads_it(self):
         for body in ('not json', '[1, 2]', '"text"'):

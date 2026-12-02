@@ -11,6 +11,8 @@ import {
   payDeadline,
   payKindOf,
   payLinkOf,
+  paymentMethodPresentation,
+  paymentOrderRemainingMinutes,
   payReturnCookie,
   payStatusView,
   pollDelay,
@@ -159,6 +161,33 @@ describe('the status page window', () => {
     expect(payStatusView('payable', true)).toBe('confirming')
     expect(payStatusView('payable', false)).toBe('notPaid')
   })
+
+  it('stops immediately when the last attempt already failed, and marks the view notPaid', () => {
+    expect(pollDelay('payable', true, true)).toBe(false)
+    expect(payStatusView('payable', true, true)).toBe('notPaid')
+    // A later processing payment still polls even if an earlier attempt had failed.
+    expect(pollDelay('processing', true, true)).toBe(PAY_POLL_INTERVAL_MS)
+  })
+})
+
+describe('paymentMethodPresentation', () => {
+  it('maps known payment method codes to localized names, hints and icons without exposing gateway names', () => {
+    expect(paymentMethodPresentation('mada')).toEqual({ labelKey: 'payments.pay.methodNames.mada', hintKey: 'payments.pay.methodHints.mada', icon: 'i-lucide-credit-card' })
+    expect(paymentMethodPresentation('apple_pay')).toEqual({ labelKey: 'payments.pay.methodNames.apple_pay', hintKey: 'payments.pay.methodHints.apple_pay', icon: 'i-lucide-smartphone' })
+    expect(paymentMethodPresentation('custom_wallet')).toEqual({ labelKey: null, hintKey: null, icon: 'i-lucide-credit-card' })
+  })
+})
+
+describe('paymentOrderRemainingMinutes', () => {
+  it('returns remaining minutes within the 1-hour cap, 0 under a minute, and null when past or beyond 1 hour', () => {
+    const now = Date.parse('2026-10-31T10:00:00Z')
+    expect(paymentOrderRemainingMinutes('2026-10-31T10:00:45Z', now)).toBe(0)
+    expect(paymentOrderRemainingMinutes('2026-10-31T10:45:00Z', now)).toBe(45)
+    expect(paymentOrderRemainingMinutes('2026-10-31T11:00:00Z', now)).toBe(60)
+    expect(paymentOrderRemainingMinutes('2026-10-31T12:00:00Z', now)).toBeNull()
+    expect(paymentOrderRemainingMinutes('2026-10-31T09:55:00Z', now)).toBeNull()
+    expect(paymentOrderRemainingMinutes(null, now)).toBeNull()
+  })
 })
 
 describe('formatPayAmount', () => {
@@ -197,7 +226,11 @@ describe('formatPayDateTime', () => {
 })
 
 describe('payDeadline', () => {
-  const shared = { id: 2, merchant: 'M', number: 'N/1', currency: 'SAR', amount_untaxed: 8.7, amount_tax: 1.3, amount_total: 10, tax_applies: true, amount_due: 10, status: 'payable' as const, options: [] }
+  const shared = {
+    id: 2, merchant: 'M', company_contact: { phone: null, email: null }, company_vat: null, company_registry: null,
+    number: 'N/1', currency: 'SAR', amount_untaxed: 8.7, amount_tax: 1.3, amount_total: 10, tax_applies: true, amount_due: 10, amount_paid: 0,
+    status: 'payable' as const, options: [], receipt: null, last_attempt_failed: false,
+  }
   const invoice: PayableInvoice = { ...shared, due_date: '2026-10-31' }
   const order: PayableOrder = { ...shared, expires_at: '2026-10-31T12:30:00Z' }
 

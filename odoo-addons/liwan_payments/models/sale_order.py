@@ -56,6 +56,13 @@ class SaleOrder(models.Model):
         self.ensure_one()
         return max(self.currency_id.round(self._get_prepayment_required_amount() - self.amount_paid), 0.0)
 
+    def _liwan_amount_paid(self):
+        """What has been settled on this order across all payments so far: authorized and done payments, less done refunds."""
+        self.ensure_one()
+        payments = self.transaction_ids.filtered(lambda tx: tx.state in ('authorized', 'done') and tx.operation != 'refund')
+        refunds = payments.child_transaction_ids.filtered(lambda tx: tx.state == 'done' and tx.operation == 'refund')
+        return max(self.currency_id.round(sum(payments.mapped('amount')) + sum(refunds.mapped('amount'))), 0.0)
+
     def _liwan_pay_link(self):
         """The ``payment.transaction`` values that link a payment to this order."""
         return {'sale_order_ids': [Command.set(self.ids)]}

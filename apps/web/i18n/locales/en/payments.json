@@ -66,9 +66,32 @@
     "pay": {
       "statusTitle": "Payment status",
       "amountDue": "Amount due",
+      "amountPaid": "Amount paid",
       "merchant": "Issued by",
+      "vatNumber": "VAT number",
+      "registryNumber": "Commercial registration",
+      "contactTitle": "Contact the issuer",
       "chooseMethod": "Choose how to pay",
+      "selectedMethod": "Payment method",
+      "methodNames": {
+        "mada": "mada",
+        "apple_pay": "Apple Pay",
+        "card": "Bank card",
+        "visa": "Visa",
+        "mastercard": "Mastercard",
+        "stc_pay": "STC Pay",
+        "tabby": "Tabby",
+        "tamara": "Tamara"
+      },
+      "methodHints": {
+        "mada": "mada debit card",
+        "apple_pay": "Express checkout with Apple Pay",
+        "card": "mada or credit card",
+        "wallet": "Digital wallet",
+        "installments": "Pay in installments"
+      },
       "submit": "Pay now",
+      "submitAmount": "Pay {amount}",
       "redirecting": "Taking you to the payment page…",
       "secure": "You will go to the gateway's secure payment page to complete the payment.",
       "retry": "Try again",
@@ -119,6 +142,9 @@
         "title": "Pay order",
         "number": "Order number",
         "deadline": "Pay by",
+        "timezoneNote": "{tz} time",
+        "lessThanMinute": "Less than a minute left",
+        "remainingMinutes": "{count} minute left | {count} minutes left",
         "total": "Order total",
         "states": {
           "paid": {
@@ -176,10 +202,19 @@
       "backToPay": "Back to the payment page",
       "tryAgain": "Try paying again"
     },
+    "receipt": {
+      "title": "Payment receipt",
+      "reference": "Transaction reference",
+      "paidAt": "Paid on",
+      "method": "Payment method",
+      "amount": "Amount paid",
+      "lastAmount": "Last payment amount",
+      "print": "Print receipt"
+    },
     "returned": {
-      "title": "Payment result received",
-      "alertTitle": "You can close this page",
-      "body": "To see the payment status, open the payment link you received again."
+      "title": "Returned from payment gateway",
+      "alertTitle": "Payment status cannot be confirmed in this browser",
+      "body": "We could not match this page to your original payment link, so we cannot confirm whether the payment succeeded here. To check the payment status, reopen the original payment link you received."
     },
     "link": {
       "action": "Payment link",

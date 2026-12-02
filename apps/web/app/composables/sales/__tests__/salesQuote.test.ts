@@ -4,8 +4,8 @@ import { ApiError } from '../../useApi'
 import { decodedBytes, isInvalidQuoteLink, pngBase64, quoteAnswerErrorKey, quoteChanged, quoteLinkOf, quoteNeedsSignature, quotePath, quotePaymentShown, quotePdfHref, quoteView, signatureFits } from '../salesQuote'
 
 const QUOTE: SalesPublicQuotation = {
-  id: 7, number: 'S00007', state: 'sent', expired: false, company_name: 'Liwan', customer_name: 'Acme', date: '2026-11-14T08:00:00Z', validity_date: '2026-12-14', terms: '',
-  currency: { id: 2, name: 'SAR', symbol: 'ر.س' }, amount_untaxed: 0, amount_tax: 0, amount_total: 0, lines: [],
+  id: 7, number: 'S00007', state: 'sent', expired: false, company_name: 'Liwan', company_contact: { phone: null, email: null }, company_vat: null, company_registry: null, customer_name: 'Acme', date: '2026-11-14T08:00:00Z', validity_date: '2026-12-14', terms: '',
+  currency: { id: 2, name: 'SAR', symbol: 'ر.س' }, amount_untaxed: 0, amount_tax: 0, amount_total: 0, tax_applies: true, lines: [],
   answer_mode: 'accept', signature_methods: 'draw_or_type', answer: null, answered_at: null, signed_by: null, can_accept: true, can_decline: true,
 }
 

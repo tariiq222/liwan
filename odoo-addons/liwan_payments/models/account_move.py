@@ -45,6 +45,16 @@ class AccountMove(models.Model):
         self.ensure_one()
         return self.amount_residual
 
+    def _liwan_amount_paid(self):
+        """What has been settled on this posted invoice so far (0 on an unposted or cancelled invoice)."""
+        self.ensure_one()
+        if self.state != 'posted':
+            return 0.0
+        settled = max(self.currency_id.round(self.amount_total - self.amount_residual), 0.0)
+        if self.payment_state in PAID_STATES and self.currency_id.is_zero(settled) and not self.currency_id.is_zero(self.amount_total):
+            return max(self.currency_id.round(self.amount_total), 0.0)
+        return settled
+
     def _liwan_pay_link(self):
         """The ``payment.transaction`` values that link a payment to this invoice."""
         return {'invoice_ids': [Command.set(self.ids)]}

@@ -1,7 +1,7 @@
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { SalesOrderInvoiceBodySchema, SalesOrderListSchema, SalesOrderRefundBodySchema, SalesOrderSchema, type SalesOrder, type SalesOrderCreate, type SalesOrderInvoiceBody, type SalesOrderPatch, type SalesOrderRefundBody } from '@liwan/contracts'
+import { SalesOrderInvoiceBodySchema, SalesOrderListSchema, SalesOrderRefundBodySchema, SalesOrderSchema, SalesOrderShareLinkSchema, type SalesOrder, type SalesOrderCreate, type SalesOrderInvoiceBody, type SalesOrderPatch, type SalesOrderRefundBody } from '@liwan/contracts'
 import { createInvoiceAttempts } from '../../utils/salesInvoicing'
 import { salesKeys } from './salesKeys'
 import { salesApiQuery, type SalesListState } from './salesListParams'
@@ -80,6 +80,26 @@ export const useDuplicateSalesOrder = () => useSalesWrite<number>(
   (api, id) => api(`/api/v1/sales/orders/${id}/duplicate`, { method: 'POST', schema: SalesOrderSchema }),
   id => id,
 )
+
+/**
+ * Generates or fetches the customer's public quotation path (`/quote/<id>?access_token=...`) without sending email.
+ * Sharing a draft transitions it to `sent` on the server, so the record and lists invalidate on completion.
+ */
+export function useShareSalesOrderLink() {
+  const { $api } = useApi()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) =>
+      $api(`/api/v1/sales/orders/${id}/share-link`, { method: 'POST', body: {}, schema: SalesOrderShareLinkSchema }),
+    onSuccess: async (_link, id) => {
+      await qc.invalidateQueries({ queryKey: salesKeys.detail(id) })
+      await qc.invalidateQueries({ queryKey: salesKeys.all, predicate: query => query.queryKey[1] === 'list' })
+    },
+    onError: async (_failure, id) => {
+      await qc.invalidateQueries({ queryKey: salesKeys.detail(id) })
+    },
+  })
+}
 
 /**
  * Makes a draft customer invoice of a confirmed staff order (`sales.orders.confirm` and `finance.invoices.manage`): the whole

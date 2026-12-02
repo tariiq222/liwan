@@ -21,10 +21,45 @@ def dump_payable_order(order, status, options):
     return {**_dump_document(order, status, options), 'expires_at': iso(order.liwan_payment_deadline)}
 
 
+def _dump_receipt(document, status):
+    """The latest settled payment receipt of a paid document, or None when unpaid or settled outside online payments."""
+    if status != 'paid':
+        return None
+    done = document.transaction_ids.filtered(lambda tx: tx.state == 'done' and tx.operation != 'refund')
+    if not done:
+        return None
+    tx = done.sorted(lambda item: (item.last_state_change or item.create_date, item.id), reverse=True)[:1]
+    return {
+        'reference': tx.reference,
+        'paid_at': iso(tx.last_state_change),
+        'method': tx.payment_method_id.code or None,
+        'method_name': tx.payment_method_id.name or None,
+        'amount': tx.amount,
+    }
+
+
+def _last_attempt_failed(document, status):
+    """Whether the latest payment attempt of a still-payable document ended in ``cancel`` or ``error``."""
+    if status != 'payable':
+        return False
+    attempts = document.transaction_ids.filtered(lambda tx: tx.operation != 'refund')
+    if not attempts:
+        return False
+    latest = attempts.sorted(lambda tx: (tx.create_date, tx.id), reverse=True)[:1]
+    return latest.state in ('cancel', 'error')
+
+
 def _dump_document(document, status, options):
+    company = document.company_id
     return {
         'id': document.id,
-        'merchant': document.company_id.name,
+        'merchant': company.name,
+        'company_contact': {
+            'phone': company.phone or None,
+            'email': company.email or None,
+        },
+        'company_vat': company.vat or None,
+        'company_registry': company.company_registry or None,
         'number': document.name,
         'currency': document.currency_id.name,
         # What the document was issued with: an establishment that is not registered for VAT issues untaxed ones, and
@@ -36,10 +71,14 @@ def _dump_document(document, status, options):
         # Whether the page shows its tax rows: a registered establishment's zero-rated document still does, and a
         # document issued with tax before the establishment deregistered keeps them. Only an untaxed document of an
         # unregistered establishment shows none.
-        'tax_applies': document.company_id._liwan_vat_registered() or not document.currency_id.is_zero(document.amount_tax),
+        'tax_applies': company._liwan_vat_registered() or not document.currency_id.is_zero(document.amount_tax),
         # A document nobody can pay (cancelled, expired) owes nothing; the payer is told so, not shown a stale amount.
         'amount_due': 0.0 if status == 'not_payable' else document._liwan_pay_amount(),
+        # Total settled across all payments on this document (invoice total less residual, or order's net settled payments).
+        'amount_paid': document._liwan_amount_paid(),
         'status': status,
+        'receipt': _dump_receipt(document, status),
+        'last_attempt_failed': _last_attempt_failed(document, status),
         'options': [
             {
                 'provider_id': provider.id,

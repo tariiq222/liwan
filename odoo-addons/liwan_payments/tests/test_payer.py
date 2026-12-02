@@ -1,10 +1,15 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo import Command
 from odoo.tests import tagged
 
 from .common import LiwanPayerCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 
-INVOICE_KEYS = {'id', 'merchant', 'number', 'due_date', 'currency', 'amount_untaxed', 'amount_tax', 'amount_total', 'tax_applies', 'amount_due', 'status', 'options'}
+INVOICE_KEYS = {
+    'id', 'merchant', 'company_contact', 'company_vat', 'company_registry', 'number', 'due_date',
+    'currency', 'amount_untaxed', 'amount_tax', 'amount_total', 'tax_applies', 'amount_due', 'amount_paid',
+    'status', 'receipt', 'last_attempt_failed', 'options',
+}
 OPTION_KEYS = {'provider_id', 'provider', 'method_id', 'method', 'method_name'}
 CHECKOUT = 'https://ksa.paymob.com/unifiedcheckout/'
 
@@ -130,15 +135,70 @@ class TestPayer(LiwanPayerCase):
         self.invoice.button_draft()
         self.invoice.button_cancel()
         summary = self.api('GET', self.summary_url()).json()
-        self.assertEqual((summary['status'], summary['options'], summary['amount_due']), ('not_payable', [], 0.0))
+        self.assertEqual((summary['status'], summary['options'], summary['amount_due'], summary['amount_paid']), ('not_payable', [], 0.0, 0.0))
         self.assertEqual(summary['amount_total'], before['amount_total'])
 
     def test_a_paid_invoice_is_not_payable_again(self):
         self.invoice.payment_state = 'paid'
         summary = self.api('GET', self.summary_url()).json()
-        self.assertEqual((summary['status'], summary['options']), ('paid', []))
+        self.assertEqual(
+            (summary['status'], summary['options'], summary['amount_paid'], summary['receipt'], summary['last_attempt_failed']),
+            ('paid', [], 115.0, None, False),
+        )
         refused = self.start()
         self.assertEqual((refused.status_code, refused.json()['code']), (409, 'not_payable'))
+
+    def test_company_identity_receipt_and_last_attempt_failed(self):
+        self.env.company.write({'phone': '+966114445555', 'email': 'billing@liwan.test', 'vat': '300000000000003', 'company_registry': '1010999999'})
+        initial = self.api('GET', self.summary_url()).json()
+        self.assertEqual(initial['company_contact'], {'phone': '+966114445555', 'email': 'billing@liwan.test'})
+        self.assertEqual((initial['company_vat'], initial['company_registry']), ('300000000000003', '1010999999'))
+        self.assertEqual(initial['amount_paid'], 0.0)
+        self.assertIsNone(initial['receipt'])
+        self.assertFalse(initial['last_attempt_failed'])
+        # A declined attempt sets last_attempt_failed and does not block a fresh retry.
+        failed = self.paymob_transaction(115.0, invoice_ids=[Command.set(self.invoice.ids)])
+        failed._set_error('Declined')
+        after_fail = self.api('GET', self.summary_url()).json()
+        self.assertEqual((after_fail['status'], after_fail['last_attempt_failed'], after_fail['receipt']), ('payable', True, None))
+        # Starting a fresh checkout clears last_attempt_failed while the new attempt is open.
+        self.stub_checkout()
+        self.assertEqual(self.start().status_code, 200)
+        while_open = self.api('GET', self.summary_url()).json()
+        self.assertEqual((while_open['status'], while_open['last_attempt_failed']), ('payable', False))
+        # Settling the attempt returns the receipt and clears last_attempt_failed.
+        retry = (self.invoice.transaction_ids - failed)[:1]
+        retry._set_done()
+        retry._post_process()
+        paid = self.api('GET', self.summary_url()).json()
+        self.assertEqual((paid['status'], paid['amount_paid'], paid['last_attempt_failed']), ('paid', 115.0, False))
+        self.assertEqual(
+            (paid['receipt']['reference'], paid['receipt']['method'], paid['receipt']['method_name'], paid['receipt']['amount']),
+            (retry.reference, self.card.code, retry.payment_method_id.name, 115.0),
+        )
+        self.assertTrue(paid['receipt']['paid_at'].endswith('Z'))
+
+    def test_multi_transaction_invoice_reports_full_amount_paid_and_stable_method_code(self):
+        invoice = self.customer_invoice(amount=1000.0)
+        invoice._portal_ensure_token()
+        self.card.sudo().write({'name': 'بطاقة ائتمانية'})
+        first = self.paymob_transaction(400.0, invoice_ids=[Command.set(invoice.ids)])
+        first._set_done()
+        first._post_process()
+        partial = self.api('GET', self.summary_url(invoice)).json()
+        self.assertEqual(
+            (partial['status'], partial['amount_due'], partial['amount_paid'], partial['receipt']),
+            ('payable', 600.0, 400.0, None),
+        )
+        second = self.paymob_transaction(600.0, invoice_ids=[Command.set(invoice.ids)])
+        second._set_done()
+        second._post_process()
+        settled = self.api('GET', self.summary_url(invoice)).json()
+        self.assertEqual((settled['status'], settled['amount_due'], settled['amount_paid']), ('paid', 0.0, 1000.0))
+        self.assertEqual(
+            (settled['receipt']['reference'], settled['receipt']['method'], settled['receipt']['method_name'], settled['receipt']['amount']),
+            (second.reference, 'card', 'بطاقة ائتمانية', 600.0),
+        )
 
     def test_a_gateway_in_test_mode_is_never_offered_to_a_customer(self):
         self.paymob.sudo().write({'state': 'test', 'is_published': False})

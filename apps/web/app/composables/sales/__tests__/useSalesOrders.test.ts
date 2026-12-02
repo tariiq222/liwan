@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { SalesOrderListSchema, SalesOrderSchema, SalesSettingsSchema } from '@liwan/contracts'
+import { SalesOrderListSchema, SalesOrderSchema, SalesOrderShareLinkSchema, SalesSettingsSchema } from '@liwan/contracts'
 
 // vue-query is replaced by the options each composable hands it, so the request each one sends can be read and run.
 const setQueryData = vi.fn()
@@ -12,7 +12,7 @@ vi.mock('@tanstack/vue-query', () => ({
 }))
 
 const $api = vi.fn()
-const { useSalesOrders, useSalesOrder, useCreateSalesOrder, useUpdateSalesOrder, useSalesTransition, useAssignSalesOrder, useDuplicateSalesOrder, useRefundSalesOrder } = await import('../useSalesOrders')
+const { useSalesOrders, useSalesOrder, useCreateSalesOrder, useUpdateSalesOrder, useSalesTransition, useAssignSalesOrder, useDuplicateSalesOrder, useRefundSalesOrder, useShareSalesOrderLink } = await import('../useSalesOrders')
 const { useSalesSettings, useSaveSalesSettings } = await import('../useSalesSettings')
 
 type Options = { queryFn: () => Promise<unknown>; queryKey: { value: readonly unknown[] } | readonly unknown[]; enabled?: { value: boolean }; mutationFn: (args: unknown) => Promise<unknown>; onSuccess: (saved: { id: number }) => Promise<void>; onError: (failure: unknown, args: unknown) => Promise<void> }
@@ -61,6 +61,17 @@ describe('sales writes', () => {
     expect($api).toHaveBeenLastCalledWith('/api/v1/sales/orders/7/refunds', { method: 'POST', body: { amount: 38, reference: 'RF-1' }, schema: SalesOrderSchema })
     await as(useDuplicateSalesOrder()).mutationFn(7)
     expect($api).toHaveBeenLastCalledWith('/api/v1/sales/orders/7/duplicate', { method: 'POST', schema: SalesOrderSchema })
+    await as(useShareSalesOrderLink()).mutationFn(7)
+    expect($api).toHaveBeenLastCalledWith('/api/v1/sales/orders/7/share-link', { method: 'POST', body: {}, schema: SalesOrderShareLinkSchema })
+  })
+
+  it('invalidates the order and lists after minting a share link (which can move a draft to sent)', async () => {
+    const share = useShareSalesOrderLink() as unknown as { onSuccess: (_saved: unknown, id: number) => Promise<void> }
+    await share.onSuccess({ path: '/quote/7?access_token=tok-7' }, 7)
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['sales', 'order', 7] })
+    const { predicate } = invalidateQueries.mock.calls[1]![0] as { predicate: (query: { queryKey: readonly unknown[] }) => boolean }
+    expect(predicate({ queryKey: ['sales', 'list', {}] })).toBe(true)
+    expect(predicate({ queryKey: ['sales', 'order', 7] })).toBe(false)
   })
 
   it('checks a refund against the contract before it is sent', async () => {

@@ -7582,6 +7582,28 @@
             },
             "type": "array"
           },
+          "company_contact": {
+            "additionalProperties": false,
+            "properties": {
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "phone": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "phone",
+              "email"
+            ],
+            "type": "object"
+          },
           "company_name": {
             "type": "string"
           },
@@ -7607,6 +7629,12 @@
             "type": "string"
           },
           "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reference": {
             "type": [
               "string",
               "null"
@@ -7669,16 +7697,29 @@
               }
             ]
           },
+          "timezone": {
+            "minLength": 1,
+            "type": "string"
+          },
           "type_name": {
             "type": "string"
+          },
+          "videocall_location": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "id",
+          "reference",
           "state",
           "type_name",
           "duration_minutes",
           "location",
+          "videocall_location",
+          "timezone",
           "start",
           "stop",
           "is_modifiable",
@@ -7686,6 +7727,7 @@
           "last_bookable_date",
           "awaits_confirmation",
           "company_name",
+          "company_contact",
           "cancel_reason_required",
           "cancel_reasons",
           "requester"
@@ -7728,6 +7770,29 @@
         },
         "required": [
           "access_token"
+        ],
+        "type": "object"
+      },
+      "AppointmentPublicCompanyContactSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "phone",
+          "email"
         ],
         "type": "object"
       },
@@ -39666,6 +39731,9 @@
           "created_at": {
             "type": "string"
           },
+          "from_customer": {
+            "type": "boolean"
+          },
           "id": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -39676,7 +39744,8 @@
           "id",
           "body",
           "author",
-          "created_at"
+          "created_at",
+          "from_customer"
         ],
         "type": "object"
       },
@@ -39709,16 +39778,30 @@
           "company": {
             "additionalProperties": false,
             "properties": {
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "logo": {
                 "type": "boolean"
               },
               "name": {
                 "type": "string"
+              },
+              "phone": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
               "name",
-              "logo"
+              "logo",
+              "phone",
+              "email"
             ],
             "type": "object"
           },
@@ -39741,6 +39824,9 @@
                 "created_at": {
                   "type": "string"
                 },
+                "from_customer": {
+                  "type": "boolean"
+                },
                 "id": {
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991,
@@ -39751,7 +39837,8 @@
                 "id",
                 "body",
                 "author",
-                "created_at"
+                "created_at",
+                "from_customer"
               ],
               "type": "object"
             },
@@ -100010,6 +100097,10 @@
           "amount_due": {
             "type": "number"
           },
+          "amount_paid": {
+            "minimum": 0,
+            "type": "number"
+          },
           "amount_tax": {
             "type": "number"
           },
@@ -100018,6 +100109,40 @@
           },
           "amount_untaxed": {
             "type": "number"
+          },
+          "company_contact": {
+            "additionalProperties": false,
+            "properties": {
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "phone": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "phone",
+              "email"
+            ],
+            "type": "object"
+          },
+          "company_registry": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "company_vat": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "currency": {
             "maxLength": 3,
@@ -100034,6 +100159,9 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
+          },
+          "last_attempt_failed": {
+            "type": "boolean"
           },
           "merchant": {
             "minLength": 1,
@@ -100081,6 +100209,57 @@
             },
             "type": "array"
           },
+          "receipt": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "type": "number"
+                  },
+                  "method": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "method_name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "paid_at": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reference": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "reference",
+                  "paid_at",
+                  "method",
+                  "method_name",
+                  "amount"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "enum": [
               "payable",
@@ -100097,6 +100276,9 @@
         "required": [
           "id",
           "merchant",
+          "company_contact",
+          "company_vat",
+          "company_registry",
           "number",
           "currency",
           "amount_untaxed",
@@ -100104,7 +100286,10 @@
           "amount_total",
           "tax_applies",
           "amount_due",
+          "amount_paid",
           "status",
+          "receipt",
+          "last_attempt_failed",
           "options",
           "due_date"
         ],
@@ -100117,6 +100302,10 @@
           "amount_due": {
             "type": "number"
           },
+          "amount_paid": {
+            "minimum": 0,
+            "type": "number"
+          },
           "amount_tax": {
             "type": "number"
           },
@@ -100125,6 +100314,40 @@
           },
           "amount_untaxed": {
             "type": "number"
+          },
+          "company_contact": {
+            "additionalProperties": false,
+            "properties": {
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "phone": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "phone",
+              "email"
+            ],
+            "type": "object"
+          },
+          "company_registry": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "company_vat": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "currency": {
             "maxLength": 3,
@@ -100148,6 +100371,9 @@
             "maximum": 9007199254740991,
             "type": "integer"
           },
+          "last_attempt_failed": {
+            "type": "boolean"
+          },
           "merchant": {
             "minLength": 1,
             "type": "string"
@@ -100194,6 +100420,57 @@
             },
             "type": "array"
           },
+          "receipt": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "type": "number"
+                  },
+                  "method": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "method_name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "paid_at": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reference": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "reference",
+                  "paid_at",
+                  "method",
+                  "method_name",
+                  "amount"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "enum": [
               "payable",
@@ -100210,6 +100487,9 @@
         "required": [
           "id",
           "merchant",
+          "company_contact",
+          "company_vat",
+          "company_registry",
           "number",
           "currency",
           "amount_untaxed",
@@ -100217,7 +100497,10 @@
           "amount_total",
           "tax_applies",
           "amount_due",
+          "amount_paid",
           "status",
+          "receipt",
+          "last_attempt_failed",
           "options",
           "expires_at"
         ],
@@ -100232,6 +100515,29 @@
           "not_payable"
         ],
         "type": "string"
+      },
+      "PaymentCompanyContactSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "phone",
+          "email"
+        ],
+        "type": "object"
       },
       "PaymentLinkCreateSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -101109,6 +101415,51 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "PaymentReceiptSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "type": "number"
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "method_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reference": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "paid_at",
+          "method",
+          "method_name",
+          "amount"
+        ],
         "type": "object"
       },
       "PaymentRedirectSchema": {
@@ -113773,6 +114124,20 @@
         ],
         "type": "object"
       },
+      "SalesOrderShareLinkSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "pattern": "^\\/quote\\/\\d+\\?access_token=[^&#\\s]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
       "SalesOrderSourceSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -113814,6 +114179,29 @@
           "contracting"
         ],
         "type": "string"
+      },
+      "SalesPublicCompanyContactSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "phone",
+          "email"
+        ],
+        "type": "object"
       },
       "SalesPublicLineSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -113979,8 +114367,42 @@
           "can_decline": {
             "type": "boolean"
           },
+          "company_contact": {
+            "additionalProperties": false,
+            "properties": {
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "phone": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "phone",
+              "email"
+            ],
+            "type": "object"
+          },
           "company_name": {
             "type": "string"
+          },
+          "company_registry": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "company_vat": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "currency": {
             "additionalProperties": false,
@@ -114165,6 +114587,9 @@
             ],
             "type": "string"
           },
+          "tax_applies": {
+            "type": "boolean"
+          },
           "terms": {
             "type": "string"
           },
@@ -114186,6 +114611,9 @@
           "state",
           "expired",
           "company_name",
+          "company_contact",
+          "company_vat",
+          "company_registry",
           "customer_name",
           "date",
           "validity_date",
@@ -114194,6 +114622,7 @@
           "amount_untaxed",
           "amount_tax",
           "amount_total",
+          "tax_applies",
           "lines",
           "answer_mode",
           "signature_methods",
@@ -170258,6 +170687,59 @@
           ],
           "feature_operation": "write",
           "handler": "send_order",
+          "readonly": false,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/sales/orders/{order_id}/share-link": {
+      "post": {
+        "operationId": "liwan_sales.SalesOrdersController.share_link.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "The customer's public quotation path with its access token, ready to copy without mailing.",
+        "tags": [
+          "liwan_sales"
+        ],
+        "x-liwan": {
+          "addon": "liwan_sales",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "sales",
+          "controller": "SalesOrdersController",
+          "feature_keys": [
+            "sales.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "share_link",
           "readonly": false,
           "route_type": "json2"
         }

@@ -235,6 +235,17 @@ class LiwanSalesService(models.AbstractModel):
         return order
 
     @api.model
+    def _liwan_answer_snapshot(self):
+        """The customer-answer settings copied onto a quotation when it is first shared or sent."""
+        settings = self.env['liwan.sales.settings']._liwan_current()
+        return {
+            'liwan_answer_mode': settings.customer_answer,
+            'liwan_acceptance_confirms': settings.acceptance_confirms,
+            'liwan_signature_methods': settings.signature_methods,
+            'require_signature': settings.customer_answer == 'accept_and_sign',
+        }
+
+    @api.model
     def _liwan_send(self, order_id):
         """Send the draft or sent ``order_id`` to its customer, again when it was sent before.
 
@@ -248,20 +259,40 @@ class LiwanSalesService(models.AbstractModel):
         if not self.env['liwan.outbound.mail']._liwan_sender():
             code = 'mail_unavailable'
             raise LiwanAccessRule(code, 'no sender address is configured, the quotation cannot be mailed', status=503)
-        settings = self.env['liwan.sales.settings']._liwan_current()
         order = order.with_context(**QUIET)
-        order.write({
-            **ANSWER_RESET,
-            'liwan_answer_mode': settings.customer_answer,
-            'liwan_acceptance_confirms': settings.acceptance_confirms,
-            'liwan_signature_methods': settings.signature_methods,
-            'require_signature': settings.customer_answer == 'accept_and_sign',
-        })
+        order.write({**ANSWER_RESET, **self._liwan_answer_snapshot()})
         if order.state == 'draft':
             order.action_quotation_sent()
         order._portal_ensure_token()
         self.env['liwan.sales.document']._liwan_queue_mail(order)
         return order
+
+    @api.model
+    def _liwan_share_link(self, order_id):
+        """The customer's public quotation path for ``order_id`` (``/quote/<id>?access_token=<token>``), without mailing.
+
+        404 unreadable, 403 ``forbidden`` not a staff document the caller owns or may assign, 403
+        ``transition_forbidden`` when cancelled, 422 ``quotation_expired`` on an expired draft and 422 ``invalid`` on
+        ``lines`` when a draft has no product line. A draft is moved to ``sent`` with the current answer settings so the
+        public page opens; a sent or confirmed order keeps its existing state, answer and snapshot (a directly confirmed
+        order without a snapshot gets ``none`` so its read-only page opens). No e-mail is queued.
+        """
+        order = self._liwan_order(order_id)
+        self.env['liwan.sales.visibility']._liwan_check_write(order, self.env.user)
+        if order.state == 'cancel':
+            code = 'transition_forbidden'
+            raise LiwanAccessRule(code, 'a cancelled quotation cannot be shared', status=403)
+        order = order.with_context(**QUIET)
+        if order.state == 'draft':
+            if order.is_expired:
+                _invalid_code('quotation_expired', 'the quotation has expired; extend its validity date before sharing')
+            self._liwan_require_product_line(order)
+            order.write({**ANSWER_RESET, **self._liwan_answer_snapshot()})
+            order.action_quotation_sent()
+        elif not order.liwan_answer_mode:
+            order.write(self._liwan_answer_snapshot() if order.state == 'sent' else {'liwan_answer_mode': 'none'})
+        token = order._portal_ensure_token()
+        return f'/quote/{order.id}?access_token={token}'
 
     @api.model
     def _liwan_require_product_line(self, order):
