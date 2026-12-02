@@ -35,7 +35,7 @@ const showTax = computed(() => props.order.tax_applies !== false)
         </div>
       </li>
     </ul>
-    <dl class="mt-3 flex flex-col gap-1 border-t border-default pt-3 text-sm">
+    <dl class="mt-3 flex flex-col gap-1 border-t border-default pt-3 text-sm tabular-nums">
       <div v-if="showTax" class="flex justify-between gap-4" data-testid="sales-untaxed"><dt class="text-muted">{{ t('sales.record.untaxed') }}</dt><dd><bdi dir="ltr" class="tabular-nums">{{ money(props.order.amount_untaxed) }}</bdi></dd></div>
       <div v-if="showTax" class="flex justify-between gap-4" data-testid="sales-tax"><dt class="text-muted">{{ t('sales.record.tax') }}</dt><dd><bdi dir="ltr" class="tabular-nums">{{ money(props.order.amount_tax) }}</bdi></dd></div>
       <div class="flex justify-between gap-4 font-semibold text-highlighted"><dt>{{ t('sales.columns.total') }}</dt><dd data-testid="sales-total"><bdi dir="ltr" class="tabular-nums">{{ money(props.order.amount_total) }}</bdi></dd></div>

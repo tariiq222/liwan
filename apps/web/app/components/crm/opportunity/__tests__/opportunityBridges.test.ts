@@ -3,7 +3,16 @@ import { describe, expect, it } from 'vitest'
 import * as Vue from 'vue'
 import { renderShared } from '@liwan/ui/test/helpers/renderShared'
 
-const link = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h('a', { href: attrs.to }, slots.default?.()) })
+const link = Vue.defineComponent({
+  inheritAttrs: false,
+  setup: (_, { attrs, slots }) => () => {
+    const to = attrs.to as string | { path?: string; query?: Record<string, string> }
+    const href = typeof to === 'string'
+      ? to
+      : `${to.path ?? ''}${to.query ? `?${new URLSearchParams(to.query).toString()}` : ''}`
+    return Vue.h('a', { href }, slots.default?.())
+  },
+})
 const badge = Vue.defineComponent({ inheritAttrs: false, props: ['label'], setup: props => () => Vue.h('span', { 'data-badge': props.label }) })
 const section = Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('section', [slots.actions?.(), slots.default?.()]) })
 const state = Vue.defineComponent({ props: ['empty', 'emptyText'], setup: (props, { slots }) => () => (props.empty ? Vue.h('p', props.emptyText as string) : slots.default?.()) })
@@ -16,7 +25,7 @@ const messages = {
   'crm.opportunities.orders.blocked.noCustomer': 'اربط عميلًا', 'crm.opportunities.orders.blocked.closed': 'فرصة مغلقة', 'crm.opportunities.conversations.empty': 'لا محادثات', 'crm.opportunities.conversations.state.open': 'مفتوحة',
 }
 const render = (name: string, props: Record<string, unknown>) =>
-  renderShared(resolve(import.meta.dirname, `../${name}.vue`), props, {}, { hydrated: true, messages, stubs, modules: { '@liwan/ui/app/composables/calendarDate': { formatCalendarDate: (value: string) => value.slice(0, 10) }, '@liwan/ui/app/utils/formatDate': { formatDateTime: (value: string) => value }, '@/utils/crmOrderGate': { OPPORTUNITY_ORDER_STATE_TONE: { draft: 'neutral', sent: 'info', confirmed: 'success', cancelled: 'destructive' } }, '@/utils/formatCurrency': { formatCurrency: (amount: number, currency: string) => `${amount} ${currency}` } } })
+  renderShared(resolve(import.meta.dirname, `../${name}.vue`), props, {}, { hydrated: true, messages, stubs, modules: { '@liwan/ui/app/composables/calendarDate': { formatCalendarDate: (value: string) => value.slice(0, 10) }, '@liwan/ui/app/utils/formatDate': { formatDateTime: (value: string) => value }, '@/utils/crmOrderGate': { OPPORTUNITY_ORDER_STATE_TONE: { draft: 'neutral', sent: 'info', confirmed: 'success', cancelled: 'destructive' } }, '@/utils/formatCurrency': { formatCurrency: (amount: number, currency: string) => `${amount} ${currency}` }, '@liwan/ui/app/utils/safeReturnTo': { returnToQuery: (returnTo: string) => ({ returnTo }) } } })
 
 const task = { id: 5, name: 'اتصال متابعة', state: 'open', priority: 'normal', date_deadline: '2026-11-20T09:00:00Z', assignees: [{ id: 3, name: 'سعد' }], source: 'personal', project: null, href: '/my-tasks/5' }
 const conversation = { id: 12, contact: { id: 4, name: 'منى', phone: null, email: null, erased: false }, channel: { id: 1, name: 'واتساب', kind: 'whatsapp' }, state: 'open', unread: true, last_message_at: '2026-11-14T10:00:00Z', last_message_preview: 'أريد عرض سعر' }
@@ -79,6 +88,11 @@ describe('CrmOpportunityOrders', () => {
     expect(html).toContain('data-badge="طلب مؤكد"')
     expect(html).toContain('مها')
     expect(html).toContain('230')
+  })
+
+  it('preserves returnTo context on linked quotations when provided', async () => {
+    const html = await render('CrmOpportunityOrders', { ...props, returnTo: '/crm/opportunities/9' })
+    expect(html).toContain('href="/sales/31?returnTo=%2Fcrm%2Fopportunities%2F9"')
   })
 
   it('offers a new quotation only to a writer of an opportunity that takes one', async () => {

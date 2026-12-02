@@ -32,6 +32,7 @@ async function sheetHtml(to: unknown, conflict = false) {
   const move = to === null ? null : { item, to, revert: () => undefined }
   const app = Vue.createSSRApp({ render: () => Vue.h(Sheet, { move, stages, packages: [], lostReasons: [{ id: 1, name: 'No budget', active: true, protected: false }], error: 'refused', conflict }) })
   for (const [name, component] of Object.entries(DEFAULT_STUBS)) app.component(name, component)
+  app.component('UAlert', Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('div', { role: attrs.role, 'data-testid': attrs['data-testid'] }, String(attrs.description ?? '')) }))
   app.component('USlideover', Slideover)
   app.component('UFormField', Field)
   app.component('USelect', Field)
@@ -59,12 +60,12 @@ it('asks only for the loss reason in the lost zone', async () => {
   expect(html).toContain('crm.opportunities.lost.confirm')
 })
 
-it('puts the stage picker first when opened by the move action, with nothing else until a choice', async () => {
+it('puts the stage picker first when opened by the move action, keeping submit enabled so required validation is reachable', async () => {
   const html = await sheetHtml('pick')
   expect(html).toContain('crm.opportunities.move.titlePick')
   expect(html).toContain('data-testid="crm-move-stage"')
   expect(html).not.toContain('sale-fields')
-  expect(html).toMatch(/disabled[^>]*data-testid="crm-move-confirm"/)
+  expect(html).not.toMatch(/disabled[^>]*data-testid="crm-move-confirm"/)
 })
 
 it('points to the record when the sale stopped at a customer conflict, and not otherwise', async () => {

@@ -254,7 +254,16 @@ onBeforeUnmount(stopTimer)
 
               <div class="grid gap-0.5">
                 <p class="truncate text-sm font-semibold text-highlighted" data-testid="telephony-caller-name">
-                  <bdi>{{ partnerName || labels.unknownCaller }}</bdi>
+                  <NuxtLink
+                    v-if="partnerName && state.callerCard?.customerTo"
+                    :to="state.callerCard.customerTo"
+                    class="rounded-inner text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    data-testid="telephony-caller-link"
+                    @click="open = false"
+                  >
+                    <bdi>{{ partnerName }}</bdi>
+                  </NuxtLink>
+                  <bdi v-else>{{ partnerName || labels.unknownCaller }}</bdi>
                 </p>
                 <p v-if="state.callerCard?.companyName" class="truncate text-xs text-muted" data-testid="telephony-caller-company">
                   <bdi>{{ state.callerCard.companyName }}</bdi>
@@ -467,7 +476,18 @@ onBeforeUnmount(stopTimer)
           <template v-else-if="!state.hasExtension">
             <div class="flex items-start gap-2.5 text-sm text-muted" data-testid="telephony-no-extension">
               <UIcon name="i-lucide-phone-off" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <p>{{ labels.noExtension }}</p>
+              <div class="grid gap-1.5">
+                <p>{{ labels.noExtension }}</p>
+                <NuxtLink
+                  v-if="state.settingsTo && labels.settingsLink"
+                  :to="state.settingsTo"
+                  class="inline-flex w-fit items-center gap-1 rounded-inner text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  data-testid="telephony-settings-link"
+                  @click="open = false"
+                >
+                  {{ labels.settingsLink }}
+                </NuxtLink>
+              </div>
             </div>
           </template>
 
@@ -564,7 +584,7 @@ onBeforeUnmount(stopTimer)
         icon="i-lucide-phone"
         :disabled="!hydrated"
         :aria-label="labels.answer"
-        class="rounded-inner"
+        class="rounded-inner pointer-coarse:min-h-11 pointer-coarse:min-w-11"
         data-testid="telephony-chip-answer"
         @click.stop="answer"
       >
@@ -577,7 +597,7 @@ onBeforeUnmount(stopTimer)
         icon="i-lucide-phone-off"
         :disabled="!hydrated"
         :aria-label="labels.reject"
-        class="rounded-inner"
+        class="rounded-inner pointer-coarse:min-h-11 pointer-coarse:min-w-11"
         data-testid="telephony-chip-reject"
         @click.stop="reject"
       >
@@ -593,7 +613,7 @@ onBeforeUnmount(stopTimer)
       icon="i-lucide-phone-off"
       :disabled="!hydrated"
       :aria-label="labels.hangUp"
-      class="rounded-inner"
+      class="rounded-inner pointer-coarse:min-h-11 pointer-coarse:min-w-11"
       data-testid="telephony-chip-hangup"
       @click.stop="hangUp"
     >

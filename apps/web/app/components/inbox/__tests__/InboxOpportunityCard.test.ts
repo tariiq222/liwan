@@ -29,7 +29,7 @@ function render({ read = true, write = true, create = true, manualOnly = !create
         useOpportunityPick: () => ({ ...query, data: Vue.ref({ items: [] }) }),
       },
     },
-    stubs: { NuxtLink: link, SharedStatusBadge: badge, SharedRecordSection: section, UButton: button, SharedPickList: pickList },
+    stubs: { NuxtLink: link, SharedStatusBadge: badge, SharedRecordSection: section, UButton: button, SharedPickList: pickList, SharedInlineConfirm: pickList },
   })
 }
 

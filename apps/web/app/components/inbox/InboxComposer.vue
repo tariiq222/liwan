@@ -412,15 +412,19 @@ async function submit() {
         <UFormField v-if="headerNeeds?.kind === 'text'" :label="t('inbox.composer.headerParam')" required>
           <UInput v-model="headerParam" class="w-full" maxlength="60" :disabled="!hydrated || sending" data-testid="inbox-template-header-param" />
         </UFormField>
-        <div v-else-if="headerNeeds?.kind === 'media'" class="flex flex-col gap-2" data-testid="inbox-template-header-media">
-          <p class="text-sm font-medium">{{ t('inbox.composer.headerMedia', { kind: t(`inbox.templates.header.${headerNeeds.media}`) }) }} <span class="text-error" aria-hidden="true">*</span></p>
+        <UFormField
+          v-else-if="headerNeeds?.kind === 'media'"
+          :label="t('inbox.composer.headerMedia', { kind: t(`inbox.templates.header.${headerNeeds.media}`) })"
+          required
+          :error="headerError || undefined"
+          data-testid="inbox-template-header-media"
+        >
           <div class="flex flex-wrap items-center gap-2">
             <SharedFileField :accept="HEADER_MEDIA_ACCEPT[headerNeeds.media]" :label="t('inbox.composer.attach')" :show-file-name="false" :disabled="!hydrated || sending || headerUploading" data-testid="inbox-template-header-file" @change="onHeaderPicked" />
             <span v-if="headerUpload" class="inline-flex min-w-0 items-center gap-1.5 text-sm"><UIcon name="i-lucide-paperclip" class="size-4 shrink-0 text-muted" aria-hidden="true" /><bdi class="truncate">{{ headerUpload.name }}</bdi><UIcon v-if="headerUploading" name="i-lucide-loader-circle" class="size-3.5 animate-spin text-muted" aria-hidden="true" /></span>
             <UButton v-if="headerUpload" type="button" color="neutral" variant="ghost" size="sm" icon="i-lucide-x" :aria-label="t('inbox.composer.removeFile')" @click="discardHeaderUpload" />
           </div>
-          <p v-if="headerError" class="text-sm text-error" role="alert" data-testid="inbox-template-header-error">{{ headerError }}</p>
-        </div>
+        </UFormField>
         <InboxLocationForm v-else-if="headerNeeds?.kind === 'location'" v-model="headerLocation" />
         <UFormField v-for="(_, index) in params" :key="index" :label="selectedTemplate.category === 'authentication' ? t('inbox.composer.code') : t('inbox.composer.param', { n: index + 1 })" required>
           <UInput v-model="params[index]" class="w-full" maxlength="1024" :disabled="!hydrated || sending" />

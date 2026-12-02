@@ -175,6 +175,93 @@ export function lineSubtotal(line: Pick<InvoiceLineDraft, 'quantity' | 'priceUni
   return quantity * price * (1 - discount / 100)
 }
 
+export interface InvoiceTaxEstimateInput {
+  id: number
+  amount: number
+  amount_type: 'percent' | 'fixed'
+  price_include: boolean
+  active: boolean
+  type_tax_use: 'sale' | 'purchase'
+}
+
+export interface InvoiceTotalsEstimate {
+  untaxed: number
+  tax: number
+  total: number
+  /** Single effective percentage rate when uniform across taxed lines, else null. */
+  rate: number | null
+}
+
+/**
+ * Live VAT preview for the invoice editor. Respects `noTax`, explicit per-line `taxIds` (loaded drafts),
+ * and `price_include` (tax-inclusive vs tax-exclusive). Returns `null` when any line references an unknown,
+ * fixed, or mixed-mode tax (or needs a default tax when none is loaded) so the form never displays a wrong figure.
+ */
+export function estimateInvoiceTotals(
+  lines: readonly Pick<InvoiceLineDraft, 'quantity' | 'priceUnit' | 'discount' | 'noTax' | 'taxIds'>[],
+  taxes: readonly InvoiceTaxEstimateInput[],
+  taxUse: 'sale' | 'purchase',
+): InvoiceTotalsEstimate | null {
+  const taxById = new Map(taxes.map(tax => [tax.id, tax]))
+  const defaultTax = taxes.find(tax => tax.active && tax.type_tax_use === taxUse && tax.amount_type === 'percent' && tax.amount > 0) ?? null
+
+  let untaxed = 0
+  let tax = 0
+  let total = 0
+  const appliedRates = new Set<number>()
+
+  for (const line of lines) {
+    const raw = lineSubtotal(line)
+    if (line.noTax) {
+      untaxed += raw
+      total += raw
+      continue
+    }
+
+    let resolved: InvoiceTaxEstimateInput[]
+    if (line.taxIds !== null) {
+      if (line.taxIds.length === 0) {
+        untaxed += raw
+        total += raw
+        continue
+      }
+      resolved = []
+      for (const id of line.taxIds) {
+        const match = taxById.get(id)
+        if (!match || match.amount_type !== 'percent') return null
+        resolved.push(match)
+      }
+    } else {
+      if (!defaultTax) return null
+      resolved = [defaultTax]
+    }
+
+    const inclusive = resolved[0]!.price_include
+    if (resolved.some(item => item.price_include !== inclusive)) return null
+    const rate = resolved.reduce((sum, item) => sum + item.amount, 0)
+    if (rate === 0) {
+      untaxed += raw
+      total += raw
+      continue
+    }
+
+    appliedRates.add(rate)
+    if (inclusive) {
+      const lineUntaxed = raw / (1 + rate / 100)
+      untaxed += lineUntaxed
+      tax += raw - lineUntaxed
+      total += raw
+    } else {
+      const lineTax = raw * (rate / 100)
+      untaxed += raw
+      tax += lineTax
+      total += raw + lineTax
+    }
+  }
+
+  return { untaxed, tax, total, rate: appliedRates.size === 1 ? [...appliedRates][0]! : null }
+}
+
 export function invoiceDraftDirty(draft: InvoiceFormDraft, initial: InvoiceFormDraft): boolean {
   const flat = (value: InvoiceFormDraft) => JSON.stringify({ ...value, lines: value.lines.map(({ key: _key, ...line }) => line) })
   return flat(draft) !== flat(initial)

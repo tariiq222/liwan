@@ -96,6 +96,7 @@
       "sendRefused": "The customer answered this quotation. Reopen it to send it again.",
       "confirmKeep": "Keep it",
       "notEditable": "This document cannot be edited now. A quotation is edited only while it is a draft.",
+      "backToRecord": "Back to document",
       "opportunity": "Opportunity",
       "opportunityPanel": "Opportunity",
       "opportunityStatus": {
@@ -122,6 +123,7 @@
       "linesHint": "Each product is priced from the products list. Tax and totals are calculated when you save the quotation.",
       "create": "Create quotation",
       "saveError": "The quotation was not saved",
+      "errorSummary": "Fix these before saving",
       "payment": {
         "title": "Payment to confirm",
         "hint": "Ask the customer to pay before the quotation becomes an order. A new quotation starts with the default in the settings.",
@@ -145,6 +147,8 @@
       "unitPrice": "Unit price",
       "unitPriceHint": "From the products list.",
       "amount": "Line amount",
+      "subtotal": "Subtotal before tax",
+      "taxNote": "Tax and final total are calculated on save.",
       "moveUp": "Move line up",
       "moveDown": "Move line down",
       "remove": "Remove line",

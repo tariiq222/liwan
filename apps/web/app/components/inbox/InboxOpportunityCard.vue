@@ -23,9 +23,11 @@ const opportunity = computed(() => current.data.value?.opportunity ?? null)
 const hidden = computed(() => current.data.value?.hidden === true)
 
 const picking = ref(false)
+const confirmingUnlink = ref(false)
 const search = ref('')
 const chosen = ref<number | null>(null)
 const failure = ref('')
+watch(() => props.conversationId, () => { confirmingUnlink.value = false })
 // The contact's phone finds the opportunities of the same contact until the user types a search.
 const term = computed(() => search.value.trim() || props.contactPhone || '')
 const pick = useOpportunityPick(term, picking)
@@ -34,6 +36,7 @@ const locked = computed(() => !hydrated.value || create.isPending.value || link.
 
 function close() {
   picking.value = false
+  confirmingUnlink.value = false
   search.value = ''
   chosen.value = null
 }
@@ -71,7 +74,7 @@ const stageOf = (item: { stage: { name: string } | null }) => item.stage?.name ?
 <template>
   <SharedRecordSection v-if="visible" variant="panel" :title="t('inbox.opportunity.title')" data-testid="inbox-opportunity">
     <template v-if="opportunity" #actions>
-      <UButton :to="`/crm/opportunities/${opportunity.id}`" size="sm" color="neutral" variant="outline" icon="i-lucide-arrow-up-right" :ui="{ leadingIcon: 'rtl:-scale-x-100' }" :label="t('inbox.opportunity.open')" data-testid="inbox-opportunity-open" />
+      <UButton :to="`/crm/opportunities/${opportunity.id}`" size="sm" color="neutral" variant="outline" icon="i-lucide-arrow-right" :ui="{ leadingIcon: 'rtl:rotate-180' }" :label="t('inbox.opportunity.open')" data-testid="inbox-opportunity-open" />
     </template>
     <div class="grid gap-3 text-sm">
       <template v-if="opportunity">
@@ -83,7 +86,17 @@ const stageOf = (item: { stage: { name: string } | null }) => item.stage?.name ?
             <SharedStatusBadge v-if="!opportunity.active" tone="neutral" :label="t('inbox.opportunity.archived')" size="sm" data-testid="inbox-opportunity-archived" />
           </p>
         </div>
-        <UButton v-if="canWrite" class="justify-self-start" size="xs" color="neutral" variant="outline" icon="i-lucide-unlink" :label="t('inbox.opportunity.unlink')" :loading="unlink.isPending.value" :disabled="locked" data-testid="inbox-opportunity-unlink" @click="remove" />
+        <SharedInlineConfirm
+          v-if="canWrite && confirmingUnlink"
+          color="error"
+          :title="t('inbox.opportunity.unlinkConfirmTitle')"
+          :description="t('inbox.opportunity.unlinkConfirmDescription')"
+          :confirm-label="t('inbox.opportunity.unlink')"
+          :pending="unlink.isPending.value"
+          @confirm="remove"
+          @cancel="confirmingUnlink = false"
+        />
+        <UButton v-else-if="canWrite" class="justify-self-start" size="xs" color="neutral" variant="outline" icon="i-lucide-unlink" :label="t('inbox.opportunity.unlink')" :disabled="locked" data-testid="inbox-opportunity-unlink" @click="confirmingUnlink = true" />
       </template>
       <p v-else-if="hidden" class="text-muted" data-testid="inbox-opportunity-hidden">{{ t('inbox.opportunity.hidden') }}</p>
       <template v-else>

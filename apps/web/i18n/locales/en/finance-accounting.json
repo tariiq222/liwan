@@ -78,6 +78,10 @@
     },
     "form": {
       "details": "Details",
+      "errorSummary": "Fix these before saving",
+      "noJournalsTitle": "No general journals yet",
+      "noJournalsBody": "Create a general journal in Finance settings before posting manual entries.",
+      "manageJournals": "Manage journals",
       "journal": "Journal",
       "journalRequired": "Choose a journal",
       "journalPlaceholder": "Choose a journal",

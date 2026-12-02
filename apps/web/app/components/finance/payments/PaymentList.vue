@@ -25,8 +25,6 @@ import {
   paymentActiveFilterCount,
   paymentFiltersFromQuery,
   paymentListParams,
-  standalonePaymentLink,
-  transferPaymentLink,
 } from './paymentModel'
 
 // The card of the payments list. A payment is created from the documents it pays (the create panel), and a live one
@@ -97,8 +95,7 @@ const CONFIRM_KEYS = {
   'reset-to-draft': { title: 'financeDocuments.payments.resetConfirm', hint: 'financeDocuments.payments.resetHint', label: 'financeDocuments.payments.resetToDraft' },
   unallocate: { title: 'financeDocuments.payments.unallocate.confirm', hint: 'financeDocuments.payments.unallocate.hint', label: 'financeDocuments.payments.unallocate.action' },
 } as const
-const standaloneTo = computed(() => can('finance.payments.manage') && !props.background ? standalonePaymentLink(route.fullPath) : undefined)
-const transferTo = computed(() => can('finance.payments.manage') && !props.background ? transferPaymentLink(route.fullPath) : undefined)
+const createTo = computed(() => can('finance.payments.manage') && !props.background ? { path: `${PAYMENTS_PATH}/new`, query: { returnTo: route.fullPath } } : undefined)
 const label = (payment: FinancePayment) => payment.name || `${t('financeDocuments.payments.draftNumber')} #${payment.id}`
 function rowActions(payment: FinancePayment) {
   return offeredMenuItems(readFinanceActions(payment), [
@@ -145,10 +142,6 @@ const dash = computed(() => t('app.notAvailable'))
     />
     <PaymentEditPanel v-if="editing" :key="editing.id" :payment="editing" @done="editing = null" @cancel="editing = null" />
     <PaymentAllocate v-if="allocating" :payment="allocating" @done="allocating = null" @cancel="allocating = null" />
-    <div v-if="standaloneTo || transferTo" class="flex flex-wrap justify-end gap-2">
-      <UButton v-if="transferTo" color="neutral" variant="outline" icon="i-lucide-arrow-left-right" :to="transferTo" :label="t('financeDocuments.payments.transfer.link')" data-testid="finance-payment-transfer-new" />
-      <UButton v-if="standaloneTo" color="neutral" variant="outline" icon="i-lucide-banknote" :to="standaloneTo" :label="t('financeDocuments.payments.standalone.link')" data-testid="finance-payment-standalone-new" />
-    </div>
     <SharedListCard>
       <template #filters>
         <SharedFilterBar embedded class="w-full" :active-count="activeCount" :default-open="!!filters.paymentType || !!filters.state || !!filters.partnerId || !!filters.dateFrom || !!filters.dateTo" :disabled="!hydrated" @clear="clearFilters">
@@ -175,7 +168,14 @@ const dash = computed(() => t('app.notAvailable'))
         </SharedFilterBar>
       </template>
       <SharedPageState :error="query.error.value" :keep-content="items.length > 0" @retry="query.refetch">
-        <SharedEmptyState :icon="activeCount ? 'i-lucide-filter-x' : 'i-lucide-wallet'" v-if="showEmpty" class="m-(--liwan-card-pad-dense)" :title="t(activeCount ? 'app.noResults' : 'financeDocuments.payments.empty')" />
+        <SharedEmptyState :icon="activeCount ? 'i-lucide-filter-x' : 'i-lucide-wallet'" v-if="showEmpty" class="m-(--liwan-card-pad-dense)" :title="t(activeCount ? 'app.noResults' : 'financeDocuments.payments.empty')">
+          <template v-if="activeCount" #action>
+            <UButton color="neutral" variant="outline" size="sm" :disabled="!hydrated" :label="t('financeDocuments.filters.clear')" @click="clearFilters" />
+          </template>
+          <template v-else-if="createTo" #action>
+            <UButton :to="createTo" icon="i-lucide-plus" :disabled="!hydrated" :label="t('financeDocuments.payments.new')" />
+          </template>
+        </SharedEmptyState>
         <div v-else class="min-w-0 [&_table]:w-full [&_table]:min-w-[max(100%,820px)]">
           <SharedDataTable bare :rows="items" :columns="columns" row-key="id" :loading="query.isPending.value" :caption="t('financeDocuments.payments.title')">
             <template #record_number-cell="{ row }"><SharedRecordNumber :value="row.original.id" /></template>

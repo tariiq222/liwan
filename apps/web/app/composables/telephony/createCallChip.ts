@@ -109,6 +109,7 @@ export function createCallChip(
             time: callTime(entry.startedAt, tz),
             duration: callDuration(entry.durationSeconds),
           })),
+          customerTo: result.partner && context.can('customers.read') ? `/customers/${result.partner.id}` : null,
           saveContactTo: result.partner === null ? saveContactLinkFor(result.number) : null,
         }
       } catch (error) {
@@ -118,6 +119,7 @@ export function createCallChip(
           companyName: null,
           number,
           recentCalls: [],
+          customerTo: null,
           saveContactTo: saveContactLinkFor(number),
         }
       } finally {
@@ -162,6 +164,7 @@ export function createCallChip(
       since: phone.state.since,
       failure: translateFailure(phone.state.failure),
       hasExtension: phone.state.hasExtension,
+      settingsTo: context.can('telephony.manage') ? '/settings/apps/telephony' : null,
       isLeader: phone.state.isLeader,
       muted: phone.state.muted,
       held: phone.state.held,
@@ -181,6 +184,7 @@ export function createCallChip(
       failedHint: context.t('telephony.chip.failedHint'),
       retry: context.t('telephony.chip.retry'),
       noExtension: context.t('telephony.chip.noExtension'),
+      settingsLink: context.t('telephony.chip.settingsLink'),
       callerCard: context.t('telephony.chip.callerCard'),
       unknownCaller: context.t('telephony.chip.unknownCaller'),
       loadingCaller: context.t('telephony.chip.loadingCaller'),

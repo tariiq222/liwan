@@ -91,15 +91,18 @@ const columns = computed<TableColumn<FinanceReconcileProposal>[]>(() => [
           <div v-if="!page.balanced" class="grid gap-4" data-testid="finance-bank-writeoff">
             <UAlert color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="t('financeBank.reconcile.writeOffHint')" />
             <UFormField :label="t('financeBank.reconcile.writeOffAccount')" name="finance-bank-writeoff-account" required>
-              <AccountPicker id="finance-bank-writeoff-account" v-model="page.writeOff.accountId" :allow="canWriteOffTo" :placeholder="t('financeBank.reconcile.accountPlaceholder')" :disabled="page.pending" />
+              <AccountPicker id="finance-bank-writeoff-account" v-model="page.writeOff.accountId" :allow="canWriteOffTo" :placeholder="t('financeBank.reconcile.accountPlaceholder')" :disabled="!page.hydrated || page.pending" />
             </UFormField>
             <UFormField :label="t('financeBank.reconcile.writeOffLabel')" name="finance-bank-writeoff-label">
               <UInput id="finance-bank-writeoff-label" v-model="page.writeOff.label" class="w-full" maxlength="255" :disabled="!page.hydrated || page.pending" />
             </UFormField>
           </div>
           <SharedInlineConfirm v-if="page.confirming" :title="t('financeBank.reconcile.confirm')" :description="t('financeBank.reconcile.confirmHint')" :confirm-label="t('financeBank.reconcile.action')" color="primary" :pending="page.pending" :disabled="!page.hydrated || !page.body" @confirm="page.submit()" @cancel="page.confirming = false" />
-          <div v-else class="flex justify-end">
-            <UButton color="primary" icon="i-lucide-link" :disabled="!page.hydrated || !page.body" :label="t('financeBank.reconcile.review')" data-testid="finance-bank-reconcile-review" @click="page.confirming = true" />
+          <div v-else class="flex flex-wrap items-center justify-between gap-3">
+            <p v-if="!page.body" class="text-xs text-muted" data-testid="finance-bank-reconcile-hint">
+              {{ t(!page.balanced && page.selected.length ? 'financeBank.reconcile.reviewHintWriteOff' : 'financeBank.reconcile.reviewHintNoSelection') }}
+            </p>
+            <UButton class="ms-auto" color="primary" icon="i-lucide-link" :disabled="!page.hydrated || !page.body" :label="t('financeBank.reconcile.review')" data-testid="finance-bank-reconcile-review" @click="page.confirming = true" />
           </div>
         </div>
       </SharedRecordSection>

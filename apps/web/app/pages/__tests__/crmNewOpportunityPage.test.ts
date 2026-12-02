@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
+import * as crmBoardMove from '../../utils/crmBoardMove'
 import * as crmOpportunity from '../../utils/crmOpportunity'
 import { renderShared } from '@liwan/ui/test/helpers/renderShared'
 
@@ -11,19 +12,33 @@ const slotted = Vue.defineComponent({ inheritAttrs: false, setup: (_, { slots })
 function render(access: { canCreate: boolean, manualOnly?: boolean, pending?: boolean }) {
   return renderShared(file, {}, {}, {
     messages: { 'crm.opportunities.createManualOnly': 'الإسناد فقط' },
-    stubs: { SharedListPage: slotted, SharedCreatePanel: slotted, SharedForbiddenState: Vue.defineComponent({ props: ['description'], setup: props => () => Vue.h('div', { 'data-testid': 'forbidden' }, props.description) }) },
+    stubs: {
+      SharedListPage: slotted,
+      SharedCreatePanel: slotted,
+      SharedLoadingSkeleton: marker('loading'),
+      SharedForbiddenState: Vue.defineComponent({ props: ['description'], setup: props => () => Vue.h('div', { 'data-testid': 'forbidden' }, props.description) }),
+    },
     globals: {
       useAccess: () => ({ can: () => true }),
       useRoute: () => ({ query: {} }),
+      useMe: () => ({ me: Vue.ref({ id: 2 }) }),
+      useToast: () => ({ add: () => {} }),
     },
     modules: {
       '@/components/crm/opportunity/CrmOpportunityForm.vue': { __esModule: true, default: marker('form') },
       '@/components/crm/opportunity/CrmOpportunityList.vue': { __esModule: true, default: marker('list') },
-      '@/composables/crm/useCrmLists': { useCrmSourceChoices: () => ({ data: Vue.ref({ items: [] }) }) },
+      '@/composables/crm/useCrmLists': {
+        useCrmSourceChoices: () => ({ data: Vue.ref({ items: [] }) }),
+        useCrmStageChoices: () => ({ data: Vue.ref({ items: [] }) }),
+      },
       '@/composables/crm/useCrmTerms': { useCrmTerms: () => ({ term: () => 'فرصة' }) },
       '@/composables/crm/useCrmAccess': { useCrmCreateAccess: () => ({ canCreate: Vue.ref(access.canCreate), manualOnly: Vue.ref(!!access.manualOnly), pending: Vue.ref(!!access.pending) }) },
+      '@/utils/crmBoardMove': crmBoardMove,
       '@/utils/crmOpportunity': crmOpportunity,
-      '@/composables/crm/useOpportunities': { useCreateCrmOpportunity: () => ({ mutateAsync: async () => ({}) }) },
+      '@/composables/crm/useOpportunities': {
+        useCreateCrmOpportunity: () => ({ mutateAsync: async () => ({}) }),
+        useCrmOpportunityActions: () => ({ patch: { mutateAsync: async () => ({}) } }),
+      },
     },
   })
 }

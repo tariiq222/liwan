@@ -46,7 +46,7 @@ const blockedByApp = (reason: string) => blockedByOwner(blockers.value, reason).
     <section v-if="groups.erase.length" :aria-label="t('customers.privacy.erase.willErase')">
       <h3 class="font-medium">{{ t('customers.privacy.erase.willErase') }}</h3>
       <p class="text-sm text-muted">{{ t('customers.privacy.erase.willEraseHint') }}</p>
-      <ul class="mt-2 divide-y divide-default rounded-lg border border-default">
+      <ul class="mt-2 divide-y divide-default rounded-control border border-default">
         <li v-for="item in groups.erase" :key="item.key" class="flex items-center justify-between gap-3 px-3 py-2" :data-testid="`customer-erase-item-${item.key}`">
           <span>{{ label(item.key) }}</span>
           <span v-if="item.complete" class="tabular-nums">{{ item.count }}</span>
@@ -58,7 +58,7 @@ const blockedByApp = (reason: string) => blockedByOwner(blockers.value, reason).
     <section v-if="groups.retain.length" :aria-label="t('customers.privacy.erase.willKeep')">
       <h3 class="font-medium">{{ t('customers.privacy.erase.willKeep') }}</h3>
       <p class="text-sm text-muted">{{ t('customers.privacy.erase.willKeepHint') }}</p>
-      <ul class="mt-2 divide-y divide-default rounded-lg border border-default">
+      <ul class="mt-2 divide-y divide-default rounded-control border border-default">
         <li v-for="item in groups.retain" :key="item.key" class="px-3 py-2" :data-testid="`customer-erase-item-${item.key}`">
           <div class="flex items-center justify-between gap-3">
             <span>{{ label(item.key) }}</span>
@@ -72,7 +72,7 @@ const blockedByApp = (reason: string) => blockedByOwner(blockers.value, reason).
 
     <section v-if="groups.unhandled.length" :aria-label="t('customers.privacy.erase.unhandled')">
       <h3 class="font-medium">{{ t('customers.privacy.erase.unhandled') }}</h3>
-      <ul class="mt-2 divide-y divide-default rounded-lg border border-default">
+      <ul class="mt-2 divide-y divide-default rounded-control border border-default">
         <li v-for="item in groups.unhandled" :key="item.key" class="flex items-center justify-between gap-3 px-3 py-2" :data-testid="`customer-erase-item-${item.key}`">
           <!-- `label` is translated: an Arabic label in an ltr box broke its own reading order. -->
           <bdi dir="auto">{{ label(item.key) }}</bdi>

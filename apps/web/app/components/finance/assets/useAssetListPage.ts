@@ -13,6 +13,7 @@ import { ASSETS_PATH } from './assetPaths'
 export function useAssetListPage(background = false) {
   const { t } = useI18n()
   const { can } = useAccess()
+  const hydrated = useHydrated()
   const { shown } = useKpiVisibility()
   const allowed = computed(() => can('finance.assets.read'))
   const filterQuery = useListFilterQuery(ASSETS_PATH, background)
@@ -34,7 +35,7 @@ export function useAssetListPage(background = false) {
       hideHeader: background,
     },
     kpis: {
-      shown,
+      shown: computed(() => hydrated.value && shown.value),
       label: t('financeAssets.kpi.label'),
       tiles: computed(() => assetKpiTiles(filters.value, counts.value, t)),
       loading: computed(() => summary.isPending.value),

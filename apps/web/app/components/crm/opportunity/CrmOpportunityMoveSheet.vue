@@ -60,13 +60,13 @@ function submit() {
         <UFormField v-else-if="mode === 'lost'" :label="t('crm.opportunities.lost.reason')" name="move-lost-reason" required :error="attempted && !reasonId ? t('crm.opportunities.lost.reasonRequired') : undefined">
           <USelect id="move-lost-reason" v-model="reasonId" class="w-full" :items="reasonItems" :placeholder="t('crm.opportunities.lost.reasonPlaceholder')" :disabled="pending" />
         </UFormField>
-        <p v-if="error" role="alert" class="text-sm text-error" data-testid="crm-move-error">{{ error }}</p>
+        <UAlert v-if="error" role="alert" color="error" variant="subtle" :description="error" data-testid="crm-move-error" />
         <NuxtLink v-if="conflict && move" :to="`/crm/opportunities/${move.item.id}`" class="text-sm font-semibold text-primary hover:underline max-sm:flex max-sm:min-h-11 max-sm:items-center" data-testid="crm-move-open-record">{{ t('crm.dashboard.agent.openRecord') }}</NuxtLink>
       </form>
     </template>
     <template #footer>
       <UButton type="button" color="neutral" variant="outline" class="max-sm:min-h-11" :label="t('app.cancel')" :disabled="pending" data-testid="crm-move-cancel" @click="emit('cancel')" />
-      <UButton type="submit" :form="formId" class="max-sm:min-h-11" :label="confirmLabel" :loading="pending" :disabled="!mode" data-testid="crm-move-confirm" />
+      <UButton type="submit" :form="formId" class="max-sm:min-h-11" :label="confirmLabel" :loading="pending" :disabled="pending" data-testid="crm-move-confirm" />
     </template>
   </USlideover>
 </template>

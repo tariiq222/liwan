@@ -13,6 +13,7 @@ import { useListFilterQuery, useListLocation } from '../invoices/listLocation'
 export function useEntryListPage(background = false) {
   const { t } = useI18n()
   const { can } = useAccess()
+  const hydrated = useHydrated()
   const { shown } = useKpiVisibility()
   const allowed = computed(() => can('finance.entries.read'))
   const filterQuery = useListFilterQuery(ENTRIES_PATH, background)
@@ -34,7 +35,7 @@ export function useEntryListPage(background = false) {
       hideHeader: background,
     },
     kpis: {
-      shown,
+      shown: computed(() => hydrated.value && shown.value),
       label: t('financeAccounting.kpi.label'),
       tiles: computed(() => entryKpiTiles(filters.value, counts.value, t)),
       loading: computed(() => summary.isPending.value),

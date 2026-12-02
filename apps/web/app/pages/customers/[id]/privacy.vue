@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { recordParentTo } from '@/utils/recordListOrigin'
+import { ApiError } from '@/composables/useApi'
 import CustomerEraseConfirm from '@/components/customers/CustomerEraseConfirm.vue'
 import CustomerErasePreview from '@/components/customers/CustomerErasePreview.vue'
 import CustomerPrivacyExport from '@/components/customers/CustomerPrivacyExport.vue'
@@ -17,14 +18,18 @@ const { t } = useI18n()
 const { can } = useAccess()
 const hydrated = useHydrated()
 const id = computed(() => Number(route.params.id))
+const validId = computed(() => Number.isSafeInteger(id.value) && id.value > 0)
 const canErase = computed(() => can('customers.erase'))
 const canExport = computed(() => can('customers.privacy.export'))
 const allowed = computed(() => canErase.value || canExport.value)
-const query = useCustomer(computed(() => allowed.value ? id.value : null))
+const query = useCustomer(computed(() => allowed.value && validId.value ? id.value : null))
 const customer = computed(() => query.data.value)
-const backTo = computed(() => recordParentTo(`/customers/${id.value}`, {
-  ...route.query, listOrigin: route.query.listOrigin ?? route.query.returnTo ?? null,
-}, sourcePaths.value, route.hash))
+const pageError = computed(() => query.error.value ?? (validId.value ? null : new ApiError(404, 'not_found', t('errors.generic'))))
+const backTo = computed(() => validId.value
+  ? recordParentTo(`/customers/${id.value}`, {
+      ...route.query, listOrigin: route.query.listOrigin ?? route.query.returnTo ?? null,
+    }, sourcePaths.value, route.hash)
+  : '/customers')
 
 // Export
 const exporter = useExportCustomerPrivacy()
@@ -89,8 +94,8 @@ const confirmable = computed(() => mayConfirm.value && eraseRefusal.value?.kind 
 <template>
   <SharedPageContainer>
     <SharedPageHeader :title="t('customers.privacy.title')" :back-to="backTo" />
-    <SharedPageState empty-icon="i-lucide-lock" v-if="!allowed" :empty="true" :empty-text="t('customers.privacy.forbidden')" />
-    <SharedPageState empty-icon="i-lucide-contact-round" v-else :loading="query.isLoading.value" :error="query.error.value" :empty="!customer" @retry="query.refetch">
+    <SharedForbiddenState v-if="!allowed" :description="t('customers.privacy.forbidden')" />
+    <SharedPageState empty-icon="i-lucide-contact-round" v-else :loading="validId && query.isLoading.value" :error="pageError" :empty="!customer" @retry="query.refetch">
       <div v-if="customer" class="space-y-(--liwan-gap-section)">
         <p class="text-muted">{{ t('customers.privacy.intro') }}</p>
 

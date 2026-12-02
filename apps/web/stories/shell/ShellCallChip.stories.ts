@@ -18,6 +18,7 @@ const LABELS: CallChipLabels = {
   failedHint: 'تحقق من الاتصال ثم أعد المحاولة',
   retry: 'إعادة المحاولة',
   noExtension: 'لا توجد تمثيلة مخصّصة لحسابك بعد.',
+  settingsLink: 'إعدادات الاتصالات',
   callerCard: 'بطاقة المتصل',
   unknownCaller: 'متصل غير معروف',
   loadingCaller: 'جارٍ البحث عن المتصل…',
@@ -65,6 +66,7 @@ const KNOWN_CALLER = {
     { id: 101, direction: 'واردة', state: 'تم الرد', time: 'أمس 14:20', duration: '3:15' },
     { id: 102, direction: 'صادرة', state: 'فائتة', time: '12 مارس 10:05', duration: null },
   ],
+  customerTo: '/customers/42',
   saveContactTo: null,
 }
 
@@ -190,6 +192,7 @@ export const NoExtension: Story = {
   render: chipStory({
     phase: 'idle',
     hasExtension: false,
+    settingsTo: '/settings/apps/telephony',
     registeredAs: null,
   }, true),
 }

@@ -17,6 +17,7 @@ const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
 const hydrated = useHydrated()
+const { shown: kpisShown } = useKpiVisibility()
 const toast = useToast()
 
 const filters = computed(() => parseInboxReportRoute(route.query))
@@ -69,7 +70,7 @@ async function exportCsv() {
 
     <SharedErrorState v-if="overview.error.value" class="col-span-full" data-testid="inbox-reports-error" :error="overview.error.value" :title="t('inbox.reports.error')" @retry="overview.refetch()" />
     <template v-else>
-      <SharedKpiStrip class="col-span-full" :tiles="tiles" :loading="!hydrated || !data" :skeleton-count="8" :label="t('inbox.reports.kpiLabel')" data-testid="inbox-reports-kpis" />
+      <SharedKpiStrip v-if="hydrated && kpisShown" class="col-span-full" :tiles="tiles" :loading="!hydrated || !data" :skeleton-count="8" :label="t('inbox.reports.kpiLabel')" data-testid="inbox-reports-kpis" />
       <SharedLoadingSkeleton v-if="!data" variant="cards" :count="4" class="col-span-full" />
       <InboxReportCharts v-else :overview="data" :departments="departmentRows.data.value?.items ?? []" />
       <InboxAgentTable

@@ -29,6 +29,7 @@ function render(data: CrmDashboard, can: (capability: string) => boolean = () =>
       useAccess: () => ({ can }),
       useToast: () => ({ add: () => {} }),
       useMe: () => ({ me: Vue.ref({ id: 2 }) }),
+      useKpiVisibility: () => ({ shown: Vue.ref(true) }),
     },
     modules: {
       '@/components/crm/dashboard/CrmDashboardAgentTable.vue': { __esModule: true, default: marker('agent-table') },

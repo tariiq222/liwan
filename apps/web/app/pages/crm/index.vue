@@ -22,6 +22,7 @@ const { can } = useAccess()
 const { term } = useCrmTerms()
 const toast = useToast()
 const hydrated = useHydrated()
+const { shown: kpisShown } = useKpiVisibility()
 const { me } = useMe()
 const dashboard = useCrmDashboard()
 const due = useCrmOpportunities(() => ({ due: true, user_id: me.value?.id, limit: DUE_LIMIT, offset: 0 }), () => !!me.value)
@@ -71,7 +72,7 @@ const managerTiles = computed(() => (dashboard.data.value?.manager ? managerKpiT
             <UButton to="/crm/opportunities/new" size="sm" :label="t('crm.dashboard.firstOpportunity.action')" />
           </template>
         </UAlert>
-        <SharedKpiStrip :tiles="agentTiles" :label="t('crm.dashboard.agent.title')" data-testid="crm-agent-kpis" />
+        <SharedKpiStrip v-if="hydrated && kpisShown" :tiles="agentTiles" :label="t('crm.dashboard.agent.title')" data-testid="crm-agent-kpis" />
         <CrmDashboardDueList
           v-model:open-id="openId"
           v-model:dirty="callDirty"
@@ -94,8 +95,8 @@ const managerTiles = computed(() => (dashboard.data.value?.manager ? managerKpiT
         />
         <template v-if="dashboard.data.value.manager">
           <h2 class="text-base font-semibold text-highlighted">{{ t('crm.dashboard.manager.title') }}</h2>
-          <SharedKpiStrip :tiles="managerTiles" :label="t('crm.dashboard.manager.title')" data-testid="crm-manager-kpis" />
-          <div class="grid min-w-0 items-start gap-(--liwan-gap-card) lg:grid-cols-2">
+          <SharedKpiStrip v-if="hydrated && kpisShown" :tiles="managerTiles" :label="t('crm.dashboard.manager.title')" data-testid="crm-manager-kpis" />
+          <div class="liwan-card-grid items-start">
             <CrmDashboardConversion :sources="dashboard.data.value.manager.conversion_by_source" />
             <CrmDashboardAgentTable :agents="dashboard.data.value.manager.agents" />
           </div>

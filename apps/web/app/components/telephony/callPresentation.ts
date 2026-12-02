@@ -1,7 +1,16 @@
-import type { TelephonyCall } from '@liwan/contracts'
+import type { TelephonyCall, TelephonyCallState } from '@liwan/contracts'
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 
 type Party = Pick<TelephonyCall, 'partner' | 'remoteNumber' | 'extension'>
+
+export const CALL_STATE_TONE: Record<TelephonyCallState, 'info' | 'success' | 'warning' | 'destructive' | 'neutral'> = {
+  ringing: 'info',
+  answered: 'success',
+  ended: 'neutral',
+  missed: 'warning',
+  rejected: 'destructive',
+  failed: 'destructive',
+}
 
 /** What names the other party of a call: the linked customer, else the number, else the extension. */
 export function callParty(call: Party): string {

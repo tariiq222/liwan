@@ -13,7 +13,7 @@ const handlers = (items: typeof templateItems) => ({ msw: { handlers: { api: [se
 const meta = {
   title: 'Sales/SalesTemplatePicker',
   component: SalesTemplatePicker,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/components/sales/SalesOrderForm.vue:116', 'البدء من قالب في عرض السعر الجديد: قالب واحد أو بلا قالب، وقالب فيه منتج غير متاح يظهر ولا يُختار.'), ...handlers(templateItems) },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/components/sales/SalesOrderForm.vue:142', 'البدء من قالب في عرض السعر الجديد: قالب واحد أو بلا قالب، وقالب فيه منتج غير متاح يظهر ولا يُختار.'), ...handlers(templateItems) },
   args: { modelValue: null },
   render: args => ({ components: { SalesTemplatePicker }, setup: () => ({ args, value: ref(args.modelValue) }), template: '<SalesTemplatePicker v-bind="args" v-model="value" />' }),
 } satisfies Meta<typeof SalesTemplatePicker>

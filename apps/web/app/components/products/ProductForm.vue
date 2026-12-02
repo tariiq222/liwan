@@ -29,10 +29,35 @@ const name = ref('')
 const type = ref<ProductType>('service')
 const description = ref('')
 const price = ref<number | null>(null)
+const priceInput = ref('')
+const priceError = ref<string>()
 const taxId = ref<number | null>(null)
 const image = ref<ProductImageChange>({ kind: 'keep' })
 const nameError = ref<string>()
 watch(name, () => { nameError.value = undefined })
+
+function parsePrice(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const value = Number(trimmed)
+  return Number.isFinite(value) && value >= 0 && value <= PRODUCT_LIMITS.price ? value : null
+}
+
+function onPriceInput(raw: string) {
+  priceInput.value = raw
+  priceError.value = undefined
+  const trimmed = raw.trim()
+  if (!trimmed) { price.value = null; return }
+  const parsed = parsePrice(trimmed)
+  if (parsed === null) {
+    priceError.value = t('products.form.errors.list_price')
+    return
+  }
+  price.value = parsed
+}
+
+const priceUnit = computed(() => props.product?.price.currency.symbol || props.product?.price.currency.name)
+const priceUnitLabel = computed(() => props.product?.price.currency.name)
 
 // A new product offers a tax only when the establishment has taxes to choose from; an existing one when it carries the key.
 const taxChoices = useProductTaxChoices(() => abilities.value.manage && !managedElsewhere.value && (!props.product || props.product.taxes !== undefined))
@@ -41,7 +66,8 @@ const taxOffered = computed(() => props.product ? props.product.taxes !== undefi
 const priceOffered = computed(() => !!props.product || abilities.value.prices)
 
 const savedState = ref('')
-const snapshot = () => JSON.stringify([name.value, type.value, description.value, price.value, taxId.value, image.value.kind === 'set' ? image.value.image.data.length : image.value.kind])
+const attempted = ref(false)
+const snapshot = () => JSON.stringify([name.value, type.value, description.value, price.value, priceInput.value, taxId.value, image.value.kind === 'set' ? image.value.image.data.length : image.value.kind])
 const dirty = computed(() => savedState.value !== snapshot())
 // A refetch hands the form the same product again: it must not wipe what the user typed, so the draft is replaced only
 // for another product or while nothing was typed.
@@ -49,10 +75,13 @@ let initialised = false
 watch(() => props.product, (product, previous) => {
   if (initialised && previous?.id === product?.id && dirty.value) return
   initialised = true
+  attempted.value = false
   name.value = product?.name ?? ''
   type.value = product?.type ?? 'service'
   description.value = product?.description ?? ''
   price.value = product?.list_price ?? null
+  priceInput.value = product?.list_price !== undefined && product?.list_price !== null ? String(product.list_price) : ''
+  priceError.value = undefined
   taxId.value = null
   image.value = { kind: 'keep' }
   savedState.value = snapshot()
@@ -99,10 +128,17 @@ async function edit(product: Product) {
 let submitting = false
 async function submit() {
   if (submitOff.value || submitting) return
+  attempted.value = true
   if (abilities.value.manage && !name.value.trim()) {
     nameError.value = t('products.form.nameRequired')
     await nextTick()
-    document.getElementById('product-name')?.focus()
+    if (typeof document !== 'undefined') document.getElementById('product-name')?.focus()
+    return
+  }
+  if (priceOffered.value && priceInput.value.trim() && parsePrice(priceInput.value) === null) {
+    priceError.value = t('products.form.errors.list_price')
+    await nextTick()
+    if (typeof document !== 'undefined') document.querySelector<HTMLElement>('[data-field="product-price"] input')?.focus()
     return
   }
   submitting = true
@@ -136,9 +172,20 @@ const typeItems = computed(() => [
         <UFormField :label="t('products.form.type')" name="product-type" :error="errorAt('type')">
           <USelect v-model="type" :items="typeItems" class="w-full" :disabled="definitionOff" data-testid="product-type" />
         </UFormField>
-        <UFormField v-if="priceOffered" :label="t('products.form.price')" name="product-price" :error="errorAt('list_price')" :help="abilities.prices ? t('products.form.priceHint') : t('products.form.priceNeedsRight')">
-          <UInputNumber id="product-price" v-model="price" class="w-full" :min="0" :max="PRODUCT_LIMITS.price" :disabled="priceOff" data-testid="product-price" />
-        </UFormField>
+        <SharedMoneyField
+          v-if="priceOffered"
+          :model-value="priceInput"
+          :label="t('products.form.price')"
+          :unit="priceUnit"
+          :unit-label="priceUnitLabel"
+          name="product-price"
+          :error="priceError ?? errorAt('list_price')"
+          :submitted="attempted"
+          :help="abilities.prices ? t('products.form.priceHint') : t('products.form.priceNeedsRight')"
+          :disabled="priceOff"
+          data-testid="product-price"
+          @update:model-value="onPriceInput"
+        />
         <ProductTaxField v-if="taxOffered" v-model="taxId" :taxes="props.product?.taxes" :choices="choices" :disabled="definitionOff" :error="errorAt('taxes')" />
       </div>
       <UFormField :label="t('products.form.description')" name="product-description" :error="errorAt('description')">
@@ -148,7 +195,7 @@ const typeItems = computed(() => [
     </SharedFormSection>
     <SharedFormActions>
       <UButton type="button" color="neutral" variant="outline" :to="props.backTo" :label="t('app.cancel')" />
-      <UButton type="submit" color="primary" :disabled="submitOff" :loading="pending" :label="t(props.product ? 'app.saveChanges' : 'app.create')" data-testid="product-submit" />
+      <UButton type="submit" color="primary" :icon="props.product ? undefined : 'i-lucide-plus'" :disabled="submitOff" :loading="pending" :label="t(props.product ? 'app.saveChanges' : 'app.create')" data-testid="product-submit" />
     </SharedFormActions>
   </UForm>
 </template>

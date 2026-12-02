@@ -64,6 +64,9 @@ const emptyText = computed(() => t(activeCount.value || state.value.stage !== 'a
       <SharedPageState v-if="query.error.value && !query.data.value" :error="query.error.value" @retry="query.refetch()" />
       <SharedEmptyState v-else-if="!query.isPending.value && !items.length" class="m-(--liwan-card-pad-dense)" :title="emptyText">
         <template v-if="activeCount" #action><UButton color="neutral" variant="outline" size="sm" :disabled="!hydrated" :label="t('sales.clear')" @click="clearFilters" /></template>
+        <template v-else-if="can('sales.quotations.manage') && state.stage === 'all'" #action>
+          <UButton :to="{ path: '/sales/new', query: { returnTo: backTo } }" icon="i-lucide-plus" :disabled="!hydrated" :label="t('sales.new')" data-testid="sales-empty-new" />
+        </template>
       </SharedEmptyState>
       <SalesOrderTable v-else :rows="items" :loading="query.isPending.value" :error="null" :record-to="recordTo" @retry="query.refetch()" />
       <template v-if="query.data.value && items.length" #footer>

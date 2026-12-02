@@ -27,7 +27,8 @@ useLastPageClamp({ page: () => state.value.page, total: () => query.data.value?.
 const backTo = computed(() => listLocation(HELPDESK_LIST_PATH, HELPDESK_LIST_KEYS, filterQuery.value, route.hash))
 const recordTo = (ticket: HelpdeskTicketRow) => ({ path: `${HELPDESK_LIST_PATH}/${ticket.id}`, query: { returnTo: backTo.value } })
 const activeCount = computed(() => Number(Boolean(state.value.q)) + Number(state.value.team !== null)
-  + Number(state.value.stage !== null) + Number(state.value.priority !== null) + Number(state.value.assignee !== null))
+  + Number(state.value.stage !== null) + Number(state.value.priority !== null) + Number(state.value.assignee !== null)
+  + Number(state.value.sla !== null))
 
 const queueItems = computed(() => [
   { value: 'open', label: t('helpdesk.queue.open') },
@@ -57,7 +58,7 @@ function setQueue(value: string) {
 }
 function clearFilters() {
   search.value = ''
-  void update({ q: undefined, team: undefined, stage: undefined, priority: undefined, assignee: undefined, page: undefined })
+  void update({ q: undefined, team: undefined, stage: undefined, priority: undefined, assignee: undefined, sla: undefined, page: undefined })
 }
 const emptyText = computed(() => t(activeCount.value ? 'app.noResults' : 'helpdesk.empty'))
 </script>
@@ -80,6 +81,9 @@ const emptyText = computed(() => t(activeCount.value ? 'app.noResults' : 'helpde
           <USelect :model-value="state.stage === null ? ANY : String(state.stage)" :items="stageItems" :aria-label="t('helpdesk.columns.stage')" :disabled="!hydrated" data-testid="helpdesk-stage" @update:model-value="value => update({ stage: value === ANY ? undefined : String(value), page: undefined })" />
           <USelect :model-value="state.priority ?? ANY" :items="priorityItems" :aria-label="t('helpdesk.columns.priority')" :disabled="!hydrated" data-testid="helpdesk-priority" @update:model-value="value => update({ priority: value === ANY ? undefined : String(value), page: undefined })" />
           <USelect :model-value="state.assignee ?? ANY" :items="assigneeItems" :aria-label="t('helpdesk.columns.assignee')" :disabled="!hydrated" data-testid="helpdesk-assignee" @update:model-value="value => update({ assignee: value === ANY ? undefined : String(value), page: undefined })" />
+          <template v-if="state.sla" #active>
+            <SharedFilterChip :label="t('helpdesk.filters.overdue')" @remove="update({ sla: undefined, page: undefined })" />
+          </template>
         </SharedFilterBar>
       </template>
       <SharedPageState v-if="query.error.value && !query.data.value" :error="query.error.value" @retry="query.refetch()" />

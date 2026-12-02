@@ -12,9 +12,10 @@ const emit = defineEmits<{ retry: [] }>()
 const { t, locale } = useI18n()
 
 const NUMBER_LINK = 'block min-w-0 truncate text-base font-semibold text-highlighted hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary'
-function column(id: string, header: string, width: string, fit = true, title = false): TableColumn<SalesOrderListItem> {
+function column(id: string, header: string, width: string, fit = true, title = false, end = false): TableColumn<SalesOrderListItem> {
   const cell = fit ? 'whitespace-nowrap' : 'max-w-0 overflow-hidden text-ellipsis whitespace-nowrap'
-  return { id, header, meta: { ...(title ? { title: true } : {}), class: { th: `text-start ${width}`, td: `${cell} ${width}` } } as TableColumn<SalesOrderListItem>['meta'] }
+  const align = end ? 'text-end' : 'text-start'
+  return { id, header, meta: { ...(title ? { title: true } : {}), class: { th: `${align} ${width}`, td: `${align} ${cell} ${width}` } } as TableColumn<SalesOrderListItem>['meta'] }
 }
 const columns = computed<TableColumn<SalesOrderListItem>[]>(() => [
   column('number', t('sales.columns.number'), 'w-[136px] min-w-[136px]', true, true),
@@ -23,7 +24,7 @@ const columns = computed<TableColumn<SalesOrderListItem>[]>(() => [
   column('date', t('sales.columns.date'), 'w-[120px] min-w-[120px]'),
   column('state', t('sales.columns.state'), 'w-[200px] min-w-[200px]'),
   column('source', t('sales.columns.source'), 'w-[112px] min-w-[112px]'),
-  column('total', t('sales.columns.total'), 'w-[152px] min-w-[152px]'),
+  column('total', t('sales.columns.total'), 'w-[152px] min-w-[152px]', true, false, true),
 ])
 const money = (order: SalesOrderListItem) => formatCurrency(order.amount_total, order.currency.name, locale.value)
 const salesperson = (order: SalesOrderListItem) => order.salesperson?.name ?? t('sales.noSalesperson')
@@ -37,7 +38,7 @@ const salesperson = (order: SalesOrderListItem) => order.salesperson?.name ?? t(
       </template>
       <template #customer-cell="{ row }">{{ row.original.customer.name }}</template>
       <template #salesperson-cell="{ row }">{{ salesperson(row.original) }}</template>
-      <template #date-cell="{ row }"><bdi dir="ltr">{{ formatDate(row.original.date) }}</bdi></template>
+      <template #date-cell="{ row }"><bdi dir="ltr" class="tabular-nums">{{ formatDate(row.original.date) }}</bdi></template>
       <template #state-cell="{ row }">
         <span class="flex items-center gap-1">
           <SharedStatusBadge :tone="SALES_STATE_TONE[row.original.state]" :label="t(`sales.state.${row.original.state}`)" size="sm" />
@@ -45,7 +46,7 @@ const salesperson = (order: SalesOrderListItem) => order.salesperson?.name ?? t(
         </span>
       </template>
       <template #source-cell="{ row }">{{ t(`sales.source.${row.original.source}`) }}</template>
-      <template #total-cell="{ row }"><bdi dir="ltr">{{ money(row.original) }}</bdi></template>
+      <template #total-cell="{ row }"><bdi dir="ltr" class="tabular-nums">{{ money(row.original) }}</bdi></template>
       <template #mobile-row="{ row }">
         <NuxtLink :to="props.recordTo(row)" class="flex min-w-0 flex-col gap-1">
           <span class="flex min-w-0 items-center justify-between gap-2">

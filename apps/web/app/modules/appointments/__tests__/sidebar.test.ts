@@ -17,6 +17,9 @@ describe('the appointments sidebar menu', () => {
     })
     expect(appointmentsSidebar.rows.map(item => [item.id, item.capability, item.to.path])).toEqual([
       ['appointments-bookings', 'appointments.bookings.read', '/appointments'],
+      ['appointments-calendar', 'appointments.bookings.read', '/appointments/calendar'],
+      ['appointments-types', 'appointments.bookings.read', '/appointments/types'],
+      ['appointments-resources', 'appointments.bookings.read', '/appointments/resources'],
     ])
     expect(appointmentsSidebar.recent).toMatchObject({
       kind: 'appointment',
@@ -26,10 +29,16 @@ describe('the appointments sidebar menu', () => {
     expect(appointmentsSidebar.recent!.to(15)).toBe('/appointments/15')
   })
 
-  it('lights the bookings row on the list and create panel, not on an opened booking record', () => {
+  it('lights the matching row on bookings, calendar, types and resources, not on a booking record', () => {
     expect(activeRows(route('/appointments'))).toEqual(['appointments-bookings'])
     expect(activeRows(route('/appointments/', { day: '2026-11-25', state: 'confirmed' }))).toEqual(['appointments-bookings'])
     expect(activeRows(route('/appointments/new'))).toEqual(['appointments-bookings'])
+    expect(activeRows(route('/appointments/calendar'))).toEqual(['appointments-calendar'])
+    expect(activeRows(route('/appointments/types'))).toEqual(['appointments-types'])
+    expect(activeRows(route('/appointments/types/new'))).toEqual(['appointments-types'])
+    expect(activeRows(route('/appointments/types/4/edit'))).toEqual(['appointments-types'])
+    expect(activeRows(route('/appointments/resources'))).toEqual(['appointments-resources'])
+    expect(activeRows(route('/appointments/resources/new'))).toEqual(['appointments-resources'])
     expect(activeRows(route('/appointments/9'))).toEqual([])
   })
 
@@ -44,5 +53,18 @@ describe('the appointments sidebar menu', () => {
     expect(api).toHaveBeenCalledWith('/api/v1/appointments/bookings', expect.objectContaining({
       query: { from: today, to: today, limit: 1 },
     }))
+  })
+
+  it('uses appointments.title in Settings and gates edit/types/resources create routes with manage capability', () => {
+    expect(manifest.settings?.labelKey).toBe('appointments.title')
+    const capFor = (path: string) => manifest.routeCapabilities?.find(rule => rule.pattern.test(path))?.capability
+    expect(capFor('/appointments/new')).toBe('appointments.bookings.manage')
+    expect(capFor('/appointments/12/edit')).toBe('appointments.bookings.manage')
+    expect(capFor('/appointments/types/new')).toBe('appointments.bookings.manage')
+    expect(capFor('/appointments/types/5/edit')).toBe('appointments.bookings.manage')
+    expect(capFor('/appointments/resources/new')).toBe('appointments.bookings.manage')
+    expect(capFor('/appointments/calendar')).toBe('appointments.bookings.read')
+    expect(capFor('/appointments/types')).toBe('appointments.bookings.read')
+    expect(capFor('/appointments/resources')).toBe('appointments.bookings.read')
   })
 })

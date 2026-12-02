@@ -127,7 +127,7 @@ test('archiving asks first, leaves the pick list, and a restored template is bac
   expect(SalesTemplateListSchema.parse(await (await page.request.get('/api/v1/sales/templates')).json()).items.map(item => item.id)).toEqual([1, 3])
 
   await page.goto(`${TEMPLATES}/2/edit`)
-  await expect(page.getByText('يُسترجع القالب المؤرشف قبل تعديله.')).toBeVisible()
+  await expect(page.getByText('يُستعاد القالب المؤرشف قبل تعديله.')).toBeVisible()
 
   await page.goto(`${TEMPLATES}/2`)
   await page.getByTestId('sales-template-restore').click()

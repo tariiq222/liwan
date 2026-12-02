@@ -3,8 +3,9 @@ import type { TableColumn } from '@nuxt/ui'
 import { useQuery } from '@tanstack/vue-query'
 import type { TelephonyCall } from '@liwan/contracts'
 import { TelephonyCallDirectionSchema, TelephonyCallListSchema, TelephonyCallStateSchema } from '@liwan/contracts'
+import { recordNumberHeader } from '@liwan/ui/app/utils/recordNumberHeader'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
-import { callDuration, callNumber, callTime } from '@/components/telephony/callPresentation'
+import { CALL_STATE_TONE, callDuration, callNumber, callParty, callTime } from '@/components/telephony/callPresentation'
 import { firstQuery, lastPageOffset, parseOffset } from '@/utils/routeQuery'
 
 /**
@@ -80,12 +81,13 @@ watch([total, offset, () => calls.data.value, () => calls.isFetching.value], () 
 const callTo = (id: number) => ({ path: `/calls/${id}`, query: returnToQuery(route.fullPath) })
 
 const columns = computed<TableColumn<TelephonyCall>[]>(() => [
-  { accessorKey: 'startedAt', header: t('telephony.column.started'), meta: { class: { th: 'w-48', td: 'w-48 whitespace-nowrap' } } },
-  { accessorKey: 'direction', header: t('telephony.column.direction'), meta: { class: { th: 'w-28', td: 'w-28 whitespace-nowrap' } } },
-  { accessorKey: 'remoteNumber', header: t('telephony.column.number'), meta: { title: true, class: { th: 'min-w-48', td: 'max-w-0' } } },
-  { accessorKey: 'user', header: t('telephony.column.user') },
-  { accessorKey: 'state', header: t('telephony.column.state'), meta: { class: { th: 'w-28', td: 'w-28 whitespace-nowrap' } } },
-  { accessorKey: 'durationSeconds', header: t('telephony.column.duration'), meta: { class: { th: 'w-24', td: 'w-24' } } },
+  { id: 'id', header: () => recordNumberHeader(t), meta: { class: { th: 'w-16 text-start', td: 'w-16 whitespace-nowrap' } } },
+  { accessorKey: 'startedAt', header: t('telephony.column.started'), meta: { class: { th: 'w-44 text-start', td: 'w-44 whitespace-nowrap' } } },
+  { accessorKey: 'direction', header: t('telephony.column.direction'), meta: { class: { th: 'w-28 text-start', td: 'w-28 whitespace-nowrap' } } },
+  { accessorKey: 'remoteNumber', header: t('telephony.column.number'), meta: { title: true, class: { th: 'min-w-48 text-start', td: 'max-w-0' } } },
+  { accessorKey: 'user', header: t('telephony.column.user'), meta: { class: { th: 'text-start', td: 'whitespace-nowrap' } } },
+  { accessorKey: 'state', header: t('telephony.column.state'), meta: { class: { th: 'w-32 text-start', td: 'w-32 whitespace-nowrap' } } },
+  { accessorKey: 'durationSeconds', header: t('telephony.column.duration'), meta: { class: { th: 'w-24 text-end', td: 'w-24 whitespace-nowrap text-end' } } },
 ])
 </script>
 
@@ -125,13 +127,18 @@ const columns = computed<TableColumn<TelephonyCall>[]>(() => [
         :row-to="row => callTo(row.id)"
         :loading="calls.isLoading.value"
         :error="calls.error.value"
+        :empty-icon="activeFilterCount ? 'i-lucide-filter-x' : 'i-lucide-phone'"
         :empty-text="t(activeFilterCount ? 'app.noResults' : 'telephony.calls.empty')"
         :caption="t('telephony.title')"
         data-testid="calls-table"
         @retry="calls.refetch()"
       >
+        <template #id-cell="{ row }">
+          <SharedRecordNumber :value="row.original.id" />
+        </template>
         <template #startedAt-cell="{ row }">
-          <span class="tabular-nums">{{ callTime(row.original.startedAt, timeZone) || '—' }}</span>
+          <bdi v-if="callTime(row.original.startedAt, timeZone)" dir="ltr" class="tabular-nums">{{ callTime(row.original.startedAt, timeZone) }}</bdi>
+          <template v-else><span aria-hidden="true" class="text-muted">—</span><span class="sr-only">{{ t('states.noValue') }}</span></template>
         </template>
         <template #direction-cell="{ row }">
           {{ t(`telephony.direction.${row.original.direction}`) }}
@@ -142,18 +149,39 @@ const columns = computed<TableColumn<TelephonyCall>[]>(() => [
               <bdi class="block truncate font-medium text-highlighted">{{ row.original.partner.name }}</bdi>
               <bdi dir="ltr" class="block truncate text-muted tabular-nums">{{ callNumber(row.original) }}</bdi>
             </template>
-            <bdi v-else dir="ltr" class="block truncate font-medium tabular-nums">{{ callNumber(row.original) || '—' }}</bdi>
+            <bdi v-else-if="callNumber(row.original)" dir="ltr" class="block truncate font-medium tabular-nums">{{ callNumber(row.original) }}</bdi>
+            <template v-else><span aria-hidden="true" class="text-muted">—</span><span class="sr-only">{{ t('states.noValue') }}</span></template>
           </NuxtLink>
         </template>
         <template #user-cell="{ row }">
           <bdi v-if="row.original.user">{{ row.original.user.name }}</bdi>
-          <span v-else class="text-muted">—</span>
+          <template v-else><span aria-hidden="true" class="text-muted">—</span><span class="sr-only">{{ t('states.noValue') }}</span></template>
         </template>
         <template #state-cell="{ row }">
-          {{ t(`telephony.state.${row.original.state}`) }}
+          <SharedStatusBadge size="sm" :tone="CALL_STATE_TONE[row.original.state]" :label="t(`telephony.state.${row.original.state}`)" />
         </template>
         <template #durationSeconds-cell="{ row }">
-          <span dir="ltr" class="tabular-nums">{{ callDuration(row.original.durationSeconds) || '—' }}</span>
+          <bdi v-if="callDuration(row.original.durationSeconds)" dir="ltr" class="tabular-nums">{{ callDuration(row.original.durationSeconds) }}</bdi>
+          <template v-else><span aria-hidden="true" class="text-muted">—</span><span class="sr-only">{{ t('states.noValue') }}</span></template>
+        </template>
+        <template #mobile-row="{ row }">
+          <NuxtLink :to="callTo(row.id)" class="grid min-w-0 gap-1.5 focus-visible:outline-none">
+            <div class="flex min-w-0 items-center justify-between gap-2">
+              <span class="flex min-w-0 items-center gap-2">
+                <SharedRecordNumber :value="row.id" />
+                <bdi :dir="row.partner ? 'auto' : 'ltr'" class="min-w-0 truncate font-semibold text-highlighted tabular-nums">{{ callParty(row) || t('states.noValue') }}</bdi>
+              </span>
+              <SharedStatusBadge size="sm" :tone="CALL_STATE_TONE[row.state]" :label="t(`telephony.state.${row.state}`)" class="shrink-0" />
+            </div>
+            <div class="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-muted">
+              <span class="min-w-0 truncate">
+                {{ t(`telephony.direction.${row.direction}`) }}
+                <template v-if="row.user"> · {{ row.user.name }}</template>
+                <template v-if="callTime(row.startedAt, timeZone)"> · <bdi dir="ltr" class="tabular-nums">{{ callTime(row.startedAt, timeZone) }}</bdi></template>
+              </span>
+              <bdi v-if="callDuration(row.durationSeconds)" dir="ltr" class="shrink-0 font-medium tabular-nums text-default">{{ callDuration(row.durationSeconds) }}</bdi>
+            </div>
+          </NuxtLink>
         </template>
       </SharedDataTable>
 

@@ -31,11 +31,12 @@ function downloadCsv() {
 <template>
   <SharedListPage :title="t('customers.title')" :create-to="createTo" :create-label="t('customers.new')" create-test-id="customer-new">
     <template v-if="canRead" #kpis>
-      <SharedKpiStrip v-if="hydrated" :tiles="kpis.tiles.value" :loading="kpis.loading.value" :label="t('customers.kpi.label')" data-testid="customers-kpi-strip" />
+      <SharedKpiStrip v-if="hydrated && kpisShown" :tiles="kpis.tiles.value" :loading="kpis.loading.value" :label="t('customers.kpi.label')" data-testid="customers-kpi-strip" />
     </template>
     <template #actions>
       <UButton
         v-if="canExport"
+        color="neutral"
         variant="outline"
         icon="i-lucide-download"
         :loading="exportCsv.isPending.value"

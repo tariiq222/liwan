@@ -13,6 +13,7 @@ import { useListFilterQuery, useListLocation } from '../invoices/listLocation'
 export function useBudgetListPage(background = false) {
   const { t } = useI18n()
   const { can } = useAccess()
+  const hydrated = useHydrated()
   const { shown } = useKpiVisibility()
   const allowed = computed(() => can('finance.budgets.read'))
   const filterQuery = useListFilterQuery(BUDGETS_PATH, background)
@@ -34,7 +35,7 @@ export function useBudgetListPage(background = false) {
       hideHeader: background,
     },
     kpis: {
-      shown,
+      shown: computed(() => hydrated.value && shown.value),
       label: t('financeBudgets.kpi.label'),
       tiles: computed(() => budgetKpiTiles(filters.value, counts.value, t)),
       loading: computed(() => summary.isPending.value),

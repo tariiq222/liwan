@@ -21,11 +21,12 @@ export interface HelpdeskListState {
   stage: number | null
   assignee: HelpdeskAssignee
   priority: string | null
+  sla: 'overdue' | null
   page: number
 }
 
 export const HELPDESK_PAGE_SIZE = 25
-export const HELPDESK_LIST_KEYS = ['state', 'q', 'team', 'stage', 'assignee', 'priority', 'page'] as const
+export const HELPDESK_LIST_KEYS = ['state', 'q', 'team', 'stage', 'assignee', 'priority', 'sla', 'page'] as const
 export const HELPDESK_LIST_PATH = '/helpdesk'
 
 const STATES: HelpdeskState[] = ['open', 'closed', 'all']
@@ -51,6 +52,7 @@ export function parseHelpdeskListQuery(query: Record<string, unknown>): Helpdesk
     stage: positive(query.stage),
     assignee: ASSIGNEES.includes(assignee) ? assignee : null,
     priority: ['low', 'medium', 'high', 'urgent'].includes(text(query.priority)) ? text(query.priority) : null,
+    sla: text(query.sla) === 'overdue' ? 'overdue' : null,
     page: Math.max(1, positive(query.page) ?? 1),
   }
 }
@@ -67,5 +69,6 @@ export function helpdeskApiQuery(state: HelpdeskListState): Record<string, strin
   if (state.stage) query.stage = state.stage
   if (state.assignee) query.assignee = state.assignee
   if (state.priority) query.priority = state.priority
+  if (state.sla) query.sla = state.sla
   return query
 }

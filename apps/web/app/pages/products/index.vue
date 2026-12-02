@@ -22,7 +22,7 @@ const createTo = computed(() => can('products.manage')
 <template>
   <SharedListPage :title="t('products.title')" :create-to="createTo" :create-label="t('products.new')" create-test-id="product-new">
     <template v-if="canRead" #kpis>
-      <SharedKpiStrip v-if="hydrated" :tiles="kpis.tiles.value" :loading="kpis.loading.value" :label="t('products.kpi.label')" data-testid="products-kpi-strip" />
+      <SharedKpiStrip v-if="hydrated && kpisShown" :tiles="kpis.tiles.value" :loading="kpis.loading.value" :label="t('products.kpi.label')" data-testid="products-kpi-strip" />
     </template>
     <ProductDirectory @update:total="listTotal = $event" />
   </SharedListPage>

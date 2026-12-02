@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { TableColumn } from '@nuxt/ui'
 import type { InboxOrder } from '@liwan/contracts'
+import { recordNumberHeader } from '@liwan/ui/app/utils/recordNumberHeader'
+import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 import { orderBadge } from '@/composables/inbox/inboxCommerce'
 import { inboxContactName } from '@/composables/inbox/inboxContactName'
 import { useInboxCatalogEnabled } from '@/composables/inbox/useInboxCatalog'
@@ -46,14 +48,15 @@ const filtered = computed(() => !!(state.value || payment.value || channelId.val
 
 const day = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }))
 const columns = computed<TableColumn<InboxOrder>[]>(() => [
-  { id: 'order', header: t('inbox.orders.columns.order'), meta: { title: true, class: { th: 'min-w-48 w-[26%]', td: 'max-w-0' } } },
+  { id: 'id', header: () => recordNumberHeader(t), meta: { class: { th: 'w-16 text-start', td: 'w-16 whitespace-nowrap' } } },
+  { id: 'order', header: t('inbox.orders.columns.order'), meta: { title: true, class: { th: 'min-w-48 w-[24%]', td: 'max-w-0' } } },
   { id: 'customer', header: t('inbox.orders.columns.customer'), meta: { class: { th: 'min-w-40 w-[24%]', td: 'max-w-0' } } },
   { id: 'channel', header: t('inbox.orders.filter.channel'), meta: { class: { th: 'w-40', td: 'w-40 max-w-0' } } },
   { id: 'date', header: t('inbox.orders.columns.date'), meta: { class: { th: 'w-48', td: 'w-48 whitespace-nowrap' } } },
   { id: 'total', header: t('inbox.orders.total'), meta: { class: { th: 'w-36 text-end', td: 'w-36 whitespace-nowrap text-end' } } },
   { id: 'state', header: t('inbox.orders.filter.state'), meta: { class: { th: 'w-36', td: 'w-36 whitespace-nowrap' } } },
 ])
-const orderTo = (order: InboxOrder) => `/inbox/${order.conversation_id}/orders`
+const orderTo = (order: InboxOrder) => ({ path: `/inbox/${order.conversation_id}/orders`, query: returnToQuery(route.fullPath) })
 const badge = (order: InboxOrder) => {
   const { tone, labelKey } = orderBadge({ state: order.state, payment_status: order.payment?.status ?? null })
   return { tone, label: t(labelKey) }
@@ -75,7 +78,7 @@ function clear() {
 
 <template>
   <SharedForbiddenState v-if="!enabled" />
-  <SharedListPage v-else :title="t('inbox.orders.title')" back-to="/inbox" :back-label="t('inbox.title')" data-testid="inbox-orders-page">
+  <SharedListPage v-else :title="t('inbox.orders.title')" data-testid="inbox-orders-page">
     <template #kpis>
       <SharedKpiStrip v-if="hydrated && kpisShown" :tiles="kpis.tiles.value" :loading="kpis.loading.value" :label="t('inbox.orders.kpi.label')" data-testid="inbox-orders-kpi-strip" />
     </template>
@@ -106,6 +109,9 @@ function clear() {
         data-testid="inbox-orders-table"
         @retry="query.refetch()"
       >
+        <template #id-cell="{ row }">
+          <SharedRecordNumber :value="row.original.id" />
+        </template>
         <template #order-cell="{ row }">
           <NuxtLink :to="orderTo(row.original)" class="block min-w-0 truncate font-semibold text-highlighted hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" :title="row.original.reference ?? t('inbox.orders.cartTitle')" :data-testid="`inbox-orders-row-${row.original.id}`">
             <bdi v-if="row.original.reference" dir="ltr">{{ row.original.reference }}</bdi><template v-else>{{ t('inbox.orders.cartTitle') }}</template>
@@ -121,7 +127,7 @@ function clear() {
           <time class="tabular-nums" :datetime="row.original.created_at">{{ day.format(new Date(row.original.created_at)) }}</time>
         </template>
         <template #total-cell="{ row }">
-          <span class="tabular-nums">{{ formatCurrency(row.original.total, row.original.currency, locale) }}</span>
+          <bdi dir="ltr" class="tabular-nums">{{ formatCurrency(row.original.total, row.original.currency, locale) }}</bdi>
         </template>
         <template #state-cell="{ row }">
           <SharedStatusBadge size="sm" v-bind="badge(row.original)" />
@@ -129,12 +135,15 @@ function clear() {
         <template #mobile-row="{ row }">
           <NuxtLink :to="orderTo(row)" class="grid min-w-0 gap-2 focus-visible:outline-none">
             <div class="flex min-w-0 items-start justify-between gap-2">
-              <span class="min-w-0 break-words font-semibold text-highlighted"><bdi v-if="row.reference" dir="ltr">{{ row.reference }}</bdi><template v-else>{{ t('inbox.orders.cartTitle') }}</template></span>
+              <span class="flex min-w-0 items-center gap-2 font-semibold text-highlighted">
+                <SharedRecordNumber :value="row.id" />
+                <span class="min-w-0 break-words"><bdi v-if="row.reference" dir="ltr">{{ row.reference }}</bdi><template v-else>{{ t('inbox.orders.cartTitle') }}</template></span>
+              </span>
               <SharedStatusBadge size="sm" v-bind="badge(row)" class="shrink-0" />
             </div>
             <div class="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-muted">
               <span class="min-w-0 truncate">{{ inboxContactName(row.contact, t) }} · {{ row.channel.name }} · {{ t('inbox.orders.lineCount', { n: row.lines.length }) }} · <time :datetime="row.created_at">{{ day.format(new Date(row.created_at)) }}</time></span>
-              <span class="font-semibold tabular-nums text-default">{{ formatCurrency(row.total, row.currency, locale) }}</span>
+              <bdi dir="ltr" class="font-semibold tabular-nums text-default">{{ formatCurrency(row.total, row.currency, locale) }}</bdi>
             </div>
           </NuxtLink>
         </template>

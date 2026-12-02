@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import manifest from '../manifest'
 import { appManifests, manifestForPath } from '../../manifests'
+import { visibleCommands } from '../../../composables/nav/paletteModel'
 import { canReachPath, requiredCapabilityForPath } from '../../../utils/accessPolicy'
 
 const features = { readable_features: ['helpdesk.enabled'], writable_features: ['helpdesk.enabled'] }
@@ -45,5 +46,14 @@ describe('helpdesk settings routes in manifest', () => {
     const disabled = { ...manager, platform: { readable_features: [], writable_features: [] } }
     expect(canReachPath(disabled, '/settings/apps/helpdesk')).toBe(false)
     expect(canReachPath(disabled, '/settings/apps/helpdesk/teams/new')).toBe(false)
+  })
+
+  it('exposes the helpdesk.new command to agents with helpdesk.tickets.write as well as requesters', () => {
+    const agent = { capabilities: ['helpdesk.tickets.write'], platform: features }
+    const requester = { capabilities: ['helpdesk.requests.create'], platform: features }
+    const readOnly = { capabilities: ['helpdesk.tickets.read'], platform: features }
+    expect(visibleCommands(agent, manifest.commands).map(c => c.id)).toContain('helpdesk.new')
+    expect(visibleCommands(requester, manifest.commands).map(c => c.id)).toContain('helpdesk.new')
+    expect(visibleCommands(readOnly, manifest.commands).map(c => c.id)).not.toContain('helpdesk.new')
   })
 })

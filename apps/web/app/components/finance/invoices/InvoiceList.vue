@@ -42,6 +42,7 @@ const pages = computed(() => Math.max(1, Math.ceil(total.value / INVOICE_PAGE_SI
 const showEmpty = computed(() => !query.isPending.value && !query.error.value && items.value.length === 0)
 
 const listLocation = useListLocation(kind.value.listPath, props.background)
+const createTo = computed(() => can('finance.invoices.manage') && !props.background ? { path: `${kind.value.listPath}/new`, query: { returnTo: listLocation.value } } : undefined)
 const recordTo = (invoice: FinanceInvoice) => ({ path: invoiceRecordPath(invoice.move_type, invoice.id), query: { returnTo: listLocation.value } })
 
 const stateItems = computed(() => [
@@ -102,7 +103,14 @@ const label = (invoice: FinanceInvoice) => invoiceTitle(invoice, t('financeDocum
       </SharedFilterBar>
     </template>
     <SharedPageState :error="query.error.value" :keep-content="items.length > 0" @retry="query.refetch">
-      <SharedEmptyState :icon="activeCount ? 'i-lucide-filter-x' : 'i-lucide-receipt-text'" v-if="showEmpty" class="m-(--liwan-card-pad-dense)" :title="t(activeCount ? 'app.noResults' : `financeDocuments.kinds.${moveType}.empty`)" />
+      <SharedEmptyState :icon="activeCount ? 'i-lucide-filter-x' : 'i-lucide-receipt-text'" v-if="showEmpty" class="m-(--liwan-card-pad-dense)" :title="t(activeCount ? 'app.noResults' : `financeDocuments.kinds.${moveType}.empty`)">
+        <template v-if="activeCount" #action>
+          <UButton color="neutral" variant="outline" size="sm" :disabled="!hydrated" :label="t('financeDocuments.filters.clear')" @click="clearFilters" />
+        </template>
+        <template v-else-if="createTo" #action>
+          <UButton :to="createTo" icon="i-lucide-plus" :disabled="!hydrated" :label="t(`financeDocuments.kinds.${moveType}.new`)" />
+        </template>
+      </SharedEmptyState>
       <div v-else class="min-w-0 [&_table]:w-full [&_table]:min-w-[max(100%,880px)]">
         <SharedDataTable bare :rows="items" :columns="columns" row-key="id" :row-to="recordTo" :loading="query.isPending.value" :caption="t(`financeDocuments.kinds.${moveType}.title`)">
           <template #record_number-cell="{ row }"><SharedRecordNumber :value="row.original.id" /></template>

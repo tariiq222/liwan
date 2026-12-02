@@ -173,12 +173,13 @@ function saveContact() {
     </SharedRecordSection>
 
     <SharedRecordSection variant="panel" :title="t('inbox.panel.contact')">
+      <SharedUnsavedChanges :dirty="contactDirty && !savingContact && !erased" guard-route-updates />
       <form class="liwan-form" @submit.prevent="saveContact">
         <UFormField :label="t('inbox.panel.name')">
           <UInput v-model="name" class="w-full" :disabled="lockedContact" />
         </UFormField>
         <dl class="divide-y divide-default">
-          <SharedPropertyRow :label="t('inbox.panel.phone')"><bdi v-if="props.conversation.contact.phone" dir="ltr" class="whitespace-nowrap">{{ props.conversation.contact.phone }}</bdi></SharedPropertyRow>
+          <SharedPropertyRow :label="t('inbox.panel.phone')"><a v-if="props.conversation.contact.phone" :href="`tel:${props.conversation.contact.phone}`" class="hover:underline"><bdi dir="ltr" class="whitespace-nowrap tabular-nums">{{ props.conversation.contact.phone }}</bdi></a></SharedPropertyRow>
           <SharedPropertyRow :label="t('inbox.panel.channel')" :value="props.conversation.channel.name" />
         </dl>
         <UFormField :label="t('inbox.panel.email')">

@@ -34,6 +34,10 @@ function errorAt(index: number, problem: 'product' | 'quantity' | 'discount' | '
   if (props.refused?.index === index && props.refused.field === field) return props.refused.message
   return props.errors[index]?.[problem] ? t(`sales.lines.errors.${problem}`) : undefined
 }
+
+const pricedLines = computed(() => props.modelValue.filter(line => line.kind === 'product'))
+const subtotal = computed(() => pricedLines.value.reduce((sum, line) => sum + salesLineAmount(line), 0))
+const subtotalCurrency = computed(() => pricedLines.value.find(line => line.currency)?.currency ?? null)
 </script>
 
 <template>
@@ -50,34 +54,41 @@ function errorAt(index: number, problem: 'product' | 'quantity' | 'discount' | '
       </div>
       <template v-if="line.kind === 'product'">
         <div class="liwan-auto-grid liwan-field-grid">
-          <UFormField class="liwan-span-full" :label="t('sales.lines.product')" :error="errorAt(index, 'product', 'product_id')" required>
+          <UFormField class="liwan-span-full" :data-field="`sales-line-product-${index}`" :label="t('sales.lines.product')" :error="errorAt(index, 'product', 'product_id')" required>
             <div v-if="line.productId" class="flex flex-wrap items-center justify-between gap-2">
               <span class="min-w-0 truncate text-sm font-medium text-highlighted">{{ line.productName }}</span>
               <UButton color="neutral" variant="outline" size="sm" :label="t('sales.lines.changeProduct')" :disabled="off" @click="pick(index, null)" />
             </div>
-            <SharedProductPicker v-else :model-value="null" :disabled="props.disabled" :aria-label="t('sales.lines.product')" @resolve="product => pick(index, product)" />
+            <SharedProductPicker v-else :model-value="null" :disabled="off" :aria-label="t('sales.lines.product')" @resolve="product => pick(index, product)" />
           </UFormField>
           <div class="liwan-auto-grid [--liwan-auto-grid-min:10rem]">
-            <UFormField :label="t('sales.lines.quantity')" :error="errorAt(index, 'quantity', 'quantity')" required>
-              <UInput :model-value="line.quantity" type="number" inputmode="decimal" min="0" step="any" dir="ltr" class="w-full" :disabled="off" :data-testid="`sales-line-quantity-${index}`" @update:model-value="value => patch(index, { quantity: String(value) })" />
+            <UFormField :data-field="`sales-line-quantity-${index}`" :label="t('sales.lines.quantity')" :error="errorAt(index, 'quantity', 'quantity')" required>
+              <UInput :model-value="line.quantity" type="number" inputmode="decimal" min="0" step="any" dir="ltr" class="w-full tabular-nums" :disabled="off" :data-testid="`sales-line-quantity-${index}`" @update:model-value="value => patch(index, { quantity: String(value) })" />
             </UFormField>
-            <UFormField v-if="props.priced" :label="t('sales.lines.discount')" :error="errorAt(index, 'discount', 'discount_percent')">
-              <UInput :model-value="line.discount" type="number" inputmode="decimal" min="0" max="100" step="any" dir="ltr" class="w-full" :disabled="off" :data-testid="`sales-line-discount-${index}`" @update:model-value="value => patch(index, { discount: String(value) })" />
+            <UFormField v-if="props.priced" :data-field="`sales-line-discount-${index}`" :label="t('sales.lines.discount')" :error="errorAt(index, 'discount', 'discount_percent')">
+              <UInput :model-value="line.discount" type="number" inputmode="decimal" min="0" max="100" step="any" dir="ltr" class="w-full tabular-nums" :disabled="off" :data-testid="`sales-line-discount-${index}`" @update:model-value="value => patch(index, { discount: String(value) })" />
             </UFormField>
             <UFormField v-if="props.priced" :label="t('sales.lines.unitPrice')" :help="t('sales.lines.unitPriceHint')">
-              <p class="py-1.5 text-sm text-highlighted"><bdi dir="ltr">{{ line.unitPrice === null ? '—' : money(line.unitPrice, line.currency) }}</bdi></p>
+              <p class="py-1.5 text-sm text-highlighted tabular-nums"><bdi dir="ltr">{{ line.unitPrice === null ? '—' : money(line.unitPrice, line.currency) }}</bdi></p>
             </UFormField>
             <UFormField v-if="props.priced" :label="t('sales.lines.amount')">
-              <p class="py-1.5 text-sm font-semibold text-highlighted" :data-testid="`sales-line-amount-${index}`"><bdi dir="ltr">{{ money(salesLineAmount(line), line.currency) }}</bdi></p>
+              <p class="py-1.5 text-sm font-semibold text-highlighted tabular-nums" :data-testid="`sales-line-amount-${index}`"><bdi dir="ltr">{{ money(salesLineAmount(line), line.currency) }}</bdi></p>
             </UFormField>
           </div>
         </div>
       </template>
-      <UFormField v-else :label="t(`sales.lines.text.${line.kind}`)" :error="errorAt(index, 'name', 'name')" required>
+      <UFormField v-else :data-field="`sales-line-name-${index}`" :label="t(`sales.lines.text.${line.kind}`)" :error="errorAt(index, 'name', 'name')" required>
         <UInput v-if="line.kind === 'section'" :model-value="line.name" class="w-full" :maxlength="SALES_LIMITS.lineName" :disabled="off" :data-testid="`sales-line-name-${index}`" @update:model-value="value => patch(index, { name: String(value) })" />
         <UTextarea v-else :model-value="line.name" class="w-full" :rows="2" autoresize :maxlength="SALES_LIMITS.lineName" :disabled="off" :data-testid="`sales-line-name-${index}`" @update:model-value="value => patch(index, { name: String(value) })" />
       </UFormField>
     </SharedSubCard>
+    <div v-if="props.priced && pricedLines.length" class="flex flex-wrap items-center justify-between gap-2 rounded-control border border-default bg-elevated/40 px-3 py-2 text-sm" data-testid="sales-lines-subtotal">
+      <div class="grid gap-0.5">
+        <span class="font-medium text-highlighted">{{ t('sales.lines.subtotal') }}</span>
+        <span class="text-xs text-muted">{{ t('sales.lines.taxNote') }}</span>
+      </div>
+      <bdi dir="ltr" class="text-base font-semibold text-highlighted tabular-nums">{{ money(subtotal, subtotalCurrency) }}</bdi>
+    </div>
     <div class="flex flex-wrap gap-2">
       <UButton color="neutral" variant="outline" size="sm" icon="i-lucide-plus" :label="t('sales.lines.addProduct')" :disabled="off" data-testid="sales-line-add-product" @click="add('product')" />
       <UButton color="neutral" variant="outline" size="sm" icon="i-lucide-heading" :label="t('sales.lines.addSection')" :disabled="off" data-testid="sales-line-add-section" @click="add('section')" />

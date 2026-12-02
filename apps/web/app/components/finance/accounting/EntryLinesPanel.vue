@@ -33,7 +33,10 @@ const dash = computed(() => t('app.notAvailable'))
             <p class="font-semibold text-highlighted">{{ row.account.name }}</p>
             <p class="text-sm text-muted">{{ row.name }}</p>
           </div>
-          <Money :amount="row.debit > 0 ? row.debit : row.credit" :currency="entry.currency" />
+          <div class="flex shrink-0 flex-col items-end gap-0.5 text-end">
+            <span class="text-xs font-medium text-muted">{{ t(row.debit > 0 ? 'financeAccounting.form.debit' : 'financeAccounting.form.credit') }}</span>
+            <Money :amount="row.debit > 0 ? row.debit : row.credit" :currency="entry.currency" />
+          </div>
         </div>
       </template>
     </SharedDataTable>

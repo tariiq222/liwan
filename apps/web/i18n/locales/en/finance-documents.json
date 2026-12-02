@@ -79,7 +79,8 @@
       "allStates": "All statuses",
       "anyPartner": "All parties",
       "dateFrom": "From date",
-      "dateTo": "To date"
+      "dateTo": "To date",
+      "clear": "Clear filters"
     },
     "kpi": {
       "label": "Document figures",
@@ -90,6 +91,7 @@
     },
     "form": {
       "details": "Basic details",
+      "errorSummary": "Fix these before saving",
       "partnerRequired": "Choose a party",
       "invoiceDate": "Date",
       "dueDate": "Due date",
@@ -111,7 +113,10 @@
       "removeLine": "Remove line {number}",
       "addLine": "Add line",
       "subtotal": "Subtotal before tax",
-      "taxAtSave": "Tax appears after saving",
+      "estimatedTax": "Estimated tax ({rate}%)",
+      "estimatedTaxPlain": "Estimated tax",
+      "estimatedTotal": "Estimated total",
+      "taxAtSave": "Final tax is confirmed on save",
       "requiredHint": "Fields marked with a star are required.",
       "createDraft": "Create draft",
       "paymentTerm": "Payment term",

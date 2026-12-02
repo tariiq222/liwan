@@ -90,6 +90,7 @@ const LABELS: CallChipLabels = {
   failedHint: 'تحقق من الاتصال ثم أعد المحاولة',
   retry: 'إعادة المحاولة',
   noExtension: 'لا توجد تمثيلة مخصّصة لحسابك بعد.',
+  settingsLink: 'إعدادات الاتصالات',
   callerCard: 'بطاقة المتصل',
   unknownCaller: 'متصل غير معروف',
   loadingCaller: 'جارٍ البحث عن المتصل…',
@@ -365,11 +366,46 @@ describe('ShellCallChip', () => {
     mounted.app.unmount()
   })
 
-  it('shows quiet no-extension notice when hasExtension is false, and Retry button when failed', () => {
-    const noExt = mountChip({ state: Vue.ref(makeState({ phase: 'idle', hasExtension: false })), actions: makeActions(), labels: LABELS })
+  it('links a known caller to their customer record when customerTo is provided', () => {
+    const state = Vue.ref(makeState({
+      phase: 'ringing',
+      remote: '+966501234567',
+      callerCard: {
+        partnerName: 'سارة العتيبي',
+        companyName: 'الرواد',
+        number: '+966501234567',
+        recentCalls: [],
+        customerTo: '/customers/42',
+        saveContactTo: null,
+      },
+    }))
+    const mounted = mountChip({ state, actions: makeActions(), labels: LABELS })
+    const link = byTestId(mounted.root, 'telephony-caller-link')!
+    expect(link.props.href).toBe('/customers/42')
+    expect(textOf(link)).toContain('سارة العتيبي')
+    expect(byTestId(mounted.root, 'telephony-chip-answer')!.props.class).toContain('pointer-coarse:min-h-11')
+    expect(byTestId(mounted.root, 'telephony-chip-reject')!.props.class).toContain('pointer-coarse:min-h-11')
+    mounted.app.unmount()
+  })
+
+  it('shows quiet no-extension notice with optional settings link when hasExtension is false, and Retry button when failed', () => {
+    const noExt = mountChip({
+      state: Vue.ref(makeState({ phase: 'idle', hasExtension: false, settingsTo: '/settings/apps/telephony' })),
+      actions: makeActions(),
+      labels: LABELS,
+    })
     expect(byTestId(noExt.root, 'telephony-no-extension')).toBeTruthy()
+    expect(byTestId(noExt.root, 'telephony-settings-link')!.props.href).toBe('/settings/apps/telephony')
     expect(byTestId(noExt.root, 'telephony-dialpad')).toBeUndefined()
     noExt.app.unmount()
+
+    const noExtNoSettings = mountChip({
+      state: Vue.ref(makeState({ phase: 'idle', hasExtension: false, settingsTo: null })),
+      actions: makeActions(),
+      labels: LABELS,
+    })
+    expect(byTestId(noExtNoSettings.root, 'telephony-settings-link')).toBeUndefined()
+    noExtNoSettings.app.unmount()
 
     const actions = makeActions()
     const failed = mountChip({ state: Vue.ref(makeState({ phase: 'failed', failure: 'timeout' })), actions, labels: LABELS })
