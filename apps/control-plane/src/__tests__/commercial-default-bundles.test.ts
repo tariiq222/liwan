@@ -47,6 +47,42 @@ suite('default bundles for a catalog release', () => {
     const stored = (await pool.query('SELECT selections FROM bundle_revisions WHERE catalog_release_id=$1', [release.id])).rows.map(b => b.selections[0].app_id)
     for (const id of unpriced) expect(stored).not.toContain(id)
   })
+  it('keeps a manual add-on for an unpriced application on the plan when seeding publishes a new plan revision', async () => {
+    const PLAN = '00000000-0000-4000-8000-0000000000b1'
+    const app = release.applications.find((a: any) => a.sellable && !PRICED.includes(a.id))
+    const feature = app.features.find((f: any) => f.kind === 'boolean' && f.selectable).key
+    const money = (minor: number) => ({ currency: 'SAR', exponent: 2, minor })
+    const monthly = { unit: 'month', count: 1 }
+    const seeded = await api('POST', `/catalog/releases/${release.id}/default-bundles`, { reason })
+    expect(seeded.status, JSON.stringify(seeded.body)).toBe(200)
+    // The vendor creates the add-on of an unpriced application by hand and lists it on a new plan revision.
+    const draft = (await api('POST', '/bundles', { name: 'Manual add-on', description: 'd', audience: { kind: 'public' }, catalog_release_id: release.id,
+      selections: [{ app_id: app.id, feature_keys: [feature] }], domain_limits: {}, prices: [{ cadence: monthly, amount: money(5000) }, { cadence: { unit: 'year', count: 1 }, amount: money(50000) }] })).body
+    const validated = await api('POST', `/bundles/${draft.id}/validate`, { edit_revision: draft.edit_revision, reason })
+    expect((await api('POST', `/bundles/${draft.id}/publish`, { edit_revision: validated.body.edit_revision, reason })).status).toBe(200)
+    const live = async () => (await pool.query("SELECT * FROM plan_revisions WHERE plan_id=$1 AND status='published' AND available ORDER BY version DESC LIMIT 1", [PLAN])).rows[0]
+    const before = await live()
+    const next = (await api('POST', `/plans/${before.id}/revisions`, { edit_revision: before.edit_revision, reason })).body
+    const fields = ['name', 'audience', 'term_months', 'currency', 'prices', 'platform_limits', 'included_bundle_revision_ids', 'included_extra_branches', 'extra_branch_prices', 'extra_branches_limit', 'included_users', 'included_storage_mb', 'storage_step_mb', 'storage_step_threshold_mb', 'storage_large_step_mb', 'user_prices', 'storage_prices', 'policy_revision_id', 'trial_days', 'grace_days', 'auto_suspend', 'auto_renew_allowed']
+    const body = { ...Object.fromEntries(fields.map(k => [k, next[k]])), optional_bundle_revision_ids: [...before.optional_bundle_revision_ids, draft.id], reason }
+    const edited = await api('PATCH', `/plans/${next.id}`, { ...body, edit_revision: next.edit_revision })
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200)
+    const planValidated = await api('POST', `/plans/${next.id}/validate`, { edit_revision: edited.body.edit_revision, reason })
+    expect(planValidated.status, JSON.stringify(planValidated.body)).toBe(200)
+    expect((await api('POST', `/plans/${next.id}/publish`, { edit_revision: planValidated.body.edit_revision, reason })).status).toBe(200)
+    expect((await live()).optional_bundle_revision_ids).toContain(draft.id)
+    // Withdrawing a seeded bundle makes the next seeding publish a fresh plan revision.
+    const withdrawn = (await pool.query('SELECT id,edit_revision FROM bundle_revisions WHERE id = ANY($1::uuid[])', [seeded.body.bundles])).rows[0]
+    expect((await api('POST', `/bundles/${withdrawn.id}/withdraw`, { edit_revision: withdrawn.edit_revision, reason })).status).toBe(200)
+    const again = await api('POST', `/catalog/releases/${release.id}/default-bundles`, { reason })
+    expect(again.status, JSON.stringify(again.body)).toBe(200)
+    expect(again.body.plan_created).toBe(true)
+    const listed = (await live()).optional_bundle_revision_ids
+    expect(listed).toContain(draft.id)
+    expect(listed).not.toContain(withdrawn.id)
+    for (const id of again.body.bundles) expect(listed).toContain(id)
+    expect(new Set(listed).size).toBe(listed.length)
+  })
   it('starts every platform limit the release adds (the AI limits) unlimited, except the free assistant budget at its catalog ceiling, on the new plan revision', async () => {
     const raw = await readFile(new URL('../../../../deploy/catalog/solutions/platform_v5.json', import.meta.url))
     const version = `commercial-${randomUUID()}`

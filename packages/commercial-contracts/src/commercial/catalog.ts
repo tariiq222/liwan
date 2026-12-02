@@ -16,8 +16,8 @@ const NAMES: Record<string, [string, string]> = {
   finance: ['المالية', 'Finance'],
   appointments: ['المواعيد', 'Appointments'],
   sales: ['المبيعات', 'Sales'],
-  helpdesk: ['مكتب الدعم', 'Support Desk'],
-  telephony: ['الاتصالات الهاتفية', 'Telephony'],
+  helpdesk: ['الدعم الفني', 'Support Desk'],
+  telephony: ['الاتصالات', 'Telephony'],
 }
 const ENFORCEMENT: Record<string, string[]> = {
   'users.limit': ['liwan_platform.res_users.users.limit'],

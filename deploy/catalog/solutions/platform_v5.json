@@ -3,7 +3,7 @@
   "descriptor_grammar": "limit:key | limit:key:<int> | boolean:key",
   "id": "platform_v5",
   "name": "liwan Platform",
-  "description": "Release 1 composition: tasks, chat, meetings, documents, operations, the AI assistant and the Saudi integrations join the always-included platform base; CRM, customer messages, HR and payroll, finance and projects are the applications sold. Appointments is installed in every tenant and locked by entitlement. Earlier catalog revisions remain unchanged.",
+  "description": "Release 1 composition: tasks, chat, meetings, documents, operations, the AI assistant and the Saudi integrations join the always-included platform base; CRM, customer messages, HR and payroll, finance, projects, appointments, sales, helpdesk and telephony are the applications sold. Earlier catalog revisions remain unchanged.",
   "industry": "none",
   "base_modules": [
     "liwan_core",

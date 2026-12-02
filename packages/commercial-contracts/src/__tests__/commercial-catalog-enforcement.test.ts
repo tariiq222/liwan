@@ -38,7 +38,7 @@ describe('catalog enforcement references', () => {
     const sold = catalogApplicationsFromSolution(solution, 'v1').filter(app => app.sellable)
     expect(Object.fromEntries(sold.map(app => [app.id, app.name_ar]))).toEqual({
       crm: 'إدارة العملاء', inbox: 'رسائل العملاء', projects: 'المشاريع', people: 'الموارد البشرية', finance: 'المالية',
-      appointments: 'المواعيد', sales: 'المبيعات', helpdesk: 'مكتب الدعم', telephony: 'الاتصالات الهاتفية',
+      appointments: 'المواعيد', sales: 'المبيعات', helpdesk: 'الدعم الفني', telephony: 'الاتصالات',
     })
   })
 })

@@ -55,7 +55,9 @@ export async function seedDefaultBundles(pool: Pool, actor: CommercialActor, inp
   const draft = await mutatePlan(pool, actor, current.id, 'revisions', { edit_revision: current.edit_revision, reason }) as unknown as Record<string, unknown> & { id: string; edit_revision: number }
   const body = Object.fromEntries(PLAN_FIELDS.map(k => [k, draft[k]]))
   // A plan revision compiles against one catalog release, so it lists only this release's bundles (validation refuses a mix).
-  body.optional_bundle_revision_ids = bundleIds
+  // Add-ons the vendor created by hand for applications with no seed price stay listed when they are still published here.
+  const availableIds = new Set<string>(existing.map(b => b.id))
+  body.optional_bundle_revision_ids = [...new Set([...bundleIds, ...current.optional_bundle_revision_ids.filter((id: string) => availableIds.has(id))])]
   // The new revision is a clone of the previous one, which may carry limits this release no longer declares (a renamed one):
   // compiling refuses those (limit_not_supported), so only the keys the release declares are kept.
   // A limit the release adds is seeded with the catalog's own ceiling for it (the free assistants' budget, 100 a month,
