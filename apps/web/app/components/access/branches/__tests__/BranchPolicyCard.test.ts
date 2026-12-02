@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 import * as Vue from 'vue'
-import { describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_STUBS, loadShared } from '@liwan/ui/test/helpers/renderShared'
 import { createHostNode, findNode, hostRenderer, type HostNode } from '@liwan/ui/test/helpers/hostRenderer'
 import { useSettingsForm } from '../../../../composables/settings/useSettingsForm'
@@ -70,7 +70,6 @@ const globals = {
   useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('ar') }),
   useHydrated: () => Vue.ref(true),
 }
-vi.stubGlobal('useI18n', globals.useI18n)
 
 function mountPolicyCard(policyValue: ReturnType<typeof makePolicy>) {
   const mutateAsync = vi.fn(async () => policyValue)
@@ -90,15 +89,24 @@ function mountPolicyCard(policyValue: ReturnType<typeof makePolicy>) {
   const root = createHostNode()
   app.mount(root)
   const emptyStates = () => findAllNodes(root, n => n.props['data-empty-state'] === 'access.branches.empty')
+  const currentMode = () => findNode(root, n => n.type === 'select')!.props['data-mode']
+  const fieldset = () => findNode(root, n => n.type === 'fieldset')
   const selectMode = async (mode: BranchMode) => {
     const select = findNode(root, n => n.type === 'select')!
     ;(select.props.onChange as (value: BranchMode) => void)(mode)
     await Vue.nextTick()
   }
-  return { app, root, emptyStates, selectMode }
+  return { app, root, emptyStates, currentMode, fieldset, selectMode }
 }
 
 describe('BranchPolicyCard', () => {
+  beforeAll(() => {
+    vi.stubGlobal('useI18n', globals.useI18n)
+  })
+  afterAll(() => {
+    vi.unstubAllGlobals()
+  })
+
   it.each(['delegated', 'isolated', 'inherited'] as const)(
     'shows the empty-branches state exactly once in %s mode when the company has no branches',
     (mode) => {
@@ -115,10 +123,18 @@ describe('BranchPolicyCard', () => {
   it('keeps a single empty-branches state when switching modes without branches', async () => {
     const view = mountPolicyCard(makePolicy('delegated', []))
     try {
+      expect(view.currentMode()).toBe('delegated')
+      expect(view.fieldset()).toBeUndefined()
       expect(view.emptyStates()).toHaveLength(1)
+
       await view.selectMode('inherited')
+      expect(view.currentMode()).toBe('inherited')
+      expect(view.fieldset()).toBeDefined()
       expect(view.emptyStates()).toHaveLength(1)
+
       await view.selectMode('isolated')
+      expect(view.currentMode()).toBe('isolated')
+      expect(view.fieldset()).toBeUndefined()
       expect(view.emptyStates()).toHaveLength(1)
     } finally {
       view.app.unmount()

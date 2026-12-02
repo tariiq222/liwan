@@ -19,7 +19,7 @@ function catalogue(locale: 'ar' | 'en') {
 }
 
 function fieldValue(recordBody: string, name: string): string {
-  const match = recordBody.match(new RegExp(`<field\\s+name="${name}"[^>]*>([^<]*)</field>`))
+  const match = recordBody.match(new RegExp(`<field\\b[^>]*\\bname=["']${name}["'][^>/]*>([^<]*)</field>`))
   return match ? match[1]!.trim() : ''
 }
 
@@ -32,14 +32,14 @@ function scanOdooAccessData() {
     if (!existsSync(dataDir)) continue
     for (const file of readdirSync(dataDir).sort()) {
       if (!file.endsWith('.xml')) continue
-      const xml = readFileSync(resolve(dataDir, file), 'utf8')
-      for (const match of xml.matchAll(/<record\b[^>]*\bmodel="liwan\.access\.role"[^>]*>([\s\S]*?)<\/record>/g)) {
+      const xml = readFileSync(resolve(dataDir, file), 'utf8').replace(/<!--[\s\S]*?-->/g, '')
+      for (const match of xml.matchAll(/<record\b[^>]*\bmodel=["']liwan\.access\.role["'][^>/]*>([\s\S]*?)<\/record>/g)) {
         const body = match[1]!
         const key = fieldValue(body, 'key')
         if (!key) continue
         roles.push({ key, nameEn: fieldValue(body, 'name_en'), seed: fieldValue(body, 'description') })
       }
-      for (const match of xml.matchAll(/<record\b[^>]*\bmodel="liwan\.access\.permission"[^>]*>([\s\S]*?)<\/record>/g)) {
+      for (const match of xml.matchAll(/<record\b[^>]*\bmodel=["']liwan\.access\.permission["'][^>/]*>([\s\S]*?)<\/record>/g)) {
         const domain = fieldValue(match[1]!, 'domain')
         if (domain) domains.add(domain)
       }
