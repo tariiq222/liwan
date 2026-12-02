@@ -7,7 +7,7 @@ const route = useRoute(); const router = useRouter(); const { t } = useI18n(); c
 const backTo = computed(() => documentRecordBack(route.query, route.hash))
 const contexts = useDocumentContexts(computed(() => can('documents.items.manage')))
 const initialContext = computed(() => typeof route.query.context_kind === 'string' && contexts.data.value?.items.some(item => item.kind === route.query.context_kind) && /^[1-9]\d*$/.test(String(route.query.context_id)) ? { kind: route.query.context_kind, id: Number(route.query.context_id) } : null)
-async function saved(id: number) { await navigateTo({ path: `/documents/${id}`, query: returnToQuery(router.resolve(backTo.value).fullPath) }) }
+async function saved(id: number) { await navigateTo({ path: `/documents/${id}`, query: returnToQuery(router.resolve(backTo.value).fullPath) }, { replace: true }) }
 </script>
 <template>
   <SharedCreatePanel :title="t('documents.new')" :back-to="backTo">

@@ -312,7 +312,7 @@ function setHistoryPage(page: number) {
       </form>
       <section v-if="activeTab === 'sessions'" class="grid gap-(--liwan-gap-card)" data-testid="meeting-series-sessions">
         <SharedRecordSection :title="t('meetingTimeline.scheduleSummary')" :description="t('meetingTimeline.scheduleSummaryHint')">
-          <div class="grid w-full min-w-0 gap-(--liwan-gap-card) sm:grid-cols-2 xl:grid-cols-4">
+          <div class="liwan-kpi-grid w-full min-w-0">
             <SharedMetricTile density="compact" icon="i-lucide-list-checks" :tone="query.data.value.open_resolution_count > 0 ? 'warning' : 'neutral'" :label="t('meetingTimeline.openTile')" :value="query.data.value.open_resolution_count" :to="followupLink('active')" />
             <SharedMetricTile density="compact" icon="i-lucide-triangle-alert" :tone="query.data.value.overdue_resolution_count ? 'danger' : 'neutral'" :label="t('meetingTimeline.overdueTile')" :value="query.data.value.overdue_resolution_count" :to="followupLink('overdue')" />
             <SharedMetricTile density="compact" icon="i-lucide-calendar-clock" :label="t('meetingsUi.nextMeeting')" :value="upcoming ? occurrenceLabel(upcoming) : '—'" :hint="upcoming ? upcoming.name : t('meetingsUx.noNextMeeting')" :to="upcoming ? meetingLink(upcoming) : undefined" />
@@ -375,7 +375,7 @@ function setHistoryPage(page: number) {
                   </div>
                   <SharedStatusBadge v-bind="resolutionStateBadgeProps(item.execution_state || item.state, t, followupStateLabel(item.execution_state || item.state))" />
                 </div>
-                <dl class="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
+                <dl class="liwan-auto-grid text-sm">
                   <div v-if="item.responsible" class="min-w-0"><dt class="text-xs text-muted">{{ t('meetingsUi.responsible') }}</dt><dd class="flex items-center gap-2 text-highlighted"><SharedPersonAvatar :people="[item.responsible]" /><span class="truncate">{{ item.responsible.name }}</span></dd></div>
                   <div v-if="resolutionText(item, 'deadline')" class="min-w-0"><dt class="text-xs text-muted">{{ t('meetingsUi.deadline') }}</dt><dd class="text-highlighted">{{ resolutionText(item, 'deadline') }}</dd></div>
                   <div v-if="resolutionText(item, 'execution_period')" class="min-w-0"><dt class="text-xs text-muted">{{ t('meetingTimeline.executionPeriod') }}</dt><dd class="text-highlighted">{{ resolutionText(item, 'execution_period') }}</dd></div>
@@ -415,7 +415,7 @@ function setHistoryPage(page: number) {
         <SharedPropertyRow :label="t('meetingsUi.project')" :value="query.data.value.project?.name" />
         <SharedPropertyRow :label="t('meetingsUi.secretary')" :value="query.data.value.secretary?.name" />
         <SharedPropertyRow :label="t('meetingsUi.location')" :value="query.data.value.location" />
-        <SharedPropertyRow :label="t('meetingsUi.resolutions')" :value="`${t('meetingsUi.openCount', { count: query.data.value.open_resolution_count }, query.data.value.open_resolution_count)} · ${t('meetingsUi.overdueCount', { count: query.data.value.overdue_resolution_count })}`" />
+        <SharedPropertyRow :label="t('meetingsUi.resolutions')" :value="`${t('meetingsUi.openCount', { count: query.data.value.open_resolution_count }, query.data.value.open_resolution_count)} · ${t('meetingsUi.overdueCount', { count: query.data.value.overdue_resolution_count }, query.data.value.overdue_resolution_count)}`" />
       </SharedPropertiesPanel>
     </template>
   </SharedRecordPage>

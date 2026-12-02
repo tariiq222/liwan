@@ -57,8 +57,11 @@ function loadApproval() {
         && !blockedReason.value
         && !task.value.completion_return_note
       ))
+      const noteError = ref<string | undefined>(undefined)
+      const sectionVariant = computed(() => (canAccept.value || canReturn.value || canRequest.value ? 'action' : 'tinted'))
       return {
-        task, t, hydrated, busy, note, canRequest, canAccept, canReturn, canWithdraw,
+        task, t, hydrated, busy, requesting: false, accepting: false, returning: false, withdrawing: false,
+        note, noteError, sectionVariant, canRequest, canAccept, canReturn, canWithdraw,
         blockedReason, showSection, showHint, request: () => {}, accept: () => {},
         returnTask: () => {}, withdraw: () => {},
       }
@@ -81,11 +84,17 @@ const base: TaskDetail = {
 
 async function renderApproval(task: TaskDetail) {
   const app = createSSRApp({ render: () => h(loadApproval(), { task }) })
-  app.component('UButton', Passthrough)
+  for (const name of ['UButton', 'UAlert', 'UTextarea', 'UFormField', 'SharedRecordSection']) app.component(name, Passthrough)
   return renderToString(app)
 }
 
 describe('TaskCompletionApproval production template', () => {
+  it('uses SharedRecordSection, UFormField, and a neutral/outline return button instead of primary/outline', async () => {
+    expect(source).toContain('<SharedRecordSection')
+    expect(source).toContain('<UFormField')
+    expect(source).not.toContain('<label')
+    expect(source).not.toMatch(/color="primary"[^>]*variant="outline"/)
+  })
 
   it('shows blocked reason while pending and offers withdraw without guessing roles', async () => {
     const html = await renderApproval({

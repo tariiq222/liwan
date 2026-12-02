@@ -72,7 +72,7 @@ const unassignedRecommendations = computed(() => props.recommendations.filter(it
   <SharedRecordSection data-testid="meeting-minutes-document" variant="panel" :title="title || t('meetingMinutesForm.documentTitle')">
     <template v-if="$slots.actions" #actions><slot name="actions" /></template>
     <div class="grid gap-(--liwan-gap-card)">
-      <dl :class="compact ? 'hidden print:grid' : 'grid'" class="min-w-0 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+      <dl :class="compact ? 'hidden print:grid' : 'liwan-auto-grid'" class="min-w-0 text-sm">
         <div><dt class="text-xs text-muted">{{ t('meetingMinutesForm.name') }}</dt><dd class="break-words">{{ displayMeeting.name || '—' }}</dd></div>
         <div><dt class="text-xs text-muted">{{ t('meetingMinutesForm.reference') }}</dt><dd dir="ltr">{{ displayMeeting.reference || '—' }}</dd></div>
         <div><dt class="text-xs text-muted">{{ t('meetingMinutesForm.date') }}</dt><dd>{{ formatMeetingDate(displayMeeting.meeting_date) }}</dd></div>

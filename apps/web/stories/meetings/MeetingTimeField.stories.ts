@@ -8,7 +8,7 @@ const meta = {
   component: MeetingTimeField,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/meetings/new.vue:171', 'إدخال وقت الاجتماع بنظام 24 ساعة (HH:MM) في نماذج الإنشاء والتعديل وموعد السلسلة.'),
+    ...storyContext('apps/web/app/pages/meetings/new.vue:177', 'إدخال وقت الاجتماع بنظام 24 ساعة (HH:MM) في نماذج الإنشاء والتعديل وموعد السلسلة.'),
   },
 } satisfies Meta<typeof MeetingTimeField>
 export default meta

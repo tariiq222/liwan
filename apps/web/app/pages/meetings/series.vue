@@ -168,7 +168,7 @@ function setPage(next: number) {
           <div class="flex flex-wrap items-center gap-1.5">
             <UBadge v-if="row.original.open_resolution_count > 0" color="warning" variant="subtle" size="xs">{{ t('meetingsUi.openCount', { count: row.original.open_resolution_count }, row.original.open_resolution_count) }}</UBadge>
             <span v-else class="text-muted">—</span>
-            <SharedStatusBadge v-if="row.original.overdue_resolution_count" tone="destructive" size="sm" :label="t('meetingsUi.overdueCount', { count: row.original.overdue_resolution_count })" />
+            <SharedStatusBadge v-if="row.original.overdue_resolution_count" tone="destructive" size="sm" :label="t('meetingsUi.overdueCount', { count: row.original.overdue_resolution_count }, row.original.overdue_resolution_count)" />
           </div>
         </template>
         <template #mobile-row="{ row: series }">
@@ -181,7 +181,7 @@ function setPage(next: number) {
               <span v-if="series.project">{{ t('meetingsUi.project') }}: {{ series.project.name }}</span>
               <span v-if="series.organizer || series.project"> · </span>
               <span>{{ series.open_resolution_count ? t('meetingsUi.openCount', { count: series.open_resolution_count }, series.open_resolution_count) : '—' }}</span>
-              <span> · {{ t('meetingsUi.overdueCount', { count: series.overdue_resolution_count }) }}</span>
+              <span> · {{ t('meetingsUi.overdueCount', { count: series.overdue_resolution_count }, series.overdue_resolution_count) }}</span>
             </span>
           </NuxtLink>
         </template>

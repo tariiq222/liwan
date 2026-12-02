@@ -9,7 +9,9 @@ const props = defineProps<{ projectId: number; returnTo: string }>()
 const taskParams = computed<TaskListParams>(() => ({ mine: false, project_id: props.projectId, closed: false }))
 const { data, isLoading, isError, error, refetch } = useTasks(taskParams)
 const tasks = computed(() => data.value?.pages.flatMap(page => page.items) ?? [])
-const attention = computed(() => tasks.value.filter(task => task.is_overdue).slice(0, 5))
+const overdueTasks = computed(() => tasks.value.filter(task => task.is_overdue))
+const attention = computed(() => overdueTasks.value.slice(0, 5))
+const hasMoreOverdue = computed(() => overdueTasks.value.length > 5)
 const { t } = useI18n()
 const variant = computed(() => attention.value.length ? 'action' : 'tinted')
 
@@ -32,11 +34,7 @@ function deadlineLabel(value: string | null) {
       <div v-if="isLoading" data-testid="project-active-tasks-loading">
         <SharedLoadingSkeleton :count="3" />
       </div>
-      <UAlert v-else-if="isError" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error instanceof Error ? error.message : t('errors.generic')">
-        <template #actions>
-          <UButton type="button" color="neutral" variant="outline" size="sm" :label="t('app.retry')" @click="refetch()" />
-        </template>
-      </UAlert>
+      <SharedErrorState v-else-if="isError" :error="error" @retry="refetch()" />
       <template v-else>
         <p v-if="!attention.length" class="text-sm text-muted">{{ t('projects.refresh.workspace.needsAttentionPreviewEmpty') }}</p>
         <div v-else class="divide-y divide-default">
@@ -44,7 +42,7 @@ function deadlineLabel(value: string | null) {
             v-for="task in attention"
             :key="task.id"
             :to="{ path: `/projects/${props.projectId}/tasks/${task.id}`, query: taskQuery() }"
-            class="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+            class="flex items-center justify-between gap-(--liwan-gap-card) py-3 first:pt-0 last:pb-0"
           >
             <span class="min-w-0">
               <span class="block truncate text-sm font-medium">{{ task.name }}</span>
@@ -55,10 +53,10 @@ function deadlineLabel(value: string | null) {
                 <bdi>{{ deadlineLabel(task.date_deadline) }}</bdi>
               </span>
             </span>
-            <UBadge variant="subtle" color="error" class="shrink-0">{{ t('projects.milestones.overdue') }}</UBadge>
+            <SharedStatusBadge tone="destructive" :label="t('projects.milestones.overdue')" class="shrink-0" />
           </NuxtLink>
         </div>
-        <p class="mt-3 text-xs text-muted">{{ t('projects.overview.activeTasksCap') }}</p>
+        <p v-if="hasMoreOverdue" class="mt-3 text-xs text-muted">{{ t('projects.overview.activeTasksCap') }}</p>
       </template>
     </div>
   </SharedRecordSection>

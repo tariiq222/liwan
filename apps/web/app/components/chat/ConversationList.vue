@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useMediaQuery } from '@vueuse/core'
+import { refDebounced, useMediaQuery } from '@vueuse/core'
 import EmptyState from '@liwan/ui/app/components/shared/feedback/EmptyState.vue'
 import { ApiError } from '@/composables/useApi'
 import { avatarProps } from '@liwan/ui/app/utils/avatarTone'
@@ -22,6 +22,7 @@ const noConversations = computed(() => hydrated.value && !isLoading.value && !is
 const showStartEmpty = computed(() => noConversations.value && !isDesktop.value)
 const quietEmpty = computed(() => noConversations.value && isDesktop.value)
 const q = ref(props.routeState.q)
+const debouncedQ = refDebounced(q, 250)
 const timeLabel = (value: string | null) => chatListTime(value, { locale: locale.value, yesterday: t('chat.yesterday') })
 const listQuery = computed(() => serializeChatListRoute(props.routeState))
 const createItems = computed(() => [
@@ -30,9 +31,9 @@ const createItems = computed(() => [
   { label: t('chat.channel'), icon: 'i-lucide-hash', to: { path: '/chat/new', query: { ...listQuery.value, kind: 'channel' } } },
 ])
 watch(() => props.routeState.q, value => { q.value = value })
-// Clearing the box resets the results; any other change waits for Enter.
-watch(q, (value) => {
-  if (!value && props.routeState.q) applySearch()
+watch(debouncedQ, (value) => {
+  const trimmed = value.trim()
+  if (trimmed !== props.routeState.q) emit('update:routeState', { ...props.routeState, q: trimmed, offset: 0 })
 })
 watch(error, (value) => {
   if (value instanceof ApiError && isFatalChatStatus(value.status)) emit('denied')
@@ -42,7 +43,12 @@ function setFilter(filter: ChatListRoute['filter']) {
   emit('update:routeState', { ...props.routeState, filter, offset: 0 })
 }
 function applySearch() {
-  emit('update:routeState', { ...props.routeState, q: q.value, offset: 0 })
+  const trimmed = q.value.trim()
+  if (trimmed !== props.routeState.q) emit('update:routeState', { ...props.routeState, q: trimmed, offset: 0 })
+}
+function clearSearch() {
+  q.value = ''
+  if (props.routeState.q) emit('update:routeState', { ...props.routeState, q: '', offset: 0 })
 }
 const filterItems = computed(() => [
   { value: 'all', label: t('chat.filterAll') },
@@ -73,20 +79,28 @@ function conversationTo(id: number) {
             class="w-full"
             icon="i-lucide-search"
             :placeholder="t('chat.search')"
+            :aria-label="t('chat.search')"
             :disabled="!hydrated"
-          />
+          >
+            <template v-if="q" #trailing>
+              <UButton type="button" color="neutral" variant="ghost" size="xs" square icon="i-lucide-x" :aria-label="t('chat.clearSearch')" :disabled="!hydrated" @click="clearSearch" />
+            </template>
+          </UInput>
         </form>
         <UDropdownMenu :items="createItems" :content="{ align: 'end' }">
           <UButton type="button" color="neutral" variant="soft" icon="i-lucide-plus" :label="t('chat.newAction')" :disabled="!hydrated" class="shrink-0" />
         </UDropdownMenu>
       </div>
-      <SharedSegmentedControl
-        class="w-full"
-        :model-value="props.routeState.filter"
-        :items="filterItems"
-        :label="t('chat.filters')"
-        @update:model-value="setFilter($event as ChatFilter)"
-      />
+      <div class="liwan-thin-scroll max-w-full overflow-x-auto pb-0.5" data-testid="chat-filters-scroll">
+        <SharedSegmentedControl
+          class="min-w-max [&_button]:shrink-0 [&_button]:whitespace-nowrap"
+          size="sm"
+          :model-value="props.routeState.filter"
+          :items="filterItems"
+          :label="t('chat.filters')"
+          @update:model-value="setFilter($event as ChatFilter)"
+        />
+      </div>
     </header>
     <!-- With no conversations at all, the thread column carries the single empty state (with its start action); below 768px the list is the only column, so it carries it. -->
     <EmptyState icon="i-lucide-messages-square" v-if="showStartEmpty" class="m-4" :title="t('chat.empty')" :description="t('chat.emptyDescription')">

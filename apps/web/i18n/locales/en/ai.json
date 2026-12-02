@@ -49,6 +49,8 @@
       "placeholder": "Type your question or request…",
       "send": "Send",
       "sending": "Sending…",
+      "stop": "Stop",
+      "retry": "Try again",
       "notice": "Do not type health data, identity numbers or bank accounts into the conversation."
     },
     "thread": {
@@ -58,7 +60,8 @@
       "records": "Sources",
       "copy": "Copy",
       "copied": "Reply copied",
-      "copyFailed": "Could not copy the reply"
+      "copyFailed": "Could not copy the reply",
+      "jumpLatest": "Jump to latest"
     },
     "tool": {
       "reading": "Read: {summary}",
@@ -126,7 +129,8 @@
       },
       "rename": {
         "label": "Conversation name",
-        "invalid": "The name is 1 to {max} characters with no line breaks."
+        "invalid": "The name is 1 to {max} characters with no line breaks.",
+        "cancel": "Cancel"
       },
       "announce": {
         "renamed": "Conversation renamed",
@@ -134,6 +138,7 @@
         "unarchived": "Conversation restored from the archive"
       },
       "search": "Search conversations",
+      "clearSearch": "Clear search",
       "noMatch": "No matching conversations",
       "privacy": "Your conversations are private. The assistant only sees what you may see.",
       "groups": {
@@ -149,7 +154,9 @@
         "title": "In this page now",
         "hide": "Hide",
         "show": "Show",
-        "empty": "Nothing needs your attention on this page."
+        "empty": "Nothing needs your attention on this page.",
+        "failed": "Could not load current items.",
+        "retry": "Try again"
       }
     },
     "home": {
@@ -307,8 +314,9 @@
     "memory": {
       "title": "My memory",
       "description": "Notes the assistant keeps about how you work and what you prefer, to serve you better. Only you see them, and they hold no copies of records.",
-      "notes": "Saved notes ({count})",
+      "notes": "1 saved note | {count} saved notes",
       "empty": "The assistant has not saved any note about you yet.",
+      "emptyHint": "Tell the assistant how you like to work (such as summary style or priorities) and it will save lasting preferences here.",
       "delete": "Delete note",
       "deleteTitle": "Delete this note?",
       "deleteAll": "Delete all notes",

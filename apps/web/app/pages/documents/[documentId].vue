@@ -4,6 +4,7 @@ import type { RowAction } from '@liwan/ui/app/components/shared/data/RowActions.
 import type { DocumentFile } from '@liwan/contracts'
 import type { PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
 import { ApiError } from '@/composables/useApi'
+import { formatCalendarDate } from '@liwan/ui/app/composables/calendarDate'
 import { readDocumentFile, useDocument, useDocumentFiles, useDocumentTransition, useUploadDocumentFile, useDocumentFileAction } from '@/composables/useDocuments'
 import { documentRecordBack, documentChildTo } from '@/lib/documentNavigation'
 import DocumentReader from '@/components/documents/DocumentReader.vue'
@@ -81,14 +82,14 @@ const secondaryActions = computed<RowAction[]>(() => {
     </template>
     <template v-if="document">
       <SharedUnsavedChanges :dirty="pending" />
-      <UAlert v-if="error" color="error" :title="error" />
+      <UAlert v-if="error" role="alert" color="error" variant="subtle" :title="error" />
       <SharedInlineConfirm v-if="confirmArchive" :title="t('documents.archiveConfirm')" :confirm-label="t('documents.confirmArchive')" :pending="pending" @confirm="changeState('archive')" @cancel="confirmArchive = false" />
-      <UAlert v-if="!document.active" color="neutral" :title="t('documents.archived')" />
+      <UAlert v-if="!document.active" color="neutral" variant="subtle" :title="t('documents.archived')" />
       <SharedRecordSection variant="panel" :title="t('documents.body')"><DocumentReader :document="document" /></SharedRecordSection>
       <DocumentFiles :document="document" :files="fileQuery.data.value?.items" :loading="fileQuery.isFetching.value || fileQuery.isRecovering.value" :error="fileQuery.error.value" :page="Math.floor(fileOffset / fileLimit) + 1" :pages="filePages" :pending="pending" :duplicate="duplicateUpload" @page="fileOffset = ($event - 1) * fileLimit" @retry="fileQuery.refetch()" @upload="upload" @cancel-duplicate="duplicateUpload = null" @action="fileAction" />
     </template>
     <template v-if="document && hasProperties" #aside><SharedPropertiesPanel :title="t('documents.details')">
-      <SharedPropertyRow v-if="document.expiry_date" :label="t('documents.expiry')" :value="document.expiry_date || '—'" />
+      <SharedPropertyRow v-if="document.expiry_date" :label="t('documents.expiry')" :value="formatCalendarDate(document.expiry_date) || document.expiry_date" />
       <SharedPropertyRow v-if="document.context" :label="t('documents.context')"><NuxtLink v-if="document.context?.href && document.context?.label" :to="document.context.href" class="text-primary underline">{{ document.context.label }}</NuxtLink><span v-else>{{ document.context?.label || '—' }}</span></SharedPropertyRow>
       <SharedPropertyRow v-if="document.tags.length" :label="t('documents.tags')" :value="joinList(document.tags.map(tag => tag.name), t) || '—'" />
     </SharedPropertiesPanel></template>

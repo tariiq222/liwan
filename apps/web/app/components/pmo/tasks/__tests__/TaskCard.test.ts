@@ -15,7 +15,7 @@ describe('TaskCard list counts', () => {
 
   it('shows the progress row only when there are subtasks', () => {
     expect(source).toContain('if (total <= 0) return null')
-    expect(source).toContain('h-[5px]')
+    expect(source).toContain('<SharedProgress')
     expect(source).toContain('i-lucide-paperclip')
   })
 })

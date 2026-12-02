@@ -120,6 +120,7 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
   // spend ceiling. Null when nothing lifts it but a top-up, a signature or a key.
   const limitResetsAt = ref<string | null>(null)
   const error = ref<string | null>(null)
+  const failedPrompt = ref<string | null>(null)
   // The service or the feature is switched off (503 ai_unavailable, or the same code in a streamed error): the page shows a state, not an error.
   const unavailable = ref(false)
   // The run `load()` is reading now: the surface is opening it even before the answer names it.
@@ -129,6 +130,7 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
 
   // One controller owns every request of the open conversation; leaving the page or switching conversation cancels them.
   let lifecycle = new AbortController()
+  let streamController: AbortController | null = null
   if (getCurrentScope()) onScopeDispose(() => lifecycle.abort())
   let busy = false
   // The code of the last refusal `post` met, for a decision to name the one the user can act on.
@@ -250,7 +252,11 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
   async function post(url: string, body: unknown): Promise<boolean> {
     busy = true
     refusedCode = undefined
-    const { signal } = lifecycle
+    const controller = new AbortController()
+    streamController = controller
+    const onLifecycleAbort = () => controller.abort()
+    lifecycle.signal.addEventListener('abort', onLifecycleAbort, { once: true })
+    const { signal } = controller
     let accepted = false
     try {
       const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...(loadedMe.value ? { [EXPECTED_COMPANY_HEADER]: String(loadedMe.value.company.id) } : {}) }, body: JSON.stringify(body), signal })
@@ -266,19 +272,41 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
       fail(t('errors.generic'))
       return accepted
     } finally {
+      lifecycle.signal.removeEventListener('abort', onLifecycleAbort)
+      if (streamController === controller) streamController = null
       if (!signal.aborted) busy = false
     }
   }
 
+  /** Stops an in-flight response without discarding the open conversation or its history. */
+  function stop() {
+    if (!busy && status.value !== 'streaming') return
+    streamController?.abort()
+    streamController = null
+    busy = false
+    const last = items.value.at(-1)
+    if (last?.kind === 'assistant' && last.streaming) {
+      items.value = [...items.value.slice(0, -1), { ...last, streaming: false }]
+    }
+    status.value = 'idle'
+    clearPublishedStream()
+  }
+
   /** `setup` (opened from the AI settings, spec 2026-11-04 §6.5) or `help` (opened from the help entries, §6.13): a conversation with that free agent only. */
-  async function send(message: string, context?: { page: string; id?: number | null } | null, newMode?: AiConversationMode) {
-    if (busy) return
+  async function send(message: string, context?: { page: string; id?: number | null } | null, newMode?: AiConversationMode): Promise<boolean> {
+    if (busy) return false
     error.value = null
+    failedPrompt.value = null
     setLimit(null)
     // A new conversation takes the mode it is started with; a continued one keeps its own.
     if (!runId.value) mode.value = newMode ?? 'assistant'
     items.value = [...items.value, { kind: 'user', text: message }]
-    await post('/api/ai/runs', { message, context: context ?? null, run_id: runId.value ?? undefined, ...(newMode ? { mode: newMode } : {}) })
+    const accepted = await post('/api/ai/runs', { message, context: context ?? null, run_id: runId.value ?? undefined, ...(newMode ? { mode: newMode } : {}) })
+    if ((!accepted && status.value === 'failed') || (status.value === 'failed' && items.value.at(-1)?.kind === 'user')) {
+      failedPrompt.value = message
+      return false
+    }
+    return status.value !== 'failed'
   }
 
   /**
@@ -351,6 +379,7 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
   function reset() {
     lifecycle.abort()
     lifecycle = new AbortController()
+    streamController = null
     busy = false
     deciding.clear()
     // An abandoned load is stale from here on: it must not clear the run a new conversation is opening.
@@ -362,8 +391,9 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
     items.value = []
     setLimit(null)
     error.value = null
+    failedPrompt.value = null
     unavailable.value = false
   }
 
-  return { runId, mode, status, items, limit, limitResetsAt, error, unavailable, send, decide, load, reset }
+  return { runId, mode, status, items, limit, limitResetsAt, error, failedPrompt, unavailable, send, decide, load, stop, reset }
 }

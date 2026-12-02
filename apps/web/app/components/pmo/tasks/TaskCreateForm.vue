@@ -20,8 +20,11 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ created: [id: number]; cancel: [] }>()
 const { t } = useI18n()
+const { can } = useAccess()
 const hydrated = useHydrated()
-const { data: projects } = useProjects()
+const { data: projects, isLoading: projectsLoading } = useProjects()
+const noProjectsAvailable = computed(() => !props.projectId && !projectsLoading.value && projects.value !== undefined && projects.value.length === 0)
+const canCreateProject = computed(() => can('pmo.projects.create'))
 const { mutateAsync, isPending } = useCreateTask()
 const { mutateAsync: moveToStage } = useUpdateTask({ notifyErrors: false })
 const { mutateAsync: transition } = useTransitionTask()
@@ -232,8 +235,35 @@ async function submit() {
   <SharedUnsavedChanges :dirty="dirty" />
   <form novalidate data-testid="task-create-form" class="liwan-form" @submit.prevent="submit">
     <UAlert v-if="generalError" role="alert" class="liwan-span-full" color="error" variant="subtle" :title="generalError" />
+    <UAlert
+      v-if="noProjectsAvailable"
+      class="liwan-span-full"
+      color="warning"
+      variant="subtle"
+      icon="i-lucide-folder-kanban"
+      data-testid="task-create-no-projects"
+      :title="t('tasks.noProjectsTitle')"
+      :description="t('tasks.noProjectsHint')"
+    >
+      <template v-if="canCreateProject" #actions>
+        <UButton icon="i-lucide-plus" size="sm" :disabled="!hydrated" to="/projects/new" :label="t('projects.new')" data-testid="task-create-new-project" />
+      </template>
+    </UAlert>
     <UFormField :label="t('tasks.newTitle')" name="name" required :error="fieldError('name')">
       <UInput id="new-task-name" v-model="name" required class="w-full" :disabled="!hydrated || isPending" />
+    </UFormField>
+    <UFormField :label="t('tasks.project')" name="project_id" required :error="fieldError('project_id')">
+      <p v-if="props.projectId" id="new-task-project" class="text-sm">{{ lockedProjectName }}</p>
+      <USelect
+        v-else
+        id="new-task-project"
+        class="w-full"
+        :items="(projects ?? []).map((p) => ({ label: p.name, value: String(p.id) }))"
+        :model-value="selectedProjectId ? String(selectedProjectId) : undefined"
+        :placeholder="t('tasks.project')"
+        :disabled="!hydrated || isPending || noProjectsAvailable"
+        @update:model-value="selectProject"
+      />
     </UFormField>
     <UFormField v-if="planningEnabled && selectedProjectId && canManageDates" :label="t('tasks.drawer.milestone')" name="milestone_id" :required="scheduleRequired" :error="fieldError('milestone_id')">
       <USelect
@@ -250,19 +280,6 @@ async function submit() {
     </UFormField>
     <UFormField v-if="canManageDates" :label="t('tasks.drawer.deadline')" name="date_deadline" :required="scheduleRequired" :error="fieldError('date_deadline')">
       <SharedDateField id="new-task-deadline" :aria-label="t('tasks.drawer.deadline')" v-model="dateDeadline" :disabled="!hydrated || isPending" :min-value="planningEnabled ? selectedMilestone?.start_date ?? projectStart ?? undefined : undefined" :max-value="planningEnabled ? selectedMilestone?.deadline ?? projectEnd ?? undefined : undefined" />
-    </UFormField>
-    <UFormField :label="t('tasks.project')" name="project_id" required :error="fieldError('project_id')">
-      <p v-if="props.projectId" id="new-task-project" class="text-sm">{{ lockedProjectName }}</p>
-      <USelect
-        v-else
-        id="new-task-project"
-        class="w-full"
-        :items="(projects ?? []).map((p) => ({ label: p.name, value: String(p.id) }))"
-        :model-value="selectedProjectId ? String(selectedProjectId) : undefined"
-        :placeholder="t('tasks.project')"
-        :disabled="!hydrated || isPending"
-        @update:model-value="selectProject"
-      />
     </UFormField>
     <!-- Project quick-create folds the optional fields behind a trigger; every other host shows them. -->
     <UCollapsible
@@ -294,8 +311,8 @@ async function submit() {
       </template>
     </UCollapsible>
     <SharedFormActions class="flex flex-wrap gap-2 justify-end liwan-span-full">
-      <UButton color="neutral" variant="outline" type="button" :disabled="isPending" @click="emit('cancel')">{{ t('app.cancel') }}</UButton>
-      <UButton type="submit" :loading="isPending" :disabled="!hydrated || isPending">{{ t('app.create') }}</UButton>
+      <UButton color="neutral" variant="outline" type="button" :disabled="!hydrated || isPending" @click="emit('cancel')">{{ t('app.cancel') }}</UButton>
+      <UButton type="submit" icon="i-lucide-plus" :loading="isPending" :disabled="!hydrated || isPending">{{ t('app.create') }}</UButton>
     </SharedFormActions>
   </form>
 </template>

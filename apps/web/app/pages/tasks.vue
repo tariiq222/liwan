@@ -66,6 +66,10 @@ function onSort(sort: string | undefined) {
 }
 
 const createTo = computed(() => can('pmo.tasks.create') ? { path: '/tasks/new', query: returnToQuery(route.fullPath) } : undefined)
+const pageTitle = computed(() => t(params.value.assignee === 'me' ? 'tasks.myProjectTasks' : 'tasks.title'))
+function clearTaskFilters() {
+  params.value = { ...params.value, q: undefined, state: undefined, project_id: undefined, assignee: undefined, deadline: undefined, priority: undefined }
+}
 function openCreate() {
   router.push({ path: '/tasks/new', query: returnToQuery(route.fullPath) })
 }
@@ -78,7 +82,7 @@ function columnCreateTo(column: { state?: TaskState; stageId?: number }) {
   <TaskArchivedList v-if="showList && isArchived" />
   <SharedListPage
     v-else-if="showList"
-    :title="t('tasks.title')"
+    :title="pageTitle"
     :create-to="createTo"
     :create-label="t('tasks.new')"
     :views="views"
@@ -90,8 +94,8 @@ function columnCreateTo(column: { state?: TaskState; stageId?: number }) {
     <TaskKpiStrip v-if="hydrated && kpisShown" :params="params" />
     <SharedListCard :fill="isBoard">
       <template #filters><TaskToolbar v-model="params" /></template>
-      <TaskTable v-if="!isBoard" :params="params" :row-to="task => taskTo(task.id)" @create="openCreate" @update:sort="onSort" />
-      <TaskBoard v-else-if="hydrated" :params="boardParams" :card-to="taskTo" :create-to="createTo ? columnCreateTo : undefined" @open="id => router.push(taskTo(id))" />
+      <TaskTable v-if="!isBoard" :params="params" :row-to="task => taskTo(task.id)" @create="openCreate" @clear-filters="clearTaskFilters" @update:sort="onSort" />
+      <TaskBoard v-else-if="hydrated" :params="boardParams" :card-to="taskTo" :create-to="createTo ? columnCreateTo : undefined" @open="id => router.push(taskTo(id))" @clear-filters="clearTaskFilters" />
       <SharedLoadingSkeleton v-else />
     </SharedListCard>
   </SharedListPage>

@@ -35,6 +35,7 @@ const latestUpdate = computed(() => [...(updates.data.value ?? [])].sort((a, b) 
 const canPost = computed(() => props.project.can_manage && props.project.active)
 const postUpdateTo = computed(() => ({ path: `/projects/${projectId.value}/updates/new`, query: returnToQuery(route.fullPath) }))
 const openTaskCount = computed(() => Math.max(0, props.project.task_count - props.project.closed_task_count))
+const hasBasics = computed(() => Boolean(props.project.description_html || props.project.objectives.length || props.project.success_criteria))
 
 function dateLabel(value: string | null) {
   return value ? formatCalendarDate(value) : '—'
@@ -67,7 +68,7 @@ function dateLabel(value: string | null) {
     </SharedRecordSection>
     <ProjectUpdateList :project-id="project.id" />
 
-    <SharedRecordSection variant="panel" :title="t('projects.basics.title')" data-testid="project-overview-basics">
+    <SharedRecordSection v-if="hasBasics" variant="panel" :title="t('projects.basics.title')" data-testid="project-overview-basics">
       <SharedRichText v-if="project.description_html" :html="project.description_html" />
       <ul v-if="project.objectives.length" class="grid gap-(--liwan-gap-card)">
         <li v-for="objective in project.objectives" :key="objective.id">
@@ -76,7 +77,7 @@ function dateLabel(value: string | null) {
         </li>
       </ul>
       <div v-if="project.success_criteria">
-        <h2 class="text-sm font-semibold">{{ t('projects.basics.successCriteria') }}</h2>
+        <h3 class="text-sm font-semibold">{{ t('projects.basics.successCriteria') }}</h3>
         <p class="whitespace-pre-wrap text-sm">{{ project.success_criteria }}</p>
       </div>
     </SharedRecordSection>

@@ -26,7 +26,7 @@ const router = useRouter()
 const hydrated = useHydrated()
 const qc = useQueryClient()
 const routeState = computed(() => parseChatListRoute(route.query))
-const { data, error } = useChatConversation(() => props.conversationId)
+const { data, error, isLoading: conversationLoading } = useChatConversation(() => props.conversationId)
 const { data: conversations } = useChatConversations(() => routeState.value)
 // True once any conversation exists or a filter/search is active, so «no conversations yet» only shows for a truly empty inbox.
 const hasConversations = computed(() => (conversations.value?.total ?? 0) > 0 || routeState.value.q !== '' || routeState.value.filter !== 'all')
@@ -43,12 +43,24 @@ const messageQuery = ref('')
 // messages: typing four letters cleared the history three times. The request now leaves once the typing pauses.
 const debouncedMessageQuery = refDebounced(messageQuery, 300)
 const showMessageSearch = ref(false)
+const messageSearchId = 'chat-message-search'
 function toggleMessageSearch() {
   showMessageSearch.value = !showMessageSearch.value
-  if (!showMessageSearch.value) messageQuery.value = ''
+  if (showMessageSearch.value) {
+    void nextTick(() => {
+      if (typeof document !== 'undefined') document.getElementById(messageSearchId)?.focus()
+    })
+  } else {
+    messageQuery.value = ''
+  }
+}
+function closeMessageSearch() {
+  showMessageSearch.value = false
+  messageQuery.value = ''
 }
 const listQuery = computed(() => serializeChatListRoute(routeState.value))
 const composerOpen = computed(() => Boolean(props.conversationId) && !denied.value)
+const conversationPending = computed(() => Boolean(props.conversationId) && !denied.value && !data.value && conversationLoading.value)
 const infoOpen = computed(() => Boolean(props.infoOpen) && composerOpen.value)
 const hasSelection = computed(() => Boolean(props.conversationId))
 const threadTo = computed(() => ({ path: `/chat/${props.conversationId}`, query: listQuery.value }))
@@ -117,9 +129,9 @@ function updateRoute(next: ChatListRoute) {
         <ConversationList class="min-h-0 flex-1" :route-state="routeState" :selected-id="props.conversationId" @update:route-state="updateRoute" @denied="onDenied" />
       </template>
       <template v-if="composerOpen" #header>
-        <header class="flex flex-wrap items-center gap-3 border-b-[1.5px] border-default bg-default px-[18px] py-3" data-testid="chat-thread-header">
+        <header class="flex flex-wrap items-center gap-(--liwan-gap-card) border-b-[1.5px] border-default bg-default px-4 py-3" data-testid="chat-thread-header">
           <UTooltip :text="t('app.back')">
-            <UButton class="md:hidden" color="neutral" variant="ghost" square :to="{ path: '/chat', query: listQuery }" :aria-label="t('app.back')">
+            <UButton class="md:hidden liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11" color="neutral" variant="ghost" square :to="{ path: '/chat', query: listQuery }" :aria-label="t('app.back')">
               <UIcon name="i-lucide-arrow-left" class="size-5 rtl:rotate-180" aria-hidden="true" />
             </UButton>
           </UTooltip>
@@ -135,6 +147,7 @@ function updateRoute(next: ChatListRoute) {
                 color="neutral"
                 variant="ghost"
                 square
+                class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                 icon="i-lucide-search"
                 :aria-pressed="showMessageSearch"
                 :aria-label="t('chat.searchMessages')"
@@ -147,6 +160,7 @@ function updateRoute(next: ChatListRoute) {
                 color="neutral"
                 :variant="infoOpen ? 'soft' : 'ghost'"
                 square
+                class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                 :to="infoOpen ? threadTo : infoTo"
                 :aria-pressed="infoOpen"
                 :aria-label="t('chat.info')"
@@ -155,13 +169,30 @@ function updateRoute(next: ChatListRoute) {
               </UButton>
             </UTooltip>
           </div>
-          <UInput v-if="showMessageSearch" v-model="messageQuery" class="w-full flex-[1_1_100%]" icon="i-lucide-search" :placeholder="t('chat.searchMessages')" :disabled="!hydrated" />
+          <UInput
+            v-if="showMessageSearch"
+            :id="messageSearchId"
+            v-model="messageQuery"
+            class="w-full flex-[1_1_100%]"
+            icon="i-lucide-search"
+            :placeholder="t('chat.searchMessages')"
+            :aria-label="t('chat.searchMessages')"
+            :disabled="!hydrated"
+            @keydown.escape.stop.prevent="closeMessageSearch"
+          >
+            <template v-if="messageQuery" #trailing>
+              <UButton type="button" color="neutral" variant="ghost" size="xs" square icon="i-lucide-x" :aria-label="t('chat.clearSearch')" :disabled="!hydrated" @click="messageQuery = ''" />
+            </template>
+          </UInput>
         </header>
       </template>
       <template #thread>
         <div class="flex min-h-0 flex-1 flex-col" data-testid="chat-thread">
+          <div v-if="conversationPending" class="p-4">
+            <SharedLoadingSkeleton :count="4" />
+          </div>
           <MessageHistory
-            v-if="composerOpen"
+            v-else-if="composerOpen"
             :conversation-id="props.conversationId!"
             :writable="writable"
             :pending-body="pendingBody"
@@ -177,7 +208,7 @@ function updateRoute(next: ChatListRoute) {
           </template>
         </div>
       </template>
-      <template v-if="composerOpen" #composer>
+      <template v-if="composerOpen && !conversationPending" #composer>
         <MessageComposer
           v-if="writable"
           v-model:draft="draft"
@@ -214,9 +245,9 @@ function updateRoute(next: ChatListRoute) {
         </div>
       </template>
       <template #info>
-        <header class="flex flex-wrap items-center gap-3 border-b-[1.5px] border-default bg-default px-[18px] py-3">
+        <header class="flex flex-wrap items-center gap-(--liwan-gap-card) border-b-[1.5px] border-default bg-default px-4 py-3">
           <UTooltip :text="t('app.back')">
-            <UButton color="neutral" variant="ghost" square :to="threadTo" :aria-label="t('app.back')">
+            <UButton class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11" color="neutral" variant="ghost" square :to="threadTo" :aria-label="t('app.back')">
               <UIcon name="i-lucide-x" class="size-5" aria-hidden="true" />
             </UButton>
           </UTooltip>

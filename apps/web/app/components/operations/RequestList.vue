@@ -37,6 +37,25 @@ const stateItems = computed(() => operationStateChoices(t))
 const purposeItems = computed(() => operationPurposeChoices(t))
 const activeCount = computed(() => Number(!!committedSearch.value) + Number(!!selectedState.value) + Number(!!selectedPurpose.value))
 const hasFilters = computed(() => activeCount.value > 0)
+const createTo = computed(() => !props.background && props.scope === 'mine' && can('operations.requests.create')
+  ? { path: props.personal ? '/account/requests/new' : '/operations/new', query: { returnTo: backTo.value } }
+  : undefined)
+const emptyTitle = computed(() => hasFilters.value
+  ? t('app.noResults')
+  : props.scope === 'pending'
+    ? t('operations.emptyPending')
+    : t('operations.emptyRequests'))
+const emptyDescription = computed(() => hasFilters.value
+  ? t('operations.emptyFilteredHint')
+  : props.scope === 'pending'
+    ? t('operations.emptyPendingHint')
+    : props.scope === 'mine'
+      ? t('operations.emptyMineHint')
+      : t('operations.emptyMonitoringHint'))
+function clearSearch() {
+  search.value = ''
+  void update({ q: undefined, page: undefined })
+}
 function clearFilters() {
   search.value = ''
   void update({ q: undefined, state: undefined, purpose: undefined, page: undefined })
@@ -72,13 +91,26 @@ const columns = computed<TableColumn<OperationRequestSummary>[]>(() => [
   <SharedListCard v-else>
     <template #filters>
       <SharedFilterBar embedded class="w-full" :active-count="activeCount" :default-open="!!selectedState || !!selectedPurpose" :disabled="!hydrated" @clear="clearFilters">
-        <template #search><form @submit.prevent="update({ q: search.trim() || undefined, page: undefined })"><UInput v-model="search" class="w-full" icon="i-lucide-search" :placeholder="t('operations.searchRequests')" :aria-label="t('operations.searchRequests')" :disabled="!hydrated" /></form></template>
+        <template #search>
+          <form @submit.prevent="update({ q: search.trim() || undefined, page: undefined })">
+            <UInput v-model="search" class="w-full" icon="i-lucide-search" :placeholder="t('operations.searchRequests')" :aria-label="t('operations.searchRequests')" :disabled="!hydrated">
+              <template v-if="search" #trailing>
+                <UButton type="button" color="neutral" variant="ghost" size="xs" square icon="i-lucide-x" :aria-label="t('operations.clearSearch')" :disabled="!hydrated" @click="clearSearch" />
+              </template>
+            </UInput>
+          </form>
+        </template>
         <USelect v-if="stateFilter" class="w-full md:w-48" :model-value="selectedState ?? 'all'" :items="stateItems" :aria-label="t('operations.state')" :disabled="!hydrated" @update:model-value="value => update({ state: operationStateFromSelection(value), page: undefined })" />
         <USelect v-if="purposeFilter" class="w-full md:w-56" :model-value="selectedPurpose ?? 'all'" :items="purposeItems" :aria-label="t('operations.purpose')" :disabled="!hydrated" @update:model-value="value => update({ purpose: operationPurposeFromSelection(value), page: undefined })" />
       </SharedFilterBar>
     </template>
     <SharedPageState v-if="query.error.value" :error="query.error.value" @retry="query.refetch()" />
-    <SharedEmptyState :icon="hasFilters ? 'i-lucide-filter-x' : 'i-lucide-files'" v-else-if="!query.isPending.value && !items.length" class="m-(--liwan-card-pad-dense)" :title="t(hasFilters ? 'app.noResults' : 'operations.emptyRequests')" />
+    <SharedEmptyState v-else-if="!query.isPending.value && !items.length" :icon="hasFilters ? 'i-lucide-filter-x' : scope === 'pending' ? 'i-lucide-check-circle-2' : 'i-lucide-files'" class="m-(--liwan-card-pad-dense)" :title="emptyTitle" :description="emptyDescription">
+      <template v-if="hasFilters || createTo" #action>
+        <UButton v-if="hasFilters" type="button" color="neutral" variant="outline" :disabled="!hydrated" :label="t('operations.clearFilters')" @click="clearFilters" />
+        <UButton v-else-if="createTo" icon="i-lucide-plus" :disabled="!hydrated" :to="createTo" :label="t(personal ? 'operations.personal.new' : 'operations.newRequest')" />
+      </template>
+    </SharedEmptyState>
     <div v-else class="min-w-0 [&_table]:w-full [&_table]:min-w-[max(100%,792px)] [&_table]:table-fixed">
       <SharedDataTable bare :rows="items" :columns="columns" row-key="id" :row-to="requestTo" :loading="query.isPending.value" :caption="t(personal ? 'operations.personal.title' : `operations.nav.${scope}`)">
         <template #record_number-cell="{ row }"><SharedRecordNumber :value="row.original.id" /></template>
@@ -92,7 +124,7 @@ const columns = computed<TableColumn<OperationRequestSummary>[]>(() => [
         <template #state-cell="{ row }"><SharedStatusBadge :tone="operationsStateTone(row.original.state)" :label="t(`operations.states.${row.original.state}`)" /></template>
         <template #created_at-cell="{ row }"><time class="text-sm text-muted" :datetime="row.original.created_at">{{ formatDate(row.original.created_at, timeZone) }}</time></template>
         <template #mobile-row="{ row }">
-          <NuxtLink :to="requestTo(row)" class="flex min-w-0 flex-col gap-2">
+          <NuxtLink :to="requestTo(row)" class="flex min-w-0 flex-col gap-2 rounded-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
             <span class="flex min-w-0 items-center gap-2"><SharedRecordNumber :value="row.id" /><span class="min-w-0 truncate font-semibold text-highlighted">{{ row.name }}</span></span>
             <span class="truncate text-sm text-muted">{{ row.process.name }} · {{ row.requester.name }}</span>
             <span class="flex items-center justify-between gap-2"><SharedStatusBadge :tone="operationsStateTone(row.state)" :label="t(`operations.states.${row.state}`)" /><time class="text-sm text-muted" :datetime="row.created_at">{{ formatDate(row.created_at, timeZone) }}</time></span>

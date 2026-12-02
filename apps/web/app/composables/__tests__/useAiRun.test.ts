@@ -682,4 +682,42 @@ describe('useAiRun', () => {
       expect(follower.items.value).toEqual([{ kind: 'user', text: 'سؤال' }])
     })
   })
+
+  describe('stop and failedPrompt recovery', () => {
+    it('aborts an in-flight stream cleanly, keeps partial history and allows a follow-up send', async () => {
+      let aborted = false
+      const stream = openStream()
+      fetchMock.mockImplementationOnce((_url: string, init: RequestInit) => {
+        init.signal!.addEventListener('abort', () => { aborted = true })
+        return Promise.resolve(stream.response)
+      })
+      const ai = useAiRun()
+      const sending = ai.send('سؤال أول')
+      stream.send('run', { run_id: 'r_stop' })
+      stream.send('token', { text: 'بداية الجواب' })
+      await vi.waitFor(() => expect(ai.items.value.at(-1)).toMatchObject({ kind: 'assistant', text: 'بداية الجواب', streaming: true }))
+      ai.stop()
+      expect(aborted).toBe(true)
+      expect(ai.status.value).toBe('idle')
+      expect(ai.error.value).toBeNull()
+      expect(ai.runId.value).toBe('r_stop')
+      expect(ai.items.value.at(-1)).toMatchObject({ kind: 'assistant', text: 'بداية الجواب', streaming: false })
+      stream.end()
+      await sending
+      fetchMock.mockResolvedValueOnce(streamResponse(sse(['answer', { text: 'متابعة', records: [] }], ['done', { status: 'done' }])))
+      await ai.send('سؤال ثان')
+      expect(ai.status.value).toBe('done')
+      expect(ai.items.value.at(-1)).toMatchObject({ kind: 'assistant', text: 'متابعة', streaming: false })
+    })
+
+    it('records failedPrompt when send fails and clears it on a subsequent successful send', async () => {
+      fetchMock.mockRejectedValueOnce(new TypeError('offline'))
+      const ai = useAiRun()
+      expect(await ai.send('احفظ رسالتي')).toBe(false)
+      expect(ai.failedPrompt.value).toBe('احفظ رسالتي')
+      fetchMock.mockResolvedValueOnce(streamResponse(sse(['run', { run_id: 'r_ok' }], ['answer', { text: 'تم', records: [] }], ['done', { status: 'done' }])))
+      expect(await ai.send('احفظ رسالتي')).toBe(true)
+      expect(ai.failedPrompt.value).toBeNull()
+    })
+  })
 })

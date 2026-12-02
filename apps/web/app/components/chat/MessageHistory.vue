@@ -66,6 +66,9 @@ const items = ref<ChatMessage[]>([])
 const scroller = ref<HTMLElement | null>(null)
 const stickToEnd = ref(true)
 const loadingOlder = ref(false)
+const hasOlder = ref(false)
+const olderError = ref<string | null>(null)
+const hasLoaded = ref(false)
 const jumpCount = ref(0)
 const sealed = ref(false)
 
@@ -93,6 +96,9 @@ watch([() => props.conversationId, () => props.q, () => me.value?.id, () => me.v
   historyRequest = null
   polling = false
   loadingOlder.value = false
+  hasOlder.value = false
+  olderError.value = null
+  hasLoaded.value = false
   acknowledgeRead = newReadPosition()
   items.value = []
   stickToEnd.value = true
@@ -104,6 +110,7 @@ watch([() => props.conversationId, () => props.q, () => me.value?.id, () => me.v
 
 watch([() => data.value?.items, dataUpdatedAt], async ([incoming]) => {
   if (!incoming || sealed.value) return
+  hasLoaded.value = true
   const ownGeneration = historyGeneration
   const lastKnown = items.value.at(-1)?.id
   // A latest page can skip more than a page of messages after a disconnect.
@@ -115,6 +122,10 @@ watch([() => data.value?.items, dataUpdatedAt], async ([incoming]) => {
   const previousTop = scroller.value?.scrollTop ?? 0
   const knownIds = new Set(items.value.map(item => item.id))
   items.value = mergeMessages(items.value, incoming, mode)
+  if (mode === 'replace') {
+    const total = data.value?.total
+    hasOlder.value = total !== undefined ? total > items.value.length : incoming.length >= CHAT_PAGE_SIZE
+  }
   if (mode === 'newer' && !stickToEnd.value) {
     jumpCount.value += new Set(incoming.filter(item => !knownIds.has(item.id)).map(item => item.id)).size
   }
@@ -129,6 +140,7 @@ watch([() => data.value?.items, dataUpdatedAt], async ([incoming]) => {
 })
 
 watch(error, (value) => {
+  if (value) hasLoaded.value = true
   if (value instanceof ApiError && isFatalChatStatus(value.status)) seal()
 })
 
@@ -160,9 +172,11 @@ async function loadOlder() {
   const oldest = items.value[0]
   if (!oldest || loadingOlder.value || sealed.value) return
   loadingOlder.value = true
+  olderError.value = null
   const ownGeneration = historyGeneration
   const conversationId = props.conversationId
   const previousHeight = scroller.value?.scrollHeight ?? 0
+  const previousCount = items.value.length
   const controller = new AbortController()
   olderRequest = controller
   try {
@@ -173,10 +187,18 @@ async function loadOlder() {
     })
     if (ownGeneration !== historyGeneration || sealed.value) return
     items.value = mergeMessages(items.value, page.items, 'older')
+    hasOlder.value = page.items.length >= CHAT_PAGE_SIZE && items.value.length > previousCount
     await nextTick()
     if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight - previousHeight
   } catch (value) {
-    if (ownGeneration === historyGeneration && value instanceof ApiError && isFatalChatStatus(value.status)) seal()
+    if (ownGeneration === historyGeneration) {
+      if (value instanceof ApiError && isFatalChatStatus(value.status)) seal()
+      else if (!controller.signal.aborted && !(value instanceof Error && value.name === 'AbortError')) {
+        const message = value instanceof ApiError ? value.message : t('chat.loadOlderFailed')
+        olderError.value = message
+        toast.add({ title: message, color: 'error' })
+      }
+    }
   } finally {
     if (ownGeneration === historyGeneration) { loadingOlder.value = false; olderRequest = null }
   }
@@ -280,9 +302,35 @@ async function runMessageAction(item: ChatMessage, work: () => Promise<ChatMessa
 }
 
 async function saveEdit(item: ChatMessage) {
+  if (!editDraft.value.trim()) return
   if (await runMessageAction(item, () => patchMessage({ messageId: item.id, body: editDraft.value }))) {
     editingId.value = null
   }
+}
+
+function onEditKeydown(event: KeyboardEvent, item: ChatMessage) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    editingId.value = null
+  } else if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault()
+    void saveEdit(item)
+  }
+}
+
+function messageMenuItems(item: ChatMessage) {
+  const primary = [
+    { label: t('chat.star'), icon: 'i-lucide-star', onSelect: () => { void runMessageAction(item, () => starMessage(item.id)) } },
+    { label: item.pinned ? t('chat.unpin') : t('chat.pin'), icon: 'i-lucide-pin', onSelect: () => { void runMessageAction(item, () => pinMessage({ messageId: item.id, pinned: !item.pinned })) } },
+  ]
+  if (item.author.id !== me.value?.id) return [primary]
+  return [
+    primary,
+    [
+      { label: t('chat.edit'), icon: 'i-lucide-pencil', onSelect: () => { editingId.value = item.id; editDraft.value = item.body } },
+      { label: t('chat.delete'), icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => { confirmingDelete.value = item.id } },
+    ],
+  ]
 }
 
 // The company decides what a delete leaves: a cleared row comes back with the answer, a removed message is dropped here.
@@ -325,13 +373,28 @@ watch(() => props.denied, (value) => { if (value) seal() })
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col">
-    <div class="flex justify-center p-2">
-      <UButton type="button" color="neutral" variant="ghost" size="sm" :disabled="!hydrated || isFetching || loadingOlder || !items.length || sealed" :label="t('chat.loadOlder')" @click="loadOlder" />
+  <div class="relative flex min-h-0 flex-1 flex-col">
+    <div v-if="hasOlder && items.length && !sealed" class="flex justify-center p-2">
+      <UButton type="button" color="neutral" variant="ghost" size="sm" :loading="loadingOlder" :disabled="!hydrated || isFetching || loadingOlder || sealed" :label="t('chat.loadOlder')" @click="loadOlder" />
     </div>
+    <UAlert v-if="olderError && !sealed" role="alert" color="error" variant="subtle" class="mx-4 mt-2" :title="olderError">
+      <template #actions>
+        <UButton type="button" color="neutral" variant="outline" size="xs" :disabled="!hydrated || loadingOlder" :label="t('app.retry')" @click="loadOlder" />
+      </template>
+    </UAlert>
     <SharedErrorState v-if="isError && !items.length" :error="error" :title="t('chat.unavailable')" class="m-4" @retry="refetch()" />
-    <SharedEmptyState icon="i-lucide-lock" v-else-if="sealed && !items.length" :title="t('chat.unavailable')" class="m-4" />
-    <div ref="scroller" class="liwan-chat-scroller min-h-0 flex-1 overflow-y-auto px-4 py-2" data-testid="chat-scroller" @scroll="onScroll">
+    <SharedEmptyState v-else-if="sealed && !items.length" icon="i-lucide-lock" :title="t('chat.unavailable')" class="m-4" />
+    <div v-else-if="(!hydrated || (isFetching && !hasLoaded)) && !items.length" class="p-4">
+      <SharedLoadingSkeleton :count="4" />
+    </div>
+    <SharedEmptyState
+      v-else-if="!items.length && !pendingBody"
+      :icon="q ? 'i-lucide-filter-x' : 'i-lucide-messages-square'"
+      :title="t(q ? 'chat.emptySearchMessages' : 'chat.emptyThread')"
+      :description="q ? undefined : t('chat.emptyThreadHint')"
+      class="m-4"
+    />
+    <div v-else ref="scroller" class="liwan-chat-scroller min-h-0 flex-1 overflow-y-auto px-4 py-2" data-testid="chat-scroller" @scroll="onScroll">
       <ol class="flex flex-col gap-1">
         <template v-for="row in rows" :key="row.kind === 'day' ? row.key : row.item.id">
           <li v-if="row.kind === 'day'" class="liwan-chat-day">{{ formatDate(row.key) }}</li>
@@ -354,10 +417,10 @@ watch(() => props.denied, (value) => { if (value) seal() })
             >
               <p v-if="row.item.parent" class="mb-1 border-s-2 ps-2 text-xs opacity-80">{{ row.item.parent.author.name }}: {{ row.item.parent.body }}</p>
               <template v-if="editingId === row.item.id">
-                <UTextarea v-model="editDraft" :rows="2" class="w-full" />
-                <div class="mt-1 flex gap-1">
-                  <UButton type="button" size="sm" :disabled="busyId === row.item.id" :label="t('chat.save')" @click="saveEdit(row.item)" />
-                  <UButton type="button" size="sm" color="neutral" variant="ghost" :label="t('app.cancel')" @click="editingId = null" />
+                <UTextarea v-model="editDraft" :rows="2" :aria-label="t('chat.editMessage')" :disabled="!hydrated || busyId === row.item.id" class="w-full" @keydown="onEditKeydown($event, row.item)" />
+                <div class="mt-2 flex gap-2">
+                  <UButton type="button" size="sm" :loading="busyId === row.item.id" :disabled="!hydrated || busyId === row.item.id || !editDraft.trim()" :label="t('chat.save')" @click="saveEdit(row.item)" />
+                  <UButton type="button" size="sm" color="neutral" variant="outline" :disabled="!hydrated || busyId === row.item.id" :label="t('app.cancel')" @click="editingId = null" />
                 </div>
               </template>
               <p v-else-if="row.item.deleted" class="italic opacity-70" data-testid="chat-message-deleted">{{ t('chat.deletedMessage') }}</p>
@@ -378,7 +441,7 @@ watch(() => props.denied, (value) => { if (value) seal() })
                   :variant="reaction.me ? 'soft' : 'ghost'"
                   size="xs"
                   :aria-pressed="reaction.me"
-                  :disabled="busyId === row.item.id || !props.writable"
+                  :disabled="!hydrated || busyId === row.item.id || !props.writable"
                   @click="props.writable && runMessageAction(row.item, () => reactMessage({ messageId: row.item.id, content: reaction.content, action: reaction.me ? 'remove' : 'add' }))"
                   :label="`${reaction.content} ${reaction.count}`"
                 />
@@ -388,23 +451,61 @@ watch(() => props.denied, (value) => { if (value) seal() })
                 <span v-if="direct && row.item.author.id === me?.id">{{ peerSeenMessageId && row.item.id <= peerSeenMessageId ? t('chat.seen') : t('chat.sent') }}</span>
               </p>
             </div>
-            <div v-if="props.writable && !row.item.deleted" class="liwan-chat-msg-actions flex flex-wrap gap-1 text-xs text-muted">
-              <UButton type="button" color="neutral" variant="ghost" size="xs" :disabled="busyId === row.item.id" :label="t('chat.reply')" @click="emit('reply', row.item)" />
+            <div v-if="props.writable && !row.item.deleted" class="liwan-chat-msg-actions flex flex-wrap items-center gap-1 text-xs text-muted">
               <UButton
-                v-for="emoji in CHAT_REACTIONS"
-                :key="emoji"
                 type="button"
-                color="neutral" variant="ghost"
-                :disabled="busyId === row.item.id"
-                @click="runMessageAction(row.item, () => reactMessage({ messageId: row.item.id, content: emoji, action: 'add' }))"
-                :label="emoji"
+                color="neutral"
+                variant="ghost"
+                size="xs"
+                icon="i-lucide-reply"
+                class="liwan-touch-target pointer-coarse:min-h-11"
+                :disabled="!hydrated || busyId === row.item.id"
+                :label="t('chat.reply')"
+                @click="emit('reply', row.item)"
               />
-              <UButton type="button" color="neutral" variant="ghost" size="xs" :disabled="busyId === row.item.id" :label="t('chat.star')" @click="runMessageAction(row.item, () => starMessage(row.item.id))" />
-              <UButton type="button" color="neutral" variant="ghost" size="xs" :disabled="busyId === row.item.id" :label="row.item.pinned ? t('chat.unpin') : t('chat.pin')" @click="runMessageAction(row.item, () => pinMessage({ messageId: row.item.id, pinned: !row.item.pinned }))" />
-              <template v-if="row.item.author.id === me?.id">
-                <UButton type="button" color="neutral" variant="ghost" size="xs" :disabled="busyId === row.item.id" :label="t('chat.edit')" @click="editingId = row.item.id; editDraft = row.item.body" />
-                <UButton type="button" color="error" variant="ghost" size="xs" :disabled="busyId === row.item.id || confirmingDelete === row.item.id" :label="t('chat.delete')" @click="confirmingDelete = row.item.id" />
-              </template>
+              <UPopover :content="{ align: row.item.author.id === me?.id ? 'end' : 'start' }">
+                <UButton
+                  type="button"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  square
+                  icon="i-lucide-smile-plus"
+                  class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                  :aria-label="t('chat.react')"
+                  :disabled="!hydrated || busyId === row.item.id"
+                />
+                <template #content="{ close }">
+                  <div class="flex items-center gap-1 p-1">
+                    <UButton
+                      v-for="emoji in CHAT_REACTIONS"
+                      :key="emoji"
+                      type="button"
+                      color="neutral"
+                      variant="ghost"
+                      size="xs"
+                      square
+                      class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                      :disabled="!hydrated || busyId === row.item.id"
+                      :label="emoji"
+                      @click="runMessageAction(row.item, () => reactMessage({ messageId: row.item.id, content: emoji, action: 'add' })); close()"
+                    />
+                  </div>
+                </template>
+              </UPopover>
+              <UDropdownMenu :items="messageMenuItems(row.item)" :content="{ align: row.item.author.id === me?.id ? 'end' : 'start' }">
+                <UButton
+                  type="button"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  square
+                  icon="i-lucide-ellipsis"
+                  class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                  :aria-label="t('chat.moreActions')"
+                  :disabled="!hydrated || busyId === row.item.id"
+                />
+              </UDropdownMenu>
             </div>
             <SharedInlineConfirm
               v-if="confirmingDelete === row.item.id"
@@ -412,6 +513,7 @@ watch(() => props.denied, (value) => { if (value) seal() })
               :title="t('chat.deleteConfirmTitle')"
               :confirm-label="t('chat.confirmDelete')"
               :pending="busyId === row.item.id"
+              :disabled="!hydrated || busyId === row.item.id"
               @confirm="deleteMessage(row.item)"
               @cancel="confirmingDelete = null"
             />
@@ -423,8 +525,8 @@ watch(() => props.denied, (value) => { if (value) seal() })
         </li>
       </ol>
     </div>
-    <div v-if="jumpCount" class="flex justify-center p-2">
-      <UButton type="button" size="sm" :disabled="!hydrated" data-testid="chat-jump-latest" :label="t('chat.jumpLatest', { count: jumpCount })" @click="jumpToLatest" />
+    <div v-if="jumpCount" class="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center px-4">
+      <UButton type="button" size="sm" class="pointer-events-auto shadow-md" icon="i-lucide-arrow-down" :disabled="!hydrated" data-testid="chat-jump-latest" :label="t('chat.jumpLatest', { count: jumpCount }, jumpCount)" @click="jumpToLatest" />
     </div>
   </div>
 </template>

@@ -35,7 +35,6 @@ const convertedResolutions = ref(new Set<number>())
 // A successful conversion blocks another submit only until the next server projection.
 watch(() => props.meeting.resolutions, () => { convertedResolutions.value = new Set() })
 const projectByResolution = ref<Record<number, number>>({})
-const projectSearch = ref<Record<number, string>>({})
 const pendingResolutionAction = ref<{ resolutionId: number; action: ResolutionAction } | null>(null)
 const pendingResolutionIds = ref(new Set<number>())
 const resolutionErrors = ref<Record<number, string>>({})
@@ -76,14 +75,9 @@ function resolutionCanReopen(resolution: Resolution) {
   return actionsFor(resolution).includes('reopen') && !taskLinked(resolution)
 }
 
-function projectsFor(resolutionId: number) {
-  const q = projectSearch.value[resolutionId]?.trim().toLocaleLowerCase() ?? ''
-  const all = projects.value ?? []
-  const filtered = all.filter(project => !q || project.name.toLocaleLowerCase().includes(q))
-  const selectedId = projectByResolution.value[resolutionId]
-  const selected = selectedId ? all.find(project => project.id === selectedId) : undefined
-  return selected && !filtered.some(project => project.id === selected.id) ? [selected, ...filtered] : filtered
-}
+const projectSelectItems = computed(() =>
+  (projects.value ?? []).map(project => ({ label: project.name, value: String(project.id) })),
+)
 
 function setResolutionPending(resolutionId: number, pending: boolean) {
   const next = new Set(pendingResolutionIds.value)
@@ -171,20 +165,22 @@ async function confirmResolutionAction() {
         </template>
       </FilterBar>
     </div>
-    <p v-if="conversionError" role="alert" class="px-(--liwan-card-pad) py-3 text-sm text-error">{{ conversionError }}</p>
+    <div v-if="conversionError" class="px-(--liwan-card-pad) py-3">
+      <UAlert role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="conversionError" />
+    </div>
     <div v-if="!meeting.resolutions.length" class="p-(--liwan-card-pad)"><SharedEmptyState icon="i-lucide-gavel" :title="t('meetingsUi.emptyResolutions')" /></div>
     <div v-else-if="!filteredResolutions.length" class="p-(--liwan-card-pad)"><SharedEmptyState icon="i-lucide-filter-x" :title="t('meetingsUx.noMatchingRecommendations')" /></div>
     <template v-else>
-      <article v-for="item in filteredResolutions" :key="item.id" class="grid min-w-0 gap-3 px-(--liwan-card-pad) py-4">
+      <article v-for="item in filteredResolutions" :key="item.id" class="grid min-w-0 gap-(--liwan-gap-card) px-(--liwan-card-pad) py-4">
         <div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <h3 class="min-w-0 break-words text-base font-semibold text-highlighted">{{ item.name }}</h3>
           <div class="flex min-w-0 flex-wrap gap-1.5">
             <SharedStatusBadge v-bind="resolutionStateBadgeProps(resolutionProjection(item), t)" />
-            <SharedStatusBadge v-if="resolutionProjection(item) !== item.state" v-bind="resolutionStateBadgeProps(item.state, t, t('meetingsUx.decisionState', { state: t(`meetingsUi.resolutionState.${item.state}`) }))" variant="outline" />
+            <SharedStatusBadge v-if="resolutionProjection(item) !== item.state" v-bind="resolutionStateBadgeProps(item.state, t, t('meetingsUx.decisionState', { state: t(`meetingsUi.resolutionState.${item.state}`) }))" />
             <SharedStatusBadge tone="neutral" :label="t(`meetingsUx.priorityLabel.${item.priority}`)" />
           </div>
         </div>
-        <dl class="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-4">
+        <dl class="liwan-auto-grid text-sm">
           <div class="min-w-0"><dt class="text-xs text-muted">{{ t('meetingsUi.responsible') }}</dt><dd class="break-words text-highlighted">{{ item.responsible?.name || '—' }}</dd></div>
           <div class="min-w-0"><dt class="text-xs text-muted">{{ t('meetingsUi.deadline') }}</dt><dd class="text-highlighted">{{ formatMeetingDate(item.deadline) }}</dd></div>
           <div v-if="item.execution_period" class="min-w-0"><dt class="text-xs text-muted">{{ t('meetingMinutesForm.executionPeriod') }}</dt><dd class="break-words text-highlighted">{{ item.execution_period }}</dd></div>
@@ -202,7 +198,7 @@ async function confirmResolutionAction() {
           <UButton v-if="!taskLinked(item) && (item.can_edit_decision || item.can_update_execution) && !pendingResolutionIds.has(item.id)" color="neutral" variant="outline" size="sm" :to="childTo(`/meetings/${meetingId}/resolutions/${item.id}/edit`)" :label="t('meetingsUi.editResolution')" />
           <UButton v-if="resolutionCanReopen(item)" size="sm" color="neutral" variant="outline" :disabled="!hydrated || pendingResolutionIds.has(item.id)" :label="t('meetingsUi.reopen')" @click="requestResolutionAction(item.id, 'reopen')" />
         </div>
-        <p v-if="resolutionErrors[item.id]" role="alert" class="text-sm text-error">{{ resolutionErrors[item.id] }}</p>
+        <UAlert v-if="resolutionErrors[item.id]" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="resolutionErrors[item.id]" />
         <SharedInlineConfirm
           v-if="pendingResolutionAction?.resolutionId === item.id"
           color="error"
@@ -216,22 +212,34 @@ async function confirmResolutionAction() {
         <SharedSubCard v-if="!taskLinked(item) && !resolutionCanReopen(item) && canConvert && item.can_edit_decision" as="details" tone="tinted">
           <summary class="w-fit max-w-full cursor-pointer text-sm font-medium text-primary">{{ t('meetingsUi.conversionTitle') }}</summary>
           <div class="mt-3 grid min-w-0 gap-2">
-            <label :for="`meeting-project-${item.id}`" class="text-sm font-medium text-highlighted">{{ t('meetingsUi.chooseProject') }}</label>
-            <div class="flex min-w-0 flex-wrap items-center gap-2">
-              <UInput v-model="projectSearch[item.id]" class="min-w-0 grow basis-full sm:basis-56" :placeholder="t('meetingsUx.searchProjects')" :aria-label="t('meetingsUx.searchProjects')" :disabled="!hydrated || converting || pendingResolutionIds.has(item.id)" />
-              <USelect :id="`meeting-project-${item.id}`" :model-value="projectByResolution[item.id] ? String(projectByResolution[item.id]) : '__none__'" class="min-w-0 grow basis-full sm:basis-56" :disabled="!hydrated || converting || pendingResolutionIds.has(item.id)" :items="[{ label: t('meetingsUi.project'), value: '__none__' }, ...projectsFor(item.id).map(project => ({ label: project.name, value: String(project.id) }))]" @update:model-value="value => { projectByResolution[item.id] = value === '__none__' ? 0 : Number(value) }" />
-              <UButton size="sm" :disabled="!hydrated || converting || pendingResolutionIds.has(item.id) || !projectByResolution[item.id]" :label="t('meetingsUi.convert')" @click="convertResolution(item.id)" />
-            </div>
-            <p v-if="projectQuery.isLoading.value" role="status" class="text-xs text-muted">{{ t('meetingsUx.projectsLoading') }}</p>
-            <p v-else-if="projectQuery.error.value" role="alert" class="text-xs text-error">{{ t('meetingsUx.projectsError') }}</p>
-            <p class="text-xs text-muted">{{ t('meetingsUi.conversionHelp') }}</p>
+            <UFormField :label="t('meetingsUi.chooseProject')" :help="t('meetingsUi.conversionHelp')">
+              <div class="flex min-w-0 flex-wrap items-center gap-2">
+                <USelectMenu
+                  :id="`meeting-project-${item.id}`"
+                  :model-value="projectByResolution[item.id] ? String(projectByResolution[item.id]) : undefined"
+                  value-key="value"
+                  class="min-w-0 grow basis-full sm:basis-64"
+                  :disabled="!hydrated || converting || pendingResolutionIds.has(item.id)"
+                  :loading="projectQuery.isLoading.value"
+                  :items="projectSelectItems"
+                  :placeholder="t('meetingsUi.project')"
+                  :search-input="{ placeholder: t('meetingsUx.searchProjects') }"
+                  :aria-label="t('meetingsUi.chooseProject')"
+                  @update:model-value="value => { projectByResolution[item.id] = value ? Number(value) : 0 }"
+                >
+                  <template #empty>{{ projectQuery.isLoading.value ? t('meetingsUx.projectsLoading') : t('meetingsFilters.noProjects') }}</template>
+                </USelectMenu>
+                <UButton size="sm" :loading="converting && pendingResolutionIds.has(item.id)" :disabled="!hydrated || converting || pendingResolutionIds.has(item.id) || !projectByResolution[item.id]" :label="t('meetingsUi.convert')" @click="convertResolution(item.id)" />
+              </div>
+            </UFormField>
+            <UAlert v-if="projectQuery.error.value" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('meetingsUx.projectsError')" />
           </div>
         </SharedSubCard>
       </article>
     </template>
   </SharedRecordSection>
   <SharedRecordSection v-if="meeting.previous_resolutions.length" id="meeting-follow-up" variant="list" :title="t('meetingsUi.previousResolutions')" :description="t('meetingsUx.currentPreviousFollowUp')">
-    <article v-for="item in meeting.previous_resolutions" :key="item.id" class="flex flex-wrap items-start justify-between gap-3 px-(--liwan-card-pad) py-3.5">
+    <article v-for="item in meeting.previous_resolutions" :key="item.id" class="flex flex-wrap items-start justify-between gap-(--liwan-gap-card) px-(--liwan-card-pad) py-3.5">
       <div class="grid min-w-0 flex-1 gap-1.5">
         <div class="flex min-w-0 flex-wrap items-center gap-2">
           <span class="font-semibold text-highlighted">{{ item.name }}</span>

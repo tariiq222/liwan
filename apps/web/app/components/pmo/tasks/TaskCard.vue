@@ -62,8 +62,7 @@ function onCardClick(event: MouseEvent) {
     <div class="flex items-center gap-2">
       <span
         v-bind="statusPillAttrs(PRIORITY_TONE[priority])"
-        class="justify-center"
-        style="width: 1.571rem; height: 1.571rem; padding: 0"
+        class="size-6 justify-center p-0!"
         role="img"
         :aria-label="t(PRIORITY_LABEL_KEY[priority])"
         :title="t(PRIORITY_LABEL_KEY[priority])"
@@ -77,7 +76,7 @@ function onCardClick(event: MouseEvent) {
           size="sm"
           color="neutral"
           variant="ghost"
-          class="ms-auto opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 motion-reduce:transition-none pointer-coarse:opacity-100"
+          class="liwan-touch-target ms-auto opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 motion-reduce:transition-none pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:opacity-100"
           icon="i-lucide-ellipsis"
           :aria-label="t('tasks.detail.menu')"
           @click.stop
@@ -92,9 +91,7 @@ function onCardClick(event: MouseEvent) {
 
     <div v-if="subtaskProgress" class="grid gap-1" data-testid="card-subtasks">
       <p class="flex items-center gap-1 text-xs text-muted tabular-nums"><UIcon name="i-lucide-check" class="size-3.5" aria-hidden="true" />{{ subtaskProgress.done }} / {{ subtaskProgress.total }}</p>
-      <div role="progressbar" :aria-label="t('tasks.card.subtasks')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="subtaskProgress.percent" class="h-[5px] overflow-hidden rounded-full bg-(--ui-border-muted)">
-        <div class="h-full rounded-full bg-primary" :style="{ width: `${subtaskProgress.percent}%` }" />
-      </div>
+      <SharedProgress size="sm" :value="subtaskProgress.percent" :label="t('tasks.card.subtasks')" />
     </div>
 
     <div class="flex min-h-7 items-center gap-2">

@@ -44,7 +44,11 @@ function cancel() { selected.value = null; removal.value = null; comment.value =
 async function confirmDecision() {
   if (disabled.value || !selected.value || !record.value?.allowed_actions[selected.value]) return
   attempted.value = true
-  if (commentRequired.value && !comment.value.trim()) return
+  if (commentRequired.value && !comment.value.trim()) {
+    await nextTick()
+    if (typeof document !== 'undefined') document.getElementById('operation-decision-comment')?.focus()
+    return
+  }
   const action = selected.value
   await gate.run(async () => {
     try {
@@ -81,13 +85,13 @@ const eventKinds = ['submitted', 'approved', 'rejected', 'returned', 'withdrawn'
     <template v-if="record?.allowed_actions.edit" #actions><UButton color="neutral" variant="outline" :disabled="disabled" :to="recordChildTo(`${basePath}/${record.id}/edit`, route.query, sourcePaths, route.hash)" :label="t('operations.edit')" /></template>
     <template v-if="record">
       <SharedUnsavedChanges :dirty="!!comment.trim()" />
-      <UAlert v-if="error" role="alert" color="error" :title="t(`operations.errors.${operationErrorKey(error)}`)"><template #actions><UButton color="neutral" variant="outline" :disabled="disabled" :label="t('operations.refresh')" @click="refresh" /></template></UAlert>
+      <UAlert v-if="error" role="alert" color="error" variant="subtle" :title="t(`operations.errors.${operationErrorKey(error)}`)"><template #actions><UButton color="neutral" variant="outline" :disabled="disabled" :label="t('operations.refresh')" @click="refresh" /></template></UAlert>
       <SharedRecordSection v-if="visibleActions.length" variant="action" :title="t(reviewing ? 'operations.decisionNeeded' : 'operations.nextStep')">
         <template #actions>
           <UButton v-for="action in visibleActions" :key="action" :disabled="disabled" :color="action === 'reject' || action === 'withdraw' ? 'error' : action === 'approve' || action === 'submit' ? 'primary' : 'neutral'" :variant="action === 'approve' || action === 'submit' ? 'solid' : 'outline'" :label="t(`operations.actions.${action}`)" @click="choose(action)" />
         </template>
         <SharedInlineConfirm v-if="selected" :title="t(`operations.confirm.${selected}`)" :description="t(selected === 'approve' ? 'operations.approveHelp' : selected === 'submit' ? 'operations.submitHelp' : 'operations.reasonHelp')" :confirm-label="t(`operations.actions.${selected}`)" :color="selected === 'reject' || selected === 'withdraw' ? 'error' : 'primary'" :pending="pending" :disabled="disabled" @confirm="confirmDecision" @cancel="cancel">
-          <UFormField v-if="selected !== 'submit'" name="comment" :label="t('operations.comment')" :required="commentRequired" :error="attempted && commentRequired && !comment.trim() ? t('operations.errors.required') : undefined"><UTextarea v-model="comment" class="w-full" :rows="3" :disabled="disabled" :maxlength="4000" /></UFormField>
+          <UFormField v-if="selected !== 'submit'" name="comment" :label="t('operations.comment')" :required="commentRequired" :error="attempted && commentRequired && !comment.trim() ? t('operations.errors.required') : undefined"><UTextarea id="operation-decision-comment" v-model="comment" class="w-full" :rows="3" :disabled="disabled" :maxlength="4000" /></UFormField>
         </SharedInlineConfirm>
       </SharedRecordSection>
       <SharedRecordSection variant="panel" :title="t('operations.description')">
@@ -104,7 +108,7 @@ const eventKinds = ['submitted', 'approved', 'rejected', 'returned', 'withdrawn'
         </template>
         <div class="space-y-3">
           <p v-if="!record.attachments.length" class="text-sm text-muted">{{ t('operations.noAttachments') }}</p>
-          <ul v-else class="divide-y divide-default"><li v-for="attachment in record.attachments" :key="attachment.id" class="flex min-w-0 items-center justify-between gap-2 py-2"><UButton :to="attachment.url" target="_blank" color="neutral" variant="link" class="min-w-0 text-start" :disabled="disabled" :label="attachment.name" icon="i-lucide-paperclip" /><UButton v-if="record.allowed_actions.edit" color="error" variant="ghost" square icon="i-lucide-trash-2" :aria-label="t('operations.removeAttachment')" :disabled="disabled" @click="cancel(); removal = attachment.id" /></li></ul>
+          <ul v-else class="divide-y divide-default"><li v-for="attachment in record.attachments" :key="attachment.id" class="flex min-w-0 items-center justify-between gap-2 py-2"><UButton :to="attachment.url" target="_blank" rel="noopener" color="neutral" variant="link" class="min-w-0 text-start" :disabled="disabled" :label="attachment.name" icon="i-lucide-paperclip" /><UButton v-if="record.allowed_actions.edit" color="error" variant="ghost" square class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11" icon="i-lucide-trash-2" :aria-label="t('operations.removeAttachment')" :disabled="disabled" @click="cancel(); removal = attachment.id" /></li></ul>
           <SharedInlineConfirm v-if="removal !== null" :title="t('operations.removeAttachment')" :confirm-label="t('operations.remove')" :pending="pending" :disabled="disabled" @confirm="removeAttachment" @cancel="removal = null" />
         </div>
       </SharedRecordSection>

@@ -210,7 +210,7 @@ test.describe('touch', () => {
     expect(submitBox!.y + submitBox!.height).toBeLessThanOrEqual(page.viewportSize()!.height - 12)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     // The conversation frame is a card inside the page, so the phone page may scroll vertically; only sideways scroll is a defect.
-    await page.getByRole('link', { name: 'رجوع', exact: true }).click()
+    await page.getByTestId('page-header-trail').getByRole('link', { name: 'المحادثة', exact: true }).click()
     await expect(page).toHaveURL(/\/chat\?filter=channels$/)
     await expect(page.getByTestId('chat-create-form')).toHaveCount(0)
     await expect(page.getByTestId('chat-list')).toBeVisible()

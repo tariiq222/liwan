@@ -41,7 +41,7 @@ export const TaskState: Story = {
 }
 export const Deadline: Story = {
   name: 'موعد المهمة',
-  parameters: storyContext('apps/web/app/components/pmo/tasks/TaskCard.vue:101'),
+  parameters: storyContext('apps/web/app/components/pmo/tasks/TaskCard.vue:98'),
   render: row('<template v-for="(c, i) in cases" :key="i"><StatusBadge v-if="deadlineTag(c[0], c[1])" v-bind="deadlineTag(c[0], c[1])" size="sm" class="h-7 gap-1 font-medium" :label="deadlineLabel(c[0], t)" /><span v-else class="text-muted">—</span></template>', () => ({ cases: [[-3, false], [0, false], [1, false], [10, false], [-3, true], [null, false]], deadlineTag, deadlineLabel })),
 }
 export const AccessState: Story = {

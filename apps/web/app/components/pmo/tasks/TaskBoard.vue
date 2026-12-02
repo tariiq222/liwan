@@ -5,6 +5,7 @@ import { VueDraggable } from 'vue-draggable-plus'
 import type { BoardStage, StageSource } from '@/composables/boardStages'
 import { moveTo, stageOf } from '@/composables/boardStages'
 import { STATE_LABEL_KEY, taskStateBadge } from '@/composables/taskState'
+import { taskAttributeFilterCount } from '@/composables/taskFilterParams'
 import { ApiError } from '@/composables/useApi'
 import type { TaskListParams } from '@/composables/useTasks'
 import { useTasks, useTransitionTask, useUpdateTask } from '@/composables/useTasks'
@@ -28,9 +29,10 @@ const props = withDefaults(defineProps<{
   stageSource: () => ({ kind: 'personal' }),
   createTo: undefined,
 })
-const emit = defineEmits<{ open: [id: number] }>()
+const emit = defineEmits<{ open: [id: number]; clearFilters: [] }>()
 
 const { t } = useI18n()
+const hydrated = useHydrated()
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
@@ -205,22 +207,44 @@ function laneCreateTo(lane: Lane): RouteLocationRaw | undefined {
 function dropGroup(lane: Lane) {
   return lane.unstaged && kind.value === 'project' ? { name: 'tasks', put: false } : 'tasks'
 }
+const noProjectStages = computed(() => grouping.value === 'stage' && kind.value === 'project' && sortedStages.value.length === 0)
+const hasActiveFilters = computed(
+  () => !!props.params.q || (kind.value === 'personal' && !!props.params.project_id) || !!props.params.state?.length || taskAttributeFilterCount(props.params) > 0,
+)
+const filteredEmpty = computed(() => !noProjectStages.value && hasActiveFilters.value && items.value.length === 0)
 </script>
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col gap-2 p-4">
     <div class="flex flex-none flex-wrap items-center justify-between gap-2">
-      <SharedSegmentedControl data-testid="board-grouping" :label="t('tasks.kanban.groupBy')" :items="groupingOptions" :model-value="grouping" @update:model-value="setGrouping($event as Grouping)" />
+      <SharedSegmentedControl data-testid="board-grouping" :label="t('tasks.kanban.groupBy')" :items="groupingOptions" :model-value="grouping" :disabled="!hydrated" @update:model-value="setGrouping($event as Grouping)" />
       <p v-if="isCapped" class="text-xs text-muted">{{ t('tasks.kanban.capped') }}</p>
     </div>
     <SharedPageState v-if="error" :error="error" @retry="refetch" />
     <SharedPageState v-else-if="stageError" :error="stageError" @retry="refetchPersonalStages" />
     <SharedPageState v-else-if="isLoading || stageLoading" loading />
+    <EmptyState
+      v-else-if="noProjectStages"
+      icon="i-lucide-columns-3"
+      :title="t('tasks.kanban.noStages')"
+      class="py-6"
+    />
+    <EmptyState
+      v-else-if="filteredEmpty"
+      icon="i-lucide-filter-x"
+      :title="t('app.noResults')"
+      class="py-6"
+      data-testid="board-filtered-empty"
+    >
+      <template #action>
+        <UButton color="neutral" variant="outline" :disabled="!hydrated" :label="t('tasks.filters.clear')" @click="emit('clearFilters')" />
+      </template>
+    </EmptyState>
     <!--
       The board fills the list card (SharedListCard `fill`, screen-sized): it scrolls horizontally, and each column
       scrolls vertically inside itself, so a column's header and drop target stay reachable whatever its card count.
     -->
-    <div v-else class="liwan-board-scroll liwan-thin-scroll flex min-h-105 flex-1 items-stretch gap-3 overflow-x-auto pb-2">
+    <div v-else class="liwan-board-scroll liwan-thin-scroll flex min-h-105 flex-1 items-stretch gap-(--liwan-gap-card) overflow-x-auto pb-2">
       <template v-for="lane in lanes" :key="lane.key">
         <!-- Collapsed folded column: name + count, expands on click. -->
         <UButton
@@ -230,6 +254,7 @@ function dropGroup(lane: Lane) {
           variant="ghost"
           data-testid="board-column-folded"
           :data-stage-id="lane.key"
+          :disabled="!hydrated"
           :aria-expanded="false"
           :aria-label="t('tasks.kanban.expand', { name: lane.title })"
           class="flex w-12 shrink-0 flex-col items-center gap-2 rounded-card bg-elevated p-2 text-muted hover:bg-elevated"
@@ -253,6 +278,7 @@ function dropGroup(lane: Lane) {
               variant="ghost"
               data-testid="board-column-title"
               class="text-start text-sm font-medium hover:underline"
+              :disabled="!hydrated"
               :aria-expanded="true"
               :aria-label="t('tasks.kanban.collapse', { name: lane.title })"
               @click="toggleFold(lane.stage.id)"
@@ -270,9 +296,10 @@ function dropGroup(lane: Lane) {
               color="neutral"
               variant="ghost"
               icon="i-lucide-plus"
-              class="ms-auto size-8"
+              class="liwan-touch-target ms-auto size-8 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
               data-testid="board-column-add"
               :data-stage-id="lane.key"
+              :disabled="!hydrated"
               :aria-label="t('tasks.kanban.addToColumn')"
               :title="t('tasks.kanban.addToColumn')"
             />
@@ -305,10 +332,5 @@ function dropGroup(lane: Lane) {
         </div>
       </template>
     </div>
-    <EmptyState icon="i-lucide-columns-3"
-      v-if="grouping === 'stage' && kind === 'project' && sortedStages.length === 0"
-      :title="t('tasks.kanban.noStages')"
-      class="py-6"
-    />
   </div>
 </template>

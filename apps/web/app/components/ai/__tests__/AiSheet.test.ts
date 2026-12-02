@@ -125,12 +125,14 @@ describe('AiSheet "in this page now"', () => {
     expect(html).toContain('المحادثة')
   })
 
-  it('shows nothing, not an error, when every provider failed', async () => {
+  it('shows a quiet inline retry notice without a red alert when every provider failed', async () => {
     const { html } = await render({ failed: true, rows: [row('a')] })
     expect(html).not.toContain('ai-sheet-now-row')
     expect(html).not.toContain('ai-sheet-now-empty')
     expect(html).not.toContain('role="alert"')
     expect(html).toContain('في هذه الصفحة الآن')
+    expect(html).toContain('data-testid="ai-sheet-now-error"')
+    expect(html).toContain('data-testid="ai-sheet-now-retry"')
   })
 
   it('folds to its title row when hidden, and the button offers to show it', async () => {

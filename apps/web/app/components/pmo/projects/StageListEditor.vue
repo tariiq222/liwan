@@ -161,8 +161,7 @@ function confirmDelete(stageId: StageRow['id']) {
           <UIcon name="i-lucide-grip-vertical" class="size-4" />
         </UButton>
 
-        <label v-if="editingId === stage.id" :for="`stage-rename-${stage.id}`" class="grid min-w-0 flex-1 gap-1 text-xs">
-          <span>{{ t('projects.stages.rename') }}</span>
+        <UFormField v-if="editingId === stage.id" :label="t('projects.stages.rename')" class="min-w-0 flex-1">
           <UInput
             :id="`stage-rename-${stage.id}`"
             :ref="(el) => { if (stage.id === editingId) renameInputEl = (el as any)?.inputRef ?? (el as any)?.$el ?? el ?? null }"
@@ -174,7 +173,7 @@ function confirmDelete(stageId: StageRow['id']) {
             @keydown.escape.stop.prevent="cancelRename"
             @blur="commitRename(stage)"
           />
-        </label>
+        </UFormField>
         <span v-else class="min-w-0 flex-1 truncate px-1 text-start text-sm">{{ stage.name }}</span>
 
         <UTooltip v-if="editingId !== stage.id" :text="t('projects.stages.rename')">
@@ -231,9 +230,8 @@ function confirmDelete(stageId: StageRow['id']) {
       </SharedSubCard>
     </VueDraggable>
 
-    <div class="grid gap-1 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-      <label for="stage-add-name" class="grid gap-1 text-sm">
-        <span>{{ t('projects.stages.addPlaceholder') }}</span>
+    <div class="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+      <UFormField :label="t('projects.stages.addPlaceholder')">
         <UInput
           id="stage-add-name"
           v-model="newName"
@@ -242,7 +240,7 @@ function confirmDelete(stageId: StageRow['id']) {
           :disabled="disabled"
           @keydown.enter="submitAdd"
         />
-      </label>
+      </UFormField>
       <UButton type="button" icon="i-lucide-plus" :disabled="disabled || !newName.trim()" :label="t('projects.stages.add')" @click="submitAdd" />
     </div>
   </div>

@@ -28,7 +28,7 @@ async function mountDashboard(auth: (to: RouteLocationNormalized) => unknown | P
     ref: Vue.ref, computed: Vue.computed, reactive: Vue.reactive, watch: Vue.watch, onScopeDispose: Vue.onScopeDispose,
     useRoute, useRouter, refDebounced, parseReportStatus, PROJECT_STATUSES,
     useNuxtApp: () => ({ hook: hooks.hook.bind(hooks) }),
-    useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true),
+    useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useAccess: () => ({ can: () => true }), returnToQuery: (value: string) => ({ returnTo: value }),
     useProjectDashboardAnalytics: () => ({ data: Vue.ref({ projects: [], recent_projects: [] }), isLoading: Vue.ref(false), error: Vue.ref(null) }),
     FilterBar: {}, ProjectDashboardCharts: {}, ProjectDashboardMetrics: {}, ProjectDashboardRecentProjects: {}, PendingCharterReviews: {},
   }

@@ -69,8 +69,8 @@ const items = computed<DropdownMenuItem[][]>(() => {
   const main: DropdownMenuItem[] = []
   if (props.project.can_manage) main.push({ label: t('nav.projectSettings'), icon: 'i-lucide-settings', to: settingsTo.value, exact: true })
   if (canCopy.value) main.push({ label: t('projects.copy.action'), icon: 'i-lucide-copy', to: copyTo.value })
-  // The task list is the one project page with a KPI strip.
-  if (page.value === 'tasks') main.push({ label: kpisShown.value ? t('app.hideKpis') : t('app.showKpis'), icon: 'i-lucide-chart-no-axes-column', onSelect: toggleKpis })
+  // The task list is the one project page with a KPI strip, and archived tasks hide it.
+  if (page.value === 'tasks' && route.query.scope !== 'archived') main.push({ label: kpisShown.value ? t('app.hideKpis') : t('app.showKpis'), icon: 'i-lucide-chart-no-axes-column', onSelect: toggleKpis })
   const lifecycle: DropdownMenuItem[] = []
   if (props.project.can_manage) {
     lifecycle.push(props.project.active

@@ -14,8 +14,8 @@ function load(planning = false, props: Record<string, unknown> = { projectId: 7,
   const bindings = {
     _defineComponent: Vue.defineComponent, ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, nextTick: Vue.nextTick,
     ...policy, isDirtySnapshot, validateTaskDates, ApiError, deadlineFromDay, scheduledDeadlineFromDay,
-    useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useToast: () => ({ add: vi.fn() }),
-    useProjects: () => ({ data: Vue.ref([{ id: 7, name: 'Alpha' }]) }),
+    useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useAccess: () => ({ can: () => true }), useToast: () => ({ add: vi.fn() }),
+    useProjects: () => ({ data: Vue.ref([{ id: 7, name: 'Alpha' }]), isLoading: Vue.ref(false) }),
     useProject: () => ({ data: project, isLoading: Vue.ref(false), error: Vue.ref(null) }),
     useMilestones: (id: any) => {
       milestoneId = id

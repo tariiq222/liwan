@@ -119,10 +119,7 @@ function budgetAmount(): string {
         <SharedRecordSection v-if="tools?.planning.enabled && milestoneOutputs.length" variant="panel" data-testid="charter-milestone-outputs" id="charter-milestone-outputs" :title="t('projects.charter.milestoneOutputs')">
           <SharedSubCard as="ul" tone="tinted" class="grid gap-2">
             <li v-for="(output, index) in milestoneOutputs" :key="`${output.milestoneId}-${index}`" class="flex flex-wrap items-center gap-2 text-sm">
-              <label class="flex min-w-0 items-center gap-2">
-                <UCheckbox :model-value="output.done" disabled :aria-label="output.name" />
-                <span class="truncate">{{ output.name }}</span>
-              </label>
+              <UCheckbox :model-value="output.done" disabled :label="output.name" :aria-label="output.name" class="min-w-0" />
               <span class="text-muted">{{ output.milestoneName }}</span>
             </li>
           </SharedSubCard>

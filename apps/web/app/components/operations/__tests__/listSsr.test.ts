@@ -15,15 +15,17 @@ async function renderList(kind: 'operations' | 'crm', state: 'rows' | 'empty' | 
   const bindings = {
     hydrated: false, allowed: state !== 'forbidden', can: () => state !== 'forbidden', t: (key: string) => key,
     query: { error: Vue.ref(state === 'error' ? new Error('Failure') : null), isPending: Vue.ref(false), isFetching: Vue.ref(false) },
-    items: rows, activeCount: 0, count: 0, selectedState: null, selectedPurpose: null, purposeFilter: false, filters: {}, stageItems: [], sourceItems: [], statusItems: [],
+    items: rows, activeCount: 0, count: 0, selectedState: null, selectedPurpose: null, stateFilter: true, purposeFilter: false, filters: {}, stageItems: [], sourceItems: [], statusItems: [],
+    emptyTitle: 'operations.emptyRequests', emptyDescription: 'operations.emptyMineHint', createTo: undefined,
     board: false, canAssign: false, due: false, search: '', personal: false, scope: 'mine', hasFilters: false, columns: [], total: rows.length, page: 1, pages: 1,
-    requestTo: () => '/operations/2', recordTo: () => '/crm/opportunities/2', update: () => {}, clearFilters: () => {},
+    requestTo: () => '/operations/2', recordTo: () => '/crm/opportunities/2', update: () => {}, clearSearch: () => {}, clearFilters: () => {},
   }
   const app = Vue.createSSRApp({ setup: () => bindings, render })
   const shell = Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('section', [slots.filters?.(), slots.search?.(), slots.default?.(), slots.footer?.()]) })
   for (const name of ['SharedRecordNumber', 'NuxtLink', 'SharedPersonAvatar', 'SharedStatusBadge', 'CrmOpportunityBoard', 'CrmCallButton']) app.component(name, shell)
   for (const name of ['SharedListCard', 'SharedFilterBar']) app.component(name, shell)
   for (const name of ['UInput', 'USelect', 'USwitch', 'SharedPersonPicker']) app.component(name, Vue.defineComponent({ setup: (_, { attrs }) => () => Vue.h('input', attrs) }))
+  app.component('UButton', Vue.defineComponent({ setup: (_, { attrs }) => () => Vue.h('button', attrs, String(attrs.label ?? '')) }))
   for (const name of ['SharedForbiddenState', 'SharedPageState', 'SharedEmptyState']) app.component(name, Vue.defineComponent({ setup: (_, { attrs }) => () => Vue.h('p', { 'data-state': name }, attrs.title as string || name) }))
   app.component('SharedListFooter', shell)
   app.component('SharedDataTable', Vue.defineComponent({ props: ['rows'], setup: props => () => Vue.h('table', (props.rows as any[]).map(row => Vue.h('tr', row.name))) }))

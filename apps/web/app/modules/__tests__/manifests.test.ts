@@ -88,7 +88,7 @@ describe('app manifests', () => {
 
   it.each([
     ['/projects/dashboard', '/projects', false], ['/settings/apps/projects/x', '/projects', false], ['/projects/5', '/projects', true],
-    ['/meetings/calendar', '/meetings', true], ['/meetings/calendar', '/meetings/calendar', true],
+    ['/meetings/calendar', '/meetings', false], ['/meetings/calendar', '/meetings/calendar', true],
     ['/meetings/series/3', '/meetings/series', true], ['/hr/employees/7/edit', '/hr', true], ['/hr/documents', '/hr', false],
     ['/documents/2', '/documents', true],
     ['/account/assets', '/account/assets', true], ['/account/assets', '/hr/assets', false], ['/hr/assets/4', '/hr/assets', true],

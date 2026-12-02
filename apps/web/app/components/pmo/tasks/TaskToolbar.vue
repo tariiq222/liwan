@@ -208,9 +208,11 @@ const columnItems = computed(() => [columns.options.map((id) => ({
       </template>
 
       <div data-slot="view" class="flex min-w-0 flex-wrap items-center gap-2 max-md:w-full max-md:justify-between md:ms-auto">
-        <UDropdownMenu v-if="showColumns" :items="columnItems" :content="{ align: 'end' }">
-          <UButton type="button" color="neutral" variant="soft" class="font-medium" icon="i-lucide-columns-3" data-testid="task-columns-button" :label="t('tasks.filters.columns')" :disabled="!hydrated" />
-        </UDropdownMenu>
+        <div v-if="showColumns" class="hidden md:block">
+          <UDropdownMenu :items="columnItems" :content="{ align: 'end' }">
+            <UButton type="button" color="neutral" variant="soft" class="font-medium" icon="i-lucide-columns-3" data-testid="task-columns-button" :label="t('tasks.filters.columns')" :disabled="!hydrated" />
+          </UDropdownMenu>
+        </div>
         <SharedSegmentedControl v-if="listView && !archived" icon-only data-testid="task-view-switch" :label="t('states.view')" :items="[...listView.options]" :model-value="listView.view.value ?? ''" @update:model-value="listView.setView" />
       </div>
     </div>

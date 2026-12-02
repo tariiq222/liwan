@@ -13,6 +13,9 @@ type HistorySetup = {
   items: Array<{ id: number }>
   acknowledgeRead: (id: number) => Promise<void>
   onScroll: () => void
+  loadOlder: () => Promise<void>
+  hasOlder: boolean
+  olderError: string | null
   jumpCount: number
   stickToEnd: boolean
   scroller: null | {
@@ -37,10 +40,11 @@ const renderer = Vue.createRenderer<Node, Node>({
 const messages = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => ({ id: from + i, body: `message ${from + i}`, author: { id: 1, name: 'Sender' }, created_at: '2026-11-06T10:00:00Z', attachments: [], reactions: [], pinned: false, deleted: false, reply_to: null }))
 async function mount(api: ReturnType<typeof vi.fn>, options: { read?: (conversation: number, message: number) => Promise<unknown>; writable?: boolean; focused?: boolean } = {}) {
   const data = Vue.ref<any>(), updatedAt = Vue.ref(0), conversation = Vue.ref(1), q = Vue.ref(''), me = Vue.ref({ id: 2, company: { id: 1 } })
+  const toast = { add: vi.fn() }
   for (const name of ['ref', 'computed', 'watch', 'nextTick', 'onMounted', 'onUnmounted', 'onBeforeUnmount'] as const) vi.stubGlobal(name, Vue[name])
   vi.stubGlobal('useI18n', () => ({ t: (s: string) => s, locale: Vue.ref('en') }))
   vi.stubGlobal('useMe', () => ({ me }))
-  vi.stubGlobal('useHydrated', () => Vue.ref(true)); vi.stubGlobal('useToast', () => ({ add() {} }))
+  vi.stubGlobal('useHydrated', () => Vue.ref(true)); vi.stubGlobal('useToast', () => toast)
   vi.stubGlobal('useApi', () => ({ $api: api }))
   vi.stubGlobal('useChatMessages', () => ({ data, dataUpdatedAt: updatedAt, error: Vue.ref(null), isFetching: Vue.ref(false), isError: Vue.ref(false), refetch: vi.fn() }))
   for (const name of ['usePatchChatMessage', 'useDeleteChatMessage', 'useReactChatMessage', 'usePinChatMessage', 'useStarChatMessage']) vi.stubGlobal(name, () => ({ mutateAsync: vi.fn() }))
@@ -56,9 +60,9 @@ async function mount(api: ReturnType<typeof vi.fn>, options: { read?: (conversat
   const unmount = () => { if (mounted) { mounted = false; app.unmount() } }
   apps.push(unmount)
   const setup = (app._instance!.subTree.component! as HistoryInstance).setupState
-  async function page(items: any[]) { data.value = { items, total: items.length }; updatedAt.value++; await Vue.nextTick(); await Vue.nextTick() }
+  async function page(items: any[], total = items.length) { data.value = { items, total }; updatedAt.value++; await Vue.nextTick(); await Vue.nextTick() }
   const ids = () => setup.items.map((item: any) => item.id)
-  return { page, ids, conversation, q, me, unmount, read: (id: number) => setup.acknowledgeRead(id), setup }
+  return { page, ids, conversation, q, me, unmount, read: (id: number) => setup.acknowledgeRead(id), setup, toast }
 }
 it('drops every message the other participants deleted for good in one bus frame, and only those of this conversation', async () => {
   const history = await mount(vi.fn())
@@ -220,4 +224,18 @@ it.each(['conversation', 'query', 'user', 'company'])('still resets history and 
   release(); await first
   await Promise.resolve(); await Promise.resolve()
   expect(write.mock.calls).toEqual([[1, 10]])
+})
+
+it('tracks hasOlder accurately and surfaces loadOlder errors instead of swallowing them', async () => {
+  const api = vi.fn().mockRejectedValueOnce(new Error('network'))
+  const history = await mount(api)
+  await history.page(messages(1, 3), 3)
+  expect(history.setup.hasOlder).toBe(false)
+  history.conversation.value = 2
+  await Vue.nextTick()
+  await history.page(messages(51, 100), 120)
+  expect(history.setup.hasOlder).toBe(true)
+  await history.setup.loadOlder()
+  expect(history.setup.olderError).toBe('chat.loadOlderFailed')
+  expect(history.toast.add).toHaveBeenCalledWith({ title: 'chat.loadOlderFailed', color: 'error' })
 })

@@ -57,7 +57,7 @@ const manifest: AppManifest = {
   },
   isNavActive(path, target) {
     if (target === '/meetings') {
-      if (path === '/meetings/follow-up' || path === '/meetings/new' || path.startsWith('/meetings/series')) return false
+      if (path === '/meetings/follow-up' || path === '/meetings/calendar' || path === '/meetings/new' || path.startsWith('/meetings/series')) return false
       return undefined
     }
     if (target === '/meetings/follow-up') return path === '/meetings/follow-up'

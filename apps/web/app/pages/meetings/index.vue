@@ -269,56 +269,55 @@ function setPage(next: number) {
     <template #kpis>
       <SharedKpiStrip v-if="hydrated" :tiles="kpis.tiles.value" :loading="kpis.loading.value" :label="t('meetingsKpi.label')" data-testid="meeting-kpi-strip" />
     </template>
-    <div
+    <SharedRecordSection
       v-if="hydrated && nextUpcoming && !invalidDateRange && !query.error.value"
+      variant="action"
       data-testid="meeting-next-up"
-      class="flex flex-wrap items-center justify-between gap-3 rounded-card from-info/12 via-info/[0.04] to-default px-(--liwan-card-pad) py-3.5 ring ring-info/25 rtl:bg-linear-270 ltr:bg-linear-90 dark:from-info/15 dark:via-info/5 dark:to-default"
     >
-      <div class="flex min-w-0 flex-1 items-center gap-3.5">
-        <span class="hidden size-10 shrink-0 place-items-center rounded-control bg-info/15 text-status-info-foreground sm:grid" aria-hidden="true">
-          <UIcon name="i-lucide-calendar-clock" class="size-5" />
-        </span>
-        <div class="grid min-w-0 gap-1">
-          <div class="flex min-w-0 flex-wrap items-center gap-2">
-            <UBadge color="info" variant="subtle" size="xs" class="shrink-0 gap-1.5">
-              <span class="size-1.5 rounded-full bg-info" aria-hidden="true" />
-              <span>{{ t('meetingsUi.nextUp') }}</span>
-            </UBadge>
-            <NuxtLink
-              :to="meetingTo(nextUpcoming)"
-              @click.capture="openRecord($event, nextUpcoming)"
-              class="min-w-0 truncate text-base font-bold text-highlighted hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            >{{ nextUpcoming.name }}</NuxtLink>
-            <RecordNumber :value="meetingRecordNumber(nextUpcoming)" class="shrink-0" />
-          </div>
-          <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-            <span v-if="nextUpcoming.meeting_date" class="inline-flex items-center gap-1 whitespace-nowrap">
-              <UIcon name="i-lucide-calendar" class="size-3.5 shrink-0" aria-hidden="true" />
-              <span>{{ formatCalendarDate(nextUpcoming.meeting_date) }}</span>
-              <UBadge v-if="todayIso && nextUpcoming.meeting_date === todayIso" color="info" variant="subtle" size="xs">{{ t('meetingsUi.today') }}</UBadge>
-            </span>
-            <span v-if="nextUpcoming.start_datetime" class="inline-flex items-center gap-1 whitespace-nowrap">
-              <UIcon name="i-lucide-clock" class="size-3.5 shrink-0" aria-hidden="true" />
-              <span>{{ localTime(nextUpcoming.start_datetime) }}</span>
-            </span>
-            <span v-if="nextUpcoming.organizer" class="inline-flex min-w-0 items-center gap-1">
-              <UIcon name="i-lucide-user" class="size-3.5 shrink-0" aria-hidden="true" />
-              <span class="truncate">{{ nextUpcoming.organizer.name }}</span>
-            </span>
+      <div class="flex flex-wrap items-center justify-between gap-(--liwan-gap-card)">
+        <div class="flex min-w-0 flex-1 items-center gap-(--liwan-gap-card)">
+          <span class="hidden size-10 shrink-0 place-items-center rounded-control bg-primary/10 text-primary sm:grid" aria-hidden="true">
+            <UIcon name="i-lucide-calendar-clock" class="size-5" />
+          </span>
+          <div class="grid min-w-0 gap-1">
+            <div class="flex min-w-0 flex-wrap items-center gap-2">
+              <SharedStatusBadge tone="info" :label="t('meetingsUi.nextUp')" size="sm" class="shrink-0" />
+              <NuxtLink
+                :to="meetingTo(nextUpcoming)"
+                @click.capture="openRecord($event, nextUpcoming)"
+                class="min-w-0 truncate text-base font-bold text-highlighted hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >{{ nextUpcoming.name }}</NuxtLink>
+              <RecordNumber :value="meetingRecordNumber(nextUpcoming)" class="shrink-0" />
+            </div>
+            <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+              <span v-if="nextUpcoming.meeting_date" class="inline-flex items-center gap-1 whitespace-nowrap">
+                <UIcon name="i-lucide-calendar" class="size-3.5 shrink-0" aria-hidden="true" />
+                <span>{{ formatCalendarDate(nextUpcoming.meeting_date) }}</span>
+                <UBadge v-if="todayIso && nextUpcoming.meeting_date === todayIso" color="info" variant="subtle" size="xs">{{ t('meetingsUi.today') }}</UBadge>
+              </span>
+              <span v-if="nextUpcoming.start_datetime" class="inline-flex items-center gap-1 whitespace-nowrap">
+                <UIcon name="i-lucide-clock" class="size-3.5 shrink-0" aria-hidden="true" />
+                <span>{{ localTime(nextUpcoming.start_datetime) }}</span>
+              </span>
+              <span v-if="nextUpcoming.organizer" class="inline-flex min-w-0 items-center gap-1">
+                <UIcon name="i-lucide-user" class="size-3.5 shrink-0" aria-hidden="true" />
+                <span class="truncate">{{ nextUpcoming.organizer.name }}</span>
+              </span>
+            </div>
           </div>
         </div>
+        <UButton
+          size="sm"
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-file-text"
+          :to="meetingTo(nextUpcoming)"
+          :label="t('meetingsUi.openMeeting')"
+          class="shrink-0 bg-default"
+          @click.capture="openRecord($event, nextUpcoming)"
+        />
       </div>
-      <UButton
-        size="sm"
-        color="neutral"
-        variant="outline"
-        icon="i-lucide-file-text"
-        :to="meetingTo(nextUpcoming)"
-        :label="t('meetingsUi.openMeeting')"
-        class="shrink-0 bg-default"
-        @click.capture="openRecord($event, nextUpcoming)"
-      />
-    </div>
+    </SharedRecordSection>
     <SharedListCard>
       <template #filters>
         <FilterBar embedded class="w-full" :active-count="activeFilterCount" :clear-label="t('meetingsUi.clear')" :disabled="!hydrated" @clear="clearFilters">
@@ -332,34 +331,32 @@ function setPage(next: number) {
           <template #default>
             <USelect data-testid="meeting-state" class="w-full md:w-36" icon="i-lucide-activity" :items="stateOptions" :model-value="stateSelect" :disabled="!hydrated" :aria-label="t('meetingsUi.stateLabel')" @update:model-value="onStateChange" />
             <MeetingProjectFilter v-if="hasProjectFilter" id="meeting-project" hide-label class="w-full md:w-36" :model-value="projectId" @update:model-value="setProject" @resolved-name="projectName = $event" />
-            <div class="grid w-full min-w-0 gap-1 md:w-36">
-              <USelectMenu
-                id="meeting-organizer"
-                v-model:search-term="organizerSearch"
-                :ignore-filter="true"
-                class="w-full min-w-0"
-                icon="i-lucide-user"
-                value-key="value"
-                :model-value="routeFilters.organizerId ? String(routeFilters.organizerId) : 'all'"
-                :items="organizerItems"
-                :disabled="!hydrated || organizerQuery.isLoading.value"
-                :aria-label="t('meetingsFilters.organizer')"
-                @update:model-value="setOrganizer($event === 'all' ? '' : $event)"
-              >
-                <!-- A failed list answers inside the open menu, so retrying there reloads it without closing the picker. -->
-                <template #empty>
-                  <div v-if="organizerQuery.error.value" class="flex items-center gap-2 text-xs text-error" role="alert">
-                    <span>{{ t('meetingsFilters.organizersError') }}</span>
-                    <UButton type="button" color="neutral" variant="outline" size="sm" :disabled="!hydrated || organizerQuery.isLoading.value" :label="t('meetingsFilters.retry')" data-testid="meeting-organizer-retry" @click="organizerQuery.refetch()" />
-                  </div>
-                  <template v-else>{{ t('meetingsFilters.noOrganizers') }}</template>
-                </template>
-              </USelectMenu>
-              <p v-if="organizerQuery.isLoading.value" class="text-xs text-muted" role="status">{{ t('meetingsFilters.organizersLoading') }}</p>
-              <div v-else-if="organizerQuery.error.value" class="flex items-center gap-2 text-xs text-error" role="alert"><span>{{ t('meetingsFilters.organizersError') }}</span><UButton type="button" color="neutral" variant="outline" size="sm" :disabled="!hydrated" :label="t('meetingsFilters.retry')" @click="organizerQuery.refetch()" /></div>
-            </div>
-            <SharedDateField id="meeting-date-from" v-model="dateFromField" class="w-full md:w-32" :label="dateFromField ? undefined : t('meetingsFilters.fromDateLabel')" :aria-label="t('meetingsFilters.fromDateLabel')" :disabled="!hydrated" />
-            <SharedDateField id="meeting-date-to" v-model="dateToField" class="w-full md:w-32" :label="dateToField ? undefined : t('meetingsFilters.toDateLabel')" :aria-label="t('meetingsFilters.toDateLabel')" :disabled="!hydrated" />
+            <USelectMenu
+              id="meeting-organizer"
+              v-model:search-term="organizerSearch"
+              :ignore-filter="true"
+              class="w-full min-w-0 md:w-40"
+              icon="i-lucide-user"
+              value-key="value"
+              :model-value="routeFilters.organizerId ? String(routeFilters.organizerId) : 'all'"
+              :items="organizerItems"
+              :loading="organizerQuery.isLoading.value"
+              :disabled="!hydrated"
+              :aria-label="t('meetingsFilters.organizer')"
+              @update:model-value="setOrganizer($event === 'all' ? '' : $event)"
+            >
+              <!-- Loading and failure answers stay inside the open menu so typing never shifts the filter row or drops focus. -->
+              <template #empty>
+                <span v-if="organizerQuery.isLoading.value" class="text-xs text-muted" role="status">{{ t('meetingsFilters.organizersLoading') }}</span>
+                <div v-else-if="organizerQuery.error.value" class="flex items-center gap-2 text-xs text-error" role="alert">
+                  <span>{{ t('meetingsFilters.organizersError') }}</span>
+                  <UButton type="button" color="neutral" variant="outline" size="sm" :disabled="!hydrated || organizerQuery.isLoading.value" :label="t('meetingsFilters.retry')" data-testid="meeting-organizer-retry" @click="organizerQuery.refetch()" />
+                </div>
+                <template v-else>{{ t('meetingsFilters.noOrganizers') }}</template>
+              </template>
+            </USelectMenu>
+            <SharedDateField id="meeting-date-from" v-model="dateFromField" class="w-full md:w-40" :label="dateFromField ? undefined : t('meetingsFilters.fromDateLabel')" :aria-label="t('meetingsFilters.fromDateLabel')" :disabled="!hydrated" />
+            <SharedDateField id="meeting-date-to" v-model="dateToField" class="w-full md:w-40" :label="dateToField ? undefined : t('meetingsFilters.toDateLabel')" :aria-label="t('meetingsFilters.toDateLabel')" :disabled="!hydrated" />
           </template>
           <template #scope>
             <SharedSegmentedControl data-testid="meeting-scope" :label="t('meetingsFilters.scope')" :items="scopeItems" :model-value="mine ? 'mine' : 'all'" :disabled="!hydrated" @update:model-value="onScopeChange" />
@@ -375,6 +372,7 @@ function setPage(next: number) {
       <SharedDataTable
         v-else
         bare
+        density="comfortable"
         :rows="rows"
         :columns="columns"
         row-key="id"
@@ -385,6 +383,10 @@ function setPage(next: number) {
         :caption="t('nav.meetings')"
         @retry="query.refetch()"
       >
+        <template v-if="activeFilterCount || can('meetings.create')" #emptyAction>
+          <UButton v-if="activeFilterCount" color="neutral" variant="outline" size="sm" :disabled="!hydrated" :label="t('meetingsUi.clear')" @click="clearFilters" />
+          <UButton v-else-if="can('meetings.create')" icon="i-lucide-plus" size="sm" :disabled="!hydrated" :to="createTo" :label="t('nav.newMeeting')" />
+        </template>
         <template #name-cell="{ row }">
           <NuxtLink
             :to="meetingTo(row.original)"

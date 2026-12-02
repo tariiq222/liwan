@@ -64,6 +64,10 @@ function onParams(value: TaskListParams) {
   if (openingTask.value || normalizedPath.value !== `/projects/${projectId.value}/tasks`) return
   router.replace({ query: { ...route.query, ...projectTaskQuery(value) } })
 }
+function clearTaskFilters() {
+  liveSearch.value = ''
+  onParams({ ...params.value, q: undefined, state: undefined, assignee: undefined, deadline: undefined, priority: undefined })
+}
 
 function taskTo(taskId: number) {
   return { path: `/projects/${projectId.value}/tasks/${taskId}`, query: filterQuery.value }
@@ -150,8 +154,8 @@ function columnCreateTo(column: { state?: TaskState; stageId?: number }) {
       kpi-toggle
     >
       <section class="min-w-0 space-y-4" :aria-label="t('projects.tabs.tasks')">
-        <TaskKpiStrip v-if="kpisShown && !isArchived" :params="params" />
-        <SharedListCard :fill="isBoard">
+        <TaskKpiStrip v-if="hydrated && kpisShown && !isArchived" :params="params" />
+        <SharedListCard :fill="isBoard || isTimeline">
           <template #filters>
             <TaskToolbar :model-value="params" variant="project" :scope="scope" hide-project-filter @update:model-value="onParams" @update:scope="onScope" @search="liveSearch = $event">
               <template #timeline>
@@ -163,8 +167,9 @@ function columnCreateTo(column: { state?: TaskState; stageId?: number }) {
           <SharedPageState empty-icon="i-lucide-calendar-range" v-else-if="isTimeline" :loading="schedule.isLoading.value && !schedule.data.value" :error="schedule.error.value" :empty="!schedule.isLoading.value && !schedule.data.value && !schedule.error.value" :empty-text="t('projects.schedule.empty')" @retry="schedule.refetch()">
             <ScheduleGantt v-if="schedule.data.value" ref="gantt" :schedule="schedule.data.value" :scale="scale" :baseline="baseline" :project-start="project?.date_start" :project-end="project?.date_end" />
           </SharedPageState>
-          <TaskTable v-else-if="!isBoard" :params="params" variant="project" :can-create="canCreate" :row-to="task => taskTo(task.id)" @create="openCreate" @update:sort="sort => onParams({ ...params, sort })" />
-          <TaskBoard v-else :params="boardParams" :stage-source="stageSource" :card-to="(id: number) => ({ path: `/projects/${projectId}/tasks/${id}`, query: filterQuery })" :create-to="canCreate ? columnCreateTo : undefined" @open="(id: number) => openTask(`/projects/${projectId}/tasks/${id}`)" />
+          <TaskTable v-else-if="!isBoard" :params="params" variant="project" :can-create="canCreate" :row-to="task => taskTo(task.id)" @create="openCreate" @clear-filters="clearTaskFilters" @update:sort="sort => onParams({ ...params, sort })" />
+          <TaskBoard v-else-if="hydrated" :params="boardParams" :stage-source="stageSource" :card-to="(id: number) => ({ path: `/projects/${projectId}/tasks/${id}`, query: filterQuery })" :create-to="canCreate ? columnCreateTo : undefined" @open="(id: number) => openTask(`/projects/${projectId}/tasks/${id}`)" @clear-filters="clearTaskFilters" />
+          <SharedLoadingSkeleton v-else />
         </SharedListCard>
       </section>
     </SharedListPage>

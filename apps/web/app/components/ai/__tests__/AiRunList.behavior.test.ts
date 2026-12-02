@@ -232,6 +232,18 @@ describe('AiRunList actions', () => {
     expect(list.actions.rename).toHaveBeenLastCalledWith('r_1', 'اسم')
   })
 
+  it('cancels inline rename from the explicit cancel button without saving', async () => {
+    const list = mountList()
+    await list.choose('تغيير الاسم')
+    await list.type('   ')
+    await list.submit()
+    expect(list.find('ai-run-rename-error')).toBeDefined()
+    ;(list.control('ai-run-rename-cancel').props.onClick as () => void)()
+    await Vue.nextTick()
+    expect(list.find('ai-run-rename')).toBeUndefined()
+    expect(list.actions.rename).not.toHaveBeenCalled()
+  })
+
   it('archives at once without a confirmation and announces it', async () => {
     const list = mountList()
     await list.choose('أرشفة', 1)
@@ -262,6 +274,15 @@ describe('AiRunList actions', () => {
 })
 
 describe('AiRunList as a mobile disclosure', () => {
+  it('disables the mobile disclosure toggle before hydration', async () => {
+    const hydrated = Vue.ref(false)
+    const list = mountList({ disclosure: true }, hydrated)
+    expect(list.control('ai-history-toggle').props.disabled).toBe(true)
+    hydrated.value = true
+    await Vue.nextTick()
+    expect(list.control('ai-history-toggle').props.disabled).toBe(false)
+  })
+
   it('starts closed with only the toggle, and opens and closes the list inline', async () => {
     const list = mountList({ disclosure: true })
     const toggle = list.control('ai-history-toggle')

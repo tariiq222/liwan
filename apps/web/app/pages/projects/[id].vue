@@ -39,6 +39,7 @@ const { data: projectData, isLoading, error, refetch } = useProject(projectId)
 const project = computed(() => hydrated.value ? projectData.value : undefined)
 // Remember the last readable project section for re-entry.
 const { me } = useMe()
+const { can } = useAccess()
 const { remember } = useProjectWorkspaceMemory()
 watch([() => route.fullPath, project, me, hydrated], () => {
   if (project.value?.id === projectId.value && !error.value) remember(route.path, route.query)
@@ -124,8 +125,8 @@ provideFrameOwnsHeading(computed(() => showFrame.value && Boolean(project.value)
   <div class="liwan-project-workspace flex flex-col gap-(--liwan-gap-card)">
     <!-- The open header (DESIGN.md §4): the trail, then one row with the 64px app tile, the title with its one status badge and the muted owner and dates under it, and the primary action and ⋯ menu at the inline end; the underline tabs follow over the header's 1px divider. The sub-strips and the phase stepper follow below it. -->
     <SharedPageContainer v-if="showFrame" class="liwan-print-hide" data-testid="project-workspace-frame">
-      <header class="flex min-w-0 flex-col gap-3 border-b border-default">
-        <div class="flex min-w-0 flex-col gap-3" data-testid="project-workspace-identity">
+      <header class="flex min-w-0 flex-col gap-(--liwan-gap-card) border-b border-default">
+        <div class="flex min-w-0 flex-col gap-(--liwan-gap-card)" data-testid="project-workspace-identity">
           <template v-if="project">
             <nav :aria-label="t('nav.breadcrumb')" class="flex items-center gap-1.5 text-(length:--liwan-fs-small-label)/5 text-muted">
               <UButton :to="backTo ?? '/projects'" :aria-label="backLabel" color="neutral" variant="link" size="xs" class="p-0 font-medium text-muted hover:text-highlighted focus-visible:ring-2 focus-visible:ring-primary" :data-testid="backTo ? 'project-workspace-back' : 'project-workspace-trail'">
@@ -145,7 +146,7 @@ provideFrameOwnsHeading(computed(() => showFrame.value && Boolean(project.value)
                   <span v-if="dates" class="inline-flex items-center gap-1.5" data-testid="project-workspace-dates"><UIcon name="i-lucide-calendar-range" aria-hidden="true" class="size-3.5 shrink-0" /><bdi>{{ dates }}</bdi></span>
                 </p>
               </div>
-              <UButton v-if="me?.capabilities?.includes('documents.items.read')"
+              <UButton v-if="can('documents.items.read')"
                 color="neutral" variant="outline" icon="i-lucide-files" :label="t('documents.title')"
                 :to="`/projects/${project.id}/documents`" />
               <ProjectWorkspaceActions :project="project" @archive="confirmingArchive = true" />
@@ -169,7 +170,7 @@ provideFrameOwnsHeading(computed(() => showFrame.value && Boolean(project.value)
         @confirm="archiveProject"
       />
       <!-- Finance, governance and the milestones and baselines: a pill strip under the header's divider. -->
-      <div class="mt-3 flex min-w-0 flex-col gap-3 empty:hidden">
+      <div class="mt-3 flex min-w-0 flex-col gap-(--liwan-gap-card) empty:hidden">
         <ProjectWorkspaceTabs v-if="project?.tools.finance.enabled && !financeForbidden && activeProjectSection(route.path) === 'finance'" level="finance" :project-id="project.id" />
         <ProjectWorkspaceTabs v-if="showGovernanceTabs" level="governance" :project-id="projectId!" />
         <ProjectWorkspaceTabs v-if="showPlanningTabs && projectId" :project-id="projectId" :active="project?.active" level="planning" />
@@ -188,8 +189,10 @@ provideFrameOwnsHeading(computed(() => showFrame.value && Boolean(project.value)
       <SharedForbiddenState :description="t('projects.finance.forbidden')" data-testid="project-finance-forbidden" />
     </SharedPageContainer>
     <SharedPageContainer v-else-if="project && !routeAllowed">
-      <UAlert color="neutral" variant="subtle" :title="t('projects.tools.unavailable')" :description="t('projects.tools.policyChanged')" />
-      <UButton color="neutral" variant="outline" :to="`/projects/${project.id}`" :label="t('nav.projectSummary')" />
+      <div class="flex flex-col items-start gap-(--liwan-gap-card)">
+        <UAlert color="neutral" variant="subtle" :title="t('projects.tools.unavailable')" :description="t('projects.tools.policyChanged')" />
+        <UButton color="neutral" variant="outline" :to="`/projects/${project.id}`" :label="t('nav.projectSummary')" />
+      </div>
     </SharedPageContainer>
     <NuxtPage v-if="routeAllowed || activatedPaths.has(route.path)" v-show="routeAllowed" />
   </div>

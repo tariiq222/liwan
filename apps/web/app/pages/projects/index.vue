@@ -212,10 +212,15 @@ function onChipSelect(chip: ProjectChipId) {
 }
 function clearFilters() {
   search.value = ''
-  applyPatch({ q: '', sort: 'default' })
+  applyPatch({ q: '', sort: 'default', status: 'all', mine: false })
 }
 const sort = computed(() => filters.sort ?? 'default')
-const activeFilterCount = computed(() => Number(Boolean(rawSearch.value.trim())) + Number(sort.value !== 'default'))
+const activeFilterCount = computed(() =>
+  Number(Boolean(rawSearch.value.trim()))
+  + Number(sort.value !== 'default')
+  + Number(statusFilter.value !== 'all')
+  + Number(filters.mine),
+)
 function onSortChange(value: unknown) {
   applyPatch({ sort: value === 'name' || value === 'progress' ? value : 'default' })
 }
@@ -313,7 +318,18 @@ async function openProject(id: number) {
         </UAlert>
 
         <SharedPageState :error="projectList.error.value" :keep-content="displayedItems.length > 0" @retry="projectList.refetch">
-          <SharedEmptyState :icon="emptyKey === 'filteredEmpty' ? 'i-lucide-filter-x' : 'i-lucide-folder-kanban'" v-if="showEmpty" class="m-(--liwan-card-pad-dense)" :title="t(`projects.${emptyKey}`)" :description="t(`projects.${emptyKey}Hint`)" />
+          <SharedEmptyState
+            v-if="showEmpty"
+            :icon="emptyKey === 'filteredEmpty' ? 'i-lucide-filter-x' : 'i-lucide-folder-kanban'"
+            class="m-(--liwan-card-pad-dense)"
+            :title="t(`projects.${emptyKey}`)"
+            :description="t(`projects.${emptyKey}Hint`)"
+          >
+            <template v-if="emptyKey === 'filteredEmpty' || (emptyKey === 'empty' && createTo)" #action>
+              <UButton v-if="emptyKey === 'filteredEmpty'" color="neutral" variant="outline" :disabled="!hydrated" :label="t('projects.filters.clear')" @click="clearFilters" />
+              <UButton v-else-if="createTo" icon="i-lucide-plus" :disabled="!hydrated" :to="createTo" :label="t('projects.new')" data-testid="projects-empty-create" />
+            </template>
+          </SharedEmptyState>
           <ProjectTable v-else-if="view === 'table'" :items="displayedItems" :is-loading="isLoading" :to-for="projectTo" @open="openProject" />
           <ProjectCards v-else :items="displayedItems" :is-loading="isLoading" :to-for="projectTo" @open="openProject" />
         </SharedPageState>
