@@ -1,7 +1,8 @@
 {
   "hr": {
     "form": {
-      "saveError": "Unable to save changes. Review the details and try again."
+      "saveError": "Unable to save changes. Review the details and try again.",
+      "errorSummary": "Fix the following errors before saving"
     },
     "kpi": {
       "label": "Employee figures",
@@ -85,6 +86,9 @@
       "manage": "Manage departments",
       "rowActions": "Actions for department {name}",
       "empty": "No departments",
+      "filteredEmpty": "No departments match the search",
+      "filteredEmptyHint": "Change or clear the search.",
+      "saved": "Department saved",
       "selectHelp": "Choose a department to view its documents.",
       "detail": "Department documents",
       "delete": "Delete",
@@ -98,10 +102,6 @@
       "editTitle": "Edit department",
       "create": "Create department",
       "newChild": "Add child department",
-      "managerSearch": "Search employees…",
-      "managerLoading": "Searching employees…",
-      "managerLimitNotice": "Results are limited; refine the search to see more employees.",
-      "noManagers": "No employees found",
       "search": "Search departments…",
       "hierarchy": "Organizational hierarchy",
       "pageDescription": "Browse departments and their organizational relationships.",
@@ -122,7 +122,6 @@
       },
       "children": "Child departments",
       "save": "Save",
-      "managerLoadError": "Unable to load employees",
       "listView": "List",
       "orgChart": "Org chart",
       "orgChartControls": "Org chart controls",
@@ -162,19 +161,7 @@
       "saved": "Employee saved",
       "fixedLogin": "Changing this email does not change the login.",
       "account": "Account",
-      "role": "Role",
-      "saveRole": "Save role",
-      "password": "Password",
-      "passwordMinLength": "Use at least {count} characters after trimming.",
       "grantAccess": "Grant access",
-      "changePassword": "Change password",
-      "revokeAccess": "Revoke access",
-      "revokeConfirm": "Revoke this employee's account access?",
-      "accessSaved": "Access saved",
-      "accessRevoked": "Access revoked",
-      "vendorReadOnly": "Vendor access is read-only.",
-      "accessArchived": "Archived employees cannot receive access.",
-      "accessNeedsEmail": "Add a work email before granting access.",
       "archive": "Archive employee",
       "unarchive": "Restore employee",
       "archiveConfirm": "Archive {name}? They leave the active employee lists and their login account, if any, is disabled.",
@@ -202,6 +189,8 @@
         "probationEnd": "Probation end",
         "identityExpiry": "Identity expiry",
         "noticeDays": "Notice period (days)",
+        "noticePeriod": "Notice period",
+        "noticePeriodValue": "{count} day | {count} days",
         "endBeforeStart": "The contract ends before it starts.",
         "noticeInvalid": "The notice period is a whole number of days, zero or more."
       }
@@ -233,7 +222,7 @@
       "expiring": {
         "title": "Upcoming expiries",
         "windowLabel": "Expiry window",
-        "window": "{days} days",
+        "window": "{days} day | {days} days",
         "empty": "Nothing expires in this window",
         "caption": "Items expiring soon",
         "today": "Due today",
@@ -283,6 +272,7 @@
       "empty": {
         "mine": "You have no leave requests",
         "pending": "No requests awaiting approval",
+        "cancellations": "No cancellation requests awaiting approval",
         "all": "No leave requests"
       },
       "columns": {
@@ -318,7 +308,6 @@
         "typeRequired": "Leave type is required.",
         "overlap": "This period overlaps existing leave. Choose another period.",
         "onBehalf": "On behalf of another employee",
-        "employeeSearch": "Search for an employee…",
         "onBehalfSelf": "Myself (my own request)",
         "from": "From",
         "to": "To",
@@ -329,16 +318,14 @@
         "requiredHint": "Marked fields are required.",
         "submit": "Send request",
         "noTypes": "No leave types are available for your company",
-        "balanceLeft": "Remaining for this type: {days} days",
-        "daysCount": "Requested days: {count}"
+        "balanceLeft": "Remaining for this type: {days} day | Remaining for this type: {days} days",
+        "daysCount": "Requested duration: {count} day | Requested duration: {count} days"
       },
       "allocation": {
         "details": "Balance details",
         "employee": "Employee",
-        "employeeSearch": "Search for an employee…",
         "chooseEmployee": "Choose the employee",
         "employeeRequired": "The employee is required.",
-        "employeesError": "Could not load employees.",
         "days": "Number of days",
         "daysRequired": "The number of days must be more than zero.",
         "validFrom": "Valid from",
@@ -356,7 +343,7 @@
         "openValidity": "From {from}, no expiry",
         "emptyTitle": "No balances granted yet",
         "emptyHint": "Grant an employee a leave balance to see it here.",
-        "footer": "Showing {shown} of {total}",
+        "footer": "Showing {shown} of 1 balance | Showing {shown} of {total} balances",
         "countTag": "{count} balance | {count} balances",
         "revoke": "Revoke balance",
         "revokeConfirm": "Revoke the {type} balance of {employee}?",
@@ -424,7 +411,7 @@
       "scheduleDesc": "Your current and upcoming work assignments",
       "noEmployee": "No employee profile linked to your account",
       "noEmployeeHint": "Your account needs an employee profile in the current company to use employment services.",
-      "balance": "{name}: {days} days remaining",
+      "balance": "{name}: {days} day remaining | {name}: {days} days remaining",
       "approvedPayslips": "Approved payslips",
       "onboarding": "Onboarding tasks",
       "onboardingDesc": "The steps assigned to you in your onboarding",
@@ -477,7 +464,8 @@
     },
     "employeePicker": {
       "search": "Search employees by name",
-      "more": "Showing the first matches. Type to narrow the list."
+      "more": "Showing the first matches. Type to narrow the list.",
+      "loadError": "Unable to load employees."
     },
     "settingsGroups": {
       "leave": "Leave and shifts",

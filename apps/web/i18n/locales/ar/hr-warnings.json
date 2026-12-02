@@ -14,6 +14,7 @@
     "allStates": "الكل",
     "emptyTitle": "لا توجد إنذارات",
     "emptyHint": "تظهر هنا الإنذارات التي تنشئها.",
+    "emptyFiltered": "لا إنذارات مطابقة للفلاتر",
     "footer": "لا إنذارات | عرض {shown} من إنذار واحد | عرض {shown} من إنذارين | عرض {shown} من {total} إنذارات | عرض {shown} من {total} إنذارًا | عرض {shown} من {total} إنذار",
     "filter": {
       "state": "حالة الإنذار"

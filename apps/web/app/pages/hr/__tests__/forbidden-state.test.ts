@@ -75,6 +75,7 @@ const MODULES: Record<string, unknown> = {
   '@/composables/useHrLeaveFormat': { useHrLeaveFormat: () => ({ validity: () => '', days: () => '' }) },
   '@/utils/hrLeaveBadge': { hrLeaveBadge: () => ({ tone: 'neutral', labelKey: 'x' }) },
   '@liwan/ui/app/utils/safeReturnTo': { returnToQuery: () => ({}) },
+  '@liwan/ui/app/utils/formErrors': { focusFormField: () => true },
 }
 
 /** The Nuxt auto-imports these pages call. */
@@ -118,7 +119,7 @@ function loadPage(file: string, can: (capability: string) => boolean): Vue.Compo
 // The other tags these templates name, besides the real shared states under test.
 const layout = Vue.defineComponent({ inheritAttrs: false, setup(_, { slots }) { return () => Vue.h('section', slots.default?.()) } })
 const TAGS = Object.fromEntries([
-  'SharedPageState', 'SharedPageHeader', 'SharedUnsavedChanges', 'SharedDateField', 'SharedFormActions', 'SharedFormSection',
+  'SharedPageState', 'SharedPageHeader', 'SharedUnsavedChanges', 'SharedDateField', 'SharedFormActions', 'SharedFormSection', 'SharedErrorSummary',
   'UForm', 'UFormField', 'UInput', 'UInputNumber', 'USelect', 'UTextarea',
 ].map(name => [name, Stub(name)]))
 

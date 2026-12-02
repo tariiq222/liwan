@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import HrLeaveList from '@/components/hr/LeaveList.vue'
 const route = useRoute()
-const isListRoute = computed(() => route.path.replace(/\/+$/, '') === '/hr/leave')
+const isListRoute = computed(() => {
+  const path = route.path.replace(/\/+$/, '') || '/'
+  return path === '/hr/leave' || path === '/hr/leave/allocations/new'
+})
 </script>
 
 <template>

@@ -12,11 +12,12 @@
     "removeConfirm": "إزالة إسناد الوردية عن {name}؟",
     "empty": "لا إسنادات ورديات بعد",
     "emptyHint": "أسند جدول عمل لموظف ليظهر هنا.",
+    "emptyFiltered": "لا إسنادات مطابقة للفلاتر",
     "emptyMine": "لا ورديات مُخطّطة لك",
     "emptyMineHint": "ستظهر هنا الورديات التي يُسندها لك مدير الموارد البشرية.",
     "schedulesEmpty": "لا جداول عمل بعد",
     "schedulesEmptyHint": "أنشئ جدول عمل ثم أسنده للموظفين.",
-    "footer": "{shown} من {total}",
+    "footer": "لا نتائج | عرض {shown} من نتيجة واحدة | عرض {shown} من نتيجتين | عرض {shown} من {total} نتائج | عرض {shown} من {total} نتيجة | عرض {shown} من {total} نتيجة",
     "kpi": {
       "label": "مؤشرات الورديات",
       "planned": "الورديات المُخطّطة",
@@ -26,7 +27,7 @@
     "rangeFrom": "من {from}",
     "rangeUntil": "حتى {to}",
     "rangeOpen": "بلا نهاية",
-    "lines": "{count} بنود",
+    "lines": "لا بنود | بند واحد | بندان | {count} بنود | {count} بندًا | {count} بند",
     "stateActive": "نشط",
     "stateArchived": "مؤرشف",
     "actionsFor": "إجراءات إسناد {name}",
@@ -48,6 +49,9 @@
       "onDate": "في تاريخ",
       "allEmployees": "كل الموظفين",
       "allSchedules": "كل الجداول",
+      "employeeChip": "الموظف: {name}",
+      "scheduleChip": "الجدول: {name}",
+      "dateChip": "التاريخ: {date}",
       "state": "الحالة",
       "active": "النشطة",
       "allStates": "الكل",
@@ -118,6 +122,7 @@
     "setWeekFor": "جدول عمل أسبوع {name}",
     "weekSaved": "تم تحديث الأسبوع",
     "myWeek": "أسبوعي",
+    "myAssignments": "تكليفات الورديات",
     "weekEmpty": "لا يوجد موظفون للتخطيط بعد"
   }
 }

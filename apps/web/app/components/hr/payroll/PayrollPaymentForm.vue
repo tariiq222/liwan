@@ -23,6 +23,7 @@ const journal = ref<string | undefined>(undefined)
 const date = ref<string | null>(props.defaultDate)
 const body = computed(() => HrPayrollPaymentCreateSchema.safeParse({ journal_id: Number(journal.value), date: date.value }))
 const items = computed(() => props.journals.map(item => ({ value: String(item.id), label: item.name })))
+const dirty = computed(() => Boolean(journal.value) || date.value !== props.defaultDate)
 
 const serverField = computed(() => props.error instanceof ApiError ? props.error.field : undefined)
 const fieldError = (field: string) => {
@@ -37,6 +38,7 @@ function submitPayment() {
 </script>
 
 <template>
+  <SharedUnsavedChanges :dirty="dirty" />
   <SharedInlineConfirm
     color="primary"
     :title="t('hrPayroll.actions.paymentTitle')"

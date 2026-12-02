@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { ApiError } from '@/composables/useApi'
 import { useEmployeeAccountCandidates } from '@/composables/useEmployeeAccounts'
 
 const route = useRoute()
 const { t } = useI18n()
 const employeeId = computed(() => Number(route.params.employeeId))
+const validId = computed(() => Number.isSafeInteger(employeeId.value) && employeeId.value > 0)
 // An edit form returns to the record it edits, not past it to the list: being
 // thrown back to the list is exactly what the reader did not ask for. The
 // target is fixed by this page's own route and carries the list state through,
@@ -12,10 +14,12 @@ const employeeId = computed(() => Number(route.params.employeeId))
 // nest one level deeper on every round trip and redirect that page's controls.
 const backTo = computed(() => {
   const { returnTo: _referrer, ...listQuery } = route.query
-  return { path: `/hr/employees/${employeeId.value}`, query: listQuery }
+  return validId.value ? { path: `/hr/employees/${employeeId.value}`, query: listQuery } : '/hr'
 })
-const candidates = useEmployeeAccountCandidates(computed(() => ({ employee_id: employeeId.value, limit: 1 })))
+const candidates = useEmployeeAccountCandidates(computed(() => ({ employee_id: validId.value ? employeeId.value : undefined, limit: 1 })), validId)
+const pageError = computed(() => candidates.error.value ?? (validId.value ? null : new ApiError(404, 'not_found', t('errors.notFound'))))
 watch(candidates.data, (data) => {
+  if (!validId.value) return
   const employee = data?.items.find((item) => item.id === employeeId.value)
   if (!employee) return
   const target = employee.user_id
@@ -27,6 +31,6 @@ watch(candidates.data, (data) => {
 <template>
   <SharedPageContainer>
     <SharedPageHeader :title="t('hr.employee.access')" :back-to="backTo" />
-    <SharedPageState empty-icon="i-lucide-users" :loading="candidates.isLoading.value" :error="candidates.error.value" :empty="!candidates.data.value?.items.length" @retry="candidates.refetch" />
+    <SharedPageState empty-icon="i-lucide-users" :loading="candidates.isLoading.value" :error="pageError" :empty="validId && !candidates.data.value?.items.length" @retry="candidates.refetch" />
   </SharedPageContainer>
 </template>

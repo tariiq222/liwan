@@ -47,6 +47,9 @@
     "departures": {
       "title": "إنهاء الخدمة",
       "empty": "لا حالات إنهاء خدمة بعد",
+      "emptyFiltered": "لا حالات إنهاء خدمة مطابقة للفلاتر",
+      "searchValue": "بحث: {value}",
+      "clearedChip": "الإخلاء: {state}",
       "new": "تسجيل إنهاء خدمة",
       "employee": "الموظف",
       "date": "تاريخ آخر يوم",
@@ -94,7 +97,7 @@
       "typeEmployee": "الموظف",
       "typeOther": "مستخدم محدد",
       "save": "حفظ",
-      "saving": "جار الحفظ…",
+      "saving": "جارٍ الحفظ…",
       "saveError": "تعذر حفظ النموذج. راجع الحقول ثم حاول مرة أخرى.",
       "saved": "تم الحفظ",
       "stepsRequired": "أضف خطوة واحدة على الأقل",
@@ -128,7 +131,7 @@
       "notFound": "السجل غير موجود أو لا تملك صلاحية عرضه."
     },
     "footer": {
-      "results": "عرض {shown} من {total}"
+      "results": "لا نتائج | عرض {shown} من نتيجة واحدة | عرض {shown} من نتيجتين | عرض {shown} من {total} نتائج | عرض {shown} من {total} نتيجة | عرض {shown} من {total} نتيجة"
     },
     "cancel": {
       "action": "إلغاء الخطة",

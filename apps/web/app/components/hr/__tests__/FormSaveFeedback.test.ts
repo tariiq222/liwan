@@ -37,6 +37,7 @@ async function load(file: string) {
     useCreateHrEmployee: mutationHook, useUpdateHrEmployee: mutationHook, useCreateDepartment: mutationHook, useUpdateDepartment: mutationHook,
     useHrEmployees: list, useHrEmployee: () => ({ data: Vue.ref(null), error: Vue.ref(null), refetch: vi.fn() }),
     saveErrorMessage, nextTick: Vue.nextTick, hrManagerOptions, retryHrManagerQueries: vi.fn(), getAllowedParentIds, ApiError,
+    focusFormField: vi.fn(), EmployeeSearchSelect: {},
   }
   const component = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings))
   const state = component.setup(props, { expose: () => {}, emit })
@@ -81,5 +82,6 @@ describe.each(forms)('%s save feedback', file => {
     expect((await view.rendered()).some(node => node.name === 'UAlert')).toBe(false)
     expect(view.state.dirty.value).toBe(false)
     expect(view.emit).toHaveBeenCalledExactlyOnceWith('saved', view.result)
+    expect(view.toast).toHaveBeenCalledTimes(1)
   })
 })

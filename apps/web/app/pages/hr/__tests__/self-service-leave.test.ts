@@ -94,3 +94,11 @@ it('admin cancellation filter round trips URL without narrowing native approval 
   expect(loaded.params.cancellation_state).toBe('pending')
   expect(loaded.state.scopeSelection.value).toBe('cancellations')
 })
+
+it('keeps the owning list mounted behind its create panel routes and unmounts on detail/sibling pages', () => {
+  expect(load('/account/leave/new', true).state.isListRoute.value).toBe(true)
+  expect(load('/account/leave/7', true).state.isListRoute.value).toBe(false)
+  expect(load('/hr/leave/allocations/new', false).state.isListRoute.value).toBe(true)
+  expect(load('/hr/leave/allocations', false).state.isListRoute.value).toBe(false)
+  expect(load('/hr/leave/7', false).state.isListRoute.value).toBe(false)
+})

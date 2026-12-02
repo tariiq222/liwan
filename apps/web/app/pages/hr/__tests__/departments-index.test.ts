@@ -129,7 +129,7 @@ async function render(url: string, options?: Parameters<typeof evaluate>[1]) {
   const app = createSSRApp({ render: () => h(defineComponent({ setup: () => ({ ...state }), render: renderFn })) })
   for (const [name, stub] of [
     ['SharedListPage', ListPage], ['SharedListCard', ListCard], ['FilterBar', Slotted],
-    ['SharedPageState', Named('state')], ['SharedListFooter', Named('footer')], ['SharedInlineConfirm', Named('confirm')], ['SharedFilterChip', Named('chip')],
+    ['SharedPageState', Named('state')], ['SharedEmptyState', Named('empty')], ['SharedListFooter', Named('footer')], ['SharedInlineConfirm', Named('confirm')], ['SharedFilterChip', Named('chip')],
     ['UInput', Named('search')], ['DepartmentTree', Named('tree')], ['DepartmentTable', Named('table')],
     ['DepartmentOrgChart', Named('canvas')],
   ] as const) app.component(name, stub)
@@ -194,6 +194,9 @@ describe('the departments list is one list card', () => {
     const html = await render('/hr/departments?q=نورة')
     expect(html).toContain('data-child="footer"')
     expect(html).toContain('count-label="hr.depts.footer.results:1"')
+    const unmatched = await render('/hr/departments?q=غيرموجود')
+    expect(unmatched).toContain('data-child="empty"')
+    expect(unmatched).not.toContain('data-child="table"')
   })
 })
 

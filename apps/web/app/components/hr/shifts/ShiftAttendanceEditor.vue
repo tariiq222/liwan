@@ -75,6 +75,8 @@ function removeLine(index: number) {
         <UInput
           :model-value="String(row.hour_from)"
           type="number"
+          dir="ltr"
+          inputmode="decimal"
           min="0"
           max="24"
           step="0.5"
@@ -88,6 +90,8 @@ function removeLine(index: number) {
         <UInput
           :model-value="String(row.hour_to)"
           type="number"
+          dir="ltr"
+          inputmode="decimal"
           min="0"
           max="24"
           step="0.5"
