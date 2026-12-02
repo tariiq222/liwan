@@ -301,6 +301,7 @@
         "description": "Description",
         "details": "Application details",
         "base": "Base",
+        "notForSale": "Not for sale yet",
         "features": "Features",
         "featuresTitle": "Application features",
         "noFeatures": "No features are recorded for this application.",

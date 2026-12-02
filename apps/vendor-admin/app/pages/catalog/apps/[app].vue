@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { formatBusinessDate } from '@/utils/vendorTime'
 import { isEditable, lifecycleBadge, limitLabel } from '@/utils/vendorCommercial'
-import { catalogLabel, tierLabel } from '@/utils/catalogLabels'
+import { catalogLabel, notSellableLabel, tierLabel } from '@/utils/catalogLabels'
 import { catalogDiff, parseFeature } from '@/utils/catalogDiff'
 import { currentCatalogVersion } from '@/utils/vendorCatalogVersions'
 import { bundlesWithApp, plansUsingBundles } from '@/utils/vendorCatalog'
@@ -76,7 +76,7 @@ const features = computed<AppFeature[]>(() => {
 })
 const sellableBadge = computed(() => (sellable.value
   ? { tone: 'success' as const, label: t('vendor.catalog.sellable') }
-  : { tone: 'neutral' as const, label: t('vendor.catalog.app.base') }))
+  : { tone: 'neutral' as const, label: notSellableLabel(tier.value?.id ?? '', t) }))
 // This application's history: for every version, the date, its state and the delta it introduced over the import before it.
 const history = computed(() => {
   const list = versions.value ?? []

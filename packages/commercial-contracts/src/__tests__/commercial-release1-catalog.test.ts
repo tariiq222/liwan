@@ -48,9 +48,9 @@ function features(purchased: BundleRevision[]) {
 }
 
 describe('release 1 catalog composition (platform_v5)', () => {
-  it('sells CRM, customer messages, HR, finance and projects', () => {
+  it('sells CRM, customer messages, HR, finance, projects, appointments, sales, helpdesk and telephony', () => {
     const sold = releaseOf().applications.filter(app => app.sellable).map(app => app.id)
-    expect(sold).toEqual(['crm', 'inbox', 'projects', 'people', 'finance'])
+    expect(sold).toEqual(['crm', 'inbox', 'projects', 'people', 'finance', 'appointments', 'sales', 'helpdesk', 'telephony'])
   })
 
   it('keeps the Saudi integrations in the always-included core tier, never sold and never an application of its own', () => {
@@ -138,10 +138,10 @@ describe('release 1 entitlement boundaries', () => {
     for (const key of SOLD.filter(k => k !== 'inbox.enabled').concat(LOCKED)) expect(open[key], key).toBe(false)
   })
 
-  it('refuses to grant an application that is installed but not sold, and the free Saudi integrations, which are no application', () => {
+  it('refuses to grant the always-included core, which is installed but not sold, and the free Saudi integrations, which are no application', () => {
     const release = releaseOf()
     const compile = (app: string) => compileEntitlements({ release, plan: plan(release, [bundle(release, 9, app)]), bundles: [bundle(release, 9, app)], terms: null, quantities: { users: 3, storage_mb: 5120 } })
-    expect(() => compile('appointments')).toThrow(expect.objectContaining({ code: 'app_not_selectable' }))
+    expect(() => compile('core')).toThrow(expect.objectContaining({ code: 'app_not_selectable' }))
     expect(() => compile('integrations')).toThrow(expect.objectContaining({ code: 'unknown_app' }))
   })
 })

@@ -301,6 +301,7 @@
         "description": "الوصف",
         "details": "تفاصيل التطبيق",
         "base": "أساسي",
+        "notForSale": "غير متاح للبيع حالياً",
         "features": "الميزات",
         "featuresTitle": "ميزات التطبيق",
         "noFeatures": "لا ميزات مسجلة لهذا التطبيق.",

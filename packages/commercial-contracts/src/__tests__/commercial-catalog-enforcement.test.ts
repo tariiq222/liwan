@@ -31,13 +31,14 @@ describe('catalog enforcement references', () => {
     expect(core?.modules).toEqual(['liwan_ai', 'liwan_api', 'liwan_chat', 'liwan_core', 'liwan_documents', 'liwan_integrations_sa', 'liwan_meetings', 'liwan_operations', 'liwan_payments', 'liwan_platform', 'liwan_tasks'])
     expect(core?.features.filter(feature => feature.kind === 'limit').map(feature => feature.key)).toContain('ai.messages.monthly')
     expect(apps.map(app => app.id)).not.toContain('assistant')
-    expect(apps.find(app => app.id === 'appointments')).toMatchObject({ name_en: 'Appointments', modules: ['liwan_appointments'], sellable: false })
+    expect(apps.find(app => app.id === 'appointments')).toMatchObject({ name_en: 'Appointments', modules: ['liwan_appointments'], sellable: true })
   })
 
   it('names every sold application of the release in Arabic, since the seeded bundle shows that name to the customer', () => {
     const sold = catalogApplicationsFromSolution(solution, 'v1').filter(app => app.sellable)
     expect(Object.fromEntries(sold.map(app => [app.id, app.name_ar]))).toEqual({
       crm: 'إدارة العملاء', inbox: 'رسائل العملاء', projects: 'المشاريع', people: 'الموارد البشرية', finance: 'المالية',
+      appointments: 'المواعيد', sales: 'المبيعات', helpdesk: 'مكتب الدعم', telephony: 'الاتصالات الهاتفية',
     })
   })
 })
