@@ -9,6 +9,10 @@ const messages: Record<string, string> = {
   'access.errors.last_access_admin': 'last admin',
   'access.errors.self_access_change': 'self change text',
   'access.errors.role_disabled': 'role disabled text',
+  'access.errors.role_name_exists': 'role name exists text',
+  'access.errors.role_state_unchanged': 'role state unchanged text',
+  'access.errors.user_already_active': 'user already active text',
+  'access.errors.user_already_disabled': 'user already disabled text',
   'access.errors.self_grant_restricted': 'self grant text',
 }
 const t = (key: string) => messages[key] ?? key
@@ -16,6 +20,16 @@ const t = (key: string) => messages[key] ?? key
 describe('access error messages', () => {
   it('translates a known code, even on a 409', () => {
     expect(accessErrorMessage(new ApiError(409, 'last_access_admin', 'raw'), t)).toBe('last admin')
+  })
+  it.each([
+    ['role_name_exists', 'role name exists text'],
+    ['role_state_unchanged', 'role state unchanged text'],
+    ['user_already_active', 'user already active text'],
+    ['user_already_disabled', 'user already disabled text'],
+  ])('translates 409 %s to its specific message instead of generic conflict', (code, expected) => {
+    const translated = accessErrorMessage(new ApiError(409, code, 'raw'), t)
+    expect(translated).toBe(expected)
+    expect(translated).not.toBe('conflict text')
   })
   it('translates self_access_change and role_disabled, not the raw code', () => {
     expect(accessErrorMessage(new ApiError(422, 'self_access_change', 'self_access_change'), t)).toBe('self change text')
