@@ -80,7 +80,12 @@ COMPONENT_PREFIXES = {
 }
 PAGES = APP + 'pages/'
 LAYOUTS = APP + 'layouts/'
-LOCALE_ROOTS = ('apps/web/i18n/locales/', 'apps/vendor-admin/i18n/locales/')
+LOCALE_ROOTS = (
+    'apps/web/i18n/locales/',
+    'apps/vendor-admin/i18n/locales/',
+    'packages/ui/i18n/locales/',
+    'packages/commercial-ui/i18n/locales/',
+)
 # Reused building blocks that must each have a story (spec §1). Add a path here when a
 # component starts being reused across pages, together with its story.
 STORYBOOK_COMPONENTS: tuple[str, ...] = tuple(component_file(path) for path in (
@@ -787,11 +792,12 @@ def scoped_style_errors(current: dict[str, str]) -> list[str]:
 
 # A filled secondary button competes with the page's primary action, so chrome
 # actions carry a quiet variant instead. Primary is reserved for the single
-# solid primary CTA; outline actions use neutral/outline (DESIGN.md §4).
+# solid primary CTA; outline actions use neutral/outline (DESIGN.md §6).
 TAG_ATTRS = r'''(?:"[^"]*"|'[^']*'|[^>'"])*'''
-BUTTON_TAG = re.compile(rf'<(?:UButton|u-button)\b{TAG_ATTRS}>', re.S)
+BUTTON_TAG = re.compile(rf'<(?:UButton|u-button)(?=[\s>/]){TAG_ATTRS}>', re.S)
 SECONDARY_COLOR = re.compile(r'(?<![:\w-])color=["\']secondary["\']')
 PRIMARY_COLOR = re.compile(r'(?<![:\w-])color=["\']primary["\']')
+BUTTON_COLOR_ATTR = re.compile(r'(?<![\w-])(?::?color=|v-bind\b)')
 OUTLINE_VARIANT = re.compile(r'(?<![:\w-])variant=["\']outline["\']')
 QUIET_VARIANT = re.compile(r'(?<![:\w-])variant=["\'](?:outline|ghost|soft|subtle|link)["\']')
 
@@ -806,33 +812,33 @@ def button_rank_errors(current: dict[str, str]) -> list[str]:
             if SECONDARY_COLOR.search(tag) and not QUIET_VARIANT.search(tag):
                 errors.append(f'{path}: filled secondary button; a chrome action uses '
                               'outline/ghost/soft/subtle/link')
-            if PRIMARY_COLOR.search(tag) and OUTLINE_VARIANT.search(tag):
+            if OUTLINE_VARIANT.search(tag) and (PRIMARY_COLOR.search(tag) or not BUTTON_COLOR_ATTR.search(tag)):
                 errors.append(f'{path}: primary outline button; reserve primary for solid CTA '
-                              'and use color="neutral" variant="outline" (DESIGN.md §4)')
+                              'and use color="neutral" variant="outline" (DESIGN.md §6)')
     return errors
 
 
 # DESIGN.md §1: four named radius steps (rounded-tile, rounded-card/rounded-surface,
-# rounded-control, rounded-inner). Raw Tailwind radii (rounded-md/lg/xl/[...]) drift.
-RAW_RADIUS = re.compile(r'(?<![\w-])rounded-(?:md|lg|xl|\[)')
+# rounded-control, rounded-inner). Raw Tailwind radii (rounded-sm/md/lg/xl/2xl/3xl/[...]) drift.
+RAW_RADIUS = re.compile(r'(?<![\w-])rounded-(?:sm|md|lg|xl|2xl|3xl|\[)')
 
 
 def radius_errors(current: dict[str, str]) -> list[str]:
     errors = []
     for path, source in sorted(current.items()):
-        if not path.startswith(APP_SOURCES) or not path.endswith('.vue') or '/__tests__/' in path or path in THEME_OWNERS:
+        if not path.startswith(APP_SOURCES) or not path.endswith('.vue') or '/__tests__/' in path:
             continue
         count = len(RAW_RADIUS.findall(COMMENTS.sub('', source)))
         if count:
-            errors.append(f'{path}: raw Tailwind radius (rounded-md/lg/xl/[...]); use design tokens '
+            errors.append(f'{path}: raw Tailwind radius (rounded-sm/md/lg/xl/2xl/3xl/[...]); use design tokens '
                           f'rounded-inner/rounded-control/rounded-card/rounded-surface/rounded-tile (DESIGN.md §1) (+{count})')
     return errors
 
 
 # DESIGN.md §6: directional icons flip by reading direction with rtl:rotate-180 or ltr:rotate-180, never scale-x-.
 SCALE_X_MIRROR = re.compile(r'(?<![\w-])-?scale-x-')
-ICON_TAG = re.compile(rf'<(?:UIcon|u-icon)\b{TAG_ATTRS}>', re.S)
-DIRECTIONAL_ICON = re.compile(r'i-lucide-(?:arrow|chevron)-(?:left|right)\b')
+ICON_TAG = re.compile(rf'<(?:UIcon|u-icon)(?=[\s>/]){TAG_ATTRS}>', re.S)
+DIRECTIONAL_ICON = re.compile(r'i-lucide-(?:arrow|chevron)-(?:left|right)(?![\w-])')
 DIRECTIONAL_ROTATE = re.compile(r'(?:rtl|ltr):rotate-180\b')
 
 
@@ -853,7 +859,7 @@ def directional_icon_errors(current: dict[str, str]) -> list[str]:
 
 
 # Structured LTR values (email, URL, phone, numbers) stay LTR inside RTL screens.
-INPUT_TAG = re.compile(rf'<(?:UInput|u-input)\b{TAG_ATTRS}>', re.S)
+INPUT_TAG = re.compile(rf'<(?:UInput|u-input)(?=[\s>/]){TAG_ATTRS}>', re.S)
 LTR_INPUT_TYPE = re.compile(r'(?<![:\w-])type=["\'](?:email|url|tel|number)["\']')
 LTR_INPUT_DIR = re.compile(r'(?<![\w-])(?::dir=|dir=["\']ltr["\'])')
 
@@ -889,7 +895,7 @@ def module_manifest_errors(current: dict[str, str]) -> list[str]:
 # Arabic UX glossary (DESIGN.md §7): retired or rejected terms in Arabic locale catalogues.
 ARABIC_GLOSSARY_FORBIDDEN = (
     (re.compile(r'أخفق|إخفاق'), 'use «تعذّر» instead of «أخفق»/«إخفاق»'),
-    (re.compile(r'ميبيبايت|جيبيبايت|كيبيبايت|\b(?:MiB|GiB|KiB)\b'),
+    (re.compile(r'ميبيبايت|جيبيبايت|كيبيبايت|(?<![A-Za-z])(?:MiB|GiB|KiB)(?![A-Za-z])'),
      'use «ميجابايت»/«جيجابايت»/«كيلوبايت» instead of binary IEC units'),
     (re.compile(r'في الطابور'), 'use «في قائمة الانتظار» or «قيد الانتظار» instead of «في الطابور»'),
     (re.compile(r'صندوق الوارد'), 'use «رسائل العملاء»/«الرسائل» instead of «صندوق الوارد»'),

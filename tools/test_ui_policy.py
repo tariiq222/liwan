@@ -732,6 +732,9 @@ class StaticGateTest(unittest.TestCase):
             "<UButton color='primary' variant='outline' />",
             '<u-button color="primary" variant="outline" />',
             '<UButton :disabled="count > 0" @click="xs.map(x => x)" color="primary" variant="outline" />',
+            # Omitting color defaults to primary in Nuxt UI, so bare variant="outline" renders primary/outline.
+            '<UButton variant="outline">Go</UButton>',
+            '<u-button variant="outline" />',
         ):
             with self.subTest(rejected=markup):
                 self.assertTrue(policy.button_rank_errors({self.COMPONENTS + "x.vue": markup}))
@@ -742,6 +745,9 @@ class StaticGateTest(unittest.TestCase):
             '<UButton color="primary" variant="soft">Action</UButton>',
             '<UButton color="neutral" variant="outline">Cancel</UButton>',
             '<UButton color="error" variant="outline">Delete</UButton>',
+            '<UButton :color="tone" variant="outline">Dynamic</UButton>',
+            '<UButton v-bind="buttonProps" variant="outline">Bound</UButton>',
+            '<u-button-group color="primary" variant="outline" />',
             '<!-- <UButton color="primary" variant="outline" /> -->',
         ):
             with self.subTest(allowed=markup):
@@ -752,9 +758,12 @@ class StaticGateTest(unittest.TestCase):
 
     def test_raw_tailwind_radius_is_reported_globally_and_design_tokens_pass(self):
         for markup in (
+            '<div class="rounded-sm" />',
             '<div class="rounded-md" />',
             '<div class="rounded-lg" />',
             '<div class="rounded-xl" />',
+            '<div class="rounded-2xl" />',
+            '<div class="rounded-3xl" />',
             '<div class="rounded-[10px]" />',
             '<div class="sm:rounded-lg" />',
         ):
@@ -791,7 +800,6 @@ class StaticGateTest(unittest.TestCase):
             '<UIcon name="i-lucide-chevron-right" class="size-4" />',
             '<UIcon name="i-lucide-arrow-left" class="size-4" />',
             '<UIcon name="i-lucide-arrow-right" class="size-4" />',
-            '<UIcon name="i-lucide-arrow-right-left" class="size-4" />',
             '<UIcon :name="open ? \'i-lucide-chevron-down\' : \'i-lucide-chevron-left\'" class="size-4" />',
             '<UIcon name="i-lucide-arrow-left" class="size-4 rotate-180" />',
             '<u-icon name="i-lucide-arrow-right" class="size-4" />',
@@ -802,10 +810,13 @@ class StaticGateTest(unittest.TestCase):
             '<UIcon name="i-lucide-chevron-left" class="size-4 rtl:rotate-180" />',
             '<UIcon name="i-lucide-chevron-right" class="size-4 ltr:rotate-180" />',
             '<UIcon name="i-lucide-arrow-left" class="size-4 ltr:rotate-180" />',
-            '<UIcon name="i-lucide-arrow-right-left" class="size-4 rtl:rotate-180" />',
+            # Bidirectional swap icons are 180-degree symmetric and must not require a no-op rotate-180.
+            '<UIcon name="i-lucide-arrow-right-left" class="size-4" />',
+            '<UIcon name="i-lucide-arrow-left-right" class="size-4" />',
             '<UIcon :name="open ? \'i-lucide-chevron-down\' : \'i-lucide-chevron-left\'" :class="[\'size-4\', !open && \'ltr:rotate-180\']" />',
             '<UIcon name="i-lucide-chevron-down" class="size-4" />',
             '<UIcon name="i-lucide-arrow-up" class="size-4" />',
+            '<u-icon-button name="i-lucide-arrow-left" class="size-4" />',
             '<!-- <UIcon name="i-lucide-arrow-left" class="rtl:-scale-x-100" /> -->',
         ):
             with self.subTest(allowed=markup):
@@ -836,6 +847,8 @@ class StaticGateTest(unittest.TestCase):
             '<UInput type="text" />',
             '<UInput type="search" />',
             '<UInput v-model="name" />',
+            '<u-input-menu type="email" />',
+            '<u-input-number type="number" />',
             '<!-- <UInput type="email" /> -->',
         ):
             with self.subTest(allowed=markup):
@@ -858,17 +871,24 @@ class StaticGateTest(unittest.TestCase):
 
     def test_arabic_glossary_rejects_retired_terms_and_allows_approved_ones(self):
         for term in ("أخفق الحفظ", "إخفاق الاتصال", "10 ميبيبايت", "2 جيبيبايت", "5 كيبيبايت",
-                     "5 MiB", "2 GiB", "10 KiB", "الطلب في الطابور", "فتح صندوق الوارد", "خطتك الحالية"):
+                     "5 MiB", "5MiB", "2 GiB", "2GiB", "10 KiB", "10KiB",
+                     "الطلب في الطابور", "فتح صندوق الوارد", "خطتك الحالية"):
             with self.subTest(web_rejected=term):
                 errors = policy.arabic_glossary_errors({self.LOCALES + "ar/sample.json": json.dumps({"msg": term}, ensure_ascii=False)})
                 self.assertEqual(len(errors), 1)
                 self.assertIn("key msg", errors[0])
-        # Vendor admin Arabic locale and nested/array values are checked too.
-        vendor_errors = policy.arabic_glossary_errors({
-            VENDOR_LOCALES + "ar/vendor.json": json.dumps({"a": {"list": ["رسائل في الطابور"]}}, ensure_ascii=False),
-        })
-        self.assertEqual(len(vendor_errors), 1)
-        self.assertIn("a.list[0]", vendor_errors[0])
+        # Vendor admin and shared UI layer Arabic locales (nested and array values) are checked too.
+        for path in (
+            VENDOR_LOCALES + "ar/vendor.json",
+            "packages/ui/i18n/locales/ar/ui.json",
+            "packages/commercial-ui/i18n/locales/ar/commercial.json",
+        ):
+            with self.subTest(locale_root=path):
+                layer_errors = policy.arabic_glossary_errors({
+                    path: json.dumps({"a": {"list": ["رسائل في الطابور"]}}, ensure_ascii=False),
+                })
+                self.assertEqual(len(layer_errors), 1)
+                self.assertIn("a.list[0]", layer_errors[0])
         # Approved terms, key names like mib/kib/gib, English catalogues and invalid JSON pass this gate.
         self.assertEqual(policy.arabic_glossary_errors({
             self.LOCALES + "ar/sample.json": json.dumps({

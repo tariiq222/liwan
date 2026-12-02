@@ -88,7 +88,7 @@ async function onToggle(item: SharedChecklistItem) {
 
     <form v-if="canAdd" class="flex items-end gap-2" @submit.prevent="submit">
       <UInput v-model="name" :placeholder="addPlaceholder" :aria-label="addPlaceholder" size="sm" class="min-w-0 flex-1" :disabled="!hydrated || adding" />
-      <UButton type="submit" size="sm" variant="outline" :loading="adding" :disabled="!hydrated || adding || !name.trim()" :label="addLabel" />
+      <UButton type="submit" size="sm" color="neutral" variant="outline" :loading="adding" :disabled="!hydrated || adding || !name.trim()" :label="addLabel" />
     </form>
     <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
   </div>

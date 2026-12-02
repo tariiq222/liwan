@@ -183,7 +183,7 @@ async function shareWithEmployee() {
     <SharedPageHeader :title="t('documents.title')" :back-to="backTo">
       <template #actions>
         <UButton v-if="canCreate && !selectedId && !creating" :label="t('documents.new')" :disabled="!hydrated" @click="creating = true" />
-        <UButton v-if="canArchive && !selectedId && !creating" variant="outline" :label="t(archived ? 'documents.title' : 'documents.archived')" @click="archived = !archived" />
+        <UButton v-if="canArchive && !selectedId && !creating" color="neutral" variant="outline" :label="t(archived ? 'documents.title' : 'documents.archived')" @click="archived = !archived" />
         <UButton v-if="detail.data.value?.allowed_actions.update && !editing && !managingAccess" :label="t('documents.edit')" :disabled="!hydrated" @click="edit" />
         <UButton v-if="detail.data.value?.allowed_actions.manage_access && !editing && !managingAccess"
           color="neutral" variant="outline" :label="t('documents.access')"
