@@ -81,7 +81,7 @@ suite('release 1 pricing seeds', () => {
     ])
   })
 
-  it('prices the five sold applications per month, each annual price ten times the monthly', async () => {
+  it('prices the five seeded applications per month, each annual price ten times the monthly', async () => {
     // Bundle prices live on published revisions, which a fresh control database creates from the release
     // composition (default-bundles) using the per-application seed amounts.
     const version = `commercial-${randomUUID()}`
@@ -90,10 +90,12 @@ suite('release 1 pricing seeds', () => {
     const created = await api('POST', '/catalog/releases', { catalog_version: version, reason: 'Release 1 prices' })
     expect(created.status, JSON.stringify(created.body)).toBe(201)
     const release = created.body
-    expect(release.applications.filter((app: any) => app.sellable).map((app: any) => app.id)).toEqual(['crm', 'inbox', 'projects', 'people', 'finance'])
+    // Appointments, sales, helpdesk and telephony are sellable but carry no seed price: the vendor prices them from the console.
+    expect(release.applications.filter((app: any) => app.sellable).map((app: any) => app.id)).toEqual(['crm', 'inbox', 'projects', 'people', 'finance', 'appointments', 'sales', 'helpdesk', 'telephony'])
     const seeded = await api('POST', `/catalog/releases/${release.id}/default-bundles`, { reason: 'Release 1 prices' })
     expect(seeded.status, JSON.stringify(seeded.body)).toBe(200)
     const bundles = (await pool.query('SELECT selections,prices FROM bundle_revisions WHERE id = ANY($1::uuid[])', [seeded.body.bundles])).rows
+    expect(bundles.map((b: any) => b.selections[0].app_id).sort()).toEqual(['crm', 'finance', 'inbox', 'people', 'projects'])
     const priceOf = (app: string) => bundles.find((b: any) => b.selections.some((s: any) => s.app_id === app))?.prices
     expect(priceOf('crm')).toEqual([
       { cadence: monthly, amount: money(RELEASE1.crm_monthly) },

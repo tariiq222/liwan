@@ -13,10 +13,9 @@ const AI_LIMITS = { 'ai.messages.monthly': 500, 'ai.tokens.monthly': 2500000, 'a
   'ai.tool_calls.per_run': 8, 'ai.output_tokens.per_run': 2000 }
 
 /** Release 1 composition (owner decisions 2026-11-06 and 2026-11-14): the always-included set, which holds the
- *  Saudi integrations, the five sold applications, and appointments installed but locked. */
+ *  Saudi integrations and the nine sold applications. */
 const INCLUDED = ['tasks.enabled', 'chat.enabled', 'meetings.enabled', 'ai.enabled', 'integrations.enabled']
-const SOLD = ['crm.enabled', 'inbox.enabled', 'hr.enabled', 'finance.enabled', 'pmo.enabled']
-const LOCKED = ['appointments.enabled']
+const SOLD = ['crm.enabled', 'inbox.enabled', 'hr.enabled', 'finance.enabled', 'pmo.enabled', 'appointments.enabled', 'sales.enabled', 'helpdesk.enabled', 'telephony.enabled']
 /** Every key of one sold application (the keys of the catalog tier), used to prove a purchase opens only its own. */
 const KEYS_OF: Record<string, string[]> = {
   people: ['hr.enabled', 'hr.recruitment', 'hr.shifts', 'hr.onboarding', 'hr.offboarding', 'hr.assets', 'hr.warnings', 'hr.insurance', 'hr.payroll'],
@@ -93,14 +92,14 @@ describe('release 1 entitlement boundaries', () => {
   it('opens the included set and closes everything unsold for a customer that buys nothing', () => {
     const open = features([])
     for (const key of INCLUDED) expect(open[key], key).toBe(true)
-    for (const key of [...SOLD, ...LOCKED]) expect(open[key], key).toBe(false)
+    for (const key of SOLD) expect(open[key], key).toBe(false)
   })
 
   it('opens CRM alone when only CRM is bought', () => {
     const release = releaseOf()
     const open = features([bundle(release, 2, 'crm')])
     expect(open['crm.enabled']).toBe(true)
-    for (const key of SOLD.filter(k => k !== 'crm.enabled').concat(LOCKED)) expect(open[key], key).toBe(false)
+    for (const key of SOLD.filter(k => k !== 'crm.enabled')) expect(open[key], key).toBe(false)
     for (const key of INCLUDED) expect(open[key], key).toBe(true)
   })
 
@@ -121,9 +120,16 @@ describe('release 1 entitlement boundaries', () => {
   it.each([['people', 2], ['finance', 3], ['projects', 4]])('opens %s alone when only it is bought', (app, n) => {
     const open = features([bundle(releaseOf(), n, app)])
     const own = new Set(KEYS_OF[app])
-    for (const key of [...SOLD, ...LOCKED, ...Object.values(KEYS_OF).flat()].filter(k => !own.has(k))) expect(open[key], key).toBe(false)
+    for (const key of [...SOLD, ...Object.values(KEYS_OF).flat()].filter(k => !own.has(k))) expect(open[key], key).toBe(false)
     for (const key of KEYS_OF[app]!) expect(open[key], key).toBe(true)
     for (const key of INCLUDED) expect(open[key], key).toBe(true)
+  })
+
+  it.each([['appointments', 'appointments.enabled'], ['sales', 'sales.enabled'], ['helpdesk', 'helpdesk.enabled'], ['telephony', 'telephony.enabled']])('opens %s alone when only it is bought', (app, key) => {
+    const open = features([bundle(releaseOf(), 5, app)])
+    expect(open[key]).toBe(true)
+    for (const other of SOLD.filter(k => k !== key)) expect(open[other], other).toBe(false)
+    for (const included of INCLUDED) expect(open[included], included).toBe(true)
   })
 
   it('opens the Saudi integrations for a customer that buys nothing', () => {
@@ -135,7 +141,7 @@ describe('release 1 entitlement boundaries', () => {
     const open = features([bundle(release, 3, 'inbox')])
     expect(open['inbox.enabled']).toBe(true)
     expect(open['inbox.whatsapp']).toBe(true)
-    for (const key of SOLD.filter(k => k !== 'inbox.enabled').concat(LOCKED)) expect(open[key], key).toBe(false)
+    for (const key of SOLD.filter(k => k !== 'inbox.enabled')) expect(open[key], key).toBe(false)
   })
 
   it('refuses to grant the always-included core, which is installed but not sold, and the free Saudi integrations, which are no application', () => {
