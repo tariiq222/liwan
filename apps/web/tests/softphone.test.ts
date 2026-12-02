@@ -928,8 +928,10 @@ describe('createCallChip & useCallChipHost lifecycle', () => {
       partnerName: 'سارة العتيبي',
       companyName: 'الرواد',
       number: '+966501234567',
+      customerTo: '/customers/42',
       saveContactTo: null,
     })
+    expect(handle.seam.state.value.settingsTo).toBe('/settings/apps/telephony')
     expect(handle.seam.state.value.callerCard?.recentCalls).toHaveLength(1)
     expect(handle.seam.state.value.callerCard?.recentCalls[0]?.duration).toBe('1:00')
 

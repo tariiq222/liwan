@@ -5,6 +5,9 @@
     "duration": "{count} min",
     "nav": {
       "bookings": "Bookings",
+      "calendar": "Calendar",
+      "types": "Appointment types",
+      "resources": "Resources",
       "recent": "Recently opened"
     },
     "kpi": {
@@ -75,7 +78,6 @@
       "cancelReason": "Reason for cancelling"
     },
     "settings": {
-      "title": "Appointment settings",
       "saved": "Appointment settings saved",
       "presets": {
         "general": "General",
@@ -135,6 +137,8 @@
     },
     "list": {
       "new": "New appointment",
+      "search": "Search by requester, reference, or type...",
+      "clearSearch": "Clear search",
       "day": "Day",
       "previousDay": "Previous day",
       "nextDay": "Next day",
@@ -164,13 +168,19 @@
       "no_show": "No-show"
     },
     "form": {
+      "create": "Create appointment",
+      "errorSummary": "Fix these before saving",
       "type": "Appointment type",
       "chooseType": "Choose a type",
+      "noTypesTitle": "No appointment types yet",
+      "noTypesBody": "Create at least one appointment type before booking appointments.",
+      "manageTypes": "Manage appointment types",
       "requester": "Requester name",
       "phone": "Phone",
       "typeRequired": "Choose the appointment type.",
       "nameRequired": "Write the requester name.",
-      "timeRequired": "Choose the day and time.",
+      "dayRequired": "Choose the appointment day.",
+      "timeRequired": "Choose the appointment time.",
       "walkIn": "Walk-in",
       "walkInHint": "Records an appointment for someone who arrived without booking."
     },
@@ -181,6 +191,10 @@
       "reschedule": "Reschedule",
       "cancel": "Cancel appointment",
       "attendance": "Record attendance",
+      "markArrived": "Mark arrived",
+      "markInService": "Start service",
+      "markDone": "Complete appointment",
+      "markNoShow": "Mark no-show",
       "invitation": "Send invitation",
       "day": "Day",
       "notes": "Notes",
@@ -191,8 +205,117 @@
       "time": "Time",
       "confirmTitle": "Confirm the appointment? It joins the day schedule.",
       "cancelTitle": "Cancel the appointment? The requester is told.",
-      "attendanceTitle": "Record that the requester attended?",
+      "attendanceConfirm": {
+        "arrived": "Mark the requester as arrived?",
+        "in_service": "Move this appointment to in service?",
+        "done": "Mark this appointment as completed?",
+        "no_show": "Mark the requester as a no-show?"
+      },
       "invitationTitle": "Send the appointment invitation to the requester?"
+    },
+    "calendar": {
+      "title": "Appointments calendar",
+      "scales": {
+        "month": "Month",
+        "week": "Week",
+        "day": "Day"
+      },
+      "dayCardTitle": "Day's appointments",
+      "dayCardHint": "Select a day on the calendar to view its appointments.",
+      "dayCardEmpty": "No appointments on this day.",
+      "dayCardSelect": "Select {date}",
+      "dayCardCount": "{count} appointment | {count} appointments",
+      "empty": "No appointments in this period.",
+      "truncated": "Showing the first 200 of {count} appointments."
+    },
+    "types": {
+      "title": "Appointment types",
+      "new": "New appointment type",
+      "edit": "Edit appointment type",
+      "notFound": "The appointment type does not exist or you cannot read it.",
+      "search": "Search by type name or location...",
+      "scope": "Scope",
+      "active": "Active",
+      "archived": "Archived",
+      "statusActive": "Active",
+      "statusArchived": "Archived",
+      "countTag": "{count} type | {count} types",
+      "footer": "{shown} of 1 type | {shown} of {total} types",
+      "empty": "No appointment types yet.",
+      "emptyArchived": "No archived appointment types.",
+      "columns": {
+        "name": "Type",
+        "duration": "Duration",
+        "slot": "Slot length",
+        "deadline": "Modification deadline",
+        "location": "Location",
+        "status": "Status"
+      },
+      "followsCompany": "{hours} h (company default)",
+      "ownHours": "{hours} h",
+      "form": {
+        "section": "Appointment type details",
+        "name": "Type name",
+        "nameRequired": "Enter the appointment type name.",
+        "duration": "Duration (minutes)",
+        "durationInvalid": "Enter a whole number between 1 and 1440 minutes.",
+        "slot": "Slot length (minutes)",
+        "slotInvalid": "Enter a whole number between 5 and 480 minutes.",
+        "ownDeadline": "Custom modification deadline (hours)",
+        "ownDeadlineHelp": "Leave blank to follow the company default modification deadline.",
+        "ownDeadlineInvalid": "Enter a whole number between 0 and 720 hours.",
+        "location": "Location",
+        "videocall": "Video call link",
+        "create": "Create appointment type"
+      },
+      "actions": {
+        "archive": "Archive",
+        "restore": "Restore",
+        "archiveConfirm": "Archive appointment type \"{name}\"? It will no longer appear for new bookings.",
+        "restoreConfirm": "Restore appointment type \"{name}\"? It will become available for bookings again."
+      }
+    },
+    "resources": {
+      "title": "Resources",
+      "new": "New material resource",
+      "search": "Search by resource name...",
+      "scope": "Scope",
+      "kindFilter": "Resource kind",
+      "allKinds": "All resources",
+      "active": "Active",
+      "archived": "Archived",
+      "statusActive": "Active",
+      "statusArchived": "Archived",
+      "kinds": {
+        "material": "Material",
+        "user": "Employee"
+      },
+      "hrManaged": "Managed by HR",
+      "hrReadOnlyHint": "Employee resources are managed in HR and displayed here as read-only.",
+      "countTag": "{count} resource | {count} resources",
+      "footer": "{shown} of 1 resource | {shown} of {total} resources",
+      "empty": "No resources yet.",
+      "emptyArchived": "No archived resources.",
+      "columns": {
+        "name": "Resource",
+        "kind": "Kind",
+        "status": "Status"
+      },
+      "form": {
+        "section": "Material resource details",
+        "renameTitle": "Rename resource",
+        "name": "Resource name",
+        "namePlaceholder": "e.g. Meeting Room 1 or Clinic 2",
+        "nameRequired": "Enter the resource name.",
+        "create": "Create resource"
+      },
+      "actions": {
+        "rename": "Rename",
+        "archive": "Archive",
+        "restore": "Restore",
+        "archiveConfirm": "Archive resource \"{name}\"?",
+        "restoreConfirm": "Restore resource \"{name}\"?"
+      }
     }
   }
 }

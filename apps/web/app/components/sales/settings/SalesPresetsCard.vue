@@ -64,7 +64,7 @@ async function applyPreset() {
     <div v-else-if="preset" class="grid gap-2" data-testid="sales-preset-preview">
       <p class="text-sm font-medium text-highlighted">{{ t('sales.settings.presets.preview', { count: changes.length }, changes.length) }}</p>
       <ul class="grid gap-2">
-        <li v-for="change in changes" :key="change.key" class="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-md border border-default px-3 py-2 text-sm" :data-testid="`sales-preset-change-${change.key}`">
+        <li v-for="change in changes" :key="change.key" class="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-control border border-default px-3 py-2 text-sm" :data-testid="`sales-preset-change-${change.key}`">
           <span class="min-w-0 text-highlighted">{{ t(SALES_PRESET_LABEL_KEYS[change.key]) }}</span>
           <span class="flex min-w-0 items-center gap-2">
             <span class="text-muted line-through">{{ salesPresetValueLabel(change.key, change.from, t) }}</span>

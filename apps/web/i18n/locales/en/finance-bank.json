@@ -20,7 +20,8 @@
       "journal": "Journal",
       "allJournals": "All journals",
       "dateFrom": "From date",
-      "dateTo": "To date"
+      "dateTo": "To date",
+      "clear": "Clear filters"
     },
     "columns": {
       "name": "Statement",
@@ -111,7 +112,9 @@
       "confirmHint": "The reconciliation is created as soon as you confirm and cannot be undone from here.",
       "doneTitle": "This line is reconciled",
       "doneHint": "No action is needed on this line.",
-      "selectProposal": "Select entry {entry}"
+      "selectProposal": "Select entry {entry}",
+      "reviewHintNoSelection": "Select at least one open entry or choose a difference account to reconcile.",
+      "reviewHintWriteOff": "Choose a difference account above before reviewing."
     },
     "import": {
       "link": "Import a file",

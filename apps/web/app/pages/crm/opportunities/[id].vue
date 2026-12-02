@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { CrmOpportunityMeetingCreate, CrmOpportunityPatch, CrmOpportunityTaskCreate, CustomFieldValues, CustomerLink } from '@liwan/contracts'
+import type { RowAction } from '@liwan/ui/app/components/shared/data/RowActions.vue'
 import { formatDate, formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import { statusTag, type PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
 import CustomerConflictStep from '@/components/customers/CustomerConflictStep.vue'
@@ -314,16 +315,32 @@ const heroAmount = computed(() => {
   if (!item) return 0
   return (item.final_price ?? 0) > 0 ? item.final_price : (item.expected_revenue ?? 0)
 })
+const primaryAction = computed<'sale' | 'quotation' | 'reopen' | null>(() => {
+  if (canWork.value && !winByOrder.value) return 'sale'
+  if (gate.value?.winAction) return 'quotation'
+  if (canReopen.value) return 'reopen'
+  return null
+})
+const overflowActions = computed<RowAction[]>(() => {
+  const items: RowAction[] = []
+  if (canReopen.value && primaryAction.value !== 'reopen') {
+    items.push({ label: t('crm.opportunities.record.reopen'), icon: 'i-lucide-rotate-ccw', disabled: busy.value, onSelect: reopen })
+  }
+  if (canWork.value) {
+    items.push({ label: t('crm.opportunities.lost.action'), icon: 'i-lucide-circle-x', destructive: true, disabled: busy.value, onSelect: () => open('lost') })
+  }
+  return items
+})
 </script>
 
 <template>
   <SharedForbiddenState v-if="!canRead" />
   <SharedRecordPage v-else aside-first :title="record?.contact_name ?? ''" :tags="headerTags" :back-to="backTo" :back-label="t('crm.opportunities.record.back')" :loading="loading" :error="loadError" @retry="query.refetch()">
     <template #actions>
-      <UButton v-if="canWork && !winByOrder" color="neutral" variant="outline" icon="i-lucide-badge-check" :label="t('crm.opportunities.sale.title', { term: term('package', 'one') })" :disabled="busy" data-testid="crm-open-sale" @click="open('sale')" />
-      <UButton v-if="gate?.winAction" color="neutral" variant="outline" icon="i-lucide-receipt-text" :label="t('crm.opportunities.orders.winAction')" :loading="createOrder.isPending.value" :disabled="busy" data-testid="crm-open-quotation" @click="addOrder" />
-      <UButton v-if="canWork" color="neutral" variant="outline" icon="i-lucide-circle-x" :label="t('crm.opportunities.lost.action')" :disabled="busy" data-testid="crm-open-lost" @click="open('lost')" />
-      <UButton v-if="canReopen" color="neutral" variant="outline" icon="i-lucide-rotate-ccw" :label="t('crm.opportunities.record.reopen')" :loading="actions.reopen.isPending.value" :disabled="busy" data-testid="crm-reopen" @click="reopen" />
+      <UButton v-if="primaryAction === 'sale'" icon="i-lucide-badge-check" :label="t('crm.opportunities.sale.title', { term: term('package', 'one') })" :disabled="busy" data-testid="crm-open-sale" @click="open('sale')" />
+      <UButton v-else-if="primaryAction === 'quotation'" icon="i-lucide-receipt-text" :label="t('crm.opportunities.orders.winAction')" :loading="createOrder.isPending.value" :disabled="busy" data-testid="crm-open-quotation" @click="addOrder" />
+      <UButton v-else-if="primaryAction === 'reopen'" icon="i-lucide-rotate-ccw" :label="t('crm.opportunities.record.reopen')" :loading="actions.reopen.isPending.value" :disabled="busy" data-testid="crm-reopen" @click="reopen" />
+      <SharedRowActions v-if="overflowActions.length" :actions="overflowActions" :label="t('crm.opportunities.record.actions', { name: record?.contact_name ?? '' })" :disabled="busy" />
     </template>
     <template v-if="record" #summary>
       <SharedRecordHero :tone="heroTone" icon="i-lucide-handshake" data-testid="crm-summary">
@@ -333,18 +350,19 @@ const heroAmount = computed(() => {
           <span v-else-if="record.needs_manager" class="min-w-0 truncate text-warning" data-testid="crm-manager-banner">{{ t('crm.opportunities.record.managerBanner') }}</span>
           <template v-else-if="record.next_call_at">
             <span class="text-muted">{{ t('crm.opportunities.record.nextCall') }}</span>
-            <time :datetime="record.next_call_at" :title="formatDateTime(record.next_call_at)" class="whitespace-nowrap" :class="due ? 'text-warning' : undefined" data-testid="crm-next-call">{{ due ? t('crm.opportunities.record.nextCallDue') : relativeTime(record.next_call_at, now, locale) }}</time>
+            <time :datetime="record.next_call_at" :title="formatDateTime(record.next_call_at)" class="whitespace-nowrap tabular-nums" :class="due ? 'text-warning' : undefined" data-testid="crm-next-call">{{ due ? t('crm.opportunities.record.nextCallDue') : relativeTime(record.next_call_at, now, locale) }}</time>
           </template>
           <span v-else class="min-w-0 truncate text-muted">{{ t('crm.opportunities.record.nextCallNone') }}</span>
         </template>
         <template v-if="canWork || (canAssign && pending)" #actions>
           <USelect v-if="canWork" class="w-40" size="sm" :model-value="record.stage?.id" :items="stageItems" :aria-label="t('crm.opportunities.record.stageChange')" :disabled="busy" data-testid="crm-stage-select" @update:model-value="changeStage" />
           <div v-if="canWork" class="flex items-center gap-1.5">
-            <UInputNumber class="w-24" size="sm" :model-value="probability" :min="0" :max="100" :step="5" :disabled="busy" :aria-label="t('crm.opportunities.record.probability')" data-testid="crm-probability-input" @update:model-value="value => (probability = value ?? 0)" />
-            <UButton size="xs" variant="outline" :label="t('crm.opportunities.record.probabilitySave')" :disabled="busy || probability === record.probability" :loading="actions.patch.isPending.value" data-testid="crm-probability-save" @click="saveProbability" />
+            <UInputNumber class="w-24 tabular-nums" size="sm" :model-value="probability" :min="0" :max="100" :step="5" :disabled="busy" :aria-label="t('crm.opportunities.record.probability')" data-testid="crm-probability-input" @update:model-value="value => (probability = value ?? 0)" />
+            <span class="text-xs text-muted" aria-hidden="true">%</span>
+            <UButton size="xs" color="neutral" variant="outline" :label="t('crm.opportunities.record.probabilitySave')" :disabled="busy || probability === record.probability" :loading="actions.patch.isPending.value" data-testid="crm-probability-save" @click="saveProbability" />
           </div>
           <UPopover v-if="canAssign && pending">
-            <UButton size="xs" variant="outline" :label="t('crm.opportunities.record.assignAction')" :disabled="busy" data-testid="crm-assign-open" />
+            <UButton size="xs" color="neutral" variant="outline" :label="t('crm.opportunities.record.assignAction')" :disabled="busy" data-testid="crm-assign-open" />
             <template #content>
               <div class="grid w-64 gap-3 p-3">
                 <SharedPersonPicker v-model="assignee" value-key="user_id" endpoint="/api/v1/crm/agents" :aria-label="t('crm.opportunities.record.assign')" :disabled="busy" />
@@ -356,8 +374,8 @@ const heroAmount = computed(() => {
         <template #meta>
           <span v-if="record.stage && !canWork" class="inline-flex items-center gap-1.5"><UIcon name="i-lucide-columns-3" class="size-4 shrink-0" aria-hidden="true" /><span><span class="sr-only">{{ t('crm.opportunities.record.stage') }}: </span>{{ record.stage.name }}</span></span>
           <span class="inline-flex items-center gap-1.5"><UIcon name="i-lucide-user" class="size-4 shrink-0" aria-hidden="true" /><span><span class="sr-only">{{ t('crm.opportunities.record.agent') }}: </span>{{ record.user?.name ?? t('crm.opportunities.tag.pool') }}</span></span>
-          <span v-if="!canWork" class="inline-flex items-center gap-1.5" data-testid="crm-probability"><UIcon name="i-lucide-percent" class="size-4 shrink-0" aria-hidden="true" /><span>{{ t('crm.opportunities.record.probability') }}: {{ record.probability }}%</span></span>
-          <a :href="`tel:${record.phone}`" class="inline-flex items-center gap-1.5 font-medium text-primary hover:underline" data-testid="crm-phone"><UIcon name="i-lucide-phone" class="size-4 shrink-0" aria-hidden="true" /><span><span class="sr-only">{{ t('crm.opportunities.record.phone') }}: </span><bdi dir="ltr">{{ record.phone }}</bdi></span></a>
+          <span v-if="!canWork" class="inline-flex items-center gap-1.5 tabular-nums" data-testid="crm-probability"><UIcon name="i-lucide-percent" class="size-4 shrink-0" aria-hidden="true" /><span>{{ t('crm.opportunities.record.probability') }}: <bdi dir="ltr">{{ record.probability }}%</bdi></span></span>
+          <a :href="`tel:${record.phone}`" class="inline-flex items-center gap-1.5 font-medium text-primary hover:underline" data-testid="crm-phone"><UIcon name="i-lucide-phone" class="size-4 shrink-0" aria-hidden="true" /><span><span class="sr-only">{{ t('crm.opportunities.record.phone') }}: </span><bdi dir="ltr" class="tabular-nums">{{ record.phone }}</bdi></span></a>
         </template>
         <SharedMetricTile
           v-if="pending"
@@ -391,23 +409,25 @@ const heroAmount = computed(() => {
         <div class="grid gap-4">
           <CrmOpportunitySaleForm v-model="saleDraft" :packages="packages.data.value?.items ?? []" :disabled="busy" :show-errors="saleAttempted" />
           <UAlert v-if="textFor('sale')" role="alert" color="error" variant="subtle" :description="textFor('sale')" />
-          <div class="flex justify-end gap-2">
-            <UButton color="neutral" variant="outline" :label="t('app.cancel')" @click="open('sale')" />
-            <UButton :loading="actions.sell.isPending.value" :disabled="busy" :label="t('crm.opportunities.sale.submit')" data-testid="crm-sale-submit" @click="sell" />
-          </div>
+          <SharedFormActions>
+            <div class="ms-auto flex items-center gap-2">
+              <UButton color="neutral" variant="outline" :label="t('app.cancel')" @click="open('sale')" />
+              <UButton :loading="actions.sell.isPending.value" :disabled="busy" :label="t('crm.opportunities.sale.submit')" data-testid="crm-sale-submit" @click="sell" />
+            </div>
+          </SharedFormActions>
         </div>
       </SharedRecordSection>
       <CrmOpportunityCallForm v-if="canWork && panel === null" :key="callFormKey" v-model:dirty="callDirty" :outcomes="callOutcomes" :packages="packages.data.value?.items ?? []" :lost-reasons="choosableLostReasons" :pending="actions.recordCall.isPending.value" :error="textFor('call')" @record="recordCall" @cancel="panel = null" />
       <CrmOpportunityCallLog :calls="calls.items.value" :total="calls.data.value?.pages.at(-1)?.total ?? 0" :has-more="!!calls.hasNextPage.value" :loading-more="calls.isFetchingNextPage.value" @more="calls.fetchNextPage()" />
       <CrmOpportunityConversations v-if="showConversations" :conversations="conversationList.data.value?.items ?? []" :total="conversationList.data.value?.total ?? 0" :loading="conversationList.isPending.value && conversationList.isFetching.value" :error="conversationList.error.value" @retry="conversationList.refetch()" />
-      <CrmOpportunityOrders v-if="showOrders" :orders="orderList.data.value?.items ?? []" :total="orderList.data.value?.total ?? 0" :loading="orderList.isPending.value && orderList.isFetching.value" :error="orderList.error.value" :can-write="orderAccess.write.value" :blocked="orderBlocked" :win-by-order="winByOrder && pending" :pending="createOrder.isPending.value" :form-error="orderError" @create="addOrder" @retry="orderList.refetch()" />
+      <CrmOpportunityOrders v-if="showOrders" :orders="orderList.data.value?.items ?? []" :total="orderList.data.value?.total ?? 0" :loading="orderList.isPending.value && orderList.isFetching.value" :error="orderList.error.value" :can-write="orderAccess.write.value" :blocked="orderBlocked" :win-by-order="winByOrder && pending" :pending="createOrder.isPending.value" :form-error="orderError" :return-to="route.fullPath" @create="addOrder" @retry="orderList.refetch()" />
       <CrmOpportunityTasks v-if="showTasks" ref="tasksPanel" :tasks="taskList.data.value?.items ?? []" :total="taskList.data.value?.total ?? 0" :loading="taskList.isPending.value && taskList.isFetching.value" :error="taskList.error.value" :can-write="taskAccess.write.value && ownsRecord" :pending="createTask.isPending.value" :form-error="taskError" @create="addTask" @retry="taskList.refetch()" />
       <CrmOpportunityMeetings v-if="showMeetings" ref="meetingsPanel" :meetings="meetingList.data.value?.items ?? []" :total="meetingList.data.value?.total ?? 0" :loading="meetingList.isPending.value && meetingList.isFetching.value" :error="meetingList.error.value" :can-write="meetingAccess.write.value && ownsRecord" :pending="createMeeting.isPending.value" :form-error="meetingError" @create="addMeeting" @retry="meetingList.refetch()" />
     </template>
     <template v-if="record" #aside>
       <CrmOpportunityContactForm v-if="canWork && panel === 'contact'" v-model:dirty="contactDirty" :record="record" :sources="sources.data.value?.items ?? []" :pending="actions.patch.isPending.value" :disabled="busy" :error="errorFor('contact')" @save="saveContact" @cancel="open('contact')" />
       <div v-else-if="canWork" class="flex justify-end">
-        <UButton size="xs" variant="outline" icon="i-lucide-pencil" :label="t('crm.opportunities.contact.edit')" :disabled="busy" data-testid="crm-contact-edit" @click="open('contact')" />
+        <UButton size="xs" color="neutral" variant="outline" icon="i-lucide-pencil" :label="t('crm.opportunities.contact.edit')" :disabled="busy" data-testid="crm-contact-edit" @click="open('contact')" />
       </div>
       <SharedRecordSection v-if="record.customer || canWork" variant="panel" :title="t('customers.link.title')" data-testid="crm-customer">
         <CustomerLinkBlock :customer="record.customer" :can-link="canWork" :can-open="can('customers.read')" :candidates="linkOpen" :pending="actions.linkCustomer.isPending.value" :error="textFor('link')" @link="onCustomerLink" @dismiss="conflict.clear()" />
@@ -416,19 +436,19 @@ const heroAmount = computed(() => {
         <SharedPropertyRow :label="t('crm.opportunities.record.email')" :value="record.email" />
         <SharedPropertyRow :label="t('crm.opportunities.record.source')" :value="record.source?.name" />
         <SharedPropertyRow v-if="record.package" :label="term('package', 'one')" :value="record.package.name" />
-        <SharedPropertyRow v-if="record.package" :label="t('crm.opportunities.record.listPrice', { term: term('package', 'one') })" :value="formatPrice(record.list_price)" />
-        <SharedPropertyRow v-if="record.package" :label="t('crm.opportunities.record.discount')" :value="`${record.discount_percent}%`" />
+        <SharedPropertyRow v-if="record.package" :label="t('crm.opportunities.record.listPrice', { term: term('package', 'one') })"><bdi dir="ltr" class="tabular-nums">{{ formatPrice(record.list_price) }}</bdi></SharedPropertyRow>
+        <SharedPropertyRow v-if="record.package" :label="t('crm.opportunities.record.discount')"><bdi dir="ltr" class="tabular-nums">{{ record.discount_percent }}%</bdi></SharedPropertyRow>
         <!-- The summary carries the money while the opportunity is open; the properties keep it once it closes. -->
-        <SharedPropertyRow v-if="record.package && !pending" :label="t('crm.opportunities.record.finalPrice')" :value="formatPrice(record.final_price)" />
-        <SharedPropertyRow v-else-if="!record.package && record.status === 'won'" :label="t('crm.opportunities.record.wonAmount')" :value="formatPrice(record.final_price)" data-testid="crm-won-amount" />
+        <SharedPropertyRow v-if="record.package && !pending" :label="t('crm.opportunities.record.finalPrice')"><bdi dir="ltr" class="tabular-nums">{{ formatPrice(record.final_price) }}</bdi></SharedPropertyRow>
+        <SharedPropertyRow v-else-if="!record.package && record.status === 'won'" :label="t('crm.opportunities.record.wonAmount')" data-testid="crm-won-amount"><bdi dir="ltr" class="tabular-nums">{{ formatPrice(record.final_price) }}</bdi></SharedPropertyRow>
         <SharedPropertyRow v-if="record.lost_reason" :label="t('crm.opportunities.record.lostReason')" :value="record.lost_reason.name" />
-        <SharedPropertyRow v-if="record.cycle" :label="t('crm.opportunities.record.cycle')" :value="record.cycle" />
-        <SharedPropertyRow v-if="record.recycle_at" :label="t('crm.opportunities.record.recycleAt')" :value="formatDate(record.recycle_at)" />
-        <SharedPropertyRow :label="t('crm.opportunities.record.created')" :value="formatDate(record.created_at)" />
+        <SharedPropertyRow v-if="record.cycle" :label="t('crm.opportunities.record.cycle')"><span class="tabular-nums">{{ record.cycle }}</span></SharedPropertyRow>
+        <SharedPropertyRow v-if="record.recycle_at" :label="t('crm.opportunities.record.recycleAt')"><bdi dir="ltr" class="tabular-nums">{{ formatDate(record.recycle_at) }}</bdi></SharedPropertyRow>
+        <SharedPropertyRow :label="t('crm.opportunities.record.created')"><bdi dir="ltr" class="tabular-nums">{{ formatDate(record.created_at) }}</bdi></SharedPropertyRow>
         <template v-if="record.properties.length">
           <SharedCustomFieldRows v-model:dirty="customDirty" :fields="record.properties" :editable="canWork" :disabled="busy" :errors="customErrors" @change="changeCustomFields" />
           <div v-if="canWork" class="flex justify-end pt-2">
-            <UButton size="xs" variant="outline" :label="t('crm.opportunities.record.customFieldsSave')" :disabled="busy || !customDirty" :loading="actions.patch.isPending.value" data-testid="crm-custom-fields-save" @click="saveCustomFields" />
+            <UButton size="xs" color="neutral" variant="outline" :label="t('crm.opportunities.record.customFieldsSave')" :disabled="busy || !customDirty" :loading="actions.patch.isPending.value" data-testid="crm-custom-fields-save" @click="saveCustomFields" />
           </div>
         </template>
       </SharedPropertiesPanel>

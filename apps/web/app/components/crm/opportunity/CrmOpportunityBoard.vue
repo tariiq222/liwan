@@ -13,8 +13,8 @@ import { isCallDue } from '@/utils/crmOpportunity'
 // vue-draggable-plus mechanism as the task board; on a touch screen a short press starts the drag, so the board still
 // scrolls) or with its «move» action. The board only asks: it emits `move` and the page decides (a plain stage is sent, the
 // sold stage and the lost zone open a sheet). Only a card `canMove` accepts can be dragged. While an order wins the
-// sale, the sold column takes no drop. With `createTo` every column ends in a dashed add tile that opens the create panel
-// (the panel has no stage field yet).
+// sale, the sold column takes no drop. With `createTo` every open stage column ends in a dashed add tile that opens the
+// create panel pre-set to that column's stage (`stage_id`).
 const props = defineProps<{ loading?: boolean; stages: CrmStage[]; items: CrmOpportunity[]; to: (opportunity: CrmOpportunity) => RouteLocationRaw; now?: number; createTo?: RouteLocationRaw; createLabel?: string; canMove?: (opportunity: CrmOpportunity) => boolean }>()
 const emit = defineEmits<{ move: [move: BoardMove] }>()
 // The card: 18px, 1.5px border, a lift on hover; the call button sits in its inline-end corner, outside the link.
@@ -62,6 +62,16 @@ function onLost(event: { data?: CrmOpportunity }) {
   if (item) emit('move', { item, to: 'lost', revert })
   revert()
 }
+
+function columnCreateTo(column: Column): RouteLocationRaw | null {
+  if (!props.createTo || !column.stage || column.stage.is_won) return null
+  const stageQuery = { stage_id: String(column.stage.id) }
+  if (typeof props.createTo === 'string') {
+    const [path, rawQuery = ''] = props.createTo.split('?')
+    return { path: path!, query: { ...Object.fromEntries(new URLSearchParams(rawQuery)), ...stageQuery } }
+  }
+  return { ...props.createTo, query: { ...(props.createTo.query ?? {}), ...stageQuery } }
+}
 </script>
 
 <template>
@@ -102,7 +112,7 @@ function onLost(event: { data?: CrmOpportunity }) {
           <div v-for="item in lists[column.key]" :key="item.id" :class="CARD" :data-readonly="!movable(item)" data-slot="crm-board-item">
             <NuxtLink :to="to(item)" :class="movable(item) ? 'pe-[104px]' : 'pe-[58px]'" class="block min-w-0 rounded-card p-[14px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary" data-testid="crm-board-card">
               <span class="block truncate text-(length:--liwan-fs-section) font-semibold text-highlighted">{{ item.contact_name }}</span>
-              <span class="mt-0.5 block truncate text-sm text-muted"><bdi dir="ltr">{{ item.phone }}</bdi></span>
+              <span class="mt-0.5 block truncate text-sm text-muted"><bdi dir="ltr" class="tabular-nums">{{ item.phone }}</bdi></span>
               <span class="mt-[10px] flex flex-wrap items-center gap-2 text-xs text-muted">
                 <template v-if="item.user">
                   <UAvatar v-bind="avatarProps(item.user.name, item.user.id)" class="size-(--liwan-card-avatar) shrink-0" :ui="{ fallback: 'text-(length:--liwan-fs-avatar-initials)' }" />
@@ -111,7 +121,7 @@ function onLost(event: { data?: CrmOpportunity }) {
                 <SharedStatusBadge v-else tone="neutral" size="sm" :label="t('crm.opportunities.tag.pool')" />
                 <SharedStatusBadge v-if="item.needs_manager" tone="warning" size="sm" :label="t('crm.opportunities.tag.needsManager')" />
                 <SharedStatusBadge v-else-if="isCallDue(item, clock)" tone="warning" size="sm" :label="t('crm.opportunities.tag.due')" />
-                <time v-else-if="item.next_call_at" :datetime="item.next_call_at">{{ formatDateTime(item.next_call_at, timeZone) }}</time>
+                <time v-else-if="item.next_call_at" :datetime="item.next_call_at" class="tabular-nums">{{ formatDateTime(item.next_call_at, timeZone) }}</time>
               </span>
             </NuxtLink>
             <div class="absolute end-[10px] top-[10px] flex gap-1.5">
@@ -120,7 +130,7 @@ function onLost(event: { data?: CrmOpportunity }) {
           </div>
           </div>
         </VueDraggable>
-        <NuxtLink v-if="createTo" :to="createTo" class="flex h-[46px] items-center justify-center gap-1.5 rounded-control border-[1.5px] border-dashed border-default text-sm text-muted transition-colors hover:border-(--primary-solid) hover:bg-[color-mix(in_srgb,var(--primary-solid)_5%,transparent)] hover:text-highlighted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none" data-testid="crm-board-add">
+        <NuxtLink v-if="columnCreateTo(column)" :to="columnCreateTo(column)!" class="flex h-[46px] items-center justify-center gap-1.5 rounded-control border-[1.5px] border-dashed border-default text-sm text-muted transition-colors hover:border-(--primary-solid) hover:bg-[color-mix(in_srgb,var(--primary-solid)_5%,transparent)] hover:text-highlighted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none" data-testid="crm-board-add">
           <UIcon name="i-lucide-plus" class="size-4" aria-hidden="true" />
           <span>{{ createLabel }}</span>
         </NuxtLink>

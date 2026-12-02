@@ -47,7 +47,7 @@ async function mountPanel(contact: Record<string, unknown>, detail: Record<strin
   const linkBlock = Vue.defineComponent({ props: ['customer', 'canLink', 'canOpen'], setup: props => () => Vue.h('div', { 'data-testid': 'link-block', 'data-customer': (props.customer as { name: string } | null)?.name ?? 'none', 'data-can-link': String(props.canLink) }) })
   app.component('CustomerLinkBlock', linkBlock)
   app.component('InboxFlowSubmissionsSection', Vue.defineComponent({ setup: () => () => Vue.h('div', { 'data-testid': 'flow-submissions' }) }))
-  for (const name of ['SharedRecordSection', 'InboxOpportunityCard', 'InboxTicketsCard', 'SharedPropertyRow', 'UFormField', 'InboxContactMarketing', 'SharedPersonPicker', 'USelect', 'USelectMenu']) app.component(name, pass)
+  for (const name of ['SharedRecordSection', 'SharedUnsavedChanges', 'InboxOpportunityCard', 'InboxTicketsCard', 'SharedPropertyRow', 'UFormField', 'InboxContactMarketing', 'SharedPersonPicker', 'USelect', 'USelectMenu']) app.component(name, pass)
   app.component('UInput', Vue.defineComponent({ inheritAttrs: false, props: ['modelValue'], setup: (props, { attrs }) => () => Vue.h('input', { value: props.modelValue, disabled: attrs.disabled === true || undefined, 'data-type': attrs.type ?? 'text' }) }))
   app.component('UButton', Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('button', { type: attrs.type as string }, String(attrs.label)) }))
   return { html: await renderToString(app), state: Vue.proxyRefs(state), patchContact, props }

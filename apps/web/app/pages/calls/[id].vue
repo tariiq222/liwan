@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { useQuery } from '@tanstack/vue-query'
 import { TelephonyCallDetailSchema, TelephonyRecordingLinkSchema } from '@liwan/contracts'
-import { callDuration, callNumber, callParty, callTime } from '@/components/telephony/callPresentation'
+import { statusTag, type PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
+import { CALL_STATE_TONE, callDuration, callNumber, callParty, callTime } from '@/components/telephony/callPresentation'
 import { ApiError } from '@/composables/useApi'
 import { owningListBack } from '@/utils/recordListOrigin'
 
@@ -15,6 +16,7 @@ const { t } = useI18n()
 const { $api } = useApi()
 const route = useRoute()
 const { me } = useMe()
+const { can } = useAccess()
 const hydrated = useHydrated()
 const sourcePaths = useRecordListPaths(['/calls'])
 const id = computed(() => Number(route.params.id))
@@ -30,12 +32,17 @@ const data = computed(() => call.data.value)
 const pageError = computed(() => call.error.value ?? (validId.value ? null : new ApiError(404, 'not_found', t('errors.generic'))))
 const backTo = computed(() => owningListBack(route.query, sourcePaths.value, route.hash))
 const timeZone = computed(() => me.value?.tz)
-const tags = computed(() => data.value
+const tags = computed<PageHeaderTag[]>(() => data.value
   ? [
-      { label: t(`telephony.direction.${data.value.direction}`) },
-      { label: t(`telephony.state.${data.value.state}`) },
+      { label: t(`telephony.direction.${data.value.direction}`), kind: 'category' },
+      statusTag({ tone: CALL_STATE_TONE[data.value.state], label: t(`telephony.state.${data.value.state}`) }),
     ]
   : [])
+const number = computed(() => (data.value ? callNumber(data.value) : null))
+const saveContactTo = computed(() => {
+  if (!data.value || data.value.partner || !number.value?.startsWith('+') || !can('customers.manage')) return null
+  return `/customers/new?phone=${encodeURIComponent(number.value)}`
+})
 
 const player = ref<string | null>(null)
 const busy = ref(false)
@@ -71,6 +78,11 @@ async function listen() {
     if (gen === listenGeneration) busy.value = false
   }
 }
+
+function onAudioError() {
+  player.value = null
+  failed.value = t('telephony.calls.recordingExpired')
+}
 </script>
 
 <template>
@@ -85,16 +97,32 @@ async function listen() {
     aside-first
     @retry="call.refetch"
   >
+    <template v-if="saveContactTo" #actions>
+      <UButton icon="i-lucide-user-plus" :to="saveContactTo" :label="t('telephony.chip.saveContact')" data-testid="call-save-contact" />
+    </template>
+
     <template v-if="data" #aside>
       <SharedPropertiesPanel :title="t('telephony.calls.detail')">
-        <SharedPropertyRow :label="t('telephony.calls.started')" :value="callTime(data.startedAt, timeZone)" />
-        <SharedPropertyRow :label="t('telephony.calls.answered')" :value="callTime(data.answeredAt, timeZone)" />
-        <SharedPropertyRow :label="t('telephony.calls.ended')" :value="callTime(data.endedAt, timeZone)" />
-        <SharedPropertyRow :label="t('telephony.column.duration')" :value="callDuration(data.durationSeconds)" />
-        <SharedPropertyRow :label="t('telephony.column.user')" :value="data.user?.name" />
-        <SharedPropertyRow v-if="data.partner && callNumber(data)" :label="t('telephony.column.number')">
-          <bdi dir="ltr">{{ callNumber(data) }}</bdi>
+        <SharedPropertyRow v-if="data.partner" :label="t('telephony.calls.customer')">
+          <NuxtLink v-if="can('customers.read')" :to="`/customers/${data.partner.id}`" class="font-medium text-primary hover:underline" data-testid="call-customer-link">{{ data.partner.name }}</NuxtLink>
+          <span v-else>{{ data.partner.name }}</span>
         </SharedPropertyRow>
+        <SharedPropertyRow v-if="number" :label="t('telephony.column.number')">
+          <a :href="`tel:${number}`" class="hover:underline"><bdi dir="ltr" class="tabular-nums">{{ number }}</bdi></a>
+        </SharedPropertyRow>
+        <SharedPropertyRow :label="t('telephony.calls.started')">
+          <bdi v-if="callTime(data.startedAt, timeZone)" dir="ltr" class="tabular-nums">{{ callTime(data.startedAt, timeZone) }}</bdi>
+        </SharedPropertyRow>
+        <SharedPropertyRow :label="t('telephony.calls.answered')">
+          <bdi v-if="callTime(data.answeredAt, timeZone)" dir="ltr" class="tabular-nums">{{ callTime(data.answeredAt, timeZone) }}</bdi>
+        </SharedPropertyRow>
+        <SharedPropertyRow :label="t('telephony.calls.ended')">
+          <bdi v-if="callTime(data.endedAt, timeZone)" dir="ltr" class="tabular-nums">{{ callTime(data.endedAt, timeZone) }}</bdi>
+        </SharedPropertyRow>
+        <SharedPropertyRow :label="t('telephony.column.duration')">
+          <bdi v-if="callDuration(data.durationSeconds)" dir="ltr" class="tabular-nums">{{ callDuration(data.durationSeconds) }}</bdi>
+        </SharedPropertyRow>
+        <SharedPropertyRow :label="t('telephony.column.user')" :value="data.user?.name" />
       </SharedPropertiesPanel>
     </template>
 
@@ -106,11 +134,15 @@ async function listen() {
         {{ t('telephony.calls.noRecording') }}
       </p>
       <div v-else class="grid gap-(--liwan-gap-card)">
-        <UButton v-if="!player" :disabled="!hydrated || busy" :loading="busy" icon="i-lucide-play" @click="listen">
+        <UButton v-if="!player" class="w-fit" :disabled="!hydrated || busy" :loading="busy" icon="i-lucide-play" @click="listen">
           {{ t('telephony.calls.listen') }}
         </UButton>
-        <audio v-if="player" :src="player" controls class="w-full" />
-        <p v-if="failed" class="text-sm text-error">{{ failed }}</p>
+        <audio v-if="player" :src="player" controls class="w-full" @error="onAudioError" />
+        <UAlert v-if="failed" role="alert" color="error" variant="subtle" :description="failed" data-testid="call-recording-error">
+          <template #actions>
+            <UButton size="xs" color="neutral" variant="outline" icon="i-lucide-refresh-cw" :disabled="!hydrated || busy" :loading="busy" :label="t('telephony.calls.retryRecording')" @click="listen" />
+          </template>
+        </UAlert>
       </div>
     </SharedRecordSection>
   </SharedRecordPage>

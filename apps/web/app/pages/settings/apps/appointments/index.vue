@@ -21,7 +21,7 @@ async function reloadSettings() {
 
 <template>
   <SharedSettingsPage>
-    <SharedPageHeader :title="t('appointments.settings.title')" />
+    <SharedPageHeader :title="t('appointments.title')" />
     <SharedForbiddenState v-if="!parts.length" :description="t('errors.forbidden')" />
     <template v-else>
       <SharedPageState

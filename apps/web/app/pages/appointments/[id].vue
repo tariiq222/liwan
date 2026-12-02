@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import type { AppointmentAttendance } from '@liwan/contracts'
 import type { PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
+import type { RowAction } from '@liwan/ui/app/components/shared/data/RowActions.vue'
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import { STATUS_COLOR } from '@liwan/ui/app/utils/statusTone'
@@ -45,7 +47,12 @@ const headerTags = computed<PageHeaderTag[]>(() => {
 const canManage = computed(() => can('appointments.bookings.manage'))
 const pending = computed(() => mutation.isPending.value)
 const failure = ref<string | null>(null)
-const confirming = ref<'cancel' | 'confirm' | 'attendance' | 'invitation' | null>(null)
+type ConfirmAction =
+  | { kind: 'cancel' }
+  | { kind: 'confirm' }
+  | { kind: 'invitation' }
+  | { kind: 'attendance'; outcome: AppointmentAttendance }
+const confirming = ref<ConfirmAction | null>(null)
 
 async function run(command: Parameters<typeof mutation.mutateAsync>[0]) {
   if (!hydrated.value || pending.value) return
@@ -59,36 +66,99 @@ async function run(command: Parameters<typeof mutation.mutateAsync>[0]) {
   }
 }
 
-/**
- * The attendance step the record may take next. The server names four outcomes and allows a fixed order; sending a bare
- * `attended: true` was refused with 422 on every booking, because it rejects any key but `outcome`.
- */
-function nextAttendance(item: { attendance: 'arrived' | 'in_service' | 'done' | 'no_show' | null }): 'arrived' | 'in_service' | 'done' | 'no_show' {
-  switch (item.attendance) {
-    case null: return 'arrived'
-    case 'arrived': return 'in_service'
-    case 'in_service': return 'done'
-    case 'no_show': return 'arrived'
-    default: return 'done'
-  }
+const attendanceLabels: Record<AppointmentAttendance, string> = {
+  arrived: 'appointments.record.markArrived',
+  in_service: 'appointments.record.markInService',
+  done: 'appointments.record.markDone',
+  no_show: 'appointments.record.markNoShow',
 }
 
+/**
+ * Attendance transitions still open for a confirmed booking. Once attendance reaches `done` or `no_show`,
+ * transitions are hidden so finished or missed appointments do not expose stale buttons.
+ */
+const attendanceOptions = computed<AppointmentAttendance[]>(() => {
+  const item = record.value
+  if (!item || item.state !== 'confirmed') return []
+  if (item.attendance === null) return ['arrived', 'no_show']
+  if (item.attendance === 'arrived') return ['in_service', 'done']
+  if (item.attendance === 'in_service') return ['done']
+  return []
+})
+
+const primaryAction = computed<{ label: string; testId: string; onSelect: () => void } | null>(() => {
+  const item = record.value
+  if (!item || !canManage.value || !item.is_modifiable) return null
+  if (item.state === 'scheduled') {
+    return { label: t('appointments.record.confirm'), testId: 'appointments-confirm', onSelect: () => { confirming.value = { kind: 'confirm' } } }
+  }
+  const firstAttendance = attendanceOptions.value[0]
+  if (firstAttendance) {
+    return {
+      label: t(attendanceLabels[firstAttendance]),
+      testId: `appointments-attendance-${firstAttendance}`,
+      onSelect: () => { confirming.value = { kind: 'attendance', outcome: firstAttendance } },
+    }
+  }
+  return null
+})
+
+const secondaryActions = computed<RowAction[]>(() => {
+  const item = record.value
+  if (!item || !canManage.value || !item.is_modifiable) return []
+  const items: RowAction[] = []
+  for (const outcome of attendanceOptions.value.slice(1)) {
+    items.push({
+      label: t(attendanceLabels[outcome]),
+      icon: outcome === 'no_show' ? 'i-lucide-user-x' : 'i-lucide-check-circle',
+      destructive: outcome === 'no_show',
+      onSelect: () => { confirming.value = { kind: 'attendance', outcome } },
+    })
+  }
+  if (item.state !== 'canceled') {
+    items.push({
+      label: t('appointments.record.reschedule'),
+      icon: 'i-lucide-calendar-clock',
+      to: { path: `/appointments/${item.id}/edit`, query: { returnTo: route.fullPath } },
+    })
+  }
+  items.push({
+    label: t('appointments.record.invitation'),
+    icon: 'i-lucide-send',
+    onSelect: () => { confirming.value = { kind: 'invitation' } },
+  })
+  if (item.state !== 'canceled') {
+    items.push({
+      label: t('appointments.record.cancel'),
+      icon: 'i-lucide-calendar-x',
+      destructive: true,
+      onSelect: () => { confirming.value = { kind: 'cancel' } },
+    })
+  }
+  return items
+})
+
 const confirmCopy = computed(() => {
-  switch (confirming.value) {
+  const action = confirming.value
+  if (!action) return null
+  switch (action.kind) {
     case 'cancel': return { title: t('appointments.record.cancelTitle'), label: t('appointments.record.cancel'), color: 'error' as const }
     case 'confirm': return { title: t('appointments.record.confirmTitle'), label: t('appointments.record.confirm'), color: 'primary' as const }
-    case 'attendance': return { title: t('appointments.record.attendanceTitle'), label: t('appointments.record.attendance'), color: 'primary' as const }
+    case 'attendance': return {
+      title: t(`appointments.record.attendanceConfirm.${action.outcome}`),
+      label: t(attendanceLabels[action.outcome]),
+      color: action.outcome === 'no_show' ? 'error' as const : 'primary' as const,
+    }
     case 'invitation': return { title: t('appointments.record.invitationTitle'), label: t('appointments.record.invitation'), color: 'primary' as const }
-    default: return null
   }
 })
 
 function act() {
-  const kind = confirming.value
-  if (!kind || !record.value) return
-  if (kind === 'cancel') return void run({ action: 'cancel', id: record.value.id, body: {} })
-  if (kind === 'confirm') return void run({ action: 'confirm', id: record.value.id })
-  if (kind === 'attendance') return void run({ action: 'attendance', id: record.value.id, body: { outcome: nextAttendance(record.value) } })
+  const action = confirming.value
+  if (!action || !record.value) return
+  if (action.kind === 'cancel') return void run({ action: 'cancel', id: record.value.id, body: {} })
+  if (action.kind === 'confirm') return void run({ action: 'confirm', id: record.value.id })
+  if (action.kind === 'attendance') return void run({ action: 'attendance', id: record.value.id, body: { outcome: action.outcome } })
   return void run({ action: 'invitation', id: record.value.id })
 }
 
@@ -114,48 +184,19 @@ const attendanceTone = computed(() => {
   >
     <template v-if="record && canManage && record.is_modifiable" #actions>
       <UButton
-        v-if="record.state === 'scheduled'"
+        v-if="primaryAction"
         color="primary"
         variant="solid"
         :disabled="!hydrated || pending"
-        :label="t('appointments.record.confirm')"
-        data-testid="appointments-confirm"
-        @click="confirming = 'confirm'"
+        :label="primaryAction.label"
+        :data-testid="primaryAction.testId"
+        @click="primaryAction.onSelect()"
       />
-      <UButton
-        v-if="record.state !== 'canceled'"
-        color="neutral"
-        variant="outline"
+      <SharedRowActions
+        v-if="secondaryActions.length"
+        :actions="secondaryActions"
+        :label="t('app.actions')"
         :disabled="!hydrated || pending"
-        :label="t('appointments.record.reschedule')"
-        :to="{ path: `/appointments/${record.id}/edit`, query: { returnTo: route.fullPath } }"
-        data-testid="appointments-reschedule"
-      />
-      <UButton
-        v-if="record.state === 'confirmed'"
-        color="neutral"
-        variant="outline"
-        :disabled="!hydrated || pending"
-        :label="t('appointments.record.attendance')"
-        data-testid="appointments-attendance"
-        @click="confirming = 'attendance'"
-      />
-      <UButton
-        color="neutral"
-        variant="ghost"
-        :disabled="!hydrated || pending"
-        :label="t('appointments.record.invitation')"
-        data-testid="appointments-invitation"
-        @click="confirming = 'invitation'"
-      />
-      <UButton
-        v-if="record.state !== 'canceled'"
-        color="error"
-        variant="outline"
-        :disabled="!hydrated || pending"
-        :label="t('appointments.record.cancel')"
-        data-testid="appointments-cancel"
-        @click="confirming = 'cancel'"
       />
     </template>
 
@@ -166,9 +207,10 @@ const attendanceTone = computed(() => {
         data-testid="appointments-hero"
       >
         <template #title>
-          <span dir="ltr" class="whitespace-nowrap tabular-nums">
-            {{ record.start ? formatDateTime(record.start) : t('appointments.list.unscheduled') }}
-          </span>
+          <bdi v-if="record.start" dir="ltr" class="whitespace-nowrap tabular-nums">
+            {{ formatDateTime(record.start) }}
+          </bdi>
+          <span v-else>{{ t('appointments.list.unscheduled') }}</span>
         </template>
         <template #meta>
           <span class="inline-flex items-center gap-1.5">
@@ -177,7 +219,7 @@ const attendanceTone = computed(() => {
           </span>
           <span class="inline-flex items-center gap-1.5">
             <UIcon name="i-lucide-clock" class="size-4 shrink-0" aria-hidden="true" />
-            <span>{{ t('appointments.duration', { count: record.duration_minutes }) }}</span>
+            <span class="tabular-nums">{{ t('appointments.duration', { count: record.duration_minutes }) }}</span>
           </span>
         </template>
         <SharedMetricTile
@@ -225,15 +267,21 @@ const attendanceTone = computed(() => {
           <SharedRecordNumber :value="record.reference" />
         </SharedPropertyRow>
         <SharedPropertyRow v-if="record.requester.phone" :label="t('appointments.form.phone')">
-          <bdi dir="ltr">{{ record.requester.phone }}</bdi>
+          <a :href="`tel:${record.requester.phone}`" class="hover:underline">
+            <bdi dir="ltr" class="tabular-nums">{{ record.requester.phone }}</bdi>
+          </a>
         </SharedPropertyRow>
         <SharedPropertyRow v-if="record.requester.email" :label="t('appointments.settings.requester.fields.email_field')">
           <bdi dir="ltr">{{ record.requester.email }}</bdi>
         </SharedPropertyRow>
         <SharedPropertyRow v-if="record.national_id" :label="t('appointments.settings.requester.fields.national_id_field')">
-          <bdi dir="ltr">{{ record.national_id }}</bdi>
+          <bdi dir="ltr" class="tabular-nums">{{ record.national_id }}</bdi>
         </SharedPropertyRow>
-        <SharedPropertyRow :label="t('appointments.record.cancelReason')" :value="record.cancel_reason?.name || '—'" />
+        <SharedPropertyRow
+          v-if="record.state === 'canceled' || record.cancel_reason"
+          :label="t('appointments.record.cancelReason')"
+          :value="record.cancel_reason?.name"
+        />
       </SharedPropertiesPanel>
     </template>
   </SharedRecordPage>

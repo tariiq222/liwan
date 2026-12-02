@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import FilterBar from '@liwan/ui/app/components/shared/data/FilterBar.vue'
 import type { PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
 import { refDebounced } from '@vueuse/core'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
@@ -93,7 +92,7 @@ async function confirmArchive() {
     <SharedListCard>
       <template #filters>
         <div class="w-full min-w-0">
-          <FilterBar embedded class="w-full" :active-count="activeFilterCount" :disabled="!hydrated" @clear="clearFilters">
+          <SharedFilterBar embedded class="w-full" :active-count="activeFilterCount" :disabled="!hydrated" @clear="clearFilters">
             <template #search>
               <UInput v-model="search" :disabled="!hydrated" :placeholder="t('finance.partners.search')" :aria-label="t('finance.partners.search')" icon="i-lucide-search" class="min-w-48 flex-1" />
             </template>
@@ -116,7 +115,7 @@ async function confirmArchive() {
                 <SharedFilterChip v-if="state.kind" :label="t(`finance.partners.kind.${state.kind}s`)" @remove="setKind('all')" />
               </div>
             </template>
-          </FilterBar>
+          </SharedFilterBar>
         </div>
       </template>
 
@@ -134,11 +133,12 @@ async function confirmArchive() {
 
       <SharedEmptyState :icon="hasActiveFilters ? 'i-lucide-filter-x' : 'i-lucide-contact'" v-if="showEmpty" class="m-(--liwan-card-pad-dense)" :title="t(hasActiveFilters ? 'finance.partners.filteredEmpty' : state.archived ? 'finance.partners.emptyArchived' : 'finance.partners.empty')" :description="hasActiveFilters ? t('finance.partners.filteredEmptyHint') : undefined">
         <template v-if="hasActiveFilters" #action><UButton color="neutral" variant="outline" size="sm" :disabled="!hydrated" :label="t('finance.partners.clear')" @click="clearFilters" /></template>
+        <template v-else-if="createTo && !state.archived" #action><UButton :to="createTo" icon="i-lucide-plus" :disabled="!hydrated" :label="t('finance.nav.newPartner')" /></template>
       </SharedEmptyState>
       <PartnerTable v-else :rows="items" :loading="isLoading" :error="error" :can-manage="canManage" @edit="editPartner" @archive="pendingId = $event" @retry="refetch" />
 
       <template v-if="data && !showEmpty" #footer>
-        <SharedListFooter :count-label="t('finance.partners.footer', { shown: items.length, total }, total)" :page="page" :pages="pages" :disabled="isLoading" @update:page="setPage" />
+        <SharedListFooter :count-label="t('finance.partners.footer', { shown: items.length, total }, total)" :page="page" :pages="pages" :disabled="!hydrated || isLoading" @update:page="setPage" />
       </template>
     </SharedListCard>
   </SharedListPage>

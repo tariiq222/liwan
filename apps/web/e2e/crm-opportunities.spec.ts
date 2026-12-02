@@ -130,7 +130,8 @@ test('board and mobile cards carry a call action beside the link, not inside it'
 
 test('lost closes inline after a confirmation and a manager reopens it', async ({ page }) => {
   await page.goto('/crm/opportunities/3')
-  await page.getByTestId('crm-open-lost').click()
+  await page.getByTestId('row-actions-menu').click()
+  await page.getByRole('menuitem', { name: 'إغلاق بالخسارة' }).click()
   await expect(page.getByTestId('inline-confirm')).toBeVisible()
   await page.getByRole('combobox', { name: /سبب الخسارة/ }).click()
   await page.getByRole('option', { name: 'غير مهتم' }).click()

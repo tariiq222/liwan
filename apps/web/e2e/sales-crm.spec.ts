@@ -59,8 +59,9 @@ test('a quotation is written from the opportunity, its page names the opportunit
   const edited = await page.request.patch(`/api/v1/sales/orders/${id}`, { data: { lines: [{ kind: 'product', product_id: 1, quantity: 2 }] } })
   expect(edited.ok()).toBe(true)
   await page.reload()
-  await page.getByTestId('sales-confirm').click()
-  await expect(page.getByTestId('sales-opportunity-status')).toHaveText('مربوحة')
+  await page.getByTestId('row-actions-menu').click()
+  await page.getByRole('menuitem', { name: 'تأكيد الطلب', exact: true }).click()
+  await expect(page.getByTestId('sales-opportunity-status')).toHaveText('تم البيع')
   expect(SalesOrderSchema.parse(await (await page.request.get(`/api/v1/sales/orders/${id}`)).json()).opportunity).toMatchObject({ id: 2, status: 'won' })
 
   await page.getByTestId('sales-opportunity-link').click()

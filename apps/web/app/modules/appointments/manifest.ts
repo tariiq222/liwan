@@ -9,6 +9,9 @@ const manifest: AppManifest = {
   rail: [{ id: 'appointments', labelKey: 'appointments.title', icon: 'i-lucide-calendar-clock', to: '/appointments', order: 80 }],
   nav: [
     { to: '/appointments', labelKey: 'appointments.nav.bookings', icon: 'i-lucide-calendar-clock', shortcut: 'd', capability: 'appointments.bookings.read' },
+    { to: '/appointments/calendar', labelKey: 'appointments.nav.calendar', icon: 'i-lucide-calendar-days', shortcut: '', capability: 'appointments.bookings.read' },
+    { to: '/appointments/types', labelKey: 'appointments.nav.types', icon: 'i-lucide-layers', shortcut: '', capability: 'appointments.bookings.read' },
+    { to: '/appointments/resources', labelKey: 'appointments.nav.resources', icon: 'i-lucide-door-open', shortcut: '', capability: 'appointments.bookings.read' },
   ],
   contextLinks: () => [
     { id: 'appointments-new', labelKey: 'appointments.list.new', icon: 'i-lucide-plus', to: '/appointments/new', capability: 'appointments.bookings.manage', pinned: true },
@@ -16,7 +19,7 @@ const manifest: AppManifest = {
   sidebar: appointmentsSidebar,
   landing: [{ path: '/appointments', capability: 'appointments.bookings.read' }],
   settings: {
-    id: 'appointments', labelKey: 'appointments.settings.title', icon: 'i-lucide-calendar-cog', to: '/settings/apps/appointments',
+    id: 'appointments', labelKey: 'appointments.title', icon: 'i-lucide-calendar-cog', to: '/settings/apps/appointments',
     parts: [
       { id: 'preset', labelKey: 'appointments.settings.preset.title', icon: 'i-lucide-wand-sparkles', capability: 'appointments.bookings.manage' },
       { id: 'booking', labelKey: 'appointments.settings.booking.title', icon: 'i-lucide-clock', capability: 'appointments.bookings.manage' },
@@ -25,6 +28,10 @@ const manifest: AppManifest = {
   },
   routeCapabilities: [
     { pattern: /^\/appointments\/new$/, capability: 'appointments.bookings.manage' },
+    { pattern: /^\/appointments\/types\/new$/, capability: 'appointments.bookings.manage' },
+    { pattern: /^\/appointments\/types\/[^/]+\/edit$/, capability: 'appointments.bookings.manage' },
+    { pattern: /^\/appointments\/resources\/new$/, capability: 'appointments.bookings.manage' },
+    { pattern: /^\/appointments\/[^/]+\/edit$/, capability: 'appointments.bookings.manage' },
     { pattern: /^\/appointments(?:\/|$)/, capability: 'appointments.bookings.read' },
   ],
 }

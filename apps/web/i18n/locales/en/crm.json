@@ -287,7 +287,8 @@
         "customFieldsSaved": "Fields saved",
         "notes": "Imported notes",
         "wonAmount": "Won amount",
-        "expectedAmount": "Expected amount"
+        "expectedAmount": "Expected amount",
+        "actions": "Actions for {name}"
       },
       "call": {
         "title": "Record a call",
@@ -345,11 +346,15 @@
         "email": "Email",
         "source": "Source",
         "sourceNone": "No source",
+        "stage": "Stage",
+        "stageDefault": "Default stage",
+        "stageMoveFailed": "The opportunity was created, but it could not be moved to the chosen stage.",
         "agent": "Agent",
         "agentHint": "Leave empty to take it yourself. Another agent, or the shared pool, needs the assign capability.",
         "pool": "Put in the shared pool",
         "contactRequired": "The name is required",
         "phoneRequired": "The phone is required",
+        "errorSummary": "Check the required fields before saving",
         "submit": "Save"
       },
       "errors": {

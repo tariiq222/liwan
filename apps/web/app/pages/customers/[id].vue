@@ -99,7 +99,7 @@ const menuActions = computed<RowAction[]>(() => {
     <SharedIdentityCard v-if="customer" :id="customer.id" :name="displayName" :subtitle="t(customer.is_company ? 'customers.kind.company' : 'customers.kind.person')" />
     <template v-if="customer" #aside>
       <SharedPropertiesPanel :title="t('customers.record.details')">
-        <SharedPropertyRow v-if="customer.phone" :label="t('customers.form.phone')"><bdi dir="ltr" data-testid="customer-phone-value">{{ customer.phone }}</bdi></SharedPropertyRow>
+        <SharedPropertyRow v-if="customer.phone" :label="t('customers.form.phone')"><a :href="`tel:${customer.phone}`" class="hover:underline"><bdi dir="ltr" class="tabular-nums" data-testid="customer-phone-value">{{ customer.phone }}</bdi></a></SharedPropertyRow>
         <SharedPropertyRow v-else :label="t('customers.form.phone')" />
         <SharedPropertyRow v-if="customer.email" :label="t('customers.form.email')"><bdi dir="ltr" data-testid="customer-email-value">{{ emailParts.local }}<wbr>{{ emailParts.domain }}</bdi></SharedPropertyRow>
         <SharedPropertyRow v-else :label="t('customers.form.email')" />

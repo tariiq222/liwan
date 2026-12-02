@@ -6,12 +6,15 @@
       "empty": "No calls yet",
       "count": "{shown} of 1 call | {shown} of {total} calls",
       "detail": "Call details",
+      "customer": "Customer",
       "started": "Started at",
       "answered": "Answered at",
       "ended": "Ended at",
       "recording": "Recording",
       "listen": "Listen to the recording",
       "noRecording": "This call has no recording",
+      "recordingExpired": "The recording link expired. Reload to listen again.",
+      "retryRecording": "Reload recording",
       "canNotListen": "You cannot listen to recordings"
     },
     "direction": {
@@ -80,6 +83,7 @@
       "failedHint": "Check the connection and try again",
       "retry": "Retry",
       "noExtension": "No extension is assigned to your account yet.",
+      "settingsLink": "Telephony settings",
       "callerCard": "Caller card",
       "unknownCaller": "Unknown caller",
       "loadingCaller": "Looking up caller…",

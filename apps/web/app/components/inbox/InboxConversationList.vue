@@ -4,6 +4,7 @@ import { useDebounceFn } from '@vueuse/core'
 import { avatarProps } from '@liwan/ui/app/utils/avatarTone'
 import EmptyState from '@liwan/ui/app/components/shared/feedback/EmptyState.vue'
 import { useInboxAgents, useInboxConversations } from '@/composables/inbox/useInbox'
+import { useInboxWhatsAppEnabled } from '@/composables/inbox/inboxFeatures'
 import { CHANNEL_KIND_ICON, channelKindLabelKey } from '@/composables/inbox/inboxChannelKind'
 import { useInboxChannelWork, useInboxDepartments } from '@/composables/inbox/useInboxSettings'
 import { CONVERSATION_STATES, CONVERSATION_STATE_TONE, CSAT_SCORES, CSAT_TONE, DEFAULT_CONVERSATION_STATE, PRIORITIES, INBOX_PRIORITY_TONE, inboxAbsoluteTime, inboxFileKindKey, inboxListTime, inboxWaitingTime } from '@/composables/inbox/inboxPresentation'
@@ -19,6 +20,7 @@ const emit = defineEmits<{ 'update:routeState': [InboxListRoute, options?: { rep
 const { t, n, locale } = useI18n()
 const hydrated = useHydrated()
 const { can } = useAccess()
+const whatsApp = useInboxWhatsAppEnabled()
 const { data, isLoading, isError, isPlaceholderData, error, refetch } = useInboxConversations(() => props.routeState)
 const departments = useInboxDepartments()
 const items = computed(() => data.value?.items ?? [])
@@ -169,6 +171,7 @@ const empty = computed(() => hydrated.value && !isLoading.value && !isError.valu
             :placeholder="t('inbox.list.search')"
             :aria-label="t('inbox.list.search')"
             :disabled="!hydrated"
+            data-shortcut-search
           />
         </form>
         <UButton
@@ -178,6 +181,7 @@ const empty = computed(() => hydrated.value && !isLoading.value && !isError.valu
           :aria-expanded="filtersOpen"
           :aria-controls="FILTER_REGION_ID"
           :label="t('inbox.list.filters')"
+          :disabled="!hydrated"
           data-testid="inbox-filters-toggle"
           @click="filtersOpen = !filtersOpen"
         >
@@ -297,7 +301,7 @@ const empty = computed(() => hydrated.value && !isLoading.value && !isError.valu
         <UButton v-if="canClear" color="neutral" variant="ghost" size="xs" class="ms-auto" :label="t('inbox.list.clearFilters')" :disabled="!hydrated" data-testid="inbox-clear-filters" @click="clearFilters" />
       </div>
     </div>
-    <EmptyState v-if="empty && !filtered" icon="i-lucide-messages-square" class="m-4" :title="t('inbox.list.empty')" :description="t('inbox.list.emptyDescription')">
+    <EmptyState v-if="empty && !filtered" icon="i-lucide-messages-square" class="m-4" :title="t('inbox.list.empty')" :description="t(whatsApp ? 'inbox.list.emptyDescription' : 'inbox.list.emptyDescriptionAnyChannel')">
     </EmptyState>
     <SharedPageState empty-icon="i-lucide-filter-x"
       v-else

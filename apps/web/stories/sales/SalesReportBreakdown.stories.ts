@@ -6,7 +6,7 @@ import { customerBreakdown, customerReportState, defaultReportState, periodBreak
 const meta = {
   title: 'Sales/SalesReportBreakdown',
   component: SalesReportBreakdown,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/sales/reports.vue:50', 'مجموعات تقرير المبيعات: الفترة أو المندوب أو العميل أو المنتج، بالطلبات والمبالغ بعملة الشركة.') },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/sales/reports.vue:52', 'مجموعات تقرير المبيعات: الفترة أو المندوب أو العميل أو المنتج، بالطلبات والمبالغ بعملة الشركة.') },
   args: { state: customerReportState, report: customerBreakdown, loading: false, error: null },
 } satisfies Meta<typeof SalesReportBreakdown>
 export default meta

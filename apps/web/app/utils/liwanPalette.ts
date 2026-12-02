@@ -56,6 +56,7 @@ export const APP_TILES = {
   appointments: { light: '#8bb513', dark: '#9fca2a', action: '#557309' },
   helpdesk: { light: '#0e808c', dark: '#2a9aa8', action: '#0b6470' },
   telephony: { light: '#8b46d9', dark: '#a66ef0', action: '#6b2eb8' },
+  sales: { light: '#d97706', dark: '#f59e0b', action: '#b45309' },
 } as const
 
 /** Status badge text, kept apart from the indicator colour (dot, ring, soft fill): >= 4.5:1 on its own soft fill. */

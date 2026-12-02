@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { RouteLocationRaw } from 'vue-router'
 import type { HelpdeskTicket, HelpdeskTicketCreate } from '@liwan/contracts'
+import { focusFormField, type ErrorSummaryItem } from '@liwan/ui/app/utils/formErrors'
 import { plainTextFromHtml } from '@/utils/meetingMinutesForm'
 import { useHelpdeskReference, useCreateHelpdeskTicket, useUpdateHelpdeskTicket } from '@/composables/helpdesk/useHelpdesk'
 
@@ -22,10 +23,12 @@ const create = useCreateHelpdeskTicket()
 const patch = useUpdateHelpdeskTicket()
 const router = useRouter()
 const editing = computed(() => Boolean(props.ticket))
-const off = computed(() => !hydrated.value || create.isPending.value || patch.isPending.value)
+const pending = computed(() => create.isPending.value || patch.isPending.value)
+const off = computed(() => !hydrated.value || pending.value)
 
+const initialDescription = plainTextFromHtml(props.ticket?.description)
 const subject = ref(props.ticket?.subject ?? '')
-const description = ref(plainTextFromHtml(props.ticket?.description))
+const description = ref(initialDescription)
 const teamId = ref<number | undefined>(props.ticket?.team?.id ?? undefined)
 const categoryId = ref<number | undefined>(props.ticket?.category?.id ?? undefined)
 const typeId = ref<number | undefined>(props.ticket?.type?.id ?? undefined)
@@ -34,7 +37,10 @@ const priority = ref(props.ticket?.priority ?? 'medium')
 const customerId = ref<number | null>(null)
 const customerName = ref('')
 const attempted = ref(false)
+const savedFlag = ref(false)
 const failure = ref<string | null>(null)
+const formEl = ref<HTMLFormElement | null>(null)
+const summaryRef = ref<{ focus: () => void } | null>(null)
 
 const priorityItems = computed(() => (['low', 'medium', 'high', 'urgent'] as const)
   .map(value => ({ value, label: t(`helpdesk.priority.${value}`) })))
@@ -42,18 +48,41 @@ const teamItems = computed(() => (reference.data.value?.teams ?? []).map(team =>
 const categoryItems = computed(() => (reference.data.value?.categories ?? []).map(row => ({ value: row.id, label: row.name })))
 const typeItems = computed(() => (reference.data.value?.types ?? []).map(row => ({ value: row.id, label: row.name })))
 const channelItems = computed(() => (reference.data.value?.channels ?? []).map(row => ({ value: row.id, label: row.name })))
+const noTeams = computed(() => !reference.isLoading.value && !reference.error.value && Boolean(reference.data.value) && teamItems.value.length === 0)
 
 // Immediate: the panel opens over the list, which has already loaded the reference, so no later change would fire.
 watch(() => reference.data.value, (value) => {
   if (editing.value || !value) return
   teamId.value ??= value.teams[0]?.id
 }, { immediate: true })
+
 const canPickCustomer = computed(() => props.forCustomer ?? can('helpdesk.tickets.write'))
-const errors = computed(() => ({
-  subject: attempted.value && !subject.value.trim(),
-  description: attempted.value && !description.value.trim(),
-  team: attempted.value && !teamId.value,
-}))
+const subjectError = computed(() => !subject.value.trim() ? t('helpdesk.form.subjectRequired') : undefined)
+const descriptionError = computed(() => !description.value.trim() ? t('helpdesk.form.descriptionRequired') : undefined)
+const teamError = computed(() => !teamId.value ? t('helpdesk.form.teamRequired') : undefined)
+
+const summaryErrors = computed<ErrorSummaryItem[]>(() => {
+  if (!attempted.value) return []
+  const list: ErrorSummaryItem[] = []
+  if (subjectError.value) list.push({ field: 'helpdesk-subject', message: subjectError.value })
+  if (descriptionError.value) list.push({ field: 'helpdesk-description', message: descriptionError.value })
+  if (teamError.value) list.push({ field: 'helpdesk-team', message: teamError.value })
+  return list
+})
+
+const dirty = computed(() => {
+  if (savedFlag.value) return false
+  if (editing.value && props.ticket) {
+    return subject.value !== props.ticket.subject
+      || description.value !== initialDescription
+      || teamId.value !== (props.ticket.team?.id ?? undefined)
+      || categoryId.value !== (props.ticket.category?.id ?? undefined)
+      || typeId.value !== (props.ticket.type?.id ?? undefined)
+      || channelId.value !== (props.ticket.channel?.id ?? undefined)
+      || priority.value !== props.ticket.priority
+  }
+  return Boolean(subject.value.trim() || description.value.trim() || categoryId.value || typeId.value || channelId.value || customerId.value)
+})
 
 function customerChosen(customer: { id: number; name: string } | null) {
   customerName.value = customer?.name ?? ''
@@ -62,7 +91,13 @@ function customerChosen(customer: { id: number; name: string } | null) {
 async function submit() {
   attempted.value = true
   failure.value = null
-  if (errors.value.subject || errors.value.description || errors.value.team) return
+  if (off.value) return
+  if (summaryErrors.value.length) {
+    await nextTick()
+    if (formEl.value && summaryErrors.value[0]) focusFormField(formEl.value, summaryErrors.value[0].field)
+    else summaryRef.value?.focus()
+    return
+  }
   try {
     const body: HelpdeskTicketCreate = {
       subject: subject.value.trim(),
@@ -77,8 +112,9 @@ async function submit() {
     const saved = editing.value
       ? await patch.mutateAsync({ id: props.ticket!.id, body })
       : await create.mutateAsync(body)
+    savedFlag.value = true
     emit('saved', saved)
-    if (editing.value) await router.push(props.backTo)
+    if (editing.value) await router.replace(props.backTo)
   } catch (cause) {
     failure.value = cause instanceof Error ? cause.message : t('helpdesk.form.failed')
   }
@@ -87,43 +123,69 @@ const saveLabel = computed(() => editing.value ? t('helpdesk.form.save') : t('he
 </script>
 
 <template>
-  <form class="flex flex-col gap-(--liwan-gap-card)" novalidate data-testid="helpdesk-form" @submit.prevent="submit">
-    <UFormField :label="t('helpdesk.form.subject')" name="helpdesk-subject" required :error="errors.subject ? t('helpdesk.form.subjectRequired') : undefined">
-      <UInput v-model="subject" class="w-full" :maxlength="200" :disabled="off" data-testid="helpdesk-subject" />
-    </UFormField>
-    <UFormField :label="t('helpdesk.form.description')" name="helpdesk-description" required :error="errors.description ? t('helpdesk.form.descriptionRequired') : undefined">
-      <UTextarea v-model="description" class="w-full" :rows="6" :disabled="off" data-testid="helpdesk-description" />
-    </UFormField>
-    <div class="grid gap-4 sm:grid-cols-2">
-      <UFormField :label="t('helpdesk.form.team')" name="helpdesk-team" required :error="errors.team ? t('helpdesk.form.teamRequired') : undefined">
+  <form ref="formEl" class="liwan-form" novalidate data-testid="helpdesk-form" @submit.prevent="submit">
+    <SharedUnsavedChanges :dirty="dirty" />
+    <SharedErrorSummary ref="summaryRef" :title="t('helpdesk.form.errorSummary')" :errors="summaryErrors" />
+    <UAlert
+      v-if="noTeams"
+      color="warning"
+      variant="subtle"
+      icon="i-lucide-users"
+      :title="t('helpdesk.form.noTeamsTitle')"
+      :description="t('helpdesk.form.noTeamsBody')"
+      data-testid="helpdesk-no-teams-nudge"
+    >
+      <template v-if="can('helpdesk.settings.read')" #actions>
+        <UButton color="neutral" variant="outline" to="/settings/apps/helpdesk" :label="t('helpdesk.form.manageTeams')" />
+      </template>
+    </UAlert>
+    <UAlert v-if="failure" role="alert" color="error" variant="subtle" :title="failure" data-testid="helpdesk-form-error" />
+
+    <SharedFormSection :panel="editing" :title="editing ? t('helpdesk.form.section') : undefined">
+      <SharedFormField :label="t('helpdesk.form.subject')" name="helpdesk-subject" required :error="subjectError" :submitted="attempted" class="liwan-span-full">
+        <UInput v-model="subject" class="w-full" :maxlength="200" :disabled="off" data-testid="helpdesk-subject" />
+      </SharedFormField>
+      <SharedFormField :label="t('helpdesk.form.description')" name="helpdesk-description" required :error="descriptionError" :submitted="attempted" class="liwan-span-full">
+        <UTextarea v-model="description" class="w-full" :rows="6" :disabled="off" data-testid="helpdesk-description" />
+      </SharedFormField>
+      <SharedFormField :label="t('helpdesk.form.team')" name="helpdesk-team" required :error="teamError" :submitted="attempted">
         <USelect v-model="teamId" class="w-full" :items="teamItems" :disabled="off" data-testid="helpdesk-team-select" />
-      </UFormField>
-      <UFormField :label="t('helpdesk.form.priority')" name="helpdesk-priority">
+      </SharedFormField>
+      <SharedFormField :label="t('helpdesk.form.priority')" name="helpdesk-priority">
         <USelect v-model="priority" class="w-full" :items="priorityItems" :disabled="off" data-testid="helpdesk-priority-select" />
-      </UFormField>
-      <UFormField :label="t('helpdesk.form.category')" name="helpdesk-category">
+      </SharedFormField>
+      <SharedFormField :label="t('helpdesk.form.category')" name="helpdesk-category">
         <USelect v-model="categoryId" class="w-full" :items="categoryItems" :placeholder="t('helpdesk.form.none')" :disabled="off" data-testid="helpdesk-category" />
-      </UFormField>
-      <UFormField v-if="can('helpdesk.tickets.read')" :label="t('helpdesk.form.type')" name="helpdesk-type">
+      </SharedFormField>
+      <SharedFormField v-if="can('helpdesk.tickets.read')" :label="t('helpdesk.form.type')" name="helpdesk-type">
         <USelect v-model="typeId" class="w-full" :items="typeItems" :placeholder="t('helpdesk.form.none')" :disabled="off" data-testid="helpdesk-type" />
-      </UFormField>
-      <UFormField :label="t('helpdesk.form.channel')" name="helpdesk-channel">
+      </SharedFormField>
+      <SharedFormField :label="t('helpdesk.form.channel')" name="helpdesk-channel">
         <USelect v-model="channelId" class="w-full" :items="channelItems" :placeholder="t('helpdesk.form.none')" :disabled="off" data-testid="helpdesk-channel" />
-      </UFormField>
-    </div>
-    <UFormField v-if="canPickCustomer && !editing" :label="t('helpdesk.form.customer')" name="helpdesk-customer" :help="t('helpdesk.form.customerHelp')">
-      <SharedCustomerPicker
-        v-model="customerId"
-        :selected="customerId ? { id: customerId, name: customerName } : null"
-        :disabled="off"
-        :aria-label="t('helpdesk.form.customer')"
-        @resolve="customerChosen"
-      />
-    </UFormField>
-    <p v-if="failure" class="text-sm text-error" role="alert" data-testid="helpdesk-form-error">{{ failure }}</p>
-    <div class="flex items-center justify-end gap-2">
-      <UButton color="neutral" variant="outline" :label="t('app.cancel')" :disabled="off" @click="router.push(backTo)" />
-      <UButton type="submit" :loading="off" :label="saveLabel" data-testid="helpdesk-save" />
-    </div>
+      </SharedFormField>
+      <SharedFormField v-if="canPickCustomer && !editing" :label="t('helpdesk.form.customer')" name="helpdesk-customer" :help="t('helpdesk.form.customerHelp')" class="liwan-span-full">
+        <SharedCustomerPicker
+          v-model="customerId"
+          :selected="customerId ? { id: customerId, name: customerName } : null"
+          :disabled="off"
+          :aria-label="t('helpdesk.form.customer')"
+          @resolve="customerChosen"
+        />
+      </SharedFormField>
+    </SharedFormSection>
+
+    <SharedFormActions>
+      <div class="ms-auto flex flex-wrap items-center gap-2">
+        <UButton type="button" color="neutral" variant="outline" :to="backTo" :disabled="pending" :label="t('app.cancel')" />
+        <UButton
+          type="submit"
+          :icon="editing ? undefined : 'i-lucide-plus'"
+          :disabled="off"
+          :loading="pending"
+          :label="saveLabel"
+          data-testid="helpdesk-save"
+        />
+      </div>
+    </SharedFormActions>
   </form>
 </template>

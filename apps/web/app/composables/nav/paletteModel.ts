@@ -96,7 +96,10 @@ export function goKeyTargets(visible: readonly NavItem[]): Map<string, NavItem> 
  * path, so a read-only tenant sees none) and the route's own capability, the gate the page itself applies.
  */
 export function visibleCommands(identity: AccessIdentity, commands: readonly AppCommand[] = appCommands()): AppCommand[] {
-  return commands.filter(command => canReach(identity, command.capability, command.to) && canReachPath(identity, command.to))
+  return commands.filter((command) => {
+    const caps = [command.capability, ...(command.anyCapabilities ?? [])]
+    return caps.some(cap => canReach(identity, cap, command.to)) && canReachPath(identity, command.to)
+  })
 }
 
 const goKbds = (key: string) => ['G', key.toUpperCase()]

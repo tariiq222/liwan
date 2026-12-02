@@ -18,12 +18,28 @@ const packageLabel = computed(() => term('package', 'one'))
 // The company's words are lowercase in English («plan»); a label starts with a capital.
 const packageTitle = computed(() => packageLabel.value.charAt(0).toLocaleUpperCase() + packageLabel.value.slice(1))
 
+function parseMoney(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const value = Number(trimmed)
+  return Number.isFinite(value) && value >= 0 ? value : null
+}
+
+const priceInput = ref(props.modelValue.final_price === null ? '' : String(props.modelValue.final_price))
+watch(() => props.modelValue.final_price, (next) => {
+  if (parseMoney(priceInput.value) === next) return
+  priceInput.value = next === null ? '' : String(next)
+})
+const priceError = computed(() => (props.showErrors && props.modelValue.final_price === null ? t('crm.opportunities.sale.priceRequired') : undefined))
+
 function choose(value: unknown) {
   const next = props.packages.find(item => item.id === value)
+  priceInput.value = next ? String(next.price) : ''
   emit('update:modelValue', { package_id: next?.id ?? null, final_price: next?.price ?? null })
 }
-function setPrice(value: number | null | undefined) {
-  emit('update:modelValue', { ...props.modelValue, final_price: value ?? null })
+function onPriceInput(raw: string) {
+  priceInput.value = raw
+  emit('update:modelValue', { ...props.modelValue, final_price: parseMoney(raw) })
 }
 </script>
 
@@ -32,19 +48,37 @@ function setPrice(value: number | null | undefined) {
     <UFormField :label="packageTitle" name="sale-package" required :error="showErrors && !modelValue.package_id ? t('crm.opportunities.sale.packageRequired', { term: packageLabel }) : undefined">
       <USelect id="sale-package" class="w-full" :model-value="modelValue.package_id ?? undefined" :items="items" :placeholder="t('crm.opportunities.sale.packagePlaceholder')" :disabled="disabled" @update:model-value="choose" />
     </UFormField>
-    <UFormField v-if="compact" :label="t('crm.opportunities.sale.finalPrice')" name="sale-final-price" required :error="showErrors && modelValue.final_price === null ? t('crm.opportunities.sale.priceRequired') : undefined">
-      <UInputNumber id="sale-final-price" class="w-full" :model-value="modelValue.final_price ?? undefined" :min="0" :disabled="disabled || !selected" @update:model-value="setPrice" />
-      <template v-if="selected" #help><span class="text-xs text-muted" data-testid="crm-sale-summary">{{ t('crm.opportunities.sale.listPrice', { term: packageTitle }) }}: {{ formatPrice(selected.price) }} · {{ t('crm.opportunities.sale.discount') }}: {{ discount }}%</span></template>
-    </UFormField>
+    <div v-if="compact" class="grid gap-1.5">
+      <SharedMoneyField
+        :model-value="priceInput"
+        :label="t('crm.opportunities.sale.finalPrice')"
+        name="sale-final-price"
+        required
+        :error="priceError"
+        :submitted="showErrors"
+        :disabled="disabled || !selected"
+        @update:model-value="onPriceInput"
+      />
+      <p v-if="selected" class="text-xs text-muted tabular-nums" data-testid="crm-sale-summary">
+        {{ t('crm.opportunities.sale.listPrice', { term: packageTitle }) }}: <bdi dir="ltr">{{ formatPrice(selected.price) }}</bdi> · {{ t('crm.opportunities.sale.discount') }}: <bdi dir="ltr">{{ discount }}%</bdi>
+      </p>
+    </div>
     <div v-else class="liwan-auto-grid gap-4">
       <UFormField :label="t('crm.opportunities.sale.listPrice', { term: packageTitle })" name="sale-list-price">
-        <UInput id="sale-list-price" class="w-full" :model-value="selected ? String(selected.price) : ''" readonly disabled />
+        <UInput id="sale-list-price" dir="ltr" class="w-full tabular-nums" :model-value="selected ? formatPrice(selected.price) : ''" readonly disabled />
       </UFormField>
-      <UFormField :label="t('crm.opportunities.sale.finalPrice')" name="sale-final-price" required :error="showErrors && modelValue.final_price === null ? t('crm.opportunities.sale.priceRequired') : undefined">
-        <UInputNumber id="sale-final-price" class="w-full" :model-value="modelValue.final_price ?? undefined" :min="0" :disabled="disabled || !selected" @update:model-value="setPrice" />
-      </UFormField>
+      <SharedMoneyField
+        :model-value="priceInput"
+        :label="t('crm.opportunities.sale.finalPrice')"
+        name="sale-final-price"
+        required
+        :error="priceError"
+        :submitted="showErrors"
+        :disabled="disabled || !selected"
+        @update:model-value="onPriceInput"
+      />
       <UFormField :label="t('crm.opportunities.sale.discount')" name="sale-discount" :help="t('crm.opportunities.sale.discountHint')">
-        <UInput id="sale-discount" class="w-full" :model-value="`${discount}%`" readonly disabled data-testid="crm-sale-discount" />
+        <UInput id="sale-discount" dir="ltr" class="w-full tabular-nums" :model-value="`${discount}%`" readonly disabled data-testid="crm-sale-discount" />
       </UFormField>
     </div>
   </div>

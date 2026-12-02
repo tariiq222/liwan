@@ -12,6 +12,7 @@ import { bankActiveFilterCount, bankFiltersFromQuery, bankKpiParams, bankKpiTile
 export function useBankListPage(background = false) {
   const { t } = useI18n()
   const { can } = useAccess()
+  const hydrated = useHydrated()
   const { shown } = useKpiVisibility()
   const allowed = computed(() => can('finance.bank.read'))
   const filterQuery = useListFilterQuery(BANK_STATEMENTS_PATH, background)
@@ -36,7 +37,7 @@ export function useBankListPage(background = false) {
       hideHeader: background,
     },
     kpis: {
-      shown,
+      shown: computed(() => hydrated.value && shown.value),
       label: t('financeBank.kpi.label'),
       tiles: computed(() => bankKpiTiles(filters.value, counts.value, id => t(`financeBank.kpi.${id}`))),
       loading: computed(() => all.isPending.value),

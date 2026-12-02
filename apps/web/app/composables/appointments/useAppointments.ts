@@ -1,7 +1,7 @@
 import { computed, toValue, type MaybeRefOrGetter } from 'vue'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
-  AppointmentBookingListSchema, AppointmentBookingSchema, AppointmentInvitationSchema, AppointmentTypeListSchema, AppointmentResourceListSchema,
+  AppointmentBookingListSchema, AppointmentBookingSchema, AppointmentInvitationSchema,
   type AppointmentBookingCreate, type AppointmentBookingListQuery,
 } from '@liwan/contracts'
 
@@ -13,8 +13,6 @@ export const appointmentKeys = {
   bookings: (companyId: number | undefined, query: Partial<AppointmentBookingListQuery>) =>
     ['appointments', 'bookings', { companyId, ...query }] as const,
   booking: (companyId: number | undefined, id: number) => ['appointments', 'booking', { companyId, id }] as const,
-  types: (companyId: number | undefined) => ['appointments', 'types', { companyId }] as const,
-  resources: (companyId: number | undefined) => ['appointments', 'resources', { companyId }] as const,
 }
 
 /** The booking list. `from`/`to` are inclusive UTC dates on the start, which is what the calendar asks for. */
@@ -38,26 +36,6 @@ export function useAppointmentBooking(id: MaybeRefOrGetter<number | null>, enabl
     queryKey: computed(() => appointmentKeys.booking(me.value?.company?.id, bookingId.value ?? 0)),
     enabled: computed(() => toValue(enabled) && !!me.value && !!bookingId.value && bookingId.value > 0),
     queryFn: () => $api(`/api/v1/appointments/bookings/${bookingId.value}`, { schema: AppointmentBookingSchema }),
-  })
-}
-
-export function useAppointmentTypes(enabled: MaybeRefOrGetter<boolean> = true) {
-  const { $api } = useApi()
-  const { me } = useMe()
-  return useQuery({
-    queryKey: computed(() => appointmentKeys.types(me.value?.company?.id)),
-    enabled: computed(() => toValue(enabled) && !!me.value),
-    queryFn: () => $api('/api/v1/appointments/types', { schema: AppointmentTypeListSchema }),
-  })
-}
-
-export function useAppointmentResources(enabled: MaybeRefOrGetter<boolean> = true) {
-  const { $api } = useApi()
-  const { me } = useMe()
-  return useQuery({
-    queryKey: computed(() => appointmentKeys.resources(me.value?.company?.id)),
-    enabled: computed(() => toValue(enabled) && !!me.value),
-    queryFn: () => $api('/api/v1/appointments/resources', { schema: AppointmentResourceListSchema }),
   })
 }
 

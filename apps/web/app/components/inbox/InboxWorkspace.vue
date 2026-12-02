@@ -50,6 +50,11 @@ const commerceReady = computed(() => !!commerce.data.value?.catalog)
 const threadTo = computed(() => ({ path: `/inbox/${props.conversationId}`, query: listQuery.value }))
 const infoTo = computed(() => ({ path: `/inbox/${props.conversationId}/info`, query: listQuery.value }))
 const ordersTo = computed(() => ({ path: `/inbox/${props.conversationId}/orders`, query: listQuery.value }))
+const ordersReturnTo = computed(() => {
+  const raw = Array.isArray(route.query.returnTo) ? route.query.returnTo[0] : route.query.returnTo
+  return typeof raw === 'string' && /^\/inbox\/orders(?:[?#]|$)/.test(raw) ? raw : null
+})
+const panelBackTo = computed(() => (ordersOpen.value && ordersReturnTo.value ? ordersReturnTo.value : threadTo.value))
 // The message the agent is answering; each conversation starts without one (the composer restores a stored draft's).
 const replyTo = ref<{ id: number; preview: string } | null>(null)
 watch(() => props.conversationId, () => { replyTo.value = null })
@@ -68,8 +73,8 @@ const kpis = useInboxConversationKpis(
   () => ({ q: routeState.value.q, priority: routeState.value.priority, channel: routeState.value.channel, channelId: routeState.value.channelId, departmentId: routeState.value.departmentId, csat: routeState.value.csat, unreadOnly: routeState.value.unreadOnly }),
   computed(() => hydrated.value && kpisShown.value && !hasSelection.value),
 )
-// Escape leaves the open contact panel for the thread, as it leaves a record page for its list.
-useEscapeBack(() => (panelOpen.value ? threadTo.value : undefined))
+// Escape leaves the open contact panel for the thread, or returns to the orders list when opened from /inbox/orders.
+useEscapeBack(() => (panelOpen.value ? panelBackTo.value : undefined))
 
 function updateRoute(next: InboxListRoute, options?: { replace: boolean }) {
   // A scope, state or page change is a step Back returns to; only a correction of the URL replaces its entry.
@@ -82,7 +87,7 @@ function updateRoute(next: InboxListRoute, options?: { replace: boolean }) {
     <SharedPageHeader :title="t('inbox.title')" :compact="hasSelection" :kpi-toggle="hydrated && !hasSelection">
       <template v-if="can('inbox.channels.manage') || can('inbox.conversations.reply')" #actions>
         <InboxAvailabilitySwitch />
-        <UButton v-if="can('inbox.channels.manage')" to="/settings/apps/inbox#channels" color="neutral" variant="soft" icon="i-lucide-settings" :label="t('inbox.settings.channels.title')" data-testid="inbox-channels-link" />
+        <UButton v-if="can('inbox.channels.manage')" to="/settings/apps/inbox?tab=channels#channels" color="neutral" variant="soft" icon="i-lucide-settings" :label="t('inbox.settings.channels.title')" data-testid="inbox-channels-link" />
       </template>
     </SharedPageHeader>
     <SharedKpiStrip v-if="hydrated && kpisShown && !hasSelection" :tiles="kpis.tiles.value" :loading="kpis.loading.value" :label="t('inbox.kpi.label')" data-testid="inbox-kpi-strip" />
@@ -90,7 +95,7 @@ function updateRoute(next: InboxListRoute, options?: { replace: boolean }) {
       <div class="grid gap-3">
         <p class="text-sm text-muted">{{ t(canConnectChannel && whatsApp ? 'inbox.firstUse.description' : whatsApp ? 'inbox.list.emptyDescription' : 'inbox.list.emptyDescriptionAnyChannel') }}</p>
         <div class="flex flex-wrap gap-2">
-          <UButton v-if="canConnectChannel" to="/settings/apps/inbox#channels" icon="i-lucide-plug"
+          <UButton v-if="canConnectChannel" to="/settings/apps/inbox?tab=channels#channels" icon="i-lucide-plug"
             :label="t(whatsApp ? 'inbox.firstUse.connectWhatsApp' : 'inbox.connectChannel')" data-testid="inbox-connect-channel" />
           <UButton v-if="canTryExample && example === 'closed'" color="neutral" variant="outline" :disabled="!hydrated" :label="t('inbox.firstUse.try')"
             data-testid="inbox-try-example" @click="example = 'message'" />
@@ -102,9 +107,9 @@ function updateRoute(next: InboxListRoute, options?: { replace: boolean }) {
             <p v-if="example !== 'message'" role="status">{{ t('inbox.firstUse.exampleReply') }}</p>
             <p v-if="example === 'linked'" role="status">{{ t('inbox.firstUse.exampleLinked') }}</p>
             <div class="flex flex-wrap gap-2">
-              <UButton v-if="example === 'message'" size="sm" :label="t('inbox.firstUse.reply')" @click="example = 'replied'" />
-              <UButton v-if="example === 'replied' && canTryCrm" size="sm" :label="t('inbox.firstUse.createOpportunity')" @click="example = 'linked'" />
-              <UButton color="neutral" variant="outline" size="sm" :label="t('inbox.firstUse.close')" @click="example = 'closed'" />
+              <UButton v-if="example === 'message'" size="sm" :disabled="!hydrated" :label="t('inbox.firstUse.reply')" @click="example = 'replied'" />
+              <UButton v-if="example === 'replied' && canTryCrm" size="sm" :disabled="!hydrated" :label="t('inbox.firstUse.createOpportunity')" @click="example = 'linked'" />
+              <UButton color="neutral" variant="outline" size="sm" :disabled="!hydrated" :label="t('inbox.firstUse.close')" @click="example = 'closed'" />
             </div>
           </div>
         </SharedRecordSection>
@@ -131,7 +136,7 @@ function updateRoute(next: InboxListRoute, options?: { replace: boolean }) {
               <p v-if="data" class="flex min-w-0 items-center gap-1 text-start text-xs text-muted max-md:contents">
                 <UIcon :name="CHANNEL_KIND_ICON[data.channel.kind]" class="size-3.5 shrink-0" :class="{ 'text-(color:--liwan-whatsapp)': data.channel.kind === 'whatsapp' }" aria-hidden="true" />
                 <span class="truncate max-md:hidden">{{ data.channel.name }}</span>
-                <span v-if="data.contact.phone" class="flex min-w-0 items-center gap-1 max-md:hidden">· <bdi dir="ltr" class="truncate">{{ data.contact.phone }}</bdi></span>
+                <span v-if="data.contact.phone" class="flex min-w-0 items-center gap-1 max-md:hidden">· <bdi dir="ltr" class="truncate tabular-nums">{{ data.contact.phone }}</bdi></span>
               </p>
             </div>
             <div class="flex min-w-0 items-center gap-1 overflow-hidden md:contents">
@@ -189,7 +194,7 @@ function updateRoute(next: InboxListRoute, options?: { replace: boolean }) {
             :description="hasConversations ? t('inbox.selectDescription') : whatsApp ? t('inbox.list.emptyDescription') : t('inbox.list.emptyDescriptionAnyChannel')"
           >
             <template v-if="canShowUnassigned" #action>
-              <UButton color="neutral" variant="soft" icon="i-lucide-user-x" :label="t('inbox.showUnassigned')" data-testid="inbox-show-unassigned" @click="updateRoute({ ...routeState, assignee: 'unassigned', offset: 0 })" />
+              <UButton color="neutral" variant="soft" icon="i-lucide-user-x" :disabled="!hydrated" :label="t('inbox.showUnassigned')" data-testid="inbox-show-unassigned" @click="updateRoute({ ...routeState, assignee: 'unassigned', offset: 0 })" />
             </template>
           </EmptyState>
         </div>
@@ -197,7 +202,7 @@ function updateRoute(next: InboxListRoute, options?: { replace: boolean }) {
       <template #info>
         <header class="flex flex-wrap items-center gap-2 border-b-[1.5px] border-default bg-default px-[18px] py-3">
           <UTooltip :text="t('app.back')">
-            <UButton color="neutral" variant="ghost" square :to="threadTo" :aria-label="t('app.back')">
+            <UButton color="neutral" variant="ghost" square :to="panelBackTo" :aria-label="t('app.back')">
               <UIcon name="i-lucide-x" class="size-5" aria-hidden="true" />
             </UButton>
           </UTooltip>

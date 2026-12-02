@@ -33,12 +33,13 @@ function downloadCsv() {
 <template>
   <SharedListPage v-bind="page">
     <template v-if="canRead" #kpis>
-      <SharedKpiStrip v-if="hydrated" :tiles="kpis.tiles.value" :loading="kpis.loading.value" :label="t('crm.opportunities.kpi.label')" data-testid="crm-opportunity-kpi-strip" />
+      <SharedKpiStrip v-if="hydrated && kpisShown" :tiles="kpis.tiles.value" :loading="kpis.loading.value" :label="t('crm.opportunities.kpi.label')" data-testid="crm-opportunity-kpi-strip" />
     </template>
     <template #actions>
-      <UButton v-if="canViewAudit" variant="ghost" icon="i-lucide-history" :to="CRM_AUDIT_PATH" data-testid="crm-audit-link">{{ t('crm.opportunities.list.auditLink') }}</UButton>
+      <UButton v-if="canViewAudit" color="neutral" variant="ghost" icon="i-lucide-history" :to="CRM_AUDIT_PATH" data-testid="crm-audit-link">{{ t('crm.opportunities.list.auditLink') }}</UButton>
       <UButton
         v-if="canExport"
+        color="neutral"
         variant="outline"
         icon="i-lucide-download"
         :loading="exportCsv.isPending.value"

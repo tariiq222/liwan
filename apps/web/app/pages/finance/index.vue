@@ -9,6 +9,7 @@ import { useFinanceSetup } from '@/composables/finance/useFinanceSetup'
 
 const { t, n } = useI18n()
 const { can } = useAccess()
+const hydrated = useHydrated()
 
 // Every tile is a server total: list requests that ask for one row (their `total`) and the aged-balance report. A tile behind a
 // capability the viewer lacks is left out instead of showing a dash.
@@ -37,7 +38,7 @@ const progress = computed(() => setup.data.value ? financeSetupProgress(setup.da
 <template>
   <SharedListPage :title="t('finance.overview.title')" kpi-toggle>
     <div class="liwan-page-stack">
-      <SharedKpiStrip :tiles="tiles" :loading="loadingTiles" :label="t('finance.kpi.label')" data-testid="finance-kpi-strip" />
+      <SharedKpiStrip v-if="hydrated && kpisShown" :tiles="tiles" :loading="loadingTiles" :label="t('finance.kpi.label')" data-testid="finance-kpi-strip" />
       <div class="liwan-card-grid">
         <SharedRecordSection
           v-if="canSetup"

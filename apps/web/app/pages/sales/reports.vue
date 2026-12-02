@@ -13,11 +13,12 @@ import { salesReportTiles } from '@/utils/salesReports'
 const { t, n, locale } = useI18n()
 const toast = useToast()
 const { can } = useAccess()
+const { shown: kpisShown } = useKpiVisibility()
 const { hydrated, filterQuery, update } = useRouteListFilters({ fallbackPath: () => SALES_REPORTS_PATH, safeReturnTo: value => safeListReturnTo(SALES_REPORTS_PATH, value), history: 'push' })
 
 const allowed = computed(() => can('sales.reports.read') && can('sales.read'))
 const state = computed(() => parseSalesReportQuery(filterQuery.value))
-const summary = useSalesReportSummary(state, allowed)
+const summary = useSalesReportSummary(state, computed(() => allowed.value && kpisShown.value))
 const breakdown = useSalesReportBreakdown(state, allowed)
 const tiles = computed(() => (summary.data.value ? salesReportTiles(summary.data.value, t, locale.value) : []))
 useLastPageClamp({ page: () => listPageNumber(state.value.page), total: () => breakdown.data.value?.total, pageSize: SALES_REPORT_PAGE_SIZE })
@@ -34,6 +35,7 @@ const clearAll = () => update(Object.fromEntries(SALES_REPORT_KEYS.filter(key =>
     <SharedPageHeader :title="t('sales.reports.title')" :description="t('sales.reports.description')" kpi-toggle>
       <template v-if="allowed" #actions>
         <UButton
+          color="neutral"
           variant="outline"
           icon="i-lucide-download"
           :loading="exportCsv.isPending.value"
@@ -45,8 +47,8 @@ const clearAll = () => update(Object.fromEntries(SALES_REPORT_KEYS.filter(key =>
     </SharedPageHeader>
     <SharedForbiddenState v-if="!allowed" />
     <template v-else>
-      <SharedPageState v-if="summary.error.value && !summary.data.value" :error="summary.error.value" @retry="summary.refetch()" />
-      <SharedKpiStrip v-else :tiles="tiles" :loading="summary.isPending.value" :label="t('sales.reports.title')" data-testid="sales-report-tiles" />
+      <SharedPageState v-if="kpisShown && summary.error.value && !summary.data.value" :error="summary.error.value" @retry="summary.refetch()" />
+      <SharedKpiStrip v-else-if="hydrated && kpisShown" :tiles="tiles" :loading="summary.isPending.value" :label="t('sales.reports.title')" data-testid="sales-report-tiles" />
       <SalesReportBreakdown :state="state" :report="breakdown.data.value" :loading="breakdown.isPending.value" :error="breakdown.error.value" :disabled="!hydrated" @update:query="update" @retry="breakdown.refetch()">
         <template #filters>
           <SalesReportFilters :state="state" :disabled="!hydrated" @update:query="update" @clear="clearAll" />

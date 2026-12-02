@@ -28,11 +28,11 @@ const asks = computed(() => props.payment.mode !== 'off')
       <SharedPropertyRow :label="t('sales.payment.status')">
         <SharedStatusBadge :tone="TONE[props.payment.status]" :label="t(`sales.payment.statuses.${props.payment.status}`)" size="sm" data-testid="sales-payment-status" />
       </SharedPropertyRow>
-      <SharedPropertyRow :label="t('sales.payment.required')"><bdi dir="ltr">{{ money(props.payment.amount_required) }}</bdi></SharedPropertyRow>
+      <SharedPropertyRow :label="t('sales.payment.required')"><bdi dir="ltr" class="tabular-nums">{{ money(props.payment.amount_required) }}</bdi></SharedPropertyRow>
     </template>
-    <SharedPropertyRow v-if="asks || props.payment.amount_received > 0" :label="t('sales.payment.received')" data-testid="sales-payment-received"><bdi dir="ltr">{{ money(props.payment.amount_received) }}</bdi></SharedPropertyRow>
-    <SharedPropertyRow v-if="asks && props.payment.amount_due > 0" :label="t('sales.payment.due')" data-testid="sales-payment-due"><bdi dir="ltr">{{ money(props.payment.amount_due) }}</bdi></SharedPropertyRow>
-    <SharedPropertyRow v-if="props.payment.amount_to_refund > 0" :label="t('sales.payment.refund')" data-testid="sales-payment-refund"><bdi dir="ltr">{{ money(props.payment.amount_to_refund) }}</bdi></SharedPropertyRow>
+    <SharedPropertyRow v-if="asks || props.payment.amount_received > 0" :label="t('sales.payment.received')" data-testid="sales-payment-received"><bdi dir="ltr" class="tabular-nums">{{ money(props.payment.amount_received) }}</bdi></SharedPropertyRow>
+    <SharedPropertyRow v-if="asks && props.payment.amount_due > 0" :label="t('sales.payment.due')" data-testid="sales-payment-due"><bdi dir="ltr" class="tabular-nums">{{ money(props.payment.amount_due) }}</bdi></SharedPropertyRow>
+    <SharedPropertyRow v-if="props.payment.amount_to_refund > 0" :label="t('sales.payment.refund')" data-testid="sales-payment-refund"><bdi dir="ltr" class="tabular-nums">{{ money(props.payment.amount_to_refund) }}</bdi></SharedPropertyRow>
     <SharedPropertyRow v-if="asks && props.payment.link !== 'none'" :label="t('sales.payment.link')" :value="t(`sales.payment.links.${props.payment.link}`)" data-testid="sales-payment-link" />
   </SharedPropertiesPanel>
 </template>

@@ -82,17 +82,19 @@ function clearFilters() {
 
 <template>
   <SharedListPage :title="t(`financeReports.reports.${config.key}.title`)" :tags="tags" kpi-toggle>
+    <template v-if="allowed && loaded" #actions>
+      <div class="flex flex-wrap items-center gap-2 print:hidden" data-testid="finance-report-actions">
+        <UButton type="button" color="neutral" variant="outline" size="sm" icon="i-lucide-download" :disabled="!hydrated" data-testid="finance-report-export-csv" @click="exportCsv">{{ t('financeReports.export.csv') }}</UButton>
+        <UButton type="button" color="neutral" variant="outline" size="sm" icon="i-lucide-printer" :disabled="!hydrated" data-testid="finance-report-print" @click="printReport">{{ t('financeReports.export.print') }}</UButton>
+      </div>
+    </template>
     <SharedForbiddenState v-if="!allowed" :description="t('financeReports.forbidden')" />
     <div v-else class="liwan-page-stack">
-      <SharedKpiStrip v-if="kpisShown && (loading || tiles.length)" :tiles="tiles" :loading="loading" :skeleton-count="3" :label="t('financeReports.kpi.label')" data-testid="finance-report-kpis" />
+      <SharedKpiStrip v-if="hydrated && kpisShown && (loading || tiles.length)" :tiles="tiles" :loading="loading" :skeleton-count="3" :label="t('financeReports.kpi.label')" data-testid="finance-report-kpis" />
       <SharedListCard>
         <template #filters>
           <ReportFilters :slug="slug" :filters="filters" :active-count="activeCount" :disabled="!hydrated" @change="update" @clear="clearFilters" />
         </template>
-        <div v-if="loaded" class="flex flex-wrap justify-end gap-2 px-(--liwan-card-pad-dense) pt-(--liwan-card-pad-dense) print:hidden" data-testid="finance-report-actions">
-          <UButton type="button" color="neutral" variant="outline" size="sm" icon="i-lucide-download" :disabled="!hydrated" data-testid="finance-report-export-csv" @click="exportCsv">{{ t('financeReports.export.csv') }}</UButton>
-          <UButton type="button" color="neutral" variant="outline" size="sm" icon="i-lucide-printer" :disabled="!hydrated" data-testid="finance-report-print" @click="printReport">{{ t('financeReports.export.print') }}</UButton>
-        </div>
         <SharedEmptyState icon="i-lucide-file-chart-column" v-if="!ready" class="m-(--liwan-card-pad-dense)" :title="pickPrompt.title" :description="pickPrompt.description" />
         <SharedPageState v-else :loading="loading" :error="query.error.value" :keep-content="!!loaded" @retry="query.refetch">
           <template v-if="loaded">
@@ -102,6 +104,7 @@ function clearFilters() {
               color="neutral"
               variant="subtle"
               icon="i-lucide-info"
+              class="m-(--liwan-card-pad-dense)"
               :title="t('financeReports.managementInformation')"
               data-testid="finance-report-management-information"
             />

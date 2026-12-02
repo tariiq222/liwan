@@ -35,6 +35,8 @@ export interface AppCommand {
   to: string
   /** Checked with its feature and the route's own capability (paletteModel.visibleCommands). */
   capability: string
+  /** Further capabilities that also open the command, matching a route with `match: 'any'`. */
+  anyCapabilities?: string[]
   /** Display-only key hint beside the command; it binds no key. */
   shortcut?: string
 }

@@ -24,6 +24,37 @@ const numbers = (page: Page) => page.getByTestId('sales-order-link')
 const panel = (page: Page) => page.getByRole('dialog')
 const heading = (page: Page) => page.locator('main h1')
 
+async function clickOverflowAction(page: Page, label: string) {
+  const single = page.getByTestId('row-action')
+  const trigger = page.getByTestId('row-actions-menu')
+  await expect(single.or(trigger).first()).toBeVisible()
+  if (await single.count()) {
+    await expect(single).toContainText(label)
+    await single.click()
+    return
+  }
+  await expect(trigger).toBeEnabled()
+  await trigger.click()
+  await page.getByRole('menuitem', { name: label, exact: true }).click()
+}
+
+async function expectOverflowActions(page: Page, present: string[], absent: string[] = []) {
+  const single = page.getByTestId('row-action')
+  const trigger = page.getByTestId('row-actions-menu')
+  await expect(single.or(trigger).first()).toBeVisible()
+  if (await single.count()) {
+    for (const label of present) await expect(single, label).toContainText(label)
+    for (const label of absent) await expect(single, label).not.toContainText(label)
+    return
+  }
+  await expect(trigger).toBeEnabled()
+  await trigger.click()
+  for (const label of present) await expect(page.getByRole('menuitem', { name: label, exact: true }), label).toBeVisible()
+  for (const label of absent) await expect(page.getByRole('menuitem', { name: label, exact: true }), label).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+}
+
 test.beforeEach(async ({ page }) => {
   await login(page)
   const reset = await page.request.post('/api/v1/public/sales/__mock/reset', { data: {} })
@@ -132,51 +163,54 @@ test('the record buttons follow the order actions, and the moves, the cancel con
   await expect(heading(page)).toHaveText('S00004')
   await expect(shown('sales-online')).toBeVisible()
   // Read-only: no write or move; copying it into a new staff quotation is the one action the server keeps.
-  for (const id of ['sales-edit', 'sales-confirm', 'sales-send', 'sales-pdf', 'sales-cancel', 'sales-lock', 'sales-unlock', 'sales-reopen', 'sales-assign-open']) {
+  for (const id of ['sales-edit', 'sales-confirm', 'sales-send', 'sales-reopen', 'sales-invoice-open']) {
     await expect(shown(id), id).toHaveCount(0)
   }
-  await expect(shown('sales-duplicate')).toBeVisible()
+  await expectOverflowActions(page, ['نسخ'], ['تعديل', 'تأكيد الطلب', 'إرسال للعميل', 'تنزيل PDF', 'إلغاء', 'قفل', 'فك القفل', 'إعادة فتح', 'تغيير المندوب'])
 
   await page.goto('/sales/3')
   await expect(heading(page)).toHaveText('S00003')
   await expect(shown('sales-reopen')).toBeVisible()
-  for (const id of ['sales-edit', 'sales-confirm', 'sales-cancel', 'sales-lock']) await expect(shown(id), id).toHaveCount(0)
+  for (const id of ['sales-edit', 'sales-confirm', 'sales-send']) await expect(shown(id), id).toHaveCount(0)
+  await expectOverflowActions(page, ['تنزيل PDF', 'نسخ'], ['تعديل', 'تأكيد الطلب', 'إلغاء', 'قفل'])
 
   await page.goto('/sales/2')
   await expect(heading(page)).toHaveText('S00002')
-  await expect(shown('sales-lock')).toBeVisible()
-  await expect(shown('sales-cancel')).toBeVisible()
-  for (const id of ['sales-edit', 'sales-confirm', 'sales-unlock', 'sales-reopen']) await expect(shown(id), id).toHaveCount(0)
+  for (const id of ['sales-edit', 'sales-confirm', 'sales-send', 'sales-reopen']) await expect(shown(id), id).toHaveCount(0)
+  await expectOverflowActions(page, ['قفل', 'تنزيل PDF', 'نسخ', 'إلغاء'], ['تعديل', 'تأكيد الطلب', 'فك القفل', 'إعادة فتح'])
 
   await page.goto('/sales/1')
   await expect(heading(page)).toHaveText('S00001')
-  for (const id of ['sales-edit', 'sales-send', 'sales-confirm', 'sales-cancel', 'sales-duplicate', 'sales-pdf']) await expect(shown(id), id).toBeVisible()
-  for (const id of ['sales-lock', 'sales-unlock', 'sales-reopen']) await expect(shown(id), id).toHaveCount(0)
+  await expect(shown('sales-send')).toBeVisible()
+  for (const id of ['sales-confirm', 'sales-reopen', 'sales-edit']) await expect(shown(id), id).toHaveCount(0)
+  await expectOverflowActions(page, ['تعديل', 'تأكيد الطلب', 'تنزيل PDF', 'نسخ', 'إلغاء'], ['قفل', 'فك القفل', 'إعادة فتح'])
 
-  await shown('sales-confirm').click()
+  await clickOverflowAction(page, 'تأكيد الطلب')
   await expect(page.locator('main').getByText('مؤكَّد').first()).toBeVisible()
-  await expect(shown('sales-edit')).toHaveCount(0)
-  await shown('sales-lock').click()
-  await expect(shown('sales-unlock')).toBeVisible()
-  await expect(shown('sales-cancel')).toHaveCount(0)
-  await shown('sales-unlock').click()
-  await expect(shown('sales-lock')).toBeVisible()
+  await expectOverflowActions(page, ['قفل', 'إلغاء'], ['تعديل'])
+  await clickOverflowAction(page, 'قفل')
+  await expect(page.locator('main').getByText('مقفل').first()).toBeVisible()
+  await expectOverflowActions(page, ['فك القفل'], ['إلغاء'])
+  await clickOverflowAction(page, 'فك القفل')
+  await expect(page.locator('main').getByText('مقفل')).toHaveCount(0)
+  await expectOverflowActions(page, ['قفل', 'إلغاء'])
 
-  await shown('sales-cancel').click()
+  await clickOverflowAction(page, 'إلغاء')
   await expect(page.getByText('هل تريد إلغاء S00001؟')).toBeVisible()
   await expect(page.getByRole('button', { name: 'إلغاء المستند' })).toBeVisible()
   await page.getByRole('button', { name: 'تراجع' }).click()
   await expect(page.getByText('هل تريد إلغاء S00001؟')).toHaveCount(0)
-  await shown('sales-cancel').click()
+  await clickOverflowAction(page, 'إلغاء')
   await page.getByRole('button', { name: 'إلغاء المستند' }).click()
   await expect(shown('sales-reopen')).toBeVisible()
   await expect(page.locator('main').getByText('ملغى').first()).toBeVisible()
 
   await shown('sales-reopen').click()
-  await expect(shown('sales-edit')).toBeVisible()
+  await expect(shown('sales-send')).toBeVisible()
   await expect(page.locator('main').getByText('مسودة').first()).toBeVisible()
+  await expectOverflowActions(page, ['تعديل'])
 
-  await shown('sales-duplicate').click()
+  await clickOverflowAction(page, 'نسخ')
   await expect(page).toHaveURL(/\/sales\/100/)
   await expect(heading(page)).toHaveText('S00100')
   await expect(page.getByTestId('sales-lines-panel')).toContainText('باقة أساسية')
@@ -184,7 +218,7 @@ test('the record buttons follow the order actions, and the moves, the cancel con
 
 test('editing a draft returns to the record with the change, and a confirmed order cannot be edited', async ({ page }) => {
   await page.goto('/sales/1')
-  await page.getByTestId('sales-edit').click()
+  await clickOverflowAction(page, 'تعديل')
   await expect(page).toHaveURL(/\/sales\/1\/edit/)
   await expect(heading(page)).toHaveText('تعديل عرض السعر')
   await page.getByTestId('sales-terms').fill('شروط معدّلة')
@@ -206,7 +240,8 @@ test('a reader sees no create or edit and is refused /sales/new', async ({ page 
 
   await page.goto('/sales/1')
   await expect(heading(page)).toHaveText('S00001')
-  for (const id of ['sales-edit', 'sales-send', 'sales-confirm', 'sales-cancel', 'sales-duplicate']) await expect(page.getByTestId(id), id).toHaveCount(0)
+  for (const id of ['sales-edit', 'sales-send', 'sales-confirm', 'sales-reopen']) await expect(page.getByTestId(id), id).toHaveCount(0)
+  await expectOverflowActions(page, ['تنزيل PDF'], ['تعديل', 'إرسال للعميل', 'تأكيد الطلب', 'إلغاء', 'نسخ'])
 
   await page.goto('/sales/new')
   await expect(page.locator('main h1')).toHaveText('لا تملك صلاحية فتح هذه الصفحة')
@@ -247,9 +282,10 @@ test('a draft is sent to the customer, shows its answer once the customer answer
   await page.getByTestId('sales-send').click()
   await expect(page.getByTestId('sales-answer-status')).toHaveText('بانتظار العميل')
   await expect(page.locator('main').getByText('مُرسَل').first()).toBeVisible()
-  await expect(page.getByTestId('sales-send')).toHaveText('إعادة الإرسال')
-  await expect(page.getByTestId('sales-edit')).toHaveCount(0)
-  await expect(page.getByTestId('sales-pdf')).toHaveAttribute('href', `/api/v1/sales/orders/${id}/pdf`)
+  await expect(page.getByTestId('sales-confirm')).toBeVisible()
+  await expectOverflowActions(page, ['إعادة الإرسال', 'تنزيل PDF'], ['تعديل'])
+  const [download] = await Promise.all([page.waitForEvent('download'), clickOverflowAction(page, 'تنزيل PDF')])
+  expect(download.url()).toContain(`/api/v1/sales/orders/${id}/pdf`)
 
   // The customer declines at the link; the record shows it after a reload.
   const declined = await page.request.post(`/api/v1/public/sales/quotations/${id}/decline`, { data: { access_token: `tok-${id}`, reason: 'السعر مرتفع' } })
@@ -261,6 +297,7 @@ test('a draft is sent to the customer, shows its answer once the customer answer
   await expect(page.getByTestId('sales-send')).toHaveCount(0)
   await expect(page.getByTestId('sales-send-refused')).toHaveCount(0)
   await expect(page.getByTestId('sales-reopen')).toBeVisible()
+  await expectOverflowActions(page, [], ['إعادة الإرسال', 'إرسال للعميل'])
 })
 
 test('sending a quotation again asks first, because the customer\'s earlier answer is removed; cancelling the question sends nothing', async ({ page }) => {
@@ -269,33 +306,33 @@ test('sending a quotation again asks first, because the customer\'s earlier answ
   const confirmation = page.getByTestId('inline-confirm')
 
   await page.goto('/sales/5')
-  await page.getByTestId('sales-send').click()
+  await clickOverflowAction(page, 'إعادة الإرسال')
   await expect(confirmation).toContainText('هل تريد إعادة إرسال S00005 للعميل؟')
   await expect(confirmation).toContainText('سيصل العميل بريد إلكتروني جديد. إن كان قد ردّ على العرض فسيُحذف ردّه وتوقيعه.')
   await page.getByTestId('inline-confirm-cancel').click()
   await expect(confirmation).toHaveCount(0)
   expect(sends).toEqual([])
 
-  await page.getByTestId('sales-send').click()
+  await clickOverflowAction(page, 'إعادة الإرسال')
   await page.getByTestId('inline-confirm-action').click()
   await expect(confirmation).toHaveCount(0)
   await expect(page.getByTestId('sales-answer-status')).toHaveText('بانتظار العميل')
   expect(sends).toHaveLength(1)
 
   // Only one question is open at a time: asking to cancel replaces the question about sending again.
-  await page.getByTestId('sales-send').click()
-  await page.getByTestId('sales-cancel').click()
+  await clickOverflowAction(page, 'إعادة الإرسال')
+  await clickOverflowAction(page, 'إلغاء')
   await expect(confirmation).toHaveCount(1)
   await expect(confirmation).toContainText('هل تريد إلغاء S00005؟')
 })
 
 test('a sent quotation can be reopened as a draft, an acceptance shows its signer, and an expired one is marked and cannot be confirmed', async ({ page }) => {
   await page.goto('/sales/5')
-  await expect(page.getByTestId('sales-reopen')).toHaveText('إعادة إلى مسودة')
   await expect(page.getByTestId('sales-confirm')).toBeVisible()
-  await expect(page.getByTestId('sales-send')).toHaveText('إعادة الإرسال')
-  await page.getByTestId('sales-reopen').click()
-  await expect(page.getByTestId('sales-edit')).toBeVisible()
+  await expectOverflowActions(page, ['إعادة الإرسال', 'إعادة إلى مسودة'])
+  await clickOverflowAction(page, 'إعادة إلى مسودة')
+  await expect(page.getByTestId('sales-send')).toHaveText('إرسال للعميل')
+  await expectOverflowActions(page, ['تعديل'])
   await expect(page.getByTestId('sales-answer-status')).toHaveCount(0)
 
   const accepted = await page.request.post('/api/v1/public/sales/quotations/6/accept', { data: { access_token: 'tok-6', signed_by: 'منى العتيبي', signature: 'iVBORw0KGgoAAAANSUhEUg', signature_method: 'drawn' } })
@@ -309,6 +346,7 @@ test('a sent quotation can be reopened as a draft, an acceptance shows its signe
   await expect(heading(page)).toHaveText('S00007')
   await expect(page.locator('main').getByText('منتهي الصلاحية').first()).toBeVisible()
   await expect(page.getByTestId('sales-confirm')).toHaveCount(0)
+  await expectOverflowActions(page, [], ['تأكيد الطلب'])
   await page.goto('/sales?state=quotations')
   await expect(page.getByTestId('sales-expired')).toHaveCount(1)
 })
@@ -353,13 +391,15 @@ test('under the refuse setting an answered quotation has no send button, says wh
   await page.goto('/sales/6')
   await expect(page.getByTestId('sales-answer-signature-method')).toContainText('وقّع بكتابة الاسم')
   await expect(page.getByTestId('sales-send')).toHaveCount(0)
+  await expectOverflowActions(page, ['إعادة إلى مسودة'], ['إعادة الإرسال'])
   await expect(page.getByTestId('sales-send-refused')).toContainText('ردّ العميل على هذا العرض. أعد فتحه لإرساله من جديد.')
   const refused = await page.request.post('/api/v1/sales/orders/6/send')
   expect(refused.status()).toBe(409)
   expect(await refused.json()).toMatchObject({ code: 'quotation_answered' })
 
-  await page.getByTestId('sales-reopen').click()
-  await expect(page.getByTestId('sales-edit')).toBeVisible()
+  await clickOverflowAction(page, 'إعادة إلى مسودة')
+  await expect(page.getByTestId('sales-send')).toBeVisible()
+  await expectOverflowActions(page, ['تعديل'])
   await expect(page.getByTestId('sales-send-refused')).toHaveCount(0)
   await page.getByTestId('sales-send').click()
   await expect(page.getByTestId('sales-answer-status')).toHaveText('بانتظار العميل')
@@ -492,8 +532,7 @@ test('money that arrived is recorded as refunded: the form starts at the most th
   await page.goto(`/sales/${id}`)
   await expect(page.getByTestId('sales-payment-held')).toBeVisible()
   await expect(page.getByTestId('sales-refund')).toHaveCount(0)
-  await expect(page.getByTestId('sales-refund-open')).toBeEnabled()
-  await page.getByTestId('sales-refund-open').click()
+  await clickOverflowAction(page, 'تسجيل رد مبلغ')
   await expect(page.getByTestId('sales-refund-hint')).toContainText('لوحة بوابة الدفع')
   await expect(page.getByTestId('sales-refund-amount')).toHaveValue(/^138/)
 
@@ -525,17 +564,17 @@ test('money that arrived is recorded as refunded: the form starts at the most th
 test('the refund action is absent without the refund right and when nothing may go back', async ({ page }) => {
   const id = await paidAndHeld(page)
   await page.goto(`/sales/${id}`)
-  await expect(page.getByTestId('sales-refund-open')).toBeVisible()
+  await expectOverflowActions(page, ['تسجيل رد مبلغ'])
   await useCookie(page, 'mock_caps', 'reader')
   await page.reload()
   await expect(page.getByTestId('sales-payment')).toBeVisible()
-  await expect(page.getByTestId('sales-refund-open')).toHaveCount(0)
+  await expectOverflowActions(page, [], ['تسجيل رد مبلغ'])
   expect((await page.request.post(`/api/v1/sales/orders/${id}/refunds`, { data: { amount: 1, reference: 'RF-2' } })).status()).toBe(403)
 
   await page.context().clearCookies({ name: 'mock_caps' })
   expect((await page.request.post(`/api/v1/sales/orders/${id}/refunds`, { data: { amount: 138, reference: 'RF-ALL' } })).ok()).toBe(true)
   await page.reload()
-  await expect(page.getByTestId('sales-refund-open')).toHaveCount(0)
+  await expectOverflowActions(page, [], ['تسجيل رد مبلغ'])
   // Everything went back: the received row stays and reads zero.
   await expect(page.getByTestId('sales-payment-received')).toContainText('0.00')
 })

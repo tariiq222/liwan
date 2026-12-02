@@ -23,6 +23,7 @@ export interface CallChipCallerCard {
   companyName: string | null
   number: string | null
   recentCalls: CallChipRecentCall[]
+  customerTo?: string | null
   saveContactTo: string | null
 }
 
@@ -33,6 +34,7 @@ export interface CallChipState {
   since: number | null
   failure: string | null
   hasExtension: boolean
+  settingsTo?: string | null
   isLeader: boolean
   muted: boolean
   held: boolean
@@ -64,6 +66,7 @@ export interface CallChipLabels {
   failedHint: string
   retry: string
   noExtension: string
+  settingsLink?: string
   callerCard: string
   unknownCaller: string
   loadingCaller: string

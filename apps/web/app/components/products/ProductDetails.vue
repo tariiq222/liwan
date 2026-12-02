@@ -18,10 +18,10 @@ const money = (amount: number) => formatCurrency(amount, props.product.price.cur
     <SharedPropertyRow :label="t('products.record.scope')" :value="product.company?.name ?? t('products.sharedByAllBranches')" />
   </SharedPropertiesPanel>
   <SharedPropertiesPanel :title="t('products.record.price')">
-    <SharedPropertyRow :label="t('products.columns.listPrice')"><bdi dir="ltr" data-testid="product-list-price">{{ money(product.price.unit_price) }}</bdi></SharedPropertyRow>
-    <SharedPropertyRow :label="t('products.record.untaxed')"><bdi dir="ltr">{{ money(product.price.amount_untaxed) }}</bdi></SharedPropertyRow>
-    <SharedPropertyRow :label="t('products.record.tax')"><bdi dir="ltr">{{ money(product.price.amount_tax) }}</bdi></SharedPropertyRow>
-    <SharedPropertyRow :label="t('products.columns.total')"><bdi dir="ltr" data-testid="product-total">{{ money(product.price.amount_total) }}</bdi></SharedPropertyRow>
+    <SharedPropertyRow :label="t('products.columns.listPrice')"><bdi dir="ltr" class="tabular-nums" data-testid="product-list-price">{{ money(product.price.unit_price) }}</bdi></SharedPropertyRow>
+    <SharedPropertyRow :label="t('products.record.untaxed')"><bdi dir="ltr" class="tabular-nums">{{ money(product.price.amount_untaxed) }}</bdi></SharedPropertyRow>
+    <SharedPropertyRow :label="t('products.record.tax')"><bdi dir="ltr" class="tabular-nums">{{ money(product.price.amount_tax) }}</bdi></SharedPropertyRow>
+    <SharedPropertyRow :label="t('products.columns.total')"><bdi dir="ltr" class="tabular-nums" data-testid="product-total">{{ money(product.price.amount_total) }}</bdi></SharedPropertyRow>
     <SharedPropertyRow :label="t('products.record.currency')" :value="product.price.currency.name" />
     <SharedPropertyRow v-if="product.taxes" :label="t('products.record.taxes')">
       <ul v-if="product.taxes.length" class="flex flex-col gap-0.5" data-testid="product-taxes">

@@ -9,7 +9,7 @@ const meta = {
   component: HelpdeskTicketTable,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/components/helpdesk/HelpdeskTicketDirectory.vue:89', 'صفوف الدعم: الرقم والموضوع ومقدّم الطلب والمرحلة والأولوية والمسند إليه واتفاقية الخدمة وتاريخ الفتح، مع صف جوال.'),
+    ...storyContext('apps/web/app/components/helpdesk/HelpdeskTicketDirectory.vue:93', 'صفوف الدعم: الرقم والموضوع ومقدّم الطلب والمرحلة والأولوية والمسند إليه واتفاقية الخدمة وتاريخ الفتح، مع صف جوال.'),
   },
   args: { rows: tickets, loading: false, error: null, recordTo: (ticket: HelpdeskTicketRow) => ({ path: `/helpdesk/${ticket.id}`, query: { returnTo: '/helpdesk' } }) },
 } satisfies Meta<typeof HelpdeskTicketTable>

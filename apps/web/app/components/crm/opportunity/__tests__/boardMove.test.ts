@@ -17,7 +17,7 @@ const stages = [
 const mine = { id: 1, stage: { id: 1 }, contact_name: 'Mine', phone: '+966500000001', user: { id: 3, name: 'Layla' }, needs_manager: false, status: 'pending', next_call_at: null, win_by_order: false }
 const theirs = { ...mine, id: 2, contact_name: 'Theirs', user: { id: 9, name: 'Sara' } }
 
-async function boardHtml(items: unknown[], canMove?: (item: { id: number }) => boolean, hydrated = true) {
+async function boardHtml(items: unknown[], canMove?: (item: { id: number }) => boolean, hydrated = true, createTo?: string) {
   const Board = loadShared(resolve(import.meta.dirname, '../CrmOpportunityBoard.vue'), {
     hydrated,
     modules: {
@@ -30,8 +30,18 @@ async function boardHtml(items: unknown[], canMove?: (item: { id: number }) => b
     },
     globals: { useMe: () => ({ me: Vue.ref({ tz: 'UTC' }) }), nextTick: Vue.nextTick },
   })
-  const app = Vue.createSSRApp({ render: () => Vue.h(Board, { stages, items, to: () => '/x', now: 0, canMove }) })
-  for (const [name, component] of Object.entries(DEFAULT_STUBS)) app.component(name, component)
+  const Link = Vue.defineComponent({
+    inheritAttrs: false,
+    setup: (_, { attrs, slots }) => () => Vue.h('a', {
+      ...attrs,
+      href: typeof attrs.to === 'string' ? attrs.to : JSON.stringify(attrs.to),
+    }, slots.default?.()),
+  })
+  const app = Vue.createSSRApp({ render: () => Vue.h(Board, { stages, items, to: () => '/x', now: 0, canMove, createTo, createLabel: 'Deal' }) })
+  for (const [name, component] of Object.entries(DEFAULT_STUBS)) {
+    if (name !== 'NuxtLink') app.component(name, component)
+  }
+  app.component('NuxtLink', Link)
   app.component('SharedStatusBadge', Passthrough)
   app.component('UAvatar', Passthrough)
   return renderToString(app)
@@ -69,4 +79,10 @@ it('takes drops on every stage column, delays a touch drag, and renders the lost
 it('closes the sold column to drops while an order wins the sale', async () => {
   const html = await boardHtml([{ ...mine, win_by_order: true }], () => true)
   expect(html).toContain('data-group="{&quot;name&quot;:&quot;crm-opportunities&quot;,&quot;put&quot;:false}"')
+})
+
+it('passes stage_id on open stage add tiles and omits the add tile on the won column', async () => {
+  const html = await boardHtml([mine], () => true, true, '/crm/opportunities/new')
+  expect(html.match(/data-testid="crm-board-add"/g)).toHaveLength(1)
+  expect(html).toContain('&quot;stage_id&quot;:&quot;1&quot;')
 })

@@ -33,6 +33,17 @@ async function useCookie(page: Page, name: string, value: string) {
   await page.context().addCookies([{ name, value, url: new URL(page.url()).origin }])
 }
 
+async function expectCancelAction(page: Page, present: boolean) {
+  const trigger = page.getByTestId('row-actions-menu')
+  await expect(trigger).toBeEnabled()
+  await trigger.click()
+  const item = page.getByRole('menuitem', { name: 'إلغاء', exact: true })
+  if (present) await expect(item).toBeVisible()
+  else await expect(item).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+}
+
 test.beforeEach(async ({ page }) => {
   await login(page)
   expect((await page.request.post('/api/v1/public/sales/__mock/reset', { data: {} })).ok()).toBe(true)
@@ -162,7 +173,7 @@ test('posting and paying in finance changes what the order says it invoiced and 
   await expect(page.getByTestId('sales-invoicing-paid')).toHaveText(money(100))
   await expect(page.getByTestId('sales-invoice-state')).toHaveText('مُصدرة')
   // A posted invoice keeps the order from being cancelled here: the invoice is credited in finance first.
-  await expect(page.getByTestId('sales-cancel')).toHaveCount(0)
+  await expectCancelAction(page, false)
   await expect(page.getByTestId('sales-cancel-blocked')).toContainText('إشعارًا دائنًا')
   const cancelled = await page.request.post(`/api/v1/sales/orders/${id}/cancel`)
   expect(cancelled.status()).toBe(403)
@@ -188,11 +199,11 @@ test('a draft invoice keeps a caller who cannot manage invoices from cancelling,
   const id = await confirmedOrder(page)
   expect((await page.request.post(`/api/v1/sales/orders/${id}/invoices`, { data: { method: 'percent', percent: 50 } })).ok()).toBe(true)
   await page.goto(`/sales/${id}`)
-  await expect(page.getByTestId('sales-cancel')).toBeVisible()
+  await expectCancelAction(page, true)
   await expect(page.getByTestId('sales-cancel-blocked')).toHaveCount(0)
   await useCookie(page, 'mock_finance', 'retained')
   await page.goto(`/sales/${id}`)
-  await expect(page.getByTestId('sales-cancel')).toHaveCount(0)
+  await expectCancelAction(page, false)
   await expect(page.getByTestId('sales-cancel-blocked')).toContainText('فاتورة مسودة')
   expect((await page.request.post(`/api/v1/sales/orders/${id}/cancel`)).status()).toBe(403)
 })
@@ -202,7 +213,8 @@ test('cancelling an order cancels its draft invoices', async ({ page }) => {
   const id = await confirmedOrder(page)
   expect((await page.request.post(`/api/v1/sales/orders/${id}/invoices`, { data: { method: 'percent', percent: 50 } })).ok()).toBe(true)
   await page.goto(`/sales/${id}`)
-  await page.getByTestId('sales-cancel').click()
+  await page.getByTestId('row-actions-menu').click()
+  await page.getByRole('menuitem', { name: 'إلغاء', exact: true }).click()
   await page.getByRole('button', { name: 'إلغاء المستند' }).click()
   await expect(page.getByTestId('sales-invoice-state')).toHaveText('ملغاة')
   expect((await order(page, id)).invoicing).toMatchObject({ status: 'none', amount_drafted: 0, amount_to_invoice: 0 })

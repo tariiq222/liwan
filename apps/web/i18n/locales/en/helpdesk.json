@@ -35,7 +35,8 @@
       "anyPriority": "Every priority",
       "anyAssignee": "Everyone",
       "mine": "Assigned to me",
-      "unassigned": "Unassigned"
+      "unassigned": "Unassigned",
+      "overdue": "Overdue"
     },
     "columns": {
       "subject": "Subject",
@@ -60,6 +61,11 @@
       "overdue": "Overdue"
     },
     "form": {
+      "section": "Ticket details",
+      "errorSummary": "Fix these before saving",
+      "noTeamsTitle": "No support teams yet",
+      "noTeamsBody": "Create at least one support team in Support Desk settings before opening tickets.",
+      "manageTeams": "Open Support Desk settings",
       "subject": "Subject",
       "description": "What is the request",
       "subjectRequired": "Write a clear subject.",
@@ -79,6 +85,7 @@
     },
     "record": {
       "loading": "Support ticket",
+      "notFound": "This ticket does not exist or you cannot view it.",
       "details": "Details",
       "requester": "Requester",
       "assignee": "Assignee",
@@ -96,12 +103,14 @@
       "take": "Assign to me",
       "release": "Unassign",
       "close": "Close the ticket",
+      "closeConfirm": "Close this ticket?",
       "reopen": "Reopen",
       "failed": "The action could not be completed.",
       "portal": "Customer page",
       "portalHint": "A link that shows the ticket to the customer, who can reply and close it without an account. Share it only with them.",
       "copy": "Copy",
       "copied": "Link copied.",
+      "copyFailed": "Could not copy the link. Copy it manually from the field.",
       "assignTo": "Assign the ticket to",
       "assign": "Assign"
     },

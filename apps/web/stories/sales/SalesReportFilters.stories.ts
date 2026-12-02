@@ -6,7 +6,7 @@ import { defaultReportState, pickedReportState } from './salesReportFixtures'
 const meta = {
   title: 'Sales/SalesReportFilters',
   component: SalesReportFilters,
-  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/sales/reports.vue:52', 'مرشحات تقرير المبيعات: المرحلة والمدى والمصدر، ومن اختير من صف المجموعات.') },
+  parameters: { layout: 'padded', ...storyContext('apps/web/app/pages/sales/reports.vue:54', 'مرشحات تقرير المبيعات: المرحلة والمدى والمصدر، ومن اختير من صف المجموعات.') },
   args: { state: defaultReportState },
 } satisfies Meta<typeof SalesReportFilters>
 export default meta

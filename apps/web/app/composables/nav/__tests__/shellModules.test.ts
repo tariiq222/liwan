@@ -99,7 +99,7 @@ describe('contextual module links', () => {
     expect(links.find(link => link.id === 'settings-inbox')?.capability).toBe('inbox.templates.manage')
     // The palette, search and rail read `useNav`: the same alternative capability must admit the card there, and the
     // card's target is its page anchor, not the administrator-only channels directory.
-    expect(useNav(templatesManager).map(item => item.to)).toContain('/settings/apps/inbox#channels')
+    expect(useNav(templatesManager).map(item => item.to)).toContain('/settings/apps/inbox?tab=channels#channels')
     expect(visibleShellModules(templatesManager).map(module => module.id)).toContain('settings')
   })
 

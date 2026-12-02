@@ -9,6 +9,9 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const { can } = useAccess()
+const hydrated = useHydrated()
+const { shown: kpisShown } = useKpiVisibility()
+
 const period = computed(() => {
   const value = route.query.period
   return typeof value === 'string' && ['7', '30', '90', '365'].includes(value) ? value : '30'
@@ -16,6 +19,11 @@ const period = computed(() => {
 const report = useHelpdeskReport(period)
 const data = computed(() => report.data.value ?? null)
 const periodItems = computed(() => (data.value?.periods ?? []).map(row => ({ value: row.value, label: t(`helpdesk.reports.period.${row.value}`) })))
+
+const agentRows = computed(() => (data.value?.agents ?? []).map((row, index) => ({
+  ...row,
+  _key: `${index}-${row.name}`,
+})))
 
 const kpis = computed<KpiTile[]>(() => {
   const kpisValue = data.value?.kpis
@@ -54,24 +62,33 @@ function setPeriod(value: string) {
 </script>
 
 <template>
-  <SharedPageContainer width="list">
-    <SharedPageHeader :title="t('helpdesk.reports.title')" :description="t('helpdesk.reports.subtitle')">
+  <SharedPageContainer>
+    <SharedPageHeader :title="t('helpdesk.reports.title')" :description="t('helpdesk.reports.subtitle')" kpi-toggle>
       <template #actions>
-        <USelect :model-value="period" :items="periodItems" :aria-label="t('helpdesk.reports.periodLabel')" data-testid="helpdesk-report-period" @update:model-value="value => setPeriod(String(value))" />
+        <USelect
+          :model-value="period"
+          :items="periodItems"
+          :aria-label="t('helpdesk.reports.periodLabel')"
+          :disabled="!hydrated"
+          data-testid="helpdesk-report-period"
+          @update:model-value="value => setPeriod(String(value))"
+        />
       </template>
     </SharedPageHeader>
     <SharedForbiddenState v-if="!can('helpdesk.reports.read')" :description="t('errors.forbidden')" />
     <template v-else>
       <SharedPageState :loading="report.isLoading.value" :error="report.error.value" :empty="!data" @retry="report.refetch">
         <template v-if="data">
-          <SharedKpiStrip :tiles="kpis" />
-          <div class="mt-4 grid gap-4 lg:grid-cols-2">
-            <SharedListCard :title="t('helpdesk.reports.agents')" data-testid="helpdesk-report-agents">
-              <SharedEmptyState v-if="!data.agents.length" :title="t('helpdesk.reports.empty')" />
+          <SharedKpiStrip v-if="hydrated && kpisShown" :tiles="kpis" :label="t('helpdesk.reports.title')" />
+          <div class="liwan-card-grid mt-4">
+            <SharedRecordSection variant="list" :title="t('helpdesk.reports.agents')" data-testid="helpdesk-report-agents">
+              <div v-if="!agentRows.length" class="p-(--liwan-card-pad)">
+                <SharedEmptyState :title="t('helpdesk.reports.empty')" />
+              </div>
               <SharedDataTable
                 v-else
                 bare
-                :rows="data.agents"
+                :rows="agentRows"
                 :columns="[
                   { id: 'name', header: t('helpdesk.reports.agent'), accessorKey: 'name' },
                   { id: 'open', header: t('helpdesk.reports.openShort'), accessorKey: 'open' },
@@ -79,26 +96,29 @@ function setPeriod(value: string) {
                   { id: 'overdue', header: t('helpdesk.reports.overdueShort'), accessorKey: 'overdue' },
                   { id: 'first', header: t('helpdesk.reports.firstResponseShort'), accessorKey: 'first_response_hours' },
                 ]"
-                row-key="name"
+                row-key="_key"
                 :caption="t('helpdesk.reports.agents')"
               >
                 <template #name-cell="{ row }">{{ row.original.name || t('helpdesk.unassigned') }}</template>
+                <template #open-cell="{ row }"><span class="tabular-nums">{{ row.original.open }}</span></template>
+                <template #closed-cell="{ row }"><span class="tabular-nums">{{ row.original.closed }}</span></template>
+                <template #overdue-cell="{ row }"><span class="tabular-nums">{{ row.original.overdue }}</span></template>
                 <template #first-cell="{ row }">
                   <!-- The cell holds a translated Arabic phrase («{count} ساعة»), so its direction is the text's own;
                        dir="ltr" on the whole phrase flipped the number and the word against each other. -->
-                  <bdi dir="auto">{{ row.original.first_response_hours === null ? '—' : t('helpdesk.reports.hours', { count: row.original.first_response_hours }) }}</bdi>
+                  <bdi dir="auto" class="tabular-nums">{{ row.original.first_response_hours === null ? '—' : t('helpdesk.reports.hours', { count: row.original.first_response_hours }) }}</bdi>
                 </template>
               </SharedDataTable>
-            </SharedListCard>
-            <SharedListCard :title="t('helpdesk.reports.byStage')" data-testid="helpdesk-report-stages">
+            </SharedRecordSection>
+            <SharedRecordSection variant="panel" :title="t('helpdesk.reports.byStage')" data-testid="helpdesk-report-stages">
               <SharedEmptyState v-if="!data.stages.length" :title="t('helpdesk.reports.empty')" />
               <ul v-else class="flex flex-col gap-2">
                 <li v-for="stage in data.stages" :key="stage.name" class="flex items-center justify-between gap-3">
                   <span class="min-w-0 truncate text-sm text-highlighted">{{ stage.name }}</span>
-                  <span class="shrink-0 text-sm text-muted"><bdi dir="ltr">{{ stage.count }}</bdi></span>
+                  <span class="shrink-0 text-sm text-muted tabular-nums"><bdi dir="ltr">{{ stage.count }}</bdi></span>
                 </li>
               </ul>
-            </SharedListCard>
+            </SharedRecordSection>
           </div>
         </template>
       </SharedPageState>

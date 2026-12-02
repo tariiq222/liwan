@@ -36,12 +36,12 @@ test('an unconfirmed send is explained and only the explicit retry sends it agai
   await page.getByTestId('inbox-conversation-1').click()
   await expect(page).toHaveURL(/\/inbox\/1/)
   await expect(page.getByTestId('inbox-thread-scroller')).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByText('لم تؤكد Meta إرسال الرسالة', { exact: false })).toBeVisible()
+  await expect(page.getByText('لم تؤكد ميتا إرسال الرسالة', { exact: false })).toBeVisible()
   // Nothing was retried on load.
   expect(retries).toHaveLength(0)
 
   await page.getByRole('button', { name: 'إعادة المحاولة' }).click()
   await expect.poll(() => retries.length).toBe(1)
   // The retried message leaves the failed state instead of the notice staying after a no-op retry.
-  await expect(page.getByText('لم تؤكد Meta إرسال الرسالة', { exact: false })).toHaveCount(0)
+  await expect(page.getByText('لم تؤكد ميتا إرسال الرسالة', { exact: false })).toHaveCount(0)
 })

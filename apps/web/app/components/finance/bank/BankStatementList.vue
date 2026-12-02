@@ -23,7 +23,7 @@ const { hydrated, filterQuery, update } = useRouteListFilters({
 const filters = computed(() => bankFiltersFromQuery(filterQuery.value))
 const activeCount = computed(() => bankActiveFilterCount(filters.value))
 const route = useRoute()
-const importTo = computed(() => can('finance.bank.manage') && !props.background ? { path: `${BANK_STATEMENTS_PATH}/new`, query: { kind: 'import', returnTo: route.fullPath } } : undefined)
+const createTo = computed(() => can('finance.bank.manage') && !props.background ? { path: `${BANK_STATEMENTS_PATH}/new`, query: { returnTo: route.fullPath } } : undefined)
 const query = useFinanceBankStatements(() => bankListParams(filters.value), allowed)
 const journals = useFinanceBankJournals(allowed)
 const items = computed(() => query.data.value?.items ?? [])
@@ -65,9 +65,6 @@ const dash = computed(() => t('app.notAvailable'))
 <template>
   <SharedForbiddenState v-if="!allowed" :description="t('financeBank.forbidden')" />
   <div v-else class="liwan-page-stack">
-    <div v-if="importTo" class="flex justify-end">
-      <UButton color="neutral" variant="outline" icon="i-lucide-file-up" :to="importTo" :label="t('financeBank.import.link')" data-testid="finance-bank-import-link" />
-    </div>
     <SharedListCard>
       <template #filters>
         <SharedFilterBar embedded class="w-full" :active-count="activeCount" :default-open="activeCount > 0" :disabled="!hydrated" @clear="clearFilters">
@@ -83,7 +80,14 @@ const dash = computed(() => t('app.notAvailable'))
         </SharedFilterBar>
       </template>
       <SharedPageState :error="query.error.value" :keep-content="items.length > 0" @retry="query.refetch">
-        <SharedEmptyState :icon="activeCount ? 'i-lucide-filter-x' : 'i-lucide-landmark'" v-if="showEmpty" class="m-(--liwan-card-pad-dense)" :title="t(activeCount ? 'app.noResults' : 'financeBank.empty')" />
+        <SharedEmptyState :icon="activeCount ? 'i-lucide-filter-x' : 'i-lucide-landmark'" v-if="showEmpty" class="m-(--liwan-card-pad-dense)" :title="t(activeCount ? 'app.noResults' : 'financeBank.empty')">
+          <template v-if="activeCount" #action>
+            <UButton color="neutral" variant="outline" size="sm" :disabled="!hydrated" :label="t('financeBank.filters.clear')" @click="clearFilters" />
+          </template>
+          <template v-else-if="createTo" #action>
+            <UButton :to="createTo" icon="i-lucide-plus" :disabled="!hydrated" :label="t('financeBank.new')" />
+          </template>
+        </SharedEmptyState>
         <div v-else class="min-w-0 [&_table]:w-full [&_table]:min-w-[max(100%,900px)]">
           <SharedDataTable bare :rows="items" :columns="columns" row-key="id" :row-to="recordTo" :loading="query.isPending.value" :caption="t('financeBank.title')">
             <template #record_number-cell="{ row }"><SharedRecordNumber :value="row.original.id" /></template>

@@ -2371,6 +2371,8 @@
       "hidden": "This conversation is linked to an opportunity you cannot view.",
       "link": "Link an opportunity",
       "unlink": "Unlink the opportunity",
+      "unlinkConfirmTitle": "Unlink this opportunity?",
+      "unlinkConfirmDescription": "The conversation and the opportunity will both stay, without a link between them.",
       "confirm": "Link the chosen opportunity",
       "search": "Search by opportunity name or phone",
       "listLabel": "Open opportunities",

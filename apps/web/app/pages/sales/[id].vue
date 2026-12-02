@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { SalesOrder, SalesOrderInvoice } from '@liwan/contracts'
+import type { RowAction } from '@liwan/ui/app/components/shared/data/RowActions.vue'
 import type { PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
 import { STATUS_COLOR } from '@liwan/ui/app/utils/statusTone'
 import { owningListBack, recordChildTo } from '@/utils/recordListOrigin'
@@ -107,15 +108,60 @@ const moveButtons = computed(() => {
   if (!actions) return []
   // A draft is sent first; once it is sent, or cannot be, confirming is the main step.
   const sendFirst = actions.send && order.value?.state === 'draft'
-  const buttons: { name: SalesTransition; label: string; icon: string; primary?: boolean }[] = [
+  const buttons: { name: SalesTransition; label: string; icon: `i-lucide-${string}`; primary?: boolean }[] = [
     { name: 'send', label: order.value?.state === 'draft' ? 'send' : 'sendAgain', icon: 'i-lucide-send', primary: sendFirst },
     { name: 'confirm', label: 'confirm', icon: 'i-lucide-check', primary: !sendFirst },
-    // A sent quotation goes back to a draft; a cancelled document is reopened.
-    { name: 'reopen', label: order.value?.state === 'sent' ? 'backToDraft' : 'reopen', icon: 'i-lucide-rotate-ccw' },
+    // A sent quotation goes back to a draft; a cancelled document is reopened as the main recovery step.
+    { name: 'reopen', label: order.value?.state === 'sent' ? 'backToDraft' : 'reopen', icon: 'i-lucide-rotate-ccw', primary: order.value?.state === 'cancelled' },
     { name: 'lock', label: 'lock', icon: 'i-lucide-lock' },
     { name: 'unlock', label: 'unlock', icon: 'i-lucide-lock-open' },
   ]
   return buttons.filter(button => actions[button.name])
+})
+const editTo = computed(() => recordChildTo(`/sales/${id.value}/edit`, route.query, sourcePaths.value, route.hash))
+const primaryMove = computed(() => moveButtons.value.find(button => button.primary) ?? null)
+const editIsPrimary = computed(() => Boolean(order.value?.actions.edit && !primaryMove.value))
+const invoiceIsPrimary = computed(() => Boolean(canInvoice.value && !primaryMove.value && !editIsPrimary.value))
+
+const secondaryActions = computed<RowAction[]>(() => {
+  const current = order.value
+  if (!current) return []
+  const items: RowAction[] = []
+  if (current.actions.edit && !editIsPrimary.value) {
+    items.push({ label: t('app.edit'), icon: 'i-lucide-pencil', to: editTo.value })
+  }
+  for (const button of moveButtons.value) {
+    if (button.name === primaryMove.value?.name) continue
+    items.push({
+      label: t(`sales.actions.${button.label}`),
+      icon: button.icon,
+      disabled: busy.value,
+      onSelect: () => { void (button.name === 'send' ? send() : move(button.name)) },
+    })
+  }
+  if (current.actions.assign) {
+    items.push({ label: t('sales.actions.assign'), icon: 'i-lucide-user-round-cog', onSelect: () => { assigning.value = !assigning.value } })
+  }
+  if (canInvoice.value && !invoiceIsPrimary.value) {
+    items.push({ label: t('sales.invoicing.open'), icon: 'i-lucide-receipt', onSelect: toggleInvoice })
+  }
+  if (current.payment?.can_refund) {
+    items.push({ label: t('sales.refund.open'), icon: 'i-lucide-hand-coins', onSelect: () => { refunding.value = !refunding.value } })
+  }
+  if (current.source === 'staff') {
+    items.push({
+      label: t('sales.actions.pdf'),
+      icon: 'i-lucide-download',
+      onSelect: () => { window.location.assign(`/api/v1/sales/orders/${current.id}/pdf`) },
+    })
+  }
+  if (current.actions.duplicate) {
+    items.push({ label: t('sales.actions.duplicate'), icon: 'i-lucide-copy', disabled: busy.value, onSelect: () => { void copy() } })
+  }
+  if (current.actions.cancel) {
+    items.push({ label: t('sales.actions.cancel'), icon: 'i-lucide-x', destructive: true, disabled: busy.value, onSelect: () => toggleConfirm('cancel') })
+  }
+  return items
 })
 // The tenant does not let an answered quotation be sent again: the send button is gone, and reopening it is the way on.
 const sendRefused = computed(() => !!order.value?.resend_refused && order.value.actions.reopen)
@@ -143,14 +189,44 @@ const headerTags = computed<PageHeaderTag[]>(() => {
     @retry="query.refetch"
   >
     <template v-if="order" #actions>
-      <UButton v-if="order.actions.edit" color="primary" icon="i-lucide-pencil" :disabled="busy" :to="recordChildTo(`/sales/${id}/edit`, route.query, sourcePaths, route.hash)" :label="t('app.edit')" data-testid="sales-edit" @click="!hydrated && $event.preventDefault()" />
-      <UButton v-for="button in moveButtons" :key="button.name" :color="button.primary ? 'primary' : 'neutral'" :variant="button.primary ? 'solid' : 'outline'" :icon="button.icon" :label="t(`sales.actions.${button.label}`)" :loading="pendingMove(button.name)" :disabled="busy" :data-testid="`sales-${button.name}`" @click="button.name === 'send' ? send() : move(button.name)" />
-      <UButton v-if="order.actions.assign" color="neutral" variant="outline" icon="i-lucide-user-round-cog" :label="t('sales.actions.assign')" :disabled="busy" data-testid="sales-assign-open" @click="assigning = !assigning" />
-      <UButton v-if="canInvoice" color="neutral" variant="outline" icon="i-lucide-receipt" :label="t('sales.invoicing.open')" :disabled="busy" data-testid="sales-invoice-open" @click="toggleInvoice" />
-      <UButton v-if="order.payment?.can_refund" color="neutral" variant="outline" icon="i-lucide-hand-coins" :label="t('sales.refund.open')" :disabled="busy" data-testid="sales-refund-open" @click="refunding = !refunding" />
-      <UButton v-if="order.source === 'staff'" color="neutral" variant="outline" icon="i-lucide-download" :href="`/api/v1/sales/orders/${order.id}/pdf`" external :label="t('sales.actions.pdf')" data-testid="sales-pdf" />
-      <UButton v-if="order.actions.duplicate" color="neutral" variant="outline" icon="i-lucide-copy" :label="t('sales.actions.duplicate')" :loading="duplicating" :disabled="busy" data-testid="sales-duplicate" @click="copy" />
-      <UButton v-if="order.actions.cancel" color="error" variant="outline" icon="i-lucide-x" :label="t('sales.actions.cancel')" :disabled="busy" data-testid="sales-cancel" @click="toggleConfirm('cancel')" />
+      <UButton
+        v-if="primaryMove"
+        color="primary"
+        variant="solid"
+        :icon="primaryMove.icon"
+        :label="t(`sales.actions.${primaryMove.label}`)"
+        :loading="pendingMove(primaryMove.name)"
+        :disabled="busy"
+        :data-testid="`sales-${primaryMove.name}`"
+        @click="primaryMove.name === 'send' ? send() : move(primaryMove.name)"
+      />
+      <UButton
+        v-else-if="editIsPrimary"
+        color="primary"
+        variant="solid"
+        icon="i-lucide-pencil"
+        :disabled="busy"
+        :to="editTo"
+        :label="t('app.edit')"
+        data-testid="sales-edit"
+        @click="!hydrated && $event.preventDefault()"
+      />
+      <UButton
+        v-else-if="invoiceIsPrimary"
+        color="primary"
+        variant="solid"
+        icon="i-lucide-receipt"
+        :label="t('sales.invoicing.open')"
+        :disabled="busy"
+        data-testid="sales-invoice-open"
+        @click="toggleInvoice"
+      />
+      <SharedRowActions
+        v-if="secondaryActions.length"
+        :actions="secondaryActions"
+        :label="t('app.actions')"
+        :disabled="busy"
+      />
     </template>
     <UAlert v-if="order?.source === 'online'" color="info" variant="subtle" icon="i-lucide-globe" :title="t('sales.record.onlineTitle')" :description="t('sales.record.online')" data-testid="sales-online" />
     <UAlert v-if="sendRefused" color="info" variant="subtle" icon="i-lucide-info" :title="t('sales.record.sendRefused')" data-testid="sales-send-refused" />

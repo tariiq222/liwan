@@ -58,7 +58,7 @@ const manifest: AppManifest = {
     { pattern: /^\/settings\/apps\/helpdesk(?:\/|$)/, capability: 'helpdesk.settings.read' },
   ],
   commands: [
-    { id: 'helpdesk.new', labelKey: 'helpdesk.new', icon: 'i-lucide-plus', to: '/helpdesk/new', capability: REQUESTS_CREATE },
+    { id: 'helpdesk.new', labelKey: 'helpdesk.new', icon: 'i-lucide-plus', to: '/helpdesk/new', capability: REQUESTS_CREATE, anyCapabilities: [WRITE] },
   ],
   // The tickets item is not lit on the reports page, which has its own entry.
   isNavActive: (path, target) => (target === '/helpdesk' && /^\/helpdesk\/reports(?:\/|$)/.test(path) ? false : undefined),
