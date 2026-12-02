@@ -42,16 +42,16 @@ test.describe('shifts', () => {
     await expect(row(page, /سارة محمد.*دوام صباحي/)).toBeVisible()
     await expect(row(page, /خالد الشمري.*دوام مسائي/)).toBeVisible()
     await expect(row(page, /منى القحطاني.*بلا نهاية/)).toBeVisible()
-    await expect(page.getByTestId('hr-shifts-count')).toHaveText('3 من 3')
+    await expect(page.getByTestId('hr-shifts-count')).toHaveText('عرض 3 من 3 نتائج')
     await page.goto('/hr/shifts?employee_id=2')
-    await expect(page.getByTestId('hr-shifts-count')).toHaveText('1 من 1')
+    await expect(page.getByTestId('hr-shifts-count')).toHaveText('عرض 1 من نتيجة واحدة')
     await expect(row(page, /خالد الشمري/)).toBeVisible()
     await expect(row(page, /سارة محمد/)).toHaveCount(0)
   })
 
   test('the create panel opens over the list and closing it returns with the filters', async ({ page }) => {
     await createPanelKeepsFilters(page, { list: '/hr/shifts?employee_id=2', create: '/hr/shifts/new?employee_id=2', createTestId: 'hr-shifts-new', panelTitle: 'إسناد وردية', listTitle: 'الورديات' })
-    await expect(page.getByTestId('hr-shifts-count')).toHaveText('1 من 1')
+    await expect(page.getByTestId('hr-shifts-count')).toHaveText('عرض 1 من نتيجة واحدة')
   })
 
   test('the schedules list opens a schedule record by clicking its row and by direct link', async ({ page }) => {
@@ -174,9 +174,9 @@ test.describe('onboarding', () => {
     await open(page, '/hr/onboarding', 'استقبال الموظفين')
     await expect(row(page, /منى القحطاني.*تهيئة الموظفين الجدد.*1 \/ 3.*قيد التنفيذ/)).toBeVisible()
     await expect(row(page, /خالد الشمري.*تهيئة فريق التقنية.*1 \/ 1.*منجزة/)).toBeVisible()
-    await expect(page.getByText('عرض 2 من 2')).toBeVisible()
+    await expect(page.getByText('عرض 2 من نتيجتين')).toBeVisible()
     await page.goto('/hr/onboarding?state=done')
-    await expect(page.getByText('عرض 1 من 1')).toBeVisible()
+    await expect(page.getByText('عرض 1 من نتيجة واحدة')).toBeVisible()
     await expect(row(page, /منى القحطاني/)).toHaveCount(0)
   })
 
@@ -212,9 +212,9 @@ test.describe('offboarding', () => {
     await expect(row(page, /خالد الشمري.*2026-11-30.*استقالة.*غير مكتمل/)).toBeVisible()
     await expect(row(page, /ليلى الدوسري.*انتهاء العقد.*مكتمل/)).toBeVisible()
     await expect(row(page, /منى القحطاني.*بلا سبب مسجل/)).toBeVisible()
-    await expect(page.getByText('عرض 3 من 3')).toBeVisible()
+    await expect(page.getByText('عرض 3 من 3 نتائج')).toBeVisible()
     await page.goto('/hr/offboarding?cleared=true')
-    await expect(page.getByText('عرض 1 من 1')).toBeVisible()
+    await expect(page.getByText('عرض 1 من نتيجة واحدة')).toBeVisible()
     await expect(row(page, /ليلى الدوسري/)).toBeVisible()
     await expect(row(page, /خالد الشمري/)).toHaveCount(0)
   })
