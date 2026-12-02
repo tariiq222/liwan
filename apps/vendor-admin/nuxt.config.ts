@@ -8,6 +8,8 @@ const localeFiles = discoverLocaleFiles(fileURLToPath(new URL('./i18n/locales', 
 
 export default defineNuxtConfig({
   extends: ['@liwan/ui', '@liwan/commercial-ui'],
+  // Test helpers must never become pages or production browser chunks.
+  ignore: ['**/__tests__/**'],
   compatibilityDate: '2025-07-15',
   hooks: {
     ready(nuxt) {
@@ -77,6 +79,17 @@ export default defineNuxtConfig({
   },
   vite: {
     define: { __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: process.env.LIWAN_HYDRATION_DEBUG === '1' },
+  },
+  nitro: {
+    // Match the Node server runtime (packages/commercial-contracts compiles to ES2022 and uses BigInt).
+    esbuild: { options: { target: 'es2022' } },
+    imports: {
+      dirsScanOptions: {
+        // Every file under server/ imports its helpers explicitly; skipping server/utils
+        // avoids auto-import collisions with h3 (clearSession) and test harnesses (send).
+        fileFilter: file => !/[\\/]server[\\/]utils[\\/]/.test(file),
+      },
+    },
   },
   typescript: { strict: true },
 })

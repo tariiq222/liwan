@@ -60,8 +60,9 @@ The edge block is `deploy/vendor-admin/Caddyfile.snippet`; the environment templ
 
 ## Run locally
 
+Use the Node version pinned in `.nvmrc` (see `docs/testing.md`).
+
 ```sh
-export PATH=/opt/homebrew/opt/node@22/bin:$PATH
 npm ci --ignore-scripts
 export NUXT_CONTROL_URL=http://127.0.0.1:<control plane port>
 export NUXT_SERVICE_KEY=<same value as CONTROL_SERVICE_KEY>
