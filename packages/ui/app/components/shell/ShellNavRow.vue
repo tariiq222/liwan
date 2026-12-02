@@ -4,12 +4,12 @@ import { countLabel, hasCount } from '../../utils/shellCount'
 
 // One link row of the sidebar: icon (or the application's tile), label, optional count. Between 768px and 1099px the
 // label drops out visually and `ShellTip` shows the name on hover and focus; the accessible name is always the label.
-const props = defineProps<{ item: ShellQuickItem; testId?: string }>()
+const props = withDefaults(defineProps<{ item: ShellQuickItem; testId?: string; tip?: boolean }>(), { tip: true })
 const emit = defineEmits<{ navigate: [item: ShellQuickItem] }>()
 </script>
 
 <template>
-  <ShellTip :label="props.item.label">
+  <ShellTip :label="props.item.label" :disabled="!props.tip">
     <NuxtLink
       :to="props.item.to"
       class="liwan-side-row"

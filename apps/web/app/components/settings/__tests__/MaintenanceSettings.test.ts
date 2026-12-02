@@ -44,14 +44,18 @@ const alert = Vue.defineComponent({ inheritAttrs: false, props: ['title', 'descr
 // The real card draws a form and footer; the stub shows the state the form hands it and lets a test press «Save changes».
 const settingsCard = Vue.defineComponent({
   inheritAttrs: false,
-  props: ['message', 'dirty'],
+  props: ['message', 'dirty', 'canEdit'],
   emits: ['save'],
   setup(props, { emit, slots }) {
-    return () => Vue.h('section', { 'data-testid': 'maintenance-preference-card', 'data-message': props.message, 'data-dirty': props.dirty }, [Vue.h('button', { 'data-testid': 'maintenance-preference-save', onClick: () => emit('save') }), slots.default?.()])
+    return () => Vue.h('section', { 'data-testid': 'maintenance-preference-card', 'data-message': props.message, 'data-dirty': props.dirty, 'data-can-edit': props.canEdit }, [
+      slots.actions?.(),
+      Vue.h('button', { 'data-testid': 'maintenance-preference-save', onClick: () => emit('save') }),
+      slots.default?.(),
+    ])
   },
 })
 const stubs = {
-  ...Object.fromEntries(['UInput', 'USelect', 'UFormField', 'UCheckbox', 'SharedFormSection', 'SharedFormActions', 'SharedStatusBadge'].map(name => [name, passthrough])),
+  ...Object.fromEntries(['UInput', 'UInputNumber', 'USelect', 'USelectMenu', 'UFormField', 'UCheckbox', 'SharedFormSection', 'SharedFormActions', 'SharedStatusBadge'].map(name => [name, passthrough])),
   SharedRecordSection: withSlots,
   SharedInlineConfirm: passthrough,
   SharedUnsavedChanges: unsavedChanges,
@@ -66,9 +70,9 @@ const editPageFile = resolve(import.meta.dirname, '../../../pages/settings/syste
 const snapshot = (): MaintenanceSnapshot => ({ preference: { id: 1, timezone: 'Asia/Riyadh', weekday: 4, startMinute: 120, durationMinutes: 60, revision: 1 }, releases: { items: [{ id: 2, releaseId: '19.0.2', deadlineAt: '2030-01-10T00:00:00Z', estimatedSeconds: 120, scope: 'tenant', status: 'supported', urgency: 'security', policy: 'Operator deadline' }], total: 1 }, bookings: { items: [{ id: 3, releaseId: 1, scheduledAt: '2030-01-01T00:00:00Z', timezone: 'Asia/Riyadh', durationMinutes: 60, status: 'scheduled', revision: 4 }], total: 1 } })
 const contracts = { MaintenancePreferencePatchSchema, MaintenanceBookingInputSchema, MaintenanceBookingPatchSchema }
 const options = (hydrated: Vue.Ref<boolean>) => ({ modules: { '@liwan/contracts': contracts, '@/composables/settings/useSettingsForm': { useSettingsForm }, '@/composables/useApi': { ApiError }, '@/utils/formFeedback': { saveErrorMessage } }, globals: { useHydrated: () => hydrated, useId: () => '1' } })
-function harness(preference: MaintenanceSnapshot['preference'] | null = snapshot().preference) {
+function harness(preference: MaintenanceSnapshot['preference'] | null = snapshot().preference, canEdit = true) {
   const hydrated = Vue.ref(false)
-  const props = Vue.reactive({ snapshot: { ...snapshot(), preference }, pending: false, reload: vi.fn(async () => snapshot()), savePreference: vi.fn(async () => { throw new ApiError(422, 'invalid', 'save failed') }), updateBooking: vi.fn(async () => undefined) })
+  const props = Vue.reactive({ snapshot: { ...snapshot(), preference }, canEdit, pending: false, reload: vi.fn(async () => snapshot()), savePreference: vi.fn(async () => { throw new ApiError(422, 'invalid', 'save failed') }), updateBooking: vi.fn(async () => undefined) })
   const component = loadShared(filename, options(hydrated))
   const app = renderer.createApp({ render: () => Vue.h(component, props) })
   for (const [name, stub] of Object.entries({ ...DEFAULT_STUBS, ...stubs, SharedInlineConfirm: inlineConfirm })) app.component(name, stub)
@@ -123,6 +127,8 @@ function pageHarness(file: string, setup: { route: Record<string, unknown>; canA
       useId: () => '1',
       useRoute: () => setup.route,
       useRouter: () => ({ push, replace }),
+      useAccess: () => ({ can: (cap: string) => setup.canAccess && cap === 'settings.maintenance.manage' }),
+      useMe: () => ({ me: Vue.ref({ read_only: false }) }),
       useSettingsPage: () => ({ shows: (id: string) => setup.canAccess && id === 'maintenance', parts: Vue.ref(setup.canAccess ? [{ id: 'maintenance' }] : []) }),
     },
   })
@@ -218,13 +224,22 @@ describe('maintenance settings', () => {
     expect(h.props.savePreference).not.toHaveBeenCalled()
     h.app.unmount()
   })
-  it('lets a tenant with no saved window save the default one', async () => {
+  it('starts clean when no window is saved yet, while allowing explicit confirmation of the default window', async () => {
     const fresh = harness(null); fresh.hydrated.value = true; await Vue.nextTick()
-    expect(fresh.find('maintenance-preference-card')!.props['data-dirty']).toBe(true)
+    expect(fresh.find('maintenance-preference-card')!.props['data-dirty']).toBe(false)
     fresh.props.savePreference.mockResolvedValueOnce({ id: 1, timezone: 'UTC', weekday: 4, startMinute: 120, durationMinutes: 60, revision: 1 } as never)
-    fresh.find('maintenance-preference-save')!.props.onClick(); await settle()
+    fresh.find('maintenance-preference-confirm-default')!.props.onClick(); await settle()
     expect(fresh.props.savePreference).toHaveBeenCalledWith({ timezone: 'UTC', weekday: 4, startMinute: 120, durationMinutes: 60, revision: 0 })
     fresh.app.unmount()
+  })
+  it('respects read-only mode when canEdit is false', async () => {
+    const ro = harness(snapshot().preference, false); ro.hydrated.value = true; await Vue.nextTick()
+    expect(ro.find('maintenance-preference-card')!.props['data-can-edit']).toBe(false)
+    expect(ro.find('maintenance-timezone')!.props.disabled).toBe(true)
+    expect(ro.find('maintenance-booking-add')).toBeUndefined()
+    expect(ro.find('maintenance-edit-3')).toBeUndefined()
+    expect(ro.find('maintenance-cancel-3')).toBeUndefined()
+    ro.app.unmount()
   })
   it('explains an invalid window inside the card without sending it', async () => {
     const h = harness(); h.hydrated.value = true; await Vue.nextTick()

@@ -29,6 +29,7 @@ const link = resolveComponent('NuxtLink')
       <span data-slot="title"><bdi dir="auto">{{ props.title }}</bdi></span>
       <span v-if="props.caption" data-slot="caption"><bdi dir="auto">{{ props.caption }}</bdi></span>
     </span>
+    <span v-if="props.unread" data-slot="unread" aria-hidden="true" />
     <slot />
   </component>
 </template>

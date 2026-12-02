@@ -15,7 +15,7 @@ beforeEach(() => { vi.stubGlobal('useI18n', () => ({ t: (key: string) => message
 
 // The script of the tax card, compiled and run with the settings-form composable stubbed to hand back its options, so the
 // save step runs exactly as the card wires it.
-function run(tax: CompanyTax = TAX, vatNumber: string | null = '300000000000003') {
+function run(tax: CompanyTax = TAX, vatNumber: string | null | undefined = '300000000000003') {
   const filename = new URL('../CompanyTaxCard.vue', import.meta.url).pathname
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'CompanyTaxCard' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
@@ -81,11 +81,17 @@ describe('CompanyTaxCard: saving', () => {
     expect(mutateAsync).toHaveBeenCalledWith({ registered: false })
   })
 
-  it('holds back registering without a VAT number, naming the profile field', async () => {
+  it('holds back registering without a VAT number when profile is loaded, naming the profile field', async () => {
     const { save, mutateAsync } = run({ ...TAX, registered: false, choice: 'none' }, null)
     // The card's own guard for a missing number, not the server's refusal of an invalid one.
     await expect(save({ registered: true, priceMode: 'included' })).rejects.toMatchObject({ field: 'vat', message: 'settings.company.errors.vatRequired' })
     expect(mutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('delegates registering to the server when vatNumber is undefined (profile not loaded or inaccessible)', async () => {
+    const { save, mutateAsync } = run({ ...TAX, registered: false, choice: 'none' }, undefined)
+    await save({ registered: true, priceMode: 'included' })
+    expect(mutateAsync).toHaveBeenCalledWith({ registered: true })
   })
 
   it('shows the owning locale message for the lock refusal', async () => {

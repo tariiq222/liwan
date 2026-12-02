@@ -9,7 +9,7 @@ import HomeHello from '@/components/home/HomeHello.vue'
 const NOON = 12
 const { t, locale } = useI18n()
 const { me } = useMe()
-const { available, grouped, pending, failed, cappedKinds } = useMyWork()
+const { available, grouped, settled, failed, cappedKinds } = useMyWork()
 const now = ref<Date | null>(null)
 onMounted(() => { now.value = new Date() })
 
@@ -26,7 +26,7 @@ function countText(key: string, kind: 'execute' | 'decide'): string | null {
   return count > 0 ? t(key, { n: workCountLabel(count, cappedKinds.value.includes(kind)) }, count) : null
 }
 const summary = computed(() => {
-  if (!available.value || pending.value || failed.value) return ''
+  if (!available.value || !settled.value || failed.value) return ''
   const [first, second] = [countText('home.count.tasks', 'execute'), countText('home.count.decisions', 'decide')].filter((text): text is string => text !== null)
   if (first && second) return t('home.summary.two', { first, second })
   return first ? t('home.summary.one', { item: first }) : ''

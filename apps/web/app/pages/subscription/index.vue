@@ -160,10 +160,10 @@ definePageMeta({ middleware: 'customer-commercial' })
         </SharedRecordSection>
         <SharedRecordSection variant="panel" :title="t('subscription.summary.plan')"><template #actions><SharedStatusBadge v-if="display && stateBadge" data-slot="subscription-state" :data-state="onFreeBase ? 'free_base' : display" :tone="stateBadge.tone" :label="t(stateBadge.labelKey)" /></template>
           <p v-if="!data.sub.applied" class="text-sm text-muted">{{ t('subscription.summary.none') }}</p>
-          <SharedPropertiesPanel v-else>
+          <dl v-else class="divide-y divide-default">
             <SharedPropertyRow :label="t('subscription.summary.cadence')" :value="t(`subscription.cadence.${data.sub.applied.cadence.unit}`, { count: data.sub.applied.cadence.count })" />
             <template v-if="!onFreeBase"><SharedPropertyRow v-if="data.sub.renewal_at" :label="t('subscription.summary.renewal')">{{ formatDate(data.sub.renewal_at) }}</SharedPropertyRow><SharedPropertyRow v-else :label="t('subscription.summary.renewal')" :value="null" /></template>
-          </SharedPropertiesPanel>
+          </dl>
         </SharedRecordSection>
         <SharedRecordSection variant="panel" :title="t('subscription.summary.services')">
           <p v-if="!entitledApps.length" class="text-sm text-muted">{{ t('subscription.summary.noServices') }}</p>
@@ -193,7 +193,7 @@ definePageMeta({ middleware: 'customer-commercial' })
             <UAlert v-if="arError" color="error" variant="subtle" :title="t('errors.generic')" />
           </SubscriptionPaymentMethodPanel>
         </SharedRecordSection>
-        <SharedRecordSection v-if="can('tenant.delete')" id="delete-workspace" variant="panel" :title="t('subscription.deletion.title')" class="border-error/40" data-testid="delete-workspace">
+        <SharedRecordSection v-if="can('tenant.delete')" id="delete-workspace" variant="panel" :title="t('subscription.deletion.title')" class="ring-error/40" data-testid="delete-workspace">
           <SubscriptionDeleteWorkspacePanel :deletion="data.sub.deletion ?? null" :pending="deletionBusy" :hydrated="hydrated" :error="deletionError" :can-export="canAccess('tenant.export') && rootCompany" @request="changeDeletion('request')" @confirm="changeDeletion('confirm', $event)" @withdraw="changeDeletion('withdraw')" />
         </SharedRecordSection>
       </div>

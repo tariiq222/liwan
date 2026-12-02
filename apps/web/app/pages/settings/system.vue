@@ -8,6 +8,9 @@ import { useMaintenance, useMaintenanceActions } from '@/composables/useMaintena
 const route = useRoute()
 const { t } = useI18n()
 const { parts, shows } = useSettingsPage('system')
+const { can } = useAccess()
+const { me } = useMe()
+const canEditMaintenance = computed(() => can('settings.maintenance.manage') && !me.value?.read_only)
 const normalizedPath = computed(() => route.path.replace(/\/+$/, '') || '/')
 const isSubPage = computed(() => normalizedPath.value !== '/settings/system' && normalizedPath.value !== '/settings/system/maintenance/new')
 const { data, isLoading, error, refetch } = useMaintenance(() => !isSubPage.value && shows('maintenance'))
@@ -28,7 +31,7 @@ async function reloadSnapshot() {
         <UButton to="/settings/system/storage" color="neutral" variant="outline">{{ t('settings.storage.open') }}</UButton>
       </SharedRecordSection>
       <SharedPageState v-if="shows('maintenance')" :loading="isLoading" :error="error" @retry="refetch()">
-        <MaintenanceSettings v-if="data" :snapshot="data" :reload="reloadSnapshot" :save-preference="value => preference.mutateAsync(value)" :update-booking="(id, value) => update.mutateAsync({ id, value })" />
+        <MaintenanceSettings v-if="data" :snapshot="data" :can-edit="canEditMaintenance" :reload="reloadSnapshot" :save-preference="value => preference.mutateAsync(value)" :update-booking="(id, value) => update.mutateAsync({ id, value })" />
       </SharedPageState>
     </template>
   </SharedSettingsPage>

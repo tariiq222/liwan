@@ -7,6 +7,7 @@ import { findSearchShortcut } from '@/composables/searchKeyboard'
 import { useNav } from '@/composables/nav/shellModules'
 import { useAppSearch } from '@/composables/useAppSearch'
 import { manifestRoutePrefixes } from '@/modules/surfaces'
+import { searchFolded } from '@/utils/searchFold'
 const { t } = useI18n()
 const hydrated = useHydrated()
 const { me } = useMe()
@@ -18,7 +19,7 @@ const query = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const debounced = refDebounced(query, 250)
 const backTo = computed(() => safeReturnTo(route.query.returnTo, '/', ['/', ...manifestRoutePrefixes(), '/settings', '/account']))
 const available = computed(() => useNav(me.value))
-const nav = computed(() => available.value.filter(item => t(item.labelKey).toLocaleLowerCase().includes(query.value.toLocaleLowerCase())))
+const nav = computed(() => available.value.filter(item => searchFolded(t(item.labelKey), query.value.trim())))
 const selectedProvider = computed(() => {
   const id = typeof route.query.provider === 'string' ? route.query.provider : undefined
   return searchProviders().some(provider => provider.id === id && can(provider.capability)) ? id : undefined
@@ -30,17 +31,31 @@ const providerItems = computed(() => [
 function setProvider(id: string) {
   void router.replace({ path: '/search', query: { ...route.query, provider: id || undefined } })
 }
+function clearSearch() {
+  query.value = ''
+  void router.replace({ path: '/search', query: { ...route.query, q: undefined } })
+}
 const sections = useAppSearch({ term: query, debounced, provider: selectedProvider, gate: true, requireTerm: true, can, api: $api })
+const visibleSections = computed(() => sections.filter(section => section.visible.value))
+const hasProviderRows = computed(() => visibleSections.value.some(section => section.rows.value.length > 0))
+const anyWaiting = computed(() => !!query.value.trim() && visibleSections.value.some(section => section.waiting.value && !section.rows.value.length))
 // The page list is a shortcut, not the point of the page: five rows until the user asks for the rest.
 const NAV_LIMIT = 5
 const showAllNav = ref(false)
 const visibleNav = computed(() => (showAllNav.value ? nav.value : nav.value.slice(0, NAV_LIMIT)))
-const noResults = computed(() => !!query.value.trim() && !nav.value.length && sections.filter(section => section.visible.value).every(section => !section.rows.value.length && !section.waiting.value && !section.error.value))
+const noResults = computed(() => !!query.value.trim() && !nav.value.length && visibleSections.value.every(section => !section.rows.value.length && !section.waiting.value && !section.error.value))
 const actions = computed(() => visibleCommands(me.value))
 const resultsEl = ref<HTMLElement | null>(null)
 useRowNavigation(resultsEl)
-watch(query, value => { void router.replace({ path: '/search', query: { ...route.query, q: value || undefined } }) })
-watch(() => route.query.q, value => { query.value = typeof value === 'string' ? value : '' })
+watch(debounced, (value) => {
+  const current = typeof route.query.q === 'string' ? route.query.q : ''
+  if (value === current) return
+  void router.replace({ path: '/search', query: { ...route.query, q: value || undefined } })
+})
+watch(() => route.query.q, (value) => {
+  const next = typeof value === 'string' ? value : ''
+  if (next !== query.value && next !== debounced.value) query.value = next
+})
 useEventListener('keydown', (event: KeyboardEvent) => {
   const item = findSearchShortcut(event, query.value, available.value)
   if (!item) return
@@ -50,18 +65,21 @@ useEventListener('keydown', (event: KeyboardEvent) => {
 </script>
 <template>
   <SharedRecordPage data-testid="search-page" :title="t('app.search')" :back-to="backTo">
-    <UInput id="navigation-search" data-shortcut-search v-model="query" class="w-full" size="lg" icon="i-lucide-search" :placeholder="t('nav.typeToNavigate')" :aria-label="t('nav.typeToNavigate')" />
+    <UInput id="navigation-search" type="search" data-shortcut-search v-model="query" class="w-full" size="lg" icon="i-lucide-search" :placeholder="t('nav.typeToNavigate')" :aria-label="t('nav.typeToNavigate')" />
     <div ref="resultsEl">
     <SharedListCard>
       <template v-if="providerItems.length > 1" #filters>
         <!-- Many providers do not fit a phone: the control scrolls inside the card instead of widening the page. -->
         <div class="w-0 min-w-full overflow-x-auto">
-          <SharedSegmentedControl :model-value="selectedProvider ?? ''" :items="providerItems" :label="t('search.providerFilter')" data-testid="search-providers" @update:model-value="setProvider" />
+          <SharedSegmentedControl :model-value="selectedProvider ?? ''" :items="providerItems" :label="t('search.providerFilter')" :disabled="!hydrated" data-testid="search-providers" @update:model-value="setProvider" />
         </div>
       </template>
+      <!-- One consolidated loading block before any provider replies; once results arrive, slower providers show one quiet indicator. -->
+      <div v-if="anyWaiting && !hasProviderRows" class="border-t border-default p-4 first:border-t-0 [[data-slot=list-card-filters]+&]:border-t-0" data-testid="search-loading">
+        <SharedPageState loading />
+      </div>
       <!-- Results first: what the user searched for, then the shortcut list of pages. -->
       <template v-for="section in sections" :key="section.provider.id">
-        <div v-if="query.trim() && section.visible.value && section.waiting.value && !section.rows.value.length" class="border-t border-default p-4 first:border-t-0"><SharedPageState loading /></div>
         <section v-if="query.trim() && section.visible.value && section.error.value" class="min-w-0 border-t border-default first:border-t-0" role="alert" :data-testid="`search-error-${section.provider.id}`">
           <header class="bg-elevated/40 px-(--liwan-card-pad-dense) py-2"><h2 class="text-sm font-semibold text-highlighted">{{ t(section.provider.labelKey) }}</h2></header>
           <div class="flex flex-wrap items-center gap-3 px-(--liwan-card-pad-dense) py-3">
@@ -83,6 +101,10 @@ useEventListener('keydown', (event: KeyboardEvent) => {
         </div>
       </section>
       </template>
+      <div v-if="anyWaiting && hasProviderRows" class="flex items-center gap-2 border-t border-default px-(--liwan-card-pad-dense) py-3 text-sm text-muted" role="status" data-testid="search-loading-more">
+        <SharedSaduLoader variant="dots" />
+        <span>{{ t('search.loading') }}</span>
+      </div>
       <section v-if="nav.length" class="min-w-0 border-t border-default first:border-t-0 [[data-slot=list-card-filters]+&]:border-t-0">
         <header class="flex items-center justify-between gap-3 bg-elevated/40 px-(--liwan-card-pad-dense) py-2">
           <h2 class="text-sm font-semibold text-highlighted">{{ t('nav.goTo') }}</h2>
@@ -108,7 +130,12 @@ useEventListener('keydown', (event: KeyboardEvent) => {
       <!-- No results keeps the card and its provider tabs: replacing the card with a bare empty state trapped the
            user with no way back to «كل النطاقات» after one provider returned nothing. -->
       <div v-if="noResults" class="border-t border-default first:border-t-0 [[data-slot=list-card-filters]+&]:border-t-0" data-testid="search-no-results">
-        <SharedEmptyState icon="i-lucide-filter-x" :title="t('app.noResults')" :description="selectedProvider ? t('search.noResultsHint') : undefined" />
+        <SharedEmptyState icon="i-lucide-filter-x" :title="t('app.noResults')" :description="selectedProvider ? t('search.noResultsHint') : undefined">
+          <template #action>
+            <UButton v-if="selectedProvider" type="button" color="neutral" variant="outline" size="sm" :disabled="!hydrated" :label="t('search.showAllScopes')" @click="setProvider('')" />
+            <UButton type="button" color="neutral" variant="outline" size="sm" :disabled="!hydrated" :label="t('search.clear')" @click="clearSearch" />
+          </template>
+        </SharedEmptyState>
       </div>
       <section v-if="!query.trim() && actions.length" class="min-w-0 border-t border-default first:border-t-0 [[data-slot=list-card-filters]+&]:border-t-0">
         <header class="flex items-center justify-between gap-3 bg-elevated/40 px-(--liwan-card-pad-dense) py-2">

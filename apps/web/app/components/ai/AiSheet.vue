@@ -58,8 +58,12 @@ const followUps = computed(() => followUpKeys(context.value?.page ?? null).map(k
 const showFollowUps = computed(() => !streaming.value && status.value !== 'waiting_user' && items.value.at(-1)?.kind === 'assistant')
 const summary = (item: { summaryAr: string; summaryEn: string }) => (locale.value === 'en' ? item.summaryEn : item.summaryAr)
 
-// The sheet stays mounted while closed: opening it again lets a temporary "unavailable" (a provider not set up yet) be tried again.
-watch(sheet.shown, (now) => { if (now) unavailable.value = false })
+// The sheet stays mounted while closed: opening it again lets a temporary "unavailable" (a provider not set up yet) be tried again,
+// and closing it discards any queued prompt that could not run while blocked so it never fires later on another page.
+watch(sheet.shown, (now) => {
+  if (now) unavailable.value = false
+  else sheet.consumePrompt?.()
+})
 
 // Follows the conversation the full page (or an earlier visit) has open; its own new run is written back.
 // It is kept mounted while closed, so it follows only while shown: reopening it brings the run up to date.
@@ -81,6 +85,18 @@ async function discardDraft(callId: string) {
   decidingDraftId.value = callId
   try { await decide(callId, 'rejected') } finally { decidingDraftId.value = null }
 }
+
+// A contextual suggestion clicked outside the sheet (e.g. HomeAssistantBanner) queues its prompt and opens the sheet;
+// as soon as the sheet is shown and ready to send, consume and execute it once.
+watch(
+  [() => sheet.shown.value, () => sheet.pendingPrompt?.value, composerDisabled, streaming, disabled],
+  ([isShown, queued, isBlocked, isStreaming, isDisabled]) => {
+    if (!isShown || !queued || isBlocked || isStreaming || isDisabled) return
+    const prompt = sheet.consumePrompt?.()
+    if (prompt) void onSend(prompt)
+  },
+  { immediate: true },
+)
 
 // The draft hand-off is the page's own; a project already created for this draft is finished on the full page.
 function openDraft(item: { callId: string; tool: string; payload: Record<string, unknown> }) {

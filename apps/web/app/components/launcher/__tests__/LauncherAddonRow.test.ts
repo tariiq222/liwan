@@ -41,6 +41,7 @@ const messages: Record<string, string> = {
   'launcher.available.addShort': 'إضافة',
   'commercial.pricing.cadence.month': 'شهري',
   'commercial.pricing.cadence.year': 'سنوي',
+  'subscription.addons.readOnlyHint': 'اطلب من مسؤول الاشتراك في الشركة الرئيسية إضافتها.',
 }
 
 const render = (props: Record<string, unknown>, locale = 'ar') => renderShared(component, props, {}, {
@@ -77,10 +78,12 @@ describe('LauncherAddonRow', () => {
     expect(html).toContain('>إضافة</a>')
   })
 
-  it('hides the upgrade button when the caller cannot manage subscriptions', async () => {
+  it('hides the upgrade button and shows the read-only hint when the caller cannot manage subscriptions', async () => {
     const html = await render({ addon: addon(), canManage: false })
     expect(html).toContain('data-testid="launcher-addon-price"')
     expect(html).not.toContain('data-testid="launcher-addon-upgrade"')
+    expect(html).toContain('data-testid="launcher-addon-readonly"')
+    expect(html).toContain('اطلب من مسؤول الاشتراك في الشركة الرئيسية إضافتها.')
   })
 
   it('disables the upgrade button before hydration completes', async () => {

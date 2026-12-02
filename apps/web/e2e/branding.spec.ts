@@ -114,7 +114,7 @@ test('document colour draft cancels, resets, and saves explicitly without themin
   await page.reload()
   await expect(page.getByTestId('branding-color')).toHaveValue('#123456')
   await expect(page.getByTestId('application-navigation').locator('.liwan-side-brand')).toBeVisible()
-  await expect(page).toHaveTitle(savedName)
+  await expect(page).toHaveTitle(`الشركة · ${savedName}`)
   // The saved colour is for documents; the interface keeps the fixed LiwanOS palette.
   expect(await uiPrimary(page)).toBe(initialPrimary)
   await expect(page.getByTestId('branding-secondary-color')).toHaveCount(0)

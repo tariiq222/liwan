@@ -44,7 +44,6 @@ async function reloadTax() {
       <!-- A card carries its own anchor; until it renders (loading or a failed load) an empty target keeps the sub-list link working. -->
       <template v-if="!profile">
         <span v-for="id in cardIds" :id="id" :key="id" class="liwan-settings-anchor block h-0" />
-        <span v-if="taxShown" id="tax" class="liwan-settings-anchor block h-0" />
       </template>
       <SharedPageState v-if="showsProfile" :loading="isLoading" :error="error" @retry="refetch()">
         <template v-if="profile">
@@ -54,8 +53,8 @@ async function reloadTax() {
           <CompanyProfileForm v-if="shows('contact')" :profile="profile" section="contact" />
         </template>
       </SharedPageState>
-      <template v-if="taxShown && profile">
-        <CompanyTaxCard v-if="tax.data.value" :tax="tax.data.value" :vat-number="profile.vat" :reload-tax="reloadTax" />
+      <template v-if="taxShown">
+        <CompanyTaxCard v-if="tax.data.value" :tax="tax.data.value" :vat-number="profile ? (profile.vat ?? null) : undefined" :reload-tax="reloadTax" />
         <!-- The card carries the anchor once it exists; until then a target keeps a direct link to #tax landing here. -->
         <div v-else id="tax" class="liwan-settings-anchor">
           <SharedPageState :loading="tax.isLoading.value" :error="tax.error.value" :empty="false" @retry="tax.refetch()" />

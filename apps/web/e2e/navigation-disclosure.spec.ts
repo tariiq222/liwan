@@ -73,8 +73,8 @@ const responsiveCases = [
   { width: 1440, fontSize: 'large', mode: 'dark' },
 ] as const
 
-// Under 768px the branches live in the drawer; from 768px to 1099px the sidebar is an 84px icon column that shows no
-// branches; from 1100px the full sidebar draws the guide.
+// Under 768px the branches live in the drawer; from 768px to 1099px the sidebar is a collapsed icon rail whose
+// branch triggers open a side popover; from 1100px the full sidebar draws the inline guide.
 for (const entry of responsiveCases) {
   test.describe(`submenu guide at ${entry.width}px`, () => {
     test.use({ viewport: { width: entry.width, height: 900 }, isMobile: entry.width < 768, hasTouch: entry.width < 768 })
@@ -97,13 +97,23 @@ for (const entry of responsiveCases) {
           }
           const parent = menu.getByTestId(`${prefix}context-link-finance-sales`)
           await expect(parent).toBeVisible()
-          await expect(parent).toHaveAttribute('aria-expanded', 'true')
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
           if (entry.width >= 768 && entry.width < 1100) {
             expect((await menu.boundingBox())!.width).toBeCloseTo(75.6, 0)
-            await expect(menu.getByTestId('submenu-finance-sales')).toBeHidden()
+            await expect(parent).toHaveAttribute('aria-expanded', 'false')
+            const submenu = page.getByTestId('submenu-finance-sales')
+            await expect(submenu).toBeHidden()
+            await parent.click()
+            await expect(parent).toHaveAttribute('aria-expanded', 'true')
+            await expect(submenu).toBeVisible()
+            await expect(submenu.locator('.liwan-side-row[data-active="true"]')).toBeVisible()
+            const box = (await submenu.boundingBox())!
+            expect(box.x).toBeGreaterThanOrEqual(0)
+            expect(box.x + box.width).toBeLessThanOrEqual(entry.width + 1)
+            expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
             return
           }
+          await expect(parent).toHaveAttribute('aria-expanded', 'true')
           const child = menu.locator('.liwan-side-branch .liwan-side-row[data-active="true"]')
           await expect(child).toBeVisible()
           await expectAlignedGuide(parent)

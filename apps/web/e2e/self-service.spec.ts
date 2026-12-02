@@ -57,7 +57,7 @@ test('Self-service fits a phone and account preferences retain Arabic and Englis
   expect(await fitsWidth(page)).toBe(true)
   await page.getByTestId('shell-main').getByRole('link', { name: 'إعدادات حسابي', exact: true }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'إعدادات حسابي' })).toBeVisible()
-  await page.getByRole('radio', { name: 'English', exact: true }).click()
+  await page.getByRole('button', { name: 'English', exact: true }).click()
   await expect(page.locator('html')).toHaveAttribute('dir', 'ltr')
   await page.getByRole('link', { name: 'Self-service', exact: true }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Self-service' })).toBeVisible()

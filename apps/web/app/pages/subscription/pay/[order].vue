@@ -101,7 +101,7 @@ definePageMeta({ middleware: ['customer-commercial', (to) => { const canonical =
 </script>
 <template>
   <SharedSettingsPage>
-    <SharedPageHeader :title="t('subscription.pay.title')" back-to="/subscription/status" />
+    <SharedPageHeader :title="t('subscription.pay.title')" :back-to="statusTo" />
     <SharedForbiddenState v-if="!allowed" />
     <SharedPageState v-else :loading="pending && !loaded" :error="error" @retry="refresh">
       <div v-if="loaded && !order" class="space-y-3" data-testid="pay-not-found">
@@ -142,7 +142,7 @@ definePageMeta({ middleware: ['customer-commercial', (to) => { const canonical =
 
           <SharedRecordSection variant="panel" :title="t('subscription.pay.card.title')" data-testid="pay-by-card">
             <div v-if="phase === 'checking'" class="space-y-3" role="status" data-testid="pay-checking">
-              <UAlert color="info" variant="subtle" icon="i-lucide-loader-circle" :title="t('subscription.pay.checking.title')" :description="t(stillChecking ? 'subscription.pay.checking.still' : 'subscription.pay.checking.description')" />
+              <UAlert color="info" variant="subtle" icon="i-lucide-loader-circle" :ui="{ icon: stillChecking ? undefined : 'animate-spin motion-reduce:animate-none' }" :title="t('subscription.pay.checking.title')" :description="t(stillChecking ? 'subscription.pay.checking.still' : 'subscription.pay.checking.description')" />
               <UButton v-if="stillChecking" color="neutral" variant="outline" :disabled="!hydrated" @click="beginChecking(); refresh()">{{ t('subscription.status.refresh') }}</UButton>
             </div>
             <div v-else-if="phase === 'unavailable'" class="space-y-3" data-testid="pay-unavailable">

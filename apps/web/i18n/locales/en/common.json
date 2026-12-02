@@ -124,7 +124,9 @@
     },
     "banner": {
       "title": "One thing worth your time today | {n} things worth your time today",
-      "idle": "Ask about your customers, tasks and meetings"
+      "idle": "Ask about your customers, tasks and meetings",
+      "followUpPrompt": "Help me follow up on: {title}",
+      "followUpDetailPrompt": "Help me follow up on \"{title}\" ({detail})"
     },
     "due": {
       "overdue": "Overdue",
@@ -188,7 +190,7 @@
     "newMeeting": "New meeting",
     "newConversation": "New conversation",
     "allProjects": "All projects",
-    "myProjectTasks": "My tasks",
+    "myProjectTasks": "My project tasks",
     "needsAttention": "Needs attention",
     "recentProjects": "Recently opened",
     "recentMeetings": "Recently opened",
@@ -375,12 +377,14 @@
     "moveDown": "Move {name} later",
     "preferenceError": "The card order could not be saved. Your current order will apply to this session only.",
     "mobile": "Mobile number",
+    "addMobile": "Add number",
     "changeMobile": "Change number",
     "noMobile": "Not added yet",
+    "fontPreviewGlyph": "A",
     "devicesTitle": "Trusted devices",
     "devicesHint": "These devices sign in without a new code. Remove any device you do not recognise.",
     "devicesEmpty": "No trusted devices.",
-    "devicesForgetAll": "Forget all devices",
+    "devicesForgetAll": "Revoke all other devices",
     "devicesForgotten": "The trusted devices were revoked.",
     "deviceLastUsed": "Last used",
     "deviceAdded": "Added",
@@ -407,6 +411,8 @@
     "loading": "Searching…",
     "error": "Search failed. Select to try again.",
     "noResultsHint": "Nothing in this scope. Choose «All search scopes» or change the search.",
+    "showAllScopes": "Show all scopes",
+    "clear": "Clear search",
     "footerMove": "Move",
     "footerOpen": "Open",
     "footerClose": "Close"

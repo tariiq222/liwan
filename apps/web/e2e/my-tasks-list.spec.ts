@@ -145,7 +145,7 @@ test('the scope filter and the search live in the URL and refetch', async ({ pag
   await page.getByRole('button', { name: 'الكل', exact: true }).click()
   await expect.poll(() => new URL(page.url()).searchParams.has('scope')).toBe(false)
 
-  await page.getByLabel('ابحث في مهامي').fill('الأرشيف')
+  await page.getByLabel('ابحث في المهام').fill('الأرشيف')
   await expect(page).toHaveURL(/q=/)
   expect(new URL(page.url()).searchParams.get('q')).toBe('الأرشيف')
   await expect(rows(page)).toHaveCount(1)
@@ -156,7 +156,7 @@ test('typing keeps the whole text while an earlier search navigation is still pe
   const requests = await mockList(page, fixtureList)
   await open(page, '/my-tasks')
   await expect(rows(page)).toHaveCount(3)
-  const input = page.getByLabel('ابحث في مهامي')
+  const input = page.getByLabel('ابحث في المهام')
   // The debounce (250 ms) pushes 'تر'; its navigation is held 600 ms by the slow /me and lands at
   // ~850 ms. The rest is typed at ~700 ms: before the landing, and before the next debounce fires.
   meDelay.ms = 600
@@ -204,7 +204,7 @@ test('the list state comes back from history and rows carry returnTo', async ({ 
   expect(url.searchParams.get('scope')).toBe('created')
   expect(url.searchParams.get('q')).toBe('حجز')
   await expect(page.getByTestId('my-tasks-tabs').getByRole('button', { name: 'المغلقة' })).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByLabel('ابحث في مهامي')).toHaveValue('حجز')
+  await expect(page.getByLabel('ابحث في المهام')).toHaveValue('حجز')
   await expect(page.getByRole('button', { name: 'التي أنشأتها' })).toHaveAttribute('aria-pressed', 'true')
   await expect(rows(page)).toHaveCount(1)
 })
@@ -280,7 +280,7 @@ test('a failed load shows an error with a retry', async ({ page }) => {
 test('a second-page live Arabic ampersand search carries the reset offset and hash before debounce', async ({ page }) => {
   await mockList(page, () => ({ items: [toItem(personal(102, 'ترتيب ملفات الأرشيف'))], total: 100 }))
   await open(page, '/my-tasks?offset=50&scope=created#rows')
-  const input = page.getByLabel('ابحث في مهامي')
+  const input = page.getByLabel('ابحث في المهام')
   await expect(input).toBeEnabled()
   await page.clock.install()
   await input.fill('عربي & بحث')
@@ -295,7 +295,7 @@ test('a second-page live Arabic ampersand search carries the reset offset and ha
   await link.click()
   await page.clock.resume()
   await expect(page).toHaveURL(/\/my-tasks\/102\?returnTo=/)
-  await page.getByRole('link', { name: 'العودة إلى مهامي', exact: true }).click()
+  await page.getByRole('link', { name: 'العودة إلى أعمالي', exact: true }).click()
   await expect.poll(() => new URL(page.url()).searchParams.get('q')).toBe('عربي & بحث')
   expect(new URL(page.url()).searchParams.has('offset')).toBe(false)
   expect(new URL(page.url()).hash).toBe('#rows')
@@ -313,11 +313,11 @@ test('table and cards keep filters hash and the selected view across opening and
   expect(url.hash).toBe('#rows')
   await page.reload()
   await expect(page.getByTestId('my-tasks-view-cards')).toHaveAttribute('aria-pressed', 'true')
-  await page.getByLabel('ابحث في مهامي').fill('الأرشيف')
+  await page.getByLabel('ابحث في المهام').fill('الأرشيف')
   await expect(page.getByTestId('my-tasks-cards').getByTestId('my-task-row-card')).toHaveCount(1)
   await page.getByTestId('my-tasks-cards').getByRole('link', { name: 'ترتيب ملفات الأرشيف', exact: true }).click()
   await expect(page).toHaveURL(/\/my-tasks\/102\?returnTo=/)
-  await page.getByRole('link', { name: 'العودة إلى مهامي', exact: true }).click()
+  await page.getByRole('link', { name: 'العودة إلى أعمالي', exact: true }).click()
   await expect(page.getByTestId('my-tasks-cards')).toBeVisible()
   url = new URL(page.url())
   expect(url.searchParams.get('view')).toBe('cards')
@@ -331,12 +331,12 @@ test('switching view before search debounce keeps the whole draft search', async
   await mockList(page, fixtureList)
   await open(page, '/my-tasks')
   await page.clock.install()
-  await page.getByLabel('ابحث في مهامي').fill('ترتيب')
+  await page.getByLabel('ابحث في المهام').fill('ترتيب')
   await page.getByTestId('my-tasks-view-cards').click()
   await page.clock.resume()
   await expect(page.getByTestId('my-tasks-cards').getByTestId('my-task-row-card')).toHaveCount(1)
   expect(new URL(page.url()).searchParams.get('q')).toBe('ترتيب')
-  await expect(page.getByLabel('ابحث في مهامي')).toHaveValue('ترتيب')
+  await expect(page.getByLabel('ابحث في المهام')).toHaveValue('ترتيب')
 })
 
 for (const width of [390, 768, 1440]) {
@@ -348,7 +348,7 @@ for (const width of [390, 768, 1440]) {
       await page.getByTestId(`my-tasks-view-${mode}`).click()
       await expect(page.getByTestId(`my-tasks-view-${mode}`)).toHaveAttribute('aria-pressed', 'true')
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
-      await expect(page.getByTestId('my-tasks-toolbar').getByLabel('ابحث في مهامي')).toBeVisible()
+      await expect(page.getByTestId('my-tasks-toolbar').getByLabel('ابحث في المهام')).toBeVisible()
       const root = mode === 'table' ? page.locator('tbody') : page.getByTestId('my-tasks-cards')
       await expect(root.getByRole('link', { name: 'مراجعة العقد', exact: true })).toBeVisible()
       await expect(root.getByText('مشروع الأفق', { exact: true })).toBeVisible()
@@ -361,7 +361,7 @@ for (const width of [390, 768, 1440]) {
 test('continued typing survives a view switch whose authorization is still pending', async ({ page }) => {
   await mockList(page, fixtureList)
   await open(page, '/my-tasks')
-  const input = page.getByLabel('ابحث في مهامي')
+  const input = page.getByLabel('ابحث في المهام')
   await input.fill('تر')
   meDelay.ms = 600
   await page.getByTestId('my-tasks-view-cards').click()

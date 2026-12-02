@@ -20,3 +20,26 @@ export function paletteIndexText(item: Record<string, unknown>, path: string | s
 export function paletteSearchTerm(term: string): string {
   return foldForIndex(term)
 }
+
+const SEARCH_FIELDS = ['label', 'description', 'suffix'] as const
+
+/**
+ * Filters palette items against the user's raw input using Arabic-aware folding without ever mutating
+ * the visible `<input>` text. Every whitespace-separated token must match at least one indexed field;
+ * prefix matches on `label` rank ahead of mid-string matches while preserving order within each tier.
+ */
+export function filterPaletteItems<T extends Record<string, unknown>>(rawTerm: string, items: readonly T[]): T[] {
+  const foldedQuery = paletteSearchTerm(rawTerm).trim()
+  if (!foldedQuery) return [...items]
+  const tokens = foldedQuery.split(/\s+/).filter(Boolean)
+  const prefixMatches: T[] = []
+  const otherMatches: T[] = []
+  for (const item of items) {
+    const label = paletteIndexText(item, 'label')
+    const haystack = SEARCH_FIELDS.map(field => paletteIndexText(item, field)).filter(Boolean).join(' ')
+    if (!tokens.every(token => haystack.includes(token))) continue
+    if (label.startsWith(foldedQuery)) prefixMatches.push(item)
+    else otherMatches.push(item)
+  }
+  return [...prefixMatches, ...otherMatches]
+}

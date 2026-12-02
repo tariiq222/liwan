@@ -17,7 +17,10 @@ const props = withDefaults(defineProps<{
   hydrated?: boolean
 }>(), { hydrated: true })
 const emit = defineEmits<{ navigate: [item: ShellQuickItem] }>()
-const [DefineRows, ReuseRows] = createReusableTemplate<{ rows: ShellNavigationLink[]; path: string[] }>()
+const collapsed = useSidebarCollapsed()
+const { localeProperties } = useI18n()
+const inlineEnd = computed(() => (localeProperties.value.dir === 'rtl' ? 'left' : 'right'))
+const [DefineRows, ReuseRows] = createReusableTemplate<{ rows: ShellNavigationLink[]; path: string[]; inPopover?: boolean; closePopover?: () => void }>()
 const selected = (row: ShellNavigationLink): boolean => !!row.active || !!row.children?.some(selected)
 const opened = ref(new Set<string>())
 const keyOf = (path: string[]) => path.join('/')
@@ -36,34 +39,68 @@ function toggle(path: string[]) {
   if (opened.value.has(key)) opened.value.delete(key)
   else opened.value.add(key)
 }
+function onNavigate(item: ShellQuickItem, closePopover?: () => void) {
+  closePopover?.()
+  emit('navigate', item)
+}
 const testId = (row: ShellNavigationLink) => `${props.testIdPrefix ?? ''}${row.testId}`
 </script>
 
 <template>
-  <DefineRows v-slot="{ rows, path }">
+  <DefineRows v-slot="{ rows, path, inPopover, closePopover }">
     <template v-for="row in rows" :key="row.id">
       <template v-if="row.children?.length">
-        <ShellTip :label="row.label">
-          <button
-            type="button"
-            class="liwan-side-row"
-            :data-active="selected(row) && !opened.has(keyOf([...path, row.id])) ? 'true' : undefined"
-            :aria-expanded="opened.has(keyOf([...path, row.id]))"
-            :aria-label="row.label"
-            :data-testid="testId(row)"
-            :disabled="!props.hydrated"
-            @click="toggle([...path, row.id])"
-          >
-            <span data-slot="icon" aria-hidden="true"><UIcon :name="row.icon" class="liwan-shell-icon" /></span>
-            <span data-slot="label">{{ row.label }}</span>
-            <UIcon data-slot="chevron" name="i-lucide-chevron-down" class="size-4 shrink-0" aria-hidden="true" />
-          </button>
-        </ShellTip>
-        <div v-if="opened.has(keyOf([...path, row.id]))" class="liwan-side-branch" :data-testid="`${props.testIdPrefix ?? ''}submenu-${[...path, row.id].join('-')}`">
-          <ReuseRows :rows="row.children" :path="[...path, row.id]" />
-        </div>
+        <UPopover
+          v-if="collapsed && !inPopover"
+          :content="{ side: inlineEnd, align: 'start', sideOffset: 10 }"
+          :ui="{ content: 'min-w-52 p-1.5' }"
+        >
+          <template #default="{ open }">
+            <ShellTip :label="row.label" :disabled="open">
+              <button
+                type="button"
+                class="liwan-side-row"
+                :data-active="selected(row) ? 'true' : undefined"
+                :aria-label="row.label"
+                :data-testid="testId(row)"
+                :disabled="!props.hydrated"
+              >
+                <span data-slot="icon" aria-hidden="true"><UIcon :name="row.icon" class="liwan-shell-icon" /></span>
+                <span data-slot="label">{{ row.label }}</span>
+                <UIcon data-slot="chevron" name="i-lucide-chevron-down" class="size-4 shrink-0" aria-hidden="true" />
+              </button>
+            </ShellTip>
+          </template>
+          <template #content="{ close }">
+            <div class="liwan-side-branch-menu" :data-testid="`${props.testIdPrefix ?? ''}submenu-${[...path, row.id].join('-')}`" role="group" :aria-label="row.label">
+              <p class="liwan-side-branch-title">{{ row.label }}</p>
+              <ReuseRows :rows="row.children" :path="[...path, row.id]" :in-popover="true" :close-popover="close" />
+            </div>
+          </template>
+        </UPopover>
+        <template v-else>
+          <ShellTip :label="row.label" :disabled="inPopover">
+            <button
+              type="button"
+              class="liwan-side-row"
+              :data-active="selected(row) && !opened.has(keyOf([...path, row.id])) ? 'true' : undefined"
+              :aria-expanded="opened.has(keyOf([...path, row.id]))"
+              :aria-label="row.label"
+              :data-testid="testId(row)"
+              :disabled="!props.hydrated"
+              @click="toggle([...path, row.id])"
+            >
+              <span data-slot="icon" aria-hidden="true"><UIcon :name="row.icon" class="liwan-shell-icon" /></span>
+              <span data-slot="label">{{ row.label }}</span>
+              <UIcon data-slot="chevron" name="i-lucide-chevron-down" class="size-4 shrink-0" aria-hidden="true" />
+            </button>
+          </ShellTip>
+          <div v-if="opened.has(keyOf([...path, row.id]))" class="liwan-side-branch" :data-testid="`${props.testIdPrefix ?? ''}submenu-${[...path, row.id].join('-')}`">
+            <ReuseRows :rows="row.children" :path="[...path, row.id]" :in-popover="inPopover" :close-popover="closePopover" />
+          </div>
+        </template>
       </template>
-      <ShellNavRow v-else :item="row" :test-id="testId(row)" @navigate="emit('navigate', $event)" />
+      <ShellNavRow v-else :item="row" :test-id="testId(row)" :tip="!inPopover" @navigate="onNavigate($event, closePopover)" />
     </template>
   </DefineRows>
   <div class="liwan-side-group" role="group" :aria-label="props.title || props.label">

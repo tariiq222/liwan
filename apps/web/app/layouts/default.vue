@@ -6,6 +6,7 @@ import AppTopBar from '@/components/shell/AppTopBar.vue'
 import ShellNoticeBar from '@/components/shell/ShellNoticeBar.vue'
 import SlideOverHost from '@/components/shell/SlideOverHost.vue'
 import { appScopeFor } from '@/utils/appScope'
+import { shellDocumentTitle } from '@/utils/documentTitle'
 import { shellBreadcrumb } from '@/composables/nav/breadcrumb'
 import { useCallChipHost } from '@/composables/useCallChipHost'
 import { useShellModel } from '@/composables/useShellModel'
@@ -17,6 +18,8 @@ const route = useRoute()
 const { t, te } = useI18n()
 const hydrated = useHydrated()
 const { rail, activeModule } = useShellModel()
+const { branding } = useBranding()
+const routeError = useError()
 useCallChipHost()
 // The one subscription notice (payment suspended, seat read-only, overdue, trial, cancellation, lock): the selection is `useShellNotice`.
 const { notice, dismiss } = useShellNotice()
@@ -30,7 +33,17 @@ const pageTitle = usePageHeaderTitle()
 // The open application's identity (app-identity.css) rides on <html>, so overlays teleported to <body> (slide-overs, modals,
 // popovers, menus, toasts) inherit it. An application's settings page takes that application's identity too.
 const appScope = computed(() => appScopeFor(route.path, activeModule.value))
-useHead(() => ({ htmlAttrs: { 'data-app': appScope.value } }))
+const documentTitle = computed(() => routeError.value
+  ? undefined
+  : shellDocumentTitle({
+      path: route.path,
+      pageTitle: pageTitle.value,
+      activeModule: activeModule.value,
+      rail: rail.value.all,
+      brandingName: branding.value?.name,
+      t,
+    }))
+useHead(() => ({ title: documentTitle.value, htmlAttrs: { 'data-app': appScope.value } }))
 const trail = computed(() => shellBreadcrumb({ path: route.path, pageTitle: hydrated.value ? pageTitle.value : null, t, rail: rail.value.all }))
 providePageTrail(trail)
 // The page header draws the tile and the one-line tagline before its title from the application that owns the

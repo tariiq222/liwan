@@ -18,10 +18,10 @@ async function primary(page: Page) {
 // Display mode and font size live in Self-service account settings, saved per user.
 async function choose(page: Page, label: string) {
   await page.goto('/account/settings')
-  const item = page.getByRole('radio', { name: label, exact: true })
+  const item = page.getByRole('button', { name: label, exact: true })
   await expect(item).toBeVisible()
   // Selecting the already active value is intentionally a no-op, not a write.
-  if (await item.getAttribute('aria-checked') === 'true') {
+  if (await item.getAttribute('aria-pressed') === 'true') {
     return
   }
   const response = page.waitForResponse(response => response.url().includes('/api/v1/me/appearance') && response.request().method() === 'PATCH')
@@ -31,7 +31,7 @@ async function choose(page: Page, label: string) {
 
 async function expectChecked(page: Page, label: string) {
   await page.goto('/account/settings')
-  await expect(page.getByRole('radio', { name: label, exact: true })).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByRole('button', { name: label, exact: true })).toHaveAttribute('aria-pressed', 'true')
 }
 
 const MODE = { light: 'فاتح', dark: 'داكن' } as const

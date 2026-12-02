@@ -111,7 +111,7 @@ export const TrailUnderTitle: Story = {
 
 export const TitleAndDescription: Story = {
   name: 'عنوان ووصف',
-  parameters: storyContext('apps/web/app/pages/account/settings.vue:31'),
+  parameters: storyContext('apps/web/app/pages/account/settings.vue:33'),
   render: () => ({
     components: { PageContainer, PageHeader },
     setup: () => ({ t: useI18n().t }),

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ApiError } from '@/composables/useApi'
-import { useNotifications, useMarkNotificationRead, isDigestNotification, isKnownNotification, type BellNotification } from '@/composables/useNotifications'
+import { useNotifications, useMarkAllNotificationsRead, useMarkNotificationRead, isDigestNotification, isKnownNotification, type BellNotification } from '@/composables/useNotifications'
 import { useSlideOver } from '@/composables/useSlideOver'
 import { bellKindFor } from '@/modules/surfaces'
 import { declaredBellTitle } from '@/utils/bellTitle'
@@ -16,7 +16,9 @@ const { me } = useMe()
 const slideOver = useSlideOver()
 const { data, isLoading, error, refetch } = useNotifications(hydrated)
 const { mutateAsync: markRead, isPending } = useMarkNotificationRead()
+const { mutateAsync: markAllRead, isPending: markingAll } = useMarkAllNotificationsRead()
 const rows = computed(() => (data.value?.items ?? []).slice(0, PANEL_ROWS))
+const unreadCount = computed(() => data.value?.unread_count ?? 0)
 const timeZone = computed(() => me.value?.tz || 'UTC')
 
 // A bell row is a plain object, so it is assignable to the manifest callbacks' row type without a cast.
@@ -33,12 +35,21 @@ function captionOf(item: BellNotification) {
 }
 
 async function openNotification(item: BellNotification) {
-  if (isPending.value) return
+  if (isPending.value || markingAll.value) return
   try {
     if (!item.is_read) await markRead(item.id)
     slideOver.close({ restoreFocus: false })
     const href = hrefOf(item)
     if (href) await navigateTo(href)
+  } catch (failure) {
+    toast.add({ title: failure instanceof ApiError ? failure.message : t('errors.generic'), color: 'error' })
+  }
+}
+
+async function markAll() {
+  if (isPending.value || markingAll.value) return
+  try {
+    await markAllRead()
   } catch (failure) {
     toast.add({ title: failure instanceof ApiError ? failure.message : t('errors.generic'), color: 'error' })
   }
@@ -51,6 +62,20 @@ async function openNotification(item: BellNotification) {
     <ShellPanelStatus v-else-if="isLoading" kind="loading" :message="t('notifications.loading')" />
     <ShellPanelStatus v-else-if="!rows.length" kind="empty" :message="t('notifications.empty')" />
     <template v-else>
+      <div v-if="unreadCount > 0" class="mb-1 flex justify-end px-1">
+        <UButton
+          type="button"
+          color="neutral"
+          variant="ghost"
+          size="xs"
+          icon="i-lucide-check-check"
+          :loading="markingAll"
+          :disabled="!hydrated || isPending || markingAll"
+          :label="t('notifications.markAllRead')"
+          data-testid="notification-panel-mark-all"
+          @click="markAll"
+        />
+      </div>
       <ShellPanelRow
         v-for="item in rows"
         :key="item.id"

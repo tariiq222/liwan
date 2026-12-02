@@ -1,4 +1,4 @@
-import { computed, defineAsyncComponent, ref, type Component } from 'vue'
+import { computed, defineAsyncComponent, ref, watch, type Component } from 'vue'
 // Relative imports: this module is unit-tested directly, where the `@/` alias does not resolve for values.
 import { canReach } from '../utils/accessPolicy'
 import { normalizedPath } from '../utils/routePath'
@@ -48,6 +48,7 @@ export function useAssistantSheet() {
   const route = useRoute()
   const { me } = useMe()
   const slideOver = useSlideOver()
+  const pendingPrompt = useState<string | null>('ai-sheet-prompt', () => null)
 
   /** The declared surface, only when this user may use it (capability plus its application feature). */
   const surface = computed<AppAssistantSurface | undefined>(() => {
@@ -58,6 +59,7 @@ export function useAssistantSheet() {
   /** The top-bar button shows everywhere except the full page, where that page is the surface. */
   const showButton = computed(() => !!surface.value && !onSurfacePage.value)
   const shown = computed(() => slideOver.open.value === ASSISTANT_PANEL && showButton.value)
+  watch(shown, (isShown) => { if (!isShown) pendingPrompt.value = null }, { flush: 'sync' })
 
   /** The full page link: the current record or module rides along as `?context=`. */
   function fullPageTo(moduleId: string | null) {
@@ -65,9 +67,25 @@ export function useAssistantSheet() {
     return { path: surface.value?.to ?? '/', ...(context ? { query: { context } } : {}) }
   }
 
+  /** Opens the assistant slide-over, optionally queuing a contextual prompt for the sheet to run immediately. */
+  function openWithPrompt(prompt?: string, from?: HTMLElement | null) {
+    const cleaned = prompt?.trim()
+    slideOver.show(ASSISTANT_PANEL, from)
+    pendingPrompt.value = shown.value && cleaned ? cleaned : null
+  }
+
+  function consumePrompt(): string | null {
+    const value = pendingPrompt.value
+    pendingPrompt.value = null
+    return value
+  }
+
   return {
-    surface, showButton, shown, onSurfacePage, bodyLoaded, fullPageTo,
+    surface, showButton, shown, onSurfacePage, bodyLoaded, fullPageTo, pendingPrompt, openWithPrompt, consumePrompt,
     toggle: (from?: HTMLElement | null) => slideOver.toggle(ASSISTANT_PANEL, from),
-    close: (options?: { restoreFocus?: boolean }) => { if (slideOver.open.value === ASSISTANT_PANEL) slideOver.close(options) },
+    close: (options?: { restoreFocus?: boolean }) => {
+      pendingPrompt.value = null
+      if (slideOver.open.value === ASSISTANT_PANEL) slideOver.close(options)
+    },
   }
 }

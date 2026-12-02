@@ -7,7 +7,7 @@ import {
 } from '@/composables/nav/paletteModel'
 import { isApplePlatform } from '@liwan/ui/app/composables/shortcuts/keymap'
 import { useAppSearch } from '@/composables/useAppSearch'
-import { paletteIndexText, paletteSearchTerm } from '@/composables/nav/paletteSearch'
+import { filterPaletteItems } from '@/composables/nav/paletteSearch'
 import { paletteNavigationBlocked, shouldRestoreTriggerFocus, usePalette } from '@/composables/usePalette'
 import { clearNavigationFocus, offerNavigationFocus } from '@liwan/ui/app/composables/useNavigationFocus'
 
@@ -131,21 +131,12 @@ const paletteLimit = computed(() => Math.max(
   ...liveGroups.value.map(group => group.items?.length ?? 0),
 ))
 
-/** Fuse options for the palette: the cut above, diacritics ignored, and the Arabic fold applied to BOTH sides.
- *  Folding only the index made the search fail on the correct spelling: the stored «مهمة» became «مهمه» and the typed
- *  «مهمة» stayed as it was, so the two no longer matched. Every field Fuse indexes is folded (the earlier version returned
- *  an empty string for `description`, which silently stopped matching it), and the term is folded before it is searched. */
+/** Keep UCommandPalette's per-group slice above the largest group size; client-side filtering uses
+ *  `postFilter` with `filterPaletteItems` so the visible input stays untouched (no live character rewriting)
+ *  while Arabic variants and Latin case still fold identically on both sides. */
 const paletteFuse = computed(() => ({
   resultLimit: paletteLimit.value,
-  ignoreDiacritics: true,
-  getFn: paletteIndexText,
 }))
-
-// The palette searches exactly what Fuse indexed: the same fold on the user's text as on the stored labels.
-const foldedTerm = computed({
-  get: () => paletteSearchTerm(term.value),
-  set: (value: string) => { term.value = value },
-})
 
 const liveGroups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
   if (!open.value) return []
@@ -174,7 +165,12 @@ const liveGroups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
       apps: t('nav.apps'), goTo: t('nav.goTo'), actions: t('search.actions'), shortcuts: t('shortcuts.title'),
       loading: t('search.loading'), error: t('search.error'), loadMore: t('app.loadMore'),
     },
-  }).map(group => ({ ...group, items: group.items.map(toItem) }))
+  }).map((group): CommandPaletteGroup<CommandPaletteItem> => ({
+    ...group,
+    items: group.items.map(toItem),
+    ignoreFilter: true,
+    ...(group.ignoreFilter ? {} : { postFilter: (searchTerm: string, items: CommandPaletteItem[]) => filterPaletteItems(searchTerm, items) }),
+  }))
 })
 // Closing keeps the last rows (and, in usePalette, the typed term) on screen while the exit animation
 // runs; without it the empty state and an emptied input flash. `after:leave` clears them.
@@ -214,7 +210,7 @@ function onAfterLeave() {
     </UButton>
     <template #content>
       <UCommandPalette
-        v-model:search-term="foldedTerm"
+        v-model:search-term="term"
         :groups="groups"
         :placeholder="view === 'shortcuts' ? t('shortcuts.filter') : t('search.description')"
         :input="inputProps"
@@ -237,7 +233,7 @@ function onAfterLeave() {
               variant="ghost"
               square
               icon="i-lucide-arrow-left"
-              :ui="{ leadingIcon: 'rtl:-scale-x-100' }"
+              :ui="{ leadingIcon: 'rtl:rotate-180' }"
               :aria-label="t('shortcuts.backToCommands')"
               data-testid="palette-back"
               @click="view = 'main'"

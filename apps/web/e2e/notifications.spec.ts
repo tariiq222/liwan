@@ -25,11 +25,9 @@ async function json(request: APIRequestContext, method: 'get' | 'post', url: str
   return response.json()
 }
 
-// Two elements carry the `notification-count` test id: the header bell badge (the unread number) and the page
-// footer, which renders `notifications.shown` — a pluralized Arabic sentence ("إشعاران", "4 إشعارات"), not a bare
-// number. Every assertion names the container it means, so neither can resolve to the other.
+// The header bell badge keeps `notification-count` (reserved by DESIGN.md §3); the page footer carries its own test id.
 const bellBadge = (page: Page) => page.getByTestId('notification-bell').getByTestId('notification-count')
-const footerCount = (page: Page) => page.getByTestId('notification-center').getByTestId('notification-count')
+const footerCount = (page: Page) => page.getByTestId('notification-center').getByTestId('notifications-shown-count')
 /** The badge prints the unread count, capped at 9+ (`NotificationCenter.vue`); at zero it is not rendered. */
 function badgeText(unread: number): string {
   return unread > 9 ? '9+' : String(unread)

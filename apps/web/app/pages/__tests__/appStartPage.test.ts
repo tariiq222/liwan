@@ -18,7 +18,16 @@ const stubs = {
   SharedEmptyState: slot('div', 'empty'),
   SharedForbiddenState: slot('div', 'forbidden'),
   SharedNotFoundState: slot('div', 'not-found'),
-  AppsStartContent: Vue.defineComponent({ props: { attention: { type: Array, default: () => [] }, cards: { type: Array, default: () => [] } }, setup: props => () => Vue.h('div', { 'data-testid': 'content' }, `${props.attention.length}/${props.cards.length}`) }),
+  AppsStartContent: Vue.defineComponent({
+    props: {
+      attention: { type: Array, default: () => [] },
+      attentionPending: Boolean,
+      attentionFailed: Boolean,
+      cards: { type: Array, default: () => [] },
+      creates: { type: Array, default: () => [] },
+    },
+    setup: props => () => Vue.h('div', { 'data-testid': 'content' }, `${props.attention.length}/${props.cards.length}`),
+  }),
 }
 const messages = { 'services.title': 'خدماتي', 'services.description': 'الإجازات والقسائم والعهد والطلبات في مدخل واحد', 'services.empty': 'لا خدمات متاحة لك الآن', 'nav.apps': 'التطبيقات', 'appStart.open': 'فتح التطبيق', 'nav.sales': 'المبيعات' }
 
@@ -38,7 +47,12 @@ function renderStart(id: string, capabilities: string[]) {
       globals: { useMe: () => ({ me: Vue.ref(identity(capabilities)) }), useRoute: () => ({ path: `/apps/${id}`, params: { id } }) },
       modules: {
         '@/composables/nav/appStartModel': startModel,
-        '@/composables/useAttention': { useAttention: (scope: () => string | null, options: unknown) => { asked.push([scope(), options]); return { rows: Vue.ref(attention) } } },
+        '@/composables/useAttention': {
+          useAttention: (scope: () => string | null, options: unknown) => {
+            asked.push([scope(), options])
+            return { rows: Vue.ref(attention), pending: Vue.ref(false), failed: Vue.ref(false), refetch: () => Promise.resolve() }
+          },
+        },
       },
     })
     return { html, asked }

@@ -14,13 +14,21 @@ function tile(html: string, kind: string): string[] {
   return [card.match(/<b[^>]*>([^<]*)<\/b>/)![1]!, card.match(/<span class="mt-1[^>]*>([^<]*)<\/span>/)![1]!]
 }
 
-async function render({ available = true, pending = false, failed = false, capped = [] as string[], counts = { execute: 3, decide: 1, follow: 0 } } = {}) {
+async function render({ available = true, pending = false, settled, failed = false, capped = [] as string[], counts = { execute: 3, decide: 1, follow: 0 } }: {
+  available?: boolean
+  pending?: boolean
+  settled?: boolean
+  failed?: boolean
+  capped?: string[]
+  counts?: { execute: number; decide: number; follow: number }
+} = {}) {
+  const hasAnswered = settled ?? !pending
   const grouped = Object.fromEntries(Object.entries(counts).map(([kind, count]) => [kind, Array.from({ length: count }, (_, index) => ({ id: `${kind}${index}` }))]))
   return renderShared(file, {}, {}, {
-    messages, stubs: { ...DEFAULT_STUBS, NuxtLink },
+    messages, stubs: { ...DEFAULT_STUBS, NuxtLink, SharedSaduLoader: Vue.defineComponent({ setup: (_, { attrs }) => () => Vue.h('span', attrs) }) },
     modules: {
       '@/composables/nav/attentionModel': { WORK_KINDS, workCountLabel },
-      '@/composables/useMyWork': { useMyWork: () => ({ available: Vue.computed(() => available), grouped: Vue.computed(() => grouped), pending: Vue.computed(() => pending), failed: Vue.computed(() => failed), cappedKinds: Vue.computed(() => capped) }) },
+      '@/composables/useMyWork': { useMyWork: () => ({ available: Vue.computed(() => available), grouped: Vue.computed(() => grouped), pending: Vue.computed(() => pending), settled: Vue.computed(() => hasAnswered), failed: Vue.computed(() => failed), cappedKinds: Vue.computed(() => capped) }) },
     },
   })
 }
@@ -61,6 +69,13 @@ describe('HomeIndicators', () => {
     const html = await render()
     expect(html).toContain('liwan-soft-in')
     expect(html).toContain('liwan-lift')
+  })
+
+  it('renders arrived figures as soon as settled is true and shows a subtle updating loader while remaining providers finish', async () => {
+    const partial = await render({ pending: true, settled: true, counts: { execute: 5, decide: 0, follow: 1 } })
+    expect(tile(partial, 'execute')[0]).toBe('5')
+    expect(partial).toContain('data-slot="indicator-updating"')
+    expect(partial).not.toContain('data-slot="indicator-skeleton"')
   })
 
   it('is hidden entirely when the user has no work page or no provider', async () => {

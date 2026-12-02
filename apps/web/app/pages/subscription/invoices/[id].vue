@@ -2,7 +2,7 @@
 import { useCustomerCapabilities, useSubscriptionApi } from '@/composables/useSubscription'
 import { invoiceLinesView } from '@liwan/commercial-ui/app/utils/invoiceDocument'
 import { bankTransferOutcome, formatSubscriptionMoney, invoiceWantsTransfer, refusalCode, refusalKey, riyadhToday, transferClaimState, transferNotice } from '@/utils/subscription'
-const { t, locale } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can } = useCustomerCapabilities()
+const { t, locale } = useI18n(); const route = useRoute(); const api = useSubscriptionApi(); const { can } = useCustomerCapabilities(); const hydrated = useHydrated()
 const allowed = computed(() => can('billing.read'))
 const id = computed(() => String(route.params.id ?? ''))
 // Another tenant's invoice id answers 404 from the BFF/control plane; SharedPageState shows "not found", never the data.
@@ -28,11 +28,18 @@ const canManage = computed(() => can('subscription.manage'))
 const claimed = ref<NonNullable<typeof transfer.value>['claim']>(null)
 const claim = computed(() => claimed.value ?? transfer.value?.claim ?? null)
 const claimState = computed(() => transferClaimState(claim.value, locale.value))
-const claimDate = ref(''), claimSender = ref(''), claimError = ref(''), claimBusy = ref(false)
+const claimDate = ref(''), claimSender = ref(''), claimError = ref(''), claimBusy = ref(false), claimAttempted = ref(false)
 const today = riyadhToday()
+const claimDateError = computed(() => (claimAttempted.value && !claimDate.value ? t('subscription.bankTransfer.claim.invalid_value_date') : undefined))
 async function submitClaim() {
+  if (!hydrated.value || claimBusy.value) return
+  claimAttempted.value = true
+  if (!claimDate.value) return
   claimError.value = ''; claimBusy.value = true
-  try { claimed.value = await api.claimBankTransfer(id.value, { value_date: claimDate.value, ...(claimSender.value.trim() ? { sender_reference: claimSender.value.trim() } : {}) }) }
+  try {
+    claimed.value = await api.claimBankTransfer(id.value, { value_date: claimDate.value, ...(claimSender.value.trim() ? { sender_reference: claimSender.value.trim() } : {}) })
+    claimAttempted.value = false
+  }
   catch (cause) { claimError.value = t(refusalKey(refusalCode(cause)) ?? 'subscription.bankTransfer.claim.failed') }
   finally { claimBusy.value = false }
 }
@@ -43,39 +50,56 @@ async function copy(value: string, key: string) {
 definePageMeta({ middleware: 'customer-commercial' })
 </script>
 <template>
-  <SharedRecordPage  :title="data?.number ?? t('subscription.invoices.title')" back-to="/subscription/invoices" :back-label="t('subscription.invoices.back')"  :loading="allowed && pending" :error="allowed ? error : undefined" @retry="refresh">
-
+  <SharedRecordPage :title="data?.number ?? t('subscription.invoices.title')" back-to="/subscription/invoices" :back-label="t('subscription.invoices.back')" :loading="allowed && pending" :error="allowed ? error : undefined" @retry="refresh">
     <SharedForbiddenState v-if="!allowed" />
-    <template v-else-if="view">
-      <div class="flex justify-end">
-        <UButton color="neutral" variant="outline" icon="i-lucide-file-down" :to="`/subscription/invoices/print/${encodeURIComponent(id)}`" :label="t('subscription.invoices.print.download')" data-testid="invoice-download" />
-      </div>
+    <template v-if="allowed && view" #actions>
+      <UButton color="neutral" variant="outline" icon="i-lucide-file-down" :to="`/subscription/invoices/print/${encodeURIComponent(id)}`" :label="t('subscription.invoices.print.download')" data-testid="invoice-download" />
+    </template>
+    <template v-if="allowed && view">
       <SharedInvoiceLines layout="list" v-bind="view" />
       <UAlert v-if="transferState === 'failed'" color="error" variant="subtle" :title="t('subscription.bankTransfer.error')" data-testid="bank-transfer-error" />
       <p v-else-if="transferState === 'unavailable'" class="text-sm text-muted" data-testid="bank-transfer-unavailable">{{ t('subscription.bankTransfer.unavailable') }}</p>
-      <SharedRecordSection v-if="transfer" :title="t('subscription.bankTransfer.title')" data-testid="bank-transfer">
-        <p class="text-sm text-muted">{{ t('subscription.bankTransfer.hint') }}</p>
-        <p v-if="instructions" class="text-sm">{{ instructions }}</p>
-        <dl class="grid gap-3 text-sm sm:grid-cols-2">
-          <div><dt class="text-muted">{{ t('subscription.bankTransfer.reference') }}</dt><dd><bdi dir="ltr">{{ transfer.reference }}</bdi></dd></div>
-          <div><dt class="text-muted">{{ t('subscription.bankTransfer.amount') }}</dt><dd><bdi dir="ltr">{{ amount }}</bdi></dd></div>
-          <div><dt class="text-muted">{{ t('subscription.bankTransfer.account') }}</dt><dd>{{ transfer.bank.account_name }}</dd></div>
-          <div><dt class="text-muted">{{ t('subscription.bankTransfer.accountNumber') }}</dt><dd><bdi dir="ltr">{{ transfer.bank.account_number }}</bdi></dd></div>
-          <div class="sm:col-span-2"><dt class="text-muted">{{ t('subscription.bankTransfer.iban') }}</dt><dd class="flex flex-wrap items-center gap-2"><bdi dir="ltr">{{ transfer.bank.iban }}</bdi><UButton size="xs" color="neutral" variant="outline" @click="copy(transfer.bank.iban, 'iban')">{{ t('subscription.bankTransfer.copy') }}</UButton><span v-if="copied === 'iban'" class="text-xs text-muted">{{ t('subscription.bankTransfer.copied') }}</span></dd></div>
-        </dl>
+      <SharedRecordSection v-if="transfer" variant="panel" :title="t('subscription.bankTransfer.title')" data-testid="bank-transfer">
+        <div class="space-y-3">
+          <p class="text-sm text-muted">{{ t('subscription.bankTransfer.hint') }}</p>
+          <p v-if="instructions" class="text-sm">{{ instructions }}</p>
+          <dl class="divide-y divide-default">
+            <SharedPropertyRow :label="t('subscription.bankTransfer.reference')">
+              <span class="inline-flex flex-wrap items-center gap-2">
+                <bdi dir="ltr">{{ transfer.reference }}</bdi>
+                <UButton type="button" size="xs" color="neutral" variant="outline" :disabled="!hydrated" @click="copy(transfer.reference, 'reference')">{{ copied === 'reference' ? t('subscription.bankTransfer.copied') : t('subscription.bankTransfer.copy') }}</UButton>
+              </span>
+            </SharedPropertyRow>
+            <SharedPropertyRow :label="t('subscription.bankTransfer.amount')"><bdi dir="ltr" class="tabular-nums">{{ amount }}</bdi></SharedPropertyRow>
+            <SharedPropertyRow :label="t('subscription.bankTransfer.account')" :value="transfer.bank.account_name" />
+            <SharedPropertyRow :label="t('subscription.bankTransfer.accountNumber')">
+              <span class="inline-flex flex-wrap items-center gap-2">
+                <bdi dir="ltr">{{ transfer.bank.account_number }}</bdi>
+                <UButton type="button" size="xs" color="neutral" variant="outline" :disabled="!hydrated" @click="copy(transfer.bank.account_number, 'accountNumber')">{{ copied === 'accountNumber' ? t('subscription.bankTransfer.copied') : t('subscription.bankTransfer.copy') }}</UButton>
+              </span>
+            </SharedPropertyRow>
+            <SharedPropertyRow :label="t('subscription.bankTransfer.iban')">
+              <span class="inline-flex flex-wrap items-center gap-2">
+                <bdi dir="ltr">{{ transfer.bank.iban }}</bdi>
+                <UButton type="button" size="xs" color="neutral" variant="outline" :disabled="!hydrated" @click="copy(transfer.bank.iban, 'iban')">{{ copied === 'iban' ? t('subscription.bankTransfer.copied') : t('subscription.bankTransfer.copy') }}</UButton>
+              </span>
+            </SharedPropertyRow>
+          </dl>
+          <span class="sr-only" role="status" aria-live="polite">{{ copied ? t('subscription.bankTransfer.copied') : '' }}</span>
+        </div>
       </SharedRecordSection>
-      <SharedRecordSection v-if="transfer && claimState.stage === 'awaiting'" :title="t('subscription.bankTransfer.claim.awaiting', { date: claimState.since })" data-testid="bank-transfer-awaiting">
+      <SharedRecordSection v-if="transfer && claimState.stage === 'awaiting'" variant="panel" :title="t('subscription.bankTransfer.claim.awaiting', { date: claimState.since })" data-testid="bank-transfer-awaiting">
         <p class="text-sm text-muted">{{ t('subscription.bankTransfer.claim.awaitingDetail', { date: claimState.valueDate }) }}</p>
         <p v-if="claimState.reference" class="text-sm text-muted">{{ t('subscription.bankTransfer.claim.awaitingReference', { reference: claimState.reference }) }}</p>
       </SharedRecordSection>
-      <SharedRecordSection v-if="transfer && canManage" :title="claimState.stage === 'awaiting' ? t('subscription.bankTransfer.claim.update') : t('subscription.bankTransfer.claim.title')" data-testid="bank-transfer-claim">
-        <p v-if="claimState.stage === 'instructions'" class="text-sm text-muted">{{ t('subscription.bankTransfer.claim.hint') }}</p>
-        <form class="grid gap-3 sm:grid-cols-2" @submit.prevent="submitClaim">
-          <UFormField :label="t('subscription.bankTransfer.claim.date')"><UInput v-model="claimDate" type="date" :max="today" required class="w-full" /></UFormField>
-          <UFormField :label="t('subscription.bankTransfer.claim.sender')"><UInput v-model="claimSender" maxlength="200" class="w-full" /></UFormField>
-          <div class="sm:col-span-2"><UButton type="submit" :loading="claimBusy" :disabled="!claimDate">{{ claimState.stage === 'awaiting' ? t('subscription.bankTransfer.claim.update') : t('subscription.bankTransfer.claim.submit') }}</UButton></div>
+      <SharedRecordSection v-if="transfer && canManage" variant="panel" :title="claimState.stage === 'awaiting' ? t('subscription.bankTransfer.claim.update') : t('subscription.bankTransfer.claim.title')" data-testid="bank-transfer-claim">
+        <p v-if="claimState.stage === 'instructions'" class="mb-3 text-sm text-muted">{{ t('subscription.bankTransfer.claim.hint') }}</p>
+        <form novalidate class="liwan-auto-grid gap-3" @submit.prevent="submitClaim">
+          <UFormField :label="t('subscription.bankTransfer.claim.date')" :error="claimDateError" required><UInput v-model="claimDate" type="date" :max="today" :disabled="!hydrated || claimBusy" class="w-full" /></UFormField>
+          <UFormField :label="t('subscription.bankTransfer.claim.sender')"><UInput v-model="claimSender" maxlength="200" :disabled="!hydrated || claimBusy" class="w-full" /></UFormField>
+          <div class="liwan-span-full"><UButton type="submit" :loading="claimBusy" :disabled="!hydrated || claimBusy">{{ claimState.stage === 'awaiting' ? t('subscription.bankTransfer.claim.update') : t('subscription.bankTransfer.claim.submit') }}</UButton></div>
         </form>
-        <UAlert v-if="claimError" color="error" variant="subtle" :title="claimError" data-testid="bank-transfer-claim-error" />
+        <UAlert v-if="claimError" class="mt-3" color="error" variant="subtle" role="alert" :title="claimError" data-testid="bank-transfer-claim-error" />
       </SharedRecordSection>
     </template>
   </SharedRecordPage>

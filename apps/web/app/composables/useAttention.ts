@@ -71,7 +71,7 @@ export function useAttention(scope: MaybeRefOrGetter<AttentionScope>, options: {
     pending: computed(() => visible.value.length > 0 && (!ready.value || states.value.some(state => !state || state.status === 'pending'))),
     // Progress: one answer is enough to stop waiting on the page. `pending` stays true until every provider settles,
     // which is right for a figure that must be a total and wrong for a list that can grow.
-    settled: computed(() => ready.value && states.value.some(state => state !== undefined && state.status !== 'pending')),
+    settled: computed(() => ready.value && (visible.value.length === 0 || states.value.some(state => state !== undefined && state.status !== 'pending'))),
     failed: computed(() => ready.value && allFailed(states.value.map(state => ({ isError: state?.status === 'error' })))),
     refetch: () => ready.value
       ? Promise.all(queries.value.map(({ queryKey }) => client.refetchQueries({ queryKey, exact: true })))

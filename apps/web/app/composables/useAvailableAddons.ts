@@ -313,6 +313,8 @@ export function useAvailableAddons(): {
   planOverrides: ComputedRef<Map<string, 'included' | 'addon'>>
   canManage: ComputedRef<boolean>
   loading: ComputedRef<boolean>
+  failed: ComputedRef<boolean>
+  refetch: () => Promise<unknown>
 } {
   const { me } = useMe()
   const hydrated = useHydrated()
@@ -359,6 +361,8 @@ export function useAvailableAddons(): {
   })
 
   const loading = computed(() => hydrated.value && canRead.value && query.isPending.value)
+  const failed = computed(() => hydrated.value && canRead.value && query.isError.value)
+  const refetch = () => (hydrated.value && canRead.value ? query.refetch() : Promise.resolve())
 
-  return { addons, planOverrides, canManage, loading }
+  return { addons, planOverrides, canManage, loading, failed, refetch }
 }

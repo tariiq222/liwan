@@ -9,7 +9,7 @@ import ConvertToProject from '@/components/personal-tasks/ConvertToProject.vue'
 import MyTaskAttachments from '@/components/personal-tasks/MyTaskAttachments.vue'
 import MyTaskComments from '@/components/personal-tasks/MyTaskComments.vue'
 import MyTaskSubtasks from '@/components/personal-tasks/MyTaskSubtasks.vue'
-import { owningListBack, recordEntryOrigin } from '@/utils/recordListOrigin'
+import { recordEntryOrigin, recordListOrigin } from '@/utils/recordListOrigin'
 import { deadlineDay } from '@/utils/myTaskList'
 
 const STATE_TONE: Record<PersonalTask['state'], StatusTone> = { open: 'info', done: 'success', cancelled: 'neutral' }
@@ -52,9 +52,9 @@ function resumeWriting() {
 watch(data, (value) => { if (value) lastTask.value = value }, { immediate: true })
 const task = computed(() => data.value ?? (converted.value ? lastTask.value : null))
 
-const sourcePaths = useRecordListPaths(['/my-tasks'])
+const sourcePaths = useRecordListPaths(['/work', '/my-tasks'])
 const returnTo = computed(() => {
-  const fallback = router.resolve(owningListBack(route.query, sourcePaths.value, route.hash)).fullPath
+  const fallback = recordListOrigin(route.query.returnTo, sourcePaths.value) ?? router.resolve({ path: '/work', query: { view: 'tasks' }, hash: route.hash }).fullPath
   const parentPath = task.value?.parent ? `/my-tasks/${task.value.parent.id}` : undefined
   if (!parentPath) return fallback
   return recordEntryOrigin(route.query.returnTo, parentPath, sourcePaths.value) ?? fallback
@@ -62,7 +62,7 @@ const returnTo = computed(() => {
 const backLabel = computed(() => {
   const source = new URL(returnTo.value, 'http://liwan.local').pathname
   if (task.value?.parent && source === `/my-tasks/${task.value.parent.id}`) return t('myTasks.detail.backToParent', { name: task.value.parent.name })
-  return source === '/my-tasks' ? t('myTasks.detail.back') : t('myTasks.detail.backToSource')
+  return source === '/work' || source === '/my-tasks' ? t('myTasks.detail.back') : t('myTasks.detail.backToSource')
 })
 const parentLink = computed(() => {
   const parent = task.value?.parent

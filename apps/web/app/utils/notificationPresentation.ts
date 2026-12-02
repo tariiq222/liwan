@@ -1,4 +1,4 @@
-import { MeetingNotificationSchema, NotificationKindSchema, ProjectNotificationKindSchema, TaskNotificationKindSchema, type NotificationKind } from '@liwan/contracts'
+import { MeetingNotificationSchema, NotificationKindSchema, ProjectChangeNotificationKindSchema, ProjectNotificationKindSchema, TaskNotificationKindSchema, type NotificationKind } from '@liwan/contracts'
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 
 /** Today's kinds keep their literal type; a newer application's kind is any other string. */
@@ -8,6 +8,7 @@ const KNOWN_KINDS: ReadonlySet<string> = new Set(NotificationKindSchema.options)
 const MEETING_KINDS: ReadonlySet<string> = new Set(MeetingNotificationSchema.shape.kind.options)
 const TASK_KINDS: ReadonlySet<string> = new Set(TaskNotificationKindSchema.options)
 const PROJECT_KINDS: ReadonlySet<string> = new Set(ProjectNotificationKindSchema.options)
+const PROJECT_CHANGE_KINDS: ReadonlySet<string> = new Set(ProjectChangeNotificationKindSchema.options)
 
 export function isKnownNotificationKind(kind: string): boolean {
   return KNOWN_KINDS.has(kind)
@@ -15,6 +16,10 @@ export function isKnownNotificationKind(kind: string): boolean {
 
 export function isProjectNotificationKind(kind: string): boolean {
   return PROJECT_KINDS.has(kind)
+}
+
+export function isProjectChangeNotificationKind(kind: string): boolean {
+  return PROJECT_CHANGE_KINDS.has(kind)
 }
 
 /** Kinds whose server body is text a person wrote; every other body is server wording and is not shown. */
@@ -72,7 +77,7 @@ export function notificationPreviewCaptionKey(kind: NotificationPreviewKind): st
   if (kind === 'overdue_digest') return 'tasks.digest.kind'
   if (kind === 'tasks.assigned') return 'notifications.preview.assignment'
   if (MEETING_KINDS.has(kind)) return `meetingsUi.notify.${kind}`
-  if (TASK_KINDS.has(kind) || PROJECT_KINDS.has(kind)) return `notifications.preview.${kind}`
+  if (TASK_KINDS.has(kind) || PROJECT_KINDS.has(kind) || PROJECT_CHANGE_KINDS.has(kind)) return `notifications.preview.${kind}`
   return 'notifications.preview.other'
 }
 
