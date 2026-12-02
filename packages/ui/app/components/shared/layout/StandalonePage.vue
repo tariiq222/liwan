@@ -7,6 +7,8 @@
 // needs more than a title (a logo and a sentence); the slot's owner then draws the `<h1>`.
 // `width` sets the on-screen width of a `print` page: `detail` for a document of its own
 // (68rem, centred), `list` inside a frame whose tabs and band span the page (the project charter).
+// `cardWidth` sets the centred card width when `variant="card"`: `md` (`max-w-md`, default) or
+// `lg` (`max-w-xl`) for wider multi-field forms.
 // `surface="brand"` fills the `card` page with the ink brand surface (sign-in only, DESIGN.md §1) and
 // draws the `brand` slot (the white logo) on it above the card; the card itself stays on the default surface.
 const props = withDefaults(defineProps<{
@@ -14,10 +16,12 @@ const props = withDefaults(defineProps<{
   title?: string
   width?: 'detail' | 'list'
   surface?: 'default' | 'brand'
+  cardWidth?: 'md' | 'lg'
 }>(), {
   variant: 'card',
   width: 'detail',
   surface: 'default',
+  cardWidth: 'md',
 })
 </script>
 
@@ -28,14 +32,14 @@ const props = withDefaults(defineProps<{
     data-variant="card"
     :data-surface="props.surface"
     class="grid min-h-svh place-items-center p-4 md:p-10"
-    :class="props.surface === 'brand' ? 'bg-(--liwan-brand-surface)' : 'bg-default'"
+    :class="props.surface === 'brand' ? 'bg-(--liwan-brand-surface)' : 'bg-(--liwan-canvas)'"
   >
-    <div class="grid w-full max-w-md justify-items-center gap-6">
+    <div class="grid w-full justify-items-center gap-6" :class="props.cardWidth === 'lg' ? 'max-w-xl' : 'max-w-md'">
       <slot v-if="props.surface === 'brand'" name="brand" />
       <UCard class="w-full">
         <template v-if="props.title || $slots.header" #header>
           <slot name="header">
-            <h1 class="text-center text-2xl font-semibold text-highlighted">{{ props.title }}</h1>
+            <h1 class="font-display text-center text-2xl font-bold text-highlighted">{{ props.title }}</h1>
           </slot>
         </template>
         <slot />
@@ -46,7 +50,7 @@ const props = withDefaults(defineProps<{
     </div>
   </main>
   <article v-else :class="['liwan-print grid w-full min-w-0 gap-6', props.width === 'detail' && 'mx-auto max-w-[68rem]']" data-template="standalone-page" data-variant="print">
-    <h1 v-if="props.title" class="text-2xl font-semibold text-highlighted">{{ props.title }}</h1>
+    <h1 v-if="props.title" class="font-display text-2xl font-bold text-highlighted">{{ props.title }}</h1>
     <slot />
     <footer v-if="$slots.footer" class="liwan-print-hide flex flex-wrap items-center justify-end gap-2">
       <slot name="footer" />

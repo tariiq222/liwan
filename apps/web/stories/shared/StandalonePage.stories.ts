@@ -48,6 +48,22 @@ export const Card: Story = {
   }),
 }
 
+export const WideCard: Story = {
+  name: 'بطاقة عريضة',
+  parameters: storyContext('unused', 'بطاقة أوسع (`cardWidth="lg"`, `max-w-xl`) لنماذج التسجيل والدفع متعددة الحقول على خلفية الكانفس.'),
+  render: () => ({
+    components: { StandalonePage },
+    setup: () => ({ t: useI18n().t }),
+    template: `<StandalonePage :title="t('auth.signIn')" card-width="lg">
+      <form class="grid gap-4" @submit.prevent>
+        <UFormField :label="t('auth.username')" name="login"><UInput id="story-wide-login" class="w-full" dir="ltr" autocomplete="username" /></UFormField>
+        <UFormField :label="t('auth.password')" name="password"><UInput id="story-wide-password" type="password" class="w-full" dir="ltr" autocomplete="current-password" /></UFormField>
+        <UButton type="submit" class="w-full justify-center" :label="t('auth.signIn')" />
+      </form>
+    </StandalonePage>`,
+  }),
+}
+
 export const WithBrandHeader: Story = {
   name: 'بطاقة برأس الهوية',
   args: { variant: 'card' },
@@ -58,7 +74,7 @@ export const WithBrandHeader: Story = {
       <template #header>
         <div class="flex flex-col items-center text-center">
           <span class="mb-3 grid size-12 place-items-center rounded-card bg-primary text-lg font-bold text-primary-foreground">ن</span>
-          <h1 class="text-2xl font-semibold text-highlighted">{{ t('app.productName') }}</h1>
+          <h1 class="font-display text-2xl font-bold text-highlighted">{{ t('app.productName') }}</h1>
           <p class="text-sm text-muted">{{ t('auth.signInToContinue') }}</p>
         </div>
       </template>
@@ -69,7 +85,7 @@ export const WithBrandHeader: Story = {
 
 export const BrandSurface: Story = {
   name: 'بطاقة على سطح الهوية',
-  parameters: storyContext('unused', 'سطح لافندر كامل خارج التطبيق (صفحة الدخول)، الشعار الأبيض عليه فوق بطاقة بيضاء.'),
+  parameters: storyContext('unused', 'سطح الحبر الكامل خارج التطبيق (صفحة الدخول)، الشعار الأبيض عليه فوق بطاقة تتبع المظهر.'),
   render: () => ({
     components: { StandalonePage, BrandWordmark },
     setup: () => ({ t: useI18n().t }),
@@ -77,7 +93,7 @@ export const BrandSurface: Story = {
       <template #brand><BrandWordmark size="xl" inverted /></template>
       <template #header>
         <div class="flex flex-col items-center text-center">
-          <h1 class="text-2xl font-semibold text-highlighted">{{ t('app.productName') }}</h1>
+          <h1 class="font-display text-2xl font-bold text-highlighted">{{ t('app.productName') }}</h1>
           <p class="text-sm text-muted">{{ t('auth.signInToContinue') }}</p>
         </div>
       </template>

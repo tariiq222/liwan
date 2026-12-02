@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { ref } from 'vue'
 import { expect, it, vi } from 'vitest'
+import { postLoginPath as realPostLoginPath, type AccessIdentity } from '../../utils/accessPolicy'
 
 function deferred() {
   let resolve!: () => void
@@ -18,6 +19,7 @@ function loadGuard(client = true, suspended = false, hydrating = false, saas = f
   const canReachPath = vi.fn(() => true)
   const appRootFallback = vi.fn((): string | null => null)
   const planDenialCode = vi.fn((): string | null => null)
+  const postLoginPath = vi.fn((_identity: AccessIdentity, _next?: unknown): string => '/')
   const checked = ref<number | null>(null)
   const trialActivation = vi.fn(async (): Promise<{ state: string }> => ({ state: 'waiting' }))
   const readyDestination = vi.fn(async (_identity: unknown, next: string) => next)
@@ -33,6 +35,7 @@ function loadGuard(client = true, suspended = false, hydrating = false, saas = f
     canReachPath,
     appRootFallback,
     planDenialCode,
+    postLoginPath,
     isLoggedOutError: () => suspended,
     isTenantSuspendedError: () => suspended,
     isSchemaError: () => false,
@@ -44,8 +47,8 @@ function loadGuard(client = true, suspended = false, hydrating = false, saas = f
     .replaceAll('import.meta.client', String(client))
     .replace('export default', 'return')
   const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
-  const guard = new Function(...Object.keys(bindings), code)(...Object.values(bindings)) as (to: { path: string; fullPath: string; meta?: { access?: string } }) => Promise<unknown>
-  return { ...bindings, trialActivation, guard, ready, notification, refresh, callHook, canReachPath, appRootFallback, planDenialCode, checked, readyDestination }
+  const guard = new Function(...Object.keys(bindings), code)(...Object.values(bindings)) as (to: { path: string; fullPath: string; query?: Record<string, unknown>; meta?: { access?: string } }) => Promise<unknown>
+  return { ...bindings, me, trialActivation, guard, ready, notification, refresh, callHook, canReachPath, appRootFallback, planDenialCode, postLoginPath, checked, readyDestination }
 }
 
 it('publishes the actual client target before readiness and waits for listeners before refreshing identity', async () => {
@@ -126,6 +129,31 @@ it('sends a signed-in visitor of a guest page home and lets a signed-out one sta
   await signedOut.guard({ path: '/login', fullPath: '/login', meta: { access: 'guest' } })
   expect(signedOut.navigateTo).not.toHaveBeenCalled()
   expect(signedOut.checked.value).toBeNull()
+})
+
+it('preserves a safe reachable ?next deep-link when an already-authenticated visitor opens /login', async () => {
+  const view = loadGuard(false)
+  view.me.value = { id: 2, capabilities: ['pmo.projects.read'] }
+  view.postLoginPath.mockImplementation(realPostLoginPath)
+  view.ready.resolve()
+  await view.guard({ path: '/login', fullPath: '/login?next=/projects/5', query: { next: '/projects/5' }, meta: { access: 'guest' } })
+  expect(view.navigateTo).toHaveBeenCalledWith('/projects/5')
+})
+
+it.each([
+  'https://evil.example/phish',
+  '//evil.example/phish',
+  '/\\evil.example',
+  'javascript:alert(1)',
+  '/login',
+  '/hr',
+])('rejects unsafe or unreachable ?next=%j for a signed-in visitor of /login and falls back to /', async (next) => {
+  const view = loadGuard(false)
+  view.me.value = { id: 2, capabilities: ['pmo.projects.read'] }
+  view.postLoginPath.mockImplementation(realPostLoginPath)
+  view.ready.resolve()
+  await view.guard({ path: '/login', fullPath: `/login?next=${encodeURIComponent(next)}`, query: { next }, meta: { access: 'guest' } })
+  expect(view.navigateTo).toHaveBeenCalledWith('/')
 })
 
 it('replaces an app root the identity cannot open with its first allowed page', async () => {

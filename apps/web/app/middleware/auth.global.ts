@@ -1,4 +1,4 @@
-import { appRootFallback, canReachPath, planDenialCode } from '@/utils/accessPolicy'
+import { appRootFallback, canReachPath, planDenialCode, postLoginPath } from '@/utils/accessPolicy'
 export default defineNuxtRouteMiddleware(async (to) => {
   // A public page needs no identity at all, so it must not depend on /api/v1/me answering.
   if (to.meta?.access === 'public') return
@@ -21,7 +21,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
   // signed-out or expired session lands on opens the check again for whoever signs in next.
   if (!me.value) useTrialActivationChecked().value = null
   if (to.meta?.access === 'guest') {
-    if (me.value) return navigateTo('/')
+    if (me.value) return navigateTo(postLoginPath(me.value, to.query?.next))
     return
   }
   if (!me.value && isTenantSuspendedError(error.value)) return navigateTo({ path: '/login', query: { reason: 'tenant_suspended' } })

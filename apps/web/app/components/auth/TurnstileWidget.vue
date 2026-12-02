@@ -26,7 +26,11 @@ function loadScript(): Promise<TurnstileApi> {
     const script = document.createElement('script')
     script.src = `${props.scriptUrl}?render=explicit`
     script.async = true
-    script.onload = () => { const loaded = api(); loaded ? resolve(loaded) : reject(new Error('turnstile_missing')) }
+    script.onload = () => {
+      const loaded = api()
+      if (loaded) resolve(loaded)
+      else { loading = undefined; reject(new Error('turnstile_missing')) }
+    }
     script.onerror = () => { script.remove(); loading = undefined; reject(new Error('turnstile_blocked')) }
     document.head.append(script)
   })
@@ -40,7 +44,7 @@ async function draw() {
     if (!host.value) return
     if (widgetId) turnstile.remove(widgetId)
     widgetId = turnstile.render(host.value, {
-      sitekey: props.siteKey, theme: 'auto', size: 'normal', appearance: 'always', language: props.language, retry: 'auto',
+      sitekey: props.siteKey, theme: 'auto', size: 'flexible', appearance: 'always', language: props.language, retry: 'auto',
       callback: (token: string) => emit('verified', token),
       'expired-callback': () => emit('cleared'),
       'timeout-callback': () => emit('cleared'),
@@ -58,14 +62,26 @@ function reset() {
   emit('cleared')
 }
 
+/** Reload the widget cleanly after a load or check failure without requiring a full page refresh. */
+async function retry() {
+  const turnstile = api()
+  if (turnstile && widgetId) {
+    turnstile.remove(widgetId)
+    widgetId = undefined
+  }
+  if (!api()) loading = undefined
+  emit('cleared')
+  await draw()
+}
+
 onMounted(draw)
 watch(() => props.language, draw)
 onBeforeUnmount(() => { if (widgetId) api()?.remove(widgetId) })
-defineExpose({ reset })
+defineExpose({ reset, retry })
 </script>
 
 <template>
-  <div role="group" :aria-label="label" class="flex min-h-[65px] justify-center" dir="ltr">
-    <div ref="host" />
+  <div role="group" :aria-label="label" class="flex min-h-[65px] w-full justify-center" dir="ltr">
+    <div ref="host" class="flex w-full justify-center" />
   </div>
 </template>

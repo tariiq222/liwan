@@ -160,14 +160,14 @@ suite('signed customer commercial HTTP boundary on PostgreSQL', () => {
     const created=await formAttempt(order)
     const {response}=await paymentReturn(created.id)
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({order_id:order,payment_state:'awaiting_payment',fulfillment_state:'not_started'})
+    expect(await response.json()).toEqual({order_id:order,payment_state:'awaiting_payment',fulfillment_state:'not_started',attempt_status:'pending'})
   })
   it('resolves a prospect payment return from the attempt alone when the public web signs it for tenant "public"',async()=>{
     const order=await awaitingOrder()
     const created=await formAttempt(order)
     const returned=await paymentReturn(created.id,{tenantId:'public'})
     expect(returned.response.status).toBe(200)
-    expect(await returned.response.json()).toEqual({order_id:order,payment_state:'awaiting_payment',fulfillment_state:'not_started'})
+    expect(await returned.response.json()).toEqual({order_id:order,payment_state:'awaiting_payment',fulfillment_state:'not_started',attempt_status:'pending'})
     expect((await paymentReturn(randomUUID(),{tenantId:'public'})).response.status).toBe(404)
     expect((await paymentReturn('not-a-uuid',{tenantId:'public'})).response.status).toBe(404)
     // The public signature binds the sentinel too: it cannot be replayed as a tenant return.

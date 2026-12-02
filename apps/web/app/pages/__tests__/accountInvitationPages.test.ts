@@ -38,15 +38,22 @@ describe('the emailed-link pages', () => {
     expect(join.match(/<UFormField/g)?.length).toBe(2)
   })
 
-  it('join explains an expired or used invitation in its own words, and reset keeps the generic link text', () => {
+  it('join and reset each explain an expired or used link in their own words and offer recovery paths', () => {
     expect(join).toContain("t('accountLink.join.invalidTitle')")
     expect(join).not.toContain("t('accountLink.invalidTitle')")
-    expect(reset).toContain("t('accountLink.invalidTitle')")
+    expect(join).toContain('to="/login"')
+    expect(join).toContain('to="/forgot-password"')
+    expect(reset).toContain("t('accountLink.reset.invalidTitle')")
+    expect(reset).toContain('to="/forgot-password"')
+    expect(reset).toContain('to="/login"')
     for (const lang of ['ar', 'en']) {
       const { accountLink } = locale(lang, 'invite')
       expect(accountLink.join.invalidTitle).toBeTruthy()
       expect(accountLink.join.invalidBody).toBeTruthy()
       expect(accountLink.join.invalidTitle).not.toBe(accountLink.invalidTitle)
+      expect(accountLink.reset.invalidTitle).toBeTruthy()
+      expect(accountLink.reset.invalidBody).toBeTruthy()
+      expect(accountLink.reset.requestNew).toBeTruthy()
       // The invitation link takes a password alone; the holder verifies a number later, from the account page.
       expect(accountLink.join.subtitle).not.toMatch(/mobile|جوال/i)
     }
@@ -87,11 +94,13 @@ describe('the emailed-link pages', () => {
     }
   })
 
-  it('forgot-password answers the same way whatever the email, and never puts the email in a URL', () => {
-    expect(forgot).toContain('requestPasswordReset({ email: email.value })')
-    expect(forgot).toMatch(/if \(accountLinkFailure\(error\) === 'unavailable'\) unavailable\.value = true\s*else sent\.value = true/)
+  it('forgot-password answers the same way whatever the email, maps 429 to rate-limit, and never puts the email in a URL', () => {
+    expect(forgot).toContain('requestPasswordReset({ email: address })')
+    expect(forgot).toContain('error.status === 429')
+    expect(forgot).toContain("accountLinkFailure(error) === 'unavailable'")
+    expect(forgot).toContain('sent.value = true')
     expect(forgot).not.toContain('route.query')
-    expect(forgot).toContain("to=\"/login\"")
+    expect(forgot).toContain('to="/login"')
   })
 
   it('the sign-in page links to forgot-password', () => {

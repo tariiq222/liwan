@@ -5,6 +5,7 @@ import * as Vue from 'vue'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import { errorCode, errorSeconds, normalizeCode } from '../../components/auth/loginFlow'
+import { workspaceSuffixFromHost } from '../../components/auth/workspaceHost'
 import { normalizeMobileInput } from '../../composables/useMe'
 import { signupOfferTotals, type SignupOffer } from '../../utils/subscription'
 import { suggestWorkspaceSlug, workspaceSlugShapeOk } from '../../utils/workspaceSlug'
@@ -46,11 +47,12 @@ function mount(fetch: ReturnType<typeof vi.fn>, language = 'ar') {
   const mounted: Array<() => unknown> = []
   const localeTree = (language === 'en' ? en : ar) as unknown as Record<string, unknown>
   const bindings = {
-    errorCode, errorSeconds, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk, onBeforeUnmount: () => {},
+    errorCode, errorSeconds, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk, workspaceSuffixFromHost, onBeforeUnmount: () => {},
     ForgotPasswordInputSchema: { safeParse: () => ({ success: true }) },
     _defineComponent: Vue.defineComponent, computed: Vue.computed, onMounted: (fn: () => unknown) => mounted.push(fn),
     reactive: Vue.reactive, ref: Vue.ref, watch: Vue.watch, $fetch: fetch,
-    definePageMeta: () => {}, useHydrated: () => Vue.ref(true),
+    definePageMeta: () => {}, useHead: () => {}, useHydrated: () => Vue.ref(true),
+    useRequestURL: () => new URL('https://app.liwan.example/register'),
     useI18n: () => ({
       t: (key: string, params?: Record<string, unknown>) => {
         const raw = resolveLocaleKey(localeTree, key)
@@ -241,7 +243,7 @@ describe('register page, dynamic signup offer', () => {
     expect(arPage.appName(dynamicOffer.included_apps[0]!)).toBe('المشاريع')
     expect(arPage.appLimitEntries(dynamicOffer.apps[1]!.limits)).toEqual([
       { key: 'inbox.channels', label: 'القنوات: 3' },
-      { key: 'inbox.messages_out', label: 'الرسائل الصادرة في الشهر بالتوقيت العالمي المنسّق: بلا حد' },
+      { key: 'inbox.messages_out', label: 'الرسائل الصادرة شهريًا: بلا حد' },
     ])
     expect(arPage.appLimitEntries(dynamicOffer.included_apps[0]!.limits)).toEqual([
       { key: 'projects.max_projects', label: 'المشاريع: 50' },
@@ -257,7 +259,7 @@ describe('register page, dynamic signup offer', () => {
 
   it('parameterizes trial_days, base price, included apps, and VAT note in template and both locales', () => {
     expect(pageSource).toContain("v-if=\"step === 'details' && offer\"")
-    expect(pageSource).toContain("t('signup.trial', { days: quantity.format(offer.trial_days) })")
+    expect(pageSource).toContain("t('signup.trial', { days: quantity.format(offer.trial_days) }, offer.trial_days)")
     expect(pageSource).toContain('data-testid="offer-base-price"')
     expect(pageSource).toContain('data-testid="offer-vat-note"')
     expect(pageSource).toContain('offer.included_apps.length')
