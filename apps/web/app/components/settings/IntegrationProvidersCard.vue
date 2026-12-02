@@ -47,7 +47,7 @@ async function connectOAuth(code: string, uses: string[]) {
           </div>
           <UButton
             v-if="provider.auth === 'oauth'"
-            color="primary"
+            color="neutral"
             variant="outline"
             icon="i-lucide-plug-zap"
             :loading="connecting === provider.code"
@@ -60,7 +60,7 @@ async function connectOAuth(code: string, uses: string[]) {
           <UButton
             v-else
             :to="{ path: '/settings/integrations/new', query: { provider: provider.code } }"
-            color="primary"
+            color="neutral"
             variant="outline"
             icon="i-lucide-plug-zap"
             :label="t('integrations.providers.connect')"

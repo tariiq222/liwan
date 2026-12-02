@@ -210,7 +210,7 @@ defineExpose({ draft })
         <div class="grid gap-4">
           <UCheckbox v-model="draft.addSecurityRecommendation" :label="t('inbox.templates.auth.securityRecommendation')" :description="t('inbox.templates.auth.securityRecommendationHint')" :disabled="off" data-testid="inbox-template-security" />
           <UFormField name="code_expiration_minutes" :label="t('inbox.templates.auth.expiration')" :description="t('inbox.templates.auth.expirationHint', { max: TEMPLATE_LIMITS.expirationMinutes })" :error="fieldError('code_expiration_minutes')">
-            <UInput v-model="draft.codeExpirationMinutes" class="w-full" type="number" inputmode="numeric" min="1" :max="TEMPLATE_LIMITS.expirationMinutes" :disabled="off" data-testid="inbox-template-expiration" />
+            <UInput v-model="draft.codeExpirationMinutes" class="w-full" type="number" dir="ltr" inputmode="numeric" min="1" :max="TEMPLATE_LIMITS.expirationMinutes" :disabled="off" data-testid="inbox-template-expiration" />
           </UFormField>
           <UFormField name="otp_button_text" :label="t('inbox.templates.auth.buttonText')" required :error="fieldError('otp_button_text')">
             <UInput v-model="draft.otpButtonText" class="w-full" :maxlength="TEMPLATE_LIMITS.buttonText" :disabled="off" data-testid="inbox-template-otp-text" />

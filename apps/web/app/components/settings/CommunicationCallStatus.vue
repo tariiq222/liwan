@@ -21,7 +21,7 @@ const unconfirmed = computed(() => props.call.state === 'unconfirmed')
       :title="t('integrations.communications.call.unconfirmedWarning')" data-testid="communication-call-unconfirmed-warning"
     />
     <p v-if="call.error_code || call.error_message" class="flex min-w-0 flex-wrap items-baseline gap-2 text-sm text-default" data-testid="communication-call-error">
-      <code v-if="call.error_code" class="rounded-md bg-elevated px-1.5 py-0.5 text-xs" dir="ltr">{{ call.error_code }}</code>
+      <code v-if="call.error_code" class="rounded-inner bg-elevated px-1.5 py-0.5 text-xs" dir="ltr">{{ call.error_code }}</code>
       <bdi v-if="call.error_message" class="min-w-0 break-words">{{ call.error_message }}</bdi>
     </p>
   </div>

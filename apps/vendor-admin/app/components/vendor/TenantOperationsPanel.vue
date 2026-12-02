@@ -141,7 +141,7 @@ const operationTime = (op: OperationFeed) => formatBusinessDateTime(op.source ==
           <div class="grid gap-3 sm:grid-cols-2">
             <div v-for="[key, kind] in featureKeys" :key="key" class="rounded-control p-3 ring ring-default">
               <label v-if="kind === 'boolean'" class="flex items-center gap-3"><UCheckbox v-model="edits[key]" :aria-label="keyLabel(key, t, te)" /><span>{{ keyLabel(key, t, te) }}</span></label>
-              <UFormField v-else :label="keyLabel(key, t, te)" :help="t('vendor.tenants.limitHelp')"><UInput v-model="edits[key]" type="number" min="0" step="1" inputmode="numeric" class="w-full" /></UFormField>
+              <UFormField v-else :label="keyLabel(key, t, te)" :help="t('vendor.tenants.limitHelp')"><UInput v-model="edits[key]" type="number" dir="ltr" min="0" step="1" inputmode="numeric" class="w-full" /></UFormField>
             </div>
           </div>
         </template>

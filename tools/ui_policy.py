@@ -785,24 +785,147 @@ def scoped_style_errors(current: dict[str, str]) -> list[str]:
             and path not in STYLE_OWNERS and '<style' in source]
 
 
-# Arabic is the default locale and English is secondary: a key present in one
-# catalogue and missing from the other ships an untranslated screen.
 # A filled secondary button competes with the page's primary action, so chrome
-# actions carry a quiet variant instead.
-BUTTON_TAG = re.compile(r'<UButton\b[^>]*>', re.S)
-SECONDARY_COLOR = re.compile(r'color=["\']secondary["\']')
-QUIET_VARIANT = re.compile(r'variant=["\'](?:outline|ghost|soft|subtle|link)["\']')
+# actions carry a quiet variant instead. Primary is reserved for the single
+# solid primary CTA; outline actions use neutral/outline (DESIGN.md §4).
+TAG_ATTRS = r'''(?:"[^"]*"|'[^']*'|[^>'"])*'''
+BUTTON_TAG = re.compile(rf'<(?:UButton|u-button)\b{TAG_ATTRS}>', re.S)
+SECONDARY_COLOR = re.compile(r'(?<![:\w-])color=["\']secondary["\']')
+PRIMARY_COLOR = re.compile(r'(?<![:\w-])color=["\']primary["\']')
+OUTLINE_VARIANT = re.compile(r'(?<![:\w-])variant=["\']outline["\']')
+QUIET_VARIANT = re.compile(r'(?<![:\w-])variant=["\'](?:outline|ghost|soft|subtle|link)["\']')
 
 
 def button_rank_errors(current: dict[str, str]) -> list[str]:
     errors = []
     for path, source in sorted(current.items()):
-        if not path.startswith(APP_SOURCES) or not path.endswith('.vue'):
+        if not path.startswith(APP_SOURCES) or not path.endswith('.vue') or '/__tests__/' in path:
             continue
-        for match in BUTTON_TAG.finditer(source):
-            if SECONDARY_COLOR.search(match.group()) and not QUIET_VARIANT.search(match.group()):
+        for match in BUTTON_TAG.finditer(COMMENTS.sub('', source)):
+            tag = match.group()
+            if SECONDARY_COLOR.search(tag) and not QUIET_VARIANT.search(tag):
                 errors.append(f'{path}: filled secondary button; a chrome action uses '
                               'outline/ghost/soft/subtle/link')
+            if PRIMARY_COLOR.search(tag) and OUTLINE_VARIANT.search(tag):
+                errors.append(f'{path}: primary outline button; reserve primary for solid CTA '
+                              'and use color="neutral" variant="outline" (DESIGN.md §4)')
+    return errors
+
+
+# DESIGN.md §1: four named radius steps (rounded-tile, rounded-card/rounded-surface,
+# rounded-control, rounded-inner). Raw Tailwind radii (rounded-md/lg/xl/[...]) drift.
+RAW_RADIUS = re.compile(r'(?<![\w-])rounded-(?:md|lg|xl|\[)')
+
+
+def radius_errors(current: dict[str, str]) -> list[str]:
+    errors = []
+    for path, source in sorted(current.items()):
+        if not path.startswith(APP_SOURCES) or not path.endswith('.vue') or '/__tests__/' in path or path in THEME_OWNERS:
+            continue
+        count = len(RAW_RADIUS.findall(COMMENTS.sub('', source)))
+        if count:
+            errors.append(f'{path}: raw Tailwind radius (rounded-md/lg/xl/[...]); use design tokens '
+                          f'rounded-inner/rounded-control/rounded-card/rounded-surface/rounded-tile (DESIGN.md §1) (+{count})')
+    return errors
+
+
+# DESIGN.md §6: directional icons flip by reading direction with rtl:rotate-180 or ltr:rotate-180, never scale-x-.
+SCALE_X_MIRROR = re.compile(r'(?<![\w-])-?scale-x-')
+ICON_TAG = re.compile(rf'<(?:UIcon|u-icon)\b{TAG_ATTRS}>', re.S)
+DIRECTIONAL_ICON = re.compile(r'i-lucide-(?:arrow|chevron)-(?:left|right)\b')
+DIRECTIONAL_ROTATE = re.compile(r'(?:rtl|ltr):rotate-180\b')
+
+
+def directional_icon_errors(current: dict[str, str]) -> list[str]:
+    errors = []
+    for path, source in sorted(current.items()):
+        if not path.startswith(APP_SOURCES) or not path.endswith('.vue') or '/__tests__/' in path:
+            continue
+        text = COMMENTS.sub('', source)
+        scale_count = len(SCALE_X_MIRROR.findall(text))
+        if scale_count:
+            errors.append(f'{path}: scale-x mirroring; use rtl:rotate-180 or ltr:rotate-180 (DESIGN.md §6) (+{scale_count})')
+        for match in ICON_TAG.finditer(text):
+            tag = match.group()
+            if DIRECTIONAL_ICON.search(tag) and not DIRECTIONAL_ROTATE.search(tag):
+                errors.append(f'{path}: directional arrow/chevron UIcon must mirror with rtl:rotate-180 or ltr:rotate-180 (DESIGN.md §6)')
+    return errors
+
+
+# Structured LTR values (email, URL, phone, numbers) stay LTR inside RTL screens.
+INPUT_TAG = re.compile(rf'<(?:UInput|u-input)\b{TAG_ATTRS}>', re.S)
+LTR_INPUT_TYPE = re.compile(r'(?<![:\w-])type=["\'](?:email|url|tel|number)["\']')
+LTR_INPUT_DIR = re.compile(r'(?<![\w-])(?::dir=|dir=["\']ltr["\'])')
+
+
+def ltr_input_errors(current: dict[str, str]) -> list[str]:
+    errors = []
+    for path, source in sorted(current.items()):
+        if not path.startswith(APP_SOURCES) or not path.endswith('.vue') or '/__tests__/' in path:
+            continue
+        for match in INPUT_TAG.finditer(COMMENTS.sub('', source)):
+            tag = match.group()
+            if LTR_INPUT_TYPE.search(tag) and not LTR_INPUT_DIR.search(tag):
+                errors.append(f'{path}: <UInput type="email|url|tel|number"> must declare dir="ltr" (or :dir=)')
+    return errors
+
+
+# Every application manifest declares routePrefixes so central <title>, data-app identity
+# and sidebar active matching work for every route the module owns.
+MODULE_MANIFEST = re.compile(r'^apps/web/app/modules/[^/]+/manifest\.ts$')
+ROUTE_PREFIXES = re.compile(r'\broutePrefixes\s*:')
+
+
+def module_manifest_errors(current: dict[str, str]) -> list[str]:
+    errors = []
+    for path, source in sorted(current.items()):
+        if not MODULE_MANIFEST.match(path):
+            continue
+        if not ROUTE_PREFIXES.search(uncommented(COMMENTS.sub('', source))):
+            errors.append(f'{path}: module manifest must declare routePrefixes')
+    return errors
+
+
+# Arabic UX glossary (DESIGN.md §7): retired or rejected terms in Arabic locale catalogues.
+ARABIC_GLOSSARY_FORBIDDEN = (
+    (re.compile(r'أخفق|إخفاق'), 'use «تعذّر» instead of «أخفق»/«إخفاق»'),
+    (re.compile(r'ميبيبايت|جيبيبايت|كيبيبايت|\b(?:MiB|GiB|KiB)\b'),
+     'use «ميجابايت»/«جيجابايت»/«كيلوبايت» instead of binary IEC units'),
+    (re.compile(r'في الطابور'), 'use «في قائمة الانتظار» or «قيد الانتظار» instead of «في الطابور»'),
+    (re.compile(r'صندوق الوارد'), 'use «رسائل العملاء»/«الرسائل» instead of «صندوق الوارد»'),
+    (re.compile(r'خطتك'), 'use «باقتك» instead of «خطتك»'),
+)
+
+
+def locale_strings(prefix: str, value: object):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield from locale_strings(f'{prefix}.{key}' if prefix else str(key), child)
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            yield from locale_strings(f'{prefix}[{index}]', child)
+    elif isinstance(value, str):
+        yield prefix, value
+
+
+def arabic_glossary_errors(current: dict[str, str]) -> list[str]:
+    errors = []
+    for path, source in sorted(current.items()):
+        if not locale_file(path):
+            continue
+        root = next(root for root in LOCALE_ROOTS if path.startswith(root))
+        locale, _, name = path[len(root):].partition('/')
+        if locale != 'ar' or '/' in name:
+            continue
+        try:
+            data = json.loads(source)
+        except json.JSONDecodeError:
+            continue
+        for key, text in locale_strings('', data):
+            for pattern, guidance in ARABIC_GLOSSARY_FORBIDDEN:
+                match = pattern.search(text)
+                if match:
+                    errors.append(f'{path}: key {key} contains retired Arabic term {match.group()!r}; {guidance} (DESIGN.md §7)')
     return errors
 
 
@@ -1632,7 +1755,12 @@ def check(current: dict[str, str], baseline: dict[str, str], head: dict[str, str
     errors.extend(breadcrumb_errors(current))
     errors.extend(scoped_style_errors(current))
     errors.extend(locale_parity_errors(current))
+    errors.extend(arabic_glossary_errors(current))
     errors.extend(button_rank_errors(current))
+    errors.extend(radius_errors(current))
+    errors.extend(directional_icon_errors(current))
+    errors.extend(ltr_input_errors(current))
+    errors.extend(module_manifest_errors(current))
     errors.extend(settings_form_errors(current))
     errors.extend(retired_artifact_errors(current))
     errors.extend(hr_boundary_errors(current))

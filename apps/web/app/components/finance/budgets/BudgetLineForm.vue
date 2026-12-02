@@ -69,7 +69,7 @@ async function submit() {
       <UButton type="submit" color="primary" :disabled="!hydrated || pending" :loading="pending" :label="t('app.save')" data-testid="finance-budget-line-save" />
     </div>
     <div v-else>
-      <UButton type="submit" color="primary" variant="outline" icon="i-lucide-plus" :disabled="!hydrated || pending" :loading="pending" :label="t('financeBudgets.lines.addSubmit')" data-testid="finance-budget-line-submit" />
+      <UButton type="submit" color="neutral" variant="outline" icon="i-lucide-plus" :disabled="!hydrated || pending" :loading="pending" :label="t('financeBudgets.lines.addSubmit')" data-testid="finance-budget-line-submit" />
     </div>
   </UForm>
 </template>

@@ -55,7 +55,7 @@ const dates = computed(() => [
       <h3 class="text-sm font-semibold">{{ t('vendor.customers.deletion.run.stepsTitle') }}</h3>
       <p v-if="!run.steps.length" class="text-sm text-muted" data-testid="deletion-no-steps">{{ t('vendor.customers.deletion.run.noSteps') }}</p>
       <ol v-else class="space-y-2">
-        <li v-for="step in run.steps" :key="step.step" class="rounded-lg border border-default p-3 text-sm" data-testid="deletion-step" :data-step="step.step" :data-state="step.state">
+        <li v-for="step in run.steps" :key="step.step" class="rounded-control border border-default p-3 text-sm" data-testid="deletion-step" :data-step="step.step" :data-state="step.state">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="font-medium">{{ t(`vendor.customers.deletion.run.stepNames.${step.step}`) }}</span>
             <SharedStatusBadge :tone="step.state === 'done' ? 'success' : step.state === 'failed' ? 'destructive' : step.state === 'running' ? 'info' : 'neutral'" :label="t(`vendor.customers.deletion.run.states.${step.state}`)" />

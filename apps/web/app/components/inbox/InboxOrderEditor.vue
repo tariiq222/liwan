@@ -52,7 +52,7 @@ async function save() {
     <ul v-if="rows.length" class="flex flex-col gap-2" :aria-label="t('inbox.orders.lines')">
       <li v-for="(row, index) in rows" :key="row.id ?? row.retailerId" class="flex items-center gap-2">
         <span class="min-w-0 flex-1 truncate text-sm">{{ row.name }}</span>
-        <UInput v-model.number="row.quantity" type="number" :min="1" :max="limits.cartQuantity" class="w-20" :disabled="!hydrated" :aria-label="t('inbox.orders.quantityOf', { name: row.name })" :data-testid="`inbox-order-qty-${index}`" />
+        <UInput v-model.number="row.quantity" type="number" dir="ltr" :min="1" :max="limits.cartQuantity" class="w-20" :disabled="!hydrated" :aria-label="t('inbox.orders.quantityOf', { name: row.name })" :data-testid="`inbox-order-qty-${index}`" />
         <UButton type="button" color="neutral" variant="ghost" icon="i-lucide-trash-2" :aria-label="t('inbox.orders.removeLine', { name: row.name })" @click="rows.splice(index, 1)" />
       </li>
     </ul>

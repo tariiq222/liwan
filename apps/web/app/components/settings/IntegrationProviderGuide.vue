@@ -30,7 +30,7 @@ const base = computed(() => `integrations.guide.${props.code}`)
           </ul>
           <p v-if="step.note" class="text-sm text-muted">{{ t(`${base}.steps.${step.key}.${step.note}`) }}</p>
           <ul v-if="step.codes" class="flex flex-wrap gap-1.5" dir="ltr" :aria-label="step.codes.label ? t(`${base}.${step.codes.label}`) : undefined">
-            <li v-for="item in step.codes.items" :key="item"><code class="rounded-md bg-elevated px-1.5 py-0.5 text-xs text-default">{{ item }}</code></li>
+            <li v-for="item in step.codes.items" :key="item"><code class="rounded-inner bg-elevated px-1.5 py-0.5 text-xs text-default">{{ item }}</code></li>
           </ul>
           <p v-if="step.result" class="text-sm text-default" :data-testid="`integration-guide-result-${step.key}`">{{ t(`${base}.result.${step.result}`) }}</p>
         </div>

@@ -112,7 +112,7 @@ async function copy(name: string, value: string) {
       <template v-else-if="domain.state === 'pending_dns'">
         <p class="text-sm text-muted">{{ t('settings.mail.records.hint') }}</p>
         <p v-if="domain.records.length < 3" class="text-sm text-muted" data-testid="mail-records-preparing">{{ t('settings.mail.records.preparing') }}</p>
-        <ul class="divide-y divide-default rounded-md border border-default" data-testid="mail-records">
+        <ul class="divide-y divide-default rounded-control border border-default" data-testid="mail-records">
           <li v-for="record in domain.records" :key="record.kind" class="grid min-w-0 gap-2 p-3" :data-testid="`mail-record-${record.kind}`">
             <div class="flex items-center justify-between gap-2">
               <p class="font-medium text-highlighted">{{ t(`settings.mail.records.kind.${record.kind}`) }} <span class="text-sm text-muted"><bdi>{{ record.type }}</bdi></span></p>

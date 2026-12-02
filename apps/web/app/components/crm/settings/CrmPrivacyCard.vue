@@ -34,7 +34,7 @@ const visibilityHint = computed(() => ({
         </div>
       </UFormField>
       <UFormField v-if="draft.view_log_enabled" :label="t('crm.settings.privacy.viewLogRetention')" name="view_log_retention_months" :help="t('crm.settings.privacy.viewLogRetentionHint')">
-        <UInput id="view-log-retention" v-model.number="draft.view_log_retention_months" type="number" min="1" max="60" class="w-full" :disabled="locked" />
+        <UInput id="view-log-retention" v-model.number="draft.view_log_retention_months" type="number" dir="ltr" min="1" max="60" class="w-full" :disabled="locked" />
       </UFormField>
     </div>
   </SharedSettingsCard>
