@@ -89,9 +89,9 @@ test('project typography scales with preference and releases its scope on client
   for (const [size, root, label] of [['small', 12.6, 'صغير'], ['medium', 14.4, 'وسط'], ['large', 16.2, 'كبير']] as const) {
     if (size !== 'small') {
       await page.goto('/account/settings')
-      const item = page.getByRole('radio', { name: label, exact: true })
+      const item = page.getByRole('button', { name: label, exact: true })
       await expect(item).toBeVisible()
-      await expect(item).toHaveAttribute('aria-checked', 'false')
+      await expect(item).toHaveAttribute('aria-pressed', 'false')
       const saved = page.waitForResponse(response => response.url().includes('/api/v1/me/appearance') && response.request().method() === 'PATCH')
       await item.click()
       expect((await saved).status()).toBe(200)

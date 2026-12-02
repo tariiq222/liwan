@@ -219,7 +219,7 @@ async function toggleComplete(task: (typeof items.value)[number]) {
 
 <template>
   <!-- Hosted directly inside «أعمالي» (work.vue owns the one SharedPageContainer and SharedPageHeader). -->
-  <div class="space-y-(--liwan-gap-section)" data-testid="my-tasks-workspace">
+  <div class="space-y-(--liwan-gap-section)" data-template="list" data-testid="my-tasks-workspace">
     <UAlert v-if="inlineError" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('myTasks.list.loadError')">
       <template #actions>
         <UButton color="neutral" variant="outline" type="button" :disabled="!hydrated" @click="retryInline">{{ t('app.retry') }}</UButton>

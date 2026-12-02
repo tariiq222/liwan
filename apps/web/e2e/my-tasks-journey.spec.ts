@@ -35,7 +35,7 @@ test('edit saves only the changed fields and preserves the exact list source thr
   await page.getByRole('button', { name: 'حفظ التغييرات', exact: true }).click()
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('عنوان محفوظ')
   expect(api.writes().map(write => write.body)).toEqual([{ name: 'عنوان محفوظ' }])
-  await page.getByRole('link', { name: 'العودة إلى مهامي', exact: true }).click()
+  await page.getByRole('link', { name: 'العودة إلى أعمالي', exact: true }).click()
   // The list moved into «أعمالي» (owner decision 2026-11-21): the back link keeps its query and adds the tab, so the
   // path and the hash are exact and the query is checked by its parts rather than by their order.
   await expect(page).toHaveURL(/\/work\?[^#]*#rows$/)
@@ -94,7 +94,7 @@ test('a child edit keeps its parent and the parent keeps the filtered list', asy
   await page.getByRole('button', { name: 'إلغاء', exact: true }).click()
   await page.getByRole('link', { name: 'العودة إلى اشترِ الورق', exact: true }).click()
   await expect(page).toHaveURL(/\/my-tasks\/7\?returnTo=/)
-  await page.getByRole('link', { name: 'العودة إلى مهامي', exact: true }).click()
+  await page.getByRole('link', { name: 'العودة إلى أعمالي', exact: true }).click()
   // The list moved into «أعمالي» (owner decision 2026-11-21): the back link keeps its query and adds the tab, so the
   // path and the hash are exact and the query is checked by its parts rather than by their order.
   await expect(page).toHaveURL(/\/work\?[^#]*#rows$/)
@@ -109,13 +109,13 @@ for (const field of ['comment', 'subtask'] as const) {
     await enterFoundation(page, '/my-tasks/7')
     const input = field === 'comment' ? page.getByPlaceholder('اكتب تعليقًا') : page.getByPlaceholder('عنوان المهمة الفرعية')
     await input.fill('مسودة قسم باقية')
-    await page.getByRole('link', { name: 'العودة إلى مهامي', exact: true }).click()
+    await page.getByRole('link', { name: 'العودة إلى أعمالي', exact: true }).click()
     const guard = page.getByTestId('unsaved-changes-dialog')
     await expect(guard).toBeVisible({ timeout: 5000 })
     await expect(page.getByRole('dialog')).toHaveCount(1)
     await guard.getByRole('button', { name: 'البقاء في الصفحة', exact: true }).click()
     await expect(input).toHaveValue('مسودة قسم باقية')
-    await expect(page.getByRole('link', { name: 'العودة إلى مهامي', exact: true })).toBeFocused()
+    await expect(page.getByRole('link', { name: 'العودة إلى أعمالي', exact: true })).toBeFocused()
   })
 }
 
@@ -193,7 +193,7 @@ test('subtask completion progress follows confirmed child states', async ({ page
 test('an invalid direct editor id shows not found with a usable list return', async ({ page }) => {
   await enterFoundation(page, '/my-tasks/invalid/edit')
   await expect(page.locator('[data-slot="not-found-state"]')).toBeVisible({ timeout: 4000 })
-  await expect(page.getByRole('link', { name: 'العودة إلى مهامي', exact: true })).toHaveAttribute('href', '/my-tasks')
+  await expect(page.getByRole('link', { name: 'العودة إلى أعمالي', exact: true })).toHaveAttribute('href', '/my-tasks')
 })
 
 test('empty search recovery waits for hydration before accepting its first click', async ({ page }) => {

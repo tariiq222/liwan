@@ -186,7 +186,7 @@ test('attachments: a wrong type or an oversized file is refused before any reque
   await section.locator('input[type=file]').setInputFiles({ name: 'virus.exe', mimeType: 'application/octet-stream', buffer: Buffer.from('x') })
   await expect(section.getByRole('alert')).toContainText('نوع الملف غير مسموح')
   await section.locator('input[type=file]').setInputFiles({ name: 'big.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(10 * 1024 * 1024 + 1) })
-  await expect(section.getByRole('alert')).toContainText('10 ميغابايت')
+  await expect(section.getByRole('alert')).toContainText('10 ميجابايت')
   expect(api.writes()).toHaveLength(0)
 })
 
@@ -215,15 +215,15 @@ test('an unknown or foreign task shows the not-found state', async ({ page }) =>
   await fakeApi(page)
   await page.goto('/my-tasks/999')
   await expect(page.locator('[data-slot="not-found-state"]')).toBeVisible({ timeout: 15_000 })
-  await expect(page.getByRole('link', { name: 'العودة إلى مهامي' })).toHaveAttribute('href', '/my-tasks')
+  await expect(page.getByRole('link', { name: 'العودة إلى أعمالي' })).toHaveAttribute('href', '/work?view=tasks')
 })
 
 test('the back link honours a safe returnTo and ignores an unsafe one', async ({ page }) => {
   await fakeApi(page)
   await page.goto('/my-tasks/7?returnTo=%2Fmy-tasks%3Ftab%3Ddone%26q%3Dx')
-  await expect(page.getByRole('link', { name: 'العودة إلى مهامي' })).toHaveAttribute('href', '/my-tasks?tab=done&q=x')
+  await expect(page.getByRole('link', { name: 'العودة إلى أعمالي' })).toHaveAttribute('href', '/my-tasks?tab=done&q=x')
   await page.goto('/my-tasks/7?returnTo=https%3A%2F%2Fevil.example')
-  await expect(page.getByRole('link', { name: 'العودة إلى مهامي' })).toHaveAttribute('href', '/my-tasks')
+  await expect(page.getByRole('link', { name: 'العودة إلى أعمالي' })).toHaveAttribute('href', '/work?view=tasks')
 })
 
 test('first-click safety: every action is disabled until hydration, then the first click lands', async ({ page }) => {
