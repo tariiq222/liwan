@@ -6,7 +6,7 @@ from .common import LiwanApiCase
 
 PASSWORD = 'setup_progress_pass_123'
 ROUTE = '/api/v1/setup/progress'
-KEYS = ['company', 'sector', 'channels', 'team', 'contacts']
+KEYS = ['company', 'channels', 'team', 'contacts']
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -50,7 +50,7 @@ class TestSetupProgress(LiwanApiCase):
     def step(self, body, key):
         return next(step for step in body['steps'] if step['key'] == key)
 
-    def test_fresh_company_lists_the_five_steps_open(self):
+    def test_fresh_company_lists_the_four_steps_open(self):
         response = self.get('setup_admin')
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
@@ -73,7 +73,7 @@ class TestSetupProgress(LiwanApiCase):
         body = self.put('setup_admin', {'step': 'company', 'outcome': None}).json()
         self.assertEqual(self.step(body, 'company'), {'key': 'company', 'outcome': None, 'recorded_by': None, 'recorded_at': None})
 
-    def test_complete_counts_skipped_steps_and_needs_all_five(self):
+    def test_complete_counts_skipped_steps_and_needs_all_four(self):
         for key in KEYS[:-1]:
             body = self.put('setup_admin', {'step': key, 'outcome': 'skipped' if key == 'team' else 'done'}).json()
             self.assertFalse(body['complete'])
@@ -83,15 +83,15 @@ class TestSetupProgress(LiwanApiCase):
         self.assertFalse(body['complete'])
 
     def test_close_and_reopen_keep_the_steps(self):
-        self.put('setup_admin', {'step': 'sector', 'outcome': 'done'})
+        self.put('setup_admin', {'step': 'channels', 'outcome': 'done'})
         body = self.put('setup_admin', {'closed': True}).json()
         self.assertRegex(body['closed_at'], r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$')
-        self.assertEqual(self.step(body, 'sector')['outcome'], 'done')
+        self.assertEqual(self.step(body, 'channels')['outcome'], 'done')
         self.assertFalse(body['complete'])
         self.assertEqual(self.get('setup_admin').json()['closed_at'], body['closed_at'])
         body = self.put('setup_admin', {'closed': False}).json()
         self.assertIsNone(body['closed_at'])
-        self.assertEqual(self.step(body, 'sector')['outcome'], 'done')
+        self.assertEqual(self.step(body, 'channels')['outcome'], 'done')
 
     def test_a_member_gets_403(self):
         self.assertEqual(self.get('setup_member').status_code, 403)
@@ -105,6 +105,7 @@ class TestSetupProgress(LiwanApiCase):
     def test_unknown_step_outcome_or_shape_is_422(self):
         for payload, field in (
             ({'step': 'payroll', 'outcome': 'done'}, 'step'),
+            ({'step': 'sector', 'outcome': 'done'}, 'step'),
             ({'step': 'team', 'outcome': 'later'}, 'outcome'),
             ({'closed': 'yes'}, 'closed'),
         ):
