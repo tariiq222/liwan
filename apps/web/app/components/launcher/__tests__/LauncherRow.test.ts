@@ -17,6 +17,8 @@ describe('LauncherRow', () => {
     expect(html).toContain('>وصف</p>')
     expect(html).toMatch(/aria-label="فتح التطبيق: المشاريع"[^>]*>فتح</)
     expect(html).toContain('href="/projects"')
+    expect(html).toContain('after:absolute after:inset-0')
+    expect(html).toContain('relative z-10')
   })
 
   it('draws the application icon as an identity tile scoped by its id', async () => {

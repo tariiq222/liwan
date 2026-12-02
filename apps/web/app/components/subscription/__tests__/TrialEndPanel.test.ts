@@ -58,4 +58,9 @@ describe('an ended trial', () => {
     const html = await renderPanel({ status: 'settled', outcome: 'converted' })
     expect(html).toContain('subscription.trialEnd.details.settledConverted')
   })
+
+  it('formats sub-MB storage excess in KB instead of rounding down to 0', async () => {
+    const html = await renderPanel({ excess: { users: 0, extra_branches: 0, storage_bytes: 512, source: 'fresh', sampled_at: null } })
+    expect(html).toContain('subscription.trialEnd.kib{&quot;value&quot;:&quot;1&quot;}')
+  })
 })

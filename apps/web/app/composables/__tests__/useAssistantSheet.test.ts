@@ -116,4 +116,15 @@ describe('useAssistantSheet', () => {
     route.path = '/hr'
     expect(read([assistantManifest, projects], () => sheet.fullPageTo(null))).toEqual({ path: '/ai' })
   })
+
+  it('queues a contextual prompt when opened via openWithPrompt and clears it on consumePrompt', () => {
+    const sheet = setup()
+    read([assistantManifest], () => {
+      sheet.openWithPrompt('  ما مهامي المتأخرة؟  ', element())
+      expect(sheet.shown.value).toBe(true)
+      expect(sheet.pendingPrompt.value).toBe('ما مهامي المتأخرة؟')
+      expect(sheet.consumePrompt()).toBe('ما مهامي المتأخرة؟')
+      expect(sheet.pendingPrompt.value).toBeNull()
+    })
+  })
 })

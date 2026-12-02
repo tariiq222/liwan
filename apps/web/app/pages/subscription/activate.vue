@@ -9,6 +9,7 @@ const router = useRouter()
 const route = useRoute()
 const { me, refresh } = useMe()
 const { can } = useCustomerCapabilities()
+const hydrated = useHydrated()
 const checked = useTrialActivationChecked()
 // The guard that sent a founder here records where they were going: every exit returns there instead of the home page.
 // Only a page of this workspace is followed, so a crafted link cannot bounce the browser off it.
@@ -78,13 +79,16 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(retryTimer) })
     </template>
     <div v-if="delayedEnd" class="grid gap-3">
       <UAlert role="status" color="warning" variant="subtle" :title="t('subscription.activation.delayed', { date: formatDateTime(delayedEnd, 'Asia/Riyadh') })" />
-      <UButton type="button" variant="outline" color="neutral" :label="t('subscription.activation.continue')" @click="continueWithoutTrial" />
+      <UButton type="button" size="lg" block variant="outline" color="neutral" :disabled="!hydrated" :label="t('subscription.activation.continue')" @click="continueWithoutTrial" />
     </div>
-    <p v-else-if="!failed" role="status" class="text-sm text-muted">{{ t('subscription.activation.wait') }}</p>
+    <div v-else-if="!failed" role="status" class="flex flex-col items-center gap-3 text-center">
+      <SharedSaduLoader />
+      <p class="text-sm text-muted">{{ t('subscription.activation.wait') }}</p>
+    </div>
     <div v-else class="grid gap-3">
       <UAlert role="alert" color="error" variant="subtle" :title="t('subscription.activation.failed')" />
-      <UButton type="button" :loading="busy" :label="t('subscription.activation.retry')" @click="openTrial(true)" />
-      <UButton type="button" variant="outline" color="neutral" :label="t('subscription.activation.continue')" @click="continueWithoutTrial" />
+      <UButton type="button" size="lg" block :loading="busy" :disabled="!hydrated || busy" :label="t('subscription.activation.retry')" @click="openTrial(true)" />
+      <UButton type="button" size="lg" block variant="outline" color="neutral" :disabled="!hydrated" :label="t('subscription.activation.continue')" @click="continueWithoutTrial" />
     </div>
   </SharedStandalonePage>
 </template>

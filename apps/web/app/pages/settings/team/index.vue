@@ -41,7 +41,7 @@ const eventRows = computed(() => (events.data.value?.items ?? []).map(event => e
     <SharedForbiddenState v-if="!parts.length" :description="t('access.forbidden')" />
     <template v-else>
       <section v-if="shows('branches')" id="branches" class="liwan-settings-anchor">
-        <SharedRecordSection :title="t('access.branches.title')" :description="presetLabel ? t('access.branches.currentPreset', { preset: presetLabel }) : t('access.branches.description')">
+        <SharedRecordSection variant="panel" :title="t('access.branches.title')" :description="presetLabel ? t('access.branches.currentPreset', { preset: presetLabel }) : t('access.branches.description')">
           <UButton to="/settings/team/branches" color="neutral" variant="outline" :label="t('access.branches.configure')" />
         </SharedRecordSection>
       </section>

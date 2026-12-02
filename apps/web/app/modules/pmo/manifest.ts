@@ -55,7 +55,7 @@ const manifest: AppManifest = {
   bell: {
     capabilities: ['pmo.tasks.read', 'pmo.projects.read'],
     kinds: [
-      ...TaskNotificationKindSchema.options.map(kind => ({ kind, href: (row: Record<string, unknown>) => `/tasks/${row.task_id}`, title: (row: Record<string, unknown>) => String(row.task_name) })),
+      ...TaskNotificationKindSchema.options.filter(kind => kind !== 'tasks.assigned').map(kind => ({ kind, href: (row: Record<string, unknown>) => `/tasks/${row.task_id}`, title: (row: Record<string, unknown>) => String(row.task_name) })),
       ...ProjectNotificationKindSchema.options.map(kind => ({ kind, href: (row: Record<string, unknown>) => `/projects/${row.project_id}/charter`, title: (row: Record<string, unknown>) => String(row.project_name) })),
       ...ProjectChangeNotificationKindSchema.options.map(kind => ({ kind, href: (row: Record<string, unknown>) => `/projects/${row.project_id}/changes/${row.change_id}`, title: (row: Record<string, unknown>) => String(row.project_name) })),
       {

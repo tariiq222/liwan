@@ -44,7 +44,7 @@ test('employee changes a password, keeps the session, and can restore the origin
     await openShell(employeePage, '/account/settings')
     await expect(employeePage.getByRole('heading', { level: 1, name: 'إعدادات حسابي' })).toBeVisible()
 
-    // Failed credentials must clear every secret field just like success.
+    // Failed credentials preserve typed values for correction (DESIGN.md §6); only success clears secrets.
     await employeePage.getByTestId('pw-current').fill(`${fixture.password}-wrong`)
     await employeePage.getByTestId('pw-new').fill(temporaryPassword)
     await employeePage.getByTestId('pw-confirm').fill(temporaryPassword)
@@ -53,9 +53,9 @@ test('employee changes a password, keeps the session, and can restore the origin
     ))
     await employeePage.getByTestId('pw-submit').click()
     expect((await rejectedMutation).status()).toBe(422)
-    await expect(employeePage.getByTestId('pw-current')).toHaveValue('')
-    await expect(employeePage.getByTestId('pw-new')).toHaveValue('')
-    await expect(employeePage.getByTestId('pw-confirm')).toHaveValue('')
+    await expect(employeePage.getByTestId('pw-current')).toHaveValue(`${fixture.password}-wrong`)
+    await expect(employeePage.getByTestId('pw-new')).toHaveValue(temporaryPassword)
+    await expect(employeePage.getByTestId('pw-confirm')).toHaveValue(temporaryPassword)
 
     await employeePage.getByTestId('pw-current').fill(fixture.password)
     await employeePage.getByTestId('pw-new').fill(temporaryPassword)

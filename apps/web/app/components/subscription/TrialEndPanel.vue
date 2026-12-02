@@ -17,11 +17,13 @@ const props = defineProps<{
 
 const { t, locale } = useI18n()
 const ended = computed(() => props.preview.status === 'settled')
-const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
-const quantity = (value: number | null) => value === null ? t('subscription.usage.unavailable') : number.format(value)
-const storage = (bytes: number | null) => bytes === null
-  ? t('subscription.usage.unavailable')
-  : t('subscription.trialEnd.mib', { value: number.format(bytes / (1024 ** 2)) })
+const number = computed(() => new Intl.NumberFormat(locale.value.startsWith('ar') ? 'ar-SA-u-nu-latn' : 'en-US', { maximumFractionDigits: 2 }))
+const quantity = (value: number | null) => value === null ? t('subscription.usage.unavailable') : number.value.format(value)
+const storage = (bytes: number | null) => {
+  if (bytes === null) return t('subscription.usage.unavailable')
+  if (bytes > 0 && bytes < 1024 ** 2) return t('subscription.trialEnd.kib', { value: number.value.format(Math.max(1, Math.ceil(bytes / 1024))) })
+  return t('subscription.trialEnd.mib', { value: number.value.format(bytes / (1024 ** 2)) })
+}
 const bundleGroup = (ids: string[]) => ({
   names: ids.map(id => props.bundleNames[id]).filter((name): name is string => Boolean(name)),
   unnamed: ids.filter(id => !props.bundleNames[id]).length,
@@ -80,7 +82,7 @@ const totals = computed(() => props.preview.first_invoice ? [{
         <SharedPropertyRow v-if="preview.outcome" :label="t('subscription.trialEnd.outcome')" :value="t(`subscription.trialEnd.outcomes.${preview.outcome}`)" />
       </SharedPropertiesPanel>
 
-      <div class="grid gap-(--liwan-gap-card) sm:grid-cols-2">
+      <div class="liwan-auto-grid gap-(--liwan-gap-card)">
         <div v-for="group in [{ key: 'kept', ...kept }, { key: 'locked', ...locked }]" :key="group.key">
           <h3 class="mb-2 text-sm font-semibold">{{ t(`subscription.trialEnd.bundles.${group.key}`) }}</h3>
           <ul v-if="group.names.length" class="flex flex-wrap gap-2">

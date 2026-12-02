@@ -51,6 +51,7 @@ async function mountPage(activation: () => Promise<{ state: string; trial_ends_a
     formatDateTime: (iso: string) => `on:${iso}`,
     useI18n: () => ({ t: (key: string, params?: { date?: string }) => params?.date ? `${key} ${params.date}` : key }),
     useSubscriptionApi: () => api,
+    useHydrated: () => Vue.ref(true),
     useMe: () => ({ me, refresh: vi.fn(async () => {}) }),
     useCustomerCapabilities: () => ({ can: () => true }),
   }

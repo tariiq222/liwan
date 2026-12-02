@@ -3,6 +3,12 @@
     "title": "My tasks",
     "new": "New personal task",
     "created": "Task created",
+    "completed": "Task marked done",
+    "reopened": "Task reopened",
+    "quickAdd": {
+      "placeholder": "Quick-add a task and press Enter…",
+      "submit": "Quick add"
+    },
     "list": {
       "countTag": "{count} task | {count} tasks",
       "tabs": {
@@ -15,7 +21,13 @@
         "assigned": "Assigned to me",
         "created": "Created by me"
       },
-      "search": "Search my tasks",
+      "source": {
+        "label": "Source",
+        "all": "All",
+        "personal": "Personal",
+        "project": "Projects"
+      },
+      "search": "Search tasks",
       "personal": "Personal task",
       "noDeadline": "No deadline",
       "empty": {
@@ -24,6 +36,7 @@
         "closed": "No closed tasks yet.",
         "archived": "No archived tasks.",
         "scope": "No tasks in this scope. Try showing all.",
+        "source": "No tasks from this source. Try showing all.",
         "page": "No visible results on this page."
       },
       "total": "{count} task | {count} tasks",
@@ -42,7 +55,7 @@
       "cardView": "Card view"
     },
     "kpi": {
-      "label": "My tasks summary",
+      "label": "Tasks summary",
       "total": "Total tasks",
       "open": "Open tasks",
       "overdue": "Overdue tasks",
@@ -86,7 +99,7 @@
       "creator": "Created by",
       "createdAt": "Created",
       "updatedAt": "Last updated",
-      "back": "Back to my tasks",
+      "back": "Back to my work",
       "noAssignees": "No assignees",
       "noDeadline": "No deadline",
       "info": "Task information",
@@ -135,11 +148,11 @@
       "delete": "Delete attachment",
       "deleteConfirm": "Delete this attachment permanently?",
       "count": "{count} attachment | {count} attachments",
-      "help": "Allowed types: PDF, PNG, JPEG, text, DOCX and XLSX, up to 10 MiB.",
+      "help": "Allowed types: PDF, PNG, JPEG, text, DOCX and XLSX, up to 10 MB.",
       "confirm": "Yes, delete the attachment",
       "keep": "Keep the attachment",
       "errors": {
-        "tooLarge": "The file is larger than 10 MiB.",
+        "tooLarge": "The file is larger than 10 MB.",
         "type": "This file type is not allowed. Allowed: PDF, PNG, JPEG, text, DOCX and XLSX.",
         "empty": "The file is empty."
       },
@@ -180,7 +193,7 @@
       "nav": "My work",
       "title": "My work",
       "description": "What your work asks of you, and your own tasks, in one place.",
-      "myList": "My task list",
+      "myList": "Task list",
       "kindsLabel": "Kind of work",
       "kinds": {
         "execute": "To do",

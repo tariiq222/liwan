@@ -48,6 +48,7 @@ export function useAssistantSheet() {
   const route = useRoute()
   const { me } = useMe()
   const slideOver = useSlideOver()
+  const pendingPrompt = useState<string | null>('ai-sheet-prompt', () => null)
 
   /** The declared surface, only when this user may use it (capability plus its application feature). */
   const surface = computed<AppAssistantSurface | undefined>(() => {
@@ -65,8 +66,21 @@ export function useAssistantSheet() {
     return { path: surface.value?.to ?? '/', ...(context ? { query: { context } } : {}) }
   }
 
+  /** Opens the assistant slide-over, optionally queuing a contextual prompt for the sheet to run immediately. */
+  function openWithPrompt(prompt?: string, from?: HTMLElement | null) {
+    const cleaned = prompt?.trim()
+    if (cleaned) pendingPrompt.value = cleaned
+    slideOver.show(ASSISTANT_PANEL, from)
+  }
+
+  function consumePrompt(): string | null {
+    const value = pendingPrompt.value
+    pendingPrompt.value = null
+    return value
+  }
+
   return {
-    surface, showButton, shown, onSurfacePage, bodyLoaded, fullPageTo,
+    surface, showButton, shown, onSurfacePage, bodyLoaded, fullPageTo, pendingPrompt, openWithPrompt, consumePrompt,
     toggle: (from?: HTMLElement | null) => slideOver.toggle(ASSISTANT_PANEL, from),
     close: (options?: { restoreFocus?: boolean }) => { if (slideOver.open.value === ASSISTANT_PANEL) slideOver.close(options) },
   }

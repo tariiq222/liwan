@@ -24,8 +24,10 @@ function loadLayout(route: { path: string }) {
     _defineComponent: Vue.defineComponent,
     ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, nextTick: Vue.nextTick,
     useRoute: () => ({ get path() { return route.path }, meta: {} }),
-    useI18n: () => ({ localeProperties: Vue.ref({ dir: 'rtl' }) }),
+    useI18n: () => ({ t: (key: string) => key, te: () => false, localeProperties: Vue.ref({ dir: 'rtl' }) }),
     useHead: () => undefined,
+    useBranding: () => ({ branding: Vue.ref(null) }),
+    useError: () => Vue.ref(null),
     // The shell publishes the page trail from the layout (DESIGN.md §3); focus behaviour does not
     // read it, so the harness stands in with an empty rail and no page title.
     useHydrated: () => Vue.ref(true),
@@ -36,6 +38,8 @@ function loadLayout(route: { path: string }) {
     useShellNotice: () => ({ notice: Vue.ref(null), dismiss: () => undefined }),
     usePageHeaderTitle: () => Vue.ref(null),
     shellBreadcrumb: () => [],
+    shellDocumentTitle: () => 'LiwanOS',
+    appScopeFor: () => undefined,
     providePageTrail: () => undefined,
     providePageApp: () => undefined,
   }

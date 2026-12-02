@@ -23,7 +23,7 @@ describe('appScopeFor', () => {
 
   it('the default layout puts the scope on <html>, where every teleported overlay inherits it', () => {
     const layout = readFileSync(resolve(import.meta.dirname, '../../layouts/default.vue'), 'utf8')
-    expect(layout).toContain("useHead(() => ({ htmlAttrs: { 'data-app': appScope.value } }))")
+    expect(layout).toMatch(/useHead\(\(\) => \(\{[^}]*htmlAttrs:\s*\{\s*'data-app':\s*appScope\.value\s*\}/)
     expect(layout).not.toContain(':data-app')
   })
 })

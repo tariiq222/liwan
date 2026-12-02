@@ -21,8 +21,8 @@ const formatPrice = (price: CatalogPrice) => `${formatCommercialMoney(price.amou
 </script>
 
 <template>
-  <article :data-app="props.addon.appId" :aria-labelledby="`${id}-title`" class="group flex min-w-0 items-center gap-3.5 rounded-card border-[1.5px] border-default bg-default px-4 py-3.5 liwan-lift" data-testid="launcher-addon-row">
-    <span class="liwan-app-tile size-[3.14rem] shrink-0 transition-transform duration-(--liwan-motion-panel) ease-(--liwan-motion-ease) group-hover:scale-105" aria-hidden="true"><UIcon :name="props.addon.icon" class="size-5.5" /></span>
+  <article :data-app="props.addon.appId" :aria-labelledby="`${id}-title`" class="group flex min-w-0 items-center gap-3.5 rounded-card bg-default px-4 py-3.5 ring ring-default liwan-lift" data-testid="launcher-addon-row">
+    <span class="liwan-app-tile size-12 shrink-0 transition-transform duration-(--liwan-motion-panel) ease-(--liwan-motion-ease) group-hover:scale-105 motion-reduce:group-hover:scale-100" aria-hidden="true"><UIcon :name="props.addon.icon" class="size-5.5" /></span>
     <div class="min-w-0 flex-1">
       <h3 :id="`${id}-title`" class="text-base font-semibold text-highlighted">{{ title }}</h3>
       <p v-if="description" class="text-xs leading-relaxed text-muted">{{ description }}</p>
@@ -33,6 +33,7 @@ const formatPrice = (price: CatalogPrice) => `${formatCommercialMoney(price.amou
           <span class="text-muted">{{ formatPrice(props.addon.secondaryPrice) }}</span>
         </template>
       </p>
+      <p v-if="!props.canManage" class="mt-1 text-xs text-muted" data-testid="launcher-addon-readonly">{{ t('subscription.addons.readOnlyHint') }}</p>
     </div>
     <div v-if="props.canManage" class="flex shrink-0 items-center gap-2">
       <UButton

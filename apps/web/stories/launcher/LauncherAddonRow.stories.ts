@@ -22,7 +22,7 @@ const meta = {
   parameters: {
     layout: 'padded',
     a11y: { test: 'error' },
-    ...storyContext('apps/web/app/pages/apps/index.vue:48', 'صف تطبيق متاح للإضافة في «كل التطبيقات»: البلاطة والاسم والوصف والسعر وزر الإضافة إلى الاشتراك.'),
+    ...storyContext('apps/web/app/pages/apps/index.vue:52', 'صف تطبيق متاح للإضافة في «كل التطبيقات»: البلاطة والاسم والوصف والسعر وزر الإضافة إلى الاشتراك.'),
   },
   args: {
     addon: baseAddon,

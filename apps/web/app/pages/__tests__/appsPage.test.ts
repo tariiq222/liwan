@@ -25,6 +25,7 @@ const messages = {
   'launcher.included.title': 'الأساسية', 'launcher.included.subtitle': 'مشمولة مع منصة ليوان.', 'launcher.addon.title': 'الإضافية', 'launcher.addon.subtitle': 'تطبيقات متخصصة لشغلك.',
   'launcher.available.title': 'متاحة للإضافة', 'launcher.available.subtitle': 'تطبيقات إضافية يمكنك إضافتها إلى اشتراكك.',
   'launcher.apps.tasks.description': 'مهامك الشخصية',
+  'subscription.sectionError': 'تعذّر تحميل هذا القسم.',
 }
 const t = (key: string, params: Record<string, unknown> = {}) => (messages[key as keyof typeof messages] ?? key).replace(/\{(\w+)\}/g, (_, name: string) => String(params[name]))
 const te = (key: string) => key in messages
@@ -41,13 +42,18 @@ function setup({
   addons = [] as Array<ReturnType<typeof sampleAddon>>,
   planOverrides = new Map<string, 'included' | 'addon'>(),
   canManage = false,
+  loading = false,
+  failed = false,
 } = {}) {
   const toggle = vi.fn()
   const useRailPins = vi.fn(() => ({ pins: Vue.ref(pins), toggle }))
   const usePageHeader = vi.fn()
+  const refetch = vi.fn()
+  const SharedErrorState = Vue.defineComponent({ inheritAttrs: false, props: { title: { type: String, default: '' } }, setup: (props, { attrs }) => () => Vue.h('div', attrs, props.title) })
+  const USkeleton = Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('div', attrs) })
   const opts = {
     messages,
-    stubs: { ...DEFAULT_STUBS, SharedPageContainer: section('main'), SharedEmptyState },
+    stubs: { ...DEFAULT_STUBS, SharedPageContainer: section('main'), SharedEmptyState, SharedErrorState, USkeleton },
     globals: { useI18n: () => ({ t, te }), useHydrated: () => Vue.ref(hydrated), usePageHeader, ref: Vue.ref, computed: Vue.computed },
     modules: {
       '@/components/home/HomeHello.vue': { __esModule: true, default: loadShared(resolve(components, 'home/HomeHello.vue'), { messages }) },
@@ -60,13 +66,15 @@ function setup({
           addons: Vue.computed(() => addons),
           planOverrides: Vue.computed(() => planOverrides),
           canManage: Vue.computed(() => canManage),
-          loading: Vue.computed(() => false),
+          loading: Vue.computed(() => loading),
+          failed: Vue.computed(() => failed),
+          refetch,
         }),
       },
       '@/composables/useRailPins': { useRailPins },
     },
   }
-  return { opts, toggle, useRailPins, usePageHeader }
+  return { opts, toggle, useRailPins, usePageHeader, refetch }
 }
 const rows = (html: string) => [...html.matchAll(/data-app="([^"]+)"/g)].map(match => match[1])
 
@@ -143,5 +151,14 @@ describe('apps page', () => {
     }).opts)
     expect(html).not.toContain('data-testid="apps-empty"')
     expect(html).toContain('data-testid="apps-available"')
+  })
+
+  it('surfaces loading and error states cleanly for available add-ons', async () => {
+    const loadingHtml = await renderShared(file, {}, {}, setup({ loading: true }).opts)
+    expect(loadingHtml).toContain('data-testid="apps-available-loading"')
+
+    const failedHtml = await renderShared(file, {}, {}, setup({ failed: true }).opts)
+    expect(failedHtml).toContain('data-testid="apps-available-error"')
+    expect(failedHtml).toContain('تعذّر تحميل هذا القسم.')
   })
 })

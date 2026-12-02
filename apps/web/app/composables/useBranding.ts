@@ -25,9 +25,10 @@ export function useBranding() {
     return `/web/image/res.company/${company}/logo/32x32${query}`
   })
   // The one owner of the tab icon: the tenant's logo when it has one, the LiwanOS icons otherwise.
+  // Low priority keeps this fallback title underneath the layout's and error page's explicit titles.
   useHead(() => ({
     title: branding.value?.name ?? 'liwan',
     link: faviconUrl.value ? [{ key: 'institution-favicon', rel: 'icon', href: faviconUrl.value }] : [...DEFAULT_ICONS],
-  }))
+  }), { tagPriority: 'low' })
   return { branding, refresh }
 }

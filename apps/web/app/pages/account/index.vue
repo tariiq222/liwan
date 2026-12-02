@@ -14,10 +14,9 @@ const profile = computed(() => cards.value.find(card => card.entry.section === '
 
 <template>
   <SharedPageContainer data-testid="personal-overview">
-    <SharedPageHeader :title="t('nav.account')" icon="i-lucide-user-round">
+    <SharedPageHeader :title="t('nav.account')" :description="t('account.subtitle')" icon="i-lucide-user-round">
       <template #actions><UButton v-if="cards.length > 1" color="neutral" variant="outline" icon="i-lucide-sliders-horizontal" :label="t(customize ? 'account.finishCustomize' : 'account.customize')" :disabled="!hydrated" :aria-pressed="customize" @click="customize = !customize" /></template>
     </SharedPageHeader>
-    <p class="text-sm text-muted">{{ t('account.subtitle') }}</p>
     <SharedIdentityCard v-if="me" :id="me.id" :name="me.name" :subtitle="profile?.data?.value || me.company.name">
       <template #badge><UButton v-if="profile" :to="profile.entry.to" color="neutral" variant="link" size="sm" :label="t('account.viewProfile')" :disabled="!hydrated" /></template>
     </SharedIdentityCard>

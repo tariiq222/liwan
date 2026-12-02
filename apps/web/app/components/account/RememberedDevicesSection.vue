@@ -29,7 +29,7 @@ async function forgetOthers() {
   <SharedFormSection panel :title="t('account.devicesTitle')" :description="t('account.devicesHint')">
     <div class="grid gap-4">
       <SharedPageState :loading="isPending" :error="error" @retry="refetch()">
-        <p v-if="!devices.length" class="text-sm text-muted">{{ t('account.devicesEmpty') }}</p>
+        <SharedEmptyState v-if="!devices.length" icon="i-lucide-laptop" compact :title="t('account.devicesEmpty')" data-testid="account-devices-empty" />
         <ul v-else class="divide-y divide-default">
           <li v-for="device in devices" :key="device.id" class="flex flex-wrap items-baseline justify-between gap-2 py-3" data-testid="account-device">
             <span class="text-sm font-medium text-highlighted">{{ device.label }}</span>
@@ -46,8 +46,8 @@ async function forgetOthers() {
         data-testid="account-devices-confirm" @confirm="forgetOthers" @cancel="confirming = false"
       />
       <UButton
-        v-else type="button" color="error" variant="outline" icon="i-lucide-shield-off"
-        :label="t('account.devicesForgetAll')" :disabled="!hydrated || !devices.length"
+        v-else-if="devices.length" type="button" color="error" variant="outline" icon="i-lucide-shield-off"
+        class="self-start" :label="t('account.devicesForgetAll')" :disabled="!hydrated"
         data-testid="account-devices-forget" @click="confirming = true"
       />
     </div>

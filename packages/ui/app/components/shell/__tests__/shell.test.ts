@@ -90,8 +90,22 @@ describe('ShellNavRow', () => {
 })
 
 describe('ShellNavSection', () => {
-  const branch = row('planning', { children: [row('all'), row('mine', { active: true })] })
-  const render = (items: unknown[], extra: Record<string, unknown> = {}) => renderShared(file('ShellNavSection'), { label: 'المشاريع', items, ...extra }, {}, { stubs: { ...stubs, ShellNavRow: passthrough('a') } })
+  const branch = row('planning', { label: 'التخطيط', children: [row('all', { label: 'الكل' }), row('mine', { label: 'مهامي', active: true })] })
+  const popoverStub = Vue.defineComponent({
+    inheritAttrs: false,
+    props: { content: Object, ui: Object },
+    setup(props, { slots }) {
+      return () => Vue.h('div', { 'data-popover': 'true', 'data-side': props.content?.side, 'data-align': props.content?.align }, [
+        slots.default?.({ open: false }),
+        slots.content?.({ close: () => {} }),
+      ])
+    },
+  })
+  const render = (items: unknown[], extra: Record<string, unknown> = {}, options: { collapsed?: boolean; dir?: string } = {}) =>
+    renderShared(file('ShellNavSection'), { label: 'المشاريع', items, ...extra }, {}, {
+      stubs: { ...stubs, ShellNavRow: passthrough('a'), UPopover: popoverStub },
+      globals: { useSidebarCollapsed: () => Vue.ref(options.collapsed ?? false), useI18n: () => ({ localeProperties: Vue.ref({ dir: options.dir ?? 'rtl' }) }) },
+    })
 
   it('lists flat rows under a heading with an optional edit link', async () => {
     const html = await render([row('a'), row('b')], { title: 'تطبيقاتي', action: { label: 'تخصيص الشريط', to: '/apps', icon: 'i-lucide-pencil' } })
@@ -107,6 +121,7 @@ describe('ShellNavSection', () => {
     expect(html).toContain('aria-expanded="true"')
     expect(html).toContain('liwan-side-branch')
     expect(html).toContain('data-testid="submenu-planning"')
+    expect(html).not.toContain('data-popover="true"')
   })
 
   it('keeps a branch closed when the current page is elsewhere', async () => {
@@ -122,6 +137,33 @@ describe('ShellNavSection', () => {
 
   it('enables a branch button when hydrated is omitted', async () => {
     expect(await render([branch])).not.toMatch(/<button[^>]*disabled/)
+  })
+
+  it('renders expandable branches inside a side UPopover when the sidebar is collapsed (768–1099px)', async () => {
+    const rtl = await render([branch], {}, { collapsed: true, dir: 'rtl' })
+    expect(rtl).toContain('data-popover="true"')
+    expect(rtl).toContain('data-side="left"')
+    expect(rtl).toContain('liwan-side-branch-menu')
+    expect(rtl).toContain('<p class="liwan-side-branch-title">التخطيط</p>')
+    expect(rtl).toContain('data-testid="submenu-planning"')
+    expect(rtl).not.toContain('class="liwan-side-branch"')
+
+    const ltr = await render([branch], {}, { collapsed: true, dir: 'ltr' })
+    expect(ltr).toContain('data-side="right"')
+  })
+})
+
+describe('ShellPanelRow', () => {
+  const render = (props: Record<string, unknown>) => renderShared(file('ShellPanelRow'), { title: 'إشعار جديد', ...props }, {}, { stubs })
+
+  it('renders a visual unread indicator dot on unread rows and omits it on read rows', async () => {
+    const unread = await render({ unread: true })
+    expect(unread).toContain('data-unread="true"')
+    expect(unread).toContain('data-slot="unread"')
+
+    const read = await render({ unread: false })
+    expect(read).not.toContain('data-unread="true"')
+    expect(read).not.toContain('data-slot="unread"')
   })
 })
 

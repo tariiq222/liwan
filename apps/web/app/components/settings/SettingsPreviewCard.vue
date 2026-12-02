@@ -12,7 +12,7 @@ const { t } = useI18n()
     <div class="flex justify-end px-(--liwan-card-pad) py-3">
       <NuxtLink :to="allTo" class="inline-flex items-center gap-1 text-sm font-medium text-primary focus-visible:outline-2 focus-visible:outline-primary motion-reduce:transition-none">
         {{ allLabel }}
-        <UIcon name="i-lucide-chevron-left" class="size-4 rtl:rotate-180" aria-hidden="true" />
+        <UIcon name="i-lucide-chevron-left" class="size-4 ltr:rotate-180" aria-hidden="true" />
       </NuxtLink>
     </div>
   </SharedRecordSection>

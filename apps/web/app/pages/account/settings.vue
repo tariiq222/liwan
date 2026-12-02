@@ -17,13 +17,15 @@ const modes: AppearanceMode[] = ['light', 'dark']
 const sizes: FontSize[] = ['small', 'medium', 'large']
 const modeIcons: Record<AppearanceMode, string> = { light: 'i-lucide-sun', dark: 'i-lucide-moon' }
 const sizeGlyphClass: Record<FontSize, string> = { small: 'text-xs', medium: 'text-base', large: 'text-xl' }
+const languageItems = computed(() => languages.map(language => ({ value: language.code, label: language.name })))
+const appearanceItems = computed(() => modes.map(value => ({ value, label: t(`settings.appearance.${value}`), icon: modeIcons[value] })))
+const fontSizeItems = computed(() => sizes.map(value => ({ value, label: t(`settings.appearance.${value}`) })))
 const { me } = useMe()
 const hydrated = useHydrated()
 
 async function logout() {
   if (!(await signOut())) toast.add({ title: t('account.logoutFailed'), color: 'error' })
 }
-
 </script>
 
 <template>
@@ -34,36 +36,31 @@ async function logout() {
       <SharedPropertyRow :label="t('account.mobile')">
         <bdi v-if="me.mobile" dir="ltr">{{ me.mobile }}</bdi>
         <span v-else class="text-muted">{{ t('account.noMobile') }}</span>
-        <UButton to="/account/mobile" color="neutral" variant="link" size="sm" :label="t('account.changeMobile')" />
+        <UButton to="/account/mobile" color="neutral" variant="link" size="sm" :label="t(me.mobile ? 'account.changeMobile' : 'account.addMobile')" />
       </SharedPropertyRow>
       <SharedPropertyRow :label="t('account.company')" :value="me.company.name" />
     </SharedPropertiesPanel>
     <SharedFormSection panel :title="t('account.preferences')">
       <div class="space-y-(--liwan-gap-card)">
-        <fieldset class="space-y-2">
-          <legend class="text-sm font-medium">{{ t('nav.language') }}</legend>
-          <div role="radiogroup" :aria-label="t('nav.language')" class="flex flex-wrap gap-2">
-            <UButton v-for="language in languages" :key="language.code" type="button" role="radio" color="neutral" :variant="locale === language.code ? 'subtle' : 'outline'" :aria-checked="locale === language.code" :label="language.name" :disabled="!hydrated" @click="chooseLanguage(language.code)" />
-          </div>
-        </fieldset>
-        <fieldset class="space-y-2">
-          <legend class="text-sm font-medium">{{ t('settings.appearance.mode') }}</legend>
-          <div role="radiogroup" :aria-label="t('settings.appearance.mode')" class="flex flex-wrap gap-2">
-            <UButton v-for="value in modes" :key="value" type="button" role="radio" color="neutral" :variant="mode === value ? 'subtle' : 'outline'" :aria-checked="mode === value" :label="t(`settings.appearance.${value}`)" :icon="modeIcons[value]" :disabled="!hydrated" @click="setMode(value)" />
-          </div>
-        </fieldset>
-        <fieldset class="space-y-2">
-          <legend class="text-sm font-medium">{{ t('settings.appearance.fontSize') }}</legend>
-          <div role="radiogroup" :aria-label="t('settings.appearance.fontSize')" class="flex flex-wrap gap-2">
-            <UButton v-for="value in sizes" :key="value" type="button" role="radio" color="neutral" :variant="fontSize === value ? 'subtle' : 'outline'" :aria-checked="fontSize === value" :aria-label="t(`settings.appearance.${value}`)" :disabled="!hydrated" @click="setFontSize(value)">
-              <span aria-hidden="true" class="font-semibold" :class="sizeGlyphClass[value]">A</span>{{ t(`settings.appearance.${value}`) }}
-            </UButton>
-          </div>
-        </fieldset>
+        <div class="flex flex-col items-start gap-2">
+          <span class="text-sm font-medium">{{ t('nav.language') }}</span>
+          <SharedSegmentedControl :model-value="locale" :items="languageItems" :label="t('nav.language')" :disabled="!hydrated" @update:model-value="chooseLanguage($event as 'ar' | 'en')" />
+        </div>
+        <div class="flex flex-col items-start gap-2">
+          <span class="text-sm font-medium">{{ t('settings.appearance.mode') }}</span>
+          <SharedSegmentedControl :model-value="mode" :items="appearanceItems" :label="t('settings.appearance.mode')" :disabled="!hydrated" @update:model-value="setMode($event === 'dark' ? 'dark' : 'light')" />
+        </div>
+        <div class="flex flex-col items-start gap-2">
+          <span class="inline-flex items-baseline gap-2 text-sm font-medium">
+            {{ t('settings.appearance.fontSize') }}
+            <span aria-hidden="true" class="font-semibold text-muted" :class="sizeGlyphClass[fontSize]">{{ t('account.fontPreviewGlyph') }}</span>
+          </span>
+          <SharedSegmentedControl :model-value="fontSize" :items="fontSizeItems" :label="t('settings.appearance.fontSize')" :disabled="!hydrated" @update:model-value="setFontSize($event as FontSize)" />
+        </div>
       </div>
     </SharedFormSection>
     <SharedFormSection panel :title="t('account.passwordTitle')"><PasswordForm /></SharedFormSection>
     <RememberedDevicesSection />
-    <UButton type="button" color="neutral" variant="outline" icon="i-lucide-log-out" :label="t('nav.logout')" :disabled="!hydrated" @click="logout" />
+    <UButton type="button" color="neutral" variant="outline" icon="i-lucide-log-out" class="self-start" :label="t('nav.logout')" :disabled="!hydrated" @click="logout" />
   </SharedSettingsPage>
 </template>

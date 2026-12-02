@@ -3,14 +3,14 @@ import MyTaskForm from '@/components/personal-tasks/MyTaskForm.vue'
 import { useCreateMyTask } from '@/composables/useMyTasks'
 import { ApiError } from '@/composables/useApi'
 import { myTaskFormField } from '@/utils/myTaskPayload'
-import { owningListBack } from '@/utils/recordListOrigin'
+import { recordListOrigin } from '@/utils/recordListOrigin'
 
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const toast = useToast()
-const sourcePaths = useRecordListPaths(['/my-tasks'])
-const returnTo = computed(() => router.resolve(owningListBack(route.query, sourcePaths.value, route.hash)).fullPath)
+const sourcePaths = useRecordListPaths(['/work', '/my-tasks'])
+const returnTo = computed(() => recordListOrigin(route.query.returnTo, sourcePaths.value) ?? router.resolve({ path: '/work', query: { view: 'tasks' }, hash: route.hash }).fullPath)
 const { mutateAsync, isPending, error, reset } = useCreateMyTask()
 const form = ref<InstanceType<typeof MyTaskForm> | null>(null)
 

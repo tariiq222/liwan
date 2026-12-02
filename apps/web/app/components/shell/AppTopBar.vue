@@ -7,7 +7,6 @@ import { goKeyTargets } from '@/composables/nav/paletteModel'
 import { useNav, type ShellContextLink } from '@/composables/nav/shellModules'
 import { pinnedCreateLinks } from '@/composables/nav/sidebarModel'
 import { clickPageCreate, createShortcutTarget, focusListSearch } from '@/composables/shortcuts/targets'
-import { useAssistantSheet } from '@/composables/useAssistantSheet'
 import { useShellModel } from '@/composables/useShellModel'
 import { useShellShortcuts } from '@/composables/useShellShortcuts'
 
@@ -21,7 +20,6 @@ const route = useRoute()
 const { can } = useAccess()
 const { me } = useMe()
 const shell = useShellModel()
-const assistant = useAssistantSheet()
 
 useShellShortcuts({
   'focus-search': () => focusListSearch(document),
@@ -47,7 +45,7 @@ useShellShortcuts({
     <template #start>
       <NuxtLink :to="shell.homePath.value" class="liwan-shell-mark" :aria-label="`${t('nav.platformName')}: ${t('nav.home')}`">
         <SharedBrandWordmark size="md" mark-only />
-        <span>{{ t('nav.platformName') }}</span>
+        <span data-slot="label" class="hidden md:inline">{{ t('nav.platformName') }}</span>
       </NuxtLink>
     </template>
     <template #search><GlobalSearch /></template>

@@ -66,6 +66,18 @@ async function onSend(text: string) {
   await send(text, context.value)
 }
 
+// A contextual suggestion clicked outside the sheet (e.g. HomeAssistantBanner) queues its prompt and opens the sheet;
+// as soon as the sheet is shown and ready to send, consume and execute it once.
+watch(
+  [() => sheet.shown.value, () => sheet.pendingPrompt?.value, composerDisabled, streaming, disabled],
+  ([isShown, queued, isBlocked, isStreaming, isDisabled]) => {
+    if (!isShown || !queued || isBlocked || isStreaming || isDisabled) return
+    const prompt = sheet.consumePrompt?.()
+    if (prompt) void onSend(prompt)
+  },
+  { immediate: true },
+)
+
 // The draft hand-off is the page's own; a project already created for this draft is finished on the full page.
 function openDraft(item: { callId: string; tool: string; payload: Record<string, unknown> }) {
   if (!runId.value) return

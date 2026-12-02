@@ -13,7 +13,7 @@ import {
 } from '@/composables/useNotifications'
 import { bellKindFor } from '@/modules/surfaces'
 import { declaredBellTitle } from '@/utils/bellTitle'
-import { formatNotificationTimestamp, genericNotificationText, isUserWrittenNotificationKind, notificationBody } from '@/utils/notificationPresentation'
+import { formatNotificationTimestamp, genericNotificationText, isProjectChangeNotificationKind, isUserWrittenNotificationKind, notificationBody } from '@/utils/notificationPresentation'
 
 const { t } = useI18n()
 const toast = useToast()
@@ -70,17 +70,12 @@ function kindLabel(item: BellNotification) {
   if (isDigestNotification(item)) return t('tasks.digest.kind')
   if (item.kind === 'tasks.assigned') return t('notifications.assignment', { task: item.task_name })
   if (isMeetingNotification(item)) return t(`meetingsUi.notify.${item.kind}`)
-  if (isProjectNotification(item)) return t(`notifications.preview.${item.kind}`)
+  if (isProjectNotification(item) || isProjectChangeNotificationKind(item.kind)) return t(`notifications.preview.${item.kind}`)
   if (isUserWrittenNotificationKind(item.kind)) return t(`notifications.${item.kind}`)
   return t(`notifications.${item.kind}`, { task: item.task_name })
 }
 
 function itemTitle(item: BellNotification) {
-  if (isDigestNotification(item)) return t('tasks.digest.count', { n: item.overdue_count }, item.overdue_count)
-  if (isMeetingNotification(item)) return item.meeting_name
-  if (isProjectNotification(item)) return item.project_name
-  if (isKnownNotification(item)) return item.task_name
-  // A kind an application registers words its own title; the sentence is not the plain name.
   return declaredBellTitle(item, t) ?? genericNotificationText(item).title
 }
 
@@ -97,16 +92,9 @@ async function openNotification(item: BellNotification) {
   if (actionPending.value) return
   pendingReadId.value = item.id
   try {
-    await markRead(item.id)
-    if (isDigestNotification(item)) await navigateTo(`/notification-digests/${item.id}`)
-    else if (isMeetingNotification(item)) await navigateTo(`/meetings/${item.meeting_id}`)
-    else if (isProjectNotification(item)) await navigateTo(`/projects/${item.project_id}/charter`)
-    else if (isKnownNotification(item)) await navigateTo(`/tasks/${item.task_id}`)
-    else {
-      // A kind an application registers in its manifest opens where that application says; an undeclared one only marks read.
-      const href = bellKindFor(item.kind)?.href(item)
-      if (href) await navigateTo(href)
-    }
+    if (!item.is_read) await markRead(item.id)
+    const href = bellKindFor(item.kind)?.href(item as Record<string, unknown>)
+    if (href) await navigateTo(href)
   } catch (error) {
     toast.add({ title: error instanceof ApiError ? error.message : t('errors.generic'), color: 'error' })
   } finally {
@@ -143,16 +131,14 @@ async function retryNextPage() {
         color="neutral"
         variant="outline"
         icon="i-lucide-check-check"
+        :loading="markingAll"
         :disabled="actionPending"
         :label="t('notifications.markAllRead')"
         @click="markAll"
       />
     </template>
 
-    <div v-if="hasQueryError && !allItems.length" class="grid gap-2 py-8 text-center" role="alert" data-testid="notifications-load-error">
-      <p class="text-sm text-error">{{ t('notifications.loadError') }}</p>
-      <UButton type="button" color="neutral" variant="outline" class="mx-auto" :disabled="!hydrated || isFetching" :label="t('notifications.retry')" @click="retryNotifications" />
-    </div>
+    <SharedErrorState v-if="hasQueryError && !allItems.length" :title="t('notifications.loadError')" data-testid="notifications-load-error" @retry="retryNotifications" />
     <SharedPageState v-else :loading="isLoading && !allItems.length">
       <SharedListCard>
         <template #filters>
@@ -160,6 +146,7 @@ async function retryNextPage() {
             :model-value="filter"
             :items="filters"
             :label="t('nav.notificationsFilters')"
+            :disabled="!hydrated"
             data-testid="notification-filters"
             @update:model-value="setFilter"
           />
@@ -191,18 +178,23 @@ async function retryNextPage() {
             </UButton>
           </li>
         </ul>
-        <div v-else class="p-4"><SharedEmptyState icon="i-lucide-bell" :title="emptyText" /></div>
-        <div v-if="hasQueryError && items.length && !isFetchNextPageError" class="grid gap-2 border-t border-default py-4 text-center" role="alert">
-          <p class="text-sm text-error">{{ t('notifications.loadError') }}</p>
-          <UButton type="button" color="neutral" variant="outline" class="mx-auto" :disabled="!hydrated || isFetching" :label="t('notifications.retry')" @click="retryNotifications" />
+        <div v-else-if="isFetchingNextPage" class="p-4"><SharedLoadingSkeleton /></div>
+        <div v-else class="p-4">
+          <SharedEmptyState icon="i-lucide-bell" :title="emptyText">
+            <template v-if="filter !== 'all'" #action>
+              <UButton type="button" color="neutral" variant="outline" size="sm" :disabled="!hydrated" :label="t('notifications.filterAll')" @click="setFilter('all')" />
+            </template>
+          </SharedEmptyState>
         </div>
-        <div v-if="isFetchNextPageError" class="grid gap-2 border-t border-default p-4 text-center" role="alert">
-          <p class="text-sm text-error">{{ t('notifications.loadError') }}</p>
-          <UButton type="button" color="neutral" variant="outline" class="mx-auto" :disabled="!hydrated || actionPending || isFetchingNextPage" :label="t('notifications.retry')" @click="retryNextPage" />
+        <div v-if="hasQueryError && items.length && !isFetchNextPageError" class="border-t border-default p-4">
+          <SharedErrorState :title="t('notifications.loadError')" @retry="retryNotifications" />
+        </div>
+        <div v-if="isFetchNextPageError" class="border-t border-default p-4">
+          <SharedErrorState :title="t('notifications.loadError')" @retry="retryNextPage" />
         </div>
         <template v-if="items.length" #footer>
-          <span class="tabular-nums" data-testid="notification-count">{{ t('notifications.shown', { n: items.length }, items.length) }}</span>
-          <UButton v-if="hasNextPage && !isFetchNextPageError" color="neutral" variant="outline" size="sm" :disabled="!hydrated || actionPending || isFetchingNextPage" :label="t('app.loadMore')" @click="fetchNextPage()" />
+          <span class="tabular-nums" data-testid="notifications-shown-count">{{ t('notifications.shown', { n: items.length }, items.length) }}</span>
+          <UButton v-if="hasNextPage && !isFetchNextPageError" color="neutral" variant="outline" size="sm" :loading="isFetchingNextPage" :disabled="!hydrated || actionPending || isFetchingNextPage" :label="t('app.loadMore')" @click="fetchNextPage()" />
         </template>
       </SharedListCard>
     </SharedPageState>

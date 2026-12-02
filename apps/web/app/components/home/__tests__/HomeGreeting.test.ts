@@ -14,14 +14,15 @@ const messages: Record<string, string> = {
 }
 const t = (key: string, params: Record<string, unknown> = {}) => (messages[key] ?? key).replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? ''))
 
-interface Setup { name?: string; hour?: number; available?: boolean; pending?: boolean; failed?: boolean; execute?: number; decide?: number; capped?: string[]; mounted?: boolean }
+interface Setup { name?: string; hour?: number; available?: boolean; pending?: boolean; settled?: boolean; failed?: boolean; execute?: number; decide?: number; capped?: string[]; mounted?: boolean }
 
 function text(node: HostNode): string {
   return (node.text ?? '') + node.children.map(text).join('')
 }
 
-async function mount({ name = 'سارة العتيبي', hour = 9, available = true, pending = false, failed = false, execute = 0, decide = 0, capped = [] as string[] }: Setup = {}) {
+async function mount({ name = 'سارة العتيبي', hour = 9, available = true, pending = false, settled, failed = false, execute = 0, decide = 0, capped = [] as string[] }: Setup = {}) {
   vi.setSystemTime(new Date(2026, 10, 8, hour, 0))
+  const hasAnswered = settled ?? !pending
   const grouped = { execute: Array.from({ length: execute }, (_, i) => ({ id: `e${i}` })), decide: Array.from({ length: decide }, (_, i) => ({ id: `d${i}` })), follow: [] }
   const Greeting = loadShared(file, {
     globals: {
@@ -31,7 +32,7 @@ async function mount({ name = 'سارة العتيبي', hour = 9, available = t
     },
     modules: {
       '@/composables/nav/attentionModel': { workCountLabel },
-      '@/composables/useMyWork': { useMyWork: () => ({ available: Vue.ref(available), grouped: Vue.ref(grouped), pending: Vue.ref(pending), failed: Vue.ref(failed), cappedKinds: Vue.ref(capped) }) },
+      '@/composables/useMyWork': { useMyWork: () => ({ available: Vue.ref(available), grouped: Vue.ref(grouped), pending: Vue.ref(pending), settled: Vue.ref(hasAnswered), failed: Vue.ref(failed), cappedKinds: Vue.ref(capped) }) },
       '@/components/home/HomeHello.vue': { __esModule: true, default: Hello },
     },
   })
@@ -89,6 +90,13 @@ describe('HomeGreeting', () => {
     const view = await mount({ hour: 20 })
     expect(view.beforeMount.title).toBe('أهلًا سارة')
     expect(view.beforeMount.subtitle).toBe('')
+    view.unmount()
+  })
+
+  it('renders arrived counts progressively as soon as the first provider settles while slower ones are still pending', async () => {
+    vi.useFakeTimers()
+    const view = await mount({ pending: true, settled: true, execute: 4 })
+    expect(view.lines().subtitle).toContain('عندك 4 مهام تنتظرك اليوم')
     view.unmount()
   })
 

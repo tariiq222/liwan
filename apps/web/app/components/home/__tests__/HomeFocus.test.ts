@@ -28,7 +28,12 @@ function options({ available = true, pending = false, settled, failed = false, r
   rows?: ReturnType<typeof row>[]
 } = {}) {
   const hasAnswered = settled ?? !pending
-  const stubs = { ...DEFAULT_STUBS, NuxtLink, UButton, UBadge, SharedErrorState: ErrorState(retry) }
+  const stubs = {
+    ...DEFAULT_STUBS, NuxtLink, UButton, UBadge,
+    SharedErrorState: ErrorState(retry),
+    SharedEmptyState: Vue.defineComponent({ props: { title: String, bordered: Boolean }, setup: (props, { attrs }) => () => Vue.h('div', { ...attrs, 'data-bordered': props.bordered ? 'true' : undefined }, props.title) }),
+    SharedSaduLoader: Vue.defineComponent({ setup: (_, { attrs }) => () => Vue.h('span', attrs) }),
+  }
   const load = (name: string) => ({ __esModule: true, default: loadShared(dir(name), { messages, stubs, globals: { ref: Vue.ref } }) })
   return {
     messages, stubs,
@@ -79,10 +84,20 @@ describe('HomeFocus', () => {
   })
 
   it('says so when there is nothing to start with, and shows a skeleton while loading', async () => {
-    expect(await render({ rows: [] })).toContain('لا شيء عاجل الآن.')
+    const empty = await render({ rows: [] })
+    expect(empty).toContain('لا شيء عاجل الآن.')
+    expect(empty).toContain('data-bordered="true"')
     const loading = await render({ pending: true })
     expect(loading).toContain('home-focus-skeleton')
     expect(loading).not.toContain('home-focus-empty')
+    // When the fastest provider settles with 0 rows while slower providers are still loading, keep the skeleton instead of flashing empty.
+    const partialEmpty = await render({ settled: true, pending: true, rows: [] })
+    expect(partialEmpty).toContain('home-focus-skeleton')
+    expect(partialEmpty).not.toContain('home-focus-empty')
+    // When rows have arrived while slower providers are still pending, show arrived rows + subtle loading-more indicator.
+    const partialRows = await render({ settled: true, pending: true, rows: [row(1)] })
+    expect(partialRows).toContain('home-focus-list')
+    expect(partialRows).toContain('home-focus-loading-more')
   })
 
   it('is hidden when the user has no work page', async () => {

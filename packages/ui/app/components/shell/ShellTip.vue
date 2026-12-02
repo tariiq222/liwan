@@ -5,7 +5,7 @@
 // `always` is for the icon row, which has no labels at any width: the tooltip stays on, and opens below the icon
 // while the sidebar is expanded (beside it would cover the next icon).
 // Presentational: the label comes in as a prop.
-const props = defineProps<{ label: string; always?: boolean }>()
+const props = defineProps<{ label: string; always?: boolean; disabled?: boolean }>()
 const collapsed = useSidebarCollapsed()
 const { localeProperties } = useI18n()
 function onOpenChange(open: boolean) {
@@ -18,7 +18,7 @@ const side = computed(() => (props.always && !collapsed.value ? 'bottom' : inlin
 <template>
   <UTooltip
     :text="props.label"
-    :disabled="!collapsed && !props.always"
+    :disabled="props.disabled || (!collapsed && !props.always)"
     :delay-duration="300"
     ignore-non-keyboard-focus
     @update:open="onOpenChange"

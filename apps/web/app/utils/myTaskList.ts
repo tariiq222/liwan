@@ -5,22 +5,25 @@ import { firstQuery } from './routeQuery'
 
 export const MY_TASK_TABS = ['open', 'closed', 'archived'] as const
 export const MY_TASK_SCOPES = ['all', 'assigned', 'created'] as const
+export const MY_TASK_SOURCES = ['all', 'personal', 'project'] as const
 export const MY_TASK_SORTS = ['deadline', 'created', 'name'] as const
 export const MY_TASK_PAGE_SIZE = 50
 
 export type MyTaskTab = typeof MY_TASK_TABS[number]
 export type MyTaskScope = typeof MY_TASK_SCOPES[number]
+export type MyTaskSource = typeof MY_TASK_SOURCES[number]
 export type MyTaskSort = typeof MY_TASK_SORTS[number]
 
 export interface MyTaskListState {
   tab: MyTaskTab
   scope: MyTaskScope
+  source: MyTaskSource
   sort: MyTaskSort
   q: string
   offset: number
 }
 
-const DEFAULTS: MyTaskListState = { tab: 'open', scope: 'all', sort: 'deadline', q: '', offset: 0 }
+const DEFAULTS: MyTaskListState = { tab: 'open', scope: 'all', source: 'all', sort: 'deadline', q: '', offset: 0 }
 
 function oneOf<T extends string>(values: readonly T[], value: unknown, fallback: T): T {
   const raw = firstQuery(value)
@@ -38,6 +41,7 @@ export function parseListState(query: LocationQuery | LocationQueryRaw): MyTaskL
   return {
     tab: oneOf(MY_TASK_TABS, query[TAB_KEY], DEFAULTS.tab),
     scope: oneOf(MY_TASK_SCOPES, query.scope, DEFAULTS.scope),
+    source: oneOf(MY_TASK_SOURCES, query.source, DEFAULTS.source),
     sort: oneOf(MY_TASK_SORTS, query.sort, DEFAULTS.sort),
     q: firstQuery(query.q) ?? '',
     offset: Number.isInteger(Number(firstQuery(query.offset))) && Number(firstQuery(query.offset)) > 0 ? Math.floor(Number(firstQuery(query.offset)) / MY_TASK_PAGE_SIZE) * MY_TASK_PAGE_SIZE : 0,
@@ -45,7 +49,7 @@ export function parseListState(query: LocationQuery | LocationQueryRaw): MyTaskL
 }
 
 /** The data-layer params for a list state ("all" scope and the default sort send nothing). */
-export function toListParams(state: MyTaskListState): MyTaskListParams {
+export function toListParams(state: Pick<MyTaskListState, 'tab' | 'scope' | 'sort' | 'q' | 'offset'>): MyTaskListParams {
   return {
     closed: state.tab === 'closed',
     archived: state.tab === 'archived' ? true : undefined,
@@ -59,7 +63,7 @@ export function toListParams(state: MyTaskListState): MyTaskListParams {
 /** The next URL query: keeps unrelated keys and omits every value equal to its default. */
 export function listPatch(query: LocationQueryRaw, patch: Partial<MyTaskListState>): LocationQueryRaw {
   const next: LocationQueryRaw = { ...query }
-  for (const key of ['tab', 'scope', 'sort', 'q', 'offset'] as const) {
+  for (const key of ['tab', 'scope', 'source', 'sort', 'q', 'offset'] as const) {
     if (!(key in patch)) continue
     const value = patch[key]
     const urlKey = key === 'tab' ? TAB_KEY : key
@@ -67,7 +71,7 @@ export function listPatch(query: LocationQueryRaw, patch: Partial<MyTaskListStat
     else next[urlKey] = value
   }
   const previous = parseListState(query)
-  if ((['tab', 'scope', 'sort', 'q'] as const).some(key => key in patch && patch[key] !== previous[key])) delete next.offset
+  if ((['tab', 'scope', 'source', 'sort', 'q'] as const).some(key => key in patch && patch[key] !== previous[key])) delete next.offset
   return next
 }
 

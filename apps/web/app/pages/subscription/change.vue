@@ -27,9 +27,10 @@ const bundleNames = computed(() => trialBundleNames(bundles.value))
 const orderBlocked = computed(() => trialEndActions(trialPreview.value?.status ?? null, data.value?.sub?.state ?? null, allowed.value).blocked)
 const planId = ref(''); const bundleIds = ref<string[]>([]); const cadenceKey = ref(''); const users = ref(1); const storageMb = ref(0); const extra = ref(0)
 const quote = ref<Quote | null>(null); const previewPending = ref(false); const previewError = ref('')
-const notice = ref<'expired' | 'conflict' | 'changed' | 'failed' | 'start' | 'refused' | null>(null); const refusal = ref<string | null>(null); const busy = ref(false); const redirecting = ref(false)
+const notice = ref<'expired' | 'conflict' | 'changed' | 'failed' | 'start' | 'refused' | null>(null); const refusal = ref<string | null>(null); const busyAction = ref<'accept' | 'trial' | null>(null); const busy = computed(() => busyAction.value !== null); const redirecting = ref(false)
 const plan = computed(() => plans.value.find((p: Record<string, any>) => p.id === planId.value) ?? null)
 const includedIds = computed(() => new Set<string>(plan.value?.included_bundle_revision_ids ?? []))
+const includedBundles = computed(() => bundles.value.filter(b => includedIds.value.has(b.id)))
 // The plan's optional revisions are the application menu; an existing subscription keeps the
 // bundles it already bought even if the current plan revision narrowed the menu.
 const appliedBundleIds = computed(() => new Set<string>(data.value?.sub?.applied?.bundle_revision_ids ?? []))
@@ -47,6 +48,11 @@ const minUsers = computed(() => Math.max(1, plan.value?.included_users ?? 1))
 // above it with users_limit_exceeded, and the page says «لأكثر من 100 مستخدم، تواصل معنا» instead.
 const overCap = computed(() => usersOverCap(users.value))
 const minBranches = computed(() => plan.value?.included_extra_branches ?? 0)
+const branchUnit = computed(() => priceFor(plan.value?.extra_branch_prices))
+const branchHelp = computed(() => {
+  const base = t('subscription.change.includedBranches', { count: minBranches.value }, minBranches.value)
+  return branchUnit.value ? `${base} · ${t('subscription.change.perBranch', { price: money(branchUnit.value.amount) })}` : base
+})
 // Storage is bought in the plan's steps (see storageOptions): the select offers the legal totals only, and each row
 // carries the price of the extra it adds, never a price this page invented.
 const storageChoices = computed(() => storageOptions(plan.value ?? {}, plan.value?.storage_prices, cadence.value))
@@ -152,7 +158,7 @@ function retryPreview() { notice.value = null; void runPreview() }
 async function startTrial() {
   const value = body.value
   if (!hydrated.value || busy.value || !value || !data.value || overCap.value) return
-  busy.value = true; notice.value = null
+  busyAction.value = 'trial'; notice.value = null
   try {
     const { subscription_id: _subscription, ...trialBody } = value
     const result = await api.startTrial(trialBody)
@@ -162,13 +168,13 @@ async function startTrial() {
     const key = refusalKey(refusalCode(cause))
     notice.value = key ? 'refused' : 'start'
     refusal.value = key
-  } finally { busy.value = false }
+  } finally { busyAction.value = null }
 }
 async function accept() {
   const value = body.value; const sub = data.value?.sub
   if (!hydrated.value || busy.value || !value || overCap.value || orderBlocked.value) return
   if (quote.value && QUOTE_IS_EXPIRED(quote.value)) { notice.value = 'expired'; void runPreview(); return }
-  busy.value = true; notice.value = null
+  busyAction.value = 'accept'; notice.value = null
   try {
     // Persist the accepted quote now, not on every keystroke, and refuse a silent price change.
     const fresh = await api.quote(value)
@@ -187,7 +193,7 @@ async function accept() {
     if (key) { refusal.value = key; notice.value = 'refused' }
     else if (cause?.statusCode === 409) { notice.value = 'conflict'; void runPreview() }
     else notice.value = 'failed'
-  } finally { busy.value = false }
+  } finally { busyAction.value = null }
 }
 const noticeKey = computed(() => notice.value === 'start' ? 'subscription.trial.startFailed' : notice.value === 'refused' ? (refusal.value ?? 'subscription.trial.startFailed') : notice.value ? `subscription.change.${notice.value}` : '')
 definePageMeta({ middleware: 'customer-commercial' })
@@ -214,7 +220,15 @@ definePageMeta({ middleware: 'customer-commercial' })
             </div>
           </SharedFormSection>
           <SharedFormSection panel :title="t('subscription.change.applications')">
-            <p v-if="!selectableBundles.length" class="text-sm text-muted">{{ t('subscription.change.empty') }}</p>
+            <div v-if="includedBundles.length" class="mb-4 space-y-2" data-testid="change-included-apps">
+              <p class="text-xs font-medium text-muted">{{ t('subscription.change.includedApps') }}</p>
+              <ul class="flex flex-wrap gap-2">
+                <li v-for="b in includedBundles" :key="b.id">
+                  <SharedStatusBadge tone="neutral" variant="subtle" :label="b.name" />
+                </li>
+              </ul>
+            </div>
+            <p v-if="!selectableBundles.length" class="text-sm text-muted">{{ t('subscription.change.noAddons') }}</p>
             <div v-else class="space-y-3">
               <UCheckbox v-for="b in selectableBundles" :key="b.id" :model-value="bundleIds.includes(b.id)" :label="bundleLabel(b)" :disabled="!hydrated || !bundleSelectable(b)" @update:model-value="v => bundleIds = v ? [...bundleIds, b.id] : bundleIds.filter(x => x !== b.id)" />
             </div>
@@ -228,7 +242,7 @@ definePageMeta({ middleware: 'customer-commercial' })
               <UFormField :label="t('subscription.change.storage')" :help="storageHelp">
                 <USelect v-model="storageMb" :items="storageChoices.map(o => ({ value: o.storageMb, label: storageLabel(o) }))" :disabled="!hydrated || !storageChoices.length || storageLocked" class="w-full" />
               </UFormField>
-              <UFormField :label="t('subscription.change.branches')" :help="t('subscription.change.includedBranches', { count: minBranches })">
+              <UFormField :label="t('subscription.change.branches')" :help="branchHelp">
                 <UInputNumber v-model="extra" :min="minBranches" :disabled="!hydrated" class="w-full" />
               </UFormField>
             </div>
@@ -238,7 +252,7 @@ definePageMeta({ middleware: 'customer-commercial' })
             <UCheckbox v-model="onboarding" :label="t('subscription.change.onboardingChoice')" :description="t('subscription.change.onboardingHint')" :disabled="!hydrated" data-testid="onboarding-choice" />
           </SharedFormSection>
         </div>
-        <aside class="grid gap-(--liwan-gap-card) self-start lg:sticky lg:top-6">
+        <aside class="grid gap-(--liwan-gap-card) self-start lg:sticky lg:top-[calc(var(--shell-header-height)+1rem)]">
           <SharedRecordSection variant="panel" :title="t('subscription.change.liveTotal')" :description="t('subscription.change.liveHint')">
             <SharedCommercePriceBreakdown :quote="quote" :pending="previewPending" :error="previewError" @retry="retryPreview" />
           </SharedRecordSection>
@@ -250,8 +264,8 @@ definePageMeta({ middleware: 'customer-commercial' })
           </UAlert>
           <p v-if="redirecting" role="status" class="text-sm text-muted">{{ t('subscription.change.redirecting') }}</p>
           <SharedFormActions>
-            <UButton type="submit" :disabled="!hydrated || busy || redirecting || !quote || previewPending || overCap" :loading="busy">{{ t('subscription.change.continue') }}</UButton>
-            <UButton v-if="trialAvailable" type="button" color="neutral" variant="outline" :disabled="!hydrated || busy || redirecting || !quote || previewPending || overCap" @click="startTrial">{{ t('subscription.trial.start', { count: planTrialDays }) }}</UButton>
+            <UButton type="submit" :disabled="!hydrated || busy || redirecting || !quote || previewPending || overCap" :loading="busyAction === 'accept'">{{ t('subscription.change.continue') }}</UButton>
+            <UButton v-if="trialAvailable" type="button" color="neutral" variant="outline" :disabled="!hydrated || busy || redirecting || !quote || previewPending || overCap" :loading="busyAction === 'trial'" @click="startTrial">{{ t('subscription.trial.start', { count: planTrialDays }, planTrialDays) }}</UButton>
           </SharedFormActions>
         </aside>
       </form>

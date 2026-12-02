@@ -51,8 +51,8 @@ describe('notification presentation', () => {
       expect(isUserWrittenNotificationKind(kind), kind).toBe(false)
     }
   })
-  it('captions the charter kinds with their own preview label in both locales', () => {
-    for (const kind of ['charter_review', 'charter_approved', 'charter_returned'] as const) {
+  it('captions the charter and project change kinds with their own preview label in both locales', () => {
+    for (const kind of ['charter_review', 'charter_approved', 'charter_returned', 'change_review', 'change_approved', 'change_rejected'] as const) {
       expect(notificationPreviewCaptionKey(kind)).toBe(`notifications.preview.${kind}`)
       for (const locale of ['ar', 'en']) {
         const messages = JSON.parse(readFileSync(resolve(import.meta.dirname, `../../../i18n/locales/${locale}/notifications.json`), 'utf8'))

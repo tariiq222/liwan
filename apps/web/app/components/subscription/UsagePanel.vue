@@ -28,7 +28,7 @@ const rows = computed(() => props.usage.metrics.map((m) => {
         <SharedMetricTile
           :label="usageMetricLabel(m, t, te)"
           :value="f.known ? num(f.value!) : t('subscription.usage.unavailable')"
-          value-dir="ltr"
+          :value-dir="f.known ? 'ltr' : undefined"
           :hint="f.known ? `${t('subscription.usage.of')} ${f.limit === null ? t('subscription.usage.unlimited') : num(f.limit)}` : undefined"
           :progress="pct"
           :tone="meter"

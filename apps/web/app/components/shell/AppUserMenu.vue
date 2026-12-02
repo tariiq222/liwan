@@ -38,12 +38,13 @@ const roleName = computed(() => {
 })
 const label = computed(() => name.value ? `${t('nav.userMenu.label')}: ${name.value}` : t('nav.userMenu.label'))
 
-// The employee card: the profile entry's own summary (job title and department), loaded when the menu opens.
+// The employee card: the profile entry's own summary (job title and department), loaded after hydration so opening
+// the menu does not jump in height once the summary resolves.
 const entries = computed(() => personalEntries(me.value))
 const profileEntry = computed(() => entries.value.find(entry => entry.section === 'profile' && entry.summary))
 const profile = useQuery({
   queryKey: computed(() => [...(profileEntry.value?.summary?.queryKey ?? ['user-menu']), 'user-menu', me.value?.company.id, me.value?.id, locale.value]),
-  enabled: computed(() => hydrated.value && open.value && !!me.value && !!profileEntry.value),
+  enabled: computed(() => hydrated.value && !!me.value && !!profileEntry.value),
   queryFn: ({ signal }) => profileEntry.value!.summary!.load((url, options) => $api(url, { ...options, signal }), t),
   staleTime: 5 * 60_000,
 })
@@ -96,10 +97,12 @@ const items = computed<DropdownMenuItem[][]>(() => [
   ...(linked.value && services.value.length ? [[
     { type: 'label' as const, label: t('nav.userMenu.services') },
     ...services.value.map(entry => ({ label: t(entry.labelKey), icon: entry.icon, to: entry.to })),
-    { label: t('nav.userMenu.more'), icon: 'i-lucide-layout-grid', to: '/account' },
   ]] : []),
   ...(linked.value && leaveAction.value ? [[{ label: t(leaveAction.value.labelKey), icon: leaveAction.value.icon, to: leaveAction.value.to }]] : []),
-  [{ label: t('nav.userMenu.accountPassword'), icon: 'i-lucide-user-round', to: '/account/settings' }],
+  [
+    { label: t('account.identity'), icon: 'i-lucide-layout-grid', to: '/account' },
+    { label: t('nav.userMenu.accountPassword'), icon: 'i-lucide-user-round', to: '/account/settings' },
+  ],
   [{ slot: 'appearance', onSelect: keepOpen }, { slot: 'fontSize', onSelect: keepOpen }, { slot: 'language', onSelect: keepOpen }],
   [{ label: t('nav.logout'), icon: 'i-lucide-log-out', color: 'error', onSelect: () => { void leave() } }],
 ])
@@ -118,7 +121,7 @@ const items = computed<DropdownMenuItem[][]>(() => [
     <button type="button" class="liwan-user" data-testid="account-menu" :disabled="!hydrated" :aria-label="label">
       <span data-slot="avatar">
         <span aria-hidden="true">{{ initial }}</span>
-        <span v-if="hydrated" data-slot="status" :data-connected="connected" :title="connected ? t('bus.connected') : t('bus.disconnected')" role="status" />
+        <span v-if="hydrated" data-slot="status" :data-connected="connected" :title="connected ? t('bus.connected') : t('bus.disconnected')" :aria-label="connected ? t('bus.connected') : t('bus.disconnected')" role="status" />
       </span>
       <span data-slot="copy">
         <span data-slot="name">{{ name }}</span>
@@ -128,7 +131,7 @@ const items = computed<DropdownMenuItem[][]>(() => [
     </button>
     <template #employee>
       <div class="flex min-w-0 items-center gap-3 py-1" data-testid="user-menu-employee">
-        <span class="grid size-10 shrink-0 place-items-center rounded-tile bg-(--liwan-ink) text-(--liwan-on-ink) font-semibold" aria-hidden="true">{{ initial }}</span>
+        <span class="grid size-10 shrink-0 place-items-center rounded-full bg-(--liwan-ink) text-(--liwan-on-ink) font-semibold" aria-hidden="true">{{ initial }}</span>
         <span class="grid min-w-0">
           <span class="truncate text-sm font-semibold text-highlighted">{{ name }}</span>
           <span v-if="employeeCaption || roleName" class="truncate text-xs text-muted">{{ employeeCaption || roleName }}</span>

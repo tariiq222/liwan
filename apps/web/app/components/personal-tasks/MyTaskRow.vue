@@ -13,8 +13,14 @@ const props = defineProps<{
   /** Local `YYYY-MM-DD`, or null before the page is mounted (no overdue styling then). */
   today: string | null
   part: 'name' | 'state' | 'deadline' | 'assignees' | 'card'
+  canComplete?: boolean
+  completing?: boolean
+  hydrated?: boolean
 }>()
-const emit = defineEmits<{ open: [event: MouseEvent, task: MyTaskListItem] }>()
+const emit = defineEmits<{
+  open: [event: MouseEvent, task: MyTaskListItem]
+  toggleComplete: [task: MyTaskListItem]
+}>()
 function openLive(event: MouseEvent) {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
   event.preventDefault()
@@ -38,6 +44,21 @@ const deadlineText = computed(() => formatCalendarDate(props.task.date_deadline)
 <template>
   <div v-if="part === 'name' || part === 'card'" :data-testid="part === 'name' ? 'my-task-row' : 'my-task-row-card'" :data-source="task.source" class="min-w-0 space-y-2">
     <div class="flex min-w-0 items-start gap-2">
+      <UButton
+        v-if="canComplete && task.source === 'personal' && (task.state === 'open' || task.state === 'done')"
+        type="button"
+        color="neutral"
+        variant="ghost"
+        square
+        size="xs"
+        :icon="task.state === 'done' ? 'i-lucide-rotate-ccw' : 'i-lucide-circle-check'"
+        :loading="completing"
+        :disabled="!hydrated || completing"
+        :aria-label="`${task.state === 'done' ? t('myTasks.actions.reopen') : t('myTasks.actions.done')}: ${task.name}`"
+        data-testid="my-task-row-complete"
+        class="shrink-0"
+        @click.stop="emit('toggleComplete', task)"
+      />
       <span v-if="task.priority === 'high'" class="shrink-0 text-warning" data-testid="my-task-priority">
         <UIcon name="i-lucide-flag" class="size-4" aria-hidden="true" />
         <span class="sr-only">{{ t('myTasks.priority.high') }}</span>

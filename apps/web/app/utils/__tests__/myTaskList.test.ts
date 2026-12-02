@@ -8,16 +8,16 @@ import {
 } from '../myTaskList'
 
 describe('my-tasks list route state', () => {
-  it('defaults to the open tab, all scope and deadline sort', () => {
-    expect(parseListState({})).toEqual({ tab: 'open', scope: 'all', sort: 'deadline', q: '', offset: 0 })
+  it('defaults to the open tab, all scope, all source and deadline sort', () => {
+    expect(parseListState({})).toEqual({ tab: 'open', scope: 'all', source: 'all', sort: 'deadline', q: '', offset: 0 })
   })
 
   it('reads valid values from the list\'s own key and ignores anything else', () => {
     // The key is `state`, not `tab`: «أعمالي» keeps `?tab=` for its attention slices and this list must not fight it.
-    expect(parseListState({ state: 'closed', scope: 'created', sort: 'name', q: ' x ', offset: 0 }))
-      .toEqual({ tab: 'closed', scope: 'created', sort: 'name', q: ' x ', offset: 0 })
-    expect(parseListState({ state: 'x', scope: ['assigned', 'created'], sort: 'zzz', q: ['a'] }))
-      .toEqual({ tab: 'open', scope: 'assigned', sort: 'deadline', q: 'a', offset: 0 })
+    expect(parseListState({ state: 'closed', scope: 'created', source: 'personal', sort: 'name', q: ' x ', offset: 0 }))
+      .toEqual({ tab: 'closed', scope: 'created', source: 'personal', sort: 'name', q: ' x ', offset: 0 })
+    expect(parseListState({ state: 'x', scope: ['assigned', 'created'], source: 'bogus', sort: 'zzz', q: ['a'] }))
+      .toEqual({ tab: 'open', scope: 'assigned', source: 'all', sort: 'deadline', q: 'a', offset: 0 })
     // A `tab` meant for the workspace is not this list's tab.
     expect(parseListState({ tab: 'closed' }).tab).toBe('open')
   })
@@ -33,9 +33,9 @@ describe('my-tasks list route state', () => {
   })
 
   it('drops default values from the URL and keeps unrelated keys', () => {
-    expect(listPatch({ keep: '1', state: 'closed', q: 'a' }, { tab: 'open', q: '', offset: 0 })).toEqual({ keep: '1' })
-    expect(listPatch({}, { scope: 'created' })).toEqual({ scope: 'created' })
-    expect(listPatch({}, { scope: 'all', sort: 'deadline' })).toEqual({})
+    expect(listPatch({ keep: '1', state: 'closed', source: 'project', q: 'a' }, { tab: 'open', source: 'all', q: '', offset: 0 })).toEqual({ keep: '1' })
+    expect(listPatch({}, { scope: 'created', source: 'personal' })).toEqual({ scope: 'created', source: 'personal' })
+    expect(listPatch({}, { scope: 'all', source: 'all', sort: 'deadline' })).toEqual({})
   })
 })
 
@@ -57,7 +57,7 @@ describe('my-tasks deadline rendering', () => {
 
 describe('closed scope and URL pagination', () => {
   it('reads a closed scope with its actual page offset', () => {
-    expect(parseListState({ state: 'closed', offset: '50' })).toEqual({ tab: 'closed', scope: 'all', sort: 'deadline', q: '', offset: 50 })
+    expect(parseListState({ state: 'closed', offset: '50' })).toEqual({ tab: 'closed', scope: 'all', source: 'all', sort: 'deadline', q: '', offset: 50 })
   })
   it('resets only pagination when search changes and retains other URL state', () => {
     expect(listPatch({ q: 'old', offset: '50', scope: 'created', view: 'board' }, { q: 'بحث & عربي' }))

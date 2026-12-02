@@ -39,7 +39,7 @@ const meta = {
   component: MailDomainCard,
   parameters: {
     layout: 'padded',
-    ...storyContext('apps/web/app/pages/settings/company/index.vue:69', 'بطاقة نطاق البريد في إعدادات الشركة: أربع حالات، لم يبدأ وبانتظار سجلات النطاق وموثّق وفاشل، مع نسخ كل سجل وتأكيد الإزالة داخل الصفحة، وعرض الاستخدام عند الاقتراب من الحد اليومي فقط.'),
+    ...storyContext('apps/web/app/pages/settings/company/index.vue:68', 'بطاقة نطاق البريد في إعدادات الشركة: أربع حالات، لم يبدأ وبانتظار سجلات النطاق وموثّق وفاشل، مع نسخ كل سجل وتأكيد الإزالة داخل الصفحة، وعرض الاستخدام عند الاقتراب من الحد اليومي فقط.'),
   },
 } satisfies Meta<typeof MailDomainCard>
 export default meta

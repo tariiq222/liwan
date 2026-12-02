@@ -18,10 +18,17 @@ const card = (id: string, category: 'sales' | 'team') => ({ id, labelKey: `nav.$
 const cards = [card('crm', 'sales'), card('tasks', 'team'), card('chat', 'team')]
 
 function options() {
+  const UTooltip = Vue.defineComponent({ setup: (_, { slots }) => () => slots.default?.() })
+  const UButton = Vue.defineComponent({
+    inheritAttrs: false,
+    props: { label: String },
+    setup: (props, { attrs }) => () => Vue.h('button', { type: 'button', ...attrs }, props.label),
+  })
+  const SharedSegmentedControl = loadShared('SegmentedControl', { messages, stubs: { ...DEFAULT_STUBS, UTooltip, UButton } })
   return {
     messages,
     globals: { useI18n: () => ({ t, te }), ref: Vue.ref, computed: Vue.computed },
-    stubs: { ...DEFAULT_STUBS },
+    stubs: { ...DEFAULT_STUBS, SharedSegmentedControl, UTooltip, UButton },
     modules: {
       '@/components/home/HomeAppCard.vue': { __esModule: true, default: Card },
       '@/components/home/HomeRail.vue': { __esModule: true, default: loadShared(dir('HomeRail.vue'), { globals: { ref: Vue.ref } }) },

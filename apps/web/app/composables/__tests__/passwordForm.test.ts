@@ -59,13 +59,14 @@ async function renderPasswordForm(overrides: Record<string, unknown>) {
   const runnableCode = ts.transpileModule(compiled.code, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText
   const render = new Function('Vue', runnableCode)(Vue) as RenderFunction
   const app = createSSRApp({ render: () => h(defineComponent({ setup: () => ({
-    t: (key: string) => key, current: '', next: '', confirm: '', currentError: null, newError: null, formError: null, success: false, disabled: false, submit: () => {}, ...overrides,
+    t: (key: string) => key, current: '', next: '', confirm: '', currentError: null, newError: null, confirmError: null, formError: null, success: false, pending: false, disabled: false, submit: () => {}, ...overrides,
   }), render })) })
   app.component('UForm', UForm)
   app.component('UFormField', UFormField)
   app.component('UInput', UInput)
   app.component('UAlert', UAlert)
   app.component('UButton', UButton)
+  app.component('SharedFormActions', defineComponent({ setup(_, { slots }) { return () => h('div', slots.default?.()) } }))
   return renderToString(app)
 }
 
@@ -145,14 +146,21 @@ describe('password form helpers', () => {
     })
   })
 
-  it('associates and announces field-specific password errors', async () => {
-    const html = await renderPasswordForm({ currentError: 'current required', newError: 'too short', formError: 'password mismatch' })
+  it('associates and announces field-specific password errors and form-top server alerts', async () => {
+    const html = await renderPasswordForm({
+      currentError: 'current required',
+      newError: 'too short',
+      confirmError: 'password mismatch',
+      formError: 'server failure',
+    })
     expect(html).toContain('aria-describedby="test-pw-current-error"')
     expect(html).toContain('id="test-pw-current-error"')
     expect(html).toContain('aria-describedby="test-pw-new-error"')
     expect(html).toContain('id="test-pw-new-error"')
     expect(html).toContain('aria-describedby="test-pw-confirm-error"')
     expect(html).toContain('id="test-pw-confirm-error"')
-    expect(html.match(/role="alert"/g)).toHaveLength(3)
+    expect(html).toContain('data-testid="pw-form-error"')
+    expect(html).toContain('server failure')
+    expect(html.match(/role="alert"/g)).toHaveLength(4)
   })
 })

@@ -75,7 +75,11 @@ describe('HomeAppCard', () => {
     expect(options).toEqual({ limit: 3 })
   })
 
-  it('has no preview panel when nothing in the application needs the person', async () => {
-    expect((await render({ rows: [] })).html).not.toContain('home-app-preview')
+  it('has no preview panel when nothing in the application needs the person, adapts height, and stretches the open link across the card', async () => {
+    const empty = (await render({ rows: [] })).html
+    expect(empty).not.toContain('home-app-preview')
+    expect(empty).not.toContain('h-[430px]')
+    expect(empty).toContain('after:absolute after:inset-0')
+    expect(empty).toContain('motion-reduce:group-hover:rotate-0')
   })
 })

@@ -55,7 +55,7 @@ async function archiveBranch() {
 <template>
   <SharedSettingsPage>
     <SharedPageHeader :title="t('subscription.branches.title')" back-to="/subscription">
-      <template #actions><UButton v-if="canPurchase" to="/subscription/branches/new" icon="i-lucide-plus" :disabled="!hydrated">{{ t('subscription.branches.add') }}</UButton></template>
+      <template #actions><UButton v-if="canPurchase" to="/subscription/branches/new" icon="i-lucide-plus" data-shortcut-create :disabled="!hydrated">{{ t('subscription.branches.add') }}</UButton></template>
     </SharedPageHeader>
     <SharedForbiddenState v-if="!allowed" />
     <template v-else>
@@ -65,7 +65,7 @@ async function archiveBranch() {
       <SharedInlineConfirm v-if="archiving" :title="t(`subscription.branches.${archiving.kind}.title`, { name: archiving.branch.name })" :description="t(`subscription.branches.${archiving.kind}.description`)" :confirm-label="t(`subscription.branches.${archiving.kind}.action`)" :color="archiving.kind === 'archive' ? 'error' : 'primary'" :pending="archiveBusy" :disabled="!quote" @confirm="archiveBranch" @cancel="closeArchive">
         <SharedCommercePriceBreakdown :quote="quote" :pending="archiveBusy" class="mt-3" />
         <div v-if="archiveFailed" class="mt-3 flex flex-wrap items-center gap-2">
-          <p class="text-sm" role="alert">{{ failureMessage }}</p>
+          <p class="text-sm text-error" role="alert">{{ failureMessage }}</p>
           <UButton v-if="trialBlock" to="/subscription#trial-end" size="sm" color="neutral" variant="outline">{{ t('subscription.trialEnd.openRecovery') }}</UButton>
           <UButton v-else type="button" color="neutral" variant="outline" size="sm" :disabled="archiveBusy" @click="openChange(archiving.kind, archiving.branch)">{{ t('subscription.branches.archive.retry') }}</UButton>
         </div>

@@ -12,7 +12,12 @@ const SharedLinkCard = Vue.defineComponent({
 const messages = { 'appStart.attention': 'يحتاج انتباهك', 'appStart.start': 'ابدأ من هنا', page: 'الطلبات', create: 'طلب جديد' }
 const row = (id: string, tone: 'urgent' | 'normal' = 'normal') => ({ id, label: `بند ${id}`, to: `/r/${id}`, tone, module: 'operations', work: 'decide' as const, caption: 'غدًا' })
 const card = (to: string, labelKey: string) => ({ id: to, labelKey, icon: 'i-lucide-files' as const, to })
-const stubs = { ...DEFAULT_STUBS, SharedLinkCard }
+const stubs = {
+  ...DEFAULT_STUBS,
+  SharedLinkCard,
+  USkeleton: Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('div', attrs) }),
+  SharedErrorState: Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('div', attrs) }),
+}
 const modules = { '@/components/home/HomeSection.vue': { __esModule: true, default: loadShared(resolve(import.meta.dirname, '../../home/HomeSection.vue'), { messages }) } }
 const render = (props: Record<string, unknown>) => renderShared(file, props, {}, { messages, stubs, modules })
 
@@ -38,5 +43,12 @@ describe('AppsStartContent', () => {
 
   it('hides the start section when there are no links', async () => {
     expect(await render({ attention: [row('a')], cards: [], creates: [] })).not.toContain('app-start-links')
+  })
+
+  it('renders loading skeletons and error state for attention when pending or failed', async () => {
+    const loading = await render({ attention: [], attentionPending: true, cards: [], creates: [] })
+    expect(loading).toContain('data-testid="app-start-attention-loading"')
+    const failed = await render({ attention: [], attentionFailed: true, cards: [], creates: [] })
+    expect(failed).toContain('data-testid="app-start-attention-error"')
   })
 })

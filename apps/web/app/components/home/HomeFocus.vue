@@ -10,7 +10,7 @@ import { useMyWork } from '@/composables/useMyWork'
 // instead of drawing an empty card.
 const FOCUS_ROWS = 5
 const { t } = useI18n()
-const { available, rows, settled, failed, refetch } = useMyWork()
+const { available, rows, pending, settled, failed, refetch } = useMyWork()
 const modules = new Map(shellModuleList().map(module => [module.id, module]))
 const items = computed(() => rows.value.slice(0, FOCUS_ROWS).map(row => {
   const module = modules.get(row.module)
@@ -23,13 +23,19 @@ const items = computed(() => rows.value.slice(0, FOCUS_ROWS).map(row => {
     <template #actions>
       <UButton to="/work" color="neutral" variant="link" size="sm" :label="t('home.viewAll')" data-testid="home-focus-all" />
     </template>
-    <!-- Progressive: the list appears as soon as one application answers, instead of waiting for the slowest one
-         (which froze the greeting and the whole page behind it). The skeleton shows only before the first answer. -->
-    <HomeFocusSkeleton v-if="!settled" />
+    <!-- Progressive: draw arrived rows as soon as one application answers, keep the skeleton if nothing has arrived
+         while other providers are still pending (never flashing «لا شيء عاجل الآن» prematurely). -->
+    <HomeFocusSkeleton v-if="!settled || (pending && !items.length)" />
     <SharedErrorState v-else-if="failed" data-testid="home-focus-error" @retry="refetch()" />
-    <p v-else-if="!items.length" class="rounded-card border-[1.5px] border-dashed border-default p-5 text-sm text-muted" data-testid="home-focus-empty">{{ t('home.focusEmpty') }}</p>
-    <ul v-else :aria-label="t('home.focus')" class="liwan-soft-in divide-y divide-default overflow-hidden rounded-card border-[1.5px] border-default bg-default" data-testid="home-focus-list">
-      <HomeFocusCard v-for="item in items" :key="item.row.id" :row="item.row" :app-label="item.label" :app-icon="item.icon" />
-    </ul>
+    <SharedEmptyState v-else-if="!items.length" bordered compact icon="i-lucide-check-circle-2" :title="t('home.focusEmpty')" data-testid="home-focus-empty" />
+    <template v-else>
+      <ul :aria-label="t('home.focus')" class="liwan-soft-in divide-y divide-default overflow-hidden rounded-card ring ring-default bg-default" data-testid="home-focus-list">
+        <HomeFocusCard v-for="item in items" :key="item.row.id" :row="item.row" :app-label="item.label" :app-icon="item.icon" />
+      </ul>
+      <div v-if="pending" class="mt-2 flex items-center gap-2 text-xs text-muted" role="status" data-testid="home-focus-loading-more">
+        <SharedSaduLoader variant="dots" />
+        <span>{{ t('app.loading') }}</span>
+      </div>
+    </template>
   </HomeSection>
 </template>
