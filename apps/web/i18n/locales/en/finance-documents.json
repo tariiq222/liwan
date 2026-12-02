@@ -114,6 +114,7 @@
       "addLine": "Add line",
       "subtotal": "Subtotal before tax",
       "estimatedTax": "Estimated tax ({rate}%)",
+      "estimatedTaxPlain": "Estimated tax",
       "estimatedTotal": "Estimated total",
       "taxAtSave": "Final tax is confirmed on save",
       "requiredHint": "Fields marked with a star are required.",

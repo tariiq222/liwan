@@ -139,6 +139,7 @@
       "new": "New appointment",
       "search": "Search by requester, reference, or type...",
       "clearSearch": "Clear search",
+      "searchTruncated": "Search covers the first {limit} of {total} records.",
       "day": "Day",
       "previousDay": "Previous day",
       "nextDay": "Next day",

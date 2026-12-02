@@ -102,6 +102,14 @@ async function openRecord({ screen, browser }: Stage, id: number, subject: strin
   await expect(screen.getByRole('heading', { level: 1 })).toContainText(subject, slow);
 }
 
+/** Opens the ticket's `SharedRowActions` menu and verifies which actions are present or absent, then closes it. */
+async function expectRecordActions({ screen, browser }: Stage, present: string[], absent: string[] = []) {
+  await screen.getByTestId('row-actions-menu').tap();
+  for (const label of present) await expect(screen.getByRole('menuitem', label)).toBeVisible(slow);
+  for (const label of absent) await expect(screen.getByRole('menuitem', label)).toHaveCount(0, slow);
+  await browser.keyboard.press('Escape');
+}
+
 test('[HD-24] an employee opens a request and follows it without the desk’s agent controls', {
   tags: ['helpdesk'], timeout: 300_000, session: 'staff2', skip: ODOO_ONLY,
 }, async ({ app, screen, browser }) => {
@@ -140,8 +148,8 @@ test('[HD-24] an employee opens a request and follows it without the desk’s ag
   const details = screen.getByTestId('helpdesk-details');
   await expect(details).toContainText(EMPLOYEE, slow);
   await expect(details).toContainText(UNASSIGNED, slow);
-  for (const control of ['helpdesk-stage-move', 'helpdesk-take', 'helpdesk-release', 'helpdesk-close',
-    'helpdesk-reopen', 'helpdesk-edit', 'helpdesk-note', 'helpdesk-merge']) {
+  for (const control of ['helpdesk-stage-move', 'helpdesk-close',
+    'helpdesk-reopen', 'helpdesk-note', 'helpdesk-merge', 'row-actions-menu', 'row-action']) {
     await expect(screen.getByTestId(control)).toHaveCount(0, slow);
   }
 
@@ -177,22 +185,21 @@ test('[HD-30] a manager takes the request through assignment, stage, reply, note
   await signInAs('crm_manager', stage);
   expectCapabilities((await identity(browser)).capabilities, DESK_KEYS);
 
-  // Nobody answers it: the record offers «إسنادها إليّ» and no assignee.
+  // Nobody answers it: the record offers «إسنادها إليّ» in the overflow menu and no assignee.
   await openRecord(stage, request.id, subject);
   await expect(screen.getByTestId('helpdesk-details')).toContainText(UNASSIGNED, slow);
-  await expect(screen.getByTestId('helpdesk-take')).toBeVisible(slow);
+  await expectRecordActions(stage, ['إسنادها إليّ'], ['إلغاء الإسناد']);
 
-  // The manager takes it, releases it, and takes it again; each write is the route the button calls.
+  // The manager takes it, releases it, and takes it again; each write is the route the menu action calls.
   const me = await identity(browser);
   await ok(browser, 'POST', `${TICKETS}/${request.id}/assign`, { assignee_id: me.id });
   await browser.reload();
   await expect(screen.getByTestId('helpdesk-details')).toContainText(MANAGER, slow);
-  await expect(screen.getByTestId('helpdesk-release')).toBeVisible(slow);
-  await expect(screen.getByTestId('helpdesk-take')).toHaveCount(0, slow);
+  await expectRecordActions(stage, ['إلغاء الإسناد'], ['إسنادها إليّ']);
   await ok(browser, 'POST', `${TICKETS}/${request.id}/assign`, { assignee_id: null });
   await browser.reload();
   await expect(screen.getByTestId('helpdesk-details')).toContainText(UNASSIGNED, slow);
-  await expect(screen.getByTestId('helpdesk-take')).toBeVisible(slow);
+  await expectRecordActions(stage, ['إسنادها إليّ'], ['إلغاء الإسناد']);
   await ok(browser, 'POST', `${TICKETS}/${request.id}/assign`, { assignee_id: me.id });
 
   // The stage moves to a stage of the ticket's team, and the select reads it after a reload. The reference lists
@@ -211,7 +218,7 @@ test('[HD-30] a manager takes the request through assignment, stage, reply, note
   await screen.getByTestId('helpdesk-comment').fill(reply);
   await screen.getByTestId('helpdesk-comment-send').tap();
   await expect(screen.getByTestId('helpdesk-thread')).toContainText(reply, slow);
-  await screen.getByTestId('helpdesk-note').check();
+  await screen.getByTestId('helpdesk-note').getByRole('button', INTERNAL_BADGE).tap();
   await screen.getByTestId('helpdesk-comment').fill(note);
   await screen.getByTestId('helpdesk-comment-send').tap();
   await expect(screen.getByTestId('helpdesk-thread')).toContainText(note, slow);
@@ -294,11 +301,11 @@ test('[HD-50] a supervisor merges a duplicate, then reads the queue, the reports
   await expect(screen.getByTestId('metric-tile')).toHaveCount(4, slow);
   await expect(screen.getByTestId('helpdesk-report-agents')).toBeVisible(slow);
   await expect(screen.getByTestId('helpdesk-report-stages')).toBeVisible(slow);
-  await expect(screen.getByTestId('helpdesk-report-period')).toContainText('آخر ٣٠ يومًا', slow);
+  await expect(screen.getByTestId('helpdesk-report-period')).toContainText('آخر 30 يومًا', slow);
   await screen.getByTestId('helpdesk-report-period').tap();
-  await screen.getByRole('option', 'آخر ٧ أيام').tap();
+  await screen.getByRole('option', 'آخر 7 أيام').tap();
   await expect(browser).toHaveURL(/[?&]period=7/, slow);
-  await expect(screen.getByTestId('helpdesk-report-period')).toContainText('آخر ٧ أيام', slow);
+  await expect(screen.getByTestId('helpdesk-report-period')).toContainText('آخر 7 أيام', slow);
 
   // The policy page opens for the supervisor's read key: every card is drawn, and the policy card's fields are
   // closed to a reader. Register row HD-102 records that they are not, so the run asserts the badge instead of a

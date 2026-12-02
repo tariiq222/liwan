@@ -114,6 +114,7 @@
       "addLine": "إضافة بند",
       "subtotal": "المجموع قبل الضريبة",
       "estimatedTax": "الضريبة التقديرية ({rate}%)",
+      "estimatedTaxPlain": "الضريبة التقديرية",
       "estimatedTotal": "الإجمالي التقديري",
       "taxAtSave": "تُعتمد الضريبة النهائية عند الحفظ",
       "requiredHint": "الحقول التي عليها نجمة مطلوبة.",

@@ -7,7 +7,7 @@ import { safeReturnTo } from '@liwan/ui/app/utils/safeReturnTo'
 import { STATUS_COLOR } from '@liwan/ui/app/utils/statusTone'
 import { ApiError } from '@/composables/useApi'
 import { useAppointmentBooking, useAppointmentBookingMutation } from '@/composables/appointments/useAppointments'
-import { appointmentHeroTone, appointmentStateTone } from '@/utils/appointmentKpis'
+import { appointmentAttendanceOptions, appointmentHeroTone, appointmentStateTone } from '@/utils/appointmentKpis'
 
 // One booking: who asked, when it is, and the actions the server allows. «المواعيد» is a staff application, so the page
 // is the record a receptionist opens to confirm, reschedule, cancel or mark attendance; it never sends an invitation to
@@ -74,16 +74,12 @@ const attendanceLabels: Record<AppointmentAttendance, string> = {
 }
 
 /**
- * Attendance transitions still open for a confirmed booking. Once attendance reaches `done` or `no_show`,
- * transitions are hidden so finished or missed appointments do not expose stale buttons.
+ * Attendance transitions still open for a confirmed booking, matching backend `ATTENDANCE_TRANSITIONS`
+ * (including `no_show -> arrived` for late arrivals; `done` is final).
  */
 const attendanceOptions = computed<AppointmentAttendance[]>(() => {
   const item = record.value
-  if (!item || item.state !== 'confirmed') return []
-  if (item.attendance === null) return ['arrived', 'no_show']
-  if (item.attendance === 'arrived') return ['in_service', 'done']
-  if (item.attendance === 'in_service') return ['done']
-  return []
+  return item ? appointmentAttendanceOptions(item.state, item.attendance) : []
 })
 
 const primaryAction = computed<{ label: string; testId: string; onSelect: () => void } | null>(() => {
@@ -121,13 +117,11 @@ const secondaryActions = computed<RowAction[]>(() => {
       icon: 'i-lucide-calendar-clock',
       to: { path: `/appointments/${item.id}/edit`, query: { returnTo: route.fullPath } },
     })
-  }
-  items.push({
-    label: t('appointments.record.invitation'),
-    icon: 'i-lucide-send',
-    onSelect: () => { confirming.value = { kind: 'invitation' } },
-  })
-  if (item.state !== 'canceled') {
+    items.push({
+      label: t('appointments.record.invitation'),
+      icon: 'i-lucide-send',
+      onSelect: () => { confirming.value = { kind: 'invitation' } },
+    })
     items.push({
       label: t('appointments.record.cancel'),
       icon: 'i-lucide-calendar-x',

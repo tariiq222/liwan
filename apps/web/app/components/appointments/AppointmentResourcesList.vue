@@ -6,7 +6,7 @@ import { recordNumberHeader } from '@liwan/ui/app/utils/recordNumberHeader'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 import { useAppointmentResourceMutation, useAppointmentResources } from '@/composables/appointments/useAppointmentResources'
 import { APPOINTMENT_PAGE_SIZE, appointmentListQuery } from '@/utils/appointmentList'
-import { parseOffset } from '@/utils/routeQuery'
+import { lastPageOffset, parseOffset } from '@/utils/routeQuery'
 
 const props = defineProps<{ background?: boolean }>()
 
@@ -70,6 +70,14 @@ function setPage(nextPage: number) {
   const nextOffset = (nextPage - 1) * PAGE_SIZE
   writeQuery({ offset: nextOffset > 0 ? String(nextOffset) : undefined }, false)
 }
+
+watch([total, offset, () => resources.data.value, () => resources.isFetching.value], () => {
+  if (props.background || !resources.data.value || resources.isFetching.value) return
+  if (offset.value === 0 || items.value.length > 0) return
+  const next = lastPageOffset(total.value, PAGE_SIZE)
+  if (next === offset.value) return
+  writeQuery({ offset: next > 0 ? String(next) : undefined }, false)
+})
 
 function startRename(resource: AppointmentResource) {
   confirming.value = null

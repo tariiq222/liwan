@@ -19,7 +19,7 @@ const serve = (body: unknown = picks) => ({ msw: { handlers: { api: [
 const meta = {
   title: 'Finance/InvoiceLineProduct',
   component: InvoiceLineProduct,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/finance/invoices/InvoiceForm.vue:180', 'المنتج الاختياري لبند فاتورة العميل أو الإشعار الدائن. اختيار منتج يملأ الوصف والسعر ويبقى البند قابلًا للتعديل.'), ...serve() },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/finance/invoices/InvoiceForm.vue:175', 'المنتج الاختياري لبند فاتورة العميل أو الإشعار الدائن. اختيار منتج يملأ الوصف والسعر ويبقى البند قابلًا للتعديل.'), ...serve() },
   args: { productId: null, productName: '' },
   render: args => ({
     components: { InvoiceLineProduct },

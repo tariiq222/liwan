@@ -26,8 +26,16 @@ const pageError = computed(() => booking.error.value ?? (id.value === null ? new
 // The local day and time the record holds, split for the two inputs; a booking with no time starts empty.
 const day = ref('')
 const time = ref('')
+let initialisedId: number | null = null
 watch(() => booking.data.value, (record) => {
-  if (!record?.start) return
+  if (!record) return
+  if (initialisedId === record.id && dirty.value) return
+  initialisedId = record.id
+  if (!record.start) {
+    day.value = ''
+    time.value = ''
+    return
+  }
   const parts = bookingParts(record.start)
   day.value = parts.day
   time.value = parts.time

@@ -66,7 +66,8 @@ const taxOffered = computed(() => props.product ? props.product.taxes !== undefi
 const priceOffered = computed(() => !!props.product || abilities.value.prices)
 
 const savedState = ref('')
-const snapshot = () => JSON.stringify([name.value, type.value, description.value, price.value, taxId.value, image.value.kind === 'set' ? image.value.image.data.length : image.value.kind])
+const attempted = ref(false)
+const snapshot = () => JSON.stringify([name.value, type.value, description.value, price.value, priceInput.value, taxId.value, image.value.kind === 'set' ? image.value.image.data.length : image.value.kind])
 const dirty = computed(() => savedState.value !== snapshot())
 // A refetch hands the form the same product again: it must not wipe what the user typed, so the draft is replaced only
 // for another product or while nothing was typed.
@@ -74,6 +75,7 @@ let initialised = false
 watch(() => props.product, (product, previous) => {
   if (initialised && previous?.id === product?.id && dirty.value) return
   initialised = true
+  attempted.value = false
   name.value = product?.name ?? ''
   type.value = product?.type ?? 'service'
   description.value = product?.description ?? ''
@@ -126,16 +128,17 @@ async function edit(product: Product) {
 let submitting = false
 async function submit() {
   if (submitOff.value || submitting) return
+  attempted.value = true
   if (abilities.value.manage && !name.value.trim()) {
     nameError.value = t('products.form.nameRequired')
     await nextTick()
-    document.getElementById('product-name')?.focus()
+    if (typeof document !== 'undefined') document.getElementById('product-name')?.focus()
     return
   }
   if (priceOffered.value && priceInput.value.trim() && parsePrice(priceInput.value) === null) {
     priceError.value = t('products.form.errors.list_price')
     await nextTick()
-    document.querySelector<HTMLElement>('[data-field="product-price"] input')?.focus()
+    if (typeof document !== 'undefined') document.querySelector<HTMLElement>('[data-field="product-price"] input')?.focus()
     return
   }
   submitting = true
@@ -177,6 +180,7 @@ const typeItems = computed(() => [
           :unit-label="priceUnitLabel"
           name="product-price"
           :error="priceError ?? errorAt('list_price')"
+          :submitted="attempted"
           :help="abilities.prices ? t('products.form.priceHint') : t('products.form.priceNeedsRight')"
           :disabled="priceOff"
           data-testid="product-price"

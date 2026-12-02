@@ -6,6 +6,7 @@ import {
   buildInvoicePatch,
   buildLinePayload,
   emptyInvoiceDraft,
+  estimateInvoiceTotals,
   hasInvoiceErrors,
   invoiceDraftDirty,
   invoiceDraftFromRecord,
@@ -14,6 +15,7 @@ import {
   offersAssetProfile,
   offersProduct,
   validateInvoiceDraft,
+  type InvoiceTaxEstimateInput,
 } from '../invoiceLines'
 
 function filled() {
@@ -198,5 +200,50 @@ describe('a product on a line', () => {
     const draft = invoiceDraftFromRecord(invoice)
     expect(draft.lines[0]).toMatchObject({ productId: 9, productName: 'Audit', taxIds: [2] })
     expect(FinanceInvoicePatchSchema.parse(buildInvoicePatch(draft)).lines?.[0]).toMatchObject({ product_id: 9, tax_ids: [2] })
+  })
+})
+
+describe('estimateInvoiceTotals', () => {
+  const exclusiveVat: InvoiceTaxEstimateInput = { id: 1, amount: 15, amount_type: 'percent', price_include: false, active: true, type_tax_use: 'sale' }
+  const inclusiveVat: InvoiceTaxEstimateInput = { id: 2, amount: 15, amount_type: 'percent', price_include: true, active: true, type_tax_use: 'sale' }
+  const zeroTax: InvoiceTaxEstimateInput = { id: 3, amount: 0, amount_type: 'percent', price_include: false, active: true, type_tax_use: 'sale' }
+  const fixedTax: InvoiceTaxEstimateInput = { id: 4, amount: 5, amount_type: 'fixed', price_include: false, active: true, type_tax_use: 'sale' }
+
+  it('adds exclusive 15% VAT on top of line subtotal for new lines', () => {
+    const line = { ...newLine(), priceUnit: '100', quantity: '1', discount: '0' }
+    const estimate = estimateInvoiceTotals([line], [exclusiveVat], 'sale')
+    expect(estimate).toEqual({ untaxed: 100, tax: 15, total: 115, rate: 15 })
+  })
+
+  it('extracts VAT instead of double-taxing when the applicable tax is price_include: true', () => {
+    const line = { ...newLine(), priceUnit: '115', quantity: '1', discount: '0' }
+    const estimate = estimateInvoiceTotals([line], [inclusiveVat], 'sale')
+    expect(estimate).not.toBeNull()
+    expect(estimate!.untaxed).toBeCloseTo(100, 6)
+    expect(estimate!.tax).toBeCloseTo(15, 6)
+    expect(estimate!.total).toBeCloseTo(115, 6)
+    expect(estimate!.rate).toBe(15)
+  })
+
+  it('respects explicit per-line 0% taxIds on edited drafts instead of substituting the 15% default', () => {
+    const line = { ...newLine(), priceUnit: '100', quantity: '1', discount: '0', taxIds: [zeroTax.id], noTax: false }
+    const estimate = estimateInvoiceTotals([line], [exclusiveVat, zeroTax], 'sale')
+    expect(estimate).toEqual({ untaxed: 100, tax: 0, total: 100, rate: null })
+  })
+
+  it('leaves noTax lines untaxed while taxing remaining lines accurately', () => {
+    const taxed = { ...newLine(), priceUnit: '100', quantity: '1', discount: '0', noTax: false }
+    const untaxed = { ...newLine(), priceUnit: '50', quantity: '1', discount: '0', noTax: true }
+    const estimate = estimateInvoiceTotals([taxed, untaxed], [exclusiveVat], 'sale')
+    expect(estimate).toEqual({ untaxed: 150, tax: 15, total: 165, rate: 15 })
+  })
+
+  it('returns null when an explicit tax id is missing, fixed, or mixes inclusive and exclusive modes', () => {
+    const unknown = { ...newLine(), priceUnit: '100', taxIds: [999] }
+    const fixed = { ...newLine(), priceUnit: '100', taxIds: [fixedTax.id] }
+    const mixed = { ...newLine(), priceUnit: '100', taxIds: [exclusiveVat.id, inclusiveVat.id] }
+    expect(estimateInvoiceTotals([unknown], [exclusiveVat], 'sale')).toBeNull()
+    expect(estimateInvoiceTotals([fixed], [exclusiveVat, fixedTax], 'sale')).toBeNull()
+    expect(estimateInvoiceTotals([mixed], [exclusiveVat, inclusiveVat], 'sale')).toBeNull()
   })
 })

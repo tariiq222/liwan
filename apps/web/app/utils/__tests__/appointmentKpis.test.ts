@@ -1,6 +1,15 @@
+import { resolve } from 'node:path'
+import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
+import { DEFAULT_STUBS, renderShared } from '@liwan/ui/test/helpers/renderShared'
+import * as formatDate from '@liwan/ui/app/utils/formatDate'
+import * as safeReturnTo from '@liwan/ui/app/utils/safeReturnTo'
+import * as statusTone from '@liwan/ui/app/utils/statusTone'
+import * as useApi from '../../composables/useApi'
+import * as appointmentKpis from '../appointmentKpis'
 import {
   APPOINTMENT_KPI_KEYS,
+  appointmentAttendanceOptions,
   appointmentHeroTone,
   appointmentKpiFilters,
   appointmentKpiLinks,
@@ -65,5 +74,84 @@ describe('appointment KPI tiles and state tones', () => {
     expect(appointmentHeroTone('scheduled')).toBe('info')
     expect(appointmentHeroTone('confirmed')).toBe('success')
     expect(appointmentHeroTone('canceled')).toBe('neutral')
+  })
+})
+
+describe('appointmentAttendanceOptions & record actions', () => {
+  it('matches backend ATTENDANCE_TRANSITIONS including no_show -> arrived late-arrival recovery', () => {
+    expect(appointmentAttendanceOptions('confirmed', null)).toEqual(['arrived', 'no_show'])
+    expect(appointmentAttendanceOptions('confirmed', 'arrived')).toEqual(['in_service', 'done'])
+    expect(appointmentAttendanceOptions('confirmed', 'in_service')).toEqual(['done'])
+    expect(appointmentAttendanceOptions('confirmed', 'no_show')).toEqual(['arrived'])
+    expect(appointmentAttendanceOptions('confirmed', 'done')).toEqual([])
+    expect(appointmentAttendanceOptions('scheduled', null)).toEqual([])
+    expect(appointmentAttendanceOptions('canceled', null)).toEqual([])
+  })
+
+  it('offers Mark arrived on a confirmed no_show booking and hides invitation on a canceled booking', async () => {
+    const pageFile = resolve(import.meta.dirname, '../../pages/appointments/[id].vue')
+    const renderRecord = (overrides: Record<string, unknown>) => {
+      const record = {
+        id: 12,
+        reference: 'APT-0012',
+        state: 'confirmed',
+        attendance: 'no_show',
+        is_modifiable: true,
+        start: '2026-11-25T10:00:00Z',
+        type_name: 'استشارة',
+        duration_minutes: 30,
+        requester_name: 'منى العتيبي',
+        requester: { name: 'منى العتيبي', phone: null, email: null },
+        national_id: null,
+        notes: null,
+        visit_reason: null,
+        cancel_reason: null,
+        ...overrides,
+      }
+      return renderShared(pageFile, {}, {}, {
+        stubs: {
+          ...DEFAULT_STUBS,
+          SharedRecordPage: Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('div', [slots.actions?.(), slots.default?.()]) }),
+          SharedRowActions: Vue.defineComponent({
+            props: { actions: { type: Array, default: () => [] } },
+            setup: props => () => Vue.h('div', { 'data-testid': 'secondary-actions' }, (props.actions as Array<{ label: string }>).map(action => action.label).join('|')),
+          }),
+          SharedRecordHero: Vue.defineComponent({ setup: () => () => null }),
+          SharedRecordSection: Vue.defineComponent({ setup: () => () => null }),
+          SharedPropertiesPanel: Vue.defineComponent({ setup: () => () => null }),
+          SharedPropertyRow: Vue.defineComponent({ setup: () => () => null }),
+          SharedMetricTile: Vue.defineComponent({ setup: () => () => null }),
+          SharedEmptyState: Vue.defineComponent({ setup: () => () => null }),
+          SharedInlineConfirm: Vue.defineComponent({ setup: () => () => null }),
+          SharedRecordNumber: Vue.defineComponent({ setup: () => () => null }),
+          NuxtPage: Vue.defineComponent({ setup: () => () => null }),
+        },
+        globals: {
+          useRoute: () => ({ path: '/appointments/12', params: { id: '12' }, query: {}, fullPath: '/appointments/12' }),
+          useAccess: () => ({ can: () => true }),
+          useRecentRecords: () => ({ remember: () => {} }),
+        },
+        modules: {
+          '@liwan/ui/app/utils/formatDate': formatDate,
+          '@liwan/ui/app/utils/safeReturnTo': safeReturnTo,
+          '@liwan/ui/app/utils/statusTone': statusTone,
+          '@/composables/useApi': useApi,
+          '@/utils/appointmentKpis': appointmentKpis,
+          '@/composables/appointments/useAppointments': {
+            useAppointmentBooking: () => ({ data: Vue.ref(record), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: () => {} }),
+            useAppointmentBookingMutation: () => ({ mutateAsync: async () => ({}), isPending: Vue.ref(false) }),
+          },
+        },
+      })
+    }
+
+    const noShowHtml = await renderRecord({ state: 'confirmed', attendance: 'no_show' })
+    expect(noShowHtml).toContain('data-testid="appointments-attendance-arrived"')
+    expect(noShowHtml).toContain('appointments.record.invitation')
+
+    const canceledHtml = await renderRecord({ state: 'canceled', attendance: null })
+    expect(canceledHtml).not.toContain('appointments.record.invitation')
+    expect(canceledHtml).not.toContain('appointments.record.reschedule')
+    expect(canceledHtml).not.toContain('appointments.record.cancel')
   })
 })

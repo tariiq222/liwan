@@ -7,6 +7,7 @@ import {
   buildInvoiceCreate,
   buildInvoicePatch,
   emptyInvoiceDraft,
+  estimateInvoiceTotals,
   hasInvoiceErrors,
   invoiceDraftDirty,
   offersAssetProfile,
@@ -46,12 +47,8 @@ const pending = computed(() => create.isPending.value || patch.isPending.value)
 
 const { can } = useAccess()
 const terms = useSetupPaymentTerms({ archived: 'false', limit: 100, offset: 0 }, () => can('finance.payment_terms.read'))
-const taxUse = computed(() => props.moveType === 'out_invoice' || props.moveType === 'out_refund' ? 'sale' : 'purchase')
+const taxUse = computed<'sale' | 'purchase'>(() => props.moveType === 'out_invoice' || props.moveType === 'out_refund' ? 'sale' : 'purchase')
 const taxes = useSetupTaxes({ archived: 'false', limit: 100, offset: 0 }, () => can('finance.taxes.read'))
-const defaultTaxRate = computed(() => {
-  const list = (taxes.data.value?.items ?? []).filter(tax => tax.active && tax.type_tax_use === taxUse.value && tax.amount_type === 'percent')
-  return list.find(tax => tax.amount > 0)?.amount ?? null
-})
 
 const NO_TERM = 'none'
 const termItems = computed(() => [
@@ -90,9 +87,7 @@ const dirty = computed(() => !saved.value && invoiceDraftDirty(draft, baseline))
 const errors = computed(() => validateInvoiceDraft(draft))
 const shown = computed(() => attempted.value ? errors.value : null)
 const subtotal = computed(() => draft.lines.reduce((sum, line) => sum + lineSubtotal(line), 0))
-const taxableSubtotal = computed(() => draft.lines.reduce((sum, line) => sum + (line.noTax ? 0 : lineSubtotal(line)), 0))
-const estimatedTax = computed(() => defaultTaxRate.value !== null ? taxableSubtotal.value * (defaultTaxRate.value / 100) : null)
-const estimatedTotal = computed(() => estimatedTax.value !== null ? subtotal.value + estimatedTax.value : null)
+const taxEstimate = computed(() => taxes.data.value ? estimateInvoiceTotals(draft.lines, taxes.data.value.items, taxUse.value) : null)
 
 const summaryErrors = computed<ErrorSummaryItem[]>(() => {
   if (!shown.value) return []
@@ -210,15 +205,15 @@ async function submit() {
           <dl class="ms-auto grid min-w-64 gap-1 text-sm tabular-nums" data-testid="finance-invoice-totals">
             <div class="flex items-center justify-between gap-6">
               <dt class="text-muted">{{ t('financeDocuments.form.subtotal') }}</dt>
-              <dd class="font-medium text-highlighted"><bdi dir="ltr">{{ formatAmount(subtotal) }}</bdi></dd>
+              <dd class="font-medium text-highlighted"><bdi dir="ltr">{{ formatAmount(taxEstimate ? taxEstimate.untaxed : subtotal) }}</bdi></dd>
             </div>
-            <div v-if="estimatedTax !== null && defaultTaxRate !== null" class="flex items-center justify-between gap-6">
-              <dt class="text-muted">{{ t('financeDocuments.form.estimatedTax', { rate: defaultTaxRate }) }}</dt>
-              <dd class="font-medium text-highlighted"><bdi dir="ltr">{{ formatAmount(estimatedTax) }}</bdi></dd>
+            <div v-if="taxEstimate" class="flex items-center justify-between gap-6">
+              <dt class="text-muted">{{ taxEstimate.rate !== null ? t('financeDocuments.form.estimatedTax', { rate: taxEstimate.rate }) : t('financeDocuments.form.estimatedTaxPlain') }}</dt>
+              <dd class="font-medium text-highlighted"><bdi dir="ltr">{{ formatAmount(taxEstimate.tax) }}</bdi></dd>
             </div>
-            <div v-if="estimatedTotal !== null" class="flex items-center justify-between gap-6 border-t border-default pt-1 font-semibold text-highlighted">
+            <div v-if="taxEstimate" class="flex items-center justify-between gap-6 border-t border-default pt-1 font-semibold text-highlighted">
               <dt>{{ t('financeDocuments.form.estimatedTotal') }}</dt>
-              <dd><bdi dir="ltr">{{ formatAmount(estimatedTotal) }}</bdi></dd>
+              <dd><bdi dir="ltr">{{ formatAmount(taxEstimate.total) }}</bdi></dd>
             </div>
             <p class="text-xs text-muted">{{ t('financeDocuments.form.taxAtSave') }}</p>
           </dl>

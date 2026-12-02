@@ -11,7 +11,7 @@ import HelpdeskMergeSection from '@/components/helpdesk/HelpdeskMergeSection.vue
 import HelpdeskOpportunityCard from '@/components/helpdesk/HelpdeskOpportunityCard.vue'
 import HelpdeskThread from '@/components/helpdesk/HelpdeskThread.vue'
 import { ApiError } from '@/composables/useApi'
-import { owningListBack } from '@/utils/recordListOrigin'
+import { owningListBack, recordChildTo } from '@/utils/recordListOrigin'
 import { normalizedPath } from '@/utils/routePath'
 
 const route = useRoute()
@@ -95,7 +95,7 @@ const secondaryActions = computed<RowAction[]>(() => {
     items.push({
       label: t('app.edit'),
       icon: 'i-lucide-pencil',
-      to: { path: `/helpdesk/${ticket.value.id}/edit`, query: { returnTo: route.fullPath } },
+      to: recordChildTo(`/helpdesk/${ticket.value.id}/edit`, route.query, sourcePaths.value, route.hash),
     })
   }
   if (canAssign.value && !assignedToMe.value) {

@@ -1,7 +1,7 @@
 import { kpiLink } from '@liwan/ui/app/utils/kpiLink'
 import type { KpiTile } from '@liwan/ui/app/utils/kpiTile'
 import type { StatusTone } from '@liwan/ui/app/utils/statusTone'
-import type { AppointmentBookingListQuery, AppointmentBookingState } from '@liwan/contracts'
+import type { AppointmentAttendance, AppointmentBookingListQuery, AppointmentBookingState } from '@liwan/contracts'
 
 type Translate = (key: string) => string
 
@@ -37,6 +37,23 @@ export function appointmentStateTone(state: AppointmentBookingState): StatusTone
 /** Record hero surface tone for a booking state. */
 export function appointmentHeroTone(state: AppointmentBookingState): AppointmentHeroTone {
   return APPOINTMENT_HERO_TONES[state]
+}
+
+/**
+ * Attendance transitions open for a confirmed booking, matching backend `ATTENDANCE_TRANSITIONS`:
+ * `null -> arrived | no_show`, `arrived -> in_service | done`, `in_service -> done`, `no_show -> arrived`
+ * (allowing late arrival correction); `done` is final.
+ */
+export function appointmentAttendanceOptions(
+  state: AppointmentBookingState,
+  attendance: AppointmentAttendance | null,
+): AppointmentAttendance[] {
+  if (state !== 'confirmed') return []
+  if (attendance === null) return ['arrived', 'no_show']
+  if (attendance === 'arrived') return ['in_service', 'done']
+  if (attendance === 'in_service') return ['done']
+  if (attendance === 'no_show') return ['arrived']
+  return []
 }
 
 /**

@@ -67,7 +67,7 @@ test('an agent opens a conversation, replies, and opens the inbox settings', { t
   // The page header's channels button opens the settings on its channels tab: the tab is named in the address, so the
   // page does not rely on the default tab, and the channels section is the one on screen.
   await screen.getByTestId('inbox-channels-link').tap();
-  await expect(browser).toHaveURL(/\/settings\/apps\/inbox#channels$/, slow);
+  await expect(browser).toHaveURL(/\/settings\/apps\/inbox\?tab=channels#channels$/, slow);
   await expect(screen.getByRole('heading', 'القنوات')).toBeVisible(slow);
 
   // The default tab sits next to it and still carries the general policy form.

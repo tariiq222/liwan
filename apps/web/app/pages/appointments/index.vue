@@ -5,6 +5,7 @@ import { kpiLink } from '@liwan/ui/app/utils/kpiLink'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 import AppointmentsBookingList from '@/components/appointments/AppointmentsBookingList.vue'
 import { useAppointmentListKpis } from '@/composables/appointments/useAppointmentKpis'
+import { parseOffset } from '@/utils/routeQuery'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -37,7 +38,7 @@ const kpis = useAppointmentListKpis(
 )
 
 const countTags = computed(() => listRef.value?.hasData
-  ? [{ label: t('appointments.list.countTag', { count: listRef.value.total }, listRef.value.total), kind: 'count' as const }]
+  ? [{ label: t('appointments.list.countTag', { count: listRef.value.displayTotal }, listRef.value.displayTotal), kind: 'count' as const }]
   : [])
 
 const listReturnTo = computed(() => kpiLink('/appointments', {
@@ -45,6 +46,7 @@ const listReturnTo = computed(() => kpiLink('/appointments', {
   state: state.value,
   type_id: typeId.value,
   q: typeof route.query.q === 'string' ? route.query.q.trim() || undefined : undefined,
+  offset: parseOffset(route.query.offset) || undefined,
 }))
 
 const createTo = computed(() => allowed.value && can('appointments.bookings.manage')

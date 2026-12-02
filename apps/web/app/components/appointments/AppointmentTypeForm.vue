@@ -34,7 +34,12 @@ function sync(record: AppointmentType | null | undefined) {
   videocallLocation.value = record?.videocall_location ?? ''
 }
 
-watch(() => props.type, sync, { immediate: true })
+let initialised = false
+watch(() => props.type, (record, previous) => {
+  if (initialised && previous?.id === record?.id && dirty.value) return
+  initialised = true
+  sync(record)
+}, { immediate: true })
 
 function parseIntInRange(raw: string, min: number, max: number): number | null {
   const trimmed = raw.trim()

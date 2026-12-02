@@ -57,7 +57,7 @@ const summaryErrors = computed<ErrorSummaryItem[]>(() => {
   return list
 })
 
-const dirty = computed(() => !saved.value && Boolean(typeId.value || requesterName.value || requesterPhone.value || day.value !== presetDay || time.value || notes.value))
+const dirty = computed(() => !saved.value && Boolean(typeId.value || requesterName.value || requesterPhone.value || day.value !== presetDay || time.value || walkIn.value || notes.value))
 
 async function save() {
   submitted.value = true

@@ -9,7 +9,7 @@ import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 import { useAppointmentBookings } from '@/composables/appointments/useAppointments'
 import { useAppointmentTypes } from '@/composables/appointments/useAppointmentTypes'
 import { appointmentStateTone } from '@/utils/appointmentKpis'
-import { APPOINTMENT_PAGE_SIZE, appointmentListQuery } from '@/utils/appointmentList'
+import { APPOINTMENT_PAGE_SIZE, APPOINTMENT_SEARCH_LIMIT, appointmentListQuery, paginateClientFilter } from '@/utils/appointmentList'
 import { lastPageOffset, parseOffset } from '@/utils/routeQuery'
 
 const props = defineProps<{ background?: boolean }>()
@@ -37,6 +37,8 @@ const typeId = computed(() => {
   return Number.isSafeInteger(value) && value > 0 ? value : undefined
 })
 const searchQuery = computed(() => typeof route.query.q === 'string' ? route.query.q : '')
+const needle = computed(() => searchQuery.value.trim().toLowerCase())
+const searching = computed(() => needle.value.length > 0)
 const offset = computed(() => parseOffset(route.query.offset))
 
 const canRead = computed(() => hydrated.value && can('appointments.bookings.read'))
@@ -46,25 +48,27 @@ const bookings = useAppointmentBookings(() => ({
   to: day.value,
   ...(state.value ? { state: state.value } : {}),
   ...(typeId.value ? { type_id: typeId.value } : {}),
-  limit: PAGE_SIZE,
-  offset: offset.value,
+  limit: searching.value ? APPOINTMENT_SEARCH_LIMIT : PAGE_SIZE,
+  offset: searching.value ? 0 : offset.value,
 }), canRead)
 
 const rawItems = computed(() => bookings.data.value?.items ?? [])
-const items = computed(() => {
-  const needle = searchQuery.value.trim().toLowerCase()
-  if (!needle) return rawItems.value
+const total = computed(() => bookings.data.value?.total ?? 0)
+const filteredItems = computed(() => {
+  if (!searching.value) return rawItems.value
   return rawItems.value.filter(row =>
-    row.requester_name.toLowerCase().includes(needle)
-    || (row.reference?.toLowerCase().includes(needle) ?? false)
-    || row.type_name.toLowerCase().includes(needle)
-    || String(row.id).includes(needle),
+    row.requester_name.toLowerCase().includes(needle.value)
+    || (row.reference?.toLowerCase().includes(needle.value) ?? false)
+    || row.type_name.toLowerCase().includes(needle.value)
+    || String(row.id).includes(needle.value),
   )
 })
-const total = computed(() => bookings.data.value?.total ?? 0)
-const displayTotal = computed(() => searchQuery.value.trim() && total.value <= PAGE_SIZE ? items.value.length : total.value)
-const page = computed(() => Math.floor(offset.value / PAGE_SIZE) + 1)
-const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
+const clientPage = computed(() => paginateClientFilter(filteredItems.value, offset.value, PAGE_SIZE))
+const items = computed(() => searching.value ? clientPage.value.items : rawItems.value)
+const displayTotal = computed(() => searching.value ? clientPage.value.total : total.value)
+const page = computed(() => searching.value ? clientPage.value.page : Math.floor(offset.value / PAGE_SIZE) + 1)
+const pages = computed(() => searching.value ? clientPage.value.pages : Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
+const searchTruncated = computed(() => searching.value && total.value > APPOINTMENT_SEARCH_LIMIT)
 
 const activeFilterCount = computed(() =>
   Number(Boolean(state.value)) + Number(Boolean(typeId.value)) + Number(Boolean(searchQuery.value.trim())),
@@ -108,10 +112,11 @@ function setPage(nextPage: number) {
   writeQuery({ offset: nextOffset > 0 ? String(nextOffset) : undefined }, false)
 }
 
-watch([total, offset, () => bookings.data.value, () => bookings.isFetching.value], () => {
+watch([displayTotal, offset, () => bookings.data.value, () => bookings.isFetching.value], () => {
   if (props.background || !bookings.data.value || bookings.isFetching.value) return
-  if (total.value === 0 || offset.value === 0 || rawItems.value.length > 0) return
-  const next = lastPageOffset(total.value, PAGE_SIZE)
+  if (offset.value === 0 || items.value.length > 0) return
+  const next = lastPageOffset(displayTotal.value, PAGE_SIZE)
+  if (next === offset.value) return
   writeQuery({ offset: next > 0 ? String(next) : undefined }, false)
 })
 
@@ -136,13 +141,23 @@ defineExpose({
   state,
   typeId,
   total,
+  displayTotal,
   hasData: computed(() => Boolean(bookings.data.value)),
   createTo,
 })
 </script>
 
 <template>
-  <SharedListCard>
+  <div class="liwan-page-stack">
+    <UAlert
+      v-if="searchTruncated"
+      color="info"
+      variant="subtle"
+      icon="i-lucide-info"
+      :title="t('appointments.list.searchTruncated', { limit: APPOINTMENT_SEARCH_LIMIT, total })"
+      data-testid="appointments-search-truncated"
+    />
+    <SharedListCard>
     <template #filters>
       <SharedFilterBar
         embedded
@@ -305,5 +320,6 @@ defineExpose({
         @update:page="setPage"
       />
     </template>
-  </SharedListCard>
+    </SharedListCard>
+  </div>
 </template>
