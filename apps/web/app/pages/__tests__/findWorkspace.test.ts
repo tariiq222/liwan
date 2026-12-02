@@ -5,6 +5,8 @@ import * as Vue from 'vue'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import { errorCode } from '../../components/auth/loginFlow'
+import { workspaceLoginUrl, workspaceSuffixFromHost } from '../../components/auth/workspaceHost'
+import { workspaceSlugShapeOk } from '../../utils/workspaceSlug'
 import ar from '../../../i18n/locales/ar/findWorkspace.json'
 import en from '../../../i18n/locales/en/findWorkspace.json'
 
@@ -18,17 +20,20 @@ function mount(fetch: ReturnType<typeof vi.fn>, o: { hydrated?: boolean } = {}) 
   const descriptor = parse(page, { filename }).descriptor
   const script = stripImports(compileScript(descriptor, { id: 'find-workspace' }).content).replace('export default', 'return')
   const bindings = {
-    errorCode, ForgotPasswordInputSchema: { safeParse: ({ email }: { email: string }) => ({ success: /^[^@\s]+@[^@\s]+$/.test(email) }) },
-    _defineComponent: Vue.defineComponent, computed: Vue.computed, onMounted: () => {}, reactive: Vue.reactive, ref: Vue.ref, $fetch: fetch,
-    definePageMeta: () => {}, useHydrated: () => Vue.ref(o.hydrated ?? true),
+    errorCode, workspaceLoginUrl, workspaceSuffixFromHost, workspaceSlugShapeOk,
+    ForgotPasswordInputSchema: { safeParse: ({ email }: { email: string }) => ({ success: /^[^@\s]+@[^@\s]+$/.test(email) }) },
+    _defineComponent: Vue.defineComponent, computed: Vue.computed, onMounted: () => {}, reactive: Vue.reactive, ref: Vue.ref, watch: Vue.watch, $fetch: fetch,
+    definePageMeta: () => {}, useHead: () => {}, useHydrated: () => Vue.ref(o.hydrated ?? true),
+    useRequestURL: () => new URL('https://app.liwan.example/find-workspace'),
     useI18n: () => ({ t: (key: string) => key, locale: Vue.ref('ar'), setLocale: () => {} }),
   }
   const state = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings)).setup({}, { expose: () => {} })
   const reset = vi.fn()
-  state.widget.value = { reset }
+  const retry = vi.fn()
+  state.widget.value = { reset, retry }
   state.config.value = humanCheck
   state.state.email = ' admin@x.test '
-  return { state, reset }
+  return { state, reset, retry }
 }
 
 describe('find-workspace page', () => {
@@ -64,9 +69,41 @@ describe('find-workspace page', () => {
     // A second request needs a fresh check.
     await state.submit()
     expect(fetch).toHaveBeenCalledTimes(1)
+    state.errorKey.value = 'findWorkspace.errors.unavailable'
     state.another()
     expect(state.sent.value).toBe(false)
+    expect(state.errorKey.value).toBeUndefined()
     expect(state.state.email).toBe('')
+  })
+  it('opens a validated workspace slug directly on the matching host and rejects invalid slugs', () => {
+    const assign = vi.fn()
+    vi.stubGlobal('window', { location: { assign } })
+    try {
+      const { state } = mount(vi.fn())
+      state.directSlug.value = 'bad--slug'
+      state.openDirectSlug()
+      expect(assign).not.toHaveBeenCalled()
+      expect(state.directSlugError.value).toBe('findWorkspace.errors.slugInvalid')
+
+      state.directSlug.value = ' Acme-Co '
+      state.openDirectSlug()
+      expect(state.directSlugError.value).toBeUndefined()
+      expect(assign).toHaveBeenCalledWith('https://acme-co.liwan.example/login')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+  it('retries human check reload or widget retry cleanly after failure', async () => {
+    const fetch = vi.fn().mockResolvedValue(humanCheck)
+    const { state, retry } = mount(fetch)
+    state.onHumanFailed()
+    expect(state.humanCheckFailed.value).toBe(true)
+    await state.retryHumanCheck()
+    expect(retry).toHaveBeenCalledTimes(1)
+    expect(state.humanCheckFailed.value).toBe(false)
+    state.config.value = undefined
+    await state.retryHumanCheck()
+    expect(fetch).toHaveBeenCalledWith('/api/commercial/signup/terms', { method: 'POST', body: {} })
   })
   it.each([
     ['human_check_failed', 'findWorkspace.errors.humanCheckFailed'],

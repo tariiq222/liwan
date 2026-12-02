@@ -24,6 +24,7 @@ from odoo.addons.liwan_sales.serializers.order import (
     parse_order_body,
     parse_order_filters,
 )
+from odoo.addons.liwan_sales.serializers.parsing import refuse_unknown
 
 MAX_SALESPEOPLE = 50
 
@@ -99,6 +100,15 @@ class SalesOrdersController(http.Controller):
     @requires_capability(QUOTATIONS_MANAGE)
     def send_order(self, order_id, **_):
         return _detail(_service()._liwan_send(order_id))
+
+    @http.route('/api/v1/sales/orders/<int:order_id>/share-link', type='json2', auth='user', methods=['POST'], readonly=False)
+    @api_handler
+    @requires_feature('sales.enabled', operation='write')
+    @requires_capability(QUOTATIONS_MANAGE)
+    def share_link(self, order_id, **payload):
+        """The customer's public quotation path with its access token, ready to copy without mailing."""
+        refuse_unknown(payload, ())
+        return {'path': _service()._liwan_share_link(order_id)}
 
     @http.route([
         '/api/v1/sales/orders/<int:order_id>/confirm',

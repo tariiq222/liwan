@@ -73,15 +73,16 @@ function payslipTo(row: HrMyPayslipSummary) {
           </template>
         </SharedDataTable>
       </SharedPageState>
-      <SharedListFooter
-        v-if="mine.data.value && pages > 1"
-        :count-label="t('hrPayroll.mine.footer', { shown: items.length, total }, total)"
-        :page="page"
-        :pages="pages"
-        :disabled="mine.isFetching.value"
-        count-test-id="hr-my-payslips-count"
-        @update:page="setPage"
-      />
+      <template v-if="mine.data.value && !showEmpty" #footer>
+        <SharedListFooter
+          :count-label="t('hrPayroll.mine.footer', { shown: items.length, total }, total)"
+          :page="page"
+          :pages="pages"
+          :disabled="mine.isFetching.value"
+          count-test-id="hr-my-payslips-count"
+          @update:page="setPage"
+        />
+      </template>
     </SharedListCard>
   </SharedListPage>
 </template>

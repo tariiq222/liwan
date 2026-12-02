@@ -9,6 +9,7 @@ import { LAUNCHER_MODULE_ID } from './activeRoute'
 import { partIsExact, settingsPageForPath, settingsPartPath, settingsPartTarget, settingsPages, type SettingsPage } from './settingsSections'
 import type { AppSettingsPart, AppSidebarMenu } from '../../modules/types'
 import { CUSTOMER_COMMERCIAL_CAPABILITIES, isRootCompanySession, sessionCustomerCapabilities } from '../../utils/customerCapabilities'
+import { SETUP_PATH } from '../setup/setupSteps'
 import type { AppIcon } from '../../modules/types'
 
 // UIcon resolves these names from the local Lucide Iconify collection. Keep
@@ -20,7 +21,7 @@ const House = 'i-lucide-house'
 /** Rail module id; applications declare theirs in their manifest, the foundation adds home and settings. */
 export type NavGroup = string
 export type ShellModule = string
-export interface NavItem { to: string; labelKey: string; icon: AppIcon; shortcut: string; goKey?: string; group?: NavGroup; module?: ShellModule; capability: string; anyCapabilities?: string[]; feature?: string }
+export interface NavItem { to: string; labelKey: string; icon: AppIcon; shortcut: string; goKey?: string; group?: NavGroup; module?: ShellModule; capability: string; anyCapabilities?: string[]; feature?: string; rootOnly?: boolean }
 
 /** Search-page and go-key shortcuts of the foundation settings pages, by path (unique with the applications' nav shortcuts). */
 const SETTINGS_KEYS: Readonly<Record<string, { shortcut: string; goKey?: string }>> = {
@@ -34,6 +35,7 @@ const SETTINGS_KEYS: Readonly<Record<string, { shortcut: string; goKey?: string 
 }
 
 const homeItem: NavItem = { to: '/', labelKey: 'nav.home', icon: House, shortcut: 'h', goKey: 'h', module: 'home', capability: 'liwan.internal' }
+const setupItem: NavItem = { to: SETUP_PATH, labelKey: 'setup.title', icon: 'i-lucide-list-checks', shortcut: '', group: 'settings', module: 'settings', capability: 'settings.company.manage', rootOnly: true }
 
 /** The parts of every settings page as nav items (palette, search and rail visibility); registered parts carry no shortcut. */
 function settingsNavItems(): NavItem[] {
@@ -51,14 +53,14 @@ function settingsNavItems(): NavItem[] {
 }
 const FOUNDATION_MODULES: ReadonlySet<string> = new Set(['home', 'settings'])
 
-/** Application items in manifest (rail) order, then the settings pages. */
+/** Application items in manifest (rail) order, then the settings pages and root-company setup wizard. */
 export function allNavItems(): NavItem[] {
   const applications = activeManifests().flatMap(manifest => manifest.nav.map((item): NavItem => ({
     ...item,
     group: manifest.defaultRail ?? manifest.id,
     module: item.module ?? manifest.id,
   })))
-  return [homeItem, ...applications, ...settingsNavItems()]
+  return [homeItem, ...applications, ...settingsNavItems(), setupItem]
 }
 
 /**
@@ -93,6 +95,7 @@ export function useNav(identity: AccessIdentity): NavItem[] {
     return Array.isArray(identity?.capabilities) && feature !== undefined && hasFeature(identity, feature)
   }
   return allNavItems().filter((item) => {
+    if (item.rootOnly && !isRootCompanySession(identity)) return false
     if (item.capability === 'liwan.internal') return internalAccess(item)
     return navAllowed(identity, item.capability, item.to, item.feature)
       || (item.anyCapabilities ?? []).some(key => navAllowed(identity, key, item.to, item.feature))

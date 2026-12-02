@@ -49,9 +49,12 @@ export const meWith = (capabilities: string[]) => MeSchema.parse({ ...me, capabi
 
 /** The quotation as its customer reads it at the link: sent, open for an answer, with a section, a product and a note. */
 export const publicQuote: SalesPublicQuotation = {
-  id: 5, number: 'S00005', state: 'sent', expired: false, company_name: 'مؤسسة ليوان', customer_name: 'مؤسسة النخيل', date: '2026-11-14T08:00:00Z', validity_date: '2026-12-14',
-  terms: 'الأسعار شاملة التوصيل داخل المدينة.\nالدفع خلال ٣٠ يومًا من تاريخ التأكيد.', currency,
-  amount_untaxed: 216, amount_tax: 32.4, amount_total: 248.4,
+  id: 5, number: 'S00005', state: 'sent', expired: false, company_name: 'مؤسسة ليوان',
+  company_contact: { phone: '+966110000000', email: 'sales@liwan.example' },
+  company_vat: '300000000000003', company_registry: '1010000001',
+  customer_name: 'مؤسسة النخيل', date: '2026-11-14T08:00:00Z', validity_date: '2026-12-14',
+  terms: 'الأسعار شاملة التوصيل داخل المدينة.\nالدفع خلال 30 يومًا من تاريخ التأكيد.', currency,
+  amount_untaxed: 216, amount_tax: 32.4, amount_total: 248.4, tax_applies: true,
   lines: draftOrder.lines.map(({ id: _id, product: _product, ...line }) => line),
   answer_mode: 'accept', signature_methods: 'draw_or_type', answer: null, answered_at: null, signed_by: null, can_accept: true, can_decline: true,
 }

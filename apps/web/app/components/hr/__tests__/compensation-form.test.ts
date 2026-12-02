@@ -8,6 +8,7 @@ import { HrCompensationWriteSchema } from '@liwan/contracts'
 import { ApiError } from '../../../composables/useApi'
 import { saveErrorMessage } from '../../../utils/formFeedback'
 import { parseMoneyInput } from '../../../utils/moneyInput'
+import { payrollFieldError } from '../../../utils/payrollErrors'
 
 // Runs the form's real <script setup> without the DOM (the same harness idea as employee-general-form.test.ts).
 const filename = resolve(import.meta.dirname, '../payroll/CompensationForm.vue')
@@ -27,13 +28,14 @@ function load(props: { employeeId: number; compensation: typeof record | null })
   const save = vi.fn(async (body: unknown) => ({ ...record, ...(body as object) }))
   const emit = vi.fn()
   const bindings = {
-    _defineComponent: Vue.defineComponent, computed: Vue.computed, ref: Vue.ref, watch: Vue.watch,
+    _defineComponent: Vue.defineComponent, computed: Vue.computed, ref: Vue.ref, watch: Vue.watch, nextTick: Vue.nextTick,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useToast: () => ({ add: vi.fn() }),
     useSaveHrCompensation: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
     usePayrollRelationshipItems: () => Vue.computed(() => []),
     refDebounced: (value: unknown) => value,
     useHrPayrollBanks: (search: unknown) => { asked.push(search); return { data: Vue.ref({ items: [{ id: 4, name: 'بنك', bic: null }, { id: 5, name: 'مصرف', bic: 'RJHISARI' }], total: 2 }), isFetching: Vue.ref(false) } },
-    HrCompensationWriteSchema, ApiError, saveErrorMessage, parseMoneyInput,
+    HrCompensationWriteSchema, ApiError, saveErrorMessage, parseMoneyInput, payrollFieldError,
+    focusFormField: vi.fn(),
   }
   const component = new Function(...Object.keys(bindings), code)(...Object.values(bindings))
   const state = component.setup(reactiveProps, { expose: () => {}, emit })
@@ -96,6 +98,7 @@ describe('CompensationForm amounts', () => {
     state.basicWage.value = ''
     await state.submit()
     expect(save).not.toHaveBeenCalled()
+    expect(state.summaryErrors.value.map((item: { field: string }) => item.field)).toEqual(['basic_wage'])
   })
 
   it('keeps unsaved edits on a refetch and reseeds a clean form', async () => {

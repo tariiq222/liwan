@@ -32,12 +32,19 @@ def dump_public_quotation(order):
     Nothing internal: no salesperson, no contact data of the customer, no partner or product ids.
     """
     currency = order.currency_id
+    company = order.company_id
     return {
         'id': order.id,
         'number': order.name,
         'state': STATE_WIRE[order.state],
         'expired': bool(order.is_expired),
-        'company_name': order.company_id.name,
+        'company_name': company.name,
+        'company_contact': {
+            'phone': company.phone or None,
+            'email': company.email or None,
+        },
+        'company_vat': company.vat or None,
+        'company_registry': company.company_registry or None,
         'customer_name': order.partner_id.name,
         'date': iso(order.date_order),
         'validity_date': order.validity_date.isoformat() if order.validity_date else None,
@@ -46,6 +53,7 @@ def dump_public_quotation(order):
         'amount_untaxed': currency.round(order.amount_untaxed),
         'amount_tax': currency.round(order.amount_tax),
         'amount_total': currency.round(order.amount_total),
+        'tax_applies': bool(company._liwan_vat_registered() or not currency.is_zero(order.amount_tax)),
         'lines': [dump_line_values(line) for line in order._liwan_lines()],
         'answer_mode': order.liwan_answer_mode,
         'signature_methods': order.liwan_signature_methods or None,

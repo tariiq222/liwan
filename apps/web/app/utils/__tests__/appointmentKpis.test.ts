@@ -129,6 +129,7 @@ describe('appointmentAttendanceOptions & record actions', () => {
         globals: {
           useRoute: () => ({ path: '/appointments/12', params: { id: '12' }, query: {}, fullPath: '/appointments/12' }),
           useAccess: () => ({ can: () => true }),
+          useToast: () => ({ add: () => {} }),
           useRecentRecords: () => ({ remember: () => {} }),
         },
         modules: {

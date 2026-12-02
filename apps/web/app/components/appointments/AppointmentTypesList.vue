@@ -205,10 +205,10 @@ defineExpose({ total, hasData: computed(() => Boolean(types.data.value)), create
           <span v-else class="block min-w-0 truncate font-semibold text-highlighted" :title="row.original.name">{{ row.original.name }}</span>
         </template>
         <template #duration_minutes-cell="{ row }">
-          <span class="tabular-nums">{{ t('appointments.duration', { count: row.original.duration_minutes }) }}</span>
+          <span class="tabular-nums">{{ t('appointments.duration', { count: row.original.duration_minutes }, row.original.duration_minutes) }}</span>
         </template>
         <template #slot_minutes-cell="{ row }">
-          <span class="tabular-nums">{{ t('appointments.duration', { count: row.original.slot_minutes }) }}</span>
+          <span class="tabular-nums">{{ t('appointments.duration', { count: row.original.slot_minutes }, row.original.slot_minutes) }}</span>
         </template>
         <template #modifications_deadline_hours-cell="{ row }">
           <span class="text-sm text-muted tabular-nums">
@@ -236,7 +236,7 @@ defineExpose({ total, hasData: computed(() => Boolean(types.data.value)), create
               <span v-else class="break-words font-semibold text-highlighted">{{ row.name }}</span>
               <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted tabular-nums">
                 <SharedRecordNumber :value="row.id" />
-                <span>{{ t('appointments.duration', { count: row.duration_minutes }) }}</span>
+                <span>{{ t('appointments.duration', { count: row.duration_minutes }, row.duration_minutes) }}</span>
                 <span v-if="row.location" class="truncate">{{ row.location }}</span>
               </div>
             </div>

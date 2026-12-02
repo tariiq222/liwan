@@ -29,7 +29,12 @@ const { shown: kpisShown } = useKpiVisibility()
 const { can, canPersonal } = useAccess()
 
 const LIMIT = 25
-const isListRoute = computed(() => (route.path.replace(/\/+$/, '') || '/') === (props.personal ? '/account/leave' : '/hr/leave'))
+const isListRoute = computed(() => {
+  const path = route.path.replace(/\/+$/, '') || '/'
+  return props.personal
+    ? path === '/account/leave' || path === '/account/leave/new'
+    : path === '/hr/leave' || path === '/hr/leave/allocations/new'
+})
 const canApprove = computed(() => !props.personal && can('hr.leave.approve'))
 const canAllocate = computed(() => !props.personal && can('hr.leave.manage'))
 
@@ -206,8 +211,8 @@ const allocationsTo = { path: '/hr/leave/allocations' }
       </SharedPageState>
       <section v-if="props.personal && ready" :aria-label="t('hr.leave.balancesTitle')" data-testid="hr-leave-balances">
         <!-- Hiding the figures hides the tiles only: a failed balance load still shows its error and retry. -->
-        <SharedPageState :loading="kpisShown && balances.isLoading.value" :error="balances.error.value" @retry="balances.refetch">
-          <template v-if="kpisShown">
+        <SharedPageState :loading="hydrated && kpisShown && balances.isLoading.value" :error="balances.error.value" @retry="balances.refetch">
+          <template v-if="hydrated && kpisShown">
             <div v-if="balanceItems.length" class="liwan-card-grid">
               <SharedMetricTile
                 v-for="balance in balanceItems"
@@ -245,7 +250,7 @@ const allocationsTo = { path: '/hr/leave/allocations' }
           />
         </template>
         <SharedPageState :error="requests.error.value" :keep-content="items.length > 0" @retry="requests.refetch">
-          <SharedEmptyState icon="i-lucide-calendar-off" v-if="showEmpty" class="m-(--liwan-card-pad-dense)" :title="t(`hr.leave.empty.${scope}`)" />
+          <SharedEmptyState icon="i-lucide-calendar-off" v-if="showEmpty" class="m-(--liwan-card-pad-dense)" :title="t(`hr.leave.empty.${scopeSelection}`)" />
           <SharedDataTable
             v-else
             bare
@@ -262,8 +267,10 @@ const allocationsTo = { path: '/hr/leave/allocations' }
             <template #date_from-cell="{ row }"><bdi>{{ period(row.original) }}</bdi></template>
             <template #number_of_days-cell="{ row }"><span class="tabular-nums">{{ days(row.original.number_of_days) }}</span></template>
             <template #state-cell="{ row }">
-              <SharedStatusBadge size="sm" :tone="hrLeaveBadge(row.original.state).tone" :label="t(hrLeaveBadge(row.original.state).labelKey)" data-testid="hr-leave-state" />
-              <SharedStatusBadge v-if="row.original.cancellation" size="sm" :tone="row.original.cancellation.state === 'refused' ? 'destructive' : row.original.cancellation.state === 'pending' ? 'warning' : 'success'" :label="t(`hr.leave.cancellationStates.${row.original.cancellation.state}`)" data-testid="hr-leave-cancellation-state" />
+              <div class="flex flex-wrap items-center gap-1.5">
+                <SharedStatusBadge size="sm" :tone="hrLeaveBadge(row.original.state).tone" :label="t(hrLeaveBadge(row.original.state).labelKey)" data-testid="hr-leave-state" />
+                <SharedStatusBadge v-if="row.original.cancellation" size="sm" :tone="row.original.cancellation.state === 'refused' ? 'destructive' : row.original.cancellation.state === 'pending' ? 'warning' : 'success'" :label="t(`hr.leave.cancellationStates.${row.original.cancellation.state}`)" data-testid="hr-leave-cancellation-state" />
+              </div>
               <p v-if="row.original.cancellation?.reason" class="mt-1 text-xs text-muted">{{ row.original.cancellation.reason }}</p>
               <p v-if="row.original.cancellation?.review_reason" class="text-xs text-muted">{{ row.original.cancellation.review_reason }}</p>
             </template>
@@ -277,10 +284,12 @@ const allocationsTo = { path: '/hr/leave/allocations' }
             <template #mobile-row="{ row }">
               <div class="flex items-center justify-between gap-2">
                 <bdi class="text-xs text-muted">#{{ row.id }}</bdi>
-                <SharedStatusBadge size="sm" :tone="hrLeaveBadge(row.state).tone" :label="t(hrLeaveBadge(row.state).labelKey)" />
+                <div class="flex flex-wrap items-center justify-end gap-1.5">
+                  <SharedStatusBadge size="sm" :tone="hrLeaveBadge(row.state).tone" :label="t(hrLeaveBadge(row.state).labelKey)" />
+                  <SharedStatusBadge v-if="row.cancellation" size="sm" :tone="row.cancellation.state === 'refused' ? 'destructive' : row.cancellation.state === 'pending' ? 'warning' : 'success'" :label="t(`hr.leave.cancellationStates.${row.cancellation.state}`)" />
+                </div>
               </div>
-              <SharedStatusBadge v-if="row.cancellation" size="sm" :tone="row.cancellation.state === 'refused' ? 'destructive' : row.cancellation.state === 'pending' ? 'warning' : 'success'" :label="t(`hr.leave.cancellationStates.${row.cancellation.state}`)" />
-              <p v-if="row.cancellation?.reason" class="text-xs text-muted">{{ row.cancellation.reason }}</p>
+              <p v-if="row.cancellation?.reason" class="mt-1 text-xs text-muted">{{ row.cancellation.reason }}</p>
               <p v-if="row.cancellation?.review_reason" class="text-xs text-muted">{{ row.cancellation.review_reason }}</p>
               <p v-if="scope !== 'mine'" class="mt-1 font-semibold text-highlighted">{{ row.employee.name }}</p>
               <p class="mt-1 text-sm"><NuxtLink :to="leaveTo(row)" class="font-semibold text-highlighted hover:underline" @click="!hydrated && $event.preventDefault()">{{ row.leave_type.name }}</NuxtLink> · <span class="tabular-nums">{{ days(row.number_of_days) }}</span></p>

@@ -396,4 +396,17 @@ describe('root-only settings parts', () => {
     expect(systemParts(tenantExport)).not.toContain('export')
     expect(systemParts(undefined)).toContain('export')
   })
+
+  it('includes /setup in useNav (⌘K Go to) only for root-company users with settings.company.manage', () => {
+    const manager = { capabilities: ['settings.company.manage'] }
+    expect(useNav({ ...manager, is_root_company: true }).find(item => item.to === '/setup')).toMatchObject({
+      labelKey: 'setup.title',
+      icon: 'i-lucide-list-checks',
+      group: 'settings',
+      module: 'settings',
+    })
+    expect(useNav({ ...manager, is_root_company: false }).map(item => item.to)).not.toContain('/setup')
+    expect(useNav(manager).map(item => item.to)).not.toContain('/setup')
+    expect(useNav({ capabilities: ['settings.company.read'], is_root_company: true }).map(item => item.to)).not.toContain('/setup')
+  })
 })

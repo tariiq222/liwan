@@ -5,6 +5,7 @@ import * as Vue from 'vue'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import { errorCode, errorSeconds, normalizeCode } from '../../components/auth/loginFlow'
+import { workspaceSuffixFromHost } from '../../components/auth/workspaceHost'
 import { normalizeMobileInput } from '../../composables/useMe'
 import { signupOfferTotals, type SignupOffer } from '../../utils/subscription'
 import { suggestWorkspaceSlug, workspaceSlugShapeOk } from '../../utils/workspaceSlug'
@@ -35,10 +36,11 @@ function mount(failure: unknown, answer?: unknown) {
   const script = stripImports(compileScript(descriptor, { id: 'register-business-email' }).content).replace('export default', 'return')
   const fetch = answer === undefined ? vi.fn().mockRejectedValue(failure) : vi.fn().mockResolvedValue(answer)
   const bindings = {
-    errorCode, errorSeconds, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk, onBeforeUnmount: () => {},
+    errorCode, errorSeconds, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk, workspaceSuffixFromHost, onBeforeUnmount: () => {},
     ForgotPasswordInputSchema: { safeParse: () => ({ success: true }) },
     _defineComponent: Vue.defineComponent, computed: Vue.computed, onMounted: () => {}, reactive: Vue.reactive, ref: Vue.ref, watch: Vue.watch, $fetch: fetch,
-    definePageMeta: () => {}, useHydrated: () => Vue.ref(true),
+    definePageMeta: () => {}, useHead: () => {}, useHydrated: () => Vue.ref(true),
+    useRequestURL: () => new URL('https://app.liwan.example/register'),
     useI18n: () => ({ t: (key: string) => key, te: () => true, locale: Vue.ref('ar'), setLocale: () => {} }),
     useResendWait: () => ({ seconds: Vue.ref(0), waiting: Vue.ref(false), start: () => {}, stop: () => {} }),
   }

@@ -14,6 +14,7 @@
     "allStates": "All",
     "emptyTitle": "No warnings",
     "emptyHint": "Warnings you create appear here.",
+    "emptyFiltered": "No warnings match the filters",
     "footer": "{shown} of 1 warning | {shown} of {total} warnings",
     "filter": {
       "state": "Warning state"

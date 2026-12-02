@@ -3,6 +3,7 @@ import type { TableColumn } from '@nuxt/ui'
 import type { HrExpiringItem, HrSaudizationRow } from '@liwan/contracts'
 import { HR_EXPIRY_WINDOWS, hrExpiryWindowFrom, useHrExpiring, useHrSaudization } from '@/composables/useHrReports'
 import { hrExpiryTone } from '@/utils/hrExpiryBadge'
+import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 
 const route = useRoute()
@@ -59,7 +60,7 @@ function statusLabel(daysLeft: number) {
 // The first window is the default and the bare URL; the others are written as ?within=.
 const windowItems = computed(() => HR_EXPIRY_WINDOWS.map(days => ({
   value: String(days),
-  label: t('hr.reports.expiring.window', { days: n(days) }),
+  label: t('hr.reports.expiring.window', { days: n(days) }, days),
   testId: `hr-expiring-window-${days}`,
 })))
 function setWindow(value: string) {
@@ -76,8 +77,9 @@ function setWindow(value: string) {
       <SharedRecordSection :title="t('hr.reports.saudization.title')" data-testid="hr-saudization">
         <SharedPageState :loading="saudization.isLoading.value" :error="saudization.error.value" @retry="saudization.refetch">
           <div v-if="overall" class="liwan-page-stack">
-            <div v-if="kpisShown" class="grid gap-(--liwan-gap-card) sm:grid-cols-2 xl:grid-cols-4" data-testid="hr-saudization-tiles">
+            <section v-if="hydrated && kpisShown" class="liwan-kpi-grid" :aria-label="t('hr.reports.saudization.title')" data-testid="hr-saudization-tiles">
               <SharedMetricTile
+                density="compact"
                 icon="i-lucide-chart-pie"
                 :label="t('hr.reports.saudization.rate')"
                 :value="rate(overall.saudi_percent)"
@@ -87,9 +89,10 @@ function setWindow(value: string) {
                 value-dir="ltr"
                 tone="success"
               />
-              <SharedMetricTile icon="i-lucide-user-check" :label="t('hr.reports.saudization.saudi')" :value="n(overall.saudi)" value-dir="ltr" />
-              <SharedMetricTile icon="i-lucide-users" :label="t('hr.reports.saudization.nonSaudi')" :value="n(overall.non_saudi)" value-dir="ltr" />
+              <SharedMetricTile density="compact" icon="i-lucide-user-check" :label="t('hr.reports.saudization.saudi')" :value="n(overall.saudi)" value-dir="ltr" />
+              <SharedMetricTile density="compact" icon="i-lucide-users" :label="t('hr.reports.saudization.nonSaudi')" :value="n(overall.non_saudi)" value-dir="ltr" />
               <SharedMetricTile
+                density="compact"
                 icon="i-lucide-user-round-search"
                 :label="t('hr.reports.saudization.unknown')"
                 :value="n(overall.unknown)"
@@ -97,7 +100,7 @@ function setWindow(value: string) {
                 value-dir="ltr"
                 :tone="overall.unknown > 0 ? 'warning' : 'neutral'"
               />
-            </div>
+            </section>
             <SharedListCard>
               <SharedEmptyState icon="i-lucide-network" v-if="!departments.length" class="m-(--liwan-card-pad-dense)" :title="t('hr.reports.saudization.empty')" />
               <SharedDataTable
@@ -167,7 +170,7 @@ function setWindow(value: string) {
                 </template>
                 <span v-else class="text-muted">{{ t('app.notAvailable') }}</span>
               </template>
-              <template #due_date-cell="{ row }"><bdi class="tabular-nums">{{ row.original.due_date }}</bdi></template>
+              <template #due_date-cell="{ row }"><bdi dir="ltr" class="tabular-nums">{{ formatDate(row.original.due_date) }}</bdi></template>
               <template #days_left-cell="{ row }">
                 <SharedStatusBadge size="sm" :tone="hrExpiryTone(row.original.days_left)" :label="statusLabel(row.original.days_left)" />
               </template>
@@ -176,8 +179,10 @@ function setWindow(value: string) {
                   <NuxtLink v-if="row.employee" :to="employeeTo(row.employee.id)" :class="LINK" @click="!hydrated && $event.preventDefault()">{{ row.employee.name }}</NuxtLink>
                   <SharedStatusBadge size="sm" :tone="hrExpiryTone(row.days_left)" :label="statusLabel(row.days_left)" />
                 </div>
-                <p class="mt-1 text-sm">{{ t(`hr.reports.expiring.kind.${row.kind}`) }}<template v-if="row.document"> · {{ row.document.name }}</template></p>
-                <bdi class="block text-xs text-muted tabular-nums">{{ row.due_date }}</bdi>
+                <p class="mt-1 text-sm">
+                  {{ t(`hr.reports.expiring.kind.${row.kind}`) }}<template v-if="row.document"> · <NuxtLink v-if="recordLink('document', row.document.id)" :to="recordLink('document', row.document.id)!" :class="LINK" @click="!hydrated && $event.preventDefault()">{{ row.document.name }}</NuxtLink><span v-else>{{ row.document.name }}</span></template>
+                </p>
+                <bdi dir="ltr" class="block text-xs text-muted tabular-nums">{{ formatDate(row.due_date) }}</bdi>
               </template>
             </SharedDataTable>
           </SharedPageState>

@@ -44,6 +44,9 @@ const footer = ref<HrBankProfile['footer']>(HR_BANK_PROFILE_FOOTERS[0])
 const includeHeader = ref(true)
 const columns = ref<HrBankProfileColumn[]>([])
 const attempted = ref(false)
+const savedState = ref('')
+const state = () => JSON.stringify([name.value, kind.value, delimiter.value, encoding.value, includeHeader.value, footer.value, columns.value])
+const dirty = computed(() => editing.value !== null && savedState.value !== state())
 // After a reload the profile that changed becomes the baseline again (or the form closes when it was deleted).
 const { failure, conflict, reloading, reloadFailure, reload } = usePayrollConflict(() => props.reloadProfiles(), (profiles) => {
   const fresh = (profile: HrBankProfile) => profiles.find(row => row.id === profile.id) ?? null
@@ -77,9 +80,11 @@ function open(target: 'new' | HrBankProfile) {
   footer.value = profile?.footer ?? HR_BANK_PROFILE_FOOTERS[0]
   includeHeader.value = profile?.include_header ?? true
   columns.value = profile ? profile.columns.map(column => ({ ...column })) : [blankColumn()]
+  savedState.value = state()
 }
 function close() {
   editing.value = null
+  savedState.value = ''
   failure.value = null
 }
 function askDelete(profile: HrBankProfile | null) {
@@ -155,6 +160,7 @@ const rowActions = (profile: HrBankProfile) => [
 </script>
 
 <template>
+  <SharedUnsavedChanges :dirty="dirty" />
   <SharedRecordSection variant="panel" :title="t('hrPayroll.bankProfiles.title')" :description="t('hrPayroll.bankProfiles.hint')">
     <template v-if="props.canEdit" #actions>
       <UButton color="neutral" variant="outline" size="sm" icon="i-lucide-plus" :disabled="!hydrated" :label="t('hrPayroll.bankProfiles.add')" data-testid="hr-bank-profile-add" @click="open('new')" />

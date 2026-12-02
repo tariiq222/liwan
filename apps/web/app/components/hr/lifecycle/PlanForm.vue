@@ -183,7 +183,7 @@ async function submit() {
               />
             </UFormField>
             <UFormField :label="t(`${namespace}.form.delayCount`)" :name="`step-${index}-delay`">
-              <UInput v-model.number="step.delay_count" type="number" min="0" class="w-full" :disabled="!canManage || !hydrated || pending" />
+              <UInput v-model.number="step.delay_count" type="number" dir="ltr" inputmode="numeric" min="0" class="w-full" :disabled="!canManage || !hydrated || pending" />
             </UFormField>
             <UFormField :label="t(`${namespace}.form.delayUnit`)" :name="`step-${index}-unit`">
               <USelect

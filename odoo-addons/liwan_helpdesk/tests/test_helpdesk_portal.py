@@ -82,10 +82,13 @@ class PortalApiTest(HttpCase):
         self.assertNotIn('reopen', body['actions'])
         self.assertEqual(len(body['messages']), 1)
         self.assertEqual(body['messages'][0]['body'], '<p>Any update?</p>')
+        self.assertTrue(body['messages'][0]['from_customer'])
+        self.assertEqual(set(body['company']), {'name', 'logo', 'phone', 'email'})
         # A customer answer comes back as the page with the new message.
         answered = self.page(ticket, suffix='/messages', method='POST', json={'body': 'Still broken.'})
         self.assertEqual(answered.status_code, 200, answered.text)
         self.assertEqual(len(answered.json()['messages']), 2)
+        self.assertTrue(all(message['from_customer'] for message in answered.json()['messages']))
 
     def test_an_employee_only_comment_stays_off_the_customer_page(self):
         """Odoo's employee-only flag hides a comment whatever its subtype says; so does an internal subtype."""
@@ -107,13 +110,17 @@ class PortalApiTest(HttpCase):
         self.assertEqual(self.url_open(f'/api/v1/public/helpdesk/tickets/{ticket.id}').status_code, 404)
 
     def test_the_customer_closes_the_ticket_and_an_agent_answer_is_public(self):
+        self.company.write({'phone': '+966113334444', 'email': 'support@liwan.test'})
         ticket = self.ticket()
         agent = self.env['res.users'].search([('login', '=', 'api_emp')], limit=1)
         ticket.write({'user_id': agent.id})
         ticket.message_post(body='We are on it.', message_type='comment', subtype_xmlid='mail.mt_comment')
         ticket.message_post(body='Internal note', message_type='comment', subtype_xmlid='mail.mt_note')
         body = self.page(ticket).json()
+        self.assertEqual(body['company']['phone'], '+966113334444')
+        self.assertEqual(body['company']['email'], 'support@liwan.test')
         self.assertEqual([message['body'] for message in body['messages']], ['<p>We are on it.</p>'])
+        self.assertFalse(body['messages'][0]['from_customer'])
         closed = self.page(ticket, suffix='/close', method='POST', json={})
         self.assertEqual(closed.status_code, 200, closed.text)
         self.assertTrue(closed.json()['stage']['closed'])

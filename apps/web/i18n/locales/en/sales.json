@@ -59,7 +59,15 @@
       "send": "Send to customer",
       "sendAgain": "Send again",
       "backToDraft": "Back to draft",
-      "pdf": "Download PDF"
+      "pdf": "Download PDF",
+      "shareLink": "Copy quote link"
+    },
+    "shareLink": {
+      "title": "Customer quotation link",
+      "copied": "Quotation link copied",
+      "copiedHint": "Send it to the customer so they can read and answer the quotation without an account.",
+      "copy": "Copy",
+      "copyFailed": "Could not copy automatically. Copy the link from the field below."
     },
     "assign": {
       "label": "New salesperson",
@@ -331,8 +339,26 @@
       "details": "Quotation details",
       "number": "Number",
       "validUntil": "Valid until",
+      "vatNumber": "VAT number",
+      "registryNumber": "Commercial registration",
+      "contactTitle": "Contact the issuer",
+      "summaryTotal": "Total",
       "pdf": "Download PDF",
+      "pdfSigned": "Download signed copy (PDF)",
+      "pdfError": "The PDF could not be downloaded right now. Try again shortly.",
+      "print": "Print",
       "retry": "Try again",
+      "paymentNextStep": "One last step: complete payment below to confirm your order.",
+      "goToPayment": "Go to payment",
+      "statusLabel": {
+        "open": "Awaiting your response",
+        "accepted": "Accepted",
+        "declined": "Declined",
+        "confirmed": "Confirmed",
+        "cancelled": "Cancelled",
+        "expired": "Expired",
+        "notOffered": "Read only"
+      },
       "states": {
         "invalidLink": {
           "title": "This link does not work",
@@ -386,9 +412,11 @@
       "signatureHintDraw": "Write your name above, then draw your signature in the box with your finger or mouse.",
       "signatureClear": "Clear signature",
       "signatureTyped": "Sign with my name",
+      "signatureCue": "Sign here",
       "signatureSigned": "Signature added.",
       "signatureEmpty": "No signature yet.",
       "signatureRequired": "Draw your signature to accept.",
+      "signatureRequiredDrawOrType": "Draw your signature or press Sign with my name to accept.",
       "signatureTooLarge": "The signature is too large. Clear it and draw it again.",
       "decline": "Decline",
       "declineTitle": "Decline this quotation?",
@@ -405,7 +433,7 @@
         "expired": "This quotation has expired.",
         "signatureRequired": "Write your name and draw your signature to accept.",
         "signatureInvalid": "The signature was not accepted. Clear it and draw it again.",
-        "readOnly": "The sender's workspace is read-only at the moment, so your answer could not be saved. Try again later.",
+        "readOnly": "Your answer could not be saved right now. Try again later or contact the sender.",
         "rateLimited": "Too many attempts. Wait a minute and try again."
       },
       "heading": "Quotation",

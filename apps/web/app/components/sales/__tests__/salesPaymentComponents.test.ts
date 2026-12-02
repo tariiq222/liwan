@@ -22,14 +22,20 @@ function compile(file: string, inline: boolean) {
 const globals = {
   Vue, ...vueBindings, SALES_PREPAYMENT_PERCENT, ...errors,
   useI18n: () => ({ locale: Vue.ref('en'), t: (key: string, params?: Record<string, string | number>) => params ? `${key} ${Object.values(params).join(' ')}` : key }),
+  useHydrated: () => Vue.ref(true),
+  isolateLtr: (value: string) => value,
   formatCurrency: (amount: number, currency: string) => `${amount.toFixed(2)} ${currency}`,
 }
 
 function stubs(app: Vue.App) {
   const passthrough = (name: string) => Vue.defineComponent({ name, inheritAttrs: true, setup: (_, { slots }) => () => Vue.h('div', { 'data-stub': name }, [slots.default?.()]) })
+  app.component('i18n-t', Vue.defineComponent({
+    props: ['keypath', 'tag'],
+    setup: (props, { attrs, slots }) => () => Vue.h(props.tag || 'span', attrs, [props.keypath, ' ', slots.amount?.(), ' ', slots.percent?.()]),
+  }))
   app.component('UAlert', Vue.defineComponent({ props: ['title', 'description'], setup: (props, { attrs, slots }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'] }, [props.title, ' | ', props.description, slots.actions?.()]) }))
-  app.component('UButton', Vue.defineComponent({ props: ['to', 'label'], setup: (props, { attrs }) => () => Vue.h('a', { href: props.to, 'data-testid': attrs['data-testid'] }, props.label) }))
-  app.component('SharedRecordSection', Vue.defineComponent({ props: ['title'], setup: (props, { slots, attrs }) => () => Vue.h('section', { 'data-testid': attrs['data-testid'] }, [props.title, slots.default?.()]) }))
+  app.component('UButton', Vue.defineComponent({ props: ['to', 'label', 'color', 'variant'], setup: (props, { attrs, slots }) => () => Vue.h('a', { href: props.to, 'data-testid': attrs['data-testid'], 'data-color': props.color, 'data-variant': props.variant }, props.label ?? slots.default?.()) }))
+  app.component('SharedRecordSection', Vue.defineComponent({ props: ['title', 'variant'], setup: (props, { slots, attrs }) => () => Vue.h('section', { 'data-testid': attrs['data-testid'], 'data-section-variant': props.variant }, [props.title, slots.default?.()]) }))
   app.component('SharedPropertiesPanel', passthrough('SharedPropertiesPanel'))
   app.component('SharedPropertyRow', Vue.defineComponent({ props: ['label', 'value'], setup: (props, { slots, attrs }) => () => Vue.h('div', { 'data-testid': attrs['data-testid'] }, [props.label, ' ', props.value, slots.default?.()]) }))
   app.component('SharedStatusBadge', Vue.defineComponent({ props: ['label', 'tone'], setup: (props, { attrs }) => () => Vue.h('span', { 'data-testid': attrs['data-testid'], 'data-tone': props.tone }, props.label) }))
@@ -45,17 +51,29 @@ const PAY_URL = '/pay/order/7?access_token=tok-7'
 const PUBLIC: SalesPublicPayment = { percent: 100, amount: 90, currency: 'SAR', pay_url: PAY_URL, state: 'payable' }
 
 describe('SalesQuotePayment', () => {
-  it('offers the pay page with the amount when the customer may pay', async () => {
+  it('offers the pay page with the amount in a primary action card when acceptance is not competing with it', async () => {
     const html = await render('SalesQuotePayment.vue', { payment: PUBLIC })
     expect(html).toContain(`href="${PAY_URL}"`)
-    expect(html).toContain('sales.quote.payment.pay 90.00 SAR')
+    expect(html).toContain('data-section-variant="action"')
+    expect(html).toContain('data-color="primary"')
+    expect(html).toContain('sales.quote.payment.pay')
+    expect(html).toContain('<bdi dir="ltr" class="tabular-nums">90.00 SAR</bdi>')
     expect(html).toContain('sales.quote.payment.hintFull')
     expect(html).not.toContain('hintPercent')
   })
 
+  it('steps down to a panel and secondary button when acceptance is still open alongside payment', async () => {
+    const html = await render('SalesQuotePayment.vue', { payment: PUBLIC, acceptFirst: true })
+    expect(html).toContain('data-section-variant="panel"')
+    expect(html).toContain('data-color="neutral"')
+    expect(html).toContain('data-variant="outline"')
+  })
+
   it('says the share when only a part is asked for', async () => {
     const html = await render('SalesQuotePayment.vue', { payment: { ...PUBLIC, percent: 30, amount: 27 } })
-    expect(html).toContain('sales.quote.payment.hintPercent 27.00 SAR 30')
+    expect(html).toContain('sales.quote.payment.hintPercent')
+    expect(html).toContain('27.00 SAR')
+    expect(html).toContain('>30<')
     expect(html).toContain('data-testid="quote-pay"')
   })
 

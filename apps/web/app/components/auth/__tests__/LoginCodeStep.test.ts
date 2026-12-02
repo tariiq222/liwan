@@ -1,10 +1,17 @@
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { compileScript, parse } from '@vue/compiler-sfc'
 import * as Vue from 'vue'
-import { describe, expect, it } from 'vitest'
+import ts from 'typescript'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { LoginChannels, LoginCodeSent } from '@liwan/contracts'
 import { DEFAULT_STUBS, renderShared } from '../../../../../../packages/ui/test/helpers/renderShared'
 
 const component = resolve(import.meta.dirname, '../LoginCodeStep.vue')
+const transpile = (s: string) => ts.transpileModule(s, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText
+const stripImports = (s: string) => s.replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '')
+
+afterEach(() => { vi.unstubAllGlobals() })
 
 const channels: LoginChannels = { channels: ['sms', 'email'], sms_available: true, has_mobile: true, has_email: true }
 const sent: LoginCodeSent = { channel: 'email', destination: 's***@example.test', resend_after: 60 }
@@ -28,6 +35,13 @@ const stubs = {
   UFormField: passthrough('div'),
   UInput: passthrough('input'),
   UCheckbox: passthrough('span'),
+  'i18n-t': Vue.defineComponent({
+    inheritAttrs: false,
+    props: { keypath: String, tag: { type: String, default: 'span' } },
+    setup(props, { slots }) {
+      return () => Vue.h(props.tag, { 'data-keypath': props.keypath }, [props.keypath, ' ', ...(slots.destination?.() ?? [])])
+    },
+  }),
   // The shared channel control is a pill group of buttons; the test reads its items as the choices on offer.
   SharedSegmentedControl: Vue.defineComponent({
     inheritAttrs: false,
@@ -58,7 +72,7 @@ function render(props: Record<string, unknown>) {
 }
 
 describe('the code step', () => {
-  it('offers SMS only when the tenant configured a provider, and says why it is missing', async () => {
+  it('offers SMS only when the tenant configured a provider, hides a single-channel selector, and says why SMS is missing', async () => {
     const withSms = await render({ channels, channel: 'sms', sent: null, wait: null, pending: false, error: null })
     expect(withSms).toContain('login-channel-sms')
     expect(withSms).toContain('login-channel-email')
@@ -66,26 +80,31 @@ describe('the code step', () => {
 
     const emailOnly = await render({ channels: { ...channels, channels: ['email'], sms_available: false }, channel: 'email', sent: null, wait: null, pending: false, error: null })
     expect(emailOnly).not.toContain('login-channel-sms')
-    expect(emailOnly).toContain('login-channel-email')
+    expect(emailOnly).not.toContain('login-channel-email')
     expect(emailOnly).toContain('auth.smsUnavailable')
   })
 
-  it('hides SMS for an account with no mobile number', async () => {
+  it('hides the channel selector when only one usable channel exists for the account', async () => {
     const html = await render({ channels: { ...channels, has_mobile: false }, channel: 'email', sent: null, wait: null, pending: false, error: null })
     expect(html).not.toContain('login-channel-sms')
+    expect(html).not.toContain('login-channel-email')
   })
 
-  it('shows no code field before a code went out, then the server-masked destination and the digit field', async () => {
+  it('shows no code field before a code went out, then the server-masked destination inside bdi ltr and the digit field', async () => {
     const before = await render({ channels, channel: 'email', sent: null, wait: null, pending: false, error: null })
     expect(before).not.toContain('login-code')
     expect(before).toContain('auth.sendCode')
 
     const after = await render({ channels, channel: 'email', sent, wait: { seconds: 60 }, pending: false, error: null })
+    expect(after).toContain('<bdi dir="ltr"')
     expect(after).toContain('s***@example.test')
     expect(after).toContain('login-code')
     expect(after).toContain('autocomplete="one-time-code"')
+    expect(after).toContain('maxlength="12"')
     expect(after).toContain('dir="ltr"')
     expect(after).toContain('inputmode="numeric"')
+    // Submit button is enabled after hydration so clicking submits and reveals inline validation errors.
+    expect(after).not.toMatch(/<button[^>]*type="submit"[^>]*disabled/)
   })
 
   it('keeps the resend disabled for the whole server wait and announces only that it is ready', async () => {
@@ -107,5 +126,56 @@ describe('the code step', () => {
     const html = await render({ channels, channel: 'email', sent: null, wait: null, pending: false, error: null })
     expect(html).toContain('data-testid="login-another"')
     expect(html).toContain('auth.useAnotherAccount')
+  })
+
+  it('focuses #login-code only after pending clears so auto-sent inputs are no longer disabled', async () => {
+    const input = { disabled: true, focus: vi.fn() }
+    vi.stubGlobal('document', { getElementById: (id: string) => (id === 'login-code' ? input : null) })
+
+    const descriptor = parse(readFileSync(component, 'utf8'), { filename: component }).descriptor
+    const script = stripImports(compileScript(descriptor, { id: 'login-code-step-focus' }).content).replace('export default', 'return')
+    const mounted: Array<() => Promise<void> | void> = []
+    const bindings = {
+      ...flow,
+      _defineComponent: Vue.defineComponent, computed: Vue.computed, ref: Vue.ref, watch: Vue.watch,
+      nextTick: Vue.nextTick, onMounted: (fn: () => Promise<void> | void) => mounted.push(fn),
+      useI18n: () => ({ t: (key: string) => key }),
+      useHydrated: () => Vue.ref(true),
+    }
+    const comp = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings))
+    const props = Vue.reactive({ channels, channel: 'email' as const, sent: null as LoginCodeSent | null, wait: null as { seconds: number } | null, pending: true, error: null as string | null })
+    comp.setup(props, { emit: () => {}, expose: () => {} })
+
+    // Single-channel auto-send sets `sent` while `pending` is still true (input is disabled).
+    props.sent = sent
+    await Vue.nextTick()
+    await Vue.nextTick()
+    expect(input.focus).not.toHaveBeenCalled()
+
+    // Once `submit()` finishes (`pending` becomes false and input is enabled), focus runs once.
+    input.disabled = false
+    props.pending = false
+    await Vue.nextTick()
+    await Vue.nextTick()
+    expect(input.focus).toHaveBeenCalledTimes(1)
+
+    // Subsequent `pending` toggles without a new `sent` (e.g. failed verify) do not steal focus again.
+    props.pending = true
+    await Vue.nextTick()
+    props.pending = false
+    await Vue.nextTick()
+    await Vue.nextTick()
+    expect(input.focus).toHaveBeenCalledTimes(1)
+
+    // Direct mount with `sent` already present and `pending === false` focuses on mount.
+    input.focus.mockClear()
+    const mountedDirect: Array<() => Promise<void> | void> = []
+    const compDirect = new Function(...Object.keys(bindings), transpile(script))(...Object.values({
+      ...bindings,
+      onMounted: (fn: () => Promise<void> | void) => mountedDirect.push(fn),
+    }))
+    compDirect.setup(Vue.reactive({ channels, channel: 'email' as const, sent, wait: null, pending: false, error: null }), { emit: () => {}, expose: () => {} })
+    await mountedDirect[0]!()
+    expect(input.focus).toHaveBeenCalledTimes(1)
   })
 })

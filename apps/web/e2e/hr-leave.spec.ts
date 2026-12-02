@@ -83,7 +83,8 @@ test('approved leave cancellation requires a manager decision, refusal permits r
 
   // Required-field validation stays in the panel.
   await panel.getByTestId('hr-leave-submit').click()
-  await expect(panel.getByText('نوع الإجازة مطلوب.')).toBeVisible()
+  await expect(panel.locator('[data-slot="error-summary"]')).toBeVisible()
+  await expect(panel.locator('[data-slot="error"]').filter({ hasText: 'نوع الإجازة مطلوب.' })).toBeVisible()
 
   // Fill the form through the real controls: the type menu, then one day in next month's calendar.
   const annual = (await fixtureBalance(page)).leave_type
@@ -234,7 +235,8 @@ test('the grant panel is for leave managers only and grants a balance', async ({
   const panel = page.getByRole('dialog')
   await expect(panel.getByRole('heading', { name: 'منح رصيد' })).toBeVisible()
   await panel.getByTestId('hr-allocation-submit').click()
-  await expect(panel.getByText('الموظف مطلوب.')).toBeVisible()
+  await expect(panel.locator('[data-slot="error-summary"]')).toBeVisible()
+  await expect(panel.locator('[data-slot="error"]').filter({ hasText: 'الموظف مطلوب.' })).toBeVisible()
   await panel.getByTestId('hr-allocation-employee').click()
   await page.getByRole('option', { name: 'سالم الموظف' }).click()
   // The grant names the fixture's own type: another type's allocation validation can need a second step, so the

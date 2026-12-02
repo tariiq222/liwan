@@ -14,10 +14,12 @@ from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTE
 from odoo.addons.liwan_sales.controllers.public import PDF_COUNTER, PDF_LIMIT
 
 PUBLIC = '/api/v1/public/sales/quotations'
+ORDERS = '/api/v1/sales/orders'
 PUBLIC_KEYS = {
-    'id', 'number', 'state', 'expired', 'company_name', 'customer_name', 'date', 'validity_date', 'terms', 'currency',
-    'amount_untaxed', 'amount_tax', 'amount_total', 'lines', 'answer_mode', 'signature_methods', 'answer', 'answered_at', 'signed_by',
-    'can_accept', 'can_decline', 'payment',
+    'id', 'number', 'state', 'expired', 'company_name', 'company_contact', 'company_vat', 'company_registry',
+    'customer_name', 'date', 'validity_date', 'terms', 'currency',
+    'amount_untaxed', 'amount_tax', 'amount_total', 'tax_applies', 'lines', 'answer_mode', 'signature_methods',
+    'answer', 'answered_at', 'signed_by', 'can_accept', 'can_decline', 'payment',
 }
 LINE_KEYS = {
     'kind', 'name', 'quantity', 'unit', 'unit_price', 'discount_percent', 'amount_untaxed', 'amount_tax', 'amount_total',
@@ -63,11 +65,15 @@ class TestPublicQuotation(PublicCase):
         self.assertEqual(set(body['lines'][0]), LINE_KEYS)
         self.assertEqual((body['id'], body['number'], body['state']), (order.id, order.name, 'sent'))
         self.assertEqual((body['company_name'], body['customer_name']), (order.company_id.name, 'Customer'))
+        self.assertEqual(body['company_contact'], {'phone': order.company_id.phone or None, 'email': order.company_id.email or None})
+        self.assertEqual(body['company_vat'], order.company_id.vat or None)
+        self.assertEqual(body['company_registry'], order.company_id.company_registry or None)
         self.assertEqual(body['validity_date'], (fields.Date.today() + timedelta(days=5)).isoformat())
         self.assertIn('Pay soon', body['terms'])
         currency = order.currency_id
         self.assertEqual(body['currency'], {'id': currency.id, 'name': currency.name, 'symbol': currency.symbol})
         self.assertEqual((body['amount_untaxed'], body['amount_tax'], body['amount_total']), (90.0, 0.0, 90.0))
+        self.assertTrue(body['tax_applies'])
         self.assertEqual(body['lines'][0]['kind'], 'product')
         self.assertEqual(body['lines'][0]['quantity'], 2)
         self.assertEqual(
@@ -164,6 +170,98 @@ class TestPublicQuotation(PublicCase):
             self.assertEqual((response.status_code, response.json()['code']), (403, 'tenant_read_only'), response.text)
         order.invalidate_recordset()
         self.assertEqual((order.state, order.liwan_answer), ('sent', False))
+
+    def test_company_identity_and_tax_applies_follow_the_company(self):
+        self.company.write({'phone': '+966112223333', 'email': 'sales@liwan.test', 'company_registry': '1010123456'})
+        order = self.sent()
+        body = self.ok(self.get(order))
+        self.assertEqual(body['company_contact'], {'phone': '+966112223333', 'email': 'sales@liwan.test'})
+        self.assertEqual(body['company_vat'], self.company.vat)
+        self.assertEqual(body['company_registry'], '1010123456')
+        self.assertTrue(body['tax_applies'])
+        self.register(False)
+        try:
+            untaxed = self.ok(self.get(order))
+            self.assertFalse(untaxed['tax_applies'])
+            taxed = self.sent()
+            taxed.order_line.write({'tax_ids': [(6, 0, self.tax_added.ids)]})
+            self.assertGreater(taxed.amount_tax, 0)
+            self.assertTrue(self.ok(self.get(taxed))['tax_applies'])
+        finally:
+            self.register(True)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestSalesShareLink(PublicCase):
+    """Staff copyable share link: POST /api/v1/sales/orders/<id>/share-link without mailing."""
+
+    def share(self, user, order_id, body=None):
+        return self.api_as(user, 'POST', f'{ORDERS}/{order_id}/share-link', body)
+
+    def test_a_draft_share_link_prepares_and_opens_the_public_page_without_mailing(self):
+        mails = self.env['mail.mail'].search_count([])
+        self.set_answer('accept_and_sign', True)
+        order = self.quotation(email=False)
+        response = self.share(self.agent, order.id)
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(set(body), {'path'})
+        order.invalidate_recordset()
+        self.assertEqual(body['path'], f'/quote/{order.id}?access_token={order.access_token}')
+        self.assertEqual((order.state, order.liwan_answer_mode, order.liwan_acceptance_confirms), ('sent', 'accept_and_sign', True))
+        self.assertEqual(self.env['mail.mail'].search_count([]), mails)
+        # Calling again is idempotent and preserves token and answer.
+        self.assertEqual(self.share(self.agent, order.id).json()['path'], body['path'])
+        # The returned link opens the public quotation endpoint directly.
+        token = body['path'].split('access_token=', 1)[1]
+        public = self.ok(self.get(order, token=token))
+        self.assertEqual((public['id'], public['state'], public['answer_mode']), (order.id, 'sent', 'accept_and_sign'))
+
+    def test_a_sent_quotation_keeps_its_answer_and_works_when_resend_is_refused(self):
+        order = self.sent('accept', False)
+        self.ok(self.answer(order, 'accept'))
+        self.set_answered_resend('refuse')
+        mails = self.env['mail.mail'].search_count([])
+        response = self.share(self.agent, order.id)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['path'], f'/quote/{order.id}?access_token={order.access_token}')
+        order.invalidate_recordset()
+        self.assertEqual(order.liwan_answer, 'accepted')
+        self.assertEqual(self.env['mail.mail'].search_count([]), mails)
+
+    def test_a_directly_confirmed_order_is_shareable_as_read_only_and_opens_publicly(self):
+        order = self.quotation()
+        order.action_confirm()
+        response = self.share(self.agent, order.id)
+        self.assertEqual(response.status_code, 200, response.text)
+        token = response.json()['path'].split('access_token=', 1)[1]
+        public = self.ok(self.get(order, token=token))
+        self.assertEqual((public['state'], public['answer_mode'], public['can_accept'], public['can_decline']), ('confirmed', 'none', False, False))
+
+    def test_refusals_for_cancelled_expired_empty_online_unknown_body_and_access(self):
+        cancelled = self.quotation()
+        cancelled.action_cancel()
+        self.refusal(self.share(self.agent, cancelled.id), 403, 'transition_forbidden')
+        expired = self.quotation(validity_date=fields.Date.today() - timedelta(days=1))
+        self.refusal(self.share(self.agent, expired.id), 422, 'quotation_expired')
+        empty = self.quotation(lines=[])
+        self.refusal(self.share(self.agent, empty.id), 422, 'invalid', 'lines')
+        online = self.make_order(None, staff=False)
+        self.refusal(self.share(self.agent, online.id), 403, 'forbidden')
+        draft = self.quotation()
+        self.refusal(self.share(self.agent, draft.id, {'extra': 1}), 422, 'invalid', 'extra')
+        # Visibility, capability and cross-company isolation.
+        reader = self.custom_user('sales_share_reader', ['sales.read'])
+        self.refusal(self.share(reader, draft.id), 403, 'forbidden')
+        self.refusal(self.share(self.outsider, draft.id), 403, 'forbidden')
+        self.refusal(self.share(self.agent2, draft.id), 404, 'not_found')
+        self.set_visibility('all')
+        self.refusal(self.share(self.agent2, draft.id), 403, 'forbidden')
+        self.set_visibility('own')
+        self.assertEqual(self.share(self.manager, draft.id).status_code, 200)
+        branch_order = self.quotation(self.in_branch)
+        self.refusal(self.share(self.agent, branch_order.id), 404, 'not_found')
+        self.assertEqual(self.share(self.in_branch.agent, branch_order.id).status_code, 200)
 
 
 @tagged('post_install', '-at_install', 'liwan')

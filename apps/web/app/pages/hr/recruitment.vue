@@ -54,10 +54,10 @@ const applicants = useHrRecruitmentApplicants(computed(() => ({
   status: status.value,
   limit: LIMIT,
   offset: offset.value,
-})))
+})), isListRoute)
 // The filter selects read the same catalogs the API does: the active jobs of the company
 // and the stages of the selected job (or every stage when none is selected).
-const jobs = useHrRecruitmentJobList(computed(() => ({ active: 'true' as const, limit: 100 })))
+const jobs = useHrRecruitmentJobList(computed(() => ({ active: 'true' as const, limit: 100 })), isListRoute)
 const stages = useHrRecruitmentStages(computed(() => jobId.value))
 
 const items = computed(() => applicants.data.value?.items ?? [])
@@ -227,7 +227,34 @@ function applicantTo(applicant: HrApplicant) {
       </template>
 
       <SharedPageState :error="applicants.error.value" :keep-content="items.length > 0" @retry="applicants.refetch">
-        <SharedEmptyState icon="i-lucide-user-search" v-if="showEmpty" class="m-(--liwan-card-pad-dense)" :title="t('hrRecruitment.emptyTitle')" :description="t('hrRecruitment.emptyHint')" />
+        <SharedEmptyState
+          v-if="showEmpty"
+          icon="i-lucide-user-search"
+          class="m-(--liwan-card-pad-dense)"
+          :title="activeFilterCount > 0 ? t('hrRecruitment.emptyFiltered') : t('hrRecruitment.emptyTitle')"
+          :description="activeFilterCount > 0 ? undefined : t('hrRecruitment.emptyHint')"
+        >
+          <template v-if="activeFilterCount > 0 || createTo" #action>
+            <UButton
+              v-if="activeFilterCount > 0"
+              type="button"
+              color="neutral"
+              variant="outline"
+              icon="i-lucide-rotate-ccw"
+              :disabled="!hydrated"
+              :label="t('filterCard.clear')"
+              @click="clearFilters"
+            />
+            <UButton
+              v-else-if="createTo"
+              color="primary"
+              icon="i-lucide-plus"
+              :to="createTo"
+              :disabled="!hydrated"
+              :label="t('hrRecruitment.newApplicant')"
+            />
+          </template>
+        </SharedEmptyState>
         <SharedDataTable
           v-else
           bare

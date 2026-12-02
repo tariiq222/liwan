@@ -2,7 +2,7 @@
   "appointments": {
     "title": "Appointments",
     "empty": "No appointment types yet",
-    "duration": "{count} min",
+    "duration": "{count} min | {count} mins",
     "nav": {
       "bookings": "Bookings",
       "calendar": "Calendar",
@@ -21,6 +21,19 @@
       "title": "Your appointment",
       "schedule": "Book this time",
       "reschedule": "Move the appointment to this time",
+      "rescheduleToggle": "Reschedule appointment",
+      "rescheduleCancel": "Keep current time",
+      "timezoneNotice": "All times are in {tz}",
+      "reference": "Reference",
+      "videocall": "Join video meeting",
+      "openMap": "Open location on map",
+      "addToCalendar": "Add to calendar (.ics)",
+      "contactTitle": "Contact the organizer",
+      "feedback": {
+        "scheduled": "Your appointment has been booked.",
+        "rescheduled": "Your appointment has been moved to the new time.",
+        "confirmed": "Your appointment has been confirmed."
+      },
       "confirm": "Confirm the appointment",
       "cancel": "Cancel the appointment",
       "cancelTitle": "Cancel this appointment?",
@@ -41,6 +54,7 @@
         "day": "Day",
         "time": "Time",
         "empty": "No times are available in this period. Try the next week.",
+        "emptyEnd": "No times are available in this period.",
         "failed": "The available times could not be loaded",
         "partial": "The remaining days could not be loaded just now. The days shown are available, and you can try again."
       },
@@ -196,7 +210,12 @@
       "markInService": "Start service",
       "markDone": "Complete appointment",
       "markNoShow": "Mark no-show",
-      "invitation": "Send invitation",
+      "invitation": "Copy booking link",
+      "bookingLink": "Requester booking link",
+      "bookingLinkHint": "Share this link with the requester so they can pick, confirm or cancel a time without an account.",
+      "copyLink": "Copy",
+      "linkCopied": "Booking link copied",
+      "linkCopyFailed": "Could not copy automatically. Copy the link from the field below.",
       "day": "Day",
       "notes": "Notes",
       "noNotes": "No notes on this appointment.",
@@ -211,8 +230,7 @@
         "in_service": "Move this appointment to in service?",
         "done": "Mark this appointment as completed?",
         "no_show": "Mark the requester as a no-show?"
-      },
-      "invitationTitle": "Send the appointment invitation to the requester?"
+      }
     },
     "calendar": {
       "title": "Appointments calendar",

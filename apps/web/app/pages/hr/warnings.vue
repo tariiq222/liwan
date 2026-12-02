@@ -16,10 +16,9 @@ const LIMIT = HR_WARNINGS_PAGE_SIZE
 // The warning list is this page's own screen and stays behind its create panel; a warning record is a full page.
 // A direct manager reaches the create panel over this route without reading the list: the list shows only for readers.
 const canRead = computed(() => can('hr.warnings.read'))
-const isListRoute = computed(() => {
-  const path = route.path.replace(/\/+$/, '') || '/'
-  return canRead.value && (path === '/hr/warnings' || path === '/hr/warnings/new')
-})
+const routePath = computed(() => route.path.replace(/\/+$/, '') || '/')
+const isListRoute = computed(() => routePath.value === '/hr/warnings' || (canRead.value && routePath.value === '/hr/warnings/new'))
+const listEnabled = computed(() => isListRoute.value && canRead.value)
 const { canIssue } = useHrWarningIssuer()
 
 function positiveParam(value: unknown) {
@@ -43,8 +42,8 @@ const warnings = useHrWarningList(computed(() => ({
   state: state.value,
   limit: LIMIT,
   offset: offset.value,
-})))
-const types = useHrWarningTypes('all')
+})), listEnabled)
+const types = useHrWarningTypes('all', listEnabled)
 
 const items = computed(() => warnings.data.value?.items ?? [])
 const total = computed(() => warnings.data.value?.total ?? 0)
@@ -57,7 +56,7 @@ const activeFilterCount = computed(() => [employeeId.value, typeId.value, state.
 // own total, and the others ask one row each. There is no active/expired aggregate, and no expiry date.
 const { shown: kpisShown } = useKpiVisibility()
 const kpiQueries = hrWarningKpiQueries()
-const kpisEnabled = computed(() => isListRoute.value && kpisShown.value)
+const kpisEnabled = computed(() => listEnabled.value && kpisShown.value)
 const issuedReused = computed(() => state.value === 'issued')
 const acknowledgedReused = computed(() => state.value === 'acknowledged')
 const contestedReused = computed(() => state.value === 'contested')
@@ -134,10 +133,11 @@ function warningTo(row: HrWarning) {
     :create-label="t('hrWarnings.new')"
     create-test-id="hr-warning-new"
   >
-    <template #kpis>
+    <template v-if="hydrated && canRead" #kpis>
       <SharedKpiStrip :tiles="kpiTiles" :loading="kpiLoading" :label="t('hrWarnings.kpi.label')" data-testid="hr-warnings-kpi-strip" />
     </template>
-    <SharedListCard>
+    <SharedForbiddenState v-if="!canRead" />
+    <SharedListCard v-else>
       <template #filters>
         <SharedFilterBar embedded class="w-full" :active-count="activeFilterCount" :disabled="!hydrated" @clear="clearFilters">
           <template #scope>
@@ -175,7 +175,34 @@ function warningTo(row: HrWarning) {
       </template>
 
       <SharedPageState :error="warnings.error.value" :keep-content="items.length > 0" @retry="warnings.refetch">
-        <SharedEmptyState icon="i-lucide-triangle-alert" v-if="showEmpty" class="m-(--liwan-card-pad-dense)" :title="t('hrWarnings.emptyTitle')" :description="t('hrWarnings.emptyHint')" />
+        <SharedEmptyState
+          v-if="showEmpty"
+          icon="i-lucide-triangle-alert"
+          class="m-(--liwan-card-pad-dense)"
+          :title="activeFilterCount > 0 ? t('hrWarnings.emptyFiltered') : t('hrWarnings.emptyTitle')"
+          :description="activeFilterCount > 0 ? undefined : t('hrWarnings.emptyHint')"
+        >
+          <template v-if="activeFilterCount > 0 || createTo" #action>
+            <UButton
+              v-if="activeFilterCount > 0"
+              type="button"
+              color="neutral"
+              variant="outline"
+              icon="i-lucide-rotate-ccw"
+              :disabled="!hydrated"
+              :label="t('filterCard.clear')"
+              @click="clearFilters"
+            />
+            <UButton
+              v-else-if="createTo"
+              color="primary"
+              icon="i-lucide-plus"
+              :to="createTo"
+              :disabled="!hydrated"
+              :label="t('hrWarnings.new')"
+            />
+          </template>
+        </SharedEmptyState>
         <WarningTable v-else :warnings="items" :row-to="warningTo" :loading="warnings.isLoading.value" :caption="t('hrWarnings.title')" />
       </SharedPageState>
       <template v-if="warnings.data.value && !showEmpty" #footer>

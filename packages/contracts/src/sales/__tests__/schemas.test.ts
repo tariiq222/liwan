@@ -6,6 +6,7 @@ import {
   SalesOrderListSchema,
   SalesOrderPatchSchema,
   SalesOrderSchema,
+  SalesOrderShareLinkSchema,
   SalesPublicQuotationSchema,
   SalesQuotationAcceptSchema,
   SalesQuotationDeclineSchema,
@@ -135,23 +136,39 @@ describe('SalesSettingsSchema', () => {
 
 const PUBLIC_LINE = { kind: 'product', name: 'Haircut', quantity: 2, unit: 'Units', unit_price: 100, discount_percent: 10, amount_untaxed: 180, amount_tax: 27, amount_total: 207 }
 const PUBLIC = {
-  id: 7, number: 'S00007', state: 'sent', expired: false, company_name: 'Liwan', customer_name: 'Acme', date: '2026-11-14T08:00:00Z', validity_date: '2026-12-14',
-  terms: '', currency: { id: 2, name: 'SAR', symbol: 'ر.س' }, amount_untaxed: 180, amount_tax: 27, amount_total: 207, lines: [PUBLIC_LINE],
+  id: 7, number: 'S00007', state: 'sent', expired: false, company_name: 'Liwan',
+  company_contact: { phone: '+966112223333', email: 'sales@liwan.test' }, company_vat: '300000000000003', company_registry: '1010123456',
+  customer_name: 'Acme', date: '2026-11-14T08:00:00Z', validity_date: '2026-12-14',
+  terms: '', currency: { id: 2, name: 'SAR', symbol: 'ر.س' }, amount_untaxed: 180, amount_tax: 27, amount_total: 207, tax_applies: true, lines: [PUBLIC_LINE],
   answer_mode: 'accept', signature_methods: 'draw_or_type', answer: null, answered_at: null, signed_by: null, can_accept: true, can_decline: true,
 }
 
 describe('SalesPublicQuotationSchema', () => {
   it('reads what the link holder sees and nothing else', () => {
     expect(SalesPublicQuotationSchema.parse(PUBLIC)).toEqual(PUBLIC)
-    expect(SalesPublicQuotationSchema.parse({ ...PUBLIC, state: 'confirmed', answer: 'accepted', answered_at: '2026-11-15T10:00:00Z', signed_by: 'Mona', validity_date: null }).answer).toBe('accepted')
+    expect(SalesPublicQuotationSchema.parse({
+      ...PUBLIC, company_contact: { phone: null, email: null }, company_vat: null, company_registry: null, tax_applies: false,
+      state: 'confirmed', answer: 'accepted', answered_at: '2026-11-15T10:00:00Z', signed_by: 'Mona', validity_date: null,
+    }).answer).toBe('accepted')
     expect(() => SalesPublicQuotationSchema.parse({ ...PUBLIC, state: 'draft' })).toThrow()
     expect(() => SalesPublicQuotationSchema.parse({ ...PUBLIC, access_token: 'x' })).toThrow()
+    expect(() => SalesPublicQuotationSchema.parse({ ...PUBLIC, company_contact: { phone: null, email: null, address: 'x' } })).toThrow()
+    expect(() => SalesPublicQuotationSchema.parse({ ...PUBLIC, tax_applies: undefined })).toThrow()
     expect(() => SalesPublicQuotationSchema.parse({ ...PUBLIC, lines: [{ ...PUBLIC_LINE, id: 3 }] })).toThrow()
     expect(() => SalesPublicQuotationSchema.parse({ ...PUBLIC, answer_mode: 'sign' })).toThrow()
     expect(SalesPublicQuotationSchema.parse({ ...PUBLIC, signature_methods: 'draw' }).signature_methods).toBe('draw')
     expect(SalesPublicQuotationSchema.parse({ ...PUBLIC, signature_methods: null }).signature_methods).toBeNull()
     expect(() => SalesPublicQuotationSchema.parse({ ...PUBLIC, signature_methods: 'type' })).toThrow()
     expect(() => SalesPublicQuotationSchema.parse({ ...PUBLIC, signature_methods: undefined })).toThrow()
+  })
+})
+
+describe('SalesOrderShareLinkSchema', () => {
+  it('is a quote-page path with its access token, never a full URL', () => {
+    expect(SalesOrderShareLinkSchema.parse({ path: '/quote/7?access_token=abc-123' }).path).toBe('/quote/7?access_token=abc-123')
+    expect(() => SalesOrderShareLinkSchema.parse({ path: 'https://evil.test/quote/7?access_token=abc' })).toThrow()
+    expect(() => SalesOrderShareLinkSchema.parse({ path: '/my/orders/7?access_token=abc' })).toThrow()
+    expect(() => SalesOrderShareLinkSchema.parse({ path: '/quote/7?access_token=abc', extra: 1 })).toThrow()
   })
 })
 

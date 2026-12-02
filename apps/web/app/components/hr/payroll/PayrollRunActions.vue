@@ -38,8 +38,8 @@ watch(() => props.pending, (now, was) => { if (was && !now && was !== 'post' && 
     <div class="flex flex-wrap items-center gap-2">
       <UButton
         v-if="allowed('compute')"
-        color="primary"
-        variant="outline"
+        :color="props.run.state === 'draft' ? 'primary' : 'neutral'"
+        :variant="props.run.state === 'draft' ? 'solid' : 'outline'"
         icon="i-lucide-calculator"
         :disabled="busy"
         :loading="props.pending === 'compute'"
@@ -76,7 +76,7 @@ watch(() => props.pending, (now, was) => { if (was && !now && was !== 'post' && 
       />
       <UButton
         v-if="allowed('eos_provision')"
-        color="primary"
+        color="neutral"
         variant="outline"
         icon="i-lucide-piggy-bank"
         :disabled="busy"

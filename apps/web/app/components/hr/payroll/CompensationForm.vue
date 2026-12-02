@@ -2,6 +2,7 @@
 import type { RouteLocationRaw } from 'vue-router'
 import { HrCompensationWriteSchema, type HrCompensation, type HrPayrollRelationship } from '@liwan/contracts'
 import { refDebounced } from '@vueuse/core'
+import { focusFormField, type ErrorSummaryItem } from '@liwan/ui/app/utils/formErrors'
 import { ApiError } from '@/composables/useApi'
 import { saveErrorMessage } from '@/utils/formFeedback'
 import { parseMoneyInput } from '@/utils/moneyInput'
@@ -91,20 +92,58 @@ function fieldError(key: keyof typeof body.value, message: string) {
   if (attempted.value && invalid(key)) return message
   return payrollFieldError(formError.value, t, key)
 }
+function moneyFieldError(key: 'basic_wage' | 'housing_allowance' | 'transport_allowance' | 'other_allowance', message: string) {
+  if (invalid(key)) return message
+  return payrollFieldError(formError.value, t, key)
+}
+const summaryErrors = computed<ErrorSummaryItem[]>(() => {
+  if (!attempted.value) return []
+  const fields: Array<[keyof typeof body.value, string]> = [
+    ['relationship_type', t('errors.generic')],
+    ['basic_wage', t('hrPayroll.compensation.basicWageInvalid')],
+    ['housing_allowance', t('hrPayroll.compensation.amountInvalid')],
+    ['transport_allowance', t('hrPayroll.compensation.amountInvalid')],
+    ['other_allowance', t('hrPayroll.compensation.amountInvalid')],
+    ['iban', t('hrPayroll.compensation.ibanInvalid')],
+    ['bank_id', t('errors.generic')],
+    ['gosi_number', t('errors.generic')],
+    ['gosi_registration_date', t('errors.generic')],
+  ]
+  const list: ErrorSummaryItem[] = []
+  for (const [key, fallback] of fields) {
+    const message = fieldError(key, fallback)
+    if (message) list.push({ field: key, message })
+  }
+  return list
+})
 const errorMessage = computed(() => formError.value ? saveErrorMessage(formError.value, t('errors.generic'), t('errors.saveUncertain')) : undefined)
 const showAlert = computed(() => !!formError.value && !(formError.value instanceof ApiError && formError.value.field))
+
+async function focusFirstInvalid(field?: string) {
+  await nextTick()
+  if (typeof document === 'undefined') return
+  const target = field || summaryErrors.value[0]?.field
+  if (target) focusFormField(document, target)
+}
 
 async function submit() {
   if (!hydrated.value || isPending.value) return
   attempted.value = true
   formError.value = null
-  if (!parsed.value.success) return
+  if (!parsed.value.success) {
+    await focusFirstInvalid()
+    return
+  }
   try {
     const record = await save(parsed.value.data)
     savedState.value = state()
+    attempted.value = false
     emit('saved', record)
     toast.add({ title: t('hrPayroll.compensation.saved'), color: 'success' })
-  } catch (error) { formError.value = error }
+  } catch (error) {
+    formError.value = error
+    if (error instanceof ApiError && error.field) await focusFirstInvalid(error.field)
+  }
 }
 </script>
 
@@ -112,9 +151,10 @@ async function submit() {
   <SharedUnsavedChanges :dirty="dirty" />
   <UForm :state="{ relationshipType, basicWage, housingAllowance, transportAllowance, otherAllowance, iban, bankId, gosiNumber, gosiRegistrationDate }" class="liwan-form" method="post" novalidate data-testid="hr-compensation-form" @submit="submit">
     <UAlert v-if="showAlert" role="alert" color="error" variant="subtle" :title="t('hrPayroll.compensation.saveError')" :description="errorMessage" />
+    <SharedErrorSummary v-if="summaryErrors.length > 1" :title="t('hr.form.errorSummary')" :errors="summaryErrors" />
     <SharedFormSection panel :title="t('hrPayroll.compensation.relationshipSection')" :description="t('hrPayroll.compensation.relationshipHint')">
       <div class="liwan-auto-grid">
-        <UFormField :label="t('hrPayroll.compensation.relationship')" name="hr-compensation-relationship" required :error="fieldError('relationship_type', t('errors.generic'))">
+        <UFormField :label="t('hrPayroll.compensation.relationship')" name="hr-compensation-relationship" data-field="relationship_type" required :error="fieldError('relationship_type', t('errors.generic'))">
           <USelect id="hr-compensation-relationship" v-model="relationshipType" class="w-full" :items="relationshipItems" :disabled="!hydrated || isPending" data-testid="hr-compensation-relationship" />
         </UFormField>
       </div>
@@ -122,26 +162,51 @@ async function submit() {
     </SharedFormSection>
     <SharedFormSection panel :title="t('hrPayroll.compensation.wageSection')" :description="t('hrPayroll.compensation.wageHint')">
       <div class="liwan-auto-grid">
-        <UFormField :label="t('hrPayroll.compensation.basicWage')" name="hr-compensation-basic" required :error="fieldError('basic_wage', t('hrPayroll.compensation.basicWageInvalid'))">
-          <UInput id="hr-compensation-basic" v-model="basicWage" inputmode="decimal" class="w-full" :disabled="!hydrated || isPending" />
-        </UFormField>
-        <UFormField :label="t('hrPayroll.compensation.housingAllowance')" name="hr-compensation-housing" :error="fieldError('housing_allowance', t('hrPayroll.compensation.amountInvalid'))">
-          <UInput id="hr-compensation-housing" v-model="housingAllowance" inputmode="decimal" class="w-full" :disabled="!hydrated || isPending" />
-        </UFormField>
-        <UFormField :label="t('hrPayroll.compensation.transportAllowance')" name="hr-compensation-transport" :error="fieldError('transport_allowance', t('hrPayroll.compensation.amountInvalid'))">
-          <UInput id="hr-compensation-transport" v-model="transportAllowance" inputmode="decimal" class="w-full" :disabled="!hydrated || isPending" />
-        </UFormField>
-        <UFormField :label="t('hrPayroll.compensation.otherAllowance')" name="hr-compensation-other" :error="fieldError('other_allowance', t('hrPayroll.compensation.amountInvalid'))">
-          <UInput id="hr-compensation-other" v-model="otherAllowance" inputmode="decimal" class="w-full" :disabled="!hydrated || isPending" />
-        </UFormField>
+        <SharedMoneyField
+          v-model="basicWage"
+          name="basic_wage"
+          :label="t('hrPayroll.compensation.basicWage')"
+          :unit="t('hrPayroll.currency')"
+          required
+          :error="moneyFieldError('basic_wage', t('hrPayroll.compensation.basicWageInvalid'))"
+          :submitted="attempted"
+          :disabled="!hydrated || isPending"
+        />
+        <SharedMoneyField
+          v-model="housingAllowance"
+          name="housing_allowance"
+          :label="t('hrPayroll.compensation.housingAllowance')"
+          :unit="t('hrPayroll.currency')"
+          :error="moneyFieldError('housing_allowance', t('hrPayroll.compensation.amountInvalid'))"
+          :submitted="attempted"
+          :disabled="!hydrated || isPending"
+        />
+        <SharedMoneyField
+          v-model="transportAllowance"
+          name="transport_allowance"
+          :label="t('hrPayroll.compensation.transportAllowance')"
+          :unit="t('hrPayroll.currency')"
+          :error="moneyFieldError('transport_allowance', t('hrPayroll.compensation.amountInvalid'))"
+          :submitted="attempted"
+          :disabled="!hydrated || isPending"
+        />
+        <SharedMoneyField
+          v-model="otherAllowance"
+          name="other_allowance"
+          :label="t('hrPayroll.compensation.otherAllowance')"
+          :unit="t('hrPayroll.currency')"
+          :error="moneyFieldError('other_allowance', t('hrPayroll.compensation.amountInvalid'))"
+          :submitted="attempted"
+          :disabled="!hydrated || isPending"
+        />
       </div>
     </SharedFormSection>
     <SharedFormSection panel :title="t('hrPayroll.compensation.bankSection')" :description="t('hrPayroll.compensation.bankHint')">
       <div class="liwan-auto-grid">
-        <UFormField :label="t('hrPayroll.compensation.iban')" name="hr-compensation-iban" :error="fieldError('iban', t('hrPayroll.compensation.ibanInvalid'))">
+        <UFormField :label="t('hrPayroll.compensation.iban')" name="hr-compensation-iban" data-field="iban" :error="fieldError('iban', t('hrPayroll.compensation.ibanInvalid'))">
           <UInput id="hr-compensation-iban" v-model="iban" dir="ltr" class="w-full" :placeholder="t('hrPayroll.compensation.ibanPlaceholder')" :disabled="!hydrated || isPending" />
         </UFormField>
-        <UFormField :label="t('hrPayroll.compensation.bank')" name="hr-compensation-bank" :error="fieldError('bank_id', t('errors.generic'))">
+        <UFormField :label="t('hrPayroll.compensation.bank')" name="hr-compensation-bank" data-field="bank_id" :error="fieldError('bank_id', t('errors.generic'))">
           <USelectMenu
             id="hr-compensation-bank" v-model:search-term="bankSearch" :model-value="bankId ?? undefined" class="w-full" value-key="value" ignore-filter :items="bankItems" :loading="banks.isFetching.value"
             :placeholder="t('hrPayroll.compensation.bankPlaceholder')" :search-input="{ placeholder: t('hrPayroll.compensation.bankSearch') }"
@@ -152,10 +217,10 @@ async function submit() {
     </SharedFormSection>
     <SharedFormSection panel :title="t('hrPayroll.compensation.gosiSection')">
       <div class="liwan-auto-grid">
-        <UFormField :label="t('hrPayroll.compensation.gosiNumber')" name="hr-compensation-gosi" :error="fieldError('gosi_number', t('errors.generic'))">
+        <UFormField :label="t('hrPayroll.compensation.gosiNumber')" name="hr-compensation-gosi" data-field="gosi_number" :error="fieldError('gosi_number', t('errors.generic'))">
           <UInput id="hr-compensation-gosi" v-model="gosiNumber" dir="ltr" class="w-full" :disabled="!hydrated || isPending" />
         </UFormField>
-        <UFormField :label="t('hrPayroll.compensation.gosiRegistrationDate')" name="hr-compensation-gosi-date" :error="fieldError('gosi_registration_date', t('errors.generic'))">
+        <UFormField :label="t('hrPayroll.compensation.gosiRegistrationDate')" name="hr-compensation-gosi-date" data-field="gosi_registration_date" :error="fieldError('gosi_registration_date', t('errors.generic'))">
           <SharedDateField id="hr-compensation-gosi-date" v-model="gosiRegistrationDate" :disabled="!hydrated || isPending" />
         </UFormField>
         <UFormField :label="t('hrPayroll.compensation.nationality')" name="hr-compensation-nationality" :help="t('hrPayroll.compensation.nationalityHint')">
