@@ -341,7 +341,8 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
     error.value = null
     items.value = applyEvent(items.value, { event: 'decided', data: { call_id: callId, decision } })
     try {
-      const { accepted: reached } = await post(`/api/ai/runs/${encodeURIComponent(runId.value)}/resume`, { call_id: callId, decision, data })
+      const { accepted: reached, aborted } = await post(`/api/ai/runs/${encodeURIComponent(runId.value)}/resume`, { call_id: callId, decision, data })
+      if (aborted) return true
       if (!reached) {
         // The server never recorded the decision: the card is answerable again; no automatic retry.
         items.value = applyEvent(items.value, { event: 'decided', data: { call_id: callId, decision: 'pending' } })
