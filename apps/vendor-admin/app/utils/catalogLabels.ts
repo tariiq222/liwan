@@ -17,3 +17,8 @@ export function catalogLabel(kind: 'module' | 'feature', value: string, t: (key:
 export function tierLabel(id: string, name: string | undefined, t: (key: string) => string, te: (key: string) => boolean): string {
   return te(`vendor.catalog.tiers.${id}`) ? t(`vendor.catalog.tiers.${id}`) : name || id
 }
+
+/** The badge of a tier that is not for sale: the always-included core reads as base, any other tier as not for sale yet. */
+export function notSellableLabel(id: string, t: (key: string) => string): string {
+  return t(id === 'core' ? 'vendor.catalog.app.base' : 'vendor.catalog.app.notForSale')
+}

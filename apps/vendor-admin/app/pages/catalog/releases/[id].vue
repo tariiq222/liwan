@@ -2,7 +2,7 @@
 import { formatBusinessDate } from '@/utils/vendorTime'
 import { elapsedSince, type Elapsed } from '@/utils/vendorHealth'
 import { lifecycleBadge, limitLabel } from '@/utils/vendorCommercial'
-import { catalogLabel, tierLabel } from '@/utils/catalogLabels'
+import { catalogLabel, notSellableLabel, tierLabel } from '@/utils/catalogLabels'
 import { catalogReturn, catalogTabOf } from '@/utils/vendorCatalog'
 import { catalogDiff, parseFeature } from '@/utils/catalogDiff'
 import { legacyDraft, sellableTiers } from '@/utils/vendorCatalogVersions'
@@ -112,7 +112,7 @@ const heroTone = computed(() => (version.value?.status === 'published' ? 'succes
             <span v-if="row.features.length" class="mt-1 flex flex-wrap gap-1.5"><UBadge v-for="text in row.features" :key="text" color="neutral" variant="subtle">{{ text }}</UBadge></span>
           </span>
           <UBadge v-if="row.sellable" color="success" variant="subtle" data-testid="catalog-sellable">{{ t('vendor.catalog.sellable') }}</UBadge>
-          <UBadge v-else color="neutral" variant="subtle">{{ t('vendor.catalog.app.base') }}</UBadge>
+          <UBadge v-else color="neutral" variant="subtle">{{ notSellableLabel(row.id, t) }}</UBadge>
         </div>
       </SharedRecordSection>
       <p v-else class="text-sm text-muted" data-testid="catalog-apps">{{ t('vendor.catalog.noApps') }}</p>

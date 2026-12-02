@@ -301,6 +301,7 @@
         "description": "Description",
         "details": "Application details",
         "base": "Base",
+        "notForSale": "Not for sale yet",
         "features": "Features",
         "featuresTitle": "Application features",
         "noFeatures": "No features are recorded for this application.",
@@ -849,10 +850,10 @@
     "bundles": {
       "seed": {
         "action": "Create default add-ons",
-        "hint": "Publishes one add-on per application of the latest applications release and adds them to the LiwanOS plan at placeholder prices you edit later.",
+        "hint": "Publishes one add-on for each application of the latest release that has a default price and adds them to the LiwanOS plan; you edit the prices later. Other applications are priced by creating their add-on from the application page.",
         "reason": "Create the default add-ons for the LiwanOS plan",
         "confirmTitle": "Creating the default add-ons also publishes a new plan",
-        "confirmEffect1": "Creates a simple add-on for every sellable application that has none yet.",
+        "confirmEffect1": "Creates a simple add-on for every sellable application that has a default price and no add-on yet. Applications without a default price are priced by creating their add-on from the application page.",
         "confirmEffect2": "Publishes a new revision of the LiwanOS plan that includes the new add-ons.",
         "confirmEffect3": "Replaces the plan's optional applications list with this revision's add-ons.",
         "confirm": "Create and publish",

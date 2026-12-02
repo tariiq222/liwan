@@ -3,7 +3,7 @@
   "descriptor_grammar": "limit:key | limit:key:<int> | boolean:key",
   "id": "platform_v5",
   "name": "liwan Platform",
-  "description": "Release 1 composition: tasks, chat, meetings, documents, operations, the AI assistant and the Saudi integrations join the always-included platform base; CRM, customer messages, HR and payroll, finance and projects are the applications sold. Appointments is installed in every tenant and locked by entitlement. Earlier catalog revisions remain unchanged.",
+  "description": "Release 1 composition: tasks, chat, meetings, documents, operations, the AI assistant and the Saudi integrations join the always-included platform base; CRM, customer messages, HR and payroll, finance, projects, appointments, sales, helpdesk and telephony are the applications sold. Earlier catalog revisions remain unchanged.",
   "industry": "none",
   "base_modules": [
     "liwan_core",
@@ -134,7 +134,7 @@
       "id": "appointments",
       "name": "Appointments",
       "description": "The Appointments application.",
-      "sellable": false,
+      "sellable": true,
       "modules": [
         "liwan_appointments"
       ],
@@ -146,7 +146,7 @@
       "id": "sales",
       "name": "Sales",
       "description": "The Sales application.",
-      "sellable": false,
+      "sellable": true,
       "modules": [
         "liwan_sales"
       ],
@@ -158,7 +158,7 @@
       "id": "helpdesk",
       "name": "Support Desk",
       "description": "The Support Desk application.",
-      "sellable": false,
+      "sellable": true,
       "modules": [
         "liwan_helpdesk"
       ],
@@ -174,7 +174,7 @@
       "id": "telephony",
       "name": "Telephony",
       "description": "The Telephony application.",
-      "sellable": false,
+      "sellable": true,
       "modules": [
         "liwan_telephony"
       ],
