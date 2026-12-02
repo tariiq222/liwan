@@ -172,7 +172,7 @@ const tabs = computed(() => {
                 <SharedPropertyRow :label="t('access.users.invitationExpiresAt')" :value="query.data.value.invitation.expires_at ? formatDateTime(query.data.value.invitation.expires_at) : null" />
               </dl>
               <div class="flex flex-wrap items-center gap-2">
-                <UButton v-if="canInvite('resend_invitation')" color="primary" variant="outline" icon="i-lucide-send" :disabled="!hydrated || mutating > 0 || editingLogin || confirmingCancel" :label="t('access.users.resendInvitation')" @click="resend" />
+                <UButton v-if="canInvite('resend_invitation')" color="neutral" variant="outline" icon="i-lucide-send" :disabled="!hydrated || mutating > 0 || editingLogin || confirmingCancel" :label="t('access.users.resendInvitation')" @click="resend" />
                 <UButton v-if="canInvite('edit_invitation')" color="neutral" variant="outline" icon="i-lucide-pencil" :disabled="!hydrated || mutating > 0 || editingLogin || confirmingCancel" :label="t('access.users.editInvitation')" @click="startEditingLogin" />
                 <UButton v-if="canInvite('cancel_invitation')" color="neutral" variant="outline" icon="i-lucide-x" :disabled="!hydrated || mutating > 0 || editingLogin || confirmingCancel" :label="t('access.users.cancelInvitation')" @click="confirmingCancel = true" />
               </div>

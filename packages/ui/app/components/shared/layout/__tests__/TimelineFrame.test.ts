@@ -49,8 +49,8 @@ describe('SharedTimelineFrame', () => {
     const html = await render({})
     expect(html).toMatch(/timeline-prev[\s\S]*?i-lucide-chevron-left/)
     expect(html).toMatch(/timeline-next[\s\S]*?i-lucide-chevron-right/)
-    expect(html.match(/rtl:-scale-x-100/g)).toHaveLength(2)
-    expect(html).not.toContain('rotate-180')
+    expect(html.match(/rtl:rotate-180/g)).toHaveLength(2)
+    expect(html).not.toContain('scale-x-')
   })
 
   it('emits prev, today and next', async () => {

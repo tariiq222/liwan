@@ -404,6 +404,18 @@ class UiPolicyTest(unittest.TestCase):
         changes = {"apps/web/stories/shared/Copy.vue": "<template><p /></template>"}
         self.assertIn("apps/web/stories/shared/Copy.vue: Storybook renders real components; no .vue files in stories", self.errors(changes))
 
+    def test_check_wires_all_six_global_ux_guards(self):
+        self.assertTrue(any("primary outline button" in e for e in self.errors({PAGE: '<UButton color="primary" variant="outline" />'})))
+        self.assertTrue(any("raw Tailwind radius" in e for e in self.errors({PAGE: '<div class="rounded-md" />'})))
+        self.assertTrue(any("scale-x mirroring" in e for e in self.errors({PAGE: '<UIcon name="i-lucide-chevron-left" class="rtl:-scale-x-100" />'})))
+        self.assertTrue(any("directional arrow/chevron" in e for e in self.errors({PAGE: '<UIcon name="i-lucide-chevron-left" class="size-4" />'})))
+        self.assertTrue(any('dir="ltr"' in e for e in self.errors({PAGE: '<UInput type="email" />'})))
+        self.assertTrue(any("routePrefixes" in e for e in self.errors({APP + "modules/demo/manifest.ts": "export default { id: 'demo' }"})))
+        self.assertTrue(any("retired Arabic term" in e for e in self.errors({
+            "apps/web/i18n/locales/ar/demo.json": '{"a": "خطتك"}',
+            "apps/web/i18n/locales/en/demo.json": '{"a": "Your plan"}',
+        })))
+
     def test_commented_out_context_does_not_count(self):
         story_source = (
             "import Example from '../../app/components/shared/Example.vue'\n"
@@ -712,6 +724,187 @@ class StaticGateTest(unittest.TestCase):
         for variant in ("outline", "ghost", "soft", "subtle", "link"):
             self.assertEqual(policy.button_rank_errors({
                 self.COMPONENTS + "x.vue": f'<UButton color="secondary" variant="{variant}">Go</UButton>'}), [])
+
+    def test_primary_outline_button_is_reported_in_any_order_and_neutral_or_solid_passes(self):
+        for markup in (
+            '<UButton color="primary" variant="outline">Go</UButton>',
+            '<UButton variant="outline" color="primary">Go</UButton>',
+            "<UButton color='primary' variant='outline' />",
+            '<u-button color="primary" variant="outline" />',
+            '<UButton :disabled="count > 0" @click="xs.map(x => x)" color="primary" variant="outline" />',
+            # Omitting color defaults to primary in Nuxt UI, so bare variant="outline" renders primary/outline.
+            '<UButton variant="outline">Go</UButton>',
+            '<u-button variant="outline" />',
+        ):
+            with self.subTest(rejected=markup):
+                self.assertTrue(policy.button_rank_errors({self.COMPONENTS + "x.vue": markup}))
+        self.assertTrue(policy.button_rank_errors({VENDOR + "components/X.vue": '<UButton color="primary" variant="outline" />'}))
+        self.assertTrue(policy.button_rank_errors({UI + "components/X.vue": '<UButton color="primary" variant="outline" />'}))
+        for markup in (
+            '<UButton color="primary">Save</UButton>',
+            '<UButton color="primary" variant="soft">Action</UButton>',
+            '<UButton color="neutral" variant="outline">Cancel</UButton>',
+            '<UButton color="error" variant="outline">Delete</UButton>',
+            '<UButton :color="tone" variant="outline">Dynamic</UButton>',
+            '<UButton v-bind="buttonProps" variant="outline">Bound</UButton>',
+            '<u-button-group color="primary" variant="outline" />',
+            '<!-- <UButton color="primary" variant="outline" /> -->',
+        ):
+            with self.subTest(allowed=markup):
+                self.assertEqual(policy.button_rank_errors({self.COMPONENTS + "x.vue": markup}), [])
+        self.assertEqual(policy.button_rank_errors({self.COMPONENTS + "__tests__/x.vue": '<UButton color="primary" variant="outline" />'}), [])
+
+    # --- global radius tokens --------------------------------------------------
+
+    def test_raw_tailwind_radius_is_reported_globally_and_design_tokens_pass(self):
+        for markup in (
+            '<div class="rounded-sm" />',
+            '<div class="rounded-md" />',
+            '<div class="rounded-lg" />',
+            '<div class="rounded-xl" />',
+            '<div class="rounded-2xl" />',
+            '<div class="rounded-3xl" />',
+            '<div class="rounded-[10px]" />',
+            '<div class="sm:rounded-lg" />',
+        ):
+            with self.subTest(rejected=markup):
+                self.assertTrue(policy.radius_errors({self.COMPONENTS + "x.vue": markup}))
+        for path in (VENDOR + "components/X.vue", UI + "components/X.vue", "packages/commercial-ui/app/components/X.vue"):
+            with self.subTest(root=path):
+                self.assertTrue(policy.radius_errors({path: '<div class="rounded-md" />'}))
+        for markup in (
+            '<div class="rounded-inner rounded-control rounded-card rounded-surface rounded-tile" />',
+            '<div class="rounded-full rounded-none rounded-t-card rounded-t-control" />',
+            '<div class="rounded-es-[5px] rounded-ee-[5px]" />',
+            '<!-- <div class="rounded-lg" /> -->',
+        ):
+            with self.subTest(allowed=markup):
+                self.assertEqual(policy.radius_errors({self.COMPONENTS + "x.vue": markup}), [])
+        self.assertEqual(policy.radius_errors({self.COMPONENTS + "__tests__/x.vue": '<div class="rounded-md" />'}), [])
+        self.assertEqual(policy.radius_errors({UI + "app.config.ts": "base: 'rounded-[2px]'"}), [])
+
+    # --- directional icons and scale-x ----------------------------------------
+
+    def test_scale_x_mirroring_and_unrotated_directional_icons_are_reported(self):
+        for markup in (
+            '<UIcon name="i-lucide-chevron-left" class="rtl:-scale-x-100" />',
+            '<UIcon name="i-lucide-chevron-right" class="ltr:-scale-x-100" />',
+            '<div class="scale-x-100" />',
+            '<div class="-scale-x-100" />',
+            '<div class="rtl:scale-x-[-1]" />',
+        ):
+            with self.subTest(scale_x=markup):
+                self.assertTrue(any("scale-x" in e for e in policy.directional_icon_errors({self.COMPONENTS + "x.vue": markup})))
+        for markup in (
+            '<UIcon name="i-lucide-chevron-left" class="size-4" />',
+            '<UIcon name="i-lucide-chevron-right" class="size-4" />',
+            '<UIcon name="i-lucide-arrow-left" class="size-4" />',
+            '<UIcon name="i-lucide-arrow-right" class="size-4" />',
+            '<UIcon :name="open ? \'i-lucide-chevron-down\' : \'i-lucide-chevron-left\'" class="size-4" />',
+            '<UIcon name="i-lucide-arrow-left" class="size-4 rotate-180" />',
+            '<u-icon name="i-lucide-arrow-right" class="size-4" />',
+        ):
+            with self.subTest(unrotated=markup):
+                self.assertTrue(any("directional" in e for e in policy.directional_icon_errors({self.COMPONENTS + "x.vue": markup})))
+        for markup in (
+            '<UIcon name="i-lucide-chevron-left" class="size-4 rtl:rotate-180" />',
+            '<UIcon name="i-lucide-chevron-right" class="size-4 ltr:rotate-180" />',
+            '<UIcon name="i-lucide-arrow-left" class="size-4 ltr:rotate-180" />',
+            # Bidirectional swap icons are 180-degree symmetric and must not require a no-op rotate-180.
+            '<UIcon name="i-lucide-arrow-right-left" class="size-4" />',
+            '<UIcon name="i-lucide-arrow-left-right" class="size-4" />',
+            '<UIcon :name="open ? \'i-lucide-chevron-down\' : \'i-lucide-chevron-left\'" :class="[\'size-4\', !open && \'ltr:rotate-180\']" />',
+            '<UIcon name="i-lucide-chevron-down" class="size-4" />',
+            '<UIcon name="i-lucide-arrow-up" class="size-4" />',
+            '<u-icon-button name="i-lucide-arrow-left" class="size-4" />',
+            '<!-- <UIcon name="i-lucide-arrow-left" class="rtl:-scale-x-100" /> -->',
+        ):
+            with self.subTest(allowed=markup):
+                self.assertEqual(policy.directional_icon_errors({self.COMPONENTS + "x.vue": markup}), [])
+        self.assertEqual(policy.directional_icon_errors({self.COMPONENTS + "__tests__/x.vue": '<UIcon name="i-lucide-arrow-left" class="rtl:-scale-x-100" />'}), [])
+
+    # --- LTR inputs ------------------------------------------------------------
+
+    def test_structured_ltr_uinput_requires_dir_ltr(self):
+        for input_type in ("email", "url", "tel", "number"):
+            with self.subTest(missing_dir=input_type):
+                self.assertTrue(policy.ltr_input_errors({self.COMPONENTS + "x.vue": f'<UInput type="{input_type}" v-model="v" />'}))
+                self.assertTrue(policy.ltr_input_errors({self.COMPONENTS + "x.vue": f"<UInput type='{input_type}' v-model='v' />"}))
+        for markup in (
+            '<UInput type="email" dir="rtl" />',
+            '<UInput type="url" dir="auto" />',
+            '<UInput :disabled="n > 0" type="number" />',
+            '<u-input type="tel" />',
+        ):
+            with self.subTest(rejected=markup):
+                self.assertTrue(policy.ltr_input_errors({self.COMPONENTS + "x.vue": markup}))
+        self.assertTrue(policy.ltr_input_errors({VENDOR + "components/X.vue": '<UInput type="number" />'}))
+        for markup in (
+            '<UInput type="email" dir="ltr" />',
+            "<UInput type='url' dir='ltr' />",
+            '<UInput type="tel" :dir="inputDir" />',
+            '<UInput dir="ltr" type="number" />',
+            '<UInput type="text" />',
+            '<UInput type="search" />',
+            '<UInput v-model="name" />',
+            '<u-input-menu type="email" />',
+            '<u-input-number type="number" />',
+            '<!-- <UInput type="email" /> -->',
+        ):
+            with self.subTest(allowed=markup):
+                self.assertEqual(policy.ltr_input_errors({self.COMPONENTS + "x.vue": markup}), [])
+        self.assertEqual(policy.ltr_input_errors({self.COMPONENTS + "__tests__/x.vue": '<UInput type="email" />'}), [])
+
+    # --- module manifests ------------------------------------------------------
+
+    def test_module_manifest_requires_route_prefixes(self):
+        manifest = APP + "modules/demo/manifest.ts"
+        self.assertTrue(policy.module_manifest_errors({manifest: "export default { id: 'demo', rail: [] }"}))
+        self.assertTrue(policy.module_manifest_errors({manifest: "// routePrefixes: ['/demo']\nexport default { id: 'demo' }"}))
+        self.assertTrue(policy.module_manifest_errors({manifest: "export default { id: 'demo' /* routePrefixes: [] */ }"}))
+        self.assertEqual(policy.module_manifest_errors({manifest: "export default { id: 'demo', routePrefixes: ['/demo'] }"}), [])
+        self.assertEqual(policy.module_manifest_errors({manifest: "export default { id: 'payments', routePrefixes: [] }"}), [])
+        # Non-manifest module files are ignored.
+        self.assertEqual(policy.module_manifest_errors({APP + "modules/demo/sidebar.ts": "export const s = []"}), [])
+
+    # --- Arabic UX glossary ----------------------------------------------------
+
+    def test_arabic_glossary_rejects_retired_terms_and_allows_approved_ones(self):
+        for term in ("أخفق الحفظ", "إخفاق الاتصال", "10 ميبيبايت", "2 جيبيبايت", "5 كيبيبايت",
+                     "5 MiB", "5MiB", "2 GiB", "2GiB", "10 KiB", "10KiB",
+                     "الطلب في الطابور", "فتح صندوق الوارد", "خطتك الحالية"):
+            with self.subTest(web_rejected=term):
+                errors = policy.arabic_glossary_errors({self.LOCALES + "ar/sample.json": json.dumps({"msg": term}, ensure_ascii=False)})
+                self.assertEqual(len(errors), 1)
+                self.assertIn("key msg", errors[0])
+        # Vendor admin and shared UI layer Arabic locales (nested and array values) are checked too.
+        for path in (
+            VENDOR_LOCALES + "ar/vendor.json",
+            "packages/ui/i18n/locales/ar/ui.json",
+            "packages/commercial-ui/i18n/locales/ar/commercial.json",
+        ):
+            with self.subTest(locale_root=path):
+                layer_errors = policy.arabic_glossary_errors({
+                    path: json.dumps({"a": {"list": ["رسائل في الطابور"]}}, ensure_ascii=False),
+                })
+                self.assertEqual(len(layer_errors), 1)
+                self.assertIn("a.list[0]", layer_errors[0])
+        # Approved terms, key names like mib/kib/gib, English catalogues and invalid JSON pass this gate.
+        self.assertEqual(policy.arabic_glossary_errors({
+            self.LOCALES + "ar/sample.json": json.dumps({
+                "fail": "تعذّر الحفظ",
+                "mib": "{value} ميجابايت",
+                "kib": "{value} كيلوبايت",
+                "gib": "جيجابايت",
+                "queued": "في قائمة الانتظار",
+                "waiting": "قيد الانتظار",
+                "inbox": "رسائل العملاء",
+                "messages": "الرسائل",
+                "plan": "باقتك الحالية",
+            }, ensure_ascii=False),
+            self.LOCALES + "en/sample.json": json.dumps({"size": "5 MiB"}),
+            self.LOCALES + "ar/broken.json": "{",
+        }), [])
 
     def test_retired_route_sheet_file_and_artifact_are_reported(self):
         self.assertTrue(policy.retired_artifact_errors({policy.RETIRED_FILES[0]: "<template><div /></template>"}))

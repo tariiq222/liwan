@@ -42,7 +42,7 @@ function retry() {
     </div>
     <p class="text-sm text-muted" data-testid="communication-message-hint">{{ t(`integrations.communications.message.hint.${stage}`) }}</p>
     <p v-if="message.error_code || message.error_message" class="flex min-w-0 flex-wrap items-baseline gap-2 text-sm text-default" data-testid="communication-message-error">
-      <code v-if="message.error_code" class="rounded-md bg-elevated px-1.5 py-0.5 text-xs" dir="ltr">{{ message.error_code }}</code>
+      <code v-if="message.error_code" class="rounded-inner bg-elevated px-1.5 py-0.5 text-xs" dir="ltr">{{ message.error_code }}</code>
       <bdi v-if="message.error_message" class="min-w-0 break-words">{{ message.error_message }}</bdi>
     </p>
     <SharedInlineConfirm

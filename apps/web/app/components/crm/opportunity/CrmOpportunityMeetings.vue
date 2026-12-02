@@ -55,7 +55,7 @@ defineExpose({ reset })
 <template>
   <SharedRecordSection variant="panel" :title="t('crm.opportunities.meetings.title')" data-testid="crm-meetings">
     <template v-if="canWrite && !adding" #actions>
-      <UButton size="xs" variant="outline" icon="i-lucide-plus" :label="t('crm.opportunities.meetings.add')" :disabled="!hydrated" data-testid="crm-meeting-add" @click="adding = true" />
+      <UButton size="xs" color="neutral" variant="outline" icon="i-lucide-plus" :label="t('crm.opportunities.meetings.add')" :disabled="!hydrated" data-testid="crm-meeting-add" @click="adding = true" />
     </template>
     <div class="grid gap-4">
       <UForm v-if="adding" novalidate :state="{}" class="liwan-form" data-testid="crm-meeting-form" @submit="submit">

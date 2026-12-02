@@ -159,7 +159,7 @@ function save() {
             name="until"
             :error="serverErrors.untilCount || serverErrors.untilDate || (visibleErrors.untilCount ? t(`meetingsUx.errors.${visibleErrors.untilCount}`) : '') || (visibleErrors.untilDate ? t(`meetingsUx.errors.${visibleErrors.untilDate}`) : undefined)"
           >
-            <UInput v-if="untilMode === 'count'" id="series-count" v-model="untilCount" type="number" min="1" max="60" class="w-full" :disabled="!hydrated || isPending" :aria-invalid="!!visibleErrors.untilCount" />
+            <UInput v-if="untilMode === 'count'" id="series-count" v-model="untilCount" type="number" dir="ltr" min="1" max="60" class="w-full" :disabled="!hydrated || isPending" :aria-invalid="!!visibleErrors.untilCount" />
             <SharedDateField v-else id="series-until-date" v-model="untilDateField" class="w-full" :disabled="!hydrated || isPending" :aria-invalid="!!visibleErrors.untilDate" />
           </UFormField>
           <SharedSubCard v-if="preview.length" tone="tinted" class="grid gap-2 text-sm">

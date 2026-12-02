@@ -190,7 +190,7 @@ async function copy(value: string) {
         <UAlert v-if="rotated" role="status" color="warning" variant="subtle" icon="i-lucide-key-round" :title="t('integrations.record.rotatedTitle', { name: integrationSecretLabel(rotated.name, t, te) })" :description="t('integrations.record.rotatedHint')" data-testid="integration-rotated">
           <template #actions>
             <div class="flex w-full min-w-0 flex-wrap items-center gap-2">
-              <code class="min-w-0 flex-1 break-all rounded-md bg-elevated px-2 py-1 text-sm" dir="ltr" data-testid="integration-rotated-value">{{ rotated.value }}</code>
+              <code class="min-w-0 flex-1 break-all rounded-inner bg-elevated px-2 py-1 text-sm" dir="ltr" data-testid="integration-rotated-value">{{ rotated.value }}</code>
               <UButton color="neutral" variant="outline" icon="i-lucide-copy" :disabled="!hydrated" :label="t('integrations.record.copy')" data-testid="integration-rotated-copy" @click="copy(rotated.value)" />
             </div>
           </template>

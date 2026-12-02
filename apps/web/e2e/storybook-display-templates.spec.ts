@@ -102,11 +102,11 @@ test.describe('Tasmim timeline template', () => {
       const [p, n] = [await boxOf(prev), await boxOf(next)]
       if (dir === 'rtl') expect(p.x).toBeGreaterThan(n.x)
       else expect(p.x).toBeLessThan(n.x)
-      const scaleOf = (button: typeof prev) => button.locator('[class*="-scale-x-100"]').evaluate(element => getComputedStyle(element).scale)
+      const rotateOf = (button: typeof prev) => button.locator('[class*="rotate-180"]').evaluate(element => getComputedStyle(element).rotate)
       for (const button of [prev, next]) {
-        const scale = await scaleOf(button)
-        if (dir === 'rtl') expect(scale.startsWith('-1')).toBe(true)
-        else expect(scale).toBe('none')
+        const rotate = await rotateOf(button)
+        if (dir === 'rtl') expect(rotate).toBe('180deg')
+        else expect(rotate).toBe('none')
       }
     })
   }

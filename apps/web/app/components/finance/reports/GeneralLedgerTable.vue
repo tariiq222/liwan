@@ -45,7 +45,7 @@ const lineFigures = (row: Extract<LedgerRow, { kind: 'line' }>) => [
     <SharedDataTable bare :rows="rows" :columns="columns" row-key="key" :empty-text="t('financeReports.empty')" :caption="t('financeReports.reports.generalLedger.title')">
       <template #name-cell="{ row }">
         <NuxtLink v-if="row.original.kind === 'account'" :to="accountTo(row.original.account.account.id)" class="inline-flex items-center gap-2 font-semibold text-highlighted hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" :data-testid="`finance-ledger-account-${row.original.account.account.id}`">
-          <UIcon :name="row.original.account.account.id === selectedId ? 'i-lucide-chevron-down' : 'i-lucide-chevron-left'" class="size-4 shrink-0 text-muted" aria-hidden="true" />
+          <UIcon :name="row.original.account.account.id === selectedId ? 'i-lucide-chevron-down' : 'i-lucide-chevron-left'" :class="['size-4 shrink-0 text-muted', row.original.account.account.id !== selectedId && 'ltr:rotate-180']" aria-hidden="true" />
           <bdi class="tabular-nums">{{ row.original.account.account.code }}</bdi>
           <span>{{ row.original.account.account.name }}</span>
         </NuxtLink>

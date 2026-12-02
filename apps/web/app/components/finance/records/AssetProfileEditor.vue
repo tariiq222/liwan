@@ -58,7 +58,7 @@ async function submit() {
         <USelect id="finance-record-asset-profile-time" v-model="draft.methodTime" class="w-full" :items="timeItems" :disabled="!hydrated" />
       </UFormField>
       <UFormField :label="t(draft.methodTime === 'year' ? 'financeRecords.assetProfiles.form.years' : 'financeRecords.assetProfiles.form.periods')" name="finance-record-asset-profile-number" required>
-        <UInput id="finance-record-asset-profile-number" v-model.number="draft.methodNumber" type="number" min="1" max="1200" step="1" class="w-full tabular-nums" :disabled="!hydrated" required />
+        <UInput id="finance-record-asset-profile-number" v-model.number="draft.methodNumber" type="number" dir="ltr" min="1" max="1200" step="1" class="w-full tabular-nums" :disabled="!hydrated" required />
       </UFormField>
       <UFormField :label="t('financeRecords.assetProfiles.form.methodPeriod')" name="finance-record-asset-profile-period" required>
         <USelect id="finance-record-asset-profile-period" v-model="draft.methodPeriod" class="w-full" :items="periodItems" :disabled="!hydrated" />

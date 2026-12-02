@@ -48,7 +48,7 @@ function submit() {
 }
 </script>
 <template>
-  <div v-if="stuck" class="space-y-3 rounded-md border border-default p-3" data-testid="stuck-refund">
+  <div v-if="stuck" class="space-y-3 rounded-control border border-default p-3" data-testid="stuck-refund">
     <p class="text-sm font-medium">{{ t('vendor.invoices.refund.stuck.title') }}</p>
     <p class="text-sm text-muted">{{ t('vendor.invoices.refund.stuck.hint') }}</p>
     <dl class="grid gap-2 text-sm sm:grid-cols-5" data-testid="stuck-refund-facts">
@@ -59,7 +59,7 @@ function submit() {
       <div><dt class="text-muted">{{ t('vendor.invoices.refund.stuck.paymentId') }}</dt><dd><bdi v-if="stuck.provider_payment_id" dir="ltr" class="select-all font-mono">{{ stuck.provider_payment_id }}</bdi><span v-else>{{ t('vendor.invoices.refund.stuck.noPaymentId') }}</span></dd></div>
     </dl>
 
-    <div v-if="conflict" class="space-y-2 rounded-md border border-warning p-3" role="group" :aria-label="t('vendor.invoices.refund.stuck.conflict.title')" data-testid="stuck-refund-conflict">
+    <div v-if="conflict" class="space-y-2 rounded-inner border border-warning p-3" role="group" :aria-label="t('vendor.invoices.refund.stuck.conflict.title')" data-testid="stuck-refund-conflict">
       <p class="flex items-center gap-2 text-sm font-medium"><UIcon name="i-lucide-triangle-alert" class="size-4 text-warning" />{{ t('vendor.invoices.refund.stuck.conflict.title') }}</p>
       <p class="text-sm text-muted">{{ t('vendor.invoices.refund.stuck.conflict.hint') }}</p>
       <dl class="grid gap-2 text-sm sm:grid-cols-3">
@@ -74,7 +74,7 @@ function submit() {
       </dl>
     </div>
 
-    <div v-if="checked" class="space-y-2 rounded-md border border-info p-3" role="status" data-testid="stuck-refund-check-result">
+    <div v-if="checked" class="space-y-2 rounded-inner border border-info p-3" role="status" data-testid="stuck-refund-check-result">
       <p class="text-sm font-medium">{{ t('vendor.invoices.refund.stuck.check.resultTitle') }}</p>
       <dl class="grid gap-2 text-sm sm:grid-cols-3">
         <div><dt class="text-muted">{{ t('vendor.invoices.refund.stuck.check.statusLabel') }}</dt><dd>{{ t(`vendor.invoices.refund.stuck.check.status.${checked.status}`) }}</dd></div>

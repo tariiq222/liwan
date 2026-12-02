@@ -124,7 +124,7 @@ function formatDate(date: string, zone = timezone.value) {
           <UInput id="maintenance-booking-zone" v-model="bookingTimezone" data-testid="maintenance-booking-zone" dir="ltr" :disabled="locked" />
         </UFormField>
         <UFormField :label="t('settings.maintenance.duration')" name="bookingDuration" required :error="durationError">
-          <UInput id="maintenance-booking-duration" v-model="bookingDuration" data-testid="maintenance-booking-duration" type="number" :min="1" :max="1440" :disabled="locked" />
+          <UInput id="maintenance-booking-duration" v-model="bookingDuration" data-testid="maintenance-booking-duration" type="number" dir="ltr" :min="1" :max="1440" :disabled="locked" />
         </UFormField>
       </template>
       <UAlert v-if="release" color="info" :title="t('settings.maintenance.deadline', { date: formatDate(release.deadlineAt), zone: timezone })" :description="release.policy" />
