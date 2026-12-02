@@ -34,3 +34,11 @@ describe.each(['AiConfirmCard', 'AiDraftCard'] as const)('%s', (name) => {
     expect(html).not.toContain('data-variant')
   })
 })
+
+describe('AiDraftCard busy and disabled state', () => {
+  it('disables draft actions and marks discard as loading when busy', async () => {
+    const html = await card('AiDraftCard', { state: 'pending', disabled: true, busy: true })
+    expect(html).toMatch(/disabled[^>]*loading="true"[^>]*data-testid="ai-draft-discard"/)
+    expect(html).toMatch(/disabled[^>]*data-testid="ai-draft-open"/)
+  })
+})

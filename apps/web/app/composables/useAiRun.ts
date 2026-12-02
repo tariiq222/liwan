@@ -1,4 +1,4 @@
-import { computed, getCurrentScope, onScopeDispose, ref, watch } from 'vue'
+import { computed, getCurrentScope, onScopeDispose, ref, toRaw, watch } from 'vue'
 import { AiEventSchema, AiRunDetailSchema, type AiConversationMode, type AiEvent, type AiRecordRef, type Me, type AiRunMode, type AiRunStatus, type AiRunStatusValue } from '@liwan/contracts'
 import { useAiStreamingRun } from './useAiConversation'
 import { EXPECTED_COMPANY_HEADER } from './useApi'
@@ -120,6 +120,7 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
   // spend ceiling. Null when nothing lifts it but a top-up, a signature or a key.
   const limitResetsAt = ref<string | null>(null)
   const error = ref<string | null>(null)
+  const failedPrompt = ref<string | null>(null)
   // The service or the feature is switched off (503 ai_unavailable, or the same code in a streamed error): the page shows a state, not an error.
   const unavailable = ref(false)
   // The run `load()` is reading now: the surface is opening it even before the answer names it.
@@ -129,7 +130,13 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
 
   // One controller owns every request of the open conversation; leaving the page or switching conversation cancels them.
   let lifecycle = new AbortController()
-  if (getCurrentScope()) onScopeDispose(() => lifecycle.abort())
+  let streamController: AbortController | null = null
+  let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null
+  if (getCurrentScope()) onScopeDispose(() => {
+    lifecycle.abort()
+    void activeReader?.cancel().catch(() => {})
+    activeReader = null
+  })
   let busy = false
   // The code of the last refusal `post` met, for a decision to name the one the user can act on.
   let refusedCode: string | undefined
@@ -189,8 +196,9 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
     limitResetsAt.value = value === null ? null : resetsAt
   }
 
-  async function refuse(response: Response) {
+  async function refuse(response: Response, signal?: AbortSignal) {
     const body = await response.json().catch(() => null)
+    if (signal?.aborted) return
     const code: string | undefined = body?.data?.code ?? body?.code
     refusedCode = code
     const details = body?.data?.details ?? body?.details
@@ -213,72 +221,113 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
     }
   }
 
-  async function consume(body: ReadableStream<Uint8Array>) {
+  async function consume(body: ReadableStream<Uint8Array>, signal: AbortSignal) {
+    if (signal.aborted) return
     status.value = 'streaming'
     const reader = body.getReader()
+    activeReader = reader
     const decoder = new TextDecoder()
     let buffer = ''
     let finished = false
-    for (;;) {
-      const { value, done } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      const parsed = parseSseChunk(buffer)
-      buffer = parsed.rest
-      for (const event of parsed.events) {
-        if (event.event === 'run') runId.value = event.data.run_id
-        else if (event.event === 'limit_reached') setLimit(event.data.limit)
-        // The event text is never shown: only the code picks one of the fixed messages.
-        else if (event.event === 'error' && event.data.code === 'ai_unavailable') markUnavailable()
-        else if (event.event === 'error') {
-          error.value = t(ERROR_MESSAGES[event.data.code] ?? 'errors.generic')
-          status.value = 'failed'
+    try {
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (signal.aborted) return
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const parsed = parseSseChunk(buffer)
+        buffer = parsed.rest
+        for (const event of parsed.events) {
+          if (signal.aborted) return
+          if (event.event === 'run') runId.value = event.data.run_id
+          else if (event.event === 'limit_reached') setLimit(event.data.limit)
+          // The event text is never shown: only the code picks one of the fixed messages.
+          else if (event.event === 'error' && event.data.code === 'ai_unavailable') markUnavailable()
+          else if (event.event === 'error') {
+            error.value = t(ERROR_MESSAGES[event.data.code] ?? 'errors.generic')
+            status.value = 'failed'
+          }
+          else if (event.event === 'done') {
+            finished = true
+            // The `done` that follows an unavailable error must not turn the unavailable state into a failure.
+            if (!unavailable.value) status.value = event.data.status === 'waiting_user' ? 'waiting_user' : event.data.status === 'waiting_tool' || event.data.status === 'running' ? 'streaming' : event.data.status
+          }
+          items.value = applyEvent(items.value, event)
         }
-        else if (event.event === 'done') {
-          finished = true
-          // The `done` that follows an unavailable error must not turn the unavailable state into a failure.
-          if (!unavailable.value) status.value = event.data.status === 'waiting_user' ? 'waiting_user' : event.data.status === 'waiting_tool' || event.data.status === 'running' ? 'streaming' : event.data.status
-        }
-        items.value = applyEvent(items.value, event)
       }
+      // A stream that closes without `done` never finishes the run: do not leave the UI streaming.
+      if (!signal.aborted && !finished && status.value === 'streaming') fail(t('errors.generic'))
+    } finally {
+      if (activeReader === reader) activeReader = null
     }
-    // A stream that closes without `done` never finishes the run: do not leave the UI streaming.
-    if (!finished && status.value === 'streaming') fail(t('errors.generic'))
   }
 
-  /** True when the server took the request (even if the stream broke later); false when it never got there. */
-  async function post(url: string, body: unknown): Promise<boolean> {
+  /** Reports whether the server accepted the request and whether the caller aborted it. */
+  async function post(url: string, body: unknown): Promise<{ accepted: boolean; aborted: boolean }> {
     busy = true
     refusedCode = undefined
-    const { signal } = lifecycle
+    const controller = new AbortController()
+    streamController = controller
+    const onLifecycleAbort = () => controller.abort()
+    lifecycle.signal.addEventListener('abort', onLifecycleAbort, { once: true })
+    const { signal } = controller
     let accepted = false
     try {
       const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...(loadedMe.value ? { [EXPECTED_COMPANY_HEADER]: String(loadedMe.value.company.id) } : {}) }, body: JSON.stringify(body), signal })
+      if (signal.aborted) return { accepted: true, aborted: true }
       if (!response.ok || !response.body) {
-        await refuse(response)
-        return false
+        await refuse(response, signal)
+        return { accepted: false, aborted: signal.aborted }
       }
       accepted = true
-      await consume(response.body)
-      return true
+      await consume(response.body, signal)
+      return { accepted: true, aborted: signal.aborted }
     } catch {
-      if (signal.aborted) return true
+      if (signal.aborted) return { accepted: true, aborted: true }
       fail(t('errors.generic'))
-      return accepted
+      return { accepted, aborted: false }
     } finally {
+      lifecycle.signal.removeEventListener('abort', onLifecycleAbort)
+      if (streamController === controller) streamController = null
       if (!signal.aborted) busy = false
     }
   }
 
+  /** Stops an in-flight response without discarding the open conversation or its history. */
+  function stop() {
+    if (!busy && status.value !== 'streaming') return
+    streamController?.abort()
+    streamController = null
+    void activeReader?.cancel().catch(() => {})
+    activeReader = null
+    busy = false
+    const last = items.value.at(-1)
+    if (last?.kind === 'assistant' && last.streaming) {
+      items.value = [...items.value.slice(0, -1), { ...last, streaming: false }]
+    }
+    status.value = 'idle'
+    clearPublishedStream()
+  }
+
   /** `setup` (opened from the AI settings, spec 2026-11-04 §6.5) or `help` (opened from the help entries, §6.13): a conversation with that free agent only. */
-  async function send(message: string, context?: { page: string; id?: number | null } | null, newMode?: AiConversationMode) {
-    if (busy) return
+  async function send(message: string, context?: { page: string; id?: number | null } | null, newMode?: AiConversationMode): Promise<boolean> {
+    if (busy) return false
     error.value = null
+    failedPrompt.value = null
     setLimit(null)
     // A new conversation takes the mode it is started with; a continued one keeps its own.
     if (!runId.value) mode.value = newMode ?? 'assistant'
-    items.value = [...items.value, { kind: 'user', text: message }]
-    await post('/api/ai/runs', { message, context: context ?? null, run_id: runId.value ?? undefined, ...(newMode ? { mode: newMode } : {}) })
+    const userItem: AiThreadItem = { kind: 'user', text: message }
+    items.value = [...items.value, userItem]
+    const { accepted, aborted } = await post('/api/ai/runs', { message, context: context ?? null, run_id: runId.value ?? undefined, ...(newMode ? { mode: newMode } : {}) })
+    if (aborted) return true
+    if (!accepted) {
+      // The server never took the prompt: drop the unsent bubble so retrying never duplicates it or traps an empty thread.
+      if (toRaw(items.value.at(-1)) === userItem) items.value = items.value.slice(0, -1)
+      if (status.value === 'failed') failedPrompt.value = message
+      return false
+    }
+    return status.value !== 'failed'
   }
 
   /**
@@ -292,7 +341,8 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
     error.value = null
     items.value = applyEvent(items.value, { event: 'decided', data: { call_id: callId, decision } })
     try {
-      const reached = await post(`/api/ai/runs/${encodeURIComponent(runId.value)}/resume`, { call_id: callId, decision, data })
+      const { accepted: reached, aborted } = await post(`/api/ai/runs/${encodeURIComponent(runId.value)}/resume`, { call_id: callId, decision, data })
+      if (aborted) return true
       if (!reached) {
         // The server never recorded the decision: the card is answerable again; no automatic retry.
         items.value = applyEvent(items.value, { event: 'decided', data: { call_id: callId, decision: 'pending' } })
@@ -327,7 +377,7 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
     loadingRunId.value = id
     try {
       const response = await fetch(`/api/ai/runs/${encodeURIComponent(id)}`, { signal })
-      if (!response.ok) return await refuse(response)
+      if (!response.ok) return await refuse(response, signal)
       const run = AiRunDetailSchema.parse(await response.json())
       if (signal.aborted || generation !== loadGeneration) return
       runId.value = run.run_id
@@ -351,6 +401,9 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
   function reset() {
     lifecycle.abort()
     lifecycle = new AbortController()
+    streamController = null
+    void activeReader?.cancel().catch(() => {})
+    activeReader = null
     busy = false
     deciding.clear()
     // An abandoned load is stale from here on: it must not clear the run a new conversation is opening.
@@ -362,8 +415,9 @@ export function useAiRun(options: { enabled?: () => boolean } = {}) {
     items.value = []
     setLimit(null)
     error.value = null
+    failedPrompt.value = null
     unavailable.value = false
   }
 
-  return { runId, mode, status, items, limit, limitResetsAt, error, unavailable, send, decide, load, reset }
+  return { runId, mode, status, items, limit, limitResetsAt, error, failedPrompt, unavailable, send, decide, load, stop, reset }
 }

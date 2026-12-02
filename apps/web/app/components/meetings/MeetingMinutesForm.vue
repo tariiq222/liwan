@@ -141,10 +141,14 @@ function readAgenda() {
           <span :id="`minutes-topic-resolutions-${topic.key}`" class="text-sm font-medium text-highlighted">{{ t('meetingMinutesForm.recommendations') }}</span>
           <SharedSubCard as="fieldset" :aria-labelledby="`minutes-topic-resolutions-${topic.key}`" class="grid gap-2">
             <legend class="sr-only">{{ t('meetingMinutesForm.recommendations') }}</legend>
-            <label v-for="item in availableRecommendations(index)" :key="item.id" class="flex min-w-0 items-start gap-2 text-sm">
-              <UCheckbox :model-value="topic.resolution_ids.includes(item.id)" :disabled="readonly || pending || !hydrated" :aria-label="item.name" @update:model-value="toggleRecommendation(index, item.id, Boolean($event))" />
-              <span class="min-w-0 break-words">{{ item.name }}</span>
-            </label>
+            <UCheckbox
+              v-for="item in availableRecommendations(index)"
+              :key="item.id"
+              :model-value="topic.resolution_ids.includes(item.id)"
+              :disabled="readonly || pending || !hydrated"
+              :label="item.name"
+              @update:model-value="toggleRecommendation(index, item.id, Boolean($event))"
+            />
             <p v-if="!availableRecommendations(index).length" class="text-sm text-muted">{{ t('meetingMinutesForm.noRecommendations') }}</p>
           </SharedSubCard>
           <p class="text-xs text-muted">{{ t('meetingMinutesForm.recommendationsHint') }}</p>

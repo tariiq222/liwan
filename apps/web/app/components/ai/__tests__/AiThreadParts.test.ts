@@ -2,6 +2,7 @@ import { resolve } from 'node:path'
 import * as Vue from 'vue'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_STUBS, fakeT, renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import * as aiMarkdown from '../../../utils/aiMarkdown'
 import * as aiMarkdownRender from '../../../utils/aiMarkdownRender'
 
@@ -12,10 +13,16 @@ const stubs = {
   AiAvatar: marker('i', 'data-avatar'),
   AiTypingDots: marker('b', 'data-typing'),
   UTextarea: Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => Vue.h('textarea', { rows: attrs.rows, 'data-testid': attrs['data-testid'] }) }),
+  UAlert: Vue.defineComponent({ inheritAttrs: false, setup: (_, { attrs, slots }) => () => Vue.h('div', { role: attrs.role, 'data-testid': attrs['data-testid'] }, [String(attrs.title ?? ''), slots.description?.()]) }),
 }
-const modules = { '@/utils/aiMarkdown': aiMarkdown, '@/utils/aiMarkdownRender': aiMarkdownRender }
-const messages = { 'ai.thread.you': 'أنت', 'ai.thread.assistant': 'المساعد', 'ai.thread.records': 'المصادر', 'ai.context.chip': 'من صفحة: {page}', 'ai.context.pages.project': 'مشروع' }
-const globals = { resolveComponent: () => DEFAULT_STUBS.NuxtLink!, useI18n: () => ({ t: fakeT(messages), te: (key: string) => key in messages }), useToast: () => ({ add: () => {} }) }
+const modules = { '@/utils/aiMarkdown': aiMarkdown, '@/utils/aiMarkdownRender': aiMarkdownRender, '@liwan/ui/app/utils/formatDate': { formatDate } }
+const messages = {
+  'ai.thread.you': 'أنت', 'ai.thread.assistant': 'المساعد', 'ai.thread.records': 'المصادر',
+  'ai.context.chip': 'من صفحة: {page}', 'ai.context.pages.project': 'مشروع',
+  'ai.limits.balanceEmpty': 'نفد الرصيد', 'ai.limits.renewsAt': 'يُستأنف العمل في {at}.',
+  'ai.composer.stop': 'إيقاف', 'ai.composer.send': 'إرسال', 'ai.composer.sending': 'جارٍ الإرسال…',
+}
+const globals = { resolveComponent: () => DEFAULT_STUBS.NuxtLink!, useI18n: () => ({ t: fakeT(messages), te: (key: string) => key in messages }), useAccess: () => ({ can: () => false }), useToast: () => ({ add: () => {} }) }
 const render = (name: string, props: Record<string, unknown>, slots = {}) => renderShared(file(name), props, slots, { stubs, modules, messages, globals })
 
 describe('AiMessage', () => {
@@ -73,9 +80,25 @@ describe('AiSuggestionChips', () => {
 })
 
 describe('AiComposer', () => {
-  it('has two rows on the page and one when compact', async () => {
-    expect(await render('AiComposer', { disabled: false, pending: false })).toContain('rows="2"')
+  it('has two rows on the page and one when compact, without rest-state shadows', async () => {
+    const full = await render('AiComposer', { disabled: false, pending: false })
+    expect(full).toContain('rows="2"')
+    expect(full).not.toContain('shadow-[')
     expect(await render('AiComposer', { disabled: false, pending: false, compact: true })).toContain('rows="1"')
+  })
+
+  it('shows the stop control while pending when stoppable', async () => {
+    const streaming = await render('AiComposer', { disabled: false, pending: true, stoppable: true })
+    expect(streaming).toContain('data-testid="ai-stop"')
+    expect(streaming).not.toContain('data-testid="ai-send"')
+  })
+})
+
+describe('AiLimitNotice', () => {
+  it('formats the renewal instant in Gregorian dd/MM/yyyy with Western digits', async () => {
+    const html = await render('AiLimitNotice', { limit: 'balance_empty', resetsAt: '2026-12-01T00:00:00Z' })
+    expect(html).toContain('01/12/2026')
+    expect(html).not.toMatch(/[٠-٩]/)
   })
 })
 

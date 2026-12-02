@@ -70,11 +70,12 @@ test.describe('Plan 6c: the composer and the message list', () => {
     await mockChat(page, mode)
     await open(page, '/chat/42')
     const thread = page.getByTestId('chat-thread')
-    await expect(thread.getByRole('alert')).toContainText('هذه المحادثة غير متاحة.', { timeout: 15_000 })
+    const errorAlert = thread.getByRole('alert').filter({ hasText: 'هذه المحادثة غير متاحة.' })
+    await expect(errorAlert).toBeVisible({ timeout: 15_000 })
     mode.messages = 200
     await thread.getByRole('button', { name: 'إعادة المحاولة' }).click()
     await expect(page.locator('[data-message-id]')).toHaveCount(1)
-    await expect(thread.getByRole('alert')).toHaveCount(0)
+    await expect(errorAlert).toHaveCount(0)
   })
 
   test('the composer fits a 390px phone', async ({ page }) => {

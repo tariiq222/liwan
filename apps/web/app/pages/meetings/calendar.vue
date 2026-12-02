@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { refDebounced } from '@vueuse/core'
 import FilterBar from '@liwan/ui/app/components/shared/data/FilterBar.vue'
 import MeetingProjectFilter from '@/components/meetings/MeetingProjectFilter.vue'
 import { useMeetings } from '@/composables/useMeetings'
@@ -40,6 +41,15 @@ const dateTo = computed(() => {
 const validStates = ['draft', 'confirmed', 'done', 'cancelled']
 const ALL_STATES = '__all__'
 const routeFilters = computed(() => parseMeetingListFilters(route.query))
+const search = ref(routeFilters.value.q)
+const debouncedSearch = refDebounced(search, 250)
+watch(() => routeFilters.value.q, value => {
+  if (value !== search.value) search.value = value
+})
+watch(debouncedSearch, value => {
+  const trimmed = value.trim()
+  if (trimmed !== routeFilters.value.q) patchFilters({ q: trimmed || undefined })
+})
 const selectedState = computed(() => validStates.includes(routeFilters.value.state) ? routeFilters.value.state : '')
 const projectId = computed(() => routeFilters.value.projectId)
 const projectName = ref('')
@@ -47,9 +57,13 @@ const stateOptions = computed(() => [
   { value: ALL_STATES, label: t('meetingsUi.allStates') },
   ...validStates.map(code => ({ value: code, label: t(`meetingsUi.state.${code}`) })),
 ])
-const activeFilterCount = computed(() => [routeFilters.value.q, routeFilters.value.organizerId, routeFilters.value.seriesId, selectedState.value, routeFilters.value.mine ? 'mine' : '', projectId.value].filter(Boolean).length)
+const activeFilterCount = computed(() => [search.value.trim(), routeFilters.value.organizerId, routeFilters.value.seriesId, selectedState.value, routeFilters.value.mine ? 'mine' : '', projectId.value].filter(Boolean).length)
 function patchFilters(patch: MeetingFilterPatch) {
   void router.replace({ query: patchMeetingListQuery(route.query, patch) })
+}
+function clearSearch() {
+  search.value = ''
+  patchFilters({ q: undefined })
 }
 function onStateChange(value: unknown) {
   patchFilters({ state: value === ALL_STATES ? undefined : String(value) })
@@ -70,6 +84,7 @@ function chipTitle(meeting: { name: string; start_datetime: string | null; state
   return [meeting.name, meeting.start_datetime ? localTime(meeting.start_datetime) : t('meetingsUx.timeUnavailable'), t(`meetingsUi.state.${meeting.state}`)].join(' · ')
 }
 function clearFilters() {
+  search.value = ''
   patchFilters({ q: undefined, organizer_id: undefined, series_id: undefined, state: undefined, mine: false, project_id: undefined })
 }
 const query = useMeetings(computed(() => ({
@@ -89,7 +104,13 @@ const weekStart = computed(() => (locale.value === 'ar' ? 0 : 1))
 
 const rawQueryDay = firstQuery(route.query.day)
 const queryDay = isCalendarDate(rawQueryDay) && rawQueryDay.startsWith(monthPrefix.value) ? rawQueryDay : null
-const selectedDay = ref<string | null>(queryDay ?? (localIsoDay(new Date()).startsWith(monthPrefix.value) ? localIsoDay(new Date()) : null))
+const todayKey = computed(() => hydrated.value ? localIsoDay(new Date()) : '')
+const selectedDay = ref<string | null>(queryDay ?? (todayKey.value && todayKey.value.startsWith(monthPrefix.value) ? todayKey.value : null))
+watch(hydrated, ready => {
+  if (ready && !selectedDay.value && !firstQuery(route.query.day) && todayKey.value.startsWith(monthPrefix.value)) {
+    selectedDay.value = todayKey.value
+  }
+})
 watch([year, month, selectedDay], ([nextYear, nextMonth, day]) => {
   const monthNumber = nextMonth + 1
   if (Number(route.query.year) === nextYear && Number(route.query.month) === monthNumber && (firstQuery(route.query.day) ?? null) === day) return
@@ -185,13 +206,12 @@ const cells = computed(() => {
   const first = new Date(year.value, month.value, 1)
   const offset = (first.getDay() - weekStart.value + 7) % 7
   const days = new Date(year.value, month.value + 1, 0).getDate()
-  const today = new Date()
-  const todayKey = localIsoDay(today)
+  const currentToday = todayKey.value
   const out: { key: string; day: number | null; today: boolean }[] = []
   for (let i = 0; i < offset; i++) out.push({ key: `p${i}`, day: null, today: false })
   for (let day = 1; day <= days; day++) {
     const key = `${year.value}-${String(month.value + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
-    out.push({ key, day, today: key === todayKey })
+    out.push({ key, day, today: Boolean(currentToday) && key === currentToday })
   }
   return out
 })
@@ -211,15 +231,15 @@ function goToday() {
 </script>
 
 <template>
-  <SharedTimelineFrame :title="t('nav.meetings')" :range-label="monthLabel" @prev="shift(-1)" @next="shift(1)" @today="goToday">
+  <SharedTimelineFrame :title="t('nav.meetingCalendar')" :range-label="monthLabel" @prev="shift(-1)" @next="shift(1)" @today="goToday">
     <template #actions><UButton v-if="can('meetings.create')" icon="i-lucide-plus" :to="createTo" :label="t('nav.newMeeting')" data-shortcut-create aria-keyshortcuts="c" :disabled="!hydrated" data-testid="meeting-calendar-new" /></template>
     <div class="grid min-w-0">
       <div class="border-b border-default px-(--liwan-card-pad-dense) py-3">
         <FilterBar embedded class="w-full" :active-count="activeFilterCount" :clear-label="t('meetingsUi.clear')" :disabled="!hydrated" @clear="clearFilters">
           <template #search>
-            <UInput :model-value="routeFilters.q" class="w-full" icon="i-lucide-search" :placeholder="t('meetingsFilters.searchMeetings')" :aria-label="t('meetingsFilters.searchMeetings')" :disabled="!hydrated" @update:model-value="patchFilters({ q: String($event) || undefined })">
-              <template v-if="routeFilters.q" #trailing>
-                <UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" :aria-label="t('meetingsFilters.clearSearch')" class="-me-1" @click="patchFilters({ q: undefined })" />
+            <UInput v-model="search" class="w-full" icon="i-lucide-search" :placeholder="t('meetingsFilters.searchMeetings')" :aria-label="t('meetingsFilters.searchMeetings')" :disabled="!hydrated">
+              <template v-if="search" #trailing>
+                <UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" :aria-label="t('meetingsFilters.clearSearch')" class="-me-1" @click="clearSearch" />
               </template>
             </UInput>
           </template>
@@ -246,7 +266,14 @@ function goToday() {
       <SharedPageState :loading="query.isLoading.value" :error="query.error.value" @retry="query.refetch">
         <div class="@container min-w-0">
           <div class="@xl:hidden">
-            <div v-if="!agenda.length" class="p-(--liwan-card-pad-dense)"><SharedEmptyState icon="i-lucide-calendar-days" :title="t('meetingsUi.empty')" /></div>
+            <div v-if="!agenda.length" class="p-(--liwan-card-pad-dense)">
+              <SharedEmptyState :icon="activeFilterCount ? 'i-lucide-filter-x' : 'i-lucide-calendar-days'" :title="t(activeFilterCount ? 'app.noResults' : 'meetingsUi.empty')">
+                <template v-if="activeFilterCount || can('meetings.create')" #action>
+                  <UButton v-if="activeFilterCount" color="neutral" variant="outline" :disabled="!hydrated" :label="t('meetingsUi.clear')" @click="clearFilters" />
+                  <UButton v-else-if="can('meetings.create')" icon="i-lucide-plus" :disabled="!hydrated" :to="createTo" :label="t('nav.newMeeting')" />
+                </template>
+              </SharedEmptyState>
+            </div>
             <ul v-else class="grid divide-y divide-default">
               <li v-for="meeting in agenda" :key="meeting.id">
                 <NuxtLink
@@ -276,7 +303,7 @@ function goToday() {
                   <div
                     v-for="cell in cells"
                     :key="cell.key"
-                    class="relative grid min-h-[calc(var(--liwan-row-h)*3)] content-start gap-1 border-e border-b border-default p-(--liwan-subcard-pad) last:border-e-0"
+                    class="relative grid min-h-[calc(var(--liwan-row-h)*3)] content-start gap-1 border-e border-b border-default p-(--liwan-subcard-pad) nth-[7n]:border-e-0"
                     :class="{ 'ring-2 ring-inset ring-primary': cell.key === selectedDay }"
                   >
                     <button
@@ -285,6 +312,7 @@ function goToday() {
                       class="absolute inset-0 hover:bg-(--liwan-row-hover) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
                       :disabled="!hydrated"
                       :aria-pressed="cell.key === selectedDay"
+                      :aria-current="cell.today ? 'date' : undefined"
                       :aria-label="t('meetingsUx.dayCardSelect', { date: localDate(cell.key) })"
                       @click="selectedDay = cell.key"
                     />
@@ -292,7 +320,6 @@ function goToday() {
                       v-if="cell.day"
                       class="pointer-events-none relative inline-flex size-6 items-center justify-center rounded-inner text-xs tabular-nums"
                       :class="cell.today ? 'bg-primary font-semibold text-inverted' : 'text-muted'"
-                      :aria-current="cell.today ? 'date' : undefined"
                       aria-hidden="true"
                     >{{ cell.day }}</span>
                     <NuxtLink

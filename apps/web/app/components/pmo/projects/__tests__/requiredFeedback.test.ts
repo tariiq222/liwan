@@ -38,9 +38,9 @@ async function load(file: string, locale = 'ar', props: Record<string, unknown> 
   const push = vi.fn()
   const bindings = {
     _defineComponent: Vue.defineComponent, computed: Vue.computed, ref: Vue.ref, watch: Vue.watch, nextTick: Vue.nextTick,
-    useHydrated: () => hydrated, useI18n: () => ({ t }), useToast: () => ({ add: vi.fn() }),
+    useHydrated: () => hydrated, useI18n: () => ({ t }), useAccess: () => ({ can: () => true }), useToast: () => ({ add: vi.fn() }),
     useRoute: () => ({ params: { id: '2' } }), useRouter: () => ({ push }),
-    useProjects: () => ({ data: projectList }), useProject: () => ({ data: projectData, isLoading: projectLoading, error: Vue.ref(null) }),
+    useProjects: () => ({ data: projectList, isLoading: Vue.ref(false) }), useProject: () => ({ data: projectData, isLoading: projectLoading, error: Vue.ref(null) }),
     useMilestones: () => ({ data: milestoneData, isLoading: Vue.ref(false), error: Vue.ref(null) }), useCreateTask: () => mutation, useUpdateTask: () => ({ mutateAsync: update }), useTransitionTask: () => ({ mutateAsync: update }),
     useCreateMilestone: () => mutation, useUpdateMilestone: () => ({ ...mutation, mutateAsync: update }),
     useCreateProjectUpdate: () => mutation, useCreateProjectStakeholder: () => mutation, useUpdateProjectStakeholder: () => ({ ...mutation, mutateAsync: update }),

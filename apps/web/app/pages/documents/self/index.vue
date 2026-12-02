@@ -29,10 +29,9 @@ function setPage(value: number) {
 }
 </script>
 <template>
-  <SharedListPage :title="t('documents.personal.label')">
+  <SharedListPage :title="t('documents.personal.label')" :description="t('documents.personal.description')">
     <SharedForbiddenState v-if="!allowed" />
     <template v-else>
-      <p class="text-sm text-muted">{{ t('documents.personal.description') }}</p>
       <SharedListCard>
         <SharedPageState :loading="employee.isLoading.value || (hasEmployee && query.isLoading.value)" :error="employee.error.value || (hasEmployee ? query.error.value : null)" @retry="employee.error.value ? employee.refetch() : query.refetch()">
           <SharedEmptyState icon="i-lucide-user-x" v-if="noEmployee" class="m-(--liwan-card-pad-dense)" :title="t('documents.personal.noEmployee')" :description="t('documents.personal.noEmployeeHelp')" />

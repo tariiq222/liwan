@@ -34,7 +34,7 @@ function loadSetup(path: string, props: Record<string, unknown>, deps: SetupDeps
   }).outputText
   const names = [
     'Vue', '_defineComponent', 'ref', 'computed', 'shallowRef', 'watch', 'nextTick',
-    'useI18n', 'useHydrated', 'ApiError', 'isDirtySnapshot', 'useProjects', 'useProject', 'useMilestones', 'validateMilestoneDates', 'validateTaskDates', 'buildTaskCreatePayload', 'validateTaskCreatePolicy', 'buildMilestonePatch', 'useCreateTask', 'useUpdateTask', 'useTransitionTask',
+    'useI18n', 'useHydrated', 'useAccess', 'ApiError', 'isDirtySnapshot', 'useProjects', 'useProject', 'useMilestones', 'validateMilestoneDates', 'validateTaskDates', 'buildTaskCreatePayload', 'validateTaskCreatePolicy', 'buildMilestonePatch', 'useCreateTask', 'useUpdateTask', 'useTransitionTask',
     'formatCalendarDate', 'fromCalendarDate', 'toCalendarDate', 'useCreateMilestone',
     'useUpdateMilestone', 'useCreateProjectUpdate', 'PROJECT_STATUSES', 'PROJECT_STATUS_LABEL_KEY',
     'toast', 'useToast', 'DescriptionEditor', 'moveId', 'stageMoveIndex',
@@ -49,9 +49,10 @@ function loadSetup(path: string, props: Record<string, unknown>, deps: SetupDeps
     nextTick,
     useI18n: () => ({ t: (key: string) => key, locale: ref('en') }),
     useHydrated: () => ref(true),
+    useAccess: () => ({ can: () => true }),
     ApiError: TestApiError,
     isDirtySnapshot,
-    useProjects: () => ({ data: ref([]) }),
+    useProjects: () => ({ data: ref([]), isLoading: ref(false) }),
     useProject: () => ({ data: ref(null), isLoading: ref(false), error: ref(null) }),
     useMilestones: () => ({ data: ref([]), isLoading: ref(false), error: ref(null) }),
     validateMilestoneDates,

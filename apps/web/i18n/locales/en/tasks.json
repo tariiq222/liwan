@@ -1,6 +1,7 @@
 {
   "tasks": {
     "title": "Project tasks",
+    "myProjectTasks": "My project tasks",
     "description": "Track the tasks available to you, their status, and deadlines in one place.",
     "table": "Table",
     "board": "Board",
@@ -143,6 +144,7 @@
         "withdrawn": "Completion request withdrawn"
       },
       "note": "Return note",
+      "noteRequired": "Enter a note explaining what needs to change before returning the task.",
       "contactManager": "Contact the project manager. If you requested this, you can withdraw it and request again after the reviewer is repaired.",
       "noReviewer": "No reviewer is assigned, so completion approval cannot be requested. Contact the project manager.",
       "reviewerIneligible": "The designated reviewer can no longer approve this task. Contact the project manager. If you requested completion approval, you can withdraw it and request again after the reviewer is repaired."
@@ -230,6 +232,9 @@
     },
     "nameRequired": "Enter a task name.",
     "projectRequired": "Select a project for this task.",
+    "createForbidden": "You do not have permission to create project tasks.",
+    "noProjectsTitle": "No projects available yet",
+    "noProjectsHint": "Project tasks belong to a project. Create a project first, then add its tasks.",
     "kpi": {
       "label": "Task summary",
       "total": "Total tasks",

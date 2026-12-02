@@ -55,7 +55,8 @@ test.describe('Plan 6c: the conversation info body', () => {
   test('muting sends one PATCH with the new value', async ({ page }) => {
     const patches = await mockChat(page)
     await open(page, '/chat/42/info')
-    await page.getByTestId('chat-info').getByRole('button', { name: 'مكتومة' }).click()
+    await page.getByTestId('chat-notifications-select').click()
+    await page.getByRole('option', { name: 'مكتومة', exact: true }).click()
     await expect.poll(() => patches).toEqual([{ muted: true }])
   })
 

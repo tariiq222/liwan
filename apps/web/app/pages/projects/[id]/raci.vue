@@ -157,7 +157,7 @@ const settled = computed(() => !tasks.isLoading.value && !stakeholders.isLoading
         @change="changeRole"
       />
       <template v-if="taskPages > 1 || stakeholderPages > 1" #footer>
-        <div class="grid w-full gap-(--liwan-gap-card) sm:grid-cols-2">
+        <div class="liwan-auto-grid w-full gap-(--liwan-gap-card)">
           <div role="group" :aria-label="t('projects.governance.raci.task')"><SharedPagination :page="taskPageNumber" :pages="taskPages" :disabled="loading || pending" @update:page="taskPage = $event - 1" /></div>
           <div role="group" :aria-label="t('projects.governance.raci.stakeholder')"><SharedPagination :page="stakeholderPageNumber" :pages="stakeholderPages" :disabled="loading || pending" @update:page="stakeholderPage = $event - 1" /></div>
         </div>

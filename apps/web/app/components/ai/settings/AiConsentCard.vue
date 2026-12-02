@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { AiSettings } from '@liwan/contracts'
+import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import { useRevokeAiConsent, useSignAiConsent } from '@/composables/ai/useAiSettings'
 import { saveErrorMessage } from '@/utils/formFeedback'
 
@@ -19,7 +20,7 @@ const accepted = ref(false)
 const consent = computed(() => props.settings.consent)
 const text = computed(() => (locale.value === 'ar' ? consent.value.text_ar : consent.value.text_en))
 const busy = computed(() => !hydrated.value || signing.isPending.value || revoking.isPending.value)
-const signedAt = computed(() => consent.value.signed ? new Date(consent.value.signed.signed_at).toLocaleDateString(locale.value) : '')
+const signedAt = computed(() => (consent.value.signed ? formatDate(consent.value.signed.signed_at) : ''))
 
 async function sign() {
   failure.value = ''
@@ -56,7 +57,7 @@ async function revoke() {
       <p v-if="consent.signed" class="text-sm text-muted" data-testid="ai-consent-signed">
         {{ t('ai.settings.consent.signedBy', { name: consent.signed.user.name, date: signedAt }) }}
       </p>
-      <div class="rounded-(--liwan-radius-card) border border-default bg-muted/40 p-4 text-sm leading-7 whitespace-pre-line" data-testid="ai-consent-text">{{ text }}</div>
+      <div class="rounded-card border border-default bg-muted/40 p-4 text-sm leading-7 whitespace-pre-line" data-testid="ai-consent-text">{{ text }}</div>
       <template v-if="!consent.signed">
         <UCheckbox v-model="accepted" :label="t('ai.settings.consent.accept')" :disabled="busy" />
         <SharedFormActions>

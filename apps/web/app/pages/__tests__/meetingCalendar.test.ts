@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
+import { refDebounced } from '@vueuse/core'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { calendarCoverage } from '../../utils/meetingWorkspace'
@@ -31,7 +32,7 @@ function calendar(items: CalendarMeeting[], routeQuery: Record<string, string> =
   const replace = vi.fn()
   const useMeetings = vi.fn((_params: unknown) => ({ data: ref({ items, total: items.length }), isLoading: ref(false), error: ref(null), refetch: vi.fn() }))
   const scope = {
-    computed, ref, watch,
+    computed, ref, refDebounced, watch,
     useRoute: () => route,
     useRouter: () => ({ replace, resolve: (to: unknown) => to }),
     useI18n: () => ({ t: (key: string) => key, locale: ref(localeCode) }),

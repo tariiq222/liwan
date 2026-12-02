@@ -682,4 +682,76 @@ describe('useAiRun', () => {
       expect(follower.items.value).toEqual([{ kind: 'user', text: 'سؤال' }])
     })
   })
+
+  describe('stop and failedPrompt recovery', () => {
+    it('aborts and cancels an in-flight stream cleanly, keeps partial history and prevents late chunks from corrupting the next send', async () => {
+      let aborted = false
+      let cancelled = false
+      const encoder = new TextEncoder()
+      let firstController!: ReadableStreamDefaultController<Uint8Array>
+      const firstBody = new ReadableStream<Uint8Array>({
+        start(current) { firstController = current },
+        cancel() { cancelled = true },
+      })
+      fetchMock.mockImplementationOnce((_url: string, init: RequestInit) => {
+        init.signal!.addEventListener('abort', () => { aborted = true })
+        return Promise.resolve(new Response(firstBody, { status: 200, headers: { 'content-type': 'text/event-stream' } }))
+      })
+      const ai = useAiRun()
+      const sending = ai.send('سؤال أول')
+      firstController.enqueue(encoder.encode('event: run\ndata: {"run_id":"r_stop"}\n\nevent: token\ndata: {"text":"بداية الجواب"}\n\n'))
+      await vi.waitFor(() => expect(ai.items.value.at(-1)).toMatchObject({ kind: 'assistant', text: 'بداية الجواب', streaming: true }))
+      ai.stop()
+      expect(aborted).toBe(true)
+      expect(cancelled).toBe(true)
+      expect(ai.status.value).toBe('idle')
+      expect(ai.error.value).toBeNull()
+      expect(ai.runId.value).toBe('r_stop')
+      expect(ai.items.value.at(-1)).toMatchObject({ kind: 'assistant', text: 'بداية الجواب', streaming: false })
+      await sending
+      const second = openStream()
+      fetchMock.mockResolvedValueOnce(second.response)
+      const followUp = ai.send('سؤال ثان')
+      second.send('answer', { text: 'متابعة', records: [] })
+      second.send('done', { status: 'done' })
+      second.end()
+      await followUp
+      expect(ai.status.value).toBe('done')
+      expect(ai.error.value).toBeNull()
+      expect(ai.items.value.at(-1)).toMatchObject({ kind: 'assistant', text: 'متابعة', streaming: false })
+    })
+
+    it('drops the unsent user bubble on a pre-accept failure so retrying never duplicates it or traps an empty thread', async () => {
+      fetchMock.mockRejectedValueOnce(new TypeError('offline'))
+      const ai = useAiRun()
+      expect(await ai.send('احفظ رسالتي')).toBe(false)
+      expect(ai.failedPrompt.value).toBe('احفظ رسالتي')
+      expect(ai.items.value).toEqual([])
+      fetchMock.mockResolvedValueOnce(streamResponse(sse(['run', { run_id: 'r_ok' }], ['answer', { text: 'تم', records: [] }], ['done', { status: 'done' }])))
+      expect(await ai.send('احفظ رسالتي')).toBe(true)
+      expect(ai.failedPrompt.value).toBeNull()
+      expect(ai.items.value).toEqual([
+        { kind: 'user', text: 'احفظ رسالتي' },
+        { kind: 'assistant', text: 'تم', records: [], streaming: false },
+      ])
+    })
+
+    it('does not set failedPrompt or drop user history on a mid-stream failure after partial assistant tokens', async () => {
+      fetchMock.mockResolvedValueOnce(streamResponse(sse(
+        ['run', { run_id: 'r_mid' }],
+        ['token', { text: 'جزء من الرد' }],
+        ['error', { code: 'provider_unavailable', message: 'upstream dropped' }],
+        ['done', { status: 'failed' }],
+      )))
+      const ai = useAiRun()
+      expect(await ai.send('سؤال مقبول')).toBe(false)
+      expect(ai.status.value).toBe('failed')
+      expect(ai.error.value).toBe('ai.errors.provider')
+      expect(ai.failedPrompt.value).toBeNull()
+      expect(ai.items.value).toEqual([
+        { kind: 'user', text: 'سؤال مقبول' },
+        { kind: 'assistant', text: 'جزء من الرد', records: [], streaming: true },
+      ])
+    })
+  })
 })

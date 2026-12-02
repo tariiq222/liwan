@@ -173,18 +173,18 @@ const menuItems = computed(() => task.value
       <div data-testid="task-detail-nav" class="flex flex-none items-center gap-1" role="group" :aria-label="t('tasks.detail.navigation')">
         <span v-if="siblings.position" data-testid="task-position" class="me-1 text-sm text-muted tabular-nums">{{ t('tasks.detail.position', { n: siblings.position, total: siblings.total }) }}</span>
         <UTooltip :text="t('tasks.detail.prev')">
-          <UButton color="neutral" variant="ghost" size="sm" square type="button" :aria-label="t('tasks.detail.prev')" :disabled="!hydrated || !siblings.prevId" @click="goTo(siblings.prevId)">
+          <UButton color="neutral" variant="ghost" size="sm" square type="button" class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11" :aria-label="t('tasks.detail.prev')" :disabled="!hydrated || !siblings.prevId" @click="goTo(siblings.prevId)">
             <UIcon name="i-lucide-chevron-right" class="size-4.5 ltr:rotate-180" aria-hidden="true" />
           </UButton>
         </UTooltip>
         <UTooltip :text="t('tasks.detail.next')">
-          <UButton color="neutral" variant="ghost" size="sm" square type="button" :aria-label="t('tasks.detail.next')" :disabled="!hydrated || !siblings.nextId" @click="goTo(siblings.nextId)">
+          <UButton color="neutral" variant="ghost" size="sm" square type="button" class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11" :aria-label="t('tasks.detail.next')" :disabled="!hydrated || !siblings.nextId" @click="goTo(siblings.nextId)">
             <UIcon name="i-lucide-chevron-left" class="size-4.5 ltr:rotate-180" aria-hidden="true" />
           </UButton>
         </UTooltip>
       </div>
       <UDropdownMenu :items="menuItems" :content="{ align: 'end' }">
-        <UButton data-testid="task-detail-menu" color="neutral" variant="ghost" size="sm" square type="button" icon="i-lucide-ellipsis" :disabled="!hydrated" :aria-label="t('tasks.detail.menu')" />
+        <UButton data-testid="task-detail-menu" color="neutral" variant="ghost" size="sm" square type="button" class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11" icon="i-lucide-ellipsis" :disabled="!hydrated" :aria-label="t('tasks.detail.menu')" />
       </UDropdownMenu>
     </template>
 

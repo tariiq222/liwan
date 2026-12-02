@@ -32,7 +32,7 @@ const rows = computed(() => (props.monitoring?.users.items ?? []).map(item => ({
 <template>
   <SharedRecordSection id="usage" variant="panel" class="liwan-settings-anchor" :title="t('ai.settings.usage.title')" :description="t('ai.settings.usage.hint', { month: usage.month })" data-testid="ai-settings-usage">
     <div class="grid gap-(--liwan-gap-card)">
-      <div class="grid gap-(--liwan-gap-card) sm:grid-cols-2">
+      <div class="liwan-auto-grid gap-(--liwan-gap-card)">
         <div v-for="meter in meters" :key="meter.id" class="grid gap-2" :data-testid="`ai-usage-${meter.id}`">
           <SharedMetricTile :label="meter.label" :value="n(meter.used)" value-dir="ltr" :hint="t('ai.settings.usage.ofLimit', { limit: limitText(meter.limit) })" />
           <SharedProgress v-if="meter.percent !== null" :value="meter.percent" :tone="tone(meter.percent)" :label="meter.label" />

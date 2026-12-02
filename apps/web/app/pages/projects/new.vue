@@ -20,7 +20,7 @@ const returnTo = computed(() => {
   const parent = copyId ? recordEntryOrigin(route.query.returnTo, `/projects/${copyId}`, sourcePaths.value) : undefined
   return parent ?? router.resolve(owningListBack(route.query, sourcePaths.value, route.hash)).fullPath
 })
-const { data: projects, isLoading, error: listError } = useProjectList(ref(false), { limit: 1 })
+const { data: projects, isLoading, error: listError, refetch } = useProjectList(ref(false), { limit: 1 })
 const canCreate = computed(() => projects.value?.can_create ?? false)
 // A refused list read means the same as a refused create policy: an in-page notice with the way back, not a bare 403.
 const forbidden = computed(() => errorStateKind(listError.value) === 'forbidden' || (!isLoading.value && !listError.value && !canCreate.value))
@@ -55,15 +55,16 @@ function onCopied(id: number) {
 
 <template>
   <SharedCreatePanel :title="t('projects.new')" :back-to="returnTo">
-    <SharedPageState empty-icon="i-lucide-lock"
+    <div v-if="forbidden" class="flex flex-col items-center gap-(--liwan-gap-card)">
+      <SharedForbiddenState class="w-full" :description="t('projects.createForbidden')" />
+      <UButton :to="returnTo" color="neutral" variant="outline">{{ t('projects.backToProjects') }}</UButton>
+    </div>
+    <SharedPageState
+      v-else
       :loading="isLoading"
-      :error="forbidden ? undefined : listError"
-      :empty="forbidden"
-      :empty-text="t('projects.createForbidden')"
+      :error="listError"
+      @retry="refetch()"
     >
-      <template #emptyAction>
-        <UButton to="/projects" color="neutral" variant="outline">{{ t('projects.backToProjects') }}</UButton>
-      </template>
       <ProjectCreateForm @created="onCreated" @copied="onCopied" @cancel="onCancel" />
     </SharedPageState>
     <p v-if="!hydrated" class="sr-only">{{ t('app.loading') }}</p>

@@ -28,7 +28,7 @@
     "allContexts": "All contexts",
     "noContext": "No linked context",
     "files": "Files",
-    "fileCount": "{count} files",
+    "fileCount": "{count} file | {count} files",
     "noFiles": "No files",
     "visibility": "Visibility",
     "restrictedDefault": "New documents are restricted by default",
@@ -54,6 +54,8 @@
     "archive": "Archive",
     "archived": "Archived",
     "active": "Active documents",
+    "activeShort": "Active",
+    "scopeLabel": "Document scope",
     "restore": "Restore",
     "lock": "Lock",
     "locked": "Locked",
@@ -79,7 +81,7 @@
       "expiry": "Expiry date"
     },
     "footer": {
-      "results": "Showing {shown} of {total} results"
+      "results": "Showing {shown} of 1 result | Showing {shown} of {total} results"
     },
     "visibilityOptions": {
       "company": "Company",

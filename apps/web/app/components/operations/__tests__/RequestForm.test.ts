@@ -24,16 +24,16 @@ function form(options: { hydrated?: boolean; disabled?: boolean; kind?: string; 
   let body: unknown
   let release!: () => void
   const props = Vue.reactive({ record: options.record, refresh: async () => options.refreshed, processes: [{ ...process, execution_kind: options.kind ?? 'approval' }], loading: false, processError: undefined, disabled: options.disabled ?? false, backTo: '/operations', save: async (value: unknown) => { calls++; body = value; if (options.saveError) throw options.saveError; await new Promise<void>(resolve => { release = resolve }); return { id: 8, name: 'طلب', description: 'وصف', process: { id: 3, name: 'إجراء' }, process_revision: 2, state: 'draft', revision: options.savedRevision ?? 0, cycle: 0, requester: { id: 2, user_id: 2, name: 'مقدم الطلب' }, created_at: '2026-10-14', execution_count: 0, target: null, steps: [], events: [], attachments: [], allowed_actions: { edit: true, submit: true, approve: false, reject: false, return: false, withdraw: false } } } })
-  const bindings = { exports: {}, _defineComponent: Vue.defineComponent, computed: Vue.computed, ref: Vue.ref, refDebounced, watch: Vue.watch, nextTick: Vue.nextTick, ...forms, useI18n: () => ({ t: (key: string) => key }), useHydrated: () => hydrated, useOperationTargets: () => ({ data: Vue.ref({ items: options.targetItems ?? [], total: options.targetItems?.length ?? 0 }), error: Vue.ref(options.targetError ?? null), isPending: Vue.ref(false) }) }
+  const bindings = { exports: {}, _defineComponent: Vue.defineComponent, computed: Vue.computed, ref: Vue.ref, refDebounced, watch: Vue.watch, nextTick: Vue.nextTick, ...forms, useI18n: () => ({ t: (key: string) => key }), useAccess: () => ({ can: () => true }), useHydrated: () => hydrated, useOperationTargets: () => ({ data: Vue.ref({ items: options.targetItems ?? [], total: options.targetItems?.length ?? 0 }), error: Vue.ref(options.targetError ?? null), isPending: Vue.ref(false) }) }
   const component = new Function(...Object.keys(bindings), js(script))(...Object.values(bindings))
   const state = scope.run(() => component.setup(props, { expose: () => {}, emit: () => {} }))
   async function html() {
     const app = Vue.createSSRApp(Vue.defineComponent({ setup: () => ({ ...props, ...state }), render }))
     const passthrough = Vue.defineComponent({ setup: (_, { attrs, slots }) => () => Vue.h('div', attrs, slots.default?.()) })
-    for (const name of ['SharedUnsavedChanges', 'SharedFormSection', 'UFormField', 'SharedInlineConfirm']) app.component(name, passthrough)
-    for (const name of ['UInput', 'UTextarea', 'USelect']) app.component(name, Vue.defineComponent({ setup: (_, { attrs }) => () => Vue.h('input', attrs) }))
+    for (const name of ['SharedUnsavedChanges', 'SharedFormSection', 'SharedFormActions', 'UFormField', 'SharedInlineConfirm']) app.component(name, passthrough)
+    for (const name of ['UInput', 'UTextarea', 'USelect', 'USelectMenu']) app.component(name, Vue.defineComponent({ setup: (_, { attrs }) => () => Vue.h('input', attrs) }))
     app.component('UButton', Vue.defineComponent({ setup: (_, { attrs }) => () => Vue.h('button', attrs, String(attrs.label)) }))
-    app.component('UAlert', Vue.defineComponent({ setup: (_, { attrs }) => () => Vue.h('div', { role: 'alert' }, String(attrs.title)) }))
+    app.component('UAlert', Vue.defineComponent({ setup: (_, { attrs, slots }) => () => Vue.h('div', { role: 'alert' }, [String(attrs.title), slots.actions?.()]) }))
     return renderToString(app)
   }
   return { state, hydrated, props, html, get calls() { return calls }, get body() { return body }, release: () => release(), stop: () => scope.stop() }
@@ -115,25 +115,42 @@ describe('operation request form', () => {
     expect(f.body).toEqual({ name: 'Server changed', description: 'Latest description', revision: 9 })
     f.stop()
   })
-  it('clears target selection while a searchable target query settles', async () => {
+  it('keeps the selected target while searching in the single USelectMenu and clears it when switching procedures', async () => {
     vi.useFakeTimers()
     const f = form({ kind: 'pmo_completion', targetItems: [{ id: 5, name: 'Older item', href: '/tasks/5' }] })
     try {
       f.state.name.value = 'Request'; f.state.processId.value = 3; f.state.targetId.value = 5
       f.state.targetSearch.value = 'Older item'
-      expect(f.state.targetId.value).toBeUndefined()
-      expect(f.state.blocked.value).toBe(true)
+      expect(f.state.targetId.value).toBe(5)
       expect(f.state.processDisabled.value).toBe(false)
       await vi.advanceTimersByTimeAsync(300)
       expect(f.state.targetQuery.value).toBe('Older item')
-      expect(f.state.blocked.value).toBe(false)
-      await f.state.submit()
-      expect(f.calls).toBe(0)
-      f.state.targetId.value = 5
       const pending = f.state.submit()
       expect(f.body).toMatchObject({ target_id: 5 })
       f.release(); await pending
+      f.props.processes.push({ ...process, id: 4, execution_kind: 'pmo_completion' })
+      f.state.processId.value = 4
+      expect(f.state.targetId.value).toBeUndefined()
     } finally { f.stop(); vi.useRealTimers() }
+  })
+  it('disables submit buttons and links to process settings when no published procedures exist', async () => {
+    const f = form()
+    f.props.processes = []
+    const markup = await f.html()
+    expect(markup).toContain('operations.noPublishedProcesses')
+    expect(markup).toContain('/settings/apps/operations/processes')
+    expect(markup).toMatch(/<button[^>]*type="submit"[^>]*disabled/)
+    f.stop()
+  })
+  it('tracks the clicked action separately so only the pressed button reports loading', async () => {
+    const f = form()
+    f.state.name.value = 'طلب'; f.state.processId.value = 3
+    const pending = f.state.submitAndSend()
+    expect(f.state.pending.value).toBe(true)
+    expect(f.state.submittingAction.value).toBe('submit')
+    f.release(); await pending
+    expect(f.state.submittingAction.value).toBeNull()
+    f.stop()
   })
   it('uses the returned revision after saving a request', async () => {
     const f = form({ record: { id: 8, name: 'Original', description: '', revision: 4, process: { id: 3, name: 'Procedure' } }, savedRevision: 5 })

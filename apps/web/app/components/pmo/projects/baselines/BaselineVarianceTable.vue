@@ -28,7 +28,7 @@ const tag = (row: BaselineTaskVariance) => row.status === 'removed' ? t('project
     <template #baseline-cell="{ row }"><span dir="ltr" class="tabular-nums">{{ range(row.original.baseline_start, row.original.baseline_end) }}</span></template>
     <template #current-cell="{ row }"><span dir="ltr" class="tabular-nums">{{ row.original.status === 'removed' ? '—' : range(row.original.current_start, row.original.current_end) }}</span></template>
     <template #variance-cell="{ row }">
-      <SharedStatusBadge v-if="varianceLabel(row.original.end_variance_days)" :tone="varianceTone(row.original.end_variance_days)" :label="t('projects.baselines.variance.days', { days: varianceLabel(row.original.end_variance_days) })" />
+      <SharedStatusBadge v-if="varianceLabel(row.original.end_variance_days)" :tone="varianceTone(row.original.end_variance_days)" :label="t('projects.baselines.variance.days', { days: varianceLabel(row.original.end_variance_days) }, Math.abs(row.original.end_variance_days ?? 0))" />
       <span v-else class="text-muted">—</span>
     </template>
     <template #mobile-row="{ row: item }">
@@ -36,7 +36,7 @@ const tag = (row: BaselineTaskVariance) => row.status === 'removed' ? t('project
         <div class="flex items-start justify-between gap-3">
           <NuxtLink v-if="taskTo(item)" :to="taskTo(item)" class="block font-semibold text-highlighted hover:underline">{{ item.name }}<span v-if="tag(item)" class="font-normal text-muted"> · {{ tag(item) }}</span></NuxtLink>
           <span v-else class="font-semibold text-muted">{{ item.name }} · {{ tag(item) }}</span>
-          <SharedStatusBadge v-if="varianceLabel(item.end_variance_days)" :tone="varianceTone(item.end_variance_days)" :label="t('projects.baselines.variance.days', { days: varianceLabel(item.end_variance_days) })" />
+          <SharedStatusBadge v-if="varianceLabel(item.end_variance_days)" :tone="varianceTone(item.end_variance_days)" :label="t('projects.baselines.variance.days', { days: varianceLabel(item.end_variance_days) }, Math.abs(item.end_variance_days ?? 0))" />
         </div>
         <dl class="grid grid-cols-2 gap-x-3 text-sm">
           <div><dt class="text-xs text-muted">{{ t('projects.baselines.fields.baselineDates') }}</dt><dd dir="ltr" class="tabular-nums">{{ range(item.baseline_start, item.baseline_end) }}</dd></div>

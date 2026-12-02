@@ -33,12 +33,15 @@ const config = useRuntimeConfig()
 const { activeModule } = useShellModel()
 // Home looks across every module; settings, the account and an unknown page have nothing of the kind to show.
 const nowScope = computed(() => (activeModule.value === 'home' ? 'all' : activeModule.value === 'settings' ? null : activeModule.value))
-const { rows, pending, failed } = useAttention(nowScope, { limit: NOW_ROWS })
+const { rows, pending, failed, refetch: refetchAttention } = useAttention(nowScope, { limit: NOW_ROWS })
 const sheet = useAssistantSheet()
 // The run and the shared conversation both fetch only while this surface may: a closed sheet stays silent.
 function canFetch() { return sheet.shown.value && !disabled.value }
-const { runId, status, items, limit, limitResetsAt, error, unavailable, send, decide, load, reset } = useAiRun({ enabled: canFetch })
+const { runId, status, items, limit, limitResetsAt, error, failedPrompt, unavailable, send, decide, load, stop, reset } = useAiRun({ enabled: canFetch })
 const { hidden, toggle: toggleSection } = useAiNowSection()
+const composerText = ref('')
+const decidingDraftId = ref<string | null>(null)
+const atBottom = ref(true)
 
 const disabled = computed(() => !config.public.aiEnabled || unavailable.value)
 const streaming = computed(() => status.value === 'streaming')
@@ -63,7 +66,20 @@ watch(sheet.shown, (now) => { if (now) unavailable.value = false })
 const { startNew } = followSharedConversation({ runId, streaming, load, reset }, canFetch)
 
 async function onSend(text: string) {
-  await send(text, context.value)
+  const ok = await send(text, context.value)
+  if (!ok && failedPrompt.value === text && !composerText.value.trim()) composerText.value = text
+}
+
+async function retryLastPrompt() {
+  const prompt = failedPrompt.value
+  if (!prompt) return
+  if (composerText.value.trim() === prompt) composerText.value = ''
+  await onSend(prompt)
+}
+
+async function discardDraft(callId: string) {
+  decidingDraftId.value = callId
+  try { await decide(callId, 'rejected') } finally { decidingDraftId.value = null }
 }
 
 // The draft hand-off is the page's own; a project already created for this draft is finished on the full page.
@@ -75,13 +91,28 @@ function openDraft(item: { callId: string; tool: string; payload: Record<string,
 // Stay at the bottom while the reader is there, and always after their own message or a reopened run.
 const NEAR_BOTTOM_PX = 120
 const scroller = ref<HTMLElement | null>(null)
+function onThreadScroll() {
+  const el = scroller.value
+  if (!el) return
+  atBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX
+}
+function jumpToLatest() {
+  if (!scroller.value) return
+  scroller.value.scrollTop = scroller.value.scrollHeight
+  atBottom.value = true
+}
 watch(items, async (now, before) => {
   const el = scroller.value
   if (!el) return
-  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX
-  const follow = atBottom || before.length === 0 || now.at(-1)?.kind === 'user'
+  const near = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX
+  const follow = near || before.length === 0 || now.at(-1)?.kind === 'user'
   await nextTick()
-  if (follow) el.scrollTop = el.scrollHeight
+  if (follow) {
+    el.scrollTop = el.scrollHeight
+    atBottom.value = true
+  } else {
+    onThreadScroll()
+  }
 })
 </script>
 
@@ -97,7 +128,11 @@ watch(items, async (now, before) => {
           </div>
           <template v-if="!hidden">
             <USkeleton v-if="pending" class="h-9 w-full rounded-control" data-testid="ai-sheet-now-skeleton" />
-            <template v-else-if="!failed">
+            <div v-else-if="failed" class="flex items-center justify-between gap-2 text-sm text-muted" data-testid="ai-sheet-now-error">
+              <span>{{ t('ai.sheet.now.failed') }}</span>
+              <UButton type="button" color="neutral" variant="outline" size="xs" :disabled="!hydrated" :label="t('ai.sheet.now.retry')" data-testid="ai-sheet-now-retry" @click="refetchAttention?.()" />
+            </div>
+            <template v-else>
               <ul v-if="rows.length" class="flex flex-col gap-1">
                 <li v-for="row in rows" :key="row.id">
                   <NuxtLink :to="row.to" class="liwan-touch-target flex items-start gap-2 rounded-control px-1 py-1 text-sm text-highlighted hover:bg-elevated focus-visible:ring-2 focus-visible:ring-primary" data-testid="ai-sheet-now-row">
@@ -123,51 +158,58 @@ watch(items, async (now, before) => {
         </div>
       </section>
 
-      <div class="flex shrink-0 items-center gap-3 px-3 pt-3">
+      <div class="flex shrink-0 items-center gap-(--liwan-gap-card) px-3 pt-3">
         <h3 class="text-xs font-semibold text-muted">{{ t('ai.sheet.conversation') }}</h3>
         <span class="h-px flex-1 bg-accented" aria-hidden="true" />
         <UButton :to="helpTo" color="neutral" variant="link" size="xs" class="liwan-touch-target" :label="t(context ? 'ai.help.askPage' : 'ai.help.open')" data-testid="ai-sheet-help" />
         <UButton v-if="conversation" type="button" color="neutral" variant="link" size="xs" class="liwan-touch-target" :label="t('ai.history.new')" data-testid="ai-sheet-new" @click="startNew" />
       </div>
 
-      <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto">
-        <div v-if="limit || error" class="flex flex-col gap-3 px-3 pt-3">
-          <AiLimitNotice v-if="limit" :limit="limit" :resets-at="limitResetsAt" />
-          <UAlert v-if="error" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" />
-        </div>
-        <div v-if="!conversation" class="flex flex-col gap-4 px-3 py-4" data-testid="ai-sheet-empty">
-          <div class="flex flex-col items-center gap-2 text-center">
-            <AiAvatar />
-            <p class="text-sm text-muted">{{ t('ai.prompt') }}</p>
+      <div class="relative flex min-h-0 flex-1 flex-col">
+        <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto" @scroll="onThreadScroll">
+          <div v-if="!conversation" class="flex flex-col gap-4 px-3 py-4" data-testid="ai-sheet-empty">
+            <div class="flex flex-col items-center gap-2 text-center">
+              <AiAvatar />
+              <p class="text-sm text-muted">{{ t('ai.prompt') }}</p>
+              <p class="flex items-center justify-center gap-2 text-xs text-muted">
+                <UIcon name="i-lucide-shield-check" aria-hidden="true" class="size-4 shrink-0" />
+                <span>{{ t('ai.note') }}</span>
+              </p>
+            </div>
+            <AiSuggestionChips :items="starters" :label="t('ai.starters.label')" :disabled="composerDisabled" @pick="onSend" />
           </div>
-          <AiSuggestionChips :items="starters" :label="t('ai.starters.label')" :disabled="composerDisabled" @pick="onSend" />
+          <div v-else class="flex flex-col gap-4 px-3 py-4" role="log" aria-live="polite">
+            <template v-for="(item, index) in items" :key="index">
+              <AiMessage v-if="item.kind === 'user'" role="user" compact :text="item.text" />
+              <AiMessage v-else-if="item.kind === 'assistant'" role="assistant" compact :text="item.text" :streaming="item.streaming">
+                <template #footer>
+                  <div v-if="item.records.length || (item.text && !item.streaming)" class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <AiRecordCards v-if="item.records.length" :records="item.records" />
+                    <AiCopyButton v-if="item.text && !item.streaming" :text="item.text" />
+                  </div>
+                </template>
+              </AiMessage>
+              <AiHandoffLine v-else-if="item.kind === 'agent'" :name="locale === 'en' ? item.nameEn : item.nameAr" />
+              <AiToolTrace v-else-if="item.kind === 'tool'" :summary="summary(item)" :state="item.state" :disabled="!hydrated || streaming" @retry="decide(item.callId, 'approved')" />
+              <AiConfirmCard v-else-if="item.kind === 'confirm'" :summary="summary(item)" :state="item.state" :latest="index === latestPending" :disabled="!hydrated || streaming || item.busy" :busy="item.busy" :note="item.busy ? t('ai.confirm.executing') : undefined" @approve="decide(item.callId, 'approved')" @reject="decide(item.callId, 'rejected')" />
+              <AiDraftCard v-else :summary="summary(item)" :state="item.state" :latest="index === latestPending" :disabled="!hydrated || streaming || decidingDraftId === item.callId" :busy="decidingDraftId === item.callId" @open="openDraft(item)" @discard="discardDraft(item.callId)" />
+            </template>
+          </div>
         </div>
-        <div v-else class="flex flex-col gap-4 px-3 py-4" role="log" aria-live="polite">
-          <template v-for="(item, index) in items" :key="index">
-            <AiMessage v-if="item.kind === 'user'" role="user" compact :text="item.text" />
-            <AiMessage v-else-if="item.kind === 'assistant'" role="assistant" compact :text="item.text" :streaming="item.streaming">
-              <template #footer>
-                <div v-if="item.records.length || (item.text && !item.streaming)" class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <AiRecordCards v-if="item.records.length" :records="item.records" />
-                  <AiCopyButton v-if="item.text && !item.streaming" :text="item.text" />
-                </div>
-              </template>
-            </AiMessage>
-            <AiHandoffLine v-else-if="item.kind === 'agent'" :name="locale === 'en' ? item.nameEn : item.nameAr" />
-            <AiToolTrace v-else-if="item.kind === 'tool'" :summary="summary(item)" :state="item.state" :disabled="!hydrated || streaming" @retry="decide(item.callId, 'approved')" />
-            <AiConfirmCard v-else-if="item.kind === 'confirm'" :summary="summary(item)" :state="item.state" :latest="index === latestPending" :disabled="!hydrated || streaming || item.busy" :busy="item.busy" :note="item.busy ? t('ai.confirm.executing') : undefined" @approve="decide(item.callId, 'approved')" @reject="decide(item.callId, 'rejected')" />
-            <AiDraftCard v-else :summary="summary(item)" :state="item.state" :latest="index === latestPending" @open="openDraft(item)" @discard="decide(item.callId, 'rejected')" />
-          </template>
+        <div v-if="conversation && !atBottom" class="pointer-events-none absolute inset-x-0 bottom-2 z-10 flex justify-center px-3">
+          <UButton type="button" size="xs" color="neutral" variant="solid" class="pointer-events-auto shadow-md" icon="i-lucide-arrow-down" :disabled="!hydrated" data-testid="ai-sheet-jump-latest" :label="t('ai.thread.jumpLatest')" @click="jumpToLatest" />
         </div>
       </div>
 
       <div class="flex shrink-0 flex-col gap-2 bg-default p-3">
+        <AiLimitNotice v-if="limit" :limit="limit" :resets-at="limitResetsAt" />
+        <UAlert v-if="error" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error">
+          <template v-if="failedPrompt" #actions>
+            <UButton type="button" color="neutral" variant="outline" size="xs" :disabled="composerDisabled" :label="t('ai.composer.retry')" data-testid="ai-sheet-retry" @click="retryLastPrompt" />
+          </template>
+        </UAlert>
         <AiSuggestionChips v-if="conversation && showFollowUps" :items="followUps" :label="t('ai.followUps.label')" :disabled="composerDisabled" @pick="onSend" />
-        <AiComposer compact :disabled="composerDisabled" :pending="streaming" @send="onSend" />
-        <p class="flex items-center gap-2 text-xs text-muted">
-          <UIcon name="i-lucide-shield-check" aria-hidden="true" class="size-4 shrink-0" />
-          <span>{{ t('ai.note') }}</span>
-        </p>
+        <AiComposer v-model="composerText" compact :disabled="composerDisabled" :pending="streaming" stoppable @send="onSend" @stop="stop" />
       </div>
     </template>
   </div>

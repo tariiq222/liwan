@@ -14,7 +14,7 @@ const list = (items: unknown[]) => [http.get('/api/v1/projects', () => HttpRespo
 const meta = {
   title: 'Project/PendingCharterReviews',
   component: PendingCharterReviews,
-  parameters: { layout: 'fullscreen', ...storyContext('apps/web/app/pages/projects/dashboard.vue:189') },
+  parameters: { layout: 'fullscreen', ...storyContext('apps/web/app/pages/projects/dashboard.vue:193') },
   render: () => ({
     components: { PageContainer, PendingCharterReviews },
     template: '<main class="liwan-shell-main"><PageContainer><PendingCharterReviews /></PageContainer></main>',

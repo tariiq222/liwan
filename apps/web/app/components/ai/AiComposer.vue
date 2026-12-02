@@ -1,24 +1,26 @@
 <script setup lang="ts">
-// The prompt box (24px surface, 1.5px border, soft shadow): the field, then a row with the default slot (the starter
-// chips of an empty conversation) and the send button at the inline-end. Enter sends, Shift+Enter inserts a newline;
+// The prompt box (24px surface, 1.5px border, no rest-state shadow): the field, then a row with the default slot (the starter
+// chips of an empty conversation) and the send/stop button at the inline-end. Enter sends, Shift+Enter inserts a newline;
 // the full prompt has two rows; `compact` (the sheet and an open conversation) is one row in a smaller box. The line under the
 // field reminds users not to type sensitive data: free text cannot be fully scanned (spec 2026-11-04 §6.12).
 const props = defineProps<{
   disabled: boolean
   pending: boolean
   compact?: boolean
+  stoppable?: boolean
 }>()
-const emit = defineEmits<{ send: [text: string] }>()
+const emit = defineEmits<{ send: [text: string]; stop: [] }>()
 const { t } = useI18n()
-const text = ref('')
+const text = defineModel<string>({ default: '' })
 const noticeId = useId()
 const blocked = computed(() => props.disabled || props.pending)
 const canSend = computed(() => !blocked.value && text.value.trim().length > 0)
 
 function submit() {
   if (!canSend.value) return
-  emit('send', text.value.trim())
+  const payload = text.value.trim()
   text.value = ''
+  emit('send', payload)
 }
 
 // An IME composition's Enter only confirms the composition.
@@ -33,7 +35,7 @@ function onKeydown(event: KeyboardEvent) {
   <div class="grid gap-1.5">
     <form
       class="flex flex-col gap-3 border-[1.5px] border-default bg-default focus-within:border-(--primary-solid)"
-      :class="props.compact ? 'rounded-card p-3' : 'rounded-surface p-[18px] shadow-[0_24px_60px_rgb(20_16_42/10%)] dark:shadow-[0_24px_50px_-18px_rgb(0_0_0/55%)]'"
+      :class="props.compact ? 'rounded-card p-3' : 'rounded-surface p-4'"
       @submit.prevent="submit"
     >
       <UTextarea
@@ -54,9 +56,24 @@ function onKeydown(event: KeyboardEvent) {
       <div class="flex flex-wrap items-center gap-2">
         <slot />
         <UButton
+          v-if="props.pending && props.stoppable"
+          type="button"
+          color="neutral"
+          variant="outline"
+          class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11 ms-auto shrink-0"
+          icon="i-lucide-square"
+          :size="props.compact ? 'md' : 'lg'"
+          :label="props.compact ? undefined : t('ai.composer.stop')"
+          :aria-label="t('ai.composer.stop')"
+          data-testid="ai-stop"
+          @click="emit('stop')"
+        />
+        <UButton
+          v-else
           type="submit"
-          class="liwan-touch-target ms-auto shrink-0"
+          class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11 ms-auto shrink-0"
           icon="i-lucide-send"
+          :ui="{ leadingIcon: 'rtl:rotate-180' }"
           :size="props.compact ? 'md' : 'lg'"
           :label="props.compact ? undefined : t(props.pending ? 'ai.composer.sending' : 'ai.composer.send')"
           :disabled="!canSend"

@@ -71,6 +71,7 @@ const visibility = computed(() => committedListParams.value.visibility ?? 'all')
 const expiryScope = computed(() => committedListParams.value.expired ? 'expired' : committedListParams.value.expiring_within ? 'expiring' : 'all')
 const visibilityItems = computed(() => [{ value: 'all', label: t('documents.filter.anyVisibility') }, { value: 'company', label: t('documents.visibilityOptions.company') }, { value: 'restricted', label: t('documents.visibilityOptions.restricted') }])
 const expiryItems = computed(() => [{ value: 'all', label: t('documents.filter.anyExpiry') }, { value: 'expiring', label: t('documents.kpi.expiring', { days: DOCUMENT_EXPIRING_DAYS }) }, { value: 'expired', label: t('documents.kpi.expired') }])
+const scopeItems = computed(() => [{ value: 'active', label: t('documents.activeShort') }, { value: 'archived', label: t('documents.archived') }])
 const activeFilterCount = computed(() => Number(visibility.value !== 'all') + Number(expiryScope.value !== 'all') + Number(Boolean(search.value.trim())) + Number(Boolean(contextKind.value)) + Number(Boolean(contextId.value)))
 
 let pendingSearch: string | null = null
@@ -154,6 +155,9 @@ function onVisibilityChange(value: unknown) {
 function onExpiryChange(value: unknown) {
   writeListQuery({ ...route.query, expiring_within: value === 'expiring' ? String(DOCUMENT_EXPIRING_DAYS) : undefined, expired: value === 'expired' ? '1' : undefined, offset: undefined })
 }
+function onScopeChange(value: unknown) {
+  writeListQuery({ ...route.query, archived: value === 'archived' ? '1' : undefined, offset: undefined })
+}
 function clearFilters() {
   search.value = ''
   contextId.value = undefined
@@ -201,7 +205,7 @@ function openLiveCreate(event: MouseEvent) {
     kpi-toggle
     @click.capture="openLiveCreate"
   >
-    <SharedKpiStrip :tiles="kpiTiles" :loading="totalQuery.isLoading.value" :label="t('documents.kpi.label')" data-testid="document-kpi-strip" />
+    <SharedKpiStrip v-if="hydrated" :tiles="kpiTiles" :loading="totalQuery.isLoading.value" :label="t('documents.kpi.label')" data-testid="document-kpi-strip" />
     <SharedListCard>
       <template #filters>
         <div class="w-full min-w-0" data-testid="documents-toolbar">
@@ -214,9 +218,9 @@ function openLiveCreate(event: MouseEvent) {
               </UInput>
             </template>
             <template #default>
-              <USelect v-if="can('documents.items.manage') && contexts.data.value?.items.length" :model-value="contextKind || 'all'" :items="[{ value: 'all', label: t('documents.allContexts') }, ...contexts.data.value.items.map(item => ({ value: item.kind, label: item.label }))]" :aria-label="t('documents.context')" :disabled="!hydrated" @update:model-value="onKindChange" />
-              <USelect :model-value="visibility" :items="visibilityItems" :aria-label="t('documents.visibility')" :disabled="!hydrated" data-testid="documents-visibility-filter" @update:model-value="onVisibilityChange" />
-              <USelect :model-value="expiryScope" :items="expiryItems" :aria-label="t('documents.expiry')" :disabled="!hydrated" data-testid="documents-expiry-filter" @update:model-value="onExpiryChange" />
+              <USelect v-if="can('documents.items.manage') && contexts.data.value?.items.length" class="w-full md:w-44" :model-value="contextKind || 'all'" :items="[{ value: 'all', label: t('documents.allContexts') }, ...contexts.data.value.items.map(item => ({ value: item.kind, label: item.label }))]" :aria-label="t('documents.context')" :disabled="!hydrated" @update:model-value="onKindChange" />
+              <USelect class="w-full md:w-44" :model-value="visibility" :items="visibilityItems" :aria-label="t('documents.visibility')" :disabled="!hydrated" data-testid="documents-visibility-filter" @update:model-value="onVisibilityChange" />
+              <USelect class="w-full md:w-44" :model-value="expiryScope" :items="expiryItems" :aria-label="t('documents.expiry')" :disabled="!hydrated" data-testid="documents-expiry-filter" @update:model-value="onExpiryChange" />
               <USelect
                 v-if="provider" id="documents-context"
                 class="w-full md:w-48"
@@ -227,7 +231,16 @@ function openLiveCreate(event: MouseEvent) {
                 @update:model-value="onContextChange"
               />
             </template>
-            <template #actions><UButton v-if="can('documents.items.archive')" color="neutral" variant="outline" :label="t(route.query.archived === '1' ? 'documents.active' : 'documents.archived')" :disabled="!hydrated" @click="writeListQuery({ ...route.query, archived: route.query.archived === '1' ? undefined : '1', offset: undefined })" /></template>
+            <template v-if="can('documents.items.archive')" #scope>
+              <SharedSegmentedControl
+                data-testid="documents-scope"
+                :label="t('documents.scopeLabel')"
+                :items="scopeItems"
+                :model-value="route.query.archived === '1' ? 'archived' : 'active'"
+                :disabled="!hydrated"
+                @update:model-value="onScopeChange"
+              />
+            </template>
           </FilterBar>
         </div>
       </template>
@@ -241,7 +254,7 @@ function openLiveCreate(event: MouseEvent) {
         <DocumentList v-else :documents="items" :loading="query.isLoading.value" :return-to="liveListPath" />
       </SharedPageState>
       <template v-if="query.data.value && !showEmpty" #footer>
-        <SharedListFooter :count-label="t('documents.footer.results', { shown: items.length, total }, total)" :page="page" :pages="pages" :disabled="query.isFetching.value || hasPendingSearch" @update:page="setPage" />
+        <SharedListFooter :count-label="t('documents.footer.results', { shown: items.length, total }, total)" :page="page" :pages="pages" :disabled="!hydrated || query.isFetching.value || hasPendingSearch" @update:page="setPage" />
       </template>
     </SharedListCard>
   </SharedListPage>

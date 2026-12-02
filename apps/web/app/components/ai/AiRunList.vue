@@ -111,7 +111,7 @@ const actionsOf = (run: AiRunSummary) => [
 
 <template>
   <section
-    :class="disclosure ? 'rounded-control ring ring-default' : 'flex max-h-[max(480px,calc(100svh-300px))] min-h-0 flex-col overflow-hidden rounded-surface border-[1.5px] border-default bg-default'"
+    :class="disclosure ? 'rounded-control ring ring-default' : 'flex min-h-0 flex-col overflow-hidden rounded-surface border-[1.5px] border-default bg-default'"
     data-testid="ai-run-list"
     :aria-label="t('ai.history.title')"
   >
@@ -126,6 +126,7 @@ const actionsOf = (run: AiRunSummary) => [
       icon="i-lucide-messages-square"
       :trailing-icon="open ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
       :label="t('ai.history.title')"
+      :disabled="!hydrated"
       :aria-expanded="open"
       aria-controls="ai-run-list-body"
       data-testid="ai-history-toggle"
@@ -142,7 +143,11 @@ const actionsOf = (run: AiRunSummary) => [
       <div class="flex flex-col gap-2 p-3">
         <UButton to="/ai" block :class="TOUCH_TARGET" icon="i-lucide-plus" :label="t('ai.history.new')" data-testid="ai-new-run" @click="emit('new')" />
         <UButton to="/ai/memory" block color="neutral" variant="ghost" :class="TOUCH_TARGET" icon="i-lucide-brain" :label="t('ai.memory.title')" data-testid="ai-memory-link" />
-        <UInput v-model="query" :disabled="!hydrated" type="search" size="sm" class="w-full" icon="i-lucide-search" :placeholder="t('ai.history.search')" :aria-label="t('ai.history.search')" data-testid="ai-run-search" />
+        <UInput v-model="query" :disabled="!hydrated" type="search" size="sm" class="w-full" icon="i-lucide-search" :placeholder="t('ai.history.search')" :aria-label="t('ai.history.search')" data-testid="ai-run-search">
+          <template v-if="query" #trailing>
+            <UButton type="button" color="neutral" variant="ghost" size="xs" square icon="i-lucide-x" :aria-label="t('ai.history.clearSearch')" :disabled="!hydrated" data-testid="ai-run-search-clear" @click="query = ''" />
+          </template>
+        </UInput>
         <SharedSegmentedControl
           block
           :class="TOUCH_TARGET_BUTTONS"
@@ -166,20 +171,37 @@ const actionsOf = (run: AiRunSummary) => [
             <ul class="flex flex-col gap-0.5">
               <li v-for="run in group.runs" :key="run.run_id" class="flex items-start">
                 <form v-if="editingId === run.run_id" class="flex min-w-0 flex-1 flex-col gap-1 px-2 py-2" data-testid="ai-run-rename" @submit.prevent="commitRename(run)">
-                  <UInput
-                    :ref="bindEditor"
-                    v-model="draft"
-                    size="sm"
-                    dir="auto"
-                    :maxlength="AI_RUN_TITLE_MAX_CHARS"
-                    :readonly="saving"
-                    :aria-label="t('ai.history.rename.label')"
-                    :aria-invalid="Boolean(renameError)"
-                    :aria-describedby="renameError ? `ai-rename-error-${run.run_id}` : undefined"
-                    data-testid="ai-run-rename-input"
-                    @keydown.esc.prevent="cancelRename"
-                    @blur="commitRename(run)"
-                  />
+                  <div class="flex items-center gap-1">
+                    <UInput
+                      :ref="bindEditor"
+                      v-model="draft"
+                      size="sm"
+                      dir="auto"
+                      class="min-w-0 flex-1"
+                      :maxlength="AI_RUN_TITLE_MAX_CHARS"
+                      :readonly="saving"
+                      :aria-label="t('ai.history.rename.label')"
+                      :aria-invalid="Boolean(renameError)"
+                      :aria-describedby="renameError ? `ai-rename-error-${run.run_id}` : undefined"
+                      data-testid="ai-run-rename-input"
+                      @keydown.esc.prevent="cancelRename"
+                      @blur="commitRename(run)"
+                    />
+                    <UButton
+                      type="button"
+                      color="neutral"
+                      variant="ghost"
+                      size="xs"
+                      square
+                      class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11 shrink-0"
+                      icon="i-lucide-x"
+                      :aria-label="t('ai.history.rename.cancel')"
+                      :disabled="saving"
+                      data-testid="ai-run-rename-cancel"
+                      @mousedown.prevent
+                      @click="cancelRename"
+                    />
+                  </div>
                   <p v-if="renameError" :id="`ai-rename-error-${run.run_id}`" role="alert" class="text-xs text-error" data-testid="ai-run-rename-error">{{ renameError }}</p>
                 </form>
                 <template v-else>
@@ -193,7 +215,7 @@ const actionsOf = (run: AiRunSummary) => [
                     <span dir="auto" :class="['truncate text-sm font-medium', run.run_id === selectedId ? 'text-(--liwan-rail-active-ink)' : 'text-highlighted']">{{ titleOf(run) }}</span>
                     <span class="flex items-center justify-between gap-2 text-xs text-muted">
                       <time :datetime="run.updated_at">{{ shortDate(run) }}</time>
-                      <span v-if="hint(run)" :class="run.status === 'failed' ? 'text-error' : 'text-warning'">{{ hint(run) }}</span>
+                      <span v-if="hint(run)" :class="run.status === 'failed' ? 'text-error' : 'liwan-status-text-warning'">{{ hint(run) }}</span>
                     </span>
                   </NuxtLink>
                   <div :class="['shrink-0 pt-1 max-md:self-center max-md:pt-0', TOUCH_TARGET_ROW_ACTION]">

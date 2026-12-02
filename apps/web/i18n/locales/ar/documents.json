@@ -28,7 +28,7 @@
     "allContexts": "كل السياقات",
     "noContext": "دون سياق مرتبط",
     "files": "الملفات",
-    "fileCount": "{count} ملف",
+    "fileCount": "لا ملفات | ملف واحد | ملفان | {count} ملفات | {count} ملفًا | {count} ملف",
     "noFiles": "لا توجد ملفات",
     "visibility": "نطاق الوصول",
     "restrictedDefault": "المستندات الجديدة مقيّدة افتراضيًا",
@@ -54,6 +54,8 @@
     "archive": "أرشفة",
     "archived": "المؤرشفة",
     "active": "المستندات النشطة",
+    "activeShort": "النشطة",
+    "scopeLabel": "نطاق المستندات",
     "restore": "استعادة",
     "lock": "قفل",
     "locked": "مقفل",
@@ -79,7 +81,7 @@
       "expiry": "تاريخ الانتهاء"
     },
     "footer": {
-      "results": "عرض {shown} من {total} نتيجة"
+      "results": "لا نتائج | عرض {shown} من نتيجة واحدة | عرض {shown} من نتيجتين | عرض {shown} من {total} نتائج | عرض {shown} من {total} نتيجة | عرض {shown} من {total} نتيجة"
     },
     "visibilityOptions": {
       "company": "المؤسسة",

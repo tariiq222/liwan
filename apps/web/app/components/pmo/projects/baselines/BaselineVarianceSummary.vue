@@ -19,7 +19,7 @@ const signedMoney = (value: number) => isolateLtr(`${value > 0 ? '+' : '−'}${m
         <SharedPropertyRow :label="t('projects.baselines.variance.endDate')">
           <span class="inline-flex flex-wrap items-center gap-2">
             <span dir="ltr" class="tabular-nums">{{ schedule.project.baseline_end ?? '—' }} → {{ schedule.project.current_end ?? '—' }}</span>
-            <SharedStatusBadge v-if="varianceLabel(schedule.project.end_variance_days)" :tone="varianceTone(schedule.project.end_variance_days)" :label="t('projects.baselines.variance.days', { days: varianceLabel(schedule.project.end_variance_days) })" />
+            <SharedStatusBadge v-if="varianceLabel(schedule.project.end_variance_days)" :tone="varianceTone(schedule.project.end_variance_days)" :label="t('projects.baselines.variance.days', { days: varianceLabel(schedule.project.end_variance_days) }, Math.abs(schedule.project.end_variance_days ?? 0))" />
           </span>
         </SharedPropertyRow>
         <SharedPropertyRow :label="t('projects.baselines.variance.late')" :value="String(schedule.late_count)" />

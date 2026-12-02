@@ -155,8 +155,14 @@ async function save() {
 
 <template>
   <SharedCreatePanel :title="t('meetingsUi.new')" :back-to="backTo">
-    <form ref="formElement" novalidate class="liwan-form" @submit.prevent="save">
+    <div v-if="!can('meetings.create')" class="flex flex-col items-center gap-(--liwan-gap-card)">
+      <SharedForbiddenState class="w-full" :description="t('meetingsUx.createForbidden')" />
+      <UButton :to="backTo" color="neutral" variant="outline" :label="t('app.back')" />
+    </div>
+    <form v-else ref="formElement" novalidate class="liwan-form" @submit.prevent="save">
       <SharedUnsavedChanges :dirty="dirty" />
+      <UAlert v-if="seriesDefaultsError" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('meetingsUi.seriesDefaultsError')" />
+      <UAlert v-else-if="error" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="submitError" />
       <UAlert v-if="attemptedSubmit && Object.values(formErrors).filter(Boolean).length > 1" color="error" variant="subtle" role="alert" :title="t('meetingsUx.validationSummary', { count: Object.values(formErrors).filter(Boolean).length })" />
       <UAlert v-if="context.series || context.project" color="neutral" variant="subtle" icon="i-lucide-info" :title="[context.series && t('meetingsUx.context.series', { name: context.series }), context.project && t('meetingsUx.context.project', { name: context.project })].filter(Boolean).join(' · ')" />
       <SharedFormSection panel :title="t('meetingsUi.sectionSchedule')" :description="t('meetingsUx.browserTimeZone', { zone: browserTimeZone })">
@@ -164,8 +170,8 @@ async function save() {
           <UFormField class="liwan-span-full" :label="t('meetingsUi.title')" name="name" required :error="serverErrors.name || (visibleErrors.name ? t(`meetingsUx.errors.${visibleErrors.name}`) : undefined)">
             <UInput id="meeting-name" v-model="name" class="w-full" :disabled="!hydrated || isPending" :aria-invalid="!!visibleErrors.name" required />
           </UFormField>
-          <UFormField :label="t('meetingsUi.date')" name="date" :error="serverErrors.date || (visibleErrors.date ? t(`meetingsUx.errors.${visibleErrors.date}`) : undefined)">
-            <SharedDateField id="meeting-date" v-model="meetingDateField" class="w-full" :disabled="!hydrated || isPending" :aria-invalid="!!visibleErrors.date" />
+          <UFormField :label="t('meetingsUi.date')" name="date" :help="!meetingDate ? t('meetingsUx.dateDefaultsToday') : undefined" :error="serverErrors.date || (visibleErrors.date ? t(`meetingsUx.errors.${visibleErrors.date}`) : undefined)">
+            <SharedDateField id="meeting-date" v-model="meetingDateField" :label="meetingDateField ? undefined : t('meetingsUi.today')" class="w-full" :disabled="!hydrated || isPending" :aria-invalid="!!visibleErrors.date" />
           </UFormField>
           <UFormField :label="t('meetingsUi.start')" name="start" :error="serverErrors.start || (visibleErrors.start ? t(`meetingsUx.errors.${visibleErrors.start}`) : undefined)">
             <MeetingTimeField id="meeting-start" v-model="start" :disabled="!hydrated || isPending" :aria-invalid="!!visibleErrors.start" />
@@ -190,15 +196,16 @@ async function save() {
       <SharedFormSection panel :title="t('meetingsUi.agenda')">
         <ClientOnly>
           <DescriptionEditor :model-value="agenda" :task-id="0" :aria-label="t('meetingsUx.agendaLabel')" :readonly="isPending" @draft="agenda = $event.html" />
+          <template #fallback>
+            <SharedLoadingSkeleton :count="2" />
+          </template>
         </ClientOnly>
       </SharedFormSection>
-      <UAlert v-if="seriesDefaultsError" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('meetingsUi.seriesDefaultsError')" />
-      <UAlert v-else-if="error" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="submitError" />
       <SharedFormActions>
         <p class="me-auto text-xs text-muted">{{ t('meetingsUx.requiredHint') }}</p>
         <div class="flex flex-wrap items-center gap-2">
           <UButton type="button" color="neutral" variant="outline" :to="backTo" :label="t('app.cancel')" />
-          <UButton type="submit" :disabled="!hydrated || isPending || seriesDefaultsLoading || !!seriesDefaultsError" :loading="isPending" :label="t('meetingsUx.createMeeting')" />
+          <UButton type="submit" icon="i-lucide-plus" :disabled="!hydrated || isPending || seriesDefaultsLoading || !!seriesDefaultsError" :loading="isPending" :label="t('meetingsUx.createMeeting')" />
         </div>
       </SharedFormActions>
     </form>

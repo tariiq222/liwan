@@ -27,7 +27,7 @@ const props = withDefaults(defineProps<{
   /** False when the host cannot take new tasks (an archived project): the empty state then offers no create action. */
   canCreate?: boolean
 }>(), { variant: 'mine', canCreate: true })
-const emit = defineEmits<{ create: []; 'update:sort': [sort: string | undefined] }>()
+const emit = defineEmits<{ create: []; clearFilters: []; 'update:sort': [sort: string | undefined] }>()
 
 const { t } = useI18n()
 const { can } = useAccess()
@@ -128,8 +128,9 @@ const stageName = (task: Task) => (props.variant === 'project' ? task.stage?.nam
       @update:sort="onSort"
       @retry="refetch"
     >
-      <template v-if="showCreateAction" #emptyAction>
-        <UButton size="sm" :disabled="!hydrated" @click="emit('create')">{{ t('tasks.empty.action') }}</UButton>
+      <template v-if="showCreateAction || hasActiveFilters" #emptyAction>
+        <UButton v-if="hasActiveFilters" color="neutral" variant="outline" size="sm" :disabled="!hydrated" data-testid="tasks-empty-clear" @click="emit('clearFilters')">{{ t('tasks.filters.clear') }}</UButton>
+        <UButton v-else-if="showCreateAction" size="sm" icon="i-lucide-plus" :disabled="!hydrated" @click="emit('create')">{{ t('tasks.empty.action') }}</UButton>
       </template>
       <template #footer>
         <span class="tabular-nums" data-testid="tasks-result-count">{{ t('tasks.footer.results', { shown: items.length, total }, total) }}</span>

@@ -46,6 +46,10 @@ const scopeItems = computed(() => [
   { value: 'mine', label: t('meetingsUx.followupMine') },
 ])
 const activeFilterCount = computed(() => [search.value.trim(), filters.value.mine, filters.value.state !== 'active'].filter(Boolean).length)
+function clearSearch() {
+  search.value = ''
+  patch({ q: undefined })
+}
 function clearFilters() {
   search.value = ''
   patch({ q: undefined, mine: undefined, state: undefined })
@@ -61,7 +65,7 @@ const columns = computed<TableColumn<Row>[]>(() => [
   { accessorKey: 'responsible', header: t('meetingsUi.responsible'), meta: { class: { th: 'w-44', td: 'w-44 max-w-0' } } },
   { accessorKey: 'deadline', header: t('meetingsUi.deadline'), meta: { class: { th: 'w-40', td: 'w-40 whitespace-nowrap' } } },
   { accessorKey: 'execution_state', header: t('meetingsUi.stateLabel'), meta: { class: { th: 'w-32', td: 'w-32 whitespace-nowrap' } } },
-  ...(hasTaskColumn.value ? [{ id: 'task', header: t('meetingsUx.openTaskNewTab'), meta: { class: { th: 'w-32', td: 'w-32 whitespace-nowrap' } } }] : []),
+  ...(hasTaskColumn.value ? [{ id: 'task', header: t('meetingsUi.openTask'), meta: { class: { th: 'w-32', td: 'w-32 whitespace-nowrap' } } }] : []),
 ])
 function meetingTo(row: Row) {
   const origin = router.resolve({ path: '/meetings/follow-up', query: { ...route.query, q: search.value.trim() || undefined } }).fullPath
@@ -81,7 +85,7 @@ function setPage(value: number) { if (value >= 1 && value <= pages.value) patch(
           <template #search>
             <UInput id="followup-search" v-model="search" icon="i-lucide-search" class="w-full" :disabled="!hydrated" :placeholder="t('meetingsUx.followupSearch')" :aria-label="t('meetingsUx.followupSearch')">
               <template v-if="search" #trailing>
-                <UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" :aria-label="t('meetingsFilters.clearSearch')" class="-me-1" @click="search = ''" />
+                <UButton type="button" color="neutral" variant="link" size="sm" icon="i-lucide-x" :aria-label="t('meetingsFilters.clearSearch')" class="-me-1" @click="clearSearch" />
               </template>
             </UInput>
           </template>
@@ -93,7 +97,10 @@ function setPage(value: number) { if (value >= 1 && value <= pages.value) patch(
           </template>
         </FilterBar>
       </template>
-      <SharedDataTable bare :rows="rows" :columns="columns" row-key="id" :row-to="meetingTo" :loading="query.isLoading.value" :error="query.error.value" :empty-text="t(activeFilterCount ? 'app.noResults' : 'meetingsUi.emptyResolutions')" :caption="t('nav.meetingFollowup')" @retry="query.refetch()">
+      <SharedDataTable bare density="comfortable" :rows="rows" :columns="columns" row-key="id" :row-to="meetingTo" :loading="query.isLoading.value" :error="query.error.value" :empty-text="t(activeFilterCount ? 'app.noResults' : 'meetingsUi.emptyResolutions')" :caption="t('nav.meetingFollowup')" @retry="query.refetch()">
+        <template v-if="activeFilterCount" #emptyAction>
+          <UButton color="neutral" variant="outline" size="sm" :disabled="!hydrated" :label="t('meetingsUi.clear')" @click="clearFilters" />
+        </template>
         <template #name-cell="{ row }">
           <NuxtLink :to="meetingTo(row.original)" class="block truncate text-base font-semibold text-highlighted hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">{{ row.original.name }}</NuxtLink>
           <div class="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted">
@@ -114,8 +121,8 @@ function setPage(value: number) { if (value >= 1 && value <= pages.value) patch(
           <span v-else>{{ row.original.execution_period || '—' }}</span>
         </template>
         <template #execution_state-cell="{ row }"><SharedStatusBadge v-bind="resolutionStateBadgeProps(row.original.execution_state ?? row.original.state, t)" /></template>
-        <template #task-cell="{ row }"><UButton v-if="row.original.task_id" :to="`/tasks/${row.original.task_id}`" target="_blank" rel="noopener" color="neutral" variant="link" icon="i-lucide-external-link" :label="t('meetingsUx.openTaskNewTab')" /></template>
-        <template #mobile-row="{ row }"><div class="grid min-w-0 gap-2"><NuxtLink :to="meetingTo(row)" class="break-words font-semibold text-highlighted">{{ row.name }}</NuxtLink><p class="break-words text-xs text-muted">{{ row.meeting_name }}</p><div class="flex flex-wrap items-center gap-2 text-sm"><SharedStatusBadge v-bind="resolutionStateBadgeProps(row.execution_state ?? row.state, t)" /><span>{{ row.responsible?.name || '—' }}</span><span>{{ row.deadline ? formatMeetingDate(row.deadline) : row.execution_period || '—' }}</span></div><UButton v-if="row.task_id" :to="`/tasks/${row.task_id}`" target="_blank" rel="noopener" variant="link" :label="t('meetingsUx.openTaskNewTab')" /></div></template>
+        <template #task-cell="{ row }"><UButton v-if="row.original.task_id" :to="`/tasks/${row.original.task_id}`" color="neutral" variant="link" icon="i-lucide-check-square" :label="t('meetingsUi.openTask')" /></template>
+        <template #mobile-row="{ row }"><div class="grid min-w-0 gap-2"><NuxtLink :to="meetingTo(row)" class="break-words font-semibold text-highlighted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">{{ row.name }}</NuxtLink><p class="break-words text-xs text-muted">{{ row.meeting_name }}</p><div class="flex flex-wrap items-center gap-2 text-sm"><SharedStatusBadge v-bind="resolutionStateBadgeProps(row.execution_state ?? row.state, t)" /><span>{{ row.responsible?.name || '—' }}</span><span>{{ row.deadline ? formatMeetingDate(row.deadline) : row.execution_period || '—' }}</span></div><UButton v-if="row.task_id" :to="`/tasks/${row.task_id}`" color="neutral" variant="link" icon="i-lucide-check-square" class="w-fit p-0" :label="t('meetingsUi.openTask')" /></div></template>
       </SharedDataTable>
       <template v-if="!query.error.value && rows.length" #footer>
         <SharedListFooter :count-label="t('meetingsUi.footer.results', { shown: rows.length, total }, total)" count-test-id="meeting-followup-result-count" :page="page" :pages="pages" :disabled="query.isFetching.value || !hydrated" @update:page="setPage" />

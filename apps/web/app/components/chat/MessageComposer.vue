@@ -151,11 +151,14 @@ onUnmounted(() => {
       <UButton type="button" color="neutral" variant="ghost" size="xs" square icon="i-lucide-x" :aria-label="t('chat.removeAttachment', { name: file.name })" :disabled="sending" @click="removeFile" />
     </p>
     <div class="flex items-end gap-2">
-      <UButton type="button" color="neutral" variant="ghost" square icon="i-lucide-paperclip" :aria-label="t('chat.attach')" :disabled="!hydrated || sending" @click="fileInput?.click()" />
+      <UTooltip :text="t('chat.attach')">
+        <UButton type="button" color="neutral" variant="ghost" square class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11" icon="i-lucide-paperclip" :aria-label="t('chat.attach')" :disabled="!hydrated || sending" @click="fileInput?.click()" />
+      </UTooltip>
       <input ref="fileInput" type="file" class="hidden" tabindex="-1" :accept="ATTACHMENT_ACCEPT" :disabled="!hydrated || sending" @change="onFile">
       <UTextarea
         v-model="draft"
         :rows="1"
+        :maxrows="8"
         class="min-w-0 flex-1"
         autoresize
         :aria-label="t('chat.composerPlaceholder')"
@@ -172,11 +175,13 @@ onUnmounted(() => {
       <UButton
         type="submit"
         square
+        class="liwan-touch-target pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+        :loading="sending"
         :disabled="!hydrated || sending || (!draft.trim() && !file)"
         :aria-label="t('chat.send')"
         :title="t('chat.send')"
       >
-        <UIcon name="i-lucide-send" class="size-4 rtl:rotate-180" aria-hidden="true" />
+        <UIcon v-if="!sending" name="i-lucide-send" class="size-4 rtl:rotate-180" aria-hidden="true" />
       </UButton>
     </div>
   </form>

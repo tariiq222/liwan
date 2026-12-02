@@ -11,7 +11,7 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 export const Default: Story = {
-  parameters: storyContext('apps/web/app/pages/documents/[documentId].vue:88'),
+  parameters: storyContext('apps/web/app/pages/documents/[documentId].vue:89'),
   render: args => ({ components: { DocumentFiles, PageContainer }, setup: () => ({ args }), template: '<main class="liwan-shell-main"><PageContainer><DocumentFiles v-bind="args" /></PageContainer></main>' }),
 }
 

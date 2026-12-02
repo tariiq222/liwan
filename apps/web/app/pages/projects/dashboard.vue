@@ -9,13 +9,17 @@ import ProjectDashboardMetrics from '@/components/pmo/projects/dashboard/Project
 import ProjectDashboardRecentProjects from '@/components/pmo/projects/dashboard/ProjectDashboardRecentProjects.vue'
 import { useProjectDashboardAnalytics } from '@/composables/useProjectDashboardAnalytics'
 import { parseReportStatus, type ProjectReportStatusFilter } from '@/utils/projectFinance'
+import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 
 type DashboardRouteState = { q: string; status: ProjectReportStatusFilter }
 
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
+const { can } = useAccess()
 const hydrated = useHydrated()
+const canCreate = computed(() => can('pmo.projects.create'))
+const createTo = computed(() => ({ path: '/projects/new', query: returnToQuery(route.fullPath) }))
 
 function queryText(value: unknown): string {
   return typeof value === 'string' ? value : ''
@@ -205,11 +209,12 @@ const statusLabel = computed(() => t(filters.status === 'unset' ? 'projects.filt
     <div v-else-if="rows.length === 0" class="col-span-full" data-testid="project-dashboard-empty">
       <SharedEmptyState :icon="filtered ? 'i-lucide-filter-x' : 'i-lucide-folder-kanban'"
         bordered
-        :title="t(filtered ? 'projects.filteredEmpty' : 'projects.dashboard.empty')"
+        :title="t(filtered ? 'projects.filteredEmpty' : 'projects.empty')"
         :description="t(filtered ? 'projects.filteredEmptyHint' : 'projects.emptyHint')"
       >
-        <template v-if="filtered" #action>
-          <UButton color="neutral" variant="outline" :disabled="!hydrated" :label="t('projects.filters.clear')" @click="clearFilters" />
+        <template v-if="filtered || canCreate" #action>
+          <UButton v-if="filtered" color="neutral" variant="outline" :disabled="!hydrated" :label="t('projects.filters.clear')" @click="clearFilters" />
+          <UButton v-else-if="canCreate" icon="i-lucide-plus" :disabled="!hydrated" :to="createTo" :label="t('projects.new')" data-testid="project-dashboard-create" />
         </template>
       </SharedEmptyState>
     </div>
