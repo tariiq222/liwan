@@ -27,6 +27,8 @@ policies() {
   # setup action; local callers supply PyYAML in their own test environment.
   if [ "${GITHUB_ACTIONS:-}" = true ]; then
     python3 -m pip install --quiet pyyaml==6.0.3
+    # tools/test_addon_readme_rst.py renders the addon READMEs the way Odoo does (version of Odoo's requirements.txt).
+    python3 -m pip install --quiet docutils==0.20.1
   fi
   PYTHONPATH=deploy python3 -B -m unittest deploy/test_*.py
   # The environment templates live in their own package, so `deploy/test_*.py` does not

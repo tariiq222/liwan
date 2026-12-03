@@ -266,6 +266,7 @@ its reconciliations).
   both, each leg leaves its own audit event, and a standalone payment is unchanged. The pair must be two visible payments
   of the same company that point at each other; any other pair is 422 `invalid` and nothing is acted on across companies.
   Each action needs both legs eligible:
+
   - `cancel` refuses with 422 `invalid_state` when either leg is already cancelled or rejected. It then cancels the legs one
     after the other through Odoo, which decides about a locked period (422 `period_locked`); a refusal on any leg undoes the
     whole request, so no leg stays cancelled alone.
@@ -275,6 +276,7 @@ its reconciliations).
     posting either. It posts both and reconciles their transfer-account items on the account the legs were created
     with, not the company's current setting, so changing that setting later does not move the transfer. Items that do not
     net to zero and match are 422 `invalid`, and the posting is undone.
+
   Use a dedicated transfer account: if a bank or cash journal uses the company's transfer account as its outstanding
   payment account, the legs' items on it cannot be told apart from the two transfer items, so the pair is refused
   (422 `invalid`) instead of matched.
@@ -547,13 +549,13 @@ groups). Read: `GET /audit-events` (`finance.audit.read`, in the finance manager
 `date_to`, `limit`, `offset`, answering `{items, total}` newest first; each item is
 `{id, action, actor, created_at, res_model, res_id, fields_written, outcome}`.
 
-| Event (log) | Audit `action` (record) |
-|---|---|
-| `finance.setup.company_written` (also the lock date of a year close) | `company_written` (company, `fields_written`) |
-| `finance.fiscal_year.closed` | `fiscal_year_closed` (closing entry or company, outcome = `<year>:<state>`) |
-| `finance.zatca.onboarded` | `zatca_onboarded` (journal) |
-| `finance.zatca.onboard_failed` (WARNING; the request rolls back, so only the log survives) | none |
-| `finance.zatca.submitted` (WARNING unless `accepted`) | `zatca_submitted` (invoice, outcome = state) |
+Log event, then the audit `action` it writes (company, journal and so on in parentheses):
+
+- `finance.setup.company_written` (also the lock date of a year close): `company_written` (company, `fields_written`)
+- `finance.fiscal_year.closed`: `fiscal_year_closed` (closing entry or company, outcome = `<year>:<state>`)
+- `finance.zatca.onboarded`: `zatca_onboarded` (journal)
+- `finance.zatca.onboard_failed` (WARNING; the request rolls back, so only the log survives): none
+- `finance.zatca.submitted` (WARNING unless `accepted`): `zatca_submitted` (invoice, outcome = state)
 
 Stock also tracks the lock-date change on the company; the audit row is the uniform record. The closing entry has a
 unique index per company and fiscal year (`liwan_closing_year`); a concurrent second close is 422 `already_closed`.
