@@ -9,6 +9,7 @@ import unittest.mock
 from pathlib import Path
 import shutil
 import subprocess
+from deploy.release import tenant_template
 from tools.shared_saas_lifecycle import odoo_effect
 from tools.shared_saas_lifecycle.test_tenant_drop_effect import (
     POSTGRES, POSTGRES_AVAILABLE, PostgresCluster, assert_no_hostile_effect, plant_hostile_code,
@@ -551,6 +552,19 @@ class RuntimeWriterCheckOrderTests(unittest.TestCase):
         runner.apply = lambda: calls.append('effect')
         return runner
 
+    def test_a_release_that_is_building_the_tenant_template_is_a_writer_at_both_checks(self):
+        name = self.PROJECT + tenant_template.BUILD_CONTAINER_SUFFIX
+        with tempfile.TemporaryDirectory() as raw:
+            runner = self.runner(raw, [name], [])
+            with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_writer_present$'):
+                runner.assert_no_effect_containers()
+            with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_writer_after_effect$'):
+                runner.assert_no_effect_containers(ignore_observe=True, code='runtime_writer_after_effect')
+            with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_writer_present$'):
+                runner.assert_no_effect_containers(ignore_attempt='12345678-aaaa')
+            runner.command = lambda args, **_: self.PROJECT + '-odoo-1\n' + self.PROJECT + '-template-builder-1'
+            runner.assert_no_effect_containers()
+
     def test_writer_found_before_acquire_leaves_no_gate_and_runs_no_effect(self):
         for name in (self.PROJECT + '-effect-12345678-observe-abcd1234', self.PROJECT + '-effect-12345678-install'):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as raw:
@@ -588,18 +602,38 @@ class RuntimeWriterCheckOrderTests(unittest.TestCase):
                         self.assertTrue((runner.root / 'runtime-gate').exists())
 
 
-class TenantIsolationOrderTests(unittest.TestCase):
-    """The new database is closed to PUBLIC before Odoo installs into it; a failure stops the job."""
+IMAGE_ID = 'sha256:' + 'e' * 64
+IDENTITY = tenant_template.IDENTITY_MARKER + '{"regenerated": true}\n'
+BUILT = tenant_template.BUILD_MARKER + '{"installed": true, "unlisted_tokens": [], "unlisted_parameters": []}\n'
+
+
+def command_kind(args):
+    if 'psql' in args:
+        return 'query' if '-At' in args else 'psql'
+    if '/opt/venv/bin/python' in args:
+        return 'filestore'
+    if 'ai' in args:
+        return 'ai'
+    if '-i' in args:
+        return 'install'
+    if 'shell' in args:
+        return 'shell'
+    return 'image' if args[:3] == ['docker', 'image', 'inspect'] else 'config'
+
+
+class TenantCloneOrderTests(unittest.TestCase):
+    """A tenant database is a copy of the sealed template, closed to PUBLIC as it is created; a failure stops the job."""
     PROJECT = 'liwan-shared-test'
     DATABASE = 'liwan_scratch_' + 'a' * 32
 
-    def runner(self, root, fail_on=None, ai_enabled=False):
+    def runner(self, root, fail_on=None, ai_enabled=False, template_exists=True, shell_output=IDENTITY, built=BUILT):
         runner = object.__new__(odoo_effect.Runner)
         runner.root = Path(root).resolve()
+        (runner.root / 'classifications').mkdir()
         runner.config = {'projectName': self.PROJECT}
         runner.database = self.DATABASE
         runner.base = ['docker', 'compose']
-        runner.request = {'attemptId': 'a' * 32, 'fence': 1, 'payloadDigest': 'b' * 64,
+        runner.request = {'attemptId': 'a' * 36, 'fence': 1, 'payloadDigest': 'b' * 64,
                           'admin': {'login': 'admin@example.test'},
                           'job': {'requestId': 'r', 'policy': {'modules': ['liwan_core']}}}
         runner.reservation = runner.root / 'reservation.json'
@@ -610,12 +644,21 @@ class TenantIsolationOrderTests(unittest.TestCase):
         runner.filestore_exists = lambda: False
         runner.current_container = None
         self.commands = []
+        self.containers = []
+        self.classification_files = []
+        self.template = tenant_template.template_name(IMAGE_ID, runner.template_modules())
 
         def command(args, *, stdin='', timeout=90):
             self.commands.append((args, stdin))
+            self.containers.append(runner.current_container)
             if fail_on and fail_on(args):
                 raise odoo_effect.EffectError('runtime_command_failed')
-            return ''
+            kind = command_kind(args)
+            if kind == 'install':
+                self.classification_files.append(sorted(path.name for path in (runner.root / 'classifications').iterdir()))
+            return {'config': json.dumps({'services': {'odoo': {'image': 'liwan-odoo:tag'}}}), 'image': IMAGE_ID + '\n',
+                    'query': '1\n' if template_exists else '0\n',
+                    'shell': built if '-d' in args and args[args.index('-d') + 1].endswith('_build') else shell_output}.get(kind, '')
         runner.command = command
         return runner
 
@@ -624,57 +667,157 @@ class TenantIsolationOrderTests(unittest.TestCase):
             Path(path).write_text('{}')
         self.permits = []
         with unittest.mock.patch.object(odoo_effect, 'reserve', reserve), \
-                unittest.mock.patch.object(odoo_effect, 'permit', self.permits.append):
+                unittest.mock.patch.object(odoo_effect, 'permit', self.permits.append), \
+                unittest.mock.patch.object(odoo_effect, 'build_policy_script', lambda *args: 'POLICY\n'):
             runner.apply()
 
-    def psql_calls(self):
-        return [(args[args.index('-d') + 1], stdin) for args, stdin in self.commands if 'psql' in args]
+    def kinds(self):
+        return [command_kind(args) for args, _ in self.commands]
 
-    def test_database_is_created_and_closed_before_the_odoo_install(self):
+    def psql_calls(self):
+        return [(args[args.index('-d') + 1], stdin) for args, stdin in self.commands if command_kind(args) == 'psql']
+
+    def test_the_database_is_copied_from_the_sealed_template_and_closed_in_the_same_script(self):
         with tempfile.TemporaryDirectory() as raw:
-            runner = self.runner(raw, fail_on=lambda args: '-i' in args)
+            runner = self.runner(raw, fail_on=lambda args: 'shell' in args)
             with self.assertRaises(odoo_effect.EffectError):
                 self.apply(runner)
-        kinds = ['install' if '-i' in args else 'psql' for args, _ in self.commands]
-        self.assertEqual(kinds, ['psql', 'psql', 'psql', 'install'])
-        (create_db, create_sql), (extension_db, extension_sql), _ = self.psql_calls()
-        self.assertEqual((create_db, extension_db), ('postgres', self.DATABASE))
-        self.assertEqual(create_sql.count('CREATE DATABASE "' + self.DATABASE + '"'), 1)
-        revoke = create_sql.index('REVOKE CONNECT ON DATABASE "' + self.DATABASE + '" FROM PUBLIC')
-        grant = create_sql.index('GRANT CONNECT ON DATABASE "' + self.DATABASE + '" TO "odoo"')
-        self.assertLess(create_sql.index('CREATE DATABASE'), revoke)
+        # No install: the template exists. The last psql is the AI schema script, the shell is the policy step.
+        self.assertEqual(self.kinds(), ['config', 'image', 'query', 'psql', 'filestore', 'psql', 'shell'])
+        (clone_db, clone_sql), _ = self.psql_calls()
+        self.assertEqual(clone_db, 'postgres')
+        create = f'CREATE DATABASE "{self.DATABASE}" TEMPLATE "{self.template}" STRATEGY FILE_COPY'
+        revoke = clone_sql.index('REVOKE CONNECT ON DATABASE "' + self.DATABASE + '" FROM PUBLIC')
+        grant = clone_sql.index('GRANT CONNECT ON DATABASE "' + self.DATABASE + '" TO "odoo"')
+        self.assertEqual(clone_sql.count(create), 1)
+        self.assertLess(clone_sql.index(create), revoke)
         self.assertLess(revoke, grant)
-        self.assertLess(grant, create_sql.index('public_connect_not_revoked'))
-        self.assertTrue(extension_sql.startswith('SET search_path = pg_catalog;'))
-        self.assertIn('CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public', extension_sql)
-        self.assertLess(extension_sql.index('pg_trgm'), extension_sql.index('GRANT CREATE ON SCHEMA public TO "odoo"'))
+        self.assertLess(grant, clone_sql.index('public_connect_not_revoked'))
+        exists_args = self.commands[2][0]
+        self.assertIn(f"datname = '{self.template}' AND NOT datallowconn", exists_args[-1])
+        filestore_script = self.commands[4][0][-1]
+        self.assertIn(repr(self.template), filestore_script)
+        self.assertIn(repr(self.DATABASE), filestore_script)
+        self.assertIn('shutil.copytree(source, target)', filestore_script)
         for args, _ in self.commands:
             if 'psql' in args:
+                # Every admin statement of a clone runs in `postgres`: no admin session opens inside the tenant database.
                 self.assertIn('ON_ERROR_STOP=1', args)
                 self.assertEqual(args[args.index('-U') + 1], 'postgres')
+                self.assertEqual(args[args.index('-d') + 1], 'postgres')
 
-    def test_failed_isolation_fails_the_job_before_the_install(self):
+    def test_a_failed_copy_fails_the_job_before_any_tenant_step(self):
         with tempfile.TemporaryDirectory() as raw:
-            runner = self.runner(raw, fail_on=lambda args: 'psql' in args)
+            runner = self.runner(raw, fail_on=lambda args: command_kind(args) == 'psql')
             with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_command_failed$'):
                 self.apply(runner)
-        self.assertEqual(len(self.commands), 1)
-        self.assertFalse(any('-i' in args for args, _ in self.commands))
+        self.assertEqual(self.kinds(), ['config', 'image', 'query', 'psql'])
+        self.assertNotIn('policy', self.permits)
 
-    def kinds(self):
-        return ['install' if '-i' in args else 'ai' if 'ai' in args else 'psql' for args, _ in self.commands]
-
-    def test_ai_state_is_prepared_after_isolation_and_before_the_install(self):
+    def test_a_missing_template_is_built_sealed_and_then_copied(self):
         with tempfile.TemporaryDirectory() as raw:
-            runner = self.runner(raw, fail_on=lambda args: '-i' in args, ai_enabled=True)
+            runner = self.runner(raw, fail_on=lambda args: 'shell' in args and '-d' in args and args[args.index('-d') + 1] == self.DATABASE,
+                                 template_exists=False)
+            modules = runner.template_modules()
             with self.assertRaises(odoo_effect.EffectError):
                 self.apply(runner)
-        self.assertEqual(self.kinds(), ['psql', 'psql', 'psql', 'ai', 'ai', 'install'])
-        schema_args, schema_sql = [(args, stdin) for args, stdin in self.commands if 'psql' in args][2]
+        build = self.template + '_build'
+        self.assertEqual(self.kinds(), ['config', 'image', 'query', 'psql', 'filestore', 'psql', 'psql', 'install', 'shell',
+                                        'filestore', 'psql', 'psql', 'filestore', 'psql', 'shell'])
+        (drop_db, drop_sql), (create_db, create_sql), (bootstrap_db, bootstrap_sql), (seal_db, seal_sql), (clone_db, clone_sql), _ = self.psql_calls()
+        self.assertEqual((drop_db, create_db, seal_db, clone_db), ('postgres',) * 4)
+        self.assertEqual(drop_sql, f'DROP DATABASE IF EXISTS "{build}" WITH (FORCE);\n')
+        self.assertIn(f'CREATE DATABASE "{build}" ENCODING \'unicode\' LC_COLLATE \'C\' TEMPLATE template0', create_sql)
+        self.assertIn(f'REVOKE CONNECT ON DATABASE "{build}" FROM PUBLIC', create_sql)
+        # The one admin session outside `postgres`: the fixed bootstrap in the still empty build database.
+        self.assertEqual(bootstrap_db, build)
+        self.assertTrue(bootstrap_sql.startswith('SET search_path = pg_catalog;'))
+        install = next(args for args, _ in self.commands if '-i' in args)
+        self.assertEqual(install[install.index('-i') + 1], ','.join(modules))
+        self.assertEqual(install[install.index('-d') + 1], build)
+        self.assertEqual(install[install.index('--name') + 1], self.PROJECT + '-effect-aaaaaaaa-install')
+        self.assertIn(f'LIWAN_COMMERCIAL_CONFIG=/run/liwan-runtime/classifications/{build}.json', install)
+        self.assertIn('--without-demo=all', install)
+        self.assertEqual(self.classification_files, [[build + '.json']])
+        # The seal closes the build for good before it takes the final name; the copy comes only after it.
+        allow = seal_sql.index(f'ALTER DATABASE "{build}" ALLOW_CONNECTIONS false')
+        revoke = seal_sql.index(f'REVOKE CONNECT ON DATABASE "{build}" FROM "odoo"')
+        rename = seal_sql.index(f'ALTER DATABASE "{build}" RENAME TO "{self.template}"')
+        self.assertLess(allow, seal_sql.index('pg_terminate_backend'))
+        self.assertLess(revoke, rename)
+        self.assertIn(f'TEMPLATE "{self.template}"', clone_sql)
+        # `cancel` kills the install container by name while it runs, and nothing else is named after it ends.
+        kinds = self.kinds()
+        self.assertEqual(self.containers[kinds.index('install')], self.PROJECT + '-effect-aaaaaaaa-install')
+        self.assertIsNone(self.containers[len(kinds) - 1 - kinds[::-1].index('psql')])
+
+    def test_a_build_whose_modules_do_not_read_installed_is_never_sealed_or_copied(self):
+        with tempfile.TemporaryDirectory() as raw:
+            runner = self.runner(raw, template_exists=False, built=BUILT.replace('"installed": true', '"installed": false'))
+            with self.assertRaisesRegex(tenant_template.TemplateError, '^template_modules_not_installed$'):
+                self.apply(runner)
+            self.assertEqual(list((Path(raw).resolve() / 'classifications').iterdir()), [])
+        self.assertFalse(any('RENAME TO' in stdin or 'TEMPLATE "liwan_template_' in stdin for _, stdin in self.commands))
+        self.assertEqual(odoo_effect.classify_error(tenant_template.TemplateError('template_modules_not_installed')), 'shared_effect_unverified')
+
+    def test_a_build_that_holds_an_unlisted_random_value_is_never_sealed_or_copied(self):
+        with tempfile.TemporaryDirectory() as raw:
+            runner = self.runner(raw, template_exists=False, built=BUILT.replace('"unlisted_tokens": []', '"unlisted_tokens": ["x.model.token"]'))
+            with self.assertRaisesRegex(tenant_template.TemplateError, '^template_identity_unlisted$'):
+                self.apply(runner)
+        self.assertFalse(any('RENAME TO' in stdin or 'TEMPLATE "liwan_template_' in stdin for _, stdin in self.commands))
+
+    def test_a_failed_install_removes_its_container_by_name(self):
+        with tempfile.TemporaryDirectory() as raw:
+            runner = self.runner(raw, fail_on=lambda args: '-i' in args, template_exists=False)
+            with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_command_failed$'):
+                self.apply(runner)
+        container = self.PROJECT + '-effect-aaaaaaaa-install'
+        self.assertEqual([args for args, _ in self.commands[-2:]], [['docker', 'kill', container], ['docker', 'rm', '--force', container]])
+
+    def test_the_tenant_classification_is_the_one_the_template_was_installed_with(self):
+        written = {}
+        with tempfile.TemporaryDirectory() as raw:
+            runner = self.runner(raw, fail_on=lambda args: True)
+            with unittest.mock.patch.object(odoo_effect, 'reserve', lambda path, payload: written.update({Path(path).name: payload}) or Path(path).write_text('{}')), \
+                    unittest.mock.patch.object(odoo_effect, 'permit', lambda stage: None):
+                with self.assertRaises(odoo_effect.EffectError):
+                    runner.apply()
+        self.assertEqual(written['classification.json'], tenant_template.classification(self.DATABASE))
+        self.assertEqual({key: value for key, value in written['classification.json'].items() if key != 'database'},
+                         {key: value for key, value in tenant_template.classification('other').items() if key != 'database'})
+
+    def test_a_failed_install_leaves_no_template_and_no_tenant_database(self):
+        with tempfile.TemporaryDirectory() as raw:
+            runner = self.runner(raw, fail_on=lambda args: '-i' in args, template_exists=False)
+            with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_command_failed$'):
+                self.apply(runner)
+            self.assertEqual(list((Path(raw).resolve() / 'classifications').iterdir()), [])
+        self.assertEqual([kind for kind in self.kinds() if kind in ('install', 'shell', 'psql')][-1], 'install')
+        self.assertIsNone(runner.current_container)
+
+    def test_the_copy_gets_its_own_identity_in_the_shell_that_applies_the_policy(self):
+        with tempfile.TemporaryDirectory() as raw:
+            runner = self.runner(raw, shell_output='')
+            with self.assertRaisesRegex(tenant_template.TemplateError, '^tenant_identity_unverified$'):
+                self.apply(runner)
+        script = next(stdin for args, stdin in self.commands if 'shell' in args)
+        self.assertEqual(script, tenant_template.identity_script() + 'POLICY\n')
+        self.assertEqual([kind for kind in self.kinds() if kind == 'shell'], ['shell'])  # nothing ran after the refusal
+        self.assertNotIn('password', self.permits)
+        self.assertNotIn('complete', self.permits)
+
+    def test_ai_state_is_prepared_on_the_copy_before_any_tenant_step(self):
+        with tempfile.TemporaryDirectory() as raw:
+            runner = self.runner(raw, fail_on=lambda args: 'shell' in args, ai_enabled=True)
+            with self.assertRaises(odoo_effect.EffectError):
+                self.apply(runner)
+        self.assertEqual(self.kinds(), ['config', 'image', 'query', 'psql', 'filestore', 'psql', 'ai', 'ai', 'shell'])
+        schema_args, schema_sql = [(args, stdin) for args, stdin in self.commands if command_kind(args) == 'psql'][1]
         self.assertEqual(schema_sql, odoo_effect.AI_TENANT_SCHEMA.read_text())
         self.assertEqual(schema_args[schema_args.index('-d') + 1], 'postgres')
         self.assertIn('tenant_db=' + self.DATABASE, schema_args)
-        control_args, tenant_args = self.commands[3][0], self.commands[4][0]
+        control_args, tenant_args = self.commands[6][0], self.commands[7][0]
         self.assertEqual(control_args[-1], '--initialize-control')
         self.assertEqual(tenant_args[-2:], ['--initialize-tenant', self.DATABASE])
         self.assertIn('--no-deps', control_args)
@@ -685,7 +828,7 @@ class TenantIsolationOrderTests(unittest.TestCase):
             runner = self.runner(raw, fail_on=lambda args: '--initialize-control' in args, ai_enabled=True)
             with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_command_failed$'):
                 self.apply(runner)
-        self.assertEqual(self.kinds(), ['psql', 'psql', 'psql', 'ai'])
+        self.assertEqual(self.kinds()[-1], 'ai')
         self.assertFalse(any('--initialize-tenant' in args for args, _ in self.commands))
 
     def test_a_preflight_that_reports_no_ai_decision_fails_loudly(self):
@@ -693,29 +836,29 @@ class TenantIsolationOrderTests(unittest.TestCase):
             runner = self.runner(raw, ai_enabled=None)
             with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_invalid$'):
                 self.apply(runner)
-        self.assertFalse(any('-i' in args for args, _ in self.commands))
+        self.assertEqual(self.commands, [])
 
     def test_a_deployment_without_the_ai_profile_runs_only_the_schema_script(self):
         with tempfile.TemporaryDirectory() as raw:
-            runner = self.runner(raw, fail_on=lambda args: '-i' in args)
+            runner = self.runner(raw, fail_on=lambda args: 'shell' in args)
             with self.assertRaises(odoo_effect.EffectError):
                 self.apply(runner)
-        self.assertEqual(self.kinds(), ['psql', 'psql', 'psql', 'install'])
+        self.assertNotIn('ai', self.kinds())
 
-    def test_a_failed_ai_schema_script_fails_the_job_before_install_and_complete(self):
+    def test_a_failed_ai_schema_script_fails_the_job_before_the_policy_and_complete(self):
         with tempfile.TemporaryDirectory() as raw:
             runner = self.runner(raw, fail_on=lambda args: 'tenant_db=' + self.DATABASE in args, ai_enabled=True)
             with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_command_failed$'):
                 self.apply(runner)
-        self.assertEqual(self.kinds(), ['psql', 'psql', 'psql'])
+        self.assertNotIn('shell', self.kinds())
         self.assertNotIn('complete', self.permits)
 
-    def test_a_failed_ai_initialization_fails_the_job_before_install_and_complete(self):
+    def test_a_failed_ai_initialization_fails_the_job_before_the_policy_and_complete(self):
         with tempfile.TemporaryDirectory() as raw:
             runner = self.runner(raw, fail_on=lambda args: 'ai' in args, ai_enabled=True)
             with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_command_failed$'):
                 self.apply(runner)
-        self.assertEqual(self.kinds(), ['psql', 'psql', 'psql', 'ai'])
+        self.assertNotIn('shell', self.kinds())
         self.assertNotIn('complete', self.permits)
 
 
@@ -744,12 +887,12 @@ class AdminIdentityResultTests(unittest.TestCase):
             runner.preflight = lambda: False
             runner.exists = lambda: False
             runner.filestore_exists = lambda: False
-            runner.create_isolated_database = lambda: None
+            runner.clone_template = lambda: None
             runner.prepare_ai_state = lambda _enabled: None
             runner.command = lambda args, **_: ''
-            # The admin step is the only one whose readback names the user.
-            runner.shell = lambda _script, stage, mutate=False: ('LIWAN_SHARED_ADMIN:{"verified":true,"uid":2}'
-                                                                 if stage == 'admin' else '{}')
+            # The admin step is the only one whose readback names the user; the policy step proves the copy's own identity.
+            runner.shell = lambda _script, stage, mutate=False: ('LIWAN_SHARED_ADMIN:{"verified":true,"uid":2}' if stage == 'admin'
+                                                                 else IDENTITY if stage == 'policy' else '{}')
             emitted = []
 
             def reserve(path, _payload):
@@ -767,9 +910,11 @@ class AdminIdentityResultTests(unittest.TestCase):
 
 
 @unittest.skipUnless(POSTGRES_AVAILABLE, 'initdb, pg_ctl and psql are required for the real PostgreSQL tests')
-class RealBootstrapTests(unittest.TestCase):
-    """The provisioning effect against a real server: admin statements stay in `postgres` or in the fixed bootstrap."""
+class RealTemplateTests(unittest.TestCase):
+    """The template against a real server: built, sealed and copied; admin statements stay in `postgres` or in the fixed bootstrap."""
     DATABASE = 'liwan_scratch_' + 'b' * 32
+    MODULES = ['liwan_api', 'liwan_core']
+    TEMPLATE = tenant_template.template_name(IMAGE_ID, MODULES)
 
     @classmethod
     def setUpClass(cls):
@@ -783,43 +928,120 @@ class RealBootstrapTests(unittest.TestCase):
     def setUp(self):
         if not self.available:
             self.skipTest('the pg_trgm extension is not installed on this PostgreSQL')
-        self.root = Path(tempfile.mkdtemp(prefix='liwan-bootstrap-real-')).resolve()
+        self.root = Path(tempfile.mkdtemp(prefix='liwan-template-real-')).resolve()
         self.addCleanup(shutil.rmtree, self.root, True)
-        self.addCleanup(self.cluster.sql, 'postgres', f'DROP DATABASE IF EXISTS "{self.DATABASE}" WITH (FORCE)')
-
-    def runner(self):
-        runner = object.__new__(odoo_effect.Runner)
-        runner.database = self.DATABASE
-        runner.base = []
+        self.filestore = self.root / 'filestore'
+        self.filestore.mkdir()
+        (self.root / 'classifications').mkdir()
+        patcher = unittest.mock.patch.object(tenant_template, 'FILESTORE_ROOT', str(self.filestore))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name in (self.DATABASE, self.TEMPLATE, self.TEMPLATE + '_build'):
+            self.addCleanup(self.cluster.sql, 'postgres', f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
         self.databases = []
+        self.installed = True
+        self.templates = tenant_template.TenantTemplates(['docker', 'compose'], self.run_command)
 
-        def command(args, *, stdin='', timeout=90):
+    def run_command(self, args, *, stdin='', timeout=90):
+        """psql goes to the real server; the Odoo container is played by the application role and a local Python."""
+        kind = command_kind(args)
+        if kind in ('psql', 'query'):
             arguments = args[args.index('psql') + 1:]
             self.databases.append(arguments[arguments.index('-d') + 1])
             done = subprocess.run([POSTGRES['psql'], '-h', str(self.cluster.socket), '-p', self.cluster.port, '-X', *arguments],
                                   input=stdin.encode(), capture_output=True, check=True)
             return done.stdout.decode()
-        runner.command = command
-        return runner
+        if kind == 'filestore':
+            exec(args[-1], {})  # noqa: S102 - the module's own fixed script, run where the container would run it
+            return ''
+        database = args[args.index('-d') + 1] if '-d' in args else None
+        if kind == 'install':
+            self.classification = json.loads((self.root / 'classifications' / (database + '.json')).read_text())
+            self.cluster.sql(database, "CREATE TABLE ir_config_parameter (key text PRIMARY KEY, value text); "
+                             "INSERT INTO ir_config_parameter VALUES ('database.uuid', 'template-uuid')", role='odoo')
+            (self.filestore / database / 'ab').mkdir(parents=True)
+            (self.filestore / database / 'ab' / 'abcdef').write_text('attachment')
+            return ''
+        if kind == 'shell':
+            return tenant_template.BUILD_MARKER + json.dumps({'installed': self.installed, 'unlisted_tokens': [], 'unlisted_parameters': []}) + '\n'
+        return {'config': json.dumps({'services': {'odoo': {'image': 'liwan-odoo:tag'}}}), 'image': IMAGE_ID + '\n'}[kind]
 
-    def test_the_bootstrap_lets_the_application_role_create_its_tables_and_installs_the_extension_in_public(self):
-        runner = self.runner()
-        runner.create_isolated_database()
-        self.assertEqual(self.databases, ['postgres', self.DATABASE])
-        self.assertEqual(self.cluster.sql(self.DATABASE, "SELECT nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE extname = 'pg_trgm'"), 'public')
-        self.cluster.sql(self.DATABASE, 'CREATE TABLE ir_config_parameter (key text PRIMARY KEY, value text)', role='odoo')
-        self.assertEqual(self.cluster.sql('postgres', f"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{self.DATABASE}'"), 'postgres')
+    def ensure(self):
+        return self.templates.ensure(self.MODULES, 'liwan-template-build', self.root / 'classifications')
 
-    def test_planted_code_runs_in_no_superuser_session_when_the_bootstrap_runs_again(self):
-        runner = self.runner()
-        runner.create_isolated_database()
-        marker_file = self.root / 'program-ran'
-        self.cluster.sql(self.DATABASE, 'CREATE TABLE ir_config_parameter (key text PRIMARY KEY, value text)', role='odoo')
-        plant_hostile_code(self.cluster, self.DATABASE, marker_file)
+    def connect_grantees(self, database):
+        return self.cluster.sql('postgres', "SELECT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END "
+                                "FROM pg_database d, LATERAL aclexplode(COALESCE(d.datacl, acldefault('d', d.datdba))) a "
+                                f"WHERE d.datname = '{database}' AND a.privilege_type = 'CONNECT' ORDER BY 1").split()
+
+    def test_a_built_template_is_sealed_and_a_second_call_reuses_it(self):
+        self.assertEqual(self.ensure(), (self.TEMPLATE, True))
+        build = self.TEMPLATE + '_build'
+        self.assertEqual(self.classification, tenant_template.classification(build))
+        self.assertEqual(list((self.root / 'classifications').iterdir()), [])
+        # Admin sessions: `postgres`, and the bootstrap in the build database before the install wrote anything.
+        self.assertEqual(set(self.databases), {'postgres', build})
+        self.assertEqual(self.databases.count(build), 1)
+        self.assertFalse(self.cluster.exists(build))
+        self.assertEqual(self.cluster.sql('postgres', f"SELECT datallowconn, pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{self.TEMPLATE}'"), 'f|postgres')
+        self.assertEqual(self.connect_grantees(self.TEMPLATE), ['postgres'])
+        with self.assertRaises(subprocess.CalledProcessError):  # not even the admin role opens a session in it
+            self.cluster.sql(self.TEMPLATE, 'SELECT 1')
+        self.assertEqual(sorted(path.name for path in self.filestore.iterdir()), [self.TEMPLATE])
         self.databases.clear()
-        runner.bootstrap_tenant_database()
-        self.assertEqual(self.databases, [self.DATABASE])
-        # The bootstrap touches no table: nothing planted ran, in any session.
+        self.assertEqual(self.ensure(), (self.TEMPLATE, False))
+        self.assertEqual(self.databases, ['postgres'])
+
+    def test_a_copy_is_closed_to_public_owns_its_tables_and_shares_no_file_with_the_template(self):
+        self.ensure()
+        self.databases.clear()
+        self.templates.clone(self.TEMPLATE, self.DATABASE)
+        self.assertEqual(self.databases, ['postgres'])  # no admin session inside the tenant database
+        self.assertEqual(self.connect_grantees(self.DATABASE), ['odoo', 'postgres'])
+        self.assertEqual(self.cluster.sql('postgres', f"SELECT datallowconn, pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{self.DATABASE}'"), 't|postgres')
+        self.assertEqual(self.cluster.sql(self.DATABASE, "SELECT value FROM ir_config_parameter WHERE key = 'database.uuid'", role='odoo'), 'template-uuid')
+        self.assertEqual(self.cluster.sql(self.DATABASE, "SELECT tableowner FROM pg_tables WHERE tablename = 'ir_config_parameter'"), 'odoo')
+        self.assertEqual(self.cluster.sql(self.DATABASE, "SELECT nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE extname = 'pg_trgm'"), 'public')
+        self.cluster.sql(self.DATABASE, 'CREATE TABLE res_partner (id integer)', role='odoo')  # the schema grant came with the copy
+        copied = self.filestore / self.DATABASE / 'ab' / 'abcdef'
+        self.assertEqual(copied.read_text(), 'attachment')
+        self.assertNotEqual(copied.stat().st_ino, (self.filestore / self.TEMPLATE / 'ab' / 'abcdef').stat().st_ino)
+        with self.assertRaises(subprocess.CalledProcessError):  # a second tenant never lands on an existing database
+            self.templates.clone(self.TEMPLATE, self.DATABASE)
+
+    def test_a_build_that_did_not_install_leaves_no_template_and_the_next_build_starts_clean(self):
+        self.installed = False
+        with self.assertRaisesRegex(tenant_template.TemplateError, '^template_modules_not_installed$'):
+            self.ensure()
+        self.assertFalse(self.cluster.exists(self.TEMPLATE))
+        self.assertTrue(self.cluster.exists(self.TEMPLATE + '_build'))
+        self.installed = True
+        self.assertEqual(self.ensure(), (self.TEMPLATE, True))
+        self.assertFalse(self.cluster.exists(self.TEMPLATE + '_build'))
+
+    def test_the_prune_drops_only_the_templates_of_images_that_are_not_kept(self):
+        self.ensure()
+        stale = tenant_template.template_name('sha256:' + 'f' * 64, self.MODULES)
+        for name in (stale, stale + '_build'):
+            self.cluster.sql('postgres', f'CREATE DATABASE "{name}"')
+            self.addCleanup(self.cluster.sql, 'postgres', f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+            (self.filestore / name).mkdir()
+        orphan = tenant_template.template_name('sha256:' + 'd' * 64, self.MODULES)
+        (self.filestore / orphan).mkdir()  # its database is already gone: a prune that stopped after the drop
+        self.cluster.sql('postgres', f'CREATE DATABASE "{self.DATABASE}"')
+        self.assertEqual(self.templates.prune([IMAGE_ID]), [stale, stale + '_build'])
+        self.assertTrue(self.cluster.exists(self.TEMPLATE) and self.cluster.exists(self.DATABASE))
+        self.assertFalse(self.cluster.exists(stale) or self.cluster.exists(stale + '_build'))
+        self.assertEqual(sorted(path.name for path in self.filestore.iterdir()), [self.TEMPLATE])
+
+    def test_planted_code_runs_in_no_superuser_session_when_a_tenant_database_is_copied(self):
+        self.ensure()
+        marker_file = self.root / 'program-ran'
+        # A template cannot be written to; the hostile database stands for a tenant whose role planted code before a copy.
+        self.cluster.sql('postgres', f'ALTER DATABASE "{self.TEMPLATE}" ALLOW_CONNECTIONS true; GRANT CONNECT ON DATABASE "{self.TEMPLATE}" TO odoo')
+        plant_hostile_code(self.cluster, self.TEMPLATE, marker_file)
+        self.cluster.sql('postgres', f'ALTER DATABASE "{self.TEMPLATE}" ALLOW_CONNECTIONS false')
+        self.templates.clone(self.TEMPLATE, self.DATABASE)
         self.assertEqual(assert_no_hostile_effect(self, self.cluster, marker_file, self.DATABASE), set())
 
 
