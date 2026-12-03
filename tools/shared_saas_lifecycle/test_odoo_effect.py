@@ -61,6 +61,7 @@ class PasswordStepScriptTests(unittest.TestCase):
         script = odoo_effect.password_step_script('liwan_scratch_probe', {'login': 'admin@example.test', 'password': 'fixture'})
         for login, channels, verified in (
             ({'result': {'uid': None}}, {'has_email': True, 'channels': ['email']}, True),
+            ({'result': {'uid': None}}, {'has_email': True, 'channels': []}, True),
             ({'result': {'uid': None}}, {'has_email': False, 'channels': ['email']}, False),
             ({'result': {'uid': 2}}, None, False),
             ({'error': {'message': 'Access denied'}}, None, False),
