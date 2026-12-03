@@ -13,6 +13,7 @@ from odoo import api, fields, models
 from odoo.tools import html2plaintext
 
 from odoo.addons.liwan_api.serializers.common import iso
+from odoo.addons.liwan_core.models.mail_layout import Heading, Text
 
 KIND = 'storage.limit_warning'
 PROFILE_MODEL = 'liwan.tenant.profile'
@@ -24,7 +25,9 @@ BODIES = {
     80: 'وصل استخدام مساحة التخزين إلى 80% من الحد. يمكنك زيادة المساحة من صفحة الاشتراك.',
     95: 'مساحة التخزين على وشك الامتلاء: وصل الاستخدام إلى 95% من الحد. زد المساحة من صفحة الاشتراك قبل أن يتوقف رفع الملفات.',
 }
-SUBJECT = 'مساحة التخزين تقترب من الحد | Storage is nearing its limit'
+TITLE_AR = 'مساحة التخزين تقترب من الحد'
+TITLE_EN = 'Storage is nearing its limit'
+SUBJECT = f'{TITLE_AR} · {TITLE_EN}'
 ENGLISH = {
     80: 'Your storage usage reached 80% of the limit. You can add more space from the subscription page.',
     95: 'Your storage is almost full: usage reached 95% of the limit. Add more space from the subscription page before file uploads stop.',
@@ -128,7 +131,11 @@ class LiwanNotifyStorageLimit(models.AbstractModel):
                 key=self._liwan_key(percent, limit_mb, user),
             )
             if delivered:
-                mail._liwan_send(user, SUBJECT, (BODIES[percent], ENGLISH[percent]), UPGRADE_PATH)
+                mail._liwan_send(
+                    user, SUBJECT, ('التخزين', 'Storage'),
+                    (Heading(TITLE_AR, TITLE_EN), Text(BODIES[percent], ENGLISH[percent])),
+                    ('زيادة المساحة', 'Add storage', UPGRADE_PATH),
+                )
 
     @api.model
     def _liwan_key(self, percent, limit_mb, user):

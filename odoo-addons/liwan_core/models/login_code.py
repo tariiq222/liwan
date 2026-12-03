@@ -156,10 +156,8 @@ class LiwanLoginCode(models.Model):
             'expires_at': now + CODE_TTL,
             'cooldown_until': now + RESEND_COOLDOWN,
         })
-        # SMS carries the bare code, the provider's template supplies the wording; email carries the full message.
-        message = raw if channel == 'sms' else self._liwan_body(raw, user.lang or 'ar_001')
         try:
-            gateway._liwan_send(channel, destination, message)
+            gateway._liwan_send(channel, destination, raw)
         except SmsDeliveryError:
             # The row stays so the attempt counts toward every cap, but it is revoked: it must not hold the
             # resend cooldown, or the user could not switch to email at once.
@@ -212,13 +210,6 @@ class LiwanLoginCode(models.Model):
     @api.model
     def _liwan_midnight(self):
         return fields.Datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-
-    @api.model
-    def _liwan_body(self, raw, lang='ar_001'):
-        """The message in the recipient's language first, then the other one, as the account links are."""
-        ar = f'رمز الدخول إلى ليوان: {raw}'
-        en = f'Your LiwanOS sign-in code: {raw}'
-        return f'{ar}\n{en}' if lang.startswith('ar') else f'{en}\n{ar}'
 
     def _liwan_revoke_user(self, user, purpose=None):
         """Revoke every still-usable code of USER (of PURPOSE when given): a new one replaces them."""

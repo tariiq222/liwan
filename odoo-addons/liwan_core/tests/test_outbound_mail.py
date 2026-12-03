@@ -4,7 +4,11 @@ import threading
 from odoo.tests import TransactionCase, new_test_user, tagged
 from odoo.tools import config
 
+from odoo.addons.liwan_core.models.mail_layout import Heading, Text
+
 SENDER = 'LiwanOS <no-reply@liwanos.com>'
+KICKER = ('اختبار', 'Test')
+BLOCKS = (Text('أ', 'a'),)
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -51,24 +55,40 @@ class TestOutboundMail(TransactionCase):
         self.patch(config, 'get', lambda *args: None)
         self.assertIsNone(self.mail._liwan_sender())
 
-    def test_message_carries_both_languages_and_the_link(self):
+    def test_message_has_a_plain_part_and_an_escaped_html_part(self):
         message = self.mail._liwan_compose(
-            SENDER, 'to@example.com', 'موضوع | Subject', ('مرحبًا <b>', 'Hello <b>'), 'https://t.example.com/x?a=1&b=2',
+            SENDER, 'to@example.com', 'موضوع · Subject', KICKER,
+            (Heading('مرحبًا <b>', 'Hello <b>'),), 'https://acme.example.com',
         )
-        self.assertEqual((message['From'], message['To'], message['Subject']), (SENDER, 'to@example.com', 'موضوع | Subject'))
+        self.assertEqual((message['From'], message['To'], message['Subject']), (SENDER, 'to@example.com', 'موضوع · Subject'))
         text = message.get_body(('plain',)).get_content()
         html = message.get_body(('html',)).get_content()
-        self.assertEqual(text.count('https://t.example.com/x?a=1&b=2'), 2)
         self.assertIn('مرحبًا <b>', text)
         self.assertIn('Hello <b>', text)
-        self.assertIn('dir="rtl"', html)
-        self.assertIn('dir="ltr"', html)
         self.assertIn('Hello &lt;b&gt;', html)
-        self.assertIn('a=1&amp;b=2', html)
+        self.assertNotIn('Hello <b>', html)
+
+    def test_workspace_is_named_by_the_company_and_by_the_first_label_of_the_host(self):
+        self.env['ir.config_parameter'].set_param('web.base.url', 'https://acme.liwanos.com/')
+        self.assertEqual(self.mail._liwan_base_url(), 'https://acme.liwanos.com')
+        self.assertEqual(self.mail._liwan_workspace(), (self.env.company.root_id.name, 'acme'))
+        for base in ('', 'https://app.liwan.sa', 'http://localhost:8069', 'https://www.acme.com', 'not a url'):
+            self.env['ir.config_parameter'].set_param('web.base.url', base)
+            self.assertEqual(self.mail._liwan_workspace()[1], self.env.company.root_id.name, base)
+        self.env['ir.config_parameter'].set_param('web.base.url', 'http://bad host')
+        self.assertEqual(self.mail._liwan_base_url(), '')
+
+    def test_a_sign_in_code_is_composed_whatever_the_base_url_is(self):
+        self.env['ir.config_parameter'].set_param('web.base.url', 'http://[bad')
+        self.env['ir.config_parameter'].set_param('mail.default.from', SENDER)
+        self.env['liwan.account.mail']._liwan_send_code('to@example.com', '123456')
+        self._run_postcommit()
+        self.assertEqual(len(self.sent), 1)
+        self.assertNotIn('<img', self.sent[0][1].get_body(('html',)).get_content())
 
     def test_send_waits_for_the_commit_and_runs_in_a_daemon_thread_as_the_given_user(self):
         user = new_test_user(self.env, login='outbound_user', groups='base.group_user')
-        message = self.mail._liwan_compose(SENDER, 'to@example.com', 'Subject', ('a', 'b'), 'https://t.example.com')
+        message = self.mail._liwan_compose(SENDER, 'to@example.com', 'Subject', KICKER, BLOCKS)
         self.mail.with_user(user)._liwan_send_after_commit('test mail', user.id, lambda env: message)
         self.assertEqual(self.sent, [])
         started = self._run_postcommit()
@@ -77,7 +97,7 @@ class TestOutboundMail(TransactionCase):
         self.assertEqual(self.sent, [(user.id, message)])
 
     def test_on_sent_runs_on_the_threads_environment_after_the_send(self):
-        message = self.mail._liwan_compose(SENDER, 'to@example.com', 'Subject', ('a', 'b'), 'https://t.example.com')
+        message = self.mail._liwan_compose(SENDER, 'to@example.com', 'Subject', KICKER, BLOCKS)
         seen = []
         self.mail._liwan_send_after_commit(
             'test mail', self.env.uid, lambda env: message,
@@ -116,7 +136,7 @@ class TestOutboundMail(TransactionCase):
 
     def test_a_missing_sender_is_logged_as_the_reason_without_the_address_or_the_code(self):
         self.patch(type(self.mail), '_liwan_sender', lambda model: None)
-        self.env['liwan.account.mail']._liwan_send_code('to@example.com', 'رمزك 123456\nYour code 123456')
+        self.env['liwan.account.mail']._liwan_send_code('to@example.com', '123456')
         with self.assertLogs('odoo.addons.liwan_core.models.outbound_mail', 'WARNING') as logs:
             self._run_postcommit()
         self.assertEqual(
@@ -127,19 +147,14 @@ class TestOutboundMail(TransactionCase):
         self.assertNotIn('123456', ''.join(logs.output))
         self.assertEqual(self.sent, [])
 
-    def test_message_without_a_link_carries_only_the_two_lines(self):
-        message = self.mail._liwan_compose(SENDER, 'to@example.com', 'Subject', ('رمزك 123456', 'Your code 123456'))
-        text = message.get_body(('plain',)).get_content()
-        html = message.get_body(('html',)).get_content()
-        self.assertEqual(text.strip().splitlines(), ['رمزك 123456', '', 'Your code 123456'])
-        self.assertNotIn('<a ', html)
-
     def test_sign_in_code_mail_goes_through_the_shared_send(self):
         self.env['ir.config_parameter'].set_param('mail.default.from', SENDER)
-        self.env['liwan.account.mail']._liwan_send_code('to@example.com', 'رمزك 123456\nYour code 123456')
+        self.env['liwan.account.mail']._liwan_send_code('to@example.com', '123456')
         self.assertEqual(self.sent, [])
         self._run_postcommit()
         self.assertEqual(len(self.sent), 1)
         message = self.sent[0][1]
         self.assertEqual((message['To'], message['From']), ('to@example.com', SENDER))
-        self.assertIn('Your code 123456', message.get_body(('plain',)).get_content())
+        self.assertTrue(message['Subject'].startswith('123456 · '))
+        self.assertIn('123456', message.get_body(('plain',)).get_content())
+        self.assertIn('user-select:all', message.get_body(('html',)).get_content())

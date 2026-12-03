@@ -5,10 +5,10 @@ import threading
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
-from markupsafe import escape
-
 from odoo import api, models
 from odoo.tools import config
+
+from . import mail_layout
 
 _logger = logging.getLogger(__name__)
 
@@ -35,19 +35,21 @@ class LiwanOutboundMail(models.AbstractModel):
         return sender if sender and '@' in sender else None
 
     @api.model
-    def _liwan_compose(self, sender, recipient, subject, lines, link=None):
-        """One message: the (Arabic, English) ``lines``, each followed by ``link`` when one is given, as text and HTML."""
-        ar, en = lines
-        link_text = f'{link}\n' if link else ''
-        link_html = f'<p><a href="{escape(link)}">{escape(link)}</a></p>' if link else ''
-        text = f'{ar}\n{link_text}\n{en}\n{link_text}'
-        html = (
-            '<div dir="rtl" style="font-family:sans-serif">'
-            f'<p>{escape(ar)}</p>{link_html}</div>'
-            '<hr/>'
-            '<div dir="ltr" style="font-family:sans-serif">'
-            f'<p>{escape(en)}</p>{link_html}</div>'
-        )
+    def _liwan_base_url(self):
+        """The tenant's public origin (``web.base.url``) without a trailing slash, or ``''`` when unset or not valid."""
+        return mail_layout.valid_origin(self.env['res.users'].get_base_url())
+
+    @api.model
+    def _liwan_workspace(self, company=None):
+        """The workspace's name as ``(Arabic, English)``: the root company's name, and the tenant's
+        subdomain when the host is one (else the same name)."""
+        arabic = (company or self.env.company).root_id.name
+        return arabic, mail_layout.tenant_label(self._liwan_base_url()) or arabic
+
+    @api.model
+    def _liwan_compose(self, sender, recipient, subject, kicker, blocks, base_url=''):
+        """One message in the shared layout (``mail_layout``): the HTML part and the plain-text part."""
+        html, text = mail_layout.render(kicker, blocks, base_url)
         message = EmailMessage(policy=email.policy.SMTP)
         message['Message-Id'] = make_msgid()
         message['Subject'] = subject
