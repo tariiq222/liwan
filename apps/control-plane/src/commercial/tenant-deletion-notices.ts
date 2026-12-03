@@ -2,14 +2,14 @@ import type { Pool } from 'pg'
 import type { MailAdapter } from './mail-adapter.js'
 import { englishWorkspaceName, sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 import { completeOutbox, deferOutbox, enqueueOutbox, failOutbox, leaseOutboxRow } from './outbox.js'
-import { daysText } from './billing-notices.js'
+import { countText, daysText } from './billing-notices.js'
 import { TENANT_DELETION_REMINDER_DAYS } from './notice-timings.js'
-import { workspaceCard, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
+import { isTenantHost, workspaceCard, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
 import { BUSINESS_TIME_ZONE, TENANT_DELETION_HOLD_HOURS, TENANT_DELETION_LAST_CALL_HOURS } from '@liwan/commercial-contracts'
 import { DELETION_CODE_TTL_MINUTES, TENANT_DELETION_NOTICE_KIND, type DeletionNoticePayload } from './tenant-deletion.js'
 
 type Language = 'ar' | 'en'
-export type DeletionNoticeContext = { name: string; origin?: string | null; due_on: string | null; final_at: string | null; cards_unremoved?: number; relay_skipped?: boolean; renewal_outcome: string | null; renewal_refusal: string | null }
+export type DeletionNoticeContext = { name: string; origin?: string | null; tenantHost?: boolean; due_on: string | null; final_at: string | null; cards_unremoved?: number; relay_skipped?: boolean; renewal_outcome: string | null; renewal_refusal: string | null }
 
 /** Why the paid renewal could not be stopped, in words, for the customer and the owner. */
 const REFUSAL_WORDS: Record<string, Record<Language, string>> = {
@@ -85,14 +85,14 @@ export function tenantDeletionNotice(payload: DeletionNoticePayload, context: De
   const until = context.final_at ?? ''
   const withdraw = howToWithdraw(until)
   const name = context.name
-  const en = englishWorkspaceName(name, context.origin ?? null)
+  const en = englishWorkspaceName(name, context.origin ?? null, context.tenantHost ?? false)
   const days = { ar: daysText(daysLeft, 'ar'), en: daysText(daysLeft, 'en') }
   const hold = TENANT_DELETION_HOLD_HOURS, lastCall = TENANT_DELETION_LAST_CALL_HOURS
   const bodies: Record<DeletionNoticePayload['type'], { title: Bi; blocks: MailBlock[] }> = {
     requested: { title: { ar: 'رمز تأكيد حذف مساحة العمل', en: 'Workspace deletion code' }, blocks: [
       { type: 'p', ar: `طُلب حذف مساحة عمل ${name}. أدخل هذا الرمز مع اسم الشركة كما هو عندنا لتأكيد الطلب:`, en: `Deletion of the workspace ${en} was requested. Enter this code with the company name exactly as we hold it to confirm:` },
       { type: 'code', code: payload.code ?? '' },
-      { type: 'note', ar: `يعمل ${DELETION_CODE_TTL_MINUTES} دقيقة ومرة واحدة، ولا يبدأ شيء قبل إدخاله.`, en: `It works for ${DELETION_CODE_TTL_MINUTES} minutes and once; nothing starts before it is entered.` },
+      { type: 'note', ar: `يعمل ${countText(DELETION_CODE_TTL_MINUTES, 'minute', 'ar')} ومرة واحدة، ولا يبدأ شيء قبل إدخاله.`, en: `It works for ${countText(DELETION_CODE_TTL_MINUTES, 'minute', 'en')} and once; nothing starts before it is entered.` },
       { type: 'note', ar: 'إن لم يطلب أحد من فريقك ذلك فتجاهل الرسالة، وراسلنا إن شككت في الوصول إلى حسابك.', en: 'If nobody on your team asked for this, ignore the message, and write to us if you suspect someone has access to your account.' }] },
     confirmed: { title: { ar: 'جدولنا حذف مساحة العمل', en: 'Workspace deletion is scheduled' }, blocks: [
       { type: 'p', ar: `جدولنا حذف مساحة عمل ${name}. تنتهي مهلة السحب في ${on} وتتبعها مهلة أخيرة مدتها ${hold} ساعة. لم يُحذف شيء حتى الآن.`,
@@ -189,7 +189,8 @@ export async function sendTenantDeletionNotices(pool: Pool, input: { mail: MailA
       const context = await liveContext(pool, row.payload)
       if (!context) { await closeWithoutCode(pool, row.id); continue }
       if (!context.admin_login) { await failOutbox(pool, row.id, 'no_recipient'); await scrubCode(pool, row.id); continue }
-      const notice = tenantDeletionNotice(row.payload, { ...context, origin: await workspaceOrigin(input.returnOrigin, context.customer_id) }, context.days_left)
+      const origin = await workspaceOrigin(input.returnOrigin, context.customer_id)
+      const notice = tenantDeletionNotice(row.payload, { ...context, origin, tenantHost: isTenantHost(input.returnOrigin, origin) }, context.days_left)
       await sendMail(input.mail, { to: context.admin_login, message_id: `tenant-deletion-${row.id}@liwan`, content: notice })
       await closeDelivered(pool, row.id)
       sent++

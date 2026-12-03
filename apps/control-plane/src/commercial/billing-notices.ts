@@ -105,6 +105,7 @@ function arabicForm(count: number): 'zero' | 'one' | 'two' | 'few' | 'acc' | 'ge
 /** The unit words of a counted noun. Arabic: zero, one, two, plural (3-10), accusative singular (11-99), genitive singular (100, 101, 102, 200...). */
 const COUNTED = {
   day: { ar: { zero: 'أقل من يوم', one: 'يوم واحد', two: 'يومان', few: 'أيام', acc: 'يومًا', gen: 'يوم' }, en: ['day', 'days'], enZero: 'less than a day' },
+  minute: { ar: { zero: 'أقل من دقيقة', one: 'دقيقة واحدة', two: 'دقيقتان', few: 'دقائق', acc: 'دقيقة', gen: 'دقيقة' }, en: ['minute', 'minutes'], enZero: 'less than a minute' },
   user: { ar: { zero: 'بلا مستخدمين', one: 'مستخدم واحد', two: 'مستخدمان', few: 'مستخدمين', acc: 'مستخدمًا', gen: 'مستخدم' }, en: ['user', 'users'], enZero: 'no users' },
   branch: { ar: { zero: 'بلا فروع إضافية', one: 'فرع إضافي واحد', two: 'فرعان إضافيان', few: 'فروع إضافية', acc: 'فرعًا إضافيًا', gen: 'فرع إضافي' }, en: ['extra branch', 'extra branches'], enZero: 'no extra branches' },
 } as const
@@ -177,15 +178,15 @@ export function billingNotice(payload: Payload, daysLeft: number, facts: Partial
   const { autoSuspend, origin, name, autoRenewCard, card, renewalAmount, retryOn, autoRenewBlocked, invoice, trialEnds } = { ...NO_FACTS, ...facts }
   const days = { ar: daysText(daysLeft, 'ar'), en: daysText(daysLeft, 'en') }
   const p = (ar: string, en: string): MailBlock => ({ type: 'p', ar, en })
-  const payYourself = p('ادفعها بنفسك من صفحة الاشتراك بعد صدورها في ذلك اليوم.', 'Pay it yourself from Subscription once it is issued that day.')
+  const payYourself = p('ادفع فاتورة التجديد بنفسك من صفحة الاشتراك بعد صدورها في ذلك اليوم.', 'Pay the renewal invoice yourself from Subscription once it is issued that day.')
   const bodies: Record<BillingNoticeType, { title: { ar: string; en: string }; blocks: MailBlock[] }> = {
     renewal_upcoming: { title: { ar: 'اشتراكك يتجدد قريبًا', en: 'Your subscription renews soon' }, blocks: [
       p(`يتجدد اشتراكك في ${payload.renewal_on} (بعد ${days.ar}).`, `Your subscription renews on ${payload.renewal_on} (in ${days.en}).`),
       ...(autoRenewCard
-        ? [p(`نخصم ${renewalAmount ? formatMoney(renewalAmount, 'ar') : 'قيمة الفاتورة'} تلقائيًا من ${cardText(autoRenewCard, 'ar')}. لإيقاف التجديد التلقائي أو تغيير البطاقة افتح صفحة الاشتراك.`,
-            `${renewalAmount ? formatMoney(renewalAmount, 'en') : 'The invoice total'} is charged automatically to ${cardText(autoRenewCard, 'en')}. To stop automatic renewal or change the card, open Subscription.`)]
+        ? [p(`تصدر فاتورة التجديد في ذلك اليوم ونخصم ${renewalAmount ? formatMoney(renewalAmount, 'ar') : 'قيمتها'} تلقائيًا من ${cardText(autoRenewCard, 'ar')}. لإيقاف التجديد التلقائي أو تغيير البطاقة افتح صفحة الاشتراك.`,
+            `The renewal invoice is issued that day and ${renewalAmount ? formatMoney(renewalAmount, 'en') : 'its total'} is charged automatically to ${cardText(autoRenewCard, 'en')}. To stop automatic renewal or change the card, open Subscription.`)]
         : autoRenewBlocked
-          ? [p(`لن نخصم التجديد تلقائيًا لأن ${SKIP_WORDS[autoRenewBlocked].ar}.`, `We will not charge it automatically because ${SKIP_WORDS[autoRenewBlocked].en}.`), payYourself]
+          ? [p(`لن نخصم فاتورة التجديد تلقائيًا لأن ${SKIP_WORDS[autoRenewBlocked].ar}.`, `We will not charge the renewal invoice automatically because ${SKIP_WORDS[autoRenewBlocked].en}.`), payYourself]
           : [p('التجديد التلقائي غير مفعّل.', 'Automatic renewal is off.'), payYourself])] },
     card_charge_skipped: { title: { ar: 'ادفع فاتورة اشتراكك بنفسك', en: 'Pay your subscription invoice yourself' }, blocks: [
       p(`لن نخصم فاتورة التجديد من بطاقتك تلقائيًا لأن ${SKIP_WORDS[payload.skip_reason ?? 'card_unusable'].ar}.`, `We will not charge the renewal invoice to your card automatically because ${SKIP_WORDS[payload.skip_reason ?? 'card_unusable'].en}.`),

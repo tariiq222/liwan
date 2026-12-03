@@ -205,7 +205,7 @@ suite('live PostgreSQL billing notices', () => {
     const { sent, mail } = mailbox()
     await sendBillingNotices(pool, { now: new Date('2026-11-02T08:00:00Z'), mail, returnOrigin })
     const text = sent.find(m => m.to.startsWith(expired.customer))!.text
-    expect(text).toContain('We will not charge it automatically because your saved card cannot be charged')
+    expect(text).toContain('We will not charge the renewal invoice automatically because your saved card cannot be charged')
   })
   it('tells the customer a charge failed, with the next try or that there will be none, never more than the brand and last four', async () => {
     const soft = await withCard('2026-10-01')
@@ -329,7 +329,7 @@ suite('live PostgreSQL billing notices', () => {
       await sendBillingNotices(pool, { now, mail, returnOrigin, chargeTarget: target })
       const text = (customer: string) => sent.find(m => m.to.startsWith(customer))!.text
       expect(text(forbidden.customer)).toContain('does not allow automatic renewal')
-      expect(text(other.customer)).toContain('We will not charge it automatically because your saved card cannot be charged')
+      expect(text(other.customer)).toContain('We will not charge the renewal invoice automatically because your saved card cannot be charged')
       expect(text(wrongPlan.customer)).toContain('is charged automatically')
     })
     it('tells the customer once, when the charge is due, that the invoice is paid by hand and why', async () => {

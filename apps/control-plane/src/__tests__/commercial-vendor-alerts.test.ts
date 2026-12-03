@@ -101,7 +101,7 @@ suite('live PostgreSQL owner alerts', () => {
     expect(sentOf(ch, 'provider said no')[0].subject).toContain('[يتطلب إجراء]')
     const generic = await alerts('attention')
     expect(generic.length).toBeGreaterThanOrEqual(1)
-    expect(generic.some(r => r.payload.text.includes('No subscription Co') && r.payload.text.includes('الإعداد التجاري لم يكتمل'))).toBe(true)
+    expect(generic.some(r => r.payload.lines.some((l: string) => l.includes('No subscription Co')) && r.payload.title.includes('الإعداد التجاري لم يكتمل'))).toBe(true)
     const count = (await alerts()).length
     await run(ch)
     expect((await alerts()).length).toBe(count)
@@ -121,6 +121,17 @@ suite('live PostgreSQL owner alerts', () => {
       expect(ch.mails.filter(m => aboutDownService(`${m.subject} ${m.text}`))).toEqual([])
       expect(ch.texts.filter(aboutDownService)).toEqual([])
     } finally { await pool.query('DELETE FROM service_heartbeats') }
+  })
+
+  it('delivers an alert queued before the parts were stored, from its subject and text', async () => {
+    await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload) VALUES($1,$2,'vendor','legacy-1',$3::jsonb)",
+      [randomUUID(), VENDOR_ALERT_KIND, JSON.stringify({ event: 'signup', subject: '[للعلم] عميل جديد أكمل التسجيل', text: '[للعلم] عميل جديد أكمل التسجيل\nالعميل: Legacy Co\nلا إجراء مطلوب.' })])
+    const ch = channels(); await run(ch)
+    const legacy = sentOf(ch, 'Legacy Co')
+    expect(legacy).toHaveLength(1)
+    expect(legacy[0].subject).toBe('[للعلم] عميل جديد أكمل التسجيل')
+    expect(ch.texts).toContain('[للعلم] عميل جديد أكمل التسجيل\nالعميل: Legacy Co\nلا إجراء مطلوب.')
+    expect((await alerts()).find(r => r.dedupe_key === 'legacy-1').status).toBe('done')
   })
 
   it('treats customer text as data: no markup, no extra lines, capped length', async () => {

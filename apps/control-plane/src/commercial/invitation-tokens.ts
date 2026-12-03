@@ -60,9 +60,9 @@ export function buildInvitationUrl(origin: string, token: string): string {
 }
 
 /** The invitation mail: the company, one button to the acceptance link, and the workspace address when it is known. */
-export function invitationContent(input: { companyName: string; url: string; origin: string | null }): MailContent {
+export function invitationContent(input: { companyName: string; url: string; origin: string | null; tenantHost: boolean }): MailContent {
   const { companyName, url, origin } = input;
-  const english = englishWorkspaceName(companyName, origin);
+  const english = englishWorkspaceName(companyName, origin, input.tenantHost);
   return {
     title: { ar: `دعوة لإدارة ${companyName}`, en: `Invitation to administer ${english}` },
     tag: { ar: 'دعوة', en: 'Invitation' },

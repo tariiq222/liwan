@@ -51,7 +51,7 @@ export function trialEndingContent(t: TrialEnding): MailContent {
         : p('تستمر خطتك مجانًا بعد التجربة.', 'Your plan continues free after the trial.'),
       ...(t.origin ? [{ type: 'button', ar: 'راجع الاشتراك', en: 'Review subscription', url: `${t.origin}/subscription` } as const] : []),
       ...workspaceCard(t.name, t.origin),
-      { type: 'note', ar: 'صدّر الملفات التي تحتاجها قبل انتهاء التجربة.', en: 'Export the files you need before the trial ends.' },
+      { type: 'note', ar: 'راجع صفحة الاشتراك لمعرفة الاستخدام الزائد، وصدّر الملفات التي تحتاجها قبل انتهاء التجربة.', en: 'Check Subscription for excess usage and export the files you need before the trial ends.' },
     ] }
 }
 

@@ -71,9 +71,9 @@ export function workspaceLabel(url: string): string {
   try { return new URL(url).hostname.split('.')[0] ?? '' } catch { return '' }
 }
 
-/** How the English line names a workspace: the first label of its address when known (`webvue`), else the company name. */
-export function englishWorkspaceName(name: string, origin: string | null): string {
-  return (origin && workspaceLabel(origin)) || name
+/** How the English line names a workspace: the first label of its own tenant host (`webvue`); anywhere else (a shared or public address) the company name. */
+export function englishWorkspaceName(name: string, origin: string | null, tenantHost: boolean): string {
+  return (tenantHost && origin && workspaceLabel(origin)) || name
 }
 
 function safeUrl(url: string): string {

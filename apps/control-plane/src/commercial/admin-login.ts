@@ -5,7 +5,7 @@ import { CommercialHttpError } from './lifecycle.js'
 import { enqueueOutbox, leaseOutboxRow, completeOutbox, deferOutbox } from './outbox.js'
 import { withTenantInvitationLock } from './invitations.js'
 import { invalidateDeletionCode } from './tenant-deletion.js'
-import { workspaceCard, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
+import { isTenantHost, workspaceCard, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
 import type { MailAdapter } from './mail-adapter.js'
 import { englishWorkspaceName, sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 
@@ -77,9 +77,9 @@ export async function changeAdminLogin(pool: Pool, input: AdminLoginChange): Pro
 }
 
 /** The notice to the previous or the new address. It carries no link that acts. */
-export function adminLoginNotice(payload: NoticePayload, companyName: string, origin: string | null): MailContent {
+export function adminLoginNotice(payload: NoticePayload, companyName: string, origin: string | null, tenantHost = false): MailContent {
   const previous = payload.previous || '-'
-  const english = englishWorkspaceName(companyName, origin)
+  const english = englishWorkspaceName(companyName, origin, tenantHost)
   const body: MailBlock = payload.role === 'previous'
     ? { type: 'p', ar: `تغيّر عنوان إشعارات حساب ${companyName} من ${payload.previous} إلى ${payload.current}، ولن تصلك الإشعارات بعد الآن.`,
         en: `The address for ${english} account notices changed from ${payload.previous} to ${payload.current}, so you will no longer receive them.` }
@@ -99,7 +99,8 @@ export async function sendAdminLoginNotices(pool: Pool, input: { mail: MailAdapt
     if (input.signal?.aborted) return sent
     if (!await leaseOutboxRow(pool, row.id)) continue
     try {
-      const notice = adminLoginNotice(row.payload, row.name, await workspaceOrigin(input.returnOrigin, row.payload.customer_id))
+      const origin = await workspaceOrigin(input.returnOrigin, row.payload.customer_id)
+      const notice = adminLoginNotice(row.payload, row.name, origin, isTenantHost(input.returnOrigin, origin))
       await sendMail(input.mail, { to: row.payload.to, message_id: `admin-login-${row.id}@liwan`, content: notice })
       await completeOutbox(pool, row.id)
       sent++

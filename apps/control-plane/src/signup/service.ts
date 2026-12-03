@@ -43,7 +43,7 @@ type Challenge = {
 export const signupInput = signupStartSchema
 
 const HANDOFF_TTL_MS = 24 * 3600_000
-const CODE_TTL_MS = minutes(5)
+export const CODE_TTL_MS = minutes(5)
 const SLUG_CHECK_LIMITS = [{ max: 20, windowMs: 60_000 }, { max: 200, windowMs: 86_400_000 }] as const
 const STATUS_LIMIT = { max: 30, windowMs: 60_000 }
 
