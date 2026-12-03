@@ -93,6 +93,10 @@ tests() {
   npm -w apps/web run postinstall
   npm -w apps/vendor-admin run postinstall
   npx playwright install chromium
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    # tools/test_addon_readme_rst.py (run by npm test) renders the addon READMEs the way Odoo does; the version is Odoo's requirements.txt.
+    python3 -m pip install --quiet docutils==0.20.1
+  fi
   npm test
 }
 
