@@ -126638,7 +126638,7 @@
           }
         },
         "security": [],
-        "summary": "What a pending sign-in may use: SMS only when a provider is configured, email always.",
+        "summary": "What a pending sign-in may use: each channel only when it is configured (SMS provider, email sender).",
         "tags": [
           "liwan_api"
         ],
