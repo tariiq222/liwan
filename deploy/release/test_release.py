@@ -291,6 +291,13 @@ class FakeRunner:
             return (1, 'render failed') if failing.get(tag) else (0, '')
         if 'catalog-sync' in argv:
             return (1, 'catalog sync failed') if case.fail_catalog_sync else (0, '')
+        if release.RELEASE_MODULES_SCRIPT in joined:
+            return 0, 'liwan_api,liwan_core\n'
+        if release.TEMPLATE_SCRIPT in joined:
+            case.template_calls.append(argv)
+            if argv[3] == 'build':
+                return (1, 'tenant template: template_modules_not_installed\n') if case.fail_template_build else (0, 'liwan_template_x built\n')
+            return (1, 'tenant template: template_command_failed\n') if case.fail_template_prune else (0, 'liwan_template_y dropped\n')
         if '--initialize-control' in argv:
             return (1, 'AI initialization failed') if case.fail_ai_initialization else (0, '')
         if argv[0] == 'npm':  # npm writes its hidden lockfile last, so it marks a complete install
@@ -313,8 +320,11 @@ class FakeRunner:
         if 'deploy/image_pins.py' in joined:
             return 0, case.external if '--print-external' in argv else case.builds
         if argv[:2] == ['systemctl', 'is-active']:
-            return (0 if case.worker_ready else 3), ''
+            return (0 if case.worker_ready and case.worker_running else 3), ''
+        if argv[:2] == ['systemctl', 'stop']:
+            case.worker_running = False
         if argv[:2] == ['systemctl', 'start']:
+            case.worker_running = True
             case.worker_started_after_served.append((case.state / 'served.json').exists()
                                                     and case.served_commit() == case.expected_worker_commit)
         if argv[0] == 'node':
@@ -468,6 +478,10 @@ class ReleaseTest(unittest.TestCase):
         self.pull_failures = {}
         self.alert_result = (0, '')
         self.worker_ready = True
+        self.worker_running = True  # the unit as systemd sees it: the release stops it and starts it again
+        self.template_calls = []
+        self.fail_template_build = False
+        self.fail_template_prune = False
         self.worker_started_after_served = []
         self.expected_worker_commit = NEW
         self.tenant_entry = None
@@ -1033,12 +1047,17 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(), release.EXIT_FAILED)
         self.assertEqual(self.result(), f'incomplete {NEW} release_proof_failed')
         self.assertEqual(json.loads((self.state / 'run.json').read_text())['phase'], 'committed')
+        self.assertEqual([call[3] for call in self.template_calls], ['build'])
+        self.template_calls.clear()
         self.assertFalse((self.proof_dir / f'{NEW}.json').exists())
         self.proof_sign_fails = False
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assertEqual(self.result(), f'committed {NEW}')
         self.assertTrue((self.proof_dir / f'{NEW}.json').is_file())
         self.assertFalse((self.state / 'run.json').exists())
+        # The resumed run found the worker running: a provision may be building the template, so the release leaves it.
+        self.assertEqual([call[3] for call in self.template_calls], ['prune'])
+        self.assertIn('tenant template: the worker is running', self.log_stream.getvalue())
 
     def test_a_signing_environment_without_its_proof_directory_is_refused_in_prepare(self):
         self.sign_proof(directory=self.root / 'absent/served-proof')
@@ -2551,6 +2570,60 @@ class ReleaseTest(unittest.TestCase):
         self.assertTrue((self.state / f'releases/{OLD}.json').exists() and (self.state / f'releases/{NEW}.json').exists())
         removed = [call for call in self.runner.calls if call[:3] == ['docker', 'image', 'rm']]
         self.assertEqual(removed, [['docker', 'image', 'rm', f'{REGISTRY}/liwan-odoo@sha256:{"1" * 64}']])
+
+    # --- tenant template ---------------------------------------------------------------------------------
+    def template_call(self, action):
+        return next(call for call in self.template_calls if call[3] == action)
+
+    def test_the_tenant_template_is_built_by_the_candidate_after_the_open_and_before_the_worker_starts(self):
+        self.assertEqual(self.main(), release.EXIT_OK)
+        build = self.template_call('build')
+        self.assertEqual(build[:3], ['python3', '-B', str(self.paths.releases / NEW / release.TEMPLATE_SCRIPT)])
+        self.assertEqual(build[4:], ['--project', 'liwan', '--compose-file', f'{self.root}/shared.compose.json',
+                                     '--env-file', f'{self.root}/shared.env',
+                                     '--classification-dir', f'{self.root}/control-state/classifications',
+                                     '--modules', 'liwan_api,liwan_core'])
+        modules = next(call for call in self.runner.calls if release.RELEASE_MODULES_SCRIPT in ' '.join(call))
+        self.assertEqual(modules, ['python3', '-B', str(self.paths.releases / NEW / release.RELEASE_MODULES_SCRIPT),
+                                   '--release-modules', '--root', str(self.paths.releases / NEW)])
+        calls = self.runner.calls
+        opened = next(i for i, call in enumerate(calls) if 'up' in call and call[-1] == 'guard')
+        started = len(calls) - 1 - calls[::-1].index(['systemctl', 'start', release.SHARED_WORKER_UNIT])
+        self.assertLess(opened, calls.index(build))
+        self.assertLess(calls.index(build), started)
+        self.assertEqual(self.runner.timeouts[calls.index(build)], release.TEMPLATE_BUILD_TIMEOUT_SECONDS)
+        self.assertIn('tenant template: liwan_template_x built', self.log_stream.getvalue())
+
+    def test_a_failed_tenant_template_build_never_fails_the_release(self):
+        self.fail_template_build = True
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.result(), f'committed {NEW}')
+        self.assertEqual(self.worker_started_after_served, [True])
+        self.assertEqual(self.alerts, [])
+        self.assertIn('tenant template: not built; the first provision builds it', self.log_stream.getvalue())
+
+    def test_a_rolled_back_release_builds_and_prunes_no_tenant_template(self):
+        self.fail_upgrade_of = 'tenant_one'
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.template_calls, [])
+
+    def test_the_prune_keeps_the_templates_of_the_served_and_the_previous_release(self):
+        (self.paths.releases / ANCIENT).mkdir()
+        release.write_json(self.state / f'releases/{ANCIENT}.json', {'images': [f'liwan-odoo:{ANCIENT}']})
+        self.assertEqual(self.main(), release.EXIT_OK)
+        prune = self.template_call('prune')
+        self.assertEqual(prune[:3], ['python3', '-B', str(self.paths.releases / NEW / release.TEMPLATE_SCRIPT)])
+        self.assertEqual(prune[-4:], ['--keep-tag', OLD, '--keep-tag', NEW])
+        self.assertNotIn(ANCIENT, prune)
+        # A template is named from its image, so the templates go while the images are still there.
+        self.assertLess(self.runner.calls.index(prune), self.runner.calls.index(['docker', 'image', 'rm', f'liwan-odoo:{ANCIENT}']))
+        self.assertIn('tenant template: liwan_template_y dropped', self.log_stream.getvalue())
+
+    def test_a_failed_tenant_template_prune_never_fails_the_release(self):
+        self.fail_template_prune = True
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.result(), f'committed {NEW}')
+        self.assertIn('tenant templates were not pruned', self.log_stream.getvalue())
 
     def test_commit_prunes_the_rendered_stacks_of_older_and_refused_releases_with_their_odoo_conf(self):
         for name in (ANCIENT, 'c' * 40):  # an old release and a candidate that was refused earlier
