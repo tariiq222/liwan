@@ -103,7 +103,7 @@ async function send() {
     }
     else if (code === 'send_limit_reached') sendRefusal.value = 'sendLimitReached'
     else if (code === 'daily_send_cap') sendRefusal.value = 'dailySendCap'
-    else if (code === 'channel_unavailable') sendRefusal.value = 'channelUnavailable'
+    else if (code === 'channel_unavailable' || code === 'sms_unavailable') sendRefusal.value = 'channelUnavailable'
     else failed.value = true
   } finally {
     pending.value = false

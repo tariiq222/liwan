@@ -138,7 +138,7 @@ describe('the mobile step', () => {
 
   it('words each refused send itself, and counts the cooldown down from the server seconds', () => {
     expect(mobile).toMatch(/code === 'resend_cooldown'[\s\S]*countDown\(waitOf\(error\) \|\| RESEND_SECONDS\)/)
-    for (const code of ['send_limit_reached', 'daily_send_cap', 'channel_unavailable']) expect(mobile).toContain(`code === '${code}'`)
+    for (const code of ['send_limit_reached', 'daily_send_cap', 'channel_unavailable', 'sms_unavailable']) expect(mobile).toContain(`code === '${code}'`)
     expect(mobile).toContain('error.details?.resend_after')
     expect(mobile).toContain('errorSeconds(error)')
   })
