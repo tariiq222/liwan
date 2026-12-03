@@ -299,6 +299,7 @@
     "deviceInvalid": "This device is no longer remembered. Enter a new code.",
     "dataInKingdom": "Your data stays in the Kingdom",
     "codeNotSent": "We could not send the code right now. Try again shortly or contact support.",
+    "smsCodeNotSent": "Text messages are unavailable right now. Use email instead.",
     "welcomeBack": "Welcome back",
     "enterCodeTitle": "Enter your sign-in code",
     "codeSub": {

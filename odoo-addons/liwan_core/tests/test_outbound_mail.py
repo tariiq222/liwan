@@ -115,7 +115,6 @@ class TestOutboundMail(TransactionCase):
         self.assertEqual(self.sent, [])
 
     def test_a_missing_sender_is_logged_as_the_reason_without_the_address_or_the_code(self):
-        self.env['ir.config_parameter'].set_param('mail.default.from', '')
         self.patch(type(self.mail), '_liwan_sender', lambda model: None)
         self.env['liwan.account.mail']._liwan_send_code('to@example.com', 'رمزك 123456\nYour code 123456')
         with self.assertLogs('odoo.addons.liwan_core.models.outbound_mail', 'WARNING') as logs:

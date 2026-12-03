@@ -7,15 +7,11 @@
 // needs more than a title (a logo and a sentence); the slot's owner then draws the `<h1>`.
 // `width` sets the on-screen width of a `print` page: `detail` for a document of its own
 // (68rem, centred), `list` inside a frame whose tabs and band span the page (the project charter).
-// `cardWidth` sets the centred card width when `variant="card"`: `md` (`max-w-md`, default) or
-// `lg` (`max-w-xl`) for wider multi-field forms.
 // `variant="split"` is the public auth and signup page (DESIGN.md §1): the ink brand half (Sadu pattern at low opacity, the
 // inverted wordmark, `headline` and `lead`, the `brand-extra` slot and a footer) beside a white form half with a
 // comfortable-width column, a top bar (`topbar-start`, `topbar-end`), an optional `steps` indicator at position `step`
 // (labelled by `stepLabel`), the form `title` and `subtitle`. It is one column on narrow screens, where only the
 // headline stays on the brand half. The page's `<h1>` is focusable through the exposed `focusHeading()`.
-// `surface="brand"` fills the `card` page with the ink brand surface (sign-in only, DESIGN.md §1) and
-// draws the `brand` slot (the white logo) on it above the card; the card itself stays on the default surface.
 const props = withDefaults(defineProps<{
   variant?: 'card' | 'print' | 'split'
   title?: string
@@ -26,13 +22,9 @@ const props = withDefaults(defineProps<{
   steps?: number
   stepLabel?: string
   width?: 'detail' | 'list'
-  surface?: 'default' | 'brand'
-  cardWidth?: 'md' | 'lg'
 }>(), {
   variant: 'card',
   width: 'detail',
-  surface: 'default',
-  cardWidth: 'md',
 })
 const { t } = useI18n()
 const heading = ref<HTMLHeadingElement>()
@@ -50,7 +42,7 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
         <div v-if="$slots['brand-extra']" class="mt-4 hidden lg:block"><slot name="brand-extra" /></div>
       </div>
       <p class="relative hidden justify-between gap-2 text-sm text-white/60 lg:flex">
-        <slot name="brand-footer"><span>{{ t('auth.dataInKingdom') }}</span></slot>
+        <span>{{ t('auth.dataInKingdom') }}</span>
         <span>© {{ t('brand.name') }}</span>
       </p>
     </aside>
@@ -78,12 +70,9 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
     v-else-if="props.variant === 'card'"
     data-template="standalone-page"
     data-variant="card"
-    :data-surface="props.surface"
-    class="grid min-h-svh place-items-center p-4 md:p-10"
-    :class="props.surface === 'brand' ? 'bg-(--liwan-brand-surface)' : 'bg-(--liwan-canvas)'"
+    class="grid min-h-svh place-items-center bg-(--liwan-canvas) p-4 md:p-10"
   >
-    <div class="grid w-full justify-items-center gap-6" :class="props.cardWidth === 'lg' ? 'max-w-xl' : 'max-w-md'">
-      <slot v-if="props.surface === 'brand'" name="brand" />
+    <div class="grid w-full max-w-md justify-items-center gap-6">
       <UCard class="w-full">
         <template v-if="props.title || $slots.header" #header>
           <slot name="header">

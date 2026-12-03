@@ -502,8 +502,9 @@ async function verifyCode(channel: Channel) {
 }
 
 // A complete code verifies itself (typed, pasted or filled in from the SMS); each code is tried once, so a refused one waits for an edit.
+// The verify button appears for a code already tried, so a correct code that failed on the network or a 429/503 can be sent again.
 const channels: Channel[] = ['sms', 'email']
-const triedCodes: Record<Channel, string | null> = { sms: null, email: null }
+const triedCodes = reactive<Record<Channel, string | null>>({ sms: null, email: null })
 watch([() => codes.sms, () => codes.email, pending], () => {
   if (step.value !== 'verify' || pending.value) return
   for (const channel of channels) {
@@ -675,6 +676,10 @@ const destination = (channel: Channel) => channel === 'sms' ? normalizeMobileInp
             <UFormField :name="`code-${channel}`" :label="t(`signup.codeLabel.${channel}`)" :error="codeErrors[channel]" :ui="{ label: 'sr-only' }" required>
               <UInput :id="`code-${channel}`" v-model="codes[channel]" inputmode="numeric" autocomplete="one-time-code" maxlength="12" dir="ltr" size="xl" :ui="CODE_INPUT_UI" class="w-full" :disabled="!hydrated || !!pending" />
             </UFormField>
+            <UButton
+              v-if="triedCodes[channel] && triedCodes[channel] === normalizeCode(codes[channel])" type="submit" size="xl" color="neutral" variant="outline"
+              class="w-full justify-center" :disabled="!hydrated || !!pending" :loading="pending === `verify-${channel}`" :label="t('signup.verify')"
+            />
             <div class="flex items-center justify-between gap-2 text-sm text-muted">
               <span>{{ t('signup.codeValid') }}</span>
               <UButton

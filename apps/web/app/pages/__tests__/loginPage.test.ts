@@ -129,7 +129,7 @@ describe('login page UX behaviors', () => {
   })
 
   it('says the code was not sent, never that it was, when the mail or SMS provider is down', async () => {
-    for (const code of ['mail_unavailable', 'sms_unavailable']) {
+    for (const [code, message] of [['mail_unavailable', 'auth.codeNotSent'], ['sms_unavailable', 'auth.smsCodeNotSent']]) {
       const fetch = vi.fn((url: string) => {
         if (url === '/api/auth/login') return Promise.resolve({ ok: false, mfa: 'code' })
         if (url === '/api/auth/device') return Promise.reject({ statusCode: 401 })
@@ -141,7 +141,7 @@ describe('login page UX behaviors', () => {
       await state.submit()
       expect(state.step.value).toBe('code')
       expect(state.sent.value).toBeNull()
-      expect(state.errorMessage.value).toBe('auth.codeNotSent')
+      expect(state.errorMessage.value).toBe(message)
     }
   })
 

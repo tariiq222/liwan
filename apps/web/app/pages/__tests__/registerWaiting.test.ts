@@ -80,6 +80,20 @@ describe('register page, waiting for the workspace', () => {
     expect(page.state.stage.value).toBeUndefined()
   })
 
+  it('keeps a refused code marked as tried so the verify button can send the same code again', async () => {
+    const fetch = vi.fn().mockRejectedValue({ statusCode: 503, data: { code: 'unavailable' } })
+    const page = mount(fetch)
+    page.state.signupId.value = 'id-1'
+    page.state.step.value = 'verify'
+    page.state.codes.sms = '123456'
+    await Vue.nextTick()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(page.state.pending.value).toBeUndefined())
+    expect(page.state.triedCodes.sms).toBe('123456')
+    expect(page.state.verified.sms).toBe(false)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
   it('stops polling after five failures in a row and shows the delayed state', async () => {
     vi.useFakeTimers()
     const fetch = routes(() => Promise.reject({ data: { code: 'unavailable' } }))

@@ -378,7 +378,7 @@ export async function forwardSignupRequest(event: H3Event): Promise<unknown> {
   } catch { fail(503, 'unavailable', 'Signup is unavailable') }
   if (!response.ok) {
     const code = response._data?.code
-    if (action === 'status' && response.status === 404) {
+    if (action === 'status' && response.status === 404 && code === 'not_found') {
       deleteCookie(event, SIGNUP_COOKIE, { path: '/', secure: true })
       return noSignupToFollow(event)
     }

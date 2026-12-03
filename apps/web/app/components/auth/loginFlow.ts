@@ -18,14 +18,14 @@ export const ERROR_KEYS: Record<DoubleStepErrorCode, string> = {
   invalid_channel: 'auth.channelUnavailable',
   tenant_suspended: 'auth.tenantSuspended',
   login_refused: 'auth.loginRefused',
+  mail_unavailable: 'auth.codeNotSent',
+  sms_unavailable: 'auth.smsCodeNotSent',
 }
 
 const TRANSPORT_ERROR_KEYS: Record<string, string> = {
   rate_limited: 'auth.rateLimited',
   unavailable: 'auth.serviceUnavailable',
   tenant_upstream_unavailable: 'auth.serviceUnavailable',
-  mail_unavailable: 'auth.codeNotSent',
-  sms_unavailable: 'auth.codeNotSent',
 }
 
 /** The large, centred field a one-time code is typed or pasted into (the sign-in and signup code inputs). */

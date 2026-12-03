@@ -21,6 +21,7 @@
     "termsLink": "Terms of Service",
     "privacyLink": "Privacy Policy",
     "resend": "Resend code",
+    "verify": "Verify code",
     "resendIn": "Resend in {seconds} second | Resend in {seconds} seconds",
     "editDetails": "Change registration details",
     "editDetailsConfirmTitle": "Change registration details?",

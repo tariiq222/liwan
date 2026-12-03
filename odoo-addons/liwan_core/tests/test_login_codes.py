@@ -123,7 +123,6 @@ class TestLoginCodeIssue(LoginCodeCase):
         self.assertEqual(self.sent, [])
 
     def test_email_without_a_sender_is_refused_before_any_code_exists(self):
-        self.env['ir.config_parameter'].set_param('mail.default.from', False)
         self.patch(type(self.env['liwan.outbound.mail']), '_liwan_sender', lambda model: None)
         outcome = self.issue(channel='email')
         self.assertEqual(outcome.error, 'mail_unavailable')

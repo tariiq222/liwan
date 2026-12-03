@@ -11,35 +11,15 @@ describe('SharedStandalonePage', () => {
     expect(html).toContain('data-variant="card"')
     expect(html).toContain('min-h-svh')
     expect(html).toContain('max-w-md')
-    expect(html).not.toContain('max-w-xl')
     expect(html).toMatch(/<h1[^>]*class="[^"]*font-display[^"]*font-bold[^"]*"[^>]*>Sign in<\/h1>/)
     expect(html.indexOf('data-body')).toBeLessThan(html.indexOf('>Print<'))
     expect(html).not.toContain('liwan-print')
   })
 
-  it('supports cardWidth="lg" for wider standalone forms', async () => {
-    const html = await renderShared('StandalonePage', { title: 'Register', cardWidth: 'lg' }, body)
-    expect(html).toContain('max-w-xl')
-    expect(html).not.toContain('max-w-md')
-  })
-
-  it('brand surface fills the page with the ink token and draws the brand slot above the card', async () => {
-    const html = await renderShared('StandalonePage', { surface: 'brand' }, { ...body, brand: () => h('span', { 'data-logo': '' }) })
-    expect(html).toContain('data-surface="brand"')
-    // One fixed ink surface in both modes: the dark solid-active fill left the white wordmark at 1.48:1.
-    expect(html).toContain('bg-(--liwan-brand-surface)')
-    expect(html).not.toContain('--primary-solid-active')
-    expect(html).not.toContain('bg-(--liwan-canvas)')
-    expect(html).not.toContain('bg-default')
-    expect(html.indexOf('data-logo')).toBeLessThan(html.indexOf('data-body'))
-  })
-
-  it('default surface uses the canvas token so dark cards lift above the canvas and ignores the brand slot', async () => {
-    const html = await renderShared('StandalonePage', {}, { ...body, brand: () => h('span', { 'data-logo': '' }) })
-    expect(html).toContain('data-surface="default"')
+  it('card uses the canvas token so dark cards lift above the canvas', async () => {
+    const html = await renderShared('StandalonePage', {}, body)
     expect(html).toContain('bg-(--liwan-canvas)')
     expect(html).not.toContain('bg-default')
-    expect(html).not.toContain('data-logo')
   })
 
   it('split is the page main with the ink brand half, the headline, the step indicator and the form column', async () => {

@@ -151,6 +151,11 @@ class TestLoginCodeRoutes(LiwanApiCase):
         self.assertEqual(body['channels'], ['sms', 'email'])
         self.assertTrue(body['sms_available'])
 
+    def test_email_is_not_offered_without_a_sender(self):
+        self.patch(type(self.env['liwan.outbound.mail']), '_liwan_sender', lambda model: None)
+        self.authenticate()
+        self.assertEqual(self.api('GET', '/api/v1/auth/channels').json()['channels'], ['sms'])
+
     def test_the_channels_of_a_signed_in_caller_describe_that_account_only(self):
         """The route answers for the pending account, or for the signed-in caller; never for a stranger."""
         self.authenticate()
