@@ -77,18 +77,14 @@ function tryAnother() {
 </script>
 
 <template>
-  <SharedStandalonePage>
-    <template #header>
-      <div class="flex flex-col items-center gap-2 text-center">
-        <div class="flex w-full items-center justify-between gap-2">
-          <img v-if="branding?.logo_url" :src="branding.logo_url" :alt="branding.name ?? t('app.productName')" class="h-8 w-auto max-w-40 object-contain">
-          <SharedBrandWordmark v-else size="md" />
-          <AuthLocaleToggle />
-        </div>
-        <p v-if="branding?.name" class="text-sm text-muted">{{ branding.name }}</p>
-        <h1 class="font-display text-2xl font-bold text-highlighted">{{ t('accountLink.forgot.title') }}</h1>
-      </div>
+  <SharedStandalonePage
+    variant="split" :headline="branding?.name ?? t('auth.brandHeadline')" :title="t('accountLink.forgot.title')"
+    :subtitle="!sent ? t('accountLink.forgot.subtitle') : undefined"
+  >
+    <template v-if="branding?.logo_url" #topbar-start>
+      <img :src="branding.logo_url" :alt="branding.name ?? t('app.productName')" class="h-8 w-auto max-w-40 object-contain">
     </template>
+    <template #topbar-end><AuthLocaleToggle /></template>
 
     <div v-if="sent" class="grid gap-4">
       <UAlert role="status" color="success" variant="subtle" icon="i-lucide-mail-check" :title="t('accountLink.forgot.sentTitle')" :description="t('accountLink.forgot.sentBody')" />
@@ -126,7 +122,6 @@ function tryAnother() {
     </div>
 
     <form v-else class="liwan-form" novalidate @submit.prevent="submit">
-      <p class="-mt-2 text-center text-sm text-muted">{{ t('accountLink.forgot.subtitle') }}</p>
       <UFormField :label="t('accountLink.forgot.email')" name="email" :error="emailError" required>
         <UInput
           id="email"
@@ -136,6 +131,7 @@ function tryAnother() {
           autocomplete="email"
           autofocus
           dir="ltr"
+          size="xl"
           class="w-full text-start"
           :disabled="!hydrated || pending"
           @blur="emailTouched = true"

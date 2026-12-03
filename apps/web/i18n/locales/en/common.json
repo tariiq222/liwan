@@ -273,12 +273,9 @@
     "wrongWorkspace": "Not your company's workspace? Find your workspace",
     "codeTitle": "Verification code",
     "codeLabel": "Code",
-    "codeHint": "Enter the six digits you received",
     "codeRequired": "Enter the 6-digit verification code",
     "codeFormat": "The code is 6 digits",
     "codeInvalid": "The verification code is wrong or has expired",
-    "codeSentToSms": "We sent a 6-digit code to your phone {destination}",
-    "codeSentToEmail": "We sent a 6-digit code to your email {destination}",
     "noPendingLogin": "The sign-in timed out. Enter your password again.",
     "loginRefused": "This account may not sign in. Contact your company administrator.",
     "channelTitle": "Where should we send the code?",
@@ -299,7 +296,17 @@
     "useAnotherAccount": "Use another account",
     "verify": "Verify",
     "verifyHint": "The code is valid for 5 minutes.",
-    "deviceInvalid": "This device is no longer remembered. Enter a new code."
+    "deviceInvalid": "This device is no longer remembered. Enter a new code.",
+    "dataInKingdom": "Your data stays in the Kingdom",
+    "codeNotSent": "We could not send the code right now. Try again shortly or contact support.",
+    "welcomeBack": "Welcome back",
+    "enterCodeTitle": "Enter your sign-in code",
+    "codeSub": {
+      "email": "We sent a 6-digit code to your email.",
+      "sms": "We sent a 6-digit code to your phone.",
+      "choose": "Choose where to send the code."
+    },
+    "brandHeadline": "One system to run your company"
   },
   "errors": {
     "exportTooLarge": "There are more than {max} rows. Narrow the filters, then export again.",

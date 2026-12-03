@@ -39,7 +39,14 @@ const channel = ref<LoginChannel | null>(null)
 const sent = ref<LoginCodeSent | null>(null)
 const wait = ref<{ seconds: number } | null>(null)
 const fallbackTitle = computed(() => (step.value === 'password' ? t('auth.signInTitle') : t('auth.codeTitle')))
-const headerHint = computed(() => (step.value === 'password' ? t('auth.signInToContinue') : t('auth.codeTitle')))
+const formTitle = computed(() => (step.value === 'password' ? t('auth.signInTitle') : t('auth.enterCodeTitle')))
+const formSubtitle = computed(() => {
+  if (step.value === 'password') return t('auth.signInToContinue')
+  return t(`auth.codeSub.${sent.value?.channel ?? 'choose'}`)
+})
+// The workspace the visitor is signing in to: its name when branded, then the host they reached.
+const requestHost = useRequestURL().host
+const workspaceLine = computed(() => [branding.value?.name, requestHost].filter(Boolean).join(' · '))
 
 useHead(() => ({ title: `${fallbackTitle.value} — ${productName.value}` }))
 
@@ -220,21 +227,13 @@ async function verify(payload: { code: string; remember: boolean }) {
 </script>
 
 <template>
-  <SharedStandalonePage surface="brand">
-    <template #brand>
-      <SharedBrandWordmark size="xl" inverted animated data-testid="login-brand" />
+  <SharedStandalonePage
+    variant="split" :headline="t('auth.welcomeBack')" :lead="workspaceLine" :title="formTitle" :subtitle="formSubtitle"
+  >
+    <template #topbar-start>
+      <img v-if="branding?.logo_url" :src="branding.logo_url" :alt="branding.name ?? productName" class="h-8 w-auto max-w-40 object-contain">
     </template>
-    <template #header>
-      <div class="flex flex-col items-center gap-2 text-center">
-        <div class="flex w-full justify-end">
-          <AuthLocaleToggle />
-        </div>
-        <img v-if="branding?.logo_url" :src="branding.logo_url" :alt="branding.name" class="mb-2 h-14 w-auto max-w-full object-contain">
-        <h1 class="font-display text-2xl font-bold text-highlighted" :class="{ 'sr-only': !branding?.name }">{{ productName }}</h1>
-        <p v-if="!branding?.name" class="font-display text-2xl font-bold text-highlighted">{{ fallbackTitle }}</p>
-        <p v-if="branding?.name || step === 'password'" class="text-sm text-muted">{{ headerHint }}</p>
-      </div>
-    </template>
+    <template #topbar-end><AuthLocaleToggle /></template>
     <UForm v-if="step === 'password'" novalidate :state="state" :validate="validate" class="liwan-form" @submit="submit">
       <UFormField :label="$t('auth.username')" name="login" required>
         <UInput
@@ -244,6 +243,7 @@ async function verify(payload: { code: string; remember: boolean }) {
           autocomplete="username"
           :placeholder="$t('auth.usernamePlaceholder')"
           dir="ltr"
+          size="xl"
           class="w-full text-start"
           :disabled="pending"
         />

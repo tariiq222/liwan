@@ -42,6 +42,32 @@ describe('SharedStandalonePage', () => {
     expect(html).not.toContain('data-logo')
   })
 
+  it('split is the page main with the ink brand half, the headline, the step indicator and the form column', async () => {
+    const html = await renderShared('StandalonePage', { variant: 'split', title: 'Start', subtitle: 'Fill in', headline: 'One system', lead: 'Try it', step: 2, steps: 3, stepLabel: 'Step 2 of 3' }, {
+      ...body, 'brand-extra': () => h('div', { 'data-extra': '' }), 'topbar-start': () => h('a', 'edit'), 'topbar-end': () => h('button', 'EN'),
+    })
+    expect(html.startsWith('<main')).toBe(true)
+    expect(html).toContain('data-variant="split"')
+    expect(html).toContain('lg:grid-cols-2')
+    expect(html).toContain('bg-(--liwan-brand-surface)')
+    expect(html).toContain('liwan-auth-pattern')
+    expect(html).toContain('max-w-[560px]')
+    expect(html).toMatch(/<p[^>]*>One system<\/p>/)
+    expect(html).toMatch(/<h1[^>]*tabindex="-1"[^>]*>Start<\/h1>/)
+    expect(html).toContain('>Fill in<')
+    expect(html).toMatch(/role="progressbar"[^>]*aria-label="Step 2 of 3"[^>]*aria-valuenow="2"[^>]*aria-valuemax="3"/)
+    expect(html.match(/h-1 flex-1 rounded-full bg-primary/g)).toHaveLength(2)
+    expect(html).toContain('data-extra')
+    expect(html.indexOf('>edit<')).toBeLessThan(html.indexOf('data-body'))
+  })
+
+  it('split draws no indicator, subtitle or extra panel when they are not given', async () => {
+    const html = await renderShared('StandalonePage', { variant: 'split', title: 'Sign in' }, body)
+    expect(html).not.toContain('progressbar')
+    expect(html).not.toContain('font-display text-2xl font-bold leading-snug')
+    expect(html).not.toContain('data-extra')
+  })
+
   it('print is an article inside the shell main, black-on-white class, display h1, footer not printed', async () => {
     const html = await renderShared('StandalonePage', { variant: 'print', title: 'Minutes' }, body)
     expect(html.startsWith('<article')).toBe(true)

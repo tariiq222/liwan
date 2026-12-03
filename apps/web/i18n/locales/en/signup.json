@@ -1,11 +1,10 @@
 {
   "signup": {
     "steps": {
-      "details": "Step 1 of 2",
-      "verify": "Step 2 of 2"
+      "label": "Step {step} of {total}"
     },
     "headings": {
-      "details": "Start your Liwan trial",
+      "details": "Start your trial",
       "verify": "Confirm your mobile and email",
       "preparing": "Preparing your workspace",
       "delayed": "This is taking longer",
@@ -18,11 +17,9 @@
     "email": "Work email",
     "emailPlaceholder": "name{'@'}company.com",
     "mobile": "Saudi mobile number",
-    "mobileHelp": "Enter a Saudi mobile number, such as 0500000000 or +966500000000.",
     "acceptTerms": "I accept the {terms} and the {privacy}",
     "termsLink": "Terms of Service",
     "privacyLink": "Privacy Policy",
-    "verify": "Verify code",
     "resend": "Resend code",
     "resendIn": "Resend in {seconds} second | Resend in {seconds} seconds",
     "editDetails": "Change registration details",
@@ -31,8 +28,8 @@
     "editDetailsConfirmAction": "Yes, edit details",
     "alreadyHaveWorkspace": "Already have a workspace? Find your workspace",
     "retryHumanCheck": "Retry security check",
-    "trialStarts": "Your trial starts the first time you sign in to the workspace.",
     "findLater": "Find my workspace",
+    "trialStarts": "Your trial starts the first time you sign in to the workspace.",
     "errors": {
       "companyRequired": "Enter your company name.",
       "adminRequired": "Enter the administrator’s name.",
@@ -67,7 +64,6 @@
       "baseStorage": "{count} GB of storage",
       "baseBranches": "{count} extra branch | {count} extra branches",
       "selectAtLeastOne": "Select at least one app to continue.",
-      "after": "Your workspace and data stay available after the trial. Paid apps start when you choose to subscribe and pay.",
       "total": "Today {today} · If you subscribe after the trial {monthly} per month",
       "vatNote": "Includes {rate}% VAT ({tax})",
       "unlimited": "Unlimited",
@@ -100,16 +96,10 @@
     },
     "slug": {
       "label": "Workspace address",
-      "preview": "Your workspace link: {address}",
-      "help": "Lowercase letters, digits and hyphens, 3 to 30. It becomes your company sign-in link.",
+      "help": "Lowercase letters, digits and hyphens, 3 to 30.",
       "checking": "Checking the address...",
       "available": "The address is available.",
       "unavailable": "This address is not available. Pick another one."
-    },
-    "verifyIntro": "We sent two codes: one by text message and one by email. Enter each in its own field, in any order.",
-    "sent": {
-      "sms": "The mobile code went to {destination}.",
-      "email": "The email code went to {destination}."
     },
     "codeLabel": {
       "sms": "Mobile code",
@@ -128,8 +118,34 @@
       "failedTitle": "We could not prepare the workspace",
       "failedBody": "The Liwan team has been told and will follow up. You will get an email when it is ready, then sign in through \"Forgot password\".",
       "readyTitle": "Your workspace is ready",
-      "readyBody": "Sign in to your workspace. If you do not have its link, find it through \"Find my workspace\", then set your password through \"Forgot password\"."
+      "readyBody": "Sign in to your workspace. If you do not have its link, find it through \"Find my workspace\", then set your password through \"Forgot password\".",
+      "stages": {
+        "database": "Creating the database",
+        "company": "Setting up your company data",
+        "subscription": "Activating the subscription and apps",
+        "access": "Preparing the sign-in link"
+      },
+      "stageNow": "In progress…",
+      "progress": "{percent}%",
+      "progressLabel": "Workspace preparation progress"
     },
-    "startOver": "Start a new signup"
+    "startOver": "Start a new signup",
+    "subtitles": {
+      "details": "Fill in your company details and we will send two verification codes.",
+      "verify": "Enter each code in its own field, in any order.",
+      "preparing": "Keep this page open, or close it and we will email you the sign-in link."
+    },
+    "brand": {
+      "verifyHeadline": "One step left",
+      "verifyLead": "We confirm the mobile and email are yours, to protect your company account from the start.",
+      "preparingHeadline": "Preparing your company workspace",
+      "preparingLead": "Under a minute. You will move on to set your password automatically when it is ready."
+    },
+    "summary": {
+      "title": "What the trial includes",
+      "forDays": "for {days} day | for {days} days",
+      "apps": "{count} app | {count} apps"
+    },
+    "codeValid": "Valid for 5 minutes"
   }
 }

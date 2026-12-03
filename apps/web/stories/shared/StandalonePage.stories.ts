@@ -105,6 +105,24 @@ export const BrandSurface: Story = {
   }),
 }
 
+export const Split: Story = {
+  name: 'تقسيم: الهوية والنموذج',
+  parameters: storyContext('unused', 'صفحة الدخول والتسجيل العامة: نصف حبر بنقش السدو والشعار والعنوان وملخّص ما تشمله التجربة، ونصف أبيض بالنموذج بعرض مريح ومؤشر الخطوات. عمود واحد على الجوال.'),
+  render: () => ({
+    components: { StandalonePage },
+    setup: () => ({ t: useI18n().t }),
+    template: `<StandalonePage variant="split" :headline="t('auth.brandHeadline')" :lead="t('signup.trial', { days: 14 }, 14)" :title="t('signup.headings.details')" :subtitle="t('signup.subtitles.details')" :step="1" :steps="3" :step-label="t('signup.steps.label', { step: 1, total: 3 })">
+      <template #brand-extra><p class="max-w-md rounded-card bg-white/6 p-6 ring ring-white/12">{{ t('signup.summary.title') }}</p></template>
+      <template #topbar-start><UButton to="/find-workspace" color="neutral" variant="link" class="px-0" :label="t('signup.alreadyHaveWorkspace')" /></template>
+      <form class="grid gap-5" @submit.prevent>
+        <UFormField :label="t('signup.companyName')" name="company"><UInput id="story-split-company" size="xl" class="w-full" autocomplete="organization" /></UFormField>
+        <UFormField :label="t('signup.email')" name="email"><UInput id="story-split-email" size="xl" class="w-full" dir="ltr" autocomplete="email" /></UFormField>
+        <UButton type="submit" size="xl" class="w-full justify-center" :label="t('signup.offer.begin')" />
+      </form>
+    </StandalonePage>`,
+  }),
+}
+
 export const Print: Story = {
   name: 'وثيقة للطباعة',
   render: () => ({

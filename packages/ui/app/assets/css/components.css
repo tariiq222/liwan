@@ -665,6 +665,20 @@ ul.list-disc > li::marker { content: "◆  "; color: var(--primary); font-size: 
 }
 .liwan-sadu-triangle-mark:dir(ltr)::before { transform: none; }
 
+/* The Sadu panel pattern on the ink half of the split auth page (StandalonePage variant="split"): white, tiled, barely visible. */
+.liwan-auth-pattern {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  opacity: 0.06;
+  mask-image: url("../brand/sadu/sadu-panel.svg");
+  -webkit-mask-image: url("../brand/sadu/sadu-panel.svg");
+  mask-size: 230px;
+  -webkit-mask-size: 230px;
+  mask-repeat: repeat;
+  -webkit-mask-repeat: repeat;
+}
+
 /* A toned avatar (utils/avatarTone) sets its own readable text colour on the avatar; Nuxt UI's fallback span would otherwise
    paint the initials `text-muted`, which is below 4.5:1 on the pale tones. */
 [data-slot="fallback"][data-tone] { color: inherit; }

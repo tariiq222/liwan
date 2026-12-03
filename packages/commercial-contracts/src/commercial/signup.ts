@@ -88,6 +88,7 @@ export const signupStatusRequestSchema = z.strictObject({ signup_id: z.uuid() })
 export const signupStatusSchema = z.strictObject({
   state: z.enum(['preparing', 'delayed', 'failed', 'ready']),
   handoff_url: z.url().optional(),
+  stage: z.enum(['database', 'company', 'subscription', 'access']).optional(),
 })
 
 export type SignupChannel = z.infer<typeof signupChannelSchema>

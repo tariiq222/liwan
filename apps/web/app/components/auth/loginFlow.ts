@@ -24,7 +24,12 @@ const TRANSPORT_ERROR_KEYS: Record<string, string> = {
   rate_limited: 'auth.rateLimited',
   unavailable: 'auth.serviceUnavailable',
   tenant_upstream_unavailable: 'auth.serviceUnavailable',
+  mail_unavailable: 'auth.codeNotSent',
+  sms_unavailable: 'auth.codeNotSent',
 }
+
+/** The large, centred field a one-time code is typed or pasted into (the sign-in and signup code inputs). */
+export const CODE_INPUT_UI = { base: 'text-center text-2xl font-semibold tracking-[0.4em] tabular-nums' } as const
 
 /** The key of a refusal: the code's own sentence, else the caller's fallback (the generic sign-in failure by default). */
 export function errorKey(code: string | null | undefined, fallback = 'auth.loginFailed'): string {
