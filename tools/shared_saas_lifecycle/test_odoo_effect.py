@@ -552,6 +552,19 @@ class RuntimeWriterCheckOrderTests(unittest.TestCase):
         runner.apply = lambda: calls.append('effect')
         return runner
 
+    def test_a_release_that_is_building_the_tenant_template_is_a_writer_at_both_checks(self):
+        name = self.PROJECT + tenant_template.BUILD_CONTAINER_SUFFIX
+        with tempfile.TemporaryDirectory() as raw:
+            runner = self.runner(raw, [name], [])
+            with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_writer_present$'):
+                runner.assert_no_effect_containers()
+            with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_writer_after_effect$'):
+                runner.assert_no_effect_containers(ignore_observe=True, code='runtime_writer_after_effect')
+            with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_writer_present$'):
+                runner.assert_no_effect_containers(ignore_attempt='12345678-aaaa')
+            runner.command = lambda args, **_: self.PROJECT + '-odoo-1\n' + self.PROJECT + '-template-builder-1'
+            runner.assert_no_effect_containers()
+
     def test_writer_found_before_acquire_leaves_no_gate_and_runs_no_effect(self):
         for name in (self.PROJECT + '-effect-12345678-observe-abcd1234', self.PROJECT + '-effect-12345678-install'):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as raw:
@@ -591,7 +604,7 @@ class RuntimeWriterCheckOrderTests(unittest.TestCase):
 
 IMAGE_ID = 'sha256:' + 'e' * 64
 IDENTITY = tenant_template.IDENTITY_MARKER + '{"regenerated": true}\n'
-BUILT = tenant_template.BUILD_MARKER + '{"installed": true}\n'
+BUILT = tenant_template.BUILD_MARKER + '{"installed": true, "unlisted_tokens": [], "unlisted_parameters": []}\n'
 
 
 def command_kind(args):
@@ -740,12 +753,39 @@ class TenantCloneOrderTests(unittest.TestCase):
 
     def test_a_build_whose_modules_do_not_read_installed_is_never_sealed_or_copied(self):
         with tempfile.TemporaryDirectory() as raw:
-            runner = self.runner(raw, template_exists=False, built=tenant_template.BUILD_MARKER + '{"installed": false}\n')
+            runner = self.runner(raw, template_exists=False, built=BUILT.replace('"installed": true', '"installed": false'))
             with self.assertRaisesRegex(tenant_template.TemplateError, '^template_modules_not_installed$'):
                 self.apply(runner)
             self.assertEqual(list((Path(raw).resolve() / 'classifications').iterdir()), [])
         self.assertFalse(any('RENAME TO' in stdin or 'TEMPLATE "liwan_template_' in stdin for _, stdin in self.commands))
         self.assertEqual(odoo_effect.classify_error(tenant_template.TemplateError('template_modules_not_installed')), 'shared_effect_unverified')
+
+    def test_a_build_that_holds_an_unlisted_random_value_is_never_sealed_or_copied(self):
+        with tempfile.TemporaryDirectory() as raw:
+            runner = self.runner(raw, template_exists=False, built=BUILT.replace('"unlisted_tokens": []', '"unlisted_tokens": ["x.model.token"]'))
+            with self.assertRaisesRegex(tenant_template.TemplateError, '^template_identity_unlisted$'):
+                self.apply(runner)
+        self.assertFalse(any('RENAME TO' in stdin or 'TEMPLATE "liwan_template_' in stdin for _, stdin in self.commands))
+
+    def test_a_failed_install_removes_its_container_by_name(self):
+        with tempfile.TemporaryDirectory() as raw:
+            runner = self.runner(raw, fail_on=lambda args: '-i' in args, template_exists=False)
+            with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_command_failed$'):
+                self.apply(runner)
+        container = self.PROJECT + '-effect-aaaaaaaa-install'
+        self.assertEqual([args for args, _ in self.commands[-2:]], [['docker', 'kill', container], ['docker', 'rm', '--force', container]])
+
+    def test_the_tenant_classification_is_the_one_the_template_was_installed_with(self):
+        written = {}
+        with tempfile.TemporaryDirectory() as raw:
+            runner = self.runner(raw, fail_on=lambda args: True)
+            with unittest.mock.patch.object(odoo_effect, 'reserve', lambda path, payload: written.update({Path(path).name: payload}) or Path(path).write_text('{}')), \
+                    unittest.mock.patch.object(odoo_effect, 'permit', lambda stage: None):
+                with self.assertRaises(odoo_effect.EffectError):
+                    runner.apply()
+        self.assertEqual(written['classification.json'], tenant_template.classification(self.DATABASE))
+        self.assertEqual({key: value for key, value in written['classification.json'].items() if key != 'database'},
+                         {key: value for key, value in tenant_template.classification('other').items() if key != 'database'})
 
     def test_a_failed_install_leaves_no_template_and_no_tenant_database(self):
         with tempfile.TemporaryDirectory() as raw:
@@ -753,7 +793,7 @@ class TenantCloneOrderTests(unittest.TestCase):
             with self.assertRaisesRegex(odoo_effect.EffectError, '^runtime_command_failed$'):
                 self.apply(runner)
             self.assertEqual(list((Path(raw).resolve() / 'classifications').iterdir()), [])
-        self.assertEqual(self.kinds()[-1], 'install')
+        self.assertEqual([kind for kind in self.kinds() if kind in ('install', 'shell', 'psql')][-1], 'install')
         self.assertIsNone(runner.current_container)
 
     def test_the_copy_gets_its_own_identity_in_the_shell_that_applies_the_policy(self):
@@ -923,7 +963,7 @@ class RealTemplateTests(unittest.TestCase):
             (self.filestore / database / 'ab' / 'abcdef').write_text('attachment')
             return ''
         if kind == 'shell':
-            return tenant_template.BUILD_MARKER + json.dumps({'installed': self.installed}) + '\n'
+            return tenant_template.BUILD_MARKER + json.dumps({'installed': self.installed, 'unlisted_tokens': [], 'unlisted_parameters': []}) + '\n'
         return {'config': json.dumps({'services': {'odoo': {'image': 'liwan-odoo:tag'}}}), 'image': IMAGE_ID + '\n'}[kind]
 
     def ensure(self):

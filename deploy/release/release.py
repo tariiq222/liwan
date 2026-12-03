@@ -114,7 +114,7 @@ STACK_RENDERER = 'deploy/stack/render.py'
 # is served builds the template of the release it applies, with that release's naming and install.
 TEMPLATE_SCRIPT = 'deploy/release/tenant_template.py'
 RELEASE_MODULES_SCRIPT = 'tools/catalog_check.py'
-TEMPLATE_BUILD_TIMEOUT_SECONDS = 2100  # the install (25 minutes at most) plus its read-back and the seal
+TEMPLATE_BUILD_TIMEOUT_SECONDS = 3000  # above the script's own worst case (tenant_template.BUILD_WORST_CASE_SECONDS), so its own timeouts end a build first
 CONTROL_STATE_KEY = 'LIWAN_CONTROL_STATE_DIR'
 STACK_MANIFEST = 'stack.json'
 STACK_CONTRACT = 1

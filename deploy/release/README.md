@@ -183,19 +183,30 @@ python3 -B <checkout>/deploy/release/tenant_template.py prune --project <project
 
 | Subject | Rule |
 | --- | --- |
-| Name | `liwan_template_<image key>_<modules key>`: 16 hex characters of the SHA-256 of the Odoo image id (`docker image inspect` of the rendered `odoo` service, so of the release commit's image) and of the sorted module list. Another release or another module set is another name, so a stale template is never copied. |
+| Name | `liwan_template_<image key>_<modules key>`: 16 hex characters of the SHA-256 of the Odoo image id (`docker image inspect` of the rendered `odoo` service, so of the release commit's image) and of the sorted module list. Another image or another module set is another name. The same image and module set reuse the template that exists: nothing else is part of the name. |
+| Config-only changes | A value the install copies from the environment into the database stays in the template and in every later copy until the template is rebuilt. Example: the platform mail sender, which `liwan_notify`'s `post_init_hook` writes to `mail.default.from_filter`. After changing such a value without a new release, drop the template (commands below); tenants created before the drop keep the old value and are corrected like any existing tenant. |
 | Modules | The release's install closure, `tools/catalog_check.py --release-modules` of the candidate. The effect computes the same closure from the policy's modules, so both reach the same name. |
-| Build | Under `<name>_build`: empty database closed to PUBLIC, the fixed bootstrap, `odoo -i <modules> --without-demo=all`, then an Odoo shell that reads every module back as `installed`. Only then is it sealed and renamed, with its filestore: the final name exists only complete. A leftover `_build` is dropped by the next build. |
+| Build | Under `<name>_build`: empty database closed to PUBLIC, the fixed bootstrap, `odoo -i <modules> --without-demo=all`, then an Odoo shell that reads every module back as `installed` and runs the seal guard. Only then is it sealed and renamed, with its filestore: the final name exists only complete. A leftover `_build` is dropped by the next build. An install or read-back that fails or runs past its timeout has its container (`<project>-template-build`, or the effect's `<project>-effect-<attempt>-install`) killed and removed by name. |
+| Seal guard | A build is refused (`template_identity_unlisted`, with the names) when the installed database holds a random value no tenant step replaces: a stored Char field whose default returns a new value on each call and that has a value, outside `IDENTITY_RECORD_TOKENS`; or a system parameter whose key matches `secret\|token\|key\|uuid`, outside `IDENTITY_PARAMETERS` and `NON_SECRET_PARAMETERS`. The addon then stops creating the value at install, or its field or key is added to the fitting list in `deploy/release/tenant_template.py` with the pinned test (`SealGuardTests`). |
 | Sealed | `ALLOW_CONNECTIONS false`, no `CONNECT` for PUBLIC or `odoo`. Odoo cannot list it, serve it or run its cron, and no session can block a copy. It holds the stock company, the stock `admin` login and no tenant data. |
-| When | In the commit step, after customers are served again and before the worker starts: no extra maintenance time, and no provision runs beside the build. A resumed run that finds the worker running skips the build. It adds the install time (minutes) to the release before the worker is back. |
+| When | In the commit step, after customers are served again and before the worker starts: no extra maintenance time, and no provision runs beside the build. A resumed run that finds the worker running skips the build. It adds the install time (minutes) to the release before the worker is back; the release waits 50 minutes at most, longer than the script's own timeouts add up to. While `<project>-template-build` runs, an effect that takes the runtime gate is refused as busy (`runtime_writer_present`) before it starts anything and the worker retries it a bounded number of times; the release itself builds only while the worker is stopped, so this meets a build started by hand. |
 | Failure | Never fails or rolls back the release. The log says `tenant template: not built; the first provision builds it`, and the effect then builds it by the same script before it copies it. There is no other way to create a tenant database. |
 | Rollback | A rolled-back candidate never reached the commit step, so it has no template; the previous release's template is still there. Templates are not tenants: they are not in the registry, the snapshot, the upgrade or the backup. |
 | Prune | `prune` keeps the templates of the commits the prune keeps (served, previous, any pool's) and drops the rest with their filestores, before the images go. A failure is logged and the next release prunes again. |
 | Copy | `CREATE DATABASE ... TEMPLATE ... STRATEGY FILE_COPY` and the isolation statements in one script in database `postgres`, then the filestore is copied (not linked). The tables, their owner, `pg_trgm` and the grant on schema `public` come with the copy. |
 | Identity | The first tenant step runs `ir.config_parameter.init(force=True)`, Odoo's own recipe for a duplicated database: a new `database.secret`, `database.uuid` and `database.create_date`. Record tokens Odoo creates during the install (`discuss.channel.uuid`) are regenerated from their field default. The step commits only when every value differs from the template's, and provisioning stops otherwise. |
 
-To rebuild a template by hand, drop it (`DROP DATABASE "liwan_template_..." WITH (FORCE)` as `postgres`, and remove
-`<odoo data>/filestore/liwan_template_...`): the next provision or the next release builds it again.
+To rebuild the templates by hand, drop them and let the next provision or the next release build again. `prune` without
+`--keep-tag` keeps nothing: it drops every template database, sealed or half built, and every template filestore.
+
+```sh
+python3 -B /opt/liwan/current/deploy/release/tenant_template.py prune --project <LIWAN_RELEASE_PROJECT> \
+    --compose-file <LIWAN_SHARED_COMPOSE_FILE> --env-file <LIWAN_SHARED_ENV_FILE>
+```
+
+Run it as the account that runs the release, while no provision is running (a provision that is building a template loses
+its build and fails). One template alone: `DROP DATABASE "liwan_template_<keys>" WITH (FORCE)` as `postgres` in database
+`postgres`, then remove `<odoo data>/filestore/liwan_template_<keys>`.
 
 The release that is served runs the command, so the first release that carries this file is applied by a command that does
 not know it: its template is built by the first provision instead.

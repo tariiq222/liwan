@@ -34,7 +34,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from deploy.release.tenant_postgres import (  # noqa: E402 - path set just above
+from deploy.release.databases import literal  # noqa: E402 - path set just above
+from deploy.release.tenant_postgres import (  # noqa: E402
     ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE, identifier, tenant_bootstrap_sql, tenant_create_database_sql,
     tenant_isolation_sql,
 )
@@ -52,6 +53,9 @@ BUILD_CONTAINER_SUFFIX = '-template-build'
 INSTALL_TIMEOUT_SECONDS = 1500
 SHELL_TIMEOUT_SECONDS = 180
 COMMAND_TIMEOUT_SECONDS = 90
+# The longest a build can take: the install, its read-back, the nine short commands around them and the two that remove
+# the container of a failed run. Whoever waits for a build (deploy/release/release.py) waits longer than this.
+BUILD_WORST_CASE_SECONDS = INSTALL_TIMEOUT_SECONDS + SHELL_TIMEOUT_SECONDS + 11 * COMMAND_TIMEOUT_SECONDS
 CLONE_TIMEOUT_SECONDS = 300
 TERMINATE_WAIT_MS = 10000  # pg_terminate_backend waits this long for each backend to be gone before the rename
 BUILD_MARKER = 'LIWAN_TEMPLATE_BUILD:'
@@ -60,10 +64,22 @@ IDENTITY_MARKER = 'LIWAN_TENANT_IDENTITY:'
 # gives a record it creates during the install (a discuss channel's `uuid` is the secret of its invitation link).
 IDENTITY_PARAMETERS = ('database.secret', 'database.uuid')
 IDENTITY_RECORD_TOKENS = (('discuss.channel', 'uuid'),)
+# The rule for every addon, present and future: nothing random that the install writes may reach two tenants. A build
+# is sealed only when (a) every stored Char field whose default gives a new value on each call, and that has a value in
+# the installed database, is listed in IDENTITY_RECORD_TOKENS (the identity step then regenerates it per tenant), and
+# (b) every system parameter whose key matches SECRET_PARAMETER_PATTERN is one of IDENTITY_PARAMETERS (regenerated per
+# tenant) or of NON_SECRET_PARAMETERS (a reviewed key that only looks like a secret). An addon that trips the check
+# either stops creating the value at install, or its field or key is added to the fitting list in the same change.
+SECRET_PARAMETER_PATTERN = 'secret|token|key|uuid'
+NON_SECRET_PARAMETERS = ()
 
 
 class TemplateError(ValueError):
-    pass
+    """A stop with a closed reason code; ``detail`` names what an operator must look at and holds no secret."""
+
+    def __init__(self, code: str, detail: str = ''):
+        super().__init__(code)
+        self.detail = detail
 
 
 def _key(text: str) -> str:
@@ -82,10 +98,6 @@ def template_name(image_id: str, modules: list[str]) -> str:
             or not all(isinstance(name, str) and MODULE.fullmatch(name) for name in modules)):
         raise TemplateError('template_modules_invalid')
     return TEMPLATE_PREFIX + image_key(image_id) + '_' + _key(','.join(sorted(modules)))
-
-
-def literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
 
 
 def drop_sql(database: str) -> str:
@@ -153,18 +165,60 @@ def copy_filestore_script(name: str, database: str) -> str:
     return _filestore_script('if source.exists():\n    shutil.copytree(source, target)\n', source=name, target=database)
 
 
+_BUILD_CHECK_SCRIPT = '''
+template_build = {"installed": False, "unlisted_tokens": [], "unlisted_parameters": []}
+try:
+    modules = env["ir.module.module"]
+    installed = set(modules.search([("state", "=", "installed")]).mapped("name"))
+    pending = modules.search_count([("state", "in", ("to install", "to upgrade", "to remove"))])
+    unlisted_tokens = []
+    for name in sorted(env.registry):
+        model = env[name]
+        if model._abstract or model._transient or not model._auto:
+            continue
+        for field in model._fields.values():
+            if (field.type != "char" or not field.store or field.compute or field.related or field.inherited
+                    or not callable(field.default) or [name, field.name] in listed_tokens):
+                continue
+            if (field.default(model) != field.default(model)
+                    and model.with_context(active_test=False).search_count([(field.name, "!=", False)], limit=1)):
+                unlisted_tokens.append(name + "." + field.name)
+    secret = re.compile(secret_pattern, re.IGNORECASE)
+    unlisted_parameters = sorted(key for key in env["ir.config_parameter"].search([]).mapped("key")
+                                 if secret.search(key) and key not in listed_parameters)
+    template_build = {"installed": pending == 0 and set(expected_modules) <= installed,
+                      "unlisted_tokens": unlisted_tokens, "unlisted_parameters": unlisted_parameters}
+finally:
+    env.cr.rollback()
+print(build_marker + json.dumps(template_build))
+'''
+
+
 def build_check_script(modules: list[str]) -> str:
-    """Odoo exits 0 from an install that left a module behind; a template is sealed only when every module reads installed."""
-    return ('import json\nexpected = json.loads(' + repr(json.dumps(sorted(modules))) + ')\n'
-            'template_build = {"installed": False}\n'
-            'try:\n'
-            '    modules = env["ir.module.module"]\n'
-            '    installed = set(modules.search([("state", "=", "installed")]).mapped("name"))\n'
-            '    pending = modules.search_count([("state", "in", ("to install", "to upgrade", "to remove"))])\n'
-            '    template_build = {"installed": pending == 0 and set(expected) <= installed}\n'
-            'finally:\n'
-            '    env.cr.rollback()\n'
-            f'print({BUILD_MARKER!r} + json.dumps(template_build))\n')
+    """What must hold before a build is sealed, read through the ORM and rolled back.
+
+    Odoo exits 0 from an install that left a module behind, so every module must read ``installed``. And the installed
+    database must hold no random value the identity step would not replace (the rule is stated at
+    ``IDENTITY_RECORD_TOKENS``): the script reports each unlisted token field that has a value and each unlisted
+    system parameter whose key looks like a secret.
+    """
+    return ('import json\nimport re\n'
+            f'expected_modules = json.loads({json.dumps(sorted(modules))!r})\n'
+            f'listed_tokens = json.loads({json.dumps(IDENTITY_RECORD_TOKENS)!r})\n'
+            f'listed_parameters = json.loads({json.dumps(IDENTITY_PARAMETERS + NON_SECRET_PARAMETERS)!r})\n'
+            f'secret_pattern = {SECRET_PARAMETER_PATTERN!r}\n'
+            f'build_marker = {BUILD_MARKER!r}\n' + _BUILD_CHECK_SCRIPT)
+
+
+def require_build(output: str) -> None:
+    """Refuse a build whose modules are not all installed, or that holds a random value no tenant step replaces."""
+    report = _marked(output, BUILD_MARKER)
+    if (not isinstance(report, dict) or set(report) != {'installed', 'unlisted_tokens', 'unlisted_parameters'}
+            or report['installed'] is not True):
+        raise TemplateError('template_modules_not_installed')
+    unlisted = report['unlisted_tokens'] + report['unlisted_parameters']
+    if unlisted:
+        raise TemplateError('template_identity_unlisted', ', '.join(map(str, unlisted)))
 
 
 _IDENTITY_SCRIPT = '''
@@ -209,16 +263,17 @@ def identity_script() -> str:
             f'identity_marker = {IDENTITY_MARKER!r}\n' + _IDENTITY_SCRIPT)
 
 
-def _marked(output: str, marker: str, expected: dict) -> bool:
+def _marked(output: str, marker: str):
+    """The JSON value of the one line that starts with ``marker``; None when there is no such line, or several."""
     rows = [line[len(marker):] for line in output.splitlines() if line.startswith(marker)]
     try:
-        return len(rows) == 1 and json.loads(rows[0]) == expected
+        return json.loads(rows[0]) if len(rows) == 1 else None
     except ValueError:
-        return False
+        return None
 
 
 def require_identity(output: str) -> None:
-    if not _marked(output, IDENTITY_MARKER, {'regenerated': True}):
+    if _marked(output, IDENTITY_MARKER) != {'regenerated': True}:
         raise TemplateError('tenant_identity_unverified')
 
 
@@ -251,10 +306,23 @@ class TenantTemplates:
                  timeout=COMMAND_TIMEOUT_SECONDS)
 
     def _odoo(self, container: str, database: str, arguments: list[str], *, stdin: str = '', timeout: int) -> str:
-        return self.run(self.compose + [
-            'run', '--rm', '--no-deps', '-T', '--name', container,
-            '-e', f'LIWAN_COMMERCIAL_CONFIG={CLASSIFICATION_MOUNT}/{database}.json',
-            '--entrypoint', '/usr/local/bin/liwan-odoo', 'odoo', *arguments], stdin=stdin, timeout=timeout)
+        try:
+            return self.run(self.compose + [
+                'run', '--rm', '--no-deps', '-T', '--name', container,
+                '-e', f'LIWAN_COMMERCIAL_CONFIG={CLASSIFICATION_MOUNT}/{database}.json',
+                '--entrypoint', '/usr/local/bin/liwan-odoo', 'odoo', *arguments], stdin=stdin, timeout=timeout)
+        except Exception:
+            self._remove_container(container)
+            raise
+
+    def _remove_container(self, container: str) -> None:
+        """A Compose client that failed or was killed for its timeout is no proof its container stopped: one left
+        running would keep installing into the build database and hold its name against the next build."""
+        for action in (['kill'], ['rm', '--force']):
+            try:
+                self.run(['docker', *action, container], timeout=COMMAND_TIMEOUT_SECONDS)
+            except Exception:  # noqa: BLE001, S110 - the container is usually gone already; the failure being reported is the caller's
+                pass
 
     def odoo_image(self) -> str:
         """The image reference of the rendered ``odoo`` service."""
@@ -301,8 +369,7 @@ class TenantTemplates:
                                 stdin=build_check_script(modules), timeout=SHELL_TIMEOUT_SECONDS)
         finally:
             classification_file.unlink(missing_ok=True)
-        if not _marked(output, BUILD_MARKER, {'installed': True}):
-            raise TemplateError('template_modules_not_installed')
+        require_build(output)
         self._filestore(seal_filestore_script(build, name))
         self._psql('postgres', seal_sql(build, name))
 
@@ -378,7 +445,7 @@ def main(argv=None, run=run_command) -> int:
             for name in templates.prune(kept):
                 print(f'{name} dropped')
     except TemplateError as error:
-        print(f'tenant template: {error}', file=sys.stderr)
+        print(f'tenant template: {error}' + (f' ({error.detail})' if error.detail else ''), file=sys.stderr)
         return 1
     return 0
 

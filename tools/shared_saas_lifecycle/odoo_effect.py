@@ -20,7 +20,7 @@ import sys
 import threading
 
 from deploy.release.tenant_postgres import ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE
-from deploy.release.tenant_template import TenantTemplates, identity_script, require_identity
+from deploy.release.tenant_template import BUILD_CONTAINER_SUFFIX, TenantTemplates, classification, identity_script, require_identity
 
 from tools.liwan_cli.managed_verify import ERROR_CODES, VerificationError, build_policy_script, build_snapshot_script, parse_snapshot
 from tools.shared_saas_lifecycle.catalog_source import CatalogSourceError, resolve_catalog_path
@@ -464,6 +464,8 @@ class Runner:
         rows = self.command(['docker', 'ps', '--filter', 'label=com.docker.compose.project=' + self.config['projectName'], '--format', '{{.Names}}']).splitlines()
         own = '-effect-' + ignore_attempt[:8] + '-' if ignore_attempt else None
         for name in rows:
+            if name.endswith(BUILD_CONTAINER_SUFFIX):  # the release is installing a tenant template (deploy/release/tenant_template.py)
+                raise EffectError(code)
             if '-effect-' not in name or (ignore_observe and OBSERVE_CONTAINER.search(name)):
                 continue
             if own and own in name:
@@ -504,8 +506,7 @@ class Runner:
         # quarantined, not a reason to rotate an existing human password.
         secret = secrets.token_urlsafe(36)
         reserve(self.credential, {'login': self.request['admin']['login'], 'password': secret, 'database': self.database})
-        reserve(self.classification, {'schema_version': 1, 'database': self.database, 'commercial_mode': 'saas',
-            'entitlement_source': 'control_plane', 'expected_valid_until': None, 'valid_until_action': 'preserve'})
+        reserve(self.classification, classification(self.database))
         self.classification.chmod(0o644)
         permit('install')
         self.clone_template()
