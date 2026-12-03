@@ -57,12 +57,16 @@ class TestMailLayout(TransactionCase):
 
     def test_an_invalid_base_url_drops_the_images_and_never_raises(self):
         for bad in ('', 'webvue.liwanos.com', 'http://bad host', 'http://[bad', 'ftp://x.example.com',
-                    'https://x.example.com/path', 'https://x.example.com:99999', 'javascript:alert(1)'):
+                    'https://x.example.com/path', 'https://x.example.com:99999', 'javascript:alert(1)',
+                    'https://user:pw@webvue.liwanos.com', 'https://evil.com\\@webvue.liwanos.com',
+                    'https://x.liwanos.com")', 'https://a.b#', 'https://a.b?x=1', 'https://-a.example.com',
+                    'https://a..example.com', "https://x.example.com'"):
             self.assertEqual(mail_layout.valid_origin(bad), '', bad)
             self.assertEqual(mail_layout.tenant_label(bad), '', bad)
             html, _text = mail_layout.render(('k', 'k'), (Text('أ', 'a'),), bad)
             self.assertNotIn('<img', html, bad)
-        self.assertEqual(mail_layout.valid_origin('https://x.example.com:8443/'), 'https://x.example.com:8443')
+        for good in ('https://x.example.com:8443', 'http://localhost:8069', 'http://10.0.0.5', 'http://[::1]:8069'):
+            self.assertEqual(mail_layout.valid_origin(good + '/'), good)
 
     def test_the_english_name_is_a_tenant_subdomain_of_a_platform_domain_only(self):
         cases = {

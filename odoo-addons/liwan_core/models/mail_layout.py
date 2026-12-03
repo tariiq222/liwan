@@ -9,6 +9,8 @@ value, so an interpolated name or address can never inject markup.
 The markup is tables and inline styles only: no script, no SVG. The two images are hosted PNGs the web app
 serves on every LiwanOS host; their addresses come from the tenant's own base URL, never from user input.
 """
+import ipaddress
+import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -26,6 +28,8 @@ CODE_COPY_EN = 'Copy code'
 CODE_HINT_AR = 'المس الرمز مرة واحدة لتحديده كاملًا ثم انسخه'
 CODE_HINT_EN = 'Tap the code once to select it all, then copy'
 SELECT_ALL = '-webkit-user-select:all;user-select:all'
+ORIGIN_PATTERN = re.compile(r'https?://(?P<host>\[[0-9a-f:]+\]|[0-9a-z.-]+)(?::(?P<port>[0-9]{1,5}))?', re.IGNORECASE)
+DNS_PATTERN = re.compile(r'(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*', re.IGNORECASE)
 PLATFORM_DOMAINS = ('liwanos.com', 'liwan.sa')
 GENERIC_LABELS = frozenset({'app', 'www', 'admin', 'portal', 'staging'})
 STRIP = (
@@ -44,19 +48,29 @@ def plain(value):
 
 
 def valid_origin(url):
-    """URL without a trailing slash when it is a plain http(s) origin (scheme and host, maybe a port), else ``''``."""
-    url = (url or '').strip().rstrip('/')
-    if not url or any(char.isspace() or ord(char) < 32 for char in url):
+    """URL without a trailing slash when it is exactly an http(s) origin (scheme, host, maybe a port), else ``''``.
+
+    The host is a DNS name or an IP literal; userinfo, a path, a query, a fragment, quotes, backslashes and
+    whitespace all refuse it, so the address is safe to put in an attribute and to prefix a path with.
+    """
+    match = ORIGIN_PATTERN.fullmatch((url or '').strip().rstrip('/'))
+    if not match:
         return ''
+    host, port = match.group('host'), match.group('port')
+    if port and int(port) > 65535:
+        return ''
+    if host.startswith('['):
+        return match.string if _is_ip(host[1:-1], 6) else ''
+    if not DNS_PATTERN.fullmatch(host) and not _is_ip(host, 4):
+        return ''
+    return match.string
+
+
+def _is_ip(text, version):
     try:
-        parts = urlsplit(url)
-        host = parts.hostname
-        parts.port  # noqa: B018 - reading it validates the port
+        return ipaddress.ip_address(text).version == version
     except ValueError:
-        return ''
-    if parts.scheme not in ('http', 'https') or not host or parts.path or parts.query or parts.fragment:
-        return ''
-    return url
+        return False
 
 
 def tenant_label(base_url):
