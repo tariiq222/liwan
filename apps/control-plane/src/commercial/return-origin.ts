@@ -2,6 +2,7 @@ import type { Pool } from 'pg'
 import { CommercialHttpError } from './lifecycle.js'
 import { assertReturnOrigin } from './payments.js'
 import { originAllowed } from './payment-adapter.js'
+import type { MailBlock } from './mail-layout.js'
 
 /** The origin one customer's payment returns come back to; throws 422 `return_url_forbidden` when none is usable. */
 export type ReturnOrigin = (customerId: string) => Promise<string>
@@ -60,7 +61,7 @@ export async function workspaceOrigin(returnOrigin: ReturnOrigin | undefined, cu
   try { return await returnOrigin(customerId) } catch { return null }
 }
 
-/** The "Your workspace" line in each language, to append to the Arabic and the English part of a mail; empty when the origin is unknown. */
-export function workspaceLines(origin: string | null): { ar: string; en: string } {
-  return origin ? { ar: `\nمساحة عملك: ${origin}`, en: `\nYour workspace: ${origin}` } : { ar: '', en: '' }
+/** The workspace card of a mail (the company name and its address); no block when the origin is unknown. */
+export function workspaceCard(name: string | null, origin: string | null): MailBlock[] {
+  return origin ? [{ type: 'workspace', name, url: origin }] : []
 }

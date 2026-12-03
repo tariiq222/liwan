@@ -1,6 +1,7 @@
 import net from "node:net";
 import tls from "node:tls";
 import { randomUUID } from "node:crypto";
+import { mailAssetsFromEnv, type MailAssets } from "./mail-layout.js";
 
 export interface MailMessage {
   to: string;
@@ -14,6 +15,8 @@ export interface MailResult {
   provider_message_id: string;
 }
 export interface MailAdapter {
+  /** Where the hosted mail images live (the deployment's public origin); none renders the mail without images. */
+  readonly assets?: MailAssets;
   send(msg: MailMessage): Promise<MailResult>;
 }
 
@@ -124,7 +127,7 @@ interface Reply {
 }
 
 export class SmtpMailAdapter implements MailAdapter {
-  constructor(private readonly cfg: SmtpConfig) {}
+  constructor(private readonly cfg: SmtpConfig, readonly assets?: MailAssets) {}
 
   async send(msg: MailMessage): Promise<MailResult> {
     const mime = buildMimeMessage(msg, this.cfg.from);
@@ -284,5 +287,5 @@ export function mailAdapterFromEnv(env: Record<string, string | undefined>, tota
   const user = env.LIWAN_MAIL_SMTP_USER || undefined;
   const password = env.LIWAN_MAIL_SMTP_PASSWORD || undefined;
   if ((user && !password) || (!user && password)) throw new MailError("mail_not_configured", "incomplete credentials");
-  return new SmtpMailAdapter({ host, port, user, password, from, requireTls, totalTimeoutMs });
+  return new SmtpMailAdapter({ host, port, user, password, from, requireTls, totalTimeoutMs }, mailAssetsFromEnv(env));
 }

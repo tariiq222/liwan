@@ -5,8 +5,9 @@ import { CommercialHttpError } from './lifecycle.js'
 import { enqueueOutbox, leaseOutboxRow, completeOutbox, deferOutbox } from './outbox.js'
 import { withTenantInvitationLock } from './invitations.js'
 import { invalidateDeletionCode } from './tenant-deletion.js'
-import { workspaceLines, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
+import { workspaceCard, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
 import type { MailAdapter } from './mail-adapter.js'
+import { englishWorkspaceName, sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 
 export const ADMIN_LOGIN_NOTICE_KIND = 'admin_login.notice'
 /** The same address rule the vendor's customer creation uses (the vendor, unlike public sign-up, is trusted with any valid address).
@@ -75,16 +76,18 @@ export async function changeAdminLogin(pool: Pool, input: AdminLoginChange): Pro
   })
 }
 
-/** The subject and body (Arabic, then English) of the notice to the previous or the new address. It carries no link that acts. */
-export function adminLoginNotice(payload: NoticePayload, companyName: string, origin: string | null): { subject: string; text: string } {
-  const workspace = workspaceLines(origin)
+/** The notice to the previous or the new address. It carries no link that acts. */
+export function adminLoginNotice(payload: NoticePayload, companyName: string, origin: string | null): MailContent {
   const previous = payload.previous || '-'
-  const [ar, en] = payload.role === 'previous'
-    ? [`تغيّر العنوان الذي يستقبل إشعارات حساب LiwanOS لشركة ${companyName}. كان العنوان ${payload.previous} وصار ${payload.current}، ولن تصلك هذه الإشعارات بعد الآن. إن لم تكن تتوقع هذا التغيير فراسلنا فورًا.`,
-      `The address that receives LiwanOS account notices for ${companyName} was changed from ${payload.previous} to ${payload.current}, so you will no longer receive them. If you did not expect this change, write to us right away.`]
-    : [`صار هذا العنوان هو الذي يستقبل إشعارات حساب LiwanOS لشركة ${companyName} (الإشعارات، وفواتير الاشتراك، ورمز تأكيد حذف مساحة العمل). كان العنوان السابق ${previous}. إن لم تكن تتوقع هذا فراسلنا.`,
-      `This address now receives LiwanOS account notices for ${companyName} (notices, subscription billing and the workspace deletion code). The previous address was ${previous}. If you did not expect this, write to us.`]
-  return { subject: 'تغيّر عنوان إشعارات حساب LiwanOS | The address for your LiwanOS account notices changed', text: `${ar}${workspace.ar}\n${en}${workspace.en}` }
+  const english = englishWorkspaceName(companyName, origin)
+  const body: MailBlock = payload.role === 'previous'
+    ? { type: 'p', ar: `تغيّر عنوان إشعارات حساب ${companyName} من ${payload.previous} إلى ${payload.current}، ولن تصلك الإشعارات بعد الآن.`,
+        en: `The address for ${english} account notices changed from ${payload.previous} to ${payload.current}, so you will no longer receive them.` }
+    : { type: 'p', ar: `صار هذا العنوان يستقبل إشعارات حساب ${companyName}: الإشعارات وفواتير الاشتراك ورمز تأكيد حذف مساحة العمل. العنوان السابق: ${previous}.`,
+        en: `This address now receives account notices for ${english}: notices, subscription billing and the workspace deletion code. The previous address was ${previous}.` }
+  return { title: { ar: 'تغيّر عنوان إشعارات حسابك', en: 'Your account notice address changed' }, tag: { ar: 'الحساب', en: 'Account' },
+    blocks: [body, ...workspaceCard(companyName, origin),
+      { type: 'note', ar: 'إن لم تكن تتوقع هذا التغيير فراسلنا فورًا.', en: 'If you did not expect this change, write to us right away.' }] }
 }
 
 /** Sends every queued change notice, each once: leased so two workers send it once, deferred with a backoff when the send fails. */
@@ -97,7 +100,7 @@ export async function sendAdminLoginNotices(pool: Pool, input: { mail: MailAdapt
     if (!await leaseOutboxRow(pool, row.id)) continue
     try {
       const notice = adminLoginNotice(row.payload, row.name, await workspaceOrigin(input.returnOrigin, row.payload.customer_id))
-      await input.mail.send({ to: row.payload.to, subject: notice.subject, text: notice.text, message_id: `admin-login-${row.id}@liwan` })
+      await sendMail(input.mail, { to: row.payload.to, message_id: `admin-login-${row.id}@liwan`, content: notice })
       await completeOutbox(pool, row.id)
       sent++
     } catch (error) { await deferOutbox(pool, row.id, error instanceof Error ? error.message.slice(0, 200) : 'admin_login_notice_failed') }

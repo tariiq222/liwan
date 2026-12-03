@@ -130,12 +130,12 @@ suite('live PostgreSQL owner alerts', () => {
     await pool.query('INSERT INTO bank_transfer_claims(invoice_id,value_date,sender_reference) VALUES($1,$2,$3)', [t.invoice.id, '2026-11-12', `A\u202eB\u0007\nSecond line ${'q'.repeat(150)}`])
     const ch = channels(); await run(ch)
     const mail = ch.mails.find(m => m.subject.includes('تحويل بنكي'))!
-    expect(mail.text.length).toBeLessThanOrEqual(1200)
-    expect(mail.text).not.toMatch(/[\u202e\u0007]/)
-    expect(mail.text).toContain('A B')
-    expect(mail.text).not.toContain('\nSecond line'); expect(mail.subject).not.toMatch(/[\r\n]/)
-    expect(mail.text.split('\n').every((l: string) => l.length <= 260)).toBe(true)
-    expect(ch.texts.find(x => x.includes('Evil'))).toBe(mail.text) // sent as given, plain; the sender adds no parse mode (adapter test)
+    const telegram = ch.texts.find(x => x.includes('Evil'))! // sent as given, plain; the sender adds no parse mode (adapter test)
+    expect(telegram.length).toBeLessThanOrEqual(1200)
+    for (const text of [telegram, mail.text, mail.html]) expect(text).not.toMatch(/[\u202e\u0007]/)
+    for (const text of [telegram, mail.text]) expect(text).toContain('A B')
+    expect(telegram).not.toContain('\nSecond line'); expect(mail.text).not.toContain('\nSecond line'); expect(mail.subject).not.toMatch(/[\r\n]/)
+    expect(telegram.split('\n').every((l: string) => l.length <= 260)).toBe(true)
   })
 
   it('collapses a burst of sign-ups into one summary and never announces a held one twice', async () => {

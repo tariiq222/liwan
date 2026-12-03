@@ -1,4 +1,5 @@
 import net from "node:net";
+import { renderMail } from "../commercial/mail-layout.js";
 import { describe, expect, it } from "vitest";
 import {
   MailError,
@@ -16,7 +17,7 @@ import {
   hashToken,
   invitationExpiry,
   isInvitationExpired,
-  renderInvitationEmail,
+  invitationContent,
   verifyToken,
 } from "../commercial/invitation-tokens.js";
 
@@ -85,7 +86,7 @@ describe("tokens", () => {
     expect(() => invitationExpiry(0)).toThrow();
   });
   it("template is bilingual and escapes", () => {
-    const t = renderInvitationEmail({ companyName: `<b>"Acme"</b>`, url: "https://a.test/x?a=1&b=2" });
+    const t = renderMail(invitationContent({ companyName: `<b>"Acme"</b>`, url: "https://a.test/x?a=1&b=2", origin: null }));
     expect(t.html).not.toContain("<b>");
     expect(t.html).toContain("&lt;b&gt;");
     expect(t.html).toContain("a=1&amp;b=2");
@@ -93,14 +94,12 @@ describe("tokens", () => {
     expect(t.subject).toContain("Invitation");
   });
 
-  it("names the workspace in both languages only when its origin is known", () => {
-    const named = renderInvitationEmail({ companyName: "Acme", url: "https://a.test/x", origin: "https://a.test" });
-    expect(named.text).toContain("مساحة عملك: https://a.test");
-    expect(named.text).toContain("Your workspace: https://a.test");
-    expect(named.html).toContain("Your workspace: https://a.test");
-    const plain = renderInvitationEmail({ companyName: "Acme", url: "https://a.test/x" });
-    expect(plain.text).not.toContain("Your workspace");
-    expect(plain.html).not.toContain("Your workspace");
+  it("shows the workspace card only when its origin is known", () => {
+    const named = renderMail(invitationContent({ companyName: "Acme", url: "https://a.test/x", origin: "https://a.test" }));
+    expect(named.text).toContain("Acme\nhttps://a.test/");
+    expect(named.html).toContain("فتح");
+    const plain = renderMail(invitationContent({ companyName: "Acme", url: "https://a.test/x", origin: null }));
+    expect(plain.html).not.toContain("فتح ←");
   });
 });
 
@@ -161,7 +160,7 @@ describe.skipIf(!SMTP || !API)("mailpit integration (local capture, not external
     });
     const { token } = createInvitationToken();
     const url = buildInvitationUrl("http://admin.liwan.test", token);
-    const tpl = renderInvitationEmail({ companyName: "شركة الاختبار", url });
+    const tpl = renderMail(invitationContent({ companyName: "شركة الاختبار", url, origin: null }));
     const to = `admin-${Date.now()}@acme.test`;
     const res = await adapter.send({ to, ...tpl, message_id: `inv-${Date.now()}@liwan.test` });
     expect(res.accepted).toBe(true);

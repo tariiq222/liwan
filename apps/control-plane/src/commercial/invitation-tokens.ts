@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { workspaceLines } from "./return-origin.js";
+import { englishWorkspaceName, type MailContent } from "./mail-layout.js";
+import { workspaceCard } from "./return-origin.js";
 
 /**
  * Invitation tokens. Only sha256(token) (hex) is persisted (column token_hash).
@@ -58,42 +59,18 @@ export function buildInvitationUrl(origin: string, token: string): string {
   return `${u.origin}/invite/accept#token=${encodeURIComponent(token)}`;
 }
 
-export function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-export function renderInvitationEmail(input: { companyName: string; url: string; origin?: string | null }): {
-  subject: string;
-  text: string;
-  html: string;
-} {
-  const { companyName, url } = input;
-  const workspace = workspaceLines(input.origin ?? null);
-  const subject = `دعوة للانضمام إلى ${companyName} على ليوان | Invitation to join ${companyName} on LiwanOS`;
-  const text = [
-    `تمت دعوتك لإدارة ${companyName} على ليوان.`,
-    `افتح الرابط التالي لقبول الدعوة:`,
-    url,
-    ...(workspace.ar ? [workspace.ar.trimStart()] : []),
-    "",
-    "---",
-    `You have been invited to administer ${companyName} on LiwanOS.`,
-    `Open this link to accept the invitation:`,
-    url,
-    ...(workspace.en ? [workspace.en.trimStart()] : []),
-    "",
-  ].join("\r\n");
-  const c = escapeHtml(companyName);
-  const u = escapeHtml(url);
-  const html =
-    `<div dir="rtl" lang="ar"><p>تمت دعوتك لإدارة <strong>${c}</strong> على ليوان.</p>` +
-    `<p><a href="${u}">قبول الدعوة</a></p>${workspace.ar ? `<p>${escapeHtml(workspace.ar.trimStart())}</p>` : ""}</div><hr>` +
-    `<div dir="ltr" lang="en"><p>You have been invited to administer <strong>${c}</strong> on LiwanOS.</p>` +
-    `<p><a href="${u}">Accept the invitation</a></p>${workspace.en ? `<p>${escapeHtml(workspace.en.trimStart())}</p>` : ""}</div>`;
-  return { subject, text, html };
+/** The invitation mail: the company, one button to the acceptance link, and the workspace address when it is known. */
+export function invitationContent(input: { companyName: string; url: string; origin: string | null }): MailContent {
+  const { companyName, url, origin } = input;
+  const english = englishWorkspaceName(companyName, origin);
+  return {
+    title: { ar: `دعوة لإدارة ${companyName}`, en: `Invitation to administer ${english}` },
+    tag: { ar: 'دعوة', en: 'Invitation' },
+    blocks: [
+      { type: "p", ar: `تمت دعوتك لإدارة ${companyName} على ليوان.`, en: `You have been invited to administer ${english} on LiwanOS.` },
+      { type: "button", ar: "قبول الدعوة", en: "Accept the invitation", url },
+      ...workspaceCard(companyName, origin),
+      { type: "note", ar: "الرابط شخصي ويعمل مرة واحدة. إن لم تكن تتوقع هذه الدعوة فتجاهل الرسالة.", en: "The link is personal and works once. If you did not expect this invitation, ignore this email." },
+    ],
+  };
 }

@@ -3,6 +3,7 @@ import type { Pool } from 'pg'
 import { enqueueOutbox, claimOutbox, completeOutbox, deferOutbox, leaseOutboxRow, releaseOutbox } from './outbox.js'
 import { INVITATION_MAX_ATTEMPTS, settleFailedInvitationOutbox } from './invitations.js'
 import type { MailAdapter } from './mail-adapter.js'
+import { sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 import type { ReturnOrigin } from './return-origin.js'
 
 /** Kind of the queued "find my workspace" requests; the scheduler turns each into the lookup. */
@@ -86,14 +87,15 @@ export async function processWorkspaceLookups(pool: Pool, o: { key: string; limi
   return handled
 }
 
-const oneLine = (text: string) => text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim()
-
-/** The mail: Arabic, then English; the workspaces with their sign-in addresses. No token, and nobody is signed in by it. */
-export function workspaceLookupMail(workspaces: { name: string; url: string }[]): { subject: string; text: string } {
-  const list = workspaces.map(w => `- ${oneLine(w.name)}: ${w.url}`).join('\n')
-  const ar = `طُلب العثور على مساحات العمل المرتبطة بهذا البريد في ليوان. مساحاتك:\n${list}\nإن لم تطلب ذلك فلا حاجة لأي إجراء. هذه الرسالة لا تحتوي رمز دخول ولا تسجّل أحدًا الدخول.`
-  const en = `Someone asked for the LiwanOS workspaces linked to this address. Your workspaces:\n${list}\nIf you did not ask, nothing needs doing. This message contains no sign-in code and does not sign anyone in.`
-  return { subject: 'عنوان مساحة العمل في LiwanOS | Your LiwanOS workspace address', text: `${ar}\n\n${en}` }
+/** The mail: the workspaces with their sign-in addresses. No token, and nobody is signed in by it. */
+export function workspaceLookupMail(workspaces: { name: string; url: string }[]): MailContent {
+  return { title: { ar: 'مساحات العمل المرتبطة ببريدك', en: 'Workspaces linked to your email' }, tag: { ar: 'مساحات العمل', en: 'Workspaces' },
+    blocks: [
+      { type: 'p', ar: 'هذه مساحات العمل في ليوان المرتبطة بهذا البريد:', en: 'These are the LiwanOS workspaces linked to this address:' },
+      ...workspaces.map((w): MailBlock => ({ type: 'workspace', name: w.name, url: w.url })),
+      ...(workspaces.length === 1 ? [{ type: 'button', ar: 'الدخول إلى مساحتك', en: 'Sign in to your workspace', url: workspaces[0]!.url } as const] : []),
+      { type: 'note', ar: 'لم تطلب ذلك؟ تجاهل الرسالة، فهي لا تحتوي رمز دخول.', en: "Didn't ask? Ignore this email; it contains no sign-in code." },
+    ] }
 }
 
 /** Sends each queued notice to the address on record, one mail listing every workspace of that address. The recipient and the
@@ -125,7 +127,7 @@ export async function sendWorkspaceLookupNotices(pool: Pool, o: { key: string; m
       const workspaces = []
       for (const w of live) workspaces.push({ name: w.name, url: `${await o.returnOrigin(w.id)}/login` })
       const notice = workspaceLookupMail(workspaces)
-      await o.mail.send({ to: live[0]!.admin_login, subject: notice.subject, text: notice.text, message_id: `workspace-lookup-${row.id}@liwan` })
+      await sendMail(o.mail, { to: live[0]!.admin_login, message_id: `workspace-lookup-${row.id}@liwan`, content: notice })
       await completeOutbox(pool, row.id)
       sent++
     } catch (e) {

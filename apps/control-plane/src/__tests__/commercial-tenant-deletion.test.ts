@@ -413,13 +413,13 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
     expect(mailsTo(f)).toHaveLength(2)
     // Confirmed: scheduled, nothing deleted yet, the date, what is deleted and kept, how to withdraw, in Arabic then English.
     const confirmedText = mailsTo(f)[1]!.text
-    expect(mailsTo(f)[1]!.subject).toBe('جدولنا حذف مساحة العمل في LiwanOS')
+    expect(mailsTo(f)[1]!.subject).toBe('جدولنا حذف مساحة العمل | Workspace deletion is scheduled')
     expect(confirmedText).toContain('لم يُحذف شيء حتى الآن')
     expect(confirmedText).toContain('Nothing has been deleted yet')
     expect(confirmedText).toContain('withdrawal window')
-    expect(confirmedText.indexOf('يحذف فريق ليوان')).toBeLessThan(confirmedText.indexOf('the LiwanOS team deletes'))
+    expect(confirmedText.indexOf('نحذف بيانات المساحة')).toBeLessThan(confirmedText.indexOf('we delete the workspace data'))
     expect(confirmedText).toContain('invoices and payment records')
-    expect(confirmedText).toContain('Subscription in LiwanOS (Delete workspace)')
+    expect(confirmedText).toContain('Subscription (Delete workspace)')
     expect(confirmedText).toMatch(/\d{4}-\d{2}-\d{2}/)
     expect(confirmedText).not.toContain('is being carried out')
     expect(dueOn).toMatch(/^\d{4}-/)
@@ -440,11 +440,11 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
     await send(); await send()
     expect(mailsTo(f)).toHaveLength(sentSoFar + 1)
     const dueText = texts()[sentSoFar]!
-    expect(mailsTo(f)[sentSoFar]!.subject).toBe('بدأت المهلة الأخيرة لحذف مساحة العمل في LiwanOS')
+    expect(mailsTo(f)[sentSoFar]!.subject).toBe('بدأت المهلة الأخيرة لحذف مساحة العمل | The final hold before deletion has started')
     expect(dueText).toContain('مدتها 72 ساعة')
-    expect(dueText).toContain('ولا يزال بإمكانك سحب الطلب حتى')
+    expect(dueText).toContain('ويمكنك سحب الطلب حتى')
     expect(dueText).toContain('final hold of 72 hours')
-    expect(dueText).toContain('you can still withdraw the request until')
+    expect(dueText).toContain('you can withdraw the request until')
     expect(dueText).not.toContain('being carried out')
 
     // A worker that was down: only the nearest reminder still ahead goes out, never the missed ones in a batch.

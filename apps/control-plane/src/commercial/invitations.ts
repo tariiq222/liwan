@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { enqueueOutbox, claimOutbox, deferOutbox, failOutbox, releaseOutbox, type OutboxRow } from './outbox.js'
 import type { ReturnOrigin } from './return-origin.js'
-import { buildInvitationUrl, createInvitationToken, hashToken, invitationExpiry, renderInvitationEmail } from './invitation-tokens.js'
+import { buildInvitationUrl, createInvitationToken, hashToken, invitationContent, invitationExpiry } from './invitation-tokens.js'
 import { isLocalCapture, type MailAdapter } from './mail-adapter.js'
+import { sendMail } from './mail-layout.js'
 
 export const INVITATION_KIND = 'invitation.send'
 /** How long a new invitation link works, for the first issue and the vendor's resend. */
@@ -143,9 +144,9 @@ export async function sendInvitationOutbox(pool: Pool, o: { mail: MailAdapter; r
          WHERE i.id=$1 AND i.consumed_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()`, [invitation_id])
       if (!q.rows[0] || !token) { await pool.query(`UPDATE commercial_outbox SET ${DONE_WITHOUT_TOKEN} WHERE id=$1 AND status='pending'`, [row.id]); continue } // superseded/expired: nothing to send
       const origin = await o.returnOrigin(q.rows[0].customer_id)
-      const mail = renderInvitationEmail({ companyName: q.rows[0].name, url: buildInvitationUrl(origin, token), origin })
+      const content = invitationContent({ companyName: q.rows[0].name, url: buildInvitationUrl(origin, token), origin })
       const message_id = `${invitation_id}@liwan`
-      const res = await o.mail.send({ to: q.rows[0].admin_login, ...mail, message_id })
+      const res = await sendMail(o.mail, { to: q.rows[0].admin_login, message_id, content })
       delivery = { status: o.smtpHost && isLocalCapture(o.smtpHost) ? 'local_capture' : 'sent', provider_message_id: res.provider_message_id }
     } catch (e) {
       // The raw token stays in the outbox payload while retries remain (it is what the next attempt mails); the final failure scrubs it.

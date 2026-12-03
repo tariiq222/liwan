@@ -117,7 +117,7 @@ suite('the vendor changes the address on record of a workspace', () => {
     const previousNotice = mailsTo(f.old)[0]!
     expect(previousNotice.text).toContain(f.old)
     expect(previousNotice.text).toContain('new.manager@example.test')
-    expect(previousNotice.text).toContain('Your workspace: https://liwan.test')
+    expect(previousNotice.text).toContain('https://liwan.test/')
     expect(previousNotice.text).not.toMatch(/https:\/\/liwan\.test\/\S/)
   })
 
@@ -147,7 +147,7 @@ suite('the vendor changes the address on record of a workspace', () => {
     const f = await workspace()
     expect(await change(f.customer, 'new@example.test')).toMatchObject({ status: 200 })
     expect(await sendAdminLoginNotices(pool, { mail })).toBe(2)
-    expect(mails.every(m => !m.text.includes('Your workspace'))).toBe(true)
+    expect(mails.every(m => !m.text.includes('https://liwan.test'))).toBe(true)
   })
 
   it('previews, without writing, how many other customers already hold the address', async () => {
@@ -186,7 +186,7 @@ suite('the vendor changes the address on record of a workspace', () => {
     await requestDeletion(pool, { ...who, customer_id: f.customer, secret })
     await sendTenantDeletionNotices(pool, { mail, returnOrigin: origin })
     const fresh = mailsTo('new@example.test').find(m => /\b\d{6}\b/.test(m.text))!
-    expect(fresh.text).toContain('Your workspace: https://liwan.test')
+    expect(fresh.text).toContain('https://liwan.test/')
     expect(mailsTo(f.old).filter(m => /\b\d{6}\b/.test(m.text))).toHaveLength(0)
     await pool.query("DELETE FROM audit_events WHERE action='tenant_deletion.code_sent'")
     const again = await change(f.customer, 'third@example.test')
@@ -200,8 +200,7 @@ suite('the vendor changes the address on record of a workspace', () => {
     expect(await sendOverLimitNotices(pool, { mail, returnOrigin: origin })).toBe(1)
     expect(mailsTo(f.old)).toHaveLength(0)
     const queued = mailsTo('new@example.test')[0]!
-    expect(queued.text).toContain('مساحة عملك: https://liwan.test')
-    expect(queued.text).toContain('Your workspace: https://liwan.test')
+    expect(queued.text).toContain('https://liwan.test/subscription')
   })
 
   it('serialises with the tenant invitation lock: two changes at once both apply in turn and each leaves its two notices', async () => {

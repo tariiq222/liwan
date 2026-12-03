@@ -412,7 +412,7 @@ test('a write whose caller stays connected is not cancelled', async t => {
 
 const prospect = (url, headers = {}, method = 'GET', host = 'app.liwan.test') => ({ headers: { host, ...headers }, url, method })
 test('the LiwanOS public host serves only the payment-done page, the payment relay and assets, with the token injected', () => {
-  for (const [url, method] of [['/payment-done', 'GET'], ['/payment-done?result=paid', 'HEAD'], ['/api/commercial/payment-callback?attempt=x', 'GET'], ['/api/commercial/payment-callback?attempt=x', 'POST'], ['/_nuxt/entry.abc.js', 'GET']]) {
+  for (const [url, method] of [['/payment-done', 'GET'], ['/payment-done?result=paid', 'HEAD'], ['/api/commercial/payment-callback?attempt=x', 'GET'], ['/api/commercial/payment-callback?attempt=x', 'POST'], ['/_nuxt/entry.abc.js', 'GET'], ['/email/mark.png', 'GET'], ['/email/sadu-tile.png', 'HEAD']]) {
     const plan = prospectPlan(prospect(url, { cookie: 'session_id=raw', authorization: 'Bearer x', 'x-liwan-proxy-token': 'forged', 'x-forwarded-host': 'evil', 'x-liwan-csrf': 'c' }, method), 'app.liwan.test', token)
     assert.equal(plan.prospect, true); assert.equal(plan.tenant, null); assert.equal(plan.odoo, false); assert.equal(plan.internal, false)
     assert.equal(plan.headers['x-liwan-proxy-token'], token)
@@ -422,7 +422,7 @@ test('the LiwanOS public host serves only the payment-done page, the payment rel
   assert.equal(prospectPlan(prospect('/payment-done', {}, 'GET', 'APP.liwan.test'), 'app.liwan.test', token).prospect, true)
 })
 test('the public host refuses everything else, and other hosts never take the prospect route', () => {
-  for (const [url, method] of [['/api/v1/me', 'GET'], ['/logout', 'GET'], ['/api/commercial/v1/subscription', 'GET'], ['/payment-done', 'POST'], ['/api/commercial/payment-callback', 'PUT'], ['/_nuxt/', 'GET'], ['/_nuxt/../api/v1/me', 'GET'], ['/payment-done/../logout', 'GET'], ['/payment-done?db=x', 'GET'], ['//evil.test/payment-done', 'GET'], ['/websocket', 'GET']]) {
+  for (const [url, method] of [['/api/v1/me', 'GET'], ['/logout', 'GET'], ['/api/commercial/v1/subscription', 'GET'], ['/payment-done', 'POST'], ['/api/commercial/payment-callback', 'PUT'], ['/_nuxt/', 'GET'], ['/_nuxt/../api/v1/me', 'GET'], ['/email/other.png', 'GET'], ['/email/mark.png', 'POST'], ['/payment-done/../logout', 'GET'], ['/payment-done?db=x', 'GET'], ['//evil.test/payment-done', 'GET'], ['/websocket', 'GET']]) {
     assert.throws(() => prospectPlan(prospect(url, {}, method), 'app.liwan.test', token), undefined, `${method} ${url}`)
   }
   assert.throws(() => prospectPlan(prospect('/payment-done'), 'app.liwan.test', 'short'), /invalid_proxy_token/)

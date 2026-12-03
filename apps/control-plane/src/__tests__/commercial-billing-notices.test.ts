@@ -7,10 +7,12 @@ import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { generateRenewals, applyDunning } from '../commercial/renewals.js'
 import { verifyReturnedAttempt } from '../commercial/payments.js'
-import { cadenceText, countText, daysText, formatMoney, sendBillingNotices, billingNotice, storageText } from '../commercial/billing-notices.js'
+import { cadenceText, countText, daysText, formatMoney, sendBillingNotices, billingNotice as billingContent, storageText } from '../commercial/billing-notices.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { riyadhDate } from '@liwan/commercial-contracts'
 import { chargeSavedCards } from '../commercial/saved-card-charges.js'
+import { renderMail } from '../commercial/mail-layout.js'
+const billingNotice = (...args: Parameters<typeof billingContent>) => renderMail(billingContent(...args))
 
 const suite = url ? describe : describe.skip
 suite('live PostgreSQL billing notices', () => {
@@ -55,8 +57,7 @@ suite('live PostgreSQL billing notices', () => {
     expect(sent).toHaveLength(1)
     expect(sent[0].to).toBe(`${s.customer}@example.test`)
     expect(sent[0].text).toContain('https://liwan.test/subscription')
-    expect(sent[0].text).toContain('مساحة عملك: https://liwan.test')
-    expect(sent[0].text).toContain('Your workspace: https://liwan.test')
+    expect(sent[0].text).toContain('https://liwan.test/\n')
     // Next day nothing is queued for threshold 3 again, but the missed threshold 1 is sent late (a day of downtime skipped 2 days).
     expect(await sendBillingNotices(pool, { now: new Date('2026-10-04T08:00:00Z'), mail, returnOrigin })).toBe(1)
     expect((await rows('renewal_upcoming')).map(r => r.status)).toEqual(['done', 'done'])
@@ -84,10 +85,12 @@ suite('live PostgreSQL billing notices', () => {
     expect([1, 2, 3, 10, 11, 30].map(n => daysText(n, 'ar'))).toEqual(['يوم واحد', 'يومان', '3 أيام', '10 أيام', '11 يومًا', '30 يومًا'])
     expect([1, 2, 7].map(n => daysText(n, 'en'))).toEqual(['1 day', '2 days', '7 days'])
     const text = billingNotice({ type: 'renewal_upcoming', subscription_id: randomUUID(), renewal_on: '2026-10-03' }, 1).text
-    expect(text).toContain('(المتبقي يوم واحد)')
-    expect(text).toContain('(1 day left)')
-    expect(text).not.toContain('Your workspace')
-    expect(billingNotice({ type: 'payment_received', subscription_id: randomUUID() }, 0, { origin: 'https://t1.liwan.test' }).text).toContain('Your workspace: https://t1.liwan.test')
+    expect(text).toContain('(بعد يوم واحد)')
+    expect(text).toContain('(in 1 day)')
+    expect(text).not.toContain('https://')
+    const named = billingNotice({ type: 'payment_received', subscription_id: randomUUID() }, 0, { origin: 'https://t1.liwan.test', name: 'Acme' }).text
+    expect(named).toContain('Acme\nhttps://t1.liwan.test/')
+    expect(named).toContain('https://t1.liwan.test/subscription')
   })
   it('says a suspended workspace is read-only until payment, in both languages', () => {
     const text = billingNotice({ type: 'suspended', subscription_id: randomUUID(), grace_ends_on: '2026-10-05' }, 0).text
@@ -169,7 +172,7 @@ suite('live PostgreSQL billing notices', () => {
     expect(await rows('payment_received')).toHaveLength(1)
     const { sent, mail } = mailbox()
     expect(await sendBillingNotices(pool, { now, mail, returnOrigin })).toBe(1)
-    expect(sent[0].subject).toBe('استلمنا دفعتك في LiwanOS')
+    expect(sent[0].subject).toBe('استلمنا دفعتك | We received your payment')
     expect(sent[0].text).toContain('115.00 SAR')
   })
   /** A subscription with a saved card and automatic renewal on; `card` overrides the card's expiry. */
@@ -187,12 +190,12 @@ suite('live PostgreSQL billing notices', () => {
     const { sent, mail } = mailbox()
     expect(await sendBillingNotices(pool, { now, mail, returnOrigin })).toBe(2)
     const auto = sent.find(m => m.to.startsWith(on.customer))!, manual = sent.find(m => m.to.startsWith(off.customer))!
-    for (const text of [auto.text.split('\n')[0]!, auto.text]) expect(text).toContain('visa')
+    expect(auto.text).toContain('visa')
     expect(auto.text).toContain('4242')
     expect(auto.text).toContain('115.00 SAR')
     expect(auto.text).toContain('your visa card ending 4242')
     expect(auto.text).not.toMatch(/token_secret|\b\d{12,19}\b/)
-    expect(manual.text).toContain('Automatic renewal is off, so you pay the renewal invoice yourself')
+    expect(manual.text).toContain('Automatic renewal is off.')
     expect(manual.text).toContain('التجديد التلقائي غير مفعّل')
     expect(manual.text).not.toContain('4242')
   })
@@ -202,7 +205,7 @@ suite('live PostgreSQL billing notices', () => {
     const { sent, mail } = mailbox()
     await sendBillingNotices(pool, { now: new Date('2026-11-02T08:00:00Z'), mail, returnOrigin })
     const text = sent.find(m => m.to.startsWith(expired.customer))!.text
-    expect(text).toContain('We will not charge the renewal automatically because your saved card cannot be charged')
+    expect(text).toContain('We will not charge it automatically because your saved card cannot be charged')
   })
   it('tells the customer a charge failed, with the next try or that there will be none, never more than the brand and last four', async () => {
     const soft = await withCard('2026-10-01')
@@ -326,7 +329,7 @@ suite('live PostgreSQL billing notices', () => {
       await sendBillingNotices(pool, { now, mail, returnOrigin, chargeTarget: target })
       const text = (customer: string) => sent.find(m => m.to.startsWith(customer))!.text
       expect(text(forbidden.customer)).toContain('does not allow automatic renewal')
-      expect(text(other.customer)).toContain('We will not charge the renewal automatically because your saved card cannot be charged')
+      expect(text(other.customer)).toContain('We will not charge it automatically because your saved card cannot be charged')
       expect(text(wrongPlan.customer)).toContain('is charged automatically')
     })
     it('tells the customer once, when the charge is due, that the invoice is paid by hand and why', async () => {
@@ -368,10 +371,11 @@ suite('live PostgreSQL billing notices', () => {
     const sar = (minor: number) => ({ minor, currency: 'SAR', exponent: 2 })
     const receipt = billingNotice({ type: 'payment_received', subscription_id: randomUUID(), amount: sar(11500) }, 0,
       { invoice: { number: 'INV-2026-0042', period_start: '2026-10-02', period_end: '2026-11-02', subtotal: sar(10000), tax: sar(1500), total: sar(11500) } }).text
-    expect(receipt).toContain('رقم الفاتورة INV-2026-0042')
-    expect(receipt).toContain('تغطي الفترة من 2026-10-02 إلى 2026-11-02')
-    expect(receipt).toContain('المبلغ قبل الضريبة 100.00 ر.س.، والضريبة 15.00 ر.س.، والإجمالي 115.00 ر.س.')
-    expect(receipt).toContain('Invoice INV-2026-0042. It covers 2026-10-02 to 2026-11-02.')
+    expect(receipt).toContain('رقم الفاتورة / Invoice: INV-2026-0042')
+    expect(receipt).toContain('الفترة / Period: 2026-10-02 → 2026-11-02')
+    expect(receipt).toContain('قبل الضريبة / Before tax: 100.00 SAR')
+    expect(receipt).toContain('الضريبة / Tax: 15.00 SAR')
+    expect(receipt).toContain('الإجمالي / Total: 115.00 SAR')
     expect(billingNotice({ type: 'payment_received', subscription_id: randomUUID(), amount: sar(11500) }, 0).text).not.toContain('الفاتورة')
   })
 
@@ -382,9 +386,9 @@ suite('live PostgreSQL billing notices', () => {
       [randomUUID(), s.id, `payment_received:${invoice.id}`, JSON.stringify({ type: 'payment_received', subscription_id: s.id, invoice_id: invoice.id, amount: { minor: 10000, currency: 'SAR', exponent: 2 } })])
     const { sent, mail } = mailbox()
     await sendBillingNotices(pool, { now, mail, returnOrigin })
-    const receipt = sent.find(m => m.subject === 'استلمنا دفعتك في LiwanOS')
-    expect(receipt.text).toContain(`تغطي الفترة من ${invoice.start} إلى ${invoice.end}`)
-    if (invoice.number) expect(receipt.text).toContain(`رقم الفاتورة ${invoice.number}`)
+    const receipt = sent.find(m => m.subject === 'استلمنا دفعتك | We received your payment')
+    expect(receipt.text).toContain(`الفترة / Period: ${invoice.start} → ${invoice.end}`)
+    if (invoice.number) expect(receipt.text).toContain(`رقم الفاتورة / Invoice: ${invoice.number}`)
   })
 
   it('tells the customer a refund was recorded, and that a reverted trial checkout leaves the trial running', () => {

@@ -26,9 +26,12 @@ import { createPaymentAttempt, handleProviderEvent } from '../commercial/payment
 import { queueScheduledBillingNotices } from '../commercial/billing-notices.js'
 import { cancelAtPeriodEnd, resumeCancelled } from '../commercial/cancellation.js'
 import * as cancellationRules from '../commercial/cancellation-rules.js'
-import { cancellationNotice, sendCancellationNotices } from '../commercial/cancellation-notices.js'
-import { overLimitNotice } from '../commercial/over-limit-notices.js'
+import { cancellationNotice as cancellationContent, sendCancellationNotices } from '../commercial/cancellation-notices.js'
+import { overLimitNotice as overLimitContent } from '../commercial/over-limit-notices.js'
 import type { MailAdapter } from '../commercial/mail-adapter.js'
+import { renderMail } from '../commercial/mail-layout.js'
+const cancellationNotice = (...args: Parameters<typeof cancellationContent>) => renderMail(cancellationContent(...args))
+const overLimitNotice = (...args: Parameters<typeof overLimitContent>) => renderMail(overLimitContent(...args))
 
 const POLICY = '6f1c3d8e-0000-4000-8000-000000000001'
 const suite = url ? describe : describe.skip
@@ -362,7 +365,7 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     await sendCancellationNotices(pool, { now: asked, mail, returnOrigin: origin })
     await sendCancellationNotices(pool, { now: asked, mail })
     expect(mine()).toHaveLength(1)
-    expect(mine()[0]!.text).toContain('Your workspace: https://')
+    expect(mine()[0]!.text).toContain('/subscription')
     expect(mine()[0]!.text).toContain(f.renewalOn)
     expect(mine()[0]!.subject).toBe(cancellationNotice({ type: 'cancelled', subscription_id: f.subscription, effective_on: f.renewalOn }, 0).subject)
 
@@ -376,7 +379,7 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
     await sendCancellationNotices(pool, { now: threeDays, mail })
     await sendCancellationNotices(pool, { now: threeDays, mail })
     expect(mine()).toHaveLength(3)
-    expect(mine()[2]!.subject).toBe('استأنفنا اشتراكك في LiwanOS')
+    expect(mine()[2]!.subject).toBe('استأنفنا اشتراكك | Your subscription is resumed')
     // No reminder for a cancellation that was withdrawn.
     await sendCancellationNotices(pool, { now: new Date(at(f.renewalOn).getTime() - 86_400_000), mail })
     expect(mine()).toHaveLength(3)
@@ -384,7 +387,7 @@ suite('a tenant cancels its paid subscription at the period end (owner decision 
 
   it('tells the tenant the paid period ended when the lock settles, in Arabic then English', () => {
     const notice = overLimitNotice({ cause: 'cancelled' })
-    expect(notice.subject).toBe('انتهى اشتراكك المدفوع في LiwanOS')
+    expect(notice.subject).toBe('انتهى اشتراكك المدفوع | Your paid subscription ended')
     expect(notice.text.split('\n')[1]).toMatch(/^Your paid subscription ended/)
   })
 

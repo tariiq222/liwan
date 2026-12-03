@@ -1,11 +1,12 @@
 import type { Pool } from 'pg'
 import { addCadence, cardExpired, cardLastValidDate, daysBetween, riyadhDate, type Cadence } from '@liwan/commercial-contracts'
 import type { MailAdapter } from './mail-adapter.js'
+import { sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 import { completeOutbox, deferOutbox, enqueueOutbox, failOutbox, leaseOutboxRow } from './outbox.js'
 import { holdsFreeBaseLockSql, owesAtRenewal } from './free-base.js'
 import { CARD_EXPIRY_NOTICE_DAYS, RENEWAL_NOTICE_DAYS, SUSPENSION_NOTICE_DAYS, chargeDueOn } from './notice-timings.js'
 import { MIN_CHARGE_MINOR } from './payment-adapter.js'
-import { workspaceLines, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
+import { workspaceCard, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
 
 export const BILLING_NOTICE_KIND = 'billing.notice'
 export type BillingNoticeType = 'renewal_upcoming' | 'overdue' | 'suspension_warning' | 'suspended' | 'payment_received' | 'payment_refunded' | 'card_charge_failed' | 'card_charge_skipped' | 'card_expiring' | 'price_changed'
@@ -137,7 +138,7 @@ export function cadenceText(cadence: Cadence, language: 'ar' | 'en'): string {
 export type NoticeCard = { brand: string; last_four: string }
 /** What the notice needs beyond its payload, read from the live rows when it is sent. */
 export type NoticeInvoice = { number: string | null; period_start: string; period_end: string; subtotal: Money; tax: Money; total: Money }
-export type NoticeFacts = { autoSuspend: boolean; origin: string | null; autoRenewCard: NoticeCard | null; card: NoticeCard | null; renewalAmount: Money | null
+export type NoticeFacts = { autoSuspend: boolean; origin: string | null; name: string | null; autoRenewCard: NoticeCard | null; card: NoticeCard | null; renewalAmount: Money | null
   /** The day of the next automatic try, only while one can still happen before the subscription is suspended. */
   retryOn: string | null
   /** Automatic renewal is on but the renewal cannot be charged to the card, and why. */
@@ -146,7 +147,7 @@ export type NoticeFacts = { autoSuspend: boolean; origin: string | null; autoRen
   invoice: NoticeInvoice | null
   /** The subscription's trial end while it is still trialing (the day a refunded trial checkout says the trial runs to). */
   trialEnds: string | null }
-const NO_FACTS: NoticeFacts = { autoSuspend: true, origin: null, autoRenewCard: null, card: null, renewalAmount: null, retryOn: null, autoRenewBlocked: null, invoice: null, trialEnds: null }
+const NO_FACTS: NoticeFacts = { autoSuspend: true, origin: null, name: null, autoRenewCard: null, card: null, renewalAmount: null, retryOn: null, autoRenewBlocked: null, invoice: null, trialEnds: null }
 const SKIP_WORDS: Record<SkipReason, { ar: string; en: string }> = {
   card_unusable: { ar: 'بطاقتك المحفوظة لا يمكن خصمها (منتهية أو غير صالحة أو غير مدعومة عند مزود الدفع الحالي)', en: 'your saved card cannot be charged (expired, not valid or not supported by the current payment provider)' },
   plan_not_allowed: { ar: 'باقتك لا تتيح التجديد التلقائي', en: 'your plan does not allow automatic renewal' },
@@ -155,81 +156,85 @@ const SKIP_WORDS: Record<SkipReason, { ar: string; en: string }> = {
 }
 const cardText = (card: NoticeCard, language: 'ar' | 'en') => language === 'ar' ? `بطاقة ${card.brand} المنتهية بـ ${card.last_four}` : `your ${card.brand} card ending ${card.last_four}`
 
-/** The receipt line of a paid invoice: its number, the period it covers and the amounts. */
-function receiptText(invoice: NoticeInvoice, language: 'ar' | 'en'): string {
-  const number = invoice.number ? (language === 'ar' ? `رقم الفاتورة ${invoice.number}. ` : `Invoice ${invoice.number}. `) : ''
-  const period = language === 'ar' ? `تغطي الفترة من ${invoice.period_start} إلى ${invoice.period_end}. ` : `It covers ${invoice.period_start} to ${invoice.period_end}. `
-  const amounts = language === 'ar'
-    ? `المبلغ قبل الضريبة ${formatMoney(invoice.subtotal, 'ar')}، والضريبة ${formatMoney(invoice.tax, 'ar')}، والإجمالي ${formatMoney(invoice.total, 'ar')}.`
-    : `Amount before tax ${formatMoney(invoice.subtotal, 'en')}, tax ${formatMoney(invoice.tax, 'en')}, total ${formatMoney(invoice.total, 'en')}.`
-  return `${number}${period}${amounts}`
+/** The receipt of a paid invoice: its number, the period it covers and the amounts. */
+function receiptFacts(invoice: NoticeInvoice): MailBlock {
+  return { type: 'facts', rows: [
+    ...(invoice.number ? [{ ar: 'رقم الفاتورة', en: 'Invoice', value: invoice.number }] : []),
+    { ar: 'الفترة', en: 'Period', value: `${invoice.period_start} → ${invoice.period_end}` },
+    { ar: 'قبل الضريبة', en: 'Before tax', value: formatMoney(invoice.subtotal, 'en') },
+    { ar: 'الضريبة', en: 'Tax', value: formatMoney(invoice.tax, 'en') },
+    { ar: 'الإجمالي', en: 'Total', value: formatMoney(invoice.total, 'en') },
+  ] }
 }
+
+const SUBSCRIPTION_PAGE = { ar: 'صفحة الاشتراك', en: 'Subscription' } as const
 
 /**
- * The subject and body (Arabic, then English) of one notice; `origin` is the customer's workspace when it is known: the notice names it and
- * links its subscription page. `autoRenewCard` is the card an automatic renewal will charge, set only while automatic renewal is on and a card can be charged.
+ * One notice as mail content; `origin` is the customer's workspace when it is known: the mail shows its card and a button to its
+ * subscription page. `autoRenewCard` is the card an automatic renewal will charge, set only while automatic renewal is on and a card can be charged.
  */
-export function billingNotice(payload: Payload, daysLeft: number, facts: Partial<NoticeFacts> = {}): { subject: string; text: string } {
-  const { autoSuspend, origin, autoRenewCard, card, renewalAmount, retryOn, autoRenewBlocked, invoice, trialEnds } = { ...NO_FACTS, ...facts }
-  const workspace = workspaceLines(origin)
-  const tail = origin ? { ar: `${workspace.ar}\nصفحة الاشتراك: ${origin}/subscription`, en: `${workspace.en}\nSubscription: ${origin}/subscription` } : workspace
-  const bodies: Record<BillingNoticeType, { subject: string; ar: string; en: string }> = {
-    renewal_upcoming: { subject: 'اشتراكك في LiwanOS يتجدد قريبًا',
-      ar: autoRenewCard
-        ? `يتجدد اشتراكك في ${payload.renewal_on} (المتبقي ${daysText(daysLeft, 'ar')}). ستصدر فاتورة التجديد في ذلك اليوم ونخصم ${renewalAmount ? formatMoney(renewalAmount, 'ar') : 'قيمتها'} تلقائيًا من ${cardText(autoRenewCard, 'ar')}. لإيقاف التجديد التلقائي أو تغيير البطاقة افتح صفحة الاشتراك.`
+export function billingNotice(payload: Payload, daysLeft: number, facts: Partial<NoticeFacts> = {}): MailContent {
+  const { autoSuspend, origin, name, autoRenewCard, card, renewalAmount, retryOn, autoRenewBlocked, invoice, trialEnds } = { ...NO_FACTS, ...facts }
+  const days = { ar: daysText(daysLeft, 'ar'), en: daysText(daysLeft, 'en') }
+  const p = (ar: string, en: string): MailBlock => ({ type: 'p', ar, en })
+  const payYourself = p('ادفعها بنفسك من صفحة الاشتراك بعد صدورها في ذلك اليوم.', 'Pay it yourself from Subscription once it is issued that day.')
+  const bodies: Record<BillingNoticeType, { title: { ar: string; en: string }; blocks: MailBlock[] }> = {
+    renewal_upcoming: { title: { ar: 'اشتراكك يتجدد قريبًا', en: 'Your subscription renews soon' }, blocks: [
+      p(`يتجدد اشتراكك في ${payload.renewal_on} (بعد ${days.ar}).`, `Your subscription renews on ${payload.renewal_on} (in ${days.en}).`),
+      ...(autoRenewCard
+        ? [p(`نخصم ${renewalAmount ? formatMoney(renewalAmount, 'ar') : 'قيمة الفاتورة'} تلقائيًا من ${cardText(autoRenewCard, 'ar')}. لإيقاف التجديد التلقائي أو تغيير البطاقة افتح صفحة الاشتراك.`,
+            `${renewalAmount ? formatMoney(renewalAmount, 'en') : 'The invoice total'} is charged automatically to ${cardText(autoRenewCard, 'en')}. To stop automatic renewal or change the card, open Subscription.`)]
         : autoRenewBlocked
-          ? `يتجدد اشتراكك في ${payload.renewal_on} (المتبقي ${daysText(daysLeft, 'ar')}). لن نخصم التجديد تلقائيًا لأن ${SKIP_WORDS[autoRenewBlocked].ar}، فعليك دفع فاتورة التجديد بنفسك من صفحة الاشتراك بعد صدورها في ذلك اليوم.`
-          : `يتجدد اشتراكك في ${payload.renewal_on} (المتبقي ${daysText(daysLeft, 'ar')}). التجديد التلقائي غير مفعّل، فعليك دفع فاتورة التجديد بنفسك من صفحة الاشتراك بعد صدورها في ذلك اليوم.`,
-      en: autoRenewCard
-        ? `Your subscription renews on ${payload.renewal_on} (${daysText(daysLeft, 'en')} left). The renewal invoice is issued that day and ${renewalAmount ? formatMoney(renewalAmount, 'en') : 'its total'} is charged automatically to ${cardText(autoRenewCard, 'en')}. To turn automatic renewal off or change the card, open Subscription.`
-        : autoRenewBlocked
-          ? `Your subscription renews on ${payload.renewal_on} (${daysText(daysLeft, 'en')} left). We will not charge the renewal automatically because ${SKIP_WORDS[autoRenewBlocked].en}, so you pay the renewal invoice yourself from Subscription once it is issued that day.`
-          : `Your subscription renews on ${payload.renewal_on} (${daysText(daysLeft, 'en')} left). Automatic renewal is off, so you pay the renewal invoice yourself from Subscription once it is issued that day.` },
-    card_charge_skipped: { subject: 'ادفع فاتورة اشتراكك في LiwanOS بنفسك',
-      ar: `لن نخصم فاتورة التجديد من بطاقتك تلقائيًا لأن ${SKIP_WORDS[payload.skip_reason ?? 'card_unusable'].ar}. ادفعها بنفسك ببطاقة أو بتحويل بنكي من صفحة الاشتراك.`,
-      en: `We will not charge the renewal invoice to your card automatically because ${SKIP_WORDS[payload.skip_reason ?? 'card_unusable'].en}. Pay it yourself with a card or a bank transfer from Subscription.` },
-    card_charge_failed: { subject: 'تعذّر خصم تجديد اشتراكك في LiwanOS',
-      ar: `لم ننجح في خصم فاتورة التجديد${card ? ` من ${cardText(card, 'ar')}` : ''}. ${retryOn ? `سنعيد المحاولة تلقائيًا في ${retryOn}.` : 'لن نعيد المحاولة تلقائيًا.'} يمكنك دفع الفاتورة الآن ببطاقة أخرى أو بتحويل بنكي من صفحة الاشتراك.`,
-      en: `We could not charge the renewal invoice${card ? ` to ${cardText(card, 'en')}` : ''}. ${retryOn ? `We try again automatically on ${retryOn}.` : 'We will not try again automatically.'} You can pay it now with another card or a bank transfer from Subscription.` },
-    card_expiring: { subject: 'بطاقتك المحفوظة في LiwanOS ستنتهي قريبًا',
-      ar: `${card ? cardText(card, 'ar') : 'بطاقتك المحفوظة'} صالحة حتى ${payload.expires_on} (المتبقي ${daysText(daysLeft, 'ar')}). بعد ذلك لا يمكن خصم التجديد منها تلقائيًا. ادفع فاتورة ببطاقة جديدة من صفحة الاشتراك لحفظها بدلها.`,
-      en: `${card ? cardText(card, 'en') : 'Your saved card'} is valid until ${payload.expires_on} (${daysText(daysLeft, 'en')} left). After that it cannot be charged for renewal automatically. Pay an invoice with a new card from Subscription to save it in its place.` },
-    overdue: { subject: 'فاتورة اشتراكك في LiwanOS لم تُسدَّد',
-      ar: autoSuspend ? `لم نستلم دفعة فاتورة اشتراكك في موعدها. ادفعها قبل ${payload.grace_ends_on} حتى تبقى الكتابة متاحة، وإلا يُعلَّق الاشتراك وتصبح مساحة العمل للقراءة والتصدير فقط.`
-        : 'لم نستلم دفعة فاتورة اشتراكك في موعدها. ادفعها في أقرب وقت من صفحة الاشتراك.',
-      en: autoSuspend ? `We have not received payment for your subscription invoice. Pay it before ${payload.grace_ends_on} to keep editing, or the subscription is suspended and your workspace becomes read-only.`
-        : 'We have not received payment for your subscription invoice. Please pay it as soon as possible from Subscription.' },
-    suspension_warning: { subject: 'ستصبح مساحة عملك في LiwanOS للقراءة فقط قريبًا',
-      ar: `سيُعلَّق اشتراكك في ${payload.grace_ends_on} (المتبقي ${daysText(daysLeft, 'ar')}) إذا بقيت الفاتورة دون سداد، وعندها تصبح مساحة العمل للقراءة والتصدير فقط. ادفعها من صفحة الاشتراك لإبقاء الكتابة متاحة.`,
-      en: `Your subscription is suspended on ${payload.grace_ends_on} (${daysText(daysLeft, 'en')} left) if the invoice stays unpaid, and your workspace becomes read-only (view and export only). Pay it from Subscription to keep editing.` },
-    suspended: { subject: 'عُلِّق اشتراكك في LiwanOS',
-      ar: 'عُلِّق اشتراكك بسبب فاتورة لم تُسدَّد، فصارت مساحة العمل للقراءة والتصدير فقط. ادفعها من صفحة الاشتراك، وتعود الكتابة تلقائيًا بعد وصول الدفعة.',
-      en: 'Your subscription is suspended because an invoice is unpaid, so your workspace is read-only (you can still view and export). Pay it from Subscription and editing returns automatically once the payment arrives.' },
-    payment_received: { subject: 'استلمنا دفعتك في LiwanOS',
-      ar: `استلمنا دفعتك${payload.amount ? ` بقيمة ${formatMoney(payload.amount, 'ar')}` : ''}.${invoice ? ` ${receiptText(invoice, 'ar')}` : ''} شكرًا لك.`,
-      en: `We received your payment${payload.amount ? ` of ${formatMoney(payload.amount, 'en')}` : ''}.${invoice ? ` ${receiptText(invoice, 'en')}` : ''} Thank you.` },
-    price_changed: { subject: 'تغيّر سعر إضافة في اشتراكك في LiwanOS',
-      ar: payload.price_change
-        ? `سعر ${payload.price_change.name} في فاتورة التجديد هو ${formatMoney(payload.price_change.next, 'ar')} بدل ${formatMoney(payload.price_change.previous, 'ar')}. فاتورة الفترة الحالية لم تتغيّر.`
-        : 'تغيّر سعر إضافة في فاتورة التجديد. فاتورة الفترة الحالية لم تتغيّر.',
-      en: payload.price_change
-        ? `The renewal invoice charges ${formatMoney(payload.price_change.next, 'en')} for ${payload.price_change.name} instead of ${formatMoney(payload.price_change.previous, 'en')}. The invoice for the current period is unchanged.`
-        : 'An add-on price changed on the renewal invoice. The invoice for the current period is unchanged.' },
-    payment_refunded: { subject: 'استرددنا دفعتك في LiwanOS',
-      ar: `سجّلنا استرداد دفعتك${payload.amount ? ` بقيمة ${formatMoney(payload.amount, 'ar')}` : ''}.${payload.trial_reverted && trialEnds ? ` تجربتك مستمرة حتى ${trialEnds}، ولم يتغيّر شيء في تطبيقاتك.` : ''}`,
-      en: `We recorded a refund of your payment${payload.amount ? ` of ${formatMoney(payload.amount, 'en')}` : ''}.${payload.trial_reverted && trialEnds ? ` Your trial continues until ${trialEnds}, and nothing changed in your apps.` : ''}` },
+          ? [p(`لن نخصم التجديد تلقائيًا لأن ${SKIP_WORDS[autoRenewBlocked].ar}.`, `We will not charge it automatically because ${SKIP_WORDS[autoRenewBlocked].en}.`), payYourself]
+          : [p('التجديد التلقائي غير مفعّل.', 'Automatic renewal is off.'), payYourself])] },
+    card_charge_skipped: { title: { ar: 'ادفع فاتورة اشتراكك بنفسك', en: 'Pay your subscription invoice yourself' }, blocks: [
+      p(`لن نخصم فاتورة التجديد من بطاقتك تلقائيًا لأن ${SKIP_WORDS[payload.skip_reason ?? 'card_unusable'].ar}.`, `We will not charge the renewal invoice to your card automatically because ${SKIP_WORDS[payload.skip_reason ?? 'card_unusable'].en}.`),
+      p('ادفعها ببطاقة أو بتحويل بنكي من صفحة الاشتراك.', 'Pay it with a card or a bank transfer from Subscription.')] },
+    card_charge_failed: { title: { ar: 'تعذّر خصم تجديد اشتراكك', en: 'We could not charge your renewal' }, blocks: [
+      p(`لم ننجح في خصم فاتورة التجديد${card ? ` من ${cardText(card, 'ar')}` : ''}. ${retryOn ? `سنعيد المحاولة تلقائيًا في ${retryOn}.` : 'لن نعيد المحاولة تلقائيًا.'}`,
+        `We could not charge the renewal invoice${card ? ` to ${cardText(card, 'en')}` : ''}. ${retryOn ? `We try again automatically on ${retryOn}.` : 'We will not try again automatically.'}`),
+      p('يمكنك الدفع الآن ببطاقة أخرى أو بتحويل بنكي من صفحة الاشتراك.', 'You can pay now with another card or a bank transfer from Subscription.')] },
+    card_expiring: { title: { ar: 'بطاقتك المحفوظة ستنتهي قريبًا', en: 'Your saved card expires soon' }, blocks: [
+      p(`${card ? cardText(card, 'ar') : 'بطاقتك المحفوظة'} صالحة حتى ${payload.expires_on} (بعد ${days.ar}). بعد ذلك لا نستطيع خصم التجديد منها.`,
+        `${card ? cardText(card, 'en') : 'Your saved card'} is valid until ${payload.expires_on} (in ${days.en}). After that we cannot charge the renewal to it.`),
+      p('ادفع فاتورة ببطاقة جديدة من صفحة الاشتراك لحفظها بدلها.', 'Pay an invoice with a new card from Subscription to save it in its place.')] },
+    overdue: { title: { ar: 'فاتورة اشتراكك لم تُسدَّد', en: 'Your subscription invoice is unpaid' }, blocks: autoSuspend
+      ? [p('لم نستلم دفعة فاتورتك في موعدها.', 'We have not received payment for your invoice.'),
+         p(`ادفعها قبل ${payload.grace_ends_on} لتبقى الكتابة متاحة، وإلا يُعلَّق الاشتراك وتصبح مساحة العمل للقراءة والتصدير فقط.`,
+           `Pay it before ${payload.grace_ends_on} to keep editing. Otherwise the subscription is suspended and your workspace becomes read-only.`)]
+      : [p('لم نستلم دفعة فاتورتك في موعدها. ادفعها في أقرب وقت من صفحة الاشتراك.', 'We have not received payment for your invoice. Please pay it as soon as possible from Subscription.')] },
+    suspension_warning: { title: { ar: 'مساحة عملك ستصبح للقراءة فقط قريبًا', en: 'Your workspace turns read-only soon' }, blocks: [
+      p(`إن بقيت الفاتورة دون سداد يُعلَّق اشتراكك في ${payload.grace_ends_on} (بعد ${days.ar})، وتصبح مساحة العمل للقراءة والتصدير فقط.`,
+        `If the invoice stays unpaid, your subscription is suspended on ${payload.grace_ends_on} (in ${days.en}) and your workspace becomes read-only: view and export only.`),
+      p('ادفعها من صفحة الاشتراك لإبقاء الكتابة متاحة.', 'Pay it from Subscription to keep editing.')] },
+    suspended: { title: { ar: 'عُلِّق اشتراكك', en: 'Your subscription is suspended' }, blocks: [
+      p('عُلِّق اشتراكك بسبب فاتورة لم تُسدَّد، فصارت مساحة العمل للقراءة والتصدير فقط.', 'Your subscription is suspended because an invoice is unpaid, so your workspace is read-only: view and export only.'),
+      p('ادفعها من صفحة الاشتراك وتعود الكتابة تلقائيًا بعد وصول الدفعة.', 'Pay it from Subscription and editing returns automatically once the payment arrives.')] },
+    payment_received: { title: { ar: 'استلمنا دفعتك', en: 'We received your payment' }, blocks: [
+      p(`شكرًا لك. استلمنا دفعتك${payload.amount ? ` بقيمة ${formatMoney(payload.amount, 'ar')}` : ''}.`, `Thank you. We received your payment${payload.amount ? ` of ${formatMoney(payload.amount, 'en')}` : ''}.`),
+      ...(invoice ? [receiptFacts(invoice)] : [])] },
+    price_changed: { title: { ar: 'تغيّر سعر إضافة في اشتراكك', en: 'An add-on price changed' }, blocks: [
+      payload.price_change
+        ? p(`سعر ${payload.price_change.name} في فاتورة التجديد هو ${formatMoney(payload.price_change.next, 'ar')} بدل ${formatMoney(payload.price_change.previous, 'ar')}.`,
+            `The renewal invoice charges ${formatMoney(payload.price_change.next, 'en')} for ${payload.price_change.name} instead of ${formatMoney(payload.price_change.previous, 'en')}.`)
+        : p('تغيّر سعر إضافة في فاتورة التجديد.', 'An add-on price changed on the renewal invoice.'),
+      p('فاتورة الفترة الحالية لم تتغيّر.', 'The invoice for the current period is unchanged.')] },
+    payment_refunded: { title: { ar: 'استرددنا دفعتك', en: 'Your payment was refunded' }, blocks: [
+      p(`سجّلنا استرداد دفعتك${payload.amount ? ` بقيمة ${formatMoney(payload.amount, 'ar')}` : ''}.`, `We recorded a refund of your payment${payload.amount ? ` of ${formatMoney(payload.amount, 'en')}` : ''}.`),
+      ...(payload.trial_reverted && trialEnds ? [p(`تجربتك مستمرة حتى ${trialEnds}، ولم يتغيّر شيء في تطبيقاتك.`, `Your trial continues until ${trialEnds}, and nothing changed in your apps.`)] : [])] },
   }
   const body = bodies[payload.type]
-  return { subject: body.subject, text: `${body.ar}${tail.ar}\n${body.en}${tail.en}` }
+  return { title: body.title, tag: { ar: 'الاشتراك', en: 'Subscription' },
+    blocks: [...body.blocks, ...(origin ? [{ type: 'button', ar: SUBSCRIPTION_PAGE.ar, en: SUBSCRIPTION_PAGE.en, url: `${origin}/subscription` } as const] : []), ...workspaceCard(name, origin)] }
 }
 
-type Context = { customer_id: string; trial_ends_at: Date | null; invoice: { number: string | null; period_start: string; period_end: string; subtotal_minor: string; tax_minor: string; total_minor: string; currency: string; exponent: number } | null; admin_login: string | null; state: string; manual_suspension: boolean; renewal_on: string | null; grace_ends_at: Date | null
+type Context = { customer_id: string; customer_name: string; trial_ends_at: Date | null; invoice: { number: string | null; period_start: string; period_end: string; subtotal_minor: string; tax_minor: string; total_minor: string; currency: string; exponent: number } | null; admin_login: string | null; state: string; manual_suspension: boolean; renewal_on: string | null; grace_ends_at: Date | null
   pricing: any; auto_suspend: boolean; grace_days: number; plan_allows: boolean; locked: boolean; invoice_status: string | null; invoice_issued_at: Date | null; invoice_due_at: Date | null
   saved_attempts: number; auto_renew: boolean; renewal_amount: Money | null
   card_id: string | null; card_provider: string | null; card_mode: string | null; card_brand: string | null; card_last_four: string | null; card_exp_month: number | null; card_exp_year: number | null }
 
 async function contextOf(pool: Pool, payload: Payload): Promise<Context | undefined> {
-  return (await pool.query(`SELECT c.id AS customer_id,c.admin_login,s.trial_ends_at,s.state,s.manual_suspension,s.renewal_at::text AS renewal_on,s.grace_ends_at,sr.snapshot->'pricing' AS pricing,
+  return (await pool.query(`SELECT c.id AS customer_id,c.name AS customer_name,c.admin_login,s.trial_ends_at,s.state,s.manual_suspension,s.renewal_at::text AS renewal_on,s.grace_ends_at,sr.snapshot->'pricing' AS pricing,
       COALESCE(p.auto_suspend,false) AS auto_suspend,COALESCE(p.grace_days,0) AS grace_days,COALESCE(p.auto_renew_allowed,false) AS plan_allows,${holdsFreeBaseLockSql('s')} AS locked,
       (SELECT i.status FROM invoices i WHERE i.id=$2::uuid) AS invoice_status,(SELECT i.created_at FROM invoices i WHERE i.id=$2::uuid) AS invoice_issued_at,
       (SELECT i.due_at FROM invoices i WHERE i.id=$2::uuid) AS invoice_due_at,
@@ -320,12 +325,12 @@ export async function sendBillingNotices(pool: Pool, input: { now: Date; mail: M
       if (!ctx || !stillTrue(row.payload, ctx, today)) { await completeOutbox(pool, row.id); continue }
       if (!ctx.admin_login) { await failOutbox(pool, row.id, 'no_recipient'); continue }
       const anchor = row.payload.renewal_on ?? row.payload.grace_ends_on ?? row.payload.expires_on
-      const notice = billingNotice(row.payload, anchor ? daysBetween(today, anchor) : 0, { autoSuspend: ctx.auto_suspend, origin: await workspaceOrigin(input.returnOrigin, ctx.customer_id),
+      const notice = billingNotice(row.payload, anchor ? daysBetween(today, anchor) : 0, { autoSuspend: ctx.auto_suspend, origin: await workspaceOrigin(input.returnOrigin, ctx.customer_id), name: ctx.customer_name,
         autoRenewCard: autoRenewCard(ctx, row.payload.renewal_on ?? null, input.chargeTarget), card: noticeCard(ctx), renewalAmount: ctx.renewal_amount,
         invoice: noticeInvoice(ctx), trialEnds: ctx.state === 'trialing' && ctx.trial_ends_at ? riyadhDate(new Date(ctx.trial_ends_at)) : null,
         retryOn: row.payload.type === 'card_charge_failed' ? nextTryOn(row.payload, ctx, today, input.chargeTarget) : null,
         autoRenewBlocked: row.payload.type === 'renewal_upcoming' && ctx.auto_renew && row.payload.renewal_on ? chargeBlock(ctx, row.payload.renewal_on, ctx.renewal_amount, input.chargeTarget) : null })
-      await input.mail.send({ to: ctx.admin_login, subject: notice.subject, text: notice.text, message_id: `billing-${row.id}@liwan` })
+      await sendMail(input.mail, { to: ctx.admin_login, message_id: `billing-${row.id}@liwan`, content: notice })
       await completeOutbox(pool, row.id)
       sent++
     } catch (error) { await deferOutbox(pool, row.id, error instanceof Error ? error.message.slice(0, 200) : 'billing_notice_failed') }

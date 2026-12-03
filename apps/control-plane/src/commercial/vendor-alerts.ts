@@ -4,6 +4,7 @@ import { TENANT_DELETION_WINDOW_DAYS, type AttentionItem, type AttentionKind } f
 import { allAttentionItems } from './attention.js'
 import { refusalWords, renewalMayStillBill } from './tenant-deletion-notices.js'
 import type { MailAdapter } from './mail-adapter.js'
+import { sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 import type { TelegramSender } from './telegram-adapter.js'
 import { WEBHOOK_VERIFICATION_ACTION } from './payment-webhook-verification.js'
 import { REJECTION_SUPPRESSED_ACTION } from './form-payments.js'
@@ -96,18 +97,29 @@ const NEED_TAG: Record<Need, string> = { none: '[للعلم]', maybe: '[قد ي�
 
 const consoleLink = (origin: string | undefined, customerId: string | null) => origin ? `${origin.replace(/\/+$/, '')}${customerId ? `/customers/${customerId}` : '/overview'}` : null
 
-function render(event: AlertEvent, title: string, lines: string[], todo: string, link: string | null): { subject: string; text: string } {
+type AlertMail = { title: string; lines: string[]; todo: string; link: string | null }
+type Rendered = { subject: string; text: string; mail: AlertMail }
+
+/** The alert as the subject and Telegram text, and as the parts the email layout renders. */
+function render(event: AlertEvent, title: string, lines: string[], todo: string, link: string | null): Rendered {
   const subject = cleanAlertText(`${NEED_TAG[EVENTS[event].need]} ${title}`, SUBJECT_MAX)
-  return { subject, text: [subject, ...lines, todo, ...(link ? [`الرابط: ${link}`] : [])].join('\n').slice(0, TEXT_MAX) }
+  return { subject, text: [subject, ...lines, todo, ...(link ? [`الرابط: ${link}`] : [])].join('\n').slice(0, TEXT_MAX), mail: { title, lines, todo, link } }
 }
 
-function messageOf(c: Candidate, origin: string | undefined) {
+/** The owner's alert mail: Arabic only (the operator's own language; the lines carry customer and provider text as data). */
+export function alertContent(subject: string, mail: AlertMail): MailContent {
+  return { title: { ar: mail.title }, tag: { ar: 'تنبيه للمالك', en: 'Owner alert' }, subject,
+    blocks: [...mail.lines.map((line): MailBlock => ({ type: 'p', ar: line })), { type: 'note', ar: mail.todo },
+      ...(mail.link ? [{ type: 'button', ar: 'فتح لوحة التحكم', en: 'Open the console', url: mail.link } as const] : [])] }
+}
+
+function messageOf(c: Candidate, origin: string | undefined): Rendered {
   const spec = EVENTS[c.event]
   const lines = [...(c.noCustomer ? [] : [`العميل: ${cleanAlertText(c.name, NAME_MAX) || 'غير مسمّى'}`]), ...(c.amount ? [`المبلغ: ${formatMoney(c.amount)}`] : []), ...c.lines]
   return render(c.event, c.title ?? spec.title, lines, spec.todo, consoleLink(origin, c.customerId))
 }
 
-function summaryOf(event: AlertEvent, count: number, origin: string | undefined) {
+function summaryOf(event: AlertEvent, count: number, origin: string | undefined): Rendered {
   const spec = EVENTS[event]
   return render(event, `${spec.plural}: ${count}`, [`وقع ${count} من هذا النوع في وقت قصير فجُمعت في رسالة واحدة.`], spec.todo, consoleLink(origin, null))
 }
@@ -276,7 +288,7 @@ async function queueAlerts(pool: Pool, found: Candidate[], origin: string | unde
   return rows.filter(r => !r.done).length
 }
 
-type Pending = { id: string; attempts: number; payload: { subject?: string; text?: string; sent_email?: boolean; sent_telegram?: boolean } }
+type Pending = { id: string; attempts: number; payload: { subject?: string; text?: string; mail?: AlertMail; sent_email?: boolean; sent_telegram?: boolean } }
 
 async function markSent(pool: Pool, id: string, channel: 'email' | 'telegram') {
   await pool.query(`UPDATE commercial_outbox SET payload=payload||jsonb_build_object($2::text,true) WHERE id=$1`, [id, `sent_${channel}`])
@@ -304,7 +316,7 @@ async function deliver(pool: Pool, input: { env: Env; mail?: MailAdapter; telegr
     const subject = cleanAlertText(row.payload.subject, SUBJECT_MAX)
     const text = String(row.payload.text ?? '').slice(0, TEXT_MAX)
     if (channels.email && !row.payload.sent_email) {
-      try { await channels.email.mail.send({ to: channels.email.to, subject, text, message_id: `vendor-alert-${row.id}@liwan` }); await markSent(pool, row.id, 'email') }
+      try { await sendMail(channels.email.mail, { to: channels.email.to, message_id: `vendor-alert-${row.id}@liwan`, content: alertContent(subject, row.payload.mail!) }); await markSent(pool, row.id, 'email') }
       catch (error) { failures.push(`email: ${reason(error)}`) }
     }
     if (channels.telegram && !row.payload.sent_telegram) {

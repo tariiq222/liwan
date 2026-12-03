@@ -93,7 +93,7 @@ const prospectRoutes = [
   [/^\/api\/commercial\/public\/pricing$/, ['GET']],
   [/^\/api\/commercial\/public\/contact$/, ['POST', 'OPTIONS']],
   [/^\/_nuxt\/[A-Za-z0-9._\-/]+$/, ['GET', 'HEAD']],
-  [/^\/(?:fonts\/[A-Za-z0-9-]+\.woff2|favicon\.(?:ico|svg))$/, ['GET', 'HEAD']],
+  [/^\/(?:fonts\/[A-Za-z0-9-]+\.woff2|favicon\.(?:ico|svg)|email\/(?:mark|sadu-tile)\.png)$/, ['GET', 'HEAD']],
   [/^\/_i18n\/[a-f0-9]{8,64}\/(?:ar|en)\/messages\.json$/, ['GET', 'HEAD']],
 ]
 export function prospectPlan(req, prospectHost, token) {

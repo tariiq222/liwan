@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeAll, afterAll, beforeEach, vi } from 'vitest'
+import { renderMail } from '../commercial/mail-layout.js'
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
@@ -62,10 +63,10 @@ d('find my workspace', () => {
       expect(await run()).toEqual({ handled: 1, sent: 1 })
       expect(sent).toHaveLength(1)
       expect(sent[0]!.to).toBe('admin@x.test')
-      expect(sent[0]!.text).toContain(`شركة النور: https://${w.host}/login`)
-      expect(sent[0]!.text).toContain('Your workspaces')
+      expect(sent[0]!.text).toContain(`شركة النور\nhttps://${w.host}/login`)
+      expect(sent[0]!.text).toContain('Workspaces linked to your email')
       expect(sent[0]!.text).not.toMatch(/token|password/i)
-      expect(sent[0]!.text).not.toContain('?')
+      expect(sent[0]!.text).not.toMatch(/https?:\/\/\S*\?/)
     })
     it('lists every workspace of the address in one mail', async () => {
       const a = await workspace({ name: 'First' }), b = await workspace({ name: 'Second' }), c = await workspace({ admin: 'other@x.test', name: 'Other' })
@@ -203,10 +204,11 @@ d('find my workspace', () => {
       expect(logs).toHaveLength(5)
     })
     it('writes the mail in Arabic then English and flattens line breaks in a workspace name', () => {
-      const m = workspaceLookupMail([{ name: 'A\nB', url: 'https://t.liwan.test/login' }])
-      expect(m.text.indexOf('طُلب')).toBeLessThan(m.text.indexOf('Someone asked'))
-      expect(m.text).toContain('- A B: https://t.liwan.test/login')
-      expect(m.text).toContain('nothing needs doing')
+      const m = renderMail(workspaceLookupMail([{ name: 'A\nB', url: 'https://t.liwan.test/login' }]))
+      expect(m.text.indexOf('هذه مساحات')).toBeLessThan(m.text.indexOf('These are'))
+      expect(m.text).toContain('A B\nhttps://t.liwan.test/login')
+      expect(m.text).toContain('contains no sign-in code')
+      expect(m.html).toContain('A B')
     })
   })
 

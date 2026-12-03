@@ -14,7 +14,7 @@ import { url } from './commercial-helpers.js'
 import { attention } from '../commercial/attention.js'
 import { withdrawDeletion, requestDeletion, markDueDeletions } from '../commercial/tenant-deletion.js'
 import { runTenantDeletions, queueLastCalls, tenantDeletionMode, type TenantDeletionDeps } from '../commercial/tenant-deletion-run.js'
-import { sendTenantDeletionNotices, tenantDeletionNotice } from '../commercial/tenant-deletion-notices.js'
+import { sendTenantDeletionNotices, tenantDeletionNotice as deletionContent } from '../commercial/tenant-deletion-notices.js'
 import { assertCustomerNotRetiring, tenantDeletionRunOf, deletionClockRunningSql } from '../commercial/tenant-deletion-read.js'
 import { planDigestOf, canonicalJson } from '../commercial/tenant-deletion-plan.js'
 import type { DeletionEffects } from '../commercial/tenant-deletion-effects.js'
@@ -25,6 +25,8 @@ import { lockTenantJobs } from '../shared/job-store.js'
 import { transaction } from '../db.js'
 import type { PaymentAdapter } from '../commercial/payment-adapter.js'
 import { removePaymentMethod } from '../commercial/payment-method-removal.js'
+import { renderMail } from '../commercial/mail-layout.js'
+const tenantDeletionNotice = (...args: Parameters<typeof deletionContent>) => renderMail(deletionContent(...args))
 
 const suite = url ? describe : describe.skip
 const config = { installationId: 'del-run', key: 'vendor-test-key-'.repeat(4), customerCommercialIssuer: 'del-customer', customerCommercialServiceKey: 'customer-test-key-'.repeat(4), inventoryPath: '', repositoryRoot: '', python: 'python3', stateDir: '' } as any
@@ -225,7 +227,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     expect((await pool.query('SELECT admin_login FROM customers WHERE id=$1', [f.customer])).rows[0].admin_login).toBe(f.login)
     const mails: { to: string; subject: string; text: string }[] = []
     await sendTenantDeletionNotices(pool, { mail: { send: async (m: any) => { mails.push(m); return { accepted: true, provider_message_id: 'p' } } } })
-    const finalMail = mails.find(m => m.subject === 'اكتمل حذف مساحة العمل في LiwanOS')!
+    const finalMail = mails.find(m => m.subject === 'اكتمل حذف مساحة العمل | Workspace deletion is complete')!
     expect(finalMail.to).toBe(f.login)
     for (const kept of ['الفواتير وسجلات الدفع', 'invoices and payment records', 'Meta', 'TikTok', 'free-trial record']) expect(finalMail.text).toContain(kept)
     await settle(); await run()
@@ -280,7 +282,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     expect(notice.text).toContain('2026-11-17 05:37')
     expect(notice.text).toContain('24')
     const start = tenantDeletionNotice({ type: 'deleting', request_id: f.request }, { name: 'Acme', due_on: '2026-11-14', final_at: '2026-11-17 05:37', renewal_outcome: null, renewal_refusal: null }, 3)
-    expect(start.text).toContain('access is stopped now')
+    expect(start.text).toContain('access is stopped')
   })
 
   it('accepts a withdrawal in the hold and before the point of no return (vendor only once deleting), refuses it after, and reinstates the workspace', async () => {
