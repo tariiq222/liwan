@@ -123,6 +123,17 @@ Not monitored: Odoo and tenant workspaces (the existing workspace check stays as
 
 First action by state: `stale` worker or scheduler: `systemctl status liwan-shared-worker`, then `journalctl -u liwan-shared-worker`; a long backup, restore or provision legitimately holds the scheduler (up to 2 hours). `unavailable` adapter: read the one log line at start-up (`commercial payment adapter unavailable`, `commercial mail adapter unavailable`, `telegram alert channel unavailable`) and fix the environment variable it names, then restart the worker (or the API for `api_payment_adapter`).
 
+## New workspace creation
+
+The shared worker creates a tenant database through the provision effect in four parts, in order:
+
+1. Copy the sealed tenant template of the served release (`CREATE DATABASE ... TEMPLATE`, about a second) and its filestore. The release builds the template in its commit step; the rules are in [the release command](../../deploy/release/README.md#tenant-template). When the template is missing (the release's build failed, or the served release is the first one that carries templates) the effect builds it first by the same script, and that one provision takes the install time (minutes).
+2. Tenant steps, each an Odoo shell in its own container: the AI state, the database's own identity together with the policy, the administrator password, the administrator and company.
+3. The job's own read-back of the result, then the worker pass `onboarding-reconcile` reads the tenant back a second time, independently, before it publishes the route. Both are several Odoo shells. The second one is what separates "job verified" from "first fulfillment" in the job feed (27 seconds on staging on 2026-12-03); it is a check, not idle time, and the scheduler step runs right after it in the same pass.
+4. The commercial scheduler step of the same pass starts the first fulfillment.
+
+A provision that stays in step 1 for minutes is building the template: `journalctl -u 'liwan-effect@*'` shows one instance, and `docker ps` shows `<project>-effect-<attempt>-install`. The next provision copies.
+
 ## Upgrade
 
 1. Take a fresh control database backup (`backup-control-plane.sh daily`), and confirm it is complete.

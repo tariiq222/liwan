@@ -110,6 +110,12 @@ DISK_MARGIN = 1.5  # free space must cover every snapshot (database plus filesto
 # Each release renders its own stack: `python3 -B -m deploy.stack.render bundle` run inside its checkout writes the files and the
 # `stack.json` manifest this command reads, so no release's template is ever read by another release's code.
 STACK_RENDERER = 'deploy/stack/render.py'
+# The candidate's own scripts for the tenant template (deploy/release/tenant_template.py describes it): the release that
+# is served builds the template of the release it applies, with that release's naming and install.
+TEMPLATE_SCRIPT = 'deploy/release/tenant_template.py'
+RELEASE_MODULES_SCRIPT = 'tools/catalog_check.py'
+TEMPLATE_BUILD_TIMEOUT_SECONDS = 2100  # the install (25 minutes at most) plus its read-back and the seal
+CONTROL_STATE_KEY = 'LIWAN_CONTROL_STATE_DIR'
 STACK_MANIFEST = 'stack.json'
 STACK_CONTRACT = 1
 # The first line of a config this command rendered: a live config without it is a hand-written one, adopted only when it
@@ -837,7 +843,7 @@ class Releaser:
     def require_classification_dir(self) -> None:
         """Odoo bind-mounts ``<LIWAN_CONTROL_STATE_DIR>/classifications`` read-only without creating it (``create_host_path:
         false``), so a missing directory would stop ``compose up`` after the stop. An unset key is the compose render's refusal."""
-        state = self.shared_env().get('LIWAN_CONTROL_STATE_DIR')
+        state = self.shared_env().get(CONTROL_STATE_KEY)
         if state and not (Path(state) / 'classifications').is_dir():
             raise ReleaseError('classification_dir_missing', EXIT_REFUSED,
                                f'{Path(state) / "classifications"} (LIWAN_CONTROL_STATE_DIR) is not a directory; '
@@ -1194,8 +1200,56 @@ class Releaser:
     def commit(self, run: dict) -> None:
         write_json(self.file('served.json'), {'commit': run['commit'], 'ref': run['ref'], 'version': run['version'],
                                               'odooCommit': run['document']['release']['odooCommit'], 'at': now()})
+        self.build_tenant_template(run)
         self.start_worker()
         self.write_proof(run)
+
+    def template_command(self, checkout: Path, action: str) -> list[str]:
+        """The template script of ``checkout`` on the compose file the worker's effects run, so the release and the
+        provision effect name the same template."""
+        return ['python3', '-B', str(checkout / TEMPLATE_SCRIPT), action, '--project', self.config['LIWAN_RELEASE_PROJECT'],
+                '--compose-file', str(self.shared_compose_target()), '--env-file', self.config['LIWAN_SHARED_ENV_FILE']]
+
+    def build_tenant_template(self, run: dict) -> None:
+        """Prepare the database new tenants are copied from, after customers are served and before the worker starts.
+
+        Customers wait for nothing here, and no provision runs beside the build: a worker that is already running (a
+        resumed run) may be building the same template, so the build is left to it. A failed build never fails the
+        release: the provision effect builds a missing template itself, by the same script, and the log says so."""
+        code, _ = self.run_command(['systemctl', 'is-active', '--quiet', SHARED_WORKER_UNIT], check=False)
+        if code == 0:
+            self.log('tenant template: the worker is running; the first provision builds a missing template')
+            return
+        checkout = self.checkout(run['commit'])
+        state = self.shared_env().get(CONTROL_STATE_KEY)
+        if not state:
+            self.log(f'tenant template: not built, {CONTROL_STATE_KEY} is unset; the first provision builds it')
+            return
+        try:
+            _, modules = self.run_command(['python3', '-B', str(checkout / RELEASE_MODULES_SCRIPT), '--release-modules',
+                                           '--root', str(checkout)])
+            _, output = self.run_command(
+                self.template_command(checkout, 'build') + ['--classification-dir', str(Path(state) / 'classifications'),
+                                                            '--modules', modules.strip()],
+                timeout=TEMPLATE_BUILD_TIMEOUT_SECONDS)
+        except CommandFailed:
+            self.log('tenant template: not built; the first provision builds it')
+            return
+        for line in output.splitlines():
+            self.log('tenant template: ' + line)
+
+    def prune_tenant_templates(self, run: dict, keep: set[str]) -> None:
+        """Drop the templates of every release whose image is not kept. One that stays is only disk space, so a failure
+        is logged and the next release prunes again."""
+        command = self.template_command(self.checkout(run['commit']), 'prune')
+        for commit in sorted(keep):
+            command += ['--keep-tag', commit]
+        code, output = self.run_command(command, check=False)
+        if code != 0:
+            self.log('tenant templates were not pruned; the next release prunes them')
+            return
+        for line in output.splitlines():
+            self.log('tenant template: ' + line)
 
     def cleanup(self, run: dict) -> None:
         """Drop the snapshots, then prune everything older than the previous release; the run is over."""
@@ -1219,6 +1273,7 @@ class Releaser:
         and release folders of every older one. Host-wide: a checkout or an image one pool still serves is one no other
         pool may remove, so a pool held back by a failed release keeps its commit alive for the rest."""
         keep = self.kept_commits(run)
+        self.prune_tenant_templates(run, keep)  # before the images go: a template is named from its image
         for pool in self.plan.ordered_paths():
             for record in sorted((pool.state / 'releases').glob('*.json')):
                 if record.stem in keep:

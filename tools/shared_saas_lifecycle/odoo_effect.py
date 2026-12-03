@@ -19,9 +19,8 @@ import subprocess
 import sys
 import threading
 
-from deploy.release.tenant_postgres import (
-    ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE, tenant_bootstrap_sql, tenant_create_database_sql, tenant_isolation_sql,
-)
+from deploy.release.tenant_postgres import ODOO_RUNTIME_ROLE, POSTGRES_ADMIN_ROLE
+from deploy.release.tenant_template import TenantTemplates, identity_script, require_identity
 
 from tools.liwan_cli.managed_verify import ERROR_CODES, VerificationError, build_policy_script, build_snapshot_script, parse_snapshot
 from tools.shared_saas_lifecycle.catalog_source import CatalogSourceError, resolve_catalog_path
@@ -29,7 +28,7 @@ from tools.liwan_cli.managed_credentials import build_credentials_script, parse_
 from tools.liwan_cli.managed_policy import POLICY_ERROR_CODES, PolicyError, parse_create_policy
 
 from tools.catalog_check import TEST_ONLY_MODULES
-from tools.liwan_cli.module_closure import REPO_ADDONS
+from tools.liwan_cli.module_closure import REPO_ADDONS, install_closure
 
 MODULE_ID = re.compile(r'(?:liwan|customer)_[a-z0-9_]+')
 # The routed tenant host (`t<id>.<domain suffix>`), the same DNS name the routing registry accepts.
@@ -392,38 +391,35 @@ class Runner:
             raise EffectError('database_observation_invalid')
         return result == '1'
 
-    def _admin_psql(self, database, sql, variables=()):
-        assignments = [argument for name, value in variables for argument in ('-v', name + '=' + value)]
-        self.command(self.base + ['exec', '-T', 'db', 'psql', '-U', POSTGRES_ADMIN_ROLE, '-d', database, '-v', 'ON_ERROR_STOP=1', '-q', *assignments], stdin=sql)
-
     def psql(self, sql, variables=()):
         # Admin statements run in database `postgres` only (c1b rule 1); the AI schema script reconnects to the
         # tenant database itself, pinned to pg_catalog.
-        self._admin_psql('postgres', sql, variables)
+        assignments = [argument for name, value in variables for argument in ('-v', name + '=' + value)]
+        self.command(self.base + ['exec', '-T', 'db', 'psql', '-U', POSTGRES_ADMIN_ROLE, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q', *assignments], stdin=sql)
 
-    def bootstrap_tenant_database(self):
-        # The one other admin script inside a tenant database (c1b rule 2): the fixed bootstrap, run in the still
-        # empty target. Nothing that reads or writes tenant tables runs as the admin role.
-        self._admin_psql(self.database, tenant_bootstrap_sql(TENANT_DB_ROLE))
+    def template_modules(self):
+        # Everything Odoo installs for the policy's modules: the closure the release builds its template from
+        # (`tools/catalog_check.py --release-modules`), so both name the same template.
+        return sorted(install_closure([REPO_ADDONS], self.request['job']['policy']['modules']))
 
-    def create_isolated_database(self):
-        # Odoo would create the database itself on `-d`, open to every role through PUBLIC. Create it
-        # here instead, close it to PUBLIC, and only then let Odoo install into the existing empty
-        # database (it initializes any database without ir_module_module). The creation recipe is
-        # Odoo's own (deploy/release/tenant_postgres.py). Any failure raises and the job fails before the
-        # install runs.
-        self.psql(tenant_create_database_sql(self.database) + ';\n'
-                  + tenant_isolation_sql(self.database, TENANT_DB_ROLE))
-        # The database belongs to the admin role: the runtime role may create its tables in `public` only by the grant in the bootstrap.
-        self.bootstrap_tenant_database()
+    def clone_template(self):
+        # The tenant database is a copy of the sealed template of this release and these modules
+        # (deploy/release/tenant_template.py), closed to PUBLIC in the script that creates it; the filestore is
+        # copied with it. The release builds the template ahead; one that is missing is built here by the same
+        # code, so a tenant is never installed any other way. Any failure raises and the job fails.
+        templates = TenantTemplates(self.base, self.command)
+        self.current_container = self.config['projectName'] + '-effect-' + self.request['attemptId'][:8] + '-install'
+        try:
+            name, _built = templates.ensure(self.template_modules(), self.current_container, self.root / 'classifications')
+        finally:
+            self.current_container = None
+        templates.clone(name, self.database)
 
     def prepare_ai_state(self, ai_enabled):
         # The AI role needs its grants and schema (a no-op without the role) and, when the deployment
         # runs the ai service, its tables: the runtime only validates them (`ai_state_uninitialized`).
         # The release control state comes first, once per deployment (for `ai_control_state_uninitialized`),
-        # then the tenant state. All depend on the isolated empty database only, not on the Odoo install,
-        # so they run first and a failure costs no install.
-        # All are idempotent.
+        # then the tenant state. All are idempotent and run before any tenant-specific step.
         self.psql(AI_TENANT_SCHEMA.read_text(), variables=[('tenant_db', self.database)])
         if not ai_enabled:
             return
@@ -512,18 +508,14 @@ class Runner:
             'entitlement_source': 'control_plane', 'expected_valid_until': None, 'valid_until_action': 'preserve'})
         self.classification.chmod(0o644)
         permit('install')
-        self.create_isolated_database()
+        self.clone_template()
         self.prepare_ai_state(ai_enabled)
-        self.current_container = self.config['projectName'] + '-effect-' + self.request['attemptId'][:8] + '-install'
-        try:
-            self.command(self.base + ['run', '--rm', '--no-deps', '-T', '--name', self.current_container,
-                '-e', 'LIWAN_COMMERCIAL_CONFIG=/run/liwan-runtime/classifications/' + self.database + '.json',
-                '--entrypoint', '/usr/local/bin/liwan-odoo', 'odoo', '-c', '/etc/odoo/odoo.conf', '-d', self.database,
-                '-i', ','.join(self.request['job']['policy']['modules']), '--without-demo=all', '--stop-after-init', '--no-http'], timeout=1500)
-        finally:
-            self.current_container = None
         policy = self.request['job']['policy']
-        parse_snapshot(self.shell(build_policy_script(policy, self.database), 'policy', mutate=True), policy, self.database)
+        # The copy still carries the template's `database.secret` and `database.uuid`: its own identity is the first
+        # thing written, in the shell that then applies the policy, and a copy that kept either value stops here.
+        applied = self.shell(identity_script() + build_policy_script(policy, self.database), 'policy', mutate=True)
+        require_identity(applied)
+        parse_snapshot(applied, policy, self.database)
         credentials_script = 'import os\nos.environ["LIWAN_ADMIN_PASSWORD"] = ' + repr(secret) + '\n' + build_credentials_script(self.database)
         parse_credentials(self.shell(credentials_script, 'password', mutate=True), self.database)
         output = self.shell(self.admin_script(secret, snapshot=False), 'admin', mutate=True)

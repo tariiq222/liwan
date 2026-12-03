@@ -152,11 +152,12 @@ Each phase is written to `run.json` before it acts, so a killed run resumes from
    drop is logged as `skipped a malformed model_call event`). A manual or partial rollout updates `ai` before `web`, or both together. The
    phase `opened` is written, then the maintenance marker is removed. From `opened` on a failure never rolls back
    (customers may have written to the new release); the next run resumes.
-9. Record `served.json`, start the shared worker and check it is active after a 5 second settle (the unit restarts a crashed
+9. Record `served.json`, build the tenant template of this release while the worker is still stopped (see "Tenant
+   template" below; a failed build is logged and never fails the release), start the shared worker and check it is active after a 5 second settle (the unit restarts a crashed
    worker only after `RestartSec=10`, shown as not active until then; `worker_not_ready` otherwise), then sign the release
    when `LIWAN_RELEASE_PROOF_KEY_FILE` is set: `proof/<commit>.json` in the state directory and, atomically and mode 0644,
    `<LIWAN_RELEASE_PROOF_DIR>/<commit>.json`; a failure there is `RESULT: incomplete <commit> release_proof_failed` and the
-   next run re-runs that step. Then drop the snapshots, then prune: images and release folders of every
+   next run re-runs that step. Then drop the snapshots, then prune: tenant templates, images and release folders of every
    release except the served one and the previous one are removed, with their `runs/<commit>/` folders.
 
 A failure from step 5 onward rolls back: every snapshot and filestore copy is swapped back, owners, grants and
@@ -165,6 +166,39 @@ nothing but the worker, which is restarted. The first deploy has no previous rel
 stop and the snapshots, and a failure leaves the environment stopped in maintenance and halted. Every failure sends an alert
 through `deploy/alerts.py`; when it is not delivered the log line carries the reason alerts gave (for example that no channel
 is configured).
+
+## Tenant template
+
+A new tenant database is a copy of a prepared template, not a fresh install: `CREATE DATABASE <tenant> TEMPLATE <template>`
+takes about a second where installing every release addon takes minutes. `deploy/release/tenant_template.py` is the one
+implementation. The provision effect (`tools/shared_saas_lifecycle/odoo_effect.py`) calls it for every new tenant, and the
+release runs the candidate's copy of the same file:
+
+```sh
+python3 -B <checkout>/deploy/release/tenant_template.py build --project <project> --compose-file <LIWAN_SHARED_COMPOSE_FILE> \
+    --env-file <shared env file> --classification-dir <LIWAN_CONTROL_STATE_DIR>/classifications --modules <release modules>
+python3 -B <checkout>/deploy/release/tenant_template.py prune --project <project> --compose-file <LIWAN_SHARED_COMPOSE_FILE> \
+    --env-file <shared env file> --keep-tag <commit> [--keep-tag <commit> ...]
+```
+
+| Subject | Rule |
+| --- | --- |
+| Name | `liwan_template_<image key>_<modules key>`: 16 hex characters of the SHA-256 of the Odoo image id (`docker image inspect` of the rendered `odoo` service, so of the release commit's image) and of the sorted module list. Another release or another module set is another name, so a stale template is never copied. |
+| Modules | The release's install closure, `tools/catalog_check.py --release-modules` of the candidate. The effect computes the same closure from the policy's modules, so both reach the same name. |
+| Build | Under `<name>_build`: empty database closed to PUBLIC, the fixed bootstrap, `odoo -i <modules> --without-demo=all`, then an Odoo shell that reads every module back as `installed`. Only then is it sealed and renamed, with its filestore: the final name exists only complete. A leftover `_build` is dropped by the next build. |
+| Sealed | `ALLOW_CONNECTIONS false`, no `CONNECT` for PUBLIC or `odoo`. Odoo cannot list it, serve it or run its cron, and no session can block a copy. It holds the stock company, the stock `admin` login and no tenant data. |
+| When | In the commit step, after customers are served again and before the worker starts: no extra maintenance time, and no provision runs beside the build. A resumed run that finds the worker running skips the build. It adds the install time (minutes) to the release before the worker is back. |
+| Failure | Never fails or rolls back the release. The log says `tenant template: not built; the first provision builds it`, and the effect then builds it by the same script before it copies it. There is no other way to create a tenant database. |
+| Rollback | A rolled-back candidate never reached the commit step, so it has no template; the previous release's template is still there. Templates are not tenants: they are not in the registry, the snapshot, the upgrade or the backup. |
+| Prune | `prune` keeps the templates of the commits the prune keeps (served, previous, any pool's) and drops the rest with their filestores, before the images go. A failure is logged and the next release prunes again. |
+| Copy | `CREATE DATABASE ... TEMPLATE ... STRATEGY FILE_COPY` and the isolation statements in one script in database `postgres`, then the filestore is copied (not linked). The tables, their owner, `pg_trgm` and the grant on schema `public` come with the copy. |
+| Identity | The first tenant step runs `ir.config_parameter.init(force=True)`, Odoo's own recipe for a duplicated database: a new `database.secret`, `database.uuid` and `database.create_date`. Record tokens Odoo creates during the install (`discuss.channel.uuid`) are regenerated from their field default. The step commits only when every value differs from the template's, and provisioning stops otherwise. |
+
+To rebuild a template by hand, drop it (`DROP DATABASE "liwan_template_..." WITH (FORCE)` as `postgres`, and remove
+`<odoo data>/filestore/liwan_template_...`): the next provision or the next release builds it again.
+
+The release that is served runs the command, so the first release that carries this file is applied by a command that does
+not know it: its template is built by the first provision instead.
 
 ## Result and exit code
 
@@ -367,7 +401,8 @@ on the `public` schema lives inside each tenant database and is carried by the s
 
 Session rule: no tenant-controlled code ever runs in a superuser session. Every `psql` of the release connects to the `postgres` database
 only and never opens a session inside a tenant database. Whatever reads or writes tenant tables logs in as `odoo`. The one admin session
-inside a tenant database is the `pg_dump` of the capture. The release checks this with a single SQL assertion run as `postgres` (`runtime_role_assertion_sql`), in the prepare
+inside a tenant database is the `pg_dump` of the capture. The tenant template is not a tenant database: its build runs the fixed bootstrap
+(`tenant_bootstrap_sql`) as `postgres` in the still empty `_build` database, and a copy needs no admin session inside the new tenant database at all. The release checks this with a single SQL assertion run as `postgres` (`runtime_role_assertion_sql`), in the prepare
 step when a release is already served, before the first image pull and the first admin size query (`RESULT: refused runtime_role_rejected`, nothing stopped
 and the served release untouched; the candidate is recorded in `failed.json`, so the schedule alerts once per candidate and `rollback` clears it), again at the capture step with the tenant
 databases of the stopped worker, and in the start step before any application starts (the run rolls back). A volume that still has a privileged `odoo` or no
