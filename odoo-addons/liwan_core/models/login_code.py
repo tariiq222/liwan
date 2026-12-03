@@ -133,8 +133,13 @@ class LiwanLoginCode(models.Model):
             if purpose == 'signin' and not user.liwan_mobile_verified_at:
                 # A number no code has verified is not a sign-in address yet; the pending sign-in falls back to email.
                 return IssueOutcome(self.browse(), channel, '', 0, 'channel_unavailable')
-        if not destination or (channel == 'sms' and not gateway._liwan_sms_available()):
+        if not destination:
             return IssueOutcome(self.browse(), channel, '', 0, 'channel_unavailable')
+        # An unconfigured channel is refused before any code exists, so the page can say so instead of "sent".
+        if channel == 'email' and not self.env['liwan.outbound.mail']._liwan_sender():
+            return IssueOutcome(self.browse(), channel, '', 0, 'mail_unavailable')
+        if channel == 'sms' and not gateway._liwan_sms_available():
+            return IssueOutcome(self.browse(), channel, '', 0, 'sms_unavailable')
         self.env.ref('liwan_core.login_code_quota')._liwan_lock()
         refusal = self._liwan_send_refusal(user, destination, channel, purpose)
         if refusal:

@@ -1,7 +1,7 @@
 {
   "findWorkspace": {
     "title": "Find your workspace",
-    "intro": "Enter the workspace manager's email address. If it manages a LiwanOS workspace, we send its address there. If you are an employee, ask your company administrator for the direct sign-in link.",
+    "intro": "Enter the workspace manager email and we will send you its address.",
     "email": "Manager's email address",
     "submit": "Send the workspace address",
     "humanCheck": "Security check",

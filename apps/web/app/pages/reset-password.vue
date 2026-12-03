@@ -116,18 +116,14 @@ async function submit() {
 </script>
 
 <template>
-  <SharedStandalonePage>
-    <template #header>
-      <div class="flex flex-col items-center gap-2 text-center">
-        <div class="flex w-full items-center justify-between gap-2">
-          <img v-if="branding?.logo_url" :src="branding.logo_url" :alt="branding.name ?? t('app.productName')" class="h-8 w-auto max-w-40 object-contain">
-          <SharedBrandWordmark v-else size="md" />
-          <AuthLocaleToggle />
-        </div>
-        <p v-if="branding?.name" class="text-sm text-muted">{{ branding.name }}</p>
-        <h1 class="font-display text-2xl font-bold text-highlighted">{{ t('accountLink.reset.title') }}</h1>
-      </div>
+  <SharedStandalonePage
+    variant="split" :headline="branding?.name ?? t('auth.brandHeadline')" :title="t('accountLink.reset.title')"
+    :subtitle="state === 'form' ? t('accountLink.reset.subtitle') : undefined"
+  >
+    <template v-if="branding?.logo_url" #topbar-start>
+      <img :src="branding.logo_url" :alt="branding.name ?? t('app.productName')" class="h-8 w-auto max-w-40 object-contain">
     </template>
+    <template #topbar-end><AuthLocaleToggle /></template>
 
     <div v-if="state === 'checking'" role="status" class="flex flex-col items-center justify-center gap-3 py-2 text-center text-sm text-muted">
       <SharedSaduLoader />
@@ -135,7 +131,6 @@ async function submit() {
     </div>
 
     <form v-else-if="state === 'form'" class="liwan-form" novalidate @submit.prevent="submit">
-      <p class="-mt-2 text-center text-sm text-muted">{{ t('accountLink.reset.subtitle') }}</p>
       <UFormField :label="t('accountLink.passwordLabel')" name="password" :error="passwordError" required>
         <AuthPasswordInput
           id="password"

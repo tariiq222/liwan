@@ -18,6 +18,8 @@ export const ERROR_KEYS: Record<DoubleStepErrorCode, string> = {
   invalid_channel: 'auth.channelUnavailable',
   tenant_suspended: 'auth.tenantSuspended',
   login_refused: 'auth.loginRefused',
+  mail_unavailable: 'auth.codeNotSent',
+  sms_unavailable: 'auth.smsCodeNotSent',
 }
 
 const TRANSPORT_ERROR_KEYS: Record<string, string> = {
@@ -25,6 +27,9 @@ const TRANSPORT_ERROR_KEYS: Record<string, string> = {
   unavailable: 'auth.serviceUnavailable',
   tenant_upstream_unavailable: 'auth.serviceUnavailable',
 }
+
+/** The large, centred field a one-time code is typed or pasted into (the sign-in and signup code inputs). */
+export const CODE_INPUT_UI = { base: 'text-center text-2xl font-semibold tracking-[0.4em] tabular-nums' } as const
 
 /** The key of a refusal: the code's own sentence, else the caller's fallback (the generic sign-in failure by default). */
 export function errorKey(code: string | null | undefined, fallback = 'auth.loginFailed'): string {

@@ -91,7 +91,7 @@ class AuthController(http.Controller):
     @http.route('/api/v1/auth/channels', type='json2', auth='public', methods=['GET'], readonly=True)
     @api_handler
     def channels(self):
-        """What a pending sign-in may use: SMS only when a provider is configured, email always.
+        """What a pending sign-in may use: each channel only when it is configured (SMS provider, email sender).
 
         ``has_mobile`` says whether a code may go out by SMS for this account: only a number a code
         has already verified carries sign-in codes; ``_liwan_issue`` refuses the SMS of a pending
@@ -101,7 +101,11 @@ class AuthController(http.Controller):
         if not user or user._is_public():
             user = _pending_user()
         gateway = request.env['liwan.sms.gateway']
-        available = [channel for channel in CHANNELS if channel != 'sms' or gateway._liwan_sms_available()]
+        mail_available = bool(request.env['liwan.outbound.mail']._liwan_sender())
+        available = [
+            channel for channel in CHANNELS
+            if (channel != 'sms' or gateway._liwan_sms_available()) and (channel != 'email' or mail_available)
+        ]
         return {
             'channels': available,
             'sms_available': gateway._liwan_sms_available(),

@@ -4,6 +4,8 @@ from urllib.parse import quote
 
 from odoo import SUPERUSER_ID, api, fields, models
 
+from odoo.addons.liwan_core.models.outbound_mail import OutboundMailNotConfigured
+
 _logger = logging.getLogger(__name__)
 
 LINK_PATHS = {'invite': '/join', 'reset': '/reset-password'}
@@ -96,14 +98,14 @@ class LiwanAccountMail(models.AbstractModel):
         sender = outbound._liwan_sender()
         if not sender:
             msg = 'no sender address is configured (mail.default.from)'
-            raise ValueError(msg)
+            raise OutboundMailNotConfigured(msg)
         return outbound._liwan_compose(sender, recipient, SUBJECTS['login_code'], lines)
 
     @api.model
     def _liwan_link(self, base_url, purpose, raw_token):
         if not base_url:
             msg = 'web.base.url is not configured'
-            raise ValueError(msg)
+            raise OutboundMailNotConfigured(msg)
         return f'{base_url}{LINK_PATHS[purpose]}?token={quote(raw_token, safe="")}'
 
     @api.model
@@ -122,7 +124,7 @@ class LiwanAccountMail(models.AbstractModel):
         sender = outbound._liwan_sender()
         if not sender:
             msg = 'no sender address is configured (mail.default.from)'
-            raise ValueError(msg)
+            raise OutboundMailNotConfigured(msg)
         return outbound._liwan_compose(
             sender, recipient, SUBJECTS[purpose], tuple(line.format(name=name) for line in LINES[purpose]), link,
         )

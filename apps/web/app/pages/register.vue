@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { signupOfferTotals, type SignupApp, type SignupIncludedApp, type SignupOffer, type SignupOptionalApp } from '@/utils/subscription'
+import { signupOfferTotals, type SignupApp, type SignupIncludedApp, type SignupOffer, type SignupOptionalApp, type SignupStatus } from '@/utils/subscription'
 import type { FormError } from '@nuxt/ui'
 import { ForgotPasswordInputSchema } from '@liwan/contracts'
-import { errorCode, errorSeconds, normalizeCode } from '@/components/auth/loginFlow'
+import { CODE_INPUT_UI, errorCode, errorSeconds, normalizeCode } from '@/components/auth/loginFlow'
 import { useResendWait } from '@/components/auth/useResendWait'
 import { workspaceSuffixFromHost } from '@/components/auth/workspaceHost'
 import { normalizeMobileInput } from '@/composables/useMe'
@@ -21,7 +21,7 @@ const hydrated = useHydrated()
 const requestUrl = useRequestURL()
 const workspaceSuffix = computed(() => workspaceSuffixFromHost(requestUrl.hostname) ?? '.liwan.sa')
 const step = ref<Step>('details')
-const heading = ref<HTMLHeadingElement>()
+const page = ref<{ focusHeading: () => void }>()
 const details = reactive({ company_name: '', admin_name: '', email: '', mobile: '', slug: '', accept_terms: false })
 // The legal pages and terms version the vendor currently sets; the server refuses a start that does not echo this version.
 type SignupConfig = { legal_base_url: string; terms_version: string; human_check?: { site_key: string; script_url: string } }
@@ -46,16 +46,29 @@ const money = computed(() => new Intl.NumberFormat(numberLocale.value, {
 const formatMoney = (minor: number) => money.value.format(minor / minorDivisor.value)
 const quantity = computed(() => new Intl.NumberFormat(numberLocale.value))
 const vatRate = computed(() => offer.value?.tax.kind === 'vat_exclusive' ? quantity.value.format(offer.value.tax.rate_bps / 100) : undefined)
-const offerBaseSummary = computed(() => {
-  if (!offer.value) return ''
+const baseLabels = computed(() => {
+  if (!offer.value) return undefined
   const users = offer.value.included_users
-  const storageGb = offer.value.included_storage_mb / 1024
   const branches = offer.value.included_extra_branches
-  return t('signup.offer.base', {
+  return {
     users: t('signup.offer.baseUsers', { count: quantity.value.format(users) }, users),
-    storage: t('signup.offer.baseStorage', { count: quantity.value.format(storageGb) }),
+    storage: t('signup.offer.baseStorage', { count: quantity.value.format(offer.value.included_storage_mb / 1024) }),
     branches: t('signup.offer.baseBranches', { count: quantity.value.format(branches) }, branches),
-  })
+  }
+})
+const offerBaseSummary = computed(() => baseLabels.value ? t('signup.offer.base', baseLabels.value) : '')
+// The apps section is only worth showing when the offer has apps to include or to choose from; an offer without any has nothing to total.
+const offerHasApps = computed(() => !!offer.value && (offer.value.apps.length > 0 || offer.value.included_apps.length > 0))
+// The card on the brand half: the same included quantities as the offer, one icon row each.
+const summaryItems = computed(() => {
+  if (!offer.value || !baseLabels.value) return []
+  const appCount = offer.value.apps.length + offer.value.included_apps.length
+  return [
+    { icon: 'i-lucide-users', label: baseLabels.value.users },
+    { icon: 'i-lucide-database', label: baseLabels.value.storage },
+    { icon: 'i-lucide-building-2', label: baseLabels.value.branches },
+    ...(appCount ? [{ icon: 'i-lucide-layout-grid', label: t('signup.summary.apps', { count: quantity.value.format(appCount) }, appCount) }] : []),
+  ]
 })
 const appName = (app: Pick<SignupIncludedApp | SignupOptionalApp, 'name_ar' | 'name_en'>) =>
   locale.value === 'en' ? app.name_en : app.name_ar
@@ -99,6 +112,7 @@ const slugTouched = ref(false)
 // The suggestion follows the company name and email until the visitor types their own address.
 const slugEdited = ref(false)
 const preparing = ref<Preparing>('preparing')
+const stage = ref<SignupStatus['stage']>()
 const errors: Record<string, string> = {
   invalid: 'signup.errors.invalid',
   invalid_code: 'signup.errors.invalidCode',
@@ -118,7 +132,15 @@ const errors: Record<string, string> = {
 const headingKey = computed(() => step.value === 'preparing' ? `signup.headings.${preparing.value}` : `signup.headings.${step.value}`)
 useHead(() => ({ title: `${t(headingKey.value)} — ${t('app.productName')}` }))
 
-watch(step, () => { humanToken.value = undefined; confirmingEditDetails.value = false; heading.value?.focus() }, { flush: 'post' })
+const stepNumber = computed(() => ({ details: 1, verify: 2, preparing: 3 })[step.value])
+const brand = computed(() => ({
+  details: { headline: t('auth.brandHeadline'), lead: offer.value ? t('signup.trial', { days: quantity.value.format(offer.value.trial_days) }, offer.value.trial_days) : undefined },
+  verify: { headline: t('signup.brand.verifyHeadline'), lead: t('signup.brand.verifyLead') },
+  preparing: { headline: t('signup.brand.preparingHeadline'), lead: t('signup.brand.preparingLead') },
+})[step.value])
+const subtitle = computed(() => (step.value === 'preparing' && preparing.value !== 'preparing' ? undefined : t(`signup.subtitles.${step.value}`)))
+
+watch(step, () => { humanToken.value = undefined; confirmingEditDetails.value = false; page.value?.focusHeading() }, { flush: 'post' })
 watch(() => details.email, () => { emailErrorKey.value = undefined })
 watch(() => [details.company_name, details.email] as const, ([company, email]) => {
   if (!slugEdited.value) details.slug = suggestWorkspaceSlug(company, email)
@@ -185,6 +207,8 @@ function resetVerification() {
   signupId.value = undefined
   codes.sms = ''
   codes.email = ''
+  triedCodes.sms = null
+  triedCodes.email = null
   verified.sms = false
   verified.email = false
   codeErrors.sms = undefined
@@ -267,9 +291,15 @@ onBeforeUnmount(() => { clearTimeout(pollTimer); clearTimeout(slugTimer) })
  *  ends on the delayed state rather than leaving a spinner on a page nobody is answering. */
 async function readStatus(polling = false): Promise<'signup' | 'none' | 'error'> {
   try {
-    const answer = await request<{ state: Preparing; handoff_url?: string }>('status', {})
+    const answer = await request<SignupStatus | undefined>('status', {})
+    // 204 without a body: this browser follows no signup. A polling read that loses its signup counts as a failed read.
+    if (!answer) {
+      if (!polling) return 'none'
+      throw new Error('no signup to follow')
+    }
     statusFailures = 0
     preparing.value = answer.state
+    stage.value = answer.stage
     // `ready` without a link means the handoff was already spent (another tab, or a link used before): the page says
     // the workspace is ready and lets the visitor sign in from the find-workspace page instead of waiting on nothing.
     if (answer.state === 'ready' && answer.handoff_url) window.location.assign(answer.handoff_url)
@@ -438,6 +468,7 @@ async function resendCode(channel: Channel) {
       try {
         await request<{ ok: true }>('resend', { signup_id: id, channel })
         codes[channel] = ''
+        triedCodes[channel] = null
         waits[channel].start(resendCooldownSeconds)
       } catch (error) {
         if (errorCode(error) === 'rate_limited') waits[channel].start(errorSeconds(error) || resendCooldownSeconds)
@@ -470,6 +501,21 @@ async function verifyCode(channel: Channel) {
   if (verified.sms && verified.email && step.value === 'verify') await complete()
 }
 
+// A complete code verifies itself (typed, pasted or filled in from the SMS); each code is tried once, so a refused one waits for an edit.
+// The verify button appears for a code already tried, so a correct code that failed on the network or a 429/503 can be sent again.
+const channels: Channel[] = ['sms', 'email']
+const triedCodes = reactive<Record<Channel, string | null>>({ sms: null, email: null })
+watch([() => codes.sms, () => codes.email, pending], () => {
+  if (step.value !== 'verify' || pending.value) return
+  for (const channel of channels) {
+    const code = normalizeCode(codes[channel])
+    if (!code || verified[channel] || triedCodes[channel] === code) continue
+    triedCodes[channel] = code
+    void verifyCode(channel)
+    return
+  }
+})
+
 async function complete() {
   const id = signupId.value
   if (!id || !verified.sms || !verified.email || step.value === 'preparing') return
@@ -485,29 +531,33 @@ async function complete() {
   } catch { /* shown by run */ }
 }
 
-const channels: Channel[] = ['sms', 'email']
 const destination = (channel: Channel) => channel === 'sms' ? normalizeMobileInput(details.mobile) : details.email.trim()
 </script>
 
 <template>
-  <SharedStandalonePage :card-width="step === 'details' ? 'lg' : 'md'">
-    <template #header>
-      <div class="flex flex-col items-center gap-2 text-center">
-        <div class="flex w-full items-center justify-between gap-2">
-          <SharedBrandWordmark size="md" />
-          <AuthLocaleToggle />
-        </div>
-        <p v-if="step !== 'preparing'" class="text-xs text-muted">{{ t(`signup.steps.${step}`) }}</p>
-        <h1 ref="heading" tabindex="-1" class="font-display text-2xl font-bold text-highlighted">
-          {{ t(headingKey) }}
-        </h1>
-        <p v-if="step === 'details' && offer" class="text-sm text-muted">
-          {{ t('signup.trial', { days: quantity.format(offer.trial_days) }, offer.trial_days) }}
-        </p>
-      </div>
+  <SharedStandalonePage
+    ref="page" variant="split" :headline="brand.headline" :lead="brand.lead" :title="t(headingKey)" :subtitle="subtitle"
+    :step="stepNumber" :steps="3" :step-label="t('signup.steps.label', { step: stepNumber, total: 3 })"
+  >
+    <template #brand-extra>
+      <AuthSignupTrialSummary
+        v-if="step === 'details' && offer" :title="t('signup.summary.title')" :price="formatMoney(0)"
+        :period="t('signup.summary.forDays', { days: quantity.format(offer.trial_days) }, offer.trial_days)" :items="summaryItems"
+      />
     </template>
+    <template #topbar-start>
+      <UButton
+        v-if="step === 'details'" to="/find-workspace" color="neutral" variant="link" class="px-0"
+        :label="t('signup.alreadyHaveWorkspace')" data-testid="signup-find-workspace"
+      />
+      <UButton
+        v-else-if="step === 'verify' && !confirmingEditDetails" type="button" color="neutral" variant="link" class="px-0"
+        :disabled="!hydrated || !!pending" :label="t('signup.editDetails')" @click="requestEditDetails"
+      />
+    </template>
+    <template #topbar-end><AuthLocaleToggle /></template>
 
-    <div class="grid gap-4">
+    <div class="grid gap-5">
       <UAlert v-if="errorKey" role="alert" color="error" variant="subtle" :title="t(errorKey)">
         <template v-if="errorKey === errors.trial_already_used" #actions>
           <UButton to="/find-workspace" color="neutral" variant="outline" size="sm" :label="t('signup.findLater')" data-testid="trial-used-find-workspace" />
@@ -518,7 +568,7 @@ const destination = (channel: Channel) => channel === 'sms' ? normalizeMobileInp
       </UAlert>
 
       <UForm v-if="step === 'details'" :state="details" :validate="validateDetails" novalidate class="liwan-form" @submit="submitDetails" @error="slugTouched = true">
-        <fieldset v-if="offer" class="grid gap-3">
+        <fieldset v-if="offer && offerHasApps" class="grid gap-3">
           <legend class="mb-2 font-semibold text-highlighted">{{ t('signup.offer.title') }}</legend>
           <div v-if="offer.included_apps.length" class="grid gap-2">
             <p class="text-sm font-medium text-highlighted">{{ t('signup.offer.includedApps') }}</p>
@@ -550,7 +600,6 @@ const destination = (channel: Channel) => channel === 'sms' ? normalizeMobileInp
             {{ t('signup.offer.selectAtLeastOne') }}
           </p>
           <p class="text-sm text-muted">{{ offerBaseSummary }}</p>
-          <p class="text-sm text-muted">{{ t('signup.offer.after') }}</p>
           <i18n-t keypath="signup.offer.total" tag="p" role="status" class="font-semibold text-highlighted">
             <template #today><bdi dir="ltr">{{ formatMoney(0) }}</bdi></template>
             <template #monthly><bdi dir="ltr">{{ formatMoney(offerTotals.totalMinor) }}</bdi></template>
@@ -562,34 +611,29 @@ const destination = (channel: Channel) => channel === 'sms' ? normalizeMobileInp
         </fieldset>
         <p v-else-if="offerLoading" role="status" class="text-sm text-muted">{{ t('signup.offer.loading') }}</p>
         <UButton v-if="!offerLoading && (!offer || !legal)" type="button" color="neutral" variant="outline" :disabled="!hydrated" :label="t('signup.offer.retry')" @click="loadRegistration" />
-        <UFormField name="company_name" :label="t('signup.companyName')" required>
-          <UInput v-model="details.company_name" autocomplete="organization" class="w-full" :disabled="!hydrated || !!pending || detailsLocked" />
-        </UFormField>
-        <UFormField name="admin_name" :label="t('signup.adminName')" required>
-          <UInput v-model="details.admin_name" autocomplete="name" class="w-full" :disabled="!hydrated || !!pending || detailsLocked" />
-        </UFormField>
-        <UFormField name="email" :label="t('signup.email')" :error="emailErrorKey ? t(emailErrorKey) : undefined" required>
-          <UInput v-model="details.email" type="email" inputmode="email" :placeholder="t('signup.emailPlaceholder')" autocomplete="email" dir="ltr" class="w-full text-start" :disabled="!hydrated || !!pending || detailsLocked" />
-        </UFormField>
-        <UFormField name="mobile" :label="t('signup.mobile')" :help="t('signup.mobileHelp')" required>
-          <UInput v-model="details.mobile" type="tel" inputmode="tel" placeholder="+966 5X XXX XXXX" autocomplete="tel" dir="ltr" class="w-full text-start" :disabled="!hydrated || !!pending || detailsLocked" />
-        </UFormField>
-        <UFormField name="slug" :label="t('signup.slug.label')" :error="slugError" required>
-          <UInput
-            id="slug" :model-value="details.slug" autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr" maxlength="30"
-            class="w-full text-start" :disabled="!hydrated || !!pending" data-testid="workspace-slug" @update:model-value="editSlug" @blur="slugTouched = true"
-          />
-          <template #help>
-            <span class="grid gap-1">
-              <i18n-t keypath="signup.slug.preview" tag="span">
-                <template #address>
-                  <bdi dir="ltr" class="font-medium text-highlighted">{{ currentSlug() || 'company' }}{{ workspaceSuffix }}</bdi>
-                </template>
-              </i18n-t>
-              <span>{{ slugMessage ?? t('signup.slug.help') }}</span>
-            </span>
-          </template>
-        </UFormField>
+        <div class="grid gap-5 sm:grid-cols-2">
+          <UFormField name="company_name" :label="t('signup.companyName')" required>
+            <UInput v-model="details.company_name" autocomplete="organization" size="xl" class="w-full" :disabled="!hydrated || !!pending || detailsLocked" />
+          </UFormField>
+          <UFormField name="admin_name" :label="t('signup.adminName')" required>
+            <UInput v-model="details.admin_name" autocomplete="name" size="xl" class="w-full" :disabled="!hydrated || !!pending || detailsLocked" />
+          </UFormField>
+          <UFormField name="email" :label="t('signup.email')" :error="emailErrorKey ? t(emailErrorKey) : undefined" required>
+            <UInput v-model="details.email" type="email" inputmode="email" :placeholder="t('signup.emailPlaceholder')" autocomplete="email" dir="ltr" size="xl" class="w-full text-start" :disabled="!hydrated || !!pending || detailsLocked" />
+          </UFormField>
+          <UFormField name="mobile" :label="t('signup.mobile')" required>
+            <UInput v-model="details.mobile" type="tel" inputmode="tel" placeholder="+966 5X XXX XXXX" autocomplete="tel" dir="ltr" size="xl" class="w-full text-start" :disabled="!hydrated || !!pending || detailsLocked" />
+          </UFormField>
+          <UFormField name="slug" :label="t('signup.slug.label')" :error="slugError" class="sm:col-span-2" required>
+            <UInput
+              id="slug" :model-value="details.slug" autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr" maxlength="30" size="xl"
+              :ui="{ trailing: 'pe-4 text-muted' }" class="w-full text-start" :disabled="!hydrated || !!pending" data-testid="workspace-slug" @update:model-value="editSlug" @blur="slugTouched = true"
+            >
+              <template #trailing><span class="text-sm">{{ workspaceSuffix }}</span></template>
+            </UInput>
+            <template #help>{{ slugMessage ?? t('signup.slug.help') }}</template>
+          </UFormField>
+        </div>
         <UAlert v-if="detailsLocked" color="info" variant="subtle" role="status" :title="t('signup.errors.detailsLocked')" />
         <UFormField name="accept_terms">
           <UCheckbox v-model="details.accept_terms" :disabled="!hydrated || !!pending || !legal || detailsLocked" data-testid="accept-terms">
@@ -612,33 +656,34 @@ const destination = (channel: Channel) => channel === 'sms' ? normalizeMobileInp
           :label="t('signup.humanCheck')" @verified="humanToken = $event" @cleared="humanToken = undefined" @failed="errorKey = errors.human_check_unavailable"
         />
         <UButton
-          type="submit" size="lg" class="w-full justify-center"
+          type="submit" size="xl" class="w-full justify-center"
           :disabled="!hydrated || !!pending || !offer || !canSubmitApps || slugState === 'checking' || slugState === 'unavailable' || (!(signupId && verified.sms && verified.email) && !checkReady)"
           :loading="pending === 'start' || pending === 'complete'" :label="t('signup.offer.begin')"
         />
-        <UButton to="/find-workspace" color="neutral" variant="link" class="w-full justify-center" :label="t('signup.alreadyHaveWorkspace')" data-testid="signup-find-workspace" />
       </UForm>
 
       <template v-else-if="step === 'verify'">
-        <p class="text-sm text-muted">{{ t('signup.verifyIntro') }}</p>
-        <SharedSubCard v-for="channel in channels" :key="channel" class="grid gap-2" :data-testid="`verify-${channel}`">
-          <p class="text-sm">
-            <i18n-t :keypath="`signup.sent.${channel}`" tag="span">
-              <template #destination><bdi dir="ltr" class="wrap-anywhere">{{ destination(channel) }}</bdi></template>
-            </i18n-t>
-          </p>
-          <p v-if="verified[channel]" role="status" class="flex items-center gap-2 text-sm text-success">
-            <UIcon name="i-lucide-circle-check" class="size-4 shrink-0" aria-hidden="true" />
+        <SharedSubCard v-for="channel in channels" :key="channel" class="grid gap-3" :data-testid="`verify-${channel}`">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <b class="text-base text-highlighted">{{ t(`signup.codeLabel.${channel}`) }}</b>
+            <bdi dir="ltr" class="text-sm text-muted wrap-anywhere">{{ destination(channel) }}</bdi>
+          </div>
+          <p v-if="verified[channel]" role="status" class="flex items-center gap-2 font-medium text-success">
+            <UIcon name="i-lucide-circle-check" class="size-5 shrink-0" aria-hidden="true" />
             <span>{{ t(`signup.verified.${channel}`) }}</span>
           </p>
-          <form v-else class="grid gap-2" novalidate @submit.prevent="verifyCode(channel)">
-            <UFormField :name="`code-${channel}`" :label="t(`signup.codeLabel.${channel}`)" :error="codeErrors[channel]" required>
-              <UInput :id="`code-${channel}`" v-model="codes[channel]" inputmode="numeric" autocomplete="one-time-code" maxlength="12" dir="ltr" class="w-full text-start" :disabled="!hydrated || !!pending" />
+          <form v-else class="grid gap-3" novalidate @submit.prevent="verifyCode(channel)">
+            <UFormField :name="`code-${channel}`" :label="t(`signup.codeLabel.${channel}`)" :error="codeErrors[channel]" :ui="{ label: 'sr-only' }" required>
+              <UInput :id="`code-${channel}`" v-model="codes[channel]" inputmode="numeric" autocomplete="one-time-code" maxlength="12" dir="ltr" size="xl" :ui="CODE_INPUT_UI" class="w-full" :disabled="!hydrated || !!pending" />
             </UFormField>
-            <div class="flex flex-wrap gap-2">
-              <UButton type="submit" :disabled="!hydrated || !!pending" :loading="pending === `verify-${channel}`" :label="t('signup.verify')" />
+            <UButton
+              v-if="triedCodes[channel] && triedCodes[channel] === normalizeCode(codes[channel])" type="submit" size="xl" color="neutral" variant="outline"
+              class="w-full justify-center" :disabled="!hydrated || !!pending" :loading="pending === `verify-${channel}`" :label="t('signup.verify')"
+            />
+            <div class="flex items-center justify-between gap-2 text-sm text-muted">
+              <span>{{ t('signup.codeValid') }}</span>
               <UButton
-                type="button" color="neutral" variant="outline" :disabled="!hydrated || !!pending || (channel === 'sms' ? smsWait.waiting.value : emailWait.waiting.value)"
+                type="button" color="neutral" variant="link" size="sm" class="px-0" :disabled="!hydrated || !!pending || (channel === 'sms' ? smsWait.waiting.value : emailWait.waiting.value)"
                 :loading="pending === `resend-${channel}`"
                 :label="(channel === 'sms' ? smsWait.waiting.value : emailWait.waiting.value)
                   ? t('signup.resendIn', { seconds: channel === 'sms' ? smsWait.seconds.value : emailWait.seconds.value }, channel === 'sms' ? smsWait.seconds.value : emailWait.seconds.value)
@@ -649,7 +694,7 @@ const destination = (channel: Channel) => channel === 'sms' ? normalizeMobileInp
           </form>
         </SharedSubCard>
         <UButton
-          type="button" size="lg" class="w-full justify-center" :disabled="!hydrated || !!pending || !verified.sms || !verified.email"
+          type="button" size="xl" class="w-full justify-center" :disabled="!hydrated || !!pending || !verified.sms || !verified.email"
           :loading="pending === 'complete'" :label="t('signup.complete')" @click="complete"
         />
         <SharedInlineConfirm
@@ -661,25 +706,27 @@ const destination = (channel: Channel) => channel === 'sms' ? normalizeMobileInp
           @confirm="editDetails"
           @cancel="confirmingEditDetails = false"
         />
-        <UButton v-else type="button" color="neutral" variant="link" class="w-full justify-center" :disabled="!hydrated || !!pending" :label="t('signup.editDetails')" @click="requestEditDetails" />
       </template>
 
       <template v-else>
-        <div v-if="preparing === 'preparing'" role="status" class="flex flex-col items-center justify-center gap-3 py-2 text-center text-sm text-muted">
-          <SharedSaduLoader />
-          <span>{{ t('signup.preparing.body') }}</span>
-        </div>
-        <UAlert v-else-if="preparing === 'ready'" role="status" color="success" variant="subtle" icon="i-lucide-circle-check" :title="t('signup.preparing.readyTitle')" :description="t('signup.preparing.readyBody')" />
+        <template v-if="preparing === 'preparing' || preparing === 'delayed'">
+          <AuthSignupProgress v-if="stage" :stage="stage" />
+          <div v-else-if="preparing === 'preparing'" role="status" class="flex flex-col items-center justify-center gap-3 py-2 text-center text-sm text-muted">
+            <SharedSaduLoader />
+            <span>{{ t('signup.preparing.body') }}</span>
+          </div>
+        </template>
+        <UAlert v-if="preparing === 'ready'" role="status" color="success" variant="subtle" icon="i-lucide-circle-check" :title="t('signup.preparing.readyTitle')" :description="t('signup.preparing.readyBody')" />
         <UAlert v-else-if="preparing === 'delayed'" role="status" color="warning" variant="subtle" icon="i-lucide-clock" :title="t('signup.preparing.delayedTitle')" :description="t('signup.preparing.delayedBody')" />
-        <UAlert v-else role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('signup.preparing.failedTitle')" :description="t('signup.preparing.failedBody')" />
+        <UAlert v-else-if="preparing === 'failed'" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('signup.preparing.failedTitle')" :description="t('signup.preparing.failedBody')" />
         <UButton
           v-if="preparing === 'delayed'"
-          type="button" color="neutral" variant="outline" size="lg" class="w-full justify-center"
+          type="button" color="neutral" variant="outline" size="xl" class="w-full justify-center"
           :disabled="!hydrated || !!pending" :loading="pending === 'status'"
           :label="t('signup.preparing.checkStatusNow')" data-testid="check-status-now"
           @click="checkStatusNow"
         />
-        <p v-if="preparing !== 'ready'" class="text-center text-sm text-muted">{{ t('signup.trialStarts') }}</p>
+        <p v-if="preparing !== 'ready'" class="text-sm text-muted">{{ t('signup.trialStarts') }}</p>
         <template v-if="preparing !== 'preparing'">
           <UButton to="/find-workspace" color="neutral" variant="link" class="justify-center" :label="t('signup.findLater')" />
           <UButton

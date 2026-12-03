@@ -45,6 +45,8 @@ export const DOUBLE_STEP_ERROR_CODES = [
   'tenant_suspended',
   'login_refused',
   'invalid_credentials',
+  'mail_unavailable',
+  'sms_unavailable',
 ] as const
 export type DoubleStepErrorCode = typeof DOUBLE_STEP_ERROR_CODES[number]
 

@@ -1423,8 +1423,7 @@ PAGE_TEMPLATES: tuple[tuple[str | tuple, tuple[str | re.Pattern[str], ...], tupl
     ('components/access/users/UserSecurityForm.vue', ('<SharedFormSection panel', ''':title="t('access.users.securityTitle')"'''), ('<UCard', '<style', CARD_CLASS)),
     # --- sign-in: a standalone card with a password step and a code step, never an authenticator step -----------
     ('pages/login.vue',
-     ('<SharedStandalonePage surface="brand"', '<SharedBrandWordmark', '<SharedBrandWordmark size="xl" inverted', 'v-if="branding?.logo_url"', 'surface="brand"',
-      "'sr-only': !branding?.name", 'route.query.login', 'useHydrated', "access: 'guest'", 'LoginStepSchema.parse', "'/api/auth/login'", "'/api/auth/channels'",
+     ('<SharedStandalonePage', 'variant="split"', 'v-if="branding?.logo_url"', 'route.query.login', 'useHydrated', "access: 'guest'", 'LoginStepSchema.parse', "'/api/auth/login'", "'/api/auth/channels'",
       "'/api/auth/code'", "'/api/auth/verify'", 'sent.value.resend_after', "$t('auth.password')"),
      ('<main', '<style', CARD_CLASS, re.compile(r'totp', re.I), re.compile(r'authenticator', re.I), re.compile(r'\b60\b'),
       re.compile(r'\b(?:ml|mr|pl|pr)-(?:\d|px|auto)'))),

@@ -15,7 +15,7 @@ const { t, locale } = useI18n()
 const hydrated = useHydrated()
 const requestUrl = useRequestURL()
 const workspaceSuffix = computed(() => workspaceSuffixFromHost(requestUrl.hostname))
-const heading = ref<HTMLHeadingElement>()
+const page = ref<{ focusHeading: () => void }>()
 const state = reactive({ email: '' })
 const config = ref<HumanCheckConfig>()
 const configLoading = ref(false)
@@ -43,7 +43,7 @@ const errors: Record<string, string> = {
 }
 
 useHead(() => ({ title: `${t('findWorkspace.title')} — ${t('app.productName')}` }))
-watch(sent, (isSent) => { if (isSent) heading.value?.focus() }, { flush: 'post' })
+watch(sent, (isSent) => { if (isSent) page.value?.focusHeading() }, { flush: 'post' })
 
 function validate(value: Partial<typeof state>): FormError[] {
   return ForgotPasswordInputSchema.safeParse({ email: value.email }).success ? [] : [{ name: 'email', message: t('findWorkspace.errors.emailInvalid') }]
@@ -125,24 +125,18 @@ function another() {
 </script>
 
 <template>
-  <SharedStandalonePage>
-    <template #header>
-      <div class="flex flex-col items-center gap-2 text-center">
-        <div class="flex w-full items-center justify-between gap-2">
-          <SharedBrandWordmark size="md" />
-          <AuthLocaleToggle />
-        </div>
-        <h1 ref="heading" tabindex="-1" class="font-display text-2xl font-bold text-highlighted">{{ t('findWorkspace.title') }}</h1>
-        <p v-if="!sent" class="text-sm text-muted">{{ t('findWorkspace.intro') }}</p>
-      </div>
-    </template>
+  <SharedStandalonePage
+    ref="page" variant="split" :headline="t('auth.brandHeadline')" :title="t('findWorkspace.title')"
+    :subtitle="sent ? undefined : t('findWorkspace.intro')"
+  >
+    <template #topbar-end><AuthLocaleToggle /></template>
 
     <div class="grid gap-4">
       <UAlert v-if="errorKey" role="alert" color="error" variant="subtle" :title="t(errorKey)" />
 
       <UForm v-if="!sent" :state="state" :validate="validate" novalidate class="liwan-form" @submit="submit">
         <UFormField name="email" :label="t('findWorkspace.email')" required>
-          <UInput v-model="state.email" type="email" inputmode="email" autocomplete="email" dir="ltr" class="w-full text-start" :disabled="!hydrated || pending" />
+          <UInput v-model="state.email" type="email" inputmode="email" autocomplete="email" dir="ltr" size="xl" class="w-full text-start" :disabled="!hydrated || pending" />
         </UFormField>
         <AuthTurnstileWidget
           v-if="humanCheck" ref="widget" :site-key="humanCheck.site_key" :script-url="humanCheck.script_url" :language="widgetLanguage"
@@ -172,7 +166,7 @@ function another() {
             <UInput
               id="direct-slug" v-model="directSlug" autocomplete="off" autocapitalize="off" spellcheck="false"
               dir="ltr" maxlength="30" :placeholder="t('findWorkspace.directPlaceholder')"
-              class="w-full text-start" :disabled="!hydrated" data-testid="find-workspace-slug"
+              size="xl" class="w-full text-start" :disabled="!hydrated" data-testid="find-workspace-slug"
               @blur="directSlugTouched = true"
             />
             <template #help>

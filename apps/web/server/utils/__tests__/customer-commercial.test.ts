@@ -560,14 +560,42 @@ describe('signup relay', () => {
     vi.stubGlobal('deleteCookie', deleteCookie)
     expect(() => resetSignup({} as never)).toThrow()
   })
-  it('answers 404 to a status call with no usable cookie, without calling the control plane', async () => {
+  it('answers 204 to a status call with no usable cookie, without calling the control plane', async () => {
     vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', PROXY_TOKEN)
     const raw = setup({
       method: 'POST', url: 'https://acme.example/api/commercial/signup/status', body: '{}', cookies: { '__Host-liwan_signup': 'not-a-cookie' },
       headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN, 'x-liwan-signup-client': '203.0.113.7' }, cfg: { publicSignupEnabled: true },
     })
-    await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: 404 })
+    await expect(forwardSignupRequest({} as never)).resolves.toBeNull()
+    expect(vi.mocked(setResponseStatus)).toHaveBeenCalledWith(expect.anything(), 204)
     expect(raw).not.toHaveBeenCalled()
+  })
+  it('answers 204 and drops the cookie when the control plane no longer knows the signup, and keeps other refusals', async () => {
+    vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', PROXY_TOKEN)
+    const raw = setup({
+      method: 'POST', url: 'https://acme.example/api/commercial/signup/status', body: '{}', cookies: { '__Host-liwan_signup': `${SIGNUP_ID}.${SECRET}` },
+      headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN, 'x-liwan-signup-client': '203.0.113.7' }, cfg: { publicSignupEnabled: true },
+    })
+    const deleteCookie = vi.fn()
+    vi.stubGlobal('deleteCookie', deleteCookie)
+    raw.mockResolvedValue({ status: 404, ok: false, _data: { code: 'not_found' } })
+    await expect(forwardSignupRequest({} as never)).resolves.toBeNull()
+    expect(deleteCookie).toHaveBeenCalledWith(expect.anything(), '__Host-liwan_signup', { path: '/', secure: true })
+    expect(vi.mocked(setResponseStatus)).toHaveBeenCalledWith(expect.anything(), 204)
+    raw.mockResolvedValue({ status: 404, ok: false, _data: { message: 'wrong path' } })
+    await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: 503, data: { code: 'unavailable' } })
+    expect(deleteCookie).toHaveBeenCalledTimes(1)
+    raw.mockResolvedValue({ status: 429, ok: false, _data: { code: 'rate_limited' } })
+    await expect(forwardSignupRequest({} as never)).rejects.toMatchObject({ statusCode: 429, data: { code: 'rate_limited' } })
+  })
+  it('passes the preparation stage of a status answer through', async () => {
+    vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', PROXY_TOKEN)
+    const raw = setup({
+      method: 'POST', url: 'https://acme.example/api/commercial/signup/status', body: '{}', cookies: { '__Host-liwan_signup': `${SIGNUP_ID}.${SECRET}` },
+      headers: { host: 'acme.example', 'x-liwan-proxy-token': PROXY_TOKEN, 'x-liwan-signup-client': '203.0.113.7' }, cfg: { publicSignupEnabled: true },
+    })
+    raw.mockResolvedValue({ status: 200, ok: true, _data: { state: 'preparing', stage: 'company' } })
+    await expect(forwardSignupRequest({} as never)).resolves.toEqual({ state: 'preparing', stage: 'company' })
   })
 })
 

@@ -4,7 +4,7 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import * as Vue from 'vue'
 import ts from 'typescript'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { errorCode, errorSeconds, normalizeCode } from '../../components/auth/loginFlow'
+import { CODE_INPUT_UI, errorCode, errorSeconds, normalizeCode } from '../../components/auth/loginFlow'
 import { workspaceSuffixFromHost } from '../../components/auth/workspaceHost'
 import { normalizeMobileInput } from '../../composables/useMe'
 import { signupOfferTotals } from '../../utils/subscription'
@@ -22,7 +22,7 @@ function mount(fetch: ReturnType<typeof vi.fn>) {
   const script = stripImports(compileScript(descriptor, { id: 'register-waiting' }).content).replace('export default', 'return')
   const mounted: Array<() => unknown> = []
   const bindings = {
-    errorCode, errorSeconds, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk, workspaceSuffixFromHost,
+    CODE_INPUT_UI, errorCode, errorSeconds, normalizeCode, normalizeMobileInput, signupOfferTotals, suggestWorkspaceSlug, workspaceSlugShapeOk, workspaceSuffixFromHost,
     ForgotPasswordInputSchema: { safeParse: () => ({ success: true }) },
     _defineComponent: Vue.defineComponent, computed: Vue.computed, onMounted: (fn: () => unknown) => mounted.push(fn), onBeforeUnmount: () => {},
     reactive: Vue.reactive, ref: Vue.ref, watch: Vue.watch, $fetch: fetch,
@@ -59,6 +59,39 @@ describe('register page, waiting for the workspace', () => {
       expect(page.state.step.value).toBe('details')
       expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/terms'))).toBe(true)
     }
+  })
+
+  it('treats an empty 204 answer as no signup and shows the form', async () => {
+    const fetch = routes(() => Promise.resolve(undefined))
+    const page = mount(fetch)
+    await page.mount()
+    expect(page.state.step.value).toBe('details')
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/terms'))).toBe(true)
+  })
+
+  it('keeps the stage the control plane names and clears it when the answer has none', async () => {
+    const answers: Array<Record<string, unknown>> = [{ state: 'preparing', stage: 'subscription' }, { state: 'preparing' }]
+    const page = mount(routes(call => Promise.resolve(answers[call])))
+    vi.useFakeTimers()
+    page.state.startPreparing()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(page.state.stage.value).toBe('subscription')
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(page.state.stage.value).toBeUndefined()
+  })
+
+  it('keeps a refused code marked as tried so the verify button can send the same code again', async () => {
+    const fetch = vi.fn().mockRejectedValue({ statusCode: 503, data: { code: 'unavailable' } })
+    const page = mount(fetch)
+    page.state.signupId.value = 'id-1'
+    page.state.step.value = 'verify'
+    page.state.codes.sms = '123456'
+    await Vue.nextTick()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(page.state.pending.value).toBeUndefined())
+    expect(page.state.triedCodes.sms).toBe('123456')
+    expect(page.state.verified.sms).toBe(false)
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it('stops polling after five failures in a row and shows the delayed state', async () => {

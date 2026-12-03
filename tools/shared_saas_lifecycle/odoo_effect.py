@@ -239,7 +239,7 @@ try:
         channels = urllib.request.Request(root + '/api/v1/auth/channels', headers={'Host': database})
         with opener.open(channels, timeout=10) as response:
             options = json.load(response)
-        verified = options.get('has_email') is True and 'email' in options.get('channels', [])
+        verified = options.get('has_email') is True
 except urllib.error.HTTPError as error:
     if error.code not in (401, 403):
         raise

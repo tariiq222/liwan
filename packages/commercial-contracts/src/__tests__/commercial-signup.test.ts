@@ -105,6 +105,8 @@ describe('signup wire contracts', () => {
     expect(signupStatusSchema.parse({ state: 'preparing' })).toEqual({ state: 'preparing' })
     expect(signupStatusSchema.parse({ state: 'ready', handoff_url: 'https://acme.liwan.example/login' }).handoff_url)
       .toBe('https://acme.liwan.example/login')
+    for (const stage of ['database', 'company', 'subscription', 'access']) expect(signupStatusSchema.parse({ state: 'preparing', stage }).stage).toBe(stage)
+    expect(signupStatusSchema.safeParse({ state: 'preparing', stage: 'dns' }).success).toBe(false)
     expect(signupStatusSchema.safeParse({ state: 'queued' }).success).toBe(false)
     expect(signupStatusSchema.safeParse({ state: 'ready', handoff_url: 'acme' }).success).toBe(false)
   })

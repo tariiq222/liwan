@@ -21,7 +21,7 @@ function motionDeclarations(source: string): [string, string, string][] {
 }
 
 // Decorative marks with their own long timing, each switched off under reduced motion in components.css.
-const DECORATIVE = /sadu|liwan-mark-|chart|dept-tree/
+const DECORATIVE = /sadu|chart|dept-tree/
 
 describe('motion tokens', () => {
   const tokens = read('tokens.css')

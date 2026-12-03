@@ -114,6 +114,19 @@ class TestOutboundMail(TransactionCase):
             self._run_postcommit()
         self.assertEqual(self.sent, [])
 
+    def test_a_missing_sender_is_logged_as_the_reason_without_the_address_or_the_code(self):
+        self.patch(type(self.mail), '_liwan_sender', lambda model: None)
+        self.env['liwan.account.mail']._liwan_send_code('to@example.com', 'رمزك 123456\nYour code 123456')
+        with self.assertLogs('odoo.addons.liwan_core.models.outbound_mail', 'WARNING') as logs:
+            self._run_postcommit()
+        self.assertEqual(
+            logs.output[0].split(':', 2)[2],
+            'login code mail not delivered: no sender address is configured (mail.default.from)',
+        )
+        self.assertNotIn('to@example.com', ''.join(logs.output))
+        self.assertNotIn('123456', ''.join(logs.output))
+        self.assertEqual(self.sent, [])
+
     def test_message_without_a_link_carries_only_the_two_lines(self):
         message = self.mail._liwan_compose(SENDER, 'to@example.com', 'Subject', ('رمزك 123456', 'Your code 123456'))
         text = message.get_body(('plain',)).get_content()

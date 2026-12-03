@@ -3,7 +3,6 @@ import { useI18n } from 'vue-i18n'
 import AppSidebar from '../../app/components/shell/AppSidebar.vue'
 import ShellFrame from '@liwan/ui/app/components/shell/ShellFrame.vue'
 import AppTopBar from '../../app/components/shell/AppTopBar.vue'
-import BrandWordmark from '@liwan/ui/app/components/shared/layout/BrandWordmark.vue'
 import StandalonePage from '@liwan/ui/app/components/shared/layout/StandalonePage.vue'
 import { __getRouter } from '../../.storybook/nuxt-shims'
 import { shellHandlers } from '../handlers/shell'
@@ -48,22 +47,6 @@ export const Card: Story = {
   }),
 }
 
-export const WideCard: Story = {
-  name: 'بطاقة عريضة',
-  parameters: storyContext('unused', 'بطاقة أوسع (`cardWidth="lg"`, `max-w-xl`) لنماذج التسجيل والدفع متعددة الحقول على خلفية الكانفس.'),
-  render: () => ({
-    components: { StandalonePage },
-    setup: () => ({ t: useI18n().t }),
-    template: `<StandalonePage :title="t('auth.signIn')" card-width="lg">
-      <form class="grid gap-4" @submit.prevent>
-        <UFormField :label="t('auth.username')" name="login"><UInput id="story-wide-login" class="w-full" dir="ltr" autocomplete="username" /></UFormField>
-        <UFormField :label="t('auth.password')" name="password"><UInput id="story-wide-password" type="password" class="w-full" dir="ltr" autocomplete="current-password" /></UFormField>
-        <UButton type="submit" class="w-full justify-center" :label="t('auth.signIn')" />
-      </form>
-    </StandalonePage>`,
-  }),
-}
-
 export const WithBrandHeader: Story = {
   name: 'بطاقة برأس الهوية',
   args: { variant: 'card' },
@@ -83,23 +66,19 @@ export const WithBrandHeader: Story = {
   }),
 }
 
-export const BrandSurface: Story = {
-  name: 'بطاقة على سطح الهوية',
-  parameters: storyContext('unused', 'سطح الحبر الكامل خارج التطبيق (صفحة الدخول)، الشعار الأبيض عليه فوق بطاقة تتبع المظهر.'),
+export const Split: Story = {
+  name: 'تقسيم: الهوية والنموذج',
+  parameters: storyContext('unused', 'صفحة الدخول والتسجيل العامة: نصف حبر بنقش السدو والشعار والعنوان وملخّص ما تشمله التجربة، ونصف أبيض بالنموذج بعرض مريح ومؤشر الخطوات. عمود واحد على الجوال.'),
   render: () => ({
-    components: { StandalonePage, BrandWordmark },
+    components: { StandalonePage },
     setup: () => ({ t: useI18n().t }),
-    template: `<StandalonePage surface="brand">
-      <template #brand><BrandWordmark size="xl" inverted /></template>
-      <template #header>
-        <div class="flex flex-col items-center text-center">
-          <h1 class="font-display text-2xl font-bold text-highlighted">{{ t('app.productName') }}</h1>
-          <p class="text-sm text-muted">{{ t('auth.signInToContinue') }}</p>
-        </div>
-      </template>
-      <form class="grid gap-4" @submit.prevent>
-        <UFormField :label="t('auth.username')" name="login"><UInput id="story-brand-login" class="w-full" dir="ltr" autocomplete="username" /></UFormField>
-        <UButton type="submit" class="w-full justify-center" :label="t('auth.signIn')" />
+    template: `<StandalonePage variant="split" :headline="t('auth.brandHeadline')" :lead="t('signup.trial', { days: 14 }, 14)" :title="t('signup.headings.details')" :subtitle="t('signup.subtitles.details')" :step="1" :steps="3" :step-label="t('signup.steps.label', { step: 1, total: 3 })">
+      <template #brand-extra><p class="max-w-md rounded-card bg-white/6 p-6 ring ring-white/12">{{ t('signup.summary.title') }}</p></template>
+      <template #topbar-start><UButton to="/find-workspace" color="neutral" variant="link" class="px-0" :label="t('signup.alreadyHaveWorkspace')" /></template>
+      <form class="grid gap-5" @submit.prevent>
+        <UFormField :label="t('signup.companyName')" name="company"><UInput id="story-split-company" size="xl" class="w-full" autocomplete="organization" /></UFormField>
+        <UFormField :label="t('signup.email')" name="email"><UInput id="story-split-email" size="xl" class="w-full" dir="ltr" autocomplete="email" /></UFormField>
+        <UButton type="submit" size="xl" class="w-full justify-center" :label="t('signup.offer.begin')" />
       </form>
     </StandalonePage>`,
   }),

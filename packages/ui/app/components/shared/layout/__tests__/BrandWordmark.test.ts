@@ -93,16 +93,6 @@ describe('BrandWordmark', () => {
     expect(html.match(/<svg[^>]*class="([^"]*)"/)?.[1]).toContain(mark)
   })
 
-  it('draws the courtyard once and then shows its triangles and diamond when animated (the login splash)', async () => {
-    const still = await render()
-    expect(still).not.toContain('liwan-mark-draw')
-    expect(still).not.toContain('data-animated')
-    const animated = await render({ animated: true, size: 'xl', inverted: true })
-    expect(animated).toContain('data-animated="true"')
-    expect(animated).toMatch(/<path[^>]*pathLength="1"[^>]*class="liwan-mark-draw"/)
-    expect(animated).toContain('<g class="liwan-mark-reveal">')
-  })
-
   it('renders the mark alone when markOnly is set', async () => {
     const html = await render({ markOnly: true })
     expect(html.replace(/<svg[\s\S]*?<\/svg>/, '').replace(/<[^>]+>/g, '').trim()).toBe('')

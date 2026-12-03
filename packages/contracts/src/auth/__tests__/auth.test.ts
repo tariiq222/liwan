@@ -43,8 +43,8 @@ describe('verifying a code', () => {
     // A code the server can answer with but the page does not know renders as a generic failure.
     expect([...DOUBLE_STEP_ERROR_CODES].sort()).toEqual([
       'channel_unavailable', 'daily_send_cap', 'invalid_channel', 'invalid_code', 'invalid_code_format',
-      'invalid_credentials', 'invalid_device', 'login_refused', 'no_pending_login', 'resend_cooldown',
-      'send_limit_reached', 'tenant_suspended',
+      'invalid_credentials', 'invalid_device', 'login_refused', 'mail_unavailable', 'no_pending_login', 'resend_cooldown',
+      'send_limit_reached', 'sms_unavailable', 'tenant_suspended',
     ])
   })
 })

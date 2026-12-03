@@ -39,6 +39,7 @@ const revealed = ref(false)
       :autofocus="props.autofocus"
       :placeholder="props.placeholder"
       dir="ltr"
+      size="xl"
       class="w-full text-start"
       :ui="{ trailing: 'pe-1' }"
       @blur="emit('blur', $event)"

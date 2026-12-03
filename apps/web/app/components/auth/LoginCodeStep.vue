@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { LoginChannel, LoginChannels, LoginCodeSent } from '@liwan/contracts'
-import { isCompleteCode, normalizeCode, offeredChannels, smsUnavailable } from './loginFlow'
+import { CODE_INPUT_UI, isCompleteCode, normalizeCode, offeredChannels, smsUnavailable } from './loginFlow'
 import { useResendWait } from './useResendWait'
 
 // The second sign-in step: choose where the code goes, see the server-masked destination, type the six digits and
@@ -94,50 +94,50 @@ function submit() {
     </div>
 
     <template v-if="props.sent">
-      <p class="text-sm text-muted" data-testid="login-destination">
-        <i18n-t :keypath="props.sent.channel === 'sms' ? 'auth.codeSentToSms' : 'auth.codeSentToEmail'" tag="span">
-          <template #destination><bdi dir="ltr" class="font-medium text-highlighted">{{ props.sent.destination }}</bdi></template>
-        </i18n-t>
+      <p
+        class="flex items-center gap-3 rounded-control bg-elevated px-4 py-3 text-lg font-semibold text-highlighted ring ring-default"
+        data-testid="login-destination"
+      >
+        <UIcon :name="props.sent.channel === 'sms' ? 'i-lucide-smartphone' : 'i-lucide-mail'" class="size-5 shrink-0" aria-hidden="true" />
+        <bdi dir="ltr">{{ props.sent.destination }}</bdi>
       </p>
       <UForm :state="{ code }" class="liwan-form" novalidate @submit="submit">
-        <UFormField
-          :label="t('auth.codeLabel')" name="code" required :error="fieldError ?? undefined"
-          :hint="t('auth.codeHint')"
-        >
+        <UFormField :label="t('auth.codeLabel')" name="code" required :error="fieldError ?? undefined" :ui="{ label: 'sr-only' }">
           <UInput
-            id="login-code" v-model="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" dir="ltr"
-            class="w-full text-start" data-testid="login-code" :disabled="!hydrated || props.pending"
+            id="login-code" v-model="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" dir="ltr" size="xl"
+            :ui="CODE_INPUT_UI" class="w-full" data-testid="login-code" :disabled="!hydrated || props.pending"
           />
           <template #error><span v-if="fieldError" role="alert">{{ fieldError }}</span></template>
         </UFormField>
+        <div class="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
+          <span>{{ t('auth.verifyHint') }}</span>
+          <!-- One polite announcement of the wait: the seconds left, then that a resend is possible. -->
+          <p class="tabular-nums" role="status" aria-live="polite" aria-atomic="true" data-testid="login-resend-wait">
+            {{ waiting ? t('auth.resendIn', { seconds }, seconds) : t('auth.resendReady') }}
+          </p>
+        </div>
         <div class="grid gap-1">
           <UCheckbox v-model="remember" :label="t('auth.rememberDevice')" :disabled="!hydrated || props.pending" data-testid="login-remember" />
-          <p class="text-xs text-muted">{{ t('auth.rememberHint') }}</p>
+          <p class="ps-6 text-sm text-muted">{{ t('auth.rememberHint') }}</p>
         </div>
-        <p class="text-xs text-muted">{{ t('auth.verifyHint') }}</p>
         <UButton
-          type="submit" size="lg" class="w-full justify-center" :label="t('auth.verify')"
+          type="submit" size="xl" class="w-full justify-center" :label="t('auth.verify')"
           :disabled="!hydrated || props.pending" :loading="props.pending"
         />
       </UForm>
     </template>
-
-    <!-- One polite announcement of the wait: the seconds left, then that a resend is possible. -->
-    <p
-      v-if="props.sent || waiting" class="text-sm text-muted tabular-nums" role="status" aria-live="polite"
-      aria-atomic="true" data-testid="login-resend-wait"
-    >
-      {{ waiting ? t('auth.resendIn', { seconds }, seconds) : t('auth.resendReady') }}
+    <p v-else-if="waiting" class="text-sm text-muted tabular-nums" role="status" aria-live="polite" aria-atomic="true" data-testid="login-resend-wait">
+      {{ t('auth.resendIn', { seconds }, seconds) }}
     </p>
 
     <UButton
-      type="button" size="lg" class="w-full justify-center"
+      type="button" size="xl" class="w-full justify-center"
       :color="props.sent ? 'neutral' : 'primary'" :variant="props.sent ? 'outline' : 'solid'"
       :label="props.sent ? t('auth.resendCode') : t('auth.sendCode')"
       :disabled="!hydrated || props.pending || !props.channel || waiting" :loading="props.pending"
       data-testid="login-send"
       @click="emit('send')"
     />
-    <UButton type="button" size="lg" color="neutral" variant="link" class="w-full justify-center" :label="t('auth.useAnotherAccount')" :disabled="!hydrated || props.pending" data-testid="login-another" @click="emit('another')" />
+    <UButton type="button" size="xl" color="neutral" variant="link" class="w-full justify-center" :label="t('auth.useAnotherAccount')" :disabled="!hydrated || props.pending" data-testid="login-another" @click="emit('another')" />
   </div>
 </template>

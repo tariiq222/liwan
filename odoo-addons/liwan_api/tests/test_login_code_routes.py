@@ -25,6 +25,7 @@ class TestLoginCodeRoutes(LiwanApiCase):
         # A sign-in SMS goes only to a number a code has verified: the fixture holds it verified.
         cls.employee.write({'liwan_mobile': '+966590000011', 'liwan_mobile_verified_at': fields.Datetime.now()})
         cls.employee.email = 'api_emp@example.test'
+        cls.env['ir.config_parameter'].set_param('mail.default.from', 'LiwanOS <no-reply@example.test>')
 
     def setUp(self):
         super().setUp()
@@ -150,6 +151,11 @@ class TestLoginCodeRoutes(LiwanApiCase):
         self.assertEqual(body['channels'], ['sms', 'email'])
         self.assertTrue(body['sms_available'])
 
+    def test_email_is_not_offered_without_a_sender(self):
+        self.patch(type(self.env['liwan.outbound.mail']), '_liwan_sender', lambda model: None)
+        self.authenticate()
+        self.assertEqual(self.api('GET', '/api/v1/auth/channels').json()['channels'], ['sms'])
+
     def test_the_channels_of_a_signed_in_caller_describe_that_account_only(self):
         """The route answers for the pending account, or for the signed-in caller; never for a stranger."""
         self.authenticate()
@@ -172,6 +178,24 @@ class TestLoginCodeRoutes(LiwanApiCase):
         self.assertEqual(self.sent, [], 'no SMS may carry a sign-in code for an unverified number')
         allowed = self.api('POST', '/api/v1/auth/code', {'channel': 'email'})
         self.assertEqual(allowed.status_code, 200, allowed.text)
+
+    def test_email_without_a_sender_answers_mail_unavailable_and_issues_no_code(self):
+        self.patch(type(self.env['liwan.outbound.mail']), '_liwan_sender', lambda model: None)
+        self.authenticate()
+        refused = self.api('POST', '/api/v1/auth/code', {'channel': 'email'})
+        self.assertEqual((refused.status_code, refused.json()['code']), (503, 'mail_unavailable'))
+        self.assertFalse(self.env['liwan.login.code'].search([('user_id', '=', self.employee.id)]))
+        # SMS is a separate channel: it still goes out.
+        allowed = self.api('POST', '/api/v1/auth/code', {'channel': 'sms'})
+        self.assertEqual(allowed.status_code, 200, allowed.text)
+
+    def test_sms_without_a_provider_answers_sms_unavailable_and_issues_no_code(self):
+        self.patch(type(self.env['liwan.sms.gateway']), '_liwan_sms_available', lambda model: False)
+        self.authenticate()
+        refused = self.api('POST', '/api/v1/auth/code', {'channel': 'sms'})
+        self.assertEqual((refused.status_code, refused.json()['code']), (503, 'sms_unavailable'))
+        self.assertFalse(self.env['liwan.login.code'].search([('user_id', '=', self.employee.id)]))
+        self.assertEqual(self.sent, [])
 
     def _assert_pending_rejected(self, code, status, reason):
         record = self.env['liwan.login.code'].search([('user_id', '=', self.employee.id)], limit=1)

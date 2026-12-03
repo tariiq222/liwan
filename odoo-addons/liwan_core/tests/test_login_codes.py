@@ -40,6 +40,7 @@ class LoginCodeCase(TransactionCase):
         # A sign-in SMS goes only to a number a code has verified: the fixture holds it verified.
         cls.user.write({'liwan_mobile': MOBILE, 'liwan_mobile_verified_at': fields.Datetime.now()})
         cls.service = cls.env['liwan.login.code']
+        cls.env['ir.config_parameter'].set_param('mail.default.from', 'LiwanOS <no-reply@example.test>')
 
     def setUp(self):
         super().setUp()
@@ -121,12 +122,22 @@ class TestLoginCodeIssue(LoginCodeCase):
         self.assertEqual(outcome.record, self.service.browse())
         self.assertEqual(self.sent, [])
 
+    def test_email_without_a_sender_is_refused_before_any_code_exists(self):
+        self.patch(type(self.env['liwan.outbound.mail']), '_liwan_sender', lambda model: None)
+        outcome = self.issue(channel='email')
+        self.assertEqual(outcome.error, 'mail_unavailable')
+        self.assertFalse(outcome.record)
+        self.assertEqual(self.sent, [])
+        self.assertFalse(self.service.search([('user_id', '=', self.user.id)]))
+        # SMS never depends on the mail sender.
+        self.assertEqual(self.issue(channel='sms').error, '')
+
     def test_an_unknown_channel_is_refused(self):
         self.assertEqual(self.issue(channel='pigeon').error, 'channel_unavailable')
 
     def test_production_without_a_provider_refuses_sms(self):
         self.patch(type(self.env['liwan.sms.gateway']), '_liwan_is_production', lambda model: True)
-        self.assertEqual(self.issue().error, 'channel_unavailable')
+        self.assertEqual(self.issue().error, 'sms_unavailable')
         self.assertEqual(self.sent, [])
         # Email never depends on the SMS provider.
         self.assertEqual(self.issue(channel='email').error, '')
@@ -302,6 +313,7 @@ class TestLoginCodeQuotaConcurrency(TransactionCase):
             with (
                 patch.object(login_code, limit, 1),
                 patch.object(type(self.env['liwan.sms.gateway']), '_liwan_send') as send,
+                patch.object(type(self.env['liwan.outbound.mail']), '_liwan_sender', return_value='no-reply@example.test'),
             ):
                 with self.registry.cursor() as stale:
                     stale.execute('SELECT 1')  # Fix B's snapshot before A's committed send.

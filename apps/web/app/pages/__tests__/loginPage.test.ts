@@ -53,6 +53,7 @@ function mountLogin(fetch: ReturnType<typeof vi.fn>, options: MountLoginOptions 
     useI18n: () => ({ t: (key: string) => key }),
     useBranding: () => ({ branding: Vue.ref(options.branding ?? null) }),
     useRoute: () => ({ query: {} }),
+    useRequestURL: () => new URL('https://acme.liwan.example/login'),
     useState: <T>(_key: string, init: () => T) => Vue.ref(init()),
     useRuntimeConfig: () => ({
       customerCommercialEnabled: options.customerCommercialEnabled ?? false,
@@ -124,6 +125,23 @@ describe('login page UX behaviors', () => {
       const { state } = mountLogin(vi.fn().mockRejectedValue(err))
       await state.submit()
       expect(state.errorMessage.value).toBe(expected)
+    }
+  })
+
+  it('says the code was not sent, never that it was, when the mail or SMS provider is down', async () => {
+    for (const [code, message] of [['mail_unavailable', 'auth.codeNotSent'], ['sms_unavailable', 'auth.smsCodeNotSent']]) {
+      const fetch = vi.fn((url: string) => {
+        if (url === '/api/auth/login') return Promise.resolve({ ok: false, mfa: 'code' })
+        if (url === '/api/auth/device') return Promise.reject({ statusCode: 401 })
+        if (url === '/api/auth/channels') return Promise.resolve({ channels: ['email'], sms_available: false, has_mobile: false, has_email: true })
+        if (url === '/api/auth/code') return Promise.reject({ statusCode: 503, data: { code } })
+        return Promise.resolve({})
+      })
+      const { state } = mountLogin(fetch)
+      await state.submit()
+      expect(state.step.value).toBe('code')
+      expect(state.sent.value).toBeNull()
+      expect(state.errorMessage.value).toBe(message)
     }
   })
 
