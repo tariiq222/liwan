@@ -211,6 +211,10 @@ class TestStorageLimitNotification(TransactionCase):
         body = emails[0].get_body(('plain',)).get_content()
         self.assertIn('https://tenant.example.com/subscription/change', body)
         self.assertIn('80%', body)
+        html = emails[0].get_body(('html',)).get_content()
+        self.assertIn('href="https://tenant.example.com/subscription/change"', html)
+        self.assertIn('هذه رسالة آلية من نظام ليوان', html)
+        self.assertIn('Storage is nearing its limit', html)
         self.assertEqual(emails[0]['From'], 'LiwanOS <no-reply@liwanos.com>')
         self.assertEqual(self._emails(address='storage_employee@example.com'), [])
 

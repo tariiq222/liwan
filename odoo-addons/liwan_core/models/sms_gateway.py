@@ -84,10 +84,10 @@ class LiwanSmsGateway(models.AbstractModel):
 
     @api.model
     def _liwan_send(self, channel, destination, body):
-        """Deliver BODY to DESTINATION over CHANNEL; refuse SMS when no provider is configured.
+        """Deliver the code BODY to DESTINATION over CHANNEL; refuse SMS when no provider is configured.
 
-        BODY is the message for email and the bare code for SMS. A provider that refuses or times out raises
-        :class:`SmsDeliveryError`; the caller turns it into a channel the user can replace with email.
+        BODY is the bare code: the email layout and the SMS template supply the wording. A provider that refuses
+        or times out raises :class:`SmsDeliveryError`; the caller turns it into a channel the user can replace with email.
         """
         if channel == 'email':
             self.env['liwan.account.mail']._liwan_send_code(destination, body)

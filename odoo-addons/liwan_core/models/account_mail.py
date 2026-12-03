@@ -2,40 +2,105 @@
 import logging
 from urllib.parse import quote
 
+from markupsafe import Markup
+
 from odoo import SUPERUSER_ID, api, fields, models
 
+from odoo.addons.liwan_core.models.mail_layout import (
+    Button,
+    Code,
+    Heading,
+    Note,
+    Text,
+    bold,
+)
 from odoo.addons.liwan_core.models.outbound_mail import OutboundMailNotConfigured
 
 _logger = logging.getLogger(__name__)
 
 LINK_PATHS = {'invite': '/join', 'reset': '/reset-password'}
-# Arabic first, then English, like the control-plane invitation email.
-SUBJECTS = {
-    'invite': 'دعوة للانضمام إلى ليوان | Invitation to join LiwanOS',
-    'reset': 'إعادة تعيين كلمة المرور | Reset your LiwanOS password',
-    'login_code': 'رمز الدخول إلى ليوان | Your LiwanOS sign-in code',
-    'login_throttled': 'محاولات دخول فاشلة على حسابك | Failed sign-in attempts on your LiwanOS account',
-}
-LINES = {
-    'invite': (
-        ('مرحبًا {name}، تمت دعوتك للانضمام إلى ليوان. افتح الرابط التالي لتحديد رقم جوالك وكلمة مرورك. '
-         'الرابط صالح لمدة 72 ساعة ويعمل مرة واحدة.'),
-        ('Hello {name}, you were invited to join LiwanOS. Open the link below to set your mobile number '
-         'and your password. The link is valid for 72 hours and works once.'),
-    ),
-    'reset': (
-        ('مرحبًا {name}، وصلنا طلب لإعادة تعيين كلمة مرورك. افتح الرابط التالي لاختيار كلمة مرور جديدة. '
-         'الرابط صالح لمدة 60 دقيقة ويعمل مرة واحدة. إن لم تطلب ذلك فتجاهل هذه الرسالة.'),
-        ('Hello {name}, we received a request to reset your password. Open the link below to choose a new '
-         'one. The link is valid for 60 minutes and works once. If you did not ask for it, ignore this message.'),
-    ),
-    'login_throttled': (
-        ('مرحبًا {name}، سُجلت محاولات دخول فاشلة متعددة على حسابك، ولذلك أُبطئ الدخول إليه مؤقتًا. '
-         'إن لم تكن أنت، فأعد تعيين كلمة المرور من صفحة الدخول.'),
-        ('Hello {name}, we recorded multiple failed sign-in attempts on your account, so sign-in to it was '
-         'temporarily slowed. If this was not you, reset your password from the sign-in page.'),
-    ),
-}
+INVITE_HOURS = 72
+RESET_MINUTES = 60
+CODE_MINUTES = 5
+
+
+def _subject(*parts):
+    """One header line: the parts joined by a dot, with any line break in a company name folded away."""
+    return ' · '.join(' '.join(str(part).split()) for part in parts)
+
+
+def _invite(name, workspace, link):
+    ws_ar, ws_en = workspace
+    return {
+        'subject': _subject(f'دعوة للانضمام إلى {ws_ar}', f'You are invited to join {ws_en}'),
+        'kicker': ('دعوة', 'Invitation'),
+        'blocks': (
+            Heading(f'دعوة للانضمام إلى {ws_ar}', Markup('You are invited to join {}').format(bold(ws_en))),
+            Text(
+                Markup('مرحبًا {}، تمت دعوتك إلى مساحة عمل {} على نظام ليوان. حدّد رقم جوالك وكلمة مرورك لتبدأ.').format(
+                    bold(name), bold(ws_ar)),
+                Markup('Hello {}, you were invited to the {} workspace on LiwanOS. Set your mobile number '
+                       'and password to get started.').format(bold(name), bold(ws_en)),
+            ),
+            Button('قبول الدعوة', 'Accept invitation', link),
+            Note(f'الرابط صالح {INVITE_HOURS} ساعة ويعمل مرة واحدة. لم تتوقع الدعوة؟ تجاهلها.',
+                 f"The link is valid for {INVITE_HOURS} hours and works once. Didn't expect it? Ignore it."),
+        ),
+    }
+
+
+def _reset(name, workspace, link):
+    ws_ar, ws_en = workspace
+    return {
+        'subject': _subject(f'إعادة تعيين كلمة المرور في {ws_ar}', f'Reset your password for {ws_en}'),
+        'kicker': ('كلمة المرور', 'Password'),
+        'blocks': (
+            Heading('إعادة تعيين كلمة المرور', Markup('Reset your password for {}').format(bold(ws_en))),
+            Text(
+                Markup('مرحبًا {}، وصلنا طلب لإعادة تعيين كلمة مرورك. اختر كلمة مرور جديدة من الرابط.').format(bold(name)),
+                Markup('Hello {}, we received a request to reset your password. Choose a new one with the link.').format(
+                    bold(name)),
+            ),
+            Button('اختيار كلمة مرور جديدة', 'Choose a new password', link),
+            Note(f'الرابط صالح {RESET_MINUTES} دقيقة ويعمل مرة واحدة. لم تطلب ذلك؟ تجاهل الرسالة.',
+                 f"The link is valid for {RESET_MINUTES} minutes and works once. Didn't ask? Ignore this email."),
+        ),
+    }
+
+
+def _login_throttled(name, workspace, link=None):
+    return {
+        'subject': _subject('محاولات دخول فاشلة على حسابك', 'Failed sign-in attempts on your account'),
+        'kicker': ('أمان الحساب', 'Account security'),
+        'blocks': (
+            Heading('محاولات دخول فاشلة على حسابك', 'Failed sign-in attempts on your account'),
+            Text(
+                Markup('مرحبًا {}، سُجلت عدة محاولات دخول فاشلة على حسابك، فأُبطئ الدخول إليه مؤقتًا.').format(bold(name)),
+                Markup('Hello {}, we recorded several failed sign-in attempts on your account, so sign-in '
+                       'was slowed for a while.').format(bold(name)),
+            ),
+            Note('لست أنت؟ أعد تعيين كلمة المرور من صفحة الدخول.',
+                 'Was it not you? Reset your password from the sign-in page.'),
+        ),
+    }
+
+
+def _login_code(code, workspace):
+    ws_ar, ws_en = workspace
+    return {
+        'subject': _subject(code, f'رمز الدخول إلى {ws_ar}', f'Your sign-in code for {ws_en}'),
+        'kicker': ('رمز الدخول', 'Sign-in code'),
+        'blocks': (
+            Heading(f'رمز الدخول إلى {ws_ar}', Markup('Your sign-in code for {}').format(bold(ws_en))),
+            Text('أدخل هذا الرمز لإكمال تسجيل الدخول:', 'Enter this code to finish signing in:'),
+            Code(code),
+            Note(f'صالح {CODE_MINUTES} دقائق. لا تشاركه مع أحد، ولن يطلبه منك فريق ليوان أبدًا.',
+                 f'Valid for {CODE_MINUTES} minutes. Never share it; the LiwanOS team will never ask for it.'),
+        ),
+    }
+
+
+MESSAGES = {'invite': _invite, 'reset': _reset, 'login_throttled': _login_throttled}
 
 
 class LiwanAccountMail(models.AbstractModel):
@@ -55,10 +120,13 @@ class LiwanAccountMail(models.AbstractModel):
         user = token_record.user_id
         token_id = token_record.id
         recipient, name, purpose = user.login, user.name, token_record.purpose
-        base_url = (user.get_base_url() or '').rstrip('/')
+        outbound = self.env['liwan.outbound.mail']
+        base_url = outbound._liwan_base_url()
+        workspace = outbound._liwan_workspace(user.company_id)
 
         def build(env):
-            return self._liwan_message(env, recipient, name, purpose, self._liwan_link(base_url, purpose, raw_token))
+            link = self._liwan_link(base_url, purpose, raw_token)
+            return self._liwan_message(env, recipient, name, purpose, workspace, base_url, link)
 
         def mark_sent(env):
             env['liwan.account.token'].browse(token_id).write({'delivery': 'sent', 'sent_at': fields.Datetime.now()})
@@ -70,36 +138,30 @@ class LiwanAccountMail(models.AbstractModel):
         )
 
     @api.model
-    def _liwan_send_code(self, recipient, body):
+    def _liwan_send_code(self, recipient, code):
         """Queue one sign-in code message for RECIPIENT after the commit, through the shared outbound path.
 
-        BODY is the Arabic line and the English line of the code text, already fixed by the service. Like an
-        account link, it only lives in the thread's closure: a code is never stored, logged or returned.
+        Like an account link, the code only lives in the thread's closure and the message: it is never stored,
+        logged or returned.
         """
-        ar, _, en = body.partition('\n')
-
-        def build(env):
-            return self._liwan_compose_code(env, recipient, (ar, en))
-
-        self._liwan_queue('login code mail', build)
+        outbound = self.env['liwan.outbound.mail']
+        base_url = outbound._liwan_base_url()
+        content = _login_code(code, outbound._liwan_workspace())
+        self._liwan_queue('login code mail', lambda env: self._liwan_compose(env, recipient, content, base_url))
 
     @api.model
     def _liwan_send_notice(self, recipient, name, purpose):
-        """Queue one link-less notice (``purpose`` is a key of SUBJECTS and LINES) for RECIPIENT after the commit."""
-        self._liwan_queue(f'{purpose} mail', lambda env: self._liwan_message(env, recipient, name, purpose, None))
+        """Queue one link-less notice (``purpose`` is a key of MESSAGES) for RECIPIENT after the commit."""
+        outbound = self.env['liwan.outbound.mail']
+        base_url = outbound._liwan_base_url()
+        workspace = outbound._liwan_workspace()
+        self._liwan_queue(
+            f'{purpose} mail', lambda env: self._liwan_message(env, recipient, name, purpose, workspace, base_url, None),
+        )
 
     @api.model
     def _liwan_queue(self, label, build):
         self.env['liwan.outbound.mail']._liwan_send_after_commit(label, SUPERUSER_ID, build)
-
-    @api.model
-    def _liwan_compose_code(self, env, recipient, lines):
-        outbound = env['liwan.outbound.mail']
-        sender = outbound._liwan_sender()
-        if not sender:
-            msg = 'no sender address is configured (mail.default.from)'
-            raise OutboundMailNotConfigured(msg)
-        return outbound._liwan_compose(sender, recipient, SUBJECTS['login_code'], lines)
 
     @api.model
     def _liwan_link(self, base_url, purpose, raw_token):
@@ -119,12 +181,16 @@ class LiwanAccountMail(models.AbstractModel):
             _logger.warning('could not mark account link %s as failed: %s', token_id, type(error).__name__)
 
     @api.model
-    def _liwan_message(self, env, recipient, name, purpose, link):
+    def _liwan_message(self, env, recipient, name, purpose, workspace, base_url, link):
+        return self._liwan_compose(env, recipient, MESSAGES[purpose](name, workspace, link), base_url)
+
+    @api.model
+    def _liwan_compose(self, env, recipient, content, base_url):
         outbound = env['liwan.outbound.mail']
         sender = outbound._liwan_sender()
         if not sender:
             msg = 'no sender address is configured (mail.default.from)'
             raise OutboundMailNotConfigured(msg)
         return outbound._liwan_compose(
-            sender, recipient, SUBJECTS[purpose], tuple(line.format(name=name) for line in LINES[purpose]), link,
+            sender, recipient, content['subject'], content['kicker'], content['blocks'], base_url,
         )
