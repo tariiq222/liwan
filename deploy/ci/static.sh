@@ -27,8 +27,6 @@ policies() {
   # setup action; local callers supply PyYAML in their own test environment.
   if [ "${GITHUB_ACTIONS:-}" = true ]; then
     python3 -m pip install --quiet pyyaml==6.0.3
-    # tools/test_addon_readme_rst.py renders the addon READMEs the way Odoo does (version of Odoo's requirements.txt).
-    python3 -m pip install --quiet docutils==0.20.1
   fi
   PYTHONPATH=deploy python3 -B -m unittest deploy/test_*.py
   # The environment templates live in their own package, so `deploy/test_*.py` does not
@@ -95,6 +93,10 @@ tests() {
   npm -w apps/web run postinstall
   npm -w apps/vendor-admin run postinstall
   npx playwright install chromium
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    # tools/test_addon_readme_rst.py (run by npm test) renders the addon READMEs the way Odoo does; the version is Odoo's requirements.txt.
+    python3 -m pip install --quiet docutils==0.20.1
+  fi
   npm test
 }
 
