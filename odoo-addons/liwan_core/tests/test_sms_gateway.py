@@ -46,6 +46,7 @@ class SmsGatewayCase(TransactionCase):
         cls.user.write({'liwan_mobile': MOBILE, 'liwan_mobile_verified_at': fields.Datetime.now()})
         cls.gateway = cls.env['liwan.sms.gateway']
         cls.codes = cls.env['liwan.login.code']
+        cls.env['ir.config_parameter'].set_param('mail.default.from', 'LiwanOS <no-reply@example.test>')
 
     def configure(self, *, key=KEY, template=TEMPLATE, provider=AUTHENTICA):
         env = {AUTHENTICA_KEY_ENV: key, AUTHENTICA_TEMPLATE_ENV: template}
@@ -104,7 +105,7 @@ class SmsGatewayCase(TransactionCase):
         self.assertFalse(self.gateway._liwan_sms_available())
         with patch.object(sms_gateway.requests, 'post') as post:
             outcome = self.codes._liwan_issue(self.user, 'sms')
-        self.assertEqual(outcome.error, 'channel_unavailable')
+        self.assertEqual(outcome.error, 'sms_unavailable')
         post.assert_not_called()
         self.assertFalse(self.codes.search([('user_id', '=', self.user.id)]))
         # Email is unaffected.

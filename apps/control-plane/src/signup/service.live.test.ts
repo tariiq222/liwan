@@ -564,7 +564,7 @@ describe.skipIf(!url)('public signup on scratch PostgreSQL', () => {
       await expect(f.service.status(id, undefined)).rejects.toMatchObject({ status: 404 })
       await expect(f.service.status(id, 'x'.repeat(handoff_secret.length))).rejects.toMatchObject({ status: 404 })
       await expect(f.service.status(randomUUID(), handoff_secret)).rejects.toMatchObject({ status: 404 })
-      await expect(f.service.status(id, handoff_secret)).resolves.toEqual({ state: 'preparing' })
+      await expect(f.service.status(id, handoff_secret)).resolves.toEqual({ state: 'preparing', stage: 'database' })
       f.advance(25 * 60)
       await expect(f.service.status(id, handoff_secret)).rejects.toMatchObject({ status: 404 })
     })
@@ -578,7 +578,7 @@ describe.skipIf(!url)('public signup on scratch PostgreSQL', () => {
       const row = (await pool.query('SELECT handoff_digest FROM public_signups WHERE id=$1', [id])).rows[0]
       expect(row.handoff_digest.toString('utf8')).not.toContain(second.handoff_secret)
       await expect(f.service.status(id, first.handoff_secret)).rejects.toMatchObject({ status: 404 })
-      await expect(f.service.status(id, second.handoff_secret)).resolves.toEqual({ state: 'preparing' })
+      await expect(f.service.status(id, second.handoff_secret)).resolves.toEqual({ state: 'preparing', stage: 'database' })
     })
 
     it('limits status to 30 a minute per signup', async () => {
@@ -596,7 +596,7 @@ describe.skipIf(!url)('public signup on scratch PostgreSQL', () => {
       const { handoff_secret } = await f.service.complete(id)
       const { customer_id } = await customerOf(f.input.slug)
       await pool.query("UPDATE workspace_slugs SET created_at=now()-interval '11 minutes' WHERE slug=$1", [f.input.slug])
-      await expect(service.status(id, handoff_secret)).resolves.toEqual({ state: 'delayed' })
+      await expect(service.status(id, handoff_secret)).resolves.toEqual({ state: 'delayed', stage: 'database' })
       await pool.query("UPDATE orders SET fulfillment_state='needs_intervention' WHERE customer_id=$1", [customer_id])
       await expect(service.status(id, handoff_secret)).resolves.toEqual({ state: 'failed' })
       await pool.query("UPDATE orders SET fulfillment_state='applied' WHERE customer_id=$1", [customer_id])
@@ -605,13 +605,36 @@ describe.skipIf(!url)('public signup on scratch PostgreSQL', () => {
       await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled,status) VALUES($1,'T','saas','shared_managed',$2,true,'active')", [tenantId, `inv-${tenantId}`])
       await pool.query('UPDATE customers SET tenant_id=$2 WHERE id=$1', [customer_id, tenantId])
       await pool.query("UPDATE workspace_slugs SET state='active' WHERE slug=$1", [f.input.slug])
-      await expect(service.status(id, handoff_secret)).resolves.toMatchObject({ state: 'delayed' })
+      await expect(service.status(id, handoff_secret)).resolves.toMatchObject({ state: 'delayed', stage: 'subscription' })
       await pool.query('UPDATE subscriptions SET tenant_id=$2,applied_revision_id=target_revision_id,revision=revision+1 WHERE customer_id=$1', [customer_id, tenantId])
       const ready = await service.status(id, handoff_secret)
       expect(ready.state).toBe('ready')
       expect(ready.handoff_url).toMatch(/^https:\/\/acme\.example\.test\/invite\/accept#token=/)
       await pool.query('UPDATE admin_invitations SET consumed_at=now() WHERE tenant_id=$1', [tenantId])
       await expect(service.status(id, handoff_secret)).resolves.toEqual({ state: 'ready' })
+    })
+
+    it('moves from database through company and subscription to access', async () => {
+      const f = fixture()
+      const id = await f.reachEmail()
+      const { handoff_secret } = await f.service.complete(id)
+      const { customer_id } = await customerOf(f.input.slug)
+      const stage = async () => (await f.service.status(id, handoff_secret)).stage
+      expect(await stage()).toBe('database')
+      const tenantId = randomUUID(), slug = `t${tenantId.replaceAll('-', '').slice(0, 20)}`, database = `liwan_scratch_${tenantId.replaceAll('-', '')}`
+      await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled,status) VALUES($1,'T','saas','shared_managed',$2,true,'active')", [tenantId, `inv-${tenantId}`])
+      await pool.query('UPDATE customers SET tenant_id=$2 WHERE id=$1', [customer_id, tenantId])
+      await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)', [tenantId, slug, `${slug}.invalid`, database])
+      await pool.query("INSERT INTO shared_onboardings(request_id,control_tenant_id,issuer,actor_uid,request_digest,admin_name,admin_login,host,tenant_slug,database_name) VALUES($1,$1,'issuer',1,$2,'A','a@b.test',$3,$4,$5)",
+        [tenantId, 'a'.repeat(64), `${slug}.h.test`, slug, database])
+      await pool.query("UPDATE shared_onboardings SET stage='verifying' WHERE control_tenant_id=$1", [tenantId])
+      expect(await stage()).toBe('database')
+      await pool.query("UPDATE shared_onboardings SET stage='activating' WHERE control_tenant_id=$1", [tenantId])
+      expect(await stage()).toBe('company')
+      await pool.query("UPDATE orders SET fulfillment_state='applying' WHERE customer_id=$1", [customer_id])
+      expect(await stage()).toBe('subscription')
+      await pool.query('UPDATE subscriptions SET tenant_id=$2,applied_revision_id=target_revision_id,revision=revision+1 WHERE customer_id=$1', [customer_id, tenantId])
+      expect(await stage()).toBe('access')
     })
   })
 

@@ -13,6 +13,10 @@ from odoo.tools import config
 _logger = logging.getLogger(__name__)
 
 
+class OutboundMailNotConfigured(ValueError):
+    """A setting the message needs is missing; its text names the setting and never carries an address or a code."""
+
+
 class LiwanOutboundMail(models.AbstractModel):
     """The one place that reads the no-reply sender, composes the bilingual message and sends it after the commit.
 
@@ -61,7 +65,8 @@ class LiwanOutboundMail(models.AbstractModel):
         The postcommit hook only starts the thread, so a slow SMTP server never changes how long the request
         takes. ``build`` and ``on_sent`` get the environment of the thread's own cursor (as ``uid``), and the
         sent message is committed together with whatever ``on_sent`` writes. Any failure is logged with its error
-        class only (never the text or the address), then ``on_failed(registry)`` runs on a fresh cursor.
+        class only (never the text or the address), plus the reason when it is a missing setting, then
+        ``on_failed(registry)`` runs on a fresh cursor.
         """
         registry = self.env.registry
 
@@ -73,7 +78,8 @@ class LiwanOutboundMail(models.AbstractModel):
                     if on_sent:
                         on_sent(env)
             except Exception as error:  # noqa: BLE001 - a thread must not die silently, whatever the cause
-                _logger.warning('%s not delivered: %s', label, type(error).__name__)
+                reason = str(error) if isinstance(error, OutboundMailNotConfigured) else type(error).__name__
+                _logger.warning('%s not delivered: %s', label, reason)
                 if on_failed:
                     on_failed(registry)
 

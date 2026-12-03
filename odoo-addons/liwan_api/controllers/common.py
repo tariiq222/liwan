@@ -96,6 +96,8 @@ DOUBLE_STEP_REFUSALS = {
     'invalid_code_format': (422, 'invalid_code_format', 'The code must be 6 digits'),
     'invalid_device': (401, 'invalid_device', 'This device is no longer remembered'),
     'channel_unavailable': (503, 'channel_unavailable', 'This channel is not available; use another one'),
+    'mail_unavailable': (503, 'mail_unavailable', 'Email is not set up, so the code cannot be sent by email'),
+    'sms_unavailable': (503, 'sms_unavailable', 'SMS is not set up, so the code cannot be sent by SMS'),
     'invalid_channel': (422, 'invalid_channel', 'Unknown delivery channel'),
     'send_limit_reached': (429, 'send_limit_reached', 'Too many codes were sent for this account'),
     'daily_send_cap': (503, 'daily_send_cap', 'The daily code limit was reached; try again tomorrow'),

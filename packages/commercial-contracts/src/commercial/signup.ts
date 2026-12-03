@@ -84,7 +84,7 @@ export const slugCheckSchema = z.strictObject({
 export const slugCheckResultSchema = z.enum(['available', 'unavailable', 'invalid'])
 
 export const signupStatusRequestSchema = z.strictObject({ signup_id: z.uuid() })
-/** The provisioning wait; `handoff_url` appears only once the workspace is ready to sign in to. */
+/** The provisioning wait; `handoff_url` appears only once the workspace is ready to sign in to, `stage` only while it is preparing or delayed. */
 export const signupStatusSchema = z.strictObject({
   state: z.enum(['preparing', 'delayed', 'failed', 'ready']),
   handoff_url: z.url().optional(),

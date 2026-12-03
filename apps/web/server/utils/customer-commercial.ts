@@ -331,6 +331,11 @@ export function resetSignup(event: H3Event): null {
   if (pathname !== SIGNUP_RESET_PATH) fail(404, 'not_found', 'Not found')
   assertSignupRelay(event, config, pathname)
   deleteCookie(event, SIGNUP_COOKIE, { path: '/', secure: true })
+  return noSignupToFollow(event)
+}
+
+/** The status answer when there is no signup to follow: 204 No Content, never an error. */
+function noSignupToFollow(event: H3Event): null {
   setResponseHeader(event, 'cache-control', 'no-store')
   setResponseStatus(event, 204)
   return null
@@ -352,9 +357,10 @@ export async function forwardSignupRequest(event: H3Event): Promise<unknown> {
 
   const raw = await withTenantBody(event, 'public', () => boundedTenantBody(event, 4096))
   // The waiting page's status call names its signup only through the HttpOnly cookie, so a reload or a new tab resumes it
-  // and the page never holds the secret. Without a usable cookie there is nothing to wait for.
+  // and the page never holds the secret. Without a usable cookie there is nothing to wait for: 204, so the page load
+  // that asks first logs no console error.
   const handoff = action === 'status' ? readSignupCookie(event) : null
-  if (action === 'status' && !handoff) fail(404, 'not_found', 'No signup in progress')
+  if (action === 'status' && !handoff) return noSignupToFollow(event)
   const body = handoff ? JSON.stringify({ signup_id: handoff.id }) : raw?.toString('utf8')
   if (!body) fail(422, 'invalid', 'JSON is required')
   const target = new URL(`/v1/customer/signup/${action}`, customerControlBase(config))
@@ -372,7 +378,10 @@ export async function forwardSignupRequest(event: H3Event): Promise<unknown> {
   } catch { fail(503, 'unavailable', 'Signup is unavailable') }
   if (!response.ok) {
     const code = response._data?.code
-    if (action === 'status' && response.status === 404) deleteCookie(event, SIGNUP_COOKIE, { path: '/', secure: true })
+    if (action === 'status' && response.status === 404) {
+      deleteCookie(event, SIGNUP_COOKIE, { path: '/', secure: true })
+      return noSignupToFollow(event)
+    }
     if (code && ['invalid', 'invalid_code', 'rate_limited', 'trial_already_used', 'signup_expired', 'business_email_required', 'terms_not_accepted', 'terms_changed', 'offer_changed', 'human_check_failed', 'human_check_unavailable', 'slug_taken', 'verification_incomplete', 'not_found'].includes(code)) {
       fail(response.status, code, 'Signup request rejected')
     }

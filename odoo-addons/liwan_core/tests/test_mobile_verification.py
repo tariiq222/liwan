@@ -25,6 +25,7 @@ class MobileVerificationCase(TransactionCase):
         )
         cls.service = cls.env['liwan.access.service']
         cls.codes = cls.env['liwan.login.code']
+        cls.env['ir.config_parameter'].set_param('mail.default.from', 'LiwanOS <no-reply@example.test>')
 
     def setUp(self):
         super().setUp()
