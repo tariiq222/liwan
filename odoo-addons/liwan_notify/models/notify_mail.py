@@ -35,7 +35,9 @@ class LiwanNotifyMail(models.AbstractModel):
             _logger.warning('notification email skipped: user %s has no email address', user.id)
             return
         base_url = outbound._liwan_base_url()
-        if action:
+        if action and not base_url:
+            _logger.warning('notification email sent without its button: web.base.url is not a valid address')
+        elif action:
             label_ar, label_en, path = action
             blocks = (*blocks, Button(label_ar, label_en, f'{base_url}{path}'))
         message = outbound._liwan_compose(sender, user.email, subject, kicker, blocks, base_url)

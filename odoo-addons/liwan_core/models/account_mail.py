@@ -1,11 +1,14 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import logging
+from datetime import timedelta
 from urllib.parse import quote
 
 from markupsafe import Markup
 
 from odoo import SUPERUSER_ID, api, fields, models
 
+from odoo.addons.liwan_core.models.account_token import TOKEN_TTL
+from odoo.addons.liwan_core.models.login_code import CODE_TTL
 from odoo.addons.liwan_core.models.mail_layout import (
     Button,
     Code,
@@ -19,9 +22,9 @@ from odoo.addons.liwan_core.models.outbound_mail import OutboundMailNotConfigure
 _logger = logging.getLogger(__name__)
 
 LINK_PATHS = {'invite': '/join', 'reset': '/reset-password'}
-INVITE_HOURS = 72
-RESET_MINUTES = 60
-CODE_MINUTES = 5
+INVITE_HOURS = TOKEN_TTL['invite'] // timedelta(hours=1)
+RESET_MINUTES = TOKEN_TTL['reset'] // timedelta(minutes=1)
+CODE_MINUTES = CODE_TTL // timedelta(minutes=1)
 
 
 def _subject(*parts):
@@ -68,16 +71,18 @@ def _reset(name, workspace, link):
     }
 
 
-def _login_throttled(name, workspace, link=None):
+def _login_throttled(name, workspace):
+    ws_ar, ws_en = workspace
     return {
         'subject': _subject('محاولات دخول فاشلة على حسابك', 'Failed sign-in attempts on your account'),
         'kicker': ('أمان الحساب', 'Account security'),
         'blocks': (
             Heading('محاولات دخول فاشلة على حسابك', 'Failed sign-in attempts on your account'),
             Text(
-                Markup('مرحبًا {}، سُجلت عدة محاولات دخول فاشلة على حسابك، فأُبطئ الدخول إليه مؤقتًا.').format(bold(name)),
-                Markup('Hello {}, we recorded several failed sign-in attempts on your account, so sign-in '
-                       'was slowed for a while.').format(bold(name)),
+                Markup('مرحبًا {}، سُجلت عدة محاولات دخول فاشلة على حسابك في {}، فأُبطئ الدخول إليه مؤقتًا.').format(
+                    bold(name), bold(ws_ar)),
+                Markup('Hello {}, we recorded several failed sign-in attempts on your {} account, so sign-in '
+                       'was slowed for a while.').format(bold(name), bold(ws_en)),
             ),
             Note('لست أنت؟ أعد تعيين كلمة المرور من صفحة الدخول.',
                  'Was it not you? Reset your password from the sign-in page.'),
@@ -182,7 +187,9 @@ class LiwanAccountMail(models.AbstractModel):
 
     @api.model
     def _liwan_message(self, env, recipient, name, purpose, workspace, base_url, link):
-        return self._liwan_compose(env, recipient, MESSAGES[purpose](name, workspace, link), base_url)
+        build = MESSAGES[purpose]
+        content = build(name, workspace, link) if purpose in LINK_PATHS else build(name, workspace)
+        return self._liwan_compose(env, recipient, content, base_url)
 
     @api.model
     def _liwan_compose(self, env, recipient, content, base_url):

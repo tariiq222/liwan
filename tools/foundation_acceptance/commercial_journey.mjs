@@ -104,11 +104,11 @@ export async function commercialJourney({ send, stepUp, version, readOrder, edge
   await waitFor(async () => {
     const response = await fetch(new URL('/api/v1/messages', mailOrigin), { signal: AbortSignal.timeout(3000) })
     assert.equal(response.status, 200)
-    const newest = (await response.json()).messages.find(item => item.Subject.includes('LiwanOS sign-in code') && item.To.some(to => to.Address === login))
+    const newest = (await response.json()).messages.find(item => /^\d{6} · /u.test(item.Subject) && item.To.some(to => to.Address === login))
     if (!newest) return false
     const result = await fetch(new URL(`/api/v1/message/${newest.ID}`, mailOrigin), { signal: AbortSignal.timeout(3000) })
     assert.equal(result.status, 200)
-    code = (await result.json()).Text.match(/sign-in code: (\d{6})/u)?.[1]
+    code = (await result.json()).Text.match(/^(\d{6})$/mu)?.[1]
     return Boolean(code)
   }, 'first administrator email verification')
   const verified = await edge(active.host, '/api/auth/verify', { method: 'POST', cookie: preSession, body: JSON.stringify({ code }) })

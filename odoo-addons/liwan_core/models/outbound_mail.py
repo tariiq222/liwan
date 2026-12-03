@@ -36,14 +36,15 @@ class LiwanOutboundMail(models.AbstractModel):
 
     @api.model
     def _liwan_base_url(self):
-        """The tenant's public address without a trailing slash (``web.base.url``), or ``''`` when none is set."""
-        return (self.env['res.users'].get_base_url() or '').rstrip('/')
+        """The tenant's public origin (``web.base.url``) without a trailing slash, or ``''`` when unset or not valid."""
+        return mail_layout.valid_origin(self.env['res.users'].get_base_url())
 
     @api.model
     def _liwan_workspace(self, company=None):
-        """The workspace's name as ``(Arabic, English)``: the root company's name, and the first label of the host."""
+        """The workspace's name as ``(Arabic, English)``: the root company's name, and the tenant's
+        subdomain when the host is one (else the same name)."""
         arabic = (company or self.env.company).root_id.name
-        return arabic, mail_layout.host_label(self._liwan_base_url()) or arabic
+        return arabic, mail_layout.tenant_label(self._liwan_base_url()) or arabic
 
     @api.model
     def _liwan_compose(self, sender, recipient, subject, kicker, blocks, base_url=''):

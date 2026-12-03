@@ -26,6 +26,8 @@ CODE_COPY_EN = 'Copy code'
 CODE_HINT_AR = 'المس الرمز مرة واحدة لتحديده كاملًا ثم انسخه'
 CODE_HINT_EN = 'Tap the code once to select it all, then copy'
 SELECT_ALL = '-webkit-user-select:all;user-select:all'
+PLATFORM_DOMAINS = ('liwanos.com', 'liwan.sa')
+GENERIC_LABELS = frozenset({'app', 'www', 'admin', 'portal', 'staging'})
 STRIP = (
     f'repeating-linear-gradient(90deg,{INK} 0 10px,#2d2650 10px 14px,{INK} 14px 24px,#4a4278 24px 28px)'
 )
@@ -41,9 +43,32 @@ def plain(value):
     return Markup(value).striptags() if isinstance(value, Markup) else str(value)
 
 
-def host_label(base_url):
-    """The first label of the host of BASE_URL (``webvue`` for ``https://webvue.liwanos.com``), or ``''``."""
-    return (urlsplit(base_url or '').hostname or '').split('.')[0]
+def valid_origin(url):
+    """URL without a trailing slash when it is a plain http(s) origin (scheme and host, maybe a port), else ``''``."""
+    url = (url or '').strip().rstrip('/')
+    if not url or any(char.isspace() or ord(char) < 32 for char in url):
+        return ''
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        parts.port  # noqa: B018 - reading it validates the port
+    except ValueError:
+        return ''
+    if parts.scheme not in ('http', 'https') or not host or parts.path or parts.query or parts.fragment:
+        return ''
+    return url
+
+
+def tenant_label(base_url):
+    """The tenant's subdomain (``webvue`` for ``https://webvue.liwanos.com``), or ``''``.
+
+    Only a tenant host under a platform domain names a workspace: a generic label, a custom domain, an IP
+    address or ``localhost`` gives ``''``, and the caller falls back to the company name.
+    """
+    host = urlsplit(valid_origin(base_url)).hostname or ''
+    label = host.split('.')[0]
+    on_platform = any(host.endswith(f'.{domain}') for domain in PLATFORM_DOMAINS)
+    return label if on_platform and label not in GENERIC_LABELS else ''
 
 
 def _checked_url(url):
@@ -189,9 +214,7 @@ def render(kicker, blocks, base_url=''):
     ``base_url`` is the tenant's public address; without one the images are left out and the ink background
     stays, so the message still reads.
     """
-    base_url = (base_url or '').rstrip('/')
-    if base_url:
-        _checked_url(base_url)
+    base_url = valid_origin(base_url)
     tile = escape(base_url + TILE_PATH)
     backdrop = (
         f' background="{tile}" style="background:{INK} url({tile}) repeat;background-size:230px;padding:48px 12px"'

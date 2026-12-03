@@ -51,7 +51,7 @@ class SMTP(socketserver.StreamRequestHandler):
                         break
                     data.extend(content[1:] if content.startswith(b'..') else content)
                 message = email.message_from_bytes(bytes(data), policy=email.policy.default)
-                match = re.search(r'Your LiwanOS sign-in code: ([0-9]{6})', message.get_body(preferencelist=('plain',)).get_content())
+                match = re.search(r'^([0-9]{6}) · ', message['Subject'] or '')
                 if match:
                     latest = {'recipient': recipient, 'code': match.group(1)}
                 self.wfile.write(b'250 OK\r\n')

@@ -218,6 +218,15 @@ class TestStorageLimitNotification(TransactionCase):
         self.assertEqual(emails[0]['From'], 'LiwanOS <no-reply@liwanos.com>')
         self.assertEqual(self._emails(address='storage_employee@example.com'), [])
 
+    def test_an_invalid_base_url_sends_the_email_without_its_button_and_keeps_the_bell(self):
+        self.env['ir.config_parameter'].set_param('web.base.url', 'not a url')
+        with self.assertLogs(notify_mail.__name__, 'WARNING'):
+            self._claim(80)
+        self.assertEqual(len(self._bell(self.admin)), 1)
+        emails = self._emails()
+        self.assertEqual(len(emails), 1)
+        self.assertNotIn('<a ', emails[0].get_body(('html',)).get_content())
+
     def test_without_a_sender_address_the_bell_still_rings_and_no_email_is_sent(self):
         self.env['ir.config_parameter'].set_param('mail.default.from', '')
         self.patch(config, 'get', lambda *args, **kwargs: None)

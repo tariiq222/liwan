@@ -55,6 +55,33 @@ class TestMailLayout(TransactionCase):
         for tag in ('<script', '<svg'):
             self.assertNotIn(tag, html)
 
+    def test_an_invalid_base_url_drops_the_images_and_never_raises(self):
+        for bad in ('', 'webvue.liwanos.com', 'http://bad host', 'http://[bad', 'ftp://x.example.com',
+                    'https://x.example.com/path', 'https://x.example.com:99999', 'javascript:alert(1)'):
+            self.assertEqual(mail_layout.valid_origin(bad), '', bad)
+            self.assertEqual(mail_layout.tenant_label(bad), '', bad)
+            html, _text = mail_layout.render(('k', 'k'), (Text('أ', 'a'),), bad)
+            self.assertNotIn('<img', html, bad)
+        self.assertEqual(mail_layout.valid_origin('https://x.example.com:8443/'), 'https://x.example.com:8443')
+
+    def test_the_english_name_is_a_tenant_subdomain_of_a_platform_domain_only(self):
+        cases = {
+            'https://webvue.liwanos.com': 'webvue',
+            'https://webvue.liwan.sa': 'webvue',
+            'https://webvue.staging.liwanos.com': 'webvue',
+            'https://app.liwan.sa': '',
+            'https://www.liwanos.com': '',
+            'https://admin.liwanos.com': '',
+            'https://portal.liwan.sa': '',
+            'https://liwanos.com': '',
+            'https://www.acme.com': '',
+            'https://crm.acme.com': '',
+            'http://10.0.0.5': '',
+            'http://localhost:8069': '',
+        }
+        for url, label in cases.items():
+            self.assertEqual(mail_layout.tenant_label(url), label, url)
+
     def test_footer_and_images(self):
         html, text = mail_layout.render(('k', 'k'), (), BASE)
         for line in FOOTER:
@@ -85,7 +112,8 @@ class TestMailLayout(TransactionCase):
         html, text = mail_layout.render(content['kicker'], content['blocks'], BASE)
         self.assertIn('رمز الدخول إلى ويب فيو', html)
         self.assertIn('<b>webvue</b>', html)
-        self.assertIn('5', text)
+        self.assertIn('صالح 5 دقائق.', text)
+        self.assertIn('Valid for 5 minutes.', text)
         self.assertIn('843879', text)
 
     def test_link_messages_carry_both_languages_the_button_and_the_validity(self):
@@ -106,6 +134,8 @@ class TestMailLayout(TransactionCase):
         self.assertNotIn('\r', content['subject'])
 
     def test_throttled_notice_has_no_link(self):
-        content = MESSAGES['login_throttled']('Layla', WORKSPACE, None)
+        content = MESSAGES['login_throttled']('Layla', WORKSPACE)
         html, _text = mail_layout.render(content['kicker'], content['blocks'], BASE)
         self.assertNotIn('<a ', html)
+        self.assertIn('ويب فيو', html)
+        self.assertIn('webvue', html)

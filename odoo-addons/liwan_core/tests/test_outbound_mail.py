@@ -72,8 +72,19 @@ class TestOutboundMail(TransactionCase):
         self.env['ir.config_parameter'].set_param('web.base.url', 'https://webvue.liwanos.com/')
         self.assertEqual(self.mail._liwan_base_url(), 'https://webvue.liwanos.com')
         self.assertEqual(self.mail._liwan_workspace(), (self.env.company.root_id.name, 'webvue'))
-        self.env['ir.config_parameter'].set_param('web.base.url', '')
-        self.assertEqual(self.mail._liwan_workspace()[1], self.env.company.root_id.name)
+        for base in ('', 'https://app.liwan.sa', 'http://localhost:8069', 'https://www.acme.com', 'not a url'):
+            self.env['ir.config_parameter'].set_param('web.base.url', base)
+            self.assertEqual(self.mail._liwan_workspace()[1], self.env.company.root_id.name, base)
+        self.env['ir.config_parameter'].set_param('web.base.url', 'http://bad host')
+        self.assertEqual(self.mail._liwan_base_url(), '')
+
+    def test_a_sign_in_code_is_composed_whatever_the_base_url_is(self):
+        self.env['ir.config_parameter'].set_param('web.base.url', 'http://[bad')
+        self.env['ir.config_parameter'].set_param('mail.default.from', SENDER)
+        self.env['liwan.account.mail']._liwan_send_code('to@example.com', '123456')
+        self._run_postcommit()
+        self.assertEqual(len(self.sent), 1)
+        self.assertNotIn('<img', self.sent[0][1].get_body(('html',)).get_content())
 
     def test_send_waits_for_the_commit_and_runs_in_a_daemon_thread_as_the_given_user(self):
         user = new_test_user(self.env, login='outbound_user', groups='base.group_user')
