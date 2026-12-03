@@ -74,7 +74,7 @@ def _is_ip(text, version):
 
 
 def tenant_label(base_url):
-    """The tenant's subdomain (``webvue`` for ``https://webvue.liwanos.com``), or ``''``.
+    """The tenant's subdomain (``acme`` for ``https://acme.liwanos.com``), or ``''``.
 
     Only a tenant host under a platform domain names a workspace: a generic label, a custom domain, an IP
     address or ``localhost`` gives ``''``, and the caller falls back to the company name.

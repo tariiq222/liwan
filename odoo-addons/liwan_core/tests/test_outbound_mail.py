@@ -58,7 +58,7 @@ class TestOutboundMail(TransactionCase):
     def test_message_has_a_plain_part_and_an_escaped_html_part(self):
         message = self.mail._liwan_compose(
             SENDER, 'to@example.com', 'موضوع · Subject', KICKER,
-            (Heading('مرحبًا <b>', 'Hello <b>'),), 'https://webvue.example.com',
+            (Heading('مرحبًا <b>', 'Hello <b>'),), 'https://acme.example.com',
         )
         self.assertEqual((message['From'], message['To'], message['Subject']), (SENDER, 'to@example.com', 'موضوع · Subject'))
         text = message.get_body(('plain',)).get_content()
@@ -69,9 +69,9 @@ class TestOutboundMail(TransactionCase):
         self.assertNotIn('Hello <b>', html)
 
     def test_workspace_is_named_by_the_company_and_by_the_first_label_of_the_host(self):
-        self.env['ir.config_parameter'].set_param('web.base.url', 'https://webvue.liwanos.com/')
-        self.assertEqual(self.mail._liwan_base_url(), 'https://webvue.liwanos.com')
-        self.assertEqual(self.mail._liwan_workspace(), (self.env.company.root_id.name, 'webvue'))
+        self.env['ir.config_parameter'].set_param('web.base.url', 'https://acme.liwanos.com/')
+        self.assertEqual(self.mail._liwan_base_url(), 'https://acme.liwanos.com')
+        self.assertEqual(self.mail._liwan_workspace(), (self.env.company.root_id.name, 'acme'))
         for base in ('', 'https://app.liwan.sa', 'http://localhost:8069', 'https://www.acme.com', 'not a url'):
             self.env['ir.config_parameter'].set_param('web.base.url', base)
             self.assertEqual(self.mail._liwan_workspace()[1], self.env.company.root_id.name, base)

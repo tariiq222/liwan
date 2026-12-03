@@ -14,9 +14,9 @@ from odoo.addons.liwan_core.models.mail_layout import (
     bold,
 )
 
-BASE = 'https://webvue.liwanos.com'
+BASE = 'https://acme.liwanos.com'
 LINK = f'{BASE}/join?token=a%2Bb'
-WORKSPACE = ('ويب فيو', 'webvue')
+WORKSPACE = ('شركة أكمي', 'acme')
 FOOTER = (
     'هذه رسالة آلية من نظام ليوان، ولا يتم الرد على هذا البريد.',
     'This is an automated message from LiwanOS. Replies to this address are not read.',
@@ -56,9 +56,9 @@ class TestMailLayout(TransactionCase):
             self.assertNotIn(tag, html)
 
     def test_an_invalid_base_url_drops_the_images_and_never_raises(self):
-        for bad in ('', 'webvue.liwanos.com', 'http://bad host', 'http://[bad', 'ftp://x.example.com',
+        for bad in ('', 'acme.liwanos.com', 'http://bad host', 'http://[bad', 'ftp://x.example.com',
                     'https://x.example.com/path', 'https://x.example.com:99999', 'javascript:alert(1)',
-                    'https://user:pw@webvue.liwanos.com', 'https://evil.com\\@webvue.liwanos.com',
+                    'https://user:pw@acme.liwanos.com', 'https://evil.com\\@acme.liwanos.com',
                     'https://x.liwanos.com")', 'https://a.b#', 'https://a.b?x=1', 'https://-a.example.com',
                     'https://a..example.com', "https://x.example.com'"):
             self.assertEqual(mail_layout.valid_origin(bad), '', bad)
@@ -70,9 +70,9 @@ class TestMailLayout(TransactionCase):
 
     def test_the_english_name_is_a_tenant_subdomain_of_a_platform_domain_only(self):
         cases = {
-            'https://webvue.liwanos.com': 'webvue',
-            'https://webvue.liwan.sa': 'webvue',
-            'https://webvue.staging.liwanos.com': 'webvue',
+            'https://acme.liwanos.com': 'acme',
+            'https://acme.liwan.sa': 'acme',
+            'https://acme.staging.liwanos.com': 'acme',
             'https://app.liwan.sa': '',
             'https://www.liwanos.com': '',
             'https://admin.liwanos.com': '',
@@ -112,10 +112,10 @@ class TestMailLayout(TransactionCase):
 
     def test_sign_in_code_message_starts_its_subject_with_the_code(self):
         content = _login_code('843879', WORKSPACE)
-        self.assertEqual(content['subject'], '843879 · رمز الدخول إلى ويب فيو · Your sign-in code for webvue')
+        self.assertEqual(content['subject'], '843879 · رمز الدخول إلى شركة أكمي · Your sign-in code for acme')
         html, text = mail_layout.render(content['kicker'], content['blocks'], BASE)
-        self.assertIn('رمز الدخول إلى ويب فيو', html)
-        self.assertIn('<b>webvue</b>', html)
+        self.assertIn('رمز الدخول إلى شركة أكمي', html)
+        self.assertIn('<b>acme</b>', html)
         self.assertIn('صالح 5 دقائق.', text)
         self.assertIn('Valid for 5 minutes.', text)
         self.assertIn('843879', text)
@@ -130,10 +130,10 @@ class TestMailLayout(TransactionCase):
             self.assertIn('Layla &lt;i&gt;', html)
             self.assertNotIn('<i>', html)
             self.assertIn('·', content['subject'])
-            self.assertIn('webvue', content['subject'])
+            self.assertIn('acme', content['subject'])
 
     def test_a_company_name_cannot_break_the_subject_header(self):
-        content = MESSAGES['invite']('Layla', ('Evil\r\nBcc: x@example.com', 'webvue'), LINK)
+        content = MESSAGES['invite']('Layla', ('Evil\r\nBcc: x@example.com', 'acme'), LINK)
         self.assertNotIn('\n', content['subject'])
         self.assertNotIn('\r', content['subject'])
 
@@ -141,5 +141,5 @@ class TestMailLayout(TransactionCase):
         content = MESSAGES['login_throttled']('Layla', WORKSPACE)
         html, _text = mail_layout.render(content['kicker'], content['blocks'], BASE)
         self.assertNotIn('<a ', html)
-        self.assertIn('ويب فيو', html)
-        self.assertIn('webvue', html)
+        self.assertIn('شركة أكمي', html)
+        self.assertIn('acme', html)
