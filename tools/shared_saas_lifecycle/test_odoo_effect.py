@@ -986,6 +986,8 @@ class RealTemplateTests(unittest.TestCase):
             self.cluster.sql('postgres', f'CREATE DATABASE "{name}"')
             self.addCleanup(self.cluster.sql, 'postgres', f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
             (self.filestore / name).mkdir()
+        orphan = tenant_template.template_name('sha256:' + 'd' * 64, self.MODULES)
+        (self.filestore / orphan).mkdir()  # its database is already gone: a prune that stopped after the drop
         self.cluster.sql('postgres', f'CREATE DATABASE "{self.DATABASE}"')
         self.assertEqual(self.templates.prune([IMAGE_ID]), [stale, stale + '_build'])
         self.assertTrue(self.cluster.exists(self.TEMPLATE) and self.cluster.exists(self.DATABASE))

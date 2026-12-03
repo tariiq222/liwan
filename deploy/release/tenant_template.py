@@ -126,6 +126,20 @@ def remove_filestore_script(database: str) -> str:
     return _filestore_script('if target.exists():\n    shutil.rmtree(target)\n', target=database)
 
 
+def prune_filestores_script(keep_image_keys: list[str]) -> str:
+    """Remove every template filestore, sealed or half built, whose image key is not kept, whether or not its database
+    still exists: a prune interrupted after the drop, or a build that died, leaves a directory no database names."""
+    if not all(isinstance(key, str) and re.fullmatch(f'[0-9a-f]{{{KEY_LENGTH}}}', key) for key in keep_image_keys):
+        raise TemplateError('template_image_invalid')
+    return _filestore_script('import re\n'
+                             f'template = re.compile({TEMPLATE_DATABASE.pattern!r})\n'
+                             f'keep = {sorted(keep_image_keys)!r}\n'
+                             'for entry in sorted(root.iterdir()) if root.is_dir() else []:\n'
+                             '    match = template.fullmatch(entry.name)\n'
+                             '    if match and match.group(1) not in keep and entry.is_dir() and not entry.is_symlink():\n'
+                             '        shutil.rmtree(entry)\n')
+
+
 def seal_filestore_script(build: str, name: str) -> str:
     """The build's filestore takes the template's name; a build that wrote no file leaves no directory."""
     identifier(build), identifier(name)
@@ -305,7 +319,9 @@ class TenantTemplates:
         self._filestore(copy_filestore_script(name, database))
 
     def prune(self, keep_image_ids: list[str]) -> list[str]:
-        """Drop every template, sealed or half built, whose image is not kept; returns the names dropped."""
+        """Drop every template, sealed or half built, whose image is not kept; returns the database names dropped.
+
+        The filestores go by their own names afterwards, so one whose database is already gone is removed too."""
         keep = {image_key(image_id) for image_id in keep_image_ids}
         names = self._query("SELECT datname FROM pg_database WHERE datname LIKE 'liwan\\_template\\_%' ORDER BY 1").split()
         dropped = []
@@ -314,8 +330,8 @@ class TenantTemplates:
             if not match or match.group(1) in keep:
                 continue
             self._psql('postgres', drop_sql(name))
-            self._filestore(remove_filestore_script(name))
             dropped.append(name)
+        self._filestore(prune_filestores_script(sorted(keep)))
         return dropped
 
 

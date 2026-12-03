@@ -69,6 +69,32 @@ class ScriptTests(unittest.TestCase):
             self.filestore(root, lambda: tenant_template.remove_filestore_script('tpl'))  # absent is fine
             self.assertEqual(sorted(path.name for path in root.iterdir()), ['tenant'])
 
+    def test_the_filestore_prune_removes_unkept_template_directories_with_or_without_a_database(self):
+        kept, stale = tenant_template.template_name(IMAGE, MODULES), tenant_template.template_name(OTHER_IMAGE, MODULES)
+        tenant = 'liwan_scratch_' + 'a' * 32
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            # No database is consulted: `stale` stands for a prune interrupted after its drop, `stale_build` for a dead build.
+            for name in (kept, kept + '_build', stale, stale + '_build', tenant, 'liwan_template_manual'):
+                (root / name / 'ab').mkdir(parents=True)
+                (root / name / 'ab' / 'file').write_text('x')
+            (root / (stale + '.pre')).write_text('not a directory name of a template')
+            outside = root / tenant / 'ab'
+            link = root / tenant_template.template_name('sha256:' + 'c' * 64, MODULES)
+            link.symlink_to(outside)
+            self.filestore(root, lambda: tenant_template.prune_filestores_script([tenant_template.image_key(IMAGE)]))
+            self.assertEqual(sorted(path.name for path in root.iterdir()),
+                             sorted([kept, kept + '_build', tenant, 'liwan_template_manual', stale + '.pre', link.name]))
+            self.assertTrue((outside / 'file').exists())  # a link is never followed
+            self.filestore(root, lambda: tenant_template.prune_filestores_script([]))
+            self.assertFalse((root / kept).exists() or (root / (kept + '_build')).exists())
+            self.assertTrue((root / tenant / 'ab' / 'file').exists())
+        with tempfile.TemporaryDirectory() as raw:
+            self.filestore(Path(raw) / 'absent', lambda: tenant_template.prune_filestores_script([]))  # no filestore root yet
+        for keys in (['x'], ['A' * 16], [None], ["'] + __import__('os').listdir('/') + ['"]):
+            with self.assertRaisesRegex(TemplateError, '^template_image_invalid$'):
+                tenant_template.prune_filestores_script(keys)
+
     def test_a_template_without_files_gives_a_tenant_without_a_filestore(self):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
@@ -249,6 +275,12 @@ class StepTests(unittest.TestCase):
         self.assertEqual(TenantTemplates(COMPOSE, stack).prune([IMAGE]), [stale, stale + '_build'])
         self.assertEqual(stack.sql(), [f'DROP DATABASE IF EXISTS "{stale}" WITH (FORCE);\n',
                                        f'DROP DATABASE IF EXISTS "{stale}_build" WITH (FORCE);\n'])
+        # One filestore pass after the drops, by directory name: it does not depend on which databases were found.
+        scripts = [argv[-1] for argv, _, _ in stack.calls if '/opt/venv/bin/python' in argv]
+        self.assertEqual(scripts, [tenant_template.prune_filestores_script([tenant_template.image_key(IMAGE)])])
+        empty = FakeStack()
+        self.assertEqual(TenantTemplates(COMPOSE, empty).prune([IMAGE]), [])
+        self.assertEqual(len([argv for argv, _, _ in empty.calls if '/opt/venv/bin/python' in argv]), 1)
         listing = next(argv[-1] for argv, _, _ in stack.calls if '-At' in argv)
         self.assertIn(r"LIKE 'liwan\_template\_%'", listing)
 
