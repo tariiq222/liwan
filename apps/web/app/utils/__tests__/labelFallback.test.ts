@@ -1,9 +1,10 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { builtinRoleDescription, permissionDomainLabel } from '../labelFallback'
 
 const app = resolve(import.meta.dirname, '../..')
+const repoRoot = resolve(app, '../../..')
 
 function catalogue(locale: 'ar' | 'en') {
   const messages = JSON.parse(readFileSync(resolve(app, `../i18n/locales/${locale}/access.json`), 'utf8'))
@@ -17,14 +18,51 @@ function catalogue(locale: 'ar' | 'en') {
   }
 }
 
+function fieldValue(recordBody: string, name: string): string {
+  const match = recordBody.match(new RegExp(`<field\\b[^>]*\\bname=["']${name}["'][^>/]*>([^<]*)</field>`))
+  return match ? match[1]!.trim() : ''
+}
+
+function scanOdooAccessData() {
+  const addonsDir = resolve(repoRoot, 'odoo-addons')
+  const roles: Array<{ key: string; nameEn: string; seed: string }> = []
+  const domains = new Set<string>()
+  for (const addon of readdirSync(addonsDir).sort()) {
+    const dataDir = resolve(addonsDir, addon, 'data')
+    if (!existsSync(dataDir)) continue
+    for (const file of readdirSync(dataDir).sort()) {
+      if (!file.endsWith('.xml')) continue
+      const xml = readFileSync(resolve(dataDir, file), 'utf8').replace(/<!--[\s\S]*?-->/g, '')
+      for (const match of xml.matchAll(/<record\b[^>]*\bmodel=["']liwan\.access\.role["'][^>/]*>([\s\S]*?)<\/record>/g)) {
+        const body = match[1]!
+        const key = fieldValue(body, 'key')
+        if (!key) continue
+        roles.push({ key, nameEn: fieldValue(body, 'name_en'), seed: fieldValue(body, 'description') })
+      }
+      for (const match of xml.matchAll(/<record\b[^>]*\bmodel=["']liwan\.access\.permission["'][^>/]*>([\s\S]*?)<\/record>/g)) {
+        const domain = fieldValue(match[1]!, 'domain')
+        if (domain) domains.add(domain)
+      }
+    }
+  }
+  return { roles, domains: [...domains].sort() }
+}
+
+const seeded = scanOdooAccessData()
+
 describe('label fallbacks for applications that ship no label', () => {
-  it("keeps today's domain labels and never shows an i18n key for a new domain", () => {
+  it('translates every seeded Odoo permission domain in both locales and humanizes unknown domains', () => {
+    expect(seeded.domains.length).toBeGreaterThanOrEqual(23)
+    const ar = catalogue('ar')
+    const en = catalogue('en')
+    expect(Object.keys(ar.domains).sort()).toEqual(Object.keys(en.domains).sort())
     for (const locale of ['ar', 'en'] as const) {
       const { domains, t, te } = catalogue(locale)
-      for (const domain of ['access', 'hr', 'pmo', 'meetings', 'settings']) {
-        expect(permissionDomainLabel(domain, t, te)).toBe(domains[domain])
+      for (const domain of seeded.domains) {
+        expect(domains[domain], `${locale} missing domain ${domain}`).toBeTruthy()
+        expect(permissionDomainLabel(domain, t, te), `${locale}/${domain}`).toBe(domains[domain])
       }
-      expect(permissionDomainLabel('sales', t, te)).toBe('Sales')
+      expect(permissionDomainLabel('future_module', t, te)).toBe('Future module')
     }
   })
 
@@ -38,17 +76,23 @@ describe('label fallbacks for applications that ship no label', () => {
 })
 
 describe('built-in role descriptions on /settings/team/roles', () => {
-  const BUILT_INS = ['employee', 'system_admin', 'vendor_support', 'pmo_manager', 'hr_manager'] as const
-  // The unlocalized seed text the addons store for these roles (liwan_core/liwan_pmo/liwan_hr data).
-  const SEED = { employee: 'Employee', system_admin: 'System administrator', vendor_support: 'Vendor support', pmo_manager: 'PMO manager', hr_manager: 'HR manager' } as const
-
-  it('shows the localized purpose, not the stored seed text, for every shipped built-in role', () => {
+  it('shows the localized purpose, not the stored seed text, for every seeded built-in role', () => {
+    expect(seeded.roles.length).toBeGreaterThanOrEqual(27)
+    const ar = catalogue('ar')
+    const en = catalogue('en')
+    expect(Object.keys(ar.descriptions).sort()).toEqual(Object.keys(en.descriptions).sort())
     for (const locale of ['ar', 'en'] as const) {
       const { descriptions, t, te } = catalogue(locale)
-      for (const key of BUILT_INS) {
-        expect(builtinRoleDescription({ type: 'built_in', key, description: SEED[key] }, t, te), `${locale}/${key}`).toBe(descriptions[key])
-        expect(descriptions[key], `${locale}/${key} must not restate the role name`).not.toBe(SEED[key])
+      for (const { key, nameEn, seed } of seeded.roles) {
+        const text = descriptions[key]
+        expect(text, `${locale} missing description for built-in role ${key}`).toBeTruthy()
+        expect(builtinRoleDescription({ type: 'built_in', key, description: seed || nameEn }, t, te), `${locale}/${key}`).toBe(text)
+        if (seed) expect(text, `${locale}/${key} must not echo seed text`).not.toBe(seed)
+        if (nameEn) expect(text, `${locale}/${key} must not restate English role name`).not.toBe(nameEn)
       }
+    }
+    for (const { key } of seeded.roles) {
+      expect(ar.descriptions[key], `ar/${key} must be localized, not English`).not.toBe(en.descriptions[key])
     }
   })
 

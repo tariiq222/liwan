@@ -36,5 +36,6 @@ const modeItems = computed(() => ['isolated', 'delegated', 'inherited'].map(valu
       </fieldset>
       <UAlert v-if="state.dirty" color="warning" variant="subtle" :title="t('access.branches.roleWarning')" />
     </template>
+    <SharedEmptyState v-else-if="!draft.branches.length" compact :title="t('access.branches.empty')" />
   </SharedSettingsCard>
 </template>

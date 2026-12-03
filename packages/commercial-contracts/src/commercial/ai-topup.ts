@@ -16,7 +16,7 @@ export const AI_UNITS_MAX = 1_000_000_000
 /** Top-ups are priced in riyals; the cost unit is a hundred-thousandth of a US dollar. */
 export const AI_TOPUP_CURRENCY = 'SAR'
 export const AI_TOPUP_EXPONENT = 2
-const AI_UNITS_PER_USD = 100_000n
+const AI_UNITS_PER_USD = BigInt(100_000)
 
 export const MAX_MINOR = 100_000_000
 /** A decimal string so the rate is exact; no float ever touches money. */
@@ -66,8 +66,8 @@ export function sarMinorToAiUnits(minor: number, usdRate: string): number {
   if (!Number.isSafeInteger(minor) || minor < 0) throw new CommercialError('invalid_quantity', 'ai_topup_minor')
   if (!usdRateSchema.safeParse(usdRate).success) throw new CommercialError('invalid', 'usd_rate')
   const [whole = '0', fraction = ''] = usdRate.split('.')
-  const scale = 10n ** BigInt(fraction.length)
-  const units = (BigInt(minor) * (AI_UNITS_PER_USD / 100n) * scale) / BigInt(`${whole}${fraction}`)
+  const scale = BigInt(`1${'0'.repeat(fraction.length)}`)
+  const units = (BigInt(minor) * (AI_UNITS_PER_USD / BigInt(100)) * scale) / BigInt(`${whole}${fraction}`)
   if (units > BigInt(AI_UNITS_MAX)) throw new CommercialError('ai_balance_limit_exceeded', 'ai_topup_minor')
   return Number(units)
 }
