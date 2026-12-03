@@ -4,11 +4,17 @@ import { expect, test } from '@playwright/test'
 test.describe('Plan 6d: the sign-in page', () => {
   test.use({ viewport: { width: 1280, height: 800 } })
 
-  test('is a standalone card: one main, one h1, the brand and the form', async ({ page }) => {
+  test('is a split standalone page: one main, one h1, the brand half and the form half', async ({ page }) => {
     await page.goto('/login')
     await expect(page.locator('main')).toHaveCount(1)
-    await expect(page.locator('[data-template="standalone-page"][data-variant="card"]')).toHaveCount(1)
+    await expect(page.locator('[data-template="standalone-page"][data-variant="split"]')).toHaveCount(1)
+    await expect(page.locator('[data-template="standalone-page"][data-variant="card"]')).toHaveCount(0)
+    const brandHalf = page.locator('main [data-slot="brand-half"]')
+    await expect(brandHalf).toHaveCount(1)
+    await expect(brandHalf.getByTestId('auth-brand')).toBeVisible()
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
+    await expect(brandHalf.getByRole('heading', { level: 1 })).toHaveCount(0)
+    await expect(page.locator('main form').getByLabel('اسم المستخدم')).toBeVisible()
     await expect(page.getByLabel('اسم المستخدم')).toBeVisible()
     await expect(page.getByLabel('كلمة المرور', { exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'دخول', exact: true })).toBeVisible()
@@ -89,7 +95,7 @@ test.describe('Plan 6d: the sign-in page', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
   })
 
-  test('on a 390px phone the card fits the width', async ({ page }) => {
+  test('on a 390px phone the split page fits the width', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/login')
     await expect(page.getByLabel('اسم المستخدم')).toBeVisible()
