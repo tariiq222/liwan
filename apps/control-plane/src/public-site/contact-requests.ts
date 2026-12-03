@@ -3,6 +3,7 @@ import type { Pool } from 'pg'
 import type { ZodError } from 'zod'
 import type { PublicContact } from '@liwan/commercial-contracts'
 import type { MailAdapter } from '../commercial/mail-adapter.js'
+import { sendMail, type MailContent } from '../commercial/mail-layout.js'
 import { settleFailedInvitationOutbox } from '../commercial/invitations.js'
 import { claimOutbox, completeOutbox, enqueueOutbox, releaseOutbox } from '../commercial/outbox.js'
 import { transaction } from '../db.js'
@@ -41,10 +42,16 @@ type Row = { name: string; email: string; company: string | null; mobile: string
 const oneLine = (text: string) => text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim()
 
 /** The owner's mail. Replies go by WhatsApp or phone (the site contract), so every field is listed plainly. */
-export function contactNoticeMail(row: Row): { subject: string; text: string } {
-  const details = [`الاسم: ${oneLine(row.name)}`, `البريد: ${row.email}`, row.company ? `الشركة: ${oneLine(row.company)}` : '', row.mobile ? `الجوال: ${row.mobile}` : '',
-    row.users ? `عدد المستخدمين: ${row.users}` : '', `اللغة: ${row.lang}`, ...Object.entries(row.utm).map(([key, value]) => `${key}: ${oneLine(value)}`)].filter(Boolean)
-  return { subject: `طلب تواصل جديد من الموقع | ${oneLine(row.name)}`, text: `${details.join('\n')}\n\n${row.message}` }
+export function contactNoticeMail(row: Row): MailContent {
+  const rows = [{ ar: 'الاسم', en: 'Name', value: oneLine(row.name) }, { ar: 'البريد', en: 'Email', value: row.email },
+    ...(row.company ? [{ ar: 'الشركة', en: 'Company', value: oneLine(row.company) }] : []),
+    ...(row.mobile ? [{ ar: 'الجوال', en: 'Mobile', value: row.mobile }] : []),
+    ...(row.users ? [{ ar: 'عدد المستخدمين', en: 'Users', value: String(row.users) }] : []),
+    { ar: 'اللغة', en: 'Language', value: row.lang },
+    ...Object.entries(row.utm).map(([key, value]) => ({ ar: key, value: oneLine(value) }))]
+  return { title: { ar: 'طلب تواصل جديد من الموقع', en: 'New contact request from the website' }, tag: { ar: 'الموقع', en: 'Website' },
+    subject: `طلب تواصل جديد من الموقع | ${oneLine(row.name)}`,
+    blocks: [{ type: 'facts', rows }, { type: 'p', ar: row.message }] }
 }
 
 /** Sends the queued notices to the owner address, retrying with the outbox backoff. A request deleted meanwhile closes its notice. */
@@ -56,7 +63,7 @@ export async function sendContactNotices(pool: Pool, o: { mail: MailAdapter; to:
       const request = (await pool.query<Row>(`SELECT name,email,company,mobile,users,message,lang,utm FROM public_contact_requests WHERE id=$1`, [(row.payload as { request_id: string }).request_id])).rows[0]
       if (request) {
         const notice = contactNoticeMail(request)
-        const result = await o.mail.send({ to: o.to, subject: notice.subject, text: notice.text, message_id: `contact-${row.id}@liwan` })
+        const result = await sendMail(o.mail, { to: o.to, message_id: `contact-${row.id}@liwan`, content: notice })
         if (!result.accepted) throw new Error('contact_notice_not_accepted')
         sent++
       }

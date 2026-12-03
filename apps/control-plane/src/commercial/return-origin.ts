@@ -2,9 +2,13 @@ import type { Pool } from 'pg'
 import { CommercialHttpError } from './lifecycle.js'
 import { assertReturnOrigin } from './payments.js'
 import { originAllowed } from './payment-adapter.js'
+import type { MailBlock } from './mail-layout.js'
 
 /** The origin one customer's payment returns come back to; throws 422 `return_url_forbidden` when none is usable. */
-export type ReturnOrigin = (customerId: string) => Promise<string>
+export type ReturnOrigin = ((customerId: string) => Promise<string>) & {
+  /** True when an origin it returned is a customer's own tenant host (not the shared public origin); absent means it never is. */
+  tenantHost?: (origin: string) => boolean
+}
 
 const forbidden = () => new CommercialHttpError('return_url_forbidden', 422)
 /** Used when nothing is configured: the job or request fails visibly instead of guessing an origin. */
@@ -24,7 +28,8 @@ export function fixedReturnOrigin(origin: string): ReturnOrigin {
  */
 export function tenantReturnOrigin(pool: Pool, allowed: readonly string[], prospectOrigin?: string): ReturnOrigin {
   const schemes = [...new Set(allowed.map(entry => /^https?:\/\//.exec(entry)?.[0]).filter((s): s is string => !!s))]
-  return async customerId => {
+  const publicOrigin = (() => { try { return prospectOrigin ? assertReturnOrigin(prospectOrigin) : undefined } catch { return undefined } })()
+  const resolve: ReturnOrigin = async customerId => {
     const row = (await pool.query(`SELECT c.tenant_id,b.host FROM customers c LEFT JOIN shared_registry_bindings b ON b.control_tenant_id=c.tenant_id AND b.enabled
       WHERE c.id=$1`, [customerId])).rows[0] as { tenant_id: string | null; host: string | null } | undefined
     if (row && row.tenant_id === null) {
@@ -42,6 +47,8 @@ export function tenantReturnOrigin(pool: Pool, allowed: readonly string[], prosp
     }
     throw forbidden()
   }
+  resolve.tenantHost = origin => origin !== publicOrigin
+  return resolve
 }
 
 /** The resolver for `LIWAN_PAYMENT_RETURN_ORIGINS`, `LIWAN_PAYMENT_PROSPECT_ORIGIN` and the tenancy mode; null when no origin is configured. */
@@ -60,7 +67,10 @@ export async function workspaceOrigin(returnOrigin: ReturnOrigin | undefined, cu
   try { return await returnOrigin(customerId) } catch { return null }
 }
 
-/** The "Your workspace" line in each language, to append to the Arabic and the English part of a mail; empty when the origin is unknown. */
-export function workspaceLines(origin: string | null): { ar: string; en: string } {
-  return origin ? { ar: `\nمساحة عملك: ${origin}`, en: `\nYour workspace: ${origin}` } : { ar: '', en: '' }
+/** Whether the address a resolver gave is the customer's own tenant host, which is the only address whose first label names the workspace. */
+export const isTenantHost = (returnOrigin: ReturnOrigin | undefined, origin: string | null): boolean => !!origin && !!returnOrigin?.tenantHost?.(origin)
+
+/** The workspace card of a mail (the company name and its address); no block when the origin is unknown. */
+export function workspaceCard(name: string | null, origin: string | null): MailBlock[] {
+  return origin ? [{ type: 'workspace', name, url: origin }] : []
 }

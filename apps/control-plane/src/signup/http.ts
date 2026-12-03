@@ -7,12 +7,14 @@ import { consumeNonce, type CustomerInput } from '../commercial/customer-http.js
 import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { parseBody } from '../commercial/http.js'
 import { mailAdapterFromEnv } from '../commercial/mail-adapter.js'
+import { sendMail, type MailContent } from '../commercial/mail-layout.js'
 import { transaction } from '../db.js'
 import { AuthenticaSmsAdapter } from './authentica.js'
 import { humanCheckFromEnv } from './human-check.js'
 import { signupCompleteSchema, signupResendSchema, signupStatusRequestSchema, signupVerifySchema, slugCheckSchema } from '@liwan/commercial-contracts'
 import { returnOriginFromEnv } from '../commercial/return-origin.js'
-import { SignupService, signupInput, type LegalSettings } from './service.js'
+import { countText } from '../commercial/billing-notices.js'
+import { CODE_TTL_MS, SignupService, signupInput, type LegalSettings } from './service.js'
 
 export const isSignupEndpoint = (pathname: string) => pathname.startsWith('/v1/customer/signup/')
 const requestPath = /^\/v1\/customer\/signup\/(terms|offer|check-slug|start|resend|verify|complete|status)$/
@@ -34,6 +36,17 @@ export function legalFromEnv(env: NodeJS.ProcessEnv): LegalSettings {
   return { baseUrl: base.href.replace(/\/+$/, ''), termsVersion: version }
 }
 
+/** The sign-up verification code mail; the code leads the subject so a notification shows it. */
+export function signupCodeContent(code: string): MailContent {
+  const minutes = CODE_TTL_MS / 60_000
+  return { title: { ar: 'رمز تأكيد بريدك', en: 'Confirm your email' }, tag: { ar: 'إنشاء حساب', en: 'Sign up' }, subjectPrefix: code,
+    blocks: [
+      { type: 'p', ar: 'أدخل هذا الرمز لتأكيد بريدك وإكمال التسجيل في ليوان:', en: 'Enter this code to confirm your email and finish signing up for LiwanOS:' },
+      { type: 'code', code },
+      { type: 'note', ar: `صالح ${countText(minutes, 'minute', 'ar')}. لا تشاركه مع أحد، ولن يطلبه منك فريق ليوان أبدًا.`, en: `Valid for ${countText(minutes, 'minute', 'en')}. Never share it; the LiwanOS team will never ask for it.` },
+    ] }
+}
+
 export function signupFromEnv(pool: Pool, secret: string | undefined, env: NodeJS.ProcessEnv = process.env) {
   if (env.LIWAN_PUBLIC_SIGNUP !== 'true' || env.LIWAN_TENANCY_MODE !== 'shared') return
   const plan = z.uuid().safeParse(env.LIWAN_SIGNUP_PLAN_ID)
@@ -52,10 +65,7 @@ export function signupFromEnv(pool: Pool, secret: string | undefined, env: NodeJ
     returnOrigin: returnOriginFromEnv(pool, env) ?? undefined,
     sms: (mobile, code) => sms.send(mobile, code),
     email: async (email, code) => {
-      const result = await mail.send({
-        to: email, message_id: randomUUID(), subject: 'ليوان | رمز تأكيد البريد',
-        text: `رمز تأكيد البريد للتسجيل في ليوان: ${code}\nLiwan signup verification code: ${code}\n\nصالح لمدة خمس دقائق. Valid for five minutes.`,
-      })
+      const result = await sendMail(mail, { to: email, message_id: randomUUID(), content: signupCodeContent(code) })
       if (!result.accepted) throw new Error('signup_email_unavailable')
     },
   })

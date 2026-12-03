@@ -1,5 +1,6 @@
 import type { Pool } from 'pg'
 import type { MailAdapter } from './mail-adapter.js'
+import { sendMail, type MailContent } from './mail-layout.js'
 import { completeOutbox, enqueueOutbox, failOutbox, leaseOutboxRow, releaseOutbox } from './outbox.js'
 import { logText } from '../log-text.js'
 
@@ -31,6 +32,18 @@ export async function sendWorkspaceDelayNotices(pool: Pool, input: { now: Date; 
   return sent
 }
 
+/** No invitation is promised: the founder signs in on the workspace domain itself with "forgot password" once it is ready. */
+export function workspaceDelayContent(companyDomain: string | null): MailContent {
+  return { title: { ar: 'مساحة عملك تحتاج وقتًا أطول', en: 'Your workspace is taking longer' }, tag: { ar: 'مساحة العمل', en: 'Workspace' },
+    blocks: [
+      { type: 'p', ar: `تجهيز مساحة عملك يستغرق أكثر من المتوقع. فريقنا يعمل عليها الآن ونتوقع حل المشكلة ${WORKSPACE_RESOLUTION_WINDOW.ar}. لا تحتاج إلى أي إجراء الآن.`,
+        en: `Setting up your workspace is taking longer than expected. Our team is working on it and we expect to resolve it ${WORKSPACE_RESOLUTION_WINDOW.en}. You do not need to do anything now.` },
+      { type: 'p', ar: `عندما تجهز المساحة${companyDomain ? ` على ${companyDomain}` : ''}، افتح صفحة الدخول واختر «نسيت كلمة المرور» لتعيين كلمة مرورك.`,
+        en: `Once the workspace${companyDomain ? ` at ${companyDomain}` : ''} is ready, open its sign-in page and choose "Forgot password" to set your password.` },
+      { type: 'note', ar: 'تبدأ مدة التجربة عند أول دخول لك إلى المساحة.', en: 'Your trial starts when you first sign in to it.' },
+    ] }
+}
+
 async function noticeOf(pool: Pool, row: { customer_id: string; admin_login: string; company_domain: string | null }, input: { mail: MailAdapter; signal?: AbortSignal }): Promise<number> {
   const dedupe = `workspace-delay:${row.customer_id}`
   const inserted = await enqueueOutbox(pool, { kind: 'workspace.delay_notice', aggregate_id: row.customer_id, dedupe_key: dedupe, payload: { customer_id: row.customer_id } })
@@ -40,12 +53,9 @@ async function noticeOf(pool: Pool, row: { customer_id: string; admin_login: str
   const leaseUntil = await leaseOutboxRow(pool, existing.id)
   if (!leaseUntil) return 0
   if (input.signal?.aborted) { await releaseOutbox(pool, existing.id, leaseUntil); return 0 }
-  const place = row.company_domain ? { ar: ` على ${row.company_domain}`, en: ` at ${row.company_domain}` } : { ar: '', en: '' }
-  // No invitation is promised: the founder signs in on the workspace domain itself with "forgot password" once it is ready.
-  const ar = `مساحة عملك في LiwanOS تستغرق وقتًا أطول من المتوقع. نُبِّه فريقنا وهو يعمل عليها الآن، ونتوقع حل المشكلة ${WORKSPACE_RESOLUTION_WINDOW.ar}. لا تحتاج إلى أي إجراء منك الآن: عندما تجهز المساحة${place.ar}، افتح صفحة الدخول واختر «نسيت كلمة المرور» لتعيين كلمة مرورك، وتبدأ مدة التجربة عند أول دخول لك إلى المساحة.`
-  const en = `Your LiwanOS workspace is taking longer than expected to set up. Our team has been alerted and is working on it, and we expect it to be resolved ${WORKSPACE_RESOLUTION_WINDOW.en}. You do not need to do anything. Once the workspace${place.en} is ready, open its sign-in page and choose "Forgot password" to set your password; your trial starts when you first sign in to it.`
+  const content = workspaceDelayContent(row.company_domain)
   try {
-    await input.mail.send({ to: row.admin_login, subject: 'مساحة عملك في LiwanOS تستغرق وقتًا أطول من المتوقع', text: `${ar}\n\n${en}`, message_id: `workspace-delay-${row.customer_id}@liwan` })
+    await sendMail(input.mail, { to: row.admin_login, message_id: `workspace-delay-${row.customer_id}@liwan`, content })
     await completeOutbox(pool, existing.id)
   } catch (error) {
     await failOutbox(pool, existing.id, error instanceof Error ? error.message.slice(0, 200) : 'workspace_delay_notice_failed')

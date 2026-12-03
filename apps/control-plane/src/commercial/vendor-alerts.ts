@@ -4,6 +4,7 @@ import { TENANT_DELETION_WINDOW_DAYS, type AttentionItem, type AttentionKind } f
 import { allAttentionItems } from './attention.js'
 import { refusalWords, renewalMayStillBill } from './tenant-deletion-notices.js'
 import type { MailAdapter } from './mail-adapter.js'
+import { sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 import type { TelegramSender } from './telegram-adapter.js'
 import { WEBHOOK_VERIFICATION_ACTION } from './payment-webhook-verification.js'
 import { REJECTION_SUPPRESSED_ACTION } from './form-payments.js'
@@ -96,20 +97,44 @@ const NEED_TAG: Record<Need, string> = { none: '[للعلم]', maybe: '[قد ي�
 
 const consoleLink = (origin: string | undefined, customerId: string | null) => origin ? `${origin.replace(/\/+$/, '')}${customerId ? `/customers/${customerId}` : '/overview'}` : null
 
-function render(event: AlertEvent, title: string, lines: string[], todo: string, link: string | null): { subject: string; text: string } {
-  const subject = cleanAlertText(`${NEED_TAG[EVENTS[event].need]} ${title}`, SUBJECT_MAX)
-  return { subject, text: [subject, ...lines, todo, ...(link ? [`الرابط: ${link}`] : [])].join('\n').slice(0, TEXT_MAX) }
+/** What an alert is made of; the subject, the Telegram text and the email are all derived from these parts at delivery. */
+type AlertParts = { title: string; lines: string[]; todo: string; link: string | null }
+type StoredAlert = { event?: AlertEvent; title?: string; lines?: string[]; todo?: string; link?: string | null
+  /** An alert queued before the parts were stored carries only its subject and Telegram text. */
+  subject?: string; text?: string; sent_email?: boolean; sent_telegram?: boolean }
+
+const alertSubject = (event: AlertEvent, title: string) => cleanAlertText(`${NEED_TAG[EVENTS[event].need]} ${title}`, SUBJECT_MAX)
+const alertText = (subject: string, p: AlertParts) => [subject, ...p.lines, p.todo, ...(p.link ? [`الرابط: ${p.link}`] : [])].join('\n').slice(0, TEXT_MAX)
+
+/** The owner's alert mail: Arabic only (the operator's own language; the lines carry customer and provider text as data). */
+export function alertContent(subject: string, p: AlertParts): MailContent {
+  return { title: { ar: p.title }, tag: { ar: 'تنبيه للمالك', en: 'Owner alert' }, subject,
+    blocks: [...p.lines.map((line): MailBlock => ({ type: 'p', ar: line })), ...(p.todo ? [{ type: 'note', ar: p.todo } as const] : []),
+      ...(p.link ? [{ type: 'button', ar: 'فتح لوحة التحكم', en: 'Open the console', url: p.link } as const] : [])] }
 }
 
-function messageOf(c: Candidate, origin: string | undefined) {
+/** The subject, Telegram text and email of a stored alert; a legacy row (subject and text only) is rendered from those two. */
+function messagesOf(alert: StoredAlert): { subject: string; text: string; content: MailContent } {
+  if (alert.title !== undefined && alert.event && EVENTS[alert.event]) {
+    const parts: AlertParts = { title: alert.title, lines: alert.lines ?? [], todo: alert.todo ?? '', link: alert.link ?? null }
+    const subject = alertSubject(alert.event, parts.title)
+    return { subject, text: alertText(subject, parts), content: alertContent(subject, parts) }
+  }
+  const subject = cleanAlertText(alert.subject, SUBJECT_MAX)
+  const text = String(alert.text ?? '').slice(0, TEXT_MAX)
+  const lines = text.split('\n')
+  return { subject, text, content: alertContent(subject, { title: subject, lines: lines[0] === subject ? lines.slice(1) : lines, todo: '', link: null }) }
+}
+
+function messageOf(c: Candidate, origin: string | undefined): AlertParts {
   const spec = EVENTS[c.event]
   const lines = [...(c.noCustomer ? [] : [`العميل: ${cleanAlertText(c.name, NAME_MAX) || 'غير مسمّى'}`]), ...(c.amount ? [`المبلغ: ${formatMoney(c.amount)}`] : []), ...c.lines]
-  return render(c.event, c.title ?? spec.title, lines, spec.todo, consoleLink(origin, c.customerId))
+  return { title: c.title ?? spec.title, lines, todo: spec.todo, link: consoleLink(origin, c.customerId) }
 }
 
-function summaryOf(event: AlertEvent, count: number, origin: string | undefined) {
+function summaryOf(event: AlertEvent, count: number, origin: string | undefined): AlertParts {
   const spec = EVENTS[event]
-  return render(event, `${spec.plural}: ${count}`, [`وقع ${count} من هذا النوع في وقت قصير فجُمعت في رسالة واحدة.`], spec.todo, consoleLink(origin, null))
+  return { title: `${spec.plural}: ${count}`, lines: [`وقع ${count} من هذا النوع في وقت قصير فجُمعت في رسالة واحدة.`], todo: spec.todo, link: consoleLink(origin, null) }
 }
 
 const money = (row: { total_minor?: unknown; currency?: unknown; exponent?: unknown }): Money | undefined =>
@@ -270,13 +295,13 @@ async function queueAlerts(pool: Pool, found: Candidate[], origin: string | unde
       if (heldBefore.length) await pool.query(`UPDATE commercial_outbox SET payload=(payload-'held')||'{"summarized":true}'::jsonb WHERE id=ANY($1::uuid[])`, [heldBefore.map(h => h.id)])
     }
     for (const c of collapsed) rows.push({ key: c.key, aggregate: c.customerId ?? 'vendor', done: true,
-      payload: { event, customer_id: c.customerId, ...(summaryDue ? { summarized: true } : { held: true }), text: messageOf(c, origin).text } })
+      payload: { event, customer_id: c.customerId, ...(summaryDue ? { summarized: true } : { held: true }), ...messageOf(c, origin) } })
   }
   await insertRows(pool, rows)
   return rows.filter(r => !r.done).length
 }
 
-type Pending = { id: string; attempts: number; payload: { subject?: string; text?: string; sent_email?: boolean; sent_telegram?: boolean } }
+type Pending = { id: string; attempts: number; payload: StoredAlert }
 
 async function markSent(pool: Pool, id: string, channel: 'email' | 'telegram') {
   await pool.query(`UPDATE commercial_outbox SET payload=payload||jsonb_build_object($2::text,true) WHERE id=$1`, [id, `sent_${channel}`])
@@ -301,10 +326,9 @@ async function deliver(pool: Pool, input: { env: Env; mail?: MailAdapter; telegr
     }
     if (input.signal?.aborted) { await releaseOutbox(pool, row.id, lease); return sent }
     const failures: string[] = []
-    const subject = cleanAlertText(row.payload.subject, SUBJECT_MAX)
-    const text = String(row.payload.text ?? '').slice(0, TEXT_MAX)
+    const { text, content } = messagesOf(row.payload)
     if (channels.email && !row.payload.sent_email) {
-      try { await channels.email.mail.send({ to: channels.email.to, subject, text, message_id: `vendor-alert-${row.id}@liwan` }); await markSent(pool, row.id, 'email') }
+      try { await sendMail(channels.email.mail, { to: channels.email.to, message_id: `vendor-alert-${row.id}@liwan`, content }); await markSent(pool, row.id, 'email') }
       catch (error) { failures.push(`email: ${reason(error)}`) }
     }
     if (channels.telegram && !row.payload.sent_telegram) {

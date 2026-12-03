@@ -1,36 +1,39 @@
 import type { Pool } from 'pg'
 import { daysBetween, riyadhDate } from '@liwan/commercial-contracts'
 import type { MailAdapter } from './mail-adapter.js'
+import { sendMail, type MailBlock, type MailContent } from './mail-layout.js'
 import { completeOutbox, deferOutbox, enqueueOutbox, failOutbox, leaseOutboxRow } from './outbox.js'
 import { daysText } from './billing-notices.js'
 import { holdsFreeBaseLockSql } from './free-base.js'
 import { CANCELLATION_NOTICE_KIND, type CancellationNoticePayload } from './cancellation.js'
 import { CANCELLATION_REMINDER_DAYS } from './notice-timings.js'
-import { workspaceLines, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
+import { workspaceCard, workspaceOrigin, type ReturnOrigin } from './return-origin.js'
 
-/** The subject and body (Arabic, then English) of one cancellation notice. */
-export function cancellationNotice(payload: CancellationNoticePayload, daysLeft: number, origin: string | null = null): { subject: string; text: string } {
+/** One cancellation notice as mail content. */
+export function cancellationNotice(payload: CancellationNoticePayload, daysLeft: number, origin: string | null = null, name: string | null = null): MailContent {
   const on = payload.effective_on
   const last = new Date(Date.parse(`${on}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10)
-  const bodies: Record<CancellationNoticePayload['type'], { subject: string; ar: string; en: string }> = {
-    cancelled: { subject: 'تأكيد إلغاء تجديد اشتراكك في LiwanOS',
-      ar: `ألغينا تجديد اشتراكك. تبقى تطبيقاتك المدفوعة متاحة حتى ${last}، وفي ${on} تعود مساحة العمل إلى القاعدة المجانية: بياناتك محفوظة، والتطبيقات غير المشمولة فيها تصبح للقراءة والتصدير فقط. إن غيّرت رأيك فاستأنف الاشتراك من صفحة الاشتراك قبل ${on}.`,
-      en: `Your subscription will not renew. Your paid applications stay available through ${last}; on ${on} your workspace returns to the free base: your data is kept, and apps the free base does not include become read-only and exportable. If you change your mind, resume the subscription from Subscription before ${on}.` },
-    resumed: { subject: 'استأنفنا اشتراكك في LiwanOS',
-      ar: `أُلغي طلب الإلغاء، وسيتجدد اشتراكك في ${on} كالمعتاد.`,
-      en: `The cancellation was withdrawn. Your subscription renews on ${on} as usual.` },
-    ending_soon: { subject: 'تنتهي فترة اشتراكك المدفوع في LiwanOS قريبًا',
-      ar: `تبقى تطبيقاتك المدفوعة متاحة حتى ${last}، وفي ${on} (بعد ${daysText(daysLeft, 'ar')}) تعود مساحة العمل إلى القاعدة المجانية وتبقى بياناتك محفوظة، لأنك ألغيت التجديد. لإبقاء اشتراكك استأنفه من صفحة الاشتراك.`,
-      en: `Your paid applications stay available through ${last}, and on ${on} (in ${daysText(daysLeft, 'en')}) your workspace returns to the free base and your data is kept, because you cancelled the renewal. To keep your subscription, resume it from Subscription.` },
+  const p = (ar: string, en: string): MailBlock => ({ type: 'p', ar, en })
+  const bodies: Record<CancellationNoticePayload['type'], { title: { ar: string; en: string }; blocks: MailBlock[] }> = {
+    cancelled: { title: { ar: 'ألغينا تجديد اشتراكك', en: 'Your renewal is cancelled' }, blocks: [
+      p(`تبقى تطبيقاتك المدفوعة متاحة حتى ${last}. في ${on} تعود مساحة العمل إلى القاعدة المجانية.`, `Your paid apps stay available through ${last}. On ${on} your workspace returns to the free base.`),
+      p('بياناتك محفوظة، والتطبيقات غير المشمولة في القاعدة المجانية تصبح للقراءة والتصدير فقط.', 'Your data is kept, and apps the free base does not include become read-only and exportable.'),
+      p(`إن غيّرت رأيك فاستأنف الاشتراك من صفحة الاشتراك قبل ${on}.`, `If you change your mind, resume the subscription from Subscription before ${on}.`)] },
+    resumed: { title: { ar: 'استأنفنا اشتراكك', en: 'Your subscription is resumed' }, blocks: [
+      p(`أُلغي طلب الإلغاء، وسيتجدد اشتراكك في ${on} كالمعتاد.`, `The cancellation was withdrawn. Your subscription renews on ${on} as usual.`)] },
+    ending_soon: { title: { ar: 'فترة اشتراكك المدفوع تنتهي قريبًا', en: 'Your paid period ends soon' }, blocks: [
+      p(`لأنك ألغيت التجديد، تبقى تطبيقاتك المدفوعة متاحة حتى ${last}. في ${on} (بعد ${daysText(daysLeft, 'ar')}) تعود مساحة العمل إلى القاعدة المجانية وتبقى بياناتك محفوظة.`,
+        `Because you cancelled the renewal, your paid apps stay available through ${last}. On ${on} (in ${daysText(daysLeft, 'en')}) your workspace returns to the free base and your data is kept.`),
+      p('لإبقاء اشتراكك استأنفه من صفحة الاشتراك.', 'To keep your subscription, resume it from Subscription.')] },
   }
   const body = bodies[payload.type]
-  const workspace = workspaceLines(origin)
-  return { subject: body.subject, text: `${body.ar}${workspace.ar}\n${body.en}${workspace.en}` }
+  return { title: body.title, tag: { ar: 'الاشتراك', en: 'Subscription' },
+    blocks: [...body.blocks, ...(origin ? [{ type: 'button', ar: 'صفحة الاشتراك', en: 'Subscription', url: `${origin}/subscription` } as const] : []), ...workspaceCard(name, origin)] }
 }
 
 /** The renewal date the cancellation takes effect on, if the subscription is still cancelled for it and no lock has started. */
-async function stillCancelledFor(pool: Pool, payload: CancellationNoticePayload): Promise<{ customer_id: string; admin_login: string | null } | undefined> {
-  return (await pool.query(`SELECT c.id AS customer_id,c.admin_login FROM subscriptions s JOIN customers c ON c.id=s.customer_id WHERE s.id=$1
+async function stillCancelledFor(pool: Pool, payload: CancellationNoticePayload): Promise<{ customer_id: string; name: string; admin_login: string | null } | undefined> {
+  return (await pool.query(`SELECT c.id AS customer_id,c.name,c.admin_login FROM subscriptions s JOIN customers c ON c.id=s.customer_id WHERE s.id=$1
     AND s.cancel_requested_at IS NOT NULL AND s.renewal_at::text=$2 AND NOT ${holdsFreeBaseLockSql('s')}`, [payload.subscription_id, payload.effective_on])).rows[0]
 }
 
@@ -64,12 +67,12 @@ export async function sendCancellationNotices(pool: Pool, input: { now: Date; ma
     try {
       const { payload } = row
       const recipient = payload.type === 'resumed'
-        ? (await pool.query(`SELECT c.id AS customer_id,c.admin_login FROM subscriptions s JOIN customers c ON c.id=s.customer_id WHERE s.id=$1 AND s.cancel_requested_at IS NULL`, [payload.subscription_id])).rows[0]
+        ? (await pool.query(`SELECT c.id AS customer_id,c.name,c.admin_login FROM subscriptions s JOIN customers c ON c.id=s.customer_id WHERE s.id=$1 AND s.cancel_requested_at IS NULL`, [payload.subscription_id])).rows[0]
         : await stillCancelledFor(pool, payload)
       if (!recipient) { await completeOutbox(pool, row.id); continue }
       if (!recipient.admin_login) { await failOutbox(pool, row.id, 'no_recipient'); continue }
-      const notice = cancellationNotice(payload, daysBetween(today, payload.effective_on), await workspaceOrigin(input.returnOrigin, recipient.customer_id))
-      await input.mail.send({ to: recipient.admin_login, subject: notice.subject, text: notice.text, message_id: `cancellation-${row.id}@liwan` })
+      const notice = cancellationNotice(payload, daysBetween(today, payload.effective_on), await workspaceOrigin(input.returnOrigin, recipient.customer_id), recipient.name)
+      await sendMail(input.mail, { to: recipient.admin_login, message_id: `cancellation-${row.id}@liwan`, content: notice })
       await completeOutbox(pool, row.id)
       sent++
     } catch (error) { await deferOutbox(pool, row.id, error instanceof Error ? error.message.slice(0, 200) : 'cancellation_notice_failed') }

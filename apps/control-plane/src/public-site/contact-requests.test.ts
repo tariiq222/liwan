@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { publicContactSchema } from '@liwan/commercial-contracts'
 import { contactNotifyEmailConfig } from '../config.js'
-import { contactNoticeMail, contactRefusalCode } from './contact-requests.js'
+import { contactNoticeMail as contactContent, contactRefusalCode } from './contact-requests.js'
+import { renderMail } from '../commercial/mail-layout.js'
+const contactNoticeMail = (...args: Parameters<typeof contactContent>) => renderMail(contactContent(...args))
 
 const valid = { name: 'Sara', email: 'sara@acme.com.sa', message: 'Hi', consent: true, turnstile_token: 't' }
 const code = (patch: Record<string, unknown>) => {
@@ -20,10 +22,12 @@ describe('contact notice mail', () => {
   it('lists every given field, keeps header text on one line and leaves out the empty ones', () => {
     const mail = contactNoticeMail({ name: 'Sara\r\nBcc: x@evil.test', email: 'sara@acme.com.sa', company: null, mobile: '+966555000111', users: null, message: 'Line one\nLine two', lang: 'ar', utm: { utm_source: 'ad' } })
     expect(mail.subject).not.toMatch(/[\r\n]/)
-    expect(mail.text).toContain('البريد: sara@acme.com.sa')
-    expect(mail.text).toContain('الجوال: +966555000111')
+    expect(mail.text).toContain('البريد / Email: sara@acme.com.sa')
+    expect(mail.text).toContain('الجوال / Mobile: +966555000111')
     expect(mail.text).toContain('utm_source: ad')
     expect(mail.text).toContain('Line one\nLine two')
+    expect(mail.text).not.toMatch(/\nBcc:/)
+    expect(mail.html).toContain('Line one<br>Line two')
     expect(mail.text).not.toContain('الشركة')
     expect(mail.text).not.toContain('عدد المستخدمين')
   })

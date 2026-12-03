@@ -101,7 +101,7 @@ suite('live PostgreSQL owner alerts', () => {
     expect(sentOf(ch, 'provider said no')[0].subject).toContain('[يتطلب إجراء]')
     const generic = await alerts('attention')
     expect(generic.length).toBeGreaterThanOrEqual(1)
-    expect(generic.some(r => r.payload.text.includes('No subscription Co') && r.payload.text.includes('الإعداد التجاري لم يكتمل'))).toBe(true)
+    expect(generic.some(r => r.payload.lines.some((l: string) => l.includes('No subscription Co')) && r.payload.title.includes('الإعداد التجاري لم يكتمل'))).toBe(true)
     const count = (await alerts()).length
     await run(ch)
     expect((await alerts()).length).toBe(count)
@@ -123,6 +123,17 @@ suite('live PostgreSQL owner alerts', () => {
     } finally { await pool.query('DELETE FROM service_heartbeats') }
   })
 
+  it('delivers an alert queued before the parts were stored, from its subject and text', async () => {
+    await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload) VALUES($1,$2,'vendor','legacy-1',$3::jsonb)",
+      [randomUUID(), VENDOR_ALERT_KIND, JSON.stringify({ event: 'signup', subject: '[للعلم] عميل جديد أكمل التسجيل', text: '[للعلم] عميل جديد أكمل التسجيل\nالعميل: Legacy Co\nلا إجراء مطلوب.' })])
+    const ch = channels(); await run(ch)
+    const legacy = sentOf(ch, 'Legacy Co')
+    expect(legacy).toHaveLength(1)
+    expect(legacy[0].subject).toBe('[للعلم] عميل جديد أكمل التسجيل')
+    expect(ch.texts).toContain('[للعلم] عميل جديد أكمل التسجيل\nالعميل: Legacy Co\nلا إجراء مطلوب.')
+    expect((await alerts()).find(r => r.dedupe_key === 'legacy-1').status).toBe('done')
+  })
+
   it('treats customer text as data: no markup, no extra lines, capped length', async () => {
     const t = await unpaid()
     const name = `<b>Evil</b> [x](http://evil.test) *y*\r\nBcc: spy@example.test\n${'z'.repeat(500)}`
@@ -130,12 +141,12 @@ suite('live PostgreSQL owner alerts', () => {
     await pool.query('INSERT INTO bank_transfer_claims(invoice_id,value_date,sender_reference) VALUES($1,$2,$3)', [t.invoice.id, '2026-11-12', `A\u202eB\u0007\nSecond line ${'q'.repeat(150)}`])
     const ch = channels(); await run(ch)
     const mail = ch.mails.find(m => m.subject.includes('تحويل بنكي'))!
-    expect(mail.text.length).toBeLessThanOrEqual(1200)
-    expect(mail.text).not.toMatch(/[\u202e\u0007]/)
-    expect(mail.text).toContain('A B')
-    expect(mail.text).not.toContain('\nSecond line'); expect(mail.subject).not.toMatch(/[\r\n]/)
-    expect(mail.text.split('\n').every((l: string) => l.length <= 260)).toBe(true)
-    expect(ch.texts.find(x => x.includes('Evil'))).toBe(mail.text) // sent as given, plain; the sender adds no parse mode (adapter test)
+    const telegram = ch.texts.find(x => x.includes('Evil'))! // sent as given, plain; the sender adds no parse mode (adapter test)
+    expect(telegram.length).toBeLessThanOrEqual(1200)
+    for (const text of [telegram, mail.text, mail.html]) expect(text).not.toMatch(/[\u202e\u0007]/)
+    for (const text of [telegram, mail.text]) expect(text).toContain('A B')
+    expect(telegram).not.toContain('\nSecond line'); expect(mail.text).not.toContain('\nSecond line'); expect(mail.subject).not.toMatch(/[\r\n]/)
+    expect(telegram.split('\n').every((l: string) => l.length <= 260)).toBe(true)
   })
 
   it('collapses a burst of sign-ups into one summary and never announces a held one twice', async () => {

@@ -626,7 +626,7 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
     expect(refundNotice[0].payload).toMatchObject({ type: 'payment_refunded', invoice_id: invoice.id, trial_reverted: true, amount: { minor: Number(invoice.total_minor), currency: 'SAR' } })
     const sentRefund: any[] = []
     await sendBillingNotices(pool, { now: at, mail: { send: async (m: any) => { sentRefund.push(m); return { accepted: true, provider_message_id: 'p' } } } as any, returnOrigin: origin })
-    const refundMail = sentRefund.find(m => m.subject === 'استرددنا دفعتك في LiwanOS')
+    const refundMail = sentRefund.find(m => m.subject === 'استرددنا دفعتك | Your payment was refunded')
     expect(refundMail.text).toContain(`تجربتك مستمرة حتى ${riyadhDate(new Date(deadline))}`)
     expect(refundMail.text).toContain(`Your trial continues until ${riyadhDate(new Date(deadline))}`)
     const restore = (await pool.query(`SELECT payload FROM shared_jobs WHERE control_tenant_id=$1 AND payload->>'origin'='trial-end' AND state='queued'`, [f.tenant])).rows
@@ -1108,7 +1108,7 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
       const { sent, mail } = mailbox()
       await sendTrialNotices(pool, { now, mail, returnOrigin: origin })
       const text: string = sent.find(m => m.to === `${f.customer}@example.test`).text
-      expect(text).toContain('ستكون الفاتورة الأولى أقل، لأن جزءًا من الفترة مدفوع بالفعل.')
+      expect(text).toContain('ستكون الفاتورة الأولى أقل لأن جزءًا من الفترة مدفوع.')
       expect(text).toContain('Your first invoice will be lower because part of the period is already paid.')
     })
 
@@ -1152,9 +1152,9 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
       const { sent, mail } = mailbox()
       await sendTrialNotices(pool, { now, mail, returnOrigin: origin })
       const text: string = sent.find(m => m.to === `${f.customer}@example.test`).text
-      expect(text).toContain('لتستمر على تطبيقاتك بعد التجربة: 228.85 ر.س. شهريًا')
+      expect(text).toContain('لتستمر تطبيقاتك بعد التجربة: 228.85 ر.س. شهريًا')
       expect(text).toContain('«راجع الاشتراك»')
-      expect(text).toContain('with the button "Review subscription"')
+      expect(text).toContain('with "Review subscription"')
       expect(text).not.toContain('ستكون الفاتورة الأولى أقل')
       expect(text).toContain('To keep your apps after the trial: 228.85 SAR monthly')
       expect(text).toContain('3 مستخدمين، 20 جيجابايت للتخزين، فرع إضافي واحد')
