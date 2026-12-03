@@ -80,17 +80,17 @@ describe('mail layout', () => {
 
   it('mirrors the HTML content in the plain-text part, Arabic then English', () => {
     const { text } = renderMail(sample({ blocks: [
-      { type: 'p', ar: 'فقرة', en: 'Paragraph' }, { type: 'workspace', name: 'ويب فيو', url: 'https://webvue.liwanos.com' },
-      { type: 'facts', rows: [{ ar: 'الإجمالي', en: 'Total', value: '10.00 SAR' }] }, { type: 'button', ar: 'افتح', en: 'Open', url: 'https://webvue.liwanos.com/x' }] }))
+      { type: 'p', ar: 'فقرة', en: 'Paragraph' }, { type: 'workspace', name: 'شركة أكمي', url: 'https://acme.liwanos.com' },
+      { type: 'facts', rows: [{ ar: 'الإجمالي', en: 'Total', value: '10.00 SAR' }] }, { type: 'button', ar: 'افتح', en: 'Open', url: 'https://acme.liwanos.com/x' }] }))
     expect(text.indexOf('فقرة')).toBeLessThan(text.indexOf('Paragraph'))
-    expect(text).toContain('ويب فيو\nhttps://webvue.liwanos.com/')
+    expect(text).toContain('شركة أكمي\nhttps://acme.liwanos.com/')
     expect(text).toContain('الإجمالي / Total: 10.00 SAR')
-    expect(text).toContain('افتح / Open\nhttps://webvue.liwanos.com/x')
+    expect(text).toContain('افتح / Open\nhttps://acme.liwanos.com/x')
     expect(text.startsWith('عنوان\nTitle')).toBe(true)
   })
 
   it('names the workspace in English by the first label of its host', () => {
-    expect(workspaceLabel('https://webvue.liwanos.com/login')).toBe('webvue')
+    expect(workspaceLabel('https://acme.liwanos.com/login')).toBe('acme')
     expect(workspaceLabel('nonsense')).toBe('')
   })
 

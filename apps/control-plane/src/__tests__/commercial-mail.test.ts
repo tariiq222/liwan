@@ -95,9 +95,9 @@ describe("tokens", () => {
   });
 
   it("names the workspace in English by its host label only for a tenant host", () => {
-    const base = { companyName: "ويب فيو", url: "https://webvue.liwanos.com/x", origin: "https://webvue.liwanos.com" };
-    expect(renderMail(invitationContent({ ...base, tenantHost: true })).text).toContain("administer webvue");
-    expect(renderMail(invitationContent({ ...base, tenantHost: false })).text).toContain("administer ويب فيو");
+    const base = { companyName: "شركة أكمي", url: "https://acme.liwanos.com/x", origin: "https://acme.liwanos.com" };
+    expect(renderMail(invitationContent({ ...base, tenantHost: true })).text).toContain("administer acme");
+    expect(renderMail(invitationContent({ ...base, tenantHost: false })).text).toContain("administer شركة أكمي");
     expect(englishWorkspaceName("Acme", "https://app.liwanos.com", false)).toBe("Acme");
   });
 

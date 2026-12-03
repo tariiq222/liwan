@@ -66,12 +66,12 @@ const html = (value: string) => escapeHtml(value).replace(/\r?\n/g, '<br>')
 /** Control characters (and so header injection) never reach a subject or a link label. */
 const oneLine = (value: string) => value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim()
 
-/** The first label of an address's host, which names a workspace in English: `https://webvue.liwanos.com/x` -> `webvue`. */
+/** The first label of an address's host, which names a workspace in English: `https://acme.liwanos.com/x` -> `acme`. */
 export function workspaceLabel(url: string): string {
   try { return new URL(url).hostname.split('.')[0] ?? '' } catch { return '' }
 }
 
-/** How the English line names a workspace: the first label of its own tenant host (`webvue`); anywhere else (a shared or public address) the company name. */
+/** How the English line names a workspace: the first label of its own tenant host (`acme`); anywhere else (a shared or public address) the company name. */
 export function englishWorkspaceName(name: string, origin: string | null, tenantHost: boolean): string {
   return (tenantHost && origin && workspaceLabel(origin)) || name
 }
