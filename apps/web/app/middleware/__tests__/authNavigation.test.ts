@@ -10,10 +10,11 @@ function deferred() {
   return { promise, resolve }
 }
 
-function loadGuard(client = true, suspended = false, hydrating = false, saas = false) {
+function loadGuard(client = true, suspended = false, hydrating = false, saas = false, initialError: unknown = null) {
   const ready = deferred()
   const notification = deferred()
   const me = ref<unknown>(suspended ? null : { id: 1, ...(saas ? { commercial: { mode: 'saas' } } : {}) })
+  const error = ref<unknown>(suspended ? { statusCode: 403, data: { code: 'tenant_suspended' } } : initialError)
   const refresh = vi.fn(async () => { me.value = { id: 2 } })
   const callHook = vi.fn(() => notification.promise)
   const canReachPath = vi.fn(() => true)
@@ -31,12 +32,12 @@ function loadGuard(client = true, suspended = false, hydrating = false, saas = f
     useCustomerCapabilities: () => ({ can: () => true }),
     defineNuxtRouteMiddleware: (handler: unknown) => handler,
     useNuxtApp: () => ({ $i18n: { t: (key: string) => key }, callHook, isHydrating: hydrating, payload: { serverRendered: true } }),
-    useMe: () => ({ me, error: ref(suspended ? { statusCode: 403, data: { code: 'tenant_suspended' } } : null), ready: ready.promise, refresh }),
+    useMe: () => ({ me, error, ready: ready.promise, refresh }),
     canReachPath,
     appRootFallback,
     planDenialCode,
     postLoginPath,
-    isLoggedOutError: () => suspended,
+    isLoggedOutError: (cause: unknown) => suspended || [401, 403].includes((cause as { statusCode?: number } | null)?.statusCode ?? 0),
     isTenantSuspendedError: () => suspended,
     isSchemaError: () => false,
     createError: (input: object) => Object.assign(new Error(), input),
@@ -48,7 +49,7 @@ function loadGuard(client = true, suspended = false, hydrating = false, saas = f
     .replace('export default', 'return')
   const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   const guard = new Function(...Object.keys(bindings), code)(...Object.values(bindings)) as (to: { path: string; fullPath: string; query?: Record<string, unknown>; meta?: { access?: string } }) => Promise<unknown>
-  return { ...bindings, me, trialActivation, guard, ready, notification, refresh, callHook, canReachPath, appRootFallback, planDenialCode, postLoginPath, checked, readyDestination }
+  return { ...bindings, me, error, trialActivation, guard, ready, notification, refresh, callHook, canReachPath, appRootFallback, planDenialCode, postLoginPath, checked, readyDestination }
 }
 
 it('publishes the actual client target before readiness and waits for listeners before refreshing identity', async () => {
@@ -324,4 +325,61 @@ it('asks for the trial check owner on every navigation, so the composable can re
   // Settled once: the second navigation reads the owner but never asks the control plane again.
   expect(view.trialActivation).toHaveBeenCalledTimes(1)
   expect(view.checked.value).toBe(1)
+})
+
+function failedMe(statusCode?: number, code?: string) {
+  return { ...(statusCode ? { statusCode } : {}), ...(code ? { data: { code } } : {}) }
+}
+
+it('retries a transient identity failure once and continues when the second answer succeeds', async () => {
+  const view = loadGuard(false, false, false, false, failedMe(503, 'session_validation_unavailable'))
+  view.me.value = null
+  view.refresh.mockImplementation(async () => { view.error.value = null; view.me.value = { id: 2 } })
+  view.notification.resolve()
+  view.ready.resolve()
+  await view.guard({ path: '/hr', fullPath: '/hr' })
+  expect(view.refresh).toHaveBeenCalledTimes(1)
+  expect(view.canReachPath).toHaveBeenCalledWith({ id: 2 }, '/hr')
+})
+
+it.each([[503, 'session_validation_unavailable'], [504, undefined], [429, 'session_admission_busy']] as const)(
+  'throws the original %s after the second transient failure, never a blanket 502',
+  async (statusCode, code) => {
+    const view = loadGuard(false, false, false, false, failedMe(statusCode, code))
+    view.me.value = null
+    view.notification.resolve()
+    view.ready.resolve()
+    await expect(view.guard({ path: '/hr', fullPath: '/hr' })).rejects.toMatchObject({
+      statusCode, fatal: true, ...(code ? { data: { code } } : {}),
+    })
+    expect(view.refresh).toHaveBeenCalledTimes(1)
+  },
+)
+
+it('retries a failure with no status (network or timeout) once and falls back to 502 only then', async () => {
+  const view = loadGuard(false, false, false, false, failedMe())
+  view.me.value = null
+  view.notification.resolve()
+  view.ready.resolve()
+  await expect(view.guard({ path: '/hr', fullPath: '/hr' })).rejects.toMatchObject({ statusCode: 502, fatal: true })
+  expect(view.refresh).toHaveBeenCalledTimes(1)
+})
+
+it('does not retry a 500 and keeps its status', async () => {
+  const view = loadGuard(false, false, false, false, failedMe(500))
+  view.me.value = null
+  view.notification.resolve()
+  view.ready.resolve()
+  await expect(view.guard({ path: '/hr', fullPath: '/hr' })).rejects.toMatchObject({ statusCode: 500, fatal: true })
+  expect(view.refresh).not.toHaveBeenCalled()
+})
+
+it('leaves a 401 untouched: no retry, no fatal error, back to the login page', async () => {
+  const view = loadGuard(false, false, false, false, failedMe(401))
+  view.me.value = null
+  view.notification.resolve()
+  view.ready.resolve()
+  await view.guard({ path: '/hr', fullPath: '/hr' })
+  expect(view.refresh).not.toHaveBeenCalled()
+  expect(view.navigateTo).toHaveBeenCalledWith({ path: '/login', query: { next: '/hr' } })
 })

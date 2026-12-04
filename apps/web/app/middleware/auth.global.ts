@@ -1,4 +1,9 @@
 import { appRootFallback, canReachPath, planDenialCode, postLoginPath } from '@/utils/accessPolicy'
+type ErrorShape = { statusCode?: number, status?: number, data?: { code?: unknown, data?: { code?: unknown } } } | null | undefined
+const errorStatus = (error: unknown) => (error as ErrorShape)?.statusCode ?? (error as ErrorShape)?.status
+const errorCode = (error: unknown) => (error as ErrorShape)?.data?.code ?? (error as ErrorShape)?.data?.data?.code
+// A cold upstream or a short overload answers 429/502/503/504, or nothing at all (network failure, timeout): worth one more ask.
+const isTransientMeError = (error: unknown) => [undefined, 429, 502, 503, 504].includes(errorStatus(error))
 export default defineNuxtRouteMiddleware(async (to) => {
   // A public page needs no identity at all, so it must not depend on /api/v1/me answering.
   if (to.meta?.access === 'public') return
@@ -10,12 +15,15 @@ export default defineNuxtRouteMiddleware(async (to) => {
   if (import.meta.client) await nuxtApp.callHook('liwan:navigation:start', to)
   await ready
   if (import.meta.client && me.value && !(nuxtApp.isHydrating && nuxtApp.payload.serverRendered)) await refresh()
+  if (error.value && !isLoggedOutError(error.value) && !isSchemaError(error.value) && isTransientMeError(error.value)) await refresh()
   if (error.value && !isLoggedOutError(error.value)) {
     if (isSchemaError(error.value)) {
       console.error('[liwan] /api/v1/me failed schema validation', error.value)
       throw createError({ statusCode: 502, statusMessage: $i18n.t('errors.badPayload'), fatal: true })
     }
-    throw createError({ statusCode: 502, statusMessage: $i18n.t('errors.serverUnreachable'), fatal: true })
+    // The failure keeps its own status and code, so the error page names what the upstream actually answered.
+    const code = errorCode(error.value)
+    throw createError({ statusCode: errorStatus(error.value) ?? 502, statusMessage: $i18n.t('errors.serverUnreachable'), ...(typeof code === 'string' ? { data: { code } } : {}), fatal: true })
   }
   // No identity carries no settled trial check. This runs before the guest pages return, so the sign-in page a
   // signed-out or expired session lands on opens the check again for whoever signs in next.
