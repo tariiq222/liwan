@@ -291,6 +291,41 @@ class TestLoginCodeRoutes(LiwanApiCase):
         self.assertEqual(followed.json()['login'], 'api_emp')
         self.assertEqual(len(self.sent), sent_before, 'a remembered device needs no new code')
 
+    def _capture_notices(self):
+        notices = []
+        self.patch(
+            type(self.env['liwan.account.mail']), '_liwan_send_notice',
+            lambda model, recipient, name, purpose, **facts: notices.append((recipient, name, purpose, facts)),
+        )
+        return notices
+
+    def test_a_code_sign_in_sends_the_new_device_notice_once(self):
+        self._issue()
+        notices = self._capture_notices()
+        res = self.api('POST', '/api/v1/auth/verify', {'code': self.sent_code()})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(len(notices), 1)
+        recipient, name, purpose, facts = notices[0]
+        self.assertEqual((recipient, name, purpose), (self.employee.login, self.employee.name, 'new_connection'))
+        self.assertIsNotNone(facts['when'].tzinfo)
+        self.assertEqual(set(facts), {'when', 'device'})
+
+    def test_a_refused_code_sends_no_notice(self):
+        self._issue()
+        notices = self._capture_notices()
+        res = self.api('POST', '/api/v1/auth/verify', {'code': '000000'})
+        self.assertNotEqual(res.status_code, 200)
+        self.assertEqual(notices, [])
+
+    def test_a_remembered_device_sign_in_sends_no_notice(self):
+        self._issue()
+        self.api('POST', '/api/v1/auth/verify', {'code': self.sent_code(), 'remember': True, 'label': 'browser'})
+        self.authenticate()
+        notices = self._capture_notices()
+        res = self.api('POST', '/api/v1/auth/device', {})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(notices, [])
+
     def test_an_unremembered_browser_has_no_device_to_use(self):
         self.authenticate()
         res = self.api('POST', '/api/v1/auth/device', {})
