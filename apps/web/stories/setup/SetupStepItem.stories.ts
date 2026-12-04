@@ -20,5 +20,5 @@ export const Todo: Story = { name: 'للإنجاز' }
 export const Done: Story = { name: 'منجزة', args: { outcome: 'done' } }
 export const Skipped: Story = { name: 'متخطّاة', args: { outcome: 'skipped' } }
 export const ClosedWizard: Story = { name: 'بعد إنهاء الإعداد', args: { outcome: 'done', disabled: true } }
-export const AppNotInPlan: Story = { name: 'التطبيق خارج الباقة', args: { stepKey: 'channels', index: 2, access: { kind: 'feature' } } }
-export const NoPermission: Story = { name: 'بلا صلاحية الصفحة', args: { stepKey: 'contacts', index: 4, access: { kind: 'permission' } } }
+export const AppNotInPlan: Story = { name: 'التطبيق خارج الباقة', args: { stepKey: 'channels', index: 5, access: { kind: 'feature' } } }
+export const NoPermission: Story = { name: 'بلا صلاحية الصفحة', args: { stepKey: 'contacts', index: 6, access: { kind: 'permission' } } }

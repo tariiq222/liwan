@@ -28,12 +28,18 @@ describe('who may use the setup page', () => {
 })
 
 describe('setupTargetAccess', () => {
-  it('links each of the four steps to the page that owns its work', () => {
-    expect(SETUP_STEP_KEYS).toEqual(['company', 'channels', 'team', 'contacts'])
+  it('links each of the six steps to the page that owns its work', () => {
+    expect(SETUP_STEP_KEYS).toEqual(['company', 'apps', 'access', 'team', 'channels', 'contacts'])
     expect(setupTargetAccess(admin, 'company')).toEqual({ kind: 'open', to: '/settings/company' })
+    expect(setupTargetAccess(admin, 'apps')).toEqual({ kind: 'open', to: '/apps' })
+    expect(setupTargetAccess(admin, 'access')).toEqual({ kind: 'open', to: '/settings/team/users' })
     expect(setupTargetAccess(admin, 'channels')).toEqual({ kind: 'open', to: '/settings/apps/inbox?tab=channels#channels' })
     expect(setupTargetAccess(admin, 'team')).toEqual({ kind: 'open', to: '/settings/team/users' })
     expect(setupTargetAccess(admin, 'contacts')).toEqual({ kind: 'open', to: '/customers' })
+  })
+
+  it('opens the apps step for an identity with no capabilities, as the page itself is open to every session', () => {
+    expect(setupTargetAccess({ capabilities: [] }, 'apps')).toEqual({ kind: 'open', to: '/apps' })
   })
 
   it('says the application is not in the plan instead of linking to a closed page', () => {
@@ -49,7 +55,7 @@ describe('setupTargetAccess', () => {
 
 describe('progress helpers', () => {
   it('counts skipped steps as handled', () => {
-    expect(handledSteps(progress(['done', 'skipped', null, 'done']))).toBe(3)
+    expect(handledSteps(progress(['done', 'skipped', null, 'done', null, 'skipped']))).toBe(4)
     expect(handledSteps(progress([]))).toBe(0)
   })
 

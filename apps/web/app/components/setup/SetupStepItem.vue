@@ -2,7 +2,7 @@
 import type { SetupOutcome, SetupStepKey } from '@liwan/contracts'
 import type { SetupTargetAccess } from '@/composables/setup/setupSteps'
 
-// One step of the first-run checklist: its visual step number (1..4), purpose, state, the action that opens the page
+// One step of the first-run checklist: its visual step number (1..6), purpose, state, the action that opens the page
 // owning its work (or a neutral note when unavailable), and done/skip/reopen controls while the wizard is open.
 const props = withDefaults(defineProps<{
   stepKey: SetupStepKey

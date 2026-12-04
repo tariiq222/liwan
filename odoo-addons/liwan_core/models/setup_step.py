@@ -2,9 +2,9 @@
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
-# The first-run setup wizard of a tenant: four generic steps, in the order the wizard shows them. The keys name
+# The first-run setup wizard of a tenant: six generic steps, in the order the wizard shows them. The keys name
 # no application (R1); the web marks a step when the settings surface behind it reports success.
-SETUP_STEP_KEYS = ('company', 'channels', 'team', 'contacts')
+SETUP_STEP_KEYS = ('company', 'apps', 'access', 'team', 'channels', 'contacts')
 SETUP_OUTCOMES = ('done', 'skipped')
 
 

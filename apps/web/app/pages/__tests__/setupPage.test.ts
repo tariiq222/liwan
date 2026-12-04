@@ -52,7 +52,7 @@ const SetupStepItemStub = Vue.defineComponent({
 const messages = {
   'app.productName': 'ليوان',
   'setup.title': 'إعداد ليوان',
-  'setup.description': 'أربع خطوات قصيرة',
+  'setup.description': 'ست خطوات قصيرة',
   'setup.progress': '{done} من {total} خطوات',
   'setup.progressLabel': 'تقدّم الإعداد',
   'setup.actions.finish': 'إنهاء الإعداد',
@@ -121,21 +121,23 @@ async function renderPage(opts: {
 }
 
 describe('setup page', () => {
-  it('sets page header and document title and renders all 4 steps indexed 1..4', async () => {
-    const { html, usePageHeader, useHead } = await renderPage({ progress: makeProgress(['done', 'skipped', null, null]) })
+  it('sets page header and document title and renders all 6 steps indexed 1..6', async () => {
+    const { html, usePageHeader, useHead } = await renderPage({ progress: makeProgress(['done', 'skipped', null, null, null, null]) })
     expect((usePageHeader.mock.calls[0] as [() => string])[0]()).toBe('إعداد ليوان')
     expect((useHead.mock.calls[0] as [() => { title: string }])[0]()).toEqual({ title: 'إعداد ليوان — ليوان' })
-    expect(html).toContain('2 من 4 خطوات')
+    expect(html).toContain('2 من 6 خطوات')
     expect(html).toContain('data-testid="step-stub-company" data-index="1"')
-    expect(html).toContain('data-testid="step-stub-channels" data-index="2"')
-    expect(html).toContain('data-testid="step-stub-team" data-index="3"')
-    expect(html).toContain('data-testid="step-stub-contacts" data-index="4"')
+    expect(html).toContain('data-testid="step-stub-apps" data-index="2"')
+    expect(html).toContain('data-testid="step-stub-access" data-index="3"')
+    expect(html).toContain('data-testid="step-stub-team" data-index="4"')
+    expect(html).toContain('data-testid="step-stub-channels" data-index="5"')
+    expect(html).toContain('data-testid="step-stub-contacts" data-index="6"')
     expect(html).not.toContain('setup-complete')
     expect(html).not.toContain('setup-closed')
   })
 
-  it('shows the completion alert with finish-and-go-home CTA when all 4 steps are handled while open', async () => {
-    const { html } = await renderPage({ progress: makeProgress(['done', 'skipped', 'done', 'done']) })
+  it('shows the completion alert with finish-and-go-home CTA when all 6 steps are handled while open', async () => {
+    const { html } = await renderPage({ progress: makeProgress(['done', 'skipped', 'done', 'done', 'done', 'done']) })
     expect(html).toContain('data-testid="setup-complete"')
     expect(html).toContain('اكتملت جميع خطوات الإعداد')
     expect(html).toContain('data-testid="setup-finish-home"')
@@ -143,7 +145,7 @@ describe('setup page', () => {
   })
 
   it('shows the closed state with a Today link and disables step mutations while closed', async () => {
-    const { html } = await renderPage({ progress: makeProgress(['done', null, null, null], '2026-11-20T10:00:00Z') })
+    const { html } = await renderPage({ progress: makeProgress(['done', null, null, null, null, null], '2026-11-20T10:00:00Z') })
     expect(html).toContain('data-testid="setup-closed"')
     expect(html).toContain('data-testid="setup-closed-home"')
     expect(html).toMatch(/href="\/"[^>]*>الانتقال إلى يومي/)
@@ -199,7 +201,7 @@ describe('setup page', () => {
         return Vue.h('li', { 'data-testid': `step-stub-${props.stepKey}` })
       },
     })
-    const progress = Vue.ref(makeProgress(['done', 'done', 'done', 'done']))
+    const progress = Vue.ref(makeProgress(['done', 'done', 'done', 'done', 'done', 'done']))
     const comp = loadShared(file, {
       messages,
       stubs: { ...DEFAULT_STUBS, UButton: CapturingButton, SharedPageContainer, SharedPageHeader, SharedPageState, SharedEmptyState, SharedProgress },

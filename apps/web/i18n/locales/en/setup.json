@@ -1,7 +1,7 @@
 {
   "setup": {
     "title": "LiwanOS setup",
-    "description": "Four short steps to get your company ready. Open the right page, then mark the step done or skip it.",
+    "description": "Six short steps to get your company ready. Open the right page, then mark the step done or skip it.",
     "progress": "{done} of {total} step | {done} of {total} steps",
     "progressLabel": "Setup progress",
     "reopenEntry": "Initial setup wizard",
@@ -16,6 +16,16 @@
         "purpose": "Your company name, logo and address appear on invoices and messages.",
         "action": "Open company details"
       },
+      "apps": {
+        "title": "Apps",
+        "purpose": "Review the apps in your plan and pin the ones your team needs to the sidebar.",
+        "action": "Open apps"
+      },
+      "access": {
+        "title": "Access",
+        "purpose": "Choose each user's role so everyone sees only what concerns them.",
+        "action": "Open access"
+      },
       "channels": {
         "title": "Contact channels",
         "purpose": "Connect a WhatsApp number or another channel so customers can reach your team.",
@@ -24,7 +34,7 @@
       },
       "team": {
         "title": "Team",
-        "purpose": "Add your colleagues and choose what each of them can do.",
+        "purpose": "Add your colleagues to LiwanOS so they can start working with you.",
         "action": "Open users"
       },
       "contacts": {
@@ -34,7 +44,7 @@
       }
     },
     "notes": {
-      "feature": "This app is not included in your plan. You can skip the step.",
+      "feature": "Out of plan: this app is not included in your plan. You can skip the step.",
       "permission": "You do not have permission to open this page. You can skip the step.",
       "permissionHolder": "{holder} completes this step. You can skip it."
     },

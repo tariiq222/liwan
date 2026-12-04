@@ -45,8 +45,8 @@ class TestSetupStep(TransactionCase):
         model = self.env['liwan.setup.step'].with_user(user).with_company(company)
         return model, model._liwan_progress()
 
-    def test_four_generic_steps_and_two_outcomes(self):
-        self.assertEqual(SETUP_STEP_KEYS, ('company', 'channels', 'team', 'contacts'))
+    def test_six_generic_steps_and_two_outcomes(self):
+        self.assertEqual(SETUP_STEP_KEYS, ('company', 'apps', 'access', 'team', 'channels', 'contacts'))
         self.assertEqual(SETUP_OUTCOMES, ('done', 'skipped'))
         fields = self.env['liwan.setup.step']._fields
         self.assertEqual([key for key, _label in fields['step_key'].selection], list(SETUP_STEP_KEYS))
