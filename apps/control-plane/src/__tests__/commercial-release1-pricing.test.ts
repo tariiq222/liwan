@@ -21,7 +21,7 @@ import { routesB } from '../commercial/routes-b.js'
 export const RELEASE1 = {
   base_monthly: 0,
   crm_monthly: 9900,
-  inbox_monthly: 25000,
+  inbox_monthly: 14900,
   people_monthly: 11900,
   finance_monthly: 17900,
   projects_monthly: 11900,

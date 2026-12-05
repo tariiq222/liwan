@@ -52,7 +52,7 @@ Verified on `main` @ `6e355dce` unless stated. These are the gaps this design mu
 
 | Subject | Current state | Consequence |
 | --- | --- | --- |
-| App pricing | Seeded per month: CRM 99, Customer messages 250, HR and payroll 119, Finance 179, Projects 119 SAR; annual is ten months. Saudi integrations are in the free base; Appointments is installed and locked | The five sold applications carry seed prices; the vendor console owns later changes |
+| App pricing | Seeded per month: CRM 99, Customer messages 149, HR and payroll 119, Finance 179, Projects 119 SAR; annual is ten months. Saudi integrations are in the free base; Appointments is installed and locked | The five sold applications carry seed prices; the vendor console owns later changes |
 | App completeness | Bundle `People (HR)` selects only `hr.enabled`; the other six HR keys are never granted | Buying "HR complete" today would not grant payroll |
 | Internal caps | `projects.max_projects` is a plan limit; two PMO bundles differ only by it (`20` vs `null`) | Contradicts §2.2 |
 | Users / storage | Stored as plan `platform_limits`; enforced by `require_within_limit`; **not priced** | The engine bills base + bundle + branch only (`computeQuote`) |
