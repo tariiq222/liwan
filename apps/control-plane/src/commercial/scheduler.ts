@@ -36,6 +36,7 @@ import { loadSharedRuntimeConfig } from '../shared/runtime-config.js'
 import { collectUsage, FRESH_MS, type UsageObserveRunner } from './usage-collector.js'
 import { logText } from '../log-text.js'
 import { beat, HEARTBEAT_INTERVAL_MS } from '../service-health.js'
+import type { ReleaseAdmission } from '../shared/release-admission.js'
 
 type Env = Record<string, string | undefined>
 export type CommercialSchedulerOptions = {
@@ -51,6 +52,7 @@ export type CommercialSchedulerOptions = {
   tenantDeletionEffects?: DeletionEffects
   /** Worker shutdown: stops the background usage run before its next target, and starts no further job or mail in a tick. */
   signal?: AbortSignal
+  admission?: ReleaseAdmission
   log?: (message: string, err?: unknown) => void
 }
 
@@ -104,8 +106,9 @@ export function createCommercialScheduler(o: CommercialSchedulerOptions) {
    * a tick and between its jobs, so a tick that runs long (many mails, retries across tenants) is never mistaken for a stopped scheduler;
    * `final` forces it when the failed job names changed, so the end of a tick is not hidden by the throttle. A worker that is stopping no longer vouches for itself. */
   let reportedFailed = ''
+  const isStopping = () => o.signal?.aborted || o.admission?.check() === false
   const pulse = async (final = false) => {
-    if (o.signal?.aborted) return
+    if (isStopping()) return
     const failed_jobs = failedJobs()
     const changed = final && failed_jobs.join() !== reportedFailed
     if (!changed && lastBeat !== undefined && clock() - lastBeat < HEARTBEAT_INTERVAL_MS) return
@@ -113,10 +116,11 @@ export function createCommercialScheduler(o: CommercialSchedulerOptions) {
     reportedFailed = failed_jobs.join()
     await beat(pool, 'commercial_scheduler', { startedAt, log, detail: { ticks, last_billing_at: lastBilling === undefined ? null : new Date(lastBilling).toISOString(), failed_jobs } })
   }
-  // After the worker shutdown signal no new job starts, so a stop waits for the job in flight only.
+  // After the worker shutdown signal or release fence, no new job starts; a stop waits for the job in flight only.
   const job = async (name: string, fn: () => Promise<unknown>) => {
-    if (o.signal?.aborted) return
+    if (isStopping()) return
     await pulse()
+    if (isStopping()) return
     const counts = jobCounts[name] ??= { runs: 0, failures: 0 }
     counts.runs++
     try { await fn() } catch (e) { counts.failures++; try { log(`${name} failed`, e) } catch { /* never throw */ } }
@@ -126,6 +130,7 @@ export function createCommercialScheduler(o: CommercialSchedulerOptions) {
     /** Resolves when the background usage run in flight (if any) has ended. */
     async usageIdle(): Promise<void> { await usageRun },
     async tick(): Promise<void> {
+      if (isStopping()) return
       ticks++
       jobCounts = {}
       await job('paid-fulfillment-recovery', () => recoverPaidFulfillment(pool, new Date(clock())))
@@ -185,7 +190,7 @@ export function createCommercialScheduler(o: CommercialSchedulerOptions) {
       })
       const now = clock()
       // Usage collection talks to Odoo, so it runs in the background (single flight) and never holds a tick.
-      if (o.usageRunner && !usageRun && now >= nextUsage && !o.signal?.aborted) {
+      if (o.usageRunner && !usageRun && now >= nextUsage && !isStopping()) {
         nextUsage = now + usageMs
         const runner = o.usageRunner
         usageRun = collectUsage(pool, { runner, signal: o.signal, budget_ms: usageBudgetMs(usageMs), busy: sharedRuntimeBusy(pool, config, log) }).then(r => {
