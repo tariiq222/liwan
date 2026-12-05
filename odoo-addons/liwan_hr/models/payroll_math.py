@@ -40,6 +40,11 @@ class GosiRate(NamedTuple):
     wage_max: Decimal
 
 
+def effective_registration_date(registration_date, day):
+    """The recorded registration applies only on or after its effective date."""
+    return registration_date if registration_date and registration_date <= day else None
+
+
 def nationality_class(country_code, registration_date):
     """The GOSI class of an employee: Saudis split on their GOSI registration date."""
     if not country_code:
@@ -87,15 +92,30 @@ def reported_gosi_wage(base, rates, ratio):
     return money(0)
 
 
-def paid_days(month_start, month_end, contract_start, contract_end, departure_date, divisor):
-    """Paid days of one pay month: a whole month is always the divisor, a part month counts calendar days."""
-    start = max(month_start, contract_start)
-    end = min(day for day in (month_end, contract_end, departure_date) if day)
-    if end < start:
-        return 0
-    if start == month_start and end == month_end:
+def covered_periods(first_day, last_day, contracts):
+    """Union of inclusive contract dates in the pay window, with gaps left out."""
+    clipped = sorted((max(first_day, start), min(last_day, end or last_day)) for start, end in contracts)
+    periods = []
+    for start, end in clipped:
+        if start > end:
+            continue
+        if periods and (start - periods[-1][1]).days <= 1:
+            start_before, end_before = periods[-1]
+            periods[-1] = (start_before, max(end_before, end))
+        else:
+            periods.append((start, end))
+    return periods
+
+
+def calendar_days(periods):
+    return sum((end - start).days + 1 for start, end in periods)
+
+
+def paid_days(month_start, month_end, covered_days, divisor):
+    """A whole month is always the divisor; a part month counts covered days, capped by the divisor."""
+    if covered_days == (month_end - month_start).days + 1:
         return divisor
-    return min((end - start).days + 1, divisor)
+    return min(covered_days, divisor)
 
 
 def overlap_days(leave_from, leave_to, window_start, window_end, half_day=False):
@@ -111,6 +131,20 @@ def overlap_days(leave_from, leave_to, window_start, window_end, half_day=False)
 
 def day_amount(monthly, days, divisor):
     return money(monthly / divisor * days)
+
+
+def regular_deductions(monthly_wage, regular_pay, covered_days, pay_days, unpaid_days, absence_days, divisor):
+    """Return positive unpaid-leave and absence deductions with leave applied first."""
+    if unpaid_days >= covered_days:
+        return regular_pay, money(0)
+    unpaid = min(regular_pay, day_amount(monthly_wage, min(unpaid_days, pay_days), divisor))
+    total_days = unpaid_days + absence_days
+    # Full calendar coverage cancels rounded earnings. Otherwise keep the configured per-day rate
+    # and round the total once, assigning any cent difference to the second deduction.
+    total = regular_pay if total_days >= covered_days else min(
+        regular_pay, day_amount(monthly_wage, min(total_days, pay_days), divisor),
+    )
+    return unpaid, total - unpaid
 
 
 def service_years(start, end):

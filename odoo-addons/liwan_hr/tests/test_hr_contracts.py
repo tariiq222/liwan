@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from psycopg2 import IntegrityError
 
+from odoo import fields
 from odoo.exceptions import AccessError
 from odoo.tests import new_test_user, tagged
 from odoo.tools import mute_logger
@@ -127,7 +128,9 @@ class TestHrContracts(LiwanHrCase):
         # The GOSI class payroll computes is read from that same nationality.
         compensation = self.env['liwan.hr.compensation'].new({'gosi_registration_date': '2020-01-01'})
         self.assertEqual(
-            self.env['liwan.hr.payroll.calculator']._liwan_gosi_class(self.hr_emp, compensation),
+            self.env['liwan.hr.payroll.calculator']._liwan_gosi_class(
+                self.hr_emp.current_version_id, compensation, fields.Date.today(),
+            ),
             'saudi_before_2024',
         )
         created = self.api('POST', '/api/v1/hr/employees', {'name': 'With Nationality', 'nationality_id': saudi.id})

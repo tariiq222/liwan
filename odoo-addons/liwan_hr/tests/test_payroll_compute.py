@@ -22,19 +22,19 @@ class TestPayrollCompute(PayrollCase):
         cls.structure = cls.env.ref('liwan_hr.structure_saudi')
         cls.unpaid = cls.env.ref('hr_holidays.leave_type_unpaid')
 
-    def _payslip(self, employee, inputs=None, structure=None):
+    def _payslip(self, employee, inputs=None, structure=None, period=NOVEMBER):
         slip_model = self.env['hr.payslip'].with_user(self.manager)
         payslip = slip_model.create({
             'employee_id': employee.id,
-            'date_from': NOVEMBER[0],
-            'date_to': NOVEMBER[1],
+            'date_from': period[0],
+            'date_to': period[1],
             'company_id': employee.company_id.id,
             'struct_id': (structure or self.structure).id,
         })
-        payslip.contract_id = payslip._liwan_period_version()
+        payslip.contract_id, _ = payslip._liwan_period_contract()
         payslip.write({'input_line_ids': [
             (0, 0, {**line, 'amount': (inputs or {}).get(line['code'], 0)})
-            for line in payslip.get_inputs(payslip.contract_id, *NOVEMBER)
+            for line in payslip.get_inputs(payslip.contract_id, *period)
         ]})
         payslip.compute_sheet()
         return payslip
@@ -83,6 +83,28 @@ class TestPayrollCompute(PayrollCase):
         self.assertEqual(lines['GOSI_EE_ANN'], -506.25)
         self.assertEqual(lines['GOSI_EE_SANED'], -42.19)
         self.assertEqual(lines['NET'], 4251.56)
+
+    def test_full_unpaid_month_cancels_regular_pay_for_every_month_length(self):
+        employee = self.make_employee('Fully Unpaid', country='EG')
+        self.set_compensation(employee, 4800)
+        for period in (
+            (date(2027, 2, 1), date(2027, 2, 28)),
+            (date(2028, 2, 1), date(2028, 2, 29)),
+            NOVEMBER,
+            (date(2026, 12, 1), date(2026, 12, 31)),
+        ):
+            with self.subTest(days=period[1].day):
+                self._leave(employee, *period)
+                lines = self._lines(self._payslip(employee, period=period))
+                self.assertEqual((lines['BASIC'], lines['UNPAID'], lines['NET']), (4800, -4800, 0))
+
+    def test_partial_unpaid_february_keeps_the_configured_day_rate(self):
+        employee = self.make_employee('Partially Unpaid', country='EG')
+        self.set_compensation(employee, 4800)
+        start = date(2027, 2, 1)
+        self._leave(employee, start, date(2027, 2, 14))
+        lines = self._lines(self._payslip(employee, period=(start, date(2027, 2, 28))))
+        self.assertEqual((lines['UNPAID'], lines['NET']), (-2240, 2560))
 
     def test_unpaid_leave_before_contract_start_is_not_counted(self):
         employee = self.make_employee('Early Leave', start=date(2026, 11, 16))
@@ -233,22 +255,67 @@ class TestPayrollCompute(PayrollCase):
         self.assertEqual(refused.exception.field, 'employee_id')
         self.assertEqual(refused.exception.details['date'], '2026-11-30')
 
-    def test_a_mid_period_contract_change_pays_the_version_in_force_at_its_end(self):
-        """Two versions cover the month: the payslip carries the one in force on the last paid day, not the first."""
-        employee = self.make_employee('Renewed', start=date(2024, 1, 1))
+    def _renewal(self, first_end, *, iban=None):
+        employee = self.make_employee('Renewed', country='EG', start=NOVEMBER[0])
         old = employee.version_id
-        old.write({'contract_date_end': date(2026, 11, 14)})
+        old.contract_date_end = first_end
         renewal = self.env['hr.version'].create({
             'employee_id': employee.id, 'date_version': date(2026, 11, 15),
-            'contract_date_start': date(2026, 11, 15),
-            'country_id': self.env.ref('base.sa').id,
+            'contract_date_start': date(2026, 11, 15), 'country_id': old.country_id.id,
         })
-        self.set_compensation(employee, 9000, gosi_registration_date=date(2020, 1, 1))
+        self.set_compensation(employee, 9000, iban=iban)
+        return employee, old, renewal
+
+    def test_a_mid_period_renewal_pays_both_contracts_once(self):
+        employee, old, renewal = self._renewal(date(2026, 11, 14))
+        employee.create_version({'date_version': date(2026, 11, 8)})
+        self.assertEqual(len(employee.version_ids.filtered(
+            lambda version: version.contract_date_start == old.contract_date_start,
+        )), 2)
         payslip = self._payslip(employee)
         self.assertEqual(payslip.contract_id, renewal)
-        self.assertEqual(payslip.liwan_paid_days, 16)
-        # The renewal governs the tail (16 days of the 30-capped divisor): 9000 * 16 / 30, not a whole month.
-        self.assertEqual(self._lines(payslip)['BASIC'], 4800.00)
+        self.assertEqual(payslip.liwan_paid_days, 30)
+        self.assertEqual(payslip.line_ids.filtered(lambda line: line.code == 'BASIC').mapped('total'), [9000])
+
+    def test_renewal_gap_is_neither_paid_nor_deducted_for_leave(self):
+        employee, _, renewal = self._renewal(date(2026, 11, 13))
+        self._leave(employee, date(2026, 11, 12), date(2026, 11, 16))
+        payslip = self._payslip(employee)
+        self.assertEqual(payslip.contract_id, renewal)
+        self.assertEqual(payslip.liwan_paid_days, 29)
+        lines = self._lines(payslip)
+        self.assertEqual(lines['BASIC'], 8700)
+        self.assertEqual(lines['UNPAID'], -1200)
+        self.assertEqual(lines['NET'], 7500)
+
+    def test_coverage_change_blocks_approval_and_recompute_refreshes_the_tail(self):
+        employee, first, renewal = self._renewal(date(2026, 11, 14), iban='SA0380000000608010167519')
+        run = self.env['hr.payslip.run']._liwan_create_month(NOVEMBER[0])
+        run._liwan_compute()
+        slip = run.slip_ids
+        self.assertEqual(slip.contract_id, renewal)
+        # Correcting the earlier contract must block approval even when the tail has not changed.
+        first.contract_date_end = date(2026, 11, 13)
+        with self.assertRaises(LiwanHrRule) as refused:
+            run._liwan_approve()
+        self.assertEqual((refused.exception.status, refused.exception.code), (422, 'run_stale'))
+        first.contract_date_end = date(2026, 11, 14)
+        renewal.contract_date_end = date(2026, 11, 28)
+        tail = self.env['hr.version'].create({
+            'employee_id': employee.id, 'date_version': NOVEMBER[1],
+            'contract_date_start': NOVEMBER[1], 'country_id': renewal.country_id.id,
+        })
+        # The full period still has a tail; the earlier gap alone drops one day of pay.
+        with self.assertRaises(LiwanHrRule) as refused:
+            run._liwan_approve()
+        self.assertEqual((refused.exception.status, refused.exception.code), (422, 'run_stale'))
+        run._liwan_compute()
+        self.assertEqual(run.slip_ids, slip)
+        self.assertEqual(slip.contract_id, tail)
+        self.assertEqual(slip.liwan_paid_days, 29)
+        self.assertEqual(self._lines(slip)['BASIC'], 8700)
+        run._liwan_approve()
+        self.assertEqual(run.liwan_state, 'approved')
 
     def test_a_version_covering_the_period_is_the_one_the_payslip_carries(self):
         employee = self.make_employee('In Force', start=date(2024, 1, 1))
@@ -269,23 +336,6 @@ class TestPayrollCompute(PayrollCase):
         # 15 of the 30-capped divisor: 9000 * 15 / 30. The old last-paid-day rule refused the whole run instead.
         self.assertEqual(self._lines(payslip)['BASIC'], 4500.00)
 
-    def test_a_contract_ending_mid_month_yields_to_the_version_after_it(self):
-        """With a renewal recorded for the rest of the month, the later start governs the tail.
-
-        Only the version the payslip carries is asserted: how it is prorated across two versions of one month is
-        the calculator's own behavior and an open product question, not something this selection decides.
-        """
-        employee = self.make_employee('Ends Then Renewed', start=date(2024, 1, 1))
-        employee.version_id.write({'contract_date_end': date(2026, 11, 10)})
-        renewal = self.env['hr.version'].create({
-            'employee_id': employee.id, 'date_version': date(2026, 11, 11),
-            'contract_date_start': date(2026, 11, 11),
-            'country_id': self.env.ref('base.sa').id,
-        })
-        self.set_compensation(employee, 9000, gosi_registration_date=date(2020, 1, 1))
-        payslip = self._payslip(employee)
-        self.assertEqual(payslip.contract_id, renewal)
-
     def test_a_contract_ending_before_the_month_is_still_refused(self):
         """A contract that ended before the period overlaps no paid day: no version, no silent zero."""
         employee = self.make_employee('Ended In October', start=date(2024, 1, 1))
@@ -295,8 +345,8 @@ class TestPayrollCompute(PayrollCase):
             self._payslip(employee)
         self.assertEqual(refused.exception.code, 'contract_missing')
 
-    def test_the_period_version_reads_the_employees_own_versions_only(self):
-        """The selection searches this employee's versions, never the computed ``date_end``.
+    def test_the_period_version_reads_only_the_employees_versions_in_the_payslip_company(self):
+        """The selection searches this employee and company, never the computed ``date_end``.
 
         Stock derives ``hr.version.date_end`` from the employee's whole version history, and its search handler
         loads the versions of every company in ``env.companies``: a domain on it made one payroll run load the
@@ -315,11 +365,10 @@ class TestPayrollCompute(PayrollCase):
             return real_search(recordset, domain, *args, **kwargs)
 
         with patch.object(type(Version), '_search', recording):
-            payslip._liwan_period_version()
+            payslip._liwan_period_contract()
         self.assertEqual(len(domains), 1, domains)
         named = repr(domains[0])
-        self.assertIn('employee_id', named)
+        self.assertIn(repr(('employee_id', '=', employee.id)), named)
+        self.assertIn(repr(('company_id', '=', payslip.company_id.id)), named)
         self.assertIn('contract_date_start', named)
-        # A domain on the computed date_end (or on company_id) is the directory-wide read this guard removed.
-        self.assertNotIn('date_end', named)
-        self.assertNotIn('company_id', named)
+        self.assertNotIn("'date_end'", named)

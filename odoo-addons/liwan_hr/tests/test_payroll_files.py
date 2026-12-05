@@ -171,6 +171,33 @@ class TestPayrollFiles(PayrollCase):
         self.assertEqual(len(rows), 3)
         self.assertEqual(rows['Zero Net'][-1], '0.00')
 
+    def test_fully_unpaid_february_is_omitted_from_bank_but_balanced_in_wps(self):
+        employee = self.make_employee('Unpaid February', country='EG')
+        self.set_compensation(employee, 4800, iban=IBAN_TWO)
+        leave = self.env['hr.leave'].create({
+            'employee_id': employee.id,
+            'holiday_status_id': self.env.ref('hr_holidays.leave_type_unpaid').id,
+            'request_date_from': date(2027, 2, 1), 'request_date_to': date(2027, 2, 28),
+        })
+        leave.action_approve()
+        self.assertEqual(leave.state, 'validate')
+        self._login(self.officer)
+        res = self.api('POST', RUNS, json={'month': '2027-02'})
+        self.assertEqual(res.status_code, 201, res.text)
+        run = f"{RUNS}/{res.json()['id']}"
+        self.assertEqual(self.api('POST', f'{run}/compute').status_code, 200)
+        self._login(self.approver)
+        res = self.api('POST', f'{run}/approve')
+        self.assertEqual(res.status_code, 200, res.text)
+        self._login(self.officer)
+        bank = self.api('POST', f'{run}/bank-file', json={'profile_id': self.generic.id})
+        self.assertEqual(bank.status_code, 200, bank.text)
+        self.assertNotIn(employee.name, [row[1] for row in self._rows(bank)[1:]])
+        wps = self.api('POST', f'{run}/wps-file', json={'profile_id': self.wps.id})
+        self.assertEqual(wps.status_code, 200, wps.text)
+        row = next(row for row in self._rows(wps)[1:] if row[0] == employee.name)
+        self.assertEqual(row[3:], ['4800.00', '0.00', '0.00', '4800.00', '0.00'])
+
     def test_profile_delimiter_and_bom(self):
         profile = self.env['liwan.hr.payroll.bank.profile'].create({
             'name': 'Semicolon', 'kind': 'bank', 'delimiter': ';', 'encoding': 'utf-8-sig',

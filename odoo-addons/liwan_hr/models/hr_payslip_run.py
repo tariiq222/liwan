@@ -231,8 +231,8 @@ class HrPayslipRun(models.Model):
             'struct_id': structure.id,
             'payslip_run_id': self.id,
         })
-        payslip.contract_id = payslip._liwan_period_version()
-        payslip._liwan_snapshot_paid_days()
+        settings = self.env['liwan.hr.payroll.settings']._liwan_for_company(self.company_id)
+        payslip._liwan_refresh_contract(settings.day_divisor)
         payslip.input_line_ids = [
             (0, 0, {**line, 'amount': INPUT_AMOUNT.get(line['code'], 0)})
             for line in payslip.get_inputs(payslip.contract_id, self.date_start, self.date_end)
@@ -277,17 +277,27 @@ class HrPayslipRun(models.Model):
     def _liwan_stale_employees(self):
         """Ids of the employees whose payslip no longer matches what payroll would compute today.
 
-        An employee is stale when they became due or stopped being due since the last compute, or when a line of their
-        payslip differs from the figure the engine would be fed now (a changed compensation, settlement or contract).
+        An employee is stale when they became due or stopped being due, or when the contract,
+        paid days, GOSI class or calculated lines no longer match the computed payslip.
         """
         stale = set(self._liwan_compensated_employees().ids) ^ set(self.slip_ids.employee_id.ids)
         calculator = self.env['liwan.hr.payroll.calculator']
         for slip in self.slip_ids:
+            if slip.employee_id.id in stale:
+                continue
+            version, periods = slip._liwan_period_contract()
+            if version != slip.contract_id:
+                stale.add(slip.employee_id.id)
+                continue
+            values = calculator._liwan_payslip_values(slip, version, periods)
             lines = {line.code: money(Decimal(str(line.total))) for line in slip.line_ids}
-            values = calculator._liwan_payslip_values(slip)
-            if any(
-                lines.get(code, money(0)) != money(Decimal(str(sign * values[key])))
-                for code, (key, sign) in RULE_VALUE_KEYS.items()
+            if (
+                slip.liwan_paid_days != values['paid_days']
+                or slip.liwan_gosi_class != values['gosi_class']
+                or any(
+                    lines.get(code, money(0)) != money(Decimal(str(sign * values[key])))
+                    for code, (key, sign) in RULE_VALUE_KEYS.items()
+                )
             ):
                 stale.add(slip.employee_id.id)
         return sorted(stale)
