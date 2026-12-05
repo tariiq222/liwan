@@ -171,7 +171,8 @@ def types_of(objects, name):
 
 
 def asterisk_matches(pattern, extension):
-    """A minimal matcher for the subset of Asterisk patterns this package writes: ``X``, ``.`` and a character set."""
+    """A minimal matcher for the subset of Asterisk patterns this package writes: ``X``, ``Z``, ``N``, ``.`` and a
+    character set."""
     body = pattern.removeprefix('_')
     pieces, index = [], 0
     while index < len(body):
@@ -180,6 +181,10 @@ def asterisk_matches(pattern, extension):
             pieces.append('.+')
         elif char == 'X':
             pieces.append('[0-9]')
+        elif char == 'Z':
+            pieces.append('[1-9]')
+        elif char == 'N':
+            pieces.append('[2-9]')
         elif char == '[':
             end = body.index(']', index)
             pieces.append(body[index:end + 1])
@@ -188,6 +193,35 @@ def asterisk_matches(pattern, extension):
             pieces.append(re.escape(char))
         index += 1
     return re.fullmatch(''.join(pieces), extension) is not None
+
+
+def pattern_rank(pattern):
+    """Asterisk's order among matching patterns: position by position, the one whose character there admits fewer
+    digits wins, and `.` (anything, one or more) admits the most. A plain extension ranks first."""
+    if not pattern.startswith('_'):
+        return ()
+    sizes, body, index = [], pattern[1:], 0
+    while index < len(body):
+        char = body[index]
+        if char == '[':
+            end = body.index(']', index)
+            sizes.append(len(body[index + 1:end]))
+            index = end
+        else:
+            sizes.append({'X': 10, 'Z': 9, 'N': 8, '.': 100}.get(char, 1))
+        index += 1
+    return tuple(sizes)
+
+
+def outbound_route(extensions, number):
+    """The first application [outbound] runs for ``number``: the matching pattern Asterisk ranks first."""
+    block = extensions.split('\n[outbound]\n', 1)[1].split('\n[dial-outbound]\n', 1)[0]
+    entries = re.findall(r'^exten => ([^,]+),1,(.*)$', block, re.MULTILINE)
+    matching = [(pattern, action) for pattern, action in entries
+                if (pattern == number if not pattern.startswith('_') else asterisk_matches(pattern, number))]
+    if not matching:
+        return None
+    return min(matching, key=lambda entry: pattern_rank(entry[0]))[1]
 
 
 class ComposeLoader(yaml.SafeLoader):
@@ -698,10 +732,10 @@ class AsteriskShape(unittest.TestCase):
         self.assertIn('Playback(${UNAVAILABLE_SOUND})', extensions)
         self.assertNotIn('_10[123]', extensions)
         self.assertIn(
-            'GotoIf($["${DEVICE_STATE(PJSIP/${EXTEN})}"!="INVALID"]?internal,${EXTEN},1:check-length)',
+            'GotoIf($["${DEVICE_STATE(PJSIP/${EXTEN})}"!="INVALID"]?internal,${EXTEN},1:outbound,${EXTEN},1)',
             extensions,
         )
-        self.assertIn('Dial(PJSIP/${DIAL_NUMBER}@trunk,60${RECORDING_ANNOUNCE_OPTION})', extensions)
+        self.assertIn('Dial(PJSIP/${DIAL_NUMBER}@trunk,60,${limit}${RECORDING_ANNOUNCE_OPTION})', extensions)
 
     def test_the_recording_policy_is_one_row_read_and_the_announcement_reaches_the_party_that_answers(self):
         """The policy is the company's one row in pbx-db, read once per call. REALTIME_HASH() is one
@@ -729,7 +763,7 @@ class AsteriskShape(unittest.TestCase):
         # ClearHash before the read: a repeat on the same channel must not answer from the previous row's keys.
         self.assertLess(block.index('ClearHash(RECORDING_CONFIG)'), block.index('REALTIME_HASH('))
         announced = block.index('HASH(RECORDING_CONFIG,announce)')
-        option = block.index('Set(RECORDING_ANNOUNCE_OPTION=,A(${RECORDING_ANNOUNCE_SOUND}))')
+        option = block.index('Set(RECORDING_ANNOUNCE_OPTION=A(${RECORDING_ANNOUNCE_SOUND}))')
         monitor = block.index('MixMonitor(${RECORDINGS_DIR}/${CHANNEL(linkedid)}.wav,b)')
         # The announcement option comes from the announce field, and the recorder still starts before `Dial`.
         self.assertLess(announced, option)
@@ -748,27 +782,24 @@ class AsteriskShape(unittest.TestCase):
         self.assertEqual(3, len(dials), dials)
         for line in dials:
             with self.subTest(line=line):
-                self.assertRegex(line, r',\d+\$\{RECORDING_ANNOUNCE_OPTION\}\)$')
+                # The option rides in Dial's options argument, after the timeout's comma, never as a fourth argument.
+                self.assertRegex(line, r',\d+,(\$\{limit\})?\$\{RECORDING_ANNOUNCE_OPTION\}\)$')
                 self.assertNotIn('A(', line)
 
-    def test_from_extension_never_routes_short_offline_extensions_to_outbound_and_uses_fail_closed_guards(self):
-        """An offline/unregistered short extension (2-6 digits, e.g. 102 or 911) must play line-unavailable and never
-        fall through to the external SIP trunk. All filter/length guards in from-extension use fail-closed polarity."""
+    def test_from_extension_sends_every_non_extension_number_to_the_outbound_allowlist_behind_fail_closed_guards(self):
+        """A number that is no extension goes to [outbound], whose allowlist alone decides whether it reaches the trunk;
+        a short offline extension is refused there. The digit guards keep their fail-closed polarity."""
         with tempfile.TemporaryDirectory() as directory:
             extensions = (self.rendered(directory) / 'asterisk/extensions.conf').read_text()
         block = extensions.split('\n[from-extension]\n', 1)[1].split('\n[internal]\n', 1)[0]
         self.assertIn('exten => _X.,1,GotoIf($["${FILTER(0-9,${EXTEN})}"="${EXTEN}"]?allow:reject)', block)
         self.assertIn(
-            'same => n(allow),GotoIf($["${DEVICE_STATE(PJSIP/${EXTEN})}"!="INVALID"]?internal,${EXTEN},1:check-length)',
+            'same => n(allow),GotoIf($["${DEVICE_STATE(PJSIP/${EXTEN})}"!="INVALID"]?internal,${EXTEN},1:outbound,${EXTEN},1)',
             block,
         )
-        self.assertIn('same => n(check-length),GotoIf($[${LEN(${EXTEN})}>=7]?outbound,${EXTEN},1:unavailable)', block)
-        self.assertIn('same => n(unavailable),Gosub(line-unavailable,s,1)', block)
-        self.assertIn('exten => _+X.,1,GotoIf($["${FILTER(0-9,${EXTEN:1})}"="${EXTEN:1}"]?allow:reject)', block)
-        self.assertIn('same => n(allow),GotoIf($[${LEN(${EXTEN})}>=8]?outbound,${EXTEN},1:reject)', block)
-        # Never unconditionally fall through to outbound from `_X.` or `_+X.`.
-        self.assertNotIn('Goto(outbound,${EXTEN},1)', block)
-        # No `0-9+` character class or fail-open `!=` filter guard anywhere in the rendered dialplan.
+        self.assertIn('exten => _+X.,1,GotoIf($["${FILTER(0-9,${EXTEN:1})}"="${EXTEN:1}"]?outbound,${EXTEN},1:reject)', block)
+        # The length rule is gone: the allowlist replaced it, so no digit count alone opens the trunk.
+        self.assertNotIn('LEN(${EXTEN})', block)
         self.assertNotIn('FILTER(0-9+,', extensions)
         self.assertNotRegex(extensions, r'FILTER\([^)]*\)"!="')
 
@@ -779,38 +810,30 @@ class AsteriskShape(unittest.TestCase):
         self.assertIn('exten => _X.,1,GotoIf($["${FILTER(0-9,${EXTEN})}"="${EXTEN}"]?allow:reject)', internal)
         self.assertIn('same => n(allow),NoOp(Internal call from ${CALLERID(num)} to ${EXTEN})', internal)
         self.assertLess(internal.index('FILTER(0-9,${EXTEN})'),
-                        internal.index('Dial(PJSIP/${EXTEN},30${RECORDING_ANNOUNCE_OPTION})'))
+                        internal.index('Dial(PJSIP/${EXTEN},30,${RECORDING_ANNOUNCE_OPTION})'))
         self.assertIn('Set(__TRANSFER_CONTEXT=from-extension)', internal)
-        dial_outbound = extensions.split('\n[dial-outbound]\n', 1)[1].split('\n[from-trunk]\n', 1)[0]
+        dial_outbound = extensions.split('\n[dial-outbound]\n', 1)[1].split('\n[outbound-limits]\n', 1)[0]
         self.assertIn('Set(__TRANSFER_CONTEXT=from-extension)', dial_outbound)
         self.assertLess(dial_outbound.index('__TRANSFER_CONTEXT=from-extension'),
-                        dial_outbound.index('Dial(PJSIP/${DIAL_NUMBER}@trunk,60${RECORDING_ANNOUNCE_OPTION})'))
+                        dial_outbound.index('Dial(PJSIP/${DIAL_NUMBER}@trunk,60,${limit}${RECORDING_ANNOUNCE_OPTION})'))
         inbound = extensions.split('\n[inbound-call]\n', 1)[1].split('\n[record-call]\n', 1)[0]
         self.assertIn('Set(__TRANSFER_CONTEXT=from-extension)', inbound)
         self.assertLess(inbound.index('__TRANSFER_CONTEXT=from-extension'),
-                        inbound.index('Dial(PJSIP/101,30${RECORDING_ANNOUNCE_OPTION})'))
+                        inbound.index('Dial(PJSIP/101,30,${RECORDING_ANNOUNCE_OPTION})'))
 
-    def test_the_outbound_number_is_filtered_and_a_value_that_changes_is_refused_before_any_dial(self):
-        """`_X.` and `_+X.` match `&`, `/`, or extra `+` after the first character. `_X.` accepts digits only (7+);
-        `_+X.` accepts a single leading `+` followed by digits only (7+ digits, LEN >= 8). Every guard is fail-closed
-        so expression parse errors land in `reject` instead of reaching `Dial`."""
+    def test_the_dialling_context_checks_the_digits_and_the_e164_length_again_before_any_dial(self):
+        """[outbound] patterns ending in `.` match any character, so [dial-outbound] repeats the fail-closed digit guard
+        (one optional leading `+`) and bounds the length at 15 digits after `+` or 17 with `00` before `Dial`."""
         with tempfile.TemporaryDirectory() as directory:
             extensions = (self.rendered(directory) / 'asterisk/extensions.conf').read_text()
-        block = extensions.split('[outbound]', 1)[1].split('[dial-outbound]', 1)[0]
-        self.assertNotIn('FILTER(0-9+,', block)
-        self.assertIn('exten => _X.,1,GotoIf($["${FILTER(0-9,${EXTEN})}"="${EXTEN}"]?allow:reject)', block)
-        self.assertIn('same => n(allow),GotoIf($[${LEN(${EXTEN})}>=7]?dial:reject)', block)
-        self.assertIn('exten => _+X.,1,GotoIf($["${FILTER(0-9,${EXTEN:1})}"="${EXTEN:1}"]?allow:reject)', block)
-        self.assertIn('same => n(allow),GotoIf($[${LEN(${EXTEN})}>=8]?dial:reject)', block)
-        self.assertIn('Hangup()', block)
-        guard = block.index('FILTER(0-9,${EXTEN})')
-        # Every Goto that reaches the dialling context comes after the guard, so no Dial runs on an unfiltered value.
-        self.assertGreater(block.index('Goto(dial-outbound,s,1)'), guard)
-        for pattern in ('_X.,', '_+X.,'):
-            with self.subTest(pattern=pattern):
-                first = next(line for line in block.splitlines() if line.startswith(f'exten => {pattern}'))
-                self.assertIn('GotoIf(', first)
-                self.assertIn('?allow:reject)', first)
+        block = extensions.split('\n[dial-outbound]\n', 1)[1].split('\n[outbound-limits]\n', 1)[0]
+        guard = block.index('GotoIf($["${FILTER(0-9,${digits})}"="${digits}"]?allow:reject)')
+        length = block.index('${LEN(${digits})}<=15 | ("${EXTEN:0:2}"="00" & ${LEN(${digits})}<=17)]?checked:long)')
+        dial = block.index('Dial(PJSIP/${DIAL_NUMBER}@trunk')
+        self.assertLess(guard, length)
+        self.assertLess(length, dial)
+        self.assertIn('same => n(reject),Return()', block)
+        self.assertIn('same => n(long),Gosub(outbound-refused,${EXTEN},1(destination))', block)
 
     def test_every_reference_names_a_section_of_the_type_it_needs(self):
         """A name that exists as another type is not a reference: `aors=aor101` with `[aor101]` is only caught here."""
@@ -1166,7 +1189,10 @@ class Templates(unittest.TestCase):
     def test_the_toggles_are_derived_from_the_line_and_the_devices(self):
         self.assertEqual(
             {'LIWAN_TELEPHONY_PUBLIC_SIP': False, 'LIWAN_TELEPHONY_TRUNK_IP_AUTH': False,
-             'LIWAN_TELEPHONY_TRUNK_CREDENTIALS': True, 'LIWAN_TELEPHONY_TURN_PUBLISHED': True}, render.toggles_of(FIXED))
+             'LIWAN_TELEPHONY_TRUNK_CREDENTIALS': True, 'LIWAN_TELEPHONY_TURN_PUBLISHED': True,
+             'LIWAN_TELEPHONY_INTERNATIONAL_CALLS': False}, render.toggles_of(FIXED))
+        self.assertEqual(True, render.toggles_of({**FIXED, 'LIWAN_TELEPHONY_INTERNATIONAL_CALLS': 'true'})[
+            'LIWAN_TELEPHONY_INTERNATIONAL_CALLS'])
         self.assertEqual(True, render.toggles_of({**FIXED, 'LIWAN_TELEPHONY_MODE_B_DEVICES': 'true'})['LIWAN_TELEPHONY_PUBLIC_SIP'])
         self.assertEqual(True, render.toggles_of({**FIXED, 'LIWAN_TELEPHONY_TRUNK_AUTH': 'ip'})['LIWAN_TELEPHONY_TRUNK_IP_AUTH'])
 
@@ -1184,6 +1210,120 @@ class Templates(unittest.TestCase):
         self.assertIn('integrity="sha512-', page)
         for field in ('ws-url', 'extension', 'password', 'number', 'register', 'call', 'hangup', 'state'):
             self.assertIn(f'id="{field}"', page)
+
+
+class OutboundPolicy(unittest.TestCase):
+    """Design 11.3: the outbound allowlist, the premium blocks, the international switch and the toll-fraud ceilings.
+    The routing below was also checked by `dialplan show` and Local-channel calls on the pinned Asterisk 22 image."""
+
+    SAUDI = ('0501234567', '0112345678', '0172345678', '8001234567', '920012345', '966501234567', '966112345678',
+             '00966501234567', '00966112345678', '+966501234567', '+966112345678')
+    EMERGENCY = ('911', '112', '997', '998', '999')
+    PREMIUM = ('7001234', '925012345', '00881234567', '+8821234567', '+979123456', '+870123456789', '+878123456',
+               '00883123456', '+888123456', '+991123456')
+    UNKNOWN = ('102', '4123456', '1234567', '0152345678', '9665012', '+9661234', '0096612', '940')
+    INTERNATIONAL = ('0012025551234', '+12025551234', '+447911123456', '0097150123456')
+
+    def extensions(self, **overrides):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / 'package'
+            code, _stdout, stderr = run('--env', write_env(directory, {**FIXED, **overrides}), '--out', out)
+            self.assertEqual(0, code, stderr)
+            return (out / 'asterisk/extensions.conf').read_text()
+
+    def assert_routes(self, extensions, numbers, action):
+        for number in numbers:
+            with self.subTest(number=number):
+                self.assertEqual(action, outbound_route(extensions, number))
+
+    def test_saudi_and_emergency_numbers_go_out_and_everything_else_is_refused_by_default(self):
+        extensions = self.extensions()
+        self.assert_routes(extensions, self.SAUDI, 'Gosub(dial-outbound,${EXTEN},1(limited))')
+        self.assert_routes(extensions, self.EMERGENCY, 'Gosub(dial-outbound,${EXTEN},1(emergency))')
+        self.assert_routes(extensions, self.PREMIUM, 'Gosub(outbound-refused,${EXTEN},1(premium))')
+        self.assert_routes(extensions, self.UNKNOWN + self.INTERNATIONAL,
+                           'Gosub(outbound-refused,${EXTEN},1(destination))')
+
+    def test_international_numbers_open_only_on_an_exact_true_and_premium_stays_refused(self):
+        for value in ('false', ''):
+            with self.subTest(value=value):
+                extensions = self.extensions(LIWAN_TELEPHONY_INTERNATIONAL_CALLS=value)
+                self.assertNotIn('_00ZXXXXXX.', extensions)
+                self.assertNotIn('_+ZXXXXXX.', extensions)
+        extensions = self.extensions(LIWAN_TELEPHONY_INTERNATIONAL_CALLS='true')
+        self.assert_routes(extensions, self.INTERNATIONAL, 'Gosub(dial-outbound,${EXTEN},1(limited))')
+        self.assert_routes(extensions, self.SAUDI, 'Gosub(dial-outbound,${EXTEN},1(limited))')
+        self.assert_routes(extensions, self.PREMIUM, 'Gosub(outbound-refused,${EXTEN},1(premium))')
+        # A 966 number of the wrong shape is not a foreign number: it stays refused with international on.
+        self.assert_routes(extensions, ('9665012', '+9661234', '0096612'),
+                           'Gosub(outbound-refused,${EXTEN},1(destination))')
+
+    def test_an_international_value_other_than_true_or_false_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = write_env(directory, {**FIXED, 'LIWAN_TELEPHONY_INTERNATIONAL_CALLS': 'yes'})
+            code, _stdout, stderr = run('--env', env, '--out', Path(directory) / 'package')
+        self.assertEqual(1, code)
+        self.assertIn('LIWAN_TELEPHONY_INTERNATIONAL_CALLS must be exactly true or false', stderr)
+
+    def test_every_outbound_pattern_is_exact_digits_or_ends_in_a_refusal_or_a_rechecked_dial(self):
+        """A pattern ending in `.` matches any character, so it may only refuse, or reach [dial-outbound], which checks
+        the digits again before `Dial`."""
+        extensions = self.extensions(LIWAN_TELEPHONY_INTERNATIONAL_CALLS='true')
+        block = extensions.split('\n[outbound]\n', 1)[1].split('\n[dial-outbound]\n', 1)[0]
+        for pattern, action in re.findall(r'^exten => ([^,]+),1,(.*)$', block, re.MULTILINE):
+            with self.subTest(pattern=pattern):
+                self.assertRegex(action, r'^Gosub\((dial-outbound|outbound-refused),\$\{EXTEN\},1\((limited|emergency|'
+                                         r'premium|destination)\)\)$')
+                if not pattern.endswith('.'):
+                    self.assertRegex(pattern, r'^_?\+?[0-9X\[\]]+$')
+        self.assertNotIn('Dial(', block)
+
+    def test_the_ceilings_default_when_left_out_and_reach_the_dialplan_globals(self):
+        extensions = self.extensions()
+        for line in ('OUTBOUND_MAX_CALLS=10', 'OUTBOUND_MAX_CALLS_PER_EXTENSION=2', 'OUTBOUND_MAX_CALLS_PER_MINUTE=5',
+                     'OUTBOUND_MAX_SECONDS=3600'):
+            self.assertIn(f'\n{line}\n', extensions)
+        extensions = self.extensions(LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS='30',
+                                     LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_EXTENSION='3',
+                                     LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_MINUTE='',
+                                     LIWAN_TELEPHONY_OUTBOUND_MAX_SECONDS='7200')
+        for line in ('OUTBOUND_MAX_CALLS=30', 'OUTBOUND_MAX_CALLS_PER_EXTENSION=3', 'OUTBOUND_MAX_CALLS_PER_MINUTE=5',
+                     'OUTBOUND_MAX_SECONDS=7200'):
+            self.assertIn(f'\n{line}\n', extensions)
+
+    def test_a_ceiling_out_of_range_or_above_the_line_is_refused_by_name(self):
+        cases = (
+            ({'LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS': '0'}, 'LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS must be'),
+            ({'LIWAN_TELEPHONY_OUTBOUND_MAX_SECONDS': '10'}, 'LIWAN_TELEPHONY_OUTBOUND_MAX_SECONDS must be'),
+            ({'LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_MINUTE': 'many'},
+             'LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_MINUTE must be'),
+            ({'LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS': '2', 'LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_EXTENSION': '3'},
+             'LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_EXTENSION must not exceed'),
+        )
+        for overrides, message in cases:
+            with self.subTest(overrides=overrides), tempfile.TemporaryDirectory() as directory:
+                out = Path(directory) / 'package'
+                code, _stdout, stderr = run('--env', write_env(directory, {**FIXED, **overrides}), '--out', out)
+                self.assertEqual(1, code)
+                self.assertIn(message, stderr)
+                self.assertFalse(out.exists())
+
+    def test_limited_calls_pass_every_ceiling_before_the_line_and_emergency_calls_skip_them(self):
+        extensions = self.extensions()
+        dial = extensions.split('\n[dial-outbound]\n', 1)[1].split('\n[outbound-limits]\n', 1)[0]
+        self.assertLess(dial.index('GotoIf($["${ARG1}"="emergency"]?dial)'), dial.index('Gosub(outbound-limits,s,1)'))
+        self.assertLess(dial.index('Gosub(outbound-limits,s,1)'), dial.index('Dial(PJSIP/'))
+        self.assertIn('GotoIf($["${GOSUB_RETVAL}"="ok"]?limited)', dial)
+        self.assertIn('same => n(limited),Set(LOCAL(limit)=S(${OUTBOUND_MAX_SECONDS}))', dial)
+        limits = extensions.split('\n[outbound-limits]\n', 1)[1].split('\n[outbound-refused]\n', 1)[0]
+        # Each check is written `<=` with the refusal on the else branch, so an expression error refuses the call.
+        self.assertIn('GotoIf($[${GROUP_COUNT(line@liwan-outbound-line)}<=${OUTBOUND_MAX_CALLS}]?extension:line)',
+                      limits)
+        self.assertIn('GotoIf($[${GROUP_COUNT(${caller}@liwan-outbound-extension)}<='
+                      '${OUTBOUND_MAX_CALLS_PER_EXTENSION}]?rate:busy)', limits)
+        self.assertIn('GotoIf($[${attempts}<=${OUTBOUND_MAX_CALLS_PER_MINUTE}]?ok:fast)', limits)
+        self.assertEqual(1, limits.count('Return(ok)'))
+        self.assertNotRegex(limits, r'GotoIf\(\$\[[^\]]*>')
 
 
 if __name__ == '__main__':

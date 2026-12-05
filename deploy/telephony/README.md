@@ -68,14 +68,14 @@ Asterisk runs a hybrid PJSIP configuration backed by `pbx-db` (`postgres:16`, pi
    peer that offers no G.711 is refused instead of recorded empty. Wideband `opus` on the browser legs would need an
    Asterisk image with `codec_opus`, not the pinned one.
 4. **Dynamic dialplan and SIP REFER transfers (`asterisk/extensions.conf`)**: `[from-extension]` routes any existing
-   PJSIP extension (`DEVICE_STATE(PJSIP/${EXTEN}) != INVALID`) to `[internal]` instead of a hardcoded list. Non-existent
-   or offline `< 7`-digit numbers play `line-unavailable` and hang up so they never spill onto the external trunk, while
-   `7+`-digit numbers and E.164 numbers (`_+X.`, at least 7 digits after `+`) route to `[outbound]`. `[from-extension]`,
-   `[internal]` and `[outbound]` enforce fail-closed guards (`FILTER(0-9,${EXTEN})` for `_X.` and
-   `FILTER(0-9,${EXTEN:1})` for `_+X.`, rejecting any non-digit or expression error before `Dial`). `[inbound-call]`,
+   PJSIP extension (`DEVICE_STATE(PJSIP/${EXTEN}) != INVALID`) to `[internal]` instead of a hardcoded list; every other
+   number goes to `[outbound]`, whose allowlist alone decides whether it reaches the trunk ("Outbound destination policy
+   and toll-fraud limits" below). `[from-extension]`, `[internal]` and `[dial-outbound]` enforce fail-closed guards
+   (`FILTER(0-9,${EXTEN})` for `_X.` and `FILTER(0-9,${EXTEN:1})` for `_+X.`, rejecting any non-digit or expression
+   error before `Dial`). `[inbound-call]`,
    `[internal]` and `[dial-outbound]` all set `Set(__TRANSFER_CONTEXT=from-extension)` so SIP `REFER` blind transfers
-   resolve inside `[from-extension]`. Each of them calls `[record-call]` before its `Dial` and appends
-   `RECORDING_ANNOUNCE_OPTION` to the timeout, which is how the recording policy and the announcement of
+   resolve inside `[from-extension]`, so a transferred call meets the same outbound policy. Each of them calls
+   `[record-call]` before its `Dial` and passes `RECORDING_ANNOUNCE_OPTION` in Dial's options argument, which is how the recording policy and the announcement of
    "Recording policy and retention" below reach the call.
 5. **Per-session browser credentials**: `compose.yml` forwards `PBX_DB_URL`, `PBX_PUBLIC_WS_URL`, `PBX_STUN_URL`,
    `PBX_TURN_URL`, `PBX_TURN_SECRET`, `PBX_SESSION_SECONDS`, `PBX_SESSION_OVERLAP_SECONDS`, `PBX_PJSIP_TRANSPORT`
@@ -126,8 +126,8 @@ leaves a file — steps 1–6 under "Test with Linphone" settle those.
   nothing.
 - **The announcement.** `announce` is the database's second setting, a PostgreSQL boolean whose realtime value is `t`
   or `f`. It only has an effect on a recorded call: when the policy is `always` and `announce` is `t`, `[record-call]`
-  sets `RECORDING_ANNOUNCE_OPTION` to Dial's `A(<sound>)` argument and every `Dial` in the dialplan appends it to its
-  timeout, so Asterisk plays the prompt to the party that answers, after it answers; with the policy `off` nothing is
+  sets `RECORDING_ANNOUNCE_OPTION` to Dial's `A(<sound>)` option and every `Dial` in the dialplan passes it in its
+  options argument, so Asterisk plays the prompt to the party that answers, after it answers; with the policy `off` nothing is
   played. The recording starts before `Dial` so the file exists under the call's linkedid from the moment recording
   begins and the recorder runs when the legs bridge; `MixMonitor` with `b` records bridged audio only, so ringback is not in the file,
   and a `Playback` at that point would reach the caller only. **The prompt is not shipped, and no default exists:** the
@@ -156,6 +156,40 @@ leaves a file — steps 1–6 under "Test with Linphone" settle those.
   second, unreconciled copy that nothing reads), `res_hep`, `res_hep_pjsip` and `res_hep_rtcp` (no HEP monitoring; the
   two loggers decline to load without it and log an error at every start), `chan_console.so` (a console channel driver
   opens ALSA on a host with no audio device) and `chan_unistim.so` (no Nortel/UNISTIM phone reaches this package).
+
+## Outbound destination policy and toll-fraud limits
+
+Design 11.3: a stolen extension password or browser session must not be able to run up the company's bill. The
+dialplan therefore holds an allowlist, not a length rule, and ceilings on every allowed call. Everything is in
+`asterisk/extensions.conf`, enforced by Asterisk itself, so no Odoo or agent failure can open it.
+
+- **Always allowed:** Saudi numbers in national, `966`, `00966` and `+966` form: mobile `05x` (10 digits), the
+  geographic areas `011`, `012`, `013`, `014`, `016` and `017` (10 digits), the `800` toll-free range (10 digits) and the
+  `920x` unified numbers (9 digits), per the CST national numbering plan. The number reaches the provider as dialled,
+  with `LIWAN_TELEPHONY_TRUNK_DIAL_PREFIX` in front.
+- **Emergency:** `911`, `112`, `997`, `998` and `999` always go out and are never limited or cut off.
+- **International** (`00` or `+` with another country code, at most 15 digits after it): only when the company's env
+  file sets `LIWAN_TELEPHONY_INTERNATIONAL_CALLS=true`. Absent, empty or `false`, the patterns are not in the rendered
+  dialplan at all; any other value is refused at render time.
+- **Always refused:** the Saudi `700` premium and `925x` shared-revenue ranges, the international codes most used for
+  revenue-share fraud (`870`, `878`, `881`, `882`, `883`, `888`, `979`, `991`), a `966` number of any other shape, a
+  short number that is not an extension, a 7-digit local number without its area code, and anything else not listed.
+  A refused number plays the unavailable message and logs a NOTICE naming the reason, the endpoint and the number.
+- **Ceilings on every non-emergency call** (`[outbound-limits]`, from the env file, each with a default):
+
+| Variable | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS` | 10 | 1–500 | outbound calls in progress on the line |
+| `LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_EXTENSION` | 2 | 1–20 | outbound calls in progress from one extension (never above the line's) |
+| `LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_MINUTE` | 5 | 1–60 | outbound attempts one extension may start in one clock minute, refused ones included |
+| `LIWAN_TELEPHONY_OUTBOUND_MAX_SECONDS` | 3600 | 60–28800 | longest an answered outbound call lasts before Dial's `S()` ends it |
+
+  Concurrency uses `GROUP()`/`GROUP_COUNT()` on the calling channel, so a call that ends frees its place on its own;
+  the rate is one AstDB key per endpoint. A call transferred out by an inbound caller counts under the trunk endpoint.
+  Every check fails closed: an expression error refuses the call.
+- **Where the switch lives.** The package is one company's, so its env file is that company's setting today. Design
+  11.3 puts the international switch in Odoo under `telephony.manage`; moving it there (a pbx-db row the dialplan reads,
+  like the recording policy) is not done yet.
 
 ## Ports
 
@@ -377,8 +411,9 @@ python3 -B deploy/telephony/edge/render_edge.py --snapshot <telephony-registry.j
 
 ## Not in this package yet
 
-- IVR, queues, outbound destination policy and the concurrent-call limits of 11.3. They are absent on purpose, not
-  stubbed.
+- IVR and queues. They are absent on purpose, not stubbed.
+- The Odoo setting for international calls (design 11.3): today it is `LIWAN_TELEPHONY_INTERNATIONAL_CALLS` in the
+  company's env file.
 - The shared edge route's mount and publication: `deploy/telephony/edge/render_edge.py` renders the snippet and the
   shared Caddyfile imports it, but the step that mounts the generated file into the proxy container belongs to the
   stack, not this package. The shared coturn's per-company accounting (D2) is also still open.
@@ -398,7 +433,7 @@ python3 -B deploy/telephony/edge/render_edge.py --snapshot <telephony-registry.j
 | `asterisk/sorcery.conf.template` | PJSIP realtime-first, `pjsip.conf`-second routing for `endpoint`, `auth` and `aor` |
 | `asterisk/extconfig.conf.template` | maps `ps_endpoints`, `ps_auths`, `ps_aors` and `liwan_recording_config` to `pgsql,telephony_pbx,<table>` |
 | `asterisk/res_pgsql.conf.template` | PostgreSQL connection (`[general]`) to `pbx-db:5432` (`telephony_pbx`) |
-| `asterisk/extensions.conf.template` | dynamic internal routing via `DEVICE_STATE`, outbound filter guard, SIP REFER transfer context, the recording policy read from realtime and the announcement as Dial's `A()` option, MixMonitor by `linkedid`, unavailable message |
+| `asterisk/extensions.conf.template` | dynamic internal routing via `DEVICE_STATE`, outbound destination allowlist and toll-fraud ceilings, SIP REFER transfer context, the recording policy read from realtime and the announcement as Dial's `A()` option, MixMonitor by `linkedid`, unavailable message |
 | `asterisk/{http,ari,rtp,logger}.conf.template` | `/ws` and ARI on 8088 inside, the ARI user, the RTP block, the log channel |
 | `asterisk/cel.conf.template`, `asterisk/cel_custom.conf.template` | CEL on, the lifecycle events, the CSV path and the agent's 19 columns |
 | `postgres/01-schema.sql` | `ps_aors`, `ps_auths` and `ps_endpoints` for Asterisk PJSIP realtime, and `liwan_recording_config`, the one recording-policy row seeded `off` |
