@@ -100,7 +100,7 @@ if {require!r} and {require!r} not in text:
 
 STACK_FILES = ('deploy/__init__.py', 'deploy/odoo_sizing.py', 'deploy/release/__init__.py', 'deploy/release/common.py',
                'deploy/release/pools.py', 'deploy/stack/__init__.py', 'deploy/stack/render.py', 'deploy/stack/compose.yml',
-               'deploy/stack/odoo.conf.template')
+               'deploy/stack/odoo.conf.template', 'deploy/stack/Caddyfile')
 
 
 def write_smoke(checkout):
@@ -350,6 +350,9 @@ class FakeRunner:
             source = self.last_env['LIWAN_MAINTENANCE_DIR'] if binding == 'correct' else str(case.root / 'wrong')
             volumes = [] if binding == 'missing' else [dict(source=source, target='/srv/liwan-maintenance',
                                                             type='bind', read_only=binding != 'writable')]
+            project = Path(argv[argv.index('--project-directory') + 1])
+            volumes.append(dict(source=str(project / 'stack/Caddyfile'), target='/etc/caddy/Caddyfile',
+                                type='bind', read_only=True))
             return 0, json.dumps({'services': {'proxy': {'volumes': volumes}}})
         if argv[0] == 'curl':
             if self.edge_probe:
@@ -1356,6 +1359,19 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.result(), 'rolled back maintenance_binding_invalid')
         self.assertFalse([event for event in self.runner.up_events if event[0] == 'opening'])
 
+    def test_open_refuses_to_start_a_proxy_whose_tenant_gate_is_missing_or_late(self):
+        def delay_gate(checkout):
+            path = checkout / 'deploy/stack/Caddyfile'
+            text = path.read_text()
+            path.write_text(text.replace('\t\timport maintenance_gate\n', '', 1).replace(
+                '\t\timport guarded_site\n', '\t\timport guarded_site\n\t\timport maintenance_gate\n', 1))
+
+        self.candidate_stack = delay_gate
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back maintenance_gate_missing')
+        self.assertFalse([event for event in self.runner.up_events if event[0] == 'opening'])
+        self.assertEqual(self.served(), OLD)
+
     def test_open_rejects_an_unmarked_503_from_the_candidate_listener(self):
         self.maintenance_headers = False
         self.assertEqual(self.main(), release.EXIT_FAILED)
@@ -1793,6 +1809,76 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(self.main(), release.EXIT_OK)
                 self.assertEqual(self.served(), NEW)
                 self.assertFalse((self.state / 'run.json').exists())
+
+    def opened_without_listener(self):
+        self.interrupted('opened')
+        self.pool.marker.unlink()
+        self.runner.reachable.update(dict.fromkeys(self.runner.reachable, NEW))
+        self.runner.reachable.pop('proxy', None)
+
+    def test_resumed_opened_with_no_marker_restarts_only_proxy_and_verifies_ingress(self):
+        self.opened_without_listener()
+        statuses = []
+        self.runner.edge_probe = lambda: statuses.append(self.runner.tenant_request())
+        original = self.runner.answer
+
+        def check_start(argv, stdin):
+            if argv[:2] == ['systemctl', 'start']:
+                self.assertEqual(statuses, [0, 200])
+            return original(argv, stdin)
+
+        self.runner.answer = check_start
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(statuses, [0, 200])
+        self.assertEqual([event[:3] for event in self.runner.up_events], [('opened', ['proxy'], {'proxy'})])
+        self.assertEqual(self.served(), NEW)
+        self.assertTrue(self.worker_running)
+        self.assertFalse(self.renames())
+
+    def test_resumed_opened_with_unready_ingress_keeps_both_fences(self):
+        self.opened_without_listener()
+        self.runner.reachable.pop('guard')  # a started proxy still cannot reach the application
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), f'incomplete {NEW} candidate_ingress_not_ready')
+        self.assertEqual(self.phase_record()['phase'], 'opened')
+        self.assertEqual(self.served(), OLD)
+        self.assertTrue(self.pool.marker.exists())
+        self.assertFalse(self.permit.exists() or self.worker_running or self.renames())
+        self.assertNotIn(['systemctl', 'start', release.SHARED_WORKER_UNIT], self.runner.calls)
+
+    def test_resumed_cleanup_restores_revoked_permit_only_after_ingress_recovers(self):
+        self.serve(NEW)
+        self.interrupted('cleanup')
+        self.reboot_worker()
+        self.runner.reachable.pop('guard')
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), f'incomplete {NEW} candidate_ingress_not_ready')
+        self.assertEqual(self.phase_record()['phase'], 'cleanup')
+        self.assertTrue(self.pool.marker.exists())
+        self.assertFalse(self.permit.exists() or self.worker_running)
+        self.assertNotIn(['systemctl', 'start', release.SHARED_WORKER_UNIT], self.runner.calls)
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertFalse(self.pool.marker.exists() or self.renames())
+        self.assertEqual(self.runner.tenant_request(), 200)
+        self.assertTrue(self.worker_running)
+
+    def assert_unsupported_journal_halts(self, phase, *argv):
+        self.interrupted(phase)
+        run = self.phase_record()
+        run['snapshots']['tenant_one'] = True
+        release.write_json(self.state / 'run.json', run)
+        self.assertEqual(self.main(*argv), release.EXIT_HALTED)
+        self.assertEqual(self.result(), 'halted run_journal_unsupported')
+        self.assertEqual(release.read_json(self.state / 'halted.json')['reason'], 'run_journal_unsupported')
+        self.assertEqual(self.alert_events(), ['deploy_failed'])
+        self.assertEqual(self.phase_record(), run)
+        self.assertFalse(self.commands('psql') or self.commands('up') or self.compose_stops())
+
+    def test_resume_halts_before_using_legacy_snapshot_records(self):
+        self.assert_unsupported_journal_halts('upgrading')
+
+    def test_rollback_halts_before_using_legacy_snapshot_records(self):
+        self.assert_unsupported_journal_halts('snapshotted', 'rollback', '--environment', 'staging')
 
     def test_rerun_after_a_crash_during_upgrade_start_or_rollback_rolls_back(self):
         for phase in ('upgrading', 'starting', 'rolling_back'):

@@ -249,7 +249,20 @@ class Releaser:
                 sync_path(self.state)
             except OSError as error:
                 raise FencePersistenceError(path) from error
-        return read_json(path)
+        run = read_json(path)
+        if run is not None:
+            snapshots = run.get('snapshots', {})
+            if not isinstance(snapshots, dict) or not all(
+                isinstance(copy, dict) and type(copy.get('oid')) is int and copy['oid'] > 0
+                and (database == CONTROL_DB or (type(copy.get('filestoreInode')) is int and copy['filestoreInode'] > 0))
+                for database, copy in snapshots.items()
+            ):
+                reason = 'run_journal_unsupported'
+                halted = read_json(self.file('halted.json')) or {}
+                if (halted.get('reason'), halted.get('commit')) != (reason, run['commit']):
+                    self.halt(run, run['phase'], reason, 'deploy_failed')
+                raise ReleaseError(reason, EXIT_HALTED, f'{path} lacks snapshot identities; operator recovery required')
+        return run
 
     def set_phase(self, run: dict, phase: str) -> None:
         updated = {**run, 'phase': phase, 'updatedAt': now()}
@@ -345,6 +358,7 @@ class Releaser:
         # first deploy, whose run skips the backup, the stop and the snapshots.
         pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
         self.require_current_symlink()
+        unfinished = self.read_run()
         halted = read_json(self.file('halted.json'))
         if halted is not None:
             self.log('halted: fix the cause, then run "rollback" to finish and clear it')
@@ -357,7 +371,6 @@ class Releaser:
         self.source = Source(tag, self.state, credential, github_token, self.run_command, self.log,
                              self.child_env)
         self.source.login()
-        unfinished = self.read_run()
         if unfinished is not None:
             return self.resume(unfinished)
         served = read_json(self.file('served.json'))
@@ -519,11 +532,10 @@ class Releaser:
                         checkout = self.checkout(run['commit'])
                         self.stop_proxy(self.compose(checkout))
                         self.start_private(checkout, run)
-                if name == initial and name in POST_OPEN_PHASES and self.pool.marker.exists():
-                    self.start_private(self.checkout(run['commit']), run)
-                    self.open(run)
-                    if name != 'opened':  # prepare_commit already calls reopen
-                        self.leave_maintenance()
+                if name == initial and name in POST_OPEN_PHASES:
+                    self.verify_opened(run)
+                    if name == 'cleanup':  # a previous ingress failure may have revoked the committed permit
+                        self.permit_worker(run['commit'], 'committed')
                 step(run)
                 if name == 'verified':
                     # Record intent while the old release still serves. A crash here can still prepare or cancel.
@@ -1301,18 +1313,27 @@ class Releaser:
         except CommandFailed:
             raise ReleaseError('health_check_failed') from None
 
-    def require_maintenance_mount(self, command: list[str]) -> None:
+    def require_maintenance_gate(self, command: list[str]) -> None:
         # Compose's model contains secrets. Capture it without logging stdout, including on failure.
         code, output = self.run_command(command + ['config', '--format', 'json'], check=False)
         try:
             volumes = json.loads(output)['services'][PROXY_SERVICE]['volumes'] if code == 0 else []
             matches = [mount for mount in volumes if mount.get('target') == MAINTENANCE_MOUNT]
-            if (len(matches) == 1 and matches[0].get('type') == 'bind' and matches[0].get('read_only') is True
+            if not (len(matches) == 1 and matches[0].get('type') == 'bind' and matches[0].get('read_only') is True
                     and matches[0].get('source') == str(self.pool.maintenance) and self.pool.marker.is_file()):
-                return
-        except (ValueError, KeyError, TypeError, AttributeError):
-            self.log('proxy maintenance binding could not be read from the Compose model')
-        raise ReleaseError('maintenance_binding_invalid')
+                raise ReleaseError('maintenance_binding_invalid')
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            raise ReleaseError('maintenance_binding_invalid') from error
+        caddy = [mount for mount in volumes if mount.get('target') == '/etc/caddy/Caddyfile']
+        if len(caddy) != 1 or caddy[0].get('type') != 'bind' or caddy[0].get('read_only') is not True:
+            raise ReleaseError('maintenance_gate_missing')
+        try:
+            text = Path(caddy[0]['source']).read_text(encoding='utf-8')
+        except (KeyError, TypeError, OSError, ValueError) as error:
+            raise ReleaseError('maintenance_gate_missing') from error
+        # Require the gate first in the tenant site's ordered route, before even an imported forwarder.
+        if not re.search(r'(?m)^\{\$DOMAIN\}\s*\{\s*route\s*\{\s*import[ \t]+maintenance_gate[ \t]*$', text):
+            raise ReleaseError('maintenance_gate_missing')
 
     def ingress_probe_args(self) -> list[str]:
         """Probe the published Docker listener directly, never DNS or an outer edge; keep Host and TLS SNI intact."""
@@ -1342,7 +1363,7 @@ class Releaser:
                 '--output', '/dev/null', '--connect-to', f'{host}:{source_port}:{target}:{port}',
                 f'{site.scheme}://{host}:{source_port}/favicon.ico']
 
-    def probe_ingress(self, *, maintenance: bool) -> None:
+    def probe_ingress(self, *, maintenance: bool, retry: bool = True) -> None:
         args = self.ingress_probe_args()
         deadline = time.monotonic() + EDGE_PROBE_SECONDS
         while (remaining := deadline - time.monotonic()) > 0:
@@ -1359,18 +1380,41 @@ class Releaser:
                         and headers.get('content-type') == 'text/plain; charset=utf-8'):
                     return
                 break  # an HTTP answer from the wrong route is not a startup delay
+            if not retry:
+                break
             time.sleep(max(0, min(0.25, deadline - time.monotonic())))
         raise ReleaseError('maintenance_probe_failed' if maintenance else 'previous_ingress_not_ready')
 
     def open(self, run: dict) -> None:
         """Start only the candidate listener and prove its hard gate before recording `opened`."""
         command = self.compose(self.checkout(run['commit']))
-        self.require_maintenance_mount(command)
+        self.require_maintenance_gate(command)
         try:
             self.run_command(command + [*UP, '--no-deps', PROXY_SERVICE])
         except CommandFailed:
             raise ReleaseError('health_check_failed') from None
         self.probe_ingress(maintenance=True)
+
+    def verify_opened(self, run: dict) -> None:
+        """On resume, prove live ingress before granting a permit or reporting completion."""
+        checkout = self.checkout(run['commit'])
+        try:
+            if self.pool.marker.exists():
+                self.start_private(checkout, run)
+                self.open(run)
+                self.reopen(run)
+            try:
+                self.probe_ingress(maintenance=False, retry=False)
+            except ReleaseError:
+                self.run_command(self.compose(checkout) + [*UP, '--no-deps', PROXY_SERVICE])
+                self.probe_ingress(maintenance=False)
+        except (ReleaseError, CommandFailed, OSError, ValueError) as error:
+            self.enter_maintenance()
+            self.fence_worker()
+            self.stop_worker()
+            if isinstance(error, FencePersistenceError):
+                raise
+            raise ReleaseError('candidate_ingress_not_ready') from error
 
     def reopen(self, run: dict) -> None:
         """The phase is written before the marker goes, so a crash here never rolls back customers' new writes."""
@@ -1798,7 +1842,7 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
     except ReleaseError as error:
         if error.detail:
             log(error.detail)
-        kind = 'nothing to do' if error.exit_code == EXIT_OK else 'refused' if error.exit_code == EXIT_REFUSED else 'failed'
+        kind = {EXIT_OK: 'nothing to do', EXIT_REFUSED: 'refused', EXIT_HALTED: 'halted'}.get(error.exit_code, 'failed')
         log(f'RESULT: {kind} {error.reason}')
         return error.exit_code
     except Exception as error:  # last resort: state stays resumable, the job still gets a RESULT line
