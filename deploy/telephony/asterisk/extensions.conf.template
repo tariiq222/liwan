@@ -1,8 +1,8 @@
 ; Rendered by deploy/telephony/render.py from the company's env file. Dynamic internal extension routing (PJSIP
 ; realtime plus static 103), the trunk in both directions, SIP REFER blind transfer context, MixMonitor named by the
 ; channel's linkedid under the company's recording policy read from pbx-db, the recording announcement Dial plays to
-; the party that answers, and a spoken "not available" when the line is busy, unreachable or inside a move window
-; (design 4.2, 4.3, 12.2). No IVR or queues yet: they are absent on purpose, not stubbed (README, "Not in this
+; the party that answers, the outbound destination policy and toll-fraud ceilings (design 11.3), and a spoken "not
+; available" when the line is busy, unreachable or inside a move window (design 4.2, 4.3, 12.2). No IVR or queues yet: they are absent on purpose, not stubbed (README, "Not in this
 ; package yet").
 
 [general]
@@ -24,22 +24,23 @@ UNAVAILABLE_SOUND={{UNAVAILABLE_SOUND}}
 RECORDING_ANNOUNCE_SOUND={{RECORDING_ANNOUNCE_SOUND}}
 TRUNK_CALLER_ID={{TRUNK_CALLER_ID}}
 TRUNK_DIAL_PREFIX={{TRUNK_DIAL_PREFIX}}
+; Toll-fraud ceilings of design 11.3, from the company's env file (render.py fills the documented defaults): outbound
+; calls in progress on the line and on one extension, outbound attempts one extension may start in one clock minute,
+; and the longest a trunk leg may last before its absolute timeout ends it.
+OUTBOUND_MAX_CALLS={{OUTBOUND_MAX_CALLS}}
+OUTBOUND_MAX_CALLS_PER_EXTENSION={{OUTBOUND_MAX_CALLS_PER_EXTENSION}}
+OUTBOUND_MAX_CALLS_PER_MINUTE={{OUTBOUND_MAX_CALLS_PER_MINUTE}}
+OUTBOUND_MAX_SECONDS={{OUTBOUND_MAX_SECONDS}}
 
 [from-extension]
-; Digits-only guard (fail-closed: any non-digit or expression parse error lands in reject).
-; Any existing PJSIP extension (realtime in pbx-db or static in pjsip.conf) routes to internal.
-; Short digit strings (< 7 digits) never leave the PBX to the external trunk: an offline or
-; unregistered internal extension hears the unavailable prompt instead of dialling the PSTN.
-; Longer digit strings (7+ digits) that are not a local endpoint route to outbound, and E.164
-; numbers (`_+X.`, at least 7 digits after `+`) route to outbound.
+; Digits-only guard (fail-closed: any non-digit or expression parse error lands in reject). Any existing PJSIP extension
+; (realtime in pbx-db or static in pjsip.conf) routes to internal; every other number goes to [outbound], whose
+; allowlist alone decides whether it may reach the trunk. A number the allowlist does not name, a short offline
+; extension among them, hears the unavailable prompt there and never reaches the PSTN.
 exten => _X.,1,GotoIf($["${FILTER(0-9,${EXTEN})}"="${EXTEN}"]?allow:reject)
- same => n(allow),GotoIf($["${DEVICE_STATE(PJSIP/${EXTEN})}"!="INVALID"]?internal,${EXTEN},1:check-length)
- same => n(check-length),GotoIf($[${LEN(${EXTEN})}>=7]?outbound,${EXTEN},1:unavailable)
- same => n(unavailable),Gosub(line-unavailable,s,1)
- same => n,Hangup()
+ same => n(allow),GotoIf($["${DEVICE_STATE(PJSIP/${EXTEN})}"!="INVALID"]?internal,${EXTEN},1:outbound,${EXTEN},1)
  same => n(reject),Hangup()
-exten => _+X.,1,GotoIf($["${FILTER(0-9,${EXTEN:1})}"="${EXTEN:1}"]?allow:reject)
- same => n(allow),GotoIf($[${LEN(${EXTEN})}>=8]?outbound,${EXTEN},1:reject)
+exten => _+X.,1,GotoIf($["${FILTER(0-9,${EXTEN:1})}"="${EXTEN:1}"]?outbound,${EXTEN},1:reject)
  same => n(reject),Hangup()
 
 [internal]
@@ -52,41 +53,194 @@ exten => _X.,1,GotoIf($["${FILTER(0-9,${EXTEN})}"="${EXTEN}"]?allow:reject)
  same => n,Gosub(line-unavailable,s,1)
  same => n,Hangup()
  same => n(dial),Gosub(record-call,s,1)
- same => n,Dial(PJSIP/${EXTEN},30${RECORDING_ANNOUNCE_OPTION})
+ same => n,Dial(PJSIP/${EXTEN},30,${RECORDING_ANNOUNCE_OPTION})
  same => n,GotoIf($["${DIALSTATUS}"="ANSWER"]?done)
  same => n,Gosub(line-unavailable,s,1)
  same => n(done),Hangup()
  same => n(reject),Hangup()
 
+; The outbound destination policy of design 11.3: an allowlist, so a stolen extension password or session can reach
+; only what the company chose. Only digits after one optional leading `+` reach this context ([from-extension] checks
+; them), and a pattern ending in `.` (any character) only refuses or reaches [dial-outbound], which checks the digits
+; again before it dials.
+; - Saudi numbers are always allowed, in national, international (`966`, `00966`, `+966`) form: mobile 05x, the
+;   geographic areas 011, 012, 013, 014, 016 and 017, the 800 toll-free range and the 920x unified numbers (CST national numbering plan).
+; - The emergency numbers 911, 112, 997, 998 and 999 are always allowed and never limited.
+; - International numbers (`00` or `+` with another country code) exist in this dialplan only when the company's env
+;   file sets LIWAN_TELEPHONY_INTERNATIONAL_CALLS=true; otherwise render.py leaves the block out and nothing matches.
+; - Premium and shared-revenue ranges are refused whatever the setting: the Saudi 700 premium range, the 925x
+;   shared-revenue numbers, and the international networks and premium codes most used for revenue-share fraud
+;   (870 Inmarsat, 878, the 881-883 global networks, 888, 979 international premium rate and the 991 trial code).
+; - Anything else, a 966 number of an unknown shape and a short number that is no extension included, is refused.
+; A refused number plays the unavailable message and is logged with the extension that tried it.
 [outbound]
-; The dialled number, with the provider's prefix when it wants one; the plus of an E.164 number is kept as dialled.
-; `_X.` and `_+X.` match any character after the first, so `&` or `/` reaches this context and `Dial` would read it as
-; another destination (a second number, or another endpoint that then receives the trunk's digest). `_X.` must be
-; digits only (at least 7 digits) and `_+X.` must be a single leading `+` followed by digits only (at least 7 digits
-; after `+`). Every guard is fail-closed so any unexpected character or expression parse error lands in `reject`.
-exten => _X.,1,GotoIf($["${FILTER(0-9,${EXTEN})}"="${EXTEN}"]?allow:reject)
- same => n(allow),GotoIf($[${LEN(${EXTEN})}>=7]?dial:reject)
- same => n(dial),Set(DIAL_NUMBER=${TRUNK_DIAL_PREFIX}${EXTEN})
- same => n,Goto(dial-outbound,s,1)
- same => n(reject),Hangup()
-exten => _+X.,1,GotoIf($["${FILTER(0-9,${EXTEN:1})}"="${EXTEN:1}"]?allow:reject)
- same => n(allow),GotoIf($[${LEN(${EXTEN})}>=8]?dial:reject)
- same => n(dial),Set(DIAL_NUMBER=${TRUNK_DIAL_PREFIX}${EXTEN})
- same => n,Goto(dial-outbound,s,1)
- same => n(reject),Hangup()
-
-[dial-outbound]
-exten => s,1,NoOp(Outbound call to ${DIAL_NUMBER})
- same => n,Set(__TRANSFER_CONTEXT=from-extension)
- same => n,GotoIf($["${LINE_STATE}"="available"]?dial)
- same => n,Gosub(line-unavailable,s,1)
+exten => _05XXXXXXXX,1,Gosub(dial-outbound,${EXTEN},1(limited))
  same => n,Hangup()
- same => n(dial),Set(CALLERID(num)=${TRUNK_CALLER_ID})
+exten => _01[123467]XXXXXXX,1,Gosub(dial-outbound,${EXTEN},1(limited))
+ same => n,Hangup()
+exten => _800XXXXXXX,1,Gosub(dial-outbound,${EXTEN},1(limited))
+ same => n,Hangup()
+exten => _920XXXXXX,1,Gosub(dial-outbound,${EXTEN},1(limited))
+ same => n,Hangup()
+exten => _9665XXXXXXXX,1,Gosub(dial-outbound,${EXTEN},1(limited))
+ same => n,Hangup()
+exten => _9661[123467]XXXXXXX,1,Gosub(dial-outbound,${EXTEN},1(limited))
+ same => n,Hangup()
+exten => _009665XXXXXXXX,1,Gosub(dial-outbound,${EXTEN},1(limited))
+ same => n,Hangup()
+exten => _009661[123467]XXXXXXX,1,Gosub(dial-outbound,${EXTEN},1(limited))
+ same => n,Hangup()
+exten => _+9665XXXXXXXX,1,Gosub(dial-outbound,${EXTEN},1(limited))
+ same => n,Hangup()
+exten => _+9661[123467]XXXXXXX,1,Gosub(dial-outbound,${EXTEN},1(limited))
+ same => n,Hangup()
+exten => 911,1,Gosub(dial-outbound,${EXTEN},1(emergency))
+ same => n,Hangup()
+exten => 112,1,Gosub(dial-outbound,${EXTEN},1(emergency))
+ same => n,Hangup()
+exten => 997,1,Gosub(dial-outbound,${EXTEN},1(emergency))
+ same => n,Hangup()
+exten => 998,1,Gosub(dial-outbound,${EXTEN},1(emergency))
+ same => n,Hangup()
+exten => 999,1,Gosub(dial-outbound,${EXTEN},1(emergency))
+ same => n,Hangup()
+; @if LIWAN_TELEPHONY_INTERNATIONAL_CALLS
+; E.164 allows at most 15 digits after the country prefix; [dial-outbound] enforces the upper bound.
+exten => _00ZXXXXXX.,1,Gosub(dial-outbound,${EXTEN},1(limited))
+ same => n,Hangup()
+exten => _+ZXXXXXX.,1,Gosub(dial-outbound,${EXTEN},1(limited))
+ same => n,Hangup()
+; @endif
+exten => _700.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _925.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _966.,1,Gosub(outbound-refused,${EXTEN},1(destination))
+ same => n,Hangup()
+exten => _00966.,1,Gosub(outbound-refused,${EXTEN},1(destination))
+ same => n,Hangup()
+exten => _+966.,1,Gosub(outbound-refused,${EXTEN},1(destination))
+ same => n,Hangup()
+exten => _00870.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _+870.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _00878.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _+878.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _00881.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _+881.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _00882.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _+882.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _00883.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _+883.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _00888.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _+888.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _00979.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _+979.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _00991.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _+991.,1,Gosub(outbound-refused,${EXTEN},1(premium))
+ same => n,Hangup()
+exten => _X.,1,Gosub(outbound-refused,${EXTEN},1(destination))
+ same => n,Hangup()
+exten => _+X.,1,Gosub(outbound-refused,${EXTEN},1(destination))
+ same => n,Hangup()
+
+; ARG1 is `limited` or `emergency`; EXTEN is the number as dialled. The digits are checked again here (fail-closed),
+; E.164's bound of 15 digits after `00` or `+` applies, and a limited call passes [outbound-limits] before the line is
+; seized. A limited call's trunk leg runs [outbound-leg] through Dial's `b()` pre-dial handler, so the leg itself takes
+; its place under the concurrency ceilings and holds its own time limit. The provider's prefix is added and the plus of an E.164 number is kept
+; as dialled.
+[dial-outbound]
+exten => _[+0-9].,1,Set(LOCAL(digits)=${IF($["${EXTEN:0:1}"="+"]?${EXTEN:1}:${EXTEN})})
+ same => n,GotoIf($["${FILTER(0-9,${digits})}"="${digits}"]?allow:reject)
+ same => n(allow),GotoIf($[${LEN(${digits})}<=15 | ("${EXTEN:0:2}"="00" & ${LEN(${digits})}<=17)]?checked:long)
+ same => n(checked),NoOp(Outbound call to ${EXTEN})
+ same => n,Set(__TRANSFER_CONTEXT=from-extension)
+ same => n,GotoIf($["${LINE_STATE}"="available"]?class)
+ same => n,Gosub(line-unavailable,s,1)
+ same => n,Return()
+ same => n(class),Set(LOCAL(limit)=)
+ same => n,GotoIf($["${ARG1}"="emergency"]?dial)
+ same => n,Gosub(outbound-limits,s,1)
+ same => n,GotoIf($["${GOSUB_RETVAL}"="ok"]?limited)
+ same => n,Gosub(outbound-refused,${EXTEN},1(${GOSUB_RETVAL}))
+ same => n,Return()
+ same => n(limited),Set(LOCAL(limit)=b(outbound-leg^s^1(${OUTBOUND_CALLER})))
+ same => n(dial),Set(DIAL_NUMBER=${TRUNK_DIAL_PREFIX}${EXTEN})
+ same => n,Set(CALLERID(num)=${TRUNK_CALLER_ID})
  same => n,Gosub(record-call,s,1)
- same => n,Dial(PJSIP/${DIAL_NUMBER}@trunk,60${RECORDING_ANNOUNCE_OPTION})
+ same => n,Dial(PJSIP/${DIAL_NUMBER}@trunk,60,${limit}${RECORDING_ANNOUNCE_OPTION})
  same => n,GotoIf($["${DIALSTATUS}"="ANSWER"]?done)
  same => n,Gosub(line-unavailable,s,1)
- same => n(done),Hangup()
+ same => n(done),Return()
+ same => n(long),Gosub(outbound-refused,${EXTEN},1(destination))
+ same => n(reject),Return()
+
+; The rate ceiling of design 11.3, checked before the line is seized. The caller is the PJSIP endpoint of the calling
+; channel (an extension, or the trunk for an inbound caller that was transferred out), letters, digits and `_` only;
+; any other channel counts under `unknown`, so it shares one ceiling instead of escaping all of them. It is left in
+; OUTBOUND_CALLER for [outbound-leg], which enforces the concurrency ceilings on the trunk leg itself. The rate is one
+; AstDB key per caller holding `<minute>-<attempts>`, read and written under a dialplan-wide LOCK() so simultaneous
+; calls cannot lose an update: a new minute starts the count again, and every attempt counts, refused ones too. The
+; check is written so that an expression error, or a lock that cannot be taken, lands on the refusal. Returns `ok`, or
+; the reason the call is refused.
+[outbound-limits]
+exten => s,1,Set(LOCAL(caller)=${FILTER(0-9A-Za-z_,${CHANNEL(endpoint)})})
+ same => n,Set(OUTBOUND_CALLER=${IF($["${caller}"=""]?unknown:${caller})})
+ same => n,GotoIf($["${LOCK(liwan-outbound)}"="1"]?locked:fast)
+ same => n(locked),Set(LOCAL(minute)=${MATH(${EPOCH}/60,int)})
+ same => n,Set(LOCAL(last)=${DB(liwan-outbound-rate/${OUTBOUND_CALLER})})
+ same => n,Set(LOCAL(attempts)=$[0${CUT(last,-,2)}+1])
+ same => n,ExecIf($["${CUT(last,-,1)}"!="${minute}"]?Set(LOCAL(attempts)=1))
+ same => n,Set(DB(liwan-outbound-rate/${OUTBOUND_CALLER})=${minute}-${attempts})
+ same => n,Set(LOCAL(unlocked)=${UNLOCK(liwan-outbound)})
+ same => n,GotoIf($[${attempts}<=${OUTBOUND_MAX_CALLS_PER_MINUTE}]?ok:fast)
+ same => n(ok),Return(ok)
+ same => n(fast),Return(rate-limit)
+
+; The concurrency ceilings of design 11.3, on a limited call's trunk leg before it is dialled (Dial's `b()` pre-dial
+; handler), with the caller as ARG1. Under the same LOCK() the leg joins the line's GROUP() and its caller's, then
+; counts both, itself included, so simultaneous calls cannot all see the same free place; a leg over either ceiling
+; leaves both groups, logs the refusal and hangs up, which Dial reports as CHANUNAVAIL without dialling it (checked on
+; the pinned image). The places are the legs' own, so an attended transfer that bridges two trunk legs and drops the
+; extension keeps both counted, and a trunk leg that is blind-transferred out keeps its place while its new leg takes
+; another. The leg's absolute timeout ends it OUTBOUND_MAX_SECONDS after this point (ringing included) wherever it is
+; bridged. Every check puts the refusal on the else branch, so an expression error refuses the leg.
+[outbound-leg]
+exten => s,1,GotoIf($["${LOCK(liwan-outbound)}"="1"]?locked:refuse)
+ same => n(locked),Set(GROUP(liwan-outbound-line)=line)
+ same => n,Set(GROUP(liwan-outbound-extension)=${ARG1})
+ same => n,GotoIf($[${GROUP_COUNT(line@liwan-outbound-line)}<=${OUTBOUND_MAX_CALLS}]?extension:full)
+ same => n(extension),GotoIf($[${GROUP_COUNT(${ARG1}@liwan-outbound-extension)}<=${OUTBOUND_MAX_CALLS_PER_EXTENSION}]?admit:full)
+ same => n(admit),Set(LOCAL(unlocked)=${UNLOCK(liwan-outbound)})
+ same => n,Set(TIMEOUT(absolute)=${OUTBOUND_MAX_SECONDS})
+ same => n,Return()
+ same => n(full),Set(GROUP(liwan-outbound-line)=)
+ same => n,Set(GROUP(liwan-outbound-extension)=)
+ same => n,Set(LOCAL(unlocked)=${UNLOCK(liwan-outbound)})
+ same => n(refuse),Log(NOTICE,Outbound call refused: concurrency-limit from ${ARG1})
+ same => n,Hangup()
+
+; A refused outbound number: logged at NOTICE with the extension that tried it and the reason (ARG1), then the caller
+; hears the unavailable message. Only digits and `+` of the number reach the log line. Reached with the number as
+; EXTEN, which [from-extension] has already checked to be digits after an optional leading `+`.
+[outbound-refused]
+exten => _[+0-9].,1,Log(NOTICE,Outbound call refused: ${ARG1} from ${CHANNEL(endpoint)} to ${FILTER(+0-9,${EXTEN})})
+ same => n,Gosub(line-unavailable,s,1)
+ same => n,Return()
 
 [from-trunk]
 ; The provider may send the Contact user it registered (`s` when the contact has no user), a DID without the plus, or
@@ -112,7 +266,7 @@ exten => s,1,NoOp(Inbound call from ${CALLERID(num)} to ${ARG1})
  same => n,Gosub(line-unavailable,s,1)
  same => n,Return()
  same => n(ring),Gosub(record-call,s,1)
- same => n,Dial(PJSIP/101,30${RECORDING_ANNOUNCE_OPTION})
+ same => n,Dial(PJSIP/101,30,${RECORDING_ANNOUNCE_OPTION})
  same => n,GotoIf($["${DIALSTATUS}"="ANSWER"]?done)
  same => n,Gosub(line-unavailable,s,1)
  same => n(done),Return()
@@ -128,7 +282,7 @@ exten => s,1,NoOp(Inbound call from ${CALLERID(num)} to ${ARG1})
 ; without the notice it may owe. ClearHash runs first, because HASH() keys live on the channel: a repeat on the same
 ; channel starts from no keys and cannot answer from a previous row's fields. `announce` is a
 ; PostgreSQL boolean, whose realtime value is `t` or `f`; when it is `t` the caller sets RECORDING_ANNOUNCE_OPTION to
-; Dial's `A()` argument, and each `Dial` in this file appends it to its timeout so Asterisk plays the file to the
+; Dial's `A()` argument, and each `Dial` in this file passes it in its options argument so Asterisk plays the file to the
 ; party that answers. A `Playback` here would run before the called party has answered, so only the caller would hear
 ; it. The option is cleared first, so a call this context does not record never carries a stale announcement. The
 ; file is named by the channel's linkedid, the call key every event is matched on (design 4.4, 4.5), read with
@@ -143,7 +297,7 @@ exten => s,1,Set(RECORDING_ANNOUNCE_OPTION=)
  same => n,GotoIf($["${HASH(RECORDING_CONFIG,policy)}"!="always"]?done)
  same => n,GotoIf($["${HASH(RECORDING_CONFIG,announce)}"="f"]?start)
  same => n,GotoIf($["${HASH(RECORDING_CONFIG,announce)}"!="t"]?done)
- same => n,Set(RECORDING_ANNOUNCE_OPTION=,A(${RECORDING_ANNOUNCE_SOUND}))
+ same => n,Set(RECORDING_ANNOUNCE_OPTION=A(${RECORDING_ANNOUNCE_SOUND}))
  same => n(start),MixMonitor(${RECORDINGS_DIR}/${CHANNEL(linkedid)}.wav,b)
  same => n(done),Return()
 

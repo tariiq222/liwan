@@ -9,7 +9,9 @@ off. Three toggles are derived here from facts the operator types (``LIWAN_TELEP
 ``LIWAN_TELEPHONY_MODE_B_DEVICES``): the public SIP port exists only for a provider that authenticates by address or
 for mode-b devices registering from outside (design 12.3), so it can never be published by omission. The RTP block is
 published in every mode and needs no toggle. The fourth, ``LIWAN_TELEPHONY_TURN_PUBLISHED``, is typed exactly ``true``
-or ``false``. Blocks do not nest, every block is closed, and every toggle a template uses is known here (``TOGGLES``).
+or ``false``. The fifth, ``LIWAN_TELEPHONY_INTERNATIONAL_CALLS``, keeps the international dial patterns in the
+dialplan only when it is exactly ``true``; absent or empty it is ``false``, so international calls are never opened by
+omission (design 11.3). The outbound ceilings (``OUTBOUND_LIMITS``) take their documented default when left out. Blocks do not nest, every block is closed, and every toggle a template uses is known here (``TOGGLES``).
 
 The Asterisk and coturn templates take strict ``{{KEY}}`` placeholders whose key is the env variable without its
 ``LIWAN_TELEPHONY_`` prefix. A placeholder the env file does not fill, an empty one, and a value that cannot be written
@@ -35,6 +37,7 @@ TOGGLES = frozenset({
     'LIWAN_TELEPHONY_TRUNK_IP_AUTH',
     'LIWAN_TELEPHONY_TRUNK_CREDENTIALS',
     'LIWAN_TELEPHONY_TURN_PUBLISHED',
+    'LIWAN_TELEPHONY_INTERNATIONAL_CALLS',
 })
 TOGGLE_PREFIX = 'LIWAN_TELEPHONY_'
 IF_LINE = re.compile(r'^\s*[#;] @if (\S+)\s*$')
@@ -82,6 +85,15 @@ STATIC_FILES = (
 # read the same env file (design 12.3, 12.8), so it is validated here and must not drift.
 CONTRACT_INPUTS = ('LIWAN_TELEPHONY_SIP_DNS_NAME',)
 MAY_BE_EMPTY = frozenset({'LIWAN_TELEPHONY_TRUNK_DIAL_PREFIX'})
+# The toll-fraud ceilings of design 11.3: (default, lowest, highest). An env file that leaves one out or empty gets the
+# default, so a package rendered before the ceilings existed is limited too and never unlimited by omission.
+OUTBOUND_LIMITS = {
+    'LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS': (10, 1, 500),
+    'LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_EXTENSION': (2, 1, 20),
+    'LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_MINUTE': (5, 1, 60),
+    'LIWAN_TELEPHONY_OUTBOUND_MAX_SECONDS': (3600, 60, 28800),
+}
+INTERNATIONAL_CALLS = 'LIWAN_TELEPHONY_INTERNATIONAL_CALLS'
 SECRETS = (
     'LIWAN_TELEPHONY_ARI_PASSWORD',
     'LIWAN_TELEPHONY_PBX_DB_PASSWORD',
@@ -133,8 +145,28 @@ def boolean(env: dict[str, str], name: str) -> bool:
     return BOOLEANS[env[name]]
 
 
+def international_calls(env: dict[str, str]) -> bool:
+    """International destinations are off unless the env file says exactly ``true`` (design 11.3): an absent or empty
+    value keeps them off, and any other value is refused rather than guessed."""
+    value = env.get(INTERNATIONAL_CALLS, '')
+    if not value:
+        return False
+    if value not in BOOLEANS:
+        raise RenderError(f'{INTERNATIONAL_CALLS} must be exactly true or false')
+    return BOOLEANS[value]
+
+
+def with_outbound_limits(env: dict[str, str]) -> dict[str, str]:
+    """The env with every outbound ceiling present: the typed value, or the default when it is absent or empty."""
+    filled = dict(env)
+    for name, (default, _low, _high) in OUTBOUND_LIMITS.items():
+        if not filled.get(name):
+            filled[name] = str(default)
+    return filled
+
+
 def toggles_of(env: dict[str, str]) -> dict[str, bool]:
-    """The template's toggles: two derived from the line and the devices, one typed, one its complement."""
+    """The template's toggles: two derived from the line and the devices, two typed, one a complement."""
     method = required(env, 'LIWAN_TELEPHONY_TRUNK_AUTH')
     if method not in AUTH_METHODS:
         raise RenderError(f'LIWAN_TELEPHONY_TRUNK_AUTH must be one of {", ".join(AUTH_METHODS)}')
@@ -144,6 +176,7 @@ def toggles_of(env: dict[str, str]) -> dict[str, bool]:
         'LIWAN_TELEPHONY_TRUNK_IP_AUTH': method == 'ip',
         'LIWAN_TELEPHONY_TRUNK_CREDENTIALS': method == 'credentials',
         'LIWAN_TELEPHONY_TURN_PUBLISHED': boolean(env, 'LIWAN_TELEPHONY_TURN_PUBLISHED'),
+        INTERNATIONAL_CALLS: international_calls(env),
     }
 
 
@@ -279,6 +312,11 @@ def validate(env: dict[str, str], toggles: dict[str, bool]) -> None:
     integer(env, 'LIWAN_TELEPHONY_TURN_USER_QUOTA', 1, 64)
     integer(env, 'LIWAN_TELEPHONY_TURN_TOTAL_QUOTA', 1, 10000)
     integer(env, 'LIWAN_TELEPHONY_TURN_MAX_BPS', 0, 1000000000)
+    for name, (_default, low, high) in OUTBOUND_LIMITS.items():
+        integer(env, name, low, high)
+    if int(env['LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_EXTENSION']) > int(env['LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS']):
+        msg = 'LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_EXTENSION must not exceed LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS'
+        raise RenderError(msg)
     session_seconds = optional_integer(env, 'LIWAN_TELEPHONY_SESSION_SECONDS', 120, 30, 120)
     overlap_seconds = optional_integer(env, 'LIWAN_TELEPHONY_SESSION_OVERLAP_SECONDS', 30, 0, 60)
     if overlap_seconds >= session_seconds:
@@ -313,6 +351,7 @@ def validate(env: dict[str, str], toggles: dict[str, bool]) -> None:
 
 def package_files(env: dict[str, str]) -> dict[str, str]:
     """Every rendered file of the package, or a refusal that names the env variable and never its value."""
+    env = with_outbound_limits(env)
     toggles = toggles_of(env)
     rendered = {target: render_template((PACKAGE / source).read_text(encoding='utf-8'), toggles)
                 for target, source in TEMPLATES}
