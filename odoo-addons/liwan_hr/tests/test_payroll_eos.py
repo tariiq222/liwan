@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from psycopg2 import IntegrityError
 
@@ -256,7 +258,43 @@ class TestPayrollEos(PayrollCase):
         self.env['hr.version'].create({
             'employee_id': rehired.id, 'date_version': date(2024, 1, 1), 'contract_date_start': date(2024, 1, 1),
         })
-        self.assertEqual(self.env['liwan.hr.payroll.eos.settlement']._liwan_service_start(rehired), date(2024, 1, 1))
+        self.assertEqual(
+            self.env['liwan.hr.payroll.eos.settlement']._liwan_service_start(rehired, DEPARTURE), date(2024, 1, 1),
+        )
+
+    def test_service_start_deduplicates_nested_contract_intervals(self):
+        # Stock hr rejects overlapping contracts, so supply intervals at the version-search boundary.
+        versions = [
+            SimpleNamespace(contract_date_start=date(2020, 1, 1), contract_date_end=date(2025, 12, 31)),
+            SimpleNamespace(contract_date_start=date(2024, 1, 1), contract_date_end=date(2024, 1, 31)),
+            SimpleNamespace(contract_date_start=date(2025, 12, 31), contract_date_end=None),
+        ]
+        model = self.env['hr.version']
+        with patch.object(type(model), 'search', return_value=versions):
+            start = self.env['liwan.hr.payroll.eos.settlement']._liwan_service_start(self.leaver, DEPARTURE)
+        self.assertEqual(start, date(2020, 1, 1))
+
+    def test_estimate_ignores_contract_after_requested_departure(self):
+        self.leaver.version_id.contract_date_end = DEPARTURE
+        self.env['hr.version'].create({
+            'employee_id': self.leaver.id, 'date_version': date(2027, 1, 1),
+            'contract_date_start': date(2027, 1, 1),
+        })
+        res = self._estimate(self.reader, self.leaver, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual((res.json()['start_date'], res.json()['service_years'], res.json()['award']),
+                         ('2023-12-01', 3, 5250))
+
+    def test_settlement_ignores_contract_after_departure(self):
+        self.leaver.version_id.contract_date_end = DEPARTURE
+        self.env['hr.version'].create({
+            'employee_id': self.leaver.id, 'date_version': date(2027, 1, 1),
+            'contract_date_start': date(2027, 1, 1),
+        })
+        res = self._put_settlement(self.officer, self.leaver, {'case': 'resignation', 'open_deductions': 300})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual((res.json()['service_years'], res.json()['award'], res.json()['total']), (3, 5250, 9325))
+        self.assertEqual(self._confirm(self.approver, self.leaver).status_code, 200)
 
     def test_departure_before_service_start_is_refused(self):
         res = self._estimate(self.reader, self.leaver, '?date=2023-11-30&case=resignation')
