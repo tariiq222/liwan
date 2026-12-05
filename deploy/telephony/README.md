@@ -185,8 +185,11 @@ dialplan therefore holds an allowlist, not a length rule, and ceilings on every 
 | `LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_MINUTE` | 5 | 1–60 | outbound attempts one extension may start in one clock minute, refused ones included |
 | `LIWAN_TELEPHONY_OUTBOUND_MAX_SECONDS` | 3600 | 60–28800 | longest an outbound trunk leg lasts, ringing included, before its absolute timeout ends it |
 
-  The places are held by the trunk legs themselves: Dial's `b()` pre-dial handler (`[outbound-leg]`) puts each leg in
-  the line's and its caller's `GROUP()` and sets its `TIMEOUT(absolute)`. An attended transfer that bridges two trunk
+  Under one dialplan-wide `LOCK()` the calling channel reserves a place in the line's and its caller's `GROUP()`,
+  counts, and updates the rate key, so a burst of simultaneous INVITEs cannot all pass (checked on the pinned image:
+  20 parallel calls with a per-extension ceiling of 2 put up exactly 2 legs, and with a rate of 5 exactly 5). The
+  place then passes to the trunk leg itself: Dial's `b()` pre-dial handler (`[outbound-leg]`) puts the leg in both
+  groups and sets its `TIMEOUT(absolute)`, and `B()` (`[outbound-release]`) frees the caller's reservation. An attended transfer that bridges two trunk
   legs and drops the extension therefore keeps both legs counted against that extension and still ends them on time
   (checked on the pinned image with a leg moved out of its bridge). A leg that hangs up frees its place on its own; the
   rate is one AstDB key per endpoint. A call blind-transferred out by an inbound caller counts under the trunk endpoint.
