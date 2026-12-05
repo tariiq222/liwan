@@ -422,9 +422,39 @@ class BringupTest(unittest.TestCase):
     def test_directories_get_the_modes_of_a3_3(self):
         host = seeded_host()
         run(host, '--apply')
+        root = host.files['/var/lib/liwan-release']
+        self.assertEqual((0o711, 0, 0), (stat.S_IMODE(root.st_mode), root.st_uid, root.st_gid))
         self.assertEqual(0o700, stat.S_IMODE(host.files['/var/lib/liwan-release/staging'].st_mode))
         control = host.files[f'{SRV}/control']
         self.assertEqual((0o750, 0, 990), (stat.S_IMODE(control.st_mode), control.st_uid, control.st_gid))
+
+    def test_release_state_root_accepts_bootstrap_and_post_release_modes(self):
+        host = seeded_host()
+        run(host, '--apply')
+        state_root = '/var/lib/liwan-release'
+        for mode in (0o755, 0o711):
+            with self.subTest(mode=oct(mode)):
+                host.files[state_root] = directory(mode)
+                host.mutations.clear()
+                code, lines = run(host, '--apply')
+                self.assertEqual(0, code)
+                self.assertEqual('ok directories', line_of(lines, 'directories'))
+                self.assertEqual([], host.mutations)
+
+    def test_release_state_root_rejects_other_modes_and_owners_without_repair(self):
+        host = seeded_host()
+        run(host, '--apply')
+        state_root = '/var/lib/liwan-release'
+        for info, actual in ((directory(0o700), '0700 0:0'), (directory(0o711, uid=990), '0711 990:0')):
+            with self.subTest(actual=actual):
+                host.files[state_root] = info
+                host.mutations.clear()
+                code, lines = run(host, '--apply')
+                self.assertEqual(1, code)
+                line = line_of(lines, 'directories')
+                self.assertTrue(line.startswith('MISSING directories: '), line)
+                self.assertIn(f'({state_root} is {actual}, expected 0711 or 0755 0:0)', line)
+                self.assertEqual([], host.mutations)
 
     def test_the_pool_root_and_the_owner_pool_state_get_the_state_modes(self):
         host = seeded_host()
@@ -471,10 +501,11 @@ class BringupTest(unittest.TestCase):
     def test_wrong_mode_of_an_existing_directory_is_reported_not_changed(self):
         host = seeded_host()
         host.users['liwan-worker'], host.groups['liwan-worker'] = (990, 990), [990, []]
-        host.files['/opt/liwan/releases'] = directory(0o777)
+        host.files['/opt/liwan/releases'] = directory(0o711)
         _, lines = run(host, '--apply')
         self.assertEqual('MISSING', statuses(lines)['directories'])
-        self.assertEqual(0o777, stat.S_IMODE(host.files['/opt/liwan/releases'].st_mode))
+        self.assertIn('/opt/liwan/releases is 0711 0:0, expected 0755 0:0', line_of(lines, 'directories'))
+        self.assertEqual(0o711, stat.S_IMODE(host.files['/opt/liwan/releases'].st_mode))
 
     def test_a_current_link_pointing_elsewhere_is_reported_not_replaced(self):
         host = seeded_host()

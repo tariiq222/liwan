@@ -62,6 +62,7 @@ COMMAND_TIMEOUT_SECONDS = 120
 # A3.3: the fixed parents (the others come from the release config) and their modes.
 ETC_LIWAN = Path('/etc/liwan')
 PUBLIC_DIR_MODE, STATE_DIR_MODE, WORKER_DIR_MODE = 0o755, 0o700, 0o750
+RELEASE_STATE_ROOT_MODE = 0o711  # the worker can traverse to its permit without listing the state root
 # A4.7a: the release proof. Every environment signs what it serves with its own Ed25519 key; an environment that names the
 # signing environment's proof URL and public key file refuses a release without a valid proof (deploy/release/proof.py).
 PROOF_DIR_MODE, PROOF_KEY_MODE, PROOF_PUBLIC_KEY_MODE = 0o755, 0o600, 0o644
@@ -815,8 +816,9 @@ def check_tenant_storage_enabled(ctx: Context) -> Status:
 def directory_specs(ctx: Context, config: dict) -> list[tuple[Path, int, str]]:
     """Path, mode and group of each directory, parents first; the owner is always root.
 
-    The pool root and the owner pool's own directory are containers like the state root (0755 root), and the owner pool's
-    ``state`` carries the same 0700 as the environment directory: it holds the release records and the backups' work files.
+    The host-wide state root is traversable but not listable by the worker (0711 root). The pool root and the owner pool's
+    own directory are 0755 root; the owner pool's ``state`` is 0700 like the environment directory because it holds release
+    records and backup work files.
     """
     srv = Path(config['LIWAN_SHARED_ENV_FILE']).parent
     root_group = 'root'
@@ -827,7 +829,7 @@ def directory_specs(ctx: Context, config: dict) -> list[tuple[Path, int, str]]:
     pool = plan.owner_paths
     return [(ctx.paths.releases.parent, PUBLIC_DIR_MODE, root_group), (ctx.paths.releases, PUBLIC_DIR_MODE, root_group),
             (ETC_LIWAN, PUBLIC_DIR_MODE, root_group), (srv, PUBLIC_DIR_MODE, root_group),
-            (ctx.paths.state_root, PUBLIC_DIR_MODE, root_group),
+            (ctx.paths.state_root, RELEASE_STATE_ROOT_MODE, root_group),
             (ctx.paths.state_root / ctx.environment, STATE_DIR_MODE, root_group), (plan.root, PUBLIC_DIR_MODE, root_group),
             (pool.root, PUBLIC_DIR_MODE, root_group), (pool.state, STATE_DIR_MODE, root_group),
             (srv / 'config', WORKER_DIR_MODE, WORKER_USER), (srv / 'control', WORKER_DIR_MODE, WORKER_USER)]
@@ -846,12 +848,15 @@ def check_directories(ctx: Context) -> Status:
     for path, mode, group in directory_specs(ctx, config):
         info = inspect(ctx.host, path, DIRECTORY)
         gid = group_id(ctx, group)
+        # A host can still have the original bootstrap mode before release tightens this directory.
+        allowed_modes = (mode, PUBLIC_DIR_MODE) if path == ctx.paths.state_root else (mode,)
         if info is None:
             problems.append(f'{path} absent')
         elif gid is None:
             problems.append(f'group {group} absent')
-        elif (stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid) != (mode, ROOT_UID, gid):
-            problems.append(f'{path} is {shape(info)}, expected {mode:04o} {ROOT_UID}:{gid}')
+        elif stat.S_IMODE(info.st_mode) not in allowed_modes or (info.st_uid, info.st_gid) != (ROOT_UID, gid):
+            expected = ' or '.join(f'{allowed:04o}' for allowed in allowed_modes)
+            problems.append(f'{path} is {shape(info)}, expected {expected} {ROOT_UID}:{gid}')
     return missing('; '.join(problems)) if problems else OK
 
 
