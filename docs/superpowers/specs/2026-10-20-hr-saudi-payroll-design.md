@@ -451,9 +451,10 @@ R29) carried no cost in the ledger; their cost below was assessed at documentati
 
 ### 15.2 Payroll hotfix facts (2026-12-05)
 
-Implemented on branch `hr-payroll-hotfix` (three commits on `5e8ea041a`). Verified by the lane's
-scratch-database run of the `liwan_hr` and `liwan_hr_finance` Odoo tests, 1150 tests passing together as
-reported by the hotfix lane. Not verified: staging or production data, Mudad and bank acceptance.
+Implemented on branch `hr-payroll-hotfix`, developed from `5e8ea041a`, rebased onto `origin/main`
+(`3dc9c6177`). Verified by the lane's scratch-database run of the `liwan_hr` and `liwan_hr_finance` Odoo
+tests, 1150 tests passing together as reported by the hotfix lane. Not verified: staging or production
+data, Mudad and bank acceptance.
 
 - **Payroll reads the period, not the day of the compute.** The GOSI class takes the nationality of the
   employee version in force on the last covered day of the period, and the registration only when its
@@ -495,7 +496,14 @@ reported by the hotfix lane. Not verified: staging or production data, Mudad and
   departure date for an estimate or a settlement. A contract that starts after the cutoff is ignored, so
   a future rehire entered before an earlier provision is posted no longer reverses the accrued balance.
   Overlapping contract intervals are merged; the four-day break rule, the departure handling and the
-  payout netting are unchanged, and a posted provision is never recalculated.
+  payout netting are unchanged, and a posted provision is never recalculated. The rule changes one answer
+  on purpose. An estimate or a settlement requested for a date before a later contract starts, separated
+  from the earlier contract by four days or more, used to be refused 422 `invalid` ("The departure date is
+  before the service start."); it now returns the service up to that date. Example: a contract from
+  2024-01-01 to 2025-12-31, a rehire version dated 2027-06-01 (its contract starts that day) and an
+  estimate for 2026-11-30. Before, the service start was read as 2027-06-01 and the estimate was refused;
+  now the 2027 contract is ignored and the award counts about 2.92 years of service from 2024-01-01. A
+  date before the first contract is still refused.
 - **Scope (owner decision 2026-12-05).** The fix applies to new runs only, including draft and computed
   runs recomputed through the existing action before approval. Approved, exported, posted and paid runs
   are not changed and nothing is backfilled; differences on historical runs go through approved

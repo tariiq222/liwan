@@ -14,7 +14,7 @@ All of it goes through `ir.mail_server.send_email`, so one server-wide SMTP sett
 | Sign-in code by email | `liwan_core/models/sms_gateway.py:93` -> `account_mail.py:64` | Yes. The only other channel is SMS, and a user without a verified phone gets email |
 | Invitation and password-reset links | `liwan_core/models/access_service.py:798` -> `account_mail.py:41` | Yes |
 | Storage warnings at 80% and 95% | `liwan_notify/models/storage_limit_notification.py:124` -> `notify_mail.py:21` | Yes |
-| Final payslip | `liwan_hr/models/hr_payslip.py:228` (`mail.mail`, queued by Odoo's mail cron) | Payroll is a section of the HR application `liwan_hr` (owner decision 2026-10-19, see `AGENTS.md`) |
+| Final payslip | `liwan_hr/models/hr_payslip.py:244` (`mail.mail`, queued by Odoo's mail cron) | Yes. Payroll is a section of the HR application `liwan_hr` (owner decision 2026-10-19, see `AGENTS.md`) |
 
 The control plane sends its own mail (administrator invitation, owner alerts) through its own SMTP adapter and does not
 use this route. `liwan_core/models/outbound_mail.py` reads the sender from `mail.default.from` or, when that is unset,
@@ -81,15 +81,18 @@ and `email_from` set from the environment as in the overlay, and the real relay 
 | Sign-in code (`liwan.outbound.mail`) | platform address | platform address | none | accepted |
 | Storage warning, invitation, reset (same composer) | platform address | platform address | none | accepted |
 | Stock `mail.mail` with `email_from` = platform address | platform address | platform address | empty header | accepted |
-| Stock `mail.mail` with the author's own address (payslip as written) | platform address | the author's address | empty header | **refused 554** |
+| Stock `mail.mail` with the author's own address | platform address | the author's address | empty header | **refused 554** |
 | Stock `mail.mail` with a bounce `Return-Path` (VERP, a mail alias domain) | the bounce address | platform address | bounce address | **refused 553** |
 
 Odoo sets the envelope sender from `Return-Path` or else `email_from`, but it leaves the `From` header as the message
 has it. So Liwan's own mail passes, and stock mail written by other code does not unless it carries the platform
-address in `From`. The final payslip mail (`odoo-addons/liwan_hr/models/hr_payslip.py:228`) sets no `email_from`, so it
-would be refused until that call passes `email_from` = `liwan.outbound.mail._liwan_sender()` (an addon change, not made
-here). No bounce alias domain is configured for any tenant, so the third refusal does not
-arise today; configuring one would need the relay's sender rule to change deliberately.
+address in `From`. The final payslip mail is Liwan's own: `odoo-addons/liwan_hr/models/hr_payslip.py:244` queues it
+through `liwan.mail.send`, which sets `email_from` to the sender decided on the server, never taken from the caller
+(`odoo-addons/liwan_notify/models/mail_send.py:114`: the tenant's verified domain where one is configured, else the
+operator's sender described above), and queues nothing when no sender is configured. When the tenant's domain may not
+send, the refusal is logged and the run approval completes without the payslip mail. No bounce alias domain is
+configured for any tenant, so the third refusal does not arise today; configuring one would need the relay's sender
+rule to change deliberately.
 
 ## Operator values
 
