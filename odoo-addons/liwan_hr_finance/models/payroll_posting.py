@@ -5,6 +5,7 @@ from decimal import Decimal
 from odoo import Command, api, fields, models
 
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_core.models.protected_write import marked
 from odoo.addons.liwan_finance.controllers.write_support import (
     attempt,
     is_period_locked,
@@ -12,6 +13,7 @@ from odoo.addons.liwan_finance.controllers.write_support import (
     require_balanced,
 )
 from odoo.addons.liwan_hr.models.payroll_math import money
+from odoo.addons.liwan_hr_finance.models.account_move import NET_CREATE_MARKER
 from odoo.addons.liwan_hr_finance.models.payroll_finance_settings import account_field
 
 # Codes of the shipped Saudi structure, not a bank layout. A line posts as its signed total: a positive total
@@ -42,7 +44,6 @@ class LiwanHrPayrollPosting(models.AbstractModel):
     _description = 'LiwanOS HR payroll posting'
     _liwan_scope = 'global'
 
-    @api.model
     def _liwan_slip_amounts(self, slip):
         """``[(role, signed amount)]`` of one payslip, the amount being debit minus credit."""
         totals = defaultdict(Decimal)
@@ -56,7 +57,6 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         amounts += [('gosi_expense', employer), ('gosi_payable', -employer)]
         return [(role, amount) for role, amount in amounts if amount]
 
-    @api.model
     def _liwan_department_analytic(self, department, employee, centers, default, warnings):
         """The cost center of ``department``, else the default with a warning naming ``employee``."""
         mapped = centers.get(department.id)
@@ -70,27 +70,11 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         warnings.append({'code': UNMAPPED_DEPARTMENT, 'employee': employee})
         return default
 
-    @api.model
-    def _liwan_slip_analytic(self, slip, centers, default, warnings):
-        """The cost center of the payslip's department snapshot, else the default with a warning."""
-        return self._liwan_department_analytic(slip.liwan_department_id, slip.employee_id, centers, default, warnings)
-
-    @api.model
     def _liwan_department_centers(self, departments):
         """``{department id: analytic account}`` of ``departments``."""
-        return {
-            center.department_id.id: center.analytic_account_id
-            for center in self.env['liwan.hr.payroll.cost.center'].search([
-                ('department_id', 'in', departments.ids),
-            ]) if center.analytic_account_id
-        }
+        centers = self.env['liwan.hr.payroll.cost.center'].search([('department_id', 'in', departments.ids)])
+        return {center.department_id.id: center.analytic_account_id for center in centers if center.analytic_account_id}
 
-    @api.model
-    def _liwan_cost_centers(self, run):
-        """``{department id: analytic account}`` of the departments on the payslips of ``run``."""
-        return self._liwan_department_centers(run.slip_ids.liwan_department_id)
-
-    @api.model
     def _liwan_posting_lines(self, run, settings):
         """``(lines, warnings)`` of the entry of ``run`` under ``settings``.
 
@@ -99,7 +83,7 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         """
         run.ensure_one()
         per_employee = settings.entry_detail == 'per_employee'
-        centers = self._liwan_cost_centers(run)
+        centers = self._liwan_department_centers(run.slip_ids.liwan_department_id)
         balances = defaultdict(Decimal)
         warnings = []
         for slip in run.slip_ids.sorted(lambda slip: (slip.employee_id.name or '', slip.id)):
@@ -107,8 +91,8 @@ class LiwanHrPayrollPosting(models.AbstractModel):
             for role, amount in self._liwan_slip_amounts(slip):
                 cost_center = self.env['account.analytic.account']
                 if role.endswith('_expense'):
-                    analytic = analytic or self._liwan_slip_analytic(
-                        slip, centers, settings.default_analytic_account_id, warnings,
+                    analytic = analytic or self._liwan_department_analytic(
+                        slip.liwan_department_id, slip.employee_id, centers, settings.default_analytic_account_id, warnings,
                     )
                     cost_center = analytic
                 employee = slip.employee_id if per_employee or role in EMPLOYEE_ROLES else self.env['hr.employee']
@@ -121,24 +105,22 @@ class LiwanHrPayrollPosting(models.AbstractModel):
             )
         return [self._liwan_line(run, settings, key, balance) for key, balance in balances.items() if money(balance)], warnings
 
-    @api.model
     def _liwan_line(self, run, settings, key, balance):
         role, analytic_id, employee = key
         amount = money(balance)
         line = {
-            'account_id': settings[account_field(role)].id,
+            'account_id': settings[account_field(role)].id, 'employee_id': employee.id if employee else None,
             'name': employee.name if employee else f"{run.name} {role.replace('_', ' ')}",
-            'debit': float(amount) if amount > 0 else 0.0,
-            'credit': float(-amount) if amount < 0 else 0.0,
-            'employee_id': employee.id if employee else None,
+            'debit': float(amount) if amount > 0 else 0.0, 'credit': float(-amount) if amount < 0 else 0.0,
         }
+        if role == 'salaries_payable':
+            line['liwan_payroll_net_salary'] = True
         if employee.work_contact_id:
             line['partner_id'] = employee.work_contact_id.id
         if analytic_id:
             line['analytic_distribution'] = {str(analytic_id): 100}
         return line
 
-    @api.model
     def _liwan_journal(self, settings):
         """The settings journal when it can book the entry, else the refusal the post route answers."""
         journal = settings.journal_id
@@ -151,7 +133,6 @@ class LiwanHrPayrollPosting(models.AbstractModel):
             raise ApiError(422, 'invalid', 'the journal must be in the company currency', field='journal_id')
         return journal
 
-    @api.model
     def _liwan_preview(self, run):
         """``(settings, lines, warnings)`` of the preview, refusing what posting refuses."""
         run.ensure_one()
@@ -160,7 +141,6 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         lines, warnings = self._liwan_posting_lines(run, settings)
         return settings, lines, warnings
 
-    @api.model
     def _liwan_post(self, run):
         """Book the approved ``run`` and post its entry; the run becomes ``posted``."""
         run.ensure_one()
@@ -177,16 +157,14 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         require_balanced(lines)
         if is_period_locked(run.date_end, journal):
             raise period_locked(field='date')
-        move = self.env['account.move'].create({
-            'move_type': 'entry',
-            'date': run.date_end,
-            'journal_id': journal.id,
-            'ref': run.name,
-            'liwan_payroll_origin': 'run',
-            'line_ids': [
-                Command.create({key: value for key, value in line.items() if key != 'employee_id'}) for line in lines
-            ],
-        })
+        with marked(self.env, {NET_CREATE_MARKER: [self.env.uid]}):
+            move = self.env['account.move'].create({
+                'move_type': 'entry', 'date': run.date_end, 'journal_id': journal.id, 'ref': run.name,
+                'liwan_payroll_origin': 'run',
+                'line_ids': [
+                    Command.create({key: value for key, value in line.items() if key != 'employee_id'}) for line in lines
+                ],
+            })
         attempt(move.action_post, day=run.date_end, journal=journal)
         run.write({'liwan_move_id': move.id, 'liwan_state': 'posted'})
         return move
@@ -200,28 +178,31 @@ class LiwanHrPayrollPosting(models.AbstractModel):
             raise ApiError(422, 'invalid', 'the journal must be a bank or cash journal', field='journal_id')
         if journal.currency_id and journal.currency_id != run.company_id.currency_id:
             raise ApiError(422, 'invalid', 'the journal must be in the company currency', field='journal_id')
-        if fields.Date.to_date(day) < run.liwan_move_id.date:
+        move = run.liwan_move_id
+        if not move or move.state != 'posted' or move.company_id != run.company_id or move.liwan_payroll_origin != 'run':
+            raise ApiError(422, 'invalid', 'the run has no posted payroll entry', field='state')
+        if fields.Date.to_date(day) < move.date:
             raise ApiError(422, 'invalid', 'the payment date is before the payroll entry', field='date')
         if is_period_locked(day, journal):
             raise period_locked(field='date')
-        settings = self.env['liwan.hr.payroll.finance.settings']._liwan_for_company(run.company_id)
-        payable = settings.salaries_payable_account_id
-        owed = run.liwan_move_id.line_ids.filtered(lambda line: line.account_id == payable)
-        amount = money(sum((Decimal(str(line.credit - line.debit)) for line in owed), Decimal(0)))
+        owed = move.line_ids.filtered('liwan_payroll_net_salary')
+        payable = owed.account_id
+        currency = run.company_id.currency_id
+        if (not owed or len(payable) != 1 or not payable.reconcile or not payable.active
+                or run.company_id not in payable.company_ids or (payable.currency_id and payable.currency_id != currency)
+                or any(line.credit <= 0 or line.debit or line.currency_id != currency or line.amount_residual > 0 for line in owed)):
+            raise ApiError(422, 'invalid', 'the run has invalid salary provenance', field='state')
+        amount = money(-sum((Decimal(str(line.amount_residual)) for line in owed), Decimal(0)))
         if amount <= 0:
             raise ApiError(422, 'invalid', 'the run owes no salaries payable', field='state')
+        owed = owed.filtered(lambda line: not line.reconciled)
         payment = self.env['account.payment'].create({
-            'payment_type': 'outbound',
-            'partner_type': 'supplier',
-            'amount': float(amount),
-            'date': day,
-            'journal_id': journal.id,
-            'memo': run.name,
-            'destination_account_id': payable.id,
+            'payment_type': 'outbound', 'partner_type': 'supplier', 'amount': float(amount),
+            'date': day, 'journal_id': journal.id, 'memo': run.name, 'destination_account_id': payable.id,
         })
         attempt(payment.action_post, day=day, journal=journal)
         payment.move_id.liwan_payroll_origin = 'payment'
-        (owed | payment.move_id.line_ids.filtered(lambda line: line.account_id == payable)).reconcile()
+        (owed | payment.move_id.line_ids.filtered(lambda line: line.account_id == payable and line.debit > 0)).reconcile()
         if not all(owed.mapped('reconciled')):
             raise ApiError(422, 'invalid', 'the salaries payable of the run were not fully paid', field='state')
         run.write({'liwan_payment_id': payment.id, 'liwan_state': 'paid'})

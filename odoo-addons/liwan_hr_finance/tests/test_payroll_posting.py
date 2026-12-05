@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from datetime import date
 from functools import partial
 from typing import NamedTuple
+from unittest.mock import patch
 from uuid import uuid4
 
 from odoo import SUPERUSER_ID, api
@@ -162,6 +163,25 @@ class TestPayrollPosting(PayrollFinanceCase):
         self.assertEqual(sum(move.line_ids.mapped('credit')), 23118.75)
         self.assertFalse(move.line_ids.partner_id)
         self.assertEqual(run['finance']['entry_id'], move.id)
+
+    def test_posting_marks_only_net_salary_lines(self):
+        self.settings.deduction_account_id = self.accounts['salaries_payable']
+        posting = self.env.registry['liwan.hr.payroll.posting']
+        amounts = [('basic_expense', 550), ('salaries_payable', -500), ('deduction', -50)]
+        for detail, month in (('aggregated', '2026-10'), ('per_employee', MONTH)):
+            with self.subTest(detail=detail):
+                self.settings.entry_detail = detail
+                with patch.object(posting, '_liwan_slip_amounts', lambda _self, _slip: amounts):
+                    _run, move = self._posted(month)
+                marked = move.line_ids.filtered('liwan_payroll_net_salary')
+                self.assertEqual(len(marked), 1 if detail == 'aggregated' else 2)
+                self.assertEqual(sum(marked.mapped('credit')), 1000)
+                self.assertTrue(all(line.account_id == self.accounts['salaries_payable'] for line in marked))
+                unmarked = move.line_ids - marked
+                self.assertEqual(sum(unmarked.filtered(
+                    lambda line: line.account_id == self.accounts['salaries_payable'],
+                ).mapped('credit')), 100)
+                self.assertFalse(unmarked.filtered('liwan_payroll_net_salary'))
 
     def test_preview_shows_the_entry_and_the_unmapped_department(self):
         run = self._approved_run([self.e1, self.e2], MONTH)
@@ -442,7 +462,7 @@ class TestPayrollAccountingRace(TransactionCase):
             Model.unlink(payments)
             moves = env['account.move'].search([
                 ('company_id', '=', fixture.company_id),
-                ('liwan_payroll_origin', 'in', ('run', 'payment')),
+                ('liwan_payroll_origin', 'in', ('run', 'payment')), ('ref', '=', fixture.run_name),
             ])
             if moves:
                 Model.unlink(env['account.partial.reconcile'].search([
