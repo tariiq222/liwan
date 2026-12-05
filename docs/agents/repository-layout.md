@@ -272,9 +272,17 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
   preview and posting (`/api/v1/hr/payroll/runs/<id>/posting-preview`, `.../post`), payment recording
   (`.../payment`) and the monthly end-of-service provision (`/api/v1/hr/payroll/eos-provisions`). It answers the neutral
   `liwan.hr.payroll.finance.link` hooks of `liwan_hr` and runs in the caller's own environment through
-  its own ACLs and record rules, with no `sudo()`. Only the match between a run's salaries payable and its
-  salary payment is protected from unreconciling; a wrong bank-statement match on that payment is undone
-  through Odoo's own unreconcile.
+  its own ACLs and record rules, with no `sudo()`. Posting marks the net-salary journal items of the
+  run's entry with the internal flag `liwan_payroll_net_salary` (`account.move.line`), which only payroll
+  posting sets and no write changes. Since bridge version 19.0.1.1.0 the payment settles only those
+  marked lines, on their original account at their outstanding residual, and refuses 422 `invalid`
+  without creating a payment when the run has no posted payroll entry, when the marked lines are missing
+  or are not open credits in the company currency on one active account that reconciles and is shared
+  with the company, or when nothing is left to pay. An entry posted before that version carries no mark
+  and is not backfilled: its posted-but-unpaid run is refused and needs a controlled accounting review.
+  Only the match between a run's salaries payable and its salary payment is protected from
+  unreconciling; a wrong bank-statement match on that payment is undone through Odoo's own
+  unreconcile.
 - `odoo-addons/liwan_appointments` (Appointments, `/api/v1/appointments`, rank 4) depends on the shared service
   `liwan_payments` and brings OCA `sale_resource_booking` with it. It owns whether a booking type takes online
   payment (in full or a deposit) and the product that sells it; a booking of a paying type is held by an online

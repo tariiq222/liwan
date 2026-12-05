@@ -167,6 +167,11 @@ stop and the snapshots, and a failure leaves the environment stopped in maintena
 through `deploy/alerts.py`; when it is not delivered the log line carries the reason alerts gave (for example that no channel
 is configured).
 
+After the upgrade, one check is the accountant's, not the release's. From `liwan_hr_finance` version 19.0.1.1.0 the
+salary payment settles only the marked net-salary lines. A payroll run that was posted but not paid before that version
+carries no mark: its payment is refused, and it needs a controlled accounting review before anything is paid. The owning
+note is `odoo-addons/liwan_hr_finance/migrations/19.0.1.1.0/README.md`.
+
 ## Tenant template
 
 A new tenant database is a copy of a prepared template, not a fresh install: `CREATE DATABASE <tenant> TEMPLATE <template>`
