@@ -1314,38 +1314,43 @@ class OutboundPolicy(unittest.TestCase):
         self.assertLess(dial.index('GotoIf($["${ARG1}"="emergency"]?dial)'), dial.index('Gosub(outbound-limits,s,1)'))
         self.assertLess(dial.index('Gosub(outbound-limits,s,1)'), dial.index('Dial(PJSIP/'))
         self.assertIn('GotoIf($["${GOSUB_RETVAL}"="ok"]?limited)', dial)
-        self.assertIn('same => n(limited),Set(LOCAL(limit)=b(outbound-leg^s^1(${OUTBOUND_CALLER}))'
-                      'B(outbound-release^s^1))', dial)
-        limits = extensions.split('\n[outbound-limits]\n', 1)[1].split('\n[outbound-leg]\n', 1)[0]
-        # Reserve, count and rate under one lock, so simultaneous calls cannot all see the same free place; each check
-        # puts the refusal on the else branch, so an expression error refuses the call.
-        lock = limits.index('GotoIf($["${LOCK(liwan-outbound)}"="1"]?locked:busy-lock)')
-        reserve = limits.index('same => n(locked),Set(GROUP(liwan-outbound-line)=line)')
-        count = limits.index('GotoIf($[${GROUP_COUNT(line@liwan-outbound-line)}<=${OUTBOUND_MAX_CALLS}]?extension:line)')
-        self.assertLess(lock, reserve)
-        self.assertLess(reserve, count)
-        self.assertIn('GotoIf($[${GROUP_COUNT(${OUTBOUND_CALLER}@liwan-outbound-extension)}<='
-                      '${OUTBOUND_MAX_CALLS_PER_EXTENSION}]?rate:extension-full)', limits)
+        self.assertIn('same => n(limited),Set(LOCAL(limit)=b(outbound-leg^s^1(${OUTBOUND_CALLER})))', dial)
+        limits = extensions.split('\n[outbound-limits]\n', 1)[1].split('\n\n', 1)[0]
+        # The rate key is read and written under the lock; a lock that cannot be taken refuses the call.
+        lock = limits.index('GotoIf($["${LOCK(liwan-outbound)}"="1"]?locked:fast)')
+        self.assertLess(lock, limits.index('${DB(liwan-outbound-rate/${OUTBOUND_CALLER})}'))
+        self.assertLess(limits.index('Set(DB(liwan-outbound-rate/'), limits.index('${UNLOCK(liwan-outbound)}'))
         self.assertIn('GotoIf($[${attempts}<=${OUTBOUND_MAX_CALLS_PER_MINUTE}]?ok:fast)', limits)
         self.assertEqual(1, limits.count('Return(ok)'))
-        # Both ways out of the lock release it, and a refusal frees the reservation first.
-        self.assertEqual(2, limits.count('${UNLOCK(liwan-outbound)}'))
-        self.assertLess(limits.index('same => n(refuse),Gosub(outbound-release,s,1)'),
-                        limits.rindex('${UNLOCK(liwan-outbound)}'))
+        # The calling channel holds no place: a blind-transferred trunk leg dialling again keeps the one it has.
+        self.assertNotIn('GROUP(', limits)
         self.assertNotRegex(limits, r'GotoIf\(\$\[[^\]]*>')
-        release = extensions.split('\n[outbound-release]\n', 1)[1].split('\n\n', 1)[0]
-        self.assertIn('Set(GROUP(liwan-outbound-line)=)', release)
-        self.assertIn('Set(GROUP(liwan-outbound-extension)=)', release)
 
-    def test_the_trunk_leg_holds_its_places_and_its_time_limit_through_any_transfer(self):
-        """An attended transfer can bridge two trunk legs and drop the extension, so the ceilings sit on the leg Dial
-        creates (its `b()` pre-dial handler), not on the extension's channel."""
+    def test_the_trunk_leg_takes_its_place_under_the_lock_and_holds_it_and_its_time_limit_through_any_transfer(self):
+        """An attended transfer can bridge two trunk legs and drop the extension, so the places and the time limit sit
+        on the leg Dial creates (its `b()` pre-dial handler). Joining and counting happen under one lock, so calls
+        started together cannot all see the same free place; a leg over a ceiling hangs itself up before it is
+        dialled."""
         extensions = self.extensions()
-        leg = extensions.split('\n[outbound-leg]\n', 1)[1].split('\n[outbound-release]\n', 1)[0]
-        self.assertIn('exten => s,1,Set(GROUP(liwan-outbound-line)=line)', leg)
-        self.assertIn('Set(GROUP(liwan-outbound-extension)=${ARG1})', leg)
-        self.assertIn('Set(TIMEOUT(absolute)=${OUTBOUND_MAX_SECONDS})', leg)
+        leg = extensions.split('\n[outbound-leg]\n', 1)[1].split('\n\n', 1)[0]
+        order = [leg.index(text) for text in (
+            'exten => s,1,GotoIf($["${LOCK(liwan-outbound)}"="1"]?locked:refuse)',
+            'same => n(locked),Set(GROUP(liwan-outbound-line)=line)',
+            'Set(GROUP(liwan-outbound-extension)=${ARG1})',
+            'GotoIf($[${GROUP_COUNT(line@liwan-outbound-line)}<=${OUTBOUND_MAX_CALLS}]?extension:full)',
+            'GotoIf($[${GROUP_COUNT(${ARG1}@liwan-outbound-extension)}<=${OUTBOUND_MAX_CALLS_PER_EXTENSION}]?admit:full)',
+            'same => n(admit),Set(LOCAL(unlocked)=${UNLOCK(liwan-outbound)})',
+            'Set(TIMEOUT(absolute)=${OUTBOUND_MAX_SECONDS})',
+        )]
+        self.assertEqual(sorted(order), order)
+        full = leg[leg.index('same => n(full)'):]
+        self.assertIn('Set(GROUP(liwan-outbound-line)=)', full)
+        self.assertIn('Set(GROUP(liwan-outbound-extension)=)', full)
+        self.assertIn('${UNLOCK(liwan-outbound)}', full)
+        self.assertTrue(full.rstrip().endswith('same => n,Hangup()'))
+        self.assertEqual(2, leg.count('${UNLOCK(liwan-outbound)}'))
         self.assertNotIn('S(${OUTBOUND_MAX_SECONDS})', extensions)
+        self.assertNotIn('outbound-release', extensions)
 
 
 if __name__ == '__main__':

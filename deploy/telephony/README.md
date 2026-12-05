@@ -185,14 +185,17 @@ dialplan therefore holds an allowlist, not a length rule, and ceilings on every 
 | `LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_MINUTE` | 5 | 1–60 | outbound attempts one extension may start in one clock minute, refused ones included |
 | `LIWAN_TELEPHONY_OUTBOUND_MAX_SECONDS` | 3600 | 60–28800 | longest an outbound trunk leg lasts, ringing included, before its absolute timeout ends it |
 
-  Under one dialplan-wide `LOCK()` the calling channel reserves a place in the line's and its caller's `GROUP()`,
-  counts, and updates the rate key, so a burst of simultaneous INVITEs cannot all pass (checked on the pinned image:
-  20 parallel calls with a per-extension ceiling of 2 put up exactly 2 legs, and with a rate of 5 exactly 5). The
-  place then passes to the trunk leg itself: Dial's `b()` pre-dial handler (`[outbound-leg]`) puts the leg in both
-  groups and sets its `TIMEOUT(absolute)`, and `B()` (`[outbound-release]`) frees the caller's reservation. An attended transfer that bridges two trunk
-  legs and drops the extension therefore keeps both legs counted against that extension and still ends them on time
-  (checked on the pinned image with a leg moved out of its bridge). A leg that hangs up frees its place on its own; the
-  rate is one AstDB key per endpoint. A call blind-transferred out by an inbound caller counts under the trunk endpoint.
+  The places are the trunk legs' own. Dial's `b()` pre-dial handler (`[outbound-leg]`) runs on each new leg under one
+  dialplan-wide `LOCK()`: the leg joins the line's and its caller's `GROUP()`, counts both with itself included, and
+  hangs itself up before it is dialled when either is over (Dial reports `CHANUNAVAIL`, the caller hears the
+  unavailable message, and Asterisk logs the handler's early exit as a warning). The leg also sets its own
+  `TIMEOUT(absolute)`. So an attended transfer that bridges two trunk legs and drops the extension keeps both legs
+  counted and still ends them on time, and a trunk leg blind-transferred out keeps its place while its new leg takes
+  another. The rate key is read and written under the same lock. Checked on the pinned image with the trunk swapped
+  for a local sink: 40 simultaneous calls from one caller over six rounds put up exactly the per-extension ceiling
+  (2) every time, and the line ceiling (3) every time when it was the lower one; a leg moved out of its bridge stayed
+  counted and was cut at its timeout. A leg that hangs up frees its place on its own. A call blind-transferred out by an
+  inbound caller counts under the trunk endpoint.
   Every check fails closed: an expression error refuses the call.
 - **Where the switch lives.** The package is one company's, so its env file is that company's setting today. Design
   11.3 puts the international switch in Odoo under `telephony.manage`; moving it there (a pbx-db row the dialplan reads,
