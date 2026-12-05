@@ -69,6 +69,13 @@ published database/filestore binding, independently checks each physical
 database and filestore, and uses the worker-generated admin credentials.
 Requests are not automatically retried after errors.
 
+The shared worker starts only behind a release permit, and the harness has no
+opt-out: before it starts the worker it writes its own private scratch permit
+(`worker-permit` in the run directory, `{"commit": <source commit>,
+"state": "committed", "at": <time>}`) and passes it as
+`LIWAN_LOCAL_WORKER_PERMIT`, so the worker passes the same admission check as
+on a server. Deleting that file stops the worker the way a release does.
+
 ## Commercial acceptance
 
 With a local Mailpit image (`axllent/mailpit:latest`) and OpenSSL, pass

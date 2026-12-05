@@ -17,7 +17,10 @@ requires Foundation's paid activation and tenant sign-in checks to pass.
 Foundation's subsequent backup and restore checks cover E14 separately.
 The E12 harness
 uses the commercial quote and payment services with the simulator, and starts
-the foreground shared worker from the current commit. The fixture images can
+the foreground shared worker from the current commit. It reuses the scratch
+permit that Foundation wrote in the retained run (`worker-permit`) through the
+same admission check as on a server: the worker starts only behind a permit,
+and there is no opt-out. The fixture images can
 be reused across control-plane-only changes. The command takes several minutes
 because it waits for the two real worker leases.
 
