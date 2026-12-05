@@ -249,6 +249,12 @@ msgid "Payroll origin"
 msgstr "مصدر مسيّر الرواتب"
 
 #. module: liwan_hr_finance
+#. odoo-python
+#: code:addons/liwan_hr_finance/models/account_move.py:0
+msgid "Payroll salary provenance is protected."
+msgstr "بيانات مصدر الرواتب المستحقة محمية."
+
+#. module: liwan_hr_finance
 #: model:ir.model.fields.selection,name:liwan_hr_finance.selection__account_move__liwan_payroll_origin__payment
 msgid "Payroll payment"
 msgstr "دفعة الرواتب"
