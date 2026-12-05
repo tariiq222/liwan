@@ -50,7 +50,7 @@ npm -w apps/control-plane run migrate
 Do not run it against `liwan_control_dev` while a console or worker is using that database.
 On a fresh database there are no bundles yet, so only step 3 runs; the catalog release then
 publishes one bundle per **sellable** application at its own seed amount (CRM 99 a month,
-customer messages 250 a month), and the owner changes either from the console. On a database that already has
+customer messages 149 a month), and the owner changes either from the console. On a database that already has
 applications from more than one catalog release, the plan is seeded against the newest
 release only; bundles from older releases stay out of its menu and the owner can add them
 from the console after moving them to the current release.

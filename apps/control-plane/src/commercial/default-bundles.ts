@@ -7,7 +7,7 @@ import { CommercialHttpError, type CommercialActor } from './lifecycle.js'
 
 /** The seeded LiwanOS plan family (schema_025.sql): the one sellable platform plan whose applications are optional bundles. */
 const LIWAN_PLAN_ID = '00000000-0000-4000-8000-0000000000b1'
-/** Release 1 application prices per month in SAR minor units (owner decisions 2026-11-06 and 2026-11-14). Seed amounts only: the
+/** Release 1 application prices per month in SAR minor units (owner decisions 2026-11-06 and 2026-11-14; the customer messages price comes from the owner decision of 2026-12-05). Seed amounts only: the
  *  vendor console owns every later change, and the annual price is exactly ten monthly payments. An application with no entry
  *  here gets no default bundle: the vendor prices it from the console by creating its add-on (owner decision 2026-12-02). */
 const SEED_MONTHLY_MINOR: Record<string, number> = { crm: 9900, inbox: 14900, people: 11900, finance: 17900, projects: 11900 }
