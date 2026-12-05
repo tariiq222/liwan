@@ -70,9 +70,10 @@ Asterisk runs a hybrid PJSIP configuration backed by `pbx-db` (`postgres:16`, pi
 4. **Dynamic dialplan and SIP REFER transfers (`asterisk/extensions.conf`)**: `[from-extension]` routes any existing
    PJSIP extension (`DEVICE_STATE(PJSIP/${EXTEN}) != INVALID`) to `[internal]` instead of a hardcoded list; every other
    number goes to `[outbound]`, whose allowlist alone decides whether it reaches the trunk ("Outbound destination policy
-   and toll-fraud limits" below). `[from-extension]`, `[internal]` and `[dial-outbound]` enforce fail-closed guards
-   (`FILTER(0-9,${EXTEN})` for `_X.` and `FILTER(0-9,${EXTEN:1})` for `_+X.`, rejecting any non-digit or expression
-   error before `Dial`). `[inbound-call]`,
+   and toll-fraud limits" below). `[from-extension]` and `[internal]` enforce fail-closed guards (`FILTER(0-9,${EXTEN})`
+   for `_X.` and `FILTER(0-9,${EXTEN:1})` for `_+X.`), and `[dial-outbound]` repeats the digit check on the number
+   without its `+` and bounds it at 15 digits after `+` or 17 with `00`, so any non-digit or expression error is
+   refused before `Dial`. `[inbound-call]`,
    `[internal]` and `[dial-outbound]` all set `Set(__TRANSFER_CONTEXT=from-extension)` so SIP `REFER` blind transfers
    resolve inside `[from-extension]`, so a transferred call meets the same outbound policy. Each of them calls
    `[record-call]` before its `Dial` and passes `RECORDING_ANNOUNCE_OPTION` in Dial's options argument, which is how the recording policy and the announcement of
@@ -182,10 +183,13 @@ dialplan therefore holds an allowlist, not a length rule, and ceilings on every 
 | `LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS` | 10 | 1–500 | outbound calls in progress on the line |
 | `LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_EXTENSION` | 2 | 1–20 | outbound calls in progress from one extension (never above the line's) |
 | `LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_MINUTE` | 5 | 1–60 | outbound attempts one extension may start in one clock minute, refused ones included |
-| `LIWAN_TELEPHONY_OUTBOUND_MAX_SECONDS` | 3600 | 60–28800 | longest an answered outbound call lasts before Dial's `S()` ends it |
+| `LIWAN_TELEPHONY_OUTBOUND_MAX_SECONDS` | 3600 | 60–28800 | longest an outbound trunk leg lasts, ringing included, before its absolute timeout ends it |
 
-  Concurrency uses `GROUP()`/`GROUP_COUNT()` on the calling channel, so a call that ends frees its place on its own;
-  the rate is one AstDB key per endpoint. A call transferred out by an inbound caller counts under the trunk endpoint.
+  The places are held by the trunk legs themselves: Dial's `b()` pre-dial handler (`[outbound-leg]`) puts each leg in
+  the line's and its caller's `GROUP()` and sets its `TIMEOUT(absolute)`. An attended transfer that bridges two trunk
+  legs and drops the extension therefore keeps both legs counted against that extension and still ends them on time
+  (checked on the pinned image with a leg moved out of its bridge). A leg that hangs up frees its place on its own; the
+  rate is one AstDB key per endpoint. A call blind-transferred out by an inbound caller counts under the trunk endpoint.
   Every check fails closed: an expression error refuses the call.
 - **Where the switch lives.** The package is one company's, so its env file is that company's setting today. Design
   11.3 puts the international switch in Odoo under `telephony.manage`; moving it there (a pbx-db row the dialplan reads,
