@@ -1438,6 +1438,63 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse(self.worker_running)
         self.assertNotIn('proxy', self.runner.reachable)
 
+    def reboot_after_rollback_permit(self):
+        self.fail_health = True
+        with mock.patch.object(release.Releaser, 'clear_run', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.main()
+        self.assertEqual(self.phase_record()['phase'], 'rolled_back')
+        self.assertEqual(release.read_json(self.permit)['commit'], OLD)
+        self.assertEqual(release.read_json(self.permit)['state'], 'rolled_back')
+        self.assertFalse(self.pool.marker.exists())
+        self.runner.calls.clear()
+        self.runner.up_events.clear()
+        self.runner.reachable.clear()
+        self.worker_running = False
+
+    def test_rollback_reboot_with_permit_revalidates_ingress_before_starting_worker(self):
+        self.reboot_after_rollback_permit()
+        swaps = self.renames()
+        events = []
+        original = self.runner.answer
+
+        def check_order(argv, stdin):
+            if argv[:2] == ['systemctl', 'start']:
+                self.assertEqual(events, ['ingress 200'])
+                self.assertFalse(self.worker_running)
+                self.assertTrue(self.permit.exists())
+                events.append('worker start')
+            code, output = original(argv, stdin)
+            if argv[0] == 'curl':
+                self.assertFalse(self.permit.exists() or self.worker_running)
+                self.assertIn(' 200 ', output)
+                events.append('ingress 200')
+            return code, output
+
+        self.runner.answer = check_order
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back health_check_failed')
+        self.assertEqual(events, ['ingress 200', 'worker start'])
+        self.assertEqual([requested for _, requested, _, _ in self.runner.up_events],
+                         [['db'], ['control-api', 'vendor-console'], ['odoo', 'web', 'ai'], ['guard'], ['proxy']])
+        self.assertIn('--no-deps', next(call for call in self.commands('up') if call[-1] == 'proxy'))
+        self.assertEqual(self.renames(), swaps)
+        self.assertTrue(self.worker_running)
+
+    def test_rollback_reboot_with_permit_and_failed_ingress_keeps_both_fences(self):
+        self.reboot_after_rollback_permit()
+        swaps = self.renames()
+        self.fail_previous_ingress = True
+        self.runner.edge_probe = lambda: self.assertFalse(self.permit.exists() or self.worker_running)
+        self.assertEqual(self.main(), release.EXIT_ROLLBACK_FAILED)
+        self.assertEqual(self.result(), 'halted previous_ingress_not_ready')
+        self.assertEqual(self.phase_record()['phase'], 'rolled_back')
+        self.assertTrue(self.pool.marker.exists())
+        self.assertNotIn('proxy', self.runner.reachable)
+        self.assertFalse(self.permit.exists() or self.worker_running)
+        self.assertNotIn(['systemctl', 'start', release.SHARED_WORKER_UNIT], self.runner.calls)
+        self.assertEqual(self.renames(), swaps)
+
     def test_failed_opened_journal_sync_never_reopens_or_rolls_back_in_memory(self):
         write = release.write_json
 

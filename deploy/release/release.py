@@ -1566,27 +1566,28 @@ class Releaser:
     def finish_rollback(self, run: dict, *, resumed: bool) -> int:
         previous = run['previous']['commit']
         checkout = self.checkout(previous)
-        if not self.permit_matches(previous, 'rolled_back'):
-            command = self.compose(checkout)
-            try:
-                if resumed:
-                    self.start_private(checkout, run)
-                self.run_command(command + [*UP, '--no-deps', PROXY_SERVICE])
-                # An older proxy may not implement the fence. No proxy starts until the journal forbids swaps.
-                self.leave_maintenance()
-                self.probe_ingress(maintenance=False)
-            except FencePersistenceError:
-                self.stop_proxy(command)
+        command = self.compose(checkout)
+        try:
+            if resumed:
+                # A permit from an earlier attempt does not prove readiness after a reboot.
+                self.fence_worker()
+                self.drain_worker()
+                self.start_private(checkout, run)
+            self.run_command(command + [*UP, '--no-deps', PROXY_SERVICE])
+            # An older proxy may not implement the fence. No proxy starts until the journal forbids swaps.
+            self.leave_maintenance()
+            self.probe_ingress(maintenance=False)
+        except (ReleaseError, CommandFailed, OSError, ValueError) as error:
+            self.enter_maintenance()
+            self.stop_proxy(command)
+            if isinstance(error, FencePersistenceError):
                 raise
-            except (ReleaseError, CommandFailed, OSError, ValueError) as error:
-                self.enter_maintenance()
-                self.stop_proxy(command)
-                return self.rollback_halt(run, error)
+            return self.rollback_halt(run, error)
         try:
             self.permit_worker(previous, 'rolled_back')
         except FencePersistenceError:
             self.enter_maintenance()
-            self.stop_proxy(self.compose(checkout))
+            self.stop_proxy(command)
             raise
         except (ReleaseError, CommandFailed):
             return self.finish(EXIT_FAILED, f'incomplete {run["commit"]} worker_not_ready')
