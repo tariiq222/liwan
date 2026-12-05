@@ -267,6 +267,11 @@
 		import guarded_site
 	}
 	import access_log
+	# Keep upstream errors out of Caddy's raw request error log, as the former error handler did.
+	# The filtered access log still records the status without the recording token or headers.
+	handle_errors {
+		respond "" {http.error.status_code}
+	}
 }
 
 # Restore hosts, `r<approval uuid hex>.restore.<domain>`, are published by the control plane's restore

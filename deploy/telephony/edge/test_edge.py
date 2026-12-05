@@ -76,10 +76,10 @@ def _tenant_site() -> str:
     return text[start:end]
 
 
-def _maintenance_page() -> str:
-    """The shared `(maintenance_page)` snippet, verbatim: its stand-in would turn a forwarded 502 into a 503."""
+def _maintenance_gate() -> str:
+    """The shared request-time gate, verbatim, before the telephony and tenant routes."""
     text = SHARED_CADDYFILE.read_text(encoding='utf-8')
-    start = text.index('(maintenance_page) {')
+    start = text.index('(maintenance_gate) {')
     end = text.index('\n}\n', start) + len('\n}\n')
     return text[start:end]
 
@@ -96,7 +96,7 @@ def _access_log() -> str:
     return ''.join(snippets)
 
 
-def _probe(snippet: str, cases: list[tuple[str, str, str, int]]) -> tuple[list[int], str]:
+def _probe(snippet: str, cases: list[tuple[str, str, str, int]], *, maintenance: bool = False) -> tuple[list[int], str]:
     """Serve the shared Caddyfile with this snippet imported, and request each (host, method, path, expected) on loopback.
 
     The expected status is the caller's to compare; the probe returns what the requests answered, in case order, and
@@ -105,8 +105,8 @@ def _probe(snippet: str, cases: list[tuple[str, str, str, int]]) -> tuple[list[i
     The site is the one that ships: `_tenant_site()` copies the tenant block from `deploy/stack/Caddyfile` itself, so
     the deny route under test is the deployed text, not a paraphrase. Only `guarded_site` is a stand-in, because it
     needs the guard container; it answers a plain 200, so the probe shows whether a request reached liwan or was
-    decided by the telephony route first. `maintenance_page` is the shared block verbatim, so a forwarded upstream
-    failure keeps Caddy's own 502 instead of becoming the maintenance 503, and `access_log` is the shared block
+    decided by the telephony route first. The shared `maintenance_gate` checks the marker before forwarding and
+    answers 503 while it exists; otherwise an unreachable upstream keeps Caddy's 502. `access_log` is the shared block
     verbatim because the tenant block imports it. `http_port` moves the site onto
     `PROBE_PORT` on container loopback. Everything runs inside the one container (`--network none`), as the other edge
     tests do, so no host port is taken.
@@ -114,11 +114,14 @@ def _probe(snippet: str, cases: list[tuple[str, str, str, int]]) -> tuple[list[i
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         (directory / 'etc' / 'caddy' / 'telephony').mkdir(parents=True)
+        (directory / 'maintenance').mkdir()
+        if maintenance:
+            (directory / 'maintenance' / 'active').touch()
         (directory / 'etc' / 'caddy' / 'telephony' / 'telephony.caddy').write_text(snippet, encoding='utf-8')
         (directory / 'Caddyfile').write_text(
             f'{{\n\tauto_https off\n\tadmin off\n\thttp_port {PROBE_PORT}\n}}\n'
             '(guarded_site) {\n\troute {\n\t\trespond "liwan" 200\n\t}\n}\n'
-            + _maintenance_page() + _access_log() + _tenant_site(), encoding='utf-8')
+            + _maintenance_gate() + _access_log() + _tenant_site(), encoding='utf-8')
         script = (
             'set -eu\n'
             f'export DOMAIN={shlex.quote(DOMAIN)}\n'
@@ -141,6 +144,7 @@ def _probe(snippet: str, cases: list[tuple[str, str, str, int]]) -> tuple[list[i
         script += "printf 'LIWAN_ACCESS_LOG\\n'\ncat /tmp/caddy.log\n"
         result = _docker(['run', '--rm', '--network', 'none',
                           '-v', f'{directory / "Caddyfile"}:/etc/caddy/Caddyfile:ro',
+                          '-v', f'{directory / "maintenance"}:/srv/liwan-maintenance:ro',
                           '-v', f'{directory / "etc" / "caddy" / "telephony"}:/etc/caddy/telephony:ro', _caddy_image(),
                           'sh', '-c', script], timeout=600)
         if result.returncode:
@@ -357,6 +361,12 @@ class TestCaddy(unittest.TestCase):
         for (host, method, path, expected), status in zip(self.CASES, answers):
             with self.subTest(case=f'{host} {method} {path}'):
                 self.assertEqual(status, expected)
+
+    def test_maintenance_blocks_telephony_before_forwarding(self):
+        cases = [self.CASES[0], self.CASES[5], self.CASES[12], self.CASES[13], *self.UNKNOWN]
+        answers, _ = _probe(_rendered({'companies': {COMPANY_HOST: SNAPSHOT['companies'][COMPANY_HOST]}}),
+                            cases, maintenance=True)
+        self.assertEqual(answers, [503] * len(cases))
 
     def test_the_access_log_uses_fixed_labels_on_the_recording_site(self):
         # Encoded slashes can reach the rendered recording proxy, but the raw target must not get the /pbx label.
