@@ -58,6 +58,9 @@ NETSTAT_80 = 'tcp        0      0 0.0.0.0:80              0.0.0.0:*             
 NETSTAT_443 = 'tcp        0      0 :::443                  :::*                    LISTEN'
 SYSTEMD = '/etc/systemd/system'
 STATE = '/var/lib/liwan-release/staging'
+WORKER_UNIT = 'liwan-shared-worker.service'
+WORKER_UNIT_PATH = f'{SYSTEMD}/{WORKER_UNIT}'
+PERMIT = '/var/lib/liwan-release/worker-permit'
 # The owner pool's directory under the pool root (`pools.PoolPaths`): the state files of the release live here.
 POOL_ROOT, POOL_STATE = f'{STATE}/pools', f'{STATE}/pools/default/state'
 # The five rules of A3.6, as the arguments after the chain name.
@@ -97,6 +100,8 @@ class FakeHost:
         self.groups: dict[str, list] = {'root': [0, []]}
         self.enabled: set[str] = set()
         self.active: set[str] = set()
+        self.worker_conditions: list[list] = []
+        self.worker_mounts = ''
         self.tags = f'{TAG_COMMIT}\trefs/tags/release/19.0.1.0.0\n'
         self.scopes = (200, {'x-oauth-scopes': 'read:packages'})
         self.https: list[tuple[str, str]] = []
@@ -247,6 +252,8 @@ class FakeHost:
             self.groups[argv[3]][1].remove(argv[2])
         elif command == 'systemctl':
             return self.systemctl(argv)
+        elif command == 'busctl' and argv[-1] == 'Conditions':
+            return 0, json.dumps({'type': 'a(sbbsi)', 'data': self.worker_conditions})
         elif command == 'sh':
             return self.firewall_script(argv)
         elif command.endswith('init-host.sh'):
@@ -271,6 +278,14 @@ class FakeHost:
         return 0, ''
 
     def systemctl(self, argv):
+        if argv[1] == 'show' and argv[-1] == WORKER_UNIT:
+            return 0, f'LoadState=loaded\nNeedDaemonReload=no\nRequiresMountsFor={self.worker_mounts}\n'
+        if argv[1] == 'daemon-reload' and WORKER_UNIT_PATH in self.files:
+            unit = configparser.ConfigParser(strict=False, interpolation=None)
+            unit.read_string(self.files[WORKER_UNIT_PATH].text)
+            condition = unit.get('Unit', 'ConditionPathExists', fallback='')
+            self.worker_conditions = [['ConditionPathExists', False, False, condition, 0]] if condition else []
+            self.worker_mounts = unit.get('Unit', 'RequiresMountsFor', fallback='')
         if argv[1] == 'is-enabled':
             return (0, 'enabled\n') if argv[2] in self.enabled else (1, 'disabled\n')
         if argv[1] == 'is-active':
@@ -735,19 +750,70 @@ class SafetyTest(unittest.TestCase):
         self.assertEqual(1, host.mutations.count('systemctl daemon-reload'))  # the worker unit's own
         self.assertEqual('old', host.files[f'{SYSTEMD}/liwan-firewall.service'].text)
 
-    def test_an_installed_worker_unit_is_enabled_without_being_rewritten(self):
+    def worker_check(self, host, *args):
+        item = next(item for item in bringup.REGISTRY if item.name == 'shared-worker-unit')
+        return run(host, *args, registry=[item])
+
+    def test_loaded_fenced_worker_unit_can_be_enabled_without_rewriting_it(self):
         host = seeded_host()
-        host.files[f'{SYSTEMD}/liwan-shared-worker.service'] = regular(0o644, text='adjusted prefix')
-        _, lines = run(host, '--apply')
+        adjusted = (f'[Unit]\nConditionPathExists={PERMIT}\nRequiresMountsFor={Path(PERMIT).parent}\n'
+                    '[Service]\nWorkingDirectory=/opt/adjusted/current\n')
+        host.files[WORKER_UNIT_PATH] = regular(text=adjusted)
+        host.run(['systemctl', 'daemon-reload'])
+        host.mutations.clear()
+        code, lines = self.worker_check(host, '--apply')
+        self.assertEqual(0, code)
         self.assertEqual('created', statuses(lines)['shared-worker-unit'])
-        self.assertNotIn(f'write_new {SYSTEMD}/liwan-shared-worker.service', host.mutations)
-        self.assertEqual('adjusted prefix', host.files[f'{SYSTEMD}/liwan-shared-worker.service'].text)
+        self.assertEqual([f'systemctl enable --no-reload {WORKER_UNIT}'], host.mutations)
+        self.assertEqual(adjusted, host.files[WORKER_UNIT_PATH].text)
+
+    def test_loaded_old_or_overridden_unit_refuses_even_with_a_fenced_file_on_disk(self):
+        right = [['ConditionPathExists', False, False, PERMIT, 0]]
+        for conditions, mounts, reason in (
+            ([], str(Path(PERMIT).parent), 'ConditionPathExists'),
+            ([['ConditionPathExists', False, False, '/run/worker-permit', 0]], str(Path(PERMIT).parent), 'ConditionPathExists'),
+            ([['ConditionPathExists', True, False, PERMIT, 0]], str(Path(PERMIT).parent), 'ConditionPathExists'),
+            ([['ConditionPathExists', False, True, PERMIT, 0]], str(Path(PERMIT).parent), 'ConditionPathExists'),
+            (right, '/run/liwan-release', 'RequiresMountsFor'),
+        ):
+            with self.subTest(conditions=conditions, mounts=mounts):
+                host = seeded_host()
+                disk_unit = (f'[Unit]\nConditionPathExists={PERMIT}\nRequiresMountsFor={Path(PERMIT).parent}\n')
+                host.files[WORKER_UNIT_PATH] = regular(text=disk_unit)
+                host.enabled.add(WORKER_UNIT)
+                host.worker_conditions, host.worker_mounts = conditions, mounts
+                for args in ((), ('--apply',)):
+                    code, lines = self.worker_check(host, *args)
+                    self.assertEqual(1, code)
+                    self.assertIn(reason, line_of(lines, 'shared-worker-unit'))
+                self.assertEqual([], host.mutations)
+                self.assertEqual(disk_unit, host.files[WORKER_UNIT_PATH].text)
+
+    def test_a_loaded_worker_requiring_daemon_reload_is_left_for_the_operator(self):
+        host = seeded_host()
+        host.files[WORKER_UNIT_PATH] = regular(text=f'[Unit]\nConditionPathExists={PERMIT}\n')
+        host.overrides.append((lambda argv: argv[:2] == ['systemctl', 'show'],
+                               (0, f'LoadState=loaded\nNeedDaemonReload=yes\nRequiresMountsFor={Path(PERMIT).parent}\n')))
+        code, lines = self.worker_check(host, '--apply')
+        self.assertEqual(1, code)
+        self.assertIn('needs systemctl daemon-reload', line_of(lines, 'shared-worker-unit'))
+        self.assertEqual([], host.mutations)
+
+    def test_installed_old_worker_unit_is_not_replaced(self):
+        host = seeded_host()
+        old = '[Service]\nWorkingDirectory=/opt/adjusted/current\n'
+        host.files[WORKER_UNIT_PATH] = regular(text=old)
+        code, lines = self.worker_check(host, '--apply')
+        self.assertEqual(1, code)
+        self.assertIn('ConditionPathExists', line_of(lines, 'shared-worker-unit'))
+        self.assertEqual([], host.mutations)
+        self.assertEqual(old, host.files[WORKER_UNIT_PATH].text)
 
     def test_only_the_firewall_unit_is_started_on_apply(self):
         host = seeded_host()
         run(host, '--apply')
         self.assertIn('systemctl enable --now liwan-firewall.service', host.mutations)
-        self.assertIn('systemctl enable liwan-shared-worker.service', host.mutations)
+        self.assertIn('systemctl enable --no-reload liwan-shared-worker.service', host.mutations)
         self.assertNotIn('systemctl enable --now liwan-shared-worker.service', host.mutations)
         self.assertEqual({'liwan-firewall.service'}, host.active)
 

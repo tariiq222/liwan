@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import hmac
+import ipaddress
 import json
 import os
 import platform
@@ -51,9 +52,8 @@ sys.path.insert(0, str(ROOT))
 from deploy.release import databases, pools, proof  # noqa: E402 - path set just above
 from deploy.release.common import (  # noqa: E402
     EXIT_FAILED, EXIT_HALTED, EXIT_OK, EXIT_REFUSED, EXIT_ROLLBACK_FAILED, FAILURE_TAIL_LINES, TIMED_OUT, CommandFailed, Lock,
-    ReleaseError,
-    Runner, free_bytes, make_log, now, read_env_file, sensitive_values, read_json, unreadable_by_worker, write_atomic,
-    write_json)
+    ReleaseError, Runner, free_bytes, make_log, now, read_env_file, read_json, replace_synced, sensitive_values,
+    sync_mkdir, sync_path, unlink_synced, unreadable_by_worker, write_atomic, write_json)
 from deploy.release.source import (  # noqa: E402
     COMMIT, ENVIRONMENT_NAME, GITHUB_TOKEN_VAR, TAG_POLICY_KEY, TOKEN_VAR, USER_VAR, Credential, Source, explicit_tag,
     host_architecture)
@@ -82,8 +82,9 @@ WORKER_WORKSPACE = 'apps/control-plane'
 # The control project's long-running services the release manages. The shared stack joins the networks the project creates
 # (control and console edge) as external, so both start before it; the console waits for the API's health itself.
 CONTROL_SERVICES = ('control-api', 'vendor-console')
-WORKER_STOPPED_PHASES = ('quiescing', 'captured', 'stopping', 'snapshotted', 'upgrading', 'starting', 'opening',
-                         'opened')
+WORKER_DRAIN_SECONDS = 310  # the unit allows 300 seconds for SIGTERM; leave time to verify its result
+EDGE_PROBE_SECONDS = 10
+MAINTENANCE_MOUNT = '/srv/liwan-maintenance'
 MAINTENANCE_PHASES = ('stopping', 'snapshotted', 'upgrading', 'starting', 'opening')
 PRE_SNAPSHOT_PHASES = ('verified', 'quiescing', 'captured')
 # From `opened` on, customers can write to the new release: a failure never rolls back, the next run resumes.
@@ -138,6 +139,13 @@ def runtime_role_failure_output(output: str) -> bool:
     """Whether a failed role check names a problem with the host's volume — a rule of RUNTIME_ROLE_RULES, or a missing,
     unloggable or wrongly authenticated admin role — rather than a transient connection error the next run can retry."""
     return any(reason in output for reason, _ in RUNTIME_ROLE_RULES) or bool(ROLE_PROBLEM_OUTPUT.search(output))
+
+
+class FencePersistenceError(ReleaseError):
+    """An ambiguous durable write is never handled as a failed release step or rolled back from memory."""
+
+    def __init__(self, path: Path):
+        super().__init__('fence_persistence_failed', detail=f'could not sync {path}; retry from the on-disk journal')
 
 
 @dataclass(frozen=True)
@@ -226,10 +234,27 @@ class Releaser:
     def file(self, name: str) -> Path:
         return self.state / name
 
+    def save_run(self, run: dict) -> None:
+        path = self.file('run.json')
+        try:
+            write_json(path, run)
+        except OSError as error:
+            raise FencePersistenceError(path) from error
+
+    def read_run(self) -> dict | None:
+        # A failed directory sync can leave the new journal visible but not durable. Confirm it before acting.
+        path = self.file('run.json')
+        if self.state.exists():
+            try:
+                sync_path(self.state)
+            except OSError as error:
+                raise FencePersistenceError(path) from error
+        return read_json(path)
+
     def set_phase(self, run: dict, phase: str) -> None:
-        run['phase'] = phase
-        run['updatedAt'] = now()
-        write_json(self.file('run.json'), run)
+        updated = {**run, 'phase': phase, 'updatedAt': now()}
+        self.save_run(updated)
+        run.update(updated)
         self.log(f'phase {phase} ({run["commit"]})')
 
     def current_release_env(self) -> str | None:
@@ -239,13 +264,54 @@ class Releaser:
     # --- maintenance marker (the Caddy of this pool shows its maintenance page only while it exists) ---------
     def enter_maintenance(self) -> None:
         marker = self.pool.marker
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.parent.chmod(0o755)
-        marker.touch()
-        marker.chmod(0o644)
+        try:
+            sync_mkdir(marker.parent, 0o755)
+            marker.parent.chmod(0o755)
+            write_atomic(marker, '', mode=0o644)
+        except OSError as error:
+            raise FencePersistenceError(marker) from error
 
     def leave_maintenance(self) -> None:
-        self.pool.marker.unlink(missing_ok=True)
+        try:
+            unlink_synced(self.pool.marker)
+        except OSError as error:
+            self.enter_maintenance()
+            raise FencePersistenceError(self.pool.marker) from error
+
+    @property
+    def worker_permit(self) -> Path:
+        return self.paths.state_root / 'worker-permit'
+
+    def fence_worker(self) -> None:
+        try:
+            unlink_synced(self.worker_permit)
+        except OSError as error:
+            # If unlink was visible but unsynced, still stop the running unit; never advance the journal.
+            self.stop_worker()
+            raise FencePersistenceError(self.worker_permit) from error
+
+    def permit_matches(self, commit: str, state: str) -> bool:
+        try:
+            info = self.worker_permit.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o644:
+                return False
+            permit = read_json(self.worker_permit)
+        except (FileNotFoundError, ValueError):
+            return False
+        return bool(permit and set(permit) == {'commit', 'state', 'at'} and permit['commit'] == commit
+                    and permit['state'] == state and isinstance(permit['at'], str)
+                    and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00', permit['at']))
+
+    def permit_worker(self, commit: str, state: str) -> None:
+        try:
+            if not self.permit_matches(commit, state):
+                write_json(self.worker_permit, {'commit': commit, 'state': state, 'at': now()}, mode=0o644)
+            else:
+                sync_path(self.worker_permit.parent)
+        except OSError as error:
+            self.fence_worker()
+            raise FencePersistenceError(self.worker_permit) from error
+        self.start_worker()
 
     # --- run -------------------------------------------------------------------------------------------
     def require_current_symlink(self) -> None:
@@ -272,6 +338,9 @@ class Releaser:
 
     def run(self) -> int:
         tag = explicit_tag(self.shared_env().get(TAG_POLICY_KEY), self.tag)
+        credential = Credential.from_environment(self.environ)
+        self.platform = f'linux/{host_architecture(self.machine)}'
+        self.require_worker_fence()
         # Before the served and unfinished records are read: a host that predates pools would otherwise look like a
         # first deploy, whose run skips the backup, the stop and the snapshots.
         pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current)
@@ -280,8 +349,6 @@ class Releaser:
         if halted is not None:
             self.log('halted: fix the cause, then run "rollback" to finish and clear it')
             return self.finish(EXIT_HALTED, f'halted {halted.get("reason", "unknown")}')
-        credential = Credential.from_environment(self.environ)
-        self.platform = f'linux/{host_architecture(self.machine)}'
         self.state.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.state.chmod(0o700)
         self.docker_config.mkdir(exist_ok=True, mode=0o700)
@@ -290,7 +357,7 @@ class Releaser:
         self.source = Source(tag, self.state, credential, github_token, self.run_command, self.log,
                              self.child_env)
         self.source.login()
-        unfinished = read_json(self.file('run.json'))
+        unfinished = self.read_run()
         if unfinished is not None:
             return self.resume(unfinished)
         served = read_json(self.file('served.json'))
@@ -424,24 +491,47 @@ class Releaser:
 
     def resume(self, run: dict) -> int:
         self.log(f'resuming {run["commit"]} at {run["phase"]}')
-        if run['phase'] in ROLLBACK_PHASES:
+        if run['phase'] in (*ROLLBACK_PHASES, 'rolled_back'):
             return self.roll_back(run, run.get('failure', 'interrupted'))
         return self.forward(run)
 
     def forward(self, run: dict) -> int:
         steps = (('verified', self.prepare), ('quiescing', self.quiesce), ('captured', self.capture), ('stopping', self.stop),
                  ('snapshotted', self.snapshot), ('upgrading', self.upgrade), ('starting', self.start),
-                 ('opening', self.open), ('opened', self.reopen), ('committed', self.commit), ('cleanup', self.cleanup))
+                 ('opening', self.open), ('opened', self.prepare_commit), ('committed', self.commit), ('cleanup', self.cleanup))
         names = [name for name, _ in steps]
-        if run['phase'] in WORKER_STOPPED_PHASES[1:] and run['previous'] is not None:
-            self.stop_worker()  # a resumed run keeps the worker stopped, as the interrupted one had it
-        for name, step in steps[names.index(run['phase']):]:
+        initial = run['phase']
+        for name, step in steps[names.index(initial):]:
             if run['phase'] != name:
-                self.set_phase(run, name)
+                try:
+                    self.set_phase(run, name)
+                except FencePersistenceError:
+                    if name == 'committed':  # ingress opened, but the permit must still be absent
+                        self.enter_maintenance()
+                    raise
             if name in MAINTENANCE_PHASES:
                 self.enter_maintenance()
             try:
+                if name == initial and name in ('captured', 'stopping', 'snapshotted', 'opening'):
+                    self.fence_worker()
+                    self.drain_worker()
+                    if name == 'opening':
+                        checkout = self.checkout(run['commit'])
+                        self.stop_proxy(self.compose(checkout))
+                        self.start_private(checkout, run)
+                if name == initial and name in POST_OPEN_PHASES and self.pool.marker.exists():
+                    self.start_private(self.checkout(run['commit']), run)
+                    self.open(run)
+                    if name != 'opened':  # prepare_commit already calls reopen
+                        self.leave_maintenance()
                 step(run)
+                if name == 'verified':
+                    # Record intent while the old release still serves. A crash here can still prepare or cancel.
+                    run['workerFenceStarted'] = True
+                    self.save_run(run)
+                    self.fence_worker()
+            except FencePersistenceError:
+                raise
             except (ReleaseError, CommandFailed, OSError, ValueError) as error:
                 reason = error.reason if isinstance(error, ReleaseError) else f'{name}_failed'
                 code = error.exit_code if isinstance(error, ReleaseError) else EXIT_FAILED
@@ -452,18 +542,8 @@ class Releaser:
 
     def fail(self, run: dict, phase: str, reason: str, code: int) -> int:
         if phase in PRE_SNAPSHOT_PHASES:  # nothing but the worker was stopped, and the served release never moved
-            if phase != 'verified' and run['previous'] is not None:
-                reason = self.restart_worker(reason)
-            self.alert('deploy_failed', run['commit'], phase, reason)
-            self.file('run.json').unlink()
-            if phase != 'verified' or reason == 'runtime_role_rejected':
-                # A refusal before anything stopped costs nothing to repeat, except one about the host's volume: it
-                # does not change with the next scheduled run, so it alerts once per candidate (``rollback`` clears it).
-                self.record_failure(run['commit'], reason)
-            if code == EXIT_REFUSED:
-                return self.finish(EXIT_REFUSED, f'refused {reason}')
-            return self.finish(EXIT_FAILED, f'rolled back {reason}')
-        if phase in POST_OPEN_PHASES:  # served.json is written; the next run resumes from run.json
+            return self.cancel_pending(run, reason, code)
+        if phase in POST_OPEN_PHASES or reason in ('worker_drain_uncertain', 'worker_drain_timed_out'):
             self.alert('deploy_failed', run['commit'], phase, reason)
             return self.finish(EXIT_FAILED, f'incomplete {run["commit"]} {reason}')
         return self.roll_back(run, reason)
@@ -471,14 +551,6 @@ class Releaser:
     def record_failure(self, commit: str, reason: str) -> None:
         """A candidate that failed after the stop is not retried until the candidate changes or ``rollback`` clears it."""
         write_json(self.file('failed.json'), {'commit': commit, 'reason': reason, 'at': now()})
-
-    def restart_worker(self, reason: str) -> str:
-        """Nothing else was stopped, so the served release keeps running; a worker that stays down is the reason."""
-        try:
-            self.start_worker()
-        except (ReleaseError, CommandFailed):
-            return 'worker_not_ready'
-        return reason
 
     def halt(self, run: dict, phase: str, reason: str, event: str) -> None:
         write_json(self.file('halted.json'), {'commit': run['commit'], 'phase': phase, 'reason': reason,
@@ -609,13 +681,13 @@ class Releaser:
                                f'{free} bytes are free but a snapshot of every database and filestore needs {required}')
 
     def quiesce(self, run: dict) -> None:
-        """Stop the shared worker before the inventory, so no tenant is provisioned past the snapshot."""
-        if run['previous'] is not None:
-            self.stop_worker()
+        """Drain the worker and its effects before the inventory; no tenant can be provisioned past the snapshot."""
+        self.fence_worker()
+        self.drain_worker()
         run['tenants'] = self.tenants(self.checkout(run['commit']))
         if run['previous'] is None and run['tenants']:
             raise ReleaseError('bootstrap_with_tenants', EXIT_REFUSED)
-        write_json(self.file('run.json'), run)
+        self.save_run(run)
 
     def tenants(self, checkout: Path) -> list[dict]:
         registry = Path(read_env_file(Path(self.config['LIWAN_SHARED_ENV_FILE']))['LIWAN_TENANT_REGISTRY_DIR'])
@@ -892,7 +964,7 @@ class Releaser:
         live = Path(self.shared_env()[ODOO_CONFIG_KEY])
         pending = live.with_name(live.name + '.next')
         if pending.exists():
-            os.replace(pending, live)
+            replace_synced(pending, live)
 
     def install_odoo_config(self, checkout: Path, check_drift: bool = True) -> None:
         """Render, validate and put in place the Odoo config of ``checkout``: ``activate`` does it for the candidate through
@@ -935,7 +1007,7 @@ class Releaser:
                 raise ReleaseError('shared_compose_render_failed') from None
             os.chown(temporary, owner.st_uid, owner.st_gid)
             temporary.chmod(stat.S_IMODE(owner.st_mode))
-            os.replace(temporary, target)
+            replace_synced(temporary, target)
         finally:
             temporary.unlink(missing_ok=True)
 
@@ -946,12 +1018,84 @@ class Releaser:
                 '--env-file', self.config['LIWAN_SHARED_ENV_FILE'],
                 '--env-file', str(release_env or self.file('release.env'))]
 
-    def stop_services(self, checkout: Path) -> None:
-        self.run_command(self.compose(checkout) + ['stop', EDGE_SERVICE, *APP_SERVICES], env=self.child_env)
-        self.run_command(self.control_compose(checkout) + ['stop', *CONTROL_SERVICES], env=self.child_env)
+    def require_proxy_down(self, command: list[str]) -> None:
+        _, running = self.run_command(command + ['ps', '--status', 'running', '--status', 'restarting',
+                                                 '--status', 'paused', '--quiet', PROXY_SERVICE])
+        if running.strip():
+            raise ReleaseError('old_proxy_still_running')
 
-    def stop_worker(self) -> None:
-        self.run_command(['systemctl', 'stop', SHARED_WORKER_UNIT])
+    def stop_proxy(self, command: list[str]) -> None:
+        self.run_command(command + ['stop', PROXY_SERVICE])
+        self.require_proxy_down(command)
+
+    def stop_services(self, checkout: Path) -> None:
+        command = self.compose(checkout)
+        self.stop_proxy(command)  # includes existing WebSockets, SSE, uploads and telephony connections
+        self.run_command(command + ['stop', EDGE_SERVICE, *APP_SERVICES])
+        self.run_command(self.control_compose(checkout) + ['stop', *CONTROL_SERVICES])
+
+    def require_worker_fence(self) -> None:
+        # Bring-up imports the release constants; load its effective-unit check only when inspecting the host.
+        from deploy.release.bringup import worker_unit_fence_problem
+
+        def inspect(argv):
+            return self.run_command(argv, check=False, timeout=EDGE_PROBE_SECONDS)
+
+        problem = worker_unit_fence_problem(inspect, self.paths.state_root)
+        if problem:
+            raise ReleaseError('worker_unit_unfenced', EXIT_REFUSED, problem)
+
+    def stop_worker(self, timeout: float = WORKER_DRAIN_SECONDS) -> None:
+        self.run_command(['systemctl', 'stop', SHARED_WORKER_UNIT], timeout=timeout)
+
+    def drain_worker(self) -> None:
+        """A successful systemd stop is not enough: systemd can kill the worker or leave an effect to finish separately."""
+        deadline = time.monotonic() + WORKER_DRAIN_SECONDS
+
+        def remaining() -> float:
+            seconds = deadline - time.monotonic()
+            if seconds <= 0:
+                raise ReleaseError('worker_drain_timed_out', EXIT_REFUSED)
+            return seconds
+
+        state_dir = Path(self.compose_env_value(CONTROL_STATE_KEY))
+        try:
+            stop_failed = False
+            try:
+                self.stop_worker(remaining())
+            except CommandFailed as error:
+                if error.returncode == TIMED_OUT:
+                    raise
+                stop_failed = True
+            _, status = self.run_command(['systemctl', 'show', '--property=ActiveState,Result', SHARED_WORKER_UNIT],
+                                         timeout=remaining())
+            fields = set(status.splitlines())
+            if 'Result=timeout' in fields:
+                raise ReleaseError('worker_drain_timed_out', EXIT_REFUSED)
+            if stop_failed or fields != {'ActiveState=inactive', 'Result=success'} or not state_dir.is_absolute():
+                raise ReleaseError('worker_drain_uncertain', EXIT_REFUSED)
+            while True:
+                _, effects = self.run_command(['systemctl', 'list-units', '--no-legend', '--no-pager', '--plain',
+                                               '--state=active,activating,deactivating,reloading,maintenance',
+                                               'liwan-effect@*.service'], timeout=remaining())
+                _, containers = self.run_command(['docker', 'ps', '--filter',
+                                                  'label=com.docker.compose.project=' + self.config['LIWAN_RELEASE_PROJECT'],
+                                                  '--format', '{{.Names}}'], timeout=remaining())
+                if not effects.strip() and not any('-effect-' in name for name in containers.splitlines()):
+                    break
+                time.sleep(min(1, remaining()))
+            try:
+                (state_dir / 'runtime-gate').lstat()
+            except FileNotFoundError:
+                state_dir.stat()  # a missing state directory is not a proof of drain
+                return
+        except CommandFailed as error:
+            reason = 'worker_drain_timed_out' if error.returncode == TIMED_OUT else 'worker_drain_uncertain'
+            raise ReleaseError(reason, EXIT_REFUSED) from error
+        except OSError as error:
+            raise ReleaseError('worker_drain_uncertain', EXIT_REFUSED) from error
+        # Only the gate owner may clear it, even if the worker is inactive.
+        raise ReleaseError('worker_drain_uncertain', EXIT_REFUSED)
 
     def start_worker(self) -> None:
         """The worker can charge a saved card on its first tick, so it runs only on a committed release."""
@@ -962,7 +1106,7 @@ class Releaser:
             raise ReleaseError('worker_not_ready')
 
     def stop(self, run: dict) -> None:
-        """Maintenance: the edge (Caddy) and the databases stay up; Caddy answers 503 while the guard is down."""
+        """Stop public ingress and its connections first, then private backends; the databases stay up."""
         if run['previous'] is not None:
             self.stop_services(self.pool.current.resolve())
 
@@ -1016,6 +1160,7 @@ class Releaser:
         if run['previous'] is None:
             return  # first deploy: nothing to roll back to
         checkout = self.pool.current.resolve()
+        self.require_proxy_down(self.compose(checkout))
         run.setdefault('access', {})
         run.setdefault('snapshots', {})
         for item in self.databases(run):
@@ -1023,15 +1168,24 @@ class Releaser:
             if run['snapshots'].get(database):
                 continue
             run['access'][database] = self.acl(checkout, database, item['control'])
-            write_json(self.file('run.json'), run)
+            self.save_run(run)
             self.psql(checkout, databases.snapshot_sql(database), control=item['control'])
+            oid = self.database_oid(checkout, databases.snapshot_name(database), item['control'])
+            if oid is None:
+                raise ReleaseError('snapshot_missing')
+            snapshot = {'oid': oid}
             if item['filestore']:
                 copy = Path(item['filestore'] + '.pre')
                 if copy.exists():
                     shutil.rmtree(copy)
                 self.run_command(['cp', '-al', item['filestore'], str(copy)])
-            run['snapshots'][database] = True
-            write_json(self.file('run.json'), run)
+                inode = databases.filestore_inode(copy)
+                if inode is None:
+                    raise ReleaseError('snapshot_missing')
+                databases.sync_filestore_copy(copy)
+                snapshot['filestoreInode'] = inode
+            run['snapshots'][database] = snapshot
+            self.save_run(run)
 
     def activate(self, commit: str, odoo_commit: str) -> None:
         self.adopt_odoo_config()
@@ -1052,6 +1206,7 @@ class Releaser:
             link.unlink()
         link.symlink_to(target)
         os.replace(link, current)
+        sync_path(current.parent)
 
     def upgrade(self, run: dict) -> None:
         """Release env and checkout first, then every tenant with the CI-proven flags, then the control plane."""
@@ -1129,31 +1284,93 @@ class Releaser:
         if SMOKE_MARKER not in output:
             raise ReleaseError('upgrade_smoke_failed')
 
-    def start_services(self, checkout: Path, with_edge: bool) -> None:
-        """The control API and the vendor console first (their project creates the networks the shared stack joins as external),
-        then the proxy (80/443) and the applications, healthy; the guard too when ``with_edge``. Never the worker."""
-        services = [PROXY_SERVICE, *APP_SERVICES] + ([EDGE_SERVICE] if with_edge else [])
-        self.run_command(self.control_compose(checkout) + [*UP, *CONTROL_SERVICES], env=self.child_env)
-        self.run_command(self.compose(checkout) + [*UP, *services], env=self.child_env)
+    def start_private(self, checkout: Path, run: dict) -> None:
+        command = self.compose(checkout)
+        self.run_command(command + [*UP, 'db'])
+        self.assert_runtime_role(checkout, run)  # before any application connects
+        # The control project creates three networks the shared stack joins as external.
+        self.run_command(self.control_compose(checkout) + [*UP, *CONTROL_SERVICES])
+        self.run_command(command + [*UP, *APP_SERVICES])
+        self.run_command(command + [*UP, '--no-deps', EDGE_SERVICE])
 
     def start(self, run: dict) -> None:
         checkout = self.checkout(run['commit'])
+        self.require_proxy_down(self.compose(checkout))
         try:
-            self.run_command(self.compose(checkout) + [*UP, 'db'], env=self.child_env)
-        except CommandFailed:
-            raise ReleaseError('health_check_failed') from None
-        self.assert_runtime_role(checkout, run)  # before any application connects
-        try:
-            self.start_services(checkout, with_edge=False)
+            self.start_private(checkout, run)
         except CommandFailed:
             raise ReleaseError('health_check_failed') from None
 
-    def open(self, run: dict) -> None:
-        """Starting the guard healthy is the commit point: customers reach the new release."""
+    def require_maintenance_mount(self, command: list[str]) -> None:
+        # Compose's model contains secrets. Capture it without logging stdout, including on failure.
+        code, output = self.run_command(command + ['config', '--format', 'json'], check=False)
         try:
-            self.run_command(self.compose(self.checkout(run['commit'])) + [*UP, EDGE_SERVICE], env=self.child_env)
+            volumes = json.loads(output)['services'][PROXY_SERVICE]['volumes'] if code == 0 else []
+            matches = [mount for mount in volumes if mount.get('target') == MAINTENANCE_MOUNT]
+            if (len(matches) == 1 and matches[0].get('type') == 'bind' and matches[0].get('read_only') is True
+                    and matches[0].get('source') == str(self.pool.maintenance) and self.pool.marker.is_file()):
+                return
+        except (ValueError, KeyError, TypeError, AttributeError):
+            self.log('proxy maintenance binding could not be read from the Compose model')
+        raise ReleaseError('maintenance_binding_invalid')
+
+    def ingress_probe_args(self) -> list[str]:
+        """Probe the published Docker listener directly, never DNS or an outer edge; keep Host and TLS SNI intact."""
+        host = self.compose_env_value('LIWAN_PROSPECT_HOST').lower()
+        if not re.fullmatch(r'[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?', host):
+            raise ReleaseError('edge_probe_config_invalid')
+        sites = [urlsplit(address if '://' in address else 'https://' + address)
+                 for address in re.split(r'[,\s]+', self.compose_env_value('DOMAIN').strip())]
+        site = next((site for site in sites if site.hostname == host), None)
+        if site is None:
+            site = next((site for site in sites if site.hostname and site.hostname.startswith('*.')
+                         and site.hostname[2:] == host.partition('.')[2]), None)
+        if site is None or site.scheme not in ('http', 'https'):
+            raise ReleaseError('edge_probe_config_invalid')
+        try:
+            address = ipaddress.ip_address(self.compose_env_value('LIWAN_EDGE_BIND').strip('[]'))
+            port = int(self.compose_env_value(f'LIWAN_EDGE_{site.scheme.upper()}_PORT'))
+            if not 1 <= port <= 65535:
+                raise ValueError('port out of range')
+        except ValueError as error:
+            raise ReleaseError('edge_probe_config_invalid') from error
+        if address.is_unspecified:
+            address = ipaddress.ip_address('127.0.0.1' if address.version == 4 else '::1')
+        target = f'[{address}]' if address.version == 6 else str(address)
+        source_port = site.port or (443 if site.scheme == 'https' else 80)
+        return ['curl', '--disable', '--silent', '--show-error', '--noproxy', '*', '--head', '--dump-header', '-',
+                '--output', '/dev/null', '--connect-to', f'{host}:{source_port}:{target}:{port}',
+                f'{site.scheme}://{host}:{source_port}/favicon.ico']
+
+    def probe_ingress(self, *, maintenance: bool) -> None:
+        args = self.ingress_probe_args()
+        deadline = time.monotonic() + EDGE_PROBE_SECONDS
+        while (remaining := deadline - time.monotonic()) > 0:
+            code, output = self.run_command(args + ['--max-time', f'{remaining:.3f}'], check=False, timeout=remaining)
+            lines = output.splitlines()
+            if code == 0 and lines:
+                status = lines[0].split()[1:2]
+                if not maintenance and status == ['200']:
+                    return
+                headers = dict((name.lower(), value.strip()) for name, _, value in
+                               (line.partition(':') for line in lines[1:] if ':' in line))
+                if (maintenance and status == ['503'] and headers.get('retry-after') == '60'
+                        and headers.get('cache-control') == 'no-store'
+                        and headers.get('content-type') == 'text/plain; charset=utf-8'):
+                    return
+                break  # an HTTP answer from the wrong route is not a startup delay
+            time.sleep(max(0, min(0.25, deadline - time.monotonic())))
+        raise ReleaseError('maintenance_probe_failed' if maintenance else 'previous_ingress_not_ready')
+
+    def open(self, run: dict) -> None:
+        """Start only the candidate listener and prove its hard gate before recording `opened`."""
+        command = self.compose(self.checkout(run['commit']))
+        self.require_maintenance_mount(command)
+        try:
+            self.run_command(command + [*UP, '--no-deps', PROXY_SERVICE])
         except CommandFailed:
             raise ReleaseError('health_check_failed') from None
+        self.probe_ingress(maintenance=True)
 
     def reopen(self, run: dict) -> None:
         """The phase is written before the marker goes, so a crash here never rolls back customers' new writes."""
@@ -1197,11 +1414,18 @@ class Releaser:
         except (CommandFailed, OSError):
             raise ReleaseError('release_proof_failed') from None
 
-    def commit(self, run: dict) -> None:
+    def prepare_commit(self, run: dict) -> None:
+        self.reopen(run)
         write_json(self.file('served.json'), {'commit': run['commit'], 'ref': run['ref'], 'version': run['version'],
                                               'odooCommit': run['document']['release']['odooCommit'], 'at': now()})
         self.build_tenant_template(run)
-        self.start_worker()
+
+    def commit(self, run: dict) -> None:
+        try:
+            self.permit_worker(run['commit'], 'committed')
+        except FencePersistenceError:
+            self.enter_maintenance()
+            raise
         self.write_proof(run)
 
     def template_command(self, checkout: Path, action: str) -> list[str]:
@@ -1213,13 +1437,8 @@ class Releaser:
     def build_tenant_template(self, run: dict) -> None:
         """Prepare the database new tenants are copied from, after customers are served and before the worker starts.
 
-        Customers wait for nothing here, and no provision runs beside the build: a worker that is already running (a
-        resumed run) may be building the same template, so the build is left to it. A failed build never fails the
-        release: the provision effect builds a missing template itself, by the same script, and the log says so."""
-        code, _ = self.run_command(['systemctl', 'is-active', '--quiet', SHARED_WORKER_UNIT], check=False)
-        if code == 0:
-            self.log('tenant template: the worker is running; the first provision builds a missing template')
-            return
+        The permit is still absent. A failed build never fails the release: the provision effect builds a missing
+        template itself, by the same script, and the log says so."""
         checkout = self.checkout(run['commit'])
         state = self.shared_env().get(CONTROL_STATE_KEY)
         if not state:
@@ -1254,8 +1473,8 @@ class Releaser:
     def cleanup(self, run: dict) -> None:
         """Drop the snapshots, then prune everything older than the previous release; the run is over."""
         self.drop_snapshots(run, self.checkout(run['commit']))
-        self.file('run.json').unlink()
         self.prune(run)
+        self.clear_run()
 
     def drop_snapshots(self, run: dict, checkout: Path) -> None:
         for item in self.databases(run):
@@ -1308,49 +1527,112 @@ class Releaser:
         return keep
 
     # --- rollback --------------------------------------------------------------------------------------
+    def clear_run(self) -> None:
+        path = self.file('run.json')
+        try:
+            unlink_synced(path)
+        except OSError as error:
+            raise FencePersistenceError(path) from error
+
     def roll_back(self, run: dict, reason: str) -> int:
-        failed_phase = run.get('failedPhase', run['phase'])
-        run.update(failure=reason, failedPhase=failed_phase)
+        if run['phase'] == 'rolled_back':
+            if run['failedPhase'] in PRE_SNAPSHOT_PHASES:
+                return self.finish_cancel(run)
+            return self.finish_rollback(run, resumed=True)
+        run.update(failure=reason, failedPhase=run.get('failedPhase', run['phase']))
         self.set_phase(run, 'rolling_back')
         self.enter_maintenance()
+        self.fence_worker()
         try:
+            self.drain_worker()
             if run['previous'] is None:
                 self.stop_bootstrap(run)
-                self.halt(run, failed_phase, reason, 'deploy_failed')
-                self.file('run.json').unlink()
+                self.halt(run, run['failedPhase'], reason, 'deploy_failed')
+                self.clear_run()
                 return self.finish(EXIT_FAILED, f'halted {reason}')
             self.restore(run)
+        except FencePersistenceError:
+            raise
         except (ReleaseError, CommandFailed, OSError, ValueError) as error:
-            code = error.reason if isinstance(error, ReleaseError) else 'rollback_command_failed'
-            self.halt(run, failed_phase, code, 'deploy_rollback_failed')
-            return self.finish(EXIT_ROLLBACK_FAILED, f'halted {code}')
-        self.alert('deploy_failed', run['commit'], failed_phase, reason)
-        self.file('run.json').unlink()
+            return self.rollback_halt(run, error)
+        self.set_phase(run, 'rolled_back')  # swaps and render are durable; the old edge may now admit writes
+        return self.finish_rollback(run, resumed=False)
+
+    def rollback_halt(self, run: dict, error: Exception) -> int:
+        reason = error.reason if isinstance(error, ReleaseError) else 'rollback_command_failed'
+        self.halt(run, run['failedPhase'], reason, 'deploy_rollback_failed')
+        return self.finish(EXIT_ROLLBACK_FAILED, f'halted {reason}')
+
+    def finish_rollback(self, run: dict, *, resumed: bool) -> int:
+        previous = run['previous']['commit']
+        checkout = self.checkout(previous)
+        if not self.permit_matches(previous, 'rolled_back'):
+            command = self.compose(checkout)
+            try:
+                if resumed:
+                    self.start_private(checkout, run)
+                self.run_command(command + [*UP, '--no-deps', PROXY_SERVICE])
+                # An older proxy may not implement the fence. No proxy starts until the journal forbids swaps.
+                self.leave_maintenance()
+                self.probe_ingress(maintenance=False)
+            except FencePersistenceError:
+                self.stop_proxy(command)
+                raise
+            except (ReleaseError, CommandFailed, OSError, ValueError) as error:
+                self.enter_maintenance()
+                self.stop_proxy(command)
+                return self.rollback_halt(run, error)
+        try:
+            self.permit_worker(previous, 'rolled_back')
+        except FencePersistenceError:
+            self.enter_maintenance()
+            self.stop_proxy(self.compose(checkout))
+            raise
+        except (ReleaseError, CommandFailed):
+            return self.finish(EXIT_FAILED, f'incomplete {run["commit"]} worker_not_ready')
+        reason = run['failure']
+        self.alert('deploy_failed', run['commit'], run['failedPhase'], reason)
         self.record_failure(run['commit'], reason)
+        self.clear_run()
         return self.finish(EXIT_FAILED, f'rolled back {reason}')
 
-    def cancel_pending(self, run: dict) -> int:
-        """Before the stop nothing was snapshotted and no tenant inventory is certain (``run['tenants']`` may not exist),
-        so there is no data to restore: the served stack stays as it is, only a worker stopped for the inventory restarts."""
-        if run['phase'] != 'verified' and run['previous'] is not None and self.restart_worker('') != '':
-            return self.finish(EXIT_FAILED, f'worker_not_ready: {run["commit"]} stays pending, run "rollback" again')
-        self.file('run.json').unlink()
+    def cancel_pending(self, run: dict, reason: str = '', code: int = EXIT_OK) -> int:
+        """No snapshots or service changes yet; the old served release stays in place."""
+        run.update(failure=reason, failedPhase=run['phase'], failureCode=code)
+        if run['previous'] is not None and (run['phase'] != 'verified' or run.get('workerFenceStarted')):
+            self.set_phase(run, 'rolled_back')
+        return self.finish_cancel(run)
+
+    def finish_cancel(self, run: dict) -> int:
+        phase, reason, code = run['failedPhase'], run['failure'], run['failureCode']
+        if run['phase'] == 'rolled_back':
+            try:
+                self.permit_worker(run['previous']['commit'], 'rolled_back')
+            except FencePersistenceError:
+                raise
+            except (ReleaseError, CommandFailed):
+                return self.finish(EXIT_FAILED, f'incomplete {run["commit"]} worker_not_ready')
+        if reason:
+            self.alert('deploy_failed', run['commit'], phase, reason)
+            if phase != 'verified' or reason == 'runtime_role_rejected':
+                # A host role refusal repeats until the volume changes; alert once per candidate.
+                self.record_failure(run['commit'], reason)
+        self.clear_run()
+        if code == EXIT_REFUSED:
+            return self.finish(code, f'refused {reason}')
+        if reason:
+            return self.finish(EXIT_FAILED, f'rolled back {reason}')
         return self.finish(EXIT_OK, f'cancelled {run["commit"]} before anything was stopped or snapshotted')
 
     def stop_bootstrap(self, run: dict) -> None:
         """First deploy: nothing older exists, so the failed stack is stopped and left in maintenance."""
         if self.file('release.env').exists():
-            checkout = self.checkout(run['commit'])
-            self.run_command(self.compose(checkout) + ['stop', EDGE_SERVICE, PROXY_SERVICE, *APP_SERVICES],
-                             env=self.child_env)
-            self.run_command(self.control_compose(checkout) + ['stop', *CONTROL_SERVICES], env=self.child_env)
+            self.stop_services(self.checkout(run['commit']))
 
     def restore(self, run: dict) -> None:
-        """Swap every snapshot back, restore owner, grants and isolation, restart the previous release, then give the worker its
-        file and start it."""
+        """Restore data and runtime config, then verify private readiness without public ingress."""
         previous = run['previous']
         checkout = self.checkout(previous['commit'])
-        self.stop_worker()  # a reboot during a resumed rollback starts the enabled unit again
         self.stop_services(self.pool.current.resolve())
         for item in self.databases(run):
             self.swap_back(run, checkout, item)
@@ -1358,37 +1640,47 @@ class Releaser:
                      or release_env_text(previous['commit'], previous['odooCommit']))
         self.point_current(checkout)
         self.install_odoo_config(checkout, check_drift=False)
-        self.start_services(checkout, with_edge=True)
-        self.leave_maintenance()  # the previous release serves from here on, whatever the worker's file does
-        self.shared_compose_target().unlink(missing_ok=True)  # still the failed release's render: a failed render below must leave no file
-        self.write_shared_compose(checkout)  # only the worker needs it, so a failed render never keeps the stack down
-        self.start_worker()
+        unlink_synced(self.shared_compose_target())
+        self.write_shared_compose(checkout)
+        self.start_private(checkout, run)
 
     def swap_back(self, run: dict, checkout: Path, item: dict) -> None:
         database, snap = item['database'], databases.snapshot_name(item['database'])
-        live = self.exists(checkout, database, item['control'])
-        if database in run.get('access', {}) and live:
-            self.psql(checkout, databases.reopen_sql(database), control=item['control'])  # a failed snapshot left it closed
-        if not run.get('snapshots', {}).get(database):
-            return  # never snapshotted in this run, so never upgraded: an older liwan_pre_* is not ours to swap in
+        control = item['control']
+        live = self.database_oid(checkout, database, control)
+        snapshot = run.get('snapshots', {}).get(database)
+        if not snapshot:
+            if live is None:
+                raise ReleaseError('rollback_database_missing')
+            if database in run.get('access', {}):
+                self.psql(checkout, databases.reopen_sql(database), control=control)  # a failed snapshot may leave it closed
+            return  # an older liwan_pre_* is not ours to swap in
         recorded = run['access'][database]
-        if self.exists(checkout, snap, item['control']):
-            self.psql(checkout, databases.swap_sql(database, live), control=item['control'])
+        if live != snapshot['oid']:
+            if self.database_oid(checkout, snap, control) != snapshot['oid']:
+                raise ReleaseError('rollback_snapshot_missing')
+            self.psql(checkout, databases.swap_sql(database, live is not None), control=control)
+        if self.database_oid(checkout, database, control) != snapshot['oid']:
+            raise ReleaseError('rollback_database_missing')
         owner = recorded['owner']
         statements = [f'ALTER DATABASE {identifier(database)} ALLOW_CONNECTIONS true',
                       f'ALTER DATABASE {identifier(database)} OWNER TO {identifier(owner)}']
-        if not item['control']:
-            statements += list(tenant_isolation_statements(database, ODOO_RUNTIME_ROLE))
-        statements += databases.grant_statements(database, recorded['grants'], owner)  # last: the recorded ACL wins
-        self.psql(checkout, ''.join(statement + ';\n' for statement in statements), control=item['control'])
-        if self.acl(checkout, database, item['control']) != recorded:
+        if not control:
+            isolation = tenant_isolation_statements(database, ODOO_RUNTIME_ROLE)
+            statements += list(isolation[:-1])
+        statements += databases.grant_statements(database, recorded['grants'], owner)
+        if not control:
+            statements.append(isolation[-1])  # assert isolation after replaying the recorded grants
+        self.psql(checkout, ''.join(statement + ';\n' for statement in statements), control=control)
+        if self.acl(checkout, database, control) != recorded:
             raise ReleaseError('acl_mismatch')
         if item['filestore']:
-            databases.restore_filestore(Path(item['filestore']))
+            databases.restore_filestore(Path(item['filestore']), snapshot['filestoreInode'])
 
-    def exists(self, checkout: Path, database: str, control: bool) -> bool:
-        return self.psql(checkout, f'SELECT count(*) FROM pg_database WHERE datname = {databases.literal(database)};\n',
-                         control=control) == '1'
+    def database_oid(self, checkout: Path, database: str, control: bool) -> int | None:
+        oid = self.psql(checkout, f'SELECT oid FROM pg_database WHERE datname = {databases.literal(database)};\n',
+                        control=control)
+        return int(oid) if oid else None
 
     # --- status and rollback commands ------------------------------------------------------------------
     def rollback(self) -> int:
@@ -1397,9 +1689,11 @@ class Releaser:
         pools.migrate(self.paths.state_root / self.environment, self.plan, self.log, current=self.paths.current,
                       resume_unfinished=True)
         self.require_current_symlink()
-        run = read_json(self.file('run.json'))
-        if run is not None and run['phase'] in POST_OPEN_PHASES:
-            return self.finish(EXIT_REFUSED, f'refused {run["phase"]}_cannot_roll_back')
+        run = self.read_run()
+        if run is not None:
+            if run['phase'] in POST_OPEN_PHASES:
+                return self.finish(EXIT_REFUSED, f'refused {run["phase"]}_cannot_roll_back')
+            self.require_worker_fence()
         self.file('halted.json').unlink(missing_ok=True)
         self.file('failed.json').unlink(missing_ok=True)
         if run is None:
@@ -1482,11 +1776,17 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
         releaser_runner = runner or Runner(log)
         releasers = [Releaser(args.environment, config, paths, releaser_runner, log, environ,
                               machine or platform.machine(), tag=tag, plan=plan, pool=pool) for pool in selected]
-        # The environment lock is the one every command of one environment takes; each pool then has its own.
-        with Lock(paths.state_root / args.environment / 'lock') as held:
+        # The worker and its permit are host-wide. Neither another environment nor pool can race these writers.
+        sync_mkdir(paths.state_root)
+        info = paths.state_root.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise ReleaseError('release_state_untrusted', EXIT_REFUSED)
+        with Lock(paths.state_root / 'lock') as held:
             if not held:
                 log('another run holds the lock')
                 return releasers[0].finish(EXIT_OK, 'nothing to do: another run holds the lock')
+            paths.state_root.chmod(0o711)  # the worker can traverse to its permit but not list private state
+            sync_path(paths.state_root)
             if args.command == 'run':
                 return run_pools(releasers)
             releaser = releasers[0]

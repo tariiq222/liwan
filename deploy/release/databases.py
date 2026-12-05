@@ -4,8 +4,10 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import stat
 from pathlib import Path
 
+from deploy.release.common import ReleaseError, sync_path
 from deploy.release.tenant_postgres import identifier
 
 
@@ -57,17 +59,41 @@ def swap_sql(database: str, live: bool) -> str:
     return drop + f'ALTER DATABASE {snap} RENAME TO {db};\n'
 
 
-def restore_filestore(live: Path) -> None:
-    """live -> live.failed, live.pre -> live, remove live.failed; each step resumes from what it finds."""
+def filestore_inode(path: Path) -> int | None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISDIR(info.st_mode):
+        raise ReleaseError('invalid_filestore')
+    return info.st_ino
+
+
+def sync_filestore_copy(path: Path) -> None:
+    """The source files are already stored; persist the new hard links and directory entries."""
+    for directory, _, _ in os.walk(path, topdown=False):
+        sync_path(Path(directory))
+    sync_path(path.parent)
+
+
+def restore_filestore(live: Path, inode: int) -> None:
+    """Only the recorded copy can become live; its identity also proves an interrupted rename completed."""
     pre, failed = live.with_name(live.name + '.pre'), live.with_name(live.name + '.failed')
-    if pre.exists() and live.exists():
-        if failed.exists():
-            shutil.rmtree(failed)
-        os.replace(live, failed)
-    if pre.exists():
+    if filestore_inode(live) != inode:
+        if filestore_inode(pre) != inode:
+            raise ReleaseError('rollback_filestore_missing')
+        if live.exists():
+            if failed.exists():
+                shutil.rmtree(failed)
+            os.replace(live, failed)
+            sync_path(live.parent)
         os.replace(pre, live)
+    sync_path(live.parent)
+    if filestore_inode(live) != inode:
+        raise ReleaseError('rollback_filestore_missing')
     if failed.exists():
         shutil.rmtree(failed)
+        sync_path(live.parent)
 
 
 def tree_bytes(root: Path) -> int:

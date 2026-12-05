@@ -951,44 +951,37 @@ def apply_firewall_rules(ctx: Context) -> None:
     ctx.must(['sh', firewall_script(ctx)])
 
 
-def unit_status(ctx: Context, unit: str, source: Path, compare: bool, active: bool = False) -> Status:
-    path = SYSTEMD_DIR / unit
-    if inspect(ctx.host, path, REGULAR_FILE) is None:
-        return missing(f'{path} is not installed')
-    if compare and unit_differs(ctx, path, source):
-        return missing(f'{path} differs from {source}; review it and replace it by hand')
-    code, output = ctx.host.run(['systemctl', 'is-enabled', unit])
-    if code != 0 or output.strip() != 'enabled':
-        return missing(f'{unit} is not enabled')
-    if active:
-        code, output = ctx.host.run(['systemctl', 'is-active', unit])
-        if code != 0 or output.strip() != 'active':
-            return missing(f'{unit} is not active')
-    return OK
-
-
 def unit_differs(ctx: Context, path: Path, source: Path) -> bool:
     return ctx.host.read_text(path) != source.read_text(encoding='utf-8')
 
 
-def install_unit(ctx: Context, unit: str, source: Path, compare: bool, start: bool = False) -> None:
-    """Writes a missing unit file; an installed one that must match the repository copy and does not is left alone, with
-    no systemctl call, for the check to report. ``start`` enables and starts it (systemd restarts only active units)."""
-    path = SYSTEMD_DIR / unit
-    if inspect(ctx.host, path, REGULAR_FILE) is None:
-        ctx.host.write_new(path, source.read_text(encoding='utf-8'), UNIT_FILE_MODE)
-    elif compare and unit_differs(ctx, path, source):
-        return
-    ctx.must(['systemctl', 'daemon-reload'])
-    ctx.must(['systemctl', 'enable', *(['--now'] if start else []), unit])
+def enabled_unit(ctx: Context, unit: str) -> Status:
+    code, output = ctx.host.run(['systemctl', 'is-enabled', unit])
+    return OK if code == 0 and output.strip() == 'enabled' else missing(f'{unit} is not enabled')
 
 
 def check_firewall_unit(ctx: Context) -> Status:
-    return unit_status(ctx, FIREWALL_UNIT, ctx.repo_dir / FIREWALL_UNIT, compare=True, active=True)
+    path, source = SYSTEMD_DIR / FIREWALL_UNIT, ctx.repo_dir / FIREWALL_UNIT
+    if inspect(ctx.host, path, REGULAR_FILE) is None:
+        return missing(f'{path} is not installed')
+    if unit_differs(ctx, path, source):
+        return missing(f'{path} differs from {source}; review it and replace it by hand')
+    enabled = enabled_unit(ctx, FIREWALL_UNIT)
+    if not enabled.ok:
+        return enabled
+    code, output = ctx.host.run(['systemctl', 'is-active', FIREWALL_UNIT])
+    return OK if code == 0 and output.strip() == 'active' else missing(f'{FIREWALL_UNIT} is not active')
 
 
 def apply_firewall_unit(ctx: Context) -> None:
-    install_unit(ctx, FIREWALL_UNIT, ctx.repo_dir / FIREWALL_UNIT, compare=True, start=True)
+    """Write a missing unit; leave a differing installed unit alone for the check to report."""
+    path, source = SYSTEMD_DIR / FIREWALL_UNIT, ctx.repo_dir / FIREWALL_UNIT
+    if inspect(ctx.host, path, REGULAR_FILE) is None:
+        ctx.host.write_new(path, source.read_text(encoding='utf-8'), UNIT_FILE_MODE)
+    elif unit_differs(ctx, path, source):
+        return
+    ctx.must(['systemctl', 'daemon-reload'])
+    ctx.must(['systemctl', 'enable', '--now', FIREWALL_UNIT])
 
 
 # --- A4.7a the release proof -----------------------------------------------------------------------------------------
@@ -1359,12 +1352,51 @@ def worker_unit_source(ctx: Context) -> Path:
     return ctx.repo_dir.parent / 'control-plane' / SHARED_WORKER_UNIT
 
 
+def worker_unit_fence_problem(run: Callable[[list[str]], tuple[int, str]], state_root: Path) -> str:
+    """Check the manager's effective settings (including drop-ins), not the fragment on disk."""
+    code, output = run(['systemctl', 'show', '--property=LoadState,NeedDaemonReload,RequiresMountsFor', SHARED_WORKER_UNIT])
+    values = dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
+    if code or values.get('LoadState') != 'loaded':
+        return f'systemd has not loaded {SHARED_WORKER_UNIT}'
+    if values.get('NeedDaemonReload') != 'no':
+        return f'{SHARED_WORKER_UNIT} needs systemctl daemon-reload after reviewing the unit and its drop-ins'
+    # systemctl show does not expose the Conditions array. The manager's D-Bus property includes trigger and negation flags.
+    manager = 'org.freedesktop.systemd1'
+    unit_path = f'/org/freedesktop/systemd1/unit/{SHARED_WORKER_UNIT.replace("-", "_2d").replace(".", "_2e")}'
+    code, output = run(['busctl', '--json=short', 'get-property', manager, unit_path, f'{manager}.Unit', 'Conditions'])
+    try:
+        conditions = json.loads(output) if code == 0 else None
+    except json.JSONDecodeError:
+        conditions = None
+    permit = state_root / 'worker-permit'
+    if not isinstance(conditions, dict) or conditions.get('type') != 'a(sbbsi)' or not isinstance(conditions.get('data'), list):
+        return f'cannot read loaded Conditions for {SHARED_WORKER_UNIT} from systemd'
+    if not any(isinstance(row, list) and len(row) == 5 and row[0] == 'ConditionPathExists'
+               and row[1] is False and row[2] is False and row[3] == str(permit) for row in conditions['data']):
+        return f'loaded {SHARED_WORKER_UNIT} lacks mandatory ConditionPathExists={permit}'
+    if str(state_root) not in values.get('RequiresMountsFor', '').split():
+        return f'loaded {SHARED_WORKER_UNIT} lacks RequiresMountsFor={state_root}'
+    return ''
+
+
 def check_worker_unit(ctx: Context) -> Status:
-    return unit_status(ctx, SHARED_WORKER_UNIT, worker_unit_source(ctx), compare=False)
+    path = SYSTEMD_DIR / SHARED_WORKER_UNIT
+    if inspect(ctx.host, path, REGULAR_FILE) is None:
+        return missing(f'{path} is not installed')
+    problem = worker_unit_fence_problem(ctx.host.run, ctx.paths.state_root)
+    if problem:
+        return missing(f'{problem}; review the installed unit and its drop-ins by hand')
+    return enabled_unit(ctx, SHARED_WORKER_UNIT)
 
 
 def apply_worker_unit(ctx: Context) -> None:
-    install_unit(ctx, SHARED_WORKER_UNIT, worker_unit_source(ctx), compare=False)  # enabled, never started: the release commit starts it
+    path = SYSTEMD_DIR / SHARED_WORKER_UNIT
+    if inspect(ctx.host, path, REGULAR_FILE) is None:
+        ctx.host.write_new(path, worker_unit_source(ctx).read_text(encoding='utf-8'), UNIT_FILE_MODE)
+        ctx.must(['systemctl', 'daemon-reload'])
+    if not worker_unit_fence_problem(ctx.host.run, ctx.paths.state_root):
+        # Do not reload or start an existing unit. The release starts it after publishing the permit.
+        ctx.must(['systemctl', 'enable', '--no-reload', SHARED_WORKER_UNIT])
 
 
 # --- A8.2a to A8.7, after the first release --------------------------------------------------------------------------

@@ -9,6 +9,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -88,18 +89,48 @@ def read_env_file(path: Path) -> dict[str, str]:
     return parse_env_text(path.read_text(encoding='utf-8'))
 
 
-def write_atomic(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + '.tmp')
-    with open(temporary, 'w', encoding='utf-8') as handle:
-        handle.write(text)
-        handle.flush()
-        os.fsync(handle.fileno())
+def sync_path(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def sync_mkdir(path: Path, mode: int = 0o700) -> None:
+    if not path.exists():
+        sync_mkdir(path.parent)
+        path.mkdir(mode=mode, exist_ok=True)
+        sync_path(path.parent)
+
+
+def replace_synced(temporary: Path, path: Path) -> None:
+    sync_path(temporary)
     os.replace(temporary, path)
+    sync_path(path.parent)
 
 
-def write_json(path: Path, value: dict) -> None:
-    write_atomic(path, json.dumps(value, indent=2, sort_keys=True) + '\n')
+def write_atomic(path: Path, text: str, *, mode: int = 0o600) -> None:
+    sync_mkdir(path.parent)
+    fd, name = tempfile.mkstemp(dir=path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            handle.write(text)
+        temporary.chmod(mode)
+        replace_synced(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def unlink_synced(path: Path) -> None:
+    path.unlink(missing_ok=True)
+    if path.parent.exists():
+        sync_path(path.parent)
+
+
+def write_json(path: Path, value: dict, *, mode: int = 0o600) -> None:
+    write_atomic(path, json.dumps(value, indent=2, sort_keys=True) + '\n', mode=mode)
 
 
 def read_json(path: Path) -> dict | None:
@@ -171,19 +202,18 @@ def make_log(secrets: list[str], stream=None):
 
 
 class Lock:
-    """One run per environment: a non-blocking flock on ``<state>/lock``."""
+    """Non-blocking flock on a root-written host or pool lock file."""
 
     def __init__(self, path: Path):
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        path.parent.chmod(0o700)  # the state directory stays private, whatever the release tree's modes
-        self.handle = open(path, 'a+', encoding='utf-8')
+        sync_mkdir(path.parent)
+        self.fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
 
     def __enter__(self) -> bool:
         try:
-            fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return False
         return True
 
     def __exit__(self, *_):
-        self.handle.close()
+        os.close(self.fd)
