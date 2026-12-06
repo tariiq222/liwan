@@ -36,6 +36,8 @@ def dump_rule(rule):
         'keywords': rule.keyword_ids.mapped('value'),
         'option_id': rule.option_id or None,
         'flow': dump_ref(rule.flow_id),
+        'flow_field_key': rule.flow_field_key or None,
+        'flow_answer_value': rule.flow_answer_value or None,
         'hours': rule.hours_condition,
         'stop': rule.stop,
         'reply': dump_content(rule.reply_ids),

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { InboxDepartment } from '@liwan/contracts'
+import type { InboxAssignmentPolicy, InboxDepartment } from '@liwan/contracts'
 import type { RowAction } from '@liwan/ui/app/components/shared/data/RowActions.vue'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
 import { useDeleteInboxDepartment, useInboxDepartments } from '@/composables/inbox/useInboxSettings'
@@ -7,6 +7,7 @@ import { saveErrorMessage } from '@/utils/formFeedback'
 
 // Departments route conversations to the people who answer them; creating opens the route-backed create panel and
 // editing opens the department's edit page.
+const props = defineProps<{ companyPolicy?: InboxAssignmentPolicy | null }>()
 const route = useRoute()
 const { t } = useI18n()
 const hydrated = useHydrated()
@@ -18,6 +19,9 @@ const items = computed(() => data.value?.items ?? [])
 const deleting = ref<InboxDepartment | null>(null)
 const deleteError = ref('')
 const locked = computed(() => !hydrated.value || removing.value)
+const hasCustomPolicy = (department: InboxDepartment) => (
+  department.assignment_policy !== null && department.assignment_policy !== props.companyPolicy
+)
 
 const rowActions = (department: InboxDepartment): RowAction[] => canManage.value
   ? [
@@ -79,7 +83,17 @@ async function confirmDelete() {
         <ul v-else class="divide-y divide-default">
           <li v-for="department in items" :key="department.id" class="flex flex-wrap items-center justify-between gap-2 py-2" :data-testid="`inbox-department-${department.id}`">
             <div class="min-w-0">
-              <p class="truncate text-sm font-medium text-highlighted">{{ department.name }}</p>
+              <div class="flex flex-wrap items-center gap-2">
+                <p class="truncate text-sm font-medium text-highlighted">{{ department.name }}</p>
+                <UBadge
+                  v-if="hasCustomPolicy(department)"
+                  color="neutral"
+                  variant="subtle"
+                  size="sm"
+                  :label="t(`inbox.settings.departments.assignmentOptions.${department.assignment_policy}`)"
+                  :data-testid="`inbox-department-policy-${department.id}`"
+                />
+              </div>
               <p class="truncate text-xs text-muted">{{ department.members.length ? joinList(department.members.map(member => member.name), t) : t('inbox.settings.departments.noMembers') }}</p>
             </div>
             <SharedRowActions v-if="rowActions(department).length" :actions="rowActions(department)" :label="t('inbox.settings.departments.actionsNamed', { name: department.name })" :disabled="locked" />

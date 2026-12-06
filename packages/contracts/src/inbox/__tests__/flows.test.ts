@@ -8,6 +8,8 @@ import {
   InboxFlowWriteSchema,
   InboxInteractiveSchema,
   InboxMessageKindSchema,
+  InboxRuleSchema,
+  InboxRuleTestFlowAnswersSchema,
   InboxRuleTestSchema,
   InboxRuleWriteSchema,
   InboxTemplateButtonSchema,
@@ -231,8 +233,14 @@ describe('sending a form', () => {
 
 describe('rules on a submitted form', () => {
   const RULE = {
-    channel_id: null, name: 'On form', active: true, match_kind: 'flow', keywords: [], option_id: null, flow_id: 3, hours: 'any', stop: true,
-    reply: { body: 'Thanks' }, resolve: false, department_id: null, assignee_id: null, tag_ids: [], priority: null,
+    channel_id: null, name: 'On form', active: true, match_kind: 'flow', keywords: [], option_id: null, flow_id: 3,
+    flow_field_key: null, flow_answer_value: null,
+    hours: 'any', stop: true, reply: { body: 'Thanks' }, resolve: false, department_id: null, assignee_id: null, tag_ids: [], priority: null,
+  }
+  const READ_RULE = {
+    id: 12, sequence: 1, channel: null, name: 'On form', active: true, match_kind: 'flow', keywords: [], option_id: null,
+    flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: { body: 'Thanks' }, resolve: false,
+    flow: { id: 3, name: 'Visit' }, department: null, assignee: null, tags: [], priority: null,
   }
 
   it('needs a form for the flow kind and none for the others', () => {
@@ -245,9 +253,102 @@ describe('rules on a submitted form', () => {
     expect(InboxRuleWriteSchema.safeParse({ ...RULE, match_kind: 'any', flow_id: null }).success).toBe(true)
   })
 
-  it('takes the form in the dry run', () => {
+  it('validates flow_field_key and flow_answer_value on read and write rules', () => {
+    const withAnswer = { ...RULE, flow_field_key: 'service', flow_answer_value: 'o1' }
+    expect(InboxRuleWriteSchema.parse(withAnswer)).toEqual(withAnswer)
+    expect(InboxRuleWriteSchema.safeParse({ ...RULE, flow_field_key: 'a'.repeat(40), flow_answer_value: 'b'.repeat(200) }).success).toBe(true)
+
+    expect(InboxRuleSchema.parse(READ_RULE)).toEqual(READ_RULE)
+    const readWithAnswer = { ...READ_RULE, flow_field_key: 'service', flow_answer_value: 'o1' }
+    expect(InboxRuleSchema.parse(readWithAnswer)).toEqual(readWithAnswer)
+    expect(InboxRuleSchema.safeParse({ ...READ_RULE, flow_field_key: 'a'.repeat(40), flow_answer_value: 'b'.repeat(200) }).success).toBe(true)
+
+    // Only one of the pair set
+    expect(InboxRuleWriteSchema.safeParse({ ...RULE, flow_field_key: 'service', flow_answer_value: null }).success).toBe(false)
+    expect(InboxRuleWriteSchema.safeParse({ ...RULE, flow_field_key: null, flow_answer_value: 'o1' }).success).toBe(false)
+
+    // Set without flow_id or on non-flow match kinds
+    expect(InboxRuleWriteSchema.safeParse({ ...withAnswer, flow_id: null }).success).toBe(false)
+    for (const nonFlow of [
+      { match_kind: 'contains', keywords: ['hi'], option_id: null, flow_id: null },
+      { match_kind: 'exact', keywords: ['hi'], option_id: null, flow_id: null },
+      { match_kind: 'starts_with', keywords: ['hi'], option_id: null, flow_id: null },
+      { match_kind: 'option', keywords: [], option_id: 'btn_1', flow_id: null },
+      { match_kind: 'any', keywords: [], option_id: null, flow_id: null },
+      { match_kind: 'order', keywords: [], option_id: null, flow_id: null },
+    ]) {
+      expect(InboxRuleWriteSchema.safeParse({ ...withAnswer, ...nonFlow }).success).toBe(false)
+    }
+
+    // Empty, whitespace-only and over-max lengths on both read and write schemas
+    for (const bad of [
+      { flow_field_key: '', flow_answer_value: 'o1' },
+      { flow_field_key: '   ', flow_answer_value: 'o1' },
+      { flow_field_key: 'service', flow_answer_value: '' },
+      { flow_field_key: 'service', flow_answer_value: '   ' },
+      { flow_field_key: 'a'.repeat(41), flow_answer_value: 'o1' },
+      { flow_field_key: 'service', flow_answer_value: 'b'.repeat(201) },
+    ]) {
+      expect(InboxRuleWriteSchema.safeParse({ ...RULE, ...bad }).success).toBe(false)
+      expect(InboxRuleSchema.safeParse({ ...READ_RULE, ...bad }).success).toBe(false)
+    }
+    // Surrounding whitespace on flow_field_key / flow_answer_value trims like backend parse_string
+    expect(InboxRuleWriteSchema.parse({ ...RULE, flow_field_key: ' service ', flow_answer_value: ' o1 ' }))
+      .toMatchObject({ flow_field_key: 'service', flow_answer_value: 'o1' })
+  })
+
+  it('takes the form and optional flow_answers in the dry run', () => {
     const test = { channel_id: 1, text: null, option_id: null, flow_id: 3, at: null }
     expect(InboxRuleTestSchema.safeParse(test).success).toBe(true)
     expect(InboxRuleTestSchema.safeParse({ ...test, flow_id: undefined }).success).toBe(false)
+    expect(InboxRuleTestSchema.parse({ ...test, flow_answers: null })).toEqual({ ...test, flow_answers: null })
+
+    const answers = { service: 'o1', extras: ['o1', 'o2'], consent: true }
+    expect(InboxRuleTestSchema.parse({ ...test, flow_answers: answers })).toEqual({ ...test, flow_answers: answers })
+    expect(InboxRuleTestFlowAnswersSchema.parse(answers)).toEqual(answers)
+
+    // Boundary valid values: empty string, max-length string, max-length key, 100 keys, 200 choices of 200 chars
+    const hundredKeys = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`k${i}`, 'v']))
+    expect(InboxRuleTestSchema.safeParse({ ...test, flow_answers: hundredKeys }).success).toBe(true)
+    expect(InboxRuleTestSchema.safeParse({
+      ...test,
+      flow_answers: {
+        ['k'.repeat(40)]: 'x'.repeat(4096),
+        empty: '',
+        choices: Array.from({ length: 200 }, (_, i) => `${'c'.repeat(196)}${i}`),
+        flag: false,
+      },
+    }).success).toBe(true)
+
+    // Invalid value types
+    for (const bad of [
+      { count: 1 },
+      { nested: { a: 'b' } },
+      { empty: null },
+      { mixed: ['o1', 2] },
+    ]) {
+      expect(InboxRuleTestSchema.safeParse({ ...test, flow_answers: bad }).success).toBe(false)
+    }
+
+    // Too many keys (> 100)
+    const tooManyKeys = Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`k${i}`, 'v']))
+    expect(InboxRuleTestSchema.safeParse({ ...test, flow_answers: tooManyKeys }).success).toBe(false)
+
+    // Empty, untrimmed, whitespace-only, or too-long key (> 40)
+    for (const badKey of ['', ' a', 'a ', ' ', 'k'.repeat(41)]) {
+      expect(InboxRuleTestSchema.safeParse({ ...test, flow_answers: { [badKey]: 'v' } }).success).toBe(false)
+      expect(InboxRuleTestFlowAnswersSchema.safeParse({ [badKey]: 'v' }).success).toBe(false)
+    }
+
+    // Too-long string (> 4096)
+    expect(InboxRuleTestSchema.safeParse({ ...test, flow_answers: { note: 'x'.repeat(4097) } }).success).toBe(false)
+
+    // Empty choice item, too-long choice item (> 200), or too many choices (> 200)
+    expect(InboxRuleTestSchema.safeParse({ ...test, flow_answers: { extras: [''] } }).success).toBe(false)
+    expect(InboxRuleTestSchema.safeParse({ ...test, flow_answers: { extras: ['x'.repeat(201)] } }).success).toBe(false)
+    expect(InboxRuleTestSchema.safeParse({
+      ...test,
+      flow_answers: { extras: Array.from({ length: 201 }, (_, i) => `o${i}`) },
+    }).success).toBe(false)
   })
 })

@@ -41,8 +41,8 @@ const PROVIDER_OF_KIND = { whatsapp: 'meta', tiktok: 'tiktok' }
 
 function seed() {
   const departments = [
-    { id: 1, name: 'الاستقبال', members: [AGENTS[0]] },
-    { id: 2, name: 'المبيعات', members: [AGENTS[1]] },
+    { id: 1, name: 'الاستقبال', members: [AGENTS[0]], assignment_policy: null },
+    { id: 2, name: 'المبيعات', members: [AGENTS[1]], assignment_policy: null },
   ]
   const tags = [{ id: 1, name: 'شكوى' }, { id: 2, name: 'حجز' }, { id: 3, name: 'استفسار' }]
   const accounts = ACCOUNTS()
@@ -275,9 +275,9 @@ function seed() {
       csat: { enabled: false, question: 'كيف كانت تجربتك معنا؟', good: 'ممتاز', neutral: 'مقبول', bad: 'سيئ' },
     }]]),
     rules: [
-      { id: 1, sequence: 10, channel: null, flow: null, name: 'حجز موعد', active: true, match_kind: 'contains', keywords: ['حجز', 'موعد'], option_id: null, hours: 'any', stop: true,
+      { id: 1, sequence: 10, channel: null, flow: null, name: 'حجز موعد', active: true, match_kind: 'contains', keywords: ['حجز', 'موعد'], option_id: null, flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true,
         reply: { body: 'يسعدنا حجز موعدك، ما اليوم الأنسب لك؟' }, resolve: false, department: { id: 1, name: 'الاستقبال' }, assignee: null, tags: [{ id: 2, name: 'حجز' }], priority: null },
-      { id: 2, sequence: 20, channel: null, flow: null, name: 'شكوى عاجلة', active: true, match_kind: 'starts_with', keywords: ['شكوى'], option_id: null, hours: 'any', stop: false,
+      { id: 2, sequence: 20, channel: null, flow: null, name: 'شكوى عاجلة', active: true, match_kind: 'starts_with', keywords: ['شكوى'], option_id: null, flow_field_key: null, flow_answer_value: null, hours: 'any', stop: false,
         reply: null, resolve: false, department: null, assignee: null, tags: [{ id: 1, name: 'شكوى' }], priority: 'urgent' },
     ],
     departments, tags, channels, contacts, conversations, messages, templates, canned, flows, submissions, catalog,
@@ -574,7 +574,7 @@ function presetPreview(key) {
 function applyPreset(key) {
   state.appliedPresets.add(key)
   const preset = PRESETS[key]
-  for (const name of preset.departments) if (!state.departments.some(item => item.name === name)) state.departments.push({ id: state.ids.department++, name, members: [] })
+  for (const name of preset.departments) if (!state.departments.some(item => item.name === name)) state.departments.push({ id: state.ids.department++, name, members: [], assignment_policy: null })
   for (const name of preset.tags) if (!state.tags.some(item => item.name === name)) state.tags.push({ id: state.ids.tag++, name })
   for (const [shortcut, body] of preset.canned) if (!state.canned.some(item => item.shortcut === shortcut)) state.canned.push({ id: state.ids.canned++, shortcut, body })
   state.settings.visibility_policy = preset.policy
@@ -814,7 +814,57 @@ function automationRoute(method, channel, body) {
 // Case, Arabic diacritics, tatweel and alef / yaa / hamza variants do not matter when words are compared.
 const normalizeText = text => String(text ?? '').toLowerCase().replace(/[ً-ٰٟـ]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').trim()
 
-function ruleMatches(rule, { channelId, text, optionId, flowId = null, inside }) {
+const ASSIGNMENT_POLICIES = ['manual', 'round_robin', 'least_open']
+
+function flowInputField(flow, key) {
+  return flow?.screens.flatMap(screen => screen.fields).find(field => 'key' in field && field.key === key) ?? null
+}
+
+function validIsoDate(value) {
+  if (typeof value !== 'string' || !ISO_DATE.test(value)) return false
+  const [year, month, day] = value.split('-').map(Number)
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return date.getUTCFullYear() === year && date.getUTCMonth() + 1 === month && date.getUTCDate() === day
+}
+
+function flowConditionProblem(flow, fieldKey, answerValue) {
+  if (fieldKey === null && answerValue === null) return null
+  if (fieldKey !== null && (typeof fieldKey !== 'string' || !fieldKey || fieldKey.length > 40)) return ['flow_field_key', 'مفتاح الحقل غير صالح']
+  if (answerValue !== null && (typeof answerValue !== 'string' || !answerValue || answerValue.length > 200)) return ['flow_answer_value', 'قيمة الإجابة غير صالحة']
+  if (fieldKey !== null && answerValue === null) return ['flow_answer_value', 'الإجابة المطابقة مطلوبة']
+  if (fieldKey === null && answerValue !== null) return ['flow_field_key', 'حقل النموذج مطلوب']
+  if (!flow || !flow.supported) return ['flow_field_key', 'الحقل غير موجود في هذا النموذج']
+  const field = flowInputField(flow, fieldKey)
+  if (!field) return ['flow_field_key', 'الحقل غير موجود في هذا النموذج']
+  if ('options' in field && !field.options.some(option => option.key === answerValue)) return ['flow_answer_value', 'الخيار غير موجود في هذا الحقل']
+  if (field.kind === 'opt_in' && answerValue !== 'true' && answerValue !== 'false') return ['flow_answer_value', 'قيمة الموافقة يجب أن تكون true أو false']
+  if (field.kind === 'date' && !validIsoDate(answerValue)) return ['flow_answer_value', 'صيغة التاريخ غير صحيحة']
+  if ((field.kind === 'text_input' || field.kind === 'text_area') && !normalizeText(answerValue)) return ['flow_answer_value', 'الإجابة يجب أن تحتوي على حرف أو رقم']
+  return null
+}
+
+function flowAnswerMatches(rule, flow, flowAnswers) {
+  if (!rule.flow_field_key || !rule.flow_answer_value) return true
+  if (!flowAnswers || !(rule.flow_field_key in flowAnswers)) return false
+  const raw = flowAnswers[rule.flow_field_key]
+  if (raw === null || raw === undefined) return false
+  const expected = rule.flow_answer_value
+  const field = flowInputField(flow, rule.flow_field_key)
+  if (!field) return false
+  if ('options' in field) {
+    if (Array.isArray(raw)) return raw.includes(expected)
+    return typeof raw === 'string' && raw === expected
+  }
+  if (field.kind === 'opt_in') {
+    if (typeof raw === 'boolean') return String(raw) === expected
+    return (raw === 'true' || raw === 'false') && raw === expected
+  }
+  if (field.kind === 'date') return typeof raw === 'string' && raw === expected
+  if (field.kind === 'text_input' || field.kind === 'text_area') return typeof raw === 'string' && normalizeText(raw) === normalizeText(expected)
+  return false
+}
+
+function ruleMatches(rule, { channelId, text, optionId, flowId = null, flowAnswers = null, inside }) {
   if (rule.channel && rule.channel.id !== channelId) return false
   if (rule.hours === 'inside' && !inside) return false
   if (rule.hours === 'outside' && inside) return false
@@ -822,7 +872,11 @@ function ruleMatches(rule, { channelId, text, optionId, flowId = null, inside })
   const said = normalizeText(text)
   if (rule.match_kind === 'any') return true
   if (rule.match_kind === 'option') return !!optionId && optionId === rule.option_id
-  if (rule.match_kind === 'flow') return flowId !== null && flowId === rule.flow?.id
+  if (rule.match_kind === 'flow') {
+    if (flowId === null || flowId !== rule.flow?.id) return false
+    if (!rule.flow_field_key) return true
+    return flowAnswerMatches(rule, state.flows.find(item => item.id === flowId), flowAnswers)
+  }
   if (!said) return false
   if (rule.match_kind === 'exact') return words.includes(said)
   if (rule.match_kind === 'starts_with') return words.some(word => said.startsWith(word))
@@ -831,12 +885,15 @@ function ruleMatches(rule, { channelId, text, optionId, flowId = null, inside })
 
 function ruleTest(body) {
   if (!state.channels.some(item => item.id === body.channel_id)) return fail(422, 'invalid', 'القناة غير موجودة', 'channel_id')
+  if ('flow_answers' in body && body.flow_answers !== null && body.flow_answers !== undefined) {
+    if (typeof body.flow_answers !== 'object' || Array.isArray(body.flow_answers)) return fail(422, 'invalid', 'إجابات النموذج غير صالحة', 'flow_answers')
+  }
   const inside = insideHours(state.hours, body.at ? new Date(body.at) : new Date())
   const automation = state.automation.get(body.channel_id)
   const autoMessage = !inside && automation?.away.enabled ? 'away' : inside && automation?.welcome.enabled ? 'welcome' : null
   const matched = []
   for (const rule of [...state.rules].sort((a, b) => a.sequence - b.sequence)) {
-    if (!rule.active || !ruleMatches(rule, { channelId: body.channel_id, text: body.text, optionId: body.option_id, flowId: body.flow_id ?? null, inside })) continue
+    if (!rule.active || !ruleMatches(rule, { channelId: body.channel_id, text: body.text, optionId: body.option_id, flowId: body.flow_id ?? null, flowAnswers: body.flow_answers ?? null, inside })) continue
     matched.push({ id: rule.id, name: rule.name })
     if (rule.stop) break
   }
@@ -853,6 +910,14 @@ function ruleProblem(rule, input) {
   if (rule.match_kind === 'flow' && !(rule.flow && rule.keywords.length === 0 && rule.option_id === null)) return ['flow_id', 'النموذج مطلوب لهذا النوع']
   if (rule.match_kind !== 'flow' && input.flow_id) return ['flow_id', 'النموذج يخص نوع «إرسال نموذج» فقط']
   if (rule.flow && rule.channel && state.flows.find(item => item.id === rule.flow.id)?.channel.id !== rule.channel.id) return ['flow_id', 'النموذج من قناة أخرى']
+  if (rule.match_kind !== 'flow') {
+    if (rule.flow_field_key !== null) return ['flow_field_key', 'شرط الحقل يخص نوع «إرسال نموذج» فقط']
+    if (rule.flow_answer_value !== null) return ['flow_answer_value', 'شرط الإجابة يخص نوع «إرسال نموذج» فقط']
+  } else if (rule.flow_field_key !== null || rule.flow_answer_value !== null) {
+    const flow = rule.flow ? state.flows.find(item => item.id === rule.flow.id) : null
+    const problem = flowConditionProblem(flow, rule.flow_field_key, rule.flow_answer_value)
+    if (problem) return problem
+  }
   if (input.channel_id && !state.channels.some(item => item.id === input.channel_id)) return ['channel_id', 'القناة غير موجودة']
   const acts = rule.reply || rule.department || rule.assignee || rule.tags.length || rule.priority || rule.resolve
   return acts ? null : ['reply', 'تحتاج القاعدة إجراءً واحدًا على الأقل']
@@ -863,6 +928,7 @@ const flowRef = id => { const flow = state.flows.find(item => item.id === id); r
 function ruleFromWrite(input, current) {
   const refId = (value, list) => value ? list.find(item => item.id === value) ?? null : null
   const pick = (key, fallback) => (key in input ? input[key] : fallback)
+  const cleanOptionalText = value => (typeof value === 'string' ? value.trim() : value)
   const department = 'department_id' in input ? refId(input.department_id, state.departments) : current?.department ?? null
   const assignee = 'assignee_id' in input ? ([ME, ...AGENTS].find(item => item.id === input.assignee_id) ?? null) : current?.assignee ?? null
   const channel = 'channel_id' in input ? refId(input.channel_id, state.channels) : current?.channel ?? null
@@ -872,7 +938,10 @@ function ruleFromWrite(input, current) {
     channel: channel ? { id: channel.id, name: channel.name } : null,
     flow: 'flow_id' in input ? flowRef(input.flow_id) : current?.flow ?? null,
     name: pick('name', current?.name), active: pick('active', current?.active ?? true), match_kind: pick('match_kind', current?.match_kind),
-    keywords: pick('keywords', current?.keywords ?? []), option_id: pick('option_id', current?.option_id ?? null), hours: pick('hours', current?.hours ?? 'any'),
+    keywords: pick('keywords', current?.keywords ?? []), option_id: pick('option_id', current?.option_id ?? null),
+    flow_field_key: 'flow_field_key' in input ? cleanOptionalText(input.flow_field_key) : (current?.flow_field_key ?? null),
+    flow_answer_value: 'flow_answer_value' in input ? cleanOptionalText(input.flow_answer_value) : (current?.flow_answer_value ?? null),
+    hours: pick('hours', current?.hours ?? 'any'),
     stop: pick('stop', current?.stop ?? true), reply: pick('reply', current?.reply ?? null), resolve: pick('resolve', current?.resolve ?? false),
     department: department ? { id: department.id, name: department.name } : null,
     assignee: assignee ? { id: assignee.id, name: assignee.name } : null,
@@ -1065,6 +1134,8 @@ function flowRoute(method, id, action, body, url) {
       if (!flow.editable) return fail(422, 'invalid', 'لا يُعدَّل النموذج بعد نشره، انسخه لتعدّله')
       const { flow: next, refusal } = flowSave(state.channels.find(item => item.id === flow.channel.id), body, flow)
       if (refusal) return refusal
+      const broken = state.rules.filter(rule => rule.flow?.id === flow.id && rule.flow_field_key && flowConditionProblem(next, rule.flow_field_key, rule.flow_answer_value))
+      if (broken.length) return fail(422, 'invalid', `قواعد الأتمتة تعتمد على حقول أو خيارات محذوفة: ${broken.map(rule => rule.name).join('، ')}`, 'screens')
       state.flows[state.flows.indexOf(flow)] = next
       return ok(next)
     }
@@ -1093,8 +1164,12 @@ function flowRoute(method, id, action, body, url) {
   if (action === 'publish') {
     if (flow.status !== 'draft') return fail(422, 'invalid', 'تُنشر المسودات فقط')
     if (flow.validation_errors.length) return fail(422, 'invalid', 'أصلح مشكلات Meta قبل النشر')
-    Object.assign(flow, { status: 'published', health: 'available', sendable: true, editable: false, json_version: '7.3', published_at: iso(Date.now()), updated_at: iso(Date.now()) })
     const original = flow.replaces && state.flows.find(item => item.id === flow.replaces.id)
+    if (original) {
+      const broken = state.rules.filter(rule => rule.flow?.id === original.id && rule.flow_field_key && flowConditionProblem(flow, rule.flow_field_key, rule.flow_answer_value))
+      if (broken.length) return fail(422, 'invalid', `قواعد الأتمتة تعتمد على حقول أو خيارات محذوفة في هذه النسخة: ${broken.map(rule => rule.name).join('، ')}`, 'replace')
+    }
+    Object.assign(flow, { status: 'published', health: 'available', sendable: true, editable: false, json_version: '7.3', published_at: iso(Date.now()), updated_at: iso(Date.now()) })
     if (original) {
       Object.assign(original, { status: 'deprecated', sendable: false })
       for (const rule of state.rules) if (rule.flow?.id === original.id) rule.flow = { id: flow.id, name: flow.name }
@@ -1356,9 +1431,18 @@ export function inboxPreviewData(method, path, url, body = {}) {
   if (resource === 'rules') return ruleRoute(method, parts, body)
   if (resource === 'departments' && id !== undefined && parts[5] === 'working-hours' && (method === 'GET' || method === 'PUT')) return departmentHoursRoute(method, id, body)
   if (resource === 'departments') {
+    if (method === 'POST' && id === undefined && (!Object.prototype.hasOwnProperty.call(body, 'assignment_policy') || body.assignment_policy === undefined)) {
+      return fail(422, 'invalid', 'سياسة التوزيع مطلوبة', 'assignment_policy')
+    }
+    if ((method === 'POST' || method === 'PATCH') && 'assignment_policy' in body) {
+      if (body.assignment_policy !== null && !ASSIGNMENT_POLICIES.includes(body.assignment_policy)) {
+        return fail(422, 'invalid', 'سياسة التوزيع غير معروفة', 'assignment_policy')
+      }
+    }
     return crud('departments', method, id, body, (input, current) => ({
       id: current?.id ?? state.ids.department++, name: input.name ?? current.name,
       members: (input.member_ids ?? current?.members.map(member => member.id) ?? []).map(member => ({ id: member, name: nameOf(member) })),
+      assignment_policy: 'assignment_policy' in input ? input.assignment_policy : (current?.assignment_policy ?? null),
     }))
   }
   if (resource === '__mock' && parts[4] === 'flow-answer' && method === 'POST') return answerFlow(body)

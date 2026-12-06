@@ -4,7 +4,7 @@ import {
   InboxCampaignSchema, InboxCampaignSettingsSchema, InboxCampaignTestResultSchema, InboxChannelSendingSchema, InboxContactImportResultSchema, InboxContactMarketingSchema,
   InboxAttachmentSchema, InboxCannedReplyListSchema, InboxChannelAccountListSchema, InboxChannelListSchema, InboxChannelSchema, InboxChannelWorkListSchema, InboxConversationDetailSchema, InboxConversationListSchema,
   InboxBusinessProfileSchema, InboxChannelAlertListSchema, InboxCostReportSchema, InboxReportBreakdownSchema, InboxReportOverviewSchema,
-  InboxTemplateAnalyticsDetailSchema, InboxTemplateAnalyticsListSchema, InboxChannelAutomationSchema, InboxDepartmentListSchema, InboxFlowListSchema,
+  InboxTemplateAnalyticsDetailSchema, InboxTemplateAnalyticsListSchema, InboxChannelAutomationSchema, InboxDepartmentListSchema, InboxDepartmentSchema, InboxFlowListSchema,
   InboxFlowPreviewSchema, InboxFlowSchema, InboxFlowSubmissionListSchema, InboxDepartmentWorkingHoursSchema, InboxMessageListSchema, InboxRefSchema,
   InboxRuleListSchema, InboxRuleSchema, InboxRuleTestResultSchema, InboxWorkingHoursSchema, InboxMessageSchema, InboxSettingsSchema, InboxAgentListSchema, InboxAgentSchema, InboxAgentShiftsSchema,
   InboxTagListSchema, InboxTemplateListSchema, InboxTemplateSchema, InboxCatalogItemListSchema, InboxCatalogItemSchema, InboxCatalogListSchema,
@@ -255,10 +255,25 @@ describe('inbox audit mock', () => {
 
   describe('automation', () => {
     const rule = (extra: object = {}) => ({
-      channel_id: null, name: 'استفسار الأسعار', active: true, match_kind: 'contains', keywords: ['سعر'], option_id: null, hours: 'any', stop: true,
+      channel_id: null, name: 'استفسار الأسعار', active: true, match_kind: 'contains', keywords: ['سعر'], option_id: null,
+      flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true,
       reply: { body: 'الأسعار في القائمة.' }, resolve: false, department_id: null, assignee_id: null, tag_ids: [], priority: null, ...extra,
     })
     const test = (body: object) => InboxRuleTestResultSchema.parse(call('POST', '/api/v1/inbox/rules/test', { channel_id: 1, text: null, option_id: null, flow_id: null, at: null, ...body }).body)
+
+    it('creates and updates department assignment policies and rejects unknown values', () => {
+      const listed = InboxDepartmentListSchema.parse(call('GET', '/api/v1/inbox/departments').body)
+      expect(listed.items.every(dept => dept.assignment_policy === null)).toBe(true)
+      const created = InboxDepartmentSchema.parse(call('POST', '/api/v1/inbox/departments', { name: 'الدعم', member_ids: [5], assignment_policy: 'round_robin' }).body)
+      expect(created.assignment_policy).toBe('round_robin')
+      const patched = InboxDepartmentSchema.parse(call('PATCH', `/api/v1/inbox/departments/${created.id}`, { assignment_policy: 'least_open' }).body)
+      expect(patched.assignment_policy).toBe('least_open')
+      const inherited = InboxDepartmentSchema.parse(call('PATCH', `/api/v1/inbox/departments/${created.id}`, { assignment_policy: null }).body)
+      expect(inherited.assignment_policy).toBeNull()
+      expect(call('POST', '/api/v1/inbox/departments', { name: 'ناقص', member_ids: [] })).toMatchObject({ status: 422, body: { code: 'invalid', field: 'assignment_policy' } })
+      expect(call('POST', '/api/v1/inbox/departments', { name: 'خطأ', member_ids: [], assignment_policy: 'random' })).toMatchObject({ status: 422, body: { field: 'assignment_policy' } })
+      expect(call('PATCH', `/api/v1/inbox/departments/${created.id}`, { assignment_policy: 'random' })).toMatchObject({ status: 422, body: { field: 'assignment_policy' } })
+    })
 
     it('serves agent availability and shifts in the contract shape', () => {
       expect(InboxSettingsSchema.parse(call('GET', '/api/v1/settings/inbox').body)).toMatchObject({ agent_shifts_enabled: false, unavailable_release: 'keep' })
@@ -411,11 +426,61 @@ describe('inbox audit mock', () => {
         name: 'flow_template', language: 'ar', category: 'utility', allow_category_change: true, header: null, body: 'اضغط', body_examples: [], footer: null, buttons: [{ type: 'flow', text: 'افتح', flow_id: 1 }],
       }).body)
       expect(created.buttons[0]).toMatchObject({ type: 'flow', flow: { id: 1 } })
-      call('POST', '/api/v1/inbox/rules', { channel_id: 1, name: 'عند الطلب', active: true, match_kind: 'flow', keywords: [], option_id: null, flow_id: 1, hours: 'any', stop: true, reply: null, resolve: false, department_id: null, assignee_id: null, tag_ids: [], priority: 'high' })
-      const run = (flow_id: number | null) => InboxRuleTestResultSchema.parse(call('POST', '/api/v1/inbox/rules/test', { channel_id: 1, text: null, option_id: null, flow_id, at: null }).body)
+      const baseFlowRule = {
+        channel_id: 1, name: 'عند الطلب', active: true, match_kind: 'flow', keywords: [], option_id: null, flow_id: 1,
+        flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true, reply: null, resolve: false, department_id: null, assignee_id: null, tag_ids: [], priority: 'high',
+      }
+      call('POST', '/api/v1/inbox/rules', baseFlowRule)
+      const run = (flow_id: number | null, flow_answers?: Record<string, string | string[] | boolean> | null) =>
+        InboxRuleTestResultSchema.parse(call('POST', '/api/v1/inbox/rules/test', { channel_id: 1, text: null, option_id: null, flow_id, ...(flow_answers !== undefined ? { flow_answers } : {}), at: null }).body)
       expect(run(1).rules.map(item => item.name)).toEqual(['عند الطلب'])
       expect(run(2).rules).toEqual([])
-      expect(call('POST', '/api/v1/inbox/rules', { channel_id: 1, name: 'بلا نموذج', active: true, match_kind: 'flow', keywords: [], option_id: null, flow_id: null, hours: 'any', stop: true, reply: null, resolve: false, department_id: null, assignee_id: null, tag_ids: [], priority: 'high' }).body).toMatchObject({ field: 'flow_id' })
+      expect(call('POST', '/api/v1/inbox/rules', { ...baseFlowRule, name: 'بلا نموذج', flow_id: null }).body).toMatchObject({ field: 'flow_id' })
+
+      // Flow field condition validation and matching
+      expect(call('POST', '/api/v1/inbox/rules', { ...baseFlowRule, name: 'ناقص', flow_field_key: 'service', flow_answer_value: null })).toMatchObject({ status: 422, body: { field: 'flow_answer_value' } })
+      expect(call('POST', '/api/v1/inbox/rules', { ...baseFlowRule, name: 'بلا حقل', flow_field_key: null, flow_answer_value: 'o1' })).toMatchObject({ status: 422, body: { field: 'flow_field_key' } })
+      expect(call('POST', '/api/v1/inbox/rules', { ...baseFlowRule, name: 'حقل مجهول', flow_field_key: 'unknown_field', flow_answer_value: 'o1' })).toMatchObject({ status: 422, body: { field: 'flow_field_key' } })
+      expect(call('POST', '/api/v1/inbox/rules', { ...baseFlowRule, name: 'خيار مجهول', flow_field_key: 'service', flow_answer_value: 'o99' })).toMatchObject({ status: 422, body: { field: 'flow_answer_value' } })
+      expect(call('POST', '/api/v1/inbox/rules', { ...baseFlowRule, name: 'موافقة خاطئة', flow_field_key: 'consent', flow_answer_value: 'yes' })).toMatchObject({ status: 422, body: { field: 'flow_answer_value' } })
+      expect(call('POST', '/api/v1/inbox/rules', { ...baseFlowRule, name: 'تاريخ خاطئ', flow_field_key: 'preferred_date', flow_answer_value: 'tomorrow' })).toMatchObject({ status: 422, body: { field: 'flow_answer_value' } })
+
+      const serviceRule = InboxRuleSchema.parse(call('POST', '/api/v1/inbox/rules', { ...baseFlowRule, name: 'توجيه الكشف', flow_field_key: 'service', flow_answer_value: 'o1', stop: false }).body)
+      const consentRule = InboxRuleSchema.parse(call('POST', '/api/v1/inbox/rules', { ...baseFlowRule, name: 'عميل موافق', flow_field_key: 'consent', flow_answer_value: 'true', stop: false }).body)
+      const nameRule = InboxRuleSchema.parse(call('POST', '/api/v1/inbox/rules', { ...baseFlowRule, name: 'أحمد', flow_field_key: 'full_name', flow_answer_value: 'احمد', stop: false }).body)
+      const dateRule = InboxRuleSchema.parse(call('POST', '/api/v1/inbox/rules', { ...baseFlowRule, name: 'تاريخ محدد', flow_field_key: 'preferred_date', flow_answer_value: '2026-11-05', stop: false }).body)
+      expect([serviceRule.flow_field_key, serviceRule.flow_answer_value]).toEqual(['service', 'o1'])
+      // Put the specific rules before the unconditional rule
+      const allIds = InboxRuleListSchema.parse(call('GET', '/api/v1/inbox/rules').body).items.map(item => item.id)
+      const specific = [serviceRule.id, consentRule.id, nameRule.id, dateRule.id]
+      call('POST', '/api/v1/inbox/rules/reorder', { ids: [...specific, ...allIds.filter(id => !specific.includes(id))] })
+
+      expect(run(1, { service: 'o1', consent: true, full_name: 'أَحْمَد', preferred_date: '2026-11-05' }).rules.map(item => item.name))
+        .toEqual(['توجيه الكشف', 'عميل موافق', 'أحمد', 'تاريخ محدد', 'عند الطلب'])
+      expect(run(1, { service: 'o2', consent: false }).rules.map(item => item.name)).toEqual(['عند الطلب'])
+      expect(run(1).rules.map(item => item.name)).toEqual(['عند الطلب'])
+    })
+
+    it('blocks draft edits and replacement publishes that break a flow answer rule without mutating state', () => {
+      const baseFlowRule = {
+        channel_id: 1, active: true, match_kind: 'flow', keywords: [], option_id: null,
+        hours: 'any', stop: true, reply: null, resolve: false, department_id: null, assignee_id: null, tag_ids: [], priority: 'high',
+      }
+      // Draft flow 2 has checkbox `topics` with option `o1`; rule depends on it
+      expect(call('POST', '/api/v1/inbox/rules', { ...baseFlowRule, name: 'موضوع الطلب', flow_id: 2, flow_field_key: 'topics', flow_answer_value: 'o1' }).status).toBe(201)
+      const draftBlocked = call('PATCH', '/api/v1/inbox/flows/2', write({ name: 'استفسار عن طلب' }))
+      expect(draftBlocked).toMatchObject({ status: 422, body: { code: 'invalid' } })
+      expect(InboxFlowSchema.parse(call('GET', '/api/v1/inbox/flows/2').body).screens[0]!.fields.some(field => 'key' in field && field.key === 'topics')).toBe(true)
+
+      // Published flow 1 has dropdown `service` with option `o1`; copy with replace: true then drop `service`
+      const ruleOnOriginal = InboxRuleSchema.parse(call('POST', '/api/v1/inbox/rules', { ...baseFlowRule, name: 'توجيه الكشف', flow_id: 1, flow_field_key: 'service', flow_answer_value: 'o1' }).body)
+      const copy = InboxFlowSchema.parse(call('POST', '/api/v1/inbox/flows/1/copy', { name: 'طلب موعد معدل', replace: true }).body)
+      expect(call('PATCH', `/api/v1/inbox/flows/${copy.id}`, write({ name: 'طلب موعد معدل' })).status).toBe(200)
+      const publishBlocked = call('POST', `/api/v1/inbox/flows/${copy.id}/publish`)
+      expect(publishBlocked).toMatchObject({ status: 422, body: { code: 'invalid', field: 'replace' } })
+      expect(InboxFlowSchema.parse(call('GET', `/api/v1/inbox/flows/${copy.id}`).body).status).toBe('draft')
+      expect(InboxFlowSchema.parse(call('GET', '/api/v1/inbox/flows/1').body).status).toBe('published')
+      expect(InboxRuleSchema.parse(call('GET', `/api/v1/inbox/rules/${ruleOnOriginal.id}`).body).flow).toEqual({ id: 1, name: 'طلب موعد' })
     })
   })
 

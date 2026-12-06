@@ -4,6 +4,7 @@ from odoo.tests import new_test_user, tagged
 
 from .automation_common import BASE, RULE_BODY, RULE_KEYS, AutomationCase, hours
 from .common import PASSWORD
+from .flows_common import choice, form_body
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 
 RULES = f'{BASE}/rules'
@@ -39,6 +40,7 @@ class TestRulesApi(AutomationCase):
         self.assertEqual((body['department']['id'], body['assignee']['id'], body['tags'], body['priority']), (
             self.department.id, self.agent.id, [{'id': tag.id, 'name': 'Hot'}], 'high'))
         self.assertEqual((body['hours'], body['stop'], body['active'], body['resolve'], body['option_id']), ('any', True, True, True, None))
+        self.assertEqual((body['flow_field_key'], body['flow_answer_value']), (None, None))
         self.assertEqual(self.get(f'{RULES}/{body["id"]}').json(), body)
 
     def test_new_rules_go_last_and_the_list_keeps_inactive_ones(self):
@@ -146,6 +148,163 @@ class TestRulesApi(AutomationCase):
         self.assertEqual((inside['inside_hours'], inside['auto_message'], [rule['name'] for rule in inside['rules']]), (True, 'welcome', ['Menu']))
         outside = self.api('POST', TEST, {**base, 'option_id': 'z', 'at': '2026-01-04T03:00:00Z'}).json()
         self.assertEqual((outside['inside_hours'], outside['auto_message'], outside['rules']), (False, 'away', []))
+
+    def make_form(self, supported=True, screens=None, name='Intake form'):
+        type(self).counter += 1
+        Flow = self.env['liwan.inbox.flow']
+        if screens is None:
+            screens = form_body()['screens'] if supported else []
+            if supported:
+                screens[0]['fields'].append(choice('radio', 'branch', ['Riyadh', 'Jeddah']))
+        return Flow.create({
+            'channel_id': self.channel.id, 'name': f'{name} {self.counter}', 'category': 'lead_generation',
+            'language': 'ar', 'status': 'published', 'health': 'available', 'supported': supported,
+            'provider_flow_id': f'880000{self.counter:04d}', 'json_version': '7.3',
+            'screen_ids': Flow._liwan_screen_commands(screens),
+        })
+
+    def test_form_rules_with_field_conditions_create_and_patch(self):
+        flow = self.make_form()
+        for field_key, answer_value in (
+            ('service', 'o2'),
+            ('branch', 'o1'),
+            ('extras', 'o3'),
+            ('consent', 'true'),
+            ('consent', 'false'),
+            ('full_name', 'سارة'),
+            ('notes', 'عاجل'),
+            ('day', '2026-11-20'),
+        ):
+            created = self.create(
+                name=f'Branch {field_key}={answer_value}', match_kind='flow', keywords=[], flow_id=flow.id,
+                flow_field_key=field_key, flow_answer_value=answer_value,
+            )
+            self.assertEqual(created.status_code, 201, created.text)
+            body = created.json()
+            self.assertEqual(set(body), RULE_KEYS)
+            self.assertEqual((body['flow']['id'], body['flow_field_key'], body['flow_answer_value']), (flow.id, field_key, answer_value))
+
+        # Patching changes the condition, clears it, and refuses switching to an incompatible form or match_kind.
+        rule = self.create(
+            name='Patchable', match_kind='flow', keywords=[], flow_id=flow.id,
+            flow_field_key='service', flow_answer_value='o1',
+        ).json()
+        path = f'{RULES}/{rule["id"]}'
+        updated = self.api('PATCH', path, {'flow_field_key': 'day', 'flow_answer_value': '2026-12-01'})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual((updated.json()['flow_field_key'], updated.json()['flow_answer_value']), ('day', '2026-12-01'))
+        other_flow = self.make_form(screens=[{
+            'title': 'Only', 'footer_label': 'Send', 'fields': [choice('dropdown', 'topic', ['Sales', 'Support'])],
+        }])
+        wrong_flow = self.api('PATCH', path, {'flow_id': other_flow.id})
+        self.assertEqual((wrong_flow.status_code, wrong_flow.json().get('field')), (422, 'flow_field_key'))
+        wrong_kind = self.api('PATCH', path, {'match_kind': 'any', 'flow_id': None})
+        self.assertEqual((wrong_kind.status_code, wrong_kind.json().get('field')), (422, 'flow_field_key'))
+        half_clear = self.api('PATCH', path, {'flow_field_key': None})
+        self.assertEqual((half_clear.status_code, half_clear.json().get('field')), (422, 'flow_field_key'))
+        cleared = self.api('PATCH', path, {'flow_field_key': None, 'flow_answer_value': None})
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertEqual((cleared.json()['flow_field_key'], cleared.json()['flow_answer_value']), (None, None))
+
+        # An unsupported form accepts a plain form rule without a field condition.
+        unsupported = self.make_form(supported=False)
+        plain = self.create(name='External', match_kind='flow', keywords=[], flow_id=unsupported.id)
+        self.assertEqual(plain.status_code, 201, plain.text)
+
+    def test_invalid_form_field_conditions_return_422_naming_the_field(self):
+        flow = self.make_form()
+        unsupported = self.make_form(supported=False)
+        base = {'match_kind': 'flow', 'keywords': [], 'flow_id': flow.id}
+        cases = (
+            # Only one half of the pair.
+            ({**base, 'flow_field_key': 'service', 'flow_answer_value': None}, 'flow_answer_value'),
+            ({**base, 'flow_field_key': None, 'flow_answer_value': 'o1'}, 'flow_field_key'),
+            # Non-flow match_kind.
+            ({'match_kind': 'contains', 'keywords': ['hi'], 'flow_field_key': 'service', 'flow_answer_value': 'o1'}, 'flow_field_key'),
+            ({'match_kind': 'any', 'keywords': [], 'flow_field_key': None, 'flow_answer_value': 'o1'}, 'flow_answer_value'),
+            # Unknown field key, display field (no key), or unsupported form.
+            ({**base, 'flow_field_key': 'missing_key', 'flow_answer_value': 'o1'}, 'flow_field_key'),
+            ({**base, 'flow_field_key': 'heading', 'flow_answer_value': 'Book a visit'}, 'flow_field_key'),
+            ({'match_kind': 'flow', 'keywords': [], 'flow_id': unsupported.id, 'flow_field_key': 'service', 'flow_answer_value': 'o1'}, 'flow_field_key'),
+            # Unknown choice option key for dropdown, radio and checkbox.
+            ({**base, 'flow_field_key': 'service', 'flow_answer_value': 'o9'}, 'flow_answer_value'),
+            ({**base, 'flow_field_key': 'branch', 'flow_answer_value': 'o9'}, 'flow_answer_value'),
+            ({**base, 'flow_field_key': 'extras', 'flow_answer_value': 'o9'}, 'flow_answer_value'),
+            # Invalid opt_in values.
+            ({**base, 'flow_field_key': 'consent', 'flow_answer_value': 'yes'}, 'flow_answer_value'),
+            ({**base, 'flow_field_key': 'consent', 'flow_answer_value': '1'}, 'flow_answer_value'),
+            # Invalid date values.
+            ({**base, 'flow_field_key': 'day', 'flow_answer_value': '2026-13-40'}, 'flow_answer_value'),
+            ({**base, 'flow_field_key': 'day', 'flow_answer_value': '2026-1-5'}, 'flow_answer_value'),
+            ({**base, 'flow_field_key': 'day', 'flow_answer_value': '2026-W01-1'}, 'flow_answer_value'),
+            # Empty / diacritics-only text values.
+            ({**base, 'flow_field_key': 'full_name', 'flow_answer_value': '   '}, 'flow_answer_value'),
+            ({**base, 'flow_field_key': 'full_name', 'flow_answer_value': '\u064b\u0640'}, 'flow_answer_value'),
+            ({**base, 'flow_field_key': 'notes', 'flow_answer_value': '\u064b\u0640'}, 'flow_answer_value'),
+            # Length limits.
+            ({**base, 'flow_field_key': 'a' * 41, 'flow_answer_value': 'o1'}, 'flow_field_key'),
+            ({**base, 'flow_field_key': 'full_name', 'flow_answer_value': 'a' * 201}, 'flow_answer_value'),
+        )
+        for overrides, expected_field in cases:
+            refused = self.create(**overrides)
+            self.assertError(refused, 422, 'invalid')
+            self.assertEqual(refused.json().get('field'), expected_field, overrides)
+
+    def test_the_dry_run_matches_form_field_answers_and_validates_shape(self):
+        flow = self.make_form()
+        for name, field_key, answer_value in (
+            ('Dental', 'service', 'o2'),
+            ('Riyadh', 'branch', 'o1'),
+            ('Whitening', 'extras', 'o3'),
+            ('Agreed', 'consent', 'true'),
+            ('City', 'full_name', 'أحمد'),
+            ('Visit day', 'day', '2026-11-20'),
+        ):
+            self.assertEqual(self.create(
+                name=name, match_kind='flow', keywords=[], flow_id=flow.id,
+                flow_field_key=field_key, flow_answer_value=answer_value, stop=False,
+            ).status_code, 201)
+        self.assertEqual(self.create(name='Fallback', match_kind='flow', keywords=[], flow_id=flow.id, stop=True).status_code, 201)
+
+        def run(flow_answers):
+            body = {'channel_id': self.channel.id, 'text': None, 'option_id': None, 'flow_id': flow.id, 'at': None}
+            if flow_answers is not ...:
+                body['flow_answers'] = flow_answers
+            res = self.api('POST', TEST, body)
+            self.assertEqual(res.status_code, 200, res.text)
+            return [r['name'] for r in res.json()['rules']]
+
+        # String and list forms for choices, bool for opt_in, Arabic normalization for text_input, exact ISO date.
+        self.assertEqual(
+            run({
+                'service': 'o2', 'branch': ['o1'], 'extras': ['o1', 'o3'],
+                'consent': True, 'full_name': '  احْمَد  ', 'day': '2026-11-20',
+            }),
+            ['Dental', 'Riyadh', 'Whitening', 'Agreed', 'City', 'Visit day', 'Fallback'],
+        )
+        self.assertEqual(run({'service': ['o2'], 'branch': 'o1', 'extras': 'o3'}), ['Dental', 'Riyadh', 'Whitening', 'Fallback'])
+        # Non-matching and missing answers fall through to the plain form rule only.
+        self.assertEqual(
+            run({'service': 'o1', 'branch': 'o2', 'extras': ['o2'], 'consent': False, 'full_name': 'خالد', 'day': '2026-11-21'}),
+            ['Fallback'],
+        )
+        self.assertEqual(run({}), ['Fallback'])
+        self.assertEqual(run(None), ['Fallback'])
+        self.assertEqual(run(...), ['Fallback'])
+
+        # Malformed flow_answers payloads are rejected with 422 naming 'flow_answers'.
+        ok = {'channel_id': self.channel.id, 'text': None, 'option_id': None, 'flow_id': flow.id, 'at': None}
+        for bad_answers in (
+            [], 'text', 123, True,
+            {f'k{i}': 'v' for i in range(101)},
+            {'': 'v'}, {' a': 'v'}, {'a ': 'v'}, {'k' * 41: 'v'},
+            {'service': 123}, {'service': None}, {'service': {'nested': 1}},
+            {'full_name': 'x' * 4097},
+            {'extras': ['o1'] * 201}, {'extras': ['']}, {'extras': ['x' * 201]}, {'extras': [1]}, {'extras': [True]},
+        ):
+            refused = self.api('POST', TEST, {**ok, 'flow_answers': bad_answers})
+            self.assertError(refused, 422, 'invalid')
+            self.assertEqual(refused.json().get('field'), 'flow_answers', repr(bad_answers)[:60])
 
     def test_invalid_dry_runs_are_rejected(self):
         ok = {'channel_id': self.channel.id, 'text': 'x', 'option_id': None, 'flow_id': None, 'at': None}

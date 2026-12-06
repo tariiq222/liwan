@@ -70,6 +70,7 @@ COLUMNS = {
     ),
     'inbox_departments': (
         'id',
+        'assignment_policy',
         'company_id',
         'create_date',
         'create_uid',

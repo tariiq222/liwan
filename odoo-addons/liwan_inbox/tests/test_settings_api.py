@@ -149,22 +149,76 @@ class TestSettingsApi(LiwanInboxCase):
 
     def test_departments_crud(self):
         self.login(self.manager)
-        created = self.api('POST', '/api/v1/inbox/departments', {'name': 'Billing', 'member_ids': [self.agent.id]})
+        missing = self.api('POST', '/api/v1/inbox/departments', {'name': 'Missing policy', 'member_ids': []})
+        self.assertError(missing, 422, 'invalid')
+        self.assertEqual(missing.json().get('field'), 'assignment_policy')
+        created = self.api('POST', '/api/v1/inbox/departments', {
+            'name': 'Billing', 'member_ids': [self.agent.id], 'assignment_policy': None,
+        })
         self.assertEqual(created.status_code, 200, created.text)
         body = created.json()
-        self.assertEqual((body['name'], body['members']), ('Billing', [{'id': self.agent.id, 'name': self.agent.name}]))
-        self.assertError(self.api('POST', '/api/v1/inbox/departments', {'name': 'Billing', 'member_ids': []}), 422, 'invalid')
-        self.assertError(self.api('POST', '/api/v1/inbox/departments', {'name': 'X', 'member_ids': [999999]}), 422, 'invalid')
+        self.assertEqual(set(body), {'id', 'name', 'members', 'assignment_policy'})
+        self.assertEqual((body['name'], body['members'], body['assignment_policy']), (
+            'Billing', [{'id': self.agent.id, 'name': self.agent.name}], None,
+        ))
+        self.assertError(
+            self.api('POST', '/api/v1/inbox/departments', {'name': 'Billing', 'member_ids': [], 'assignment_policy': None}),
+            422, 'invalid',
+        )
+        self.assertError(
+            self.api('POST', '/api/v1/inbox/departments', {'name': 'X', 'member_ids': [999999], 'assignment_policy': None}),
+            422, 'invalid',
+        )
+        for bad_policy in ('random', '', 123, True, []):
+            refused = self.api('POST', '/api/v1/inbox/departments', {'name': 'Bad', 'member_ids': [], 'assignment_policy': bad_policy})
+            self.assertError(refused, 422, 'invalid')
+            self.assertEqual(refused.json().get('field'), 'assignment_policy')
         path = f'/api/v1/inbox/departments/{body["id"]}'
         self.assertEqual(self.api('PATCH', path, {'name': 'Finance'}).json()['name'], 'Finance')
+        for policy in ('manual', 'round_robin', 'least_open', None):
+            patched = self.api('PATCH', path, {'assignment_policy': policy})
+            self.assertEqual((patched.status_code, patched.json()['assignment_policy']), (200, policy))
         self.assertEqual(self.api('DELETE', path).status_code, 204)
         self.assertError(self.api('PATCH', path, {'name': 'Gone'}), 404, 'not_found')
+
+    def test_department_assignment_policy_requires_the_automation_feature(self):
+        self.login(self.manager)
+        url = '/api/v1/inbox/departments'
+        saved = self.api('POST', url, {'name': 'Auto', 'member_ids': [self.agent.id], 'assignment_policy': 'round_robin'}).json()
+        self.assertEqual(saved['assignment_policy'], 'round_robin')
+
+        set_probe_feature(self, key=AUTOMATION_FEATURE, enabled=False)
+        for policy in ('round_robin', 'least_open'):
+            refused = self.api('POST', url, {'name': f'Blocked {policy}', 'member_ids': [], 'assignment_policy': policy})
+            self.assertError(refused, 403, 'feature_not_included')
+            self.assertEqual(refused.json()['details']['feature'], AUTOMATION_FEATURE)
+
+        # Creating with null or manual stays allowed without automation.
+        inherited = self.api('POST', url, {'name': 'Inherit', 'member_ids': [], 'assignment_policy': None})
+        manual = self.api('POST', url, {'name': 'Manual', 'member_ids': [], 'assignment_policy': 'manual'})
+        self.assertEqual((inherited.status_code, manual.status_code), (200, 200))
+        self.assertEqual((inherited.json()['assignment_policy'], manual.json()['assignment_policy']), (None, 'manual'))
+
+        # Patching an existing department with round_robin keeps it when editing name/members or resending unchanged.
+        saved_path = f'{url}/{saved["id"]}'
+        renamed = self.api('PATCH', saved_path, {'name': 'Auto renamed', 'member_ids': [self.agent.id, self.agent2.id]})
+        self.assertEqual((renamed.status_code, renamed.json()['assignment_policy']), (200, 'round_robin'))
+        same = self.api('PATCH', saved_path, {'assignment_policy': 'round_robin'})
+        self.assertEqual((same.status_code, same.json()['assignment_policy']), (200, 'round_robin'))
+        # Switching to another auto policy is refused, while switching off to manual or null is allowed.
+        self.assertError(self.api('PATCH', saved_path, {'assignment_policy': 'least_open'}), 403, 'feature_not_included')
+        self.assertError(self.api('PATCH', f'{url}/{inherited.json()["id"]}', {'assignment_policy': 'round_robin'}), 403, 'feature_not_included')
+        self.assertEqual(self.api('PATCH', saved_path, {'assignment_policy': 'manual'}).json()['assignment_policy'], 'manual')
+        self.assertEqual(self.api('PATCH', saved_path, {'assignment_policy': None}).json()['assignment_policy'], None)
 
     def test_departments_and_tags_can_be_read_by_agents_but_not_written(self):
         self.login(self.agent)
         self.assertEqual(self.get('/api/v1/inbox/departments').status_code, 200)
         self.assertEqual(self.get('/api/v1/inbox/tags').status_code, 200)
-        self.assertError(self.api('POST', '/api/v1/inbox/departments', {'name': 'Z', 'member_ids': []}), 403, 'forbidden')
+        self.assertError(
+            self.api('POST', '/api/v1/inbox/departments', {'name': 'Z', 'member_ids': [], 'assignment_policy': None}),
+            403, 'forbidden',
+        )
         self.assertError(self.api('POST', '/api/v1/inbox/tags', {'name': 'Z'}), 403, 'forbidden')
         self.login(self.outsider)
         self.assertError(self.get('/api/v1/inbox/tags'), 403, 'forbidden')
