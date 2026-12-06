@@ -1,7 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import re
 from pathlib import Path
+from unittest.mock import patch
 
+from psycopg2 import IntegrityError
+
+from odoo import Command
 from odoo.tests import tagged
 
 from .write_common import INVOICES, PASSWORD, PAYMENTS, LiwanFinanceWriteCase
@@ -22,6 +26,159 @@ class TestFinanceIdempotency(LiwanFinanceWriteCase):
 
     def count(self, model):
         return self.env[model].search_count([('company_id', '=', self.company.id)])
+
+    def branch_replay_fixture(self):
+        branch = self.env['res.company'].create({'name': 'Replay Branch', 'parent_id': self.company.id})
+        self.manager.company_ids = [Command.set((self.company | branch).ids)]
+        accounts = self.env['account.account'].search([('company_ids', 'in', self.company.ids)])
+        self.partner.with_company(branch).write({
+            'property_account_receivable_id': accounts.filtered(lambda account: account.account_type == 'asset_receivable')[:1].id,
+            'property_account_payable_id': accounts.filtered(lambda account: account.account_type == 'liability_payable')[:1].id,
+        })
+        invoice = self.env['account.move'].with_company(branch).create({
+            'move_type': 'out_invoice', 'partner_id': self.partner.id,
+            'invoice_date': '2026-10-18', 'invoice_date_due': '2026-10-18',
+            'invoice_line_ids': [Command.create({
+                'name': 'Replay branch consulting', 'quantity': 1, 'price_unit': 1000,
+                'account_id': accounts.filtered(lambda account: account.account_type == 'income')[:1].id,
+            })],
+        })
+        invoice.action_post()
+        journal = self.env['account.journal'].with_company(branch).create({
+            'name': 'Replay Branch Bank', 'code': 'RPLY', 'type': 'bank', 'company_id': branch.id,
+        })
+        reader = self.env['liwan.access.role'].with_company(branch)._liwan_access_create({
+            'key': 'replay_branch_reader', 'name_ar': 'Branch replay reader',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                ('key', 'in', ['finance.invoices.read', 'finance.payments.read']),
+            ]).ids)],
+        })
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': self.manager.id, 'role_id': reader.id, 'company_id': branch.id,
+        })
+        assignments = {}
+        for kind in ('payments', 'invoices'):
+            role = self.env['liwan.access.role'].with_company(branch)._liwan_access_create({
+                'key': f'replay_branch_{kind}_manager', 'name_ar': f'Branch {kind} manager',
+                'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                    ('key', 'in', [f'finance.{kind}.manage', f'finance.{kind}.read', 'finance.invoices.read']),
+                ]).ids)],
+            })
+            assignments[kind] = self.env['liwan.access.assignment']._liwan_access_create({
+                'user_id': self.manager.id, 'role_id': role.id, 'company_id': branch.id,
+            })
+        return branch, invoice, journal, assignments
+
+    def assert_replay_forbidden(self, response):
+        self.assertEqual((response.status_code, response.json().get('code')), (403, 'forbidden'), response.text)
+        self.assertEqual(set(response.json()) - {'code', 'message'}, set())
+
+    def test_authorized_branch_payment_replay_does_not_repeat_action(self):
+        branch, invoice, journal, _assignments = self.branch_replay_fixture()
+        payload = {'invoice_ids': invoice.ids, 'amount': invoice.amount_residual,
+                   'payment_date': '2026-10-19', 'journal_id': journal.id}
+        key = 'authorized-branch-payment'
+        before = self.env['account.payment'].search_count([('company_id', '=', branch.id)])
+        first = self.send(PAYMENTS, payload, key)
+        self.assertEqual(first.status_code, 201, first.text)
+        replay = self.send(PAYMENTS, payload, key)
+        self.assertEqual((replay.status_code, replay.json()), (201, first.json()))
+        self.assertEqual(self.env['account.payment'].search_count([('company_id', '=', branch.id)]), before + 1)
+        self.assertEqual(self.env['liwan.finance.idempotency'].search_count([('key', '=', key)]), 1)
+
+    def test_branch_payment_replay_revocation_and_restoration(self):
+        branch, invoice, journal, assignments = self.branch_replay_fixture()
+        payload = {'invoice_ids': invoice.ids, 'amount': invoice.amount_residual,
+                   'payment_date': '2026-10-19', 'journal_id': journal.id, 'memo': 'private replay memo'}
+        key = 'branch-payment-replay'
+        before = self.env['account.payment'].search_count([('company_id', '=', branch.id)])
+        first = self.send(PAYMENTS, payload, key)
+        self.assertEqual(first.status_code, 201, first.text)
+        replay = self.send(PAYMENTS, payload, key)
+        self.assertEqual((replay.status_code, replay.json()), (201, first.json()))
+        claim = self.env['liwan.finance.idempotency'].search([('key', '=', key)])
+        self.assertEqual(len(claim), 1)
+        snapshot = (claim.id, claim.user_id.id, claim.request_hash, claim.status, claim.body)
+        self.assertEqual(self.env['account.payment'].search_count([('company_id', '=', branch.id)]), before + 1)
+        payment_role = assignments['payments'].role_id
+        assignments['payments']._liwan_access_unlink()
+        denied = self.send(PAYMENTS, payload, key)
+        self.assert_replay_forbidden(denied)
+        self.assertNotIn('private replay memo', denied.text)
+        self.assertNotIn(invoice.name, denied.text)
+        self.assertNotRegex(denied.text, rf'(?<!\d){first.json()["id"]}(?!\d)')
+        self.assertNotRegex(denied.text, rf'(?<!\d){invoice.id}(?!\d)')
+        self.assertNotIn(str(payload['amount']), denied.text)
+        claim.invalidate_recordset()
+        self.assertEqual((claim.id, claim.user_id.id, claim.request_hash, claim.status, claim.body), snapshot)
+        self.assertEqual(self.env['account.payment'].search_count([('company_id', '=', branch.id)]), before + 1)
+        self.env['liwan.access.assignment']._liwan_access_create({
+            'user_id': self.manager.id, 'role_id': payment_role.id, 'company_id': branch.id,
+        })
+        restored = self.send(PAYMENTS, payload, key)
+        self.assertEqual((restored.status_code, restored.json()), (201, first.json()))
+        self.assertEqual(self.env['account.payment'].search_count([('company_id', '=', branch.id)]), before + 1)
+        self.assertEqual(self.env['liwan.finance.idempotency'].search_count([('key', '=', key)]), 1)
+
+    def test_branch_note_replay_refuses_after_manage_grant_revoked(self):
+        branch, invoice, _journal, assignments = self.branch_replay_fixture()
+        responses = []
+        for action in ('credit-note', 'debit-note'):
+            path = f'{INVOICES}/{invoice.id}/{action}'
+            key = f'branch-{action}-replay'
+            first = self.send(path, {}, key)
+            self.assertEqual(first.status_code, 201, first.text)
+            responses.append((path, key, first.json()))
+        assignments['invoices']._liwan_access_unlink()
+        for path, key, body in responses:
+            with self.subTest(path=path):
+                denied = self.send(path, {}, key)
+                self.assert_replay_forbidden(denied)
+                self.assertNotIn(invoice.name, denied.text)
+                self.assertEqual(self.env['liwan.finance.idempotency'].search_count([('key', '=', key)]), 1)
+                self.assertTrue(self.env['account.move'].browse(body['id']).exists())
+        self.assertEqual(self.manager.company_id, self.company)
+        self.assertIn(branch, self.manager.company_ids)
+
+    def assert_hidden_payment_reference_refuses_replay(self, model):
+        _branch, invoice, journal, _assignment = self.branch_replay_fixture()
+        payload = {'invoice_ids': invoice.ids, 'amount': invoice.amount_residual,
+                   'payment_date': '2026-10-19', 'journal_id': journal.id, 'memo': 'hidden replay memo'}
+        key = 'hidden-reference-replay'
+        first = self.send(PAYMENTS, payload, key)
+        self.assertEqual(first.status_code, 201, first.text)
+        record_id = first.json()['id'] if model == 'account.payment' else invoice.id
+        self.env['ir.rule'].create({
+            'name': 'Hide replay reference', 'model_id': self.env['ir.model']._get(model).id,
+            'domain_force': repr([('id', '!=', record_id)]),
+        })
+        scoped = self.env[model].with_user(self.manager).with_context(
+            allowed_company_ids=(self.company | invoice.company_id).ids,
+        )
+        self.assertFalse(scoped.search([('id', '=', record_id)]))
+        denied = self.send(PAYMENTS, payload, key)
+        self.assert_replay_forbidden(denied)
+        self.assertNotIn('hidden replay memo', denied.text)
+        self.assertEqual(self.env['liwan.finance.idempotency'].search_count([('key', '=', key)]), 1)
+
+    def test_payment_replay_refuses_when_payment_becomes_invisible(self):
+        self.assert_hidden_payment_reference_refuses_replay('account.payment')
+
+    def test_payment_replay_refuses_when_invoice_becomes_invisible(self):
+        self.assert_hidden_payment_reference_refuses_replay('account.move')
+
+    def test_new_branch_payment_denied_without_manage_grant_leaves_no_claim(self):
+        branch, invoice, journal, assignments = self.branch_replay_fixture()
+        payload = {'invoice_ids': invoice.ids, 'amount': invoice.amount_residual,
+                   'payment_date': '2026-10-19', 'journal_id': journal.id, 'memo': 'denied delivery memo'}
+        assignments['payments']._liwan_access_unlink()
+        before = self.env['account.payment'].search_count([('company_id', '=', branch.id)])
+        for key in (None, 'denied-branch-delivery'):
+            with self.subTest(key=key):
+                denied = self.send(PAYMENTS, payload, key)
+                self.assert_replay_forbidden(denied)
+                self.assertEqual(self.env['account.payment'].search_count([('company_id', '=', branch.id)]), before)
+                self.assertEqual(self.env['liwan.finance.idempotency'].search_count([('key', '=', 'denied-branch-delivery')]), 0)
 
     def test_a_repeated_receipt_is_created_once_and_answered_the_same(self):
         before = self.count('account.payment')
@@ -91,6 +248,13 @@ class TestFinanceIdempotency(LiwanFinanceWriteCase):
         self.assertRefused(refused, 422, 'invalid', 'amount')
         self.assertEqual(self.env['liwan.finance.idempotency'].search_count([('key', '=', 'retry-key-01')]), 0)
         self.assertEqual(self.send(f'{PAYMENTS}/standalone', self.receipt(), 'retry-key-01').status_code, 201)
+
+    def test_claim_uniqueness_race_returns_duplicate_request(self):
+        store_type = type(self.env['liwan.finance.idempotency'])
+        with patch.object(store_type, 'create', side_effect=IntegrityError('duplicate claim')):
+            response = self.send(f'{PAYMENTS}/standalone', self.receipt(), 'racing-claim-key')
+        self.assertRefused(response, 409, 'duplicate_request')
+        self.assertEqual(self.env['liwan.finance.idempotency'].search_count([('key', '=', 'racing-claim-key')]), 0)
 
     def test_a_malformed_key_is_refused(self):
         for key in ('short', 'has space in it', 'x' * 129, 'ünïcode-key-1'):

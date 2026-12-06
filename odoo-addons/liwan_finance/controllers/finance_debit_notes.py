@@ -2,8 +2,9 @@
 from odoo import Command, http
 from odoo.http import request
 
-from .finance_invoices import _find_invoice, _lock_context
-from .idempotency import idempotent
+from .finance_credit_notes import find_note_source, guard_note_delivery
+from .finance_invoices import _lock_context
+from .idempotency import created_response, idempotent
 from .write_support import attempt, require_open_period
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
@@ -36,13 +37,13 @@ class FinanceDebitNoteController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     @requires_capability('finance.invoices.manage')
-    @idempotent
+    @idempotent(guard=guard_note_delivery)
     def create_debit_note(self, invoice_id, **payload):
         """The draft debit note of a posted invoice, made by Odoo's public ``account.debit.note`` wizard.
 
         A repeated ``Idempotency-Key`` answers with the first note instead of creating a second one.
         """
-        invoice = _find_invoice(invoice_id, writable=True)
+        invoice = find_note_source(invoice_id)
         parsed = parse_debit_note(payload)
         _require_debitable(invoice)
 
@@ -67,4 +68,4 @@ class FinanceDebitNoteController(http.Controller):
         request.env['liwan.finance.audit.event']._liwan_log(
             'invoice_debit_note_created', debit_note, fields_written=written, outcome=debit_note.state,
         )
-        return request.make_json_response(dump_invoice_detail(debit_note), status=201)
+        return created_response(dump_invoice_detail, debit_note)
