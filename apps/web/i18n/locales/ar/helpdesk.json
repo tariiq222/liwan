@@ -245,6 +245,13 @@
       },
       "portalEnabled": "صفحة العميل",
       "portalEnabledHint": "رابط يقرأ به العميل تذكرته ويرد ويغلقها دون حساب.",
+      "customerStageMail": "إيميل للعميل عند تغيّر حالة التذكرة",
+      "customerStageMailHint": "متى يصل العميل إيميل عن حالة تذكرته.",
+      "stageMail": {
+        "every_change": "مع كل تغيير حالة",
+        "closed_only": "عند الإغلاق فقط",
+        "off": "بدون"
+      },
       "autoCloseDays": "إغلاق التذاكر الخاملة بعد (أيام)",
       "autoCloseDaysHint": "صفر يعطّل الإغلاق التلقائي.",
       "autoCloseStages": "مراحل الإغلاق التلقائي",

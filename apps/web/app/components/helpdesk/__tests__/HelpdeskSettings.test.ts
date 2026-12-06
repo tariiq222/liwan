@@ -52,11 +52,13 @@ const settingsFixture = (overrides: Partial<HelpdeskSettings> = {}): HelpdeskSet
   first_response_hours: 8,
   resolution_hours: 72,
   portal_enabled: true,
+  customer_stage_mail: 'every_change',
   auto_close_days: 0,
   auto_close_stage_ids: [],
   options: {
     presets: [{ value: 'general', label: 'General' }, { value: 'it', label: 'IT' }],
     visibility: [{ value: 'own', label: 'Own' }, { value: 'team', label: 'Team' }, { value: 'all', label: 'All' }],
+    customer_stage_mail: [{ value: 'every_change', label: 'Every change' }, { value: 'closed_only', label: 'Closed only' }, { value: 'off', label: 'Off' }],
     priorities: [{ value: '0', label: 'Low' }, { value: '1', label: 'Medium' }, { value: '2', label: 'High' }, { value: '3', label: 'Urgent' }],
     priority_names: { '0': 'low', '1': 'medium', '2': 'high', '3': 'urgent' },
     ranges: {},
@@ -101,6 +103,19 @@ describe('HelpdeskPolicyCard', () => {
     expect(mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ revision: 3, reference_prefix: 'SUP', preset: 'general' }))
     expect(card.state.value.dirty).toBe(false)
     expect(card.state.value.message).toBe('')
+  })
+
+  it('saves the customer stage mail choice and lists the server options', async () => {
+    const { card, mutateAsync } = mountPolicy({ settings: settingsFixture() })
+    mutateAsync.mockResolvedValue(settingsFixture({ revision: 4, customer_stage_mail: 'off' }))
+    expect(card.stageMailItems.value).toEqual([
+      { value: 'every_change', label: 'helpdesk.settings.stageMail.every_change' },
+      { value: 'closed_only', label: 'helpdesk.settings.stageMail.closed_only' },
+      { value: 'off', label: 'helpdesk.settings.stageMail.off' },
+    ])
+    card.draft.value.customer_stage_mail = 'off'
+    await card.save()
+    expect(mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ revision: 3, customer_stage_mail: 'off' }))
   })
 
   it('drops preset bundle fields when switching preset so the server applies the new preset', async () => {
