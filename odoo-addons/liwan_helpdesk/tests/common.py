@@ -40,7 +40,11 @@ class LiwanHelpdeskCase(LiwanApiCase):
             cls.env, login='helpdesk_outsider', password='helpdesk_outsider_pass_123',
             name='No support access', groups='liwan_core.group_employee',
         )
-        cls.other_company = cls.env['res.company'].create({'name': 'Other support company'})
+        # The ZATCA mode is required and some test templates carry the column without its database
+        # default, so the fixture states the stock default rather than relying on it.
+        cls.other_company = cls.env['res.company'].create({
+            'name': 'Other support company', 'l10n_sa_api_mode': 'sandbox',
+        })
         cls.other_team = cls._team(cls.other_company, 'Other support team')
         cls.other_agent = cls._member(
             'helpdesk_other_agent', 'liwan_helpdesk.role_helpdesk_agent', company=cls.other_company,

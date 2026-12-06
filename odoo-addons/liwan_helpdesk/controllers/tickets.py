@@ -267,7 +267,7 @@ class HelpdeskTicketsController(http.Controller):
     @requires_capability(READ, REQUESTS_READ, match='any')
     def upload_attachment(self, ticket_id, **_):
         ticket = find(ticket_id, READ, REQUESTS_READ)
-        service()._liwan_require(WRITE, REQUESTS_CREATE)
+        service()._liwan_require(WRITE, REQUESTS_CREATE, company=ticket.company_id)
         if ticket.stage_id.closed:
             raise ApiError(422, 'invalid', 'the ticket is closed')
         values = parse_attachment_upload(body({'name', 'mimetype', 'data'}))
@@ -283,7 +283,7 @@ class HelpdeskTicketsController(http.Controller):
     @requires_capability(READ, REQUESTS_READ, match='any')
     def delete_attachment(self, ticket_id, attachment_id, **_):
         ticket = find(ticket_id, READ, REQUESTS_READ)
-        service()._liwan_require(WRITE)
+        service()._liwan_require(WRITE, company=ticket.company_id)
         attachment = ticket_attachments(ticket).filtered(lambda item: item.id == attachment_id)
         if not attachment:
             raise ApiError(404, 'not_found', 'Attachment not found.')
