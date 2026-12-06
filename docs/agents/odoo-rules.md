@@ -450,11 +450,19 @@ Inheritance keeps one query path (`_liwan_inherited_grants`) for the live policy
 and the projection, and a branch the request omits keeps its stored rule. When
 the tenant root is not the current company, its row is locked and re-read before
 its policy is used, and a concurrent change answers a concurrency error. No new
-`sudo()`: the policy values keep their documented read. The strictness routes
-keep the owning application's capability, and the raw ORM markers on
-`liwan.access.branch.rule` and `liwan.access.branch.strict` and the membership
-route are unchanged, as is the policy's wire shape apart from the refusal's
-`branch` detail.
+`sudo()`: the policy values keep their documented read. Each strict scope
+declares, through `_liwan_branch_strict_capabilities`, the read and write
+capability its owning addon requires: `finance.setup.read`/`finance.setup.manage`
+from `liwan_finance`, `hr.employees.manage` for the HR scope and
+`hr.payroll.read`/`hr.payroll.config` for payroll from `liwan_hr`. The service
+checks that key in the company whose policy it is, the working company, before a
+scope is read or switched: before the lock, any write, the version bump and the
+audit. A grant held only in a branch never authorizes its parent's switch, and a
+scope no application declares keeps the access-administration requirement
+(`_liwan_require_branch_admin`). The routes keep their own gate, and the raw ORM
+markers on `liwan.access.branch.rule` and `liwan.access.branch.strict` and the
+membership route are unchanged, as is the policy's wire shape apart from the
+refusal's `branch` detail.
 
 Regression evidence: `liwan_core/tests/test_branch_access.py` and
 `liwan_api/tests/test_branch_access.py` cover the refused direct inheritance rule,
@@ -467,10 +475,24 @@ exemptions (superuser environment, `allowed` policy).
 and `liwan_finance/tests/test_branch_strictness.py` cover removing a strict scope
 (refused when it restores the acting user's inheritance; allowed when the key is
 already effective, the policy is `allowed` or the actor is not a member) and adding
-one. The refusals assert the unchanged mode, rules, policy version and audit
-count, and `details.branch` as the `{id, name}` of the refused branch: read from
-the raised rule in the `liwan_core` files, and on the JSON body in the three API
-files (`liwan_api` and `liwan_hr` compare the whole `details`).
+one, and the same three files cover the branch-only refusals from a session
+working in the parent. That case lives in `liwan_hr/tests/test_branch_strictness.py`,
+because a `liwan_core` test names no application scope and CI's foundation-alone
+stage would go red: the writer itself checks the scope's write capability in the
+policy company, so a holder granted only in the branch raises `AccessError` with
+code `forbidden` and the strict row and the policy version stay unchanged. The HR,
+payroll and Finance GET and PATCH routes answer 403 `forbidden` with no `enabled`
+in the body; each PATCH case also asserts the stored row and the policy version
+unchanged, `liwan_hr` the actor's effective capabilities too and `liwan_finance`
+the companies in scope, while a GET case asserts the refusal only.
+The self-grant refusals of the policy route and the presets assert the unchanged
+mode, rules, policy version and audit count and `details.branch` as the `{id, name}`
+of the refused branch, read from the raised rule in the `liwan_core` files and on
+the JSON body in the three API files (`liwan_api` and `liwan_hr` compare the whole
+`details`). The strict-scope removal refusals assert `self_grant_restricted` with
+sorted `roles` and `permissions` and `details.branch`, and that the stored row
+survives: the `liwan_core` case also compares the policy version and the audit
+count before and after, and the `liwan_hr` helper re-reads the switch as enabled.
 On the web, `apps/web/app/components/access/branches/__tests__/BranchCards.test.ts`
 mounts the policy, preset and strictness cards: a refused save shows the
 localized text naming the branch in Arabic and in English on all three and never
