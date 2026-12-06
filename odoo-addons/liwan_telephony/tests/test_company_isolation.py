@@ -11,6 +11,8 @@ from odoo.addons.liwan_api.tests.common import (
 from odoo.addons.liwan_telephony.models.feature_registry import RECORDING_FEATURE
 
 CALL = '/api/v1/telephony/calls/{}'
+CALLS = '/api/v1/telephony/calls'
+SWITCH_COMPANY = '/api/v1/me/company'
 EXPECTED_GET_RECORD_ROUTES = 2
 
 
@@ -65,6 +67,16 @@ class TestTelephonyCompanyIsolation(CompanyIsolationCase):
                     self.assertHidden(f'{CALL.format(call.id)}/recording')
         # Only the four calls of the four sessions were listened to: a hidden call never reached the agent.
         self.assertEqual(self.env['liwan.telephony.recording.access'].search_count([]), 4)
+
+    def test_switching_the_working_company_never_combines_logs(self):
+        """The fixture grants the whole-log capability in every company; each switch lists only that company's log."""
+        self.env_in(self.company_p)
+        for tag, company in self.by_tag.items():
+            switched = self.api('POST', SWITCH_COMPANY, json={'company_id': company.id})
+            self.assertEqual(switched.status_code, 200, switched.text)
+            listed = self.api('GET', CALLS).json()
+            self.assertEqual([item['id'] for item in listed['items']], [self.calls[tag].id])
+            self.assertEqual({item['companyId'] for item in listed['items']}, {company.id})
 
     def test_discovery_covers_every_get_record_route(self):
         assert_isolation_discovery(self, 'liwan_telephony', EXPECTED_GET_RECORD_ROUTES)

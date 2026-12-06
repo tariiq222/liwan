@@ -12,6 +12,7 @@ from .common import (
     PARTNER_NUMBER,
     PHONE_USER_PASSWORD,
     LiwanTelephonyCase,
+    LiwanTelephonyEventsCase,
     set_feature,
 )
 from odoo.addons.liwan_api.tests.common import OPERATOR_CONTEXT
@@ -56,6 +57,62 @@ class TestTelephonyCalls(LiwanTelephonyCase):
             'started_at': '2026-11-26 10:00:00', 'answered_at': '2026-11-26 10:00:03',
             'ended_at': '2026-11-26 10:01:00', **values,
         })
+
+    def create_call_in(self, company, linkedid, user, **values):
+        """A call of ``company``, owned by ``user``, created outside the session's current company."""
+        return self.env['liwan.telephony.call'].with_company(company).create({
+            'linkedid': linkedid, 'direction': 'out', 'state': 'ended', 'remote_number': '+966511111111',
+            'user_id': user.id, 'company_id': company.id,
+            'started_at': '2026-11-26 10:00:00', 'ended_at': '2026-11-26 10:01:00', **values,
+        })
+
+    def new_company(self, name):
+        return self.env['res.company'].sudo().create({'name': name})
+
+    def new_telephony_user(self, login, home, *memberships):
+        """A person whose home company is ``home`` and who belongs to every company in ``memberships``."""
+        user = new_test_user(
+            self.env, login=login, password=PHONE_USER_PASSWORD, name=login,
+            groups='liwan_core.group_employee', company_id=home.id,
+        )
+        user.company_ids = [Command.set([company.id for company in memberships])]
+        return user
+
+    def assign_roles(self, user, *grants):
+        """Grant the ``(role, company)`` pairs to ``user``; returns the created assignment rows."""
+        return self.env['liwan.access.assignment'].sudo().create([
+            {'user_id': user.id, 'role_id': role.id, 'company_id': company.id}
+            for role, company in grants
+        ])
+
+    def two_company_reader(self, login):
+        """A caller who reads the whole log in the main company and only uses the phone in an independent one.
+
+        ``colleague`` works only in the second company and owns the call it must keep hidden from the caller. The
+        second company is independent (no ``parent_id``), so a grant in the main company never reaches it by
+        inheritance: only the capability group Odoo unions across the caller's companies can widen the rows.
+        """
+        company = self.new_company('Independent company')
+        caller = self.new_telephony_user(login, company, self.company, company)
+        colleague = self.new_telephony_user(f'{login}_colleague', company, company)
+        self.assign_roles(
+            caller,
+            (self.env.ref('liwan_telephony.role_telephony_manager'), self.company),
+            (self.env.ref('liwan_core.role_employee'), company),
+        )
+        self.assign_roles(colleague, (self.env.ref('liwan_core.role_employee'), company))
+        return company, caller, colleague
+
+    def grant_use_and_listen(self, user, company):
+        """Add the listening capability in ``company`` without the whole-log capability."""
+        permissions = self.env['liwan.access.permission'].search([
+            ('key', 'in', ['telephony.use', 'telephony.recordings.listen']),
+        ])
+        role = self.env['liwan.access.role'].with_company(company).create({
+            'key': 'telephony_use_and_listen', 'name_ar': 'مستمع المكالمات', 'name_en': 'Call listener',
+            'type': 'custom', 'permission_ids': [Command.set(permissions.ids)],
+        })
+        return self.assign_roles(user, (role, company))
 
     def call_item(self, call_id):
         """The call as the lookup card lists it: the list item, which carries no ``canListen``."""
@@ -112,6 +169,63 @@ class TestTelephonyCalls(LiwanTelephonyCase):
         self.assertEqual(self.api('GET', f'{CALLS}/{mine.id}').status_code, 200)
         self.authenticate('telephony_outsider', 'telephony_outsider_pass_123')
         assert_refused(self, self.api('GET', CALLS), 403, 'forbidden')
+
+    def test_read_all_in_one_company_does_not_expose_another_company_calls(self):
+        """A capability held in one company never admits another company's call rows.
+
+        Odoo unions a user's capability groups across every company the user belongs to, so the group behind
+        ``telephony.calls.read_all`` is held globally once one company grants it. Working in an independent company
+        where the caller only uses the phone and listens, the other user's call must stay absent from the list, the
+        count, the detail route and the recording lookup. A holder of the capability in that company reads the same
+        row, which proves it exists and is only hidden from the caller.
+        """
+        company, caller, colleague = self.two_company_reader('telephony_scope_caller')
+        self.grant_use_and_listen(caller, company)
+        other = self.create_call_in(company, '1764110000.1', colleague, recording_state='available')
+        self.set_agent()
+        self.patch_agent(lambda method, url, payload, headers: {
+            'url': 'https://recordings.test/scope.wav', 'expiresInSeconds': 60,
+        })
+        access = self.env['liwan.access.service']
+        self.assertTrue(access._liwan_has_capability(caller, 'telephony.calls.read_all', company=self.company))
+        self.assertFalse(access._liwan_has_capability(caller, 'telephony.calls.read_all', company=company))
+        self.sign_in(caller, PHONE_USER_PASSWORD)
+        listed = self.api('GET', CALLS).json()
+        self.assertEqual(([item['id'] for item in listed['items']], listed['total']), ([], 0))
+        hidden = self.api('GET', f'{CALLS}/{other.id}')
+        self.assertEqual((hidden.status_code, hidden.json()['code']), (404, 'not_found'), hidden.text)
+        recording = self.api('GET', f'{CALLS}/{other.id}/recording')
+        self.assertEqual((recording.status_code, recording.json()['code']), (404, 'not_found'), recording.text)
+        # The capability held in the second company does read it: the row is hidden from this caller, not missing.
+        self.env['liwan.access.service']._liwan_replace_assignments(caller, [
+            {'role_id': self.env.ref('liwan_telephony.role_telephony_manager').id, 'company_id': company.id},
+        ])
+        self.sign_in(caller, PHONE_USER_PASSWORD)
+        self.assertEqual([item['id'] for item in self.api('GET', CALLS).json()['items']], [other.id])
+        self.assertEqual(self.api('GET', f'{CALLS}/{other.id}').status_code, 200)
+
+    def test_the_own_call_still_shows_without_the_capability(self):
+        """The capability held elsewhere never replaces the own-call rule: the caller's own call stays visible."""
+        company, caller, _colleague = self.two_company_reader('telephony_own_caller')
+        own = self.create_call_in(company, '1764110000.2', caller)
+        self.sign_in(caller, PHONE_USER_PASSWORD)
+        listed = self.api('GET', CALLS).json()
+        self.assertEqual(([item['id'] for item in listed['items']], listed['total']), ([own.id], 1))
+        self.assertEqual(self.api('GET', f'{CALLS}/{own.id}').status_code, 200)
+
+    def test_revoking_read_all_hides_the_other_users_calls(self):
+        """Revoking the capability in the working company hides the other user's call, whatever is held elsewhere."""
+        company, caller, colleague = self.two_company_reader('telephony_revoke_caller')
+        other = self.create_call_in(company, '1764110000.5', colleague)
+        own = self.create_call_in(company, '1764110000.6', caller)
+        manager_b = self.assign_roles(caller, (self.env.ref('liwan_telephony.role_telephony_manager'), company))
+        manager_b.unlink()
+        self.sign_in(caller, PHONE_USER_PASSWORD)
+        listed = self.api('GET', CALLS).json()
+        self.assertEqual(([item['id'] for item in listed['items']], listed['total']), ([own.id], 1))
+        hidden = self.api('GET', f'{CALLS}/{other.id}')
+        self.assertEqual((hidden.status_code, hidden.json()['code']), (404, 'not_found'), hidden.text)
+        self.assertEqual(self.api('GET', f'{CALLS}/{own.id}').status_code, 200)
 
     def test_the_lookup_matches_the_normalized_number(self):
         national = self.api('GET', f'{LOOKUP}?number=0500000000')
@@ -396,3 +510,15 @@ class TestTelephonyCalls(LiwanTelephonyCase):
             'wsUrl': 'wss://pbx.test/ws', 'extension': '1001', 'authUsername': '1001-auth', 'password': 'once',
             'iceServers': [{'urls': 'turn:turn.test'}], 'expiresInSeconds': 90,
         })
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestTelephonyCallsMachineIdentity(LiwanTelephonyEventsCase):
+    """The machine route keeps writing its call while a person's capability groups change."""
+
+    def test_the_machine_identity_still_ingests_events(self):
+        """An agent event still creates its call: the read scope of people never narrows the machine identity."""
+        response = self.post_event(self.make_envelope('scope-machine-event'))
+        self.assertEqual((response.status_code, response.json()['applied']), (200, True), response.text)
+        call = self.env['liwan.telephony.call'].browse(response.json()['callId'])
+        self.assertEqual((call.linkedid, call.company_id, call.state), ('1764049999.9', self.company, 'answered'))
