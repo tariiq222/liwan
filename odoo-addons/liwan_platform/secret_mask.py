@@ -41,8 +41,6 @@ SECRET_COMPOUND_STARTS = ('apikey', 'cardpan')
 PAYER_NAMESPACE_VALUE = re.compile(r'(["\'])([^"\':=\s]{1,64})\1(\s*:\s*)([{\[])')
 QNAME = r'[^"\':=\s]{1,64}'
 QUOTED_PAIR = re.compile(rf'(["\'])({QNAME})\1(\s*:\s*)(["\'])(.*?)\4')
-# A value inside a payer namespace's dict: a quoted string (either quote), or a bare token or number.
-PAYLOAD_VALUE = re.compile(r'(:)(\s*)(?:("[^"]*")|(\'[^\']*\')|([^,}\]\s]+))')
 QUERY_PAIR = re.compile(r'(?<=[?&;])([^=&\s"\']+)=([^&\s"\']+)')
 # A token that is a path segment: the public catalog image route names the item and then its own token.
 SECRET_PATH = re.compile(r'(?i)(/api/v1/public/inbox/catalog/images/\d+/)([^/\s"\']+)')
@@ -91,6 +89,20 @@ def _mask_quoted_pair(match):
     return f'{opening}{name}{opening}{separator}{quote}***{quote}'
 
 
+def _quoted_end(text, start):
+    """The index after the quote closing the string that opens at ``start``, or ``len(text)`` when the line is cut off."""
+    quote, index = text[start], start + 1
+    while index < len(text):
+        char = text[index]
+        if char == '\\':
+            index += 2
+            continue
+        if char == quote:
+            return index + 1
+        index += 1
+    return len(text)
+
+
 def _block_end(text, start):
     """The index of the ``}`` or ``]`` closing the dict or list that opens at ``start``, or ``len(text)`` when cut off."""
     opener = text[start]
@@ -99,8 +111,7 @@ def _block_end(text, start):
     while index < len(text):
         char = text[index]
         if char in '"\'':
-            closing = text.find(char, index + 1)
-            index = len(text) if closing < 0 else closing + 1
+            index = _quoted_end(text, index)
             continue
         if char == opener:
             depth += 1
@@ -112,16 +123,34 @@ def _block_end(text, start):
     return len(text)
 
 
-def _mask_payload_value(match):
-    colon, space = match.group(1, 2)
-    quoted = match.group(3) or match.group(4)
-    if quoted:
-        return f'{colon}{space}{quoted[0]}***{quoted[0]}'
-    return f'{colon}{space}***'
+def _mask_region(region):
+    """The region with every value replaced by ``***``, keeping its own braces, brackets, commas and colons.
+
+    A quoted string a colon follows is a field name and stays readable; every other quoted string, and every bare token
+    or number, is a value and loses it, at any depth.
+    """
+    parts, index = [], 0
+    while index < len(region):
+        char = region[index]
+        if char in '"\'':
+            end = _quoted_end(region, index)
+            if region[end:].lstrip()[:1] == ':':
+                parts.append(region[index:end])
+            else:
+                parts.append(f'{char}***{char}')
+            index = end
+        elif char in '{}[]:,' or char.isspace():
+            parts.append(char)
+            index += 1
+        else:
+            while index < len(region) and region[index] not in '{}[]:,\'"' and not region[index].isspace():
+                index += 1
+            parts.append('***')
+    return ''.join(parts)
 
 
 def _mask_payer_payloads(text):
-    """Mask every value the dict or list of a payer namespace carries: the gateway chooses the field names in it."""
+    """Mask every value the dict or list of a payer namespace carries, at any depth, keeping its printed shape."""
     parts, position = [], 0
     for match in PAYER_NAMESPACE_VALUE.finditer(text):
         if match.start() < position or not _is_payer_namespace(match.group(2)):
@@ -129,7 +158,7 @@ def _mask_payer_payloads(text):
         start = match.end() - 1
         end = _block_end(text, start)
         parts.append(text[position:start + 1])
-        parts.append(PAYLOAD_VALUE.sub(_mask_payload_value, text[start + 1:end]))
+        parts.append(_mask_region(text[start + 1:end]))
         parts.append(text[end:end + 1] if end < len(text) else '')
         position = min(end + 1, len(text))
     parts.append(text[position:])

@@ -285,8 +285,9 @@ and `cardpan` are compounds the mask knows by prefix, so `apikeyzz` masks. A que
 namespace only when its segments run `billing` + `data`: `order.billing_data.iban` loses its value
 while `order.source_data.iban` stays readable, and `source_data[pan]` masks through the field word
 `pan`, not through its namespace. In a quoted dump, a payer namespace (`billing_data`, `source_data`
-and their `.`/`-` spellings, percent-encoded too) masks the values of the dict it holds and of a list
-of dicts, one level down: a quoted value in either quote, an apostrophe inside one, or a bare number.
-A list of plain scalars (`['a@b.sa', '+966501234567']`) and a dict nested inside a dict keep their
-values. What it does not catch: a free text sentence that merely names a field, a field name it does
-not know (`'iban': '…'`), and a value that is not written as one of those three shapes.
+and their `.`/`-` spellings, percent-encoded too) masks every value inside its braced or bracketed
+region at any depth: a quoted value in either quote, a value holding an apostrophe, or a bare number.
+Its field names and its braces, brackets, commas and colons stay, so the printed shape reads on:
+`{'billing_data': {'nested': {'pan': '***'}}}` and `{'billing_data': [***, ***]}`. What it does not
+catch: a free text sentence that merely names a field, a field name it does not know (`'iban': '…'`),
+and a value that is not written as one of those three shapes.

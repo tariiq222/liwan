@@ -164,6 +164,17 @@ class TestAccessTokenLogMask(TransactionCase):
                 self.assertIn(name, masked)
                 self.assertIn('***', masked)
 
+    def test_a_payer_namespace_keeps_its_printed_shape_at_any_depth(self):
+        """Every value inside the region is masked at any depth, and the braces, brackets, commas and colons stay."""
+        for text, expected in (
+            ("{'billing_data': {'nested': {'pan': 'x'}}}", "{'billing_data': {'nested': {'pan': '***'}}}"),
+            ("{'billing_data': ['a@b.sa', '+966501234567']}", "{'billing_data': ['***', '***']}"),
+            ("{'billing_data': [1, 2]}", "{'billing_data': [***, ***]}"),
+            ("{'billing_data': {'note': 'a { b'}}", "{'billing_data': {'note': '***'}}"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(mask_access_tokens(text), expected)
+
     def test_a_quoted_pair_is_masked_and_keeps_its_name(self):
         """`pprint` writes the payload dicts stock logs as ``'name': 'value'``; the pair is masked, the name stays."""
         for text, name, value in (
