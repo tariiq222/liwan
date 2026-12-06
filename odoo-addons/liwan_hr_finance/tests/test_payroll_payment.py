@@ -73,6 +73,154 @@ class TestPayrollPayment(PayrollFinanceCase):
         listed = self.api('GET', '/api/v1/finance/payments').json()['items']
         self.assertIn(payment.id, [row['id'] for row in listed])
 
+    def test_payment_excludes_withholding_on_the_payable_account(self):
+        self.settings.deduction_account_id = self.accounts['salaries_payable']
+        posting = self.env.registry['liwan.hr.payroll.posting']
+        amounts = [('basic_expense', 550), ('salaries_payable', -500), ('deduction', -50)]
+        for detail, month in (('aggregated', '2026-10'), ('per_employee', MONTH)):
+            with self.subTest(detail=detail):
+                self.settings.entry_detail = detail
+                with patch.object(posting, '_liwan_slip_amounts', lambda _self, _slip: amounts):
+                    run = self._posted_run(month)
+                lines = self._payable_lines(run['id'])
+                net = lines.filtered(lambda line: line.credit == (1000 if detail == 'aggregated' else 500))
+                withholding = lines - net
+                self.assertEqual(sum(net.mapped('credit')), 1000)
+                self.assertEqual(sum(withholding.mapped('credit')), 100)
+                res = self._pay(run['id'])
+                self.assertEqual(res.status_code, 200, res.text)
+                payment = self.env['account.payment'].browse(res.json()['finance']['payment_id'])
+                self.assertEqual(payment.amount, 1000)
+                self.assertTrue(all(net.mapped('reconciled')))
+                self.assertTrue(all(not line.reconciled for line in withholding))
+                self.assertEqual(sum(withholding.mapped('amount_residual')), -100)
+
+    def test_payment_uses_original_payable_after_remapping(self):
+        original = self.accounts['salaries_payable']
+        replacement = original.copy({'name': 'Remapped salary payable', 'code': 'PAYREMAP'})
+        for detail, month in (('aggregated', '2026-10'), ('per_employee', MONTH)):
+            with self.subTest(detail=detail):
+                self.settings.write({'entry_detail': detail, 'salaries_payable_account_id': original.id})
+                run = self._posted_run(month)
+                lines = self._payable_lines(run['id'])
+                self.assertTrue(lines)
+                self.settings.salaries_payable_account_id = replacement
+                res = self._pay(run['id'])
+                self.assertEqual(res.status_code, 200, res.text)
+                payment = self.env['account.payment'].browse(res.json()['finance']['payment_id'])
+                self.assertEqual(payment.destination_account_id, original)
+                self.assertTrue(all(lines.mapped('reconciled')))
+
+    def test_payment_uses_remaining_residual_after_partial_reconciliation(self):
+        for detail, month in (('aggregated', '2026-10'), ('per_employee', MONTH)):
+            with self.subTest(detail=detail):
+                self.settings.entry_detail = detail
+                posting = self.env.registry['liwan.hr.payroll.posting']
+                amounts = [('basic_expense', 500), ('salaries_payable', -500)]
+                with patch.object(posting, '_liwan_slip_amounts', lambda _self, _slip: amounts):
+                    run = self._posted_run(month)
+                lines = self._payable_lines(run['id'])
+                entry = self.env['account.move'].create({
+                    'move_type': 'entry', 'journal_id': self.general_journal.id, 'date': date(2026, 11, 30),
+                    'line_ids': [
+                        (0, 0, {'name': 'Partial salary', 'account_id': self.accounts['salaries_payable'].id,
+                                'debit': 250, 'credit': 0}),
+                        (0, 0, {'name': 'Partial salary', 'account_id': self.accounts['basic_expense'].id,
+                                'debit': 0, 'credit': 250}),
+                    ],
+                })
+                entry.action_post()
+                debit = entry.line_ids.filtered(lambda line: line.account_id == self.accounts['salaries_payable'])
+                (lines[:1] | debit).reconcile()
+                self.assertEqual(sum(lines.mapped('amount_residual')), -750)
+                res = self._pay(run['id'])
+                self.assertEqual(res.status_code, 200, res.text)
+                payment = self.env['account.payment'].browse(res.json()['finance']['payment_id'])
+                self.assertEqual(payment.amount, 750)
+                self.assertTrue(all(lines.mapped('reconciled')))
+
+    def test_payment_refuses_zero_residual_without_creating_payment(self):
+        run = self._posted_run()
+        lines = self._payable_lines(run['id'])
+        amount = sum(lines.mapped('credit'))
+        entry = self.env['account.move'].create({
+            'move_type': 'entry', 'journal_id': self.general_journal.id, 'date': date(2026, 11, 30),
+            'line_ids': [
+                (0, 0, {'name': 'Salary cleared', 'account_id': self.accounts['salaries_payable'].id, 'debit': amount}),
+                (0, 0, {'name': 'Salary cleared', 'account_id': self.accounts['basic_expense'].id, 'credit': amount}),
+            ],
+        })
+        entry.action_post()
+        (lines | entry.line_ids.filtered(lambda line: line.account_id == self.accounts['salaries_payable'])).reconcile()
+        res = self._pay(run['id'])
+        self.assertEqual(res.status_code, 422, res.text)
+        self.assertFalse(self.env['account.payment'].search_count([('memo', '=', MONTH)]))
+        self.assertEqual(self.env['hr.payslip.run'].browse(run['id']).liwan_state, 'posted')
+
+    def test_payment_refuses_unmarked_pre_upgrade_entry(self):
+        for detail, month in (('aggregated', '2026-10'), ('per_employee', MONTH)):
+            with self.subTest(detail=detail):
+                self.settings.entry_detail = detail
+                approved = self._approved_run([self.e1, self.e2], month)
+                run = self.env['hr.payslip.run'].browse(approved['id'])
+                lines, _warnings = self.env['liwan.hr.payroll.posting']._liwan_posting_lines(run, self.settings)
+                move = self.env['account.move'].create({
+                    'move_type': 'entry', 'journal_id': self.general_journal.id,
+                    'date': run.date_end, 'ref': run.name, 'liwan_payroll_origin': 'run',
+                    'line_ids': [(0, 0, {key: value for key, value in line.items()
+                                          if key not in ('employee_id', 'liwan_payroll_net_salary')})
+                                 for line in lines],
+                })
+                move.action_post()
+                run.write({'liwan_move_id': move.id, 'liwan_state': 'posted'})
+                before = self.env['account.payment'].search_count([('memo', '=', month)])
+                res = self._pay(run.id)
+                self.assertEqual(res.status_code, 422, res.text)
+                self.assertEqual(res.json()['code'], 'invalid')
+                self.assertEqual(self.env['account.payment'].search_count([('memo', '=', month)]), before)
+                run.invalidate_recordset()
+                self.assertEqual(run.liwan_state, 'posted')
+                self.assertFalse(run.liwan_payment_id)
+
+    def test_finance_api_rejects_forged_net_salary_marker(self):
+        approved = self._approved_run([self.e1, self.e2], MONTH)
+        self.login_as(self.poster)
+        body = {
+            'journal_id': self.general_journal.id, 'date': '2026-11-30', 'ref': 'Forged salary',
+            'lines': [
+                {'account_id': self.accounts['basic_expense'].id, 'name': 'Salary', 'debit': 1000},
+                {'account_id': self.accounts['salaries_payable'].id, 'name': 'Salary', 'credit': 1000,
+                 'liwan_payroll_net_salary': True},
+            ],
+        }
+        res = self.api('POST', '/api/v1/finance/entries', json=body)
+        self.assertEqual(res.status_code, 422, res.text)
+        self.assertEqual(res.json()['code'], 'invalid')
+        self.assertFalse(self.env['account.move'].search_count([('ref', '=', 'Forged salary')]))
+        del body['lines'][1]['liwan_payroll_net_salary']
+        created = self.api('POST', '/api/v1/finance/entries', json=body)
+        self.assertEqual(created.status_code, 201, created.text)
+        posted = self.api('POST', f"/api/v1/finance/entries/{created.json()['id']}/post", json={})
+        self.assertEqual(posted.status_code, 200, posted.text)
+        move = self.env['account.move'].browse(created.json()['id'])
+        self.assertFalse(move.line_ids.filtered('liwan_payroll_net_salary'))
+        move.liwan_payroll_origin = 'run'
+        run = self.env['hr.payslip.run'].browse(approved['id'])
+        run.write({'liwan_move_id': move.id, 'liwan_state': 'posted'})
+        res = self._pay(run.id)
+        self.assertEqual(res.status_code, 422, res.text)
+        self.assertFalse(self.env['account.payment'].search_count([('memo', '=', MONTH)]))
+
+    def test_net_salary_marker_cannot_be_changed_through_orm(self):
+        run = self._posted_run()
+        move = self.env['hr.payslip.run'].browse(run['id']).liwan_move_id
+        marked_lines = move.line_ids.filtered('liwan_payroll_net_salary')
+        self.assertTrue(marked_lines)
+        with self.assertRaises(AccessError):
+            marked_lines.write({'liwan_payroll_net_salary': False})
+        with self.assertRaises(AccessError):
+            (move.line_ids - marked_lines).write({'liwan_payroll_net_salary': True})
+
     def test_payment_refuses_locked_date(self):
         run = self._posted_run()
         self.company.hard_lock_date = date(2026, 12, 31)
@@ -141,14 +289,25 @@ class TestPayrollPayment(PayrollFinanceCase):
         self.assertEqual(self.api('GET', f"{RUNS}/{run['id']}").json()['state'], 'posted')
 
     def test_unreconciled_payable_refuses_the_payment(self):
-        run = self._posted_run()
-        with patch.object(self.env.registry['account.move.line'], 'reconcile', lambda lines: None):
-            res = self._pay(run['id'])
-        self.assertEqual(res.status_code, 422, res.text)
-        self.assertEqual(res.json()['code'], 'invalid')
-        self.assertEqual(res.json()['field'], 'state')
-        self.assertEqual(self.api('GET', f"{RUNS}/{run['id']}").json()['state'], 'posted')
-        self.assertFalse(self.env['hr.payslip.run'].browse(run['id']).liwan_payment_id)
+        for detail, month in (('aggregated', '2026-10'), ('per_employee', MONTH)):
+            with self.subTest(detail=detail):
+                self.settings.entry_detail = detail
+                run = self._posted_run(month)
+                with patch.object(self.env.registry['account.move.line'], 'reconcile', lambda lines: None):
+                    res = self._pay(run['id'])
+                self.assertEqual(res.status_code, 422, res.text)
+                self.assertEqual(res.json()['code'], 'invalid')
+                self.assertEqual(res.json()['field'], 'state')
+                self.assertEqual(self.api('GET', f"{RUNS}/{run['id']}").json()['state'], 'posted')
+                self.assertFalse(self.env['hr.payslip.run'].browse(run['id']).liwan_payment_id)
+                self.assertFalse(self.env['account.payment'].search_count([('memo', '=', month)]))
+                self.assertFalse(self.env['account.move'].search_count([
+                    ('liwan_payroll_origin', '=', 'payment'), ('ref', '=', month),
+                ]))
+                self.assertTrue(all(not line.reconciled for line in self._payable_lines(run['id'])))
+                self.assertEqual(self._pay(run['id']).status_code, 200)
+                self.assertEqual(self._pay(run['id']).status_code, 403)
+                self.assertEqual(self.env['account.payment'].search_count([('memo', '=', month)]), 1)
 
     def test_approver_cannot_stamp_another_user(self):
         self.login_as(self.payroll_officer)

@@ -217,6 +217,11 @@ revoked. A run that cannot prove the `200` ends `RESULT: incomplete <commit> can
 are held (the marker is written again, the permit revoked and the worker stopped), `run.json` stays at its phase and
 nothing rolls back; the next run proves it again.
 
+After the upgrade, one check is the accountant's, not the release's. From `liwan_hr_finance` version 19.0.1.1.0 the
+salary payment settles only the marked net-salary lines. A payroll run that was posted but not paid before that version
+carries no mark: its payment is refused, and it needs a controlled accounting review before anything is paid. The owning
+note is `odoo-addons/liwan_hr_finance/migrations/19.0.1.1.0/README.md`.
+
 ## The fence during a release
 
 Two fences keep a candidate from taking a write, or the shared worker a charge, before the release is durable: the pool's

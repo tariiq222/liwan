@@ -169,6 +169,31 @@ class TestPayrollRuns(PayrollCase):
         self.assertEqual(res.json()['totals']['net'], 0)
         self.assertEqual(self._rows(run_id)['items'][0]['net'], 0)
 
+    def test_one_covered_day_rounded_to_zero_can_be_approved(self):
+        present = date(2026, 11, 3)
+        leave_worker = self.make_employee('One Day Leave', country='EG', start=present)
+        absent_worker = self.make_employee('One Day Absence', country='EG', start=present)
+        for employee in (leave_worker, absent_worker):
+            employee.version_id.contract_date_end = present
+            self.set_compensation(employee, 3000.14, 0.14)
+        leave = self.env['hr.leave'].create({
+            'employee_id': leave_worker.id,
+            'holiday_status_id': self.env.ref('hr_holidays.leave_type_unpaid').id,
+            'request_date_from': present, 'request_date_to': present,
+        })
+        leave.action_approve()
+        self.assertEqual(leave.state, 'validate')
+        run_id = self._created_run()['id']
+        slip = next(row for row in self._rows(run_id)['items'] if row['employee']['id'] == absent_worker.id)
+        self.assertEqual(self._patch_inputs(run_id, slip['id'], {'absence_days': 1}).status_code, 200)
+        self.assertEqual(self._post(self.officer, run_id, 'compute').status_code, 200)
+        res = self._post(self.approver, run_id, 'approve')
+        self.assertEqual(res.status_code, 200, res.text)
+        rows = {row['employee']['id']: row for row in self._rows(run_id)['items']}
+        for employee in (leave_worker, absent_worker):
+            row = rows[employee.id]
+            self.assertEqual((row['gross'], row['deductions'], row['net']), (100, 100, 0))
+
     def test_manager_cannot_approve_and_hr_manager_cannot_read(self):
         run = self._created_run()
         self.assertEqual(self._post(self.officer, run['id'], 'compute').status_code, 200)

@@ -29,7 +29,7 @@ class LiwanHrPayrollEosAccrual(models.Model):
         """What the provision of ``employee`` should hold at ``month_end``: the award if they are still employed."""
         if employee.departure_date and employee.departure_date <= month_end:
             return money(0)
-        start = self.env['liwan.hr.payroll.eos.settlement']._liwan_service_start(employee)
+        start = self.env['liwan.hr.payroll.eos.settlement']._liwan_service_start(employee, month_end)
         if not start or start > month_end:
             return money(0)
         return eos_award(compensation._liwan_fixed_wage(), service_years(start, month_end), PROVISION_CASE)

@@ -8,7 +8,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError
 from odoo.tools.misc import format_amount
 
-from .payroll_math import money
+from .payroll_math import calendar_days, covered_periods, money, paid_days
 from odoo.addons.liwan_hr.rules import LiwanHrRule
 from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
 
@@ -41,6 +41,7 @@ RULE_VALUE_KEYS = {
     'ABSENCE': ('absence', 1), 'UNPAID': ('unpaid', 1), 'SETTLEMENT_DED': ('settlement_deduction', -1),
     'GOSI_EE_ANN': ('gosi_ee_annuities', -1), 'GOSI_EE_SANED': ('gosi_ee_saned', -1),
     'GOSI_ER_ANN': ('gosi_er_annuities', 1), 'GOSI_ER_SANED': ('gosi_er_saned', 1), 'GOSI_ER_OH': ('gosi_er_hazards', 1),
+    'GOSI_WAGE': ('gosi_wage', 1),
 }
 
 
@@ -73,7 +74,8 @@ class HrPayslip(models.Model):
         settings = self.env['liwan.hr.payroll.settings']._liwan_for_company(self.company_id)
         if self.struct_id != settings.structure_id:
             return values
-        return {**values, **self.env['liwan.hr.payroll.calculator']._liwan_payslip_values(self)}
+        version, periods = self._liwan_period_contract()
+        return {**values, **self.env['liwan.hr.payroll.calculator']._liwan_payslip_values(self, version, periods)}
 
     def _liwan_is_fixed(self):
         """Whether the payslip is frozen: approved (the engine's ``done``) or in a run that is no longer editable.
@@ -142,49 +144,55 @@ class HrPayslip(models.Model):
             field='employee_id', details={'employee_id': self.employee_id.id, 'structure_id': self.struct_id.id},
         )
 
-    def _liwan_check_structure_and_contract(self):
-        """Fail loudly before the engine silently skips a payslip: wrong Saudi structure or no contract."""
-        settings = self.env['liwan.hr.payroll.settings']._liwan_for_company(self.company_id)
-        if self.struct_id == settings.structure_id:
-            self.env['liwan.hr.payroll.calculator']._liwan_require_contract(self)
-        else:
-            self._liwan_refuse_saudi_rules_outside()
-
     def compute_sheet(self):
+        settings_model = self.env['liwan.hr.payroll.settings']
         for payslip in self:
-            payslip._liwan_check_structure_and_contract()
-            payslip.liwan_department_id = payslip.contract_id.department_id
-            payslip._liwan_snapshot_paid_days()
-            payslip._liwan_snapshot_gosi_class()
+            settings = settings_model._liwan_for_company(payslip.company_id)
+            if payslip.struct_id != settings.structure_id:
+                payslip._liwan_refuse_saudi_rules_outside()
+                payslip.liwan_department_id = payslip.contract_id.department_id
+                continue
+            payslip._liwan_refuse_when_fixed(('compute_sheet',))
+            version, periods = payslip._liwan_refresh_contract(settings.day_divisor)
+            calculator = self.env['liwan.hr.payroll.calculator'].with_company(payslip.company_id)
+            compensation = calculator._liwan_compensation(payslip.employee_id)
+            payslip.write({
+                'liwan_department_id': version.department_id.id,
+                'liwan_gosi_class': calculator._liwan_gosi_class(version, compensation, periods[-1][1]),
+            })
         return super().compute_sheet()
 
-    def _liwan_period_version(self):
-        """The contract version governing the last contracted day the payslip pays for.
+    def _liwan_refresh_contract(self, divisor):
+        version, periods = self._liwan_period_contract()
+        self.write({
+            'contract_id': version.id,
+            'liwan_paid_days': paid_days(self.date_from, self.date_to, calendar_days(periods), divisor),
+        })
+        return version, periods
 
-        The payslip carries this single version, so a mid-month version change never doubles the basic. A candidate
-        is a version whose effective window (``date_start``/``date_end``, the dates the payroll engine itself uses)
-        overlaps the paid period, ``date_from`` to the last paid day; the latest one to start governs the tail. A
-        contract that ends inside the month is therefore still paid for the days it covered, and the calculator
-        prorates it through ``contract_date_end``: judging by the last paid day alone refused such a month as
-        ``contract_missing`` and blocked the whole run. A version that starts after the period, or one that ended
-        before it, leaves no candidate and is refused as ``contract_missing`` instead of falling back to another
-        version: that fallback picked a version that paid zero days and let an unpaid month through.
+    def _liwan_period_contract(self):
+        """Covered intervals and the single version in force on their last day.
 
-        The search reads the employee's own versions and filters the effective window in Python. Stock computes
-        ``date_end`` from the employee's whole version history, so searching on it makes the ORM load the versions
-        of every company in ``env.companies`` for every payslip of a run.
+        Pay uses contract dates, regardless of how many versions describe a contract. The engine
+        receives just the tail version, so it runs each salary rule once. Stock computes ``date_end``
+        from version history; filtering it in a search would load versions of the whole directory.
         """
         self.ensure_one()
-        last_day = min(day for day in (self.date_to, self.employee_id.departure_date) if day)
+        limit = min(self.date_to, self.employee_id.departure_date or self.date_to)
         versions = self.env['hr.version'].search([
             ('employee_id', '=', self.employee_id.id),
-            ('contract_date_start', '!=', False),
+            ('company_id', '=', self.company_id.id),
+            ('contract_date_start', '<=', limit),
         ])
-        in_period = versions.filtered(lambda version: (
-            version.date_start <= last_day
-            and (not version.date_end or version.date_end >= self.date_from)
+        periods = covered_periods(self.date_from, limit, (
+            (version.contract_date_start, version.contract_date_end) for version in versions
         ))
-        if not in_period:
+        last_day = periods[-1][1] if periods else limit
+        candidates = (
+            row for row in versions if periods and row.date_start <= last_day <= (row.contract_date_end or last_day)
+        )
+        version = max(candidates, key=lambda row: (row.date_version, row.id), default=None)
+        if not version or (version.date_end and version.date_end < last_day):
             code = 'contract_missing'
             raise LiwanHrRule(
                 code,
@@ -195,7 +203,7 @@ class HrPayslip(models.Model):
                 field='employee_id',
                 details={'employee_id': self.employee_id.id, 'date': last_day.isoformat()},
             )
-        return max(in_period, key=lambda version: (version.date_start, version.id))
+        return version, periods
 
     def _liwan_mail_final_payslips(self):
         """Mail the payslip of an employee whose service ended with this month to the personal email on record.
@@ -270,22 +278,6 @@ class HrPayslip(models.Model):
         self.ensure_one()
         entered = {line.code: line.amount for line in self.input_line_ids}
         return {key: entered.get(code, 0) for key, code in INPUT_CODES.items()}
-
-    def _liwan_snapshot_paid_days(self):
-        """Store the days of the period under contract, 0 for a payslip whose version has no start date."""
-        calculator = self.env['liwan.hr.payroll.calculator']
-        for payslip in self:
-            has_start = payslip.contract_id.contract_date_start
-            payslip.liwan_paid_days = calculator._liwan_paid_days(payslip) if has_start else 0
-
-    def _liwan_snapshot_gosi_class(self):
-        """Store the GOSI class of a payslip of the company's payroll structure (other structures have none)."""
-        calculator = self.env['liwan.hr.payroll.calculator']
-        for payslip in self:
-            settings = self.env['liwan.hr.payroll.settings']._liwan_for_company(payslip.company_id)
-            if payslip.struct_id == settings.structure_id:
-                compensation = calculator._liwan_compensation(payslip.employee_id)
-                payslip.liwan_gosi_class = calculator._liwan_gosi_class(payslip.employee_id, compensation)
 
     def _liwan_paid_iban(self):
         """``{payslip_id: IBAN}``: the live compensation IBAN of an editable run, the approval snapshot of a fixed one.

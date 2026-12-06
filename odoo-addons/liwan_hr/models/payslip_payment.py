@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, fields, models
 
+from .payroll_math import effective_registration_date
+
 
 class LiwanHrPayslipPayment(models.Model):
     """Where the salary of one approved payslip is paid: IBAN, bank code and identification number at approval.
@@ -41,10 +43,16 @@ class LiwanHrPayslipPayment(models.Model):
         compensations = self.env['liwan.hr.compensation'].search([('employee_id', 'in', payslips.employee_id.ids)])
         by_employee = {record.employee_id.id: record for record in compensations}
         empty = self.env['liwan.hr.compensation']
-        return self.create([{
-            'payslip_id': payslip.id,
-            'iban': by_employee.get(payslip.employee_id.id, empty).iban,
-            'bank_code': by_employee.get(payslip.employee_id.id, empty).bank_id.bic,
-            'identification': payslip.employee_id.current_version_id.identification_id,
-            'gosi_number': by_employee.get(payslip.employee_id.id, empty).gosi_number,
-        } for payslip in payslips])
+        values = []
+        for payslip in payslips:
+            compensation = by_employee.get(payslip.employee_id.id, empty)
+            _, periods = payslip._liwan_period_contract()
+            registered = effective_registration_date(compensation.gosi_registration_date, periods[-1][1])
+            values.append({
+                'payslip_id': payslip.id,
+                'iban': compensation.iban,
+                'bank_code': compensation.bank_id.bic,
+                'identification': payslip.employee_id.current_version_id.identification_id,
+                'gosi_number': compensation.gosi_number if registered else False,
+            })
+        return self.create(values)

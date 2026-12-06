@@ -1,6 +1,25 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import fields, models
-from odoo.exceptions import UserError
+from odoo import api, fields, models
+from odoo.exceptions import AccessError, UserError
+
+NET_CREATE_MARKER = 'liwan_hr_finance.net_salary_create'
+
+
+class AccountMoveLine(models.Model):
+    _inherit = 'account.move.line'
+
+    liwan_payroll_net_salary = fields.Boolean(copy=False, readonly=True)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if any('liwan_payroll_net_salary' in vals for vals in vals_list) and self.env.uid not in self.env.cr.precommit.data.get(NET_CREATE_MARKER, set()):
+            raise AccessError(self.env._('Payroll salary provenance is protected.'))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if 'liwan_payroll_net_salary' in vals:
+            raise AccessError(self.env._('Payroll salary provenance is protected.'))
+        return super().write(vals)
 
 
 class AccountMove(models.Model):

@@ -99,6 +99,91 @@ class TestPayrollEosProvision(PayrollFinanceCase):
         self.assertEqual(res.json()['amount'], 1146.58)
         self.assertEqual(self._accrual().amount, 34896.58)
 
+    def test_future_rehire_does_not_reverse_historical_provision(self):
+        self.employee.version_id.write({
+            'contract_date_start': date(2024, 1, 1), 'contract_date_end': date(2026, 11, 30),
+        })
+        self.env['liwan.hr.compensation'].search([('employee_id', '=', self.employee.id)]).write({
+            'basic_wage': 6000, 'housing_allowance': 0, 'transport_allowance': 0,
+        })
+        self._posted_run('2026-10')
+        october = self._provision('2026-10')
+        self.assertEqual(october.status_code, 201, october.text)
+        self.assertEqual((october.json()['amount'], self._accrual().amount), (8498.63, 8498.63))
+        self._posted_run('2026-11')
+        self.env['hr.version'].create({
+            'employee_id': self.employee.id, 'date_version': date(2027, 1, 1),
+            'contract_date_start': date(2027, 1, 1),
+        })
+        november = self._provision('2026-11')
+        self.assertEqual(november.status_code, 201, november.text)
+        self.assertEqual((november.json()['amount'], self._accrual().amount), (246.58, 8745.21))
+        move = self.env['account.move'].browse(november.json()['entry_id'])
+        self.assertEqual(move.line_ids.filtered(lambda line: line.credit).account_id, self.accounts['eos_provision'])
+
+    def test_service_gap_boundaries_before_cutoff_ignore_later_contract(self):
+        old = self.employee.version_id
+        old.contract_date_start = date(2024, 1, 1)
+        old.contract_date_end = date(2026, 11, 27)
+        self.env['hr.version'].create({
+            'employee_id': self.employee.id, 'date_version': date(2026, 11, 30),
+            'contract_date_start': date(2026, 11, 30), 'contract_date_end': date(2026, 11, 30),
+        })
+        self.env['hr.version'].create({
+            'employee_id': self.employee.id, 'date_version': date(2027, 1, 1),
+            'contract_date_start': date(2027, 1, 1),
+        })
+        compensation = self.env['liwan.hr.compensation'].search([('employee_id', '=', self.employee.id)])
+        compensation.write({'basic_wage': 6000, 'housing_allowance': 0, 'transport_allowance': 0})
+        accrual = self.env['liwan.hr.payroll.eos.accrual']
+        for end, expected in ((date(2026, 11, 27), '8745.21'), (date(2026, 11, 26), '8.22')):
+            with self.subTest(end=end):
+                old.contract_date_end = end
+                target = accrual._liwan_target(self.employee, compensation, date(2026, 11, 1), date(2026, 11, 30))
+                self.assertEqual(target, Decimal(expected))
+
+    def test_prior_payout_is_netted_with_future_rehire(self):
+        self._posted_run('2026-11')
+        self.assertEqual(self._provision('2026-11').status_code, 201)
+        self.employee.version_id.contract_date_end = date(2027, 1, 31)
+        self.employee.departure_date = date(2027, 1, 31)
+        self.env['liwan.hr.payroll.eos.settlement'].create({
+            'employee_id': self.employee.id, 'departure_date': date(2027, 1, 31), 'case': 'termination',
+            'award': 30000.00, 'total': 30000.00, 'state': 'confirmed',
+        })
+        self._posted_run('2027-01')
+        self.env['hr.version'].create({
+            'employee_id': self.employee.id, 'date_version': date(2027, 4, 1),
+            'contract_date_start': date(2027, 4, 1),
+        })
+        second = self._second_leaver(date(2027, 2, 28))
+        self._posted_run('2027-02', [second])
+        res = self._provision('2027-02')
+        self.assertEqual(res.status_code, 201, res.text)
+        self.assertEqual(res.json()['amount'], 3750.00)
+        self.assertEqual(self._provision_account_totals(), (Decimal('33750.00'), Decimal('33750.00')))
+        self.assertEqual(self._accrual().amount, 0)
+
+    def test_posted_provision_is_not_recalculated_after_future_rehire(self):
+        self.employee.version_id.contract_date_end = date(2026, 11, 30)
+        self._posted_run('2026-11')
+        first = self._provision('2026-11')
+        self.assertEqual(first.status_code, 201, first.text)
+        accrual = self._accrual()
+        before = (accrual.amount, accrual.month, self._provision_account_totals())
+        move = self.env['account.move'].browse(first.json()['entry_id'])
+        self.env['hr.version'].create({
+            'employee_id': self.employee.id, 'date_version': date(2027, 1, 1),
+            'contract_date_start': date(2027, 1, 1),
+        })
+        again = self._provision('2026-11')
+        self.assertEqual((again.status_code, again.json()['code']), (422, 'duplicate'))
+        self.assertEqual((accrual.amount, accrual.month, self._provision_account_totals()), before)
+        self.assertEqual(move.state, 'posted')
+        self.assertEqual(self.env['liwan.hr.payroll.eos.provision'].search_count([
+            ('company_id', '=', self.company.id), ('month', '=', date(2026, 11, 1)),
+        ]), 1)
+
     def test_settlement_month_reverses_the_unpaid_part(self):
         self._posted_run('2026-11')
         self.assertEqual(self._provision('2026-11').status_code, 201)

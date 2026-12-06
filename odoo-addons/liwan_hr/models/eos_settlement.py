@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from datetime import date
 from decimal import Decimal
 
 from odoo import api, fields, models
@@ -6,6 +7,7 @@ from odoo import api, fields, models
 from .eos_case import EOS_CASE_SELECTION
 from .payroll_math import (
     continuous_service_start,
+    covered_periods,
     day_amount,
     eos_award,
     money,
@@ -112,34 +114,39 @@ class LiwanHrPayrollEosSettlement(models.Model):
         return {employee.id for employee in employees if (employee.id, employee.departure_date) in confirmed}
 
     @api.model
-    def _liwan_service_start(self, employee):
-        """Start of the employee's unbroken service, or False without a contract.
+    def _liwan_service_start(self, employee, cutoff):
+        """Start of unbroken service as of cutoff, or False without a contract by that date.
 
         Reads the versions payroll may read (the stock helper is HR-user only) and applies the stock rule
         that a gap of four days or more between two contracts starts a new service.
         """
         versions = self.env['hr.version'].search([
             ('employee_id', '=', employee.id), ('contract_date_start', '!=', False),
+            ('contract_date_start', '<=', cutoff),
         ])
-        return continuous_service_start(
-            [(version.contract_date_start, version.contract_date_end) for version in versions],
-        ) or False
+        periods = covered_periods(
+            date.min, cutoff, [(version.contract_date_start, version.contract_date_end) for version in versions],
+        )
+        return continuous_service_start(periods) or False
 
     def _liwan_estimate(self, employee, day, case):
         """The settlement figures of ``employee`` leaving on ``day`` in ``case``, as Decimals."""
         calculator = self.env['liwan.hr.payroll.calculator']
-        start = self._liwan_service_start(employee)
+        start = self._liwan_service_start(employee, day)
         if not start:
+            future = self.env['hr.version'].search([
+                ('employee_id', '=', employee.id), ('contract_date_start', '>', day),
+            ], order='contract_date_start', limit=1)
+            if future:
+                code = 'invalid'
+                raise LiwanHrRule(
+                    code, self.env._('The departure date is before the service start.'), field='date',
+                    details={'start_date': future.contract_date_start.isoformat()},
+                )
             code = 'contract_missing'
             raise LiwanHrRule(
                 code, self.env._('%(name)s has no contract starting on a date.', name=employee.name),
                 field='employee_id', details={'employee_id': employee.id},
-            )
-        if day < start:
-            code = 'invalid'
-            raise LiwanHrRule(
-                code, self.env._('The departure date is before the service start.'), field='date',
-                details={'start_date': start.isoformat()},
             )
         wage = calculator._liwan_compensation(employee)._liwan_fixed_wage()
         years = service_years(start, day)

@@ -326,6 +326,12 @@ msgid "Paid identification number"
 msgstr "رقم الهوية المدفوع إليه"
 
 #. module: liwan_hr
+#. odoo-python
+#: code:addons/liwan_hr/models/payroll_calculator.py:0
+msgid "Payroll cannot compute GOSI for %(employee)s: no GOSI registration is effective on %(day)s."
+msgstr "يتعذّر احتساب التأمينات الاجتماعية للموظف %(employee)s: لا يوجد تسجيل سارٍ في %(day)s."
+
+#. module: liwan_hr
 #: model:ir.model.fields.selection,name:liwan_hr.selection__liwan_hr_audit_event__action__run_approved
 msgid "Payroll run approved"
 msgstr "اعتُمد مسيّر الرواتب"

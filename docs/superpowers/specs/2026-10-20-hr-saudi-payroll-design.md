@@ -106,7 +106,8 @@ records the payment and exports the WPS file, with no spreadsheet in between.
 - EOS wage = last actual wage = basic + regular fixed allowances (Article 2 "actual wage");
   overtime, bonuses and one-off items excluded.
 - Day rate for absence / unpaid leave / partial month = monthly wage ÷ 30 (my call; a common
-  Saudi practice, configurable divisor in the rate settings).
+  Saudi practice, configurable divisor in the rate settings). A fully unpaid covered period is the
+  exception: it cancels the rounded regular pay exactly (§15.2).
 
 ### 6.1a Relationship type (owner decision 2026-10-27, launch blocker B12)
 - Each compensation carries `relationship_type`: employee (default), independent contractor, consultant or
@@ -127,6 +128,9 @@ table can hold them. Seed values must be checked against gosi.gov.sa before rele
 2024 reform schedule was only confirmed from secondary sources); the seed is marked
 "verify" in data comments and in the release checklist.
 
+The class of a payslip is the one in force on the last covered day of its period, not the one on
+file when payroll is computed; a Saudi without a registration effective on that day is refused (§15.2).
+
 ### 6.3 End of service (Articles 84, 85, 87)
 - Award: half a month's EOS wage per year for the first 5 years, one month per later year,
   pro-rated for part years.
@@ -138,6 +142,9 @@ table can hold them. Seed values must be checked against gosi.gov.sa before rele
 - Final settlement adds unused annual leave encashment (balance from `hr_holidays` × day
   rate), last partial month, and open deductions.
 - Formulas reviewed by a Saudi CPA before release (open question 3 of the 2026-10-18 spec).
+- Service is counted up to a cutoff: the month end for a provision, the requested departure date
+  for an estimate or a settlement. A contract that starts after the cutoff is ignored and overlapping
+  contract intervals count once (§15.2).
 
 ### 6.4 Run lifecycle
 `draft` (inputs open) → `computed` (recompute allowed) → `approved` (locked, payslips
@@ -175,8 +182,11 @@ mistake after approval is corrected by an input in the next month.
   Expense lines carry `analytic_distribution` from the employee's department cost center
   (department → analytic account mapping in the bridge; employees without a mapped
   department go to the company default with a warning before posting).
-- **Payment**: records one payment (or a single entry) from the chosen bank journal clearing
-  salaries payable for the run total; GOSI payment is a normal Finance payment later.
+- **Payment**: records one payment (or a single entry) from the chosen bank journal that settles
+  the net-salary journal items payroll posting marked when it booked the entry
+  (`liwan_payroll_net_salary`), on their original account at their outstanding residual. It refuses
+  without creating a payment when the run has no valid marked line left to pay (§15.2); GOSI
+  payment is a normal Finance payment later.
 - **EOS provision**: monthly entry of the change in accrued EOS liability per employee
   (my call: standard accrual practice; the CPA review may change the method).
 - Posting respects Finance period locks (`write_support.is_period_locked`) and the existing
@@ -438,3 +448,67 @@ R29) carried no cost in the ledger; their cost below was assessed at documentati
   `target − (last accrual − paid)`, so an EOS amount paid out of the provision is not provisioned
   again, whichever month it was paid in. Code:
   `odoo-addons/liwan_hr_finance/models/eos_accrual.py`.
+
+### 15.2 Payroll hotfix facts (2026-12-05)
+
+Implemented on branch `hr-payroll-hotfix`, developed from `5e8ea041a`, rebased onto `origin/main`
+(`3dc9c6177`). Verified by the lane's scratch-database run of the `liwan_hr` and `liwan_hr_finance` Odoo
+tests, 1150 tests passing together as reported by the hotfix lane. Not verified: staging or production
+data, Mudad and bank acceptance.
+
+- **Payroll reads the period, not the day of the compute.** The GOSI class takes the nationality of the
+  employee version in force on the last covered day of the period, and the registration only when its
+  recorded date is on or before that day; the rates stay those of the period end. A nationality change or
+  a registration dated after the period therefore no longer changes an earlier deduction. A Saudi with no
+  registration effective on that day is the 422 `gosi_registration_missing`, and a version without a
+  nationality on that day is `nationality_missing` even when a later version has one. The fix reads
+  recorded history only: the stock employee write edits the selected version in place and the compensation
+  holds one registration date, so an overwritten nationality or several registration episodes cannot be
+  recovered.
+- **The GOSI statement never shows a later registration number.** The number is stored with the payslip
+  at approval only when the registration is effective on the last covered day, so the statement of an
+  earlier period stays without it.
+- **Approval compares the frozen GOSI class, contributory wage and contributions.** A payslip is stale
+  (`run_stale`) when its contract version, paid days, `liwan_gosi_class`, contributory wage or a calculated
+  line differs from what payroll computes now, so a correction of the historical version is caught even
+  when the contributions still match. A change dated after the period alone does not make it stale.
+- **A run pays the union of covered contract dates.** The paid days are the inclusive contract dates of
+  the employee's contracts in the payslip's company, clipped to the period and the departure date. A gap
+  between two contracts is neither paid nor deducted for unpaid leave, and several versions of one
+  contract count once. The payslip still carries a single version, the one in force on the last covered
+  day, which the engine runs once; recomputing refreshes it. A mid-month renewal no longer drops the days
+  of the first contract.
+- **A fully unpaid covered period cancels its rounded regular pay exactly.** Cumulative unpaid and
+  absence deductions round once against the rounded regular components, so the one-cent residue that
+  blocked approval is gone. Partial unpaid leave keeps the configured day rate: a broader day-basis
+  normalization is not implemented.
+- **The salary payment settles only what payroll posting marked.** Posting sets the internal flag
+  `liwan_payroll_net_salary` on the net-salary journal items of the run's entry. Only payroll posting can
+  set it and no write changes it. The payment settles those lines on their original account at their
+  outstanding residual, so a shared deduction account or a later account remapping can no longer change
+  or block it. It refuses 422 `invalid` without creating a payment when the run has no posted payroll
+  entry, when there is no marked line or the marked lines are not open credits in the company currency on
+  one active account that reconciles and is shared with the company, or when nothing is left to pay.
+- **An older posted-but-unpaid run needs a controlled accounting review.** The bridge version 19.0.1.1.0
+  adds the flag with a migration directory that rewrites no data: an entry posted before it carries no
+  mark, is not backfilled, and its run is refused by the new payment.
+- **End-of-service service is cut at a cutoff.** The month end for a provision and the requested
+  departure date for an estimate or a settlement. A contract that starts after the cutoff is ignored, so
+  a future rehire entered before an earlier provision is posted no longer reverses the accrued balance.
+  Overlapping contract intervals are merged; the four-day break rule, the departure handling and the
+  payout netting are unchanged, and a posted provision is never recalculated. The rule changes one answer
+  on purpose. An estimate or a settlement requested for a date before a later contract starts, separated
+  from the earlier contract by four days or more, used to be refused 422 `invalid` ("The departure date is
+  before the service start."); it now returns the service up to that date. Example: a contract from
+  2024-01-01 to 2025-12-31, a rehire version dated 2027-06-01 (its contract starts that day) and an
+  estimate for 2026-11-30. Before, the service start was read as 2027-06-01 and the estimate was refused;
+  now the 2027 contract is ignored and the award counts about 2.92 years of service from 2024-01-01. A
+  date before the first contract is still refused.
+- **Scope (owner decision 2026-12-05).** The fix applies to new runs only, including draft and computed
+  runs recomputed through the existing action before approval. Approved, exported, posted and paid runs
+  are not changed and nothing is backfilled; differences on historical runs go through approved
+  adjustments. A controlled recompute of named historical periods was not commissioned.
+
+Code: `odoo-addons/liwan_hr/models/hr_payslip.py`, `hr_payslip_run.py`, `payroll_calculator.py`,
+`payroll_math.py`, `payslip_payment.py` and `eos_settlement.py`;
+`odoo-addons/liwan_hr_finance/models/payroll_posting.py`, `account_move.py` and `eos_accrual.py`.
