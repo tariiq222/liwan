@@ -1,4 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import json
+from unittest.mock import patch
+
+import requests
+
 from odoo import Command
 from odoo.tests import tagged
 
@@ -12,6 +17,11 @@ INVOICE_KEYS = {
 }
 OPTION_KEYS = {'provider_id', 'provider', 'method_id', 'method', 'method_name'}
 CHECKOUT = 'https://ksa.paymob.com/unifiedcheckout/'
+PROVIDER_LOGGER = 'odoo.addons.payment.models.payment_provider'
+CLIENT_SECRET = 'cs_synthetic_client_secret_never_logged'
+# Values no log line of a checkout start may repeat: the payer's own details and the client secret
+# the gateway answers with. Each is distinctive so a leaked one is named without being printed.
+PAYER_DATA = ('Zayn', 'Qadir', 'zayn.payer@example.test', '+966501112233', '77 Confidential Street')
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -95,6 +105,27 @@ class TestPayer(LiwanPayerCase):
             (tx.amount, tx.currency_id.name, tx.partner_id, tx.provider_id, tx.payment_method_id),
             (115.0, 'SAR', self.customer, self.paymob, self.card),
         )
+
+    def test_the_checkout_start_logs_no_payer_data_or_client_secret(self):
+        """The real intention call runs; only the transport is replaced, so stock's logging is exercised."""
+        self.customer.write({
+            'name': 'Zayn Qadir', 'email': 'zayn.payer@example.test', 'phone': '+966501112233',
+            'street': '77 Confidential Street', 'country_id': self.env.ref('base.sa').id,
+        })
+        intention = requests.Response()
+        intention.status_code = 200
+        intention.url = 'https://ksa.paymob.com/v1/intention/'
+        intention.reason = 'OK'
+        intention._content = json.dumps({'intention_order_id': 987654, 'client_secret': CLIENT_SECRET}).encode()
+        target = 'odoo.addons.payment.models.payment_provider.requests.request'
+        with patch(target, return_value=intention), self.assertLogs(PROVIDER_LOGGER, 'INFO') as logs:
+            response = self.start()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn(CLIENT_SECRET, response.json()['redirect']['fields'].values(),
+                      'the start route must really create the intention for this test to prove anything')
+        text = '\n'.join(logs.output)
+        for value in (*PAYER_DATA, CLIENT_SECRET):
+            self.assertNotIn(value, text)
 
     def test_one_invoice_never_has_two_open_checkouts(self):
         self.stub_checkout()
