@@ -7,9 +7,10 @@
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
     # The bridge between two applications (spec 2.1, rank 5): installed by Odoo as soon as liwan_sales and liwan_finance
-    # are both installed. liwan_sales owns the order and liwan_finance the invoice; the bridge owns the route that makes a
-    # draft customer invoice (or a down payment) from a confirmed order through stock `sale.advance.payment.inv`, the
-    # invoicing facts of the order, the source order of an invoice and the one setting that shapes it. It adds no model.
+    # are both installed. liwan_sales owns the order and liwan_finance the invoice; the bridge owns the route that asks the
+    # Sales billing plan for a draft customer invoice (or a down payment) of a confirmed order, the invoicing block of the
+    # order shape, the source order of an invoice, the posting check on a final invoice's deductions and the two settings
+    # that shape it. It adds no model and elevates nothing.
     'depends': ['liwan_sales', 'liwan_finance'],
     'auto_install': True,
     'installable': True,

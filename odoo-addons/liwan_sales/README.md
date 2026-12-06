@@ -8,6 +8,8 @@ Plan: `docs/superpowers/plans/2026-11-14-liwan-sales.md`. Design: `docs/superpow
 - The capabilities, capability groups, the two built-in roles and the read rules of Sales.
 - `liwan.sales.settings`, one record per tenant.
 - `liwan.sales.visibility` (who reads and writes which document) and `liwan.sales.service` (the write side).
+- `liwan.sales.billing` (the billing plan of a confirmed order: what it may invoice now, and what a gateway receipt
+  settles; the finance bridge's invoice route and stock's `payment.transaction._invoice_sale_orders` hook both use it).
 - `sale.order.liwan_staff_document`: set on create by the service. The wire `source` is `staff` when it is set and
   `online` otherwise. Every write route refuses a document without it.
 - The send state of a quotation on `sale.order`: `liwan_answer_mode`, `liwan_acceptance_confirms` and
@@ -62,14 +64,41 @@ four hooks that return nothing in Sales itself (the online payment, below, is Sa
 choices in each sector preset). A bridge extends a hook with
 `super()`. The CRM bridge uses the settings and the staff-shape hooks and
 extends `liwan.sales.service._liwan_move`, the one path a staff move, the customer's confirming acceptance and a payment's
-confirmation share. The finance bridge uses the settings and the staff-shape hooks and extends
-`sale.order._liwan_actions` (an order with a posted invoice is not cancelled).
+confirmation share. The finance bridge uses the settings and the staff-shape hooks, asks the billing plan for the invoice and
+extends `sale.order._liwan_actions` (an order with a posted invoice is not cancelled) and stock's
+`account.move.action_post` (a final invoice that lost the deposit behind a deduction does not post).
 
 `sale.order._liwan_lines()` is the lines Sales shows, edits and prints: the order lines without the section and the line
 stock adds for a down payment (`is_downpayment`). The staff and public shapes, the lines write (it never names or removes
 such a line), the product-line check and the quotation PDF (`_get_order_lines_to_report`, for a staff document) all use it,
 and a duplicate already skips them through stock's `_get_copiable_order_lines`. `liwan.sales.visibility._liwan_acts_for` is the
 actor rule (the salesperson, or an assign holder) that every write and a bridge's own check share.
+
+## Billing plan
+
+`liwan.sales.billing` (`models/staff_billing.py`) owns what a confirmed staff order bills and what the money that reached it
+settles. Both ways of billing a staff order use it: the finance bridge's invoice route and stock's settlement hook
+`payment.transaction._invoice_sale_orders` (below). It reads the order's total and invoice status, then its customer
+invoices and credit notes, names neither Finance nor the payment service, and keeps three facts apart:
+
+- **What is invoiceable** is stock's `invoice_status`: a final invoice needs a sold quantity left to invoice, whatever a
+  deposit already covers. A posted deposit of the whole sale still leaves the final invoice, at a total of zero, that clears
+  the deposit on the ledger, and once it is posted a second final invoice is refused.
+- **The room for a new down payment** is the order total less its posted and drafted invoices, never below zero
+  (`_liwan_invoice_figures()['to_invoice']`). A draft reserves its amount until it is posted or cancelled, and a credit note
+  does not open the order again.
+- **The open receivables** are the posted customer invoices with a residual, in the settlement's currency, oldest first. A
+  receipt settles them before anything may be billed from it.
+
+The plan locks the order row (`_liwan_lock`) before it reads any of the three, the lock Sales takes when a payment confirms
+an order, so two requests for one order never both find room. The draft invoice is stock's own wizard, run in one elevated
+environment with the order's company (`_liwan_draft_invoice`, the plan's one `sudo()`).
+
+The gateway settlement (`_liwan_settle`) reads the posted receivables first and links them; a draft invoice of the order is
+left as it is and reserves its amount; what the receipt leaves uncovered may become a down payment within the room, and an
+order the receipt pays whole gets the final invoice when stock still has a quantity to invoice and no draft deposit stands.
+A settlement that arrives after the order was billed in full therefore adds no invoice. Every other order, online orders
+included, is stock's, and with `sale.automatic_invoice` off stock calls no settlement hook, so nothing is linked.
 
 ## Visibility
 
@@ -184,8 +213,9 @@ A branch session cannot write `sale.order.line.tax_ids`: the branch fence hides 
 header is written as the caller; the lines are created, written, deleted and re-taxed in one helper,
 `liwan.sales.service._liwan_write_lines`, elevated with the order's company, after every check of the service has
 passed. It is documented in `tools/arch_documented_sudo.json`, like the other elevated calls of the addon:
-`liwan.sales.answer._liwan_open` (the anonymous customer reads and answers through one record found by access token) and
-`sale.order._liwan_own_payments` (the stock transactions field is for accounting groups only).
+`liwan.sales.answer._liwan_open` (the anonymous customer reads and answers through one record found by access token),
+`sale.order._liwan_own_payments` (the stock transactions field is for accounting groups only) and
+`liwan.sales.billing._liwan_draft_invoice` (stock's invoice wizard, the case in "Billing plan").
 
 ## Reports and export
 
@@ -290,7 +320,7 @@ every preset.
 A staff quotation can ask to be paid before it becomes an order, and the payment confirms it. Sales extends the shared service
 `liwan_payments` (an application may depend on a shared service): it reuses the pay page, the gateway, the transaction and the
 refund service, and adds the choice "pay to confirm", what the customer's page and the e-mail say about it and the
-confirmation of the order once the payment arrives. It adds no model. One `sudo()`: the sum of the order's own
+confirmation of the order once the payment arrives. It adds no model. One `sudo()` of this feature: the sum of the order's own
 transactions, whose stock field Sales staff cannot read (`tools/arch_documented_sudo.json`).
 
 ### The choice

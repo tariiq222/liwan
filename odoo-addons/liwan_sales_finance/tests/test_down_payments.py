@@ -1,8 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Down payments by percent and by amount, the final invoice that deducts them, and their refusals."""
+from odoo import Command
 from odoo.tests import tagged
 
-from .common import SalesFinanceCase
+from .common import INVOICES, SalesFinanceCase
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -118,6 +119,81 @@ class TestDownPayments(SalesFinanceCase):
             ('to_invoice', 0.0, order.amount_total, 'cancel'),
         )
         self.assertEqual(self.pay(self.biller, order, {'method': 'order'})['invoicing']['status'], 'invoiced')
+
+    def test_a_posted_deposit_of_100_still_yields_a_zero_total_final_invoice(self):
+        """A sale of 100 paid in full in advance is delivered: the final invoice clears the deposit on the ledger.
+
+        No money is left to invoice, the quantity is: the final invoice must carry the sale at +100 and the deposit at
+        -100, and a second final must be refused because nothing is left to invoice.
+        """
+        order = self.confirmed(lines=[self.line(self.item, 1)])
+        deposit = self.pay(self.biller, order, {'method': 'amount', 'amount': 100.0})['invoicing']['invoices'][0]['id']
+        self.post_invoice(deposit)
+        self.assertEqual(self.shape(self.biller, order)['invoicing']['amount_to_invoice'], 0.0)
+        final = self.pay(self.biller, order, {'method': 'order'})['invoicing']
+        newest = final['invoices'][0]
+        self.assertEqual((newest['kind'], newest['amount_total'], newest['state']), ('invoice', 0.0, 'draft'))
+        invoice = self.env['account.move'].browse(newest['id'])
+        cleared = invoice.invoice_line_ids.filtered(lambda line: line.display_type == 'product')
+        self.assertEqual(
+            sorted((line.is_downpayment, line.price_total) for line in cleared), [(False, 100.0), (True, -100.0)],
+        )
+        self.assertEqual((final['amount_invoiced'], final['amount_to_invoice'], final['status']), (100.0, 0.0, 'invoiced'))
+        self.post_invoice(newest['id'])
+        self.assertEqual((invoice.state, invoice.payment_state, invoice.amount_residual), ('posted', 'paid', 0.0))
+        again = self.pay(self.biller, order, {'method': 'order'}, expect=422)
+        self.assertEqual(again['code'], 'nothing_to_invoice')
+
+    def test_a_posted_deposit_of_99_99_leaves_a_final_invoice_of_0_01(self):
+        order = self.confirmed(lines=[self.line(self.item, 1)])
+        deposit = self.pay(self.biller, order, {'method': 'amount', 'amount': 99.99})['invoicing']['invoices'][0]['id']
+        self.post_invoice(deposit)
+        final = self.pay(self.biller, order, {'method': 'order'})['invoicing']
+        newest = final['invoices'][0]
+        self.assertEqual((newest['kind'], newest['amount_total']), ('invoice', 0.01))
+        invoice = self.env['account.move'].browse(newest['id'])
+        cleared = invoice.invoice_line_ids.filtered(lambda line: line.display_type == 'product')
+        self.assertEqual(
+            sorted((line.is_downpayment, line.price_total) for line in cleared), [(False, 100.0), (True, -99.99)],
+        )
+        self.assertEqual((final['amount_to_invoice'], final['status']), (0.0, 'invoiced'))
+        self.post_invoice(newest['id'])
+        self.assertEqual((invoice.state, invoice.amount_total, invoice.amount_residual), ('posted', 0.01, 0.01))
+
+    def test_an_undelivered_100_good_has_no_final_invoice_even_when_the_deposit_covers_it(self):
+        """A good invoiced on delivery is not invoiced because its deposit was paid: the quantity is what allows it."""
+        goods = self.env['product.template'].create({
+            'name': 'Good invoiced on delivery', 'type': 'consu', 'list_price': 100.0, 'invoice_policy': 'delivery',
+            'taxes_id': [Command.clear()],
+        })
+        order = self.confirmed(lines=[self.line(goods, 1)])
+        deposit = self.pay(self.biller, order, {'method': 'amount', 'amount': 100.0})['invoicing']['invoices'][0]['id']
+        self.post_invoice(deposit)
+        refused = self.pay(self.biller, order, {'method': 'order'}, expect=422)
+        self.assertEqual(refused['code'], 'nothing_to_invoice')
+        self.assertEqual(len(self.env['account.move'].browse(deposit).invoice_line_ids.filtered('is_downpayment')), 1)
+
+    def test_a_final_made_after_a_cancelled_draft_deposit_of_20_bills_the_whole_200(self):
+        order = self.confirmed(lines=[self.line(self.item, 2)])
+        draft = self.pay(self.biller, order, {'method': 'amount', 'amount': 20.0})['invoicing']
+        self.env['account.move'].browse(draft['invoices'][0]['id']).button_cancel()
+        final = self.pay(self.biller, order, {'method': 'order'})['invoicing']
+        newest = final['invoices'][0]
+        self.assertEqual((newest['kind'], newest['amount_total']), ('invoice', 200.0))
+        self.assertFalse(self.env['account.move'].browse(newest['id']).invoice_line_ids.filtered('is_downpayment'))
+
+    def test_a_final_draft_that_deducted_a_cancelled_deposit_of_20_cannot_post(self):
+        """A draft final built while the deposit stood deducts it: once the deposit is cancelled the deduction is dead."""
+        order = self.confirmed(lines=[self.line(self.item, 2)])
+        deposit = self.pay(self.biller, order, {'method': 'amount', 'amount': 20.0})['invoicing']['invoices'][0]['id']
+        final = self.pay(self.biller, order, {'method': 'order'})['invoicing']['invoices'][0]
+        self.assertEqual((final['kind'], final['amount_total']), ('invoice', 180.0))
+        self.env['account.move'].browse(deposit).button_cancel()
+        invoice = self.env['account.move'].browse(final['id'])
+        self.assertEqual((invoice.state, invoice.amount_total), ('draft', 180.0))
+        response = self.api_as(self.finance_manager, 'POST', f'{INVOICES}/{final["id"]}/post')
+        self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'), response.text)
+        self.assertEqual(self.env['account.move'].browse(final['id']).state, 'draft')
 
     def test_a_branch_session_makes_down_payments_and_the_final_invoice_with_the_root_tax(self):
         order = self.confirmed(user=self.branch_biller, company=self.fin_branch, lines=[self.line(quantity=2)])

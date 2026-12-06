@@ -16,6 +16,7 @@ from . import (
     sale_report,
     sales_service,
     sales_settings,
+    staff_billing,
     template_service,
     visibility,
 )
