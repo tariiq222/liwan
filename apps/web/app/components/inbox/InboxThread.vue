@@ -207,7 +207,7 @@ const deliveryLabel = (item: InboxMessage) => t(`inbox.delivery.${item.delivery_
                     <UIcon name="i-lucide-bot" class="size-3.5 shrink-0" aria-hidden="true" />{{ t('inbox.thread.system') }}
                   </p>
                   <p v-else class="flex items-center gap-1 text-xs font-medium text-status-warning-foreground">
-                    <UIcon name="i-lucide-lock" class="size-3.5 shrink-0" aria-hidden="true" />{{ t('inbox.thread.note') }}
+                    <UIcon name="i-lucide-sticky-note" class="size-3.5 shrink-0" aria-hidden="true" />{{ t('inbox.thread.note') }}
                   </p>
                   <p class="flex shrink-0 items-center gap-1.5 text-xs text-muted/90 tabular-nums">
                     <template v-if="row.item.author">

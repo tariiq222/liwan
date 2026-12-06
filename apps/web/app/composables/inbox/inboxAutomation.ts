@@ -168,6 +168,13 @@ export function ruleWrite(draft: RuleDraft): InboxRuleWrite | null {
   return parsed.success ? parsed.data : null
 }
 
+/** Short readable preview of a rule's reply content for the visual flowchart. */
+export function ruleReplyPreview(content: InboxAutoContent): { kind: AutoContentMode; text: string } {
+  if ('interactive' in content) return { kind: 'interactive', text: content.interactive.body }
+  if ('commerce' in content) return { kind: 'commerce', text: content.commerce.body ?? '' }
+  return { kind: 'text', text: content.body }
+}
+
 /** What a rule does, as the locale keys of its actions, for the list rows. */
 export function ruleActionKeys(rule: InboxRule): string[] {
   return [

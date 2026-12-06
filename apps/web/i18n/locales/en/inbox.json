@@ -859,6 +859,7 @@
       "content": {
         "text": "Text",
         "interactive": "Interactive",
+        "commerce": "Products",
         "body": "Message text"
       },
       "hours": {
@@ -984,13 +985,42 @@
         "flowRequired": "Choose a form.",
         "flowNeedsChannel": "Choose a specific channel first to pick its form."
       },
+      "flow": {
+        "startTitle": "Customer message arrives",
+        "startHint": "Automation starts as soon as a new customer message arrives.",
+        "hoursTitle": "Working hours & automatic messages",
+        "editHours": "Edit working hours",
+        "ifLabel": "If condition matches",
+        "thenLabel": "Run actions",
+        "interactiveReply": "Interactive",
+        "commerceReply": "Products",
+        "matched": "Matched in test",
+        "paused": "Paused",
+        "stopMatch": "On match: stop here",
+        "noMatchNext": "Otherwise continue to next rule",
+        "continueNext": "Runs and continues to next rule",
+        "emptyHint": "Add your first rule to route conversations or reply automatically to common questions.",
+        "endTitle": "Hand off to team inbox",
+        "endHint": "The conversation stays open for the team unless a rule resolved it.",
+        "clearTest": "Clear test",
+        "stepWhen": "When does this rule run?",
+        "stepThen": "What actions should it take?",
+        "stepAfter": "What happens next?"
+      },
       "test": {
         "title": "Try it",
         "hint": "Type a sample customer message to see what the automation would do. Nothing is sent.",
         "channel": "Channel",
+        "mode": "Simulation type",
+        "modes": {
+          "text": "Text message",
+          "flow": "Form submission",
+          "option": "Option choice"
+        },
         "option": "Chosen option (optional)",
         "optionHint": "For example btn_1",
         "message": "Customer message",
+        "messagePlaceholder": "Example: What are your prices?",
         "run": "Try",
         "hours": "Right now",
         "inside": "Inside working hours",
@@ -1003,6 +1033,7 @@
         "none": "None",
         "rules": "Matching rules, in order",
         "noRules": "No rule matches.",
+        "highlightedHint": "Matching rules are highlighted in the flowchart above.",
         "flow": "A form the customer submitted (optional)",
         "flowHint": "To try the rules that run when a form is submitted."
       },

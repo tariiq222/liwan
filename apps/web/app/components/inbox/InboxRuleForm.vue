@@ -87,10 +87,18 @@ async function submit() {
     </label>
 
     <SharedSubCard class="flex flex-col gap-3">
-      <h3 class="text-sm font-semibold text-highlighted">{{ t('inbox.automation.rules.when') }}</h3>
-      <UFormField :label="t('inbox.automation.rules.channel')">
-        <USelect :model-value="draft.channelId ? String(draft.channelId) : ANY" :items="channelItems" class="w-full" :disabled="off" @update:model-value="draft.channelId = $event === ANY ? null : Number($event)" />
-      </UFormField>
+      <div class="flex items-center gap-2.5">
+        <span class="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary tabular-nums" aria-hidden="true">1</span>
+        <h3 class="text-sm font-semibold text-highlighted">{{ t('inbox.automation.flow.stepWhen') }}</h3>
+      </div>
+      <div class="liwan-card-grid">
+        <UFormField :label="t('inbox.automation.rules.channel')">
+          <USelect :model-value="draft.channelId ? String(draft.channelId) : ANY" :items="channelItems" class="w-full" :disabled="off" @update:model-value="draft.channelId = $event === ANY ? null : Number($event)" />
+        </UFormField>
+        <UFormField :label="t('inbox.automation.rules.hoursLabel')">
+          <USelect v-model="draft.hours" :items="hoursItems" class="w-full" :disabled="off" />
+        </UFormField>
+      </div>
       <UFormField :label="t('inbox.automation.rules.matchLabel')">
         <USelect v-model="draft.matchKind" :items="matchItems" class="w-full" :disabled="off" data-testid="inbox-rule-match" />
       </UFormField>
@@ -103,13 +111,13 @@ async function submit() {
       <UFormField v-else-if="draft.matchKind === 'flow'" :label="t('inbox.automation.rules.flow')" :description="t('inbox.automation.rules.flowHint')" required :error="matchError ?? fieldError('flow_id')">
         <InboxFlowPicker v-model="draft.flowId" :channel-id="draft.channelId" :known="props.rule?.flow" :disabled="off" :invalid="!!matchError" data-testid="inbox-rule-flow" />
       </UFormField>
-      <UFormField :label="t('inbox.automation.rules.hoursLabel')">
-        <USelect v-model="draft.hours" :items="hoursItems" class="w-full" :disabled="off" />
-      </UFormField>
     </SharedSubCard>
 
     <SharedSubCard class="flex flex-col gap-3">
-      <h3 class="text-sm font-semibold text-highlighted">{{ t('inbox.automation.rules.then') }}</h3>
+      <div class="flex items-center gap-2.5">
+        <span class="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary tabular-nums" aria-hidden="true">2</span>
+        <h3 class="text-sm font-semibold text-highlighted">{{ t('inbox.automation.flow.stepThen') }}</h3>
+      </div>
       <p v-if="actionError" class="text-sm text-error" role="alert">{{ actionError }}</p>
       <label class="flex items-center gap-3 text-sm font-medium text-highlighted">
         <USwitch v-model="draft.replyEnabled" :disabled="off" data-testid="inbox-rule-reply-enabled" />{{ t('inbox.automation.rules.replyAction') }}
@@ -119,27 +127,37 @@ async function submit() {
         <UAlert v-if="draft.reply.mode === 'commerce' && !draft.channelId" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :description="t('inbox.catalog.picker.allChannelsWarning')" data-testid="inbox-rule-commerce-warning" />
         <p v-if="replyError ?? fieldError('reply')" class="text-sm text-error" role="alert">{{ replyError ?? fieldError('reply') }}</p>
       </template>
-      <UFormField :label="t('inbox.automation.rules.department')">
-        <USelect :model-value="draft.departmentId ? String(draft.departmentId) : NONE" :items="departmentItems" class="w-full" :disabled="off" @update:model-value="draft.departmentId = $event === NONE ? null : Number($event)" />
-      </UFormField>
-      <UFormField :label="t('inbox.automation.rules.assignee')">
-        <SharedPersonPicker v-model="draft.assigneeId" value-key="user_id" :options="agents.data.value?.items ?? []" :known="props.rule?.assignee ? [props.rule.assignee] : []" :placeholder="t('inbox.automation.rules.noChange')" :disabled="off" :aria-label="t('inbox.automation.rules.assignee')" />
-      </UFormField>
-      <UFormField :label="t('inbox.automation.rules.tags')">
-        <USelectMenu v-model="draft.tagIds" multiple value-key="id" label-key="name" :items="tagItems" class="w-full" :disabled="off" :placeholder="t('inbox.automation.rules.noChange')" :aria-label="t('inbox.automation.rules.tags')" />
-      </UFormField>
-      <UFormField :label="t('inbox.automation.rules.priority')">
-        <USelect :model-value="draft.priority ?? NONE" :items="priorityItems" class="w-full" :disabled="off" @update:model-value="draft.priority = $event === NONE ? null : ($event as typeof draft.priority)" />
-      </UFormField>
+      <div class="liwan-card-grid">
+        <UFormField :label="t('inbox.automation.rules.department')">
+          <USelect :model-value="draft.departmentId ? String(draft.departmentId) : NONE" :items="departmentItems" class="w-full" :disabled="off" @update:model-value="draft.departmentId = $event === NONE ? null : Number($event)" />
+        </UFormField>
+        <UFormField :label="t('inbox.automation.rules.assignee')">
+          <SharedPersonPicker v-model="draft.assigneeId" value-key="user_id" :options="agents.data.value?.items ?? []" :known="props.rule?.assignee ? [props.rule.assignee] : []" :placeholder="t('inbox.automation.rules.noChange')" :disabled="off" :aria-label="t('inbox.automation.rules.assignee')" />
+        </UFormField>
+      </div>
+      <div class="liwan-card-grid">
+        <UFormField :label="t('inbox.automation.rules.tags')">
+          <USelectMenu v-model="draft.tagIds" multiple value-key="id" label-key="name" :items="tagItems" class="w-full" :disabled="off" :placeholder="t('inbox.automation.rules.noChange')" :aria-label="t('inbox.automation.rules.tags')" />
+        </UFormField>
+        <UFormField :label="t('inbox.automation.rules.priority')">
+          <USelect :model-value="draft.priority ?? NONE" :items="priorityItems" class="w-full" :disabled="off" @update:model-value="draft.priority = $event === NONE ? null : ($event as typeof draft.priority)" />
+        </UFormField>
+      </div>
       <label class="flex items-center gap-3 text-sm font-medium text-highlighted">
         <USwitch v-model="draft.resolve" :disabled="off" />{{ t('inbox.automation.rules.resolveAction') }}
       </label>
     </SharedSubCard>
 
-    <label class="flex items-start gap-3 text-sm">
-      <USwitch v-model="draft.stop" class="mt-0.5" :disabled="off" data-testid="inbox-rule-stop" />
-      <span><span class="block font-medium text-highlighted">{{ t('inbox.automation.rules.stop') }}</span><span class="block text-xs text-muted">{{ t('inbox.automation.rules.stopHint') }}</span></span>
-    </label>
+    <SharedSubCard class="flex flex-col gap-3">
+      <div class="flex items-center gap-2.5">
+        <span class="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary tabular-nums" aria-hidden="true">3</span>
+        <h3 class="text-sm font-semibold text-highlighted">{{ t('inbox.automation.flow.stepAfter') }}</h3>
+      </div>
+      <label class="flex items-start gap-3 text-sm">
+        <USwitch v-model="draft.stop" class="mt-0.5" :disabled="off" data-testid="inbox-rule-stop" />
+        <span><span class="block font-medium text-highlighted">{{ t('inbox.automation.rules.stop') }}</span><span class="block text-xs text-muted">{{ t('inbox.automation.rules.stopHint') }}</span></span>
+      </label>
+    </SharedSubCard>
 
     <div class="flex justify-end gap-2">
       <UButton :to="props.backTo" color="neutral" variant="outline" :disabled="off" :label="t('app.cancel')" />
