@@ -4,11 +4,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // vue-query is replaced by a recorder of the options each hook passes, so what is asserted is the request each hook
 // makes and the cache each one refreshes.
 type Options = { queryKey?: unknown; enabled?: unknown; queryFn?: () => unknown; mutationFn?: (input: never) => unknown; onSuccess?: (data: unknown, input: unknown) => unknown; onSettled?: () => unknown }
+type QueriesOptions = { queries: unknown; combine?: (results: Array<{ data?: unknown }>) => unknown }
 const seen: Options[] = []
+const seenQueries: QueriesOptions[] = []
 const queryClient = { invalidateQueries: vi.fn(async () => {}), setQueryData: vi.fn(), removeQueries: vi.fn() }
 vi.mock('@tanstack/vue-query', () => ({
   keepPreviousData: undefined,
   useQuery: (options: Options) => { seen.push(options); return {} },
+  useQueries: (options: QueriesOptions) => { seenQueries.push(options); return Vue.computed(() => options.combine ? options.combine([]) : []) },
   useMutation: (options: Options) => { seen.push(options); return {} },
   useQueryClient: () => queryClient,
 }))
@@ -23,6 +26,7 @@ const key = () => Vue.toValue(last().queryKey as never)
 
 beforeEach(() => {
   seen.length = 0
+  seenQueries.length = 0
   $api.mockClear()
   Object.values(queryClient).forEach(fn => fn.mockClear())
 })
@@ -62,6 +66,22 @@ describe('form queries', () => {
     await last().queryFn!()
     expect($api).toHaveBeenLastCalledWith('/api/v1/inbox/conversations/12/flow-submissions', expect.anything())
     expect(flows.inboxFlowKeys.conversation(12)[0]).toBe('inbox')
+  })
+
+  it('fetches several forms by unique positive ids and combines loaded records into a map', async () => {
+    const ids = Vue.ref<number[]>([7, 7, 0, -2, 11])
+    flows.useInboxFlowsByIds(ids)
+    const call = seenQueries.at(-1)!
+    const list = Vue.toValue(call.queries as never) as Array<{ queryKey: unknown; retry: boolean; queryFn: () => Promise<unknown> }>
+    expect(list.map(item => item.queryKey)).toEqual([flows.inboxFlowKeys.flow(7), flows.inboxFlowKeys.flow(11)])
+    expect(list.every(item => item.retry === false)).toBe(true)
+    await list[0]!.queryFn()
+    expect($api).toHaveBeenLastCalledWith('/api/v1/inbox/flows/7', expect.anything())
+    const combined = call.combine!([{ data: { id: 7, name: 'A' } }, { data: undefined }, { data: { id: 11, name: 'B' } }]) as Map<number, { id: number; name: string }>
+    expect([...combined.keys()]).toEqual([7, 11])
+    expect(combined.get(11)?.name).toBe('B')
+    ids.value = []
+    expect(Vue.toValue(call.queries as never)).toEqual([])
   })
 })
 

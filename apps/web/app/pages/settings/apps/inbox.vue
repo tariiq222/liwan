@@ -47,7 +47,7 @@ const isSubPage = computed(() => /^\/settings\/apps\/inbox\/(?:channels\/(?!new$
             <SharedPageState v-if="shows('policy')" :loading="policy.isLoading.value" :error="policy.data.value ? null : policy.error.value" @retry="policy.refetch">
               <InboxPolicyCard v-if="policy.data.value" :settings="policy.data.value" :can-edit="can('inbox.settings.manage')" :reload-settings="() => reload(policy)" />
             </SharedPageState>
-            <InboxDepartmentsSection v-if="shows('departments')" />
+            <InboxDepartmentsSection v-if="shows('departments')" :company-policy="policy.data.value?.assignment_policy" />
             <InboxAgentsSection v-if="shows('agents')" />
             <InboxTagsSection v-if="shows('tags')" />
           </div>

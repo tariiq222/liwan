@@ -128,15 +128,17 @@ describe('InboxDepartmentsSection and InboxCannedRepliesSection', () => {
   })
 
   it('builds edit and delete row actions with returnTo and surfaces delete errors in-card', async () => {
-    const department: InboxDepartment = { id: 4, name: 'المبيعات', members: [{ id: 10, name: 'سارة' }] }
+    const department: InboxDepartment = { id: 4, name: 'المبيعات', members: [{ id: 10, name: 'سارة' }], assignment_policy: null }
+    const customDepartment: InboxDepartment = { id: 5, name: 'الدعم', members: [], assignment_policy: 'round_robin' }
+    const matchingDepartment: InboxDepartment = { id: 6, name: 'الاستقبال', members: [], assignment_policy: 'manual' }
     const removeDept = vi.fn().mockRejectedValueOnce(new ApiError(409, 'conflict', 'in use')).mockResolvedValueOnce(undefined)
     const deptMount = mountScript(departmentsFile, {
       returnToQuery,
       saveErrorMessage,
       useRoute: () => ({ fullPath: '/settings/apps/inbox?tab=basics#departments' }),
-      useInboxDepartments: () => ({ data: Vue.ref({ items: [department], total: 1 }), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
+      useInboxDepartments: () => ({ data: Vue.ref({ items: [department, customDepartment, matchingDepartment], total: 3 }), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
       useDeleteInboxDepartment: () => ({ mutateAsync: removeDept, isPending: Vue.ref(false) }),
-    }, {})
+    }, { companyPolicy: 'manual' })
 
     const reply: InboxCannedReply = { id: 9, shortcut: 'welcome', body: 'مرحبًا بك' }
     const removeReply = vi.fn().mockResolvedValue(undefined)
@@ -149,6 +151,10 @@ describe('InboxDepartmentsSection and InboxCannedRepliesSection', () => {
     }, {})
 
     try {
+      expect(deptMount.state.hasCustomPolicy(department)).toBe(false)
+      expect(deptMount.state.hasCustomPolicy(customDepartment)).toBe(true)
+      expect(deptMount.state.hasCustomPolicy(matchingDepartment)).toBe(false)
+
       const deptActions = deptMount.state.rowActions(department)
       expect(deptActions[0]?.to).toEqual({
         path: '/settings/apps/inbox/departments/4/edit',
@@ -191,27 +197,56 @@ describe('InboxDepartmentForm and InboxCannedReplyForm', () => {
   })
 
   it('InboxDepartmentForm validates, tracks dirty state and clears dirty before emitting done', async () => {
-    const save = vi.fn().mockResolvedValue({ id: 5, name: 'الدعم', members: [] })
+    const save = vi.fn().mockResolvedValue({ id: 5, name: 'الدعم', members: [], assignment_policy: 'round_robin' })
     const { state, emitted, stop } = mountScript(departmentFormFile, {
       InboxDepartmentWriteSchema,
       saveErrorMessage,
+      useInboxAutomationEnabled: () => Vue.ref(true),
       useSaveInboxDepartment: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
     }, {})
 
     try {
       expect(state.dirty).toBe(false)
+      expect(state.assignmentPolicy).toBeNull()
       await state.submit()
       expect(save).not.toHaveBeenCalled()
       expect(state.attempted).toBe(true)
 
       state.name = '  الدعم  '
       state.setMembers([7, 8])
+      state.setAssignmentPolicy('round_robin')
       expect(state.dirty).toBe(true)
 
       await state.submit()
-      expect(save).toHaveBeenCalledWith({ id: undefined, body: { name: 'الدعم', member_ids: [7, 8] } })
+      expect(save).toHaveBeenCalledWith({ id: undefined, body: { name: 'الدعم', member_ids: [7, 8], assignment_policy: 'round_robin' } })
       expect(state.dirty).toBe(false)
       expect(emitted).toContainEqual(['done', undefined])
+
+      state.setAssignmentPolicy('inherit')
+      expect(state.assignmentPolicy).toBeNull()
+    } finally {
+      stop()
+    }
+  })
+
+  it('InboxDepartmentForm gates automatic assignment policies when inbox automation is disabled', () => {
+    const existing: InboxDepartment = { id: 8, name: 'المواعيد', members: [], assignment_policy: 'round_robin' }
+    const { state, stop } = mountScript(departmentFormFile, {
+      InboxDepartmentWriteSchema,
+      saveErrorMessage,
+      useInboxAutomationEnabled: () => Vue.ref(false),
+      useSaveInboxDepartment: () => ({ mutateAsync: vi.fn(), isPending: Vue.ref(false) }),
+    }, { department: existing })
+
+    try {
+      expect(state.automationLimited).toBe(true)
+      expect(state.automationReason).toBe('inbox.settings.policy.automationLocked')
+      expect(state.policyItems.map((item: { value: string; disabled: boolean }) => [item.value, item.disabled])).toEqual([
+        ['inherit', false],
+        ['manual', false],
+        ['round_robin', false],
+        ['least_open', true],
+      ])
     } finally {
       stop()
     }

@@ -216,6 +216,8 @@ class AutomationController(http.Controller):
     @requires_capability(MANAGE_AUTOMATION)
     def test_rules(self, **payload):
         """Dry run: the rules and the automatic message a customer message would trigger. Nothing is written or sent."""
-        channel, text, option_id, flow_id, at = parse_test(payload)
-        inside, greeting, rules = request.env['liwan.inbox.automation']._liwan_dry_run(channel, text, option_id, at, flow_id)
+        channel, text, option_id, flow_id, flow_answers, at = parse_test(payload)
+        inside, greeting, rules = request.env['liwan.inbox.automation']._liwan_dry_run(
+            channel, text, option_id, at, flow_id, flow_answers=flow_answers,
+        )
         return {'inside_hours': inside, 'auto_message': greeting, 'rules': [dump_ref(rule) for rule in rules]}

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import type { InboxAutoContent, InboxRule, InboxRuleTestResult } from '@liwan/contracts'
-import { moveRuleId, ruleReplyPreview } from '@/composables/inbox/inboxAutomation'
+import { formatFlowRuleCondition, moveRuleId, ruleReplyPreview } from '@/composables/inbox/inboxAutomation'
+import { useInboxFlowsEnabled } from '@/composables/inbox/inboxFeatures'
 import { INBOX_PRIORITY_TONE } from '@/composables/inbox/inboxPresentation'
 import { useDeleteInboxRule, useInboxRules, useReorderInboxRules, useSaveInboxRule } from '@/composables/inbox/useInboxAutomation'
+import { useInboxFlowsByIds } from '@/composables/inbox/useInboxFlows'
 
 // The automation rules as a vertical decision flowchart: customer message trigger -> working hours gate -> ordered
 // IF -> THEN rule nodes with stop/continue connectors -> team inbox handoff. When a simulation runs in the tester
@@ -17,6 +19,18 @@ const { mutate: reorder, isPending: reordering } = useReorderInboxRules()
 const { mutate: patch, isPending: patching } = useSaveInboxRule()
 const { mutate: remove, isPending: removing } = useDeleteInboxRule()
 const items = computed(() => data.value?.items ?? [])
+const flowsOn = useInboxFlowsEnabled()
+const conditionFlowIds = computed(() => (
+  flowsOn.value
+    ? items.value.filter(rule => rule.flow && rule.flow_field_key).map(rule => rule.flow!.id)
+    : []
+))
+const conditionFlows = useInboxFlowsByIds(conditionFlowIds)
+const flowCondition = (rule: InboxRule) => formatFlowRuleCondition(rule, rule.flow ? conditionFlows.value.get(rule.flow.id) : null, t)
+const flowConditionText = (rule: InboxRule) => {
+  const condition = flowCondition(rule)
+  return condition ? t('inbox.automation.flow.flowFieldCondition', { field: condition.fieldLabel, value: condition.answerLabel }) : null
+}
 const locked = computed(() => !hydrated.value || reordering.value || patching.value || removing.value)
 const deleting = ref<InboxRule | null>(null)
 const matchedIds = computed(() => new Set((props.testResult?.rules ?? []).map(item => item.id)))
@@ -33,8 +47,18 @@ function confirmDelete() {
   if (!deleting.value) return
   remove(deleting.value.id, { onSuccess: () => { deleting.value = null }, onError: fail })
 }
+function matchSummary(rule: InboxRule): string {
+  const base = t(`inbox.automation.rules.match.${rule.match_kind}`)
+  if (rule.keywords.length) return `${base}: ${joinList(rule.keywords, t)}`
+  if (rule.option_id) return `${base}: ${rule.option_id}`
+  if (rule.flow) {
+    const condition = flowConditionText(rule)
+    return `${base}: ${condition ? `${rule.flow.name} · ${condition}` : rule.flow.name}`
+  }
+  return base
+}
 const summary = (rule: InboxRule) => [
-  t(`inbox.automation.rules.match.${rule.match_kind}`) + (rule.keywords.length ? `: ${joinList(rule.keywords, t)}` : rule.option_id ? `: ${rule.option_id}` : ''),
+  matchSummary(rule),
   rule.channel?.name ?? t('inbox.automation.rules.anyChannel'),
   ...(rule.hours !== 'any' ? [t(`inbox.automation.rules.hours.${rule.hours}`)] : []),
 ].join(' · ')
@@ -216,11 +240,20 @@ const replyPreview = (content: InboxAutoContent) => ruleReplyPreview(content)
                       <bdi dir="ltr">{{ rule.option_id }}</bdi>
                     </span>
                   </div>
-                  <div v-else-if="rule.flow" class="flex flex-wrap gap-1.5">
+                  <div v-else-if="rule.flow" class="flex flex-wrap items-center gap-1.5">
                     <span class="inline-flex items-center gap-1.5 rounded-inner bg-default px-2 py-0.5 text-xs font-medium text-highlighted ring-1 ring-default">
                       <UIcon name="i-lucide-clipboard-list" class="size-3.5 shrink-0 text-muted" aria-hidden="true" />
-                      {{ rule.flow.name }}
+                      {{ t('inbox.automation.flow.flowName', { name: rule.flow.name }) }}
                     </span>
+                    <template v-if="flowConditionText(rule)">
+                      <UIcon name="i-lucide-arrow-right" class="size-3.5 shrink-0 text-muted rtl:rotate-180" aria-hidden="true" />
+                      <span
+                        class="inline-flex items-center gap-1 rounded-inner bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary ring-1 ring-primary/20"
+                        data-testid="inbox-rule-flow-condition"
+                      >
+                        {{ flowConditionText(rule) }}
+                      </span>
+                    </template>
                   </div>
                 </div>
 

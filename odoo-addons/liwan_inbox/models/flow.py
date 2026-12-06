@@ -184,6 +184,12 @@ class LiwanInboxFlow(models.Model):
         self._liwan_require_editable()
         metadata_changed = values['name'] != self.name or values['category'] != self.category
         self.write({**values, 'screen_ids': [(5, 0, 0), *self._liwan_screen_commands(screens)]})
+        broken = self._liwan_broken_rules(self)
+        if broken:
+            raise UserError(self.env._(
+                'Automation rules still depend on fields or options removed in this form: %s',
+                ', '.join(broken.mapped('name')),
+            ))
         self._liwan_push(metadata_changed)
 
     def _liwan_push(self, metadata_changed):
@@ -215,13 +221,19 @@ class LiwanInboxFlow(models.Model):
         self.ensure_one()
         if not self.editable:
             raise UserError(self.env._('Only a draft form can be published.'))
+        blockers = self._liwan_replace_blockers()
+        if blockers:
+            raise UserError(self.env._('Approved templates still open the form this copy replaces: %s', ', '.join(blockers.mapped('name'))))
+        rule_blockers = self._liwan_replace_rule_blockers()
+        if rule_blockers:
+            raise UserError(self.env._(
+                'Automation rules still depend on fields or options removed in this copy: %s',
+                ', '.join(rule_blockers.mapped('name')),
+            ))
         if not self.provider_flow_id:
             self._liwan_push(metadata_changed=False)
         if self.error_ids:
             raise UserError(self.env._('Fix the problems Meta found before publishing the form.'))
-        blockers = self._liwan_replace_blockers()
-        if blockers:
-            raise UserError(self.env._('Approved templates still open the form this copy replaces: %s', ', '.join(blockers.mapped('name'))))
         credentials = self.channel_id._liwan_credentials()
         whatsapp.publish_flow(credentials, self.provider_flow_id)
         # Meta published it: that is kept whatever happens next.
@@ -239,17 +251,35 @@ class LiwanInboxFlow(models.Model):
             ('button_ids.provider_flow_id', '=', original.provider_flow_id),
         ])
 
+    def _liwan_broken_rules(self, source):
+        """Rules targeting `source` whose field-answer condition is not valid against `self`."""
+        self.ensure_one()
+        Rule = self.env['liwan.inbox.rule'].with_context(active_test=False)
+        rules = Rule.search([('flow_id', '=', source.id), ('flow_field_key', '!=', False)])
+        return rules.filtered(
+            lambda rule: Rule._liwan_flow_condition_problem(self, rule.flow_field_key, rule.flow_answer_value) is not None,
+        )
+
+    def _liwan_replace_rule_blockers(self):
+        """Rules on the replaced form whose field-answer condition would no longer be valid on this copy."""
+        self.ensure_one()
+        original = self.replaces_id
+        if original.status != 'published':
+            return self.env['liwan.inbox.rule']
+        return self._liwan_broken_rules(original)
+
     def _liwan_settle(self, credentials):
         """After Meta published the form: read its state back and finish a pending replace.
 
-        A provider failure is recorded in `last_error` and retried by the next synchronisation; it never undoes the publish.
+        A provider failure or an incompatible rule on the replaced form is recorded in `last_error` and retried by the
+        next synchronisation; it never undoes the publish or aborts a sync.
         """
         self.ensure_one()
         try:
             self._liwan_refresh(credentials)
             if self.replaces_id:
                 self._liwan_take_over(credentials)
-        except errors.ProviderError as error:
+        except (errors.ProviderError, ValidationError) as error:
             _logger.warning('form %s: finishing the publish failed: %s', self.id, error)
             self.last_error = str(error)[:200]
         else:
@@ -274,6 +304,12 @@ class LiwanInboxFlow(models.Model):
         """
         original = self.replaces_id
         if original.status == 'published':
+            rule_blockers = self._liwan_replace_rule_blockers()
+            if rule_blockers:
+                raise ValidationError(self.env._(
+                    'Automation rules still depend on fields or options removed in this copy: %s',
+                    ', '.join(rule_blockers.mapped('name')),
+                ))
             self.env['liwan.inbox.rule'].with_context(active_test=False).search([('flow_id', '=', original.id)]).write({'flow_id': self.id})
             self.env['liwan.inbox.auto.message'].search([('flow_id', '=', original.id)]).write({'flow_id': self.id})
             original._liwan_deprecate_remote(credentials)

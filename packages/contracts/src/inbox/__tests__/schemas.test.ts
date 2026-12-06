@@ -13,8 +13,11 @@ import {
   InboxAgentAvailabilityPatchSchema,
   InboxAgentListSchema,
   InboxAgentShiftsSchema,
+  InboxDepartmentSchema,
+  InboxDepartmentWriteSchema,
   InboxSettingsPatchSchema,
   InboxChannelAutomationSchema,
+  InboxRuleSchema,
   InboxRuleWriteSchema,
   InboxSettingsSchema,
   InboxTemplateSchema,
@@ -247,20 +250,36 @@ describe('InboxReplyCreateSchema template member', () => {
 describe('automation schemas', () => {
   const RULE = {
     channel_id: null, name: 'Hours', active: true, match_kind: 'contains', keywords: ['الدوام', 'hours'], option_id: null,
+    flow_field_key: null, flow_answer_value: null,
     hours: 'any', stop: true, reply: { body: 'نعمل من 9 إلى 5' }, resolve: false, flow_id: null,
     department_id: null, assignee_id: null, tag_ids: [], priority: null,
   }
 
-  it('accepts a keyword rule and an option rule', () => {
+  it('accepts a keyword rule, an option rule and an order rule', () => {
     expect(InboxRuleWriteSchema.parse(RULE)).toEqual(RULE)
     const option = { ...RULE, match_kind: 'option', keywords: [], option_id: 'menu_booking', reply: null, department_id: 3 }
     expect(InboxRuleWriteSchema.parse(option)).toEqual(option)
+    const order = { ...RULE, match_kind: 'order', keywords: [], reply: null, department_id: 3 }
+    expect(InboxRuleWriteSchema.parse(order)).toEqual(order)
   })
 
   it('rejects mismatched match fields and rules without an action', () => {
     expect(() => InboxRuleWriteSchema.parse({ ...RULE, keywords: [] })).toThrow()
     expect(() => InboxRuleWriteSchema.parse({ ...RULE, match_kind: 'option', option_id: 'x' })).toThrow()
     expect(() => InboxRuleWriteSchema.parse({ ...RULE, reply: null })).toThrow()
+    expect(() => InboxRuleWriteSchema.parse({ ...RULE, flow_field_key: 'service', flow_answer_value: 'o1' })).toThrow()
+    expect(() => InboxRuleWriteSchema.parse({ ...RULE, match_kind: 'order', keywords: [], flow_field_key: 'service', flow_answer_value: 'o1' })).toThrow()
+  })
+
+  it('validates the read rule schema with flow answer fields', () => {
+    const readRule = {
+      id: 10, sequence: 1, channel: null, name: 'Hours', active: true, match_kind: 'contains', keywords: ['hours'],
+      option_id: null, flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true,
+      reply: { body: '9-5' }, resolve: false, flow: null, department: null, assignee: null, tags: [], priority: null,
+    }
+    expect(InboxRuleSchema.parse(readRule)).toEqual(readRule)
+    const { flow_field_key: _key, ...missingFieldKey } = readRule
+    expect(InboxRuleSchema.safeParse(missingFieldKey).success).toBe(false)
   })
 
   it('validates working hours ranges', () => {
@@ -285,6 +304,31 @@ describe('automation schemas', () => {
     expect(InboxSettingsSchema.parse(settings)).toEqual(settings)
     expect(InboxSettingsPatchSchema.parse({ agent_shifts_enabled: false, unavailable_release: 'keep' })).toEqual({ agent_shifts_enabled: false, unavailable_release: 'keep' })
     expect(InboxSettingsPatchSchema.safeParse({ unavailable_release: 'drop' }).success).toBe(false)
+  })
+})
+
+describe('InboxDepartmentSchema and InboxDepartmentWriteSchema', () => {
+  const DEPT = { id: 7, name: 'Support', members: [{ id: 4, name: 'منى' }], assignment_policy: null }
+  const DEPT_WRITE = { name: 'Support', member_ids: [4], assignment_policy: null }
+
+  it('accepts null and every assignment policy on read and write', () => {
+    for (const assignment_policy of [null, 'manual', 'round_robin', 'least_open'] as const) {
+      expect(InboxDepartmentSchema.parse({ ...DEPT, assignment_policy })).toEqual({ ...DEPT, assignment_policy })
+      expect(InboxDepartmentWriteSchema.parse({ ...DEPT_WRITE, assignment_policy })).toEqual({ ...DEPT_WRITE, assignment_policy })
+    }
+  })
+
+  it('rejects invalid, omitted or extra fields on department read and write', () => {
+    for (const bad of ['random', '', 123]) {
+      expect(InboxDepartmentSchema.safeParse({ ...DEPT, assignment_policy: bad }).success).toBe(false)
+      expect(InboxDepartmentWriteSchema.safeParse({ ...DEPT_WRITE, assignment_policy: bad }).success).toBe(false)
+    }
+    const { assignment_policy: _a, ...deptWithoutPolicy } = DEPT
+    const { assignment_policy: _b, ...writeWithoutPolicy } = DEPT_WRITE
+    expect(InboxDepartmentSchema.safeParse(deptWithoutPolicy).success).toBe(false)
+    expect(InboxDepartmentWriteSchema.safeParse(writeWithoutPolicy).success).toBe(false)
+    expect(InboxDepartmentSchema.safeParse({ ...DEPT, extra: true }).success).toBe(false)
+    expect(InboxDepartmentWriteSchema.safeParse({ ...DEPT_WRITE, extra: true }).success).toBe(false)
   })
 })
 

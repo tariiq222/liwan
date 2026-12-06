@@ -88,7 +88,11 @@ def parse_settings(payload):
 
 
 def parse_department(payload, partial=False):
-    check_fields(payload, {'name', 'member_ids'}, required=() if partial else ('name', 'member_ids'))
+    check_fields(
+        payload,
+        {'name', 'member_ids', 'assignment_policy'},
+        required=() if partial else ('name', 'member_ids', 'assignment_policy'),
+    )
     values = {}
     if 'name' in payload:
         values['name'] = parse_text(payload, 'name', 128)
@@ -97,6 +101,14 @@ def parse_department(payload, partial=False):
         if not all(members.mapped('active')):
             reject('member_ids must name active users', 'member_ids')
         values['member_ids'] = [(6, 0, members.ids)]
+    if 'assignment_policy' in payload:
+        policy = payload['assignment_policy']
+        if policy is None:
+            values['assignment_policy'] = False
+        elif isinstance(policy, str) and policy in dict(ASSIGNMENT_POLICIES):
+            values['assignment_policy'] = policy
+        else:
+            reject(f'assignment_policy must be one of {[key for key, _ in ASSIGNMENT_POLICIES]} or null', 'assignment_policy')
     return values
 
 
@@ -167,6 +179,8 @@ class SettingsController(http.Controller):
     @requires_capability(MANAGE_SETTINGS)
     def create_department(self, **payload):
         values = parse_department(payload)
+        if values.get('assignment_policy') not in (None, False, MANUAL_ASSIGNMENT):
+            request.env['liwan.entitlement.service'].require(AUTOMATION_FEATURE)
         with unique_as_invalid('name', 'a department with this name exists', 'inbox_department_name_taken'):
             department = request.env['liwan.inbox.department'].create(values)
         return dump_department(department)
@@ -178,6 +192,8 @@ class SettingsController(http.Controller):
     def patch_department(self, department_id, **payload):
         department = get_record('liwan.inbox.department', department_id)
         values = parse_department(payload, partial=True)
+        if 'assignment_policy' in values and values['assignment_policy'] not in (department.assignment_policy, False, MANUAL_ASSIGNMENT):
+            request.env['liwan.entitlement.service'].require(AUTOMATION_FEATURE)
         with unique_as_invalid('name', 'a department with this name exists', 'inbox_department_name_taken'):
             department.write(values)
         return dump_department(department)

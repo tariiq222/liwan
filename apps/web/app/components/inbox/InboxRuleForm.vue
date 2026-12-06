@@ -2,11 +2,12 @@
 import type { InboxRule } from '@liwan/contracts'
 import InboxAutoContentEditor from '@/components/inbox/InboxAutoContentEditor.vue'
 import InboxFlowPicker from '@/components/inbox/InboxFlowPicker.vue'
-import { RULE_HOURS, RULE_MATCH_KINDS, TEXT_MATCH_KINDS, emptyRuleDraft, ruleToDraft, ruleWrite, ruleWriteCandidate } from '@/composables/inbox/inboxAutomation'
+import { RULE_HOURS, RULE_MATCH_KINDS, TEXT_MATCH_KINDS, emptyRuleDraft, flowInputFields, ruleToDraft, ruleWrite, ruleWriteCandidate } from '@/composables/inbox/inboxAutomation'
 import { PRIORITIES } from '@/composables/inbox/inboxPresentation'
 import { useInboxAgents, useInboxTags } from '@/composables/inbox/useInbox'
 import { useInboxAutomationChannels, useSaveInboxRule } from '@/composables/inbox/useInboxAutomation'
 import { useInboxCatalogEnabled } from '@/composables/inbox/useInboxCatalog'
+import { useInboxFlow } from '@/composables/inbox/useInboxFlows'
 import { useInboxDepartments } from '@/composables/inbox/useInboxSettings'
 
 // A rule: when a customer message matches (its words, or the option they chose from an interactive message, optionally
@@ -35,6 +36,47 @@ const write = computed(() => ruleWrite(draft))
 const isText = computed(() => TEXT_MATCH_KINDS.includes(draft.matchKind))
 const ANY = 'any'
 const NONE = 'none'
+const ANY_ANSWER = '__any__'
+const selectedFlow = useInboxFlow(() => (draft.matchKind === 'flow' ? draft.flowId : null))
+const inputFields = computed(() => flowInputFields(selectedFlow.data.value))
+const selectedField = computed(() => inputFields.value.find(field => field.key === draft.flowFieldKey) ?? null)
+
+watch(() => draft.channelId, (next, before) => {
+  if (next === before) return
+  draft.flowId = null
+  draft.flowFieldKey = null
+  draft.flowAnswerValue = ''
+}, { flush: 'sync' })
+watch(() => draft.flowId, (next, before) => {
+  if (next === before) return
+  draft.flowFieldKey = null
+  draft.flowAnswerValue = ''
+}, { flush: 'sync' })
+
+const flowFieldItems = computed(() => {
+  const listed = inputFields.value.map(field => ({ value: field.key, label: field.label }))
+  if (draft.flowFieldKey && !listed.some(item => item.value === draft.flowFieldKey)) {
+    listed.push({ value: draft.flowFieldKey, label: draft.flowFieldKey })
+  }
+  return [{ value: ANY_ANSWER, label: t('inbox.automation.rules.flowFieldAny') }, ...listed]
+})
+const flowOptionItems = computed(() => {
+  if (!selectedField.value || !('options' in selectedField.value)) return []
+  const listed = selectedField.value.options.map(option => ({ value: option.key, label: option.title }))
+  if (draft.flowAnswerValue && !listed.some(item => item.value === draft.flowAnswerValue)) {
+    listed.push({ value: draft.flowAnswerValue, label: draft.flowAnswerValue })
+  }
+  return listed
+})
+const optInItems = computed(() => [
+  { value: 'true', label: t('inbox.automation.rules.flowOptInYes') },
+  { value: 'false', label: t('inbox.automation.rules.flowOptInNo') },
+])
+function selectFlowField(value: string) {
+  draft.flowFieldKey = value === ANY_ANSWER ? null : value
+  draft.flowAnswerValue = ''
+}
+
 const channelItems = computed(() => [{ value: ANY, label: t('inbox.automation.rules.anyChannel') }, ...(channels.data.value?.items ?? []).map(item => ({ value: String(item.id), label: item.name }))])
 const departmentItems = computed(() => [{ value: NONE, label: t('inbox.automation.rules.noChange') }, ...(departments.data.value?.items ?? []).map(item => ({ value: String(item.id), label: item.name }))])
 const priorityItems = computed(() => [{ value: NONE, label: t('inbox.automation.rules.noChange') }, ...PRIORITIES.map(value => ({ value, label: t(`inbox.priorities.${value}`) }))])
@@ -52,7 +94,16 @@ const matchError = computed(() => {
   if (draft.matchKind === 'flow' && draft.flowId === null) return t(draft.channelId === null ? 'inbox.automation.rules.flowNeedsChannel' : 'inbox.automation.rules.flowRequired')
   return undefined
 })
-const replyError = computed(() => attempted.value && draft.replyEnabled && write.value === null && !!draft.name.trim() && !matchError.value ? t('inbox.automation.contentRequired') : undefined)
+const flowAnswerError = computed(() => (
+  attempted.value && draft.matchKind === 'flow' && draft.flowFieldKey !== null && !draft.flowAnswerValue.trim()
+    ? t('inbox.automation.rules.flowAnswerRequired')
+    : undefined
+))
+const replyError = computed(() => (
+  attempted.value && draft.replyEnabled && write.value === null && !!draft.name.trim() && !matchError.value && !flowAnswerError.value
+    ? t('inbox.automation.contentRequired')
+    : undefined
+))
 const hasAction = computed(() => draft.replyEnabled || draft.departmentId !== null || draft.assigneeId !== null || draft.tagIds.length > 0 || draft.priority !== null || draft.resolve)
 const actionError = computed(() => attempted.value && !hasAction.value ? t('inbox.automation.rules.actionRequired') : undefined)
 const fieldError = (field: string) => serverError.value?.field === field ? serverError.value.message : undefined
@@ -108,9 +159,61 @@ async function submit() {
       <UFormField v-else-if="draft.matchKind === 'option'" :label="t('inbox.automation.rules.optionId')" :description="t('inbox.automation.rules.optionIdHint')" required :error="matchError ?? fieldError('option_id')">
         <UInput v-model="draft.optionId" class="w-full" dir="ltr" maxlength="200" placeholder="btn_1" :disabled="off" data-testid="inbox-rule-option" />
       </UFormField>
-      <UFormField v-else-if="draft.matchKind === 'flow'" :label="t('inbox.automation.rules.flow')" :description="t('inbox.automation.rules.flowHint')" required :error="matchError ?? fieldError('flow_id')">
-        <InboxFlowPicker v-model="draft.flowId" :channel-id="draft.channelId" :known="props.rule?.flow" :disabled="off" :invalid="!!matchError" data-testid="inbox-rule-flow" />
-      </UFormField>
+      <template v-else-if="draft.matchKind === 'flow'">
+        <UFormField :label="t('inbox.automation.rules.flow')" :description="t('inbox.automation.rules.flowHint')" required :error="matchError ?? fieldError('flow_id')">
+          <InboxFlowPicker v-model="draft.flowId" :channel-id="draft.channelId" :known="props.rule?.flow" :disabled="off" :invalid="!!matchError" data-testid="inbox-rule-flow" />
+        </UFormField>
+        <div v-if="draft.flowId !== null && (inputFields.length > 0 || draft.flowFieldKey !== null)" class="liwan-card-grid">
+          <UFormField :label="t('inbox.automation.rules.flowField')" :description="t('inbox.automation.rules.flowFieldHint')" :error="fieldError('flow_field_key')">
+            <USelect
+              :model-value="draft.flowFieldKey ?? ANY_ANSWER"
+              :items="flowFieldItems"
+              class="w-full"
+              :disabled="off"
+              data-testid="inbox-rule-flow-field"
+              @update:model-value="selectFlowField(String($event))"
+            />
+          </UFormField>
+          <UFormField v-if="draft.flowFieldKey !== null" :label="t('inbox.automation.rules.flowAnswer')" required :error="flowAnswerError ?? fieldError('flow_answer_value')">
+            <USelect
+              v-if="selectedField && 'options' in selectedField"
+              :model-value="draft.flowAnswerValue || undefined"
+              :items="flowOptionItems"
+              :placeholder="t('inbox.automation.rules.flowAnswerPlaceholder')"
+              class="w-full"
+              :disabled="off"
+              data-testid="inbox-rule-flow-answer"
+              @update:model-value="draft.flowAnswerValue = String($event)"
+            />
+            <USelect
+              v-else-if="selectedField?.kind === 'opt_in'"
+              :model-value="draft.flowAnswerValue || undefined"
+              :items="optInItems"
+              :placeholder="t('inbox.automation.rules.flowAnswerPlaceholder')"
+              class="w-full"
+              :disabled="off"
+              data-testid="inbox-rule-flow-answer"
+              @update:model-value="draft.flowAnswerValue = String($event)"
+            />
+            <SharedDateField
+              v-else-if="selectedField?.kind === 'date'"
+              :model-value="draft.flowAnswerValue || null"
+              :disabled="off"
+              :aria-label="t('inbox.automation.rules.flowAnswer')"
+              data-testid="inbox-rule-flow-answer"
+              @update:model-value="draft.flowAnswerValue = $event ?? ''"
+            />
+            <UInput
+              v-else
+              v-model="draft.flowAnswerValue"
+              class="w-full"
+              maxlength="200"
+              :disabled="off"
+              data-testid="inbox-rule-flow-answer"
+            />
+          </UFormField>
+        </div>
+      </template>
     </SharedSubCard>
 
     <SharedSubCard class="flex flex-col gap-3">

@@ -270,7 +270,10 @@ class TestChannelsApi(LiwanInboxCase):
         self.assertEqual(departments.status_code, 200, departments.text)
         row = next(row for row in departments.json()['items'] if row['id'] == self.department.id)
         self.assertEqual(row['members'], [], 'a channel-only role reads the picker, not the staff list')
-        self.assertError(self.api('POST', '/api/v1/inbox/departments', {'name': 'Z', 'member_ids': []}), 403, 'forbidden')
+        self.assertError(
+            self.api('POST', '/api/v1/inbox/departments', {'name': 'Z', 'member_ids': [], 'assignment_policy': None}),
+            403, 'forbidden',
+        )
         self.assertError(
             self.api('PATCH', f'/api/v1/inbox/departments/{self.department.id}', {'name': 'Z'}), 403, 'forbidden',
         )

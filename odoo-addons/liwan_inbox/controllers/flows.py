@@ -208,6 +208,12 @@ class FlowController(http.Controller):
         blockers = flow._liwan_replace_blockers() if flow.editable else flow.browse()
         if blockers:
             reject(f'approved templates still open the form this copy replaces: {", ".join(blockers.mapped("name"))}', 'replace')
+        rule_blockers = flow._liwan_replace_rule_blockers() if flow.editable else flow.browse()
+        if rule_blockers:
+            reject(
+                f'automation rules still depend on fields or options removed in this copy: {", ".join(rule_blockers.mapped("name"))}',
+                'replace',
+            )
         try:
             flow._liwan_publish_remote()
         except errors.ProviderError as error:
