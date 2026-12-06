@@ -192,7 +192,7 @@ class HelpdeskReplyMailTest(LiwanHelpdeskCase):
         _middle, _closed = self._stages()
         set_feature(self, 'helpdesk.auto_close', True)
         with patch(SENDER, return_value='no-reply@example.test'):
-            self.assertTrue(self.env['liwan.helpdesk.cron']._liwan_close_ticket(self.ticket))
+            self.env['liwan.helpdesk.cron']._liwan_close_ticket(self.ticket)
         self.assertEqual(len(self._rows(CLOSED_MAIL_KIND)), 1)
 
     def test_the_customer_closing_from_the_page_gets_the_closed_mail(self):

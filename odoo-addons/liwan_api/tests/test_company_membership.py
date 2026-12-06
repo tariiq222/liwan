@@ -598,7 +598,10 @@ class TestMembershipSelfGrant(MembershipCase):
         before = self.traces(self.root_admin)
         refused = self.add('wc_root_admin', self.fresh_branch, self.elevating, company_id=self.fresh_branch)
         refusal(self, refused, 403, 'self_grant_restricted')
-        self.assertEqual(refused.json()['details'], {'roles': [self.elevating.key], 'permissions': [self.PROBE_KEY]})
+        self.assertEqual(refused.json()['details'], {
+            'roles': [self.elevating.key], 'permissions': [self.PROBE_KEY],
+            'branch': {'id': self.fresh_branch.id, 'name': self.fresh_branch.name},
+        })
         self.env.invalidate_all()
         self.assertNotIn(self.fresh_branch, self.root_admin.company_ids)
         self.assertFalse(self.assigned(self.root_admin, self.fresh_branch))

@@ -67,19 +67,22 @@ class LiwanHelpdeskCron(models.AbstractModel):
         for ticket in tickets:
             try:
                 with self.env.cr.savepoint():
-                    closed = self._liwan_close_ticket(ticket)
+                    self._liwan_close_ticket(ticket)
             except EXPECTED_FAILURES as error:
                 _logger.warning('ticket %s not auto-closed: %s', ticket.id, error)
                 continue
-            if closed:
-                closed_total += 1
+            closed_total += 1
         return closed_total
 
     @api.model
     def _liwan_close_ticket(self, ticket):
-        closed_stage = ticket.team_id._get_applicable_stages().filtered(lambda stage: stage.closed)[:1]
-        if not closed_stage:
-            return False
+        """Close ``ticket`` in the closed stage of its own team or company, and tell its owner.
+
+        The stage is read in the ticket's own company: the run elevates, and a teamless ticket never takes the stage of
+        the session company. A company with no closed stage refuses here, and ``_liwan_close_batch`` logs and skips it.
+        """
+        closed_stage = self.env['liwan.helpdesk.service']._liwan_default_stage(
+            ticket.team_id, ticket.company_id, closed=True)
         ticket.write({'stage_id': closed_stage.id})
         for user in (ticket.user_id | ticket.liwan_requester_user_id):
             if user and user.partner_id:
@@ -89,4 +92,3 @@ class LiwanHelpdeskCron(models.AbstractModel):
                     key='%s:%s:%s' % (AUTO_CLOSED_KIND, ticket.id, user.partner_id.id),
                     values={'subject': ticket.display_name},
                 )
-        return True

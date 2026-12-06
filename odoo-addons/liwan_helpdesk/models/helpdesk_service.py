@@ -2,9 +2,10 @@
 """The Support Desk operations behind every route.
 
 One service decides who may create, change, assign, close, reopen and answer a ticket, so the API and
-the tests share the same rules. Every operation checks its capability, the working company, the record
-visibility and the tenant settings before it writes; a refusal is a ``LiwanAccessRule`` with the HTTP
-status the client reads (403 forbidden, 404 not found, 409 conflict, 422 invalid).
+the tests share the same rules. Every operation checks its capability in the company that owns the
+ticket, the record visibility and the tenant settings before it writes; a refusal is a
+``LiwanAccessRule`` with the HTTP status the client reads (403 forbidden, 404 not found, 409 conflict,
+422 invalid).
 
 Nothing here duplicates the OCA engine: the ticket, its stages, the team's working calendar, the SLA
 deadlines and the mail thread stay the engine's. The service adds the application's own facts (the
@@ -83,13 +84,16 @@ class LiwanHelpdeskService(models.AbstractModel):
 
     @api.model
     def _liwan_visible(self, ticket_id, *capabilities):
-        """The ticket, when the caller may read it; 404 for a hidden or missing one alike.
+        """The ticket, when the caller may read it and holds ``capabilities`` in the ticket's own company.
 
-        A bridge whose route already gated the two sides it joins passes ``gate=False`` through
-        ``_liwan_visible_to`` instead, so the lookup is the desk's visibility alone.
+        The record comes first: a hidden or missing ticket is the same 404 whatever the caller holds
+        elsewhere, and the capability is then checked in the company that owns the ticket, never in the
+        company the browser has active. The desk role is per company, so holding it in a parent company
+        says nothing about a ticket of one of its branches.
         """
-        self._liwan_require(*capabilities or (READ, REQUESTS_READ))
-        return self._liwan_visible_to(ticket_id)
+        ticket = self._liwan_visible_to(ticket_id)
+        self._liwan_require(*(capabilities or (READ, REQUESTS_READ)), company=ticket.company_id)
+        return ticket
 
     @api.model
     def _liwan_visible_to(self, ticket_id):
@@ -101,11 +105,17 @@ class LiwanHelpdeskService(models.AbstractModel):
         return ticket
 
     @api.model
-    def _liwan_reference(self, model, record_id, label):
-        """A tenant reference row (team, category, type, channel, tag), visible in the working company."""
+    def _liwan_reference(self, model, record_id, label, company=None):
+        """A tenant reference row (team, category, type, channel, tag) visible in ``company``.
+
+        ``company`` is the company that owns the subject: the session company for a new ticket, and the ticket's own
+        company for every action on an existing one, so a supervisor working in a parent company cannot move a branch
+        ticket onto a parent team.
+        """
+        company = company or self.env.company
         record = self.env[model].search([
             ('id', '=', record_id),
-            '|', ('company_id', '=', False), ('company_id', '=', self.env.company.id),
+            '|', ('company_id', '=', False), ('company_id', '=', company.id),
         ], limit=1)
         if not record:
             raise invalid(self.env._('%s does not exist') % label, field='%s_id' % label)
@@ -131,15 +141,23 @@ class LiwanHelpdeskService(models.AbstractModel):
         return stage
 
     @api.model
-    def _liwan_default_stage(self, team, *, closed=False):
+    def _liwan_default_stage(self, team, company, *, closed=False):
         """The first open (or closed) stage a ticket of ``team`` lands on.
+
+        A ticket with a team takes the team's applicable stages, and a teamless one takes the stages of ``company``. In
+        both cases only ``company`` counts - the company that owns the ticket, never the session company, which is a
+        parent company while its supervisor acts on a branch ticket. Only a new ticket, whose company is the session
+        company, hands that company in.
 
         Ordered explicitly: the engine returns its applicable stages in its own order, which is not the sequence the
         tenant arranged, so an unsorted pick would close a ticket in the engine's "Cancelled" instead of the tenant's
         own closed stage.
         """
         stages = team._get_applicable_stages() if team else self.env['helpdesk.ticket.stage'].search(
-            [('company_id', 'in', [False, self.env.company.id])])
+            [('company_id', 'in', [False, company.id])])
+        # A team is resolved in the ticket's company, so its own set can only add that company's stages to the shared
+        # engine ones: a team of another company never yields its stage here.
+        stages = stages.filtered(lambda item: not item.company_id or item.company_id == company)
         # A stage of the company itself wins the tie against a shared engine stage of the same sequence: the tenant's
         # own set is what its screens offer, and the engine's shared rows are the ones its hook parks on the team.
         stage = stages.sorted(lambda item: (
@@ -147,7 +165,7 @@ class LiwanHelpdeskService(models.AbstractModel):
         )).filtered(lambda item: item.closed == closed)[:1]
         if not stage:
             raise invalid(
-                'the team has no %s stage' % ('closed' if closed else 'open'),
+                'the %s has no %s stage' % ('team' if team else 'company', 'closed' if closed else 'open'),
                 field='stage_id',
             )
         return stage
@@ -193,7 +211,7 @@ class LiwanHelpdeskService(models.AbstractModel):
             'description': plaintext2html(description.strip()),
             'company_id': company.id,
             'team_id': team.id,
-            'stage_id': self._liwan_default_stage(team).id,
+            'stage_id': self._liwan_default_stage(team, company).id,
             'priority': values.get('priority') or settings.default_priority,
             'channel_id': self._liwan_reference('helpdesk.ticket.channel', values['channel_id'],
                                                 'channel').id if values.get('channel_id') else False,
@@ -235,8 +253,9 @@ class LiwanHelpdeskService(models.AbstractModel):
 
     @api.model
     def _liwan_update(self, ticket, values):
-        self._liwan_require(WRITE)
-        keys = self._liwan_keys()
+        company = ticket.company_id
+        self._liwan_require(WRITE, company=company)
+        keys = self._liwan_keys(company)
         changes = {}
         if 'subject' in values:
             subject = values['subject']
@@ -264,7 +283,7 @@ class LiwanHelpdeskService(models.AbstractModel):
             # The edit form always names the team, so only a real move needs the assign capability.
             if name == 'team_id' and ASSIGN not in keys and (values[name] or False) != (ticket.team_id.id or False):
                 raise forbidden(self.env._('moving the ticket to another team needs the assign capability'))
-            changes[name] = self._liwan_reference(model, values[name], field).id if values[name] else False
+            changes[name] = self._liwan_reference(model, values[name], field, company).id if values[name] else False
         if 'tag_ids' in values:
             tags = self.env['helpdesk.ticket.tag'].browse(values['tag_ids']).exists()
             if len(tags) != len(values['tag_ids']):
@@ -296,7 +315,7 @@ class LiwanHelpdeskService(models.AbstractModel):
     @api.model
     def _liwan_assign(self, ticket, user_id):
         """Assign to somebody (``user_id``) or release the ticket (``None``)."""
-        self._liwan_require(ASSIGN)
+        self._liwan_require(ASSIGN, company=ticket.company_id)
         if user_id is None:
             ticket.write({'user_id': False, 'liwan_last_activity_at': fields.Datetime.now()})
             return ticket
@@ -311,10 +330,11 @@ class LiwanHelpdeskService(models.AbstractModel):
 
     @api.model
     def _liwan_move_stage(self, ticket, stage_id):
-        self._liwan_require(WRITE)
+        company = ticket.company_id
+        self._liwan_require(WRITE, company=company)
         stage = self._liwan_stage_for(ticket, stage_id)
         if stage.closed:
-            self._liwan_require(CLOSE)
+            self._liwan_require(CLOSE, company=company)
         elif ticket.stage_id.closed:
             self._liwan_check_reopen(ticket)
         ticket.write({'stage_id': stage.id, 'liwan_last_activity_at': fields.Datetime.now()})
@@ -322,17 +342,17 @@ class LiwanHelpdeskService(models.AbstractModel):
 
     @api.model
     def _liwan_close(self, ticket):
-        self._liwan_require(CLOSE)
+        self._liwan_require(CLOSE, company=ticket.company_id)
         if ticket.stage_id.closed:
             raise LiwanAccessRule(CONFLICT, 'the ticket is already closed', status=409)
-        ticket.write({'stage_id': self._liwan_default_stage(ticket.team_id, closed=True).id,
+        ticket.write({'stage_id': self._liwan_default_stage(ticket.team_id, ticket.company_id, closed=True).id,
                       'liwan_last_activity_at': fields.Datetime.now()})
         return ticket
 
     @api.model
     def _liwan_check_reopen(self, ticket):
         """The rules of leaving a closed stage, shared by the reopen route and a stage move out of a closed stage."""
-        self._liwan_require(CLOSE)
+        self._liwan_require(CLOSE, company=ticket.company_id)
         days = self._liwan_settings(ticket.company_id).reopen_days
         closed_at = ticket.closed_date or ticket.write_date
         if days and closed_at and fields.Datetime.now() - closed_at > timedelta(days=days):
@@ -340,18 +360,18 @@ class LiwanHelpdeskService(models.AbstractModel):
 
     @api.model
     def _liwan_reopen(self, ticket):
-        self._liwan_require(CLOSE)
+        self._liwan_require(CLOSE, company=ticket.company_id)
         if not ticket.stage_id.closed:
             raise LiwanAccessRule(CONFLICT, 'the ticket is not closed', status=409)
         self._liwan_check_reopen(ticket)
-        ticket.write({'stage_id': self._liwan_default_stage(ticket.team_id).id,
+        ticket.write({'stage_id': self._liwan_default_stage(ticket.team_id, ticket.company_id).id,
                       'liwan_last_activity_at': fields.Datetime.now()})
         return ticket
 
     @api.model
     def _liwan_merge(self, target, source_ids):
         """Merge duplicate tickets into ``target``: attachments, tags and a note move, the sources close as duplicates."""
-        self._liwan_require(MERGE)
+        self._liwan_require(MERGE, company=target.company_id)
         if target.stage_id.closed:
             raise LiwanAccessRule(CONFLICT, self.env._('a closed ticket cannot absorb others'), status=409)
         if not source_ids or any(type(item) is not int or item <= 0 for item in source_ids):
@@ -368,7 +388,7 @@ class LiwanHelpdeskService(models.AbstractModel):
         attachments = self.env['ir.attachment'].search([
             ('res_model', '=', 'helpdesk.ticket'), ('res_id', 'in', sources.ids), ('type', '=', 'binary'),
         ])
-        closed_stage = self._liwan_default_stage(target.team_id, closed=True)
+        closed_stage = self._liwan_default_stage(target.team_id, target.company_id, closed=True)
         for source in sources:
             source_attachments = attachments.filtered(lambda item: item.res_id == source.id)
             source_attachments.write({'res_id': target.id})

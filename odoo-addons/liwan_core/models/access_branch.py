@@ -196,6 +196,17 @@ class LiwanBranchAccessService(models.AbstractModel):
         return mode != 'isolated' and company in self._liwan_descendant_memberships(user)
 
     @api.model
+    def _liwan_effective_capability_keys(self, user, company):
+        """The capability keys USER effectively holds in COMPANY: a denied company contributes nothing.
+
+        Keys can exist in dormant assignment rows even when the policy denies the company, so the composition is
+        read only where the live policy allows it.
+        """
+        if not self._liwan_branch_company_allowed(user, company):
+            return set()
+        return self._liwan_capability_keys(user, company=company)
+
+    @api.model
     def _liwan_inherited_capability_keys(self, user, company):
         return {key for _, key in self._liwan_inherited_grants(user, company)}
 
@@ -338,16 +349,10 @@ class LiwanBranchAccessService(models.AbstractModel):
         actor = self.env.user
         baseline = self._liwan_self_grant_baseline()
 
-        def effective_keys(branch):
-            # Keys can exist in dormant assignments even when the policy denies the branch.
-            if not self._liwan_branch_company_allowed(actor, branch):
-                return set()
-            return self._liwan_capability_keys(actor, company=branch)
-
-        before = {branch.id: effective_keys(branch) for branch in branches}
+        before = {branch.id: self._liwan_effective_capability_keys(actor, branch) for branch in branches}
         with self._liwan_project_branch_policy(mode, changes, strict_scopes):
             for branch in branches:
-                gained = effective_keys(branch) - before[branch.id]
+                gained = self._liwan_effective_capability_keys(actor, branch) - before[branch.id]
                 elevated = gained - baseline
                 if elevated:
                     grants = self._liwan_assignment_grants(actor, branch) + self._liwan_inherited_grants(actor, branch)
