@@ -92,7 +92,17 @@ invoices and credit notes, names neither Finance nor the payment service, and ke
 
 The plan locks the order row (`_liwan_lock`) before it reads any of the three, the lock Sales takes when a payment confirms
 an order, so two requests for one order never both find room. The draft invoice is stock's own wizard, run in one elevated
-environment with the order's company (`_liwan_draft_invoice`, the plan's one `sudo()`).
+environment with the order's company (`_liwan_draft_invoice`, the plan's documented elevation: its registry entry has two
+sites, this `own_design` elevation and a `required` superuser check on the deposit guard, which leaves the fixable total at
+76).
+
+Three of the plan's refusals stand beside the receipt-first settlement, all raised in the finance bridge's `account.move`
+layer, so the finance route and every ORM path meet them: a final invoice does not post a deduction whose deposit backing
+is gone (a cancelled deposit invoice, or a credit note that took part of it); a credit note does not reverse a deposit
+invoice a standing sale still deducts (its final would then deduct money the ledger no longer has; a cancelled sale deducts
+nothing and releases the deposit); and a posted deposit invoice a live final invoice deducts is neither reset to draft nor
+cancelled, which the plan answers on the deposit invoice's own `button_draft` and `button_cancel`. The deduction guard runs
+once more when the draft is made, so the route answers before finance ever posts.
 
 The gateway settlement (`_liwan_settle`) reads the posted receivables first and links them; a draft invoice of the order is
 left as it is and reserves its amount; what the receipt leaves uncovered may become a down payment within the room, and an
@@ -215,7 +225,8 @@ header is written as the caller; the lines are created, written, deleted and re-
 passed. It is documented in `tools/arch_documented_sudo.json`, like the other elevated calls of the addon:
 `liwan.sales.answer._liwan_open` (the anonymous customer reads and answers through one record found by access token),
 `sale.order._liwan_own_payments` (the stock transactions field is for accounting groups only) and
-`liwan.sales.billing._liwan_draft_invoice` (stock's invoice wizard, the case in "Billing plan").
+`liwan.sales.billing._liwan_draft_invoice` (stock's invoice wizard; the plan's other, `required`, site is the deposit
+guard's superuser check, which lets only Odoo's own migrations and fixtures reset or cancel a kept deposit).
 
 ## Reports and export
 
