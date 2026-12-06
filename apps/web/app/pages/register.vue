@@ -765,6 +765,7 @@ const destination = (channel: Channel) => channel === 'sms' ? normalizeMobileInp
             <span>{{ t(`signup.verified.${channel}`) }}</span>
           </p>
           <form v-else class="grid gap-3" novalidate @submit.prevent="verifyCode(channel)">
+            <p class="text-sm text-muted">{{ t(`signup.codePrompt.${channel}`) }}</p>
             <UFormField :name="`code-${channel}`" :label="t(`signup.codeLabel.${channel}`)" :error="codeErrors[channel]" :ui="{ label: 'sr-only' }" required>
               <UInput :id="`code-${channel}`" v-model="codes[channel]" inputmode="numeric" autocomplete="one-time-code" maxlength="12" dir="ltr" size="xl" :ui="CODE_INPUT_UI" class="w-full" :disabled="!hydrated || !!pending" />
             </UFormField>

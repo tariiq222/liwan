@@ -113,6 +113,10 @@
       "sms": "Mobile code",
       "email": "Email code"
     },
+    "codePrompt": {
+      "sms": "Enter the code sent to your mobile",
+      "email": "Enter the code sent to your email"
+    },
     "verified": {
       "sms": "Mobile confirmed.",
       "email": "Email confirmed."
@@ -141,7 +145,7 @@
     "subtitles": {
       "details": "Enter your company details to get started.",
       "apps": "Select the apps you want to try with your team, then we will send two verification codes.",
-      "verify": "Enter each code in its own field, in any order.",
+      "verify": "We sent a verification code to your mobile and another to your email. Enter each code in its field, in any order.",
       "preparing": "Keep this page open, or close it and we will email you the sign-in link."
     },
     "brand": {
