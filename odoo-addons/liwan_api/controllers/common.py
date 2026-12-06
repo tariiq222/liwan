@@ -3,6 +3,7 @@ import functools
 import logging
 import math
 import re
+from contextlib import contextmanager
 from types import MappingProxyType
 
 from psycopg2 import IntegrityError
@@ -283,6 +284,21 @@ def requires_capability(*keys, match='all'):
         wrapper._liwan_capability_match = match
         return wrapper
     return decorator
+
+
+@contextmanager
+def temporary_capability_scope(scopes):
+    """Replace the request's capability scope for a block, then restore its exact context.
+
+    Scopes are server-declared gates, never client input. This does not replace
+    route or record authorization.
+    """
+    context = request.env.context
+    try:
+        _pin_current_company(scopes)
+        yield
+    finally:
+        request.update_env(context=context)
 
 
 def declare_read_capability_scope(*keys, match='all'):

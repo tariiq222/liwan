@@ -10,7 +10,10 @@ from psycopg2 import IntegrityError
 from odoo.exceptions import AccessError, MissingError
 from odoo.http import request
 
-from odoo.addons.liwan_api.controllers.common import ApiError, _pin_current_company
+from odoo.addons.liwan_api.controllers.common import (
+    ApiError,
+    temporary_capability_scope,
+)
 
 HEADER = 'Idempotency-Key'
 KEY = re.compile(r'[A-Za-z0-9_.:-]{8,128}', re.ASCII)
@@ -38,18 +41,14 @@ def find_invoice_write_source(find, capability):
     try:
         invoices = find()
     except (ApiError, MissingError) as unavailable:
-        context = request.env.context
-        try:
-            # Classify the refusal with the ordinary invoice read scope. Restore the write scope before any mutation.
-            _pin_current_company(((('finance.invoices.read',), 'all', 'contextual_read'),))
+        # Classify the refusal with the ordinary invoice read scope. Restore the write scope before any mutation.
+        with temporary_capability_scope(((('finance.invoices.read',), 'all', 'contextual_read'),)):
             try:
                 invoices = find()
             except (ApiError, MissingError):
                 # An unavailable source keeps the route's original input error.
                 raise unavailable from None
             require_delivery_capability(invoices.company_id, capability)
-        finally:
-            request.update_env(context=context)
         raise
     require_delivery_capability(invoices.company_id, capability)
     return invoices
