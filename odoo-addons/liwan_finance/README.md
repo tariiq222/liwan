@@ -564,7 +564,12 @@ Odoo's translated names, in the language of the request user; nothing is hardcod
 
 ## Setup and VAT report routes
 
-- `GET /setup`: `finance.setup.read`. Chart, company tax identity (read-only here; written by the company profile, `PATCH /api/v1/admin/company`), fiscal settings, journal and tax counts,
+- `GET /setup`: `finance.setup.read`, held in the company the read returns. The route gate also admits a
+  grant held in a descendant branch, but the answer is one company's own identity and lock dates, so the
+  read rechecks the capability in the working company: a reader granted only in a branch answers 403
+  `forbidden` from a parent session and the body carries no field of the parent. Switched into the branch
+  (`POST /api/v1/me/company`), the same reader reads the branch setup (`tests/test_finance_setup.py`).
+  Chart, company tax identity (read-only here; written by the company profile, `PATCH /api/v1/admin/company`), fiscal settings, journal and tax counts,
   ZATCA readiness, `ready` and stable `blockers` codes (`vat_15_tax_missing`,
   `company_vat_missing`, `company_registry_missing`, `company_address_incomplete`, `zatca_not_onboarded`).
   The chart is not a setup step: provisioning makes the root company Saudi (`liwan_platform`) before
