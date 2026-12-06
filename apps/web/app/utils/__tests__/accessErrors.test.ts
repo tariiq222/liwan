@@ -13,7 +13,7 @@ const messages: Record<string, string> = {
   'access.errors.role_state_unchanged': 'role state unchanged text',
   'access.errors.user_already_active': 'user already active text',
   'access.errors.user_already_disabled': 'user already disabled text',
-  'access.errors.self_grant_restricted': 'self grant text',
+  'access.errors.self_grant_restricted_no_branch': 'self grant text',
 }
 const t = (key: string) => messages[key] ?? key
 

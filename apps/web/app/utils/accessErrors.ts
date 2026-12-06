@@ -6,6 +6,13 @@ type Translate = (key: string, params?: Record<string, unknown>) => string
 export function accessErrorMessage(error: unknown, t: Translate): string {
   if (!(error instanceof ApiError)) return t('errors.generic')
   if (error.code === 'weak_password') return t('access.errors.weakPassword')
+  if (error.code === 'self_grant_restricted') {
+    const branch = error.details?.branch
+    if (branch && typeof branch === 'object' && 'name' in branch && typeof branch.name === 'string' && branch.name.trim()) {
+      return t('access.errors.self_grant_restricted', { branch: branch.name })
+    }
+    return t('access.errors.self_grant_restricted_no_branch')
+  }
   // A missing dependency names both permissions, in the language the request carried.
   const { permission_name: permission, missing_name: missing } = error.details ?? {}
   if (error.code === 'missing_dependency' && typeof permission === 'string' && typeof missing === 'string') return t('access.errors.missingDependencyNamed', { permission, missing })

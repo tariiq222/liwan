@@ -3,6 +3,7 @@ import type { BranchPolicy } from '@liwan/contracts'
 import BranchRoleAssignments from '@/components/access/branches/BranchRoleAssignments.vue'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 import { useUpdateBranchPolicy } from '@/composables/useBranchAccess'
+import { accessSaveError } from '@/utils/accessErrors'
 
 const props = defineProps<{ policy: BranchPolicy; reloadPolicy: () => Promise<BranchPolicy> }>()
 const { t } = useI18n()
@@ -15,7 +16,7 @@ const { draft, state, save, revert, reload } = useSettingsForm({
     expected_version: latest.version,
     mode: values.mode,
     branches: values.branches.map(({ id, inherit, role_ids }) => ({ id, inherit: !!inherit, role_ids })),
-  }),
+  }).catch((error: unknown) => { throw accessSaveError(error, t) }),
   reload: () => props.reloadPolicy(),
 })
 const locked = computed(() => !hydrated.value || state.value.saving || state.value.reloading)

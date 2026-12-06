@@ -2,6 +2,7 @@
 import { BRANCH_PRESETS, type BranchPolicy } from '@liwan/contracts'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 import { useApplyBranchPreset } from '@/composables/useBranchAccess'
+import { accessSaveError } from '@/utils/accessErrors'
 
 const props = defineProps<{ policy: BranchPolicy; reloadPolicy: () => Promise<BranchPolicy> }>()
 const { t, locale } = useI18n()
@@ -10,7 +11,7 @@ const apply = useApplyBranchPreset()
 const { draft, state, save, revert, reload } = useSettingsForm({
   source: () => props.policy,
   read: ({ preset }) => ({ preset: preset === 'custom' ? undefined : preset }),
-  save: (values, latest) => apply.mutateAsync({ expected_version: latest.version, preset: values.preset! }),
+  save: (values, latest) => apply.mutateAsync({ expected_version: latest.version, preset: values.preset! }).catch((error: unknown) => { throw accessSaveError(error, t) }),
   reload: () => props.reloadPolicy(),
 })
 const locked = computed(() => !hydrated.value || state.value.saving || state.value.reloading)
