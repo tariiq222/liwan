@@ -315,9 +315,6 @@ class LiwanBranchAccessService(models.AbstractModel):
                 if elevated:
                     grants = self._liwan_assignment_grants(actor, branch) + self._liwan_inherited_grants(actor, branch)
                     roles = {role for role, key in grants if key in elevated}
-                    # An addon can derive a new key without any role granting it directly.
-                    if not roles:
-                        roles = {role for role, key in grants if key in gained}
                     self._liwan_raise_self_grant(elevated, roles, branch=branch)
 
     @api.model
