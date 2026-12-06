@@ -277,12 +277,16 @@ or `"name": "value"`; the stock payload dumps are dropped by the filter above, s
 exception text and other repr-shaped lines). A name is decoded, split on `.`, `_`, `-`, a bracket and
 a camelCase boundary, and matched on its segments: `token`, `signature`, `hmac`, `secret`, `password`,
 `cvv` and `expiry` match at the end of a segment with any prefix and a trailing digit run
-(`clientsecret`, `webhookhmac`, `otpsecret`, `xsignature`, `mytoken`, `token2`), while `pan`, `email`,
-`phone` and `key` are English words and need a segment of their own, so `span`, `japan`, `microphone`,
-`panorama`, `emailbox`, `phonebook`, `monkey` and `key2` stay readable; `apikey` and `cardpan` are
-compounds the mask knows by name. `source_data[pan]`, `billing-data[pan]`, `order.billing_data.email`
-and `phone_number` lose their value in any namespace. A payer namespace (`billing_data`, `source_data`
-and their `.`/`-` spellings, percent-encoded too) loses every value of the dict or the list it
-carries: a quoted value in either quote, an apostrophe inside a double-quoted one, or a bare number.
-What it does not catch: a free text sentence that merely names a field, a field name it does not know
-(`'iban': '…'`), and a value that is not written as one of those three shapes.
+(`clientsecret`, `webhookhmac`, `otpsecret`, `xsignature`, `mytoken`, `token2`), while `pan`, `email`
+and `phone` are English words and match a whole segment, optionally followed by a digit run (`pan2`,
+`email2`, `phone_number`), which keeps `span`, `japan`, `microphone`, `panorama`, `emailbox`,
+`phonebook` and `monkey` readable; `key` matches only exactly, so `key2` stays readable, and `apikey`
+and `cardpan` are compounds the mask knows by prefix, so `apikeyzz` masks. A query or quoted name is a
+namespace only when its segments run `billing` + `data`: `order.billing_data.iban` loses its value
+while `order.source_data.iban` stays readable, and `source_data[pan]` masks through the field word
+`pan`, not through its namespace. In a quoted dump, a payer namespace (`billing_data`, `source_data`
+and their `.`/`-` spellings, percent-encoded too) masks the values of the dict it holds and of a list
+of dicts, one level down: a quoted value in either quote, an apostrophe inside one, or a bare number.
+A list of plain scalars (`['a@b.sa', '+966501234567']`) and a dict nested inside a dict keep their
+values. What it does not catch: a free text sentence that merely names a field, a field name it does
+not know (`'iban': '…'`), and a value that is not written as one of those three shapes.
