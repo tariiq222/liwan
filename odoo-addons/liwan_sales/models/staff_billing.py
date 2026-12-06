@@ -1,0 +1,241 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+"""What a confirmed staff order bills, and what the money that reached it settles.
+
+Three facts, kept apart and never standing for one another:
+- the invoiceable quantities (stock's ``invoice_status``): a final invoice may be made while a sold quantity is left,
+  whatever the order was already paid;
+- the monetary room for a new down payment (``_liwan_invoice_figures()['to_invoice']``): the order total less what its
+  posted and drafted invoices took;
+- the open receivables (the residual of the posted customer invoices): the money that arrived settles them first.
+
+A draft reserves its amount and its quantity until it is posted or cancelled; a cancelled one gives both back, and a
+credit note does not open the order again. One plan serves the manual invoice route and a gateway settlement, which
+share the order lock, the eligibility rules and stock's own invoice creation. No plan here reads ``invoice_origin``.
+"""
+from odoo import Command, api, fields, models
+from odoo.exceptions import LockError
+
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+
+CONFIRMED = 'sale'
+# The invoice the whole order (less the down payments stock deducts), a down payment taking a share of the order total
+# or an amount of it, taxes included: the three methods of the route's body.
+FINAL = 'order'
+PERCENT = 'percent'
+AMOUNT = 'amount'
+# The states of a deposit invoice whose deduction a final invoice may carry: a draft final may deduct a draft deposit,
+# and posting it needs the deposit posted (``account.move._liwan_require_backed_deductions``).
+LIVE_DEPOSIT_STATES = ('draft', 'posted')
+
+
+def refuse(code, message, field=None, status=422, details=None):
+    """Refuse an order or its invoice, with LiwanOS's error shape: the plan's one refusal."""
+    raise LiwanAccessRule(code, message, field=field, status=status, details=details)
+
+
+class SaleOrder(models.Model):
+    _inherit = 'sale.order'
+
+    def _liwan_invoice_moves(self):
+        """The customer invoices of this order and the credit notes that reverse or settle them, newest first.
+
+        Stock links an invoice through its lines (``invoice_ids``, refunds made from the order included); a credit note
+        made from an invoice is found by the invoice it reverses.
+        """
+        self.ensure_one()
+        linked = self.invoice_ids
+        reversals = self.env['account.move'].search([
+            ('move_type', '=', 'out_refund'), ('reversed_entry_id', 'in', linked.filtered(lambda move: move.move_type == 'out_invoice').ids),
+        ])
+        return (linked | reversals).sorted('id', reverse=True)
+
+    def _liwan_in_order_currency(self, move, amount):
+        """``amount`` of ``move`` in the currency of the order (an invoice may have been re-priced in another one)."""
+        return move.currency_id._convert(
+            amount, self.currency_id, self.company_id, move.invoice_date or fields.Date.context_today(self), round=False,
+        )
+
+    def _liwan_invoice_figures(self, moves=None):
+        """What this order invoiced, credited and holds in draft invoices, what is still to invoice and what was paid.
+
+        Counted in the order's currency from the customer invoices and credit notes found by ``_liwan_invoice_moves``:
+        - ``invoiced``: posted invoices; ``credited``: posted credit notes;
+        - ``drafted``: draft invoices, which claim an amount until they are posted or cancelled (cancelling one gives it back);
+        - ``to_invoice``: the total of a confirmed order less the invoiced and the drafted, never below zero: the room a
+          new down payment may take. A credit note does not open it again, as in stock: finance drafts a new invoice if
+          the credited work is billed again;
+        - ``paid``: what payments settled on the posted invoices, less what the posted credit notes gave back, never below
+          zero. Money a customer paid at the gateway before an invoice existed is on the order's payment
+          (``liwan_sales``) until the invoice is posted, when stock reconciles it with the invoice and it counts here.
+        Needs ``finance.invoices.read`` when it is read for the staff shape: the caller has checked it.
+        """
+        self.ensure_one()
+        moves = self._liwan_invoice_moves() if moves is None else moves
+        posted = moves.filtered(lambda move: move.state == 'posted')
+        invoices = posted.filtered(lambda move: move.move_type == 'out_invoice')
+        credit_notes = posted - invoices
+        convert = self._liwan_in_order_currency
+        invoiced = sum(convert(move, move.amount_total) for move in invoices)
+        credited = sum(convert(move, move.amount_total) for move in credit_notes)
+        paid = sum(convert(move, move.amount_total - move.amount_residual) for move in invoices) - sum(
+            convert(move, move.amount_total - move.amount_residual) for move in credit_notes
+        )
+        drafted = sum(
+            convert(move, move.amount_total)
+            for move in moves.filtered(lambda move: move.state == 'draft' and move.move_type == 'out_invoice')
+        )
+        to_invoice = max(self.amount_total - invoiced - drafted, 0.0) if self.state == CONFIRMED else 0.0
+        money = self.currency_id.round
+        return {
+            'invoiced': money(invoiced), 'credited': money(credited), 'drafted': money(drafted),
+            'to_invoice': money(to_invoice), 'paid': money(max(paid, 0.0)),
+        }
+
+    def _liwan_open_receivables(self, currency):
+        """The posted customer invoices of this order that still owe something, in ``currency``, oldest first.
+
+        A final invoice of a staff order is posted by finance like any other, so what a receipt settles is what the
+        ledger still holds on this order, not what an origin text says.
+        """
+        self.ensure_one()
+        return self.invoice_ids.filtered(
+            lambda move: move.state == 'posted' and move.move_type == 'out_invoice'
+            and move.currency_id == currency and move.currency_id.compare_amounts(move.amount_residual, 0.0) > 0,
+        ).sorted('id')
+
+    def _liwan_draft_deposits(self):
+        """The deposit invoices of this order that are still drafts: a final invoice must not deduct one of those."""
+        self.ensure_one()
+        return self.invoice_ids.filtered(lambda move: move.state == 'draft' and move._is_downpayment())
+
+
+class LiwanSalesBilling(models.AbstractModel):
+    """The billing plan of a confirmed staff order: what may be invoiced now, and what a gateway receipt settles."""
+
+    _name = 'liwan.sales.billing'
+    _description = 'LiwanOS Sales billing plan'
+
+    @api.model
+    def _liwan_lock(self, order):
+        """``order`` locked and read again (a ``NO KEY UPDATE`` lock, as Sales takes when a payment confirms an order: the
+        invoice only adds lines that point at the row), else 409 ``conflict`` when another transaction holds it."""
+        try:
+            order.lock_for_update(allow_referencing=True)
+        except LockError as error:
+            code = 'conflict'
+            raise LiwanAccessRule(code, 'this order is being invoiced right now; try again', status=409) from error
+        order.invalidate_recordset()
+        return order
+
+    @api.model
+    def _liwan_require_invoiceable(self, order, values, figures):
+        """422 ``nothing_to_invoice`` when nothing may be billed now, 422 ``invalid`` on a down payment beyond the room.
+
+        A final invoice is allowed while a sold quantity is left to invoice, even when the money is already there (the
+        deposit it clears makes its total zero). A down payment needs monetary room, which the posted and drafted
+        invoices already took.
+        """
+        if values['method'] == FINAL:
+            if order.invoice_status != 'to invoice':
+                refuse('nothing_to_invoice', 'nothing is left to invoice on this order')
+            return
+        if order.currency_id.compare_amounts(figures['to_invoice'], 0.0) <= 0:
+            refuse('nothing_to_invoice', 'nothing is left to invoice on this order')
+        self._liwan_require_room(order, values, figures['to_invoice'])
+
+    @api.model
+    def _liwan_require_room(self, order, values, left):
+        """422 ``invalid`` on ``percent`` or ``amount`` when the down payment is more than the order has left to invoice."""
+        currency = order.currency_id
+        if values['method'] == PERCENT:
+            field, wanted = 'percent', currency.round(order.amount_total * values['percent'] / 100.0)
+        else:
+            field, wanted = 'amount', currency.round(values['amount'])
+        if currency.compare_amounts(wanted, 0.0) <= 0:
+            refuse('invalid', 'the down payment must be more than zero', field=field)
+        if currency.compare_amounts(wanted, left) > 0:
+            refuse('invalid', 'the down payment is more than what is left to invoice', field=field, details={'max_amount': left})
+
+    @api.model
+    def _liwan_draft_invoice(self, order, values):
+        """The draft invoice stock makes of ``order`` for ``values``, returned in the caller's environment.
+
+        The wizard runs elevated with the order's company, as stock itself creates the invoice with ``sudo()``, because
+        a member of Sales and Finance cannot read what its preparation reads: `sale_project` reads `project.project` to
+        default the analytic distribution, and a branch session cannot read the root company's taxes, so a down payment
+        computed there would carry none. It runs only after the checks of ``_liwan_require_invoiceable`` (and, for the
+        manual route, of the caller's capabilities), touches that one order and its invoice, and the invoice goes back to
+        the caller's environment. The invoice carries the context key the Finance bridge reads to give it the order
+        company's own sales journal, since a branch session cannot read the journal of its root.
+        """
+        method = values['method']
+        wizard_values = {'sale_order_ids': [Command.set(order.ids)]}
+        if method == FINAL:
+            wizard_values.update(advance_payment_method='delivered', deduct_down_payments=True, consolidated_billing=False)
+        elif method == PERCENT:
+            wizard_values.update(advance_payment_method='percentage', amount=values['percent'])
+        else:
+            wizard_values.update(advance_payment_method='fixed', fixed_amount=values['amount'])
+        elevated = order.sudo().with_company(order.company_id).with_context(liwan_sales_invoice=True)
+        wizard = elevated.env['sale.advance.payment.inv'].with_company(order.company_id).create(wizard_values)
+        wizard._check_amount_is_positive()
+        invoices = wizard._create_invoices(elevated)
+        if not invoices:
+            refuse('invalid', 'no invoice could be made of this order')
+        # One order makes one invoice; a final invoice whose down payments exceed the order is a credit note stock makes itself.
+        return self.env['account.move'].browse(invoices[:1].ids)
+
+    @api.model
+    def _liwan_settle(self, transactions):
+        """Bill each staff order of ``transactions`` once for the receipt that just settled it.
+
+        The stock invoicing hook of ``payment.transaction._invoice_sale_orders`` calls it (with ``sale.automatic_invoice``
+        on) instead of stock's own decision for these orders, which bills again what an invoice already carries. The order
+        row is locked before any figure is read, then its invoices in id order. The receipt settles the posted
+        receivables first; a draft invoice reserves its amount and is left as it is; what is left uncovered may become a
+        down payment, within the room the order has, and an order the receipt pays whole uses the final eligibility. An
+        order that is not confirmed bills nothing: the money stays recorded on it, due back or waiting for the order.
+        """
+        for transaction in transactions:
+            order = self._liwan_lock(transaction.sale_order_ids)
+            invoices = self._liwan_apply(order, transaction) if order.state == CONFIRMED else self.env['account.move']
+            if invoices:
+                transaction.invoice_ids = [Command.set(invoices.ids)]
+
+    @api.model
+    def _liwan_apply(self, order, transaction):
+        """The invoices ``transaction`` settles or earns on the confirmed ``order``: receivables first, then what is left."""
+        currency = order.currency_id
+        receipt = currency.round(transaction.currency_id._convert(
+            transaction.amount, currency, order.company_id, fields.Date.context_today(self),
+        ))
+        if currency.compare_amounts(receipt, 0.0) <= 0:
+            return self.env['account.move']
+        invoices, uncovered = self._liwan_settle_receivables(order, transaction, receipt)
+        room = order._liwan_invoice_figures()['to_invoice']
+        if currency.compare_amounts(room, 0.0) <= 0:
+            return invoices
+        if order._is_paid() and order.invoice_status == 'to invoice' and not order._liwan_draft_deposits():
+            # The receipt pays the order whole: the final invoice of the manual plan, deducting the posted deposits.
+            return invoices | self._liwan_draft_invoice(order, {'method': FINAL})
+        if currency.compare_amounts(uncovered, 0.0) <= 0:
+            return invoices
+        return invoices | self._liwan_draft_deposit(order, min(uncovered, room))
+
+    @api.model
+    def _liwan_settle_receivables(self, order, transaction, receipt):
+        """The posted receivables ``receipt`` settles, in id order, and the part of it they do not cover."""
+        currency = order.currency_id
+        left = receipt
+        settled = self.env['account.move']
+        for invoice in order._liwan_open_receivables(transaction.currency_id):
+            if currency.compare_amounts(left, 0.0) <= 0:
+                break
+            settled |= invoice
+            left = currency.round(left - min(order._liwan_in_order_currency(invoice, invoice.amount_residual), left))
+        return settled, max(left, 0.0)
+
+    @api.model
+    def _liwan_draft_deposit(self, order, amount):
+        """The draft down payment invoice stock makes for ``amount`` (taxes included) of ``order``."""
+        return order.with_company(order.company_id).with_context(downpayment_fixed_amount=amount)._generate_downpayment_invoices()
