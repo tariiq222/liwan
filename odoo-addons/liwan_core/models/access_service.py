@@ -503,17 +503,21 @@ class LiwanAccessService(models.AbstractModel):
         return self._liwan_access_policy()
 
     @api.model
-    def _liwan_assert_self_grant(self, user, company, keys_before, keys_after, roles=()):
+    def _liwan_assert_self_grant(self, user, company, keys_before, keys_after=None, roles=(), branch=None, elevated=None):
         """Refuse USER, when they are the caller, a grant beyond the system administrator set under a restricted company.
 
         KEYS_BEFORE / KEYS_AFTER are the permission keys USER holds in COMPANY before and after the change.
         Keys already held, the system administrator grants and the Employee role (self-service) never count.
+        BRANCH names the refused company in the error when the change targets one below the working company.
+        ELEVATED is KEYS_AFTER beyond KEYS_BEFORE and the baseline when the caller already computed it, so the
+        named roles and the refused keys come from one set; a caller that passes it omits KEYS_AFTER.
         """
         if self.env.is_superuser() or user != self.env.user or self._liwan_policy_values(company)[0] == 'allowed':
             return
-        elevated = set(keys_after) - set(keys_before) - self._liwan_self_grant_baseline()
+        if elevated is None:
+            elevated = set(keys_after) - set(keys_before) - self._liwan_self_grant_baseline()
         if elevated:
-            self._liwan_raise_self_grant(elevated, roles)
+            self._liwan_raise_self_grant(elevated, roles, branch=branch)
 
     @api.model
     def _liwan_self_grant_baseline(self):

@@ -425,8 +425,8 @@ Inverse membership changes also reset cached environment properties, matching na
 
 ### Branch policy self-grant guard
 
-The branch policy writers apply the tenant's self-grant policy, which the
-assignment paths already applied. `_liwan_assert_branch_policy_self_grant` in
+The branch policy writers and the membership route apply the tenant's self-grant
+policy, which the assignment paths already applied. `_liwan_assert_branch_policy_self_grant` in
 `liwan_core/models/access_branch.py` runs from `_liwan_write_branch_policy` (the
 policy route and every preset) and from `_liwan_set_branch_strict` when a strict
 scope is removed. Under the policy lock and before any write it compares the
@@ -440,8 +440,9 @@ sorted `roles` and `permissions` and, from a branch policy refusal, `branch` as
 `{id, name}` of the first refused branch, which the Arabic message also names.
 `roles` lists the role keys among the actor's assignment and inherited grants in
 that branch which grant a refused key, and is empty when none does. The
-assignment paths pass no branch and return no `branch` key. No rule, mode, strict
-row, policy version or audit event is written.
+assignment paths pass no branch and return no `branch` key; the membership route
+passes the receiving company. No rule, mode, strict row, policy version or audit
+event is written.
 
 The proposed state is read through a server-only projection frame on the cursor
 (`_liwan_project_branch_policy`) that lends its grants to no live capability or
@@ -450,8 +451,46 @@ Inheritance keeps one query path (`_liwan_inherited_grants`) for the live policy
 and the projection, and a branch the request omits keeps its stored rule. When
 the tenant root is not the current company, its row is locked and re-read before
 its policy is used, and a concurrent change answers a concurrency error. No new
-`sudo()`: the policy values keep their documented read. Each strict scope
-declares, through `_liwan_branch_strict_capabilities`, the read and write
+`sudo()`: the policy values keep their documented read.
+
+The membership route applies the same rule to the whole change. When the caller
+adds their own account, `_liwan_add_membership` in
+`liwan_core/models/access_membership.py` (behind
+`POST /api/v1/admin/memberships`) reads the caller's effective keys in the
+receiving company, then opens a savepoint and takes these steps in order: link
+the company, clear the branch cache, write the submitted roles, read the keys
+again and compare (`_liwan_membership_assert_self_grant`), link the employee and
+bump the policy version. The audit entry is written after the savepoint. Writing
+new role rows already bumps the receiving company's policy version through the
+assignment create, so a refusal takes back the company link, the role rows and
+that version bump with the savepoint, and writes no audit entry.
+
+The two reads differ on purpose. The read before the change is gated
+(`_liwan_effective_capability_keys`, the helper in
+`liwan_core/models/access_branch.py` that the branch policy guard also uses): it
+counts a company's keys only while the live policy allows the caller there, so a
+dormant assignment row cannot count as already held. The read after the change is
+the live composition (`_liwan_capability_keys`): the submitted assignment's keys
+in every mode, `isolated` included, inherited keys only in an allowed inheriting
+branch, and the strict scopes applied. A gated second read would be empty in an
+isolated branch and let a submitted elevating role through. A key gained beyond
+the baseline raises the same error with `branch` as `{id, name}` of the
+receiving company, for a submitted role as for an inherited one. Before this the
+caller was compared on the roles named in the request only, so with no role
+nothing was compared and the stored branch policy could give them a root role in
+that branch.
+
+Allowed there: adding another account, and a self-add that gives the caller
+nothing new in that company (an `isolated` or `delegated` branch, which
+inherits nothing, a rule for a role they do not hold at the root, a strict scope
+that filters the gain), besides
+a superuser environment and the `allowed` policy. `_liwan_assert_self_grant` in
+`liwan_core/models/access_service.py` takes optional `branch` and `elevated`
+arguments for this route: the branch names the refused company, and `elevated` is
+the gain the membership path already computed, so the named roles and the refused
+keys come from one set. Its other callers pass neither.
+
+Each strict scope declares, through `_liwan_branch_strict_capabilities`, the read and write
 capability its owning addon requires: `finance.setup.read`/`finance.setup.manage`
 from `liwan_finance`, `hr.employees.manage` for the HR scope and
 `hr.payroll.read`/`hr.payroll.config` for payroll from `liwan_hr`. The service
@@ -460,9 +499,8 @@ scope is read or switched: before the lock, any write, the version bump and the
 audit. A grant held only in a branch never authorizes its parent's switch, and a
 scope no application declares keeps the access-administration requirement
 (`_liwan_require_branch_admin`). The routes keep their own gate, and the raw ORM
-markers on `liwan.access.branch.rule` and `liwan.access.branch.strict` and the
-membership route are unchanged, as is the policy's wire shape apart from the
-refusal's `branch` detail.
+markers on `liwan.access.branch.rule` and `liwan.access.branch.strict` are
+unchanged, as is the policy's wire shape apart from the refusal's `branch` detail.
 
 Regression evidence: `liwan_core/tests/test_branch_access.py` and
 `liwan_api/tests/test_branch_access.py` cover the refused direct inheritance rule,
@@ -493,14 +531,33 @@ the JSON body in the three API files (`liwan_api` and `liwan_hr` compare the who
 sorted `roles` and `permissions` and `details.branch`, and that the stored row
 survives: the `liwan_core` case also compares the policy version and the audit
 count before and after, and the `liwan_hr` helper re-reads the switch as enabled.
+For the membership route, `liwan_hr/tests/test_membership_self_grant.py` covers
+the refused self-add with no submitted role under an inherited branch and the
+refused self-add with an elevating role into an isolated branch (each refusal
+carries `details.branch`, and the company link, the assignment rows, the audit
+count and both policy versions are unchanged) and the allowed cases: a self-add
+with no submitted role to a delegated and to an isolated branch, a rule for a
+role the caller does not hold at the root, a strict scope that filters the gain,
+another account, the `allowed` policy and a superuser environment. The class lives in the `liwan_hr` package
+because it reads HR roles and the payroll strict scope: an application's refs
+cannot be read from a foundation test, and the `odoo-app-standalone` stage runs
+the `liwan_core` tests with `liwan_api` installed alone, where those refs do not
+exist. `liwan_api/tests/test_company_membership.py` compares the whole
+`details`, `branch` included, for a submitted role refused on the route.
 On the web, `apps/web/app/components/access/branches/__tests__/BranchCards.test.ts`
 mounts the policy, preset and strictness cards: a refused save shows the
 localized text naming the branch in Arabic and in English on all three and never
 the server's message, the nameless text when `details.branch` is absent, and
 another refusal keeps its own message.
 `apps/web/app/utils/__tests__/accessErrors.test.ts` covers the helper's nameless
-text and that `accessSaveError` keeps the status, code and field, and
-`apps/web/app/components/access/__tests__/memberAddForm.test.ts` pins the nameless
-text on the assignment path.
-Operator behaviour and the open membership path are in the
+text and that `accessSaveError` keeps the status, code and field.
+`apps/web/app/components/access/__tests__/memberAddForm.test.ts` mounts the
+member-add form (`apps/web/app/components/access/users/MemberAddForm.vue`) for
+both texts of its self-grant refusal: the localized text naming `details.branch`
+and never the server's message, and the nameless text for a refusal that carries
+no `branch`. Only the self-grant refusal of that route carries `details.branch`;
+its invalid and conflict answers carry none. The form maps the refusal through
+`membershipErrorMessage`. The assignment paths return no `branch`, so their
+surfaces keep the nameless text.
+Operator behaviour and the remaining limits are in the
 [branch access policy design](../superpowers/specs/2026-10-22-branch-access-policy-design.md).
