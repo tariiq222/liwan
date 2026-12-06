@@ -422,3 +422,63 @@ empty-company context with only the attachment target marker suppressed; the ser
 policy root and operation scope stay unchanged. Cold users-target file denial is tested.
 Inverse membership changes also reset cached environment properties, matching native
 `res.users.write(company_ids)` at `/Users/tariq/code/odoo/odoo/addons/base/models/res_users.py:625-632`.
+
+### Branch policy self-grant guard
+
+The branch policy writers apply the tenant's self-grant policy, which the
+assignment paths already applied. `_liwan_assert_branch_policy_self_grant` in
+`liwan_core/models/access_branch.py` runs from `_liwan_write_branch_policy` (the
+policy route and every preset) and from `_liwan_set_branch_strict` when a strict
+scope is removed. Under the policy lock and before any write it compares the
+acting user's effective capability keys in each descendant membership, before
+and after the whole proposed state (mode, every branch rule and the strict
+scopes). A key that would become effective outside the System Administrator and
+Employee baseline raises the existing `self_grant_restricted` error, shared with
+the assignment paths (`_liwan_raise_self_grant` in
+`liwan_core/models/access_service.py`): 403, field `assignments`, `details` with
+sorted `roles` and `permissions` and, from a branch policy refusal, `branch` as
+`{id, name}` of the first refused branch, which the Arabic message also names.
+`roles` lists the role keys among the actor's assignment and inherited grants in
+that branch which grant a refused key, and is empty when none does. The
+assignment paths pass no branch and return no `branch` key. No rule, mode, strict
+row, policy version or audit event is written.
+
+The proposed state is read through a server-only projection frame on the cursor
+(`_liwan_project_branch_policy`) that lends its grants to no live capability or
+scope memo: `_liwan_branch_cache` returns the frame's own memo inside it.
+Inheritance keeps one query path (`_liwan_inherited_grants`) for the live policy
+and the projection, and a branch the request omits keeps its stored rule. When
+the tenant root is not the current company, its row is locked and re-read before
+its policy is used, and a concurrent change answers a concurrency error. No new
+`sudo()`: the policy values keep their documented read. The strictness routes
+keep the owning application's capability, and the raw ORM markers on
+`liwan.access.branch.rule` and `liwan.access.branch.strict` and the membership
+route are unchanged, as is the policy's wire shape apart from the refusal's
+`branch` detail.
+
+Regression evidence: `liwan_core/tests/test_branch_access.py` and
+`liwan_api/tests/test_branch_access.py` cover the refused direct inheritance rule,
+the refused omitted stored rule, a preset refused for every branch when one branch
+self-grants, reopening an isolated branch with a dormant assignment, the kept
+cases (keys already effective, a role not held at the root, a branch without a
+dormant grant, a root membership granting another user a sensitive role) and the
+exemptions (superuser environment, `allowed` policy).
+`liwan_core/tests/test_branch_strict.py`, `liwan_hr/tests/test_branch_strictness.py`
+and `liwan_finance/tests/test_branch_strictness.py` cover removing a strict scope
+(refused when it restores the acting user's inheritance; allowed when the key is
+already effective, the policy is `allowed` or the actor is not a member) and adding
+one. The refusals assert the unchanged mode, rules, policy version and audit
+count, and `details.branch` as the `{id, name}` of the refused branch: read from
+the raised rule in the `liwan_core` files, and on the JSON body in the three API
+files (`liwan_api` and `liwan_hr` compare the whole `details`).
+On the web, `apps/web/app/components/access/branches/__tests__/BranchCards.test.ts`
+mounts the policy, preset and strictness cards: a refused save shows the
+localized text naming the branch in Arabic and in English on all three and never
+the server's message, the nameless text when `details.branch` is absent, and
+another refusal keeps its own message.
+`apps/web/app/utils/__tests__/accessErrors.test.ts` covers the helper's nameless
+text and that `accessSaveError` keeps the status, code and field, and
+`apps/web/app/components/access/__tests__/memberAddForm.test.ts` pins the nameless
+text on the assignment path.
+Operator behaviour and the open membership path are in the
+[branch access policy design](../superpowers/specs/2026-10-22-branch-access-policy-design.md).
