@@ -5,8 +5,10 @@ staging on the Oracle Arm host `liwanos-staging` and production on the Oracle Je
 cancelled the development environment on 2026-11-21 (decision in
 [integration-rules.md](../agents/integration-rules.md#from-task-branch-to-each-environment-owner-decision-2026-11-21)):
 local machines are development and no server follows `main`. This page states what to create and how to see that it works;
-it is not a release or deployment approval. Section A was written for staging and corrected on its first bring-up; section C
-(production) has not been run on a real host. No secret value belongs on this page or in the checklists: record where a
+it is not a release or deployment approval. Section A was written for staging and corrected on its first bring-up. Section C
+(production) records no observed bring-up result and no row-level evidence, while production serves a release according to the
+owner's statement of 2026-12-05 (see the status at the start of section C). No secret value belongs on this page or in the checklists: record
+where a
 value lives, never the value. The Contabo host now holds only Sentry and the Openship panel that manages it, and reaches
 neither Oracle host; see [tooling-server.md](tooling-server.md).
 
@@ -48,8 +50,8 @@ GitHub Actions (publish.yml, release tag only) --POST hook--> Openship job `liwa
 | Prospect host | `app.staging.liwanos.com` | `app.liwan.sa` |
 | Vendor console host (`ADMIN_DOMAIN`) | `admin.staging.liwanos.com` | `admin.liwan.sa` |
 | Payment webhook host (`CONTROL_WEBHOOK_DOMAIN`) | `hooks.staging.liwanos.com`, a suggestion until its DNS exists | `hooks.liwan.sa`, a suggestion until its DNS exists |
-| Edge | Openship edge on the same host (panel `openship.liwanos.com`, Openship 1.0.1, compose mode) | decided at P7 (Openship edge or Caddy on 80/443) |
-| Stack publishes | `127.0.0.1:18080` (HTTP), `127.0.0.1:18443` (published, nothing listens behind it); tenant `db` on `127.0.0.1:15433`, control `db` on `127.0.0.1:15432` | decided at P7 |
+| Edge | Openship edge on the same host (panel `openship.liwanos.com`, Openship 1.0.1, compose mode) | the stack's Caddy on ports 80 and 443, as the shipped template sets it (C2); not observed on the host |
+| Stack publishes | `127.0.0.1:18080` (HTTP), `127.0.0.1:18443` (published, nothing listens behind it); tenant `db` on `127.0.0.1:15433`, control `db` on `127.0.0.1:15432` | `0.0.0.0:80` and `0.0.0.0:443`, tenant `db` on `127.0.0.1:15433`, as the shipped template sets them (`deploy/environments/production.env.example`); not observed on the host |
 | `edge` network | `172.29.50.0/24`, gateway `172.29.50.1` | same subnet (compose pins it) |
 | `LIWAN_TRUSTED_PROXIES` | `172.29.50.1/32` | empty until production sits behind an edge |
 | Hook | job `liwan-staging-release`, called by the release tag run after the arm64 images (repository secrets `LIWAN_STAGING_HOOK_URL`, `LIWAN_STAGING_HOOK_TOKEN`) | none |
@@ -294,13 +296,19 @@ Staging acceptance: the A9 rows with the staging hostnames, and section D. Every
 
 ## C. Production on the Oracle Jeddah host
 
-Scope and approval are in plan part P7: this section is its skeleton, to be completed there. The steps repeat section
-A, written for staging, with these differences.
+Status (2026-12-06): this section is still the skeleton it was written as. It lists differences from section A, no row
+carries an observed result, and the production acceptance rows are not written. Beyond that, one statement exists: the
+owner stated on 2026-12-05 that production serves release `19.0.1.0.16` or newer and that payroll is in live use there
+(relayed to the documentation task; the repository keeps no run record of it), and the release flow record in
+`docs/agents/integration-rules.md` ("From task branch to each environment") says `liwanos-prod` and `liwanos-staging`
+were registered in the Openship panel on 2026-11-21. Which steps below were run on that host, in which order and with
+what results is not recorded here, and nothing else about production readiness was verified on 2026-12-06. Scope and
+approval are in plan part P7. The steps repeat section A, written for staging, with these differences.
 
 | # | Difference | Where |
 | --- | --- | --- |
-| C1 | The host is `liwanos-prod` (Arm, 4 CPU, 24 GB RAM). Oracle port 22 answers the owner's addresses and the staging address. The host is registered as a server in the Openship panel on `liwanos-staging`, reached with an SSH key whose line carries `from="144.24.209.69"`. | Oracle security list; `sudo -H openship --local` on staging |
-| C2 | Hostnames are `liwan.sa`, `*.liwan.sa`, with `app`, `admin` and `portal` (D15). Whether production sits behind an Openship edge or runs Caddy on 80/443 is decided at P7 (D18). With an edge, set `LIWAN_TRUSTED_PROXIES` to its gateway, `LIWAN_AUTO_HTTPS=off`, `http://` in `DOMAIN` and loopback bind, as staging does. Without one, leave `LIWAN_TRUSTED_PROXIES` empty and Caddy terminates TLS. | `deploy/environments/production.env.example` |
+| C1 | The host is `liwanos-prod` (Arm, 4 CPU, 24 GB RAM). Oracle port 22 is meant to answer only the owner's addresses and the staging address (the release flow record in `docs/agents/integration-rules.md`: production is reached by SSH from the staging address); not observed on 2026-12-06. The host is registered as a server in the Openship panel on `liwanos-staging` (registered on 2026-11-21, `docs/agents/integration-rules.md`), reached with an SSH key whose line carries `from="144.24.209.69"`. | Oracle security list; `sudo -H openship --local` on staging |
+| C2 | Hostnames are `liwan.sa`, `*.liwan.sa`, with `app`, `admin` and `portal` (D15). The shipped template decides the edge: the stack's Caddy terminates TLS itself, on ports 80 and 443 of every address of the host, with no proxy in front (`LIWAN_EDGE_BIND=0.0.0.0`, `LIWAN_AUTO_HTTPS=ignore_loaded_certs`, `LIWAN_TRUSTED_PROXIES=` empty). The other form the template's comments keep open is an Openship edge in front: then set `LIWAN_TRUSTED_PROXIES` to its gateway, `LIWAN_AUTO_HTTPS=off`, `http://` in `DOMAIN` and loopback bind, as staging does. Which of the two the production host runs was not verified on 2026-12-06, and this page records no owner decision for it (P7, D18). | `deploy/environments/production.env.example` |
 | C3 | The job is `liwan-production-release` with the command `set -a; . /etc/liwan-release/github-read; set +a; python3 -B /opt/liwan/current/deploy/release/release.py run --environment production --tag <tag>` (an explicit tag; the job never picks the highest tag by itself, owner decision 2026-11-21), and it has no hook. The owner starts it from Openship after the tag exists (D19). | Openship |
 | C4 | The release candidate is the explicit tag `release/19.0.X.Y.Z` given to the job, on GitHub `main`, never the highest tag by itself; the arm64 images are published and staging served and passed this tag. | [release/README.md](../../deploy/release/README.md) |
 | C5 | No production credential in GitHub secrets or on any runner. The read credential is a separate machine-account token for this server, kept only in `/etc/liwan-release/github-read` (root, 0600) on `liwanos-prod`, not copied into the Openship job's secret store (check as in A5.1). | GitHub, Openship |
@@ -310,7 +318,8 @@ Section D applies to production with the hostnames of the fixed values table.
 
 Production acceptance (P7): a tagged release reaches production from the release document staging served; a forced failed
 health check rolls back by itself; port 22 refuses any other address; no production credential exists on a runner or
-in GitHub secrets. Use the same row format as section A for each.
+in GitHub secrets. Use the same row format as section A for each. None of these rows exists as of 2026-12-06: none has
+been written or observed, although production serves a release (the status at the start of this section).
 
 ## D. Control plane hosts on staging and production
 

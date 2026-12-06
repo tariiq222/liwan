@@ -605,7 +605,10 @@ smallest correct close is built here from public ORM reads, with no new `sudo()`
   closed year still reports its real result (the Zakat base is the same as before the close). The balance sheet
   keeps them: the result sits in the `equity_unaffected` account and the current-year earnings are zero, never
   counted twice.
-- Schema: version 1.1.0 adds the stored field; `migrations/19.0.1.1.0/README.md` records that no data moves.
+- Schema: version 1.1.0 adds the stored field. No data moves: the stored integer reads 0 where it is not set, and no
+  year-end closing entry existed before it (the close route ships with this version). No migration directory exists under
+  `liwan_finance` for `19.0.1.1.0`: it was removed with the other early migration directories on 2026-10-30, so the reason is
+  recorded here instead.
 
 ## VAT report scope
 
