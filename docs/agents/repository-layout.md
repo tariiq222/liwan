@@ -162,7 +162,10 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
   listed read-only. It writes order lines through one documented elevated helper
   (`tools/arch_documented_sudo.json`), because a branch session cannot write the root company's taxes. Pages are
   under `/sales` in `apps/web`, its settings at `/settings/apps/sales`; its AI agent and tool are registered
-  inside `liwan_sales` itself. It also owns whether a staff quotation asks to be paid before it becomes an order: the
+  inside `liwan_sales` itself. It also owns the billing plan `liwan.sales.billing` of a confirmed staff order (the
+  invoiceable quantity, the room for a down payment and the open receivables, read under the order's row lock), which serves
+  the finance bridge's invoice route and stock's gateway settlement hook `payment.transaction._invoice_sale_orders`. It also
+  owns whether a staff quotation asks to be paid before it becomes an order: the
   tenant's default (`payment_to_confirm`, `prepayment_percent` on `liwan.sales.settings`), the per-quotation choice kept
   in stock's `require_payment` and `prepayment_percent`, the `payment` of the staff and public wire shapes, the pay note
   of the e-mail, and the confirmation of the order by the payment through the Sales path; it reuses the pay page and the
@@ -304,11 +307,14 @@ application declares its AI agent and tools in its own addon (see `liwan_ai` bel
   `crm_win_by_order` while an order wins).
 - `odoo-addons/liwan_sales_finance` (bridge, rank 5, `auto_install` on `liwan_sales` and `liwan_finance`) owns the route that
   makes a draft customer invoice or a down payment from a confirmed staff order (`POST /api/v1/sales/orders/<id>/invoices`,
-  stock `sale.advance.payment.inv`, nothing posted), the `invoicing` block of the staff order shape (status, invoiced, drafted,
-  credited, to-invoice and paid amounts, the invoices; null without `finance.invoices.read`), the `source_order` of the finance
-  invoice detail (through the `account.move._liwan_detail_extras` hook of finance), the rule that an order with a posted invoice
-  is not cancelled and its two settings `invoice_down_payment` and `invoice_actor` on `liwan.sales.settings`. It defines no model; one documented
-  `sudo()` runs stock's wizard.
+  the Sales billing plan `liwan.sales.billing` and stock `sale.advance.payment.inv` behind it, nothing posted), the
+  `invoicing` block of the staff order shape (status, invoiced, drafted, credited, to-invoice and paid amounts, the invoices;
+  null without `finance.invoices.read`), the `source_order` of the finance invoice detail (through the
+  `account.move._liwan_detail_extras` hook of finance), the rule that an order with a posted invoice is not cancelled, the
+  check that a final invoice does not deduct a down payment the order no longer holds (when the draft is made and again at
+  posting, through stock's `account.move.action_post`) and its two settings `invoice_down_payment` and `invoice_actor` on
+  `liwan.sales.settings`. It defines no model and elevates nothing: the invoice and the order's invoicing facts belong to the
+  Sales plan, which holds the one documented `sudo()`.
 - `odoo-addons/liwan_payments_customers` (bridge, rank 5, `auto_install` on the shared services `liwan_payments` and
   `liwan_customers`, which are both rank 3 and may not depend on each other) owns what online payments hold about a
   customer in the privacy export and erase: online orders and their lines (kept), payment transactions (the payer's
