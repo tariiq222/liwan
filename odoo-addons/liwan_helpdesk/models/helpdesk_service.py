@@ -105,11 +105,17 @@ class LiwanHelpdeskService(models.AbstractModel):
         return ticket
 
     @api.model
-    def _liwan_reference(self, model, record_id, label):
-        """A tenant reference row (team, category, type, channel, tag), visible in the working company."""
+    def _liwan_reference(self, model, record_id, label, company=None):
+        """A tenant reference row (team, category, type, channel, tag) visible in ``company``.
+
+        ``company`` is the company that owns the subject: the session company for a new ticket, and the ticket's own
+        company for every action on an existing one, so a supervisor working in a parent company cannot move a branch
+        ticket onto a parent team.
+        """
+        company = company or self.env.company
         record = self.env[model].search([
             ('id', '=', record_id),
-            '|', ('company_id', '=', False), ('company_id', '=', self.env.company.id),
+            '|', ('company_id', '=', False), ('company_id', '=', company.id),
         ], limit=1)
         if not record:
             raise invalid(self.env._('%s does not exist') % label, field='%s_id' % label)
@@ -138,9 +144,10 @@ class LiwanHelpdeskService(models.AbstractModel):
     def _liwan_default_stage(self, team, company, *, closed=False):
         """The first open (or closed) stage a ticket of ``team`` lands on.
 
-        A ticket with a team takes the team's applicable stages. A teamless one takes the stages of ``company``, the
-        company that owns it - never the session company, which is a parent company while its supervisor acts on a
-        branch ticket. Only a new ticket, whose company is the session company, hands that company in.
+        A ticket with a team takes the team's applicable stages, and a teamless one takes the stages of ``company``. In
+        both cases only ``company`` counts - the company that owns the ticket, never the session company, which is a
+        parent company while its supervisor acts on a branch ticket. Only a new ticket, whose company is the session
+        company, hands that company in.
 
         Ordered explicitly: the engine returns its applicable stages in its own order, which is not the sequence the
         tenant arranged, so an unsorted pick would close a ticket in the engine's "Cancelled" instead of the tenant's
@@ -148,6 +155,9 @@ class LiwanHelpdeskService(models.AbstractModel):
         """
         stages = team._get_applicable_stages() if team else self.env['helpdesk.ticket.stage'].search(
             [('company_id', 'in', [False, company.id])])
+        # A team is resolved in the ticket's company, so its own set can only add that company's stages to the shared
+        # engine ones: a team of another company never yields its stage here.
+        stages = stages.filtered(lambda item: not item.company_id or item.company_id == company)
         # A stage of the company itself wins the tie against a shared engine stage of the same sequence: the tenant's
         # own set is what its screens offer, and the engine's shared rows are the ones its hook parks on the team.
         stage = stages.sorted(lambda item: (
@@ -155,7 +165,7 @@ class LiwanHelpdeskService(models.AbstractModel):
         )).filtered(lambda item: item.closed == closed)[:1]
         if not stage:
             raise invalid(
-                'the team has no %s stage' % ('closed' if closed else 'open'),
+                'the %s has no %s stage' % ('team' if team else 'company', 'closed' if closed else 'open'),
                 field='stage_id',
             )
         return stage
@@ -273,7 +283,7 @@ class LiwanHelpdeskService(models.AbstractModel):
             # The edit form always names the team, so only a real move needs the assign capability.
             if name == 'team_id' and ASSIGN not in keys and (values[name] or False) != (ticket.team_id.id or False):
                 raise forbidden(self.env._('moving the ticket to another team needs the assign capability'))
-            changes[name] = self._liwan_reference(model, values[name], field).id if values[name] else False
+            changes[name] = self._liwan_reference(model, values[name], field, company).id if values[name] else False
         if 'tag_ids' in values:
             tags = self.env['helpdesk.ticket.tag'].browse(values['tag_ids']).exists()
             if len(tags) != len(values['tag_ids']):

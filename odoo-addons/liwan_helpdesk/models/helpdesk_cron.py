@@ -67,12 +67,11 @@ class LiwanHelpdeskCron(models.AbstractModel):
         for ticket in tickets:
             try:
                 with self.env.cr.savepoint():
-                    closed = self._liwan_close_ticket(ticket)
+                    self._liwan_close_ticket(ticket)
             except EXPECTED_FAILURES as error:
                 _logger.warning('ticket %s not auto-closed: %s', ticket.id, error)
                 continue
-            if closed:
-                closed_total += 1
+            closed_total += 1
         return closed_total
 
     @api.model
@@ -93,4 +92,3 @@ class LiwanHelpdeskCron(models.AbstractModel):
                     key='%s:%s:%s' % (AUTO_CLOSED_KIND, ticket.id, user.partner_id.id),
                     values={'subject': ticket.display_name},
                 )
-        return True

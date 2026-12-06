@@ -168,9 +168,10 @@ class LiwanHelpdeskPortal(models.AbstractModel):
     def _liwan_stage(self, ticket, *, closed=False):
         """The stage ``ticket`` moves to, read in the ticket's own elevated environment.
 
-        The page has no session company: the token is the whole authorization, and the public user holds no ACL on a
-        stage, so the stage is read through the environment the ticket itself was read in. A teamless ticket takes the
-        stage of the company that owns it, exactly as the agents' action path decides it.
+        ``_liwan_ticket`` already read the ticket in its own company, and the token is the whole authorization, so the
+        stage is read through that same environment: the public user holds no ACL on a stage. The engine's inline lookup
+        had no fallback for a teamless ticket - an empty team offers only the stages no team holds - so this one takes the
+        stage of the company that owns the ticket, exactly as the agents' action path decides it.
         """
         service = ticket.env['liwan.helpdesk.service']
         return service._liwan_default_stage(ticket.team_id, ticket.company_id, closed=closed)

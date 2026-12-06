@@ -126,10 +126,12 @@ move outside the policy answers 403; a hidden, foreign or missing record answers
 ticket refuses close and a not closed one refuses reopen with 409 `conflict`.
 
 The `{action}` route also gates every action on `helpdesk.tickets.read` or `helpdesk.requests.read` before it
-picks the capability of the action itself. `POST .../merge` moves the sources' binary attachments to the target,
-unions the tags, closes each source as a duplicate (`duplicate_id`, closed stage) and leaves a note on both the
-sources and the target. `POST .../stage` refuses a stage of another company or of another team (422 on
-`stage_id`).
+picks the capability of the action itself. That capability is read in the ticket's own company, never the
+working company: a supervisor acting from a parent company needs it in the branch that owns the ticket, and a
+ticket inside the caller's visibility without it answers 403 `forbidden`. `POST .../merge` moves the sources'
+binary attachments to the target, unions the tags, closes each source as a duplicate (`duplicate_id`, closed
+stage) and leaves a note on both the sources and the target. `POST .../stage` refuses a stage of another company
+or of another team (422 on `stage_id`).
 
 `GET /tickets` filters on `state` (`open` by default, `closed` or `all`), `team`, `stage`, `category`, `type`,
 `channel`, `tag`, `priority` (a name), `assignee` (`me`, `none` or a user id), `sla=overdue` and `q` (the number,
@@ -218,7 +220,9 @@ ticket's own token, never a session.
   name and whether it has a logo, the public comments (internal notes are filtered out; the page lists no files) and the three
   `actions` (`reply`, `close`). A reply is plain text escaped to HTML and limited to 5000 characters;
   a closed ticket refuses one with 422. A reply on an unattended stage (the engine's "waiting for the customer"
-  flag) moves the ticket back to the team's first open stage. Closing writes the team's first closed stage.
+  flag) moves the ticket back to its first open stage, and closing writes its first closed stage. Both belong to
+  the ticket's own company: a ticket with a team takes the team's applicable stages, and a teamless one takes the
+  stages of its company, never those of the session company.
 
 The web page is `/support/<id>` in `apps/web`, which reads and writes the same routes.
 
@@ -230,7 +234,8 @@ carry `helpdesk.auto_close`, read in that company. Otherwise the batch is every 
 ticket of that company whose `liwan_last_activity_at` — the application's own stamp, written on create,
 edit, assign, stage move, close, reopen and comment, not the row's `write_date` that the engine's bookkeeping
 also moves — is older than the cutoff, restricted to `auto_close_stage_ids` when that list is not empty. Each
-ticket moves to its team's first closed stage; a team without one is skipped. The assignee and the requester
+ticket moves to the first closed stage of its own team or, with no team, of its own company; a ticket whose team
+or company has no closed stage is refused per ticket and logged. The assignee and the requester
 each get one `helpdesk.auto_closed` bell row. Each ticket closes in its own savepoint: one that refuses (a
 `UserError`, a missing record or a database error, raised by the stage write, the bell or the flush that
 releases the savepoint) is rolled back alone with its bell rows, logged as a warning and left open, and the rest

@@ -512,8 +512,8 @@ class BranchTicketScopeTest(LiwanApiCase):
 
     The fixture is a fresh company and one branch of it: creating a company schedules the load of its
     parent's chart template, so a branch of the tenant's charted root fails the class setup. The fresh
-    parent carries no chart, and the branch therefore loads none either. Every user is homed in the parent,
-    which is the session company of the cases that work there; the branch is reached by switching.
+    parent carries no chart, and the branch therefore loads none either. The session users are homed in the
+    parent, which is the session company of the cases that work there; the branch is reached by switching.
     """
 
     @classmethod
@@ -528,15 +528,26 @@ class BranchTicketScopeTest(LiwanApiCase):
         cls.open_stage = stages.filtered(lambda stage: not stage.closed)[:1]
         cls.closed_stage = stages.filtered(lambda stage: stage.closed)[:1]
         assert cls.open_stage and cls.closed_stage, 'the branch team needs an open and a closed stage'
+        # A second branch with a waiting stage and no closed one, and no team of its own.
+        cls.open_only = cls.env['res.company'].create(
+            company_values(cls.env, 'Scope waiting company', parent_id=cls.root.id))
+        cls.waiting_stage = cls.env['helpdesk.ticket.stage'].create({
+            'name': 'Waiting on customer', 'sequence': 1, 'closed': False, 'unattended': True,
+            'company_id': cls.open_only.id,
+        })
         agent = 'liwan_helpdesk.role_helpdesk_agent'
         supervisor = 'liwan_helpdesk.role_helpdesk_supervisor'
         both = [cls.root, cls.branch]
         # Supervises the parent company and only answers in the branch: the shape the fix refuses.
         cls.parent_supervisor = cls._member(
             'scope_parent_supervisor', cls.root, both, {cls.root: supervisor, cls.branch: agent})
-        cls.supervisor = cls._member('scope_branch_supervisor', cls.root, both, {cls.branch: supervisor})
+        cls.supervisor = cls._member(
+            'scope_branch_supervisor', cls.root, [cls.root, cls.branch, cls.open_only],
+            {cls.branch: supervisor, cls.open_only: supervisor})
         cls.agent = cls._member('scope_branch_agent', cls.root, both, {cls.branch: agent})
         cls.agent2 = cls._member('scope_branch_agent2', cls.root, both, {cls.branch: agent})
+        # A branch employee with no membership of the parent: the assignee check of the recorded gap.
+        cls.colleague = cls._member('scope_branch_colleague', cls.branch, [cls.branch], {cls.branch: agent})
         # Supervises the parent and is no member of the branch, so its tickets stay out of reach.
         cls.root_supervisor = cls._member(
             'scope_root_supervisor', cls.root, [cls.root], {cls.root: supervisor})
@@ -579,6 +590,14 @@ class BranchTicketScopeTest(LiwanApiCase):
             'company_id': self.branch.id, 'team_id': self.team.id,
             'stage_id': self.open_stage.id, 'user_id': self.agent.id,
             **values,
+        })
+
+    def _waiting_ticket(self):
+        """A teamless ticket of the company whose only stage it waits in."""
+        return self.env['helpdesk.ticket'].with_company(self.open_only).create({
+            'name': 'Waiting printer', 'description': '<p>It does not print.</p>',
+            'company_id': self.open_only.id, 'team_id': False,
+            'stage_id': self.waiting_stage.id, 'user_id': False,
         })
 
     def _stored(self, ticket_id):
@@ -693,10 +712,65 @@ class BranchTicketScopeTest(LiwanApiCase):
     def test_the_auto_close_cron_closes_a_teamless_branch_ticket_in_the_branch_company(self):
         """The run elevates, so only the ticket's own company may name the closed stage it lands on."""
         ticket = self._branch_ticket(team_id=False, user_id=False)
-        self.assertTrue(self.env['liwan.helpdesk.cron']._liwan_close_ticket(ticket))
+        self.env['liwan.helpdesk.cron']._liwan_close_ticket(ticket)
         stored = self._stored(ticket.id)
         self.assertTrue(stored.stage_id.closed)
         self.assertEqual(stored.stage_id.company_id, self.branch)
+
+    def test_a_company_without_the_stage_a_transition_needs_refuses_the_close_and_the_reopen(self):
+        """A transition lands on the stage of the ticket's own company, which may have none of the kind it needs.
+
+        The company owns one waiting stage and no closed one, so the close has nothing to land on; once that stage is
+        the closed one the reopen has no open stage. Both answers are the 422 that names the stage, and the stage the
+        ticket holds stays as it was.
+        """
+        ticket = self._waiting_ticket()
+        self.sign_in(self.supervisor, self.open_only)
+        closed = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/close', json={})
+        self.assertEqual((closed.status_code, closed.json()['code']), (422, 'invalid'))
+        self.assertEqual(closed.json()['field'], 'stage_id')
+        self.assertEqual(self._stored(ticket.id).stage_id, self.waiting_stage)
+        # The tenant closes its only stage, so the ticket is closed with no open stage left to reopen into.
+        self.waiting_stage.closed = True
+        reopened = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/reopen', json={})
+        self.assertEqual((reopened.status_code, reopened.json()['code']), (422, 'invalid'))
+        self.assertEqual(reopened.json()['field'], 'stage_id')
+        self.assertEqual(self._stored(ticket.id).stage_id, self.waiting_stage)
+
+    def test_the_customer_reply_is_recorded_when_the_company_has_no_open_stage(self):
+        """The page keeps the ticket where it waits and still records the answer when no open stage is left.
+
+        The company's waiting stage is the only one it has and the desk archived it, so the page's reopen lookup finds
+        no open stage: the page suppresses that refusal and the answer lands on the ticket, stage unchanged.
+        """
+        profile = self.env.ref('liwan_platform.tenant_profile')
+        set_feature(self, 'helpdesk.portal', True)
+        self.addCleanup(set_feature, self, 'helpdesk.portal', False)
+        self.addCleanup(profile.write, {'root_company_id': profile.root_company_id.id})
+        profile.root_company_id = self.root
+        ticket = self._waiting_ticket()
+        self.waiting_stage.active = False
+        portal = self.env['liwan.helpdesk.portal']
+        page = portal._liwan_reply(ticket.id, portal._liwan_issue_token(ticket), 'Any news?')
+        self.assertEqual([message['body'] for message in page['messages']], ['<p>Any news?</p>'])
+        self.assertEqual(self._stored(ticket.id).stage_id, self.waiting_stage)
+
+    def test_a_recorded_gap_the_assignee_is_checked_against_the_session_company(self):
+        """Recorded gap, not a fix: ``_liwan_assignee`` still compares the assignee with the session company.
+
+        The actor holds the assign capability in the branch and works from the parent it is homed in, so the action
+        passes its own gate; the assignee must then belong to the company the request works in, so the branch employee
+        with no parent membership is refused. That is the session-company comparison the fix has not touched; the case
+        pins today's answer as it is.
+        """
+        ticket = self._branch_ticket()
+        self.sign_in(self.supervisor, self.root)
+        response = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/assign',
+                            json={'assignee_id': self.colleague.id})
+        self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'))
+        self.assertEqual(response.json()['field'], 'assignee_id')
+        self.assertEqual(response.json()['message'], 'the assignee is not an internal user of the company')
+        self.assertEqual(self._stored(ticket.id).user_id, self.agent)
 
     def test_a_branch_agent_keeps_its_ordinary_writes(self):
         """Answering stays a write of the branch: the agent changes its own visible ticket as today."""
