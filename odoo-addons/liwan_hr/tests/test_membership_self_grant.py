@@ -133,8 +133,9 @@ class TestMembershipSelfGrant(MembershipCase):
         self.env['liwan.access.assignment'].create({
             'user_id': self.root_admin.id, 'company_id': self.root_company.id, 'role_id': self.payroll_role.id,
         })
-        setup = self.configure(role=self.payroll_role)
-        setup._liwan_set_branch_strict('payroll', True)
+        self.configure(role=self.payroll_role)
+        # The payroll switch belongs to a holder of its own configuring capability in the policy company.
+        self.env['liwan.access.service'].with_user(self.root_admin)._liwan_set_branch_strict('payroll', True)
         before = self.membership_audits(self.root_admin)
         self.assert_added(self.root_admin, before, self.post(self.root_admin))
         actor = self.env['liwan.access.service'].with_user(self.root_admin)
