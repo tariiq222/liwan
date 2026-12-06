@@ -12,6 +12,8 @@ from odoo.addons.liwan_api.controllers.common import (
 )
 from odoo.addons.liwan_finance.serializers.setup import dump_setup
 
+SETUP_READ = 'finance.setup.read'
+SETUP_MANAGE = 'finance.setup.manage'
 # The soft locks move both ways. The hard lock date is irreversible in stock Odoo, so only its own route writes it.
 LOCK_DATE_FIELDS = ('fiscalyear_lock_date', 'tax_lock_date', 'sale_lock_date', 'purchase_lock_date')
 FISCAL_DAYS = range(1, 32)
@@ -130,24 +132,35 @@ def parse_hard_lock_vals(payload, company):
     return vals
 
 
+def _require_setup_capability(capability):
+    """Refuse unless ``capability`` is held in the current company itself; return that company.
+
+    The route gate also admits a grant held in a descendant branch, but every setup route reads or writes
+    one company's fiscal settings, so the grant must be held in that same company."""
+    company = request.env.company
+    if not request.env['liwan.access.service']._liwan_has_capability(request.env.user, capability, company=company):
+        raise ApiError(403, 'forbidden', f'{capability} is required in the company it acts on')
+    return company
+
+
 class FinanceSetupController(http.Controller):
 
     @http.route('/api/v1/finance/setup', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
     @requires_feature('finance.enabled', operation='read')
     def get_setup(self, **_):
-        require_capability('finance.setup.read')
-        return dump_setup(request.env.company)
+        require_capability(SETUP_READ)
+        return dump_setup(_require_setup_capability(SETUP_READ))
 
     @http.route('/api/v1/finance/setup/fiscal', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     def patch_fiscal(self, **payload):
-        require_capability('finance.setup.manage')
-        # Read the identity once: the precondition, the parsed payload and the write that follows all
-        # act on this same company, so a company switch cannot move the target after the check.
-        user, company = request.env.user, request.env.company
-        require_expected_context(user, company)
+        require_capability(SETUP_MANAGE)
+        # Read the identity once: the company capability, the precondition, the parsed payload and the
+        # write that follows all act on this same company, so a company switch cannot move the target.
+        company = _require_setup_capability(SETUP_MANAGE)
+        require_expected_context(request.env.user, company)
         request.env['liwan.finance.setup']._liwan_write_company(company, parse_fiscal_vals(payload, company))
         return dump_setup(company)
 
@@ -155,9 +168,9 @@ class FinanceSetupController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     def lock_fiscal(self, **payload):
-        require_capability('finance.setup.manage')
-        user, company = request.env.user, request.env.company
-        require_expected_context(user, company)
+        require_capability(SETUP_MANAGE)
+        company = _require_setup_capability(SETUP_MANAGE)
+        require_expected_context(request.env.user, company)
         vals = parse_hard_lock_vals(payload, company)
         if vals:
             request.env['liwan.finance.setup']._liwan_write_company(company, vals)
