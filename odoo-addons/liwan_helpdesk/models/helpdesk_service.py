@@ -135,15 +135,19 @@ class LiwanHelpdeskService(models.AbstractModel):
         return stage
 
     @api.model
-    def _liwan_default_stage(self, team, *, closed=False):
+    def _liwan_default_stage(self, team, company, *, closed=False):
         """The first open (or closed) stage a ticket of ``team`` lands on.
+
+        A ticket with a team takes the team's applicable stages. A teamless one takes the stages of ``company``, the
+        company that owns it - never the session company, which is a parent company while its supervisor acts on a
+        branch ticket. Only a new ticket, whose company is the session company, hands that company in.
 
         Ordered explicitly: the engine returns its applicable stages in its own order, which is not the sequence the
         tenant arranged, so an unsorted pick would close a ticket in the engine's "Cancelled" instead of the tenant's
         own closed stage.
         """
         stages = team._get_applicable_stages() if team else self.env['helpdesk.ticket.stage'].search(
-            [('company_id', 'in', [False, self.env.company.id])])
+            [('company_id', 'in', [False, company.id])])
         # A stage of the company itself wins the tie against a shared engine stage of the same sequence: the tenant's
         # own set is what its screens offer, and the engine's shared rows are the ones its hook parks on the team.
         stage = stages.sorted(lambda item: (
@@ -197,7 +201,7 @@ class LiwanHelpdeskService(models.AbstractModel):
             'description': plaintext2html(description.strip()),
             'company_id': company.id,
             'team_id': team.id,
-            'stage_id': self._liwan_default_stage(team).id,
+            'stage_id': self._liwan_default_stage(team, company).id,
             'priority': values.get('priority') or settings.default_priority,
             'channel_id': self._liwan_reference('helpdesk.ticket.channel', values['channel_id'],
                                                 'channel').id if values.get('channel_id') else False,
@@ -331,7 +335,7 @@ class LiwanHelpdeskService(models.AbstractModel):
         self._liwan_require(CLOSE, company=ticket.company_id)
         if ticket.stage_id.closed:
             raise LiwanAccessRule(CONFLICT, 'the ticket is already closed', status=409)
-        ticket.write({'stage_id': self._liwan_default_stage(ticket.team_id, closed=True).id,
+        ticket.write({'stage_id': self._liwan_default_stage(ticket.team_id, ticket.company_id, closed=True).id,
                       'liwan_last_activity_at': fields.Datetime.now()})
         return ticket
 
@@ -350,7 +354,7 @@ class LiwanHelpdeskService(models.AbstractModel):
         if not ticket.stage_id.closed:
             raise LiwanAccessRule(CONFLICT, 'the ticket is not closed', status=409)
         self._liwan_check_reopen(ticket)
-        ticket.write({'stage_id': self._liwan_default_stage(ticket.team_id).id,
+        ticket.write({'stage_id': self._liwan_default_stage(ticket.team_id, ticket.company_id).id,
                       'liwan_last_activity_at': fields.Datetime.now()})
         return ticket
 
@@ -374,7 +378,7 @@ class LiwanHelpdeskService(models.AbstractModel):
         attachments = self.env['ir.attachment'].search([
             ('res_model', '=', 'helpdesk.ticket'), ('res_id', 'in', sources.ids), ('type', '=', 'binary'),
         ])
-        closed_stage = self._liwan_default_stage(target.team_id, closed=True)
+        closed_stage = self._liwan_default_stage(target.team_id, target.company_id, closed=True)
         for source in sources:
             source_attachments = attachments.filtered(lambda item: item.res_id == source.id)
             source_attachments.write({'res_id': target.id})

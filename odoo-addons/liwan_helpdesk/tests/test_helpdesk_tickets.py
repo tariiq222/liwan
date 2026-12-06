@@ -650,6 +650,27 @@ class BranchTicketScopeTest(LiwanApiCase):
         self.assertEqual(reopened.status_code, 200, reopened.text)
         self.assertFalse(reopened.json()['stage']['closed'])
 
+    def test_a_teamless_branch_ticket_closes_and_reopens_in_the_branch_company(self):
+        """A teamless ticket has no team to take its stages from, so its own company owns them.
+
+        The parent company has a desk with a closed stage of its own, so a fallback to the session company would
+        write that parent stage into a branch ticket: the transition is allowed, the stage it lands on is not.
+        """
+        seed_team(self.env, self.root, 'Scope root support')
+        branch_stages = self.env['helpdesk.ticket.stage'].search([('company_id', '=', self.branch.id)])
+        self.assertTrue(branch_stages.filtered(lambda stage: stage.closed), 'the branch needs a closed stage')
+        # No user either: the engine derives a team from the assignee's own teams.
+        ticket = self._branch_ticket(team_id=False, user_id=False)
+        self.assertFalse(ticket.team_id, 'the case needs a teamless ticket')
+        self.sign_in(self.supervisor, self.root)
+        for action, closed in (('close', True), ('reopen', False)):
+            response = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/{action}', json={})
+            self.assertEqual(response.status_code, 200, '%s: %s' % (action, response.text))
+            stored = self._stored(ticket.id)
+            self.assertIn(stored.stage_id, branch_stages, action)
+            self.assertEqual(stored.stage_id.company_id, self.branch, action)
+            self.assertEqual(stored.stage_id.closed, closed, action)
+
     def test_a_branch_agent_keeps_its_ordinary_writes(self):
         """Answering stays a write of the branch: the agent changes its own visible ticket as today."""
         ticket = self._branch_ticket()
