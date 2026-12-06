@@ -7,9 +7,13 @@ import re
 
 from psycopg2 import IntegrityError
 
+from odoo.exceptions import AccessError, MissingError
 from odoo.http import request
 
-from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_api.controllers.common import (
+    ApiError,
+    temporary_capability_scope,
+)
 
 HEADER = 'Idempotency-Key'
 KEY = re.compile(r'[A-Za-z0-9_.:-]{8,128}', re.ASCII)
@@ -20,27 +24,88 @@ def _request_hash():
     return hashlib.sha256(body.encode()).hexdigest()
 
 
-def _answer(status, text):
-    body = json.loads(text) if text else ''
-    return body if status == 200 else request.make_json_response(body, status=status)
+def delivery_forbidden():
+    return ApiError(403, 'forbidden', request.env._('You do not have permission to do this'))
 
 
-def idempotent(func):
+def require_delivery_capability(companies, capability):
+    service = request.env['liwan.access.service']
+    if not companies or any(
+        not service._liwan_has_capability(request.env.user, capability, company=company) for company in companies
+    ):
+        raise delivery_forbidden()
+
+
+def find_invoice_write_source(find, capability):
+    """Keep the normal write lookup; distinguish readable sources lacking the action's grant."""
+    try:
+        invoices = find()
+    except (ApiError, MissingError) as unavailable:
+        # Classify the refusal with the ordinary invoice read scope. Restore the write scope before any mutation.
+        with temporary_capability_scope('finance.invoices.read', match='all'):
+            try:
+                invoices = find()
+            except (ApiError, MissingError):
+                # An unavailable source keeps the route's original input error.
+                raise unavailable from None
+            require_delivery_capability(invoices.company_id, capability)
+        raise
+    require_delivery_capability(invoices.company_id, capability)
+    return invoices
+
+
+def delivery_id(payload):
+    record_id = payload.get('id') if isinstance(payload, dict) else None
+    if type(record_id) is not int or record_id <= 0:
+        raise delivery_forbidden()
+    return record_id
+
+
+def created_response(serializer, record):
+    try:
+        body = serializer(record)
+    except (AccessError, MissingError):
+        raise delivery_forbidden() from None
+    return request.make_json_response(body, status=201)
+
+
+def _response_text(result):
+    return result.get_data(as_text=True) if hasattr(result, 'get_data') else json.dumps(result)
+
+
+def _checked_body(text, guard, args, kwargs):
+    try:
+        body = json.loads(text) if text else ''
+        if guard is not None:
+            guard(body, *args, **kwargs)
+    except (AccessError, ApiError, MissingError, ValueError):
+        if guard is not None:
+            raise delivery_forbidden() from None
+        raise
+    return body
+
+
+def idempotent(func=None, *, guard=None):
     """Replay the stored answer of a request that repeats an ``Idempotency-Key``.
 
-    The route declares its own capability gate outside this decorator, so the capability is checked
-    before any stored answer is returned and a caller who lost it cannot read back what an earlier
-    request created. Without the header the route runs as usual. The key is claimed before the route
-    runs and the answer is stored after it, in the route's own transaction: a refused or failed
-    request leaves no key, so it can be sent again corrected. The same key with another route, user
-    or body is 422 ``idempotency_key_reused``; two requests with one key racing each other are 409
-    ``duplicate_request`` for the loser.
+    The route declares its capability gate outside this decorator. Branch writes also declare a
+    read-only guard for their result and source records on first delivery and matched replay.
+    The key is claimed before the route runs and the answer is stored after it, in the route's own
+    transaction: a refused or failed request leaves no key, so it can be sent again corrected. The
+    same key with another route, user or body is 422 ``idempotency_key_reused``; two requests with
+    one key racing each other are 409 ``duplicate_request`` for the loser.
     """
+    if func is None:
+        return functools.partial(idempotent, guard=guard)
+
     @functools.wraps(func)
-    def wrapper(*args, **kwargs):
+    def wrapper(controller, /, *args, **kwargs):
         key = request.httprequest.headers.get(HEADER)
         if key is None:
-            return func(*args, **kwargs)
+            result = func(controller, *args, **kwargs)
+            if guard is not None:
+                _checked_body(_response_text(result), guard, args, kwargs)
+            return result
         if not KEY.fullmatch(key):
             raise ApiError(422, 'invalid', f'{HEADER} must be 8 to 128 letters, digits or _ . : -', field=HEADER)
         Store = request.env['liwan.finance.idempotency']
@@ -53,7 +118,9 @@ def idempotent(func):
             )
             if not same:
                 raise ApiError(422, 'idempotency_key_reused', f'this {HEADER} was used for another request')
-            return _answer(stored.status, stored.body)
+            status = stored.status
+            body = _checked_body(stored.body, guard, args, kwargs)
+            return body if status == 200 else request.make_json_response(body, status=status)
         try:
             with request.env.cr.savepoint():
                 claim = Store.create({
@@ -62,8 +129,11 @@ def idempotent(func):
                 })
         except IntegrityError:
             raise ApiError(409, 'duplicate_request', 'a request with this key is being processed') from None
-        result = func(*args, **kwargs)
+        result = func(controller, *args, **kwargs)
         status = getattr(result, 'status_code', 200)
-        claim.write({'status': status, 'body': result.get_data(as_text=True) if hasattr(result, 'get_data') else json.dumps(result)})
+        text = _response_text(result)
+        if guard is not None:
+            _checked_body(text, guard, args, kwargs)
+        claim.write({'status': status, 'body': text})
         return result
     return wrapper

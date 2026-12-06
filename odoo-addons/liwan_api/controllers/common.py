@@ -3,6 +3,7 @@ import functools
 import logging
 import math
 import re
+from contextlib import contextmanager
 from types import MappingProxyType
 
 from psycopg2 import IntegrityError
@@ -285,6 +286,37 @@ def requires_capability(*keys, match='all'):
     return decorator
 
 
+def _read_capability_scope_gate(keys, match):
+    """Return the contextual read gate for ``keys``; refuse an unknown key or a match other than all/any.
+
+    The kind is fixed here, so a caller declares a read scope and cannot hand in a wider pin.
+    """
+    if not keys or not all(isinstance(key, str) and key for key in keys) or match not in ('all', 'any'):
+        msg = 'read capability scope requires capability keys with all/any match'
+        raise ValueError(msg)
+    catalog = request.env['liwan.access.service']._liwan_capability_map()
+    if any(key not in catalog for key in keys):
+        msg = 'read capability scope requires known capability keys'
+        raise ValueError(msg)
+    return (tuple(keys), match, 'contextual_read')
+
+
+@contextmanager
+def temporary_capability_scope(*keys, match='all'):
+    """Replace the request's pinned gates with one declared read scope for a block, then restore its exact context.
+
+    Scopes are server-declared gates, never client input, and the block's scope is exactly this read
+    gate. This does not replace route or record authorization.
+    """
+    gate = _read_capability_scope_gate(keys, match)
+    context = request.env.context
+    try:
+        _pin_current_company((gate,))
+        yield
+    finally:
+        request.update_env(context=context)
+
+
 def declare_read_capability_scope(*keys, match='all'):
     """Scope a known contextual GET reader without replacing its record authorization.
 
@@ -292,16 +324,11 @@ def declare_read_capability_scope(*keys, match='all'):
     operation's capabilities. Earlier gates still intersect. The native fence permits branch
     reads only under this marker, even if another role would supply a native write ACL.
     """
-    if (not keys or not all(isinstance(key, str) and key for key in keys)
-            or match not in ('all', 'any') or request.httprequest.method != 'GET'):
-        msg = 'read capability scope requires a GET and capability keys with all/any match'
+    if request.httprequest.method != 'GET':
+        msg = 'read capability scope requires a GET'
         raise ValueError(msg)
-    catalog = request.env['liwan.access.service']._liwan_capability_map()
-    if any(key not in catalog for key in keys):
-        msg = 'read capability scope requires known capability keys'
-        raise ValueError(msg)
+    gate = _read_capability_scope_gate(keys, match)
     previous = request.env.context.get('liwan_capability_scope') or ()
-    gate = (tuple(keys), match, 'contextual_read')
     _pin_current_company(previous if gate in previous else (*previous, gate))
 
 

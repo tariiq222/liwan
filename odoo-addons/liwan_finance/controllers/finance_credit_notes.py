@@ -3,7 +3,13 @@ from odoo import Command, http
 from odoo.http import request
 
 from .finance_invoices import _find_invoice, _lock_context
-from .idempotency import idempotent
+from .idempotency import (
+    created_response,
+    delivery_id,
+    find_invoice_write_source,
+    idempotent,
+    require_delivery_capability,
+)
 from .write_support import attempt, require_open_period
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
@@ -15,6 +21,16 @@ from odoo.addons.liwan_finance.serializers.credit_note import parse_credit_note
 from odoo.addons.liwan_finance.serializers.invoice import dump_invoice_detail
 
 CREDITABLE_MOVE_TYPES = ('out_invoice', 'in_invoice')
+
+
+def find_note_source(invoice_id):
+    return find_invoice_write_source(lambda: _find_invoice(invoice_id, writable=True), 'finance.invoices.manage')
+
+
+def guard_note_delivery(body, invoice_id, **_):
+    source = _find_invoice(invoice_id, writable=True)
+    note = _find_invoice(delivery_id(body), writable=True)
+    require_delivery_capability(source.company_id | note.company_id, 'finance.invoices.manage')
 
 
 def _require_creditable(invoice):
@@ -34,14 +50,14 @@ class FinanceCreditNoteController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     @requires_capability('finance.invoices.manage')
-    @idempotent
+    @idempotent(guard=guard_note_delivery)
     def create_credit_note(self, invoice_id, **payload):
         """The draft credit note reversing a posted invoice, made by Odoo's public ``account.move.reversal`` wizard.
 
         Posting the credit note reconciles it with the invoice and lowers its residual. A repeated ``Idempotency-Key``
         answers with the first note instead of creating a second one.
         """
-        invoice = _find_invoice(invoice_id, writable=True)
+        invoice = find_note_source(invoice_id)
         parsed = parse_credit_note(payload)
         _require_creditable(invoice)
 
@@ -66,4 +82,4 @@ class FinanceCreditNoteController(http.Controller):
             fields_written=('move_type', 'reversed_entry_id', 'date', 'ref', 'invoice_line_ids'),
             outcome=credit_note.state,
         )
-        return request.make_json_response(dump_invoice_detail(credit_note), status=201)
+        return created_response(dump_invoice_detail, credit_note)

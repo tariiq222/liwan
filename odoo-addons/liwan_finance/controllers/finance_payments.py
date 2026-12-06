@@ -6,7 +6,14 @@ from odoo.http import request
 from .common import filter_domain, list_page, parse_choice, require_capability
 from .finance_invoices import company_invoices_domain
 from .finance_partners import company_partners_domain
-from .idempotency import idempotent
+from .idempotency import (
+    created_response,
+    delivery_forbidden,
+    delivery_id,
+    find_invoice_write_source,
+    idempotent,
+    require_delivery_capability,
+)
 from .write_support import attempt, company_records, is_period_locked, period_locked
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
@@ -14,6 +21,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_finance.serializers.parsing import parse_id_list
 from odoo.addons.liwan_finance.serializers.payment import (
     counterpart_lines,
     dump_payment,
@@ -80,20 +88,32 @@ def _reconcile_transfer(legs):
         raise ApiError(422, 'invalid', 'the transfer items could not be reconciled')
 
 
-def _payable_invoices(invoice_ids):
+def _find_payment_invoices(invoice_ids):
+    return company_records('account.move', invoice_ids, 'invoice_ids', company_invoices_domain())
+
+
+def _guard_registered_payment(body, **payload):
+    payment = _find_payment(delivery_id(body))
+    invoice_ids = parse_id_list(payload.get('invoice_ids'), 'invoice_ids')
+    references = body.get('invoices')
+    if not invoice_ids or not isinstance(references, list):
+        raise delivery_forbidden()
+    invoices = _find_payment_invoices([*invoice_ids, *(delivery_id(reference) for reference in references)])
+    require_delivery_capability(payment.company_id | invoices.company_id, 'finance.payments.manage')
+
+
+def _require_payable_invoices(invoices):
     """The posted invoices of one partner, currency and kind: the registration pays them as a single batch.
 
     A single move type keeps the direction of the money and the sign of every residual the same:
     invoices are never paid together with credit notes or with the other side's documents.
     """
-    invoices = company_records('account.move', invoice_ids, 'invoice_ids', company_invoices_domain())
     if invoices.filtered(lambda invoice: invoice.state != 'posted'):
         raise ApiError(422, 'not_posted', 'only posted invoices can be paid', field='invoice_ids')
     if len(invoices.commercial_partner_id) != 1 or len(invoices.currency_id) != 1:
         raise ApiError(422, 'invalid', 'invoices paid together must share one partner and one currency', field='invoice_ids')
     if len(set(invoices.mapped('move_type'))) != 1:
         raise ApiError(422, 'invalid', 'invoices paid together must all have the same document type', field='invoice_ids')
-    return invoices
 
 
 def _created_payments(action):
@@ -239,10 +259,13 @@ class FinancePaymentController(http.Controller):
     @api_handler
     @requires_feature('finance.enabled', operation='write')
     @requires_capability('finance.payments.manage')
-    @idempotent
+    @idempotent(guard=_guard_registered_payment)
     def register_payment(self, **payload):
         parsed = parse_payment_register(payload)
-        invoices = _payable_invoices(parsed['invoice_ids'])
+        invoices = find_invoice_write_source(
+            lambda: _find_payment_invoices(parsed['invoice_ids']), 'finance.payments.manage',
+        )
+        _require_payable_invoices(invoices)
         values, journal = _wizard_values(parsed, invoices)
 
         def register():
@@ -258,7 +281,7 @@ class FinancePaymentController(http.Controller):
         if len(payments) != 1:
             raise ApiError(422, 'invalid', 'these invoices cannot be paid with a single payment', field='invoice_ids')
         request.env['liwan.finance.audit.event']._liwan_log('payment_created', payments, outcome=payments.state)
-        return request.make_json_response(dump_payment(payments), status=201)
+        return created_response(dump_payment, payments)
 
     @http.route('/api/v1/finance/payments/<int:payment_id>/cancel', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler
@@ -413,7 +436,9 @@ class FinancePaymentController(http.Controller):
         parsed = parse_payment_allocation(payload)
         own = _open_counterpart(payment)
         if 'invoice_ids' in parsed:
-            targets = _lines_to_settle(own, _payable_invoices(parsed['invoice_ids']), 'invoice_ids')
+            invoices = _find_payment_invoices(parsed['invoice_ids'])
+            _require_payable_invoices(invoices)
+            targets = _lines_to_settle(own, invoices, 'invoice_ids')
         else:
             others = company_records('account.payment', parsed['payment_ids'], 'payment_ids', _company_payments_domain())
             if payment in others:
