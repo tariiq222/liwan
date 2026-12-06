@@ -46,6 +46,7 @@
 
 	route {
 		respond @reserved 404
+		import maintenance_gate
 		rate_limit {
 			zone liwan_payment_events {
 				key {client_ip}

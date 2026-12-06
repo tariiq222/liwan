@@ -248,7 +248,9 @@ try {
   const api = startProcess('control-api', 'npm', ['-w', 'apps/control-plane', 'run', 'dev'], controlEnv)
   await waitFor(async () => { assertRunning(api); return fetch(`http://127.0.0.1:${controlPort}/healthz`, { signal: AbortSignal.timeout(3000) }).then(response => response.status === 200, () => false) }, 'control API readiness')
   record('control API answering on isolated loopback port', true)
-  const worker = startProcess('shared-worker', join(sourceRoot, 'deploy/control-plane/run-shared-worker.sh'), [], workerEnv)
+  const workerPermit = join(runDir, 'worker-permit')
+  writePrivate(workerPermit, JSON.stringify({ commit: sourceCommit, state: 'committed', at: new Date().toISOString() }))
+  const worker = startProcess('shared-worker', join(sourceRoot, 'deploy/control-plane/run-shared-worker.sh'), [], { ...workerEnv, LIWAN_LOCAL_WORKER_PERMIT: workerPermit })
   const admin = args => command('admin', 'npm', ['-w', 'apps/control-plane', 'run', 'admin', '--silent', '--', ...args], { cwd: sourceRoot, env: controlEnv })
   record('dev owner ensured by supported CLI', admin(['dev-owner', 'dev@foundation.test', 'Foundation Owner']).ok)
   let session

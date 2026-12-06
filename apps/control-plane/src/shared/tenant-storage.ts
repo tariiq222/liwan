@@ -5,6 +5,7 @@ import { actorLabel } from '../admin-auth/grants.js'
 import { transaction } from '../db.js'
 import type { RegistryActor } from './registry-store.js'
 import { MAINTENANCE_FAILURE_LOG_INTERVAL_MS } from './job-loop.js'
+import type { ReleaseAdmission } from './release-admission.js'
 import { TENANT_STORAGE_ERROR_CODES } from './tenant-storage-runner.js'
 
 /**
@@ -181,17 +182,19 @@ export async function requestTenantStorage(pool: Pool, controlTenantId: string, 
  * The storage loop of the shared worker. It runs beside the job loop, never inside it: a run (several container starts, up to ten minutes)
  * must not hold back backups, restores or reconfigurations. One pass at a time; it waits `idleMs` when nothing was due and `busyMs` after a run.
  */
-export async function runTenantStorageLoop(pool: Pool, runner: StorageRunner, opts: { signal: AbortSignal; idleMs?: number; busyMs?: number; wait?: (ms: number) => Promise<void>; log?: (message: string, error?: unknown) => void; now?: () => number }): Promise<void> {
+export async function runTenantStorageLoop(pool: Pool, runner: StorageRunner, opts: { signal: AbortSignal; admission?: ReleaseAdmission; idleMs?: number; busyMs?: number; wait?: (ms: number) => Promise<void>; log?: (message: string, error?: unknown) => void; now?: () => number }): Promise<void> {
+  const signal = opts.admission ? AbortSignal.any([opts.signal, opts.admission.signal]) : opts.signal
+  const isStopping = () => signal.aborted || opts.admission?.check() === false
   // A pass that keeps failing (the database is down) is logged at once, then at most once per MAINTENANCE_FAILURE_LOG_INTERVAL_MS, like the maintenance steps.
   const now = opts.now ?? Date.now
   let failing: { lastLoggedAt: number; suppressed: number } | undefined
   const wait = opts.wait ?? ((ms: number) => new Promise<void>(resolve => {
-    if (opts.signal.aborted) { resolve(); return }
-    const done = () => { clearTimeout(timer); opts.signal.removeEventListener('abort', done); resolve() }
+    if (signal.aborted) { resolve(); return }
+    const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve() }
     const timer = setTimeout(done, ms)
-    opts.signal.addEventListener('abort', done, { once: true })
+    signal.addEventListener('abort', done, { once: true })
   }))
-  while (!opts.signal.aborted) {
+  while (!isStopping()) {
     let ran = 0
     try {
       ran = (await runTenantStorageDue(pool, runner, { signal: opts.signal })).ran

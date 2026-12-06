@@ -281,6 +281,10 @@ Readers:
   one Nuxt service.
 - **Nuxt** (`tenantRequest`) resolves a restore host from the same file, so the page it renders carries the restore
   target's revision; it is consulted only for restore hosts.
+- **edge** (`deploy/stack/Caddyfile`): while the pool's maintenance marker exists, a restore host gets the same Arabic
+  maintenance `503` (`Retry-After: 60`, `Cache-Control: no-store`) as every tenant host, before the guard is reached; an
+  address outside `LIWAN_RESTORE_ALLOW` still answers 404 first ([release/README.md](../release/README.md), "The fence
+  during a release").
 
 Failure rule. The restore file is consulted **only** for hosts shaped `r<32 hex>.restore.<domain>`, so it can never
 affect a tenant host:
@@ -449,6 +453,9 @@ Public routes (on `LIWAN_TIKTOK_RELAY_HOST`, `/tiktok/*` only):
   identifier, because the guard rewrites the Odoo hop's `Host` to that database. Anything
   else answers a fixed 400 page that never echoes the request.
 
+While the pool's maintenance marker exists the edge answers the relay host with the maintenance `503`
+before the relay is reached, so a delivery in a release window waits for TikTok's own retry.
+
 Internal route (reached only from the `relay_odoo` network, never through the edge):
 
 - `PUT /internal/tiktok/bindings/<open_id>` `{"tenant_id": "..."}` and `DELETE …` with the
@@ -532,6 +539,8 @@ The edge (`proxy`) reaches the same ingress, for the payment webhook route only,
 The overlay also serves the vendor console on `ADMIN_DOMAIN` (network `LIWAN_ADMIN_EDGE_NETWORK`), only to the client
 addresses in `LIWAN_ADMIN_ALLOW` (`client_ip` syntax); unset or empty answers 404 for everyone, like `LIWAN_RESTORE_ALLOW`.
 All three networks are created by the control project, which therefore starts first.
+While the pool's maintenance marker exists, the webhook host and the console host answer the maintenance `503` at the
+edge, after those refusals and before the rate limits.
 
 
 Set `LIWAN_PUBLIC_SIGNUP=true` for both Compose and the shared control API after configuring

@@ -2,9 +2,11 @@ import { createServer as createHttpsServer, type Server } from 'node:https'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import { EFFECT_ISSUER, EFFECT_PATH, MAX_EFFECT_BODY, effectRequestSchema, isEffectCode, type EffectRequest } from './internal-effect-protocol.js'
+import type { ReleaseAdmission } from './release-admission.js'
 
 export type InternalEffectDeps = {
   key: string
+  admission?: ReleaseAdmission
   /** Records the nonce durably; false when it was already seen. */
   claimNonce: (issuer: string, nonce: string) => Promise<boolean>
   run: (input: EffectRequest, signal: AbortSignal) => Promise<unknown>
@@ -31,7 +33,7 @@ async function readCapped(req: IncomingMessage): Promise<string | null> {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-/** POST EFFECT_PATH only. Order: size cap, signature+issuer, replay, schema, per-tenant lock, run.
+/** POST EFFECT_PATH only. Order: size cap, signature+issuer, release admission, replay, schema, per-tenant lock, run.
  * The body (password, token) is never logged; only a fixed outcome code is. A malformed body after a valid
  * signature answers 400 {code:'invalid'}: that caller is the trusted API, so it signals a client bug, not a user error. */
 export async function handleInternalEffect(req: IncomingMessage, res: ServerResponse, deps: InternalEffectDeps): Promise<void> {
@@ -42,6 +44,13 @@ export async function handleInternalEffect(req: IncomingMessage, res: ServerResp
   if (raw === null) { res.setHeader('connection', 'close'); return respond(res, 413, { code: 'too_large' }) }
   const signed = verifyServiceRequest({ method: 'POST', path: EFFECT_PATH, body: raw, key: deps.key, headers: req.headers })
   if (!signed || signed.issuer !== EFFECT_ISSUER) return respond(res, 401, { code: 'unauthorized' })
+  const run = () => handleAuthenticatedEffect(raw, res, deps, signed)
+  const admitted = deps.admission ? deps.admission.dispatch(run) : run()
+  if (!admitted) return respond(res, 503, { code: 'unavailable' })
+  await admitted
+}
+
+async function handleAuthenticatedEffect(raw: string, res: ServerResponse, deps: InternalEffectDeps, signed: { issuer: string; nonce: string }): Promise<void> {
   if (!await deps.claimNonce(signed.issuer, signed.nonce)) return respond(res, 401, { code: 'unauthorized' })
   let input: EffectRequest
   try {

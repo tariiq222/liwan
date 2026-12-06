@@ -111,6 +111,9 @@ A rejected request gets HTTP 429 and `Retry-After` from the rate-limit module.
 The limit runs before `reverse_proxy`, so rejected traffic does not reach Odoo
 or Nuxt.
 
+While the pool's maintenance marker exists, the maintenance `503` gate answers before any
+rate-limit zone is evaluated ([release/README.md](../release/README.md), "The fence during a release").
+
 ## Verification
 
 Before using the template, build and validate the pinned module image:

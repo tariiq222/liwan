@@ -20,7 +20,14 @@ that declares two pools is refused `pools_per_host_unsupported` until the stack 
 **Status: the command has run for real on staging, not on production yet.** `release/19.0.1.0.6` was served on staging on
 2026-11-21 after one halt caused by the wrong group on the shared `odoo.conf` (row A4.7 of the bring-up guide). The tests use fake docker, git and psql commands
 (`python3 -B -m unittest discover -s deploy/release -t . -p 'test_*.py'`). The first production run happens during the
-production bring-up.
+production bring-up. The release fence ("The fence during a release": the marker gate at the edge, the old proxy stopped
+before any candidate service, the worker permit) is implemented and covered by those fake-command tests, by the Caddy check of
+`deploy/test_commercial_edge.py` in the pinned proxy image and by `apps/control-plane/src/__tests__/release-admission.test.ts`.
+It has not run on staging or on any Linux host: the fault cases there (a reboot in each phase, a failed disk sync, a worker
+or a proxy that does not stop) and the duration of each window are not verified. Two more are real-host facts: the unit
+inspection depends on how systemd prints `RequiresMountsFor` and the `busctl` conditions (otherwise every run refuses
+`worker_unit_unfenced`), and the instant in `opening` between the `proxy` start and its `503` probe is narrowed by the
+pre-start Caddyfile check, not proven, until the staging rehearsal (row A9.10 of the bring-up guide).
 
 ## Who builds and how each environment starts
 
@@ -102,7 +109,12 @@ directory inside the private state directory. Neither is ever in an argument, a 
 
 ## What a run does
 
-Each phase is written to `run.json` before it acts, so a killed run resumes from real state.
+Each phase is written to `run.json` before it acts, so a killed run resumes from real state. The journal, the maintenance
+marker and the worker permit are made to last before the run relies on them: a temporary file, an fsync, an atomic replace
+and an fsync of the directory. A write that cannot be synced ends the run (`fence_persistence_failed` below) instead of
+counting as a failed step. Before the served and unfinished records are read, `run` inspects the `liwan-shared-worker.service`
+unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the permit condition and the mount requirement
+("First rollout of the fence").
 
 1. Resolve the candidate, fetch it, check it is not older, verify the candidate's staging proof when the environment
    requires one, pull and check the release document.
@@ -121,16 +133,26 @@ Each phase is written to `run.json` before it acts, so a killed run resumes from
    tag in a temporary env file, nothing activated, nothing printed), so a required key the shared env file lacks (compose names the variable) is refused as
    `invalid_shared_env` before anything stops. The host's `LIWAN_SHARED_ODOO_CONFIG` is also run through the candidate's `deploy/shared/validate_odoo_config.py` (as the container's launcher will), and a rejection is `RESULT: refused odoo_config_invalid` before anything stops (only the path is logged). When `LIWAN_RESTORE_ODOO_CONFIG` is set, that file is validated the same way as the restore profile (`LIWAN_RESTORE_ROLE=1`, zero cron threads); unset, it is skipped. Then the disk check:
    the run is refused when the free space on `LIWAN_RELEASE_DISK_PATH` is below 1.5 times the size of one snapshot of
-   every tenant database, the control-plane database and every filestore (the snapshots all exist at once).
-3. Quiesce: stop the shared worker, read the tenant list with `deploy/shared/backup-binding.mjs --list`.
+   every tenant database, the control-plane database and every filestore (the snapshots all exist at once). Once `prepare`
+   has succeeded the worker permit is revoked: the shared worker starts no further job, finishes the one in flight and exits.
+3. Quiesce: revoke the permit again and drain the shared worker. `systemctl stop liwan-shared-worker.service` must end with
+   the unit at `ActiveState=inactive` and `Result=success`, no `liwan-effect@*.service` unit active, activating,
+   deactivating, reloading or in maintenance, no `*-effect-*` container of the project and no
+   `<LIWAN_CONTROL_STATE_DIR>/runtime-gate`, all within 310 seconds (the unit
+   allows 300 for its stop). `worker_drain_timed_out` or `worker_drain_uncertain` refuses the release before anything else is
+   stopped ("Refusals of the fence"). Then read the tenant list with `deploy/shared/backup-binding.mjs --list`.
 4. Capture: first the database role check (below), then an encrypted `python3 -B -m deploy.backup capture` of every tenant and the control plane.
-5. Maintenance: create `<pool state>/maintenance/active` (the pool's Caddy shows its maintenance page only while it exists;
-   the release passes `LIWAN_MAINTENANCE_DIR=<pool state>/maintenance` to every compose invocation, so no other pool's edge
-   shows it), stop `guard`, `web`, `ai`, `odoo`, `control-api` and `vendor-console`. Compose binds `LIWAN_MAINTENANCE_DIR`
-   when it creates a container, so on the first update of a host that predates pools the proxy still running from the old
-   release mounts `/var/lib/liwan-release/maintenance` while this run writes the pool's marker: the maintenance page does
-   not appear until step 8 starts the new `proxy`, and visitors get the edge's errors for that window instead. The window
-   ends with that first release; from then on the running proxy mounts its pool's own directory.
+5. Stopping: persist `<pool state>/maintenance/active` (while it exists the pool's Caddy answers every site with the
+   maintenance 503; the release passes `LIWAN_MAINTENANCE_DIR=<pool state>/maintenance` to every compose invocation, so no
+   other pool's edge shows it), then stop `proxy` first, which ends every WebSocket, SSE, upload and telephony connection
+   with it, then `guard`, `web`, `ai`, `odoo`, `control-api` and `vendor-console`. The databases stay up. A proxy still
+   running after its stop is `old_proxy_still_running`, and nothing of the candidate starts. Nothing listens on the published
+   port from here until step 8 starts the candidate `proxy`. Compose binds `LIWAN_MAINTENANCE_DIR` when it creates a
+   container, and the served proxy of this first fenced release predates the gate: it only rewrote upstream errors, and on a
+   host that predates pools it also still mounts `/var/lib/liwan-release/maintenance` instead of the pool's directory. Either
+   way the maintenance page does not appear for this
+   run's marker until step 8 starts the candidate `proxy`, and visitors get the missing listener for that window instead.
+   From the next release on the running proxy carries the gate and answers the 503 from the moment the marker is persisted.
 6. Snapshot every database (`CREATE DATABASE ... TEMPLATE`) and hard-link every filestore.
 7. Upgrade every tenant database (`tools/upgrade_log_guard.py` on its log, then `deploy/odoo/upgrade_smoke.py`), then
    migrate the control plane, then create the AI service's control tables
@@ -146,26 +168,93 @@ Each phase is written to `run.json` before it acts, so a killed run resumes from
    the control ingress, the edge's own control network and the console's `admin_edge`, so a fresh host needs this
    order; the console waits for the API's health). The console's health gates the customer release: a console that fails
    its health check fails the start and rolls the release back, because it is the only service on `admin_edge`, which `proxy`
-   joins as external, so the stack cannot start without it. Then `proxy`, `odoo`, `web` and `ai`, wait for health, then start `guard` (the commit point).
+   joins as external, so the stack cannot start without it. Then start `odoo`, `web` and `ai`, wait for health, then start
+   `guard` with `--no-deps`. `proxy` is not among them: no listener is published while the candidate services come up.
    `web` and `ai` always come from the same release and restart in this one window. Never update `web` alone ahead of `ai`:
    an older `ai` reports provider calls without `turn_id`, which `web` drops as malformed, so those calls go unbilled (each
-   drop is logged as `skipped a malformed model_call event`). A manual or partial rollout updates `ai` before `web`, or both together. The
-   phase `opened` is written, then the maintenance marker is removed. From `opened` on a failure never rolls back
+   drop is logged as `skipped a malformed model_call event`). A manual or partial rollout updates `ai` before `web`, or both together. Then
+   open: read the candidate's Compose model (never logged) and refuse `maintenance_binding_invalid` unless its `proxy`
+   service has exactly one bind mount at `/srv/liwan-maintenance`, read-only, from this pool's maintenance directory;
+   refuse `maintenance_gate_missing` unless the `proxy` also mounts exactly one read-only Caddyfile whose tenant site
+   (`{$DOMAIN}`) imports `maintenance_gate` as the first statement of its ordered route; start
+   only `proxy` with `--no-deps`; then ask the published Docker listener for `/favicon.ico` (`probe_ingress`: `curl --head`
+   straight to `LIWAN_EDGE_BIND` and the edge port, with the Host and TLS name of `LIWAN_PROSPECT_HOST`, never through DNS or
+   an outer edge, for 10 seconds) and require `503` with `Retry-After: 60`, `Cache-Control: no-store` and
+   `Content-Type: text/plain; charset=utf-8`. Any other answer ends the probe at once (`maintenance_probe_failed`). Only
+   then is the phase `opened` written and the maintenance marker removed. From `opened` on a failure never rolls back
    (customers may have written to the new release); the next run resumes.
-9. Record `served.json`, build the tenant template of this release while the worker is still stopped (see "Tenant
-   template" below; a failed build is logged and never fails the release), start the shared worker and check it is active after a 5 second settle (the unit restarts a crashed
+9. Record `served.json` and build the tenant template of this release while the worker permit is still absent (see "Tenant
+   template" below; a failed build is logged and never fails the release). Then, in phase `committed`, write the worker permit
+   `/var/lib/liwan-release/worker-permit` for the candidate, start the shared worker and check it is active after a 5 second settle (the unit restarts a crashed
    worker only after `RestartSec=10`, shown as not active until then; `worker_not_ready` otherwise), then sign the release
    when `LIWAN_RELEASE_PROOF_KEY_FILE` is set: `proof/<commit>.json` in the state directory and, atomically and mode 0644,
    `<LIWAN_RELEASE_PROOF_DIR>/<commit>.json`; a failure there is `RESULT: incomplete <commit> release_proof_failed` and the
    next run re-runs that step. Then drop the snapshots, then prune: tenant templates, images and release folders of every
    release except the served one and the previous one are removed, with their `runs/<commit>/` folders.
 
-A failure from step 5 onward rolls back: every snapshot and filestore copy is swapped back, owners, grants and
-isolation are restored, the previous release starts, and the old worker starts. A failure before step 6 changes
-nothing but the worker, which is restarted. The first deploy has no previous release, so it skips the backup, the
+A failure from step 5 onward rolls back: the marker is written again, the permit is revoked and the worker is drained,
+every snapshot and filestore copy is swapped back, owners, grants and isolation are restored, and the previous release
+starts in private. Only then is the phase `rolled_back` written, before its `proxy` starts; the proxy starts, the marker
+goes, the previous listener must answer `200` at `/favicon.ico` (`probe_ingress` again), and only then is the permit written
+for the previous commit with `"state": "rolled_back"` and the worker started. A run that resumes at `rolled_back` repeats
+only this ending and never a swap: it revokes any permit an earlier attempt left, drains the worker, starts the previous
+release in private and its `proxy`, requires the `200` again, and only then writes a new permit and starts the worker. A
+failed check there keeps the marker on, stops the `proxy` and leaves the worker without a permit (`RESULT: halted <reason>`,
+exit 5). A failure before step 5 (phases `verified`,
+`quiescing`, `captured`) changes nothing but the worker: the run is cancelled and `run.json` cleared, and when a release is
+served the permit is written back for it and the worker restarted.
+The first deploy has no previous release, so it skips the backup, the
 stop and the snapshots, and a failure leaves the environment stopped in maintenance and halted. Every failure sends an alert
 through `deploy/alerts.py`; when it is not delivered the log line carries the reason alerts gave (for example that no channel
 is configured).
+
+A resumed run in `opened` or later proves the candidate before it goes on: one request for `200` at `/favicon.ico` on the
+published listener, and if the listener is down it starts only `proxy` with `--no-deps` and probes again (up to 10 seconds).
+While the marker still exists it first brings the private services and the `proxy` up through the `opening` gate and
+removes the marker. Only after the `200` does it continue: at `opened` and `committed` the next step grants the permit
+and starts the worker, and at `cleanup` it re-grants the committed permit, which an earlier ingress failure may have
+revoked. A run that cannot prove the `200` ends `RESULT: incomplete <commit> candidate_ingress_not_ready`: both fences
+are held (the marker is written again, the permit revoked and the worker stopped), `run.json` stays at its phase and
+nothing rolls back; the next run proves it again.
+
+## The fence during a release
+
+Two fences keep a candidate from taking a write, or the shared worker a charge, before the release is durable: the pool's
+maintenance marker in front of every request, and the worker permit in front of the worker. What is seen, in order:
+
+| While | What the edge answers |
+| --- | --- |
+| the marker exists and a `proxy` that carries the gate is running | On every tenant, restore and relay host, on the payment webhook host and on the vendor console host: the Arabic text `نحدّث النظام الآن، عُد بعد دقائق.` with `503`, `Retry-After: 60` and `Cache-Control: no-store`, before any upstream is contacted (no guard, web, Odoo, control API or relay is reached and no rate-limit budget is spent). A restore host outside `LIWAN_RESTORE_ALLOW` and a console address outside `LIWAN_ADMIN_ALLOW` still get their `404` first. The signed release proof route answers the same `503`, so a run that fetches its proof in this window is refused `staging_proof_missing` and can be started again. |
+| the old `proxy` is stopped and the candidate one not yet started (the snapshot, the upgrade and the private start) | Nothing: the published port has no listener. A client that reaches the host directly sees a failed connection; one behind an outer edge (the Openship edge on staging) sees that edge's error answer, a `502`. |
+| the candidate `proxy` runs in `opening`, until `opened` is written | The same `503` with its headers, which `probe_ingress` requires before `opened`. |
+| the marker is gone | The new release. Open WebSocket and SSE connections were cut by the proxy stop and must reconnect, and an upload in flight must be sent again. |
+
+From the second release that carries the gate onward, the `503` starts when the marker is persisted, just before the old
+`proxy` is stopped. In the first release on a host the served proxy predates the gate and does not show it for those
+moments ("First rollout of the fence"). On the tenant site an upstream connection error outside the window keeps its own
+status (`502`, `504`) with an empty body, so a real outage is told apart from the maintenance answer by its headers. The
+`handle_errors` block that answers it also removes Caddy's `http.log.error` line for that failure: a real outage leaves
+only the access log's `502` entry, so do not conclude that the proxy logged nothing.
+
+The shared worker has no permit from the end of step 2 until step 9 writes it, and none again from the start of a rollback
+until the previous release is verified. Renewals, dunning, notices, refunds, invitation mail, provisioning and the other
+lifecycle effects wait for it and then run in order; nothing is lost. A charge or a job admitted when the permit was
+revoked is finished, not aborted; the worker then exits cleanly. `systemctl is-active liwan-shared-worker` prints `inactive`
+for that whole time, and the service health view shows `shared_worker` and `commercial_scheduler` stale after their
+thresholds, with the `service_down` and `service_recovered` messages that brings.
+
+A reboot. While no permit is on disk systemd does not start the unit at all, so a reboot before `committed`, or in a
+rollback before its ending, leaves the worker fenced. One residual window exists: a rollback that already wrote its permit
+(phase `rolled_back`) and was cut off before the run was cleared leaves that permit on disk, and a reboot then starts the
+worker on it. The re-fence begins only when the release resume runs: it revokes that permit, drains the worker and verifies
+the previous ingress again before it writes a new one. Until then the worker runs on the restored data, the same state as a
+normal reboot after a completed rollback, because the swap is never repeated.
+
+What the probes prove: `probe_ingress` reaches the Docker-published listener directly, with the Host and TLS name of the
+prospect host, so it proves the candidate proxy's gate and, on a rollback, that the previous edge, guard and web answer
+`/favicon.ico` with `200`. It does not go through DNS or the outer edge and proves nothing about a tenant host, a database
+or a business route. The public path stays with `edge_check.py` ("Edge check"): run it after a release has reopened, because
+in the window it fails on the `503` or on the missing listener.
 
 ## Tenant template
 
@@ -189,9 +278,9 @@ python3 -B <checkout>/deploy/release/tenant_template.py prune --project <project
 | Build | Under `<name>_build`: empty database closed to PUBLIC, the fixed bootstrap, `odoo -i <modules> --without-demo=all`, then an Odoo shell that reads every module back as `installed` and runs the seal guard. Only then is it sealed and renamed, with its filestore: the final name exists only complete. A leftover `_build` is dropped by the next build. An install or read-back that fails or runs past its timeout has its container (`<project>-template-build`, or the effect's `<project>-effect-<attempt>-install`) killed and removed by name. |
 | Seal guard | A build is refused (`template_identity_unlisted`, with the names) when the installed database holds a random value no tenant step replaces: a stored Char field whose default returns a new value on each call and that has a value, outside `IDENTITY_RECORD_TOKENS`; or a system parameter whose key matches `secret\|token\|key\|uuid`, outside `IDENTITY_PARAMETERS` and `NON_SECRET_PARAMETERS`. The addon then stops creating the value at install, or its field or key is added to the fitting list in `deploy/release/tenant_template.py` with the pinned test (`SealGuardTests`). |
 | Sealed | `ALLOW_CONNECTIONS false`, no `CONNECT` for PUBLIC or `odoo`. Odoo cannot list it, serve it or run its cron, and no session can block a copy. It holds the stock company, the stock `admin` login and no tenant data. |
-| When | In the commit step, after customers are served again and before the worker starts: no extra maintenance time, and no provision runs beside the build. A resumed run that finds the worker running skips the build. It adds the install time (minutes) to the release before the worker is back; the release waits 50 minutes at most, longer than the script's own timeouts add up to. While `<project>-template-build` runs, an effect that takes the runtime gate is refused as busy (`runtime_writer_present`) before it starts anything and the worker retries it a bounded number of times; the release itself builds only while the worker is stopped, so this meets a build started by hand. |
+| When | In the `opened` phase, after customers are served again and before the worker permit is written: no extra maintenance time, and no provision runs beside the build. It adds the install time (minutes) to the time before the worker is back; the release waits 50 minutes at most, longer than the script's own timeouts add up to. While `<project>-template-build` runs, an effect that takes the runtime gate is refused as busy (`runtime_writer_present`) before it starts anything and the worker retries it a bounded number of times; the release itself builds only while no permit exists, so this meets a build started by hand. |
 | Failure | Never fails or rolls back the release. The log says `tenant template: not built; the first provision builds it`, and the effect then builds it by the same script before it copies it. There is no other way to create a tenant database. |
-| Rollback | A rolled-back candidate never reached the commit step, so it has no template; the previous release's template is still there. Templates are not tenants: they are not in the registry, the snapshot, the upgrade or the backup. |
+| Rollback | A rolled-back candidate never reached `opened`, so it has no template; the previous release's template is still there. Templates are not tenants: they are not in the registry, the snapshot, the upgrade or the backup. |
 | Prune | `prune` keeps the templates of the commits the prune keeps (served, previous, any pool's) and drops the rest with their filestores, before the images go. A failure is logged and the next release prunes again. |
 | Copy | `CREATE DATABASE ... TEMPLATE ... STRATEGY FILE_COPY` and the isolation statements in one script in database `postgres`, then the filestore is copied (not linked). The tables, their owner, `pg_trgm` and the grant on schema `public` come with the copy. |
 | Identity | The first tenant step runs `ir.config_parameter.init(force=True)`, Odoo's own recipe for a duplicated database: a new `database.secret`, `database.uuid` and `database.create_date`. Record tokens Odoo creates during the install (`discuss.channel.uuid`) are regenerated from their field default. The step commits only when every value differs from the template's, and provisioning stops otherwise. |
@@ -219,38 +308,75 @@ The last log line of every run starts with `RESULT:`.
 | --- | --- | --- |
 | `RESULT: committed <commit>` | 0 | the commit is served |
 | `RESULT: nothing to do ...` | 0 | already serving it, no release tag yet, or another run holds the lock |
-| `RESULT: nothing to do: <commit> failed before (...)` | 3 | that candidate failed after the stop; the job stays red until a new candidate or `rollback` |
-| `RESULT: refused <reason>` | 2 | nothing changed (credential, document, older candidate, architecture, disk) |
+| `RESULT: nothing to do: <commit> failed before (...)` | 3 | that candidate failed after the stop or in the worker drain; the job stays red until a new candidate or `rollback` |
+| `RESULT: refused <reason>` | 2 | nothing changed (credential, document, older candidate, architecture, disk, worker unit, worker drain, state directory) |
 | `RESULT: refused staging_proof_missing` | 2 | no proof of the candidate could be fetched; nothing changed |
 | `RESULT: refused staging_proof_invalid` | 2 | a proof arrived but does not sign this tag, commit and document; nothing changed |
 | `RESULT: halted <reason>` | 3, 4 or 5 | stopped; see Halted |
 | `RESULT: rolled back <reason>` | 4 | the previous release is served again |
-| `RESULT: incomplete <commit> <reason>` | 4 | committed, but a last step failed; the next run resumes it |
+| `RESULT: incomplete <commit> <reason>` | 4 | `opened` or later, and a last step failed (for example `worker_not_ready`, `release_proof_failed`), or a resumed run that could not prove the candidate serves (`candidate_ingress_not_ready`): the next run resumes it. Also a resumed run from `stopping`, `snapshotted` or `opening` that could not prove the worker drained: the site then stays in maintenance with no permit until the next run gets past the drain |
 
-The command never waits for input. A second start while one runs exits 0 at once; `status` takes no lock and always answers. An unexpected error ends with
-`RESULT: failed unexpected_error <type>` (exit 4) and leaves `run.json` so the next run resumes.
+The command never waits for input. One lock, `/var/lib/liwan-release/lock`, covers the whole host because the worker and its
+permit are host-wide: a second start of any environment or pool while one runs exits 0 at once; `status` takes no lock and
+always answers. An unexpected error ends with
+`RESULT: failed unexpected_error <type>` (exit 4) and leaves `run.json` so the next run resumes. A journal, marker or permit
+write that could not be synced ends the same way with `RESULT: failed fence_persistence_failed` and the log line
+`could not sync <path>; retry from the on-disk journal`.
+
+## Refusals of the fence
+
+Each reason is the last word of the `RESULT:` line. "Refused" means nothing was stopped or snapshotted but the worker, which
+is started again.
+
+| Reason | Result | Where the run stops | Recovery |
+| --- | --- | --- | --- |
+| `worker_unit_unfenced` | `refused`, 2 | Before anything is read, pulled or stopped, in `run` and in `rollback` with an unfinished run. The permit and the worker are left as they are. | The unit systemd has loaded lacks `ConditionPathExists=/var/lib/liwan-release/worker-permit` or `RequiresMountsFor=/var/lib/liwan-release`, needs `systemctl daemon-reload`, or is not loaded; the log line says which. Review the installed unit and its drop-ins, install the repository's unit and reload ("First rollout of the fence"). The bring-up item `shared-worker-unit` reports the same problem. |
+| `release_state_untrusted` | `refused`, 2 | Before anything. | `/var/lib/liwan-release` must be a directory owned by the account that runs the job and not writable by group or other. Fix its owner and mode and start again. |
+| `run_journal_unsupported` | `halted`, 3 | Before anything is pulled or stopped, in `run` and in `rollback`: the unfinished `run.json` was written by the previous driver and holds snapshot entries without the identities this driver swaps back by. A halt record is written and a `deploy_failed` alert sent (once per commit); the journal is left as it is. | Operator recovery. The supported path is the driver that wrote the journal, the served checkout's own: as root, `python3 -B /opt/liwan/releases/<commit>/deploy/release/release.py rollback --environment <env>`, where `<commit>` is the `commit` of the pool's `served.json` (its release folder under `/opt/liwan/releases/`, "Bootstrap"); a run of the previous driver that already reached `opened` is refused by its `rollback` and resumed by its `run` instead. This command can neither resume nor swap that journal, and its `rollback` answers the same refusal before it clears any record, so the halt stays until the old driver has finished the run. The `status` check of "First rollout of the fence" step 1 is the guard that finds such a run before the new driver does. |
+| `worker_drain_timed_out` | `refused`, 2 | In `quiesce`, or on a resume in `captured`, before the backup, the stop and the snapshots. The candidate is recorded in `failed.json`. | The worker did not exit within 310 seconds, usually because a backup, restore or provision was still running. Read `journalctl -u liwan-shared-worker` and wait for it to end, then run `rollback` (nothing is unfinished, so it only clears the record) and start the job again. |
+| `worker_drain_uncertain` | `refused`, 2 | The same place. The candidate is recorded in `failed.json`. | The unit is not `inactive` with `Result=success`, an effect is still running, or `<LIWAN_CONTROL_STATE_DIR>/runtime-gate` exists. Only the gate's owner clears it: find out why (`journalctl -u 'liwan-effect@*'`, and the interrupted-backup paragraph of the bring-up guide), let the effect finish or clear the gate, then run `rollback` and start the job again. |
+| `incomplete <commit> worker_drain_timed_out` or `... worker_drain_uncertain` | `incomplete`, 4 | A resumed run in `stopping`, `snapshotted` or `opening`. The marker stays, no permit is written and `run.json` stays at that phase. The same drain failure at a resumed rollback ending is `halted <reason>`, 5, with the marker on and the `proxy` stopped | Same cause as the two rows above. `status` names the phase; the next run repeats the drain and resumes from there, and `rollback` does so for a halted ending. |
+| `old_proxy_still_running` | `rolled back`, 4 (`halted`, 5 when the proxy also refuses to stop in the rollback) | The stop, the snapshot or the start. No service of the candidate is started. | `docker compose ... ps proxy` with the served release's files: find why the container ignored `stop`. Then `rollback` if the run halted. |
+| `maintenance_binding_invalid` | `rolled back`, 4 | `opening`, before the candidate `proxy` starts. | The candidate's `proxy` does not bind exactly `<pool state>/maintenance` read-only at `/srv/liwan-maintenance`: a stack definition or env problem of the candidate. Fix it and release again. |
+| `maintenance_gate_missing` | `rolled back`, 4 | `opening`, before the candidate `proxy` starts. | The candidate's `proxy` does not mount exactly one read-only Caddyfile, that file cannot be read, or its tenant site (`{$DOMAIN}`) does not import `maintenance_gate` as the first statement of its ordered route: a stack definition of the candidate moved or dropped the gate. Restore it and release again. The check is exact: a comment line or any other statement between `route {` and `import maintenance_gate` in `deploy/stack/Caddyfile` is refused as well, so keep that import the first statement of the tenant site's route (blank lines and indentation are allowed). |
+| `maintenance_probe_failed` | `rolled back`, 4 | `opening`. | The candidate listener did not answer the `503` with its three headers within 10 seconds. Read the proxy's log; check that the candidate's Caddyfile carries the gate and that the marker is in the directory the proxy mounts. |
+| `edge_probe_config_invalid` | `rolled back`, 4 (`halted`, 5, in a rollback) | `opening`, or the end of a rollback. | `LIWAN_PROSPECT_HOST` must be a host of `DOMAIN` or lie under a wildcard site there, and `LIWAN_EDGE_BIND`, `LIWAN_EDGE_HTTP_PORT` and `LIWAN_EDGE_HTTPS_PORT` must be valid in the shared env file. |
+| `previous_ingress_not_ready` | `halted`, 5 | The rollback, after `rolled_back` is written, on its first ending or on a resumed one: the marker is written again, the previous `proxy` is stopped and the worker is left without a permit. | The previous listener did not answer `200` at `/favicon.ico`. Read the previous release's proxy, guard and web logs, fix the cause, then run `rollback`: it repeats only this ending and never a second swap. |
+| `fence_persistence_failed` | `failed`, 4 | Wherever a journal, marker or permit write is made. | The log names the path that could not be synced. A marker that could not be removed is written back, a permit that could not be written is removed again, and a failed journal write at `committed` closes the ingress again, so no fence is left open by an unsynced write; `run.json` stays. Fix the disk or filesystem and start the job again: it resumes from the journal on disk. |
+| `candidate_ingress_not_ready` | `incomplete <commit> candidate_ingress_not_ready`, 4 | A run resumed at `opened`, `committed` or `cleanup` could not prove that the candidate serves; it also covers a failed gate, binding or `503` check on such a resume while the marker was put back. Both fences are held: the marker is written again, the permit revoked and the worker stopped; `run.json` stays at that phase and nothing rolls back. | Read why the candidate listener did not answer `200` at `/favicon.ico` (the logs of its `proxy`, `guard` and `web`) and fix it. The next run proves the ingress again before it grants a permit or starts the worker. |
+| `worker_not_ready` | `incomplete <commit> worker_not_ready`, 4 | `committed`, or the end of a rollback. | The worker is not active 5 seconds after `systemctl start`. Read `journalctl -u liwan-shared-worker`: `shared_worker_release_fenced` means the permit is missing or not readable by `liwan-worker`. The next run starts the worker again. |
 
 ## State: one directory per pool
 
 `LIWAN_RELEASE_POOL_ROOT` (default `/var/lib/liwan-release/<environment>/pools`) holds one directory per pool,
 `<pool root>/<id>/`, with that pool's `state/` beside its own `current` link. `/opt/liwan/current` stays the host-wide path
-the job command runs from and follows the owner pool's checkout. `<environment>/lock` stays at the environment level, so two
-runs of one environment never overlap, and each pool also takes `<pool state>/lock`.
+the job command runs from and follows the owner pool's checkout. `/var/lib/liwan-release/lock` is one lock for the whole
+host, because the worker and its permit are host-wide: two runs of any environments or pools never overlap, and each pool also
+takes `<pool state>/lock`. `/var/lib/liwan-release` must be a directory owned by the account that runs the job and not
+writable by group or other (`release_state_untrusted`); the release makes it mode `0711`, so `liwan-worker` can traverse to
+the permit without listing the state.
 
 | File in `<pool state>/` | Meaning |
 | --- | --- |
 | `lock` | one run at a time of that pool |
 | `served.json` | the release that pool currently serves |
 | `release.env` | `LIWAN_IMAGE_TAG` and `ODOO_COMMIT` of that release, read by Compose |
-| `run.json` | the unfinished run and its phase |
-| `failed.json` | the candidate that failed after the stop; the same commit is answered `nothing to do` (exit 3) until the candidate changes or `rollback` clears it |
-| `halted.json` | set when a rollback failed or the first deploy failed; no run proceeds while it exists |
-| `maintenance/active` | this pool's maintenance marker, mounted by its own render |
+| `run.json` | the unfinished run and its phase; every write is synced before the run acts on it |
+| `failed.json` | the candidate that failed after the stop or in the worker drain; the same commit is answered `nothing to do` (exit 3) until the candidate changes or `rollback` clears it |
+| `halted.json` | set when a rollback failed, the first deploy failed or an unsupported run journal was found; no run proceeds while it exists |
+| `maintenance/active` | this pool's maintenance marker (mode 0644 in a 0755 directory), mounted read-only by its own render at `/srv/liwan-maintenance`: while it exists the pool's edge answers every site with the maintenance 503 ("The fence during a release") |
 | `proof/<commit>.json` | the signed proof of a served release, written at the commit step and kept for good |
 | `releases/<commit>.json` | the images pulled for a release, read by the prune (which keeps the union of every pool's served and previous commit) |
 | `repo.git` | bare repository of the fetched `main` and release tags |
 | `docker-config/` | the private docker login |
 | `runs/<commit>/` | backup work files and upgrade logs |
+
+Two paths belong to the whole host, beside the pool root:
+
+| Host path | Meaning |
+| --- | --- |
+| `/var/lib/liwan-release/lock` | the lock of the release command: one run at a time for the whole host |
+| `/var/lib/liwan-release/worker-permit` | the shared worker's permit (mode 0644, root), written by the release command only: one JSON object `{"commit": <40 hex>, "state": "committed" | "rolled_back", "at": <UTC time>}`. The unit starts only while the file exists, and the worker checks it before any database setup, once a second while it runs and at every dispatch |
 
 A host that predates pools is migrated once, at the start of the first run of the new command (`run`, or `rollback` to finish
 an interrupted run first): its `<environment>/served.json`, `release.env`, records and caches move into the one pool's
@@ -312,9 +438,52 @@ whose bootstrap user is still `odoo`, so A4.4a is part of it. `<c>` is the serve
 8. Put the candidate in place without building it by hand: `prepare` installs the worker dependencies and normalizes modes itself, so create no dependency marker. As the release user: `git clone --no-checkout https://github.com/tariiq222/liwan.git /tmp/liwan-src && mkdir -p /opt/liwan/releases/<n> && git -C /tmp/liwan-src archive --format=tar <n> | tar -x -C /opt/liwan/releases/<n> && rm -rf /tmp/liwan-src`, then `chmod 0755 /opt/liwan/releases && ln -sfn /opt/liwan/releases/<n> /opt/liwan/current`. Check: `python3 -B /opt/liwan/current/deploy/release/release.py status --environment <env>` prints `"served": null`.
 9. Add the new keys to the shared env file: `LIWAN_RELEASE_TAG_POLICY`, `LIWAN_STACK_COMMERCIAL_EDGE`, `LIWAN_STACK_DB_HOST_LINK`, `LIWAN_ODOO_ADMIN_PASSWD`, `LIWAN_TENANT_STORAGE_FILES_DIR` and the `OCI_*` tenant-storage keys (empty), and fill the required values of A4.16 to A4.23 in [environment-bringup.md](../../docs/operations/environment-bringup.md) (`LIWAN_INBOX_SECRET_KEY`, the `ODOO_MAIL_*` set, the Authentica pair, `LIWAN_RESTORE_REGISTRY_DIR` and `AI_TOKEN_KEY`; the check `shared-required-values` reports any still missing or placeholder); create `<LIWAN_CONTROL_STATE_DIR>/classifications` when it is missing; then check the host with `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env>` (every line `ok <item>` except `MISSING tenant-storage-files` and any `MISSING shared-required-values` still waiting for its values) and create that item as root with `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env> --apply` (`created tenant-storage-files`: the directory and the naming key; the OCI signing key stays yours); `--apply` takes no item argument, so it also creates every other missing item it can create, and the check is re-run after it.
 10. Install the Odoo config with the single recipe of row A4.7 (render the bundle from `/opt/liwan/current`, `install -o root -g 999 -m 0440`, validate on the host and in the container). The file from the pre-stack release stays as `.pre-stack`; the release adopts the new one and keeps its owner and mode.
-11. Run the release job: `python3 -B /opt/liwan/current/deploy/release/release.py run --environment <env>`. With no `served.json` it is the first deploy; the `db` init scripts create `postgres` and `odoo` on the empty volume. Check: `RESULT: committed <n>` (the commit step starts the worker again).
+11. Run the release job: `python3 -B /opt/liwan/current/deploy/release/release.py run --environment <env>`. With no `served.json` it is the first deploy; the `db` init scripts create `postgres` and `odoo` on the empty volume. Check: `RESULT: committed <n>`, then `systemctl is-active liwan-shared-worker` prints `active` (the `committed` step writes the permit and starts the worker; a start by hand is skipped while no permit exists, and it still exits 0).
 
-Manual rollback (the first deploy failed or you stop before step 11 has committed): `systemctl stop liwan-shared-worker.service`. When `<state>/release.env` does not exist (`ls <state>/release.env`), the run stopped before `activate` wrote it, so nothing of the new stack started and the control database was not migrated: skip the next sentence and go to the state restore. Otherwise stop what the new stack started (`docker compose --project-directory /opt/liwan/current/deploy -p <project> -f <state>/stack/<n>/compose.yml --env-file <state>/stack/<n>/sizing.env --env-file <shared.env> --env-file <state>/release.env down`, without `-v`), then pause the control project, whose database the run migrated and whose services it may have reopened on the candidate's images: `docker compose -p liwan-control -f /opt/liwan/current/deploy/control-plane/compose.production.yml -f /opt/liwan/current/deploy/control-plane/compose.host-link.yml --env-file <shared.env> --env-file <state>/release.env stop control-api vendor-console`, and restore the control dump of step 3, because the old control API does not run on a schema migrated past it: `PGPASSFILE=/etc/liwan-release/pgpass psql -h 127.0.0.1 -p 15432 -U liwan_control -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE liwan_control' -c 'CREATE DATABASE liwan_control'`, then `PGPASSFILE=/etc/liwan-release/pgpass psql -h 127.0.0.1 -p 15432 -U liwan_control -d liwan_control -v ON_ERROR_STOP=1 -f /root/liwan_control.pre-stack.dump`. Restore the state: `rm -f <state>/run.json <state>/halted.json <state>/failed.json <state>/maintenance/active`, `mv <state>/pre-cutover/served.json <state>/`, `cp -p <state>/release.env.pre-stack <state>/release.env`; restore the files: `cp -p <LIWAN_SHARED_ODOO_CONFIG>.pre-stack <LIWAN_SHARED_ODOO_CONFIG>` and `cp -p <LIWAN_SHARED_COMPOSE_FILE>.pre-stack <LIWAN_SHARED_COMPOSE_FILE>` (the old `composeFile` of `shared-runtime.json`); put the folder back, `mv /opt/liwan/pre-stack-<c> /opt/liwan/releases/<c>` and `ln -sfn /opt/liwan/releases/<c> /opt/liwan/current`; start the old stack with its five files and `up -d --wait` (same files and env files as step 5); the old stack starts on empty volumes (step 5 deleted them), so when the upgrade phase ran or you need the data, restore the dumps of step 3 into it before the worker starts; start the control project again with the old release's own control files, `docker compose -p liwan-control -f /opt/liwan/releases/<c>/deploy/control-plane/compose.production.yml -f /opt/liwan/releases/<c>/deploy/control-plane/compose.host-link.yml --env-file <shared.env> --env-file <state>/release.env up -d --wait --no-build --pull never control-api vendor-console` (the restored `release.env` puts the old `LIWAN_IMAGE_TAG` back, so this starts the old images and pulls nothing); then `systemctl start liwan-shared-worker.service`. After the first deploy has committed, the normal rollback applies instead.
+Manual rollback (the first deploy failed or you stop before step 11 has committed): `systemctl stop liwan-shared-worker.service`. When `<state>/release.env` does not exist (`ls <state>/release.env`), the run stopped before `activate` wrote it, so nothing of the new stack started and the control database was not migrated: skip the next sentence and go to the state restore. Otherwise stop what the new stack started (`docker compose --project-directory /opt/liwan/current/deploy -p <project> -f <state>/stack/<n>/compose.yml --env-file <state>/stack/<n>/sizing.env --env-file <shared.env> --env-file <state>/release.env down`, without `-v`), then pause the control project, whose database the run migrated and whose services it may have reopened on the candidate's images: `docker compose -p liwan-control -f /opt/liwan/current/deploy/control-plane/compose.production.yml -f /opt/liwan/current/deploy/control-plane/compose.host-link.yml --env-file <shared.env> --env-file <state>/release.env stop control-api vendor-console`, and restore the control dump of step 3, because the old control API does not run on a schema migrated past it: `PGPASSFILE=/etc/liwan-release/pgpass psql -h 127.0.0.1 -p 15432 -U liwan_control -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE liwan_control' -c 'CREATE DATABASE liwan_control'`, then `PGPASSFILE=/etc/liwan-release/pgpass psql -h 127.0.0.1 -p 15432 -U liwan_control -d liwan_control -v ON_ERROR_STOP=1 -f /root/liwan_control.pre-stack.dump`. Restore the state: `rm -f <state>/run.json <state>/halted.json <state>/failed.json <state>/maintenance/active`, `mv <state>/pre-cutover/served.json <state>/`, `cp -p <state>/release.env.pre-stack <state>/release.env`; restore the files: `cp -p <LIWAN_SHARED_ODOO_CONFIG>.pre-stack <LIWAN_SHARED_ODOO_CONFIG>` and `cp -p <LIWAN_SHARED_COMPOSE_FILE>.pre-stack <LIWAN_SHARED_COMPOSE_FILE>` (the old `composeFile` of `shared-runtime.json`); put the folder back, `mv /opt/liwan/pre-stack-<c> /opt/liwan/releases/<c>` and `ln -sfn /opt/liwan/releases/<c> /opt/liwan/current`; start the old stack with its five files and `up -d --wait` (same files and env files as step 5); the old stack starts on empty volumes (step 5 deleted them), so when the upgrade phase ran or you need the data, restore the dumps of step 3 into it before the worker starts; start the control project again with the old release's own control files, `docker compose -p liwan-control -f /opt/liwan/releases/<c>/deploy/control-plane/compose.production.yml -f /opt/liwan/releases/<c>/deploy/control-plane/compose.host-link.yml --env-file <shared.env> --env-file <state>/release.env up -d --wait --no-build --pull never control-api vendor-console` (the restored `release.env` puts the old `LIWAN_IMAGE_TAG` back, so this starts the old images and pulls nothing); then `systemctl start liwan-shared-worker.service`, which on a unit that carries the fence does nothing while `/var/lib/liwan-release/worker-permit` does not exist and still exits 0: check `systemctl is-active liwan-shared-worker` and `ls -l /var/lib/liwan-release/worker-permit` instead of the exit code. Only the release command writes a permit, and its own rollback ending does so only after it has verified the previous ingress (`200` at `/favicon.ico`), so after this manual rollback the worker comes back with the next release run. After the first deploy has committed, the normal rollback applies instead.
+
+## First rollout of the fence (one time)
+
+For a host that already serves a release and has run a pool-aware release (its state is under
+`/var/lib/liwan-release/<environment>/pools/<pool>/state/`, beside the pool's own `current` link). A fresh host needs none of
+it: when it bootstraps from a `main` commit that carries the fence ("Bootstrap"), the checkout it runs and the unit bring-up
+installs from it (A6.1 of the bring-up guide) already carry it. A host that still keeps its state directly under
+`/var/lib/liwan-release/<environment>/` has no order here: its first pool-aware run seeds the pool's `current` from
+`/opt/liwan/current`, so a link repointed first would make the run take the candidate for the served release. That host needs
+the owner's decision before the fence reaches it.
+
+The fence is a prerequisite, not a bootstrap exception. The release command that is served predates it: it writes no worker
+permit, never inspects the unit and starts the candidate `proxy` together with the applications, so it cannot apply the first
+candidate that carries the fence. Run by that driver, a fenced candidate ends `RESULT: incomplete <commit>
+worker_not_ready`: it serves, but no worker starts, because the worker code fails closed without a permit and the fenced
+unit skips the start; and on the old unit a reboot in a phase that could still roll back starts the worker again without a
+permit. Do these in order, as root, with the owner's go:
+
+1. Make the job run the new driver, with no unfinished run behind it (`release.py status --environment <env>` shows
+   `"run": null`); if there is one, finish it with the served driver's `run` or `rollback` first, because a `run.json` of
+   the previous driver that already holds snapshot records halts the new driver as `run_journal_unsupported` (the exact
+   command is in that row of "Refusals of the fence"). Clone the
+   candidate commit into `/opt/liwan/releases/<commit>` and repoint the link, as
+   "Bootstrap" says (`ln -sfn /opt/liwan/releases/<commit> /opt/liwan/current`). Nothing served moves: the run reads the
+   served release through the pool's own `current` link, and `prepare` installs the worker's dependencies into the checkout
+   it finds. Check: `readlink /opt/liwan/current` names the new folder and `grep -c 'def require_worker_fence'
+   /opt/liwan/current/deploy/release/release.py` prints `1`.
+2. Install the fenced unit and reload systemd. Replace `/etc/systemd/system/liwan-shared-worker.service` with the
+   candidate's `deploy/control-plane/liwan-shared-worker.service`, keeping the host's path adjustments (A6.1), review any
+   drop-in, then run `systemctl daemon-reload`. `bringup.py --apply` writes only a missing unit and never reloads an
+   installed one, so an installed unit that predates the fence is replaced by hand. Check:
+   `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env>` prints `ok shared-worker-unit`; until it
+   does, `run` and `rollback` answer `RESULT: refused worker_unit_unfenced` and change nothing. Do not start the worker by
+   hand: without a permit the start is skipped.
+3. Run the job. In this one release the served proxy predates the gate, so the `503` page appears only when `opening` starts
+   the candidate `proxy`; before that, visitors get the missing listener described under "The fence during a release".
+   Check: the result line is `RESULT: committed <commit>`, `cat /var/lib/liwan-release/worker-permit` names that commit
+   with `"state": "committed"`, and `systemctl is-active liwan-shared-worker` prints `active`. From the next release on the
+   served proxy answers the `503` from the moment the marker is persisted.
+
+If step 1 was skipped, the candidate serves without a worker: do step 2, repoint the link and run the job again; the new
+driver resumes the run at `committed`, writes the permit and starts the worker. If step 2 was skipped, the job refuses
+`worker_unit_unfenced` before anything changes: do step 2 and run it again.
 
 ## Config
 
@@ -382,9 +551,10 @@ rendered copy through the `docker` group, could never read it). At each activati
 shared stack (the one stack definition `deploy/stack/compose.yml` of the candidate, every profile) to that path with `docker compose config --format json`, through
 a temporary file and an atomic replace. The file holds the shared env file's secrets, so it takes that file's owner, group and
 mode. A rollback renders it again for the restored release, so the worker and the running stack always describe the same release.
-A failed render fails the run (`shared_compose_render_failed`) and the usual rollback applies. In the rollback the previous
-release's services start first and the maintenance marker goes; only then is the file rendered and the worker started, so a failed
-render there halts the run (exit 5) with the previous release serving and the worker stopped.
+A failed render fails the run (`shared_compose_render_failed`) and the usual rollback applies. In the rollback the file is
+rendered for the previous release after the snapshots are swapped back and before any of its services starts, so a failed
+render there halts the run (exit 5, `RESULT: halted shared_compose_render_failed`) with the marker in place, no proxy and no
+permit.
 
 Database access for the backup: the tenant `db` is published on `127.0.0.1` by the stack's `LIWAN_STACK_DB_HOST_LINK=true`
 block (`deploy/stack/compose.yml`), and the control-plane database by `deploy/control-plane/compose.host-link.yml`. The ports are
@@ -434,7 +604,9 @@ both compose files requires the `postgres` role to log in (`psql -U postgres -d 
 bootstrap commit into `/opt/liwan/releases/<commit>`, then `ln -s /opt/liwan/releases/<commit> /opt/liwan/current`.
 The Openship job command path stays `/opt/liwan/current/deploy/release/release.py`; later runs move the symlink.
 
-Install the `liwan-shared-worker.service` unit before the first run but do not start it: the commit step starts it.
+Install the `liwan-shared-worker.service` unit of this checkout before the first run and do not start it: the unit carries
+`ConditionPathExists=/var/lib/liwan-release/worker-permit`, so it starts only once the `committed` step has written that
+permit and started the worker. `run` refuses `worker_unit_unfenced` when the unit systemd has loaded is another one.
 The control-plane migration needs no manual start of `control-db`: `docker compose run` starts the dependency and waits
 until it is healthy.
 
@@ -458,10 +630,15 @@ the path is not `/` because the guard refuses `/` on the prospect host with 403 
 is an Openship `.route.json` whose `targetUrl` must equal `--target`; `--vhost-file` must contain
 `proxy_set_header Host $host`, `$proxy_add_x_forwarded_for` and `$http_upgrade`.
 
+It goes through DNS and the outer edge, which the release's own `probe_ingress` deliberately does not, so it is the proof of
+the public path. Run it after a release has reopened: during the window it fails on the maintenance `503` or on the missing
+listener.
+
 ## Halted
 
-A halt record means the service may be in maintenance (the marker stays). Read `status` and the job log, fix the cause,
+A halt record means the service may be in maintenance (the marker stays). A rollback that halted keeps both fences closed:
+the marker stays and no worker permit is written. Read `status` and the job log, fix the cause,
 then run `rollback`: it clears the halt and failed-candidate records and finishes the rollback of the unfinished run. It refuses a run that
-already committed. A run that stopped before the stop (phases `verified`, `quiescing`, `captured`) holds no snapshot and may have no
-tenant inventory, so `rollback` only cancels it: no maintenance, no stop, the worker is restarted if it was stopped, and `run.json` is cleared. After a rolled-back failure there is no halt: the next job run tries the then-current candidate again.
+already committed, and inspects the loaded unit first like `run` (`worker_unit_unfenced`). A rollback that halted after `rolled_back` has its swap behind it: `rollback` repeats only the ending, the old services and `proxy`, the ingress check and the permit, never a second swap. The one halt `rollback` cannot finish is `run_journal_unsupported`: the journal itself is what it cannot read, so it answers the same refusal and clears nothing; the way back is the served checkout's own driver, named in the refusal table. A run that stopped before the stop (phases `verified`, `quiescing`, `captured`) holds no snapshot and may have no
+tenant inventory, so `rollback` only cancels it: no maintenance, no stop; when the worker had been fenced the permit is written back for the served release and its worker restarted; `run.json` is cleared. After a rolled-back failure there is no halt: the next job run tries the then-current candidate again.
 Never delete `run.json` by hand.

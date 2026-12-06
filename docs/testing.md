@@ -645,8 +645,30 @@ python3 -B -m unittest discover -s deploy/release -t . -p 'test_*.py'
 node --test deploy/shared/*.test.mjs
 ```
 
-The Python release engine and its live acceptance lab are removed.
-The guard's release-routing side stays until its fate is decided (deploy-unification part 9).
+The earlier Python release engine (the folder deploy/releases/, plural) and its live acceptance lab
+(tools/continuous_updates_acceptance/) were removed on 2026-11-24. They are not the release
+command: `deploy/release/release.py` (`deploy/release/README.md`) is what runs on staging and
+production, and the discovery above is its test suite.
+The guard's release-routing side (`createReleaseLease` in `deploy/shared/guard.mjs`) stays until
+its fate is decided (deploy-unification part 9).
+
+The release fence (the maintenance 503 at the edge, the old proxy stopped before any candidate
+service, the worker permit) is covered in three places, none of which needs a Linux host with
+systemd:
+
+- `deploy/release/test_*.py` (the `policies` part of `static`) drives the release command through a fake
+  docker, git, psql, systemctl, busctl and curl runner: the marker before the stop, the proxy stop
+  before any candidate service, the `opening` probe, the worker drain, the permit, a reboot inside
+  the run and a failed disk sync.
+- `deploy/test_commercial_edge.py` (`CaddyMaintenance`, same part) runs the real Caddyfile in the
+  pinned proxy image against recording upstreams: every site answers 503 with its headers and no
+  upstream is reached while the marker exists. It skips when docker is unavailable.
+- `apps/control-plane/src/__tests__/release-admission.test.ts` (the `control-plane` stage) covers
+  the worker's fail-closed start, the drain after revocation and the 503 of a fenced internal effect.
+
+They prove the code paths, not the fault matrix on a real host or the timings of a release window:
+those are row A9.10 of the bring-up guide ([environment-bringup.md](operations/environment-bringup.md))
+and are open.
 
 Maintenance model/API checks use test tag `liwan_maintenance`: authorization,
 company isolation, operator notices, immutable events, preference/booking CAS,

@@ -94,6 +94,7 @@ const workerEnv = {
   CONTROL_SERVICE_KEY: randomBytes(32).toString('hex'), LIWAN_REPOSITORY_ROOT: root,
   LIWAN_CLI_INVENTORY: join(runDir, 'inventory.json'), LIWAN_CLI_STATE_DIR: join(runDir, 'operator'),
   LIWAN_SHARED_RUNTIME_CONFIG: join(runDir, 'runtime.json'),
+  LIWAN_LOCAL_WORKER_PERMIT: join(runDir, 'worker-permit'),
   LIWAN_TENANT_REGISTRY_PATH: join(runtime.stateDir, 'registry', 'registry.json'),
   LIWAN_PAYMENT_PROVIDER: 'simulator', LIWAN_PAYMENT_RETURN_ORIGINS: `https://*.${runtime.domainSuffix}`,
   LIWAN_PAYMENT_PROSPECT_ORIGIN: `https://app.${runtime.domainSuffix}`,
