@@ -92,7 +92,24 @@ invoices and credit notes, names neither Finance nor the payment service, and ke
 
 The plan locks the order row (`_liwan_lock`) before it reads any of the three, the lock Sales takes when a payment confirms
 an order, so two requests for one order never both find room. The draft invoice is stock's own wizard, run in one elevated
-environment with the order's company (`_liwan_draft_invoice`, the plan's one `sudo()`).
+environment with the order's company (`_liwan_draft_invoice`, the plan's one documented elevation, `own_design`).
+
+Four of the plan's refusals stand beside the receipt-first settlement, all raised in the finance bridge's `account.move`
+layer, so the finance route and every ORM path meet them: a final invoice does not post a deduction whose deposit
+backing is gone (a cancelled deposit invoice, or a credit note that took part of it); a credit note does not reverse a
+deposit invoice a live final invoice (draft or posted) still deducts (a final its posted credit notes reversed deducts
+nothing), nor one already credited in full, nor more than is left of it, nor in another currency than the deposit's, and
+while the sale stands it gives back all that is left of the deposit or nothing (a cancelled sale with no such final
+releases any part of what is left); a posted deposit invoice a live final invoice deducts is neither reset to draft nor
+cancelled, which the plan answers on the deposit invoice's own `button_draft` and `button_cancel`; and on the same two
+doors a posted credit note of a final invoice stays while the deposit no longer holds what every live final of it would
+deduct without the note (the freed deposit was credited, reset or cancelled since, or a new final deducts it again),
+because the note's final would deduct it again (`_liwan_require_held_deductions`). Cancelling the sale does not release
+a deposit its final still deducts, and no caller is exempt, the superuser included. The bridge locks the orders behind
+the deposit, those of a deduction a leaving credit note gave back included (`_liwan_lock_deposit_sales`, the plan's lock
+order), and hands the guards the documents elevated, because stock's personal rules hide the order lines of another
+salesperson; the refusals name invoices only, never the sale. The deduction guard runs once more when the draft is made,
+so the route answers before finance ever posts.
 
 The gateway settlement (`_liwan_settle`) reads the posted receivables first and links them; a draft invoice of the order is
 left as it is and reserves its amount; what the receipt leaves uncovered may become a down payment within the room, and an
@@ -215,7 +232,7 @@ header is written as the caller; the lines are created, written, deleted and re-
 passed. It is documented in `tools/arch_documented_sudo.json`, like the other elevated calls of the addon:
 `liwan.sales.answer._liwan_open` (the anonymous customer reads and answers through one record found by access token),
 `sale.order._liwan_own_payments` (the stock transactions field is for accounting groups only) and
-`liwan.sales.billing._liwan_draft_invoice` (stock's invoice wizard, the case in "Billing plan").
+`liwan.sales.billing._liwan_draft_invoice` (stock's invoice wizard).
 
 ## Reports and export
 

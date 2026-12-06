@@ -2,7 +2,7 @@
 from odoo import fields, models
 
 from odoo.addons.liwan_sales.models.access_service import READ
-from odoo.addons.liwan_sales.models.staff_billing import LIVE_DEPOSIT_STATES, refuse
+from odoo.addons.liwan_sales.models.staff_billing import LIVE_STATES, refuse
 
 SALES_FEATURE = 'sales.enabled'
 
@@ -10,11 +10,50 @@ SALES_FEATURE = 'sales.enabled'
 class AccountMove(models.Model):
     _inherit = 'account.move'
 
+    def _liwan_ledger(self):
+        """These documents as the ledger holds them, whatever the caller reads in Sales.
+
+        A billing guard decides on the order lines behind an invoice. Stock's personal rules show a salesperson only
+        their own lines, so a caller who does not read the sale would find no deduction and pass every guard. The
+        guards therefore read elevated, and nothing leaves them but a refusal that names invoices.
+        """
+        return self.sudo()
+
     def action_post(self):
-        """Post the invoice, once every down payment it deducts has the deposit invoice behind it that the ledger holds."""
-        for move in self:
+        """Post the document, once it states nothing the ledger does not hold.
+
+        A credit note may not reverse a deposit a live final invoice deducts, nor a part of a deposit a standing staff
+        sale will deduct, and a final invoice may not post a deduction whose deposit invoice is gone. The orders behind
+        a credited deposit are locked before the guard reads them.
+        """
+        billing = self.env['liwan.sales.billing']
+        ledger = self._liwan_ledger()
+        billing._liwan_lock_deposit_sales(ledger.filtered(lambda move: move.move_type == 'out_refund'))
+        for move in ledger:
+            billing._liwan_require_unused_deposit(move)
             move._liwan_require_backed_deductions()
         return super().action_post()
+
+    def button_draft(self):
+        """Refuse to reset a deposit invoice a live final deducts, or a credit note of a final whose deposit no longer
+        holds the deduction it gave back: the final would keep a deduction the ledger lost."""
+        self._liwan_require_kept_deposits()
+        return super().button_draft()
+
+    def button_cancel(self):
+        """Refuse to cancel what ``button_draft`` refuses to reset: cancelling is the same door as resetting it."""
+        self._liwan_require_kept_deposits()
+        return super().button_cancel()
+
+    def _liwan_require_kept_deposits(self):
+        """The plan's guards on these documents leaving the ledger, with their orders locked first: a deposit a live
+        final deducts stays, and so does the credit note of a final whose deduction the deposit no longer holds."""
+        billing = self.env['liwan.sales.billing']
+        ledger = self._liwan_ledger()
+        billing._liwan_lock_deposit_sales(ledger)
+        for move in ledger:
+            billing._liwan_require_kept_deposit(move)
+        billing._liwan_require_held_deductions(ledger)
 
     def _liwan_require_backed_deductions(self, posted=True):
         """422 ``invalid`` when a final invoice of a staff order deducts a down payment that is gone from its ledger.
@@ -24,26 +63,25 @@ class AccountMove(models.Model):
         meanwhile, so it would post short. The backing of a deduction is the deposit invoice made for the same order
         line, less the posted credit notes that reverse it: posted when the final posts (``posted``), and posted or
         merely drafted when the draft is made, which is the only state a deduction may ever claim from. An online
-        order's invoices are stock's and `liwan_payments`' business, not this plan's.
+        order's invoices are stock's and `liwan_payments`' business, not this plan's. The invoice is read as the ledger
+        holds it (``_liwan_ledger``).
         """
         self.ensure_one()
-        if self.move_type != 'out_invoice' or self._is_downpayment():
+        invoice = self._liwan_ledger()
+        if invoice.move_type != 'out_invoice' or invoice._is_downpayment():
             return
-        deductions = self.invoice_line_ids.filtered('is_downpayment')
+        deductions = invoice.invoice_line_ids.filtered('is_downpayment')
         if not deductions or not deductions.sale_line_ids.order_id.filtered('liwan_staff_document'):
             return
         deducted = sum(abs(line.price_total) for line in deductions)
-        if self.currency_id.compare_amounts(deducted, self._liwan_deposit_backing(posted)) > 0:
-            refuse('invalid', 'this invoice deducts a down payment the order no longer holds; cancel it and invoice the order again')
+        if invoice.currency_id.compare_amounts(deducted, invoice._liwan_deposit_backing(posted)) > 0:
+            refuse('invalid', invoice.env['liwan.sales.billing']._liwan_unbacked_deduction_message(invoice))
 
     def _liwan_deposit_backing(self, posted):
         """The deposit invoices behind this invoice's deductions in its currency, posted only (else also drafted), less
         the posted credit notes made from them: what the deductions clear on the ledger."""
-        states = ('posted',) if posted else LIVE_DEPOSIT_STATES
-        deposits = self.invoice_line_ids.filtered('is_downpayment').sale_line_ids.filtered(
-            'is_downpayment',
-        ).invoice_lines.move_id.filtered(
-            lambda move: move != self and move._is_downpayment() and move.state in states,
+        deposits = self.env['liwan.sales.billing']._liwan_deducted_deposits(
+            self, ('posted',) if posted else LIVE_STATES,
         )
         refunds = self.env['account.move'].search([
             ('move_type', '=', 'out_refund'), ('state', '=', 'posted'), ('reversed_entry_id', 'in', deposits.ids),

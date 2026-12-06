@@ -35,15 +35,15 @@ class GatewayBillingCase(LiwanPayerCase, SalesFinanceCase):
             return {'api_url': CHECKOUT, 'url_params': {'publicKey': 'pk_test', 'clientSecret': 'cs_test'}}
         self.patch(Transaction, '_get_specific_rendering_values', rendering)
 
-    def staff_order(self):
-        """A staff quotation of the biller for 100, sent to the customer, that asks for 30 at the gateway.
+    def staff_order(self, percent=PREPAYMENT_PERCENT):
+        """A staff quotation of the biller for 100, sent to the customer, that asks for ``percent`` at the gateway.
 
         A staff document is a pay document only while its customer page opens (``sale_order._liwan_is_pay_document``),
         so the quotation is sent first: a draft is the same 404 as a link that names nothing.
         """
         order = self.make_order(self.biller, self.fin, lines=[self.line(self.item, 1)])
         order.partner_id.email = 'gateway_buyer@example.test'
-        order.write({'require_payment': True, 'prepayment_percent': PREPAYMENT_PERCENT})
+        order.write({'require_payment': True, 'prepayment_percent': percent})
         self.set_answer('none', False)
         self.assertEqual(self.send_via_api(self.biller, order.id)['state'], 'sent')
         order.invalidate_recordset()
@@ -157,3 +157,43 @@ class TestGatewayBilling(GatewayBillingCase):
             self.env['account.move'].browse(settled['invoices'][0]['id']).state, 'posted',
             'the deposit the money paid stays posted after the final deducts it',
         )
+
+    def test_a_receipt_beyond_the_room_becomes_a_deposit_of_the_room_only(self):
+        """The clamp: a 100 receipt with 20 of room bills 20, and the 80 left over stays an unapplied payment credit."""
+        order = self.staff_order(percent=1.0)
+        transaction = self.start_checkout(order)
+        self.confirm(order)
+        claimed = self.invoice_order(self.biller, order, {'method': 'amount', 'amount': 80.0})['invoicing']['invoices'][0]
+        self.assertEqual((claimed['kind'], claimed['amount_total'], claimed['state']), ('down_payment', 80.0, 'draft'))
+        self.settle(100.0, transaction.reference)
+        block = self.shape(self.biller, order)['invoicing']
+        self.assertEqual(
+            self.invoicing_of(block),
+            [('down_payment', 20.0, 0.0, 'posted'), ('down_payment', 80.0, 80.0, 'draft')],
+            'min(uncovered 100, room 20) becomes a deposit; the drafted 80 keeps its own room',
+        )
+        self.assertEqual((block['amount_invoiced'], block['amount_drafted'], block['amount_to_invoice']), (20.0, 80.0, 0.0))
+        payment = self.env['account.payment'].search([('payment_transaction_id', '=', transaction.id)], limit=1)
+        self.assertEqual(payment.amount, 100.0)
+        self.assertEqual(payment.reconciled_invoice_ids.amount_total, 20.0)
+        self.assertEqual(payment.amount - payment.reconciled_invoice_ids.amount_total, 80.0, 'the excess is an unapplied credit')
+
+    def test_a_receipt_of_100_does_not_link_to_a_staff_draft_final_of_100(self):
+        """Deliberate: the draft final claims the whole 100, so the matching receipt links nothing and reconciles nothing.
+
+        The money stays an unapplied payment credit until finance posts the draft final; linking the receipt to a draft
+        would let a settlement act on an amount the ledger does not hold yet. A change that links it must change this test.
+        """
+        order = self.staff_order(percent=1.0)
+        transaction = self.start_checkout(order)
+        self.confirm(order)
+        final = self.invoice_order(self.biller, order, {'method': 'order'})['invoicing']['invoices'][0]
+        self.assertEqual((final['kind'], final['amount_total'], final['state']), ('invoice', 100.0, 'draft'))
+        settled = self.settle(100.0, transaction.reference)
+        self.assertFalse(settled.invoice_ids, 'the receipt links no invoice')
+        invoice = self.env['account.move'].browse(final['id'])
+        self.assertEqual((invoice.state, invoice.amount_residual), ('draft', 100.0), 'the draft keeps what it claims')
+        self.assertEqual(self.invoicing_of(self.shape(self.biller, order)['invoicing']), [('invoice', 100.0, 100.0, 'draft')])
+        payment = self.env['account.payment'].search([('payment_transaction_id', '=', settled.id)], limit=1)
+        self.assertEqual(payment.amount, 100.0)
+        self.assertFalse(payment.reconciled_invoice_ids, 'the receipt reconciles nothing')
