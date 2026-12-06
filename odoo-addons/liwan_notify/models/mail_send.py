@@ -34,8 +34,9 @@ class LiwanMailSend(models.AbstractModel):
     """The one way tenant business mail leaves: a ``mail.mail`` row with our ``Message-Id``, then the stock send.
 
     The row is the queue, the failure record and the link to the business document. The caller needs no
-    outgoing-mail right: the contract creates and counts the rows in one elevated environment
-    (``_liwan_outbox``) and nothing else here elevates. The sender is never taken from the caller.
+    outgoing-mail right: the contract creates, counts, scrubs, holds back and (for stock rows without a kind) deletes
+    the rows, and cancels their ``mail.notification`` rows, in one elevated environment (``_liwan_outbox``), and nothing
+    else here elevates. The sender is never taken from the caller.
 
     Caller gate: the contract checks nothing about the caller's right to the business record or to the
     application feature. Every caller must have checked both before calling, and no route may pass a
@@ -47,7 +48,7 @@ class LiwanMailSend(models.AbstractModel):
 
     @api.model
     def _liwan_outbox(self):
-        """``mail.mail`` in the elevated environment; only the outgoing-mail ACL (administrators) blocks create and count."""
+        """``mail.mail`` in the elevated environment; only the outgoing-mail ACL (administrators) blocks create, count, write and unlink."""
         return self.env['mail.mail'].sudo()
 
     @api.model

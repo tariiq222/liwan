@@ -42,7 +42,10 @@ NOTES = {
     'reopened': 'A payment (%s) arrived while the quotation was a draft. The order was not confirmed: send the quotation again, or give the money back.',
     'cancelled': 'A payment (%s) arrived after the quotation was cancelled. The order was not confirmed and the money is due back.',
 }
-NO_SENDER_NOTE = 'The order was confirmed by its payment, but no confirmation e-mail was sent: no sender address is configured.'
+NO_MAIL_NOTE = (
+    'The order was confirmed by its payment, but no confirmation e-mail was sent: the customer has no usable e-mail '
+    'address, or no sender address is configured, or the sending domain may not send now.'
+)
 
 
 def valid_discount(value):
@@ -403,7 +406,7 @@ class SaleOrder(models.Model):
         order._liwan_record_payment_answer()
         self.env['liwan.sales.service'].with_company(order.company_id)._liwan_move(order, 'confirm')
         if not self.env['liwan.sales.document']._liwan_queue_confirmation_mail(order):
-            order.message_post(body=NO_SENDER_NOTE, subtype_xmlid='mail.mt_note')
+            order.message_post(body=NO_MAIL_NOTE, subtype_xmlid='mail.mt_note')
         return self
 
     def _liwan_note_held(self, reason, transaction):

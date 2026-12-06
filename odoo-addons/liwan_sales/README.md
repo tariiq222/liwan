@@ -114,7 +114,7 @@ the table's 403. Only send mails the customer; confirm, cancel, reopen, lock and
 `POST /api/v1/sales/orders/{id}/send` (`sales.quotations.manage`, own document, from `draft` or `sent`; a second send
 is a resend). 422 `customer_email_missing` when the customer has no e-mail or one that is not a usable address,
 409 `quotation_answered` when the customer answered and the tenant refuses a resend, 422 `quotation_expired`, and `invalid` on
-`lines` without a product line; 503 `mail_unavailable` when no sender address is configured (checked before any
+`lines` without a product line; 503 `mail_unavailable` when no sender address is configured, or `mail_domain_unverified` / `mail_paused` when the tenant's sending domain may not send (checked before any
 write, so the order stays as it was). In one transaction it makes the access token, copies the two answer settings onto the
 order (`require_signature` only for `accept_and_sign`), clears any earlier answer and signature, moves a draft to
 `sent` with stock `action_quotation_sent`, and queues one tenant-contract mail (`liwan.mail.send._liwan_send`, kind `sales.quotation`) to the customer: Arabic then English, the link
@@ -375,8 +375,8 @@ which locks the order row and reads it again, then confirms through `liwan.sales
 company (the path staff confirm uses) only from `sent`, not expired, signed when a signature is asked, with what the
 quotation asks received. The customer then gets the Sales confirmation e-mail once
 (`liwan.sales.document._liwan_queue_confirmation_mail`): kind `sales.order_confirmed` through the tenant mail contract, the quotation's own `/quote/<id>`
-link and no Odoo portal link, built like the send e-mail. Without a sender the order is still confirmed and a chatter note
-says no e-mail went. A repeated callback finds the order confirmed and sends nothing. A row another transaction holds
+link and no Odoo portal link, built like the send e-mail. Without a sender, a sending domain that may not send, or a customer e-mail address that is unusable, the order is still
+confirmed and a chatter note says no e-mail went. A repeated callback finds the order confirmed and sends nothing. A row another transaction holds
 raises `LockError` on the payment callback (stock retries it) and answers 409 `conflict` on the customer's acceptance.
 Every other order, online orders and transactions shared by several orders included, is stock's.
 

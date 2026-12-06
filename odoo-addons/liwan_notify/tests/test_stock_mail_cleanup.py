@@ -1,4 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from unittest import mock
+
+from odoo.models import BaseModel
 from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.liwan_notify.models.stock_mail_cleanup import (
@@ -44,12 +47,30 @@ class TestStockMailCleanup(TransactionCase):
 
     def test_second_run_changes_nothing(self):
         clean_stock_mail_identity(self.env)
-        write_dates = self.partner.write_date
-        clean_stock_mail_identity(self.env)
+        with mock.patch.object(BaseModel, 'write', autospec=True, side_effect=BaseModel.write) as write:
+            clean_stock_mail_identity(self.env)
+        self.assertEqual(write.call_args_list, [])
         self._assert_clean()
-        self.assertEqual(self.partner.write_date, write_dates)
 
     def test_sender_naming_odoo_is_not_used(self):
         self.env['ir.config_parameter'].set_param('mail.default.from', 'bot@odoo.example')
         clean_stock_mail_identity(self.env)
         self.assertFalse(self.partner.email)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestStockMailCleanupAfterInstall(TransactionCase):
+    """The state the installation itself leaves: nothing here calls the cleanup."""
+
+    def test_install_leaves_no_stock_identity(self):
+        for xmlid in ('digest.ir_cron_digest_scheduler_action',
+                      'auth_signup.ir_cron_auth_signup_send_pending_user_reminder'):
+            cron = self.env.ref(xmlid, raise_if_not_found=False)
+            self.assertFalse(cron and cron.active, xmlid)
+        if 'digest.digest' in self.env:
+            self.assertFalse(self.env['digest.digest'].with_context(active_test=False).search_count(
+                [('state', '!=', 'deactivated')]))
+        partner = self.env.ref('base.partner_root')
+        self.assertNotIn('odoo', (partner.name or '').lower())
+        self.assertNotIn('odoo', (partner.email or '').lower())
+        self.assertFalse(partner.image_1920)

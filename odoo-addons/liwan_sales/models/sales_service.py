@@ -256,7 +256,10 @@ class LiwanSalesService(models.AbstractModel):
         if not _deliverable_email(order.partner_id.email):
             _invalid_code('customer_email_missing', 'the customer has no usable e-mail address')
         self._liwan_require_product_line(order)
-        if not self.env['liwan.mail.send']._liwan_sender_or_refusal()[0]:
+        sender, refusal = self.env['liwan.mail.send']._liwan_sender_or_refusal()
+        if refusal:
+            raise LiwanAccessRule(refusal.code, f'the quotation cannot be mailed: {refusal}', status=503)
+        if not sender:
             code = 'mail_unavailable'
             raise LiwanAccessRule(code, 'no sender address is configured, the quotation cannot be mailed', status=503)
         order = order.with_context(**QUIET)
