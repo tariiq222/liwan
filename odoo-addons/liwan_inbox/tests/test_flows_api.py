@@ -438,6 +438,115 @@ class TestPublishResilience(FlowCase):
         self.env['liwan.inbox.template'].search([('name', '=', 'invite_form')]).status = 'rejected'
         self.assertEqual(self.api('POST', self.flow_path(copy, '/publish')).status_code, 200)
 
+    def test_a_replace_preserves_valid_field_rules_and_blocks_broken_ones_before_meta(self):
+        original = self.make_flow(name='Intake fields')
+        active_rule = self.make_rule(
+            name='Dental rule', match_kind='flow', flow_id=original.id,
+            flow_field_key='service', flow_answer_value='o2', keywords=[],
+        )
+        inactive_rule = self.make_rule(
+            name='Consent rule', match_kind='flow', flow_id=original.id,
+            flow_field_key='consent', flow_answer_value='true', active=False, keywords=[],
+        )
+        copy = self.env['liwan.inbox.flow'].browse(
+            self.api('POST', self.flow_path(original, '/copy'), {'name': 'Intake fields v2', 'replace': True}).json()['id'],
+        )
+
+        # Removing option o2 from 'service' blocks publishing BEFORE calling Meta's /publish.
+        broken = form_body(name='Intake fields v2')
+        broken['screens'][0]['fields'][2] = choice('dropdown', 'service', ['Checkup only'])
+        self.assertEqual(self.api('PATCH', self.flow_path(copy), broken).status_code, 200)
+        refused = self.api('POST', self.flow_path(copy, '/publish'))
+        self.assertError(refused, 422, 'invalid')
+        self.assertEqual(refused.json().get('field'), 'replace')
+        self.assertIn('Dental rule', refused.json()['message'])
+        self.assertFalse(self.meta.paths('POST', '/publish'))
+        self.assertEqual((copy.status, original.status, active_rule.flow_id), ('draft', 'published', original))
+
+        # Removing the 'consent' field referenced by an inactive rule also blocks publishing before Meta.
+        missing_consent = form_body(name='Intake fields v2')
+        missing_consent['screens'][1]['fields'] = missing_consent['screens'][1]['fields'][:-1]
+        self.assertEqual(self.api('PATCH', self.flow_path(copy), missing_consent).status_code, 200)
+        refused_inactive = self.api('POST', self.flow_path(copy, '/publish'))
+        self.assertError(refused_inactive, 422, 'invalid')
+        self.assertEqual(refused_inactive.json().get('field'), 'replace')
+        self.assertIn('Consent rule', refused_inactive.json()['message'])
+        self.assertFalse(self.meta.paths('POST', '/publish'))
+
+        # Restoring both fields lets the copy publish and carries both rules over intact.
+        self.assertEqual(self.api('PATCH', self.flow_path(copy), form_body(name='Intake fields v2')).status_code, 200)
+        published = self.api('POST', self.flow_path(copy, '/publish'))
+        self.assertEqual(published.status_code, 200, published.text)
+        self.assertEqual((copy.status, original.status), ('published', 'deprecated'))
+        self.assertEqual((active_rule.flow_id, active_rule.flow_field_key, active_rule.flow_answer_value), (copy, 'service', 'o2'))
+        self.assertEqual((inactive_rule.flow_id, inactive_rule.flow_field_key, inactive_rule.flow_answer_value), (copy, 'consent', 'true'))
+
+    def test_patching_a_draft_refuses_removing_a_field_or_option_used_by_a_rule(self):
+        draft = self.make_flow(status='draft', name='Draft with rules')
+        self.make_rule(
+            name='Draft dental', match_kind='flow', flow_id=draft.id,
+            flow_field_key='service', flow_answer_value='o2', keywords=[],
+        )
+        self.make_rule(
+            name='Draft consent', match_kind='flow', flow_id=draft.id,
+            flow_field_key='consent', flow_answer_value='true', active=False, keywords=[],
+        )
+        before_screens = draft._liwan_structure()
+        before_calls = len(self.meta.calls)
+
+        missing_option = form_body(name='Draft with rules')
+        missing_option['screens'][0]['fields'][2] = choice('dropdown', 'service', ['Checkup only'])
+        refused_option = self.api('PATCH', self.flow_path(draft), missing_option)
+        self.assertError(refused_option, 422, 'invalid')
+        self.assertIn('Draft dental', refused_option.json()['message'])
+
+        missing_field = form_body(name='Draft with rules')
+        missing_field['screens'][1]['fields'] = missing_field['screens'][1]['fields'][:-1]
+        refused_field = self.api('PATCH', self.flow_path(draft), missing_field)
+        self.assertError(refused_field, 422, 'invalid')
+        self.assertIn('Draft consent', refused_field.json()['message'])
+
+        self.reload(draft)
+        self.assertEqual(draft._liwan_structure(), before_screens)
+        self.assertEqual(len(self.meta.calls), before_calls)
+
+        # An edit that keeps the referenced field and option succeeds and uploads to Meta.
+        valid = self.api('PATCH', self.flow_path(draft), form_body(name='Draft renamed'))
+        self.assertEqual(valid.status_code, 200, valid.text)
+        self.assertGreater(len(self.meta.calls), before_calls)
+
+    def test_sync_records_last_error_when_a_pending_replace_collides_with_a_rule_on_original(self):
+        original = self.make_flow(name='Pending original')
+        copy = self.env['liwan.inbox.flow'].browse(
+            self.api('POST', self.flow_path(original, '/copy'), {'name': 'Pending replacement', 'replace': True}).json()['id'],
+        )
+        smaller = form_body(name='Pending replacement')
+        smaller['screens'][0]['fields'][2] = choice('dropdown', 'service', ['Checkup only'])
+        self.assertEqual(self.api('PATCH', self.flow_path(copy), smaller).status_code, 200)
+        # Publish succeeds on Meta, but deprecation fails so the replacement stays pending.
+        self.meta.fail_on = {('POST', f'{original.provider_flow_id}/deprecate')}
+        self.assertEqual(self.api('POST', self.flow_path(copy, '/publish')).status_code, 200)
+        self.assertEqual((copy.status, original.status, copy.replaces_id), ('published', 'published', original))
+
+        # A rule referencing the removed option is added on the still-published original before the next sync.
+        colliding = self.make_rule(
+            name='Colliding dental', match_kind='flow', flow_id=original.id,
+            flow_field_key='service', flow_answer_value='o2', keywords=[],
+        )
+        self.meta.fail_on = set()
+        synced = self.api('POST', f'{BASE}/channels/{self.channel.id}/flows/sync')
+        self.assertEqual(synced.status_code, 200, synced.text)
+        self.reload(copy, original, colliding)
+        self.assertIn('Colliding dental', copy.last_error or '')
+        self.assertEqual((copy.replaces_id, original.status, colliding.flow_id), (original, 'published', original))
+
+        # Once the colliding rule is removed, the next sync finishes the takeover cleanly.
+        colliding.unlink()
+        recovered = self.api('POST', f'{BASE}/channels/{self.channel.id}/flows/sync')
+        self.assertEqual(recovered.status_code, 200, recovered.text)
+        self.reload(copy, original)
+        self.assertEqual((copy.replaces_id, copy.last_error, original.status), (self.env['liwan.inbox.flow'], False, 'deprecated'))
+
     def test_a_forms_only_manager_cannot_reach_the_rules_or_channel_automation(self):
         self.login(self.flows_user)
         channel = f'{BASE}/channels/{self.channel.id}/automation'

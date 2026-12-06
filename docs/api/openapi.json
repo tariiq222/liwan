@@ -67489,6 +67489,21 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "assignment_policy": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "manual",
+                        "round_robin",
+                        "least_open"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "id": {
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991,
@@ -67522,7 +67537,8 @@
               "required": [
                 "id",
                 "name",
-                "members"
+                "members",
+                "assignment_policy"
               ],
               "type": "object"
             },
@@ -67544,6 +67560,21 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "assignment_policy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual",
+                  "round_robin",
+                  "least_open"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -67577,7 +67608,8 @@
         "required": [
           "id",
           "name",
-          "members"
+          "members",
+          "assignment_policy"
         ],
         "type": "object"
       },
@@ -67674,6 +67706,21 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "assignment_policy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual",
+                  "round_robin",
+                  "least_open"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "member_ids": {
             "items": {
               "exclusiveMinimum": 0,
@@ -67690,7 +67737,8 @@
         },
         "required": [
           "name",
-          "member_ids"
+          "member_ids",
+          "assignment_policy"
         ],
         "type": "object"
       },
@@ -80868,6 +80916,30 @@
                     }
                   ]
                 },
+                "flow_answer_value": {
+                  "anyOf": [
+                    {
+                      "maxLength": 200,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "flow_field_key": {
+                  "anyOf": [
+                    {
+                      "maxLength": 40,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "hours": {
                   "enum": [
                     "any",
@@ -81491,6 +81563,8 @@
                 "match_kind",
                 "keywords",
                 "option_id",
+                "flow_field_key",
+                "flow_answer_value",
                 "hours",
                 "stop",
                 "reply",
@@ -81651,6 +81725,30 @@
                   "name"
                 ],
                 "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "flow_answer_value": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "flow_field_key": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
               },
               {
                 "type": "null"
@@ -82280,6 +82378,8 @@
           "match_kind",
           "keywords",
           "option_id",
+          "flow_field_key",
+          "flow_answer_value",
           "hours",
           "stop",
           "reply",
@@ -82290,6 +82390,35 @@
           "tags",
           "priority"
         ],
+        "type": "object"
+      },
+      "InboxRuleTestFlowAnswersSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": {
+          "anyOf": [
+            {
+              "maxLength": 4096,
+              "type": "string"
+            },
+            {
+              "items": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 200,
+              "type": "array"
+            },
+            {
+              "type": "boolean"
+            }
+          ]
+        },
+        "propertyNames": {
+          "maxLength": 40,
+          "minLength": 1,
+          "type": "string"
+        },
         "type": "object"
       },
       "InboxRuleTestResultSchema": {
@@ -82361,6 +82490,41 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
+          },
+          "flow_answers": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "maxLength": 4096,
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "maxLength": 200,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "maxItems": 200,
+                      "type": "array"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "propertyNames": {
+                  "maxLength": 40,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "flow_id": {
             "anyOf": [
@@ -82444,6 +82608,30 @@
                 "exclusiveMinimum": 0,
                 "maximum": 9007199254740991,
                 "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "flow_answer_value": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "flow_field_key": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
               },
               {
                 "type": "null"
@@ -83061,6 +83249,8 @@
           "match_kind",
           "keywords",
           "option_id",
+          "flow_field_key",
+          "flow_answer_value",
           "hours",
           "stop",
           "reply",

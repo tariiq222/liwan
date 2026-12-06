@@ -3,6 +3,7 @@
 from odoo import fields, models
 
 from .constants import DEFAULT_TIMEZONE
+from .settings import ASSIGNMENT_POLICIES
 
 
 class LiwanInboxDepartment(models.Model):
@@ -20,6 +21,8 @@ class LiwanInboxDepartment(models.Model):
     hours_timezone = fields.Char(required=True, default=DEFAULT_TIMEZONE)
     hours_range_ids = fields.One2many('liwan.inbox.hours.range', 'department_id')
     holiday_ids = fields.One2many('liwan.inbox.hours.holiday', 'department_id')
+    # Optional override of the company's auto-assignment policy (False inherits company policy).
+    assignment_policy = fields.Selection(ASSIGNMENT_POLICIES)
     round_robin_user_id = fields.Many2one('res.users', ondelete='set null')
 
     _name_unique = models.Constraint('UNIQUE(company_id, name)', 'A department name is unique per company.')

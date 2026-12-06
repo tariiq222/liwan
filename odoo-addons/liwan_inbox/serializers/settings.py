@@ -51,6 +51,7 @@ def dump_department(department, members=True):
     return {
         'id': department.id, 'name': department.name,
         'members': [dump_ref(user) for user in department.member_ids] if members else [],
+        'assignment_policy': department.assignment_policy or None,
     }
 
 
