@@ -30,6 +30,9 @@
 :is(.liwan-field-grid, .liwan-form) > :not([data-slot="root"][data-orientation="vertical"]) { grid-column: 1 / -1; }
 
 .liwan-form { gap: var(--liwan-gap-card); width: 100%; }
+/* Standalone public/auth forms stack fields vertically in one column instead of tiling side-by-side. */
+.liwan-form[data-columns="1"],
+[data-template="standalone-page"] .liwan-form { grid-template-columns: minmax(0, 1fr); }
 
 .liwan-form-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block-start: 20px; border-block-start: 1px solid var(--border); }
 /* A settings panel as a list of rows: name and hint at the start, the control at the end, a rule between rows. The panel is a size container

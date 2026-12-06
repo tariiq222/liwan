@@ -10,7 +10,7 @@ import { suggestWorkspaceSlug, workspaceSlugShapeOk } from '@/utils/workspaceSlu
 
 definePageMeta({ layout: false, access: 'public' })
 
-type Step = 'details' | 'verify' | 'preparing'
+type Step = 'details' | 'apps' | 'verify' | 'preparing'
 type Action = 'terms' | 'offer' | 'check-slug' | 'start' | 'resend' | 'verify' | 'complete' | 'status'
 type Channel = 'sms' | 'email'
 type SlugState = 'idle' | 'checking' | 'available' | 'unavailable' | 'invalid'
@@ -132,12 +132,22 @@ const errors: Record<string, string> = {
 const headingKey = computed(() => step.value === 'preparing' ? `signup.headings.${preparing.value}` : `signup.headings.${step.value}`)
 useHead(() => ({ title: `${t(headingKey.value)} — ${t('app.productName')}` }))
 
-const stepNumber = computed(() => ({ details: 1, verify: 2, preparing: 3 })[step.value])
-const brand = computed(() => ({
-  details: { headline: t('auth.brandHeadline'), lead: offer.value ? t('signup.trial', { days: quantity.value.format(offer.value.trial_days) }, offer.value.trial_days) : undefined },
-  verify: { headline: t('signup.brand.verifyHeadline'), lead: t('signup.brand.verifyLead') },
-  preparing: { headline: t('signup.brand.preparingHeadline'), lead: t('signup.brand.preparingLead') },
-})[step.value])
+const totalSteps = computed(() => (offer.value && !offerHasApps.value ? 3 : 4))
+const stepNumber = computed(() => totalSteps.value === 4
+  ? ({ details: 1, apps: 2, verify: 3, preparing: 4 })[step.value]
+  : ({ details: 1, apps: 1, verify: 2, preparing: 3 })[step.value])
+const brand = computed(() => {
+  const trialBrand = {
+    headline: t('auth.brandHeadline'),
+    lead: offer.value ? t('signup.trial', { days: quantity.value.format(offer.value.trial_days) }, offer.value.trial_days) : undefined,
+  }
+  return ({
+    details: trialBrand,
+    apps: trialBrand,
+    verify: { headline: t('signup.brand.verifyHeadline'), lead: t('signup.brand.verifyLead') },
+    preparing: { headline: t('signup.brand.preparingHeadline'), lead: t('signup.brand.preparingLead') },
+  })[step.value]
+})
 const subtitle = computed(() => (step.value === 'preparing' && preparing.value !== 'preparing' ? undefined : t(`signup.subtitles.${step.value}`)))
 
 watch(step, () => { humanToken.value = undefined; confirmingEditDetails.value = false; page.value?.focusHeading() }, { flush: 'post' })
@@ -325,6 +335,7 @@ function schedulePoll(waitMs = 0) {
 function startPreparing() {
   step.value = 'preparing'
   preparing.value = 'preparing'
+  stage.value = undefined
   statusFailures = 0
   pollStartedAt = Date.now()
   void readStatus(true)
@@ -371,6 +382,7 @@ async function startNewSignup() {
   slugTouched.value = false
   details.accept_terms = false
   preparing.value = 'preparing'
+  stage.value = undefined
   statusFailures = 0
   step.value = 'details'
   await loadRegistration()
@@ -387,8 +399,11 @@ async function run(action: string, execute: () => Promise<void>) {
     const code = errorCode(error)
     if (code === 'signup_expired') editDetails()
     if (code === 'offer_changed') {
-      editDetails()
+      resetVerification()
+      errorKey.value = undefined
+      emailErrorKey.value = undefined
       await loadOffer(true)
+      step.value = offerHasApps.value ? 'apps' : 'details'
       if (offer.value) errorKey.value = errors.offer_changed
       return
     }
@@ -401,6 +416,7 @@ async function run(action: string, execute: () => Promise<void>) {
       return
     }
     if (code === 'business_email_required') {
+      step.value = 'details'
       emailErrorKey.value = 'signup.errors.businessEmailRequired'
       return
     }
@@ -421,6 +437,30 @@ async function run(action: string, execute: () => Promise<void>) {
 // Both codes were sent to the details the signup already holds, so after a taken address only the workspace address
 // is still open: editing a name or an address here would be dropped by `complete`, which sends the address alone.
 const detailsLocked = computed(() => !!signupId.value && verified.sms && verified.email)
+const usesAppsStep = computed(() => !detailsLocked.value && (!offer.value || offerHasApps.value))
+
+function backToDetails() {
+  errorKey.value = undefined
+  step.value = 'details'
+}
+
+function continueToApps() {
+  slugTouched.value = true
+  if (!hydrated.value || pending.value || !offer.value || !legal.value) return
+  if (emailErrorKey.value) return
+  if (slugState.value === 'checking' || slugState.value === 'unavailable' || slugState.value === 'invalid') return
+  if (validateDetails(details).length > 0) return
+  errorKey.value = undefined
+  step.value = 'apps'
+}
+
+async function handleDetailsSubmit() {
+  if (usesAppsStep.value) {
+    continueToApps()
+    return
+  }
+  await submitDetails()
+}
 
 async function submitDetails() {
   slugTouched.value = true
@@ -537,11 +577,11 @@ const destination = (channel: Channel) => channel === 'sms' ? normalizeMobileInp
 <template>
   <SharedStandalonePage
     ref="page" variant="split" :headline="brand.headline" :lead="brand.lead" :title="t(headingKey)" :subtitle="subtitle"
-    :step="stepNumber" :steps="3" :step-label="t('signup.steps.label', { step: stepNumber, total: 3 })"
+    :step="stepNumber" :steps="totalSteps" :step-label="t('signup.steps.label', { step: stepNumber, total: totalSteps })"
   >
     <template #brand-extra>
       <AuthSignupTrialSummary
-        v-if="step === 'details' && offer" :title="t('signup.summary.title')" :price="formatMoney(0)"
+        v-if="(step === 'details' || step === 'apps') && offer" :title="t('signup.summary.title')" :price="formatMoney(0)"
         :period="t('signup.summary.forDays', { days: quantity.format(offer.trial_days) }, offer.trial_days)" :items="summaryItems"
       />
     </template>
@@ -549,6 +589,10 @@ const destination = (channel: Channel) => channel === 'sms' ? normalizeMobileInp
       <UButton
         v-if="step === 'details'" to="/find-workspace" color="neutral" variant="link" class="px-0"
         :label="t('signup.alreadyHaveWorkspace')" data-testid="signup-find-workspace"
+      />
+      <UButton
+        v-else-if="step === 'apps'" type="button" color="neutral" variant="link" class="px-0"
+        :disabled="!hydrated || !!pending" :label="t('signup.backToDetails')" data-testid="signup-back-details" @click="backToDetails"
       />
       <UButton
         v-else-if="step === 'verify' && !confirmingEditDetails" type="button" color="neutral" variant="link" class="px-0"
@@ -567,51 +611,9 @@ const destination = (channel: Channel) => channel === 'sms' ? normalizeMobileInp
         </template>
       </UAlert>
 
-      <UForm v-if="step === 'details'" :state="details" :validate="validateDetails" novalidate class="liwan-form" @submit="submitDetails" @error="slugTouched = true">
-        <fieldset v-if="offer && offerHasApps" class="grid gap-3">
-          <legend class="mb-2 font-semibold text-highlighted">{{ t('signup.offer.title') }}</legend>
-          <div v-if="offer.included_apps.length" class="grid gap-2">
-            <p class="text-sm font-medium text-highlighted">{{ t('signup.offer.includedApps') }}</p>
-            <SharedSubCard v-for="app in offer.included_apps" :key="app.id" :data-testid="`included-app-${app.id}`">
-              <p class="font-medium text-highlighted">{{ appName(app) }}</p>
-              <p v-if="te(`signup.offer.apps.${app.id}.description`)" class="mt-1 text-sm text-muted">{{ t(`signup.offer.apps.${app.id}.description`) }}</p>
-              <ul v-if="appLimitEntries(app.limits).length" class="mt-1 text-sm text-muted">
-                <li v-for="entry in appLimitEntries(app.limits)" :key="entry.key">{{ entry.label }}</li>
-              </ul>
-            </SharedSubCard>
-          </div>
-          <i18n-t v-if="offer.base_monthly_minor > 0" keypath="signup.offer.basePrice" tag="p" class="text-sm" data-testid="offer-base-price">
-            <template #price><bdi dir="ltr">{{ formatMoney(offer.base_monthly_minor) }}</bdi></template>
-          </i18n-t>
-          <SharedSubCard v-for="app in offer.apps" :key="app.id" :data-testid="`optional-app-${app.id}`">
-            <UCheckbox
-              :model-value="selectedApps.includes(app.id)" :disabled="!hydrated || !!pending || detailsLocked"
-              :label="appName(app)" @update:model-value="chooseApp(app.id, $event)"
-            />
-            <p v-if="te(`signup.offer.apps.${app.id}.description`)" class="mt-1 text-sm text-muted">{{ t(`signup.offer.apps.${app.id}.description`) }}</p>
-            <i18n-t keypath="signup.offer.month" tag="p" class="mt-1 text-sm">
-              <template #price><bdi dir="ltr">{{ formatMoney(app.monthly_minor) }}</bdi></template>
-            </i18n-t>
-            <ul v-if="appLimitEntries(app.limits).length" class="mt-1 text-sm text-muted">
-              <li v-for="entry in appLimitEntries(app.limits)" :key="entry.key">{{ entry.label }}</li>
-            </ul>
-          </SharedSubCard>
-          <p v-if="offerTotals.requiresAppSelection && !canSubmitApps" role="alert" class="text-sm text-error" data-testid="offer-app-required">
-            {{ t('signup.offer.selectAtLeastOne') }}
-          </p>
-          <p class="text-sm text-muted">{{ offerBaseSummary }}</p>
-          <i18n-t keypath="signup.offer.total" tag="p" role="status" class="font-semibold text-highlighted">
-            <template #today><bdi dir="ltr">{{ formatMoney(0) }}</bdi></template>
-            <template #monthly><bdi dir="ltr">{{ formatMoney(offerTotals.totalMinor) }}</bdi></template>
-          </i18n-t>
-          <i18n-t v-if="offer.tax.kind === 'vat_exclusive'" keypath="signup.offer.vatNote" tag="p" class="text-xs text-muted" data-testid="offer-vat-note">
-            <template #rate><bdi dir="ltr">{{ vatRate }}</bdi></template>
-            <template #tax><bdi dir="ltr">{{ formatMoney(offerTotals.taxMinor) }}</bdi></template>
-          </i18n-t>
-        </fieldset>
-        <p v-else-if="offerLoading" role="status" class="text-sm text-muted">{{ t('signup.offer.loading') }}</p>
-        <UButton v-if="!offerLoading && (!offer || !legal)" type="button" color="neutral" variant="outline" :disabled="!hydrated" :label="t('signup.offer.retry')" @click="loadRegistration" />
-        <div class="grid gap-5 sm:grid-cols-2">
+      <UForm v-if="step === 'details'" :state="details" :validate="validateDetails" novalidate class="liwan-form" @submit="handleDetailsSubmit" @error="slugTouched = true">
+        <UButton v-if="!offerLoading && (!offer || !legal)" type="button" color="neutral" variant="outline" size="xl" class="w-full justify-center" :disabled="!hydrated" :label="t('signup.offer.retry')" @click="loadRegistration" />
+        <div class="grid gap-4">
           <UFormField name="company_name" :label="t('signup.companyName')" required>
             <UInput v-model="details.company_name" autocomplete="organization" size="xl" class="w-full" :disabled="!hydrated || !!pending || detailsLocked" />
           </UFormField>
@@ -624,19 +626,25 @@ const destination = (channel: Channel) => channel === 'sms' ? normalizeMobileInp
           <UFormField name="mobile" :label="t('signup.mobile')" required>
             <UInput v-model="details.mobile" type="tel" inputmode="tel" placeholder="+966 5X XXX XXXX" autocomplete="tel" dir="ltr" size="xl" class="w-full text-start" :disabled="!hydrated || !!pending || detailsLocked" />
           </UFormField>
-          <UFormField name="slug" :label="t('signup.slug.label')" :error="slugError" class="sm:col-span-2" required>
-            <UInput
-              id="slug" :model-value="details.slug" autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr" maxlength="30" size="xl"
-              :ui="{ trailing: 'pe-4 text-muted' }" class="w-full text-start" :disabled="!hydrated || !!pending" data-testid="workspace-slug" @update:model-value="editSlug" @blur="slugTouched = true"
-            >
-              <template #trailing><span class="text-sm">{{ workspaceSuffix }}</span></template>
-            </UInput>
+          <UFormField name="slug" :label="t('signup.slug.label')" :error="slugError" required>
+            <div dir="ltr" class="flex w-full items-stretch">
+              <UInput
+                id="slug" :model-value="details.slug" autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr" maxlength="30" size="xl"
+                :ui="{ base: 'rounded-e-none focus-visible:relative focus-visible:z-1' }" class="min-w-0 flex-1 text-start" :disabled="!hydrated || !!pending" data-testid="workspace-slug" @update:model-value="editSlug" @blur="slugTouched = true"
+              />
+              <span class="inline-flex shrink-0 items-center rounded-e-control bg-elevated/60 px-3.5 text-sm text-muted ring-[1.5px] ring-inset ring-(--ui-border) -ms-px select-none" data-testid="workspace-slug-suffix">
+                {{ workspaceSuffix }}
+              </span>
+            </div>
             <template #help>{{ slugMessage ?? t('signup.slug.help') }}</template>
           </UFormField>
         </div>
         <UAlert v-if="detailsLocked" color="info" variant="subtle" role="status" :title="t('signup.errors.detailsLocked')" />
         <UFormField name="accept_terms">
-          <UCheckbox v-model="details.accept_terms" :disabled="!hydrated || !!pending || !legal || detailsLocked" data-testid="accept-terms">
+          <UCheckbox
+            v-model="details.accept_terms" size="lg" :ui="{ label: 'text-sm leading-relaxed text-default cursor-pointer' }"
+            :disabled="!hydrated || !!pending || !legal || detailsLocked" data-testid="accept-terms"
+          >
             <template #label>
               <i18n-t keypath="signup.acceptTerms" tag="span">
                 <template #terms>
@@ -651,16 +659,100 @@ const destination = (channel: Channel) => channel === 'sms' ? normalizeMobileInp
             </template>
           </UCheckbox>
         </UFormField>
+        <UButton
+          v-if="usesAppsStep"
+          type="submit" size="xl" class="w-full justify-center"
+          :disabled="!hydrated || !!pending || !offer || !legal || slugState === 'checking' || slugState === 'unavailable'"
+          :label="t('signup.next')" data-testid="signup-next"
+        />
+        <template v-else>
+          <AuthTurnstileWidget
+            v-if="humanCheck && !detailsLocked" ref="widget" :site-key="humanCheck.site_key" :script-url="humanCheck.script_url" :language="widgetLanguage"
+            :label="t('signup.humanCheck')" @verified="humanToken = $event" @cleared="humanToken = undefined" @failed="errorKey = errors.human_check_unavailable"
+          />
+          <UButton
+            type="submit" size="xl" class="w-full justify-center"
+            :disabled="!hydrated || !!pending || !offer || !canSubmitApps || slugState === 'checking' || slugState === 'unavailable' || (!detailsLocked && !checkReady)"
+            :loading="pending === 'start' || pending === 'complete'" :label="detailsLocked ? t('signup.complete') : t('signup.next')" data-testid="signup-details-submit"
+          />
+        </template>
+      </UForm>
+
+      <form v-else-if="step === 'apps'" class="grid gap-5" novalidate @submit.prevent="submitDetails">
+        <fieldset v-if="offer && offerHasApps" class="grid gap-3">
+          <legend class="sr-only">{{ t('signup.offer.title') }}</legend>
+          <div v-if="offer.included_apps.length" class="grid gap-2">
+            <p class="text-sm font-medium text-highlighted">{{ t('signup.offer.includedApps') }}</p>
+            <SharedSubCard v-for="app in offer.included_apps" :key="app.id" class="grid gap-1 p-4" :data-testid="`included-app-${app.id}`">
+              <p class="font-medium text-highlighted">{{ appName(app) }}</p>
+              <p v-if="te(`signup.offer.apps.${app.id}.description`)" class="text-sm text-muted">{{ t(`signup.offer.apps.${app.id}.description`) }}</p>
+              <ul v-if="appLimitEntries(app.limits).length" class="list-disc space-y-0.5 ps-4 text-sm text-muted marker:text-muted/70">
+                <li v-for="entry in appLimitEntries(app.limits)" :key="entry.key">{{ entry.label }}</li>
+              </ul>
+            </SharedSubCard>
+          </div>
+          <i18n-t v-if="offer.base_monthly_minor > 0" keypath="signup.offer.basePrice" tag="p" class="text-sm" data-testid="offer-base-price">
+            <template #price><bdi dir="ltr">{{ formatMoney(offer.base_monthly_minor) }}</bdi></template>
+          </i18n-t>
+          <SharedSubCard
+            v-for="app in offer.apps" :key="app.id" :selected="selectedApps.includes(app.id)"
+            class="grid gap-1.5 p-4 transition-colors" :data-testid="`optional-app-${app.id}`"
+          >
+            <UCheckbox
+              :model-value="selectedApps.includes(app.id)" :disabled="!hydrated || !!pending || detailsLocked"
+              size="lg" :ui="{ label: 'text-base font-semibold text-highlighted cursor-pointer' }"
+              :label="appName(app)" @update:model-value="chooseApp(app.id, $event)"
+            />
+            <div class="grid gap-1 ps-8">
+              <p v-if="te(`signup.offer.apps.${app.id}.description`)" class="text-sm text-muted">{{ t(`signup.offer.apps.${app.id}.description`) }}</p>
+              <i18n-t keypath="signup.offer.month" tag="p" class="text-sm font-medium text-highlighted">
+                <template #price><bdi dir="ltr">{{ formatMoney(app.monthly_minor) }}</bdi></template>
+              </i18n-t>
+              <ul v-if="appLimitEntries(app.limits).length" class="list-disc space-y-0.5 ps-4 text-sm text-muted marker:text-muted/70">
+                <li v-for="entry in appLimitEntries(app.limits)" :key="entry.key">{{ entry.label }}</li>
+              </ul>
+            </div>
+          </SharedSubCard>
+          <p v-if="offerTotals.requiresAppSelection && !canSubmitApps" role="alert" class="text-sm text-error" data-testid="offer-app-required">
+            {{ t('signup.offer.selectAtLeastOne') }}
+          </p>
+          <SharedSubCard tone="tinted" role="status" class="grid gap-3 p-4" data-testid="offer-summary">
+            <div class="flex items-start justify-between gap-3">
+              <div class="grid gap-0.5">
+                <p class="text-sm font-semibold text-highlighted">{{ t('signup.offer.todayTitle') }}</p>
+                <p class="text-xs text-muted">{{ t('signup.offer.todayTrial', { days: quantity.format(offer.trial_days) }, offer.trial_days) }}</p>
+              </div>
+              <p class="shrink-0 text-lg font-bold text-highlighted tabular-nums"><bdi dir="ltr">{{ formatMoney(0) }}</bdi></p>
+            </div>
+            <div class="flex items-start justify-between gap-3 border-t border-default pt-3">
+              <div class="grid gap-0.5">
+                <p class="text-sm font-medium text-highlighted">{{ t('signup.offer.afterTrialTitle') }}</p>
+                <p class="text-xs text-muted">{{ t('signup.offer.afterTrialNote') }}</p>
+                <i18n-t v-if="offer.tax.kind === 'vat_exclusive'" keypath="signup.offer.vatNote" tag="p" class="text-xs text-muted" data-testid="offer-vat-note">
+                  <template #rate><bdi dir="ltr">{{ vatRate }}</bdi></template>
+                  <template #tax><bdi dir="ltr">{{ formatMoney(offerTotals.taxMinor) }}</bdi></template>
+                </i18n-t>
+              </div>
+              <div class="grid shrink-0 justify-items-end">
+                <p class="text-base font-bold text-highlighted tabular-nums"><bdi dir="ltr">{{ formatMoney(offerTotals.totalMinor) }}</bdi></p>
+                <p class="text-xs text-muted">{{ t('signup.offer.perMonth') }}</p>
+              </div>
+            </div>
+            <p class="border-t border-default pt-2.5 text-xs text-muted lg:hidden">{{ offerBaseSummary }}</p>
+          </SharedSubCard>
+        </fieldset>
+        <p v-else-if="offerLoading" role="status" class="text-sm text-muted">{{ t('signup.offer.loading') }}</p>
+        <UButton v-if="!offerLoading && (!offer || !legal)" type="button" color="neutral" variant="outline" size="xl" class="w-full justify-center" :disabled="!hydrated" :label="t('signup.offer.retry')" @click="loadRegistration" />
         <AuthTurnstileWidget
-          v-if="humanCheck && !(signupId && verified.sms && verified.email)" ref="widget" :site-key="humanCheck.site_key" :script-url="humanCheck.script_url" :language="widgetLanguage"
+          v-if="humanCheck" ref="widget" :site-key="humanCheck.site_key" :script-url="humanCheck.script_url" :language="widgetLanguage"
           :label="t('signup.humanCheck')" @verified="humanToken = $event" @cleared="humanToken = undefined" @failed="errorKey = errors.human_check_unavailable"
         />
         <UButton
           type="submit" size="xl" class="w-full justify-center"
-          :disabled="!hydrated || !!pending || !offer || !canSubmitApps || slugState === 'checking' || slugState === 'unavailable' || (!(signupId && verified.sms && verified.email) && !checkReady)"
-          :loading="pending === 'start' || pending === 'complete'" :label="t('signup.offer.begin')"
+          :disabled="!hydrated || !!pending || !offer || !canSubmitApps || !checkReady"
+          :loading="pending === 'start'" :label="t('signup.next')" data-testid="signup-begin"
         />
-      </UForm>
+      </form>
 
       <template v-else-if="step === 'verify'">
         <SharedSubCard v-for="channel in channels" :key="channel" class="grid gap-3" :data-testid="`verify-${channel}`">

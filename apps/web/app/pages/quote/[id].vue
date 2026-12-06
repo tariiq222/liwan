@@ -109,7 +109,7 @@ const decline = (reason: string | undefined) => answer(() => answers.decline.mut
             <UButton
               type="button"
               color="neutral"
-              variant="outline"
+              variant="outline" size="lg"
               icon="i-lucide-printer"
               :disabled="!hydrated"
               :label="t('sales.quote.print')"
@@ -119,7 +119,7 @@ const decline = (reason: string | undefined) => answer(() => answers.decline.mut
             <UButton
               type="button"
               color="neutral"
-              variant="outline"
+              variant="outline" size="lg"
               icon="i-lucide-download"
               :loading="downloadingPdf"
               :disabled="!hydrated || downloadingPdf"
@@ -148,7 +148,7 @@ const decline = (reason: string | undefined) => answer(() => answers.decline.mut
       </div>
       <div v-else-if="isError" class="grid gap-(--liwan-gap-card)">
         <UAlert role="alert" color="warning" variant="subtle" icon="i-lucide-cloud-off" :title="t('sales.quote.states.unavailable.title')" :description="t('sales.quote.states.unavailable.body')" data-testid="quote-unavailable" />
-        <UButton type="button" color="neutral" variant="outline" class="w-full justify-center" icon="i-lucide-refresh-cw" :loading="isFetching" :disabled="!hydrated" :label="t('sales.quote.retry')" data-testid="quote-retry" @click="() => refetch()" />
+        <UButton type="button" color="neutral" variant="outline" size="lg" class="w-full justify-center sm:w-auto sm:justify-self-start" icon="i-lucide-refresh-cw" :loading="isFetching" :disabled="!hydrated" :label="t('sales.quote.retry')" data-testid="quote-retry" @click="() => refetch()" />
       </div>
       <SharedLoadingSkeleton v-else />
     </SharedStandalonePage>

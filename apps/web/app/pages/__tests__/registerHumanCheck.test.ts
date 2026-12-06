@@ -123,7 +123,12 @@ describe('register page, bot check', () => {
       expect(locale.signup.errors.humanCheckFailed).toBeTruthy()
       expect(locale.signup.errors.humanCheckUnavailable).toBeTruthy()
     }
-    expect(page.indexOf('<AuthTurnstileWidget')).toBeLessThan(page.indexOf(`:label="t('signup.offer.begin')"`))
+    const firstWidget = page.indexOf('<AuthTurnstileWidget')
+    const secondWidget = page.indexOf('<AuthTurnstileWidget', firstWidget + 1)
+    expect(firstWidget).toBeGreaterThan(-1)
+    expect(firstWidget).toBeLessThan(page.indexOf('data-testid="signup-details-submit"'))
+    expect(secondWidget).toBeGreaterThan(firstWidget)
+    expect(secondWidget).toBeLessThan(page.indexOf('data-testid="signup-begin"'))
     expect(page).not.toContain("step === 'sms'")
   })
 })

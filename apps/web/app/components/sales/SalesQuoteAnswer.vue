@@ -70,8 +70,8 @@ function decline() {
   <SharedRecordSection variant="action" :title="t('sales.quote.answerTitle')" data-testid="quote-answer">
     <form ref="formEl" class="grid gap-(--liwan-gap-card)" novalidate @submit.prevent="accept">
       <template v-if="props.quote.can_accept && signing">
-        <UFormField :label="t('sales.quote.signedByLabel')" :error="nameError" required>
-          <UInput v-model="signedBy" class="w-full" autocomplete="name" :maxlength="SALES_LIMITS.signedBy" :disabled="busy" data-testid="quote-signed-by-input" />
+        <UFormField :label="t('sales.quote.signedByLabel')" :error="nameError" class="max-w-md" required>
+          <UInput v-model="signedBy" size="xl" class="w-full" autocomplete="name" :maxlength="SALES_LIMITS.signedBy" :disabled="busy" data-testid="quote-signed-by-input" />
         </UFormField>
         <UFormField :label="t('sales.quote.signature')" :error="signatureError" required>
           <SalesSignaturePad v-model="signature" v-model:method="signatureMethod" :signer-name="signedBy" :methods="props.quote.signature_methods ?? undefined" :disabled="busy" />

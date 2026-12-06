@@ -144,12 +144,12 @@ function another() {
         />
         <UButton
           v-if="!configLoading && (!config || humanCheckFailed)"
-          type="button" color="neutral" variant="outline" class="w-full justify-center"
+          type="button" color="neutral" variant="outline" size="xl" class="w-full justify-center"
           :disabled="!hydrated || pending || configLoading" :label="t('findWorkspace.retry')"
           data-testid="find-workspace-retry"
           @click="retryHumanCheck"
         />
-        <UButton type="submit" size="lg" class="w-full justify-center" :disabled="!hydrated || pending || !checkReady" :loading="pending" :label="t('findWorkspace.submit')" />
+        <UButton type="submit" size="xl" class="w-full justify-center" :disabled="!hydrated || pending || !checkReady" :loading="pending" :label="t('findWorkspace.submit')" />
       </UForm>
 
       <template v-else>
@@ -161,7 +161,7 @@ function another() {
         <SharedSaduDivider />
 
         <form class="grid gap-3" novalidate @submit.prevent="openDirectSlug">
-          <h2 class="text-sm font-semibold text-highlighted">{{ t('findWorkspace.directTitle') }}</h2>
+          <h2 class="text-base font-semibold text-highlighted">{{ t('findWorkspace.directTitle') }}</h2>
           <UFormField name="directSlug" :label="t('findWorkspace.directLabel')" :error="directSlugError">
             <UInput
               id="direct-slug" v-model="directSlug" autocomplete="off" autocapitalize="off" spellcheck="false"
@@ -178,7 +178,7 @@ function another() {
             </template>
           </UFormField>
           <UButton
-            type="submit" color="neutral" variant="outline" size="lg" class="w-full justify-center"
+            type="submit" color="neutral" variant="outline" size="xl" class="w-full justify-center"
             :disabled="!hydrated" :label="t('findWorkspace.directSubmit')" data-testid="find-workspace-direct-submit"
           />
         </form>
