@@ -370,6 +370,26 @@ class TestDownPayments(SalesFinanceCase):
         self.assertEqual((final_note.state, deposit_note.state), ('posted', 'posted'))
         self.assertEqual(moves.mapped('state'), ['posted', 'posted'])
 
+    def test_a_credit_note_of_a_final_stays_once_a_new_final_deducts_the_deposit(self):
+        """The note of the first final freed the deposit and a second final deducts it again: were the note to
+        leave, the two finals would deduct 200 of a deposit of 100, so both doors are refused."""
+        order, deposit, final = self.deposit_and_final()
+        final_note = self.credit_note(final)
+        self.post_invoice(final_note.id)
+        second = self.pay(self.biller, order, {'method': 'order'})['invoicing']['invoices'][0]['id']
+        moves = self.env['account.move'].browse([deposit, final, second])
+        self.assertTrue(moves[2].invoice_line_ids.filtered('is_downpayment'), 'the second final deducts the deposit')
+        self.post_invoice(second)
+        for door in ('reset-to-draft', 'cancel'):
+            with self.subTest(door=door):
+                response = self.api_as(self.finance_manager, 'POST', f'{INVOICES}/{final_note.id}/{door}')
+                self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'), response.text)
+                self.assert_refusal_names(response, final_note, *moves)
+                self.assertNotIn(order.name, response.text)
+        self.env.invalidate_all()
+        self.assertEqual(final_note.state, 'posted')
+        self.assertEqual(moves.mapped('state'), ['posted', 'posted', 'posted'])
+
     def test_a_credit_note_of_a_final_may_be_reset_while_the_deposit_is_whole(self):
         """The deposit still holds its 100, so the note of the final may leave: the final deducts the deposit again,
         which is then held as before."""
@@ -442,6 +462,29 @@ class TestDownPayments(SalesFinanceCase):
         self.post_invoice(rest.id)
         self.env.invalidate_all()
         self.assertEqual(deposit_move.amount_residual, 0.0)
+
+    def test_a_credit_note_in_another_currency_than_its_deposit_is_refused(self):
+        """What a note gives back is compared with what is left of the deposit as it stands, so 50 dollars of a
+        deposit of 100 riyals is refused, even on a cancelled sale that releases any part of its deposit."""
+        order = self.confirmed(lines=[self.line(self.item, 2)])
+        deposit = self.pay(self.biller, order, {'method': 'amount', 'amount': 100.0})['invoicing']['invoices'][0]['id']
+        self.post_invoice(deposit)
+        self.env['sale.order'].browse(order.id).action_cancel()
+        dollar = self.env.ref('base.USD')
+        dollar.active = True
+        note = self.credit_note(deposit)
+        note.currency_id = dollar
+        note.invoice_line_ids.filtered('is_downpayment').price_unit = 50.0
+        note.invalidate_recordset()
+        deposit_move = self.env['account.move'].browse(deposit)
+        self.assertNotEqual(deposit_move.currency_id, dollar)
+        response = self.api_as(self.finance_manager, 'POST', f'{INVOICES}/{note.id}/post')
+        self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'), response.text)
+        self.assert_refusal_names(response, note, deposit_move)
+        self.assertNotIn(order.name, response.text)
+        self.env.invalidate_all()
+        self.assertEqual(note.state, 'draft')
+        self.assertFalse(self.posted_refunds(deposit_move))
 
     def test_a_posted_deposit_of_100_still_yields_a_zero_total_final_invoice(self):
         """A sale of 100 paid in full in advance is delivered: the final invoice clears the deposit on the ledger.
