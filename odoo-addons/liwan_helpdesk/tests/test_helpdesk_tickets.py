@@ -3,70 +3,19 @@
 from odoo.fields import Command
 from odoo.tests import new_test_user
 
-from .common import FEATURE, LiwanHelpdeskCase, set_feature
+from .common import (
+    FEATURE,
+    LiwanHelpdeskCase,
+    authenticate_user,
+    company_values,
+    seed_team,
+    set_feature,
+)
+from odoo.addons.liwan_api.tests.common import LiwanApiCase
 from odoo.addons.liwan_helpdesk.hooks import ENGINE_STAGES
 
 
 class TicketApiTest(LiwanHelpdeskCase):
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        # The class keeps the single company it inherits (``other_company``): the chart template loads
-        # once per created company here, so a second ``res.company`` create breaks the class setup. The
-        # branch cases below make that company a branch of the class company for their own transaction,
-        # and its team carries the fixtures. The desk role is per company, so one caller may supervise
-        # the class company and only answer in the branch.
-        stages = cls.other_team._get_applicable_stages().filtered(
-            lambda stage: stage.company_id == cls.other_company).sorted('sequence')
-        cls.branch_open_stage = stages.filtered(lambda stage: not stage.closed)[:1]
-        cls.branch_closed_stage = stages.filtered(lambda stage: stage.closed)[:1]
-        assert cls.branch_open_stage and cls.branch_closed_stage, 'the branch team needs an open and a closed stage'
-        agent = 'liwan_helpdesk.role_helpdesk_agent'
-        supervisor = 'liwan_helpdesk.role_helpdesk_supervisor'
-        company = cls.other_company
-        cls.branch_agent = cls._branch_member('helpdesk_branch_agent', company, [company], {company: agent})
-        # The new assignee is a member of the class company too, so a root session resolves it before the
-        # branch check.
-        cls.branch_agent2 = cls._branch_member(
-            'helpdesk_branch_agent2', company, [cls.company, company], {company: agent})
-        cls.branch_supervisor = cls._branch_member(
-            'helpdesk_branch_supervisor', company, [company], {company: supervisor})
-        # A supervisor of the class company who is only an agent in the branch.
-        cls.root_supervisor = cls._branch_member(
-            'helpdesk_root_supervisor', cls.company, [cls.company, company],
-            {cls.company: supervisor, company: agent})
-        cls.other_team.write({'user_ids': [
-            (4, user.id) for user in (
-                cls.branch_agent, cls.branch_agent2, cls.branch_supervisor, cls.root_supervisor)
-        ]})
-
-    def _branch(self):
-        """The class's second company as a branch of the class company, for the calling test.
-
-        A ``res.company`` create would load the chart template a second time in this class, so the
-        branch is a hierarchy write here; the per-test savepoint rolls it back and the isolation case
-        of this file keeps that company a root of its own.
-        """
-        self.other_company.parent_id = self.company.id
-        return self.other_company
-
-    @classmethod
-    def _branch_member(cls, login, home, companies, roles):
-        """A member of ``companies``, homed in ``home``, holding one desk role per company.
-
-        The service role writer takes one company at a time, so the grants are written row by row.
-        """
-        user = new_test_user(
-            cls.env, login=login, password=f'{login}_pass_123', name=login,
-            groups='liwan_core.group_employee', company_id=home.id,
-            company_ids=[Command.set([company.id for company in companies])],
-        )
-        for company, role in roles.items():
-            cls.env['liwan.access.assignment'].create({
-                'user_id': user.id, 'company_id': company.id, 'role_id': cls.env.ref(role).id,
-            })
-        return user
 
     def setUp(self):
         super().setUp()
@@ -557,14 +506,78 @@ class TicketApiTest(LiwanHelpdeskCase):
             self.assertEqual(response.status_code, 200, '%s: %s' % (action, response.text))
             self.assertLessEqual(created_keys, set(response.json()), action)
 
+
+class BranchTicketScopeTest(LiwanApiCase):
+    """A ticket action is authorised in the company that owns the ticket.
+
+    The fixture is a fresh company and one branch of it: creating a company schedules the load of its
+    parent's chart template, so a branch of the tenant's charted root fails the class setup. The fresh
+    parent carries no chart, and the branch therefore loads none either. Every user is homed in the parent,
+    which is the session company of the cases that work there; the branch is reached by switching.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        set_feature(cls, FEATURE, True)
+        cls.root = cls.env['res.company'].create(company_values(cls.env, 'Scope root company'))
+        cls.branch = cls.env['res.company'].create(
+            company_values(cls.env, 'Scope branch company', parent_id=cls.root.id))
+        cls.team = seed_team(cls.env, cls.branch, 'Scope branch support')
+        stages = cls.team._get_applicable_stages().sorted('sequence')
+        cls.open_stage = stages.filtered(lambda stage: not stage.closed)[:1]
+        cls.closed_stage = stages.filtered(lambda stage: stage.closed)[:1]
+        assert cls.open_stage and cls.closed_stage, 'the branch team needs an open and a closed stage'
+        agent = 'liwan_helpdesk.role_helpdesk_agent'
+        supervisor = 'liwan_helpdesk.role_helpdesk_supervisor'
+        both = [cls.root, cls.branch]
+        # Supervises the parent company and only answers in the branch: the shape the fix refuses.
+        cls.parent_supervisor = cls._member(
+            'scope_parent_supervisor', cls.root, both, {cls.root: supervisor, cls.branch: agent})
+        cls.supervisor = cls._member('scope_branch_supervisor', cls.root, both, {cls.branch: supervisor})
+        cls.agent = cls._member('scope_branch_agent', cls.root, both, {cls.branch: agent})
+        cls.agent2 = cls._member('scope_branch_agent2', cls.root, both, {cls.branch: agent})
+        # Supervises the parent and is no member of the branch, so its tickets stay out of reach.
+        cls.root_supervisor = cls._member(
+            'scope_root_supervisor', cls.root, [cls.root], {cls.root: supervisor})
+        cls.team.write({'user_ids': [
+            (4, user.id) for user in (cls.parent_supervisor, cls.supervisor, cls.agent, cls.agent2)
+        ]})
+
+    @classmethod
+    def _member(cls, login, home, companies, roles):
+        """A member of ``companies``, homed in ``home``, holding one desk role per company.
+
+        The service role writer takes the home company alone, so the other company's grant is one
+        assignment row of its own.
+        """
+        user = new_test_user(
+            cls.env, login=login, password=f'{login}_pass_123', name=login,
+            groups='liwan_core.group_employee', company_id=home.id,
+            company_ids=[Command.set([company.id for company in companies])],
+        )
+        for company, role in roles.items():
+            cls.env['liwan.access.assignment'].create({
+                'user_id': user.id, 'company_id': company.id, 'role_id': cls.env.ref(role).id,
+            })
+        return user
+
+    def sign_in(self, user, company):
+        """Sign ``user`` in and make ``company`` the working company the session acts in."""
+        authenticate_user(self, user)
+        if company == user.company_id:
+            return
+        switched = self.api('POST', '/api/v1/me/company', json={'company_id': company.id})
+        self.assertEqual(switched.status_code, 200, switched.text)
+
     # --------------------------------------------------------------- the ticket's own company
 
     def _branch_ticket(self, **values):
         """A ticket of the branch team, as the engine holds it before any route touches it."""
-        return self.env['helpdesk.ticket'].create({
+        return self.env['helpdesk.ticket'].with_company(self.branch).create({
             'name': 'Branch printer is down', 'description': '<p>It does not print.</p>',
-            'company_id': self.other_company.id, 'team_id': self.other_team.id,
-            'stage_id': self.branch_open_stage.id, 'user_id': self.branch_agent.id,
+            'company_id': self.branch.id, 'team_id': self.team.id,
+            'stage_id': self.open_stage.id, 'user_id': self.agent.id,
             **values,
         })
 
@@ -581,15 +594,13 @@ class TicketApiTest(LiwanHelpdeskCase):
         ])
 
     def test_a_parent_supervisor_without_the_branch_capability_cannot_assign_a_branch_ticket(self):
-        """Dispatching is a branch capability: supervising the class company alone does not grant it here."""
-        self._branch()
+        """Dispatching is the ticket company's capability: supervising its parent company grants nothing here."""
         ticket = self._branch_ticket()
         before_assignee, before_activity = ticket.user_id, ticket.liwan_last_activity_at
-        self.as_user(self.root_supervisor)
+        self.sign_in(self.parent_supervisor, self.root)
         response = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/assign',
-                            json={'assignee_id': self.branch_agent2.id})
-        self.assertEqual(response.status_code, 403, response.text)
-        self.assertEqual(response.json()['code'], 'forbidden')
+                            json={'assignee_id': self.agent2.id})
+        self.assertEqual((response.status_code, response.json()['code']), (403, 'forbidden'))
         stored = self._stored(ticket.id)
         self.assertEqual(stored.user_id, before_assignee)
         self.assertEqual(stored.liwan_last_activity_at, before_activity)
@@ -597,10 +608,9 @@ class TicketApiTest(LiwanHelpdeskCase):
 
     def test_the_same_supervisor_cannot_close_or_reopen_the_branch_ticket(self):
         """Closing and reopening are the branch's own capability, in either direction."""
-        self._branch()
         tickets = ((self._branch_ticket(), 'close'),
-                   (self._branch_ticket(stage_id=self.branch_closed_stage.id), 'reopen'))
-        self.as_user(self.root_supervisor)
+                   (self._branch_ticket(stage_id=self.closed_stage.id), 'reopen'))
+        self.sign_in(self.parent_supervisor, self.root)
         for ticket, action in tickets:
             stage_id = ticket.stage_id.id
             response = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/{action}', json={})
@@ -610,30 +620,26 @@ class TicketApiTest(LiwanHelpdeskCase):
 
     def test_a_stage_move_into_a_closed_stage_is_refused_without_the_branch_capability(self):
         """A closed stage is a closing, so the move needs the branch's close capability and not only a write."""
-        self._branch()
         ticket = self._branch_ticket()
-        stage_id = ticket.stage_id.id
-        self.as_user(self.root_supervisor)
+        self.sign_in(self.parent_supervisor, self.root)
         response = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/stage',
-                            json={'stage_id': self.branch_closed_stage.id})
-        self.assertEqual(response.status_code, 403, response.text)
-        self.assertEqual(response.json()['code'], 'forbidden')
-        self.assertEqual(self._stored(ticket.id).stage_id.id, stage_id)
+                            json={'stage_id': self.closed_stage.id})
+        self.assertEqual((response.status_code, response.json()['code']), (403, 'forbidden'))
+        self.assertEqual(self._stored(ticket.id).stage_id.id, self.open_stage.id)
 
     def test_a_branch_supervisor_keeps_its_transitions(self):
         """The capability held in the ticket's own company still assigns, closes and reopens, records and all."""
-        self._branch()
         ticket = self._branch_ticket()
-        self.as_user(self.branch_supervisor)
+        self.sign_in(self.supervisor, self.branch)
         assigned = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/assign',
-                            json={'assignee_id': self.branch_agent2.id})
+                            json={'assignee_id': self.agent2.id})
         self.assertEqual(assigned.status_code, 200, assigned.text)
-        self.assertEqual(assigned.json()['assignee']['id'], self.branch_agent2.id)
+        self.assertEqual(assigned.json()['assignee']['id'], self.agent2.id)
         bell = self._notifications(ticket.id)
         self.assertEqual(len(bell), 1)
         self.assertEqual(self.env['mail.notification'].search_count([
             ('mail_message_id', 'in', bell.ids),
-            ('res_partner_id', '=', self.branch_agent2.partner_id.id),
+            ('res_partner_id', '=', self.agent2.partner_id.id),
             ('notification_type', '=', 'inbox'),
         ]), 1)
         closed = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/close', json={})
@@ -646,9 +652,8 @@ class TicketApiTest(LiwanHelpdeskCase):
 
     def test_a_branch_agent_keeps_its_ordinary_writes(self):
         """Answering stays a write of the branch: the agent changes its own visible ticket as today."""
-        self._branch()
         ticket = self._branch_ticket()
-        self.as_user(self.branch_agent)
+        self.sign_in(self.agent, self.branch)
         response = self.api('PATCH', f'/api/v1/helpdesk/tickets/{ticket.id}',
                             json={'subject': 'Branch printer is down (again)', 'priority': 'high'})
         self.assertEqual(response.status_code, 200, response.text)
@@ -658,12 +663,11 @@ class TicketApiTest(LiwanHelpdeskCase):
 
     def test_a_hidden_ticket_stays_not_found(self):
         """A capability held elsewhere never admits a ticket outside the caller's visibility: 404, not 403."""
-        self._branch()
         ticket = self._branch_ticket()
         # The root supervisor is no member of the branch, so the ticket is out of reach of its reads and actions.
-        self.as_user(self.supervisor)
+        self.sign_in(self.root_supervisor, self.root)
         base = f'/api/v1/helpdesk/tickets/{ticket.id}'
         self.assertEqual(self.api('GET', base).status_code, 404)
-        response = self.api('POST', f'{base}/assign', json={'assignee_id': self.branch_agent2.id})
+        response = self.api('POST', f'{base}/assign', json={'assignee_id': self.agent2.id})
         self.assertEqual((response.status_code, response.json()['code']), (404, 'not_found'))
-        self.assertEqual(self._stored(ticket.id).user_id, self.branch_agent)
+        self.assertEqual(self._stored(ticket.id).user_id, self.agent)

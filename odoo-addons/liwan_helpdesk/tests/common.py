@@ -19,6 +19,35 @@ def set_feature(case, key=FEATURE, enabled=True):
     })
 
 
+def company_values(env, name, **extra):
+    """Values for a company a fixture creates.
+
+    The ZATCA mode field exists only where the ZATCA module is installed, which the standalone stage
+    does not install; where it exists it is required and carries no database default.
+    """
+    values = {'name': name, **extra}
+    if 'l10n_sa_api_mode' in env['res.company']._fields:
+        values['l10n_sa_api_mode'] = 'sandbox'
+    return values
+
+
+def seed_team(env, company, name):
+    """A support team of ``company`` with its open and its closed stage."""
+    team = env['helpdesk.ticket.team'].create({'name': name, 'company_id': company.id})
+    for stage_name, closed, sequence in (('New', False, 1), ('In progress', False, 2), ('Done', True, 3)):
+        env['helpdesk.ticket.stage'].create({
+            'name': stage_name, 'sequence': sequence, 'closed': closed,
+            'company_id': company.id, 'team_ids': [(4, team.id)],
+        })
+    return team
+
+
+def authenticate_user(case, user):
+    """Sign ``user`` in on the case's HTTP client; every fixture password derives from the login."""
+    case.authenticate(user.login, f'{user.login}_pass_123')
+    return case
+
+
 class LiwanHelpdeskCase(LiwanApiCase):
     """The shared fixture plus a support team, its agents and a second company."""
 
@@ -40,12 +69,7 @@ class LiwanHelpdeskCase(LiwanApiCase):
             cls.env, login='helpdesk_outsider', password='helpdesk_outsider_pass_123',
             name='No support access', groups='liwan_core.group_employee',
         )
-        company_values = {'name': 'Other support company'}
-        # The ZATCA mode field exists only where the ZATCA module is installed, which the standalone
-        # stage does not install; where it exists it is required and carries no database default.
-        if 'l10n_sa_api_mode' in cls.env['res.company']._fields:
-            company_values['l10n_sa_api_mode'] = 'sandbox'
-        cls.other_company = cls.env['res.company'].create(company_values)
+        cls.other_company = cls.env['res.company'].create(company_values(cls.env, 'Other support company'))
         cls.other_team = cls._team(cls.other_company, 'Other support team')
         cls.other_agent = cls._member(
             'helpdesk_other_agent', 'liwan_helpdesk.role_helpdesk_agent', company=cls.other_company,
@@ -53,13 +77,7 @@ class LiwanHelpdeskCase(LiwanApiCase):
 
     @classmethod
     def _team(cls, company, name):
-        team = cls.env['helpdesk.ticket.team'].create({'name': name, 'company_id': company.id})
-        for stage_name, closed, sequence in (('New', False, 1), ('In progress', False, 2), ('Done', True, 3)):
-            cls.env['helpdesk.ticket.stage'].create({
-                'name': stage_name, 'sequence': sequence, 'closed': closed,
-                'company_id': company.id, 'team_ids': [(4, team.id)],
-            })
-        return team
+        return seed_team(cls.env, company, name)
 
     @classmethod
     def _member(cls, login, role_xmlid, company=None):
@@ -77,8 +95,7 @@ class LiwanHelpdeskCase(LiwanApiCase):
         return user
 
     def as_user(self, user):
-        self.authenticate(user.login, f'{user.login}_pass_123')
-        return self
+        return authenticate_user(self, user)
 
     # ------------------------------------------------------------ payload helpers
 
