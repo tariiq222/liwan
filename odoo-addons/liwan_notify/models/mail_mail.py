@@ -55,7 +55,7 @@ class LiwanMailMail(models.Model):
     """The delivery log of tenant business mail lives on the stock outgoing row, as one source of truth.
 
     A contract row is one with ``liwan_kind`` set. A row without a kind is mail Odoo built itself (a template, a
-    follower notification): ``send`` deletes it (owner decision 2026-12-06) and it never reaches the mail server.
+    follower notification): ``send`` cancels it (owner decision 2026-12-06) and it never reaches the mail server.
     ``liwan_attempts`` counts the times the row was queued for sending (the first send is attempt 1).
     ``scheduled_date`` is the moment the contract lets the row leave, so every ceiling count reads it.
     """
@@ -131,7 +131,9 @@ class LiwanMailMail(models.Model):
     def send(self, auto_commit=False, raise_exception=False, post_send_callback=None):
         """Send contract rows only, and hold back one whose sender the tenant may not use now (unverified, paused, or a changed domain).
 
-        A waiting row without ``liwan_kind`` is deleted, its email notifications marked cancelled, and is never passed on.
+        A waiting row without ``liwan_kind`` is marked cancelled (``stock_mail_blocked``), its email notifications marked
+        cancelled, and is never passed on. It is not deleted: that would also remove its ``mail.message`` and the
+        message's inbox notifications, and invalidate the whole cache in the middle of the caller's work.
         The sender rule is checked again at the moment of sending, so a row deferred by a ceiling cannot leave after its
         domain lost verification or was paused. A held row goes to ``exception`` with a ``HOLD_REASONS`` reason and
         spends no attempt; the retry cron sends it once the domain may send again. A row that no longer exists is
@@ -142,13 +144,12 @@ class LiwanMailMail(models.Model):
         contract = existing.filtered('liwan_kind')
         stock = (existing - contract).filtered(lambda mail: mail.state == 'outgoing')
         if stock:
-            _logger.warning('stock mail blocked: %s row(s) without a kind deleted', len(stock))
+            _logger.warning('stock mail blocked: %s row(s) without a kind cancelled', len(stock))
             blocked = self.env['liwan.mail.send']._liwan_outbox().browse(stock.ids)
-            # The link to the row is cleared on delete, not cascaded: close the notifications first.
             blocked.env['mail.notification'].search([
                 ('notification_type', '=', 'email'), ('mail_mail_id', 'in', blocked.ids),
             ]).write({'notification_status': 'canceled'})
-            blocked.unlink()
+            blocked.write({'state': 'cancel', 'failure_reason': 'stock_mail_blocked'})
         if contract:
             sender, refusal = self.env['liwan.mail.send']._liwan_sender_or_refusal()
             held = contract.filtered(lambda mail: refusal or mail.email_from != sender)

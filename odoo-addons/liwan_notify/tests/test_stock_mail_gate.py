@@ -19,7 +19,7 @@ class _Rollback(Exception):
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestStockMailGate(TransactionCase):
-    """Only LiwanOS mail leaves: a ``mail.mail`` row without ``liwan_kind`` is deleted before the mail server."""
+    """Only LiwanOS mail leaves: a ``mail.mail`` row without ``liwan_kind`` is cancelled before the mail server."""
 
     def setUp(self):
         super().setUp()
@@ -41,8 +41,12 @@ class TestStockMailGate(TransactionCase):
 
     def _assert_blocked(self, mails):
         self.smtp.assert_not_called()
-        self.assertFalse(mails.exists())
-        self.assertFalse(self.env['mail.mail'].search([('liwan_kind', '=', False)]) - self.stock_before)
+        self.assertTrue(mails.exists())
+        self.assertEqual(set(mails.mapped('state')), {'cancel'})
+        self.assertEqual(set(mails.mapped('failure_reason')), {'stock_mail_blocked'})
+        self.assertFalse(self.env['mail.mail'].search([
+            ('liwan_kind', '=', False), ('state', '!=', 'cancel'),
+        ]) - self.stock_before)
 
     def test_no_installed_template_sends(self):
         sent_from = self.env['mail.template']
@@ -68,8 +72,25 @@ class TestStockMailGate(TransactionCase):
         ])
         self.assertEqual(notification.notification_type, 'email')
         self.assertEqual(notification.notification_status, 'canceled')
-        self._assert_blocked(self.env['mail.mail'].search([('mail_message_id', '=', message.id)]))
+        mails = self.env['mail.mail'].search([('mail_message_id', '=', message.id)])
+        self.assertTrue(mails)
+        self._assert_blocked(mails)
         self.assertTrue(message.exists())
+
+    def test_a_blocked_row_keeps_the_inbox_notification_of_its_message(self):
+        message = self.env['mail.message'].create({
+            'model': 'res.partner', 'res_id': self.partner.id, 'body': 'Inbox note', 'message_type': 'comment',
+        })
+        inbox = self.env['mail.notification'].create({
+            'mail_message_id': message.id, 'res_partner_id': self.partner.id,
+            'notification_type': 'inbox', 'notification_status': 'ready',
+        })
+        mail = self.env['mail.mail'].create({'mail_message_id': message.id, 'email_to': RECIPIENT})
+        mail.send()
+        self._assert_blocked(mail)
+        self.assertTrue(message.exists())
+        self.assertTrue(inbox.exists())
+        self.assertEqual(inbox.notification_status, 'ready')
 
     def test_the_queue_cron_does_not_send_a_stock_row(self):
         mail = self.env['mail.mail'].create({'subject': 'Stock', 'body_html': '<p>Stock</p>', 'email_to': RECIPIENT})
