@@ -55,8 +55,10 @@ The policy is read on the server for the route and mirrored in `can_invoice` and
 | `percent` outside 1 to 100, `amount` not above zero, a body with another key or a figure that does not suit its method | 422 `invalid` on the field |
 | A down payment above what is left to invoice | 422 `invalid` on `percent` or `amount`, `details.max_amount` |
 | A final invoice that deducts a down payment the order no longer holds (its deposit invoice was cancelled, or a credit note reduced what backs it) | 422 `invalid`; checked when the draft is made and again when it posts, naming the deposit invoice that left the ledger and the way back (reset it to draft and post it again) |
-| A credit note that reverses a down payment invoice of a staff sale while that sale still stands, in full or in part (its final invoice, draft or posted, deducts the deposit, or the sale would deduct it when invoiced) | 422 `invalid` at the note's post; the note names the sale and the invoice: to correct the deposit, reset that invoice to draft, edit it and post it again (when a live final deducts it, reset that final first, as the next row says); once the sale is cancelled, the deposit may be credited |
-| A posted deposit invoice a live final invoice (draft or posted) deducts, reset to draft or cancelled | 422 `invalid`: reset that final invoice to draft and cancel it first. The bridge's `account.move.button_draft` and `button_cancel` enforce it on every path; only the base superuser bypasses it, for Odoo's own migrations and fixtures |
+| A credit note, full or partial, that reverses a down payment invoice a live final invoice (draft or posted) deducts, whether the sale stands or was cancelled since | 422 `invalid` at the note's post, naming the deposit invoice and the final: reset that final invoice to draft and cancel it first |
+| A credit note that gives back a part of a down payment invoice no final deducts, while the sale stands | 422 `invalid` at the note's post, naming the deposit invoice: credit the whole deposit, or reset the deposit invoice to draft, edit it and post it again. A full credit note is allowed (the final then bills the whole sale), and once the sale is cancelled any part may be credited |
+| A posted deposit invoice a live final invoice (draft or posted) deducts, reset to draft or cancelled | 422 `invalid`: reset that final invoice to draft and cancel it first. The bridge's `account.move.button_draft` and `button_cancel` enforce it on every path and for every caller, the superuser included, and cancelling the sale does not lift it |
+| Another request holds the order of the deposit while it is reset, cancelled or credited | 409 `conflict` (retry): the guards take the order lock of the billing plan before they read |
 | The company has no sales journal (a branch has none of its own until one is made) | 422 `no_journal` on `journal_id` |
 | Either application not included | 403 `feature_not_included` |
 
@@ -147,15 +149,17 @@ present in the settings only while the tenant has Finance; writing either withou
 
 ## `sudo()`
 
-The bridge elevates nothing: every read and write runs as the caller. The draft invoice is made by the Sales billing plan
+The bridge has one elevated read, `account.move._liwan_ledger` (`self.sudo()`, kind `required` in
+`tools/arch_documented_sudo.json`): the billing guards of `action_post`, `button_draft`, `button_cancel` and
+`_liwan_require_backed_deductions` read the order lines behind an invoice through it, because stock's
+`sale.sale_order_line_personal_rule` hides the lines of another salesperson from a caller whose Sales visibility is `own`,
+and a guard that found no line would let a deducted deposit leave the ledger. It writes nothing but the order lock, and
+only a refusal that names invoices (never the sale) leaves it. Every other read and write runs as the caller. The draft
+invoice is made by the Sales billing plan
 (`liwan.sales.billing._liwan_draft_invoice`), which runs stock's wizard elevated with the order's company, as stock itself
 creates the invoice with `sudo()` so that a salesperson need not hold billing rights: the preparation reads `project.project`
 (stock `sale_project`, readable only by project groups) and a branch session cannot read the root company's taxes, so a down
-payment computed there would carry none. That is Sales' documented case: `tools/arch_documented_sudo.json` records two sites
-for `staff_billing.py`, this wizard elevation as `own_design` and a `required` superuser check on the deposit guard
-(`_liwan_require_kept_deposit` lets the base superuser reset or cancel a posted deposit invoice a live final deducts, for
-Odoo's own migrations and fixtures only; every user path meets the guard and is refused with 422 `invalid`, and the check
-reads `env.uid` only, grants no capability and writes nothing). The `required` kind keeps the fixable total at 76. The
+payment computed there would carry none. That is Sales' documented case (`own_design`, one site in `staff_billing.py`). The
 elevation runs after every check, touches one order and its invoice, never posts, and the invoice returns in the caller's
 environment.
 
@@ -167,7 +171,8 @@ environment.
 `account.move.line.is_downpayment` are pinned by `tests/test_stock_entry_points.py`, so a stock rename fails there; the
 wizard is now called by the Sales billing plan, not by the bridge. `_prepare_invoice` is extended (a public hook) to give
 the invoice its company's own sales journal, `account.move.action_post` to refuse a final invoice whose deducted down
-payment the order no longer holds or a credit note of a deposit the sale still deducts, and `button_draft` with
+payment the order no longer holds or a credit note of a deposit a live final deducts (or of a part of one the standing sale
+will deduct), and `button_draft` with
 `button_cancel` to keep a posted deposit invoice a live final deducts on the ledger.
 
 ## Both modes

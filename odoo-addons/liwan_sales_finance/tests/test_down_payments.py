@@ -3,7 +3,8 @@
 from odoo import Command
 from odoo.tests import tagged
 
-from .common import INVOICES, SalesFinanceCase
+from .common import FINANCE_MANAGER, INVOICES, SALES_AGENT, SalesFinanceCase
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -202,10 +203,10 @@ class TestDownPayments(SalesFinanceCase):
     def test_the_final_refusal_names_the_deposit_reset_recovery(self):
         """The refusal of a final whose deposit left the ledger names the deposit and the way back.
 
-        The final draft is made while the deposit stands and the deposit is cancelled behind the guard (the route
-        refuses that cancellation, as the cases above pin), which is the only state where a final deducts a cancelled
-        deposit. Posting then refuses and the message must name the deposit invoice and say to reset it to draft and
-        post it again; this test pins the word "reset" and the deposit's number in that message.
+        The guard lets no caller take a posted deposit a final deducts off the ledger (the cases above pin it), so the
+        state is written here as it is: a posted, numbered deposit that is cancelled under a draft final. Posting the
+        final then refuses, and the message must name the deposit invoice and say to reset it to draft and post it
+        again; this test pins the word "reset" and the deposit's number in that message.
         """
         order = self.confirmed(lines=[self.line(self.item, 2)])
         deposit = self.pay(self.biller, order, {'method': 'amount', 'amount': 20.0})['invoicing']['invoices'][0]['id']
@@ -215,7 +216,7 @@ class TestDownPayments(SalesFinanceCase):
             self.env['account.move'].browse(final).invoice_line_ids.filtered('is_downpayment'),
             'the draft deducts the deposit',
         )
-        self.env['account.move'].browse(deposit).button_cancel()
+        self.env['account.move'].browse(deposit).write({'state': 'cancel'})
         response = self.api_as(self.finance_manager, 'POST', f'{INVOICES}/{final}/post')
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(response.json()['code'], 'invalid')
@@ -223,6 +224,54 @@ class TestDownPayments(SalesFinanceCase):
         self.assertIn(self.env['account.move'].browse(deposit).name, message)
         self.assertIn('reset', message.lower())
         self.assertEqual(self.env['account.move'].browse(final).state, 'draft')
+
+    def test_the_superuser_cannot_take_a_deducted_deposit_off_the_ledger_either(self):
+        """No caller is exempt: the ORM as the superuser meets the same refusal as the finance route."""
+        _order, deposit, _final = self.deposit_and_final()
+        move = self.env['account.move'].browse(deposit)
+        for leave in (move.button_draft, move.button_cancel):
+            with self.subTest(leave=leave.__name__), self.assertRaises(LiwanAccessRule) as refusal:
+                leave()
+            self.assertEqual((refusal.exception.code, refusal.exception.status), ('invalid', 422))
+        self.assertEqual(move.state, 'posted')
+
+    def test_cancelling_the_sale_does_not_release_a_deposit_its_final_deducts(self):
+        """The posted final of a cancelled sale still deducts the deposit: reset, cancel and credit stay refused."""
+        order, deposit, final = self.deposit_and_final()
+        self.env['sale.order'].browse(order.id).action_cancel()
+        self.assertEqual(self.env['sale.order'].browse(order.id).state, 'cancel')
+        moves = self.env['account.move'].browse([deposit, final])
+        for door in ('reset-to-draft', 'cancel'):
+            with self.subTest(door=door):
+                response = self.api_as(self.finance_manager, 'POST', f'{INVOICES}/{deposit}/{door}')
+                self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'), response.text)
+                self.assert_refusal_names(response, *moves)
+        self.assert_refusal_names(self.refused_credit(deposit), *moves)
+        self.env.invalidate_all()
+        self.assertEqual(moves.mapped('state'), ['posted', 'posted'])
+        self.assertFalse(self.posted_refunds(moves[0]))
+
+    def test_a_caller_who_does_not_read_the_sale_meets_the_same_refusals(self):
+        """The guard reads the ledger, not the caller's Sales: a finance manager whose Sales visibility is `own` and
+        who is not the salesperson cannot see the order or its lines, and is refused all the same."""
+        order, deposit, final = self.deposit_and_final()
+        blind = self.member('inv_blind_finance', self.fin, SALES_AGENT, FINANCE_MANAGER)
+        self.assertFalse(self.env['sale.order.line'].with_user(blind).search([('order_id', '=', order.id)]))
+        moves = self.env['account.move'].browse([deposit, final])
+        for door in ('reset-to-draft', 'cancel'):
+            with self.subTest(door=door):
+                response = self.api_as(blind, 'POST', f'{INVOICES}/{deposit}/{door}')
+                self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'), response.text)
+                self.assert_refusal_names(response, *moves)
+                self.assertNotIn(order.name, response.text)
+        note = self.api_as(blind, 'POST', f'{INVOICES}/{deposit}/credit-note', {})
+        if note.status_code != 422:
+            note = self.api_as(blind, 'POST', f'{INVOICES}/{note.json()["id"]}/post')
+        self.assertEqual((note.status_code, note.json()['code']), (422, 'invalid'), note.text)
+        self.assertNotIn(order.name, note.text)
+        self.env.invalidate_all()
+        self.assertEqual(moves.mapped('state'), ['posted', 'posted'])
+        self.assertFalse(self.posted_refunds(moves[0]))
 
     def test_a_posted_final_blocks_crediting_the_deposit_it_deducted(self):
         """A deposit a posted final deducts is still in use: crediting it would leave the final deducting money gone.
@@ -259,36 +308,59 @@ class TestDownPayments(SalesFinanceCase):
         self.assertFalse(self.posted_refunds(deposit_move))
 
     def test_a_partial_credit_of_a_deposit_is_refused_while_the_sale_stands(self):
-        """A credit note may not touch a deposit the standing sale still uses, not even for part of it.
+        """A credit note may not give back a part of a deposit the standing sale will deduct.
 
-        A partial credit leaves the order deducting the full deposit while the ledger keeps less, so no final could
-        ever be invoiced on it and the customer would be under-billed; the full credit of a standing sale's deposit is
-        refused for the same reason. The order keeps its 100 to invoice either way.
+        The sale would keep a down payment that no longer matches what the ledger holds. Nothing is posted or
+        reversed, and the order keeps its 100 to invoice.
         """
         order = self.confirmed(lines=[self.line(self.item, 2)])
         deposit = self.pay(self.biller, order, {'method': 'amount', 'amount': 100.0})['invoicing']['invoices'][0]['id']
         self.post_invoice(deposit)
-        self.refused_credit(deposit, amount=20.0)
+        response = self.refused_credit(deposit, amount=20.0)
+        self.assert_refusal_names(response, self.env['account.move'].browse(deposit))
         self.env.invalidate_all()
         partial = self.env['account.move'].browse(deposit)
         self.assertEqual((partial.state, partial.amount_residual), ('posted', 100.0))
         self.assertFalse(self.posted_refunds(partial))
-        self.refused_credit(deposit)
-        self.env.invalidate_all()
         self.assertEqual(self.shape(self.biller, order)['invoicing']['amount_to_invoice'], 100.0)
-        self.assertFalse(self.posted_refunds(self.env['account.move'].browse(deposit)))
 
-    def test_a_deposit_may_be_credited_once_the_sale_is_cancelled(self):
-        """The escape: a cancelled sale no longer deducts the deposit, so finance may credit it and reverse it."""
+    def test_a_full_credit_of_a_deposit_no_final_deducts_is_allowed_while_the_sale_stands(self):
+        """The whole deposit goes back while no live final deducts it, and the final then bills the whole sale."""
+        order = self.confirmed(lines=[self.line(self.item, 2)])
+        deposit = self.pay(self.biller, order, {'method': 'amount', 'amount': 100.0})['invoicing']['invoices'][0]['id']
+        self.post_invoice(deposit)
+        note = self.credit_note(deposit)
+        self.post_invoice(note.id)
+        self.env.invalidate_all()
+        self.assertEqual(self.env['account.move'].browse(deposit).amount_residual, 0.0)
+        self.assertEqual(self.posted_refunds(self.env['account.move'].browse(deposit)).ids, [note.id])
+        final = self.pay(self.biller, order, {'method': 'order'})['invoicing']['invoices'][0]
+        self.assertEqual((final['kind'], final['amount_total']), ('invoice', 200.0))
+        self.assertFalse(self.env['account.move'].browse(final['id']).invoice_line_ids.filtered('is_downpayment'))
+        self.post_invoice(final['id'])
+
+    def test_a_full_credit_is_allowed_again_once_the_final_that_deducted_the_deposit_is_cancelled(self):
+        """A cancelled final deducts nothing: only a live one holds the deposit."""
+        _order, deposit, final = self.deposit_and_final(posted=False)
+        self.refused_credit(deposit)
+        self.env['account.move'].browse(final).button_cancel()
+        note = self.env['account.move'].search([('move_type', '=', 'out_refund'), ('reversed_entry_id', '=', deposit)])
+        self.post_invoice((note or self.credit_note(deposit)).id)
+        self.env.invalidate_all()
+        self.assertEqual(self.env['account.move'].browse(deposit).amount_residual, 0.0)
+
+    def test_a_deposit_may_be_credited_in_part_once_the_sale_is_cancelled(self):
+        """A cancelled sale with no final deducts nothing, so finance may credit any part of its deposit."""
         order = self.confirmed(lines=[self.line(self.item, 2)])
         deposit = self.pay(self.biller, order, {'method': 'amount', 'amount': 100.0})['invoicing']['invoices'][0]['id']
         self.post_invoice(deposit)
         self.env['sale.order'].browse(order.id).action_cancel()
         note = self.credit_note(deposit)
+        note.invoice_line_ids.filtered('is_downpayment').price_unit = 20.0
         self.post_invoice(note.id)
         self.env.invalidate_all()
         self.assertEqual(self.env['account.move'].browse(note.id).state, 'posted')
-        self.assertEqual(self.env['account.move'].browse(deposit).amount_residual, 0.0)
+        self.assertEqual(self.env['account.move'].browse(deposit).amount_residual, 80.0)
         self.assertEqual(self.posted_refunds(self.env['account.move'].browse(deposit)).ids, [note.id])
 
     def test_a_posted_deposit_of_100_still_yields_a_zero_total_final_invoice(self):
