@@ -22,6 +22,10 @@ class SettingsApiTest(LiwanHelpdeskCase):
         self.assertEqual(body['reference_prefix'], 'HD')
         self.assertEqual(body['options']['visibility'][0]['value'], 'own')
         self.assertEqual(body['options']['ranges']['reopen_days'], [0, 90])
+        self.assertEqual(body['customer_stage_mail'], 'every_change')
+        self.assertEqual(
+            [item['value'] for item in body['options']['customer_stage_mail']], ['every_change', 'closed_only', 'off'],
+        )
 
     def test_the_manager_changes_the_policy_with_its_revision(self):
         self.as_user(self.manager)
@@ -63,6 +67,7 @@ class SettingsApiTest(LiwanHelpdeskCase):
             ({'first_response_hours': -1}, 'first_response_hours'),
             ({'reference_prefix': ''}, 'reference_prefix'),
             ({'default_priority': '9'}, 'default_priority'),
+            ({'customer_stage_mail': 'sometimes'}, 'customer_stage_mail'),
         ):
             response = self.api('PATCH', '/api/v1/helpdesk/settings',
                                 json={'revision': self.env['liwan.helpdesk.settings']._liwan_current().revision,
@@ -78,3 +83,18 @@ class SettingsApiTest(LiwanHelpdeskCase):
         self.as_user(self.agent)
         body = self.ticket_body()
         self.assertTrue(body['number'].startswith('SV'), body['number'])
+
+    def test_the_manager_changes_the_customer_stage_mail_and_an_agent_cannot(self):
+        self.as_user(self.manager)
+        current = self.get_settings()
+        response = self.api('PATCH', '/api/v1/helpdesk/settings', json={
+            'revision': current['revision'], 'customer_stage_mail': 'closed_only',
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['customer_stage_mail'], 'closed_only')
+        self.assertEqual(self.get_settings()['customer_stage_mail'], 'closed_only')
+        self.as_user(self.agent)
+        denied = self.api('PATCH', '/api/v1/helpdesk/settings', json={
+            'revision': current['revision'] + 1, 'customer_stage_mail': 'off',
+        })
+        self.assertEqual(denied.status_code, 403)

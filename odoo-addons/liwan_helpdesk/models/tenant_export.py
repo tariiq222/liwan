@@ -22,7 +22,7 @@ TICKET_FIELDS = (
 SETTINGS_FIELDS = (
     'id', 'company_id', 'revision', 'preset', 'visibility', 'default_team_id', 'default_priority',
     'reference_prefix', 'reopen_days', 'first_response_hours', 'resolution_hours', 'portal_enabled',
-    'auto_close_days', 'auto_close_stage_ids',
+    'customer_stage_mail', 'auto_close_days', 'auto_close_stage_ids',
     'create_date', 'create_uid', 'write_date', 'write_uid',
 )
 # The contact values the ticket keeps next to the link to the party.

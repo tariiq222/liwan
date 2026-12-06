@@ -10,6 +10,9 @@ from odoo import api, fields, models
 from odoo.exceptions import UserError
 
 VISIBILITY = (('own', 'Own tickets'), ('team', 'My teams'), ('all', 'Whole company'))
+CUSTOMER_STAGE_MAIL = (
+    ('every_change', 'Every stage change'), ('closed_only', 'Closing only'), ('off', 'Never'),
+)
 PRIORITIES = (('0', 'Low'), ('1', 'Medium'), ('2', 'High'), ('3', 'Urgent'))
 PRESETS = (
     ('general', 'General'),
@@ -51,7 +54,9 @@ PRESET_VALUES = {
         'resolution_hours': 96, 'default_priority': '1',
     },
 }
-DEFAULTS = {**PRESET_VALUES['general'], 'preset': 'general', 'reference_prefix': 'HD'}
+DEFAULTS = {
+    **PRESET_VALUES['general'], 'preset': 'general', 'reference_prefix': 'HD', 'customer_stage_mail': 'every_change',
+}
 INTEGER_RANGES = {
     'reopen_days': (0, 90),
     'first_response_hours': (0, 720),
@@ -88,6 +93,8 @@ class LiwanHelpdeskSettings(models.Model):
     resolution_hours = fields.Integer(default=72, required=True)
     # The customer's page: whether a ticket gets a link, and whether closing it from there needs no agent.
     portal_enabled = fields.Boolean(default=True)
+    # When the customer is emailed about their ticket's stage: every change, only the closing, or never.
+    customer_stage_mail = fields.Selection(CUSTOMER_STAGE_MAIL, default='every_change', required=True)
     # Automatic closing of an inactive ticket: 0 keeps it off; the stages it applies to are its own list.
     auto_close_days = fields.Integer(default=0, required=True)
     auto_close_stage_ids = fields.Many2many('helpdesk.ticket.stage', string='Auto-close stages')

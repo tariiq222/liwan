@@ -13,6 +13,7 @@ from odoo.addons.liwan_api.controllers.common import (
 )
 from odoo.addons.liwan_helpdesk.controllers.tickets import is_desk_reader
 from odoo.addons.liwan_helpdesk.models.helpdesk_settings import (
+    CUSTOMER_STAGE_MAIL,
     INTEGER_RANGES,
     PRESET_VALUES,
     PRESETS,
@@ -23,8 +24,8 @@ from odoo.addons.liwan_helpdesk.serializers.ticket import PRIORITIES as PRIORITY
 
 SETTINGS_WRITE_FIELDS = frozenset({
     'revision', 'preset', 'visibility', 'default_team_id', 'default_priority', 'reference_prefix',
-    'reopen_days', 'first_response_hours', 'resolution_hours', 'portal_enabled', 'auto_close_days',
-    'auto_close_stage_ids',
+    'reopen_days', 'first_response_hours', 'resolution_hours', 'portal_enabled', 'customer_stage_mail',
+    'auto_close_days', 'auto_close_stage_ids',
 })
 
 
@@ -48,11 +49,13 @@ def dump_settings(row):
         'first_response_hours': row.first_response_hours,
         'resolution_hours': row.resolution_hours,
         'portal_enabled': row.portal_enabled,
+        'customer_stage_mail': row.customer_stage_mail,
         'auto_close_days': row.auto_close_days,
         'auto_close_stage_ids': row.auto_close_stage_ids.ids,
         'options': {
             'presets': [{'value': key, 'label': label} for key, label in PRESETS],
             'visibility': [{'value': key, 'label': label} for key, label in VISIBILITY],
+            'customer_stage_mail': [{'value': key, 'label': label} for key, label in CUSTOMER_STAGE_MAIL],
             'priorities': [{'value': key, 'label': label} for key, label in PRIORITIES],
             'priority_names': PRIORITY_NAMES,
             'ranges': {name: list(bounds) for name, bounds in INTEGER_RANGES.items()},
@@ -89,6 +92,8 @@ def parse_settings(payload):
         if not isinstance(prefix, str) or not prefix.strip() or len(prefix.strip()) > 10:
             raise ApiError(422, 'invalid', 'must be 1 to 10 characters', field='reference_prefix')
         values['reference_prefix'] = prefix.strip()
+    if 'customer_stage_mail' in values and values['customer_stage_mail'] not in dict(CUSTOMER_STAGE_MAIL):
+        raise ApiError(422, 'invalid', 'unknown customer stage mail policy', field='customer_stage_mail')
     for key in ('portal_enabled',):
         if key in values and values[key] not in (True, False):
             raise ApiError(422, 'invalid', 'must be true or false', field=key)

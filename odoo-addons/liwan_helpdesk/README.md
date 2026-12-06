@@ -157,6 +157,7 @@ exist yet — with no default team, so a ticket of such a company must name its 
 | `first_response_hours` | 8 (0–720) | the first-response target: the ticket detail shows the due date it implies and the reports compare against it; 0 means no target |
 | `resolution_hours` | 72 (0–8760) | the resolution target the reports compare against; 0 means no target |
 | `portal_enabled` | true | the tenant's own switch for the customer page: when off, `_liwan_require_enabled` answers 404, so the page — and the link built through the same check — are gone, whatever the plan carries |
+| `customer_stage_mail` | `every_change` | when the customer is emailed about their ticket's stage: `every_change` (any stage change; a closed stage sends the `helpdesk.closed` kind), `closed_only` (only a move into a closed stage) or `off`; the company's own setting, changed with `helpdesk.settings.manage` |
 | `auto_close_days` | 0 (0–365) | inactivity before the automatic close; 0 keeps it off |
 | `auto_close_stage_ids` | empty | the stages the automatic close applies to; empty means every open stage |
 

@@ -2,6 +2,9 @@ import { z } from 'zod'
 
 const OptionSchema = z.object({ value: z.string(), label: z.string() }).strict()
 
+/** When the customer is emailed about their ticket's stage. */
+export const CustomerStageMailSchema = z.enum(['every_change', 'closed_only', 'off'])
+
 export const HelpdeskSettingsSchema = z.object({
   revision: z.number().int().nonnegative(),
   preset: z.string(),
@@ -13,11 +16,13 @@ export const HelpdeskSettingsSchema = z.object({
   first_response_hours: z.number().int().nonnegative(),
   resolution_hours: z.number().int().nonnegative(),
   portal_enabled: z.boolean(),
+  customer_stage_mail: CustomerStageMailSchema,
   auto_close_days: z.number().int().nonnegative(),
   auto_close_stage_ids: z.array(z.number().int().positive()),
   options: z.object({
     presets: z.array(OptionSchema),
     visibility: z.array(OptionSchema),
+    customer_stage_mail: z.array(OptionSchema),
     priorities: z.array(OptionSchema),
     priority_names: z.record(z.string(), z.string()),
     ranges: z.record(z.string(), z.array(z.number().int())),
@@ -36,6 +41,7 @@ export const HelpdeskSettingsPatchSchema = z.object({
   first_response_hours: z.number().int().min(0).max(720).optional(),
   resolution_hours: z.number().int().min(0).max(8760).optional(),
   portal_enabled: z.boolean().optional(),
+  customer_stage_mail: CustomerStageMailSchema.optional(),
   auto_close_days: z.number().int().min(0).max(365).optional(),
   auto_close_stage_ids: z.array(z.number().int().positive()).optional(),
 }).strict()

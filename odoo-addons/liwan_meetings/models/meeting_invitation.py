@@ -80,7 +80,7 @@ class LiwanMeetingInvitation(models.AbstractModel):
 
     @api.model
     def _liwan_ics(self, event, series):
-        """The ``.ics`` of ``event`` (None without the library); an occurrence outside a series invitation has no RRULE.
+        """The ``.ics`` of ``event`` (None when the stock builder returns none); an occurrence outside a series invitation has no RRULE.
 
         The stock builder writes the rule of the event's whole recurrence into every occurrence, which would make a
         calendar client add the entire series for one invitation. It has no switch for that, and rebuilding the file

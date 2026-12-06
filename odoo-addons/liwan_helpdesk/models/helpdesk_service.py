@@ -433,12 +433,13 @@ class LiwanHelpdeskService(models.AbstractModel):
 
     @api.model
     def _liwan_mail_stage(self, ticket):
-        """Email the customer that the ticket moved to its current stage, where the stage carries a mail template.
+        """Email the customer that the ticket moved to its current stage, as the company's ``customer_stage_mail`` allows.
 
-        This replaces the engine's stage template mail, which fires on the same condition: the stage has a template.
-        A closed stage is the ``helpdesk.closed`` kind and any other stage ``helpdesk.stage_changed``.
+        ``every_change`` mails any move, ``closed_only`` only a move into a closed stage, ``off`` none. A closed stage is
+        the ``helpdesk.closed`` kind and any other stage ``helpdesk.stage_changed``.
         """
-        if not ticket.stage_id.mail_template_id:
+        policy = self.env['liwan.helpdesk.settings']._liwan_for(ticket.company_id).customer_stage_mail
+        if policy == 'off' or (policy == 'closed_only' and not ticket.stage_id.closed):
             return self.env['mail.mail']
         customer = ticket.partner_id.name or ticket.partner_name or ''
         company, stage = ticket.company_id.name, ticket.stage_id.name

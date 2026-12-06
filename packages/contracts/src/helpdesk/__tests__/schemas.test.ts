@@ -63,11 +63,13 @@ describe('helpdesk contracts', () => {
       first_response_hours: 8,
       resolution_hours: 72,
       portal_enabled: true,
+      customer_stage_mail: 'every_change',
       auto_close_days: 0,
       auto_close_stage_ids: [],
       options: {
         presets: [{ value: 'general', label: 'General' }],
         visibility: [{ value: 'team', label: 'My teams' }],
+        customer_stage_mail: [{ value: 'every_change', label: 'Every stage change' }],
         priorities: [{ value: '1', label: 'Medium' }],
         priority_names: { '1': 'medium' },
         ranges: { reopen_days: [0, 90] },
@@ -75,6 +77,7 @@ describe('helpdesk contracts', () => {
     }
     expect(HelpdeskSettingsSchema.parse(settings).visibility).toBe('team')
     expect(HelpdeskSettingsSchema.safeParse({ ...settings, visibility: 'everyone' }).success).toBe(false)
+    expect(HelpdeskSettingsSchema.safeParse({ ...settings, customer_stage_mail: 'sometimes' }).success).toBe(false)
   })
 
   it('reads the settings resources and validates a team save', () => {

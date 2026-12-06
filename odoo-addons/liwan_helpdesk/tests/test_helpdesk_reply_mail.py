@@ -90,12 +90,11 @@ class HelpdeskReplyMailTest(LiwanHelpdeskCase):
             )
         self.assertEqual(response.status_code, 200, response.text)
 
-    def _templated(self, stage, xmlid):
-        stage.mail_template_id = self.env.ref(xmlid)
+    def _policy(self, value):
+        self.settings.write({'customer_stage_mail': value})
 
-    def test_a_stage_with_a_template_mails_the_customer(self):
+    def test_every_stage_change_mails_the_customer_by_default(self):
         middle, _closed = self._stages()
-        self._templated(middle, 'helpdesk_mgmt.changed_stage_template')
         self._move(middle)
         [row] = self._rows(STAGE_MAIL_KIND)
         self.assertEqual(row.email_to, 'acme@example.test')
@@ -106,60 +105,65 @@ class HelpdeskReplyMailTest(LiwanHelpdeskCase):
         self.assertNotIn('odoo', content.lower())
         self.assertFalse(self._stock_rows())
 
-    def test_a_closed_stage_with_a_template_sends_the_closed_kind(self):
+    def test_a_closed_stage_sends_the_closed_kind(self):
         _middle, closed = self._stages()
-        self._templated(closed, 'helpdesk_mgmt.closed_ticket_template')
         self._move(closed)
         [row] = self._rows(CLOSED_MAIL_KIND)
         self.assertNotIn('odoo', f'{row.subject} {row.body_html}'.lower())
         self.assertFalse(self._rows(STAGE_MAIL_KIND))
         self.assertFalse(self._stock_rows())
 
-    def test_a_stage_without_a_template_sends_nothing(self):
+    def test_the_default_policy_is_every_change(self):
+        self.assertEqual(self.settings.customer_stage_mail, 'every_change')
+
+    def test_off_sends_no_stage_mail_and_no_stock_row(self):
+        self._policy('off')
+        middle, closed = self._stages()
+        self._move(middle)
+        self._move(closed)
+        self.assertFalse(self._rows(STAGE_MAIL_KIND) | self._rows(CLOSED_MAIL_KIND))
+        self.assertFalse(self._stock_rows())
+
+    def test_closed_only_mails_the_closing_and_not_other_moves(self):
+        self._policy('closed_only')
+        middle, closed = self._stages()
+        self._move(middle)
+        self.assertFalse(self._rows(STAGE_MAIL_KIND))
+        self._move(closed)
+        self.assertEqual(len(self._rows(CLOSED_MAIL_KIND)), 1)
+        self.assertFalse(self._rows(STAGE_MAIL_KIND))
+
+    def test_a_stage_template_no_longer_decides(self):
         middle, _closed = self._stages()
-        middle.mail_template_id = False
+        middle.mail_template_id = self.env.ref('helpdesk_mgmt.changed_stage_template')
+        self._policy('off')
         self._move(middle)
         self.assertFalse(self._rows(STAGE_MAIL_KIND))
         self.assertFalse(self._stock_rows())
 
     def test_a_stage_move_never_fails_when_the_mail_is_skipped(self):
         middle, _closed = self._stages()
-        self._templated(middle, 'helpdesk_mgmt.changed_stage_template')
         self.customer.email = 'not an address'
         self._move(middle)
         self.assertFalse(self._rows(STAGE_MAIL_KIND))
         self.assertEqual(self.ticket.stage_id, middle)
         self.customer.email = 'acme@example.test'
         _stage, closed = self._stages()
-        self._templated(closed, 'helpdesk_mgmt.closed_ticket_template')
         self._move(closed, sender=None)
         self.assertFalse(self._rows(CLOSED_MAIL_KIND))
         self.assertTrue(self.ticket.stage_id.closed)
 
     def test_an_internal_customer_is_not_mailed_on_a_stage_move(self):
         middle, _closed = self._stages()
-        self._templated(middle, 'helpdesk_mgmt.changed_stage_template')
         self.ticket.partner_id = self.agent.partner_id
         self.agent.partner_id.email = 'agent@example.test'
         self._move(middle)
         self.assertFalse(self._rows(STAGE_MAIL_KIND))
 
-    def test_a_ticket_created_in_a_templated_stage_mails_the_customer(self):
-        middle, _closed = self._stages()
-        self._templated(middle, 'helpdesk_mgmt.changed_stage_template')
-        with patch(SENDER, return_value='no-reply@example.test'):
-            ticket = self.env['helpdesk.ticket'].create({
-                'name': 'Born templated', 'description': '<p>d</p>', 'company_id': self.company.id,
-                'team_id': self.team.id, 'stage_id': middle.id, 'partner_id': self.customer.id,
-            })
-        rows = self.env['mail.mail'].sudo().search([('res_id', '=', ticket.id), ('liwan_kind', '=', STAGE_MAIL_KIND)])
-        self.assertEqual(len(rows), 1)
-
     def test_a_stage_recomputed_by_a_team_change_mails_the_customer(self):
         other_team = self._team(self.company, 'Second support team')
         first = other_team._get_applicable_stages()[:1]
         self.assertNotIn(self.ticket.stage_id, other_team._get_applicable_stages())
-        self._templated(first, 'helpdesk_mgmt.changed_stage_template')
         with patch(SENDER, return_value='no-reply@example.test'):
             self.ticket.write({'team_id': other_team.id})
         self.assertEqual(self.ticket.stage_id, first)
@@ -167,7 +171,6 @@ class HelpdeskReplyMailTest(LiwanHelpdeskCase):
 
     def test_the_application_off_sends_nothing(self):
         middle, _closed = self._stages()
-        self._templated(middle, 'helpdesk_mgmt.changed_stage_template')
         set_feature(self, 'helpdesk.enabled', False)
         with patch(SENDER, return_value='no-reply@example.test'):
             self.ticket.write({'stage_id': middle.id})
@@ -186,16 +189,14 @@ class HelpdeskReplyMailTest(LiwanHelpdeskCase):
         ]))
 
     def test_the_auto_close_cron_sends_the_closed_mail(self):
-        _middle, closed = self._stages()
-        self._templated(closed, 'helpdesk_mgmt.closed_ticket_template')
+        _middle, _closed = self._stages()
         set_feature(self, 'helpdesk.auto_close', True)
         with patch(SENDER, return_value='no-reply@example.test'):
             self.assertTrue(self.env['liwan.helpdesk.cron']._liwan_close_ticket(self.ticket))
         self.assertEqual(len(self._rows(CLOSED_MAIL_KIND)), 1)
 
     def test_the_customer_closing_from_the_page_gets_the_closed_mail(self):
-        _middle, closed = self._stages()
-        self._templated(closed, 'helpdesk_mgmt.closed_ticket_template')
+        _middle, _closed = self._stages()
         portal = self.env['liwan.helpdesk.portal']
         set_feature(self, 'helpdesk.portal', True)
         token = portal._liwan_link(self.ticket).split('token=')[1]
