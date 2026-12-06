@@ -94,14 +94,18 @@ The plan locks the order row (`_liwan_lock`) before it reads any of the three, t
 an order, so two requests for one order never both find room. The draft invoice is stock's own wizard, run in one elevated
 environment with the order's company (`_liwan_draft_invoice`, the plan's one documented elevation, `own_design`).
 
-Three of the plan's refusals stand beside the receipt-first settlement, all raised in the finance bridge's `account.move`
+Four of the plan's refusals stand beside the receipt-first settlement, all raised in the finance bridge's `account.move`
 layer, so the finance route and every ORM path meet them: a final invoice does not post a deduction whose deposit backing
 is gone (a cancelled deposit invoice, or a credit note that took part of it); a credit note does not reverse a deposit
 invoice a live final invoice (draft or posted) still deducts (a final its posted credit notes reversed deducts nothing),
-nor one already credited in full, and while the sale stands it gives back all that is left of the deposit or nothing (a cancelled sale with no such final releases any part of it); and a posted deposit invoice a live final invoice
-deducts is neither reset to draft nor cancelled, which the plan answers on the deposit invoice's own `button_draft` and
-`button_cancel`. Cancelling the sale does not release a deposit its final still deducts, and no caller is exempt, the
-superuser included. The bridge locks the orders behind the deposit (`_liwan_lock_deposit_sales`, the plan's lock order)
+nor one already credited in full, nor more than is left of it, and while the sale stands it gives back all that is left
+of the deposit or nothing (a cancelled sale with no such final releases any part of what is left); a posted deposit
+invoice a live final invoice deducts is neither reset to draft nor cancelled, which the plan answers on the deposit
+invoice's own `button_draft` and `button_cancel`; and on the same two doors a posted credit note of a final invoice stays
+while the deposit no longer holds the deduction the note gave back (the freed deposit was credited, reset or cancelled
+since), because the final would deduct it again (`_liwan_require_held_deductions`). Cancelling the sale does not release a deposit its final still deducts, and no caller is exempt, the
+superuser included. The bridge locks the orders behind the deposit, those of a deduction a leaving credit note gave back included
+(`_liwan_lock_deposit_sales`, the plan's lock order),
 and hands the guards the documents elevated, because stock's personal rules hide the order lines of another salesperson;
 the refusals name invoices only, never the sale. The deduction guard runs once more when the draft is made, so the route
 answers before finance ever posts.

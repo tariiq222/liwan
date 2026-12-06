@@ -56,10 +56,11 @@ The policy is read on the server for the route and mirrored in `can_invoice` and
 | A down payment above what is left to invoice | 422 `invalid` on `percent` or `amount`, `details.max_amount` |
 | A final invoice that deducts a down payment the order no longer holds (its deposit invoice was cancelled, or a credit note reduced what backs it) | 422 `invalid`; checked when the draft is made and again when it posts, naming the deposit invoice that left the ledger and the way back (reset it to draft and post it again) |
 | A credit note, full or partial, that reverses a down payment invoice a live final invoice (draft or posted) deducts, whether the sale stands or was cancelled since. A final whose posted credit notes gave its deduction back deducts nothing and frees the deposit | 422 `invalid` at the note's post, naming the deposit invoice and the final: reset that final invoice to draft and cancel it first |
-| A credit note on a down payment invoice that posted credit notes already gave back whole | 422 `invalid` at the note's post, naming the deposit invoice: nothing is left of it |
-| A credit note that gives back a part of a down payment invoice no final deducts, while the sale stands | 422 `invalid` at the note's post, naming the deposit invoice: credit the whole deposit, or reset the deposit invoice to draft, edit it and post it again. A full credit note is allowed (the final then bills the whole sale), and once the sale is cancelled any part may be credited |
+| A credit note on a down payment invoice that posted credit notes already gave back whole, or one that gives back more than is left of it, whether the sale stands or was cancelled | 422 `invalid` at the note's post, naming the deposit invoice: nothing is left of it, or the note is more than what is left |
+| A credit note that gives back a part of a down payment invoice no final deducts, while the sale stands | 422 `invalid` at the note's post, naming the deposit invoice: credit the whole deposit, or reset the deposit invoice to draft, edit it and post it again. A full credit note is allowed (the final then bills the whole sale), and once the sale is cancelled any part of what is left may be credited |
 | A posted deposit invoice a live final invoice (draft or posted) deducts, reset to draft or cancelled | 422 `invalid`: reset that final invoice to draft and cancel it first. The bridge's `account.move.button_draft` and `button_cancel` enforce it on every path and for every caller, the superuser included, and cancelling the sale does not lift it |
-| Another request holds the order of the deposit while it is reset, cancelled or credited | 409 `conflict` (retry): the guards take the order lock of the billing plan before they read |
+| A posted credit note of a final invoice, reset to draft or cancelled, once the deposit that final deducts no longer holds the deduction the note gave back (the freed deposit was credited, reset to draft or cancelled since) | 422 `invalid`, naming the credit note, the final and the deposit invoice: put the deposit back (post it again, or reset its credit notes to draft) first. Same doors, same callers; while the deposit still holds the amount the note may leave, and the final deducts the deposit again |
+| Another request holds the order of the deposit while it is reset, cancelled or credited, or while a credit note of the final that deducts it is reset or cancelled | 409 `conflict` (retry): the guards take the order lock of the billing plan before they read |
 | The company has no sales journal (a branch has none of its own until one is made) | 422 `no_journal` on `journal_id` |
 | Either application not included | 403 `feature_not_included` |
 
@@ -174,7 +175,8 @@ wizard is now called by the Sales billing plan, not by the bridge. `_prepare_inv
 the invoice its company's own sales journal, `account.move.action_post` to refuse a final invoice whose deducted down
 payment the order no longer holds or a credit note of a deposit a live final deducts (or of a part of one the standing sale
 will deduct), and `button_draft` with
-`button_cancel` to keep a posted deposit invoice a live final deducts on the ledger.
+`button_cancel` to keep a posted deposit invoice a live final deducts on the ledger, and the posted credit note of a final
+whose given-back deduction the deposit no longer holds.
 
 ## Both modes
 

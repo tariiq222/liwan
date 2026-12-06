@@ -35,22 +35,25 @@ class AccountMove(models.Model):
         return super().action_post()
 
     def button_draft(self):
-        """Refuse to reset a deposit invoice a live final deducts: the final would keep a deduction the ledger lost."""
+        """Refuse to reset a deposit invoice a live final deducts, or a credit note of a final whose deposit no longer
+        holds the deduction it gave back: the final would keep a deduction the ledger lost."""
         self._liwan_require_kept_deposits()
         return super().button_draft()
 
     def button_cancel(self):
-        """Refuse to cancel a deposit invoice a live final deducts: cancelling is the same door as resetting it."""
+        """Refuse to cancel what ``button_draft`` refuses to reset: cancelling is the same door as resetting it."""
         self._liwan_require_kept_deposits()
         return super().button_cancel()
 
     def _liwan_require_kept_deposits(self):
-        """The plan's guard on each of these documents leaving the ledger, with their orders locked first."""
+        """The plan's guards on these documents leaving the ledger, with their orders locked first: a deposit a live
+        final deducts stays, and so does the credit note of a final whose deduction the deposit no longer holds."""
         billing = self.env['liwan.sales.billing']
         ledger = self._liwan_ledger()
         billing._liwan_lock_deposit_sales(ledger)
         for move in ledger:
             billing._liwan_require_kept_deposit(move)
+        billing._liwan_require_held_deductions(ledger)
 
     def _liwan_require_backed_deductions(self, posted=True):
         """422 ``invalid`` when a final invoice of a staff order deducts a down payment that is gone from its ledger.

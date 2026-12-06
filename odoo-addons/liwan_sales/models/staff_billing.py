@@ -24,6 +24,8 @@ FINAL = 'order'
 PERCENT = 'percent'
 # The live states of a document: a draft reserves what it carries until it is posted or cancelled.
 LIVE_STATES = ('draft', 'posted')
+# Every state of a document: a deduction names its deposit invoice whatever became of that invoice.
+ANY_STATE = (*LIVE_STATES, 'cancel')
 
 
 def refuse(code, message, field=None, status=422, details=None):
@@ -252,7 +254,8 @@ class LiwanSalesBilling(models.AbstractModel):
 
     @api.model
     def _liwan_lock_deposit_sales(self, moves):
-        """Lock the staff orders behind the deposit invoices ``moves`` are or reverse, before a guard reads them.
+        """Lock the staff orders behind the deposit invoices ``moves`` are, reverse or gave a deduction back of, before
+        a guard reads them.
 
         The order rows are taken in id order and before any invoice is read, the lock order of the plan, so a guard
         and an invoice being made of the same order never both decide on a state the other is changing.
@@ -260,7 +263,7 @@ class LiwanSalesBilling(models.AbstractModel):
         deposits = moves.browse()
         for move in moves:
             if move.move_type == 'out_refund':
-                deposits |= self._liwan_reversed_deposits(move)
+                deposits |= self._liwan_reversed_deposits(move) | self._liwan_returned_deductions(move)
             elif move.move_type == 'out_invoice' and move._is_downpayment():
                 deposits |= move
         orders = self._liwan_deposit_sales(deposits)
@@ -279,7 +282,8 @@ class LiwanSalesBilling(models.AbstractModel):
         - A live final invoice (draft or posted) deducts the deposit: no credit, in full or in part, whatever became
           of the sale since. The final of a cancelled sale deducts as much as any other, and a final whose posted
           credit notes gave its deduction back deducts nothing.
-        - Nothing is left of the deposit (posted credit notes already gave it all back): no further credit.
+        - Nothing is left of the deposit (posted credit notes already gave it all back): no further credit, and no
+          note gives back more than is left, whatever the state of the sale.
         - No final deducts it and the sale stands: all that is left of the deposit may be credited, which gives the
           money back and leaves the sale to be invoiced whole. A part of it is refused: the sale would keep a down
           payment that no longer matches what the ledger holds.
@@ -306,6 +310,11 @@ class LiwanSalesBilling(models.AbstractModel):
                     f'deposit invoice {_liwan_label(deposit)} is already credited in full: nothing is left of it to '
                     'give back.',
                 )
+            if currency.compare_amounts(credited, left) > 0:
+                refuse(
+                    'invalid',
+                    f'this credit note gives back more than is left of deposit invoice {_liwan_label(deposit)}.',
+                )
             whole = note.currency_id == currency and not currency.compare_amounts(credited, left)
             if orders.filtered(lambda order: order.state != 'cancel') and not whole:
                 refuse(
@@ -317,22 +326,29 @@ class LiwanSalesBilling(models.AbstractModel):
 
     @api.model
     def _liwan_deposit_credit(self, note, deposit):
-        """What ``note`` gives back of ``deposit`` and what the deposit still holds, both counted on the invoice lines
-        made of the deposit's own order lines, so the two are rounded alike.
+        """What ``note`` gives back of ``deposit`` and what the deposit still holds without it, both counted on the
+        invoice lines made of the deposit's own order lines, so the two are rounded alike."""
+        return self._liwan_on_deposit_lines(note, deposit), self._liwan_deposit_left(deposit, note)
 
-        What it holds is its own lines less those of the posted credit notes that already reversed it. A credit note of
-        a final invoice copies the deduction line too; it is no down payment note and gives nothing of the deposit back.
+    @api.model
+    def _liwan_deposit_left(self, deposit, note):
+        """What ``deposit`` still holds, ``note`` left out: its own lines less those of the posted credit notes that
+        already reversed it. A credit note of a final invoice copies the deduction line too; it is no down payment
+        note and gives nothing of the deposit back.
         """
-        lines = deposit.invoice_line_ids.sale_line_ids
-
-        def amount(move):
-            return sum(line.price_total for line in move.invoice_line_ids if line.sale_line_ids & lines)
-
-        earlier = lines.invoice_lines.move_id.filtered(
+        earlier = deposit.invoice_line_ids.sale_line_ids.invoice_lines.move_id.filtered(
             lambda move: move.move_type == 'out_refund' and move.state == 'posted' and move != note
             and move._is_downpayment(),
         )
-        return amount(note), amount(deposit) - sum(amount(move) for move in earlier)
+        return self._liwan_on_deposit_lines(deposit, deposit) - sum(
+            self._liwan_on_deposit_lines(move, deposit) for move in earlier
+        )
+
+    @api.model
+    def _liwan_on_deposit_lines(self, move, deposit):
+        """The total, taxes included, of the lines of ``move`` made of the order lines of ``deposit``."""
+        lines = deposit.invoice_line_ids.sale_line_ids
+        return sum(line.price_total for line in move.invoice_line_ids if line.sale_line_ids & lines)
 
     @api.model
     def _liwan_reversed_deposits(self, note):
@@ -401,9 +417,10 @@ class LiwanSalesBilling(models.AbstractModel):
         ).sorted('id')
 
     @api.model
-    def _liwan_net_deduction(self, final, deposit):
+    def _liwan_net_deduction(self, final, deposit, leaving=None):
         """What ``final`` still deducts of ``deposit``: its deduction lines made of the deposit's order lines, less
-        the same lines on the posted credit notes that reverse the final (a credit note copies them)."""
+        the same lines on the posted credit notes that reverse the final (a credit note copies them). The documents
+        ``leaving`` the ledger give nothing back any more."""
         lines = deposit.invoice_line_ids.sale_line_ids.filtered('is_downpayment')
 
         def deducted(move):
@@ -414,6 +431,8 @@ class LiwanSalesBilling(models.AbstractModel):
         returned = final.env['account.move'].search([
             ('move_type', '=', 'out_refund'), ('state', '=', 'posted'), ('reversed_entry_id', '=', final.id),
         ])
+        if leaving:
+            returned -= leaving
         return deducted(final) - sum(deducted(note) for note in returned)
 
     @api.model
@@ -440,3 +459,49 @@ class LiwanSalesBilling(models.AbstractModel):
                 f'{self._liwan_deducted_by(deposit, finals)}: reset that final invoice to draft and cancel it before '
                 'the deposit leaves the ledger.',
             )
+
+    @api.model
+    def _liwan_returned_deductions(self, note):
+        """The deposit invoices, whatever their state, whose deduction the posted credit note ``note`` gave back to
+        the live final invoice it reverses: the deductions that come back when the note leaves the ledger.
+
+        A draft note gave nothing back, a cancelled final deducts nothing, and only the credit notes that name the
+        final count against its deduction (``_liwan_net_deduction``).
+        """
+        final = note.reversed_entry_id.filtered(
+            lambda move: move.move_type == 'out_invoice' and move.state in LIVE_STATES and not move._is_downpayment(),
+        )
+        if note.move_type != 'out_refund' or note.state != 'posted' or not final:
+            return note.env['account.move']
+        return self._liwan_deducted_deposits(note, ANY_STATE)
+
+    @api.model
+    def _liwan_require_held_deductions(self, leaving):
+        """422 ``invalid`` when a posted credit note of a final invoice is among the documents ``leaving`` the ledger
+        and a deposit of a staff sale no longer holds the deduction that comes back with it.
+
+        A posted credit note of a final gives the final's deduction back and frees its deposit, which may then be
+        credited, reset to draft or cancelled. A reset or a cancellation of the note restores the deduction, so the
+        final would deduct money the ledger lost. What the final deducts without the documents leaving must stay
+        within what the deposit holds: its posted lines less its posted credit notes, and nothing when the deposit is
+        not posted or leaves in the same call. No caller is exempt.
+        """
+        for note in leaving:
+            final = note.reversed_entry_id
+            for deposit in self._liwan_returned_deductions(note):
+                if not self._liwan_deposit_sales(deposit):
+                    continue
+                restored = final.currency_id._convert(
+                    self._liwan_net_deduction(final, deposit, leaving), deposit.currency_id, final.company_id,
+                    final.invoice_date or fields.Date.context_today(self), round=False,
+                )
+                held = deposit.state == 'posted' and deposit not in leaving
+                left = self._liwan_deposit_left(deposit, note) if held else 0.0
+                if deposit.currency_id.compare_amounts(restored, left) > 0:
+                    refuse(
+                        'invalid',
+                        f'credit note {_liwan_label(note)} gave back what invoice {_liwan_label(final)} deducts of '
+                        f'deposit invoice {_liwan_label(deposit)}, and the deposit no longer holds that amount: put '
+                        'the deposit back (post it again, or reset its credit notes to draft) before this credit '
+                        'note leaves the ledger.',
+                    )
