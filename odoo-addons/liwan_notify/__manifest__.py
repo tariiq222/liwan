@@ -10,7 +10,10 @@
     # application registers its notification kinds in liwan.notify.registry.
     # liwan_api: api_handler, the registry-driven feature gate and LiwanApiCase.
     # mail: a bell row is a mail.message plus an inbox mail.notification.
-    'depends': ['liwan_api', 'mail'],
+    # digest, auth_signup, mail_bot: stock modules whose periodic mail and OdooBot sender the cleanup removes;
+    # depending on them guarantees they are loaded (and mail_bot has set base.partner_root) before the install
+    # hook and the migration run.
+    'depends': ['liwan_api', 'mail', 'digest', 'auth_signup', 'mail_bot'],
     'data': [
         'security/mail_domain_groups.xml',
         'security/ir.model.access.csv',

@@ -1,7 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Remove the stock Odoo identity from system mail data: periodic digest mail, the sign-up reminder mail,
-the OdooBot sender partner and the OdooBot chat greeting."""
-from odoo import models
+and the OdooBot sender partner."""
 
 PLATFORM_NAME = 'نظام ليوان'
 STOCK_CRON_XMLIDS = (
@@ -17,7 +16,7 @@ def _identity_email(env):
 
 
 def clean_stock_mail_identity(env):
-    """Idempotent: a second run writes nothing. Runs as the superuser (registry load and migration)."""
+    """Idempotent: a second run writes nothing. Runs as the superuser (install hook and migration)."""
     for xmlid in STOCK_CRON_XMLIDS:
         cron = env.ref(xmlid, raise_if_not_found=False)
         if cron and cron.active:
@@ -32,22 +31,3 @@ def clean_stock_mail_identity(env):
         changed = {key: value for key, value in values.items() if partner[key] != value}
         if changed:
             partner.write(changed)
-    if 'odoobot_state' in env['res.users']._fields:
-        users = env['res.users'].with_context(active_test=False).search([('odoobot_state', '!=', 'disabled')])
-        if users:
-            users.write({'odoobot_state': 'disabled'})
-
-
-class LiwanStockMailCleanup(models.AbstractModel):
-    """Runs the cleanup on every registry load, after all modules are loaded.
-
-    ``digest`` and ``auth_signup`` are no dependency of this addon, so they may be installed after it (or
-    re-create their cron on upgrade); only a hook that runs after the last module has loaded sees them.
-    """
-    _name = 'liwan.stock.mail.cleanup'
-    _description = 'LiwanOS stock mail identity cleanup'
-    _liwan_scope = 'global'
-
-    def _register_hook(self):
-        super()._register_hook()
-        clean_stock_mail_identity(self.env)

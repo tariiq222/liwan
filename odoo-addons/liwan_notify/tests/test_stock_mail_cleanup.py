@@ -36,9 +36,6 @@ class TestStockMailCleanup(TransactionCase):
         self.assertNotIn('odoo', (self.partner.name or '').lower())
         self.assertNotIn('odoo', (self.partner.email or '').lower())
         self.assertFalse(self.partner.image_1920)
-        if 'odoobot_state' in self.env['res.users']._fields:
-            self.assertFalse(self.env['res.users'].with_context(active_test=False).search_count(
-                [('odoobot_state', '!=', 'disabled')]))
 
     def test_cleanup_removes_stock_identity(self):
         clean_stock_mail_identity(self.env)
