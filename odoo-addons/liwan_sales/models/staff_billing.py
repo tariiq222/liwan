@@ -12,25 +12,28 @@ A draft reserves its amount and its quantity until it is posted or cancelled; a 
 credit note does not open the order again. One plan serves the manual invoice route and a gateway settlement, which
 share the order lock, the eligibility rules and stock's own invoice creation. No plan here reads ``invoice_origin``.
 """
-from odoo import Command, api, fields, models
+from odoo import SUPERUSER_ID, Command, api, fields, models
 from odoo.exceptions import LockError
 
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 CONFIRMED = 'sale'
 # The invoice the whole order (less the down payments stock deducts), a down payment taking a share of the order total
-# or an amount of it, taxes included: the three methods of the route's body.
+# or an amount of it, taxes included: the methods of the route's body.
 FINAL = 'order'
 PERCENT = 'percent'
-AMOUNT = 'amount'
-# The states of a deposit invoice whose deduction a final invoice may carry: a draft final may deduct a draft deposit,
-# and posting it needs the deposit posted (``account.move._liwan_require_backed_deductions``).
-LIVE_DEPOSIT_STATES = ('draft', 'posted')
+# The live states of a document: a draft reserves what it carries until it is posted or cancelled.
+LIVE_STATES = ('draft', 'posted')
 
 
 def refuse(code, message, field=None, status=422, details=None):
     """Refuse an order or its invoice, with LiwanOS's error shape: the plan's one refusal."""
     raise LiwanAccessRule(code, message, field=field, status=status, details=details)
+
+
+def _liwan_label(move):
+    """How a refusal names ``move``: its number when it has one, else its id (a draft invoice has no number yet)."""
+    return move.name if move.name and move.name != '/' else f'#{move.id}'
 
 
 class SaleOrder(models.Model):
@@ -214,6 +217,8 @@ class LiwanSalesBilling(models.AbstractModel):
         invoices, uncovered = self._liwan_settle_receivables(order, transaction, receipt)
         room = order._liwan_invoice_figures()['to_invoice']
         if currency.compare_amounts(room, 0.0) <= 0:
+            # A draft invoice claims the room; linking it would post an invoice finance has not reviewed, so the
+            # receipt stays unapplied until finance posts that invoice and reconciles it there.
             return invoices
         if order._is_paid() and order.invoice_status == 'to invoice' and not order._liwan_draft_deposits():
             # The receipt pays the order whole: the final invoice of the manual plan, deducting the posted deposits.
@@ -239,3 +244,127 @@ class LiwanSalesBilling(models.AbstractModel):
     def _liwan_draft_deposit(self, order, amount):
         """The draft down payment invoice stock makes for ``amount`` (taxes included) of ``order``."""
         return order.with_company(order.company_id).with_context(downpayment_fixed_amount=amount)._generate_downpayment_invoices()
+
+    # ---- a deposit invoice a standing sale still deducts ----
+
+    @api.model
+    def _liwan_require_unused_deposit(self, note):
+        """422 ``invalid`` when the credit note ``note`` reverses a deposit invoice a standing staff sale still deducts.
+
+        The deduction of a final invoice is built from the down payment line of the order, not from the deposit invoice:
+        crediting the deposit leaves the order deducting it anyway, so a full credit would make the final deduct money
+        gone from the ledger and a partial one would leave the sale deducting more than the ledger keeps, meaning no
+        final could ever be invoiced. A cancelled sale deducts nothing, so it releases its deposit to be credited.
+        """
+        if note.move_type != 'out_refund':
+            return
+        for deposit in self._liwan_reversed_deposits(note):
+            orders = deposit.invoice_line_ids.sale_line_ids.order_id.filtered(
+                lambda order: order.liwan_staff_document and order.state != 'cancel',
+            )
+            if not orders:
+                continue
+            order = orders[0]
+            deducted_by = orders.invoice_ids.filtered(
+                lambda invoice: invoice.move_type == 'out_invoice' and invoice.state in LIVE_STATES
+                and not invoice._is_downpayment() and deposit in self._liwan_deducted_deposits(invoice),
+            )[:1]
+            if deducted_by:
+                state = f'invoice {_liwan_label(deducted_by)} deducts deposit invoice {_liwan_label(deposit)} of sale {order.name}'
+            else:
+                state = f'sale {order.name} still deducts deposit invoice {_liwan_label(deposit)} when it is invoiced'
+            refuse(
+                'invalid',
+                f'{state}: to correct the deposit, reset that invoice to draft, edit it and post it again; once the '
+                'sale is cancelled the deposit may be credited.',
+            )
+
+    @api.model
+    def _liwan_reversed_deposits(self, note):
+        """The deposit invoices of a staff order ``note`` reverses: the invoice it names, or, for a note that is itself
+        a down payment note, the deposit its copied down payment line came from.
+
+        A note that carries the product lines of a final invoice credits that invoice, not the deposits it deducts: it
+        names no deposit and is no down payment note, so it reverses none.
+        """
+        named = note.reversed_entry_id.filtered(
+            lambda move: move.move_type == 'out_invoice' and move._is_downpayment(),
+        )
+        if named:
+            return named
+        if not note._is_downpayment():
+            return note.env['account.move']
+        return note.invoice_line_ids.filtered('is_downpayment').sale_line_ids.filtered(
+            'is_downpayment',
+        ).invoice_lines.move_id.filtered(
+            lambda move: move.move_type == 'out_invoice' and move._is_downpayment() and move.state != 'cancel',
+        )
+
+    @api.model
+    def _liwan_deducted_deposits(self, invoice, states=LIVE_STATES):
+        """The deposit invoices the down payment lines of ``invoice`` deduct, in ``states``.
+
+        Only a customer invoice is a deposit. A credit note made from one copies its down payment line and its
+        ``is_downpayment`` flag, so counting it as a deposit would subtract it twice: once as a deposit it is not, and
+        once as the refund it is.
+        """
+        return invoice.invoice_line_ids.filtered('is_downpayment').sale_line_ids.filtered(
+            'is_downpayment',
+        ).invoice_lines.move_id.filtered(
+            lambda move: move.move_type == 'out_invoice' and move != invoice and move._is_downpayment()
+            and move.state in states,
+        )
+
+    @api.model
+    def _liwan_unposted_deductions(self, invoice):
+        """The deposit invoices ``invoice`` deducts that are not posted any more: the deductions to put back."""
+        return self._liwan_deducted_deposits(invoice, ('draft', 'cancel'))
+
+    @api.model
+    def _liwan_unbacked_deduction_message(self, invoice):
+        """The refusal of a final invoice whose deducted deposit invoices left the ledger, naming them and the way back:
+        resetting each to draft and posting it again before the final posts."""
+        missing = self._liwan_unposted_deductions(invoice)
+        if not missing:
+            return 'this invoice deducts more than its deposit invoices hold: correct the deposit invoices, then post it'
+        named = ' and '.join(_liwan_label(move) for move in missing)
+        pronoun = 'it' if len(missing) == 1 else 'them'
+        return (
+            f'this invoice deducts deposit invoice {named}, which is not posted: reset {pronoun} to draft, post {pronoun} '
+            'again, then post this invoice'
+        )
+
+    @api.model
+    def _liwan_deducting_finals(self, deposit):
+        """The live final invoices of a standing staff sale that deduct ``deposit``, oldest first."""
+        orders = deposit.invoice_line_ids.sale_line_ids.order_id.filtered(
+            lambda order: order.liwan_staff_document and order.state != 'cancel',
+        )
+        return orders.invoice_ids.filtered(
+            lambda invoice: invoice.move_type == 'out_invoice' and invoice.state in LIVE_STATES
+            and not invoice._is_downpayment() and deposit in self._liwan_deducted_deposits(invoice),
+        )
+
+    @api.model
+    def _liwan_require_kept_deposit(self, deposit):
+        """422 ``invalid`` when ``deposit`` is posted and a live final of a staff sale deducts it.
+
+        A reset to draft or a cancellation would take the deposit off the ledger while the final keeps deducting it, so
+        the order would read as invoiced and the customer would be short by the deposit. The superuser (Odoo's own
+        fixtures and migrations) still builds whatever state it needs; a draft deposit holds no ledger value, and the
+        final that deducts one is refused when it posts.
+        """
+        if self.env.uid == SUPERUSER_ID:
+            return
+        if deposit.move_type != 'out_invoice' or deposit.state != 'posted' or not deposit._is_downpayment():
+            return
+        finals = self._liwan_deducting_finals(deposit)
+        if not finals:
+            return
+        noun = 'invoice' if len(finals) == 1 else 'invoices'
+        named = ' and '.join(_liwan_label(invoice) for invoice in finals)
+        refuse(
+            'invalid',
+            f'deposit invoice {_liwan_label(deposit)} is deducted by {noun} {named}: reset that final invoice to draft '
+            'and cancel it before the deposit leaves the ledger.',
+        )
