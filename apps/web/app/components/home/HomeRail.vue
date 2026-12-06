@@ -88,7 +88,7 @@ onBeforeUnmount(() => {
       tabindex="0"
       :aria-label="label"
       :style="fadeStyle"
-      class="liwan-scroll-fade-x -mx-1.5 -mb-5 -mt-4 flex scroll-px-1.5 snap-x snap-mandatory items-start gap-(--liwan-gap-card) overflow-x-auto px-1.5 pb-10 pt-4 [scrollbar-width:none] *:shrink-0 *:snap-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary [&::-webkit-scrollbar]:hidden"
+      class="liwan-scroll-fade-x -mx-1.5 -mb-5 -mt-4 flex scroll-px-1.5 snap-x snap-mandatory items-stretch gap-(--liwan-gap-card) overflow-x-auto px-1.5 pb-10 pt-4 [scrollbar-width:none] *:shrink-0 *:snap-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary [&::-webkit-scrollbar]:hidden"
       @scroll.passive="syncScroll"
     >
       <slot />
