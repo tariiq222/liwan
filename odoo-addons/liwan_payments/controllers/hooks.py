@@ -1,5 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
+import logging
+
 from werkzeug.exceptions import HTTPException
 
 from odoo import http
@@ -14,6 +16,33 @@ from odoo.addons.liwan_platform.models.read_only_guard import (
 KINDS = ('webhook', 'return')
 # How long post-processing waits for a row another transaction holds before it is left to the retry cron.
 POST_PROCESS_LOCK_TIMEOUT_MS = 3000
+
+_logger = logging.getLogger(__name__)
+
+# The stock Paymob controller dumps each callback's whole payload at INFO: the redirect query on the return, and
+# the notification object (card PAN, payer name, email, phone, address) on the webhook.
+STOCK_PAYMOB_LOGGER = 'odoo.addons.payment_paymob.controllers.main'
+STOCK_PAYLOAD_DUMPS = (
+    'Handling redirection from Paymob with data:',
+    'Notification received from Paymob with data:',
+)
+
+
+class StockPayloadDumpFilter(logging.Filter):
+    """Drop the stock controller's two whole-payload dumps; every other record of that logger passes, at any level.
+
+    The dump is recognised by its message prefix, so a stock upgrade that rewords it stops matching and the
+    regression tests report the payload reaching the log again instead of the drop silently widening.
+    """
+
+    def filter(self, record):
+        return not (isinstance(record.msg, str) and record.msg.startswith(STOCK_PAYLOAD_DUMPS))
+
+
+# Installed once at import: the stock module logs with the module logger itself, never through its handlers only.
+_stock_logger = logging.getLogger(STOCK_PAYMOB_LOGGER)
+if not any(isinstance(existing, StockPayloadDumpFilter) for existing in _stock_logger.filters):
+    _stock_logger.addFilter(StockPayloadDumpFilter())
 
 
 class GatewayCallbackController(http.Controller):
@@ -46,6 +75,8 @@ class GatewayCallbackController(http.Controller):
         try:
             # In a savepoint: what the stock endpoint wrote before it refused must not be committed with the refusal.
             with request.env.cr.savepoint():
+                # The gateway code and the kind of callback only; both come from the registry and ``KINDS``.
+                _logger.info('Relaying %s callback from gateway %s.', kind, code)
                 response = rule.endpoint(**args, **params)
         except HTTPException as error:
             # Stock refuses a bad signature with Forbidden; the gateway gets the same status as JSON, not an HTML page.

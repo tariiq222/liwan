@@ -26,6 +26,22 @@ SECRETS = (
     ('GET /pay/invoice/7?lang=ar&access_token=later-value HTTP/1.1', 'later-value'),
 )
 
+# A payer's return relays every parameter Paymob sent back, and the card's own digits and the payer's details are among
+# them (#543). The route's own parameters stay readable; the cardholder's values must not.
+PAYER_RETURN_LINE = (
+    'GET /api/v1/public/payments/hooks/paymob/return?order=987654&amount_cents=11500'
+    '&source_data.pan=5123456789012345&source_data.type=card&billing_data[email]=nawaf.alqahtani@example.sa'
+    '&billing_data[phone]=+966501234567&billing_data[first_name]=Nawaf&hmac=abc HTTP/1.1'
+)
+# The parameter names that carry payer data: each keeps its name in the log line and loses its value.
+PAYER_PARAMETERS = (
+    ('source_data.pan', '5123456789012345'),
+    ('billing_data[email]', 'nawaf.alqahtani@example.sa'),
+    ('billing_data[phone]', '+966501234567'),
+    ('billing_data[first_name]', 'Nawaf'),
+)
+READABLE_PARAMETERS = ('order=987654', 'amount_cents=11500', 'source_data.type=card')
+
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestAccessTokenLogMask(TransactionCase):
@@ -60,6 +76,22 @@ class TestAccessTokenLogMask(TransactionCase):
         ):
             with self.subTest(line=line):
                 self.assertEqual(mask_access_tokens(line), line)
+
+    def test_the_payer_return_line_keeps_its_route_and_loses_the_payer_data(self):
+        masked = mask_access_tokens(PAYER_RETURN_LINE)
+        self.assertIn('/api/v1/public/payments/hooks/paymob/return', masked)
+        for parameter in READABLE_PARAMETERS:
+            self.assertIn(parameter, masked)
+        for name, value in PAYER_PARAMETERS:
+            self.assertNotIn(value, masked)
+            self.assertIn(f'{name}=***', masked)
+        self.assertIn('hmac=***', masked)
+        self.assertTrue(masked.endswith('HTTP/1.1'))
+
+    def test_a_parameter_that_merely_contains_a_payer_word_is_kept(self):
+        """A name that contains 'pan', 'email' or 'phone' by accident is not payer data."""
+        line = 'GET /api/v1/public/payments/hooks/paymob/return?company=Layla&panorama=riyadh&emailbox=2&phonebook=3 HTTP/1.1'
+        self.assertEqual(mask_access_tokens(line), line)
 
     def test_the_filter_masks_the_formatted_arguments_of_a_record(self):
         record = logging.LogRecord('werkzeug', logging.INFO, __file__, 1, '"%s" %s %s', (
