@@ -1,8 +1,17 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The ticket routes: create, read, list, assign, move, close, reopen, answer, attach."""
+from odoo.fields import Command
 from odoo.tests import new_test_user
 
-from .common import FEATURE, LiwanHelpdeskCase, set_feature
+from .common import (
+    FEATURE,
+    LiwanHelpdeskCase,
+    authenticate_user,
+    company_values,
+    seed_team,
+    set_feature,
+)
+from odoo.addons.liwan_api.tests.common import LiwanApiCase
 from odoo.addons.liwan_helpdesk.hooks import ENGINE_STAGES
 
 
@@ -496,3 +505,291 @@ class TicketApiTest(LiwanHelpdeskCase):
             response = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket["id"]}/{action}', json={})
             self.assertEqual(response.status_code, 200, '%s: %s' % (action, response.text))
             self.assertLessEqual(created_keys, set(response.json()), action)
+
+
+class BranchTicketScopeTest(LiwanApiCase):
+    """A ticket action is authorised in the company that owns the ticket.
+
+    The fixture is a fresh company and one branch of it: creating a company schedules the load of its
+    parent's chart template, so a branch of the tenant's charted root fails the class setup. The fresh
+    parent carries no chart, and the branch therefore loads none either. The session users are homed in the
+    parent, which is the session company of the cases that work there; the branch is reached by switching.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        set_feature(cls, FEATURE, True)
+        cls.root = cls.env['res.company'].create(company_values(cls.env, 'Scope root company'))
+        cls.branch = cls.env['res.company'].create(
+            company_values(cls.env, 'Scope branch company', parent_id=cls.root.id))
+        cls.team = seed_team(cls.env, cls.branch, 'Scope branch support')
+        stages = cls.team._get_applicable_stages().sorted('sequence')
+        cls.open_stage = stages.filtered(lambda stage: not stage.closed)[:1]
+        cls.closed_stage = stages.filtered(lambda stage: stage.closed)[:1]
+        assert cls.open_stage and cls.closed_stage, 'the branch team needs an open and a closed stage'
+        # A second branch with a waiting stage and no closed one, and no team of its own.
+        cls.open_only = cls.env['res.company'].create(
+            company_values(cls.env, 'Scope waiting company', parent_id=cls.root.id))
+        cls.waiting_stage = cls.env['helpdesk.ticket.stage'].create({
+            'name': 'Waiting on customer', 'sequence': 1, 'closed': False, 'unattended': True,
+            'company_id': cls.open_only.id,
+        })
+        agent = 'liwan_helpdesk.role_helpdesk_agent'
+        supervisor = 'liwan_helpdesk.role_helpdesk_supervisor'
+        both = [cls.root, cls.branch]
+        # Supervises the parent company and only answers in the branch: the shape the fix refuses.
+        cls.parent_supervisor = cls._member(
+            'scope_parent_supervisor', cls.root, both, {cls.root: supervisor, cls.branch: agent})
+        cls.supervisor = cls._member(
+            'scope_branch_supervisor', cls.root, [cls.root, cls.branch, cls.open_only],
+            {cls.branch: supervisor, cls.open_only: supervisor})
+        cls.agent = cls._member('scope_branch_agent', cls.root, both, {cls.branch: agent})
+        cls.agent2 = cls._member('scope_branch_agent2', cls.root, both, {cls.branch: agent})
+        # A branch employee with no membership of the parent: the assignee check of the recorded gap.
+        cls.colleague = cls._member('scope_branch_colleague', cls.branch, [cls.branch], {cls.branch: agent})
+        # Supervises the parent and is no member of the branch, so its tickets stay out of reach.
+        cls.root_supervisor = cls._member(
+            'scope_root_supervisor', cls.root, [cls.root], {cls.root: supervisor})
+        cls.team.write({'user_ids': [
+            (4, user.id) for user in (cls.parent_supervisor, cls.supervisor, cls.agent, cls.agent2)
+        ]})
+
+    @classmethod
+    def _member(cls, login, home, companies, roles):
+        """A member of ``companies``, homed in ``home``, holding one desk role per company.
+
+        The service role writer takes the home company alone, so the other company's grant is one
+        assignment row of its own.
+        """
+        user = new_test_user(
+            cls.env, login=login, password=f'{login}_pass_123', name=login,
+            groups='liwan_core.group_employee', company_id=home.id,
+            company_ids=[Command.set([company.id for company in companies])],
+        )
+        for company, role in roles.items():
+            cls.env['liwan.access.assignment'].create({
+                'user_id': user.id, 'company_id': company.id, 'role_id': cls.env.ref(role).id,
+            })
+        return user
+
+    def sign_in(self, user, company):
+        """Sign ``user`` in and make ``company`` the working company the session acts in."""
+        authenticate_user(self, user)
+        if company == user.company_id:
+            return
+        switched = self.api('POST', '/api/v1/me/company', json={'company_id': company.id})
+        self.assertEqual(switched.status_code, 200, switched.text)
+
+    # --------------------------------------------------------------- the ticket's own company
+
+    def _branch_ticket(self, **values):
+        """A ticket of the branch team, as the engine holds it before any route touches it."""
+        return self.env['helpdesk.ticket'].with_company(self.branch).create({
+            'name': 'Branch printer is down', 'description': '<p>It does not print.</p>',
+            'company_id': self.branch.id, 'team_id': self.team.id,
+            'stage_id': self.open_stage.id, 'user_id': self.agent.id,
+            **values,
+        })
+
+    def _waiting_ticket(self):
+        """A teamless ticket of the company whose only stage it waits in."""
+        return self.env['helpdesk.ticket'].with_company(self.open_only).create({
+            'name': 'Waiting printer', 'description': '<p>It does not print.</p>',
+            'company_id': self.open_only.id, 'team_id': False,
+            'stage_id': self.waiting_stage.id, 'user_id': False,
+        })
+
+    def _stored(self, ticket_id):
+        """The ticket as the transaction holds it now, past the values loaded before the request."""
+        self.env.invalidate_all()
+        return self.env['helpdesk.ticket'].browse(ticket_id)
+
+    def _notifications(self, ticket_id):
+        """The desk's bell rows about ``ticket_id``: the assign notification the ticket service delivers."""
+        return self.env['mail.message'].search([
+            ('model', '=', 'helpdesk.ticket'), ('res_id', '=', ticket_id),
+            ('liwan_notification_kind', '=', 'helpdesk.assigned'),
+        ])
+
+    def test_a_parent_supervisor_without_the_branch_capability_cannot_assign_a_branch_ticket(self):
+        """Dispatching is the ticket company's capability: supervising its parent company grants nothing here."""
+        ticket = self._branch_ticket()
+        before_assignee, before_activity = ticket.user_id, ticket.liwan_last_activity_at
+        self.sign_in(self.parent_supervisor, self.root)
+        response = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/assign',
+                            json={'assignee_id': self.agent2.id})
+        self.assertEqual((response.status_code, response.json()['code']), (403, 'forbidden'))
+        stored = self._stored(ticket.id)
+        self.assertEqual(stored.user_id, before_assignee)
+        self.assertEqual(stored.liwan_last_activity_at, before_activity)
+        self.assertFalse(self._notifications(ticket.id))
+
+    def test_the_same_supervisor_cannot_close_or_reopen_the_branch_ticket(self):
+        """Closing and reopening are the branch's own capability, in either direction."""
+        tickets = ((self._branch_ticket(), 'close'),
+                   (self._branch_ticket(stage_id=self.closed_stage.id), 'reopen'))
+        self.sign_in(self.parent_supervisor, self.root)
+        for ticket, action in tickets:
+            stage_id = ticket.stage_id.id
+            response = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/{action}', json={})
+            self.assertEqual(response.status_code, 403, '%s: %s' % (action, response.text))
+            self.assertEqual(response.json()['code'], 'forbidden', action)
+            self.assertEqual(self._stored(ticket.id).stage_id.id, stage_id, action)
+
+    def test_a_stage_move_into_a_closed_stage_is_refused_without_the_branch_capability(self):
+        """A closed stage is a closing, so the move needs the branch's close capability and not only a write."""
+        ticket = self._branch_ticket()
+        self.sign_in(self.parent_supervisor, self.root)
+        response = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/stage',
+                            json={'stage_id': self.closed_stage.id})
+        self.assertEqual((response.status_code, response.json()['code']), (403, 'forbidden'))
+        self.assertEqual(self._stored(ticket.id).stage_id.id, self.open_stage.id)
+
+    def test_a_branch_supervisor_keeps_its_transitions(self):
+        """The capability held in the ticket's own company still assigns, closes and reopens, records and all."""
+        ticket = self._branch_ticket()
+        self.sign_in(self.supervisor, self.branch)
+        assigned = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/assign',
+                            json={'assignee_id': self.agent2.id})
+        self.assertEqual(assigned.status_code, 200, assigned.text)
+        self.assertEqual(assigned.json()['assignee']['id'], self.agent2.id)
+        bell = self._notifications(ticket.id)
+        self.assertEqual(len(bell), 1)
+        self.assertEqual(self.env['mail.notification'].search_count([
+            ('mail_message_id', 'in', bell.ids),
+            ('res_partner_id', '=', self.agent2.partner_id.id),
+            ('notification_type', '=', 'inbox'),
+        ]), 1)
+        closed = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/close', json={})
+        self.assertEqual(closed.status_code, 200, closed.text)
+        self.assertTrue(closed.json()['stage']['closed'])
+        self.assertTrue(closed.json()['closed_at'])
+        reopened = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/reopen', json={})
+        self.assertEqual(reopened.status_code, 200, reopened.text)
+        self.assertFalse(reopened.json()['stage']['closed'])
+
+    def test_a_teamless_branch_ticket_closes_and_reopens_in_the_branch_company(self):
+        """A teamless ticket has no team to take its stages from, so its own company owns them.
+
+        The parent company has a desk with a closed stage of its own, so a fallback to the session company would
+        write that parent stage into a branch ticket: the transition is allowed, the stage it lands on is not.
+        """
+        seed_team(self.env, self.root, 'Scope root support')
+        branch_stages = self.env['helpdesk.ticket.stage'].search([('company_id', '=', self.branch.id)])
+        self.assertTrue(branch_stages.filtered(lambda stage: stage.closed), 'the branch needs a closed stage')
+        # No user either: the engine derives a team from the assignee's own teams.
+        ticket = self._branch_ticket(team_id=False, user_id=False)
+        self.assertFalse(ticket.team_id, 'the case needs a teamless ticket')
+        self.sign_in(self.supervisor, self.root)
+        for action, closed in (('close', True), ('reopen', False)):
+            response = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/{action}', json={})
+            self.assertEqual(response.status_code, 200, '%s: %s' % (action, response.text))
+            stored = self._stored(ticket.id)
+            self.assertIn(stored.stage_id, branch_stages, action)
+            self.assertEqual(stored.stage_id.company_id, self.branch, action)
+            self.assertEqual(stored.stage_id.closed, closed, action)
+
+    def test_the_customer_page_closes_a_teamless_branch_ticket_in_the_branch_company(self):
+        """The page authorises by the ticket's token alone, so the closed stage it writes is the branch's.
+
+        The page admits only a ticket of the tenant, so the fixture's parent company is made the tenant root here: the
+        branch it holds is then the shape a customer's desk has. A teamless branch ticket has no team to take a stage
+        from, and the page carries no session company of its own to fall back on.
+        """
+        profile = self.env.ref('liwan_platform.tenant_profile')
+        set_feature(self, 'helpdesk.portal', True)
+        self.addCleanup(set_feature, self, 'helpdesk.portal', False)
+        self.addCleanup(profile.write, {'root_company_id': profile.root_company_id.id})
+        profile.root_company_id = self.root
+        ticket = self._branch_ticket(team_id=False, user_id=False)
+        portal = self.env['liwan.helpdesk.portal']
+        portal._liwan_close(ticket.id, portal._liwan_issue_token(ticket))
+        stored = self._stored(ticket.id)
+        self.assertTrue(stored.stage_id.closed)
+        self.assertEqual(stored.stage_id.company_id, self.branch)
+
+    def test_the_auto_close_cron_closes_a_teamless_branch_ticket_in_the_branch_company(self):
+        """The run elevates, so only the ticket's own company may name the closed stage it lands on."""
+        ticket = self._branch_ticket(team_id=False, user_id=False)
+        self.env['liwan.helpdesk.cron']._liwan_close_ticket(ticket)
+        stored = self._stored(ticket.id)
+        self.assertTrue(stored.stage_id.closed)
+        self.assertEqual(stored.stage_id.company_id, self.branch)
+
+    def test_a_company_without_the_stage_a_transition_needs_refuses_the_close_and_the_reopen(self):
+        """A transition lands on the stage of the ticket's own company, which may have none of the kind it needs.
+
+        The company owns one waiting stage and no closed one, so the close has nothing to land on; once that stage is
+        the closed one the reopen has no open stage. Both answers are the 422 that names the stage, and the stage the
+        ticket holds stays as it was.
+        """
+        ticket = self._waiting_ticket()
+        self.sign_in(self.supervisor, self.open_only)
+        closed = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/close', json={})
+        self.assertEqual((closed.status_code, closed.json()['code']), (422, 'invalid'))
+        self.assertEqual(closed.json()['field'], 'stage_id')
+        self.assertEqual(self._stored(ticket.id).stage_id, self.waiting_stage)
+        # The tenant closes its only stage, so the ticket is closed with no open stage left to reopen into.
+        self.waiting_stage.closed = True
+        reopened = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/reopen', json={})
+        self.assertEqual((reopened.status_code, reopened.json()['code']), (422, 'invalid'))
+        self.assertEqual(reopened.json()['field'], 'stage_id')
+        self.assertEqual(self._stored(ticket.id).stage_id, self.waiting_stage)
+
+    def test_the_customer_reply_is_recorded_when_the_company_has_no_open_stage(self):
+        """The page keeps the ticket where it waits and still records the answer when no open stage is left.
+
+        The company's waiting stage is the only one it has and the desk archived it, so the page's reopen lookup finds
+        no open stage: the page suppresses that refusal and the answer lands on the ticket, stage unchanged.
+        """
+        profile = self.env.ref('liwan_platform.tenant_profile')
+        set_feature(self, 'helpdesk.portal', True)
+        self.addCleanup(set_feature, self, 'helpdesk.portal', False)
+        self.addCleanup(profile.write, {'root_company_id': profile.root_company_id.id})
+        profile.root_company_id = self.root
+        ticket = self._waiting_ticket()
+        self.waiting_stage.active = False
+        portal = self.env['liwan.helpdesk.portal']
+        page = portal._liwan_reply(ticket.id, portal._liwan_issue_token(ticket), 'Any news?')
+        self.assertEqual([message['body'] for message in page['messages']], ['<p>Any news?</p>'])
+        self.assertEqual(self._stored(ticket.id).stage_id, self.waiting_stage)
+
+    def test_a_recorded_gap_the_assignee_is_checked_against_the_session_company(self):
+        """Recorded gap, not a fix: ``_liwan_assignee`` still compares the assignee with the session company.
+
+        The actor holds the assign capability in the branch and works from the parent it is homed in, so the action
+        passes its own gate; the assignee must then belong to the company the request works in, so the branch employee
+        with no parent membership is refused. That is the session-company comparison the fix has not touched; the case
+        pins today's answer as it is.
+        """
+        ticket = self._branch_ticket()
+        self.sign_in(self.supervisor, self.root)
+        response = self.api('POST', f'/api/v1/helpdesk/tickets/{ticket.id}/assign',
+                            json={'assignee_id': self.colleague.id})
+        self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'))
+        self.assertEqual(response.json()['field'], 'assignee_id')
+        self.assertEqual(response.json()['message'], 'the assignee is not an internal user of the company')
+        self.assertEqual(self._stored(ticket.id).user_id, self.agent)
+
+    def test_a_branch_agent_keeps_its_ordinary_writes(self):
+        """Answering stays a write of the branch: the agent changes its own visible ticket as today."""
+        ticket = self._branch_ticket()
+        self.sign_in(self.agent, self.branch)
+        response = self.api('PATCH', f'/api/v1/helpdesk/tickets/{ticket.id}',
+                            json={'subject': 'Branch printer is down (again)', 'priority': 'high'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['subject'], 'Branch printer is down (again)')
+        self.assertEqual(response.json()['priority'], 'high')
+        self.assertEqual(self._stored(ticket.id).name, 'Branch printer is down (again)')
+
+    def test_a_hidden_ticket_stays_not_found(self):
+        """A capability held elsewhere never admits a ticket outside the caller's visibility: 404, not 403."""
+        ticket = self._branch_ticket()
+        # The root supervisor is no member of the branch, so the ticket is out of reach of its reads and actions.
+        self.sign_in(self.root_supervisor, self.root)
+        base = f'/api/v1/helpdesk/tickets/{ticket.id}'
+        self.assertEqual(self.api('GET', base).status_code, 404)
+        response = self.api('POST', f'{base}/assign', json={'assignee_id': self.agent2.id})
+        self.assertEqual((response.status_code, response.json()['code']), (404, 'not_found'))
+        self.assertEqual(self._stored(ticket.id).user_id, self.agent)
