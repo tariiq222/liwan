@@ -26,6 +26,13 @@ UNPRESET_ROLE_KEYS = ('employee',)
 
 
 @dataclass(frozen=True)
+class BranchStrictCapabilities:
+    """The capability keys a scope's owning application requires in the company whose policy it changes."""
+    read: str
+    write: str
+
+
+@dataclass(frozen=True)
 class _BranchPolicyProjection:
     actor_id: int
     company_id: int
@@ -230,6 +237,14 @@ class LiwanBranchAccessService(models.AbstractModel):
         return {}
 
     @api.model
+    def _liwan_branch_strict_capabilities(self):
+        """Scope key to the capabilities its owning application requires; Core names no application capability.
+
+        A scope no application declares here is core-owned and administered by the branch policy admin.
+        """
+        return {}
+
+    @api.model
     def _liwan_branch_strict_enabled(self):
         self.env['liwan.access.branch.strict'].flush_model(['company_id', 'scope'])
         self.env.cr.execute('SELECT scope FROM liwan_access_branch_strict WHERE company_id = %s', [self.env.company.id])
@@ -243,16 +258,38 @@ class LiwanBranchAccessService(models.AbstractModel):
                 if not any(key.startswith(covered) and not key.startswith(left) for covered, left in blocked)]
 
     @api.model
-    def _liwan_branch_strict_state(self, scope):
+    def _liwan_require_branch_strict_access(self, scope, *, write):
+        """Authorize one read or write of ``scope``'s switch in the working company, whose policy it is.
+
+        The scope's owning application supplies the capability keys, so Core names no application
+        capability; a scope no application declares is core-owned and administered by the branch policy
+        admin. The working company is the policy company: a grant held only in a branch never authorizes
+        its parent's switch.
+        """
         if scope not in self._liwan_branch_strict_definitions():
             msg = 'invalid'
             raise LiwanAccessRule(msg, field='scope')
+        capabilities = self._liwan_branch_strict_capabilities().get(scope)
+        if capabilities is None:
+            self._liwan_require_branch_admin()
+        else:
+            self._liwan_require_capability(capabilities.write if write else capabilities.read)
+
+    @api.model
+    def _liwan_branch_strict_switch(self, scope):
+        """The stored switch of ``scope``; the caller has already authorized reading or writing it."""
         return {'scope': scope, 'enabled': scope in self._liwan_branch_strict_enabled()}
 
     @api.model
+    def _liwan_branch_strict_state(self, scope):
+        """The switch of ``scope``, readable only where its owner's read capability is held."""
+        self._liwan_require_branch_strict_access(scope, write=False)
+        return self._liwan_branch_strict_switch(scope)
+
+    @api.model
     def _liwan_set_branch_strict(self, scope, enabled):
-        """Switch one scope; the calling route has already checked the owning application's settings capability."""
-        self._liwan_branch_strict_state(scope)
+        """Switch one scope in the working company under the capability its owning addon names."""
+        self._liwan_require_branch_strict_access(scope, write=True)
         if type(enabled) is not bool:
             msg = 'invalid'
             raise LiwanAccessRule(msg, field='enabled')
@@ -277,7 +314,7 @@ class LiwanBranchAccessService(models.AbstractModel):
             self.env['liwan.access.audit']._liwan_log(
                 'branch.policy_changed', root, before={'strict_scopes': before}, after={'strict_scopes': after},
                 actor=self.env.user)
-        return self._liwan_branch_strict_state(scope)
+        return self._liwan_branch_strict_switch(scope)
 
     @api.model
     def _liwan_assert_branch_policy_self_grant(self, branches, *, mode, strict_scopes, changes=()):
