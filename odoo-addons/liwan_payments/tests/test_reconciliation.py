@@ -33,6 +33,12 @@ LOGGER = 'odoo.addons.liwan_payments.models.payment_transaction'
 INQUIRY = '/api/ecommerce/orders/transaction_inquiry'
 PROVIDER_SECRET = 'paymob_answer_detail_never_logged'
 POST_PROCESSING_SECRET = 'accounting_detail_never_logged'
+# The payer's own details, as Paymob repeats them in a transaction object: the card's last digits and
+# the billing block. Distinctive values, so a leaked one is named without being printed.
+PAYER_CARD = '552211'
+PAYER_EMAIL = 'paymob.billing@example.test'
+PAYER_PHONE = '+966500000111'
+PAYER_NAME = 'Bilal'
 
 
 class PostProcessingFailure(UserError):
@@ -303,6 +309,37 @@ class TestPaymobReconciliation(LiwanOrderCase):
                 for secret in (PROVIDER_SECRET, 'payer@example.test', 'synthetic_token_secret', '2346'):
                     self.assertNotIn(secret, text)
                 self.assertNotIn(response.text, text)
+
+    def test_a_rejected_inquiry_logs_no_payer_data_from_the_answer(self):
+        """A failed inquiry answer carries the card and billing data: the provider log keeps none of it."""
+        tx = self.checkout()
+        answer = self.paymob_answer(tx, success=False)
+        answer['source_data'] = {'pan': PAYER_CARD, 'sub_type': 'MasterCard', 'type': 'card'}
+        answer['billing_data'] = {
+            'email': PAYER_EMAIL, 'phone_number': PAYER_PHONE, 'first_name': PAYER_NAME, 'street': PAYER_NAME,
+        }
+        response = requests.Response()
+        response.status_code = 500
+        response.url = 'https://ksa.paymob.com/api/ecommerce/orders/transaction_inquiry'
+        response.reason = 'synthetic'
+        response._content = json.dumps(answer).encode()
+        provider_type = type(self.env['payment.provider'])
+        with patch.object(provider_type, '_send_api_request', self.real_send_api_request), \
+             patch.object(provider_type, '_paymob_fetch_access_token', return_value='synthetic_token_secret'), \
+             patch('requests.request', return_value=response), \
+             self.assertLogs('odoo.addons.payment.models.payment_provider', 'INFO') as logs:
+            with mute_logger(LOGGER):
+                self.reconcile()
+        text = '\n'.join(logs.output)
+        self.assertTrue(
+            any('Paymob API returned HTTP 500' in line for line in logs.output),
+            'the stock response hook must be the one this answer reached',
+        )
+        for value in (PAYER_CARD, PAYER_EMAIL, PAYER_PHONE, PAYER_NAME, response.text):
+            self.assertNotIn(value, text)
+        self.assertIsNotNone(tx.liwan_gateway_checked_at, 'the inquiry must have been attempted')
+        self.assertEqual(tx.state, 'draft')
+        self.assertFalse(self.env['account.payment'].search_count([('payment_transaction_id', '=', tx.id)]))
 
     def test_capture_mismatch_warns_without_posting(self):
         for field, value in (('amount_cents', 1), ('currency', 'USD')):
