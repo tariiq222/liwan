@@ -10,6 +10,9 @@ import { HELPDESK_PRIORITY_TONE, HELPDESK_SLA_TONE } from '@/components/helpdesk
 import HelpdeskMergeSection from '@/components/helpdesk/HelpdeskMergeSection.vue'
 import HelpdeskOpportunityCard from '@/components/helpdesk/HelpdeskOpportunityCard.vue'
 import HelpdeskThread from '@/components/helpdesk/HelpdeskThread.vue'
+import HelpdeskTicketDocuments from '@/components/helpdesk/HelpdeskTicketDocuments.vue'
+import HelpdeskTicketQuotations from '@/components/helpdesk/HelpdeskTicketQuotations.vue'
+import HelpdeskTicketTasks from '@/components/helpdesk/HelpdeskTicketTasks.vue'
 import { ApiError } from '@/composables/useApi'
 import { owningListBack, recordChildTo } from '@/utils/recordListOrigin'
 import { normalizedPath } from '@/utils/routePath'
@@ -207,6 +210,8 @@ const secondaryActions = computed<RowAction[]>(() => {
         </div>
       </SharedRecordSection>
       <HelpdeskOpportunityCard :ticket-id="ticket.id" />
+      <HelpdeskTicketQuotations :ticket-id="ticket.id" :closed="ticket.stage.closed" :has-customer="ticket.requester.kind !== 'guest'" />
+      <HelpdeskTicketDocuments :ticket-id="ticket.id" />
       <SharedRecordSection v-if="ticket.portal_link" variant="panel" :title="t('helpdesk.record.portal')" data-testid="helpdesk-portal-link">
         <template #actions>
           <UButton
@@ -253,6 +258,7 @@ const secondaryActions = computed<RowAction[]>(() => {
         <SharedRichText :html="ticket.description" />
       </SharedRecordSection>
       <HelpdeskMergeSection v-if="canMerge && !ticket.stage.closed" class="mt-4" :ticket-id="ticket.id" @merged="reload" />
+      <HelpdeskTicketTasks class="mt-4" :ticket-id="ticket.id" :closed="ticket.stage.closed" />
       <HelpdeskThread
         class="mt-4"
         :ticket-id="ticket.id"

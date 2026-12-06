@@ -12,6 +12,20 @@ it('returns a legacy department entry to its safe record and keeps the origin th
     query = record.query as typeof query
   }
 })
+it('returns a helpdesk ticket entry to its ticket and rejects other helpdesk paths', () => {
+  expect(router.resolve(documentRecordBack({ returnTo: '/helpdesk/4' })).fullPath).toBe('/helpdesk/4')
+  expect(router.resolve(documentRecordBack({ returnTo: '/helpdesk/4?returnTo=%2Fsettings#thread' })).fullPath).toBe('/helpdesk/4#thread')
+  // The ticket's own return to its filtered queue survives the trip through the document, edit cycles included.
+  const filtered = '/helpdesk/4?returnTo=%2Fhelpdesk%3Fstate%3Dclosed'
+  expect(router.resolve(documentRecordBack({ returnTo: filtered })).fullPath).toBe(filtered)
+  const nestedEdit = router.resolve(documentChildTo('/documents/8/edit', { returnTo: filtered }))
+  expect(router.resolve(documentParentTo('/documents/8', nestedEdit.query)).query.returnTo).toBe(filtered)
+  // A nested origin outside the two lists is dropped, the ticket itself stays.
+  for (const foreign of ['/sales?state=draft', 'https://evil.test', '/helpdesk/9']) expect(router.resolve(documentRecordBack({ returnTo: `/helpdesk/4?returnTo=${encodeURIComponent(foreign)}` })).fullPath).toBe('/helpdesk/4')
+  const edit = router.resolve(documentChildTo('/documents/8/edit', { returnTo: '/helpdesk/4' }))
+  expect(router.resolve(documentParentTo('/documents/8', edit.query)).query.returnTo).toBe('/helpdesk/4')
+  for (const returnTo of ['/helpdesk', '/helpdesk/new', '/helpdesk/4/edit', '/helpdesk/0', '//helpdesk/4']) expect(router.resolve(documentRecordBack({ returnTo })).path).toBe('/documents')
+})
 it('drops external, duplicate and unrelated return destinations and strips recursive library origins', () => {
   for (const returnTo of ['https://evil.test', '//evil.test', '/settings/team/users', ['/documents', '/documents']]) expect(router.resolve(documentRecordBack({ returnTo } as never)).path).toBe('/documents')
   expect(router.resolve(documentRecordBack({ returnTo: '/documents?q=policy&returnTo=%2Fsettings#list' })).fullPath).toBe('/documents?q=policy#list')

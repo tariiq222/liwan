@@ -10,7 +10,6 @@ import {
   InboxChannelCrmSettingsSchema,
   CrmOpportunityCreateSchema,
   CrmOpportunityMeetingCreateSchema,
-  CrmOpportunityTaskCreateSchema,
   CrmOpportunityFiltersSchema,
   CrmOpportunityRefSchema,
   CrmOpportunityListSchema,
@@ -138,16 +137,6 @@ describe('the linked customer', () => {
 })
 
 describe('the bridge write bodies', () => {
-  it('needs a name and a UTC deadline for a follow-up task and takes the optional fields', () => {
-    const body = { name: 'Call back', date_deadline: '2026-11-20T09:00:00Z' }
-    expect(CrmOpportunityTaskCreateSchema.parse({ ...body, description: 'x', priority: 'high', assignees: [3] }).assignees).toEqual([3])
-    expect(() => CrmOpportunityTaskCreateSchema.parse({ name: 'Call back' })).toThrow()
-    expect(CrmOpportunityTaskCreateSchema.parse({ ...body, date_deadline: '2026-11-20' }).date_deadline).toBe('2026-11-20')
-    expect(() => CrmOpportunityTaskCreateSchema.parse({ ...body, date_deadline: 'tomorrow' })).toThrow()
-    expect(() => CrmOpportunityTaskCreateSchema.parse({ ...body, date_deadline: null })).toThrow()
-    expect(() => CrmOpportunityTaskCreateSchema.parse({ ...body, parent_id: 2 })).toThrow()
-  })
-
   it('takes a meeting body without the series, the project and the minutes form', () => {
     expect(CrmOpportunityMeetingCreateSchema.parse({ name: 'Demo', attendee_ids: [3], location: 'HQ' }).attendee_ids).toEqual([3])
     expect(() => CrmOpportunityMeetingCreateSchema.parse({ name: 'Demo', series_id: 1 })).toThrow()

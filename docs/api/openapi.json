@@ -17086,43 +17086,6 @@
         ],
         "type": "string"
       },
-      "CrmOpportunityTaskCreateSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "assignees": {
-            "items": {
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991,
-              "type": "integer"
-            },
-            "type": "array"
-          },
-          "date_deadline": {
-            "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:[T ]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z?)?$",
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          },
-          "name": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "priority": {
-            "enum": [
-              "normal",
-              "high"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "date_deadline"
-        ],
-        "type": "object"
-      },
       "CrmOpportunityWriteReasonSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -39298,6 +39261,43 @@
         ],
         "type": "object"
       },
+      "FollowUpTaskCreateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "assignees": {
+            "items": {
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "date_deadline": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:[T ]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z?)?$",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "priority": {
+            "enum": [
+              "normal",
+              "high"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "date_deadline"
+        ],
+        "type": "object"
+      },
       "FontSizeSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -39940,6 +39940,18 @@
             },
             "type": "array"
           },
+          "default_team_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "stages": {
             "items": {
               "additionalProperties": false,
@@ -40031,6 +40043,7 @@
         },
         "required": [
           "teams",
+          "default_team_id",
           "stages",
           "categories",
           "types",
@@ -120741,6 +120754,98 @@
         },
         "required": [
           "opportunity_id"
+        ],
+        "type": "object"
+      },
+      "TicketQuotationListSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "amount_total": {
+                  "type": "number"
+                },
+                "currency": {
+                  "type": "string"
+                },
+                "id": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "draft",
+                    "sent",
+                    "sale",
+                    "cancel"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "state",
+                "amount_total",
+                "currency"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "TicketQuotationSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "amount_total": {
+            "type": "number"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "sent",
+              "sale",
+              "cancel"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "amount_total",
+          "currency"
         ],
         "type": "object"
       },

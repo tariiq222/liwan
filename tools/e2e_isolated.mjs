@@ -222,8 +222,8 @@ function runToEnd(cmd, args, { cwd, env, logFile, stdinFile }) {
   return result.status ?? 1
 }
 
-function psql(pg, sql) {
-  const r = spawnSync('psql', ['-h', pg.host, '-p', pg.port, '-U', pg.user, '-d', 'postgres', '-Atc', sql], { encoding: 'utf8' })
+function psql(pg, sql, database = 'postgres') {
+  const r = spawnSync('psql', ['-h', pg.host, '-p', pg.port, '-U', pg.user, '-d', database, '-Atc', sql], { encoding: 'utf8' })
   if (r.status !== 0) throw new Error(`PostgreSQL is not reachable at ${pg.host}:${pg.port} as ${pg.user}: ${r.stderr.trim()}`)
   return r.stdout.trim()
 }
@@ -231,6 +231,16 @@ function psql(pg, sql) {
 function dbExists(pg, db) {
   assertScratchDb(db)
   return psql(pg, `SELECT 1 FROM pg_database WHERE datname = '${db}'`) === '1'
+}
+
+// Public links the product builds (the helpdesk customer page, quotation links) start from `web.base.url`, which
+// a deployment pins to the customer-facing host; here that host is this run's Nuxt origin, not the Odoo port.
+export function pinPublicOrigin(pg, db, nuxtPort, run = psql) {
+  assertScratchDb(db)
+  const origin = `http://localhost:${nuxtPort}`
+  for (const [key, value] of [['web.base.url', origin], ['web.base.url.freeze', 'True']]) {
+    run(pg, `INSERT INTO ir_config_parameter (key, value) VALUES ('${key}', '${value}') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, db)
+  }
 }
 
 function dropDb(pg, db) {
@@ -323,6 +333,7 @@ async function main() {
     if (stack === 'odoo') {
       const pg = pgSettings()
       const prepared = prepareOdoo({ port: ports.odoo, pg, env: baseEnv })
+      pinPublicOrigin(pg, prepared.db, nuxt)
       const odooChild = start(prepared.python, [prepared.bin, ...odooArgs('serve', { conf: prepared.conf, db: prepared.db })], {
         cwd: ROOT,
         env: prepared.odooEnv,

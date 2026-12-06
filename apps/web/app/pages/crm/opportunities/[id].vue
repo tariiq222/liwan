@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import type { CrmOpportunityMeetingCreate, CrmOpportunityPatch, CrmOpportunityTaskCreate, CustomFieldValues, CustomerLink } from '@liwan/contracts'
+import type { CrmOpportunityMeetingCreate, CrmOpportunityPatch, FollowUpTaskCreate, CustomFieldValues, CustomerLink } from '@liwan/contracts'
 import type { RowAction } from '@liwan/ui/app/components/shared/data/RowActions.vue'
 import { formatDate, formatDateTime } from '@liwan/ui/app/utils/formatDate'
+import { FOLLOW_UP_TASK_ADDED } from '@liwan/ui/app/utils/followUpTask'
 import { statusTag, type PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
 import CustomerConflictStep from '@/components/customers/CustomerConflictStep.vue'
 import CustomerLinkBlock from '@/components/customers/CustomerLinkBlock.vue'
@@ -206,12 +207,12 @@ const taskError = ref('')
 const meetingError = ref('')
 const orderError = ref('')
 
-async function addTask(body: CrmOpportunityTaskCreate) {
+async function addTask(body: FollowUpTaskCreate) {
   taskError.value = ''
   try {
     await createTask.mutateAsync(body)
     tasksPanel.value?.reset()
-    toast.add({ title: t('crm.opportunities.tasks.added'), color: 'success' })
+    toast.add({ title: t(FOLLOW_UP_TASK_ADDED), color: 'success' })
   } catch (error) {
     taskError.value = crmErrorMessage(error, t)
   }

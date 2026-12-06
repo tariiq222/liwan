@@ -98,10 +98,24 @@ class ResourcesApiTest(LiwanHelpdeskCase):
         self.assertEqual(answer.status_code, 200, answer.text)
         body = answer.json()
         self.assertIn(self.team.id, [row['id'] for row in body['teams']])
+        self.assertEqual(body['default_team_id'], self.settings.default_team_id.id or None)
         self.assertTrue(body['stages'])
         self.assertEqual(body['types'], [])
         self.as_user(self.agent)
         self.assertIn('Incident', [row['name'] for row in self.api('GET', '/api/v1/helpdesk/reference').json()['types']])
+
+    def test_the_reference_names_the_default_team_of_the_settings(self):
+        """The form starts on the tenant's default team, not on the first team of the list."""
+        settings = self.settings or self.env['liwan.helpdesk.settings'].create({'company_id': self.company.id})
+        self._team(self.company, 'A first team')
+        second = self._team(self.company, 'Second line')
+        settings.default_team_id = second
+        self.as_user(self.requester)
+        body = self.api('GET', '/api/v1/helpdesk/reference').json()
+        self.assertNotEqual(body['teams'][0]['id'], second.id)
+        self.assertEqual(body['default_team_id'], second.id)
+        settings.default_team_id = False
+        self.assertIsNone(self.api('GET', '/api/v1/helpdesk/reference').json()['default_team_id'])
 
     def test_a_stage_holding_open_tickets_is_not_archived(self):
         self.as_user(self.manager)

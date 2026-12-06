@@ -11,6 +11,11 @@ export const helpdeskKeys = {
   sla: (companyId: number | undefined) => ['helpdesk', 'settings', 'sla', { companyId }] as const,
 }
 
+/** The team a new ticket's form starts on: the tenant's default team, or the first team when the settings name none. */
+export function initialTicketTeam(reference: { default_team_id: number | null; teams: readonly { id: number }[] }): number | undefined {
+  return reference.default_team_id ?? reference.teams[0]?.id
+}
+
 export type HelpdeskState = 'open' | 'closed' | 'all'
 export type HelpdeskAssignee = 'me' | 'none' | null
 
