@@ -133,6 +133,29 @@ class TestAccessTokenLogMask(TransactionCase):
                 self.assertIn(f'{name}=***', masked)
                 self.assertNotIn(value, masked)
 
+    def test_a_name_without_a_separator_is_still_masked(self):
+        """A camelCase name and a word the name runs together are split into segments before the match."""
+        for name in (
+            'accessToken', 'apiKey', 'apikey', 'verifyToken', 'mytoken', 'cardPan',
+            'accesstoken', 'verifytoken', 'cardpan',
+        ):
+            with self.subTest(name=name):
+                masked = mask_access_tokens(f'GET /r?{name}=SECRETVALUE HTTP/1.1')
+                self.assertIn(f'{name}=***', masked)
+                self.assertNotIn('SECRETVALUE', masked)
+
+    def test_a_payer_namespace_dict_loses_every_value(self):
+        """Inside the dict a payer namespace carries, every value is payer data whatever the gateway named it."""
+        for text, name, value in (
+            ("{'billing_data': {'street': '7712 King Fahd Road'}}", 'street', '7712 King Fahd Road'),
+            ("{'source_data': {'type': 'card'}}", 'type', 'card'),
+        ):
+            with self.subTest(text=text):
+                masked = mask_access_tokens(text)
+                self.assertNotIn(value, masked)
+                self.assertIn(name, masked)
+                self.assertIn('***', masked)
+
     def test_a_quoted_pair_is_masked_and_keeps_its_name(self):
         """`pprint` writes the payload dicts stock logs as ``'name': 'value'``; the pair is masked, the name stays."""
         for text, name, value in (

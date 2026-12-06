@@ -18,8 +18,8 @@ from odoo.addons.payment_paymob.controllers.main import PaymobController
 
 HOOK = '/api/v1/public/payments/hooks/paymob/%s'
 
-# The stock controller's logger, the root of the payments addon's own loggers, and the access log of the request.
-STOCK_LOGGER = STOCK_PAYMOB_LOGGER
+# The stock controller's logger (imported as STOCK_PAYMOB_LOGGER), the root of the payments addon's own loggers, and the
+# access log of the request.
 PAYMENTS_LOGGER = 'odoo.addons.liwan_payments'
 # The relay's own logger: the one line it writes before it calls stock.
 RELAY_LOGGER = f'{PAYMENTS_LOGGER}.controllers.hooks'
@@ -295,7 +295,7 @@ class TestGatewayCallbacks(LiwanPayerCase):
         email 'nawaf.alqahtani@example.sa', phone '+966501234567', street '7712 King Fahd Road, Riyadh'.
         """
         payload = self.payer_payload()
-        with captured_logs(STOCK_LOGGER, PAYMENTS_LOGGER) as lines:
+        with captured_logs(STOCK_PAYMOB_LOGGER, PAYMENTS_LOGGER) as lines:
             response = self.post_webhook(payload, self.signature(payload))
         self.assertEqual(response.status_code, 200)
         self.assert_no_payer_data(lines)
@@ -316,7 +316,7 @@ class TestGatewayCallbacks(LiwanPayerCase):
             'hmac': self.signature(payload),
             **{f'billing_data[{field}]': value for field, value in PAYER_DATA.items()},
         }
-        with captured_logs(STOCK_LOGGER, PAYMENTS_LOGGER, ACCESS_LOGGER) as lines:
+        with captured_logs(STOCK_PAYMOB_LOGGER, PAYMENTS_LOGGER, ACCESS_LOGGER) as lines:
             response = self.url_open(f'{HOOK % "return"}?{urlencode(query)}')
         self.assertEqual(response.status_code, 204)
         # A positive control: the return does reach the captured log, masked, so silence cannot pass this test.
