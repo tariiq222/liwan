@@ -305,7 +305,6 @@
       "newMessages": "New messages"
     },
     "composer": {
-      "mode": "Message type",
       "reply": "Reply",
       "note": "Internal note",
       "placeholder": "Write a reply to the customer",
@@ -953,8 +952,6 @@
           "inside": "Inside working hours only",
           "outside": "Outside working hours only"
         },
-        "when": "When",
-        "then": "Do",
         "active": "Rule is active",
         "replyAction": "Send a reply",
         "department": "Move to a department",
@@ -967,14 +964,10 @@
         "stopHint": "Later rules are not tried when this one matches.",
         "actionRequired": "Choose at least one action.",
         "actions": {
-          "reply": "Reply",
           "department": "Department",
           "assignee": "Assign",
-          "tags": "Tags",
-          "priority": "Priority",
-          "resolve": "Resolve"
+          "priority": "Priority"
         },
-        "continues": "Continues",
         "toggle": "Enable rule {name}",
         "moveUp": "Move {name} up",
         "moveDown": "Move {name} down",

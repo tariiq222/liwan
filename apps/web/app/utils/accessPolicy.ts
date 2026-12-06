@@ -125,7 +125,10 @@ export function firstAllowedPath(identity: AccessIdentity): string {
 export function appRootFallback(identity: AccessIdentity, path: string): string | null {
   const manifest = activeManifests().find(item => item.rail.some(entry => entry.to === path))
   if (!manifest || canReachPath(identity, path)) return null
-  return (manifest.landing ?? []).find(entry => canReach(identity, entry.capability, entry.path) && canReachPath(identity, entry.path))?.path ?? null
+  return (manifest.landing ?? []).find(entry => (
+    (canReach(identity, entry.capability, entry.path) || (entry.anyCapabilities ?? []).some(key => canReach(identity, key, entry.path)))
+    && canReachPath(identity, entry.path)
+  ))?.path ?? null
 }
 export function postLoginPath(identity: AccessIdentity, next: unknown): string {
   // An identity that is not loaded yet (right after sign-in) lands on `/`, which the route guard resolves with the real identity.

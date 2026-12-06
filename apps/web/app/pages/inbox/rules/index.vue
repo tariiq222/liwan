@@ -13,7 +13,7 @@ const testResult = ref<InboxRuleTestResult | null>(null)
   <SharedRecordPage :title="t('inbox.automation.rules.title')">
     <div v-if="can('inbox.automation.manage')" class="flex flex-col gap-(--liwan-gap-card)">
       <InboxRulesSection :test-result="testResult" @clear-test="testResult = null" />
-      <InboxRuleTester @tested="testResult = $event" />
+      <InboxRuleTester v-model:result="testResult" />
     </div>
     <SharedForbiddenState v-else />
   </SharedRecordPage>

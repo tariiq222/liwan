@@ -12,8 +12,10 @@ import {
   InboxOrderCheckoutResultSchema, InboxOrderListSchema, InboxOrderSchema,
   InboxTikTokShortcutEnableResultSchema, InboxTikTokShortcutListSchema, InboxTikTokSyncAnswerSchema,
   InboxEventListSchema, InboxEventSchema, InboxPresetPreviewSchema, ApiErrorSchema, CustomerConflictDetailsSchema,
+  ConversationOpportunityAnswerSchema, CrmOpportunityRefSchema, InboxChannelCrmSettingsSchema,
 } from '@liwan/contracts'
 import { inboxPreviewData, resetInboxPreview, setInboxConnectionAppId } from '../../../../e2e/inbox-ui-preview-data.mjs'
+import { crmPreviewData, crmPreviewWrite } from '../../../../e2e/crm-ui-preview-data.mjs'
 
 const call = (method: string, target: string, body: object = {}) => {
   const url = new URL(target, 'http://localhost')
@@ -803,5 +805,67 @@ describe('inbox campaigns mock', () => {
     expect(InboxAttachmentSchema.parse(upload.body).name).toBe('a.jpg')
     expect(InboxCampaignSettingsSchema.parse(call('PATCH', '/api/v1/settings/inbox/campaigns', { consent_policy: 'not_opted_out' }).body).consent_policy).toBe('not_opted_out')
     expect(call('PATCH', '/api/v1/settings/inbox/campaigns', { default_country_code: '0' }).status).toBe(422)
+  })
+
+  describe('CRM bridge contracts and reset isolation', () => {
+    beforeEach(() => {
+      crmPreviewWrite('POST', '/api/v1/__mock/reset-crm', {})
+      resetInboxPreview()
+    })
+
+    it('creates, reads, re-links and unlinks a conversation opportunity in the contract shape', () => {
+      expect(ConversationOpportunityAnswerSchema.parse(call('GET', '/api/v1/inbox/conversations/1/opportunity').body)).toEqual({ opportunity: null, hidden: false })
+
+      const created = CrmOpportunityRefSchema.parse(call('POST', '/api/v1/inbox/conversations/1/opportunity').body)
+      expect(ConversationOpportunityAnswerSchema.parse(call('GET', '/api/v1/inbox/conversations/1/opportunity').body)).toEqual({ opportunity: created, hidden: false })
+      const crmRecord = crmPreviewData(`/api/v1/crm/opportunities/${created.id}`, new URL(`http://localhost/api/v1/crm/opportunities/${created.id}`)) as { source: { name: string } | null }
+      expect(crmRecord.source?.name).toBe('واتساب')
+      const linkedConvs = InboxConversationListSchema.parse(crmPreviewData(`/api/v1/crm/opportunities/${created.id}/conversations`, new URL(`http://localhost/api/v1/crm/opportunities/${created.id}/conversations`)))
+      expect(linkedConvs.items.map(item => item.id)).toEqual([1])
+
+      const relinked = CrmOpportunityRefSchema.parse(call('PUT', '/api/v1/inbox/conversations/1/opportunity', { opportunity_id: 2 }).body)
+      expect(relinked.id).toBe(2)
+      expect(InboxConversationListSchema.parse(crmPreviewData(`/api/v1/crm/opportunities/${created.id}/conversations`, new URL(`http://localhost/api/v1/crm/opportunities/${created.id}/conversations`))).total).toBe(0)
+      expect(InboxConversationListSchema.parse(crmPreviewData('/api/v1/crm/opportunities/2/conversations', new URL('http://localhost/api/v1/crm/opportunities/2/conversations'))).items.map(item => item.id)).toEqual([1])
+
+      expect(call('DELETE', '/api/v1/inbox/conversations/1/opportunity').status).toBe(204)
+      expect(ConversationOpportunityAnswerSchema.parse(call('GET', '/api/v1/inbox/conversations/1/opportunity').body)).toEqual({ opportunity: null, hidden: false })
+      expect(InboxConversationListSchema.parse(crmPreviewData('/api/v1/crm/opportunities/2/conversations', new URL('http://localhost/api/v1/crm/opportunities/2/conversations'))).total).toBe(0)
+    })
+
+    it('enforces valid_phone and normalized duplicate_phone on CRM opportunity creation', () => {
+      // Conversation 5 belongs to a TikTok contact with no phone number.
+      const missingPhone = call('POST', '/api/v1/inbox/conversations/5/opportunity')
+      expect(missingPhone).toMatchObject({ status: 422, body: { code: 'invalid', field: 'phone', details: { reason: 'invalid_phone' } } })
+
+      // Seeded CRM opportunity #1 has phone 0501234567; +966501234567 normalizes to the same digits.
+      const dup = crmPreviewWrite('POST', '/api/v1/crm/opportunities', { contact_name: 'مكرر', phone: '+966501234567', email: '' })
+      expect(dup).toMatchObject({ status: 422, body: { code: 'invalid', field: 'phone', details: { reason: 'duplicate_phone' } } })
+
+      const bad = crmPreviewWrite('POST', '/api/v1/crm/opportunities', { contact_name: 'خاطئ', phone: '123', email: '' })
+      expect(bad).toMatchObject({ status: 422, body: { code: 'invalid', field: 'phone', details: { reason: 'invalid_phone' } } })
+    })
+
+    it('serves and updates channel CRM settings in the contract shape', () => {
+      expect(InboxChannelCrmSettingsSchema.parse(call('GET', '/api/v1/inbox/channels/1/crm-settings').body)).toEqual({ channel_id: 1, opportunity_mode: 'manual' })
+      expect(InboxChannelCrmSettingsSchema.parse(call('PATCH', '/api/v1/inbox/channels/1/crm-settings', { opportunity_mode: 'auto_first_message' }).body)).toEqual({ channel_id: 1, opportunity_mode: 'auto_first_message' })
+      expect(call('PATCH', '/api/v1/inbox/channels/1/crm-settings', { opportunity_mode: 'auto' }).status).toBe(422)
+      expect(call('GET', '/api/v1/inbox/channels/99/crm-settings').status).toBe(404)
+    })
+
+    it('keeps CRM and Inbox preview resets isolated in both directions', () => {
+      const created = CrmOpportunityRefSchema.parse(call('POST', '/api/v1/inbox/conversations/1/opportunity').body)
+      expect(InboxConversationListSchema.parse(crmPreviewData(`/api/v1/crm/opportunities/${created.id}/conversations`, new URL(`http://localhost/api/v1/crm/opportunities/${created.id}/conversations`))).total).toBe(1)
+
+      // Resetting CRM clears Inbox's cached opportunity link too.
+      crmPreviewWrite('POST', '/api/v1/__mock/reset-crm', {})
+      expect(ConversationOpportunityAnswerSchema.parse(call('GET', '/api/v1/inbox/conversations/1/opportunity').body)).toEqual({ opportunity: null, hidden: false })
+
+      // Linking to an existing CRM opportunity and then resetting Inbox clears CRM's linked conversations too.
+      CrmOpportunityRefSchema.parse(call('PUT', '/api/v1/inbox/conversations/1/opportunity', { opportunity_id: 1 }).body)
+      expect(InboxConversationListSchema.parse(crmPreviewData('/api/v1/crm/opportunities/1/conversations', new URL('http://localhost/api/v1/crm/opportunities/1/conversations'))).total).toBe(1)
+      resetInboxPreview()
+      expect(InboxConversationListSchema.parse(crmPreviewData('/api/v1/crm/opportunities/1/conversations', new URL('http://localhost/api/v1/crm/opportunities/1/conversations'))).total).toBe(0)
+    })
   })
 })

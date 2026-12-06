@@ -17,7 +17,7 @@ import { providePageApp } from '@liwan/ui/app/composables/usePageApp'
 const route = useRoute()
 const { t, te } = useI18n()
 const hydrated = useHydrated()
-const { rail, activeModule } = useShellModel()
+const { rail, activeModule, identity } = useShellModel()
 const { branding } = useBranding()
 const routeError = useError()
 useCallChipHost()
@@ -44,7 +44,7 @@ const documentTitle = computed(() => routeError.value
       t,
     }))
 useHead(() => ({ title: documentTitle.value, htmlAttrs: { 'data-app': appScope.value } }))
-const trail = computed(() => shellBreadcrumb({ path: route.path, pageTitle: hydrated.value ? pageTitle.value : null, t, rail: rail.value.all }))
+const trail = computed(() => shellBreadcrumb({ path: route.path, pageTitle: hydrated.value ? pageTitle.value : null, t, rail: rail.value.all, identity: identity?.value }))
 providePageTrail(trail)
 // The page header draws the tile and the one-line tagline before its title from the application that owns the
 // route; a page no application owns (account, search) gets the generic icon. The tagline belongs to the

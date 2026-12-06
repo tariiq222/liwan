@@ -385,7 +385,7 @@ async function submit() {
   <form class="flex flex-col gap-2.5 border-t border-default bg-default px-4 py-3 md:px-5" data-testid="inbox-composer" @submit.prevent="submit">
     <div v-if="closedWindow" class="flex flex-col overflow-hidden rounded-card border-[1.5px] border-default bg-default">
       <div
-        class="flex items-center justify-between gap-2 bg-status-info-soft/55 px-3.5 py-2"
+        class="liwan-touch-target-row-actions flex items-center justify-between gap-2 bg-status-info-soft/55 px-3.5 py-2"
         :class="{ 'border-b border-default/60': templateMode }"
         data-testid="inbox-window-closed"
       >
@@ -397,7 +397,7 @@ async function submit() {
         <UTooltip :text="t('inbox.composer.note')">
           <UButton
             type="button"
-            size="xs"
+            size="sm"
             color="neutral"
             variant="ghost"
             icon="i-lucide-sticky-note"
@@ -553,7 +553,7 @@ async function submit() {
             :variant="mode === 'note' ? 'soft' : 'ghost'"
             icon="i-lucide-sticky-note"
             :label="mode === 'note' && isDesktop ? t('inbox.composer.note') : undefined"
-            :aria-label="mode === 'note' ? t('inbox.composer.reply') : t('inbox.composer.note')"
+            :aria-label="t('inbox.composer.note')"
             :aria-pressed="mode === 'note'"
             :disabled="!hydrated || sending"
             data-testid="inbox-mode-toggle"

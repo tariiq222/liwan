@@ -175,18 +175,6 @@ export function ruleReplyPreview(content: InboxAutoContent): { kind: AutoContent
   return { kind: 'text', text: content.body }
 }
 
-/** What a rule does, as the locale keys of its actions, for the list rows. */
-export function ruleActionKeys(rule: InboxRule): string[] {
-  return [
-    ...(rule.reply ? ['reply'] : []),
-    ...(rule.department ? ['department'] : []),
-    ...(rule.assignee ? ['assignee'] : []),
-    ...(rule.tags.length ? ['tags'] : []),
-    ...(rule.priority ? ['priority'] : []),
-    ...(rule.resolve ? ['resolve'] : []),
-  ]
-}
-
 /** The order after moving one rule a step; the same list when it is already at that end. */
 export function moveRuleId(ids: readonly number[], id: number, step: -1 | 1): number[] {
   const from = ids.indexOf(id)

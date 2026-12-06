@@ -5,7 +5,7 @@
 import { campaignsRoute, seedCampaignRecords, seedCampaigns } from './inbox-campaigns-preview-data.mjs'
 import { channelHealthRoute, emptyHealth, reportsRoute, seedChannelExtras, seedHealth } from './inbox-reports-preview-data.mjs'
 import { catalogPreviewRoute, commerceReply, decorateCarts, seedCatalog, seedCommerceThread } from './inbox-catalog-preview-data.mjs'
-import { crmPreviewData, crmPreviewWrite, removeOpportunityConversation, setOpportunityConversation } from './crm-ui-preview-data.mjs'
+import { clearCrmLinkedConversations, crmPreviewLead, crmPreviewWrite, onCrmPreviewReset, removeOpportunityConversation, setOpportunityConversation } from './crm-ui-preview-data.mjs'
 
 export const INBOX_CAPABILITIES = [
   'inbox.conversations.read', 'inbox.conversations.reply', 'inbox.conversations.assign', 'inbox.conversations.export',
@@ -313,6 +313,7 @@ function freshState() {
 }
 
 let state = freshState()
+onCrmPreviewReset(() => { state.opportunities = {} })
 
 const MOCK_CAMPAIGNS = { stop_keywords: ['إيقاف العروض'], start_keywords: ['تفعيل العروض'], stop_reply: 'تم إيقاف رسائل العروض. لإعادة تفعيلها أرسل «تفعيل العروض».', start_reply: 'تم تفعيل رسائل العروض من جديد.' }
 const PRESETS = {
@@ -1260,11 +1261,20 @@ export function inboxPreviewData(method, path, url, body = {}) {
       if (method === 'GET') {
         const saved = state.opportunities[conv.id]
         if (!saved) return ok({ opportunity: null, hidden: false })
-        const live = crmPreviewData(`/api/v1/crm/opportunities/${saved.id}`, new URL(`http://mock/api/v1/crm/opportunities/${saved.id}`))
-        return ok({ opportunity: live ? toRef(live) : saved, hidden: false })
+        const live = crmPreviewLead(saved.id)
+        if (!live) {
+          delete state.opportunities[conv.id]
+          return ok({ opportunity: null, hidden: false })
+        }
+        return ok({ opportunity: toRef(live), hidden: false })
       }
       if (method === 'POST') {
-        if (state.opportunities[conv.id]) return ok(state.opportunities[conv.id])
+        const existing = state.opportunities[conv.id]
+        if (existing) {
+          const live = crmPreviewLead(existing.id)
+          if (live) return ok(toRef(live))
+          delete state.opportunities[conv.id]
+        }
         const sourceId = conv.channel?.kind === 'whatsapp' ? 3 : conv.channel?.kind === 'tiktok' ? 4 : undefined
         const res = crmPreviewWrite('POST', '/api/v1/crm/opportunities', {
           contact_name: conv.contact.name || conv.contact.phone || '',
@@ -1281,7 +1291,7 @@ export function inboxPreviewData(method, path, url, body = {}) {
       if (method === 'PUT') {
         const oppId = Number(body.opportunity_id)
         if (!Number.isInteger(oppId) || oppId <= 0) return fail(422, 'invalid', 'الفرصة غير صالحة', 'opportunity_id')
-        const found = crmPreviewData(`/api/v1/crm/opportunities/${oppId}`, new URL(`http://mock/api/v1/crm/opportunities/${oppId}`))
+        const found = crmPreviewLead(oppId)
         if (!found) return fail(404, 'not_found', 'not found')
         const prevId = state.opportunities[conv.id]?.id
         if (prevId && prevId !== oppId) removeOpportunityConversation(prevId, conv.id)
@@ -1394,4 +1404,5 @@ function mockContext() {
 /** Test hook: back to the seed data, so specs start from a known inbox. */
 export function resetInboxPreview() {
   state = freshState()
+  clearCrmLinkedConversations()
 }

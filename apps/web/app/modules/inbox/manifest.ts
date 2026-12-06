@@ -66,6 +66,11 @@ const manifest: AppManifest = {
     { path: '/inbox', capability: 'inbox.conversations.read' },
     { path: '/inbox/campaigns', capability: 'inbox.campaigns.manage' },
     { path: '/inbox/reports', capability: 'inbox.reports.read' },
+    { path: '/inbox/templates', capability: 'inbox.templates.manage', anyCapabilities: ['inbox.channels.manage'] },
+    { path: '/inbox/flows', capability: 'inbox.flows.manage', anyCapabilities: ['inbox.channels.manage'] },
+    { path: '/inbox/catalog', capability: 'inbox.catalog.manage' },
+    { path: '/inbox/rules', capability: 'inbox.automation.manage' },
+    { path: '/inbox/canned-replies', capability: 'inbox.settings.manage' },
   ],
   // The conversations item is not lit on pages that have their own items in the Inbox sidebar.
   isNavActive: (path, target) => (target === '/inbox' && /^\/inbox\/(?:campaigns|reports|orders|templates|flows|canned-replies|catalog|rules)(?:\/|$)/.test(path) ? false : undefined),

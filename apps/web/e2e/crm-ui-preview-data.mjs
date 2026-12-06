@@ -170,6 +170,15 @@ let mappings = []
 const seedClosedAt = () => new Map([[5, iso(0)]])
 let closedAt = seedClosedAt()
 let linkedConversations = new Map()
+const resetListeners = new Set()
+
+export function onCrmPreviewReset(cb) {
+  resetListeners.add(cb)
+}
+
+export function clearCrmLinkedConversations() {
+  linkedConversations = new Map()
+}
 
 export function setOpportunityConversation(opportunityId, conversation) {
   const list = linkedConversations.get(opportunityId) ?? []
@@ -323,6 +332,7 @@ export function crmPreviewWrite(method, path, body) {
     mappings = []
     closedAt = seedClosedAt()
     linkedConversations = new Map()
+    for (const cb of resetListeners) cb()
     setSalesCrmPlan(false)
     setSalesCrmWin('order_confirmed')
     nextPropertyKey = 1
@@ -412,9 +422,11 @@ function followUp(lead) {
 // discount above the ceiling -> 403) and answer with the shapes of packages/contracts/src/crm.
 function crmOpportunityWrite(method, path, body) {
   if (method === 'POST' && path === '/api/v1/crm/opportunities') {
-    if (opportunities.some(item => item.phone === body.phone)) return invalid('phone', 'duplicate phone', 'duplicate_phone')
+    const phone = String(body.phone ?? '')
+    if (!validPhone(phone)) return invalid('phone', 'invalid phone', 'invalid_phone')
+    if (opportunities.some(item => phoneDigits(item.phone) === phoneDigits(phone))) return invalid('phone', 'duplicate phone', 'duplicate_phone')
     const created = withWinFlags({
-      id: Math.max(0, ...opportunities.map(item => item.id)) + 1, contact_name: body.contact_name, phone: body.phone, email: body.email ?? '', notes: '',
+      id: Math.max(0, ...opportunities.map(item => item.id)) + 1, contact_name: body.contact_name, phone, email: body.email ?? '', notes: '',
       stage: ref(lists.stages, firstStage().id), user: mockUserRef('user_id' in body ? body.user_id : 2), source: ref(lists.sources, body.source_id),
       package: null, lost_reason: null, customer: null, status: 'pending', list_price: 0, discount_percent: 0, final_price: 0, expected_revenue: 0, probability: 0, attempt_count: 0,
       next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, active: true, created_at: iso(0), properties: propertiesOf(settings.values.lead_properties),

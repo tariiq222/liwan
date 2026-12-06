@@ -305,7 +305,6 @@
       "newMessages": "رسائل جديدة"
     },
     "composer": {
-      "mode": "نوع الرسالة",
       "reply": "رد",
       "note": "ملاحظة داخلية",
       "placeholder": "اكتب ردًا للعميل",
@@ -953,8 +952,6 @@
           "inside": "داخل الدوام فقط",
           "outside": "خارج الدوام فقط"
         },
-        "when": "عندما",
-        "then": "افعل",
         "active": "القاعدة مفعّلة",
         "replyAction": "إرسال رد",
         "department": "نقل إلى قسم",
@@ -967,14 +964,10 @@
         "stopHint": "لا تُجرَّب القواعد التالية إذا طابقت هذه القاعدة.",
         "actionRequired": "اختر إجراءً واحدًا على الأقل.",
         "actions": {
-          "reply": "رد",
           "department": "قسم",
           "assignee": "إسناد",
-          "tags": "وسوم",
-          "priority": "أولوية",
-          "resolve": "حلّ"
+          "priority": "أولوية"
         },
-        "continues": "تتابع القواعد",
         "toggle": "تفعيل القاعدة {name}",
         "moveUp": "نقل {name} لأعلى",
         "moveDown": "نقل {name} لأسفل",

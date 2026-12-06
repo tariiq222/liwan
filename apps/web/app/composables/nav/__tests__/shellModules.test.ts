@@ -103,6 +103,17 @@ describe('contextual module links', () => {
     expect(visibleShellModules(templatesManager).map(module => module.id)).toContain('settings')
   })
 
+  it('honors anyCapabilities and feature gates on module context links', () => {
+    const withFeatures = (features: string[]) => ({
+      capabilities: ['inbox.channels.manage'],
+      platform: { readable_features: features, writable_features: features },
+    })
+    const open = contextLinksForModule('inbox', withFeatures(['inbox.enabled', 'inbox.templates', 'inbox.flows']))
+    expect(open.map(link => link.id)).toEqual(['inbox-templates', 'inbox-flows'])
+    const closed = contextLinksForModule('inbox', withFeatures(['inbox.enabled']))
+    expect(closed.map(link => link.id)).toEqual([])
+  })
+
   it('gates and pins meeting and chat creation links', () => {
     const internal = { capabilities: ['liwan.internal', 'meetings.read', 'meetings.create'] }
     expect(contextLinksForModule('meetings', internal)[0]).toMatchObject({ id: 'new-meeting', pinned: true, capability: 'meetings.create' })

@@ -6,7 +6,7 @@ import { useInboxAutomationChannels, useTestInboxRules } from '@/composables/inb
 // "Try it": a sample customer message, form submission or option choice on a channel, answered with what the
 // automation would do: inside or outside hours, the welcome or away message, and the rules that match in order.
 // A dry run on the server; nothing is sent and no conversation changes.
-const emit = defineEmits<{ tested: [result: InboxRuleTestResult | null] }>()
+const result = defineModel<InboxRuleTestResult | null>('result', { default: null })
 const { t } = useI18n()
 const hydrated = useHydrated()
 const toast = useToast()
@@ -17,7 +17,6 @@ const channelId = ref<number | null>(null)
 const text = ref('')
 const optionId = ref('')
 const flowId = ref<number | null>(null)
-const result = ref<InboxRuleTestResult | null>(null)
 const channelItems = computed(() => (channels.data.value?.items ?? []).map(item => ({ value: String(item.id), label: item.name })))
 const modeItems = computed(() => [
   { value: 'text', label: t('inbox.automation.test.modes.text') },
@@ -38,7 +37,6 @@ function submit() {
   }, {
     onSuccess: (value) => {
       result.value = value
-      emit('tested', value)
     },
     onError: e => toast.add({ title: e instanceof Error ? e.message : t('errors.generic'), color: 'error' }),
   })

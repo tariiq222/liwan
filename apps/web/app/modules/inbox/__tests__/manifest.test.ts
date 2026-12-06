@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { appRootFallback, canReachPath } from '../../../utils/accessPolicy'
+import { appRootFallback, canReachPath, firstAllowedPath } from '../../../utils/accessPolicy'
 import manifest from '../manifest'
 import ar from '../../../../i18n/locales/ar/inbox.json'
 import en from '../../../../i18n/locales/en/inbox.json'
@@ -242,5 +242,38 @@ describe('inbox departments and canned replies routes', () => {
     expect(reach(path, 'inbox.channels.manage')).toBe(false)
     expect(reach(path, 'inbox.conversations.assign')).toBe(false)
     expect(reach(path)).toBe(false)
+  })
+})
+
+describe('inbox landing and root fallback for single-capability roles', () => {
+  const withFeatures = (capabilities: string[], features: string[]) => ({
+    capabilities,
+    platform: { readable_features: features, writable_features: features },
+  })
+
+  it.each([
+    ['inbox.templates.manage', ['inbox.enabled', 'inbox.templates'], '/inbox/templates'],
+    ['inbox.flows.manage', ['inbox.enabled', 'inbox.flows'], '/inbox/flows'],
+    ['inbox.catalog.manage', ['inbox.enabled', 'inbox.catalog'], '/inbox/catalog'],
+    ['inbox.automation.manage', ['inbox.enabled', 'inbox.automation'], '/inbox/rules'],
+    ['inbox.settings.manage', ['inbox.enabled'], '/inbox/canned-replies'],
+    ['inbox.channels.manage', ['inbox.enabled', 'inbox.templates'], '/inbox/templates'],
+    ['inbox.channels.manage', ['inbox.enabled', 'inbox.flows'], '/inbox/flows'],
+  ])('lands %s on %s when its features are open', (capability, features, expected) => {
+    const identity = withFeatures([capability], features)
+    expect(firstAllowedPath(identity)).toBe(expected)
+    expect(appRootFallback(identity, '/inbox')).toBe(expected)
+  })
+
+  it.each([
+    ['inbox.templates.manage', ['inbox.enabled'], '/account'],
+    ['inbox.flows.manage', ['inbox.enabled'], '/account'],
+    ['inbox.catalog.manage', ['inbox.enabled'], '/account'],
+    ['inbox.automation.manage', ['inbox.enabled'], '/account'],
+    ['inbox.channels.manage', ['inbox.enabled'], '/settings/apps/inbox/channels'],
+  ])('does not fall back into a feature-gated inbox page for %s when its sub-feature is off', (capability, features, expectedFirst) => {
+    const identity = withFeatures([capability], features)
+    expect(appRootFallback(identity, '/inbox')).toBeNull()
+    expect(firstAllowedPath(identity)).toBe(expectedFirst)
   })
 })
