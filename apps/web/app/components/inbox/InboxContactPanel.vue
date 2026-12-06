@@ -172,6 +172,8 @@ function saveContact() {
       </div>
     </SharedRecordSection>
 
+    <InboxOpportunityCard :conversation-id="props.conversation.id" :contact-phone="props.conversation.contact.phone" :can-reply="props.conversation.can_reply" />
+
     <SharedRecordSection variant="panel" :title="t('inbox.panel.contact')">
       <SharedUnsavedChanges :dirty="contactDirty && !savingContact && !erased" guard-route-updates />
       <form class="liwan-form" @submit.prevent="saveContact">
@@ -202,8 +204,6 @@ function saveContact() {
         @dismiss="conflict.clear()"
       />
     </SharedRecordSection>
-
-    <InboxOpportunityCard :conversation-id="props.conversation.id" :contact-phone="props.conversation.contact.phone" :can-reply="props.conversation.can_reply" />
 
     <InboxTicketsCard :conversation-id="props.conversation.id" />
 

@@ -5,6 +5,7 @@
 import { campaignsRoute, seedCampaignRecords, seedCampaigns } from './inbox-campaigns-preview-data.mjs'
 import { channelHealthRoute, emptyHealth, reportsRoute, seedChannelExtras, seedHealth } from './inbox-reports-preview-data.mjs'
 import { catalogPreviewRoute, commerceReply, decorateCarts, seedCatalog, seedCommerceThread } from './inbox-catalog-preview-data.mjs'
+import { crmPreviewData, crmPreviewWrite, removeOpportunityConversation, setOpportunityConversation } from './crm-ui-preview-data.mjs'
 
 export const INBOX_CAPABILITIES = [
   'inbox.conversations.read', 'inbox.conversations.reply', 'inbox.conversations.assign', 'inbox.conversations.export',
@@ -1247,7 +1248,55 @@ export function inboxPreviewData(method, path, url, body = {}) {
     }
     if (parts[5] === 'flow-submissions' && method === 'GET') return ok(list(state.submissions.filter(item => item.conversation_id === conv.id)))
     if (parts[5] === 'uploads' && method === 'POST') return upload(conv, body)
-    if (parts[5] === 'opportunity' && method === 'GET') return ok(null)
+    if (parts[5] === 'opportunity') {
+      state.opportunities ??= {}
+      const toRef = record => ({
+        id: record.id,
+        contact_name: record.contact_name,
+        stage: record.stage ? { id: record.stage.id, name: record.stage.name } : null,
+        status: record.status,
+        active: record.active,
+      })
+      if (method === 'GET') {
+        const saved = state.opportunities[conv.id]
+        if (!saved) return ok({ opportunity: null, hidden: false })
+        const live = crmPreviewData(`/api/v1/crm/opportunities/${saved.id}`, new URL(`http://mock/api/v1/crm/opportunities/${saved.id}`))
+        return ok({ opportunity: live ? toRef(live) : saved, hidden: false })
+      }
+      if (method === 'POST') {
+        if (state.opportunities[conv.id]) return ok(state.opportunities[conv.id])
+        const sourceId = conv.channel?.kind === 'whatsapp' ? 3 : conv.channel?.kind === 'tiktok' ? 4 : undefined
+        const res = crmPreviewWrite('POST', '/api/v1/crm/opportunities', {
+          contact_name: conv.contact.name || conv.contact.phone || '',
+          phone: conv.contact.phone || '',
+          email: conv.contact.email || '',
+          ...(sourceId ? { source_id: sourceId } : {}),
+        })
+        if (res.status !== 200) return { status: res.status, body: res.body }
+        const ref = toRef(res.body)
+        state.opportunities[conv.id] = ref
+        setOpportunityConversation(ref.id, conv)
+        return ok(ref)
+      }
+      if (method === 'PUT') {
+        const oppId = Number(body.opportunity_id)
+        if (!Number.isInteger(oppId) || oppId <= 0) return fail(422, 'invalid', 'الفرصة غير صالحة', 'opportunity_id')
+        const found = crmPreviewData(`/api/v1/crm/opportunities/${oppId}`, new URL(`http://mock/api/v1/crm/opportunities/${oppId}`))
+        if (!found) return fail(404, 'not_found', 'not found')
+        const prevId = state.opportunities[conv.id]?.id
+        if (prevId && prevId !== oppId) removeOpportunityConversation(prevId, conv.id)
+        const linked = toRef(found)
+        state.opportunities[conv.id] = linked
+        setOpportunityConversation(linked.id, conv)
+        return ok(linked)
+      }
+      if (method === 'DELETE') {
+        const prevId = state.opportunities[conv.id]?.id
+        if (prevId) removeOpportunityConversation(prevId, conv.id)
+        delete state.opportunities[conv.id]
+        return { status: 204, body: undefined }
+      }
+    }
     if (parts[5] === 'tickets' && method === 'GET') return ok({ items: [], total: 0 })
     if (parts[5] === 'typing' && method === 'POST') return { status: 204, body: undefined }
     if (parts[5] === 'notes' && method === 'POST') {

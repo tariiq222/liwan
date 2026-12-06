@@ -26,8 +26,8 @@ function change(available: boolean) {
 </script>
 
 <template>
-  <div v-if="self && status" class="flex items-center gap-2" data-testid="inbox-availability">
+  <div v-if="self && status" class="inline-flex items-center gap-2 rounded-control bg-default px-3 py-1.5 ring-1 ring-default" data-testid="inbox-availability">
     <USwitch :model-value="self.available" :disabled="!hydrated || isPending" :aria-label="t('inbox.availability.label')" data-testid="inbox-availability-switch" @update:model-value="change" />
-    <span class="text-sm" :class="status === 'available' ? 'text-highlighted' : 'text-muted'" data-testid="inbox-availability-label">{{ t(`inbox.agentStatus.${status}`) }}</span>
+    <span class="text-sm font-medium" :class="status === 'available' ? 'text-highlighted' : 'text-muted'" data-testid="inbox-availability-label">{{ status === 'available' ? t('inbox.availability.available') : t(`inbox.agentStatus.${status}`) }}</span>
   </div>
 </template>

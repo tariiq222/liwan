@@ -13,6 +13,7 @@ const inAudiences = (route: AppSidebarRoute) => insidePath(route, '/inbox/campai
 const workSection = { id: 'inbox-work', titleKey: 'inbox.sidebar.work' } as const
 const outreachSection = { id: 'inbox-outreach', titleKey: 'inbox.sidebar.outreach' } as const
 const insightSection = { id: 'inbox-insight', titleKey: 'inbox.sidebar.insight' } as const
+const settingsSection = { id: 'inbox-settings', titleKey: 'inbox.sidebar.settings' } as const
 
 /** One open queue's `limit=1` count; its row opens the same list without the limit. */
 const queueFilters = (assignee: 'unassigned' | 'me') => ({ state: 'open', assignee, limit: 1 })
@@ -59,6 +60,12 @@ export const inboxSidebar: AppSidebarMenu = {
       id: 'inbox-reports', labelKey: 'inbox.nav.reports', icon: 'i-lucide-chart-column', to: { path: '/inbox/reports' },
       capability: 'inbox.reports.read', section: insightSection,
       active: route => insidePath(route, '/inbox/reports'),
+    },
+    {
+      id: 'inbox-channels', labelKey: 'inbox.settings.channels.title', icon: 'i-lucide-plug-zap',
+      to: { path: '/settings/apps/inbox', query: { tab: 'channels' } },
+      capability: 'inbox.channels.manage', section: settingsSection,
+      active: route => insidePath(route, '/settings/apps/inbox/channels') || (onPath(route, '/settings/apps/inbox') && route.query.tab === 'channels'),
     },
   ],
   counts: [

@@ -27,7 +27,7 @@ function mount(kind: 'whatsapp' | 'tiktok', ordersOpen = true) {
     serializeInboxListRoute: () => ({}),
     inboxContactName: () => 'x',
     isWhatsAppChannel,
-    EmptyState: null, avatarProps: () => ({}), InboxAvailabilitySwitch: null, InboxComposer: null, InboxConversationActions: null, InboxContactPanel: null, InboxOrderPanel: null,
+    EmptyState: null, avatarProps: () => ({}), InboxAvailabilitySwitch: null, InboxComposer: null, InboxConversationActions: null, InboxOpportunityHeaderAction: null, InboxContactPanel: null, InboxOrderPanel: null,
     InboxConversationList: null, InboxThread: null, ApiError: class {}, CHANNEL_KIND_ICON: {}, CONVERSATION_STATE_TONE: {}, CSAT_TONE: {}, INBOX_PRIORITY_TONE: {}, replyWindowOpen: () => true,
   }, { conversationId: 5, ordersOpen })
   return { state, commerceEnabled, kpisEnabled }

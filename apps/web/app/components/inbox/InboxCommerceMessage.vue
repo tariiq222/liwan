@@ -32,20 +32,20 @@ const thumbnail = computed(() => (content.value?.type === 'catalog_message' && c
       <span class="font-medium">{{ inquiry.product?.name ?? inquiry.product_retailer_id }}</span>
     </p>
 
-    <SharedSubCard v-if="content?.type === 'product'" class="flex flex-col gap-1.5" data-testid="inbox-product-card">
+    <div v-if="content?.type === 'product'" class="flex flex-col gap-2" data-testid="inbox-product-card">
       <InboxProductImage v-if="single" :src="single.image_url" :alt="single.name" class="h-40 w-full rounded-control" />
       <p class="font-semibold">{{ single?.name ?? content.product_retailer_id }}</p>
       <p v-if="single" class="text-sm">{{ price(single) }}</p>
       <p v-if="content.body" class="whitespace-pre-wrap">{{ content.body }}</p>
       <p v-if="content.footer" class="text-xs text-muted">{{ content.footer }}</p>
-      <p class="inline-flex items-center gap-1.5 self-start rounded-control px-3 py-1 text-sm text-primary ring ring-default"><UIcon name="i-lucide-shopping-bag" class="size-4" aria-hidden="true" />{{ t('inbox.catalog.thread.view') }}</p>
-    </SharedSubCard>
+      <p class="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-control bg-default px-3 py-1.5 text-sm font-semibold text-(--app-accent-text,var(--ui-primary)) ring-1 ring-default dark:bg-white/10 dark:ring-white/15"><UIcon name="i-lucide-shopping-bag" class="size-4" aria-hidden="true" />{{ t('inbox.catalog.thread.view') }}</p>
+    </div>
 
-    <SharedSubCard v-else-if="content?.type === 'product_list'" class="flex flex-col gap-1.5" data-testid="inbox-product-list-card">
+    <div v-else-if="content?.type === 'product_list'" class="flex flex-col gap-2" data-testid="inbox-product-list-card">
       <p class="font-semibold">{{ content.header }}</p>
       <p class="whitespace-pre-wrap">{{ content.body }}</p>
       <p v-if="content.footer" class="text-xs text-muted">{{ content.footer }}</p>
-      <p class="inline-flex items-center gap-1.5 self-start rounded-control px-3 py-1 text-sm text-primary ring ring-default"><UIcon name="i-lucide-list" class="size-4" aria-hidden="true" />{{ t('inbox.catalog.thread.products', { n: sent!.products.length }) }}</p>
+      <p class="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-control bg-default px-3 py-1.5 text-sm font-semibold text-(--app-accent-text,var(--ui-primary)) ring-1 ring-default dark:bg-white/10 dark:ring-white/15"><UIcon name="i-lucide-list" class="size-4" aria-hidden="true" />{{ t('inbox.catalog.thread.products', { n: sent!.products.length }) }}</p>
       <details v-for="(section, index) in content.sections" :key="index" class="text-sm">
         <summary class="cursor-pointer text-xs font-medium text-muted">{{ section.title }} · {{ section.product_retailer_ids.length }}</summary>
         <ul class="mt-1 flex flex-col gap-1">
@@ -55,16 +55,16 @@ const thumbnail = computed(() => (content.value?.type === 'catalog_message' && c
           </li>
         </ul>
       </details>
-    </SharedSubCard>
+    </div>
 
-    <SharedSubCard v-else-if="content?.type === 'catalog_message'" class="flex flex-col gap-1.5" data-testid="inbox-catalog-card">
+    <div v-else-if="content?.type === 'catalog_message'" class="flex flex-col gap-2" data-testid="inbox-catalog-card">
       <InboxProductImage v-if="thumbnail" :src="thumbnail.image_url" :alt="thumbnail.name" class="h-32 w-full rounded-control" />
       <p class="whitespace-pre-wrap">{{ content.body }}</p>
       <p v-if="content.footer" class="text-xs text-muted">{{ content.footer }}</p>
-      <p class="inline-flex items-center gap-1.5 self-start rounded-control px-3 py-1 text-sm text-primary ring ring-default"><UIcon name="i-lucide-store" class="size-4" aria-hidden="true" />{{ t('inbox.catalog.thread.viewCatalog') }}</p>
-    </SharedSubCard>
+      <p class="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-control bg-default px-3 py-1.5 text-sm font-semibold text-(--app-accent-text,var(--ui-primary)) ring-1 ring-default dark:bg-white/10 dark:ring-white/15"><UIcon name="i-lucide-store" class="size-4" aria-hidden="true" />{{ t('inbox.catalog.thread.viewCatalog') }}</p>
+    </div>
 
-    <SharedSubCard v-else-if="cart" class="flex flex-col gap-2" data-testid="inbox-cart-card">
+    <div v-else-if="cart" class="flex flex-col gap-2" data-testid="inbox-cart-card">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <p class="flex items-center gap-1.5 font-semibold"><UIcon name="i-lucide-shopping-cart" class="size-4 shrink-0" aria-hidden="true" />{{ t('inbox.orders.cartTitle') }}</p>
         <SharedStatusBadge v-if="badge" size="sm" :tone="badge.tone" :label="cart.order?.reference ? `${cart.order.reference} · ${t(badge.labelKey)}` : t(badge.labelKey)" data-testid="inbox-cart-badge" />
@@ -81,6 +81,6 @@ const thumbnail = computed(() => (content.value?.type === 'catalog_message' && c
         :channel-id="props.channelId"
         :window-open="!!props.windowOpen"
       />
-    </SharedSubCard>
+    </div>
   </div>
 </template>

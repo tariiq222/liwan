@@ -16,7 +16,8 @@
     "sidebar": {
       "work": "Daily work",
       "outreach": "Outreach",
-      "insight": "Insight"
+      "insight": "Insight",
+      "settings": "Settings"
     },
     "states": {
       "open": "Open",
@@ -412,7 +413,8 @@
       "off_shift": "Off shift"
     },
     "availability": {
-      "label": "My availability for new conversations"
+      "label": "My availability for new conversations",
+      "available": "Available for chats"
     },
     "panel": {
       "title": "Customer and conversation",
@@ -2195,9 +2197,19 @@
           "unknown": "Campaigns reach them only if the policy allows customers who have not opted out.",
           "opted_in": "I confirm I have these customers' consent to receive marketing messages."
         },
-        "note": "Proof of consent",
-        "noteHint": "Where and when they agreed, for example: website form.",
-        "noteRequired": "Write the proof of consent",
+        "note": "Consent source",
+        "noteHint": "Choose how these customers agreed to receive marketing messages.",
+        "notePlaceholder": "Choose a consent source",
+        "noteCustomPlaceholder": "Describe where and when they consented",
+        "noteRequired": "Choose or enter the consent source",
+        "notePresets": {
+          "website": "Website form",
+          "branch": "In-branch registration form",
+          "invoice": "Customer invoice or agreement",
+          "whatsapp": "WhatsApp opt-in",
+          "event": "Event or exhibition",
+          "other": "Other (specify)"
+        },
         "submit": "Import",
         "done": "{created} added and {updated} updated",
         "created": "Added",

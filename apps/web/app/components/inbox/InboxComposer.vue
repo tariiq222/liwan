@@ -59,6 +59,12 @@ let headerSeq = 0
 const highlighted = ref(0)
 const suggestionsDismissed = ref(false)
 const panel = ref<'location' | 'interactive' | 'products' | null>(null)
+const panelMeta = computed(() => {
+  if (panel.value === 'location') return { icon: 'i-lucide-map-pin', title: t('inbox.composer.location.title') }
+  if (panel.value === 'interactive') return { icon: 'i-lucide-list-checks', title: t('inbox.composer.interactive.title') }
+  if (panel.value === 'products') return { icon: 'i-lucide-shopping-bag', title: t('inbox.catalog.picker.title') }
+  return null
+})
 const location = ref(emptyLocationDraft())
 const interactive = ref(emptyInteractiveDraft())
 const commerce = ref(emptyCommerceDraft())
@@ -86,13 +92,14 @@ onMounted(() => { ticker = setInterval(() => { now.value = Date.now() }, COUNTDO
 onBeforeUnmount(() => { clearTimeout(expiry); clearInterval(ticker) })
 const windowOpen = computed(() => replyWindowOpen(props.conversation, now.value))
 const remaining = computed(() => mode.value === 'reply' ? replyWindowRemaining(props.conversation, now.value) : null)
-const remainingText = computed(() => remaining.value
-  ? t('inbox.composer.windowRemaining', { time: formatDuration(remaining.value.seconds, durationUnits(t), locale.value) })
-  : '')
+const remainingShort = computed(() => remaining.value ? formatDuration(remaining.value.seconds, durationUnits(t), locale.value) : '')
+const remainingText = computed(() => remainingShort.value ? t('inbox.composer.windowRemaining', { time: remainingShort.value }) : '')
+function toggleMode() { mode.value = mode.value === 'note' ? 'reply' : 'note' }
 // A closed window means a template on WhatsApp and nothing at all on TikTok, which carries none (D4).
 const templateMode = computed(() => mode.value === 'reply' && !windowOpen.value && channelCarriesTemplates(kind.value))
 const blockedWindow = computed(() => mode.value === 'reply' && !windowOpen.value && tiktok.value)
 const closedWindow = computed(() => mode.value === 'reply' && !windowOpen.value)
+const closedWindowDescription = computed(() => props.conversation.reply_window_ends_at ? t(windowClosedDescriptionKey(kind.value)) : t(`inbox.composer.noWindowByKind.${kind.value}`))
 const conversationId = computed(() => props.conversation.id)
 const { mutateAsync: sendReply, isPending: replying } = useSendInboxReply(conversationId)
 const { mutateAsync: sendNote, isPending: noting } = useSendInboxNote(conversationId)
@@ -111,10 +118,6 @@ const cannedContent = {
 }
 
 const suggestions = computed(() => mode.value === 'reply' && windowOpen.value && !suggestionsDismissed.value ? cannedSuggestions(draft.value, canned.value?.items ?? []) : [])
-const modeItems = computed(() => [
-  { value: 'reply', label: t('inbox.composer.reply'), icon: 'i-lucide-reply' },
-  { value: 'note', label: t('inbox.composer.note'), icon: 'i-lucide-lock' },
-])
 const headerNeeds = computed(() => selectedTemplate.value ? headerInput(selectedTemplate.value) : null)
 const buttonInputs = computed(() => selectedTemplate.value ? dynamicButtons(selectedTemplate.value) : [])
 const headerUploading = computed(() => !!headerUpload.value && !headerUpload.value.attachment)
@@ -379,23 +382,36 @@ async function submit() {
 </script>
 
 <template>
-  <form class="flex flex-col gap-[10px] border-t-[1.5px] border-default bg-default px-4 py-3" data-testid="inbox-composer" @submit.prevent="submit">
-    <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <SharedSegmentedControl v-model="mode" :items="modeItems" :label="t('inbox.composer.mode')" />
-      <p v-if="remaining" class="text-xs" :class="remaining.warning ? 'text-warning' : 'text-muted'" data-testid="inbox-window-remaining">{{ remainingText }}</p>
-    </div>
-    <UAlert
-      v-if="closedWindow"
-      color="info"
-      variant="subtle"
-      icon="i-lucide-clock"
-      data-testid="inbox-window-closed"
-      :title="t('inbox.composer.windowClosed')"
-      :description="props.conversation.reply_window_ends_at ? t(windowClosedDescriptionKey(kind)) : t(`inbox.composer.noWindowByKind.${kind}`)"
-    />
-    <template v-if="templateMode">
-      <UFormField :label="t('inbox.composer.template')">
-        <InboxTemplatePicker v-model="templateId" v-model:template="selectedTemplate" :channel-id="props.conversation.channel.id" :accept="isSendableTemplate" :disabled="!hydrated || sending" data-testid="inbox-template-select">
+  <form class="flex flex-col gap-2.5 border-t border-default bg-default px-4 py-3 md:px-5" data-testid="inbox-composer" @submit.prevent="submit">
+    <div v-if="closedWindow" class="flex flex-col overflow-hidden rounded-card border-[1.5px] border-default bg-default">
+      <div
+        class="flex items-center justify-between gap-2 bg-status-info-soft/55 px-3.5 py-2"
+        :class="{ 'border-b border-default/60': templateMode }"
+        data-testid="inbox-window-closed"
+      >
+        <div class="flex min-w-0 items-center gap-2 text-xs">
+          <UIcon name="i-lucide-clock" class="size-3.5 shrink-0 text-status-info-foreground" aria-hidden="true" />
+          <span class="shrink-0 font-semibold text-status-info-foreground">{{ t('inbox.composer.windowClosed') }}</span>
+          <span class="min-w-0 truncate text-muted" :title="closedWindowDescription">· {{ closedWindowDescription }}</span>
+        </div>
+        <UTooltip :text="t('inbox.composer.note')">
+          <UButton
+            type="button"
+            size="xs"
+            color="neutral"
+            variant="ghost"
+            icon="i-lucide-lock"
+            class="shrink-0"
+            :label="isDesktop ? t('inbox.composer.note') : undefined"
+            :aria-label="t('inbox.composer.note')"
+            :disabled="!hydrated || sending"
+            data-testid="inbox-mode-toggle"
+            @click="toggleMode"
+          />
+        </UTooltip>
+      </div>
+      <div v-if="templateMode" class="flex flex-col gap-2.5 p-3">
+        <InboxTemplatePicker v-model="templateId" v-model:template="selectedTemplate" :channel-id="props.conversation.channel.id" :accept="isSendableTemplate" :disabled="!hydrated || sending" :aria-label="t('inbox.composer.template')" data-testid="inbox-template-select">
           <template #empty>
             <p v-if="canCreateTemplate" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted" data-testid="inbox-no-templates">
               {{ t('inbox.composer.noTemplatesManage') }}
@@ -404,81 +420,117 @@ async function submit() {
             <p v-else class="text-sm text-muted" data-testid="inbox-no-templates">{{ t('inbox.composer.noTemplates') }}</p>
           </template>
         </InboxTemplatePicker>
-      </UFormField>
-      <div v-if="selectedTemplate" class="flex flex-col gap-2">
-        <p v-if="selectedTemplate.category === 'marketing'" class="flex items-center gap-1.5 text-xs text-muted" data-testid="inbox-template-marketing-note">
-          <SharedStatusBadge size="sm" :tone="TEMPLATE_CATEGORY_TONE.marketing" :label="t('inbox.templates.category.marketing')" />{{ t('inbox.composer.marketingNote') }}
-        </p>
-        <UFormField v-if="headerNeeds?.kind === 'text'" :label="t('inbox.composer.headerParam')" required>
-          <UInput v-model="headerParam" class="w-full" maxlength="60" :disabled="!hydrated || sending" data-testid="inbox-template-header-param" />
-        </UFormField>
-        <UFormField
-          v-else-if="headerNeeds?.kind === 'media'"
-          :label="t('inbox.composer.headerMedia', { kind: t(`inbox.templates.header.${headerNeeds.media}`) })"
-          required
-          :error="headerError || undefined"
-          data-testid="inbox-template-header-media"
-        >
-          <div class="flex flex-wrap items-center gap-2">
-            <SharedFileField :accept="HEADER_MEDIA_ACCEPT[headerNeeds.media]" :label="t('inbox.composer.attach')" :show-file-name="false" :disabled="!hydrated || sending || headerUploading" data-testid="inbox-template-header-file" @change="onHeaderPicked" />
-            <span v-if="headerUpload" class="inline-flex min-w-0 items-center gap-1.5 text-sm"><UIcon name="i-lucide-paperclip" class="size-4 shrink-0 text-muted" aria-hidden="true" /><bdi class="truncate">{{ headerUpload.name }}</bdi><UIcon v-if="headerUploading" name="i-lucide-loader-circle" class="size-3.5 animate-spin text-muted" aria-hidden="true" /></span>
-            <UButton v-if="headerUpload" type="button" color="neutral" variant="ghost" size="sm" icon="i-lucide-x" :aria-label="t('inbox.composer.removeFile')" @click="discardHeaderUpload" />
+        <div v-if="selectedTemplate" class="flex flex-col gap-2">
+          <div class="liwan-thin-scroll flex max-h-[min(44svh,22rem)] flex-col gap-2 overflow-y-auto pe-1">
+            <p v-if="selectedTemplate.category === 'marketing'" class="flex items-center gap-1.5 text-xs text-muted" data-testid="inbox-template-marketing-note">
+              <SharedStatusBadge size="sm" :tone="TEMPLATE_CATEGORY_TONE.marketing" :label="t('inbox.templates.category.marketing')" />{{ t('inbox.composer.marketingNote') }}
+            </p>
+            <UFormField v-if="headerNeeds?.kind === 'text'" :label="t('inbox.composer.headerParam')" required>
+              <UInput v-model="headerParam" class="w-full" maxlength="60" :disabled="!hydrated || sending" data-testid="inbox-template-header-param" />
+            </UFormField>
+            <UFormField
+              v-else-if="headerNeeds?.kind === 'media'"
+              :label="t('inbox.composer.headerMedia', { kind: t(`inbox.templates.header.${headerNeeds.media}`) })"
+              required
+              :error="headerError || undefined"
+              data-testid="inbox-template-header-media"
+            >
+              <div class="flex flex-wrap items-center gap-2">
+                <SharedFileField :accept="HEADER_MEDIA_ACCEPT[headerNeeds.media]" :label="t('inbox.composer.attach')" :show-file-name="false" :disabled="!hydrated || sending || headerUploading" data-testid="inbox-template-header-file" @change="onHeaderPicked" />
+                <span v-if="headerUpload" class="inline-flex min-w-0 items-center gap-1.5 text-sm"><UIcon name="i-lucide-paperclip" class="size-4 shrink-0 text-muted" aria-hidden="true" /><bdi class="truncate">{{ headerUpload.name }}</bdi><UIcon v-if="headerUploading" name="i-lucide-loader-circle" class="size-3.5 animate-spin text-muted" aria-hidden="true" /></span>
+                <UButton v-if="headerUpload" type="button" color="neutral" variant="ghost" size="sm" icon="i-lucide-x" :aria-label="t('inbox.composer.removeFile')" @click="discardHeaderUpload" />
+              </div>
+            </UFormField>
+            <InboxLocationForm v-else-if="headerNeeds?.kind === 'location'" v-model="headerLocation" />
+            <UFormField v-for="(_, index) in params" :key="index" :label="selectedTemplate.category === 'authentication' ? t('inbox.composer.code') : t('inbox.composer.param', { n: index + 1 })" required>
+              <UInput v-model="params[index]" class="w-full" maxlength="1024" :disabled="!hydrated || sending" />
+            </UFormField>
+            <UFormField v-for="(button, position) in buttonInputs" :key="button.index" :label="button.type === 'copy_code' ? t('inbox.composer.couponCode') : t('inbox.composer.urlSuffix', { text: button.text })" required>
+              <UInput v-model="buttonValues[position]" class="w-full" dir="ltr" maxlength="2000" :disabled="!hydrated || sending" :data-testid="`inbox-template-button-param-${position}`" />
+            </UFormField>
+            <SharedSubCard tone="tinted">
+              <p class="mb-2 text-xs text-muted">{{ t('inbox.composer.preview') }}</p>
+              <InboxTemplatePreview v-if="previewParts" :parts="previewParts" />
+            </SharedSubCard>
           </div>
-        </UFormField>
-        <InboxLocationForm v-else-if="headerNeeds?.kind === 'location'" v-model="headerLocation" />
-        <UFormField v-for="(_, index) in params" :key="index" :label="selectedTemplate.category === 'authentication' ? t('inbox.composer.code') : t('inbox.composer.param', { n: index + 1 })" required>
-          <UInput v-model="params[index]" class="w-full" maxlength="1024" :disabled="!hydrated || sending" />
-        </UFormField>
-        <UFormField v-for="(button, position) in buttonInputs" :key="button.index" :label="button.type === 'copy_code' ? t('inbox.composer.couponCode') : t('inbox.composer.urlSuffix', { text: button.text })" required>
-          <UInput v-model="buttonValues[position]" class="w-full" dir="ltr" maxlength="2000" :disabled="!hydrated || sending" :data-testid="`inbox-template-button-param-${position}`" />
-        </UFormField>
-        <SharedSubCard tone="tinted">
-          <p class="mb-2 text-xs text-muted">{{ t('inbox.composer.preview') }}</p>
-          <InboxTemplatePreview v-if="previewParts" :parts="previewParts" />
-        </SharedSubCard>
+          <div class="flex items-center justify-end border-t border-default/60 pt-2">
+            <UTooltip :text="sendLabel" :disabled="isDesktop" class="shrink-0">
+              <UButton type="submit" size="sm" icon="i-lucide-send" :disabled="!canSend" :loading="sending" :label="isDesktop ? sendLabel : undefined" :aria-label="sendLabel" data-testid="inbox-send" />
+            </UTooltip>
+          </div>
+        </div>
       </div>
-    </template>
-    <template v-else-if="!blockedWindow">
-      <div v-if="quoted" class="flex items-center gap-2 rounded-control border-s-2 border-primary bg-elevated/50 py-1.5 ps-3 pe-1 text-sm" data-testid="inbox-reply-chip">
-        <UIcon name="i-lucide-reply" class="size-4 shrink-0 text-muted" aria-hidden="true" />
-        <p class="min-w-0 flex-1 truncate"><span class="font-medium">{{ t('inbox.composer.replyingTo') }}</span> <span class="text-muted">{{ quoted.preview || t('inbox.composer.quotedMedia') }}</span></p>
-        <UButton type="button" color="neutral" variant="ghost" size="sm" icon="i-lucide-x" :aria-label="t('inbox.composer.cancelReplyTo')" @click="emit('update:replyTo', null)" />
+    </div>
+    <div
+      v-else
+      class="flex flex-col rounded-card border-[1.5px] transition-colors"
+      :class="mode === 'note'
+        ? 'border-(--status-warning-border) bg-status-warning-soft/45 focus-within:border-status-warning focus-within:ring-2 focus-within:ring-[color-mix(in_srgb,var(--status-warning)_20%,transparent)]'
+        : 'border-default bg-default focus-within:border-(--app-accent,var(--primary)) focus-within:ring-2 focus-within:ring-[color-mix(in_srgb,var(--app-accent,var(--primary))_14%,transparent)]'"
+    >
+      <div
+        v-if="quoted || uploadError || upload || captionTooLong || !captionAllowed || suggestions.length"
+        class="flex flex-col gap-2 px-3 pt-2.5"
+        :class="{ 'pb-2.5': !(mode === 'note' || (!panel && captionAllowed)) }"
+      >
+        <div v-if="quoted" class="flex items-center gap-2 rounded-control border-s-2 border-(--app-accent,var(--primary)) bg-elevated/60 py-1.5 ps-3 pe-1 text-sm" data-testid="inbox-reply-chip">
+          <UIcon name="i-lucide-reply" class="size-4 shrink-0 text-muted" aria-hidden="true" />
+          <p class="min-w-0 flex-1 truncate"><span class="font-medium">{{ t('inbox.composer.replyingTo') }}</span> <span class="text-muted">{{ quoted.preview || t('inbox.composer.quotedMedia') }}</span></p>
+          <UButton type="button" color="neutral" variant="ghost" size="sm" icon="i-lucide-x" :aria-label="t('inbox.composer.cancelReplyTo')" @click="emit('update:replyTo', null)" />
+        </div>
+        <p v-if="uploadError" class="text-sm text-error" role="alert" data-testid="inbox-upload-error">{{ uploadError }}</p>
+        <div v-if="upload" class="flex items-center gap-2 rounded-control bg-elevated/60 px-3 py-1.5 text-sm" data-testid="inbox-upload">
+          <UIcon name="i-lucide-paperclip" class="size-4 shrink-0 text-muted" aria-hidden="true" />
+          <span class="min-w-0 flex-1 truncate">{{ upload.name }}</span>
+          <span class="shrink-0 text-xs text-muted">{{ inboxFileSize(upload.size, t) }}</span>
+          <span v-if="uploading" class="inline-flex shrink-0 items-center gap-1 text-xs text-muted" role="status"><UIcon name="i-lucide-loader-circle" class="size-3.5 animate-spin" aria-hidden="true" />{{ t('inbox.composer.uploading') }}</span>
+          <UButton type="button" color="neutral" variant="ghost" size="sm" icon="i-lucide-x" :aria-label="t('inbox.composer.removeFile')" @click="discardUpload" />
+        </div>
+        <p v-if="captionTooLong" class="text-xs text-error" role="alert" data-testid="inbox-caption-too-long">{{ t('inbox.composer.captionTooLong', { max: INBOX_CAPTION_MAX }) }}</p>
+        <p v-else-if="!captionAllowed" class="text-xs text-muted" data-testid="inbox-no-caption">{{ t('inbox.composer.noCaption') }}</p>
+        <ul v-if="suggestions.length" id="inbox-canned-list" role="listbox" :aria-label="t('inbox.composer.canned')" class="overflow-hidden rounded-control bg-default text-sm ring ring-default">
+          <li
+            v-for="(reply, index) in suggestions"
+            :id="`inbox-canned-${index}`"
+            :key="reply.id"
+            role="option"
+            :aria-selected="index === highlighted"
+            class="flex cursor-pointer gap-2 px-3 py-1.5 text-start hover:bg-elevated"
+            :class="{ 'bg-elevated': index === highlighted }"
+            @mousedown.prevent="pickSuggestion(reply.body)"
+          >
+            <span class="shrink-0 font-medium">/{{ reply.shortcut.replace(/^\//, '') }}</span>
+            <span class="min-w-0 truncate text-muted">{{ reply.body }}</span>
+          </li>
+        </ul>
       </div>
-      <p v-if="uploadError" class="text-sm text-error" role="alert" data-testid="inbox-upload-error">{{ uploadError }}</p>
-      <div v-if="upload" class="flex items-center gap-2 rounded-control bg-elevated/50 px-3 py-1.5 text-sm" data-testid="inbox-upload">
-        <UIcon name="i-lucide-paperclip" class="size-4 shrink-0 text-muted" aria-hidden="true" />
-        <span class="min-w-0 flex-1 truncate">{{ upload.name }}</span>
-        <span class="shrink-0 text-xs text-muted">{{ inboxFileSize(upload.size, t) }}</span>
-        <span v-if="uploading" class="inline-flex shrink-0 items-center gap-1 text-xs text-muted" role="status"><UIcon name="i-lucide-loader-circle" class="size-3.5 animate-spin" aria-hidden="true" />{{ t('inbox.composer.uploading') }}</span>
-        <UButton type="button" color="neutral" variant="ghost" size="sm" icon="i-lucide-x" :aria-label="t('inbox.composer.removeFile')" @click="discardUpload" />
+      <div
+        v-if="mode === 'reply' && panelMeta"
+        class="overflow-hidden"
+        :class="quoted || uploadError || upload || captionTooLong || !captionAllowed || suggestions.length ? 'border-t border-default/60' : 'rounded-t-[calc(var(--radius-card)-1.5px)]'"
+      >
+        <div class="flex items-center justify-between gap-2 border-b border-default/60 bg-elevated/40 px-3 py-2">
+          <span class="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-highlighted">
+            <UIcon :name="panelMeta.icon" class="size-4 shrink-0 text-(--app-accent-text,var(--ui-primary))" aria-hidden="true" />
+            <span class="truncate">{{ panelMeta.title }}</span>
+          </span>
+          <UButton type="button" color="neutral" variant="ghost" size="xs" square icon="i-lucide-x" :aria-label="t('nav.panel.close')" data-testid="inbox-panel-close" @click="panel = null" />
+        </div>
+        <div class="liwan-thin-scroll max-h-[min(44svh,22rem)] overflow-y-auto px-3 py-2.5" data-testid="inbox-panel-body">
+          <InboxLocationForm v-if="panel === 'location'" v-model="location" />
+          <InboxInteractiveBuilder v-else-if="panel === 'interactive'" v-model="interactive" :channel-id="props.conversation.channel.id" :kind="kind" />
+          <InboxCommerceContentEditor v-else-if="panel === 'products'" v-model="commerce" :source="{ conversationId: props.conversation.id }" />
+        </div>
       </div>
-      <InboxLocationForm v-if="panel === 'location'" v-model="location" />
-      <InboxInteractiveBuilder v-else-if="panel === 'interactive'" v-model="interactive" :channel-id="props.conversation.channel.id" :kind="kind" />
-      <InboxCommerceContentEditor v-else-if="panel === 'products'" v-model="commerce" :source="{ conversationId: props.conversation.id }" />
-      <p v-if="captionTooLong" class="text-xs text-error" role="alert" data-testid="inbox-caption-too-long">{{ t('inbox.composer.captionTooLong', { max: INBOX_CAPTION_MAX }) }}</p>
-      <p v-else-if="!captionAllowed" class="text-xs text-muted" data-testid="inbox-no-caption">{{ t('inbox.composer.noCaption') }}</p>
-      <ul v-if="suggestions.length" id="inbox-canned-list" role="listbox" :aria-label="t('inbox.composer.canned')" class="overflow-hidden rounded-control bg-default text-sm ring ring-default">
-        <li
-          v-for="(reply, index) in suggestions"
-          :id="`inbox-canned-${index}`"
-          :key="reply.id"
-          role="option"
-          :aria-selected="index === highlighted"
-          class="flex cursor-pointer gap-2 px-3 py-1.5 text-start hover:bg-elevated"
-          :class="{ 'bg-elevated': index === highlighted }"
-          @mousedown.prevent="pickSuggestion(reply.body)"
-        >
-          <span class="shrink-0 font-medium">/{{ reply.shortcut.replace(/^\//, '') }}</span>
-          <span class="min-w-0 truncate text-muted">{{ reply.body }}</span>
-        </li>
-      </ul>
       <UTextarea
         v-if="mode === 'note' || (!panel && captionAllowed)"
         ref="textarea"
         v-model="draft"
+        variant="none"
         :rows="2"
         autoresize
         class="w-full"
+        :ui="{ base: 'bg-transparent px-3.5 pt-3 pb-2 ring-0 focus-visible:ring-0 shadow-none placeholder:text-muted/80' }"
         :maxrows="8"
         :maxlength="upload ? INBOX_CAPTION_MAX : 4096"
         role="combobox"
@@ -491,42 +543,65 @@ async function submit() {
         :disabled="!hydrated || sending"
         @keydown="onKeydown"
       />
-    </template>
-    <div v-if="(!templateMode || selectedTemplate) && !blockedWindow" class="liwan-touch-target-row-actions flex items-center gap-2">
-      <div v-if="mode === 'reply' && !templateMode" class="flex min-w-0 flex-wrap items-center gap-1" role="toolbar" :aria-label="t('inbox.composer.attachments')">
-        <UTooltip v-if="actions.includes('attach')" :text="imageBlocked ? t('inbox.composer.imageUnavailable') : t('inbox.composer.attach')">
-          <span class="inline-flex"><SharedFileField ref="fileField" icon-only :accept="inboxUploadAccept(kind)" :label="t('inbox.composer.attach')" :show-file-name="false" :disabled="!hydrated || sending || uploading || imageBlocked" data-testid="inbox-attach" @change="onFilePicked" /></span>
+      <div class="liwan-touch-target-row-actions flex flex-wrap items-center gap-1.5 border-t border-default/60 px-2.5 py-2">
+        <UTooltip :text="mode === 'note' ? t('inbox.composer.reply') : t('inbox.composer.note')">
+          <UButton
+            type="button"
+            size="sm"
+            :square="mode === 'reply' || !isDesktop"
+            :color="mode === 'note' ? 'warning' : 'neutral'"
+            :variant="mode === 'note' ? 'soft' : 'ghost'"
+            icon="i-lucide-lock"
+            :label="mode === 'note' && isDesktop ? t('inbox.composer.note') : undefined"
+            :aria-label="mode === 'note' ? t('inbox.composer.reply') : t('inbox.composer.note')"
+            :aria-pressed="mode === 'note'"
+            :disabled="!hydrated || sending"
+            data-testid="inbox-mode-toggle"
+            @click="toggleMode"
+          />
         </UTooltip>
-        <UTooltip v-if="actions.includes('location')" :text="t('inbox.composer.location.title')">
-          <UButton type="button" color="neutral" variant="outline" icon="i-lucide-map-pin" :aria-label="t('inbox.composer.location.title')" :aria-pressed="panel === 'location'" :disabled="!hydrated || sending" data-testid="inbox-location-toggle" @click="togglePanel('location')" />
-        </UTooltip>
-        <UTooltip v-if="actions.includes('interactive')" :text="t('inbox.composer.interactive.title')">
-          <UButton type="button" color="neutral" variant="outline" icon="i-lucide-list-checks" :aria-label="t('inbox.composer.interactive.title')" :aria-pressed="panel === 'interactive'" :disabled="!hydrated || sending" data-testid="inbox-interactive-toggle" @click="togglePanel('interactive')" />
-        </UTooltip>
-        <UTooltip v-if="actions.includes('products')" :text="t('inbox.catalog.picker.title')">
-          <UButton type="button" color="neutral" variant="outline" icon="i-lucide-shopping-bag" :aria-label="t('inbox.catalog.picker.title')" :aria-pressed="panel === 'products'" :disabled="!hydrated || sending" data-testid="inbox-products-toggle" @click="togglePanel('products')" />
-        </UTooltip>
-        <UPopover v-model:open="cannedOpen" :content="cannedContent">
-          <UTooltip :text="t('inbox.composer.cannedHint')">
-            <UButton type="button" color="neutral" variant="outline" icon="i-lucide-message-square-text" :aria-label="t('inbox.composer.cannedButton')" :disabled="!hydrated || sending" data-testid="inbox-canned-button" />
+        <span v-if="mode === 'reply'" aria-hidden="true" class="mx-0.5 h-4 w-px bg-(--ui-border)" />
+        <div v-if="mode === 'reply'" class="flex min-w-0 flex-wrap items-center gap-1" role="toolbar" :aria-label="t('inbox.composer.attachments')">
+          <UTooltip v-if="actions.includes('attach')" :text="imageBlocked ? t('inbox.composer.imageUnavailable') : t('inbox.composer.attach')">
+            <span class="inline-flex [&_button]:min-h-(--liwan-control-h-sm) [&_button]:min-w-(--liwan-control-h-sm) [&_button]:border-0 [&_button]:bg-transparent [&_button]:shadow-none [&_button]:ring-0 [&_button]:hover:bg-elevated"><SharedFileField ref="fileField" icon-only :accept="inboxUploadAccept(kind)" :label="t('inbox.composer.attach')" :show-file-name="false" :disabled="!hydrated || sending || uploading || imageBlocked" data-testid="inbox-attach" @change="onFilePicked" /></span>
           </UTooltip>
-          <template #content>
-            <ul v-if="canned?.items.length" class="max-h-64 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto p-1 text-sm" role="list" :aria-label="t('inbox.composer.canned')" data-testid="inbox-canned-menu">
-              <li v-for="reply in canned.items" :key="reply.id">
-                <button type="button" class="flex w-full min-h-11 items-baseline gap-2 rounded-control px-2 py-1.5 text-start hover:bg-elevated focus-visible:bg-elevated md:min-h-0" @click="pickCanned(reply.body)">
-                  <span class="shrink-0 font-medium">/{{ reply.shortcut.replace(/^\//, '') }}</span>
-                  <span class="min-w-0 truncate text-muted">{{ reply.body }}</span>
-                </button>
-              </li>
-            </ul>
-            <p v-else class="w-72 max-w-[calc(100vw-2rem)] p-3 text-sm text-muted" data-testid="inbox-canned-empty">{{ t('inbox.composer.cannedEmpty') }}</p>
-          </template>
-        </UPopover>
+          <UTooltip v-if="actions.includes('location')" :text="t('inbox.composer.location.title')">
+            <UButton type="button" size="sm" square :color="panel === 'location' ? 'primary' : 'neutral'" :variant="panel === 'location' ? 'soft' : 'ghost'" icon="i-lucide-map-pin" :aria-label="t('inbox.composer.location.title')" :aria-pressed="panel === 'location'" :disabled="!hydrated || sending" data-testid="inbox-location-toggle" @click="togglePanel('location')" />
+          </UTooltip>
+          <UTooltip v-if="actions.includes('interactive')" :text="t('inbox.composer.interactive.title')">
+            <UButton type="button" size="sm" square :color="panel === 'interactive' ? 'primary' : 'neutral'" :variant="panel === 'interactive' ? 'soft' : 'ghost'" icon="i-lucide-list-checks" :aria-label="t('inbox.composer.interactive.title')" :aria-pressed="panel === 'interactive'" :disabled="!hydrated || sending" data-testid="inbox-interactive-toggle" @click="togglePanel('interactive')" />
+          </UTooltip>
+          <UTooltip v-if="actions.includes('products')" :text="t('inbox.catalog.picker.title')">
+            <UButton type="button" size="sm" square :color="panel === 'products' ? 'primary' : 'neutral'" :variant="panel === 'products' ? 'soft' : 'ghost'" icon="i-lucide-shopping-bag" :aria-label="t('inbox.catalog.picker.title')" :aria-pressed="panel === 'products'" :disabled="!hydrated || sending" data-testid="inbox-products-toggle" @click="togglePanel('products')" />
+          </UTooltip>
+          <UPopover v-model:open="cannedOpen" :content="cannedContent">
+            <UTooltip :text="t('inbox.composer.cannedHint')">
+              <UButton type="button" size="sm" square :color="cannedOpen ? 'primary' : 'neutral'" :variant="cannedOpen ? 'soft' : 'ghost'" icon="i-lucide-message-square-text" :aria-label="t('inbox.composer.cannedButton')" :disabled="!hydrated || sending" data-testid="inbox-canned-button" />
+            </UTooltip>
+            <template #content>
+              <ul v-if="canned?.items.length" class="max-h-64 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto p-1 text-sm" role="list" :aria-label="t('inbox.composer.canned')" data-testid="inbox-canned-menu">
+                <li v-for="reply in canned.items" :key="reply.id">
+                  <button type="button" class="flex w-full min-h-11 items-baseline gap-2 rounded-control px-2 py-1.5 text-start hover:bg-elevated focus-visible:bg-elevated md:min-h-0" @click="pickCanned(reply.body)">
+                    <span class="shrink-0 font-medium">/{{ reply.shortcut.replace(/^\//, '') }}</span>
+                    <span class="min-w-0 truncate text-muted">{{ reply.body }}</span>
+                  </button>
+                </li>
+              </ul>
+              <p v-else class="w-72 max-w-[calc(100vw-2rem)] p-3 text-sm text-muted" data-testid="inbox-canned-empty">{{ t('inbox.composer.cannedEmpty') }}</p>
+            </template>
+          </UPopover>
+        </div>
+        <UTooltip v-if="mode === 'reply' && remaining" :text="remainingText">
+          <p class="ms-1 inline-flex items-center gap-1 rounded-inner px-2 py-1 text-xs font-medium tabular-nums" :class="remaining.warning ? 'bg-status-warning-soft text-status-warning-foreground ring-1 ring-(--status-warning-border)' : 'bg-elevated text-muted'" :aria-label="remainingText" data-testid="inbox-window-remaining">
+            <UIcon name="i-lucide-clock" class="size-3.5 shrink-0" aria-hidden="true" />
+            <span>{{ remainingShort }}</span>
+          </p>
+        </UTooltip>
+        <p v-else-if="mode === 'note'" class="min-w-0 px-1 text-xs text-muted">{{ t('inbox.composer.noteHint') }}</p>
+        <UTooltip :text="sendLabel" :disabled="isDesktop" class="ms-auto shrink-0">
+          <UButton type="submit" size="sm" icon="i-lucide-send" :disabled="!canSend" :loading="sending" :label="isDesktop ? sendLabel : undefined" :aria-label="sendLabel" data-testid="inbox-send" />
+        </UTooltip>
       </div>
-      <p v-else-if="mode === 'note'" class="min-w-0 text-xs text-muted">{{ t('inbox.composer.noteHint') }}</p>
-      <UTooltip :text="sendLabel" :disabled="isDesktop" class="ms-auto shrink-0">
-        <UButton type="submit" icon="i-lucide-send" :disabled="!canSend" :loading="sending" :label="isDesktop ? sendLabel : undefined" :aria-label="sendLabel" data-testid="inbox-send" />
-      </UTooltip>
     </div>
   </form>
 </template>

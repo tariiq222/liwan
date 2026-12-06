@@ -25,6 +25,7 @@ describe('the inbox sidebar menu', () => {
       ['inbox-campaigns', 'inbox.campaigns.manage', { path: '/inbox/campaigns' }, 'inbox-outreach'],
       ['inbox-audiences', 'inbox.campaigns.manage', { path: '/inbox/campaigns/audiences' }, 'inbox-outreach'],
       ['inbox-reports', 'inbox.reports.read', { path: '/inbox/reports' }, 'inbox-insight'],
+      ['inbox-channels', 'inbox.channels.manage', { path: '/settings/apps/inbox', query: { tab: 'channels' } }, 'inbox-settings'],
     ])
   })
 
@@ -46,6 +47,8 @@ describe('the inbox sidebar menu', () => {
     expect(activeRows(route('/inbox/campaigns/7'))).toEqual(['inbox-campaigns'])
     expect(activeRows(route('/inbox/campaigns/audiences/3'))).toEqual(['inbox-audiences'])
     expect(activeRows(route('/inbox/reports/templates'))).toEqual(['inbox-reports'])
+    expect(activeRows(route('/settings/apps/inbox', { tab: 'channels' }))).toEqual(['inbox-channels'])
+    expect(activeRows(route('/settings/apps/inbox/channels/1'))).toEqual(['inbox-channels'])
     expect(activeRows(route('/inbox/flows/5'))).toEqual([])
   })
 
