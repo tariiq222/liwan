@@ -277,11 +277,13 @@ class LiwanSalesBilling(models.AbstractModel):
         """422 ``invalid`` when the credit note ``note`` reverses a deposit invoice of a staff sale something counts on.
 
         - A live final invoice (draft or posted) deducts the deposit: no credit, in full or in part, whatever became
-          of the sale since. The final of a cancelled sale deducts as much as any other.
-        - No final deducts it and the sale stands: the whole deposit may be credited, which gives the money back and
-          leaves the sale to be invoiced whole. A part of it is refused: the sale would keep a down payment that no
-          longer matches what the ledger holds.
-        - No final deducts it and the sale is cancelled: nothing will deduct it, so any credit is allowed.
+          of the sale since. The final of a cancelled sale deducts as much as any other, and a final whose posted
+          credit notes gave its deduction back deducts nothing.
+        - Nothing is left of the deposit (posted credit notes already gave it all back): no further credit.
+        - No final deducts it and the sale stands: all that is left of the deposit may be credited, which gives the
+          money back and leaves the sale to be invoiced whole. A part of it is refused: the sale would keep a down
+          payment that no longer matches what the ledger holds.
+        - No final deducts it and the sale is cancelled: nothing will deduct it, so any part left may be credited.
         """
         if note.move_type != 'out_refund':
             return
@@ -296,7 +298,16 @@ class LiwanSalesBilling(models.AbstractModel):
                     f'{self._liwan_deducted_by(deposit, finals)}: reset that final invoice to draft and cancel it '
                     'before the deposit is credited.',
                 )
-            if orders.filtered(lambda order: order.state != 'cancel') and not self._liwan_credits_whole(note, deposit):
+            currency = deposit.currency_id
+            credited, left = self._liwan_deposit_credit(note, deposit)
+            if currency.compare_amounts(left, 0.0) <= 0:
+                refuse(
+                    'invalid',
+                    f'deposit invoice {_liwan_label(deposit)} is already credited in full: nothing is left of it to '
+                    'give back.',
+                )
+            whole = note.currency_id == currency and not currency.compare_amounts(credited, left)
+            if orders.filtered(lambda order: order.state != 'cancel') and not whole:
                 refuse(
                     'invalid',
                     f'this credit note gives back a part of deposit invoice {_liwan_label(deposit)}, which its sale '
@@ -305,12 +316,23 @@ class LiwanSalesBilling(models.AbstractModel):
                 )
 
     @api.model
-    def _liwan_credits_whole(self, note, deposit):
-        """Whether ``note`` gives back all of ``deposit``: its lines made of the deposit's order lines total what the
-        deposit invoice holds, in the same currency."""
+    def _liwan_deposit_credit(self, note, deposit):
+        """What ``note`` gives back of ``deposit`` and what the deposit still holds, both counted on the invoice lines
+        made of the deposit's own order lines, so the two are rounded alike.
+
+        What it holds is its own lines less those of the posted credit notes that already reversed it. A credit note of
+        a final invoice copies the deduction line too; it is no down payment note and gives nothing of the deposit back.
+        """
         lines = deposit.invoice_line_ids.sale_line_ids
-        credited = sum(line.price_total for line in note.invoice_line_ids if line.sale_line_ids & lines)
-        return note.currency_id == deposit.currency_id and not note.currency_id.compare_amounts(credited, deposit.amount_total)
+
+        def amount(move):
+            return sum(line.price_total for line in move.invoice_line_ids if line.sale_line_ids & lines)
+
+        earlier = lines.invoice_lines.move_id.filtered(
+            lambda move: move.move_type == 'out_refund' and move.state == 'posted' and move != note
+            and move._is_downpayment(),
+        )
+        return amount(note), amount(deposit) - sum(amount(move) for move in earlier)
 
     @api.model
     def _liwan_reversed_deposits(self, note):
@@ -369,12 +391,30 @@ class LiwanSalesBilling(models.AbstractModel):
 
     @api.model
     def _liwan_deducting_finals(self, deposit):
-        """The live final invoices (draft or posted) that deduct ``deposit``, oldest first, whatever the state of the
-        sale: cancelling the order does not take a deduction off its final invoice."""
+        """The live final invoices (draft or posted) that still deduct ``deposit``, oldest first, whatever the state of
+        the sale: cancelling the order does not take a deduction off its final invoice, a posted credit note of the
+        final does."""
         return self._liwan_deposit_sales(deposit).invoice_ids.filtered(
             lambda invoice: invoice.move_type == 'out_invoice' and invoice.state in LIVE_STATES
-            and not invoice._is_downpayment() and deposit in self._liwan_deducted_deposits(invoice),
+            and not invoice._is_downpayment()
+            and invoice.currency_id.compare_amounts(self._liwan_net_deduction(invoice, deposit), 0.0) > 0,
         ).sorted('id')
+
+    @api.model
+    def _liwan_net_deduction(self, final, deposit):
+        """What ``final`` still deducts of ``deposit``: its deduction lines made of the deposit's order lines, less
+        the same lines on the posted credit notes that reverse the final (a credit note copies them)."""
+        lines = deposit.invoice_line_ids.sale_line_ids.filtered('is_downpayment')
+
+        def deducted(move):
+            return sum(
+                abs(line.price_total) for line in move.invoice_line_ids if line.is_downpayment and line.sale_line_ids & lines
+            )
+
+        returned = final.env['account.move'].search([
+            ('move_type', '=', 'out_refund'), ('state', '=', 'posted'), ('reversed_entry_id', '=', final.id),
+        ])
+        return deducted(final) - sum(deducted(note) for note in returned)
 
     @api.model
     def _liwan_deducted_by(self, deposit, finals):

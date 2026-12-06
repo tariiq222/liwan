@@ -339,6 +339,34 @@ class TestDownPayments(SalesFinanceCase):
         self.assertFalse(self.env['account.move'].browse(final['id']).invoice_line_ids.filtered('is_downpayment'))
         self.post_invoice(final['id'])
 
+    def test_a_deposit_is_free_once_a_credit_note_reversed_the_final_that_deducted_it(self):
+        """A posted final that a posted full credit note reversed deducts nothing any more: the deposit may go back."""
+        _order, deposit, final = self.deposit_and_final()
+        self.refused_credit(deposit)
+        self.post_invoice(self.credit_note(final).id)
+        note = self.env['account.move'].search([('move_type', '=', 'out_refund'), ('reversed_entry_id', '=', deposit)])
+        note = note or self.credit_note(deposit)
+        self.post_invoice(note.id)
+        self.env.invalidate_all()
+        self.assertEqual(self.env['account.move'].browse(deposit).amount_residual, 0.0)
+        self.assertEqual(self.posted_refunds(self.env['account.move'].browse(deposit)).ids, note.ids)
+
+    def test_a_second_full_credit_of_a_deposit_is_refused(self):
+        """Nothing is left of a deposit a posted credit note gave back whole, whether the sale stands or not."""
+        for cancelled in (False, True):
+            with self.subTest(cancelled=cancelled):
+                order = self.confirmed(lines=[self.line(self.item, 2)])
+                deposit = self.pay(self.biller, order, {'method': 'amount', 'amount': 100.0})['invoicing']['invoices'][0]['id']
+                self.post_invoice(deposit)
+                if cancelled:
+                    self.env['sale.order'].browse(order.id).action_cancel()
+                first = self.credit_note(deposit)
+                self.post_invoice(first.id)
+                response = self.refused_credit(deposit)
+                self.assert_refusal_names(response, self.env['account.move'].browse(deposit))
+                self.env.invalidate_all()
+                self.assertEqual(self.posted_refunds(self.env['account.move'].browse(deposit)).ids, first.ids)
+
     def test_a_full_credit_is_allowed_again_once_the_final_that_deducted_the_deposit_is_cancelled(self):
         """A cancelled final deducts nothing: only a live one holds the deposit."""
         _order, deposit, final = self.deposit_and_final(posted=False)
