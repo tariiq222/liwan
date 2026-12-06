@@ -42,7 +42,7 @@ def find_invoice_write_source(find, capability):
         invoices = find()
     except (ApiError, MissingError) as unavailable:
         # Classify the refusal with the ordinary invoice read scope. Restore the write scope before any mutation.
-        with temporary_capability_scope(((('finance.invoices.read',), 'all', 'contextual_read'),)):
+        with temporary_capability_scope('finance.invoices.read', match='all'):
             try:
                 invoices = find()
             except (ApiError, MissingError):

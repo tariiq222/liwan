@@ -138,7 +138,15 @@ class TestBranchGateScope(TransactionCase):
 
         def update_context(**values):
             request.env = request.env(context={**request.env.context, **values})
+
+        def update_env(**kwargs):
+            unexpected = sorted(set(kwargs) - {'context'})
+            assert not unexpected, f'this double restores the context only, got {unexpected}'
+            if kwargs.get('context') is not None:
+                request.env = request.env(context=kwargs['context'])
+
         request.update_context = update_context
+        request.update_env = update_env
         return request
 
     def test_imperative_and_decorator_have_identical_scopes(self):
@@ -230,3 +238,59 @@ class TestBranchGateScope(TransactionCase):
             common._pin_current_company()
             self.assertFalse(req.env.context.get('liwan_capability_scope'))
             self.assertEqual(req.env.companies.ids, [self.company.id])
+
+    def test_temporary_scope_refuses_unknown_keys_matches_and_kinds(self):
+        req = self.request()
+        with mock.patch.object(common, 'request', req):
+            before = dict(req.env.context)
+            with self.assertRaises(ValueError):
+                with common.temporary_capability_scope('finance.invoice.read'):
+                    self.fail('an unknown capability key must refuse the block')
+            with self.assertRaises(ValueError):
+                with common.temporary_capability_scope('settings.company.read', match='either'):
+                    self.fail('a match is all or any')
+            with self.assertRaises(ValueError):
+                with common.temporary_capability_scope((('settings.company.read',), 'all', 'contextual_read')):
+                    self.fail('a caller declares keys and a match, never a scope kind')
+            self.assertEqual(req.env.context, before, 'a refused scope pins nothing')
+
+    def test_temporary_scope_replaces_the_pinned_gates_for_the_block(self):
+        user = new_test_user(self.env, login='temporary_scope_actor', groups='base.group_user',
+                             company_ids=[Command.set((self.company | self.branch).ids)])
+        for index, (company, key) in enumerate(((self.company, 'settings.company.read'),
+                                                (self.branch, 'access.roles.read'))):
+            permission = self.env['liwan.access.permission'].search([('key', '=', key)])
+            role = self.env['liwan.access.role'].create({
+                'key': f'temporary_scope_{index}', 'type': 'built_in', 'name_ar': key,
+                'permission_ids': [Command.set(permission.ids)],
+            })
+            self.env['liwan.access.assignment'].create({'user_id': user.id, 'company_id': company.id,
+                                                        'role_id': role.id})
+        req = self.request()
+        req.env = req.env(user=user)
+        with mock.patch.object(common, 'request', req):
+            require_capabilities('access.roles.read')
+            self.assertEqual(req.env['liwan.access.service']._liwan_scoped_company_ids(), [self.branch.id])
+            before = dict(req.env.context)
+            with common.temporary_capability_scope('settings.company.read'):
+                self.assertEqual(req.env.context['liwan_capability_scope'],
+                                 ((('settings.company.read',), 'all', 'contextual_read'),))
+                self.assertEqual(req.env['liwan.access.service']._liwan_scoped_company_ids(), [self.company.id],
+                                 'the block reads under the declared scope alone')
+            self.assertEqual(req.env.context, before, 'the operation gate pinned before the block is back')
+            self.assertEqual(req.env['liwan.access.service']._liwan_scoped_company_ids(), [self.branch.id])
+
+    def test_temporary_scope_restores_the_previous_context(self):
+        req = self.request()
+        with mock.patch.object(common, 'request', req):
+            before = dict(req.env.context)
+            with common.temporary_capability_scope('settings.company.read', match='all'):
+                self.assertEqual(req.env.context['liwan_capability_scope'],
+                                 ((('settings.company.read',), 'all', 'contextual_read'),))
+            self.assertEqual(req.env.context, before, 'the previous context comes back exactly')
+            self.assertEqual(req.env['liwan.access.service']._liwan_scoped_company_ids(), [self.company.id])
+            with self.assertRaises(RuntimeError):
+                with common.temporary_capability_scope('settings.company.read'):
+                    msg = 'inside the block'
+                    raise RuntimeError(msg)
+            self.assertEqual(req.env.context, before, 'an exception inside the block restores too')
