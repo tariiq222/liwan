@@ -146,8 +146,11 @@ class HelpdeskSettingsController(http.Controller):
         teams = request.env['helpdesk.ticket.team'].search([('company_id', '=', company.id)],
                                                            order='sequence, name, id')
         stages = request.env['helpdesk.ticket.stage'].search(shared, order='sequence, name, id')
+        default_team = settings_model()._liwan_for(company).default_team_id
         return {
             'teams': named(teams),
+            # The team a new ticket lands on when none is chosen; the form starts on it. Null when it is not offered.
+            'default_team_id': default_team.id if default_team in teams else None,
             'stages': [
                 {'id': stage.id, 'name': stage.name, 'closed': bool(stage.closed)} for stage in stages
             ],

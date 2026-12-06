@@ -20,7 +20,7 @@ function render(name: string, props: Record<string, unknown>, { read = true, wri
   const access = () => ({ read: Vue.ref(read), write: Vue.ref(write) })
   let refs = 0
   const ref = ((value: unknown) => Vue.ref(refs++ === 0 && open ? true : value)) as typeof Vue.ref
-  const globals = { useToast: () => ({ add: vi.fn() }), useRoute: () => ({ path: '/helpdesk/4' }), navigateTo: vi.fn(), ref }
+  const globals = { useToast: () => ({ add: vi.fn() }), useRoute: () => ({ path: '/helpdesk/4', fullPath: '/helpdesk/4?returnTo=%2Fhelpdesk%3Fstate%3Dclosed' }), navigateTo: vi.fn(), ref }
   // The tasks card is the layer's follow-up tasks card, compiled for real: its first `ref` is the `adding` flag.
   const followUpTasks = loadShared('FollowUpTasks', { globals: { ref }, modules: { '../../../composables/calendarDate': calendarDate } })
   return renderShared(file(name), props, {}, {
@@ -115,7 +115,8 @@ describe('HelpdeskTicketDocuments', () => {
   it('lists the documents linking to the library and opens the create page on this ticket', async () => {
     const html = await render('HelpdeskTicketDocuments', { ticketId: 4 }, { items: [document] })
     expect(html).toContain('/documents/5')
-    expect(html).toContain('&quot;returnTo&quot;:&quot;/helpdesk/4&quot;')
+    // The ticket travels with its own way back, so the filtered queue survives the trip through the library.
+    expect(html.match(/&quot;returnTo&quot;:&quot;\/helpdesk\/4\?returnTo=%2Fhelpdesk%3Fstate%3Dclosed&quot;/g)).toHaveLength(2)
     expect(html).toContain('عقد الصيانة')
     expect(html).toContain('helpdeskLinks.documents.files')
     expect(html).toContain('/documents/new')

@@ -11,8 +11,9 @@ import {
 import { helpdeskKeys } from './helpdeskKeys'
 
 // The follow-up tasks, the quotations and the documents of one ticket, served by the desk's bridges to those
-// applications. A section is read and written only while the tenant has the other application and the user holds both
-// applications' capabilities; the server checks the same pairs, so a refusal (403) hides the section.
+// applications. A section is shown and written only while the user holds both applications' capabilities, since its
+// rows link into the other application. The server asks for the same pairs, except that it lists a ticket's quotations
+// to either reader (`match='any'`) and reads documents by the library's own right; a refusal (403) hides the section.
 
 /** Rows per section; the bridges page the same way as the applications' own lists. */
 export const TICKET_BRIDGE_LIMIT = 50

@@ -16,8 +16,8 @@ const refused = computed(() => (list.error.value as { status?: number } | null)?
 const visible = computed(() => access.read.value && !refused.value)
 const documents = computed(() => list.data.value?.items ?? [])
 const total = computed(() => list.data.value?.total ?? 0)
-const createTo = computed(() => ({ path: '/documents/new', query: { context_kind: TICKET_DOCUMENT_CONTEXT, context_id: String(props.ticketId), ...returnToQuery(route.path) } }))
-const documentTo = (id: number) => ({ path: `/documents/${id}`, query: returnToQuery(route.path) })
+const createTo = computed(() => ({ path: '/documents/new', query: { context_kind: TICKET_DOCUMENT_CONTEXT, context_id: String(props.ticketId), ...returnToQuery(route.fullPath) } }))
+const documentTo = (id: number) => ({ path: `/documents/${id}`, query: returnToQuery(route.fullPath) })
 </script>
 
 <template>

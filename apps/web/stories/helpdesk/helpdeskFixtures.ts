@@ -61,6 +61,7 @@ export const typeRefs = typeRows.filter(type => type.active).map(type => ({ id: 
 /** The reference lists the ticket form and the list filters read. */
 export const reference: HelpdeskReference = {
   teams: teamRefs,
+  default_team_id: teamRefs[0]?.id ?? null,
   stages: stageRefs,
   categories: categoryRefs,
   types: typeRefs,
