@@ -9,7 +9,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, LockError, ValidationError
 from odoo.fields import Command
 from odoo.modules import module
-from odoo.tools import email_normalize
+from odoo.tools import SQL, email_normalize
 
 from .access_permission import IDENTIFIER
 from .account_token import RESET_LINKS_PER_HOUR
@@ -254,6 +254,9 @@ class LiwanAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_branch_cache(self):
+        projection = self._liwan_branch_policy_projection()
+        if projection is not None:
+            return projection.memo
         # Cursor callbacks are cleared on commit and savepoint rollback (BaseCursor.clear).
         # Never share authorization results between transactions or registry workers.
         return self.env.cr.precommit.data.setdefault('liwan_core.branch_access_cache', {})
@@ -297,22 +300,27 @@ class LiwanAccessService(models.AbstractModel):
         if user.has_group('liwan_core.group_vendor_support'):
             # Vendor support is closed by default: only what applications grant the role, never the catalog.
             return self._liwan_builtin_role_grants().get(SUPPORT_ROLE, set()) & catalog
-        self.env.cr.execute(
-            '''
-                SELECT DISTINCT permission.key
-                  FROM liwan_access_assignment assignment
-                  JOIN liwan_access_role_permission_rel rel ON rel.role_id = assignment.role_id
-                  JOIN liwan_access_permission permission ON permission.id = rel.permission_id
-                 WHERE assignment.user_id = %s AND assignment.company_id = %s
-            ''',
-            [user.id, company.id],
-        )
-        keys = {row[0] for row in self.env.cr.fetchall()}
+        keys = {key for _, key in self._liwan_assignment_grants(user, company)}
         managed, main_company_id = self._liwan_identity_management_state(user)
         if not managed and main_company_id == company.id:
             keys |= self._liwan_legacy_capability_keys(user)
         keys |= self._liwan_inherited_capability_keys(user, company)
         return keys
+
+    @api.model
+    def _liwan_assignment_grants(self, user, company, *, eligibility=None):
+        """Return role/permission pairs for explicit or eligible inherited assignments."""
+        self.env['liwan.access.assignment'].flush_model(['user_id', 'company_id', 'role_id'])
+        self.env['liwan.access.role'].flush_model(['key', 'permission_ids'])
+        self.env.cr.execute(SQL('''
+            SELECT role.key, permission.key
+              FROM liwan_access_assignment assignment
+              JOIN liwan_access_role role ON role.id = assignment.role_id
+              JOIN liwan_access_role_permission_rel rel ON rel.role_id = role.id
+              JOIN liwan_access_permission permission ON permission.id = rel.permission_id
+             WHERE assignment.user_id = %s AND assignment.company_id = %s %s
+        ''', user.id, company.id, SQL('AND %s', eligibility) if eligibility is not None else SQL()))
+        return self.env.cr.fetchall()
 
     @api.model
     def _liwan_has_capability(self, user, key, record=None, company=None):
@@ -503,15 +511,25 @@ class LiwanAccessService(models.AbstractModel):
         """
         if self.env.is_superuser() or user != self.env.user or self._liwan_policy_values(company)[0] == 'allowed':
             return
-        grants = self._liwan_builtin_role_grants()
-        elevated = set(keys_after) - set(keys_before) - grants['liwan_core.role_system_admin'] \
-            - grants['liwan_core.role_employee']
+        elevated = set(keys_after) - set(keys_before) - self._liwan_self_grant_baseline()
         if elevated:
-            msg = 'self_grant_restricted'
-            raise LiwanAccessRule(
-                msg, status=403, field='assignments',
-                details={'roles': sorted(set(roles)), 'permissions': sorted(elevated)},
-            )
+            self._liwan_raise_self_grant(elevated, roles)
+
+    @api.model
+    def _liwan_self_grant_baseline(self):
+        grants = self._liwan_builtin_role_grants()
+        return grants['liwan_core.role_system_admin'] | grants['liwan_core.role_employee']
+
+    @api.model
+    def _liwan_raise_self_grant(self, elevated, roles, *, branch=None):
+        code = 'self_grant_restricted'
+        message = None
+        details = {'roles': sorted(set(roles)), 'permissions': sorted(elevated)}
+        if branch:
+            name = branch.name
+            message = f'{ARABIC_MESSAGES[code]} ({name})'
+            details['branch'] = {'id': branch.id, 'name': name}
+        raise LiwanAccessRule(code, message, status=403, field='assignments', details=details)
 
     @api.model
     def _liwan_user_version(self, user):

@@ -63,7 +63,7 @@ describe('adding a member to a branch', () => {
   })
 
   it('shows the self-grant policy text when the caller adds their own account with roles beyond it', async () => {
-    const t = (key: string) => key === 'access.errors.self_grant_restricted' ? 'policy text' : key
+    const t = (key: string) => key === 'access.errors.self_grant_restricted_no_branch' ? 'policy text' : key
     const refused = new RealApiError(403, 'self_grant_restricted', 'raw', 'assignments', { roles: ['payroll'], permissions: ['payroll.manage'] })
     const { state } = setupSfc(resolve(import.meta.dirname, '../users/MemberAddForm.vue'), { companyId: 7, roles: [] }, {
       ApiError: RealApiError, RoleCheckboxes: {}, membershipErrorMessage, useAddMembership: () => mutation(async () => { throw refused }),

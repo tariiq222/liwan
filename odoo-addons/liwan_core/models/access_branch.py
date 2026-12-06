@@ -1,7 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+
 from odoo import api, fields, models
-from odoo.exceptions import AccessError, ValidationError
+from odoo.exceptions import AccessError, ConcurrencyError, LockError, ValidationError
 from odoo.fields import Command
+from odoo.tools import SQL
 
 from .access_service import LiwanAccessRule
 from .protected_write import marked
@@ -19,6 +23,16 @@ BRANCH_PRESET_MODES = {
     'group_of_companies': 'isolated',
 }
 UNPRESET_ROLE_KEYS = ('employee',)
+
+
+@dataclass(frozen=True)
+class _BranchPolicyProjection:
+    actor_id: int
+    company_id: int
+    mode: str
+    rules: dict
+    strict_scopes: frozenset[str]
+    memo: dict = field(default_factory=dict)
 
 
 def _require_branch_policy_marker(env):
@@ -140,37 +154,75 @@ class LiwanBranchAccessService(models.AbstractModel):
         ).sorted('id')
 
     @api.model
+    def _liwan_branch_policy_projection(self, user=None):
+        frame = getattr(self.env.cr, '_liwan_branch_policy_projection', None)
+        if (frame is not None and not self.env.su and frame.actor_id == self.env.uid
+                and (user is None or user.id == frame.actor_id) and frame.company_id == self.env.company.id):
+            return frame
+        return None
+
+    @contextmanager
+    def _liwan_project_branch_policy(self, mode, changes, strict_scopes):
+        # Server-only frame; never lend proposed grants to a live capability or scope memo.
+        cr = self.env.cr
+        previous = getattr(cr, '_liwan_branch_policy_projection', None)
+        cr._liwan_branch_policy_projection = _BranchPolicyProjection(
+            self.env.uid, self.env.company.id, mode, {item['id']: item for item in changes}, frozenset(strict_scopes),
+        )
+        try:
+            yield
+        finally:
+            if previous is None:
+                del cr._liwan_branch_policy_projection
+            else:
+                cr._liwan_branch_policy_projection = previous
+
+    @api.model
     def _liwan_branch_company_allowed(self, user, company):
         root = self.env.company
         if company.id not in self._liwan_membership_company_ids(user):
             return False
-        return company == root or (
-            root.liwan_branch_access_mode != 'isolated'
-            and company in self._liwan_descendant_memberships(user)
-        )
+        if company == root:
+            return True
+        frame = self._liwan_branch_policy_projection(user)
+        mode = frame.mode if frame is not None else root.liwan_branch_access_mode
+        return mode != 'isolated' and company in self._liwan_descendant_memberships(user)
 
     @api.model
     def _liwan_inherited_capability_keys(self, user, company):
+        return {key for _, key in self._liwan_inherited_grants(user, company)}
+
+    @api.model
+    def _liwan_inherited_grants(self, user, company):
         root = self.env.company
-        if company == root or root.liwan_branch_access_mode != 'inherited' or not self._liwan_branch_company_allowed(user, company):
-            return set()
-        # Owned policy/assignment tables only. No global-group cache participates in authorization.
-        self.env['liwan.access.branch.rule'].flush_model(['company_id', 'branch_id', 'inherit', 'role_ids'])
-        self.env['liwan.access.assignment'].flush_model(['user_id', 'company_id', 'role_id'])
-        self.env['liwan.access.role'].flush_model(['active', 'assignable', 'type', 'company_id', 'permission_ids'])
-        self.env.cr.execute('''
-            SELECT DISTINCT permission.key
-              FROM liwan_access_branch_rule rule
-              JOIN liwan_access_branch_role_rel selected ON selected.rule_id = rule.id
-              JOIN liwan_access_role role ON role.id = selected.role_id
-              JOIN liwan_access_assignment assignment ON assignment.role_id = role.id
-              JOIN liwan_access_role_permission_rel grant_rel ON grant_rel.role_id = role.id
-              JOIN liwan_access_permission permission ON permission.id = grant_rel.permission_id
-             WHERE rule.company_id = %s AND rule.branch_id = %s AND rule.inherit
-               AND role.active AND role.assignable AND role.type = 'built_in' AND role.company_id IS NULL
-               AND assignment.user_id = %s AND assignment.company_id = %s
-        ''', [root.id, company.id, user.id, root.id])
-        return self._liwan_branch_strict_narrow({key for key, in self.env.cr.fetchall()})
+        if company == root:
+            return []
+        frame = self._liwan_branch_policy_projection(user)
+        mode = frame.mode if frame is not None else root.liwan_branch_access_mode
+        if mode != 'inherited' or not self._liwan_branch_company_allowed(user, company):
+            return []
+        change = frame.rules.get(company.id) if frame is not None else None
+        if change is not None:
+            if not change['inherit'] or not change['role_ids']:
+                return []
+            selection = SQL('role.id = ANY(%s)', change['role_ids'])
+        else:
+            # An omitted row keeps its stored selection and opt-out.
+            self.env['liwan.access.branch.rule'].flush_model(['company_id', 'branch_id', 'inherit', 'role_ids'])
+            selection = SQL('''
+                role.id IN (
+                    SELECT selected.role_id
+                      FROM liwan_access_branch_rule rule
+                      JOIN liwan_access_branch_role_rel selected ON selected.rule_id = rule.id
+                     WHERE rule.company_id = %s AND rule.branch_id = %s AND rule.inherit
+                )
+            ''', root.id, company.id)
+        self.env['liwan.access.role'].flush_model(['active', 'assignable', 'type', 'company_id'])
+        grants = self._liwan_assignment_grants(user, root, eligibility=SQL('''
+            role.active AND role.assignable AND role.type = 'built_in' AND role.company_id IS NULL AND %s
+        ''', selection))
+        enabled = frame.strict_scopes if frame is not None else self._liwan_branch_strict_enabled()
+        return self._liwan_branch_strict_narrow(grants, enabled)
 
     @api.model
     def _liwan_branch_strict_definitions(self):
@@ -184,12 +236,11 @@ class LiwanBranchAccessService(models.AbstractModel):
         return {scope for scope, in self.env.cr.fetchall()}
 
     @api.model
-    def _liwan_branch_strict_narrow(self, keys):
-        """Drop the capabilities a stricter scope keeps out of inheritance; it only ever narrows."""
-        enabled = self._liwan_branch_strict_enabled()
+    def _liwan_branch_strict_narrow(self, grants, enabled):
+        """Drop the inherited grants a stricter scope keeps out; it only ever narrows."""
         blocked = tuple(prefixes for scope, prefixes in self._liwan_branch_strict_definitions().items() if scope in enabled)
-        return {key for key in keys
-                if not any(key.startswith(covered) and not key.startswith(left) for covered, left in blocked)}
+        return [(role, key) for role, key in grants
+                if not any(key.startswith(covered) and not key.startswith(left) for covered, left in blocked)]
 
     @api.model
     def _liwan_branch_strict_state(self, scope):
@@ -206,8 +257,13 @@ class LiwanBranchAccessService(models.AbstractModel):
             msg = 'invalid'
             raise LiwanAccessRule(msg, field='enabled')
         root = self.env.company
-        self._liwan_lock_company(root)
+        self._liwan_lock_branch_policy()
         before = sorted(self._liwan_branch_strict_enabled())
+        if not enabled and scope in before:
+            self._liwan_assert_branch_policy_self_grant(
+                self._liwan_descendant_memberships(), mode=root.liwan_branch_access_mode,
+                strict_scopes=set(before) - {scope},
+            )
         Strict = self.env['liwan.access.branch.strict']
         with marked(self.env, {BRANCH_POLICY_MARKER: {root.id}}):
             row = Strict.search([('company_id', '=', root.id), ('scope', '=', scope)])
@@ -222,6 +278,44 @@ class LiwanBranchAccessService(models.AbstractModel):
                 'branch.policy_changed', root, before={'strict_scopes': before}, after={'strict_scopes': after},
                 actor=self.env.user)
         return self._liwan_branch_strict_state(scope)
+
+    @api.model
+    def _liwan_assert_branch_policy_self_grant(self, branches, *, mode, strict_scopes, changes=()):
+        """Compare the actor's effective keys in each descendant under the whole proposal."""
+        if self.env.su or not branches:
+            return
+        company = self.env.company
+        tenant_root = self._liwan_policy_company(company)
+        if tenant_root != company:
+            # The branch policy lock does not serialize writes to a distinct tenant root.
+            # Take the row lock before using its policy; a stale snapshot must be retried.
+            try:
+                tenant_root.lock_for_update(allow_referencing=True)
+            except LockError as error:
+                msg = 'concurrent self-grant policy change; retry transaction'
+                raise ConcurrencyError(msg) from error
+            tenant_root.invalidate_recordset(['liwan_self_grant_policy', 'liwan_access_policy_version'])
+        if self._liwan_policy_values(company)[0] == 'allowed':
+            return
+
+        actor = self.env.user
+        baseline = self._liwan_self_grant_baseline()
+
+        def effective_keys(branch):
+            # Keys can exist in dormant assignments even when the policy denies the branch.
+            if not self._liwan_branch_company_allowed(actor, branch):
+                return set()
+            return self._liwan_capability_keys(actor, company=branch)
+
+        before = {branch.id: effective_keys(branch) for branch in branches}
+        with self._liwan_project_branch_policy(mode, changes, strict_scopes):
+            for branch in branches:
+                gained = effective_keys(branch) - before[branch.id]
+                elevated = gained - baseline
+                if elevated:
+                    grants = self._liwan_assignment_grants(actor, branch) + self._liwan_inherited_grants(actor, branch)
+                    roles = {role for role, key in grants if key in elevated}
+                    self._liwan_raise_self_grant(elevated, roles, branch=branch)
 
     @api.model
     def _liwan_capability_company_ids(self, keys, match='all'):
@@ -416,6 +510,7 @@ class LiwanBranchAccessService(models.AbstractModel):
         if not isinstance(preset, str) or preset not in BRANCH_PRESET_MODES:
             msg = 'invalid'
             raise LiwanAccessRule(msg, field='preset')
+        self._liwan_check_branch_version(expected)
         branches = self._liwan_descendant_memberships()
         if preset == 'single_company' and branches:
             msg = 'invalid'
@@ -423,12 +518,17 @@ class LiwanBranchAccessService(models.AbstractModel):
         central = preset == 'central_branches'
         role_ids = self._liwan_preset_role_ids() if central else []
         changes = [{'id': branch.id, 'inherit': central, 'role_ids': role_ids} for branch in branches]
-        return self._liwan_update_branch_policy(expected, BRANCH_PRESET_MODES[preset], changes)
+        return self._liwan_write_branch_policy(BRANCH_PRESET_MODES[preset], changes, branches)
+
+    @api.model
+    def _liwan_lock_branch_policy(self):
+        self._liwan_lock_company(self.env.company)
+        self.env.invalidate_all()
+        self._liwan_clear_branch_cache()
 
     @api.model
     def _liwan_check_branch_version(self, expected, user=None):
-        self._liwan_lock_company(self.env.company)
-        self.env.invalidate_all()
+        self._liwan_lock_branch_policy()
         self._liwan_require_branch_admin()
         current = self._liwan_user_branch_version(user) if user else self._liwan_branch_policy_version()
         if not isinstance(expected, str) or expected != current:
@@ -468,11 +568,18 @@ class LiwanBranchAccessService(models.AbstractModel):
     def _liwan_update_branch_policy(self, expected, mode, changes):
         self._liwan_require_branch_admin()
         self._liwan_check_branch_version(expected)
+        return self._liwan_write_branch_policy(mode, changes, self._liwan_descendant_memberships())
+
+    @api.model
+    def _liwan_write_branch_policy(self, mode, changes, branches):
+        """Validate, project and write under the checked policy lock."""
         if mode not in BRANCH_MODES:
             msg = 'invalid'
             raise LiwanAccessRule(msg, field='mode')
-        changes = self._liwan_parse_branch_changes(changes, self._liwan_descendant_memberships(), inheritance=True)
+        changes = self._liwan_parse_branch_changes(changes, branches, inheritance=True)
         before = self._liwan_branch_policy()
+        self._liwan_assert_branch_policy_self_grant(branches, mode=mode, changes=changes,
+                                                  strict_scopes=before['strict_scopes'])
         root = self.env.company
         Rule = self.env['liwan.access.branch.rule']
         with marked(self.env, {BRANCH_POLICY_MARKER: {root.id}}):

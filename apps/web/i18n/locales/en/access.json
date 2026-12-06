@@ -466,7 +466,8 @@
       "invitation_pending": "This account has not accepted its invitation yet. Resend the invitation instead.",
       "user_inactive": "This account is disabled. Reactivate it first.",
       "invalid_token": "The link is invalid or has expired.",
-      "self_grant_restricted": "Company policy stops you from granting yourself permissions beyond the system administrator set. Ask another administrator to grant them."
+      "self_grant_restricted": "Company policy does not allow you to grant yourself this access in branch {branch}. Ask another administrator to grant it.",
+      "self_grant_restricted_no_branch": "Company policy does not allow you to grant yourself this access. Ask another administrator to grant it."
     },
     "selfGrant": {
       "title": "Granting access to yourself",

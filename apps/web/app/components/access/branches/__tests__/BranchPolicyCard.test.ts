@@ -79,6 +79,7 @@ function mountPolicyCard(policyValue: ReturnType<typeof makePolicy>) {
     modules: {
       '@/components/access/branches/BranchRoleAssignments.vue': { __esModule: true, default: branchRoleAssignments },
       '@/composables/settings/useSettingsForm': { useSettingsForm },
+      '@/utils/accessErrors': { accessSaveError: (error: unknown) => error },
       '@/composables/useBranchAccess': { useUpdateBranchPolicy: () => ({ mutateAsync, isPending: Vue.ref(false) }) },
     },
   })

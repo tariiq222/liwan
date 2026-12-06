@@ -85,6 +85,139 @@ class TestBranchAccessApi(LiwanApiCase):
 
 
 @tagged('post_install', '-at_install', 'liwan')
+class TestBranchPolicySelfGrantApi(LiwanApiCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.parent = cls.env.company
+        cls.branches = cls.env['res.company'].create([
+            {'name': 'Self grant branch A', 'parent_id': cls.parent.id},
+            {'name': 'Self grant branch B', 'parent_id': cls.parent.id},
+        ])
+        cls.actor = new_test_user(
+            cls.env, login='branch_self_grant_api', password='branch_self_grant_pw', groups='base.group_user',
+            company_id=cls.parent.id, company_ids=[Command.set((cls.parent | cls.branches).ids)])
+        group = cls.env['res.groups'].create({'name': 'API branch sensitive probe'})
+        cls.env['ir.model.data'].create({'module': 'liwan_core', 'name': f'api_branch_probe_{group.id}',
+                                         'model': 'res.groups', 'res_id': group.id})
+        permission = cls.env['liwan.access.permission'].create({
+            'key': 'probe.branch.read', 'name_ar': 'probe', 'domain': 'probe', 'resource': 'branch',
+            'action': 'read', 'description_ar': 'probe', 'group_xmlid': f'liwan_core.api_branch_probe_{group.id}',
+        })
+        cls.role = cls.env['liwan.access.role'].create({
+            'key': 'api_branch_probe', 'type': 'built_in', 'name_ar': 'probe',
+            'permission_ids': [Command.set(permission.ids)],
+        })
+        for role in (cls.role, cls.env.ref('liwan_core.role_system_admin')):
+            cls.env['liwan.access.assignment'].create({
+                'user_id': cls.actor.id, 'company_id': cls.parent.id, 'role_id': role.id})
+
+    def setUp(self):
+        super().setUp()
+        self.authenticate('branch_self_grant_api', 'branch_self_grant_pw')
+
+    def policy(self):
+        response = self.api('GET', '/api/v1/admin/access/branches')
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def refuse(self, path, payload, before, *, branch):
+        response = self.api('PATCH', path, json=payload)
+        self.assertEqual(response.status_code, 403, response.text)
+        body = response.json()
+        self.assertEqual((body['code'], body['field']), ('self_grant_restricted', 'assignments'))
+        self.assertEqual(body['details'], {
+            'roles': [self.role.key],
+            'permissions': ['probe.branch.read'],
+            'branch': {'id': branch.id, 'name': branch.name},
+        })
+        self.assertEqual(self.policy(), before)
+
+    def isolated(self, dormant=False):
+        if dormant:
+            self.env['liwan.access.assignment'].create({
+                'user_id': self.actor.id, 'company_id': self.branches[0].id, 'role_id': self.role.id})
+        setup = self.env['liwan.access.service']
+        setup._liwan_update_branch_policy(setup._liwan_branch_policy()['version'], 'isolated', [])
+        return self.policy()
+
+    def test_direct_inheritance_refuses_new_effective_capability(self):
+        before = self.policy()
+        self.refuse('/api/v1/admin/access/branches', {
+            'expected_version': before['version'], 'mode': 'inherited',
+            'branches': [{'id': self.branches[0].id, 'inherit': True, 'role_ids': [self.role.id]}],
+        }, before, branch=self.branches[0])
+
+    def test_central_preset_refuses_new_effective_capability(self):
+        before = self.policy()
+        self.refuse('/api/v1/admin/access/branches/preset', {
+            'expected_version': before['version'], 'preset': 'central_branches'}, before, branch=self.branches[0])
+
+    def test_direct_reopening_refuses_dormant_assignment(self):
+        before = self.isolated(dormant=True)
+        self.refuse('/api/v1/admin/access/branches', {
+            'expected_version': before['version'], 'mode': 'delegated', 'branches': []}, before, branch=self.branches[0])
+
+    def test_preset_reopening_refuses_dormant_assignment(self):
+        before = self.isolated(dormant=True)
+        self.refuse('/api/v1/admin/access/branches/preset', {
+            'expected_version': before['version'], 'preset': 'independent_branches'}, before, branch=self.branches[0])
+
+    def test_direct_reopening_without_dormant_assignment_succeeds(self):
+        before = self.isolated()
+        response = self.api('PATCH', '/api/v1/admin/access/branches', json={
+            'expected_version': before['version'], 'mode': 'delegated', 'branches': []})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_preset_reopening_without_dormant_assignment_succeeds(self):
+        before = self.isolated()
+        response = self.api('PATCH', '/api/v1/admin/access/branches/preset', json={
+            'expected_version': before['version'], 'preset': 'independent_branches'})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_preset_refusal_is_atomic_across_branches(self):
+        self.env['liwan.access.assignment'].create({
+            'user_id': self.actor.id, 'company_id': self.branches[0].id, 'role_id': self.role.id})
+        before = self.policy()
+        self.refuse('/api/v1/admin/access/branches/preset', {
+            'expected_version': before['version'], 'preset': 'central_branches'}, before, branch=self.branches[1])
+
+    def test_root_membership_grants_another_user_sensitive_role(self):
+        member = new_test_user(
+            self.env, login='branch_membership_other@example.test', groups='base.group_user',
+            company_id=self.parent.id, company_ids=[Command.set(self.parent.ids)])
+        self.env['liwan.access.assignment'].create({
+            'user_id': member.id, 'company_id': self.parent.id,
+            'role_id': self.env.ref('liwan_core.role_employee').id})
+        response = self.api('POST', '/api/v1/admin/memberships', json={
+            'login': member.login, 'company_id': self.branches[0].id,
+            'assignments': [{'role_id': self.role.id,
+                             'scope': {'kind': 'company', 'id': self.branches[0].id}}],
+        })
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual([item['role']['key'] for item in response.json()['assignments']], [self.role.key])
+
+    def test_unheld_role_and_allowed_policy_permit_inheritance(self):
+        assignment = self.env['liwan.access.assignment'].search([
+            ('user_id', '=', self.actor.id), ('company_id', '=', self.parent.id), ('role_id', '=', self.role.id)])
+        assignment.unlink()
+        before = self.policy()
+        payload = {'expected_version': before['version'], 'mode': 'inherited',
+                   'branches': [{'id': self.branches[0].id, 'inherit': True, 'role_ids': [self.role.id]}]}
+        response = self.api('PATCH', '/api/v1/admin/access/branches', json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.env['liwan.access.assignment'].create({
+            'user_id': self.actor.id, 'company_id': self.parent.id, 'role_id': self.role.id})
+        setup = self.env['liwan.access.service']
+        setup._liwan_set_self_grant_policy(setup._liwan_access_policy_version(), 'allowed')
+        before = self.policy()
+        response = self.api('PATCH', '/api/v1/admin/access/branches', json={
+            'expected_version': before['version'], 'mode': 'inherited',
+            'branches': [{'id': self.branches[1].id, 'inherit': True, 'role_ids': [self.role.id]}]})
+        self.assertEqual(response.status_code, 200, response.text)
+
+
+@tagged('post_install', '-at_install', 'liwan')
 class TestBranchGateScope(TransactionCase):
     @classmethod
     def setUpClass(cls):

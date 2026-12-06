@@ -1,7 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from unittest import mock
+
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.fields import Command
 from odoo.tests import TransactionCase, new_test_user, tagged
+
+from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')
@@ -54,6 +58,153 @@ class TestBranchAccess(TransactionCase):
             'user_id': self.user.id, 'role_id': role.id, 'company_id': (company or self.branch).id,
         })
 
+    def policy_snapshot(self):
+        rules = self.env['liwan.access.branch.rule'].search([('company_id', '=', self.parent.id)])
+        return (self.parent.liwan_branch_access_mode, self.parent.liwan_access_policy_version,
+                sorted((rule.id, rule.branch_id.id, rule.inherit, tuple(sorted(rule.role_ids.ids))) for rule in rules),
+                self.env['liwan.access.audit'].search_count([]))
+
+    def assert_policy_refused(self, operation):
+        before = self.policy_snapshot()
+        with self.assertRaises(LiwanAccessRule) as caught:
+            operation()
+        self.assertEqual(caught.exception.code, 'self_grant_restricted')
+        self.assertEqual(caught.exception.details['branch'], {'id': self.branch.id, 'name': self.branch.name})
+        self.assertEqual(before, self.policy_snapshot())
+        return caught.exception
+
+    def test_inheritance_policy_refuses_new_self_grant_without_writes(self):
+        self.grant(self.env.ref('liwan_core.role_system_admin'), self.parent)
+        policy = self.service._liwan_branch_policy()
+        self.assertFalse(self.service._liwan_has_capability(self.user, 'probe.items.manage', company=self.branch))
+        error = self.assert_policy_refused(lambda: self.service._liwan_update_branch_policy(policy['version'], 'inherited', [
+            {'id': self.branch.id, 'inherit': True, 'role_ids': [self.writer.id]},
+        ]))
+        self.assertEqual(error.details['roles'], [self.writer.key])
+        self.assertEqual(error.details['permissions'], ['probe.items.manage', 'probe.items.read'])
+
+    def test_inheritance_mode_refuses_omitted_stored_rule_without_writes(self):
+        self.grant(self.env.ref('liwan_core.role_system_admin'), self.parent)
+        setup = self.env['liwan.access.service']
+        setup._liwan_update_branch_policy(setup._liwan_branch_policy()['version'], 'delegated', [
+            {'id': self.branch.id, 'inherit': True, 'role_ids': [self.writer.id]},
+        ])
+        policy = self.service._liwan_branch_policy()
+        self.assert_policy_refused(lambda: self.service._liwan_update_branch_policy(policy['version'], 'inherited', []))
+
+    def test_reopening_isolated_branch_refuses_dormant_self_grant(self):
+        self.grant(self.env.ref('liwan_core.role_system_admin'), self.parent)
+        self.grant(self.writer)
+        setup = self.env['liwan.access.service']
+        setup._liwan_update_branch_policy(setup._liwan_branch_policy()['version'], 'isolated', [])
+        policy = self.service._liwan_branch_policy()
+        self.assertFalse(self.service._liwan_has_capability(self.user, 'probe.items.manage', company=self.branch))
+        self.assert_policy_refused(lambda: self.service._liwan_update_branch_policy(policy['version'], 'delegated', []))
+
+    def test_reopening_isolated_branch_without_dormant_grant_is_allowed(self):
+        self.grant(self.env.ref('liwan_core.role_system_admin'), self.parent)
+        setup = self.env['liwan.access.service']
+        setup._liwan_update_branch_policy(setup._liwan_branch_policy()['version'], 'isolated', [])
+        policy = self.service._liwan_branch_policy()
+        self.assertEqual(self.service._liwan_update_branch_policy(policy['version'], 'delegated', [])['mode'], 'delegated')
+
+    def test_central_preset_refuses_new_self_grant_without_writes(self):
+        self.grant(self.env.ref('liwan_core.role_system_admin'), self.parent)
+        policy = self.service._liwan_branch_policy()
+        error = self.assert_policy_refused(lambda: self.service._liwan_apply_branch_preset(policy['version'], 'central_branches'))
+        self.assertEqual(error.details['roles'], [self.writer.key])
+        self.assertEqual(error.details['permissions'], ['probe.items.manage', 'probe.items.read'])
+
+    def test_central_preset_refuses_all_branches_when_one_self_grants(self):
+        self.grant(self.env.ref('liwan_core.role_system_admin'), self.parent)
+        branches = self.env['res.company'].create([
+            {'name': 'Preset branch two', 'parent_id': self.parent.id},
+            {'name': 'Preset branch three', 'parent_id': self.parent.id},
+        ])
+        self.user.write({'company_ids': [Command.link(branch.id) for branch in branches]})
+        self.grant(self.writer, branches[0])
+        self.grant(self.writer, branches[1])
+        policy = self.service._liwan_branch_policy()
+        self.assert_policy_refused(lambda: self.service._liwan_apply_branch_preset(policy['version'], 'central_branches'))
+
+    def test_inheritance_policy_allows_already_effective_keys(self):
+        self.grant(self.env.ref('liwan_core.role_system_admin'), self.parent)
+        self.grant(self.writer)
+        policy = self.service._liwan_branch_policy()
+        result = self.service._liwan_update_branch_policy(policy['version'], 'inherited', [
+            {'id': self.branch.id, 'inherit': True, 'role_ids': [self.writer.id]},
+        ])
+        self.assertEqual(result['mode'], 'inherited')
+
+    def test_inheritance_policy_allows_role_not_held_at_root(self):
+        self.grant(self.env.ref('liwan_core.role_system_admin'), self.parent)
+        policy = self.service._liwan_branch_policy()
+        result = self.service._liwan_update_branch_policy(policy['version'], 'inherited', [
+            {'id': self.branch.id, 'inherit': True, 'role_ids': [self.reader.id]},
+        ])
+        self.assertEqual(result['mode'], 'inherited')
+
+    def test_inheritance_policy_allows_self_grant_when_policy_allowed(self):
+        self.grant(self.env.ref('liwan_core.role_system_admin'), self.parent)
+        setup = self.env['liwan.access.service']
+        setup._liwan_set_self_grant_policy(setup._liwan_access_policy_version(), 'allowed')
+        policy = self.service._liwan_branch_policy()
+        result = self.service._liwan_update_branch_policy(policy['version'], 'inherited', [
+            {'id': self.branch.id, 'inherit': True, 'role_ids': [self.writer.id]},
+        ])
+        self.assertEqual(result['mode'], 'inherited')
+
+    def test_nonmember_descendant_is_invalid_policy_input(self):
+        self.grant(self.env.ref('liwan_core.role_system_admin'), self.parent)
+        branch = self.env['res.company'].create({'name': 'Nonmember branch', 'parent_id': self.parent.id})
+        policy = self.service._liwan_branch_policy()
+        with self.assertRaisesRegex(ValidationError, 'invalid'):
+            self.service._liwan_update_branch_policy(policy['version'], 'inherited', [
+                {'id': branch.id, 'inherit': True, 'role_ids': [self.writer.id]},
+            ])
+
+    def test_superuser_environment_allows_inheritance_policy_self_grant(self):
+        self.grant(self.env.ref('liwan_core.role_system_admin'), self.parent)
+        service = self.service.sudo()
+        self.assertTrue(service.env.su)
+        policy = service._liwan_branch_policy()
+        result = service._liwan_update_branch_policy(policy['version'], 'inherited', [
+            {'id': self.branch.id, 'inherit': True, 'role_ids': [self.writer.id]},
+        ])
+        self.assertEqual(result['mode'], 'inherited')
+        self.assertTrue(self.service._liwan_has_capability(self.user, 'probe.items.manage', company=self.branch))
+
+    def test_strict_scope_allows_inheritance_policy_when_probe_keys_filtered(self):
+        self.grant(self.env.ref('liwan_core.role_system_admin'), self.parent)
+        definitions = type(self.service)._liwan_branch_strict_definitions
+        with mock.patch.object(type(self.service), '_liwan_branch_strict_definitions',
+                               lambda model: {**definitions(model), 'branch_probe': ('probe.items.', ())}):
+            self.service._liwan_set_branch_strict('branch_probe', True)
+            policy = self.service._liwan_branch_policy()
+            result = self.service._liwan_update_branch_policy(policy['version'], 'inherited', [
+                {'id': self.branch.id, 'inherit': True, 'role_ids': [self.writer.id]},
+            ])
+            self.assertEqual(result['mode'], 'inherited')
+            self.assertFalse(self.service._liwan_has_capability(self.user, 'probe.items.manage', company=self.branch))
+
+    def test_raw_branch_rule_and_strict_row_mutations_require_marker(self):
+        rule = self.env['liwan.access.branch.rule'].create({
+            'company_id': self.parent.id, 'branch_id': self.branch.id,
+        })
+        strict = self.env['liwan.access.branch.strict'].create({'company_id': self.parent.id, 'scope': 'raw_probe'})
+        Rule = self.env['liwan.access.branch.rule'].with_user(self.user)
+        Strict = self.env['liwan.access.branch.strict'].with_user(self.user)
+        for action in (
+            lambda: Rule.create({'company_id': self.parent.id, 'branch_id': self.branch.id}),
+            lambda: rule.with_user(self.user).write({'inherit': True}),
+            lambda: rule.with_user(self.user).unlink(),
+            lambda: Strict.create({'company_id': self.parent.id, 'scope': 'other_probe'}),
+            lambda: strict.with_user(self.user).write({'scope': 'other_probe'}),
+            lambda: strict.with_user(self.user).unlink(),
+        ):
+            with self.assertRaisesRegex(AccessError, 'use_protected_liwan_access_operation'):
+                action()
+
     def test_parent_capability_does_not_authorize_branch_record(self):
         self.assertFalse(self.service._liwan_has_capability(self.user, 'probe.items.read', record=self.record))
         self.grant(self.reader)
@@ -82,13 +233,18 @@ class TestBranchAccess(TransactionCase):
     def test_inheritance_is_selected_and_revokes_without_cache(self):
         admin = self.env.ref('liwan_core.role_system_admin')
         self.grant(admin, self.parent)
-        svc = self.service
+        second = new_test_user(self.env, login='branch_inheritance_second_admin', groups='base.group_user',
+                               company_id=self.parent.id, company_ids=[Command.set((self.parent | self.branch).ids)])
+        self.env['liwan.access.assignment'].create({
+            'user_id': second.id, 'role_id': admin.id, 'company_id': self.parent.id,
+        })
+        svc = self.service.with_user(second).with_context(allowed_company_ids=[self.parent.id, self.branch.id])
         policy = svc._liwan_branch_policy()
         updated = svc._liwan_update_branch_policy(policy['version'], 'inherited', [
             {'id': self.branch.id, 'inherit': True, 'role_ids': [self.writer.id]},
         ])
         self.assertTrue(svc._liwan_has_capability(self.user, 'probe.items.manage', record=self.record))
-        scoped = svc.with_context(liwan_capability_scope=((('probe.items.read',), 'all'),))
+        scoped = self.service.with_context(liwan_capability_scope=((('probe.items.read',), 'all'),))
         self.assertIn(self.branch.id, scoped._liwan_model_company_ids('res.partner', 'read'))
         self.writer.active = False
         self.assertNotIn(self.branch.id, scoped._liwan_model_company_ids('res.partner', 'read'))

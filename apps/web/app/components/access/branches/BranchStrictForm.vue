@@ -2,6 +2,7 @@
 import type { BranchStrictness } from '@liwan/contracts'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
 import { useUpdateBranchStrictness } from '@/composables/useBranchStrictness'
+import { accessSaveError } from '@/utils/accessErrors'
 
 // The draft of one strictness switch. The parent keys it by the signed-in user and company, so an unsaved edit never
 // outlives the identity it was made for.
@@ -12,7 +13,7 @@ const update = useUpdateBranchStrictness(props.path)
 const { draft, state, save, revert, reload } = useSettingsForm({
   source: () => props.strictness,
   read: ({ enabled }) => ({ enabled }),
-  save: values => update.mutateAsync({ enabled: values.enabled }),
+  save: values => update.mutateAsync({ enabled: values.enabled }).catch((error: unknown) => { throw accessSaveError(error, t) }),
   reload: () => props.reload(),
 })
 const locked = computed(() => !hydrated.value || state.value.saving || state.value.reloading)
