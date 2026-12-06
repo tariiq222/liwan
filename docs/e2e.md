@@ -13,6 +13,7 @@ The scenario register and personas are in [e2e/scenarios](../e2e/scenarios/READM
 - `npm run e2e:smoke` runs only `e2e/tests/smoke.e2e.ts` through that wrapper.
 - `npm run e2e -- --agent fast` selects a configured agent while retaining isolation.
 - `npm run e2e:odoo` uses the isolated Odoo stack and the fixed disposable database `liwan_scratch_e2e`.
+  Each run pins the scratch database's `web.base.url` (and its freeze flag) to that run's Nuxt origin, so links the product builds for customers (helpdesk customer page, quotation links) open on the web UI, not on the Odoo port.
 - Preferred ports are mock `43388`, Nuxt `43300`, and Odoo `43369`; occupied defaults fall back to free ports.
 - The wrapper rejects `E2E_BASE_URL` on ports `3000` and `8069`. `npm run e2e:dev` deliberately bypasses the wrapper and uses the direct configuration (`E2E_TELEMETRY_DISABLED=1 e2e run`), which defaults to `http://localhost:3000` and can reuse an existing server.
 - The wrapper starts Nuxt with `--host 127.0.0.1`, which fixes the dev address. The flag dates from Nuxt 4.6, where an unset `devServer.host` resolved to an empty object and @nuxt/cli 4.0.1 stopped with `options.hostname.toLowerCase is not a function`; the installed Nuxt 4.7.0 and @nuxt/cli 4.1.0 hand the host to the listener only when it is a string, so the flag no longer guards that failure.

@@ -2,6 +2,7 @@ import golden from './personal-task.golden.json'
 import {
   ConvertResultSchema,
   ConvertTargetSchema,
+  FollowUpTaskCreateSchema,
   MyTaskCollectionSchema,
   MyTaskListItemSchema,
   MyTaskListPageSchema,
@@ -119,5 +120,17 @@ describe('MyTaskCollectionSchema', () => {
     expect(() => Comments.parse({ items: [comment] })).toThrow()
     expect(() => Comments.parse({ items: [], total: 0.5 })).toThrow()
     expect(() => Comments.parse({ items: [], total: 0, extra: 1 })).toThrow()
+  })
+})
+
+describe('FollowUpTaskCreateSchema', () => {
+  it('needs a name and a UTC deadline for a follow-up task and takes the optional fields', () => {
+    const body = { name: 'Call back', date_deadline: '2026-11-20T09:00:00Z' }
+    expect(FollowUpTaskCreateSchema.parse({ ...body, description: 'x', priority: 'high', assignees: [3] }).assignees).toEqual([3])
+    expect(() => FollowUpTaskCreateSchema.parse({ name: 'Call back' })).toThrow()
+    expect(FollowUpTaskCreateSchema.parse({ ...body, date_deadline: '2026-11-20' }).date_deadline).toBe('2026-11-20')
+    expect(() => FollowUpTaskCreateSchema.parse({ ...body, date_deadline: 'tomorrow' })).toThrow()
+    expect(() => FollowUpTaskCreateSchema.parse({ ...body, date_deadline: null })).toThrow()
+    expect(() => FollowUpTaskCreateSchema.parse({ ...body, parent_id: 2 })).toThrow()
   })
 })

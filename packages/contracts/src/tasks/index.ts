@@ -57,6 +57,23 @@ export const MyTaskListItemSchema = z.object({
   }
 })
 
+// The tasks service reads an ISO 8601 UTC date or datetime (the personal task form sends a plain date).
+const IsoDateOrDateTimeSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)?$/)
+
+/**
+ * The body of a follow-up task another application's record takes through its bridge to the tasks application
+ * (`POST /crm/opportunities/<id>/tasks`, `POST /helpdesk/tickets/<id>/tasks`). The deadline is required; assignees
+ * default to the record's agent.
+ */
+export const FollowUpTaskCreateSchema = z.strictObject({
+  name: z.string().trim().min(1),
+  date_deadline: IsoDateOrDateTimeSchema,
+  description: z.string().optional(),
+  priority: PersonalTaskPrioritySchema.optional(),
+  assignees: z.array(z.number().int().positive()).optional(),
+})
+export type FollowUpTaskCreate = z.infer<typeof FollowUpTaskCreateSchema>
+
 export const MyTaskListPageSchema = z.object({
   items: z.array(MyTaskListItemSchema),
   total: z.number().int().nonnegative(),

@@ -12,6 +12,13 @@ it('returns a legacy department entry to its safe record and keeps the origin th
     query = record.query as typeof query
   }
 })
+it('returns a helpdesk ticket entry to its ticket and rejects other helpdesk paths', () => {
+  expect(router.resolve(documentRecordBack({ returnTo: '/helpdesk/4' })).fullPath).toBe('/helpdesk/4')
+  expect(router.resolve(documentRecordBack({ returnTo: '/helpdesk/4?returnTo=%2Fsettings#thread' })).fullPath).toBe('/helpdesk/4#thread')
+  const edit = router.resolve(documentChildTo('/documents/8/edit', { returnTo: '/helpdesk/4' }))
+  expect(router.resolve(documentParentTo('/documents/8', edit.query)).query.returnTo).toBe('/helpdesk/4')
+  for (const returnTo of ['/helpdesk', '/helpdesk/new', '/helpdesk/4/edit', '/helpdesk/0', '//helpdesk/4']) expect(router.resolve(documentRecordBack({ returnTo })).path).toBe('/documents')
+})
 it('drops external, duplicate and unrelated return destinations and strips recursive library origins', () => {
   for (const returnTo of ['https://evil.test', '//evil.test', '/settings/team/users', ['/documents', '/documents']]) expect(router.resolve(documentRecordBack({ returnTo } as never)).path).toBe('/documents')
   expect(router.resolve(documentRecordBack({ returnTo: '/documents?q=policy&returnTo=%2Fsettings#list' })).fullPath).toBe('/documents?q=policy#list')

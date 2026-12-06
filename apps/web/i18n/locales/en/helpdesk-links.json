@@ -1,0 +1,38 @@
+{
+  "helpdeskLinks": {
+    "count": "Showing {shown} of {total}",
+    "tasks": {
+      "title": "Follow-up tasks",
+      "assigneesHint": "Leave empty to assign the task to the ticket's agent.",
+      "empty": "This ticket has no follow-up tasks."
+    },
+    "quotations": {
+      "title": "Quotations",
+      "add": "New quotation",
+      "added": "The quotation was created for the ticket's customer.",
+      "empty": "This ticket has no quotations.",
+      "state": {
+        "draft": "Draft",
+        "sent": "Sent",
+        "sale": "Confirmed",
+        "cancel": "Cancelled"
+      },
+      "blocked": {
+        "closed": "A closed ticket takes no new quotation. Reopen it first.",
+        "noCustomer": "Link the ticket to a customer first, then write the quotation."
+      }
+    },
+    "documents": {
+      "title": "Documents",
+      "add": "New document",
+      "empty": "No documents are filed against this ticket.",
+      "files": "Files: {count}"
+    },
+    "errors": {
+      "forbidden": "You do not have permission for this action.",
+      "closed": "The ticket is closed and takes nothing new. Reopen it first.",
+      "noCustomer": "The ticket is not linked to a customer.",
+      "missing": "The ticket was not found, or you cannot see it."
+    }
+  }
+}

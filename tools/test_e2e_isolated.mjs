@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createServer } from 'node:net'
-import { PREFERRED, SCRATCH_DB, assertScratchDb, e2eCommand, forwardArgs, freePort, nuxtDevArgs, odooArgs, odooConf, parsePort, pgSettings, pickPorts, refusalReason, reportVerdict, stackName } from './e2e_isolated.mjs'
+import { PREFERRED, SCRATCH_DB, assertScratchDb, e2eCommand, forwardArgs, freePort, nuxtDevArgs, odooArgs, odooConf, parsePort, pgSettings, pickPorts, pinPublicOrigin, refusalReason, reportVerdict, stackName } from './e2e_isolated.mjs'
 
 test('refuses the daily dev origins', () => {
   assert.match(refusalReason('http://localhost:3000'), /refusing/)
@@ -116,4 +116,14 @@ test('reportVerdict accepts only a fresh passed report', async () => {
   write({ ...passed, status: 'failed', exitCode: 1 })
   assert.match(reportVerdict(file, 0), /status=failed/)
   assert.match(reportVerdict(join(dir, 'missing.json'), 0), /unreadable/)
+})
+
+test('pinPublicOrigin pins web.base.url to the Nuxt origin on the scratch database only', () => {
+  const calls = []
+  pinPublicOrigin({ host: 'h' }, SCRATCH_DB, 43300, (pg, sql, db) => calls.push({ sql, db }))
+  assert.equal(calls.length, 2)
+  assert.ok(calls.every(call => call.db === SCRATCH_DB))
+  assert.match(calls[0].sql, /'web\.base\.url', 'http:\/\/localhost:43300'.*ON CONFLICT \(key\) DO UPDATE/)
+  assert.match(calls[1].sql, /'web\.base\.url\.freeze', 'True'/)
+  assert.throws(() => pinPublicOrigin({}, 'odoo19', 43300, () => assert.fail('must not run')), /refusing database/)
 })

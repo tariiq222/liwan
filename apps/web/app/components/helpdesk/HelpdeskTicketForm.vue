@@ -59,14 +59,12 @@ watch(() => reference.data.value, (value) => {
 const canPickCustomer = computed(() => props.forCustomer ?? can('helpdesk.tickets.write'))
 const subjectError = computed(() => !subject.value.trim() ? t('helpdesk.form.subjectRequired') : undefined)
 const descriptionError = computed(() => !description.value.trim() ? t('helpdesk.form.descriptionRequired') : undefined)
-const teamError = computed(() => !teamId.value ? t('helpdesk.form.teamRequired') : undefined)
 
 const summaryErrors = computed<ErrorSummaryItem[]>(() => {
   if (!attempted.value) return []
   const list: ErrorSummaryItem[] = []
   if (subjectError.value) list.push({ field: 'helpdesk-subject', message: subjectError.value })
   if (descriptionError.value) list.push({ field: 'helpdesk-description', message: descriptionError.value })
-  if (teamError.value) list.push({ field: 'helpdesk-team', message: teamError.value })
   return list
 })
 
@@ -148,7 +146,7 @@ const saveLabel = computed(() => editing.value ? t('helpdesk.form.save') : t('he
       <SharedFormField :label="t('helpdesk.form.description')" name="helpdesk-description" required :error="descriptionError" :submitted="attempted" class="liwan-span-full">
         <UTextarea v-model="description" class="w-full" :rows="6" :disabled="off" data-testid="helpdesk-description" />
       </SharedFormField>
-      <SharedFormField :label="t('helpdesk.form.team')" name="helpdesk-team" required :error="teamError" :submitted="attempted">
+      <SharedFormField :label="t('helpdesk.form.team')" name="helpdesk-team">
         <USelect v-model="teamId" class="w-full" :items="teamItems" :disabled="off" data-testid="helpdesk-team-select" />
       </SharedFormField>
       <SharedFormField :label="t('helpdesk.form.priority')" name="helpdesk-priority">

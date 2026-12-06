@@ -434,9 +434,9 @@ class TicketApiTest(LiwanHelpdeskCase):
     def test_the_customer_link_travels_to_a_writer_only(self):
         self.as_user(self.agent)
         ticket = self.ticket_body(customer_id=self.customer.id)
+        self.env['ir.config_parameter'].sudo().set_param('web.base.url', 'https://tenant.example.test/')
         detail = self.api('GET', f'/api/v1/helpdesk/tickets/{ticket["id"]}').json()
-        self.assertTrue(detail['portal_link'].startswith('http'))
-        self.assertIn('/support/%s?token=' % ticket['id'], detail['portal_link'])
+        self.assertTrue(detail['portal_link'].startswith('https://tenant.example.test/support/%s?token=' % ticket['id']))
         # A requester reads their own ticket without the link.
         self.as_user(self.requester)
         own = self.ticket_body(subject='Mine', description='Only mine.')

@@ -378,31 +378,8 @@
       },
       "tasks": {
         "title": "المهام",
-        "add": "إضافة مهمة",
-        "name": "اسم المهمة",
-        "nameRequired": "أدخل اسم المهمة",
-        "deadline": "الموعد النهائي",
-        "deadlineRequired": "اختر الموعد النهائي",
-        "priorityLabel": "الأولوية",
-        "priority": {
-          "normal": "عادية",
-          "high": "عالية"
-        },
-        "description": "الوصف",
-        "assignees": "المكلّفون",
         "assigneesHint": "إن تركتها فارغة تُسند المهمة إلى مسؤول الفرصة.",
-        "assigneesPlaceholder": "اختر المكلّفين",
-        "submit": "حفظ المهمة",
-        "empty": "لا توجد مهام لهذه الفرصة.",
-        "state": {
-          "open": "مفتوحة",
-          "done": "منجزة",
-          "cancelled": "ملغاة"
-        },
-        "due": "الموعد: {date}",
-        "noDeadline": "بلا موعد",
-        "count": "يظهر {shown} من {total} مهمة",
-        "added": "أُضيفت المهمة"
+        "empty": "لا توجد مهام لهذه الفرصة."
       },
       "meetings": {
         "title": "الاجتماعات",

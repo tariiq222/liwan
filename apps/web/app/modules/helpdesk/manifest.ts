@@ -15,6 +15,8 @@ const manifest: AppManifest = {
   id: 'helpdesk',
   feature: 'helpdesk.enabled',
   routePrefixes: ['/helpdesk'],
+  // A ticket is where a quotation written from it returns to.
+  recordListSources: [{ pattern: /^\/helpdesk\/[1-9]\d*$/, capability: READ }],
   rail: [{ id: 'helpdesk', labelKey: 'nav.helpdesk', icon: 'i-lucide-life-buoy', to: '/helpdesk', order: 100 }],
   nav: [
     {
