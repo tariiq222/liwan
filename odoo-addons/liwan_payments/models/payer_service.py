@@ -21,6 +21,10 @@ RECONCILE_AFTER = timedelta(minutes=30)
 AWAIT_GATEWAY = timedelta(hours=2)
 # The most checkouts one reconciliation run queries, so a gateway outage cannot make a run unbounded.
 RECONCILE_BATCH = 50
+# One overdue inquiry every this many attempts, the rest taken from the recent checkouts. With the
+# 50-row batch that is the 40 recent / 10 overdue split, and it holds for any batch size.
+RECONCILE_OVERDUE_EVERY = 5
+RECONCILE_OVERDUE_INTERVAL = timedelta(hours=1)
 # How long stock keeps retrying the post-processing of a received payment (payment_transaction.py,
 # ``_cron_post_process``); after that nothing records it on its document any more.
 POST_PROCESS_RETRIES = timedelta(days=4)

@@ -7,7 +7,12 @@ from odoo.exceptions import AccessError
 from odoo.addons.liwan_core.models import secret_box
 from odoo.addons.liwan_payments.models.access_service import PROVIDERS_MANAGE
 
-_logger = logging.getLogger(__name__)
+_payment_provider_logger = logging.getLogger('odoo.addons.payment.models.payment_provider')
+
+PAYMOB_INQUIRY = '/api/ecommerce/orders/transaction_inquiry'
+_PAYMOB_LOG_CONTEXT = 'liwan_paymob_log'
+_PAYMOB_INQUIRY_ERROR_CONTEXT = 'liwan_paymob_inquiry_error'
+_PAYMOB_LOG_TOKEN = object()
 
 MANAGER_GROUP = 'liwan_payments.group_cap_payments_providers_manage'
 # The fields that authenticate the gateway itself. Stock cofines only the secret key to system
@@ -185,18 +190,53 @@ class PaymentProvider(models.Model):
         notification = getattr(elevated, elevated._liwan_payments_definition()['sync_method'])()
         return 'methods_missing' if notification['params'].get('type') == 'warning' else 'synced'
 
-    def _log_response(self, response, *, reference=None):
-        """Log a rejected provider check with only the values LiwanOS controls.
+    def _send_api_request(self, method, endpoint, **kwargs):
+        """Keep every Paymob request, and the token exchange nested in it, out of the gateway log.
 
-        Stock ``_log_response`` writes the gateway's reason phrase, URL and body for every
-        non-ok response, and a rejected provider check is exactly that text. This override
-        narrows one stock hook: a LiwanOS-offered provider's rejection on the check (no
-        transaction reference) keeps the provider id and the numeric HTTP status, and drops
-        the gateway-supplied text. Every other response, and the success path, goes to stock
-        unchanged. The regression test is
-        ``test_a_rejected_gateway_check_logs_provider_and_status_but_no_gateway_text``.
+        The marker travels on the context, so the nested token request inherits it and stock's own
+        logging hooks do the rest: nothing here copies them, no logger is silenced globally, and a
+        provider other than Paymob logs exactly as stock does. The reconciliation inquiry carries a
+        second marker, because its error text is reduced to the status too; the body a payer sees
+        for any other Paymob call stays what stock gives today.
         """
-        if response.ok or reference or not self._liwan_payments_definition():
-            super()._log_response(response, reference=reference)
+        if self.code != 'paymob':
+            return super()._send_api_request(method, endpoint, **kwargs)
+        markers = {_PAYMOB_LOG_CONTEXT: _PAYMOB_LOG_TOKEN}
+        if endpoint == PAYMOB_INQUIRY:
+            markers[_PAYMOB_INQUIRY_ERROR_CONTEXT] = _PAYMOB_LOG_TOKEN
+        provider = self.with_context(**markers)
+        return super(PaymentProvider, provider)._send_api_request(method, endpoint, **kwargs)
+
+    def _log_request(self, method, url, payload, *, reference=None):
+        """Log the provider only: a Paymob payload holds the keys, the payer's details or both."""
+        if self.env.context.get(_PAYMOB_LOG_CONTEXT) is _PAYMOB_LOG_TOKEN:
+            _payment_provider_logger.info('Sending a Paymob API request for provider %s.', self.id)
             return
-        _logger.warning("Gateway rejected provider %s with HTTP %s.", self.id, response.status_code)
+        super()._log_request(method, url, payload, reference=reference)
+
+    def _parse_response_error(self, response):
+        """Report the reconciliation inquiry's rejection by status, and keep every other error text.
+
+        Stock may log an exception while parsing a rejected response, and Paymob's own parser
+        returns its body, so an inquiry never repeats it. Every other Paymob call, the intention
+        creation included, keeps the stock answer a payer already sees.
+        """
+        if self.env.context.get(_PAYMOB_INQUIRY_ERROR_CONTEXT) is _PAYMOB_LOG_TOKEN:
+            return str(response.status_code)
+        return super()._parse_response_error(response)
+
+    def _log_response(self, response, *, reference=None):
+        """Log only the provider id and the numeric HTTP status for every Paymob answer.
+
+        Stock ``_log_response`` writes the gateway's reason phrase, URL and body for every non-ok
+        response, and a successful Paymob answer carries a client secret or an access token, so
+        every Paymob call is reduced to the provider id and the numeric HTTP status, whatever it
+        was and however it ended. A provider other than Paymob goes to stock unchanged. Regression
+        evidence: ``test_a_rejected_gateway_check_logs_provider_and_status_but_no_gateway_text``
+        and ``test_the_checkout_start_logs_no_payer_data_or_client_secret``.
+        """
+        if self.env.context.get(_PAYMOB_LOG_CONTEXT) is _PAYMOB_LOG_TOKEN:
+            _payment_provider_logger.info('Paymob API returned HTTP %s for provider %s.',
+                                          response.status_code, self.id)
+            return
+        super()._log_response(response, reference=reference)

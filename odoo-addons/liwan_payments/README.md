@@ -47,11 +47,82 @@ views over the ciphertext columns, so stock code reads plaintext and a database 
 
 ## Reconciliation
 
-A cron every 15 minutes (`_liwan_cron_reconcile_paymob`) asks Paymob about each checkout left draft or
-pending for more than 30 minutes and less than a day, at most 50 per run, the ones asked longest ago first.
-An answer that says the payment succeeded or is pending goes through the same path as the webhook, so a lost
-notification does not strand a payment; a decline, a missing answer or a failed query changes nothing. An
-unanswered gateway checkout also holds its order from expiring for two hours.
+A cron every 15 minutes (`_liwan_cron_reconcile_paymob`) asks Paymob about every checkout it still references: a
+Paymob checkout transaction (`operation` `online_redirect`, no parent transaction, so no refund child and no
+other operation) that has a gateway reference and is `draft`, `pending` or `error`. A checkout declined to
+`error` is asked too, because a payer can be captured on a retry of the same Paymob order after the decline.
+Each run asks at most 50 checkouts, never-asked and longest-unasked first:
+
+- Under a day old: from 30 minutes after creation, with no hourly limit, in 40 of the 50 slots.
+- A day old or more: at most one inquiry per checkout per hour, in the other 10 slots.
+
+A slot one group cannot use goes to the other. Only a checkout the run actually asks is stamped
+(`liwan_gateway_checked_at`): the stamp is committed and the row's lock released before the request goes out.
+
+The answer counts as a capture only when Paymob reports an explicit `success` (not `pending`) for the same
+Paymob order id and merchant reference, with the original amount in exact minor units and the original
+currency. That shape is strict: every checked field must come in the type Paymob's documentation gives, and it
+has not been verified against the live merchant account. It must be verified there before the cron is relied
+on. A recognized capture settles through the same path as the webhook, once. Every other answer (a decline,
+pending, a missing or malformed answer, a 404, another 4xx, a 5xx or a timeout) is unknown: it changes
+nothing and the checkout stays eligible, except the one guard listed under Known limits. Nothing closes a
+checkout by itself. An unanswered gateway checkout also holds its order from expiring for two hours.
+[Paymob documents this inquiry](https://developers.paymob.com/paymob-docs/developers/transaction-inquiry-apis/transaction-inquiry/by-order-id-or-reference)
+as returning the last transaction of the order (read from the documentation, not verified against a live
+account); the cron takes `success` and `pending` from that answer and treats no other field as proof that the
+order expired, was cancelled or was refunded.
+
+A signed webhook that arrives while the cron is settling is not acknowledged, and a replay after the settlement
+records nothing more, so the two together record one payment. A narrow known change covers a browser return or
+a webhook that arrives during that settlement: Odoo's request retry takes the request again, up to five
+attempts in all with a random wait between them, and if they run out the payer's browser gets a 500 instead of
+the status page. The money is safe and the cron settles it; no test drives the attempts to their end. A late
+capture on a cancelled order records the receipt without reopening the order. A replacement checkout neither
+closes nor rebinds its predecessor, and when both are captured each is recorded once and the second amount is
+due back; nothing is refunded automatically. The customer UI has no state for an unknown answer: it never shows
+as paid, expired, cancelled or refunded.
+
+From a day old on, every inquiry that does not confirm the capture writes one structured warning (level
+`WARNING`, logger `odoo.addons.liwan_payments.models.payment_transaction`) whose whole message is a JSON
+object with exactly `tenant_database`, `company_id`, `provider_order_id`, `transaction_id` and `reason_code`.
+A mismatch (another order, reference, amount or currency, a checkout changed under the inquiry, a document of
+another company) warns at any age. Under a day, only a failed request is logged, as an info line carrying the
+reference and the error class only. The operator procedure is in
+[deploy/OPERATIONS.md](../../deploy/OPERATIONS.md#paymob-checkout-reconciliation). No action stops the
+polling of one checkout, and clearing its reference or forcing its state must not be used to silence it.
+
+Known limits:
+
+- A checkout Paymob never closes is asked once an hour for good.
+- One inquiry in flight can overrun the cron's time budget, and that budget is not tested.
+- The one-minor-unit boundary of the amount check is not pinned by a test.
+- No test proves that a legitimate checkout of a second company settles with its own credentials.
+- A transaction whose reference is not a numeric Paymob order id is still selected; its inquiry fails
+  before any request (`inquiry_failed`), it is never recovered, and from a day old it warns hourly for as
+  long as it lives.
+- The accepted answer shape is strict and taken from Paymob's documentation. If the live account sends a
+  checked field in another type (`success` as a string, `amount_cents` as a float), every capture reads as
+  an invalid response (`invalid_response`): nothing settles, and only the hourly warning from a day old says
+  so. Verify the shape on the merchant account before the cron is relied on; no test sends a field in
+  another type.
+- One guard breaks the rule that an unknown answer changes nothing: when the strict amount check and stock's
+  own amount validation disagree, on a rounding boundary, stock moves the checkout to `error`, the receipt is
+  not recorded, the inquiry ends with `capture_not_confirmed`, and the checkout stays eligible.
+
+Evidence, all with simulated Paymob answers:
+
+- `tests/test_reconciliation.py`: the declined-then-captured checkout, the hourly limit, the 40/10 split with
+  lending, every unknown answer, the order, reference, amount and currency mismatches, the late capture, the
+  replacement checkout, the race with the signed webhook on real cursors, and
+  `test_the_cron_commits_the_stamp_and_releases_the_lock_before_the_request`.
+- `tests/test_gateway_callbacks.py`: the signed webhook after the cron and the cron after the webhook.
+- The logs: `test_the_checkout_start_logs_no_payer_data_or_client_secret` in `tests/test_payer.py`, and
+  `test_failed_post_processing_logs_the_exception_class` and
+  `test_inquiry_provider_log_redacts_all_response_shapes` in `tests/test_reconciliation.py`.
+
+The `company_mismatch`, `checkout_changed`, `already_posted`, `capture_not_confirmed` and `settlement_deferred`
+guards have no test of their own. Not verified: production data, the real Paymob account's answers, and the
+delivery of the warning to a named operator.
 
 ## Refunds
 
@@ -147,11 +218,26 @@ Stock Paymob logs its token request and response through the payment logger. `co
 `api_key` and `token` to the stock list of masked keys, the same way stock Stripe adds its own.
 The controller's warning on a failed check carries only the provider and the error class.
 
-Stock `_log_response` writes the gateway's reason phrase, URL and body for a non-ok response, and a
-refused provider check is exactly that text, so this addon narrows that one stock hook: a refused
-check of a gateway LiwanOS offers (a non-ok response with no transaction reference) is logged with
-the provider id and the numeric HTTP status only. Every other response, and the success path, goes
-to stock unchanged, and a gateway LiwanOS does not offer is never intercepted. Regression evidence
-at the Odoo `HttpCase` layer:
+Stock `_log_request` and `_log_response` write the request payload and, for a non-ok answer, the
+gateway's reason phrase, URL and body. A Paymob payload holds the keys or the payer's details, and a
+successful Paymob answer carries a client secret or an access token, so this addon marks every
+request the Paymob provider makes: the intention creation, the reconciliation inquiry, the nested
+token exchange and the provider sync. For all of them the request and response log lines carry
+nothing beyond the provider id and the numeric HTTP status. A provider other than Paymob logs as
+stock does. Evidence: `test_the_checkout_start_logs_no_payer_data_or_client_secret` in
+`tests/test_payer.py` (the real intention call, only the transport replaced),
+`test_inquiry_provider_log_redacts_all_response_shapes` in `tests/test_reconciliation.py` (ten answer
+shapes, with the token exchange stubbed), and
 `test_a_rejected_gateway_check_logs_provider_and_status_but_no_gateway_text` in
-`tests/test_payment_providers.py`.
+`tests/test_payment_providers.py` (the Odoo `HttpCase` layer). The token exchange's own redaction is
+already pinned by the stock sync test of that file:
+`test_the_real_stock_sync_runs_as_the_manager_and_logs_no_key_or_token`.
+
+The inquiry alone reports a rejected answer by its HTTP status instead of the gateway's body. Every
+other Paymob call, the intention creation included, keeps the error text stock builds from the body,
+so nothing changes for the payer.
+
+A post-processing that fails after a settlement is logged as an error carrying the transaction
+reference and the exception class name only, never the message or the stack: either can hold payer
+or credential data. Evidence: `test_failed_post_processing_logs_the_exception_class` in
+`tests/test_reconciliation.py`.

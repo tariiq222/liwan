@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import json
+from datetime import timedelta
 
 from psycopg2 import errors as pg_errors
 
@@ -29,7 +30,7 @@ class TestGatewayCallbacks(LiwanPayerCase):
             'error_occured': False, 'has_parent_transaction': False, 'integration_id': 1, 'is_3d_secure': True,
             'is_auth': False, 'is_capture': False, 'is_refunded': False, 'is_standalone_payment': True,
             'is_voided': False, 'owner': 1, 'pending': False, 'success': True,
-            'order': {'id': 987654, 'merchant_order_id': self.tx.reference},
+            'order': {'id': int(self.tx.provider_reference), 'merchant_order_id': self.tx.reference},
             'source_data': {'pan': '2346', 'sub_type': 'MasterCard', 'type': 'card'},
             'data': {'message': 'Approved'},
         }}
@@ -59,6 +60,33 @@ class TestGatewayCallbacks(LiwanPayerCase):
         self.assertEqual(again.status_code, 200)
         self.env.invalidate_all()
         self.assertEqual(len(self.env['account.payment'].search([('payment_transaction_id', '=', self.tx.id)])), 1)
+
+    def test_signed_webhook_after_cron_records_one_payment(self):
+        payload = self.payload()
+        self.age(self.tx, timedelta(minutes=31))
+        self.patch(type(self.env['payment.provider']), '_send_api_request',
+                   lambda provider, method, endpoint, **kwargs: payload['obj'])
+        self.patch(type(self.env['ir.cron']), '_commit_progress', lambda cron, processed=0, **_: float('inf'))
+        self.env['payment.transaction']._liwan_cron_reconcile_paymob()
+        self.env.invalidate_all()
+        self.assertEqual(self.tx.state, 'done')
+        self.assertEqual(self.post_webhook(payload, self.signature(payload)).status_code, 200)
+        self.env.invalidate_all()
+        self.assertEqual(self.env['account.payment'].search_count([('payment_transaction_id', '=', self.tx.id)]), 1)
+
+    def test_cron_after_signed_webhook_records_one_payment(self):
+        payload = self.payload()
+        self.age(self.tx, timedelta(minutes=31))
+        self.assertEqual(self.post_webhook(payload, self.signature(payload)).status_code, 200)
+        self.env.invalidate_all()
+        self.assertEqual(self.tx.state, 'done')
+        queried = []
+        self.patch(type(self.env['payment.provider']), '_send_api_request',
+                   lambda provider, method, endpoint, **kwargs: queried.append(kwargs))
+        self.patch(type(self.env['ir.cron']), '_commit_progress', lambda cron, processed=0, **_: float('inf'))
+        self.env['payment.transaction']._liwan_cron_reconcile_paymob()
+        self.assertEqual(queried, [])
+        self.assertEqual(self.env['account.payment'].search_count([('payment_transaction_id', '=', self.tx.id)]), 1)
 
     def test_a_read_only_branch_still_records_a_signed_callback(self):
         """Money already on its way is recorded whatever the state of the branch it was paid to."""

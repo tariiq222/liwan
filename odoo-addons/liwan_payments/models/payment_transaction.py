@@ -1,18 +1,55 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import json
 import logging
+from collections import deque
+from typing import NamedTuple
 
+from psycopg2.errors import SerializationFailure
 from requests import RequestException
 
 from odoo import api, fields, models
-from odoo.exceptions import LockError, UserError
+from odoo.exceptions import ConcurrencyError, LockError, UserError
+from odoo.fields import Domain
 
-from .payer_service import RECONCILE_AFTER, RECONCILE_BATCH, SETTLE_WINDOW
+from .payer_service import (
+    RECONCILE_AFTER,
+    RECONCILE_BATCH,
+    RECONCILE_OVERDUE_EVERY,
+    RECONCILE_OVERDUE_INTERVAL,
+    SETTLE_WINDOW,
+)
+from .payment_provider import PAYMOB_INQUIRY
+from odoo.addons.payment import utils as payment_utils
 from odoo.addons.payment_paymob.controllers.main import PaymobController
 
 _logger = logging.getLogger(__name__)
 
 REJECTIONS = 'liwan_payments_rejections'
 PROCESSED = 'liwan_payments_processed'
+PAYMOB_CHECKOUT = Domain([
+    ('provider_code', '=', 'paymob'), ('operation', '=', 'online_redirect'),
+    ('source_transaction_id', '=', False), ('provider_reference', '!=', False),
+    ('state', 'in', ('draft', 'pending', 'error')),
+])
+INQUIRY_ORDER = 'liwan_gateway_checked_at asc nulls first, create_date, id'
+INQUIRY_MISMATCHES = {'order_mismatch', 'amount_mismatch', 'currency_mismatch', 'checkout_changed', 'company_mismatch'}
+
+
+class PaymobCheckout(NamedTuple):
+    provider_id: int
+    company_id: int
+    provider_order_id: str
+    reference: str
+
+
+def _paymob_inquiry_domains(now):
+    cutoff = now - SETTLE_WINDOW
+    recent = PAYMOB_CHECKOUT & Domain('create_date', '>', cutoff) & Domain('create_date', '<=', now - RECONCILE_AFTER)
+    overdue = PAYMOB_CHECKOUT & Domain('create_date', '<=', cutoff) & (
+        Domain('liwan_gateway_checked_at', '=', False)
+        | Domain('liwan_gateway_checked_at', '<=', now - RECONCILE_OVERDUE_INTERVAL)
+    )
+    return recent, overdue
 
 
 class Collector:
@@ -52,6 +89,16 @@ class PaymentTransaction(models.Model):
         tx = self or self._search_by_reference(provider_code, payment_data)
         if not tx:
             return tx
+        if provider_code == 'paymob':
+            try:
+                tx.lock_for_update(allow_referencing=True)
+            except LockError as error:
+                # The HTTP transaction can retry; the stock controller must not acknowledge a busy row.
+                message = 'Paymob settlement is in progress'
+                raise ConcurrencyError(message) from error
+            tx.invalidate_recordset()
+            if tx.state == 'done':
+                return tx  # An acknowledged replay; any pending ledger work belongs to the stock retry cron.
         if tx.state == 'error' and tx._liwan_payments_rejects(payment_data):
             return tx
         processed = super(PaymentTransaction, tx)._process(provider_code, payment_data)
@@ -76,29 +123,24 @@ class PaymentTransaction(models.Model):
 
     @api.model
     def _liwan_cron_reconcile_paymob(self):
-        """Ask Paymob about the checkouts that never got an answer.
-
-        A lost webhook for a payer who never came back leaves a transaction draft or pending. Each
-        one older than ``RECONCILE_AFTER`` and younger than ``SETTLE_WINDOW`` is queried, at most
-        ``RECONCILE_BATCH`` per run, never-asked and longest-unasked first. The batch's check time is
-        committed before any query, so a checkout whose query fails, however it fails, goes to the
-        back of the queue and never holds the others out of the batch. Rows a webhook holds right
-        now are skipped: the webhook is settling them.
-        """
-        now = fields.Datetime.now()
-        transactions = self.search([
-            ('provider_code', '=', 'paymob'), ('state', 'in', ('draft', 'pending')),
-            ('provider_reference', '!=', False),
-            ('create_date', '<=', now - RECONCILE_AFTER), ('create_date', '>=', now - SETTLE_WINDOW),
-        ], order='liwan_gateway_checked_at asc nulls first, create_date', limit=RECONCILE_BATCH)
-        transactions = transactions.try_lock_for_update(allow_referencing=True)
-        transactions.liwan_gateway_checked_at = now
+        """Reserve slots for both age groups and lend slots when one runs out of checkouts."""
+        recent_domain, overdue_domain = _paymob_inquiry_domains(fields.Datetime.now())
+        recent = deque(self.search(recent_domain, order=INQUIRY_ORDER, limit=RECONCILE_BATCH).ids)
+        overdue = deque(self.search(overdue_domain, order=INQUIRY_ORDER, limit=RECONCILE_BATCH).ids)
         Cron = self.env['ir.cron']
-        Cron._commit_progress(remaining=len(transactions))
-        for tx in transactions:
-            tx._liwan_reconcile_paymob()
-            if not Cron._commit_progress(1):
-                break
+        time_left = Cron._commit_progress()
+        attempted = 0
+        while time_left and attempted < RECONCILE_BATCH and (recent or overdue):
+            # Interleave the two reserves so a short time budget does not starve overdue work: one
+            # overdue inquiry every RECONCILE_OVERDUE_EVERY attempts, the rest from the recent ones.
+            if attempted % RECONCILE_OVERDUE_EVERY == 0:
+                queue = overdue or recent
+            else:
+                queue = recent or overdue
+            queried = self.browse(queue.popleft())._liwan_reconcile_paymob()
+            attempted += queried
+            # Do not report a backlog to Odoo: it would rerun the action before its 15-minute cadence.
+            time_left = Cron._commit_progress(queried)
 
     def _liwan_post_process_now(self, lock_timeout_ms=None):
         """Confirm, record and reconcile these settled transactions now, as stock's status poll does.
@@ -118,45 +160,121 @@ class PaymentTransaction(models.Model):
                     tx._post_process()
                     if lock_timeout_ms:
                         self.env.cr.execute('RESET lock_timeout')
-            except Exception:
-                _logger.exception("Post-processing of payment transaction %s failed; the cron will retry it", tx.reference)
+            except Exception as error:  # noqa: BLE001 - one failed recording must not stop the batch, whatever it was
+                # Accounting exceptions can include document or payer details. Keep the reference
+                # and the class only: no message and no stack, which either can carry.
+                _logger.error(
+                    'Post-processing of payment transaction %s failed with %s; the cron will retry it',
+                    tx.reference, type(error).__name__,
+                )
                 tx.provider_id._toggle_post_processing_cron()
                 self.env.ref('payment.cron_post_process_payment_tx')._trigger()
 
-    def _liwan_reconcile_paymob(self):
-        """Settle this checkout from Paymob's own record when Paymob says it is paid or being paid.
+    def _liwan_paymob_identity(self):
+        return PaymobCheckout(self.provider_id.id, self.company_id.id, self.provider_reference, self.reference)
 
-        Only an answer that moves the payment forward (``success`` or ``pending``) is processed, through
-        ``_process`` as the webhook would be, so the amount and currency are re-checked and a replay of a
-        notification already processed is ignored. A decline, a missing answer, an answer about another
-        order or a failed query changes nothing: declines stay the webhook's to report, since a payer may
-        retry on the same Paymob order. A failure is logged with the reference and error type only, never
-        with provider data.
-        """
+    def _liwan_reconcile_paymob(self):
+        """Commit one inquiry's check time, then ask without holding the checkout's row lock."""
         self.ensure_one()
-        try:
-            self.lock_for_update(allow_referencing=True)
-        except LockError:
-            return
-        self.invalidate_recordset()
-        if self.state not in ('draft', 'pending'):
-            return
+        now = fields.Datetime.now()
+        recent_domain, overdue_domain = _paymob_inquiry_domains(now)
         try:
             with self.env.cr.savepoint():
-                self._liwan_settle_from_paymob()
-        except (UserError, RequestException, ValueError, TypeError, KeyError) as error:
-            _logger.info("Paymob gave no usable answer for transaction %s (%s)", self.reference, type(error).__name__)
+                if not self.try_lock_for_update(allow_referencing=True):
+                    return False
+                self.invalidate_recordset()
+                if not self.filtered_domain(recent_domain | overdue_domain):
+                    return False
+                identity = self._liwan_paymob_identity()
+                overdue = self.create_date <= now - SETTLE_WINDOW
+                self.liwan_gateway_checked_at = now
+        except SerializationFailure:
+            return False  # A concurrent writer won after our scheduling snapshot.
 
-    def _liwan_settle_from_paymob(self):
-        data = self.provider_id._send_api_request(
-            'POST', '/api/ecommerce/orders/transaction_inquiry',
-            json={'order_id': int(self.provider_reference)}, reference=self.reference,
-        )
-        if not isinstance(data, dict) or not data.get('id') or not (data.get('success') or data.get('pending')):
-            return
-        normalized = PaymobController._normalize_response({**data, 'data': data.get('data') or {}}, None)
-        if normalized['order'] != self.provider_reference or normalized['merchant_order_id'] != self.reference:
-            _logger.warning("Paymob's answer for transaction %s names another order; ignored", self.reference)
-            return
-        self._process('paymob', normalized)
-        self._liwan_post_process_now()
+        Cron = self.env['ir.cron']
+        Cron._commit_progress()  # Release the lock before token and inquiry requests.
+        try:
+            provider = self.env['payment.provider'].browse(identity.provider_id)
+            if provider.company_id.id != identity.company_id or provider.code != 'paymob':
+                reason = 'checkout_changed'
+            else:
+                data = provider.with_company(identity.company_id)._send_api_request(
+                    'POST', PAYMOB_INQUIRY, json={'order_id': int(identity.provider_order_id)},
+                    reference=identity.reference,
+                )
+                Cron._commit_progress()  # End the credentials read snapshot before taking the settlement lock.
+                reason = self._liwan_apply_paymob_inquiry(identity, data)
+        except (UserError, RequestException, ValueError, TypeError, KeyError) as error:
+            reason = 'inquiry_failed'
+            if not overdue:
+                _logger.info('Paymob gave no usable answer for transaction %s (%s)',
+                             identity.reference, type(error).__name__)
+
+        if reason and (overdue or reason in INQUIRY_MISMATCHES):
+            _logger.warning('%s', json.dumps({
+                'tenant_database': self.env.cr.dbname,
+                'company_id': identity.company_id,
+                'provider_order_id': identity.provider_order_id,
+                'transaction_id': self.id,
+                'reason_code': reason,
+            }))
+        return True
+
+    def _liwan_apply_paymob_inquiry(self, identity, data):
+        """Return a safe reason code if the inquiry cannot confirm this checkout."""
+        try:
+            with self.env.cr.savepoint():
+                if not self.try_lock_for_update(allow_referencing=True):
+                    return 'settlement_deferred'
+                self.invalidate_recordset()
+                if self.state == 'done':
+                    return None  # A signed callback has already confirmed it.
+                if self._liwan_paymob_identity() != identity or not self.filtered_domain(PAYMOB_CHECKOUT):
+                    return 'checkout_changed'
+                if self.payment_id:
+                    return 'already_posted'
+                document_companies = self.invoice_ids.company_id | self.sale_order_ids.company_id
+                if document_companies - self.company_id:
+                    return 'company_mismatch'
+                reason = self._liwan_paymob_capture_rejection(data)
+                if reason:
+                    return reason
+
+                # Stock normalizes a webhook; pass only the fields necessary to settle an inquiry.
+                normalized = PaymobController._normalize_response({
+                    key: data[key] for key in ('id', 'order', 'amount_cents', 'currency', 'success', 'pending')
+                } | {'data': {}}, None)
+                tx = self.with_company(identity.company_id)
+                tx._process('paymob', normalized)
+                if tx.state != 'done':
+                    return 'capture_not_confirmed'
+                tx._liwan_post_process_now()
+        except SerializationFailure:
+            return 'settlement_deferred'
+        return None
+
+    def _liwan_paymob_capture_rejection(self, data):
+        if not isinstance(data, dict):
+            return 'invalid_response'
+        order = data.get('order')
+        if (
+            not isinstance(order, dict)
+            or type(data.get('id')) is not int or data['id'] <= 0
+            or type(order.get('id')) is not int or order['id'] <= 0
+            or not isinstance(order.get('merchant_order_id'), str) or not order['merchant_order_id']
+            or type(data.get('success')) is not bool or type(data.get('pending')) is not bool
+            or type(data.get('amount_cents')) is not int or data['amount_cents'] < 0
+            or not isinstance(data.get('currency'), str) or not data['currency']
+        ):
+            return 'invalid_response'
+        if str(order['id']) != self.provider_reference or order['merchant_order_id'] != self.reference:
+            return 'order_mismatch'
+        if data['currency'] != self.currency_id.name:
+            return 'currency_mismatch'
+        if data['amount_cents'] != payment_utils.to_minor_currency_units(self.amount, self.currency_id):
+            return 'amount_mismatch'
+        if data['pending']:
+            return 'pending'
+        if not data['success']:
+            return 'not_captured'
+        return None

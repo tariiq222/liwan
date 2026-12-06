@@ -150,6 +150,22 @@ class LiwanPayerCase(LiwanPaymentsCase):
             'data.message': 'Approved' if success else 'Declined',
         }
 
+    def age(self, transactions, delta=timedelta(), **parts):
+        """Move the creation and the last state change of ``transactions`` back in time.
+
+        ``create_date`` is a log-access field, so ``write`` drops it silently; one statement shifts it together
+        with the last state change, so a checkout never looks newer than its own last change. ``delta`` is a
+        ``timedelta`` and the keyword arguments are its ``timedelta`` parts.
+        """
+        shift = delta + timedelta(**parts)
+        self.env.flush_all()
+        self.env.cr.execute(
+            'UPDATE payment_transaction SET create_date = create_date - %s, last_state_change = last_state_change - %s'
+            ' WHERE id IN %s',
+            [shift, shift, tuple(transactions.ids)],
+        )
+        self.env.invalidate_all()
+
 
 class LiwanOrderCase(LiwanPayerCase):
     """The payer fixture plus a service sold at 115 SAR to the customer through online orders."""
@@ -186,15 +202,6 @@ class LiwanOrderCase(LiwanPayerCase):
         """Run the expiry cron; its per-order commits are no-ops inside the test transaction."""
         self.patch(type(self.env['ir.cron']), '_commit_progress', lambda cron, processed=0, **_: float('inf'))
         self.env['sale.order']._liwan_cron_expire_unpaid()
-
-    def age(self, transactions, **delta):
-        """Move the last state change of ``transactions`` back by ``delta`` (``timedelta`` keywords)."""
-        self.env.flush_all()
-        self.env.cr.execute(
-            "UPDATE payment_transaction SET last_state_change = last_state_change - %s WHERE id IN %s",
-            [timedelta(**delta), tuple(transactions.ids)],
-        )
-        self.env.invalidate_all()
 
     def order_url(self, order, suffix=''):
         return f'/api/v1/public/payments/orders/{order.id}{suffix}'

@@ -574,6 +574,58 @@ use the same-origin `/api/error-reports` tunnel, so the Caddy CSP is unchanged);
 `AI_SENTRY_ENVIRONMENT` (set both or neither). In shared hosting Odoo and the ai service leave only through their egress
 proxies, so the Sentry host must be added to each allowlist before a DSN is set there.
 
+## Paymob checkout reconciliation
+
+Each tenant is its own merchant at Paymob, and a cron of `liwan_payments` asks the gateway about every
+checkout that is still `draft`, `pending` or `error`. What the cron asks, when, and what it accepts as a
+capture is in the addon's [Reconciliation](../odoo-addons/liwan_payments/README.md#reconciliation). This
+section is what an operator does with its warning.
+
+**Where the warning goes.** One line at `WARNING` in the tenant's Odoo log, logger
+`odoo.addons.liwan_payments.models.payment_transaction`. It is not one of the alert events of the Alerts
+section above: `deploy/alerts.py` does not emit it, and nothing delivers it to a person until routing is
+assigned.
+
+**What it says.** The message is a JSON object with exactly five keys and nothing else: no amount, payer,
+merchant reference or gateway text.
+
+| Key | Meaning |
+| --- | --- |
+| `tenant_database` | The tenant's Odoo database, the database the log line comes from. |
+| `company_id` | The company the checkout was started for. |
+| `provider_order_id` | The Paymob order id: look the order up in the merchant's own Paymob account. |
+| `transaction_id` | The `payment.transaction` id in that database. No page or route looks a transaction up by this id; `GET /api/v1/payments/orders/<id>` lists the payments of one online order with both ids. |
+| `reason_code` | Why the inquiry did not confirm the capture: one of the codes in the table below. |
+
+**When it is written.** From a day after the checkout was created, every inquiry that does not confirm a
+capture writes one line, so an unresolved checkout yields at most one line an hour. A mismatch (order,
+amount, currency, company, changed checkout) is written at any age.
+
+**Why, and what to do.**
+
+| `reason_code` | Meaning | Handling |
+| --- | --- | --- |
+| `pending`, `not_captured` | Paymob's last transaction of the order is pending, or is neither captured nor pending (a decline). | Nothing is recorded and nothing is due. Check Paymob before asking the customer to pay again; a capture that shows up later is recorded by the cron or by the signed callback. |
+| `inquiry_failed` | The request failed: an HTTP error including 404, a timeout, or a reference that is not a numeric Paymob order id. | Check that the gateway is on for the company and that its keys are valid at Paymob. The cron keeps asking; a non-numeric reference warns hourly for good. |
+| `invalid_response` | The answer is not a transaction object with the fields the cron checks. | Check the gateway's status; the cron keeps asking. |
+| `order_mismatch`, `amount_mismatch`, `currency_mismatch` | The answer names another Paymob order or merchant reference, or another amount or currency than the checkout. | Never settle it by hand. Compare the checkout with the merchant's Paymob account and hand the discrepancy to Finance. |
+| `company_mismatch` | The checkout's invoice or order belongs to a company other than the checkout's. | Nothing is settled; hand it to Finance. |
+| `checkout_changed`, `already_posted` | The provider or the checkout changed under the inquiry, or the checkout already carries a payment while it is not `done`. | Finance reads the transaction; the cron settles nothing. |
+| `settlement_deferred`, `capture_not_confirmed` | The capture was recognized but not settled: the row was busy, or the settlement did not complete. | The cron asks again; a warning that repeats goes to Finance. |
+
+**Rules.** Check the original merchant account and the transaction in Paymob before asking a customer to
+pay again or recording a refund. A capture that matches its checkout is recovered by the cron or by the
+signed callback, never by a parallel manual payment. Finance handles a discrepancy and an external
+refund through its authorized workflow. No action stops the polling of one checkout: never clear its
+reference or force a transaction state to silence the warning.
+
+**The backlog.** The cron picks up every Paymob checkout older than a day that is still `draft`,
+`pending` or `error` when it first runs, including the errored ones that were never inquired before.
+Expect one line per unresolved checkout, written for 10 checkouts per run (40 an hour) and for more
+only when younger checkouts leave slots free, and repeated hourly until a capture is confirmed. A
+recovered capture on an order that has already expired or was cancelled is recorded with the amount due
+back, not refunded automatically.
+
 ## Unresolved (do not invent answers)
 
 | Topic | Status |
@@ -585,6 +637,7 @@ proxies, so the Sentry host must be added to each allowlist before a DSN is set 
 | RTO | Decided: 4 hours. Proven by a drill only when the drill record exists. |
 | Compose volume export procedure | Not implemented; operator must present host paths. |
 | Point-in-time PostgreSQL recovery | Not implemented (`pg_dump -Fc` only). The 1-hour RPO rests on hourly full dumps, not WAL archiving. |
+| Routing of the Paymob reconciliation warning | Not assigned. Nothing delivers the warning to a person; see [Paymob checkout reconciliation](#paymob-checkout-reconciliation). |
 
 ## Verification of these files
 
