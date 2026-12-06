@@ -287,7 +287,7 @@ class LiwanMeetingSeries(models.Model):
         )
         self.env['liwan.meeting.invitation']._liwan_send(
             self, event, self._liwan_participants().mapped('partner_id'), MAIL_KIND_INVITATION,
-            link=f'{self.env.user.get_base_url().rstrip("/")}/meetings/series/{self.id}',
+            link=f'{self.env.user.get_base_url().rstrip("/")}/meetings/series/{self.id}', series=True,
         )
         return meetings
 

@@ -132,3 +132,37 @@ class TestMeetingInvitationMail(LiwanMeetingEngineCase):
         self.assertEqual(rows.mapped('email_to'), ['attendee@example.com'])
         self.assertEqual((rows.model, rows.res_id), ('liwan.meeting.series', series.id))
         self.assertIn(f'/meetings/series/{series.id}', rows.body_html)
+        self.assertIn(b'RRULE', rows.attachment_ids.raw)
+
+    def _generated_series(self):
+        series = self.env['liwan.meeting.series'].with_user(self.organizer).create({
+            'name': 'Weekly ops', 'recurrence': 'weekly', 'until_count': 3, 'organizer_id': self.organizer.id,
+            'attendee_ids': [(6, 0, [self.attendee.id])],
+        })
+        start = fields.Datetime.now() + timedelta(days=2)
+        with patch(SENDER, return_value='no-reply@example.com'):
+            return series, series.action_generate_occurrences(start, start + timedelta(hours=1))
+
+    def test_an_occurrence_invitation_has_no_recurrence_rule(self):
+        _series, meetings = self._generated_series()
+        self.outsider.partner_id.email = 'late@example.com'
+        before = self._liwan_rows()
+        with patch(SENDER, return_value='no-reply@example.com'):
+            meetings[1].with_user(self.organizer).write({'attendee_ids': [(4, self.outsider.id)]})
+        row = self._liwan_rows() - before
+        self.assertEqual(row.mapped('email_to'), ['late@example.com'])
+        self.assertIn(b'BEGIN:VEVENT', row.attachment_ids.raw)
+        self.assertNotIn(b'RRULE', row.attachment_ids.raw)
+
+    def test_editing_a_past_series_occurrence_sends_nothing(self):
+        _series, meetings = self._generated_series()
+        meeting = meetings[0]
+        past = fields.Datetime.now() - timedelta(days=1)
+        meeting.calendar_event_id.sudo().with_context(no_mail_to_attendees=True, dont_notify=True).write(
+            {'start': past, 'stop': past + timedelta(hours=1)},
+        )
+        self.outsider.partner_id.email = 'late@example.com'
+        before = self.env['mail.mail'].sudo().search([('liwan_kind', 'like', 'meetings.')])
+        with patch(SENDER, return_value='no-reply@example.com'):
+            meeting.with_user(self.organizer).write({'attendee_ids': [(4, self.outsider.id)]})
+        self.assertEqual(self.env['mail.mail'].sudo().search([('liwan_kind', 'like', 'meetings.')]), before)

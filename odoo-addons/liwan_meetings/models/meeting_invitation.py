@@ -7,6 +7,7 @@ one bilingual message per attendee, Arabic then English, in the attendee's own t
 """
 import logging
 
+import vobject
 from markupsafe import Markup
 
 from odoo import api, fields, models
@@ -46,7 +47,7 @@ class LiwanMeetingInvitation(models.AbstractModel):
     _liwan_scope = 'global'
 
     @api.model
-    def _liwan_send(self, meeting, event, partners, kind, link=None):
+    def _liwan_send(self, meeting, event, partners, kind, link=None, series=False):
         """Queue the ``kind`` mail of ``event`` to each of ``partners`` that has a usable address; return the rows.
 
         The organizer and the acting user are never mailed, and neither is anyone once a single event has started. Without the
@@ -55,14 +56,14 @@ class LiwanMeetingInvitation(models.AbstractModel):
         rows = self.env['mail.mail']
         if not (event and partners and self.env['liwan.entitlement.service']._liwan_feature_write(FEATURE)):
             return rows
-        # A recurring event carries its future occurrences in its rule, so only a single event can be too late.
-        if not event.recurrency and event.start <= fields.Datetime.now():
+        # ``series``: the invitation names the whole recurrence, so a first occurrence already past does not make it late.
+        if not series and event.start <= fields.Datetime.now():
             return rows
         send = self.env['liwan.mail.send']
         if not send._liwan_sender_or_refusal()[0]:
             return rows
         recipients = partners - event.user_id.partner_id - self.env.user.partner_id
-        ics = event._get_ics_file().get(event.id)
+        ics = self._liwan_ics(event, series)
         for partner in recipients:
             address = email_normalize(partner.email)
             if not address:
@@ -76,6 +77,21 @@ class LiwanMeetingInvitation(models.AbstractModel):
             except (ValidationError, LiwanMailRefused) as error:
                 _logger.warning('meeting %s invitation to partner %s skipped: %s', meeting.id, partner.id, error)
         return rows
+
+    @api.model
+    def _liwan_ics(self, event, series):
+        """The ``.ics`` of ``event`` (None without the library); an occurrence outside a series invitation has no RRULE.
+
+        The stock builder writes the rule of the event's whole recurrence into every occurrence, which would make a
+        calendar client add the entire series for one invitation. It has no switch for that, and rebuilding the file
+        would copy it, so the rule is dropped from its output with the iCalendar library it is built on.
+        """
+        data = event._get_ics_file().get(event.id)
+        if not data or series:
+            return data
+        calendar = vobject.readOne(data.decode())
+        calendar.vevent.contents.pop('rrule', None)
+        return calendar.serialize().encode()
 
     @api.model
     def _liwan_subject(self, event, kind):
