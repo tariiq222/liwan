@@ -44,6 +44,8 @@ class TestSalesSend(QuotationCase):
         mail = self.env['mail.mail'].search([('id', 'not in', mails.ids)])
         self.assertEqual(len(mail), 1)
         self.assertEqual((mail.email_to, mail.email_from), ('buyer@example.test', SENDER))
+        self.assertEqual((mail.liwan_kind, mail.model, mail.res_id), ('sales.quotation', 'sale.order', order.id))
+        self.assertNotEqual(mail.state, 'cancel', 'the stock-mail gate must not cancel a contract row')
         self.assertIn(f'{order.get_base_url()}/quote/{order.id}?access_token={order.access_token}', mail.body_html)
         self.assertIn(order.name, mail.subject)
         self.assertRegex(mail.body_html, '[؀-ۿ]')

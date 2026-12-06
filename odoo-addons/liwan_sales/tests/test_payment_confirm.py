@@ -252,6 +252,8 @@ class TestConfirmByPayment(SalesPaymentsCase):
             self.assertNotIn(closed, body)
         self.assertIn(f'/quote/{order.id}?access_token={order.access_token}', body)
         self.assertEqual((mail.email_from, mail.email_to), (SENDER, order.partner_id.email))
+        self.assertEqual((mail.liwan_kind, mail.model, mail.res_id), ('sales.order_confirmed', 'sale.order', order.id))
+        self.assertNotEqual(mail.state, 'cancel', 'the stock-mail gate must not cancel a contract row')
 
     def test_a_payment_confirms_without_a_sender_and_the_order_says_no_mail_went(self):
         order = self.payable('full')

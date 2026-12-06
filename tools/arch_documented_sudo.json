@@ -350,11 +350,6 @@
       "kind": "public_entry",
       "reason": "liwan_sales customer answer: `self.env['sale.order'].sudo().browse(order_id)` in `liwan.sales.answer._liwan_open`, the one record through which the public page, the answer and the PDF of a sent quotation read and write; blocked by the record rules and ACLs of `sale.order` (odoo-addons/liwan_sales/security/sales_rules.xml and the stock salesman rule), which grant nothing to the anonymous public user of a `/api/v1/public/` route. It runs only after the access token is compared in constant time with `consteq`, and only for a staff document that was sent; every other case is the same 404. It keeps the public user's uid, so the read-only fences of `liwan_platform` still refuse the writes."
     },
-    "odoo-addons/liwan_sales/models/quotation_document.py": {
-      "count": 1,
-      "kind": "required",
-      "reason": "liwan_sales quotation e-mail: `self.env['mail.mail'].sudo().create(...)` in `liwan.sales.document._liwan_mail`, which queues the e-mail that sends a quotation to its customer (`_liwan_queue_mail`) or tells them a payment confirmed it (`_liwan_queue_confirmation_mail`, called by `sale.order._liwan_confirm_by_payment`); blocked by the ACL of `mail.mail` (odoo/addons/mail/security/ir.model.access.csv grants it only to `base.group_system`), which no Sales capability carries. The send runs only after `liwan.sales.service._liwan_send` has checked the capability, the salesperson's ownership, the state, the customer's address and the product lines; the confirmation only after the order was confirmed by its payment. Each creates one row addressed to the customer's own address."
-    },
     "odoo-addons/liwan_sales/models/sales_service.py": {
       "count": 1,
       "kind": "own_design",

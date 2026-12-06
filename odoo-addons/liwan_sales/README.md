@@ -117,7 +117,7 @@ is a resend). 422 `customer_email_missing` when the customer has no e-mail or on
 `lines` without a product line; 503 `mail_unavailable` when no sender address is configured (checked before any
 write, so the order stays as it was). In one transaction it makes the access token, copies the two answer settings onto the
 order (`require_signature` only for `accept_and_sign`), clears any earlier answer and signature, moves a draft to
-`sent` with stock `action_quotation_sent`, and queues one `mail.mail` row to the customer: Arabic then English, the link
+`sent` with stock `action_quotation_sent`, and queues one tenant-contract mail (`liwan.mail.send._liwan_send`, kind `sales.quotation`) to the customer: Arabic then English, the link
 `<base url>/quote/<id>?access_token=<token>` and the quotation PDF. The stock mail wizard and mail templates are not
 used. With `customer_answer` `none` the mail still carries the link and the page is read only.
 
@@ -184,8 +184,7 @@ A branch session cannot write `sale.order.line.tax_ids`: the branch fence hides 
 header is written as the caller; the lines are created, written, deleted and re-taxed in one helper,
 `liwan.sales.service._liwan_write_lines`, elevated with the order's company, after every check of the service has
 passed. It is documented in `tools/arch_documented_sudo.json`, like the other elevated calls of the addon:
-`liwan.sales.answer._liwan_open` (the anonymous customer reads and answers through one record found by access token),
-`liwan.sales.document._liwan_queue_mail` (creating a `mail.mail` row needs `base.group_system`) and
+`liwan.sales.answer._liwan_open` (the anonymous customer reads and answers through one record found by access token) and
 `sale.order._liwan_own_payments` (the stock transactions field is for accounting groups only).
 
 ## Reports and export
@@ -375,7 +374,7 @@ confirm an unpaid quotation by hand.
 which locks the order row and reads it again, then confirms through `liwan.sales.service._liwan_move` in the order's
 company (the path staff confirm uses) only from `sent`, not expired, signed when a signature is asked, with what the
 quotation asks received. The customer then gets the Sales confirmation e-mail once
-(`liwan.sales.document._liwan_queue_confirmation_mail`): the tenant's outbound sender, the quotation's own `/quote/<id>`
+(`liwan.sales.document._liwan_queue_confirmation_mail`): kind `sales.order_confirmed` through the tenant mail contract, the quotation's own `/quote/<id>`
 link and no Odoo portal link, built like the send e-mail. Without a sender the order is still confirmed and a chatter note
 says no e-mail went. A repeated callback finds the order confirmed and sends nothing. A row another transaction holds
 raises `LockError` on the payment callback (stock retries it) and answers 409 `conflict` on the customer's acceptance.
