@@ -10,12 +10,16 @@ Nothing here duplicates the OCA engine: the ticket, its stages, the team's worki
 deadlines and the mail thread stay the engine's. The service adds the application's own facts (the
 internal requester, the first response, related tickets) and the transitions that need a policy.
 """
+import logging
 import secrets
 from datetime import timedelta
 
+from markupsafe import Markup
+
 from odoo import api, fields, models
+from odoo.exceptions import MissingError, ValidationError
 from odoo.fields import Domain
-from odoo.tools import html2plaintext, plaintext2html
+from odoo.tools import email_normalize, html2plaintext, html_sanitize, plaintext2html
 
 from .access_service import (
     ASSIGN,
@@ -27,12 +31,17 @@ from .access_service import (
     WRITE,
 )
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
 
+_logger = logging.getLogger(__name__)
 MAX_SUBJECT = 200
 MAX_DESCRIPTION = 20000
 MAX_COMMENT = 5000
 PRIORITIES = ('0', '1', '2', '3')
 ASSIGNED_KIND = 'helpdesk.assigned'
+REPLY_MAIL_KIND = 'helpdesk.reply'
+STAGE_MAIL_KIND = 'helpdesk.stage_changed'
+CLOSED_MAIL_KIND = 'helpdesk.closed'
 NOT_FOUND = 'not_found'
 FORBIDDEN = 'forbidden'
 INVALID = 'invalid'
@@ -397,15 +406,84 @@ class LiwanHelpdeskService(models.AbstractModel):
         if not text or len(text) > MAX_COMMENT:
             raise invalid(self.env._('body is required and at most %d characters' % MAX_COMMENT), field='body')
         subtype = 'mail.mt_note' if internal else 'mail.mt_comment'
-        ticket.message_post(
+        message = ticket.message_post(
             body=plaintext2html(text), message_type='comment', subtype_xmlid=subtype,
             author_id=self.env.user.partner_id.id,
         )
+        if agent and not internal:
+            self._liwan_mail_reply(ticket, message)
         values = {'liwan_last_activity_at': fields.Datetime.now()}
         if agent and not internal and not ticket.liwan_first_response_at:
             values['liwan_first_response_at'] = fields.Datetime.now()
         ticket.write(values)
         return ticket
+
+    @api.model
+    def _liwan_mail_reply(self, ticket, message):
+        """Email an agent's public reply to the ticket's customer: the reply and the files of the message."""
+        customer = ticket.partner_id.name or ticket.partner_name or ''
+        company = ticket.company_id.name
+        return self._liwan_mail_customer(
+            ticket, REPLY_MAIL_KIND,
+            f'رد على طلبك {ticket.number} / Reply to your request {ticket.number}',
+            f'مرحبًا {customer}، رد جديد من {company} على طلبك {ticket.number}: {ticket.name}',
+            f'Hello {customer}, {company} replied to your request {ticket.number}: {ticket.name}',
+            content=Markup(html_sanitize(message.body)),
+            attachments=[(item.name, item.raw) for item in message.attachment_ids],
+        )
+
+    @api.model
+    def _liwan_mail_stage(self, ticket):
+        """Email the customer that the ticket moved to its current stage, where the stage carries a mail template.
+
+        This replaces the engine's stage template mail, which fires on the same condition: the stage has a template.
+        A closed stage is the ``helpdesk.closed`` kind and any other stage ``helpdesk.stage_changed``.
+        """
+        if not ticket.stage_id.mail_template_id:
+            return self.env['mail.mail']
+        customer = ticket.partner_id.name or ticket.partner_name or ''
+        company, stage = ticket.company_id.name, ticket.stage_id.name
+        closed = ticket.stage_id.closed
+        return self._liwan_mail_customer(
+            ticket, CLOSED_MAIL_KIND if closed else STAGE_MAIL_KIND,
+            (f'تم إغلاق طلبك {ticket.number} / Your request {ticket.number} is closed' if closed
+             else f'تغيّرت حالة طلبك {ticket.number} / Your request {ticket.number} changed status'),
+            f'مرحبًا {customer}، أصبحت حالة طلبك {ticket.number}: {ticket.name} لدى {company} «{stage}».',
+            f'Hello {customer}, the status of your request {ticket.number}: {ticket.name} at {company} is now "{stage}".',
+        )
+
+    @api.model
+    def _liwan_mail_customer(self, ticket, kind, subject, ar, en, content=Markup(''), attachments=()):
+        """Queue one bilingual email of ``kind`` about ``ticket`` to its customer through the tenant mail contract.
+
+        ``ar`` then ``en``, each followed by ``content`` (sanitized HTML) and the customer's own page link when the page
+        is on, never an Odoo link. Nothing is queued, and the caller's operation is never refused, when the application
+        is off, the ticket has no customer address (the contact's, else the ticket's own), the customer is an internal
+        user, or the tenant has no sender or may not send now. The caller has checked the capability.
+        """
+        send = self.env['liwan.mail.send']
+        none = send.env['mail.mail']
+        address = email_normalize(ticket.partner_id.email or '' if ticket.partner_id else ticket.partner_email or '')
+        if not address or ticket.partner_id.user_ids or not send._liwan_sender_or_refusal()[0]:
+            return none
+        try:
+            self.env['liwan.entitlement.service'].with_company(ticket.company_id).require_read('helpdesk.enabled')
+            link = self.env['liwan.helpdesk.portal']._liwan_link(ticket)
+        except MissingError:
+            link = None
+        except LiwanAccessRule:
+            return none
+        link_markup = Markup('<p><a href="{link}">{link}</a></p>').format(link=link) if link else Markup('')
+        body = Markup(
+            '<div dir="rtl"><p>{ar}</p>{content}{link}</div><hr/><div dir="ltr"><p>{en}</p>{content}{link}</div>',
+        ).format(ar=ar, en=en, content=content, link=link_markup)
+        try:
+            return send._liwan_send(
+                ticket._name, ticket.id, kind, [address], subject, body, attachments=attachments, download_link=link,
+            )
+        except (LiwanMailRefused, ValidationError) as error:
+            _logger.warning('helpdesk ticket %s mail %s not queued: %s', ticket.id, kind, error)
+            return none
 
     # ------------------------------------------------------------------ read helpers
 

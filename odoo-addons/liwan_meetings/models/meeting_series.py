@@ -9,6 +9,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError, ValidationError
 
 from .meeting_context import _CALENDAR_IMPORT, _SERIES_GENERATION
+from .meeting_invitation import MAIL_KIND_INVITATION, STOCK_MAIL_OFF
 from odoo.addons.calendar.models.calendar_recurrence import weekday_to_field
 
 MAX_OCCURRENCES = 60
@@ -259,7 +260,7 @@ class LiwanMeetingSeries(models.Model):
         token = _CALENDAR_IMPORT.set(True)
         generation = _SERIES_GENERATION.set(True)
         try:
-            event = self.env['calendar.event'].create(event_vals)
+            event = self.env['calendar.event'].with_context(**STOCK_MAIL_OFF).create(event_vals)
             recurrence = event.recurrence_id or self.env['calendar.recurrence'].search([
                 '|', ('base_event_id', '=', event.id), ('calendar_event_ids', 'in', event.ids),
             ], limit=1)
@@ -282,6 +283,10 @@ class LiwanMeetingSeries(models.Model):
         meetings[:1]._liwan_notify_partners(
             self._liwan_participants().mapped('partner_id') - self.env.user.partner_id,
             'meeting_series_invite', self.name, key=f'meeting-series-invite:{self.id}',
+        )
+        self.env['liwan.meeting.invitation']._liwan_send(
+            self, event, self._liwan_participants().mapped('partner_id'), MAIL_KIND_INVITATION,
+            link=f'{self.env.user.get_base_url().rstrip("/")}/meetings/series/{self.id}',
         )
         return meetings
 

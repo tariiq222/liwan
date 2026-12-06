@@ -8,6 +8,7 @@ from odoo import _, api, models
 from odoo.exceptions import AccessError, UserError
 
 from .meeting_context import _CALENDAR_OUTBOUND
+from .meeting_invitation import MAIL_KIND_INVITATION, MAIL_KIND_UPDATE, STOCK_MAIL_OFF
 from .meeting_minute import LiwanMeetingMinute
 
 
@@ -72,7 +73,7 @@ class LiwanMeetingMinuteCalendar(models.Model):
         if not self.start_datetime or not self.end_datetime:
             raise UserError(_('Set Start and End before scheduling this meeting in Calendar.'))
         partners = self._liwan_participant_users().mapped('partner_id')
-        event = self.env['calendar.event'].create({
+        event = self.env['calendar.event'].with_context(**STOCK_MAIL_OFF).create({
             'name': self.name,
             'start': self.start_datetime,
             'stop': self.end_datetime,
@@ -82,6 +83,7 @@ class LiwanMeetingMinuteCalendar(models.Model):
             'privacy': 'confidential',
         })
         self._liwan_link_calendar_event(event)
+        self.env['liwan.meeting.invitation']._liwan_send(self, event, partners, MAIL_KIND_INVITATION)
         self.message_post(
             body=_('Linked to Calendar event: %s', event.name),
             subtype_xmlid='mail.mt_note',
@@ -113,14 +115,20 @@ class LiwanMeetingMinuteCalendar(models.Model):
                     changes = {key: value for key, value in values.items()
                                if (event[key].id if key == 'user_id' else event[key]) != value}
                     partner_ids = self._liwan_participant_users().mapped('partner_id').ids
-                    if set(event.partner_ids.ids) != set(partner_ids):
+                    previous_partners = event.partner_ids
+                    if set(previous_partners.ids) != set(partner_ids):
                         changes['partner_ids'] = [(6, 0, partner_ids)]
                     if changes:
                         token = _CALENDAR_OUTBOUND.set(_CALENDAR_OUTBOUND.get() | {self.id})
                         try:
-                            event.write(changes)
+                            event.with_context(**STOCK_MAIL_OFF).write(changes)
                         finally:
                             _CALENDAR_OUTBOUND.reset(token)
+                        invitations = self.env['liwan.meeting.invitation']
+                        added = event.partner_ids - previous_partners
+                        invitations._liwan_send(self, event, added, MAIL_KIND_INVITATION)
+                        if {'start', 'stop'} & set(changes):
+                            invitations._liwan_send(self, event, previous_partners & event.partner_ids, MAIL_KIND_UPDATE)
         except (AccessError, UserError):
             if linked:
                 raise
