@@ -71,7 +71,6 @@
       "subjectRequired": "Write a clear subject.",
       "descriptionRequired": "Describe what you need.",
       "team": "Team",
-      "teamRequired": "Pick the team that receives the request.",
       "priority": "Priority",
       "category": "Category",
       "type": "Type",

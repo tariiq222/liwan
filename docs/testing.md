@@ -100,8 +100,8 @@ Record which local checks ran and which coverage was left to CI. Reuse recorded 
 when it covers the candidate and the relevant inputs are unchanged. The orchestrator runs the
 checks that depend on the combined candidate when earlier evidence cannot cover it. Run a broad
 local suite only when focused checks cannot diagnose a failure or cover a material gap. GitHub
-still requires successful `ci-result` for the current PR head. The full run on `main` checks the
-merged result and supplies release evidence.
+still requires successful `ci-result` for the current PR head. The push run on `main` runs all
+thirteen stages, checks the merged result and supplies the evidence of those stages ("What each event runs").
 
 | Command | What it does |
 | --- | --- |
@@ -139,7 +139,7 @@ changes) and only ever creates, clones or drops `liwan_scratch_*` databases. Sta
 Integration uses a PR to `main`, following
 [`agents/integration-rules.md`](agents/integration-rules.md). `ci` runs on PRs,
 merge-queue entries (`merge_group`) and pushes to `main`, and can be started with
-`workflow_dispatch` (`full: true` for all stages). The workflow file `.github/workflows/ci.yml` is the source for the
+`workflow_dispatch` (every stage, `contract-fixtures` included, only with `full: true`; see "What each event runs"). The workflow file `.github/workflows/ci.yml` is the source for the
 triggers. Each job runs its `deploy/ci` script and can be reproduced locally with
 isolated resources. `ci-result` aggregates selected stages; its success is needed
 before merge, but does not prove a full run or owner authorization.
@@ -160,7 +160,11 @@ repair code, merge PRs, create tags or deploy.
 
 The thirteen stages are `static`, `ai-service`, `control-plane`, `vendor-admin`, `odoo`,
 `odoo-app-standalone`, `odoo-bridge`, `upgrade`, `restore-drill`, `image`, `e2e-mock`, `e2e-odoo` and
-`rtl-stories`.
+`rtl-stories`. They are the list `STAGES` in `tools/ci_scope.py`, what the `scope` job selects from. The workflow
+has one more stage job, `contract-fixtures` (`deploy/ci/contract-fixtures.sh`), so a full dispatch runs fourteen
+stage jobs. It is not a scope stage: it runs only in a manual `workflow_dispatch` with `full: true`
+(`if: inputs.full`) and is skipped in every other event. `ci-result` lists it under `needs`, so a red one fails a
+full dispatch and a skipped one passes.
 
 The `ai-service` stage first runs `deploy/ci/lib/ai-service-audit.sh`, then installs `apps/ai-service` from its hashed lock
 (`requirements-dev.txt`, `requirements-build.txt`; the image installs `requirements.txt`) and runs ruff and pytest. The audit
@@ -252,16 +256,56 @@ and `merge_group` events; a merge-queue entry is selected from the queue base to
   (a bridge is affected through either side); with none, the stage is not selected, and `ci-result` does not
   expect it.
 
-Every push to `main` and `workflow_dispatch` with `full: true` run all thirteen stages with all
+Every push to `main` and every `workflow_dispatch` with `full: true` run all thirteen stages with all
 six shards and every isolation group, so a cross-module regression the narrowed pull request could not see is
-caught on `main`. Every run of the static policies part, pull requests included, also runs
+caught on `main`. The two runs are not the same: only the dispatch runs `contract-fixtures` (see below). Every
+run of the static policies part, pull requests included, also runs
 `python3 -B tools/api_surface.py --check`: the branch that changes a route regenerates `docs/api` itself.
 
-A manual `workflow_dispatch` run with `full: true` runs all thirteen stages whatever the change. A
-`release/19.0.X.Y.Z` tag is cut only from a `main` commit whose `ci` run was such a full run with all
-thirteen stages green, including every matrix job and aggregate on the exact main
-commit. Publishing that immutable tag requires explicit owner authorization; no
-workflow creates it automatically.
+#### What each event runs
+
+Read from `.github/workflows/ci.yml` on 2026-12-06. "Stages" is the thirteen of the list above; `contract-fixtures` is
+counted on its own.
+
+| Event | Stages that run | Modules, shards, groups | `contract-fixtures` | `main-alert` |
+| --- | --- | --- | --- | --- |
+| Pull request (not a draft; a draft runs no stage) | `static` plus what the changed paths select with `--pull-request`: `upgrade` and `image` only when the change feeds them, `restore-drill` never, the Odoo stages only when they have work | the affected release modules; a job that already passed on the same inputs is omitted | skipped | skipped |
+| Merge-queue entry (`merge_group`) | the same selection, from the queue base | the affected release modules; passed jobs omitted | skipped | skipped |
+| Push to `main` | all thirteen (`ci_scope.py --full`) | every module, every shard and group; nothing omitted | skipped | runs |
+| `workflow_dispatch`, `full: false` (the default) | what the diff from `origin/main` to the dispatched commit selects, without the pull-request narrowing; a commit equal to `origin/main` selects `static` alone | every module; nothing omitted | skipped | skipped |
+| `workflow_dispatch`, `full: true` | all thirteen (`ci_scope.py --full`) | every module, every shard and group; nothing omitted | runs | skipped |
+
+A documentation-only pull request runs only the `policies` part of `static`. In every row `ci-result` runs last of
+the stage jobs and fails when a selected stage is missing, skipped or red; a skipped `contract-fixtures` passes it and
+a red one fails it. `main-alert` runs after `ci-result` and never feeds it.
+
+#### The release-tag rule and the run it reads
+
+The rule is in `docs/agents/integration-rules.md` ("Release numbers"): a `release/19.0.X.Y.Z` tag needs "all thirteen
+`ci` stage groups, every matrix job and `ci-result`, green in a full run on that exact `main` commit, with no skipped
+groups". Publishing that immutable tag requires explicit owner authorization; no workflow creates it automatically.
+A manual `workflow_dispatch` run with `full: true` runs all thirteen stages whatever the change, and it is the only
+event that runs every stage job. As this guide has read the rule since 2026-10-17, the run a tag needs is such a full
+dispatch on that commit: all thirteen stages green, including every matrix job and aggregate, with `contract-fixtures`
+green beside them.
+
+The push run to `main` is not that run. Its thirteen stage groups are green and its `contract-fixtures` job is skipped,
+so it holds no evidence that the serializer-to-zod drift check ran on the commit, and a green push run must not be read
+as if it had. The wording of the rule ("a full run"; flow step 6, "After checking that the `main` CI for the commit is
+green") does not name the event, and `AGENTS.md` describes the push and the full dispatch alike ("the last two run all
+thirteen stages"). Which event the rule means is for the owner to state; this guide's reading is not that decision.
+
+To see which run a commit has, read the run's triggering event and the job's own conclusion, not the green colour of
+the run:
+
+```sh
+gh run list --workflow ci --commit <sha> --json databaseId,event,conclusion
+gh run view <run-id> --json jobs --jq '.jobs[] | select(.name == "contract-fixtures") | .conclusion'
+```
+
+`event` is `push` for the push run and `workflow_dispatch` for a manual one (a rerun keeps the event of its run). The
+second command answers `success` only for a full dispatch whose drift check passed, and `skipped` for every other
+event.
 
 ### Documentation-only static checks
 

@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as Vue from 'vue'
-import { renderShared } from '@liwan/ui/test/helpers/renderShared'
+import { loadShared, renderShared } from '@liwan/ui/test/helpers/renderShared'
 
 const link = Vue.defineComponent({
   inheritAttrs: false,
@@ -18,14 +18,17 @@ const section = Vue.defineComponent({ setup: (_, { slots }) => () => Vue.h('sect
 const state = Vue.defineComponent({ props: ['empty', 'emptyText'], setup: (props, { slots }) => () => (props.empty ? Vue.h('p', props.emptyText as string) : slots.default?.()) })
 const stubs = { NuxtLink: link, SharedStatusBadge: badge, SharedRecordSection: section, SharedPageState: state }
 const messages = {
-  'crm.opportunities.tasks.add': 'إضافة مهمة', 'crm.opportunities.tasks.empty': 'لا مهام', 'crm.opportunities.tasks.state.open': 'مفتوحة',
-  'crm.opportunities.tasks.due': 'الموعد: {date}', 'crm.opportunities.meetings.add': 'إضافة اجتماع', 'crm.opportunities.meetings.empty': 'لا اجتماعات',
+  'followUpTasks.add': 'إضافة مهمة', 'crm.opportunities.tasks.empty': 'لا مهام', 'followUpTasks.state.open': 'مفتوحة',
+  'followUpTasks.due': 'الموعد: {date}', 'crm.opportunities.meetings.add': 'إضافة اجتماع', 'crm.opportunities.meetings.empty': 'لا اجتماعات',
   'crm.opportunities.meetings.state.confirmed': 'مؤكد', 'crm.opportunities.orders.add': 'عرض سعر جديد', 'crm.opportunities.orders.empty': 'لا عروض',
   'crm.opportunities.orders.state.confirmed': 'طلب مؤكد', 'crm.opportunities.orders.noSalesperson': 'بلا مندوب', 'crm.opportunities.orders.winHint': 'تُربح عند التأكيد',
   'crm.opportunities.orders.blocked.noCustomer': 'اربط عميلًا', 'crm.opportunities.orders.blocked.closed': 'فرصة مغلقة', 'crm.opportunities.conversations.empty': 'لا محادثات', 'crm.opportunities.conversations.state.open': 'مفتوحة',
 }
+const modules = { '@liwan/ui/app/composables/calendarDate': { formatCalendarDate: (value: string) => value.slice(0, 10) }, '@liwan/ui/app/utils/formatDate': { formatDateTime: (value: string) => value }, '@/utils/crmOrderGate': { OPPORTUNITY_ORDER_STATE_TONE: { draft: 'neutral', sent: 'info', confirmed: 'success', cancelled: 'destructive' } }, '@/utils/formatCurrency': { formatCurrency: (amount: number, currency: string) => `${amount} ${currency}` }, '@liwan/ui/app/utils/safeReturnTo': { returnToQuery: (returnTo: string) => ({ returnTo }) } }
+// The tasks card is the layer's follow-up tasks card, compiled for real under the same stubs.
+const followUpTasks = loadShared('FollowUpTasks', { hydrated: true, messages, modules: { '../../../composables/calendarDate': modules['@liwan/ui/app/composables/calendarDate'] } })
 const render = (name: string, props: Record<string, unknown>) =>
-  renderShared(resolve(import.meta.dirname, `../${name}.vue`), props, {}, { hydrated: true, messages, stubs, modules: { '@liwan/ui/app/composables/calendarDate': { formatCalendarDate: (value: string) => value.slice(0, 10) }, '@liwan/ui/app/utils/formatDate': { formatDateTime: (value: string) => value }, '@/utils/crmOrderGate': { OPPORTUNITY_ORDER_STATE_TONE: { draft: 'neutral', sent: 'info', confirmed: 'success', cancelled: 'destructive' } }, '@/utils/formatCurrency': { formatCurrency: (amount: number, currency: string) => `${amount} ${currency}` }, '@liwan/ui/app/utils/safeReturnTo': { returnToQuery: (returnTo: string) => ({ returnTo }) } } })
+  renderShared(resolve(import.meta.dirname, `../${name}.vue`), props, {}, { hydrated: true, messages, stubs: { ...stubs, SharedFollowUpTasks: followUpTasks }, modules })
 
 const task = { id: 5, name: 'اتصال متابعة', state: 'open', priority: 'normal', date_deadline: '2026-11-20T09:00:00Z', assignees: [{ id: 3, name: 'سعد' }], source: 'personal', project: null, href: '/my-tasks/5' }
 const conversation = { id: 12, contact: { id: 4, name: 'منى', phone: null, email: null, erased: false }, channel: { id: 1, name: 'واتساب', kind: 'whatsapp' }, state: 'open', unread: true, last_message_at: '2026-11-14T10:00:00Z', last_message_preview: 'أريد عرض سعر' }

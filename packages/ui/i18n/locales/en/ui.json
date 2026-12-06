@@ -93,5 +93,30 @@
     "listSeparator": ", ",
     "untitled": "Untitled",
     "view": "View"
+  },
+  "followUpTasks": {
+    "add": "Add a task",
+    "name": "Task name",
+    "nameRequired": "Enter the task name",
+    "deadline": "Deadline",
+    "deadlineRequired": "Choose a deadline",
+    "priorityLabel": "Priority",
+    "priority": {
+      "normal": "Normal",
+      "high": "High"
+    },
+    "description": "Description",
+    "assignees": "Assignees",
+    "assigneesPlaceholder": "Choose assignees",
+    "submit": "Save task",
+    "state": {
+      "open": "Open",
+      "done": "Done",
+      "cancelled": "Cancelled"
+    },
+    "due": "Due {date}",
+    "noDeadline": "No deadline",
+    "count": "Showing {shown} of {total} tasks",
+    "added": "The task was added"
   }
 }

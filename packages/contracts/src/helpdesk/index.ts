@@ -80,6 +80,8 @@ export const HelpdeskAttachmentsSchema = z.object({
 
 export const HelpdeskReferenceSchema = z.object({
   teams: z.array(ReferenceSchema),
+  // The settings' default team when it is one of `teams`: the ticket form starts on it.
+  default_team_id: z.number().int().positive().nullable(),
   stages: z.array(StageSchema),
   categories: z.array(ReferenceSchema),
   types: z.array(ReferenceSchema),

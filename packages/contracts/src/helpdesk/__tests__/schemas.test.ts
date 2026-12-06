@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { HelpdeskPortalTicketSchema, HelpdeskReportSchema, HelpdeskResourcesSchema, HelpdeskSlaSaveSchema, HelpdeskSlaListSchema, HelpdeskTeamSaveSchema } from '..'
 import { HelpdeskSettingsSchema } from '../settings'
-import { HelpdeskTicketPageSchema, HelpdeskTicketSchema, HelpdeskTicketCreateSchema } from '..'
+import { HelpdeskReferenceSchema, HelpdeskTicketPageSchema, HelpdeskTicketSchema, HelpdeskTicketCreateSchema } from '..'
 
 const row = {
   id: 1,
@@ -139,5 +139,17 @@ describe('helpdesk contracts', () => {
     expect(HelpdeskPortalTicketSchema.parse({ ...page, company: { name: 'Acme', logo: false, phone: null, email: null } }).company.phone).toBeNull()
     expect(HelpdeskPortalTicketSchema.safeParse({ ...page, actions: { reply: 'yes' } }).success).toBe(false)
     expect(HelpdeskPortalTicketSchema.safeParse({ ...page, messages: [{ id: 1, body: 'x', author: 'A', created_at: '2026-11-16T09:00:00Z' }] }).success).toBe(false)
+  })
+})
+
+describe('the reference lists', () => {
+  const reference = { teams: [{ id: 2, name: 'Support' }], default_team_id: 2, stages: [], categories: [], types: [], channels: [], tags: [] }
+
+  it('names the default team or null, and never omits it', () => {
+    expect(HelpdeskReferenceSchema.parse(reference).default_team_id).toBe(2)
+    expect(HelpdeskReferenceSchema.parse({ ...reference, default_team_id: null }).default_team_id).toBeNull()
+    const { default_team_id: _omitted, ...without } = reference
+    expect(HelpdeskReferenceSchema.safeParse(without).success).toBe(false)
+    expect(HelpdeskReferenceSchema.safeParse({ ...reference, default_team_id: 0 }).success).toBe(false)
   })
 })

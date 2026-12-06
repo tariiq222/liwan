@@ -63,15 +63,15 @@
 @layer base {
   * { border-color: var(--ui-border); outline-color: var(--brand-link); }
   body { @apply bg-default text-default font-sans antialiased; }
-}
-
-/* The approved icon system uses one fixed Lucide geometry everywhere. */
-.iconify,
-.liwan-shell-icon {
-  width: 18px;
-  height: 18px;
-  flex: none;
-  stroke-width: 2;
+  /* Keeping the 18px default inside @layer base allows Tailwind size-* utilities (such as UCheckbox checkmarks
+     and UButton icons) to size icons without clipping while preserving the 18px default when no size utility is applied. */
+  .iconify,
+  .liwan-shell-icon {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    stroke-width: 2;
+  }
 }
 
 /* Nuxt UI owns control size and focus recipes. Semantic links and editors

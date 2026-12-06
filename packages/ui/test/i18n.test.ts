@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const webLocales = join(root, '../../apps/web/i18n/locales')
 const LANGS = ['ar', 'en']
-const ROOTS = ['app', 'states', 'filterCard', 'errors', 'brand', 'nav']
+const ROOTS = ['app', 'states', 'filterCard', 'errors', 'brand', 'nav', 'followUpTasks']
 
 type Tree = { [key: string]: string | Tree }
 

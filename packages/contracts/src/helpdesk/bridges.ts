@@ -27,6 +27,28 @@ export const ConversationTicketCreateSchema = z.strictObject({
   type_id: z.number().int().positive().optional(),
 })
 
+// The sales bridge (odoo-addons/liwan_helpdesk_sales): the quotations written for a ticket's customer.
+// `GET /helpdesk/tickets/<id>/quotations` answers `TicketQuotationListSchema`; `POST` answers the Sales `SalesOrderSchema`.
+
+/** A quotation of a ticket: the order's number, its stock state and its total in the named currency. */
+export const TicketQuotationSchema = z.strictObject({
+  id: z.number().int().positive(),
+  name: z.string(),
+  state: z.enum(['draft', 'sent', 'sale', 'cancel']),
+  amount_total: z.number(),
+  currency: z.string(),
+})
+
+export const TicketQuotationListSchema = z.strictObject({
+  items: z.array(TicketQuotationSchema),
+  total: z.number().int().nonnegative(),
+})
+
+// The tasks bridge (odoo-addons/liwan_helpdesk_tasks) has no shape of its own: `POST /helpdesk/tickets/<id>/tasks` takes
+// the tasks contract's `FollowUpTaskCreateSchema`, and both routes answer `MyTaskListPageSchema` and `PersonalTaskSchema`.
+
+export type TicketQuotation = z.infer<typeof TicketQuotationSchema>
+export type TicketQuotationList = z.infer<typeof TicketQuotationListSchema>
 export type ConversationTicket = z.infer<typeof ConversationTicketSchema>
 export type ConversationTicketList = z.infer<typeof ConversationTicketListSchema>
 export type ConversationTicketCreate = z.infer<typeof ConversationTicketCreateSchema>

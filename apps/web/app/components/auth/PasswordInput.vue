@@ -49,8 +49,9 @@ const revealed = ref(false)
           type="button"
           color="neutral"
           variant="ghost"
-          size="xs"
+          size="sm"
           square
+          :ui="{ leadingIcon: 'size-4' }"
           :icon="revealed ? 'i-lucide-eye-off' : 'i-lucide-eye'"
           :aria-pressed="revealed"
           :disabled="!hydrated || props.disabled"

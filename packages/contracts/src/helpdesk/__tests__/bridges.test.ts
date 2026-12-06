@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ConversationTicketCreateSchema, ConversationTicketListSchema, ConversationTicketSchema } from '..'
+import { ConversationTicketCreateSchema, ConversationTicketListSchema, ConversationTicketSchema, TicketQuotationListSchema, TicketQuotationSchema } from '..'
 
 const ticket = { id: 5, number: 'HD00005', subject: 'Printer', stage: { id: 1, name: 'New', closed: false }, created_at: '2026-11-20T08:00:00Z' }
 
@@ -24,5 +24,20 @@ describe('the conversation tickets bridge', () => {
     expect(() => ConversationTicketCreateSchema.parse({ customer_id: 4 })).toThrow()
     expect(() => ConversationTicketCreateSchema.parse({ priority: 'critical' })).toThrow()
     expect(() => ConversationTicketCreateSchema.parse({ team_id: 0 })).toThrow()
+  })
+})
+
+describe('the ticket quotations bridge', () => {
+  const quotation = { id: 8, name: 'S00008', state: 'draft', amount_total: 1150, currency: 'SAR' }
+
+  it('reads a quotation ref and the list envelope', () => {
+    expect(TicketQuotationSchema.parse(quotation)).toEqual(quotation)
+    expect(TicketQuotationListSchema.parse({ items: [quotation], total: 1 }).total).toBe(1)
+  })
+
+  it('rejects an unknown state and extra keys', () => {
+    expect(() => TicketQuotationSchema.parse({ ...quotation, state: 'confirmed' })).toThrow()
+    expect(() => TicketQuotationSchema.parse({ ...quotation, customer: null })).toThrow()
+    expect(() => TicketQuotationListSchema.parse({ items: [] })).toThrow()
   })
 })

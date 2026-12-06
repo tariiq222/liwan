@@ -75,6 +75,7 @@ useEventListener('pageshow', (event: PageTransitionEvent) => {
           :model-value="picked && optionKey(picked)"
           :items="radioItems"
           :legend="t('payments.pay.chooseMethod')"
+          size="lg"
           variant="card"
           :disabled="!hydrated || redirecting"
           data-testid="pay-options"
@@ -96,7 +97,7 @@ useEventListener('pageshow', (event: PageTransitionEvent) => {
           </div>
         </SharedSubCard>
         <UAlert v-if="startError" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="startError" data-testid="pay-start-error" />
-        <UButton size="lg" class="w-full justify-center" icon="i-lucide-lock" :loading="start.isPending.value || redirecting" :disabled="!hydrated || !picked" data-testid="pay-submit" @click="pay">
+        <UButton size="xl" class="w-full justify-center" icon="i-lucide-lock" :loading="start.isPending.value || redirecting" :disabled="!hydrated || !picked" data-testid="pay-submit" @click="pay">
           <template v-if="redirecting">{{ t('payments.pay.redirecting') }}</template>
           <i18n-t v-else keypath="payments.pay.submitAmount" tag="span">
             <template #amount><bdi dir="ltr" class="tabular-nums">{{ formattedDue }}</bdi></template>
@@ -108,13 +109,13 @@ useEventListener('pageshow', (event: PageTransitionEvent) => {
       <UAlert v-else-if="payable.status === 'paid'" role="status" color="success" variant="subtle" icon="i-lucide-circle-check" :title="text('states.paid.title')" :description="text('states.paid.body')" data-testid="pay-paid" />
       <template v-else-if="payable.status === 'processing'">
         <UAlert role="status" color="info" variant="subtle" icon="i-lucide-clock" :title="t('payments.pay.states.processing.title')" :description="t('payments.pay.states.processing.body')" data-testid="pay-processing" />
-        <UButton type="button" color="neutral" variant="outline" class="w-full justify-center" icon="i-lucide-refresh-cw" :loading="isFetching" :disabled="!hydrated" :label="t('payments.pay.refresh')" data-testid="pay-refresh" @click="() => refetch()" />
+        <UButton type="button" color="neutral" variant="outline" size="lg" class="w-full justify-center" icon="i-lucide-refresh-cw" :loading="isFetching" :disabled="!hydrated" :label="t('payments.pay.refresh')" data-testid="pay-refresh" @click="() => refetch()" />
       </template>
       <UAlert v-else role="status" color="warning" variant="subtle" icon="i-lucide-ban" :title="text('states.notPayable.title')" :description="text('states.notPayable.body')" data-testid="pay-not-payable" />
     </div>
     <div v-else-if="isError" class="grid gap-(--liwan-gap-card)">
       <UAlert role="alert" color="warning" variant="subtle" icon="i-lucide-cloud-off" :title="text('states.unavailable.title')" :description="text('states.unavailable.body')" data-testid="pay-unavailable" />
-      <UButton type="button" color="neutral" variant="outline" class="w-full justify-center" icon="i-lucide-refresh-cw" :loading="isFetching" :disabled="!hydrated" :label="t('payments.pay.retry')" data-testid="pay-retry" @click="() => refetch()" />
+      <UButton type="button" color="neutral" variant="outline" size="lg" class="w-full justify-center" icon="i-lucide-refresh-cw" :loading="isFetching" :disabled="!hydrated" :label="t('payments.pay.retry')" data-testid="pay-retry" @click="() => refetch()" />
     </div>
     <SharedLoadingSkeleton v-else />
   </SharedStandalonePage>

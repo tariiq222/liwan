@@ -378,31 +378,8 @@
       },
       "tasks": {
         "title": "Tasks",
-        "add": "Add a task",
-        "name": "Task name",
-        "nameRequired": "Enter the task name",
-        "deadline": "Deadline",
-        "deadlineRequired": "Choose a deadline",
-        "priorityLabel": "Priority",
-        "priority": {
-          "normal": "Normal",
-          "high": "High"
-        },
-        "description": "Description",
-        "assignees": "Assignees",
         "assigneesHint": "Left empty, the task goes to the opportunity's agent.",
-        "assigneesPlaceholder": "Choose assignees",
-        "submit": "Save task",
-        "empty": "This opportunity has no tasks.",
-        "state": {
-          "open": "Open",
-          "done": "Done",
-          "cancelled": "Cancelled"
-        },
-        "due": "Due {date}",
-        "noDeadline": "No deadline",
-        "count": "Showing {shown} of {total} tasks",
-        "added": "The task was added"
+        "empty": "This opportunity has no tasks."
       },
       "meetings": {
         "title": "Meetings",

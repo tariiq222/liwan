@@ -77,9 +77,9 @@ function goBack() {
         <p v-if="hint" class="text-sm text-muted">{{ hint }}</p>
         <p class="text-xs text-muted">{{ t('errors.code', { code: '' }) }}<span dir="ltr">{{ status }}</span></p>
         <div class="mt-2 flex flex-wrap justify-center gap-2">
-          <UButton v-if="canRetry" icon="i-lucide-rotate-cw" :label="t('app.retry')" :disabled="!hydrated" @click="retry" />
-          <UButton icon="i-lucide-house" :color="canRetry ? 'neutral' : 'primary'" :variant="canRetry ? 'outline' : 'solid'" :label="t('errors.goHome')" @click="goHome" />
-          <UButton v-if="canGoBack" color="neutral" variant="outline" :label="t('errors.goBack')" @click="goBack" />
+          <UButton v-if="canRetry" size="lg" icon="i-lucide-rotate-cw" :label="t('app.retry')" :disabled="!hydrated" @click="retry" />
+          <UButton size="lg" icon="i-lucide-house" :color="canRetry ? 'neutral' : 'primary'" :variant="canRetry ? 'outline' : 'solid'" :label="t('errors.goHome')" @click="goHome" />
+          <UButton v-if="canGoBack" size="lg" color="neutral" variant="outline" :label="t('errors.goBack')" @click="goBack" />
         </div>
       </section>
     </DefineBody>

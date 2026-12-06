@@ -9,7 +9,7 @@ import {
   SalesOrderListSchema,
   SalesOrderSchema,
   type CrmOpportunityMeetingCreate,
-  type CrmOpportunityTaskCreate,
+  type FollowUpTaskCreate,
 } from '@liwan/contracts'
 import { crmKeys } from './crmKeys'
 
@@ -73,7 +73,7 @@ export function useCreateOpportunityTask(id: MaybeRefOrGetter<number>) {
   const { $api } = useApi()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (body: CrmOpportunityTaskCreate) => $api(`/api/v1/crm/opportunities/${toValue(id)}/tasks`, { method: 'POST', body, schema: PersonalTaskSchema }),
+    mutationFn: (body: FollowUpTaskCreate) => $api(`/api/v1/crm/opportunities/${toValue(id)}/tasks`, { method: 'POST', body, schema: PersonalTaskSchema }),
     onSuccess: () => qc.invalidateQueries({ queryKey: crmKeys.tasks(toValue(id)) }),
   })
 }

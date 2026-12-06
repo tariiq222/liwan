@@ -167,6 +167,7 @@ const cancel = () => run(() => actions.cancel.mutateAsync({ link: link.value!, r
         type="button"
         color="neutral"
         variant="outline"
+        size="lg"
         class="w-full justify-center"
         icon="i-lucide-calendar-plus"
         :disabled="!hydrated"
@@ -179,13 +180,14 @@ const cancel = () => run(() => actions.cancel.mutateAsync({ link: link.value!, r
       <template v-else>
         <template v-if="booking.awaits_confirmation">
           <UAlert role="status" color="info" variant="subtle" icon="i-lucide-circle-help" :title="t('appointments.book.states.awaitsConfirmation.title')" :description="t('appointments.book.states.awaitsConfirmation.body')" data-testid="book-awaits" />
-          <UButton type="button" size="lg" class="w-full justify-center" icon="i-lucide-check" :loading="actions.confirm.isPending.value" :disabled="!hydrated || working" :label="t('appointments.book.confirm')" data-testid="book-confirm" @click="confirm" />
+          <UButton type="button" size="xl" class="w-full justify-center" icon="i-lucide-check" :loading="actions.confirm.isPending.value" :disabled="!hydrated || working" :label="t('appointments.book.confirm')" data-testid="book-confirm" @click="confirm" />
         </template>
         <UButton
           v-if="booking.start && !rescheduleOpen"
           type="button"
           color="neutral"
           variant="outline"
+          size="lg"
           class="w-full justify-center"
           icon="i-lucide-calendar-clock"
           :disabled="!hydrated || working"
@@ -237,6 +239,7 @@ const cancel = () => run(() => actions.cancel.mutateAsync({ link: link.value!, r
             v-model="cancelReason"
             :items="reasonItems"
             :legend="t('appointments.book.cancelReason')"
+            size="lg"
             :disabled="actions.cancel.isPending.value"
             data-testid="book-cancel-reason"
           />
@@ -259,7 +262,7 @@ const cancel = () => run(() => actions.cancel.mutateAsync({ link: link.value!, r
     </div>
     <div v-else-if="isError" class="grid gap-(--liwan-gap-card)">
       <UAlert role="alert" color="warning" variant="subtle" icon="i-lucide-cloud-off" :title="t(busy ? 'appointments.book.states.busy.title' : 'appointments.book.states.unavailable.title')" :description="t(busy ? 'appointments.book.states.busy.body' : 'appointments.book.states.unavailable.body')" data-testid="book-unavailable" />
-      <UButton type="button" color="neutral" variant="outline" class="w-full justify-center" icon="i-lucide-refresh-cw" :loading="isFetching" :disabled="!hydrated" :label="t('appointments.book.retry')" data-testid="book-retry" @click="() => refetch()" />
+      <UButton type="button" color="neutral" variant="outline" size="lg" class="w-full justify-center" icon="i-lucide-refresh-cw" :loading="isFetching" :disabled="!hydrated" :label="t('appointments.book.retry')" data-testid="book-retry" @click="() => refetch()" />
     </div>
     <SharedLoadingSkeleton v-else />
   </SharedStandalonePage>

@@ -93,5 +93,30 @@
     "listSeparator": "، ",
     "untitled": "بلا عنوان",
     "view": "طريقة العرض"
+  },
+  "followUpTasks": {
+    "add": "إضافة مهمة",
+    "name": "اسم المهمة",
+    "nameRequired": "أدخل اسم المهمة",
+    "deadline": "الموعد النهائي",
+    "deadlineRequired": "اختر الموعد النهائي",
+    "priorityLabel": "الأولوية",
+    "priority": {
+      "normal": "عادية",
+      "high": "عالية"
+    },
+    "description": "الوصف",
+    "assignees": "المكلّفون",
+    "assigneesPlaceholder": "اختر المكلّفين",
+    "submit": "حفظ المهمة",
+    "state": {
+      "open": "مفتوحة",
+      "done": "منجزة",
+      "cancelled": "ملغاة"
+    },
+    "due": "الموعد: {date}",
+    "noDeadline": "بلا موعد",
+    "count": "يظهر {shown} من {total} مهمة",
+    "added": "أُضيفت المهمة"
   }
 }

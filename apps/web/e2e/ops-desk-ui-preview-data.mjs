@@ -143,6 +143,7 @@ const HELPDESK_REFERENCE = {
     { id: 1, name: 'الدعم الفني' },
     { id: 2, name: 'خدمة العملاء' },
   ],
+  default_team_id: 1,
   stages: [
     { id: 1, name: 'جديدة', closed: false },
     { id: 2, name: 'قيد المعالجة', closed: false },

@@ -117,8 +117,8 @@ function submit() {
           </p>
         </div>
         <div class="grid gap-1">
-          <UCheckbox v-model="remember" :label="t('auth.rememberDevice')" :disabled="!hydrated || props.pending" data-testid="login-remember" />
-          <p class="ps-6 text-sm text-muted">{{ t('auth.rememberHint') }}</p>
+          <UCheckbox v-model="remember" size="lg" :label="t('auth.rememberDevice')" :disabled="!hydrated || props.pending" data-testid="login-remember" />
+          <p class="ps-8 text-sm text-muted">{{ t('auth.rememberHint') }}</p>
         </div>
         <UButton
           type="submit" size="xl" class="w-full justify-center" :label="t('auth.verify')"

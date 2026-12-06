@@ -3,6 +3,7 @@ import type { RouteLocationRaw } from 'vue-router'
 import type { HelpdeskTicket, HelpdeskTicketCreate } from '@liwan/contracts'
 import { focusFormField, type ErrorSummaryItem } from '@liwan/ui/app/utils/formErrors'
 import { plainTextFromHtml } from '@/utils/meetingMinutesForm'
+import { initialTicketTeam } from '@/composables/helpdesk/helpdeskKeys'
 import { useHelpdeskReference, useCreateHelpdeskTicket, useUpdateHelpdeskTicket } from '@/composables/helpdesk/useHelpdesk'
 
 // The create form of the route-backed panel and the edit page of a ticket: subject, description, the team and the
@@ -53,20 +54,18 @@ const noTeams = computed(() => !reference.isLoading.value && !reference.error.va
 // Immediate: the panel opens over the list, which has already loaded the reference, so no later change would fire.
 watch(() => reference.data.value, (value) => {
   if (editing.value || !value) return
-  teamId.value ??= value.teams[0]?.id
+  teamId.value ??= initialTicketTeam(value)
 }, { immediate: true })
 
 const canPickCustomer = computed(() => props.forCustomer ?? can('helpdesk.tickets.write'))
 const subjectError = computed(() => !subject.value.trim() ? t('helpdesk.form.subjectRequired') : undefined)
 const descriptionError = computed(() => !description.value.trim() ? t('helpdesk.form.descriptionRequired') : undefined)
-const teamError = computed(() => !teamId.value ? t('helpdesk.form.teamRequired') : undefined)
 
 const summaryErrors = computed<ErrorSummaryItem[]>(() => {
   if (!attempted.value) return []
   const list: ErrorSummaryItem[] = []
   if (subjectError.value) list.push({ field: 'helpdesk-subject', message: subjectError.value })
   if (descriptionError.value) list.push({ field: 'helpdesk-description', message: descriptionError.value })
-  if (teamError.value) list.push({ field: 'helpdesk-team', message: teamError.value })
   return list
 })
 
@@ -148,7 +147,7 @@ const saveLabel = computed(() => editing.value ? t('helpdesk.form.save') : t('he
       <SharedFormField :label="t('helpdesk.form.description')" name="helpdesk-description" required :error="descriptionError" :submitted="attempted" class="liwan-span-full">
         <UTextarea v-model="description" class="w-full" :rows="6" :disabled="off" data-testid="helpdesk-description" />
       </SharedFormField>
-      <SharedFormField :label="t('helpdesk.form.team')" name="helpdesk-team" required :error="teamError" :submitted="attempted">
+      <SharedFormField :label="t('helpdesk.form.team')" name="helpdesk-team">
         <USelect v-model="teamId" class="w-full" :items="teamItems" :disabled="off" data-testid="helpdesk-team-select" />
       </SharedFormField>
       <SharedFormField :label="t('helpdesk.form.priority')" name="helpdesk-priority">

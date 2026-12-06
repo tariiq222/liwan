@@ -36,10 +36,83 @@ describe('radius tokens in the tailwind-merge conflict group', () => {
 
   it('leaves no stock radius in the control and surface recipes', () => {
     const ui = appConfig.ui as unknown as Record<string, { slots?: Record<string, string> }>
-    for (const name of ['input', 'inputNumber', 'textarea', 'select', 'selectMenu', 'dropdownMenu', 'popover', 'tooltip', 'modal', 'card']) {
+    for (const name of ['input', 'inputNumber', 'textarea', 'select', 'selectMenu', 'checkbox', 'dropdownMenu', 'popover', 'tooltip', 'modal', 'card']) {
       const classes = Object.values(ui[name]?.slots ?? {}).join(' ')
       expect(classes, name).not.toMatch(/\brounded-(sm|md|lg|xl|2xl|3xl)\b/)
     }
+  })
+})
+
+describe('control heights, checkbox recipe and standalone form layout', () => {
+  it('defines checkbox with rounded-tile (no raw Tailwind radius), >=3:1 resting ring, disabled hover guard, and sm/md/lg/xl sizes', () => {
+    const checkbox = appConfig.ui.checkbox as {
+      slots: { base: string }
+      variants: { size: Record<string, { base: string; icon: string; container: string; wrapper: string }> }
+    }
+    expect(checkbox.slots.base).toContain('rounded-tile')
+    expect(checkbox.slots.base).toContain('ring-(--ui-text-muted)/80')
+    expect(checkbox.slots.base).toContain('[&:not([disabled],[data-disabled])]:hover:ring-primary')
+    expect(checkbox.slots.base).not.toMatch(/\brounded-(sm|md|lg|xl|2xl|3xl)\b/)
+    expect(Object.keys(checkbox.variants.size)).toEqual(['sm', 'md', 'lg', 'xl'])
+    for (const size of ['sm', 'md', 'lg', 'xl']) {
+      expect(checkbox.variants.size[size]?.base, size).toMatch(/\bsize-/)
+      expect(checkbox.variants.size[size]?.icon, size).toMatch(/\bsize-/)
+    }
+  })
+
+  it('defines lg (--liwan-control-h-lg) and xl (--liwan-control-h-xl) heights on button, input, select and selectMenu', () => {
+    type SizedRecipe = { variants: { size: Record<string, { base?: string }> } }
+    for (const name of ['button', 'input', 'select', 'selectMenu']) {
+      const recipe = appConfig.ui[name] as SizedRecipe
+      expect(recipe.variants.size.lg?.base, `${name}.lg`).toContain('min-h-(--liwan-control-h-lg)')
+      expect(recipe.variants.size.xl?.base, `${name}.xl`).toContain('min-h-(--liwan-control-h-xl)')
+    }
+  })
+
+  it('defines inputNumber size variants as strings matching Nuxt UI so tailwind-variants merges without [object Object]', () => {
+    const inputNumber = appConfig.ui.inputNumber as {
+      slots: { base: string }
+      variants: { variant: { outline: string }; size: Record<string, string> }
+    }
+    for (const size of ['sm', 'md', 'lg', 'xl']) {
+      expect(typeof inputNumber.variants.size[size], `inputNumber.size.${size}`).toBe('string')
+    }
+    const stockInputNumber = tv({
+      slots: { base: 'w-full rounded-md' },
+      variants: { size: { sm: 'px-2.5 py-1.5', md: 'px-2.5 py-1.5', lg: 'px-3 py-2', xl: 'px-3 py-2' } },
+    })
+    const merged = tv({ extend: stockInputNumber, ...inputNumber })
+    const expected = {
+      sm: 'rounded-control',
+      md: 'min-h-(--liwan-control-h)',
+      lg: 'min-h-(--liwan-control-h-lg)',
+      xl: 'min-h-(--liwan-control-h-xl)',
+    } as const
+    for (const [size, token] of Object.entries(expected)) {
+      const classes = merged({ size: size as keyof typeof expected }).base()
+      expect(classes, size).toContain(token)
+      expect(classes, size).not.toContain('[object Object]')
+    }
+  })
+
+  it('declares --liwan-control-h-lg (44px) and --liwan-control-h-xl (48px) at the 14px root in tokens.css', async () => {
+    const { readFileSync } = await import('node:fs')
+    const css = readFileSync(new URL('../app/assets/css/tokens.css', import.meta.url), 'utf8')
+    const px = (name: string) => Number(new RegExp(`--liwan-control-h-${name}: ([\\d.]+)rem;`).exec(css)?.[1]) * 14
+    expect(Math.round(px('lg'))).toBe(44)
+    expect(Math.round(px('xl'))).toBe(48)
+  })
+
+  it('places .iconify inside @layer base in components.css so size-* utilities can override it', async () => {
+    const { readFileSync } = await import('node:fs')
+    const css = readFileSync(new URL('../app/assets/css/components.css', import.meta.url), 'utf8')
+    expect(css).toMatch(/@layer base \{[\s\S]*?\.iconify,[\s\S]*?\.liwan-shell-icon \{[\s\S]*?\}[\s\S]*?\}/)
+  })
+
+  it('forces standalone-page .liwan-form to one column in layout.css', async () => {
+    const { readFileSync } = await import('node:fs')
+    const css = readFileSync(new URL('../app/assets/css/layout.css', import.meta.url), 'utf8')
+    expect(css).toMatch(/\[data-template="standalone-page"\] \.liwan-form \{\s*grid-template-columns: minmax\(0, 1fr\);\s*\}/)
   })
 })
 
