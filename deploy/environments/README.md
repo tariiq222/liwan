@@ -6,7 +6,7 @@ Every environment runs the one stack definition in `deploy/stack/`. The env file
 | --- | --- |
 | Shared stack | `deploy/stack/compose.yml` (a template, rendered by `deploy/stack/render.py`), `deploy/stack/Caddyfile`, `deploy/stack/odoo.conf.template` |
 | Control plane | `deploy/control-plane/compose.production.yml`, `compose.host-link.yml` |
-| Shared worker | `deploy/control-plane/liwan-shared-worker.service`, which reads `shared-worker.env.example` (the same values as the control-plane env, see that file). The worker has no docker access: it reaches the tenant effects through `liwan-effect.socket` and `liwan-effect@.service` in the same folder, which run as the `liwan-effect` account, the only `docker` member (see the bring-up guide, A3 and A6) |
+| Shared worker | `deploy/control-plane/liwan-shared-worker.service`, which reads `shared-worker.env.example` (the same values as the control-plane env, see that file). The worker has no docker access: it reaches the tenant effects through `liwan-effect.socket` and `liwan-effect@.service` in the same folder, which run as the `liwan-effect` account, the only `docker` member (see the bring-up guide, A3 and A6). The unit starts only while the release permit `/var/lib/liwan-release/worker-permit` exists (`ConditionPathExists`, with `RequiresMountsFor=/var/lib/liwan-release`); the release command alone writes it ([release/README.md](../release/README.md)) |
 
 Render without starting anything (the stack toggles below are read from the env file; `sizing.env` beside the rendered
 file carries the values of `deploy/odoo_sizing.py`):
@@ -84,7 +84,7 @@ proof URL are release config keys (`/etc/liwan-release/<env>.env`), and
 | --- | --- | --- | --- | --- | --- |
 | `LIWAN_IMAGE_TAG` | Tag of the images the stack runs | the release tag served by that environment | the release tag | release | no |
 | `ODOO_COMMIT` | Pinned Odoo revision, from `deploy/odoo/ODOO_COMMIT` | same | same | release | no |
-| `LIWAN_EDGE_BIND` | Address the stack's Caddy publishes on, required | `127.0.0.1` | `0.0.0.0` | fixed | yes |
+| `LIWAN_EDGE_BIND` | Address the stack's Caddy publishes on, required; the release's ingress probe connects to it directly, never through DNS or an outer edge | `127.0.0.1` | `0.0.0.0` | fixed | yes |
 | `LIWAN_EDGE_HTTP_PORT` | Published HTTP port, required | `18080` | `80` | fixed | yes |
 | `LIWAN_EDGE_HTTPS_PORT` | Published HTTPS port, required | `18443` (loopback; nothing listens behind it) | `443` | fixed | yes |
 | `LIWAN_EDGE_SUBNET` | Subnet of the pinned `edge` network. Docker gives its gateway the first address, which `LIWAN_TRUSTED_PROXIES` must name as a `/32`. A second stack from this compose file on the same Docker host needs a different value, or the pools overlap and the network fails to create | `172.29.50.0/24` | `172.29.50.0/24` | fixed | no |
@@ -92,7 +92,7 @@ proof URL are release config keys (`/etc/liwan-release/<env>.env`), and
 | `LIWAN_SITE_SCHEME` | Scheme prefix of the restore and relay site addresses (`DOMAIN` carries its own); `http://` puts them on :80 with the tenant sites | `http://` | empty (TLS, :443) | fixed | yes |
 | `LIWAN_AUTO_HTTPS` | Caddy `auto_https` mode; `off` when an outer edge terminates TLS | `off` | `ignore_loaded_certs` (no change) | fixed | yes |
 | `DOMAIN` | Site-address list of the tenant edge: base domain and wildcard (`http://` when an outer edge terminates TLS) | `http://<env>.<base>, http://*.<env>.<base>` | `<base>, *.<base>` | owner | yes |
-| `LIWAN_PROSPECT_HOST` | Public sign-up and marketing host | `app.<env>.<base>` | `app.<base>` | owner | yes |
+| `LIWAN_PROSPECT_HOST` | Public sign-up and marketing host; also the Host and TLS name the release's ingress probe sends to the published listener ([release/README.md](../release/README.md), "The fence during a release") | `app.<env>.<base>` | `app.<base>` | owner | yes |
 | `NUXT_CUSTOMER_COMMERCIAL_PUBLIC_ORIGIN` | Public origin of that host | `https://app.<env>.<base>` | `https://app.<base>` | owner | yes |
 | `LIWAN_RESTORE_DOMAIN` | Base domain under which Caddy serves the restore sites `*.restore.<value>`; equal to the control plane's `domainSuffix`, so tenant hosts are `<slug>.<value>` (the workspace address chosen at signup, or `w<hex>` for a company the team creates) and restore hosts `r<hex>.restore.<value>` | `<env>.<base>` | `<base>` | owner | yes |
 | `LIWAN_RESTORE_ALLOW` | Operator allowlist (`client_ip` syntax) for restore hosts; empty answers 404 | empty | empty | owner | no |
@@ -124,7 +124,7 @@ proof URL are release config keys (`/etc/liwan-release/<env>.env`), and
 | `AI_DATABASE_URL` | Control database URL of the AI service, `postgresql://liwan_ai:<AI_DB_PASSWORD>@db:5432/liwan_ai` | built from `AI_DB_PASSWORD` | built from `AI_DB_PASSWORD` | host | yes |
 | `AI_KEY_ENCRYPTION_KEYS`, `AI_KEY_ENCRYPTION_KEY_ID` | comma-separated `id:secret` pairs (secret of at least the length the service checks) that encrypt tenant provider keys, and the id new keys use; `ensure_secrets.sh` writes `k1:<64 hex characters>` | generated, `k1` | generated, `k1` | host | yes (pairs) |
 | `LIWAN_SHARED_ODOO_CONFIG` | Absolute path of the read-only Odoo config | `/srv/liwan-<name>/...` | `/srv/liwan/...` | host | yes |
-| `LIWAN_MAINTENANCE_DIR` | Host directory mounted read-only into the proxy; the release creates `active` in it for the length of an update. It is **not** set in the env file: the release passes the owner pool's `<pool state>/maintenance` in its own process environment to every compose invocation (`deploy/release/release.py`), and compose falls back to `./data/maintenance` in the checkout for a manual run | the owner pool's state, set by the release | same, set by the release | release | no |
+| `LIWAN_MAINTENANCE_DIR` | Host directory mounted read-only into the proxy at `/srv/liwan-maintenance`. While the file `active` exists in it the proxy answers every site with the maintenance `503` (`Retry-After: 60`, `Cache-Control: no-store`) before any upstream; the release creates it at its `stopping` phase and removes it at `opened`. It is **not** set in the env file: the release passes the maintenance directory of the pool it upgrades (`<pool state>/maintenance`) in its own process environment to every compose invocation (`deploy/release/release.py`), and compose falls back to `./data/maintenance` in the checkout for a manual run | the pool's state, set by the release | same, set by the release | release | no |
 | `LIWAN_TENANT_REGISTRY_DIR` | Directory of the tenant registry | under that environment's root | under the production root | host | yes |
 | `LIWAN_COMMERCIAL_CONTROL_NETWORK` | External network joining web and the control API | prefixed `liwan_<name>_` | `liwan_` | host | yes |
 | `LIWAN_ADMIN_EDGE_NETWORK` | External network joining the edge and the vendor console | prefixed `liwan_<name>_` | `liwan_` | host | yes |

@@ -229,25 +229,18 @@
 	}
 }
 
-# While an update stops the application services the edge stays up: a failed upstream answers a short
-# Arabic 503 with Retry-After instead of a bare gateway error, but only while the deploy script's marker file
-# `active` exists in the read-only maintenance directory. Without it a 502/504 is a real outage and keeps its
-# own answer. Tenant sites only; restore hosts have no maintenance page.
-(maintenance_page) {
-	handle_errors {
-		@upstreamDown {
-			file {
-				root /srv/liwan-maintenance
-				try_files active
-			}
-			expression `{http.error.status_code} in [502, 503, 504]`
-		}
-		handle @upstreamDown {
-			header Retry-After 60
-			header Cache-Control no-store
-			header Content-Type "text/plain; charset=utf-8"
-			respond "نحدّث النظام الآن، عُد بعد دقائق." 503
-		}
+# The release marker fences requests before any upstream, including healthy services. Import inside an
+# ordered route after any host or operator denial and before forwarding.
+(maintenance_gate) {
+	@maintenance file {
+		root /srv/liwan-maintenance
+		try_files active
+	}
+	handle @maintenance {
+		header Retry-After 60
+		header Cache-Control no-store
+		header Content-Type "text/plain; charset=utf-8"
+		respond "نحدّث النظام الآن، عُد بعد دقائق." 503
 	}
 }
 
@@ -261,8 +254,9 @@
 # answer does not depend on the tenant registry. The glob imports nothing while no snippet is published, so a stack
 # without telephony still validates (the mount that publishes the file is the telephony part's, not this file's).
 {$DOMAIN} {
-	import /etc/caddy/telephony/*.caddy
 	route {
+		import maintenance_gate
+		import /etc/caddy/telephony/*.caddy
 		@telephonyReserved path /ws /ws/* /ari /ari/* /pbx /pbx/*
 		# `path` is matched decoded and case-folded, so `/%61ri` or `/pbx%2fhealth` would fall through to the guard.
 		# The raw URI closes that: any spelling of the three reserved prefixes is a 404, and `respond` stops the route
@@ -270,10 +264,14 @@
 		@telephonyReservedRaw expression `{http.request.orig_uri}.lowerAscii().matches("^/(ws|ari|pbx)([/?%]|$)")`
 		respond @telephonyReserved 404
 		respond @telephonyReservedRaw 404
+		import guarded_site
 	}
-	import guarded_site
 	import access_log
-	import maintenance_page
+	# Keep upstream errors out of Caddy's raw request error log, as the former error handler did.
+	# The filtered access log still records the status without the recording token or headers.
+	handle_errors {
+		respond "" {http.error.status_code}
+	}
 }
 
 # Restore hosts, `r<approval uuid hex>.restore.<domain>`, are published by the control plane's restore
@@ -301,7 +299,10 @@
 		respond 404
 	}
 	handle {
-		import guarded_site
+		route {
+			import maintenance_gate
+			import guarded_site
+		}
 	}
 	import access_log
 }
@@ -313,6 +314,7 @@
 	@privateToken header X-Liwan-Proxy-Token *
 	@privateRevision header X-Liwan-Tenant-Revision *
 	route {
+		import maintenance_gate
 		respond @privateToken 403
 		respond @privateRevision 403
 		# TikTok's own servers are the clients of this relay shared by every tenant, so the key is effectively

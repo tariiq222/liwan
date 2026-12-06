@@ -17,6 +17,7 @@ import unittest
 from pathlib import Path
 
 from deploy.stack import render as stack_render
+from deploy.telephony.edge import render_edge
 from deploy.test_edge_rate_limit import ROOT, SHARED_CADDYFILE, _caddy_container, _caddy_image, _docker
 
 DEPLOY = ROOT / 'deploy'
@@ -236,16 +237,22 @@ def _test_ca() -> str:
                            '-subj', '/CN=test-ca'], capture_output=True, text=True, check=True).stdout
 
 
-def _caddy_step(script_body: str, env: dict[str, str], *, snippet: bool, ca: str = '') -> subprocess.CompletedProcess:
+def _caddy_step(script_body: str, env: dict[str, str], *, snippet: bool, ca: str = '', telephony: bool = False) -> subprocess.CompletedProcess:
     """Lay out the proxy's files as the overlay mounts them, then run `script_body` in the pinned Caddy image.
 
     The image runs as a non-root user that cannot write under /etc, so the two mount targets move to /tmp in the
     copies the container sees; the repository files themselves are used otherwise unchanged.
     """
     def relocate(text: str) -> str:
-        return text.replace('/etc/caddy/commercial', '/tmp/commercial').replace(CA_TARGET, '/tmp/control-ca.pem')
+        return (text.replace('/etc/caddy/commercial', '/tmp/commercial').replace(CA_TARGET, '/tmp/control-ca.pem')
+                .replace('/etc/caddy/telephony', '/tmp/telephony')
+                .replace('/srv/liwan-maintenance', '/tmp/maintenance')
+                .replace('/srv/liwan-release-proof', '/tmp/proof'))
 
-    setup = 'set -eu\nmkdir -p /tmp/commercial\n'
+    setup = 'set -eu\nmkdir -p /tmp/commercial /tmp/telephony /tmp/maintenance /tmp/proof\n'
+    if telephony:
+        phone = render_edge.snippet({'tenant.example.test': {'asterisk': 'asterisk:8080', 'agent': 'pbx-agent:8080'}})
+        setup += _heredoc('/tmp/telephony/routes.caddy', phone, 'LIWAN_PHONE')
     setup += f"cat > /tmp/Caddyfile <<'LIWAN_SRC'\n{relocate(SHARED_CADDYFILE.read_text(encoding='utf-8'))}\nLIWAN_SRC\n"
     if snippet:
         for name, source in (('control-webhook.caddy', SNIPPET), ('vendor-admin.caddy', ADMIN_SNIPPET)):
@@ -431,6 +438,103 @@ def _edge_run(host: str, targets, *, env: dict[str, str | None] | None = None, c
     return results, hits, records
 
 
+def _maintenance_run(commercial: bool, active: bool, denied: bool = False, reserved: bool = False):
+    """Run all real sites with recording upstreams; only their dial addresses are replaced."""
+    tenant, restore, relay = 'tenant.example.test', 'r123.restore.example.test', 'relay.example.test'
+    hook = 'control-webhook.invalid' if reserved else HOOK_HOST
+    admin = 'vendor-admin.invalid' if reserved else ADMIN_HOST
+    env = {'DOMAIN': 'http://' + tenant, 'LIWAN_SITE_SCHEME': 'http://', 'LIWAN_AUTO_HTTPS': 'off',
+           'LIWAN_RESTORE_DOMAIN': 'example.test', 'LIWAN_RESTORE_ALLOW': '203.0.113.0/24' if denied else '127.0.0.1/32',
+           'LIWAN_TIKTOK_RELAY_HOST': relay, 'CONTROL_WEBHOOK_DOMAIN': hook,
+           'ADMIN_DOMAIN': admin, 'LIWAN_ADMIN_ALLOW': '203.0.113.0/24' if denied else '127.0.0.1/32'}
+    adapted = json.loads(_caddy_step('caddy adapt --config /tmp/Caddyfile --adapter caddyfile\n', env,
+                                     snippet=commercial, ca=_test_ca() if commercial else '', telephony=True).stdout)
+    servers = adapted['apps']['http']['servers']
+    for server in servers.values():
+        server['listen'] = ['127.0.0.1:8080']
+    def redirect(node):
+        if isinstance(node, dict):
+            if node.get('handler') == 'reverse_proxy':
+                node.pop('transport', None)
+                for upstream in node['upstreams']:
+                    upstream['dial'] = '127.0.0.1:8081'
+            for value in node.values():
+                redirect(value)
+        elif isinstance(node, list):
+            for value in node:
+                redirect(value)
+    redirect(adapted)
+    adapted['admin'] = {'disabled': True}
+    adapted['logging'] = {'logs': {'stub': {'writer': {'output': 'file', 'filename': '/tmp/stub.log'},
+                                            'include': ['http.log.access.stub']}}}
+    servers['stub'] = {'listen': ['127.0.0.1:8081'], 'logs': {'default_logger_name': 'stub'},
+                       'routes': [{'handle': [{'handler': 'static_response', 'body': 'upstream'}]}]}
+    proof = '/_liwan/release-proof/' + 'a' * 40 + '.json'
+    cases = [(tenant, 'GET', '/'), (tenant, 'POST', '/api/v1/tasks'), (tenant, 'GET', '/favicon.ico'),
+             (tenant, 'GET', proof), (tenant, 'GET', '/ws'), (tenant, 'GET', '/pbx/recordings/token'),
+             (tenant, 'GET', '/websocket'), (tenant, 'GET', '/ari'), (restore, 'GET', '/'),
+             (relay, 'POST', '/tiktok/hook')]
+    if commercial:
+        cases += [(hook, 'POST', HOOK_PATH), (admin, 'GET', '/_nuxt/app-abc123.js')]
+    script = _heredoc('/tmp/edge.json', json.dumps(adapted), 'LIWAN_EDGE')
+    script += 'mkdir -p /tmp/maintenance /tmp/proof\n'
+    script += f"printf '{{}}' > /tmp/proof/{'a' * 40}.json\n"
+    if active:
+        script += ': > /tmp/maintenance/active\n'
+    script += ('caddy run --config /tmp/edge.json >/tmp/caddy.log 2>&1 &\npid=$!\n'
+               'trap \'kill "$pid" 2>/dev/null || true\' EXIT\n'
+               'ready=0\nfor a in $(seq 1 80); do curl -s --max-time 1 --noproxy "*" '
+               'http://127.0.0.1:8080/ -o /dev/null && { ready=1; break; }; sleep 0.1; done\n'
+               '[ "$ready" = 1 ] || { cat /tmp/caddy.log >&2; exit 1; }\n: > /tmp/stub.log\n')
+    for index, (host, method, path) in enumerate(cases):
+        extra = "-H 'Connection: Upgrade' -H 'Upgrade: websocket' " if path in ('/ws', '/websocket') else ''
+        if active:
+            extra += "-H 'X-Liwan-Proxy-Token: spoofed' -H 'X-Liwan-Tenant-Revision: spoofed' "
+        script += (f"curl -s --max-time 5 --noproxy '*' --path-as-is -D /tmp/h -o /tmp/b -X {method} "
+                   f"-H {shlex.quote('Host: ' + host)} {extra}http://127.0.0.1:8080{shlex.quote(path)}\n"
+                   f"printf 'CASE {index} '; tr -d '\\r' </tmp/h | "
+                   "awk 'BEGIN {IGNORECASE=1} /^HTTP\\// {s=$2} /^[Cc]ache-[Cc]ontrol:/ {c=$2} "
+                   "/^[Rr]etry-[Aa]fter:/ {r=$2} END {printf \"%s %s %s\\n\",s,c,r}'\n"
+                   "printf 'BODY '; cat /tmp/b; printf '\\n'\n")
+    script += 'sleep 0.3\nprintf "HITS %s\\n" "$(grep -c request /tmp/stub.log 2>/dev/null || true)"\n'
+    out = _caddy_container(script).stdout.splitlines()
+    results = [line.split()[2:] for line in out if line.startswith('CASE ')]
+    bodies = [line[5:] for line in out if line.startswith('BODY ')]
+    hits = int(next(line for line in out if line.startswith('HITS ')).split()[1])
+    return cases, results, bodies, hits
+
+
+class CaddyMaintenance(unittest.TestCase):
+    def test_marker_blocks_all_routes_before_any_healthy_upstream(self):
+        for commercial in (False, True):
+            with self.subTest(commercial=commercial):
+                cases, results, bodies, hits = _maintenance_run(commercial, True)
+                self.assertEqual(len(results), len(cases))
+                for case, result, body in zip(cases, results, bodies):
+                    self.assertEqual(result, ['503', 'no-store', '60'], case)
+                    self.assertEqual(body, 'نحدّث النظام الآن، عُد بعد دقائق.', case)
+                self.assertEqual(hits, 0)
+
+    def test_without_marker_normal_routing_returns(self):
+        for commercial in (False, True):
+            with self.subTest(commercial=commercial):
+                cases, results, _, hits = _maintenance_run(commercial, False)
+                self.assertEqual(len(results), len(cases))
+                self.assertEqual([r[0] for r in results], ['200'] * 7 + ['404', '200', '200'] + (['200', '200'] if commercial else []))
+                self.assertEqual(hits, 8 + (2 if commercial else 0))
+
+    def test_denied_restore_and_admin_stay_closed_during_maintenance(self):
+        cases, results, _, hits = _maintenance_run(True, True, denied=True)
+        for case, result in zip(cases, results):
+            self.assertEqual(result[0], '404' if case[0] in ('r123.restore.example.test', ADMIN_HOST) else '503', case)
+        self.assertEqual(hits, 0)
+
+    def test_reserved_commercial_hosts_stay_closed_during_maintenance(self):
+        cases, results, _, hits = _maintenance_run(True, True, reserved=True)
+        self.assertEqual([result[0] for result in results[-2:]], ['404', '404'], cases[-2:])
+        self.assertEqual(hits, 0)
+
+
 class CaddyBehavior(unittest.TestCase):
     """The adapted production route, with only its dial address replaced, forwards exactly one request shape."""
 
@@ -599,9 +703,19 @@ class CaddyAdminBehavior(unittest.TestCase):
         self.assertIn('expression', refuse_host['match'][0])
         self.assertIn('client_ip', json.dumps(refuse_client['match']))
         self.assertNotIn('match', allowed)
-        inner = allowed['handle'][0]['routes'][0]['handle']
-        self.assertEqual([h['handler'] for h in inner], ['rate_limit', 'reverse_proxy'])
-        self.assertEqual({zone['key'] for zone in inner[0]['rate_limits'].values()}, {'{http.vars.client_ip}'})
+        def handlers(value):
+            if isinstance(value, dict):
+                if 'handler' in value:
+                    yield value
+                for child in value.values():
+                    yield from handlers(child)
+            elif isinstance(value, list):
+                for child in value:
+                    yield from handlers(child)
+        inner = list(handlers(allowed))
+        limits = next(h for h in inner if h['handler'] == 'rate_limit')
+        self.assertLess(inner.index(limits), next(i for i, h in enumerate(inner) if h['handler'] == 'reverse_proxy'))
+        self.assertEqual({zone['key'] for zone in limits['rate_limits'].values()}, {'{http.vars.client_ip}'})
 
     def test_only_the_hashed_build_assets_are_stored(self) -> None:
         """Behavioral: the real edge decides every case, with an upstream that sends its own Cache-Control.

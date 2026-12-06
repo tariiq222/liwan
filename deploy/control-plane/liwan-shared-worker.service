@@ -16,6 +16,7 @@
 #   systemctl daemon-reload
 #   systemctl enable --now liwan-effect.socket
 #   systemctl enable --now liwan-shared-worker
+# On a fresh host even --now skips the worker; the release starts it after publishing its permit.
 #
 # This process has no docker access. Tenant lifecycle effects run in a separate account
 # through liwan-effect.socket (see liwan-effect@.service); LIWAN_EFFECT_SOCKET below
@@ -52,6 +53,8 @@ Documentation=file:///opt/liwan/current/docs/operations/saas-commercial-runbook.
 After=network-online.target liwan-effect.socket
 Wants=network-online.target
 Requires=liwan-effect.socket
+RequiresMountsFor=/var/lib/liwan-release
+ConditionPathExists=/var/lib/liwan-release/worker-permit
 
 [Service]
 Type=simple
@@ -60,6 +63,7 @@ Group=liwan-worker
 WorkingDirectory=/opt/liwan/current
 EnvironmentFile=/etc/liwan/shared-worker.env
 Environment=LIWAN_EFFECT_SOCKET=/run/liwan-effect.sock
+UnsetEnvironment=LIWAN_LOCAL_WORKER_PERMIT
 # run-shared-worker.sh refuses to start unless LIWAN_TENANCY_MODE=shared and both
 # shared paths are set, then execs `node --import tsx src/shared-worker-main.ts` in the
 # foreground, so SIGTERM reaches the worker itself and not a shell.
@@ -67,8 +71,9 @@ ExecStart=/opt/liwan/current/deploy/control-plane/run-shared-worker.sh
 Restart=on-failure
 RestartSec=10
 KillSignal=SIGTERM
-# The worker aborts on SIGTERM, waits for an in-flight usage run and closes the pool;
-# one tenant status effect has a 180 s bound of its own.
+# With a permit, SIGTERM keeps normal shutdown behavior: abort, wait for usage, close the pool.
+# After release revocation, the worker drains instead of aborting admitted jobs. A stop that
+# exceeds the timeout is not proof of drain; the release must not proceed after it.
 TimeoutStopSec=300
 UMask=0007
 # Sandbox. No MemoryDenyWriteExecute: the V8 JIT needs writable executable memory.

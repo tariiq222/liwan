@@ -73,6 +73,20 @@ test('TLS edge client validates trust and sends a tenant Host without the high p
   await assert.rejects(library.edgeRequest('wrong.foundation.liwan.test', '/', { port, ca: readFileSync(cert) }))
 })
 
+test('Foundation and E12 wire the same private scratch permit into their worker launches', () => {
+  const foundation = readFileSync(new URL('./provision_two_tenants.mjs', import.meta.url), 'utf8')
+  assert.ok(/const workerPermit = join\(runDir, 'worker-permit'\)/.test(foundation), 'Foundation permit must stay in its scratch run')
+  assert.ok(/writePrivate\(workerPermit, JSON\.stringify\(\{ commit: sourceCommit, state: 'committed', at: new Date\(\)\.toISOString\(\) \}\)\)/.test(foundation),
+    'Foundation must write a valid permit before spawning the worker')
+  assert.ok(/startProcess\('shared-worker', [^\n]+, \[\], \{ \.\.\.workerEnv, LIWAN_LOCAL_WORKER_PERMIT: workerPermit \}\)/.test(foundation),
+    'Foundation must pass the scratch permit to the spawned worker')
+
+  const recovery = readFileSync(new URL('../saas_e12/recovery.mjs', import.meta.url), 'utf8')
+  assert.ok(/const workerEnv = \{[^}]*LIWAN_LOCAL_WORKER_PERMIT: join\(runDir, 'worker-permit'\),/.test(recovery), 'E12 must reuse the retained Foundation permit')
+  assert.ok(/worker = spawn\(join\(root, 'deploy\/control-plane\/run-shared-worker\.sh'\), \[\], \{\s*cwd: root, env: workerEnv,/.test(recovery),
+    'Every E12 worker spawn must use the environment with the permit')
+})
+
 test('invalid invocation cannot touch Docker or start a stack', async () => {
   const { spawnSync } = await import('node:child_process')
   const invocation = spawnSync(process.execPath, ['tools/foundation_acceptance/provision_two_tenants.mjs', '--down'], { cwd: new URL('../..', import.meta.url), env: { PATH: '/nonexistent' }, encoding: 'utf8' })

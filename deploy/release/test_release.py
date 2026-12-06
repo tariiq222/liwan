@@ -100,7 +100,7 @@ if {require!r} and {require!r} not in text:
 
 STACK_FILES = ('deploy/__init__.py', 'deploy/odoo_sizing.py', 'deploy/release/__init__.py', 'deploy/release/common.py',
                'deploy/release/pools.py', 'deploy/stack/__init__.py', 'deploy/stack/render.py', 'deploy/stack/compose.yml',
-               'deploy/stack/odoo.conf.template')
+               'deploy/stack/odoo.conf.template', 'deploy/stack/Caddyfile')
 
 
 def write_smoke(checkout):
@@ -117,9 +117,17 @@ class FakePostgres:
 
     def __init__(self):
         self.databases = {'postgres', 'tenant_one', 'tenant_two', 'liwan_control'}
+        self.oids = {}
+        self.next_oid = 100
         isolated = lambda: {'': {('TEMPORARY', False)}, 'liwan_ai': {('CONNECT', False)},  # noqa: E731
                             'odoo': {('CREATE', False), ('TEMPORARY', False), ('CONNECT', False)}}
         self.acls = {'postgres': None, 'liwan_control': None, 'tenant_one': isolated(), 'tenant_two': isolated()}
+
+    def oid(self, name):
+        if name not in self.oids:
+            self.next_oid += 1
+            self.oids[name] = self.next_oid
+        return self.oids[name]
 
     def materialized(self, name):
         if self.acls.get(name) is None:
@@ -171,6 +179,8 @@ class FakePostgres:
             error = self.require(names[1], True) or self.require(names[0], False)
             if not error:
                 self.databases.add(names[0])
+                self.oids.pop(names[0], None)
+                self.oid(names[0])
                 self.acls[names[0]] = None
             return error
         if statement.startswith('DROP DATABASE IF EXISTS'):
@@ -186,6 +196,8 @@ class FakePostgres:
             if not error:
                 self.databases.discard(names[0])
                 self.databases.add(names[1])
+                self.oids[names[1]] = self.oid(names[0])
+                self.oids.pop(names[0])
                 self.acls[names[1]] = self.acls.pop(names[0], None)
             return error
         if statement.startswith('DO $$') and 'privileged_or_missing_role' in statement:
@@ -200,9 +212,10 @@ class FakePostgres:
                     output.append(f'{name}|{self.SIZES[name]}')
             else:
                 output.append(str(self.SIZES['liwan_control']))
-        elif 'count(*)' in statement:
+        elif statement.startswith('SELECT oid FROM pg_database'):
             name = re.search(r"datname = '([^']+)'", statement).group(1)
-            output.append('1' if name in self.databases else '0')
+            if name in self.databases:
+                output.append(str(self.oid(name)))
         elif 'aclexplode' in statement:
             output.extend(self.acl_rows(re.search(r"datname = '([^']+)'", statement).group(1)))
         elif 'pg_get_userbyid' in statement:
@@ -234,6 +247,54 @@ class FakeRunner:
         self.cwds = []
         self.renders = []
         self.compose_files = []
+        self.up_events = []
+        self.reachable = dict.fromkeys(('proxy', 'guard', 'odoo', 'web', 'ai', 'control-api', 'vendor-console'), OLD)
+        self.odoo_calls = []
+        self.overlap = []
+        self.edge_probe = None
+
+    def tenant_request(self, write=False):
+        if 'proxy' not in self.reachable:
+            return 0
+        if self.reachable['proxy'] != OLD and self.case.pool.marker.exists():
+            return 503
+        if {'guard', 'odoo', 'web'} <= self.reachable.keys():
+            if write:
+                self.odoo_calls.append(self.reachable['odoo'])
+            return 200
+        return 502
+
+    def compose_runtime(self, argv):
+        case = self.case
+        rendered = Path(argv[argv.index('-f') + 1]).parent.name
+        commit = rendered if re.fullmatch(r'[0-9a-f]{40}', rendered) else case.phase_record().get('commit', NEW)
+        if 'stop' in argv:
+            for service in argv[argv.index('stop') + 1:]:
+                if service != 'proxy' or not case.proxy_refuses_stop:
+                    self.reachable.pop(service, None)
+        elif 'ps' in argv:
+            return 0, 'proxy-id\n' if 'proxy' in self.reachable else ''
+        elif 'up' in argv:
+            first = argv.index('never') + 1
+            requested = [word for word in argv[first:] if not word.startswith('-')]
+            expanded = set(requested)
+            dependencies = {'proxy': ('web', 'odoo', 'guard'), 'guard': ('web', 'odoo'), 'web': ('odoo',),
+                            'odoo': ('db', 'odoo-egress', 'odoo-mail'), 'ai': ('db', 'ai-egress'),
+                            'vendor-console': ('control-api',), 'control-api': ('control-db',)}
+            visit = list(requested)
+            while visit and '--no-deps' not in argv:
+                for service in dependencies.get(visit.pop(), ()):
+                    if service not in expanded:
+                        expanded.add(service)
+                        visit.append(service)
+            phase = case.phase_record().get('phase')
+            if phase in ('starting', 'opening') and self.reachable.get('proxy') == OLD and expanded - {'db'}:
+                self.overlap.append((phase, expanded))
+            if 'liwan-control' in argv and phase in ('rolling_back', 'rolled_back'):
+                commit = OLD
+            self.reachable.update(dict.fromkeys(expanded, commit))
+            self.up_events.append((phase, requested, expanded, self.reachable.copy()))
+        return 0, ''
 
     def __call__(self, argv, *, stdin=None, env=None, check=True, timeout=None, cwd=None):
         self.calls.append(argv)
@@ -284,6 +345,26 @@ class FakeRunner:
             case.candidate_renders.append((argv, env_file.read_text()))
             return (1, f'required variable {case.missing_required} is missing a value: set it') \
                 if case.missing_required else (0, '')
+        if 'config' in argv and '--format' in argv and '--output' not in argv:
+            binding = case.mount_binding if Path(argv[argv.index('-f') + 1]).parent.name == NEW else 'correct'
+            source = self.last_env['LIWAN_MAINTENANCE_DIR'] if binding == 'correct' else str(case.root / 'wrong')
+            volumes = [] if binding == 'missing' else [dict(source=source, target='/srv/liwan-maintenance',
+                                                            type='bind', read_only=binding != 'writable')]
+            project = Path(argv[argv.index('--project-directory') + 1])
+            volumes.append(dict(source=str(project / 'stack/Caddyfile'), target='/etc/caddy/Caddyfile',
+                                type='bind', read_only=True))
+            return 0, json.dumps({'services': {'proxy': {'volumes': volumes}}})
+        if argv[0] == 'curl':
+            if self.edge_probe:
+                self.edge_probe()
+            status = self.tenant_request()
+            if self.reachable.get('proxy') == OLD and case.fail_previous_ingress:
+                status = 502
+            if not status:
+                return 7, ''
+            headers = ('Retry-After: 60\r\nCache-Control: no-store\r\nContent-Type: text/plain; charset=utf-8\r\n'
+                       if status == 503 and case.maintenance_headers else '')
+            return 0, f'HTTP/1.1 {status} response\r\n{headers}\r\n'
         if 'config' in argv and '--output' in argv:  # `compose config --output <file>`: the stack as the release.env names it
             tag = re.search(r'LIWAN_IMAGE_TAG=(\w+)', (case.state / 'release.env').read_text()).group(1)
             Path(argv[argv.index('--output') + 1]).write_text(json.dumps({'services': {}, 'imageTag': tag}))
@@ -322,9 +403,21 @@ class FakeRunner:
         if argv[:2] == ['systemctl', 'is-active']:
             return (0 if case.worker_ready and case.worker_running else 3), ''
         if argv[:2] == ['systemctl', 'stop']:
+            case.worker_stops_with_permit.append(case.permit.exists())
             case.worker_running = False
+            if case.stop_times_out:
+                return release.TIMED_OUT, ''
+        if argv[:2] == ['systemctl', 'show']:
+            if '--property=LoadState,NeedDaemonReload,RequiresMountsFor' in argv:
+                return 0, f'LoadState=loaded\nNeedDaemonReload=no\nRequiresMountsFor={case.worker_mount}\n'
+            return 0, 'ActiveState=inactive\nResult=success\n'
+        if argv[0] == 'busctl':
+            conditions = [['ConditionPathExists', False, False, str(case.permit), 0]] if case.loaded_worker_fence else []
+            return 0, json.dumps({'type': 'a(sbbsi)', 'data': conditions})
+        if argv[:2] == ['systemctl', 'list-units']:
+            return 0, ''
         if argv[:2] == ['systemctl', 'start']:
-            case.worker_running = True
+            case.worker_running = case.permit.exists()
             case.worker_started_after_served.append((case.state / 'served.json').exists()
                                                     and case.served_commit() == case.expected_worker_commit)
         if argv[0] == 'node':
@@ -344,9 +437,12 @@ class FakeRunner:
                            'password authentication failed for user "postgres"')
             case.sql.append(stdin)
             return case.postgres.run(stdin, case)
-        if 'up' in argv and '--wait' in argv and case.fail_health and argv[-1] == 'guard':
-            case.fail_health = False  # only the new release's guard fails; the previous one starts healthy
-            return 1, 'guard unhealthy'
+        if argv[:2] == ['docker', 'compose'] and any(word in argv for word in ('up', 'ps', 'stop')):
+            result = self.compose_runtime(argv)
+            if 'up' in argv and case.fail_health and argv[-1] == 'guard':
+                case.fail_health = False  # only the new release's guard fails; the previous one starts healthy
+                return 1, 'guard unhealthy'
+            return result
         if '-u' in argv:
             database = argv[argv.index('-d') + 1]
             if database == case.fail_upgrade_of:
@@ -450,7 +546,9 @@ class ReleaseTest(unittest.TestCase):
                        f'LIWAN_SHARED_ODOO_CONFIG={self.odoo_config}\nLIWAN_VENDOR_ADMIN_ENV_FILE={self.vendor_env}\n'
                        f'DB_PASSWORD={SECRET}\nLIWAN_ODOO_ADMIN_PASSWD=$pbkdf2-sha512$1$c2FsdA$aGFzaA\n'
                        f'LIWAN_CONTROL_STATE_DIR={root}/control-state\n'
-                       'LIWAN_STACK_COMMERCIAL_EDGE=true\nLIWAN_STACK_DB_HOST_LINK=true\n')
+                       'LIWAN_STACK_COMMERCIAL_EDGE=true\nLIWAN_STACK_DB_HOST_LINK=true\n'
+                       'LIWAN_PROSPECT_HOST=app.example.test\nDOMAIN=http://app.example.test\n'
+                       'LIWAN_EDGE_BIND=127.0.0.1\nLIWAN_EDGE_HTTP_PORT=18080\nLIWAN_EDGE_HTTPS_PORT=18443\n')
         shared_env.write_text(shared_text + 'LIWAN_RELEASE_TAG_POLICY=highest\n')
         (root / 'shared-production.env').write_text(shared_text + 'LIWAN_RELEASE_TAG_POLICY=explicit\n')
         self.write_config(shared_env, 'staging')
@@ -479,6 +577,14 @@ class ReleaseTest(unittest.TestCase):
         self.alert_result = (0, '')
         self.worker_ready = True
         self.worker_running = True  # the unit as systemd sees it: the release stops it and starts it again
+        self.worker_stops_with_permit = []
+        self.permit = self.paths.state_root / 'worker-permit'
+        self.worker_mount = self.permit.parent
+        self.loaded_worker_fence = True
+        self.stop_times_out = False
+        self.proxy_refuses_stop = self.fail_previous_ingress = False
+        self.mount_binding = 'correct'
+        self.maintenance_headers = True
         self.template_calls = []
         self.fail_template_build = False
         self.fail_template_prune = False
@@ -501,6 +607,13 @@ class ReleaseTest(unittest.TestCase):
         self.runner = FakeRunner(self)
         self.log_stream = io.StringIO()
         self.serve(OLD)
+        release.write_json(self.permit, {'commit': OLD, 'state': 'committed', 'at': release.now()})
+
+    def phase_record(self):
+        return release.read_json(self.state / 'run.json') or {}
+
+    def reboot_worker(self):
+        self.worker_running = self.permit.exists()
 
     def record_sleep(self, seconds):
         """Where in the command sequence a pause happened: the number of commands run before it."""
@@ -545,6 +658,9 @@ class ReleaseTest(unittest.TestCase):
 
     def commands(self, word):
         return [call for call in self.runner.calls if word in call]
+
+    def worker_mutations(self):
+        return [call for call in self.runner.calls if call[0] == 'systemctl' and call[1] in ('start', 'stop')]
 
     def compose_stops(self):
         return [call for call in self.runner.calls if 'compose' in call and 'stop' in call]
@@ -672,7 +788,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(), release.EXIT_REFUSED)
         self.assertEqual(self.result(), 'refused document_invalid')
         self.assertIn('linux/arm64', self.log_stream.getvalue())
-        self.assertFalse(self.product_pulls() or self.compose_stops() or self.commands('systemctl'))
+        self.assertFalse(self.product_pulls() or self.compose_stops() or self.worker_mutations())
         self.assertFalse((self.state / 'run.json').exists())
 
     def test_document_without_platforms_is_refused(self):
@@ -899,7 +1015,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn('staging.example', self.log_stream.getvalue())  # the URL is masked in the log
         self.assertEqual(self.pulls(), [])  # before the document image and every product image
         self.assertEqual(self.compose_stops(), [])
-        self.assertEqual(self.commands('systemctl'), [])
+        self.assertEqual(self.worker_mutations(), [])
         self.assertFalse((self.state / 'run.json').exists() or (self.state / 'failed.json').exists())
         self.assertEqual(self.served(), OLD)
 
@@ -917,7 +1033,7 @@ class ReleaseTest(unittest.TestCase):
                     self.assertEqual(self.main(), release.EXIT_REFUSED)
                 self.assertEqual(self.result(), 'refused staging_proof_invalid')
                 self.assertEqual(self.compose_stops(), [])
-                self.assertEqual(self.commands('systemctl'), [])
+                self.assertEqual(self.worker_mutations(), [])
                 self.assertFalse((self.state / 'run.json').exists() or (self.state / 'failed.json').exists())
                 self.assertEqual(self.served(), OLD)
 
@@ -1012,7 +1128,7 @@ class ReleaseTest(unittest.TestCase):
         with mock.patch.object(proof, 'https_get', side_effect=proof.ProofError(proof.PROOF_MISSING)):
             self.assertEqual(self.main(), release.EXIT_REFUSED)
         self.assertEqual(self.result(), 'refused staging_proof_missing')
-        self.assertFalse(self.compose_stops() or self.commands('systemctl'))
+        self.assertFalse(self.compose_stops() or self.worker_mutations())
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
             self.main('run', '--environment', 'staging', '--skip-proof')
 
@@ -1055,9 +1171,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.result(), f'committed {NEW}')
         self.assertTrue((self.proof_dir / f'{NEW}.json').is_file())
         self.assertFalse((self.state / 'run.json').exists())
-        # The resumed run found the worker running: a provision may be building the template, so the release leaves it.
+        # Template preparation is durable before committed; finalization does not repeat it.
         self.assertEqual([call[3] for call in self.template_calls], ['prune'])
-        self.assertIn('tenant template: the worker is running', self.log_stream.getvalue())
 
     def test_a_signing_environment_without_its_proof_directory_is_refused_in_prepare(self):
         self.sign_proof(directory=self.root / 'absent/served-proof')
@@ -1065,7 +1180,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.result(), 'refused proof_dir_missing')
         self.assertIn(str(self.root / 'absent/served-proof'), self.log_stream.getvalue())
         self.assertEqual(self.compose_stops(), [])
-        self.assertEqual(self.commands('systemctl'), [])
+        self.assertEqual(self.worker_mutations(), [])
         self.assertFalse((self.state / 'run.json').exists() or (self.state / 'failed.json').exists())
         self.assertEqual(self.served(), OLD)
 
@@ -1108,7 +1223,7 @@ class ReleaseTest(unittest.TestCase):
                 self.assertIn(expected_detail, log)
                 self.assertNotIn('PRIVATE-KEY-SECRET', log)
                 self.assertEqual(self.compose_stops(), [])
-                self.assertEqual(self.commands('systemctl'), [])
+                self.assertEqual(self.worker_mutations(), [])
                 self.assertFalse((self.state / 'run.json').exists() or (self.state / 'failed.json').exists())
                 self.assertEqual(self.served(), OLD)
         # A key owned by another user is refused in prepare too.
@@ -1209,6 +1324,262 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotEqual(digest, hashlib.sha256(raw.replace(b'\r\n', b'\n')).hexdigest())
 
     # --- failures and rollback -------------------------------------------------------------------------------
+    def test_tenant_writes_never_reach_candidate_before_opened(self):
+        original = self.runner.answer
+        writes = []
+
+        def try_write(argv, stdin):
+            result = original(argv, stdin)
+            phase = self.phase_record().get('phase')
+            if phase in ('starting', 'opening') and 'up' in argv:
+                writes.append((phase, self.runner.tenant_request(write=True)))
+            return result
+
+        self.runner.answer = try_write
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertIn(('starting', 0), writes)
+        self.assertIn(('opening', 503), writes)
+        self.assertFalse(self.runner.odoo_calls or self.runner.overlap)
+        opening = [event for event in self.runner.up_events if event[0] == 'opening']
+        self.assertEqual([(requested, expanded) for _, requested, expanded, _ in opening], [(['proxy'], {'proxy'})])
+        self.assertEqual(self.runner.tenant_request(write=True), 200)
+        self.assertEqual(self.runner.odoo_calls, [NEW])
+
+    def test_a_proxy_that_did_not_stop_prevents_candidate_start(self):
+        self.proxy_refuses_stop = True
+        self.assertNotEqual(self.main(), release.EXIT_OK)
+        self.assertFalse(self.runner.up_events or self.renames())
+        self.assertEqual(self.runner.reachable.get('proxy'), OLD)
+        self.assertTrue(self.pool.marker.exists())
+        self.assertFalse(self.permit.exists())
+
+    def test_open_refuses_wrong_rendered_maintenance_binding(self):
+        self.mount_binding = 'wrong'
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back maintenance_binding_invalid')
+        self.assertFalse([event for event in self.runner.up_events if event[0] == 'opening'])
+
+    def test_open_refuses_to_start_a_proxy_whose_tenant_gate_is_missing_or_late(self):
+        def delay_gate(checkout):
+            path = checkout / 'deploy/stack/Caddyfile'
+            text = path.read_text()
+            path.write_text(text.replace('\t\timport maintenance_gate\n', '', 1).replace(
+                '\t\timport guarded_site\n', '\t\timport guarded_site\n\t\timport maintenance_gate\n', 1))
+
+        self.candidate_stack = delay_gate
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back maintenance_gate_missing')
+        self.assertFalse([event for event in self.runner.up_events if event[0] == 'opening'])
+        self.assertEqual(self.served(), OLD)
+
+    def test_open_rejects_an_unmarked_503_from_the_candidate_listener(self):
+        self.maintenance_headers = False
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back maintenance_probe_failed')
+        (probe, _) = self.commands('curl')
+        self.assertIn('--head', probe)
+        self.assertIn('app.example.test:80:127.0.0.1:18080', probe)
+        self.assertLessEqual(self.runner.timeouts[self.runner.calls.index(probe)], 10)
+        self.assertEqual(self.served(), OLD)
+
+    def test_reboot_while_opening_keeps_live_candidate_fenced_until_verified(self):
+        def interrupt_probe():
+            raise KeyboardInterrupt
+
+        self.runner.edge_probe = interrupt_probe
+        with self.assertRaises(KeyboardInterrupt):
+            self.main()
+        self.assertEqual(self.phase_record()['phase'], 'opening')
+        self.assertTrue(self.pool.marker.exists())
+        self.assertEqual(self.runner.reachable.get('proxy'), NEW)
+        self.assertEqual(self.runner.tenant_request(write=True), 503)
+        self.reboot_worker()
+        self.assertFalse(self.worker_running)
+        self.runner.edge_probe = None
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertFalse(self.runner.odoo_calls or self.renames())
+        self.assertEqual(self.runner.tenant_request(write=True), 200)
+
+    def test_verified_resume_drains_worker_after_permit_revocation(self):
+        set_phase = release.Releaser.set_phase
+
+        def interrupt(releaser, run, phase):
+            if phase == 'quiescing':
+                raise KeyboardInterrupt
+            set_phase(releaser, run, phase)
+
+        with mock.patch.object(release.Releaser, 'set_phase', interrupt), self.assertRaises(KeyboardInterrupt):
+            self.main()
+        self.assertEqual(self.phase_record()['phase'], 'verified')
+        self.assertFalse(self.permit.exists() or self.compose_stops())
+        self.reboot_worker()
+        self.assertFalse(self.worker_running)
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.worker_stops_with_permit, [False])
+        self.assertFalse(self.renames())
+
+    def test_reboot_after_rolled_back_retries_only_finalization(self):
+        self.fail_health = True
+        original = self.runner.answer
+
+        def reboot_before_ingress(argv, stdin):
+            if self.phase_record().get('phase') == 'rolled_back' and 'up' in argv and argv[-1] == 'proxy':
+                raise KeyboardInterrupt
+            return original(argv, stdin)
+
+        self.runner.answer = reboot_before_ingress
+        with self.assertRaises(KeyboardInterrupt):
+            self.main()
+        self.assertEqual(self.phase_record()['phase'], 'rolled_back')
+        self.reboot_worker()
+        self.assertFalse(self.worker_running)
+        self.assertTrue(self.pool.marker.exists())
+        swaps = self.renames()
+        self.assertTrue(swaps)
+        self.runner.answer = original
+        self.runner.edge_probe = lambda: self.assertFalse(self.permit.exists() or self.worker_running)
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.renames(), swaps)
+        self.assertEqual(release.read_json(self.permit)['state'], 'rolled_back')
+        self.assertEqual(release.read_json(self.permit)['commit'], OLD)
+        self.assertTrue(self.worker_running)
+
+    def test_failed_rollback_ingress_halts_with_both_fences_closed(self):
+        self.fail_health = self.fail_previous_ingress = True
+        self.assertEqual(self.main(), release.EXIT_ROLLBACK_FAILED)
+        self.assertEqual(self.result(), 'halted previous_ingress_not_ready')
+        self.assertEqual(self.phase_record()['phase'], 'rolled_back')
+        self.assertTrue(self.pool.marker.exists())
+        self.reboot_worker()
+        self.assertFalse(self.worker_running)
+        self.assertNotIn('proxy', self.runner.reachable)
+
+    def reboot_after_rollback_permit(self):
+        self.fail_health = True
+        with mock.patch.object(release.Releaser, 'clear_run', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.main()
+        self.assertEqual(self.phase_record()['phase'], 'rolled_back')
+        self.assertEqual(release.read_json(self.permit)['commit'], OLD)
+        self.assertEqual(release.read_json(self.permit)['state'], 'rolled_back')
+        self.assertFalse(self.pool.marker.exists())
+        self.runner.calls.clear()
+        self.runner.up_events.clear()
+        self.runner.reachable.clear()
+        self.worker_running = False
+
+    def test_rollback_reboot_with_permit_revalidates_ingress_before_starting_worker(self):
+        self.reboot_after_rollback_permit()
+        swaps = self.renames()
+        events = []
+        original = self.runner.answer
+
+        def check_order(argv, stdin):
+            if argv[:2] == ['systemctl', 'start']:
+                self.assertEqual(events, ['ingress 200'])
+                self.assertFalse(self.worker_running)
+                self.assertTrue(self.permit.exists())
+                events.append('worker start')
+            code, output = original(argv, stdin)
+            if argv[0] == 'curl':
+                self.assertFalse(self.permit.exists() or self.worker_running)
+                self.assertIn(' 200 ', output)
+                events.append('ingress 200')
+            return code, output
+
+        self.runner.answer = check_order
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back health_check_failed')
+        self.assertEqual(events, ['ingress 200', 'worker start'])
+        self.assertEqual([requested for _, requested, _, _ in self.runner.up_events],
+                         [['db'], ['control-api', 'vendor-console'], ['odoo', 'web', 'ai'], ['guard'], ['proxy']])
+        self.assertIn('--no-deps', next(call for call in self.commands('up') if call[-1] == 'proxy'))
+        self.assertEqual(self.renames(), swaps)
+        self.assertTrue(self.worker_running)
+
+    def test_rollback_reboot_with_permit_and_failed_ingress_keeps_both_fences(self):
+        self.reboot_after_rollback_permit()
+        swaps = self.renames()
+        self.fail_previous_ingress = True
+        self.runner.edge_probe = lambda: self.assertFalse(self.permit.exists() or self.worker_running)
+        self.assertEqual(self.main(), release.EXIT_ROLLBACK_FAILED)
+        self.assertEqual(self.result(), 'halted previous_ingress_not_ready')
+        self.assertEqual(self.phase_record()['phase'], 'rolled_back')
+        self.assertTrue(self.pool.marker.exists())
+        self.assertNotIn('proxy', self.runner.reachable)
+        self.assertFalse(self.permit.exists() or self.worker_running)
+        self.assertNotIn(['systemctl', 'start', release.SHARED_WORKER_UNIT], self.runner.calls)
+        self.assertEqual(self.renames(), swaps)
+
+    def test_failed_opened_journal_sync_never_reopens_or_rolls_back_in_memory(self):
+        write = release.write_json
+
+        def fail_after_replace(path, value, **options):
+            write(path, value, **options)
+            if path == self.state / 'run.json' and value['phase'] == 'opened':
+                raise OSError('directory fsync failed')
+
+        with mock.patch.object(release, 'write_json', fail_after_replace):
+            self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.phase_record()['phase'], 'opened')
+        self.assertTrue(self.pool.marker.exists())
+        self.assertFalse(self.renames() or self.permit.exists())
+        self.assertEqual(self.runner.tenant_request(write=True), 503)
+        self.reboot_worker()
+        self.assertFalse(self.worker_running)
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertFalse(self.pool.marker.exists())
+
+    def test_failed_commit_journal_sync_refences_without_discarding_live_writes(self):
+        write = release.write_json
+
+        def fail_after_replace(path, value, **options):
+            write(path, value, **options)
+            if path == self.state / 'run.json' and value['phase'] == 'committed':
+                self.assertEqual(self.runner.tenant_request(write=True), 200)
+                raise OSError('directory fsync failed')
+
+        with mock.patch.object(release, 'write_json', fail_after_replace):
+            self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.phase_record()['phase'], 'committed')
+        self.assertTrue(self.pool.marker.exists())
+        self.assertFalse(self.permit.exists() or self.renames())
+        self.assertEqual(self.runner.odoo_calls, [NEW])
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertFalse(self.pool.marker.exists() or self.renames())
+
+    def test_loaded_unit_must_have_the_host_permit_and_mount_requirement(self):
+        for condition, mount, detail in ((False, self.permit.parent, 'ConditionPathExists'),
+                                         (True, Path('/run'), 'RequiresMountsFor')):
+            with self.subTest(detail=detail):
+                self.loaded_worker_fence, self.worker_mount = condition, mount
+                self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused worker_unit_unfenced')
+                self.assertIn(detail, self.log_stream.getvalue())
+                self.assertTrue(self.permit.exists() and self.worker_running)
+                self.assertFalse(self.commands('docker') or self.commands('git') or self.worker_mutations())
+
+    def test_worker_stop_timeout_refuses_release_and_restarts_old_worker(self):
+        self.stop_times_out = True
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused worker_drain_timed_out')
+        self.assertEqual(self.worker_stops_with_permit, [False])
+        self.assertFalse(self.commands('capture') or self.compose_stops() or self.renames())
+        self.assertFalse(self.phase_record() or self.pool.marker.exists())
+        self.assertEqual(self.served(), OLD)
+        self.assertEqual(release.read_json(self.permit)['commit'], OLD)
+        self.assertTrue(self.worker_running)
+
+    def test_uncertain_worker_drain_fails_before_backup_and_preserves_the_gate(self):
+        gate = self.root / 'control-state/runtime-gate'
+        gate.mkdir()
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused worker_drain_uncertain')
+        self.assertFalse(self.commands('capture') or self.compose_stops() or self.renames())
+        self.assertTrue(gate.is_dir() and self.worker_running)
+        self.assertEqual(self.worker_stops_with_permit, [False])
+        self.assertEqual(release.read_json(self.permit)['commit'], OLD)
+
     def test_failed_health_check_rolls_back(self):
         self.fail_health = True
         self.assertEqual(self.main(), release.EXIT_FAILED)
@@ -1334,8 +1705,14 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.result(), f'incomplete {NEW} worker_not_ready')
         self.assertEqual(self.served(), NEW)
         self.assertEqual(self.renames(), [])
+        self.assertEqual(self.phase_record()['phase'], 'committed')
+        self.assertEqual(release.read_json(self.permit)['state'], 'committed')
+        permit_inode = self.permit.stat().st_ino
+        self.reboot_worker()
+        self.assertTrue(self.worker_running)
         self.worker_ready = True
         self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.permit.stat().st_ino, permit_inode)
         self.assertFalse((self.state / 'run.json').exists())
 
     def test_failed_backup_restarts_the_worker_and_changes_nothing_else(self):
@@ -1362,7 +1739,7 @@ class ReleaseTest(unittest.TestCase):
         self.free = int(need * release.DISK_MARGIN) - 1
         self.assertEqual(self.main(), release.EXIT_REFUSED)
         self.assertEqual(self.result(), 'refused insufficient_disk')
-        self.assertFalse(self.compose_stops() or self.commands('capture') or self.commands('systemctl'))
+        self.assertFalse(self.compose_stops() or self.commands('capture') or self.worker_mutations())
         self.assertEqual(self.served(), OLD)
         self.free = int(need * release.DISK_MARGIN)
         self.assertEqual(self.main(), release.EXIT_OK)
@@ -1386,11 +1763,33 @@ class ReleaseTest(unittest.TestCase):
                'previous': {'commit': OLD, 'odooCommit': 'e' * 40, 'version': [1, 0, 6]},
                'previousReleaseEnv': release.release_env_text(OLD, 'e' * 40), 'phase': phase,
                'tenants': [{'tenantId': 't1', 'database': name, 'filestore': str(self.filestore(name))} for name in names],
-               'snapshots': {name: True for name in names + ['liwan_control']},
-               'access': {name: {'owner': 'odoo', 'grants': self.recorded_grants(name)}
-                          for name in names + ['liwan_control']}}
+               'snapshots': {}, 'access': {}}
         write_smoke(self.paths.releases / NEW)
-        self.postgres.databases |= {databases.snapshot_name(name) for name in names + ['liwan_control']}
+        if phase != 'verified':
+            self.permit.unlink(missing_ok=True)
+            self.reboot_worker()
+        if phase in ('snapshotted', 'upgrading', 'starting', 'rolling_back', 'opening', 'opened', 'committed', 'cleanup'):
+            for name in names + ['liwan_control']:
+                snap = databases.snapshot_name(name)
+                self.postgres.databases.add(snap)
+                run['snapshots'][name] = {'oid': self.postgres.oid(snap)}
+                run['access'][name] = {'owner': 'odoo', 'grants': self.recorded_grants(name)}
+                if name in names:
+                    live = self.filestore(name)
+                    copy = live.with_name(name + '.pre')
+                    shutil.copytree(live, copy, dirs_exist_ok=True)
+                    run['snapshots'][name]['filestoreInode'] = copy.stat().st_ino
+        if phase in ('snapshotted', 'upgrading', 'starting', 'rolling_back', 'opening'):
+            self.runner.reachable.pop('proxy', None)
+        if phase in ('upgrading', 'starting', 'rolling_back', 'opening', 'opened', 'committed', 'cleanup'):
+            release.write_atomic(self.state / 'release.env', release.release_env_text(NEW, 'd' * 40))
+        if phase == 'opened':
+            self.pool.maintenance.mkdir(exist_ok=True)
+            self.pool.marker.touch()
+        if phase in ('committed', 'cleanup'):
+            self.runner.reachable['proxy'] = NEW
+        if phase == 'cleanup':
+            release.write_json(self.permit, {'commit': NEW, 'state': 'committed', 'at': release.now()}, mode=0o644)
         release.write_json(self.state / 'run.json', run)
 
     def test_rerun_after_a_crash_before_the_upgrade_resumes_forward(self):
@@ -1405,11 +1804,81 @@ class ReleaseTest(unittest.TestCase):
     def test_rerun_after_a_crash_at_opening_or_after_commit_resumes_forward(self):
         for phase in ('opening', 'opened', 'committed', 'cleanup'):
             with self.subTest(phase=phase):
-                self.serve(NEW if phase == 'cleanup' else OLD)
+                self.serve(NEW if phase in ('committed', 'cleanup') else OLD)
                 self.interrupted(phase)
                 self.assertEqual(self.main(), release.EXIT_OK)
                 self.assertEqual(self.served(), NEW)
                 self.assertFalse((self.state / 'run.json').exists())
+
+    def opened_without_listener(self):
+        self.interrupted('opened')
+        self.pool.marker.unlink()
+        self.runner.reachable.update(dict.fromkeys(self.runner.reachable, NEW))
+        self.runner.reachable.pop('proxy', None)
+
+    def test_resumed_opened_with_no_marker_restarts_only_proxy_and_verifies_ingress(self):
+        self.opened_without_listener()
+        statuses = []
+        self.runner.edge_probe = lambda: statuses.append(self.runner.tenant_request())
+        original = self.runner.answer
+
+        def check_start(argv, stdin):
+            if argv[:2] == ['systemctl', 'start']:
+                self.assertEqual(statuses, [0, 200])
+            return original(argv, stdin)
+
+        self.runner.answer = check_start
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(statuses, [0, 200])
+        self.assertEqual([event[:3] for event in self.runner.up_events], [('opened', ['proxy'], {'proxy'})])
+        self.assertEqual(self.served(), NEW)
+        self.assertTrue(self.worker_running)
+        self.assertFalse(self.renames())
+
+    def test_resumed_opened_with_unready_ingress_keeps_both_fences(self):
+        self.opened_without_listener()
+        self.runner.reachable.pop('guard')  # a started proxy still cannot reach the application
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), f'incomplete {NEW} candidate_ingress_not_ready')
+        self.assertEqual(self.phase_record()['phase'], 'opened')
+        self.assertEqual(self.served(), OLD)
+        self.assertTrue(self.pool.marker.exists())
+        self.assertFalse(self.permit.exists() or self.worker_running or self.renames())
+        self.assertNotIn(['systemctl', 'start', release.SHARED_WORKER_UNIT], self.runner.calls)
+
+    def test_resumed_cleanup_restores_revoked_permit_only_after_ingress_recovers(self):
+        self.serve(NEW)
+        self.interrupted('cleanup')
+        self.reboot_worker()
+        self.runner.reachable.pop('guard')
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), f'incomplete {NEW} candidate_ingress_not_ready')
+        self.assertEqual(self.phase_record()['phase'], 'cleanup')
+        self.assertTrue(self.pool.marker.exists())
+        self.assertFalse(self.permit.exists() or self.worker_running)
+        self.assertNotIn(['systemctl', 'start', release.SHARED_WORKER_UNIT], self.runner.calls)
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertFalse(self.pool.marker.exists() or self.renames())
+        self.assertEqual(self.runner.tenant_request(), 200)
+        self.assertTrue(self.worker_running)
+
+    def assert_unsupported_journal_halts(self, phase, *argv):
+        self.interrupted(phase)
+        run = self.phase_record()
+        run['snapshots']['tenant_one'] = True
+        release.write_json(self.state / 'run.json', run)
+        self.assertEqual(self.main(*argv), release.EXIT_HALTED)
+        self.assertEqual(self.result(), 'halted run_journal_unsupported')
+        self.assertEqual(release.read_json(self.state / 'halted.json')['reason'], 'run_journal_unsupported')
+        self.assertEqual(self.alert_events(), ['deploy_failed'])
+        self.assertEqual(self.phase_record(), run)
+        self.assertFalse(self.commands('psql') or self.commands('up') or self.compose_stops())
+
+    def test_resume_halts_before_using_legacy_snapshot_records(self):
+        self.assert_unsupported_journal_halts('upgrading')
+
+    def test_rollback_halts_before_using_legacy_snapshot_records(self):
+        self.assert_unsupported_journal_halts('snapshotted', 'rollback', '--environment', 'staging')
 
     def test_rerun_after_a_crash_during_upgrade_start_or_rollback_rolls_back(self):
         for phase in ('upgrading', 'starting', 'rolling_back'):
@@ -1437,6 +1906,21 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(), release.EXIT_FAILED)
         self.assertFalse(self.renames())
 
+    def test_missing_rollback_snapshot_does_not_accept_the_candidate_database(self):
+        self.fail_health = True
+        original = self.runner.answer
+
+        def lose_snapshot(argv, stdin):
+            if 'up' in argv and argv[-1] == 'guard' and self.fail_health:
+                self.postgres.databases.discard(databases.snapshot_name('tenant_one'))
+            return original(argv, stdin)
+
+        self.runner.answer = lose_snapshot
+        self.assertEqual(self.main(), release.EXIT_ROLLBACK_FAILED)
+        self.assertEqual(self.result(), 'halted rollback_snapshot_missing')
+        self.assertTrue(self.pool.marker.exists())
+        self.assertFalse(self.permit.exists())
+
     def test_kill_between_drop_and_rename_resumes_rollback(self):
         self.interrupted('rolling_back')
         self.postgres.databases.discard('tenant_one')  # killed after DROP DATABASE, before the RENAME
@@ -1453,7 +1937,9 @@ class ReleaseTest(unittest.TestCase):
     def test_resume_keeps_the_worker_stopped(self):
         self.interrupted('captured')
         self.assertEqual(self.main(), release.EXIT_OK)
-        self.assertIn(['systemctl', 'stop', release.SHARED_WORKER_UNIT], self.runner.calls[:3])
+        calls = self.runner.calls
+        self.assertLess(calls.index(['systemctl', 'stop', release.SHARED_WORKER_UNIT]),
+                        next(index for index, call in enumerate(calls) if 'capture' in call))
 
     def test_filestore_swap_resumes_from_each_step(self):
         live = self.filestore('tenant_one')
@@ -1467,7 +1953,8 @@ class ReleaseTest(unittest.TestCase):
                     if present:
                         path.mkdir()
                         (path / 'f').write_text('old' if name == 'pre_moved' and path == live else marker)
-                databases.restore_filestore(live)
+                inode = (pre if has_pre else live).stat().st_ino
+                databases.restore_filestore(live, inode)
                 self.assertEqual((live / 'f').read_text(), 'old')
                 self.assertFalse(pre.exists() or failed.exists())
 
@@ -1652,7 +2139,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(detail, self.log_stream.getvalue())
         self.assertEqual(self.compose_stops(), [])
         self.assertEqual(self.commands('psql'), [])
-        self.assertEqual(self.commands('systemctl'), [])
+        self.assertEqual(self.worker_mutations(), [])
         self.assertFalse((self.state / 'halted.json').exists())
         self.assertEqual(self.served(), OLD)
 
@@ -1680,7 +2167,9 @@ class ReleaseTest(unittest.TestCase):
 
     def test_the_control_api_starts_before_the_shared_stack_that_joins_its_network(self):
         self.assertEqual(self.main(), release.EXIT_OK)
-        self.assertEqual(self.up_projects(), ['liwan', 'liwan-control', 'liwan', 'liwan'])  # db alone, then control, then the stack
+        self.assertEqual(self.up_projects(), ['liwan', 'liwan-control', 'liwan', 'liwan', 'liwan'])
+        self.assertEqual([requested for _, requested, _, _ in self.runner.up_events],
+                         [['db'], ['control-api', 'vendor-console'], ['odoo', 'web', 'ai'], ['guard'], ['proxy']])
 
     def control_calls(self, verb):
         return [call for call in self.runner.calls if 'compose' in call and 'liwan-control' in call and verb in call]
@@ -1697,7 +2186,9 @@ class ReleaseTest(unittest.TestCase):
     def test_a_rollback_restarts_the_control_api_before_the_shared_stack_too(self):
         self.fail_health = True
         self.main()
-        self.assertEqual(self.up_projects(), ['liwan', 'liwan-control', 'liwan', 'liwan', 'liwan-control', 'liwan'])
+        self.assertEqual(self.up_projects(), ['liwan', 'liwan-control', 'liwan', 'liwan',
+                                              'liwan', 'liwan-control', 'liwan', 'liwan', 'liwan'])
+        self.assertEqual(self.runner.up_events[-1][:2], ('rolled_back', ['proxy']))
 
     def test_external_images_are_pulled_by_their_pinned_digest(self):
         pgvector = 'pgvector/pgvector:pg16@sha256:' + 'c' * 64
@@ -1849,7 +2340,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertTrue(self.commands('control-migrate'))
         self.assertEqual(len(self.ai_initializations()), 1)
         self.assertEqual(len(self.catalog_syncs()), 1)
-        self.assertFalse([call for call in self.runner.calls if 'up' in call and call[-1] == 'db'])
+        self.assertFalse([event for event in self.runner.up_events if event[0] in ('starting', 'opening')])
 
     # --- the AI control state ----------------------------------------------------------------------------
     def ai_initializations(self):
@@ -1951,7 +2442,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.odoo_config.read_text(), RENDERED + '[options]\n')  # the live file is untouched
         self.assertEqual(self.compose_stops(), [])
         self.assertEqual(self.commands('psql'), [])
-        self.assertEqual(self.commands('systemctl'), [])
+        self.assertEqual(self.worker_mutations(), [])
         self.assertEqual(self.candidate_renders, [])  # refused before the render, the pulls and the disk check
         self.assertFalse((self.state / 'halted.json').exists())
 
@@ -1974,7 +2465,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(f'{restore} (LIWAN_RESTORE_ODOO_CONFIG)', self.log_stream.getvalue())
         self.assertEqual(self.compose_stops(), [])
         self.assertEqual(self.commands('psql'), [])
-        self.assertEqual(self.commands('systemctl'), [])
+        self.assertEqual(self.worker_mutations(), [])
         self.assertEqual(self.candidate_renders, [])
         self.assertFalse((self.state / 'halted.json').exists())
 
@@ -2056,7 +2547,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn('A4.7', self.log_stream.getvalue())
         self.assertFalse(self.odoo_config.exists() or self.pending_config.exists())
         self.assertEqual(self.compose_stops(), [])
-        self.assertEqual(self.commands('systemctl'), [])
+        self.assertEqual(self.worker_mutations(), [])
         self.assertEqual(self.served(), OLD)
 
     def test_an_adopted_hand_written_config_keeps_its_owner_group_and_mode_exactly(self):
@@ -2148,7 +2639,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn('Pre-stack cutover', self.log_stream.getvalue())
         self.assertEqual(self.compose_stops(), [])
         self.assertEqual([call for call in self.runner.calls if call[:2] == ['docker', 'pull'] and 'liwan-release' not in call[-1]], [])  # only the release document's image
-        self.assertEqual(self.commands('systemctl'), [])
+        self.assertEqual(self.worker_mutations(), [])
         self.assertFalse((self.state / 'run.json').exists() or (self.state / 'halted.json').exists())
         self.assertEqual(self.served(), OLD)
 
@@ -2166,7 +2657,7 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(self.main(), release.EXIT_REFUSED)
                 self.assertEqual(self.result(), 'refused stack_contract_mismatch')
                 self.assertEqual(self.compose_stops(), [])
-                self.assertEqual(self.commands('systemctl'), [])
+                self.assertEqual(self.worker_mutations(), [])
                 self.assertEqual(self.served(), OLD)
                 shutil.rmtree(self.paths.releases / NEW, ignore_errors=True)
 
@@ -2212,7 +2703,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.result(), 'refused classification_dir_missing')
         self.assertIn('classifications', self.log_stream.getvalue())
         self.assertEqual(self.compose_stops(), [])
-        self.assertEqual(self.commands('systemctl'), [])
+        self.assertEqual(self.worker_mutations(), [])
         self.assertEqual(self.served(), OLD)
 
     def hand_written_config(self, **changes):
@@ -2233,7 +2724,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.odoo_config.read_text(), before)
         self.assertFalse(self.pending_config.exists())
         self.assertEqual(self.compose_stops(), [])
-        self.assertEqual(self.commands('systemctl'), [])
+        self.assertEqual(self.worker_mutations(), [])
         self.assertEqual(self.served(), OLD)
 
     def test_a_hand_written_config_missing_a_key_or_carrying_an_extra_one_is_drift(self):
@@ -2354,15 +2845,14 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(), release.EXIT_FAILED)
         self.assertEqual(self.shared_compose(), OLD)  # the worker's view and the restored stack agree
 
-    def test_a_failed_render_during_the_rollback_still_restarts_the_previous_release_but_not_the_worker(self):
+    def test_a_failed_render_during_rollback_keeps_both_fences_closed(self):
         self.fail_health, self.fail_restore_render = True, True
         self.assertEqual(self.main(), release.EXIT_ROLLBACK_FAILED)
         self.assertEqual(self.result(), 'halted shared_compose_render_failed')
         self.assertTrue((self.state / 'halted.json').exists())
-        restarted = [call for call in self.runner.calls if 'up' in call and f'{self.paths.releases / OLD}/deploy' in ' '.join(call)]
-        self.assertTrue(restarted)
-        self.assertTrue(any(call[-1] == 'guard' for call in restarted))  # the previous release serves customers again
-        self.assertFalse(self.pool.marker.exists())
+        self.assertNotIn('proxy', self.runner.reachable)
+        self.assertTrue(self.pool.marker.exists())
+        self.assertFalse(self.permit.exists())
         self.assertNotIn(['systemctl', 'start', release.SHARED_WORKER_UNIT], self.runner.calls)
         self.assertEqual(self.paths.current.resolve(), (self.paths.releases / OLD).resolve())
         self.assertFalse((self.root / 'shared.compose.json').exists())  # the failed release's render is gone: the worker fails closed
@@ -2394,7 +2884,7 @@ class ReleaseTest(unittest.TestCase):
             self.runner.calls.clear()
             self.assertEqual(self.main(command, '--environment', 'staging'), release.EXIT_REFUSED)
             self.assertEqual(self.result(), 'refused current_dangling')
-            self.assertEqual(self.runner.calls, [])
+            self.assertFalse(self.commands('docker') or self.commands('git') or self.worker_mutations())
         self.assertTrue(self.paths.current.is_symlink())
 
     def test_current_that_is_a_directory_is_refused_before_anything_changes(self):
@@ -2404,7 +2894,7 @@ class ReleaseTest(unittest.TestCase):
             self.runner.calls.clear()
             self.assertEqual(self.main(command, '--environment', 'staging'), release.EXIT_REFUSED)
             self.assertEqual(self.result(), 'refused current_not_symlink')
-            self.assertEqual(self.runner.calls, [])
+            self.assertFalse(self.commands('docker') or self.commands('git') or self.worker_mutations())
         self.assertTrue(self.paths.current.is_dir() and not self.paths.current.is_symlink())
 
     # --- database roles ---------------------------------------------------------------------------------------
@@ -2539,6 +3029,9 @@ class ReleaseTest(unittest.TestCase):
         (self.state / 'served.json').unlink()
         (self.state / 'release.env').unlink()
         self.registry_file.unlink()
+        self.permit.unlink()
+        self.reboot_worker()
+        self.runner.reachable.clear()
 
     def test_first_deploy_applies_without_snapshots(self):
         self.first_deploy()
@@ -2555,6 +3048,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.result(), 'halted health_check_failed')
         self.assertTrue(self.compose_stops() and self.pool.marker.exists())
         self.assertEqual(self.alert_events(), ['deploy_failed'])
+        self.assertFalse(self.permit.exists() or self.worker_running)
         self.assertEqual(self.main(), release.EXIT_HALTED)
 
     # --- prune ----------------------------------------------------------------------------------------------------
@@ -2689,7 +3183,7 @@ class ReleaseTest(unittest.TestCase):
         self.tenant_entry = {'database': 'tenant_one', 'filestore': 'tenant_one'}
         self.assertEqual(self.main(), release.EXIT_REFUSED)
         self.assertEqual(self.result(), 'refused invalid_tenant_registry')
-        self.assertFalse(self.commands('systemctl') or self.compose_stops())
+        self.assertFalse(self.worker_mutations() or self.compose_stops())
         self.assertFalse((self.state / 'run.json').exists())
 
     def test_an_unexpected_error_prints_a_result_line_and_leaves_the_run_resumable(self):
@@ -2870,14 +3364,14 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.result(), f'nothing to do: serving {NEW}')
         self.assertEqual(self.log_stream.getvalue().count('migrated '), len(self.legacy_entries))
 
-    def test_a_served_pool_state_without_a_current_link_anywhere_is_refused_before_any_command(self):
+    def test_a_served_pool_state_without_a_current_link_is_refused_before_runtime_mutation(self):
         # The migration seeds the pool's link from the host's, so a refused pool current is one neither can supply: the
         # served release would be read and stopped through a link that is not there.
         self.pool.current.unlink()
         self.paths.current.unlink()
         self.assertEqual(self.main(), release.EXIT_REFUSED)
         self.assertEqual(self.result(), 'refused current_missing')
-        self.assertEqual(self.runner.calls, [])
+        self.assertFalse(self.commands('docker') or self.commands('git') or self.worker_mutations())
 
     def test_an_unfinished_run_that_predates_pools_blocks_run_until_rollback_finishes_it(self):
         self.interrupted('upgrading')
