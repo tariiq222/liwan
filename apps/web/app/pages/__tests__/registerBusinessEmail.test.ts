@@ -56,13 +56,47 @@ function mount(failure: unknown, answer?: unknown) {
 describe('register page, free-mail refusal', () => {
   it('shows the server refusal on the email field and clears it when the email changes', async () => {
     const state = mount({ data: { code: 'business_email_required' } })
+    state.step.value = 'apps'
+    await Vue.nextTick()
+    state.humanToken.value = 'tok'
     state.details.email = 'owner@gmail.com'
     await state.submitDetails()
+    await Vue.nextTick()
+    expect(state.step.value).toBe('details')
     expect(state.emailErrorKey.value).toBe('signup.errors.businessEmailRequired')
     expect(state.errorKey.value).toBeUndefined()
     state.details.email = 'owner@company.sa'
     await Vue.nextTick()
     expect(state.emailErrorKey.value).toBeUndefined()
+  })
+  it('blocks continueToApps while business_email_required stands and lets the visitor advance once the email is changed', async () => {
+    const state = mount({ data: { code: 'business_email_required' } })
+    state.details.company_name = 'شركة'
+    state.details.admin_name = 'مدير'
+    state.details.mobile = '0555555555'
+    state.editSlug('acme')
+    state.details.email = 'owner@gmail.com'
+    state.step.value = 'apps'
+    await Vue.nextTick()
+    state.humanToken.value = 'tok'
+    state.slugState.value = 'available'
+
+    await state.submitDetails()
+    await Vue.nextTick()
+    expect(state.step.value).toBe('details')
+    expect(state.emailErrorKey.value).toBe('signup.errors.businessEmailRequired')
+
+    // Trying to continue without editing the email stays on details and preserves the refusal.
+    state.continueToApps()
+    expect(state.step.value).toBe('details')
+    expect(state.emailErrorKey.value).toBe('signup.errors.businessEmailRequired')
+
+    // Editing to a company email clears the refusal and allows advancing to apps.
+    state.details.email = 'owner@company.sa'
+    await Vue.nextTick()
+    expect(state.emailErrorKey.value).toBeUndefined()
+    state.continueToApps()
+    expect(state.step.value).toBe('apps')
   })
   it('keeps the general alert for other refusals', async () => {
     const state = mount({ data: { code: 'rate_limited' } })

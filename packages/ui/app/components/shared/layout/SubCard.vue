@@ -4,9 +4,11 @@
 // box with no heading of its own; a titled block is SharedRecordSection.
 const props = withDefaults(defineProps<{
   tone?: 'default' | 'tinted'
+  /** Highlights a selectable sub-card with the primary border and subtle tint. */
+  selected?: boolean
   /** The element to render, e.g. `li` inside a list. */
   as?: string
-}>(), { tone: 'default', as: 'div' })
+}>(), { tone: 'default', selected: false, as: 'div' })
 </script>
 
 <template>
@@ -14,8 +16,9 @@ const props = withDefaults(defineProps<{
     :is="props.as"
     data-slot="sub-card"
     :data-tone="props.tone"
+    :data-selected="props.selected || undefined"
     class="min-w-0 rounded-control p-(--liwan-subcard-pad)"
-    :class="props.tone === 'tinted' ? 'bg-elevated/50' : 'border-[1.5px] border-default'"
+    :class="props.tone === 'tinted' ? 'bg-elevated/50' : props.selected ? 'border-[1.5px] border-primary bg-primary/5' : 'border-[1.5px] border-default'"
   >
     <slot />
   </component>

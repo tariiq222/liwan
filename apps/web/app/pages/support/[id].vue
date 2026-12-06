@@ -185,7 +185,8 @@ async function closeTicket() {
           type="button"
           color="neutral"
           variant="outline"
-          class="w-full justify-center"
+          size="lg"
+          class="w-full justify-center sm:w-auto sm:justify-self-start"
           icon="i-lucide-refresh-cw"
           :loading="page.isFetching.value"
           :disabled="!hydrated"
@@ -267,6 +268,7 @@ async function closeTicket() {
             <div class="flex justify-end">
               <UButton
                 type="button"
+                size="lg"
                 icon="i-lucide-send"
                 :loading="reply.isPending.value"
                 :disabled="!hydrated || busy || !body.trim()"
@@ -304,6 +306,7 @@ async function closeTicket() {
             type="button"
             color="neutral"
             variant="outline"
+            size="lg"
             icon="i-lucide-check"
             :disabled="!hydrated || busy"
             :label="t('helpdesk.portal.close')"

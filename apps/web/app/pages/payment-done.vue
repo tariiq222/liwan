@@ -34,16 +34,16 @@ useHead(() => ({ title: `${t('subscription.paymentDone.title')} — ${t('app.pro
         data-testid="payment-done"
       />
       <template v-if="result === 'paid'">
-        <UButton to="/find-workspace" size="lg" class="w-full justify-center" :label="t('subscription.paymentDone.paid.action')" data-testid="payment-done-find-workspace" />
+        <UButton to="/find-workspace" size="xl" class="w-full justify-center" :label="t('subscription.paymentDone.paid.action')" data-testid="payment-done-find-workspace" />
       </template>
       <template v-else-if="result === 'failed'">
         <div class="grid gap-2">
-          <UButton to="/find-workspace" size="lg" class="w-full justify-center" :label="t('subscription.paymentDone.failed.findWorkspace')" data-testid="payment-done-find-workspace" />
-          <UButton to="/register" color="neutral" variant="outline" size="lg" class="w-full justify-center" :label="t('subscription.paymentDone.failed.newSignup')" data-testid="payment-done-register" />
+          <UButton to="/find-workspace" size="xl" class="w-full justify-center" :label="t('subscription.paymentDone.failed.findWorkspace')" data-testid="payment-done-find-workspace" />
+          <UButton to="/register" color="neutral" variant="outline" size="xl" class="w-full justify-center" :label="t('subscription.paymentDone.failed.newSignup')" data-testid="payment-done-register" />
         </div>
       </template>
       <template v-else>
-        <UButton to="/find-workspace" color="neutral" variant="outline" size="lg" class="w-full justify-center" :label="t('subscription.paymentDone.pending.findWorkspace')" data-testid="payment-done-find-workspace" />
+        <UButton to="/find-workspace" color="neutral" variant="outline" size="xl" class="w-full justify-center" :label="t('subscription.paymentDone.pending.findWorkspace')" data-testid="payment-done-find-workspace" />
       </template>
     </div>
   </SharedStandalonePage>

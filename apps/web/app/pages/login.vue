@@ -257,7 +257,7 @@ async function verify(payload: { code: string; remember: boolean }) {
         />
       </UFormField>
       <UAlert v-if="errorMessage" role="alert" color="error" variant="subtle" :title="errorMessage" />
-      <UButton type="submit" size="lg" class="w-full justify-center" :disabled="!hydrated" :loading="pending" :label="$t('auth.signIn')" />
+      <UButton type="submit" size="xl" class="w-full justify-center" :disabled="!hydrated" :loading="pending" :label="$t('auth.signIn')" />
       <UButton to="/forgot-password" color="neutral" variant="link" class="justify-center" :label="$t('auth.forgotPassword')" />
       <UButton
         v-if="findWorkspaceHref"

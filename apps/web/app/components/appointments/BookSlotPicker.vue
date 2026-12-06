@@ -65,7 +65,7 @@ function move(direction: 1 | -1) {
     <SharedLoadingSkeleton v-if="slots.isPending.value" />
     <div v-else-if="slots.isError.value" class="grid gap-(--liwan-gap-card)">
       <UAlert role="alert" color="warning" variant="subtle" icon="i-lucide-cloud-off" :title="t(refusalStatus(slots.error.value) === 429 ? 'appointments.book.states.busy.title' : 'appointments.book.picker.failed')" data-testid="book-slots-error" />
-      <UButton type="button" color="neutral" variant="outline" class="w-full justify-center" icon="i-lucide-refresh-cw" :loading="slots.isFetching.value" :disabled="!hydrated" :label="t('appointments.book.retry')" data-testid="book-slots-retry" @click="() => slots.refetch()" />
+      <UButton type="button" color="neutral" variant="outline" size="lg" class="w-full justify-center" icon="i-lucide-refresh-cw" :loading="slots.isFetching.value" :disabled="!hydrated" :label="t('appointments.book.retry')" data-testid="book-slots-retry" @click="() => slots.refetch()" />
     </div>
     <UAlert v-else-if="!byDay.size" role="status" color="neutral" variant="subtle" icon="i-lucide-calendar-x" :title="t(hasNext ? 'appointments.book.picker.empty' : 'appointments.book.picker.emptyEnd')" data-testid="book-slots-empty" />
     <template v-else>
@@ -95,12 +95,13 @@ function move(direction: 1 | -1) {
         v-model="chosenStart"
         :items="slotItems"
         :legend="t('appointments.book.picker.time')"
+        size="lg"
         variant="card"
         :ui="{ fieldset: 'grid grid-cols-1 gap-2 sm:grid-cols-2' }"
         :disabled="!hydrated || props.pending"
         data-testid="book-slots"
       />
-      <UButton type="button" size="lg" class="w-full justify-center" icon="i-lucide-calendar-check" :loading="props.pending" :disabled="!hydrated || !picked" :label="props.submitLabel" data-testid="book-submit" @click="picked && emit('submit', picked.start)" />
+      <UButton type="button" size="xl" class="w-full justify-center" icon="i-lucide-calendar-check" :loading="props.pending" :disabled="!hydrated || !picked" :label="props.submitLabel" data-testid="book-submit" @click="picked && emit('submit', picked.start)" />
     </template>
   </section>
 </template>

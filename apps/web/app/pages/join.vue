@@ -169,13 +169,13 @@ async function submit() {
         </ul>
       </div>
       <UAlert v-if="formError" role="alert" :color="formError === 'unavailable' ? 'warning' : 'error'" variant="subtle" :icon="formError === 'unavailable' ? 'i-lucide-cloud-off' : 'i-lucide-circle-alert'" :title="t(`accountLink.${formError}Title`)" :description="t(`accountLink.${formError}Body`)" />
-      <UButton type="submit" size="lg" class="w-full justify-center" :disabled="!hydrated || pending" :loading="pending" :label="formError === 'unavailable' ? t('accountLink.retry') : t('accountLink.join.submit')" />
+      <UButton type="submit" size="xl" class="w-full justify-center" :disabled="!hydrated || pending" :loading="pending" :label="formError === 'unavailable' ? t('accountLink.retry') : t('accountLink.join.submit')" />
     </form>
 
     <div v-else-if="state === 'invalid'" class="grid gap-4">
       <UAlert role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('accountLink.join.invalidTitle')" :description="t('accountLink.join.invalidBody')" />
       <div class="grid gap-1">
-        <UButton to="/login" color="neutral" variant="outline" size="lg" class="w-full justify-center" :label="t('accountLink.signIn')" />
+        <UButton to="/login" color="neutral" variant="outline" size="xl" class="w-full justify-center" :label="t('accountLink.signIn')" />
         <UButton to="/forgot-password" color="neutral" variant="link" class="justify-center" :label="t('invite.forgotPassword')" />
       </div>
     </div>
@@ -191,7 +191,7 @@ async function submit() {
           </p>
         </template>
       </UAlert>
-      <UButton :to="loginHref" size="lg" class="w-full justify-center" :label="t('accountLink.signIn')" />
+      <UButton :to="loginHref" size="xl" class="w-full justify-center" :label="t('accountLink.signIn')" />
     </div>
   </SharedStandalonePage>
 </template>
