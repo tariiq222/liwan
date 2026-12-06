@@ -12,7 +12,7 @@ shows a grant holder only the users homed in the current company, and ``res_comp
 companies altogether. The few reads and writes that need to see it run in the one elevated environment of
 ``_liwan_membership_env``, and only after the checks below have decided in the caller's
 own environment: the capability in the working company, the root-or-branch rule, the role rules, the last access
-administrator.
+administrator, the self-grant policy over what the whole change gives the caller in the receiving company.
 """
 from odoo import api, models
 from odoo.fields import Command, Domain
@@ -272,6 +272,24 @@ class LiwanMembershipService(models.AbstractModel):
             }})
 
     @api.model
+    def _liwan_membership_assert_self_grant(self, user, company, keys_before):
+        """Refuse the caller's own membership when the whole change would give them a new key in COMPANY.
+
+        The keys are read here, after the company link, the cache clear and the role write, through the live
+        composition: the submitted roles in every mode, and the branch inheritance and strict scopes of an
+        inheriting company. KEYS_BEFORE are the caller's effective keys there before the change, which a
+        company the live policy denies contributes nothing to; the roles that grant the gained keys name the
+        refusal. Raising here takes the link and the roles back with the savepoint.
+        """
+        keys_after = self._liwan_capability_keys(user, company=company)
+        elevated = set(keys_after) - set(keys_before) - self._liwan_self_grant_baseline()
+        roles = set()
+        if elevated:
+            grants = self._liwan_assignment_grants(user, company) + self._liwan_inherited_grants(user, company)
+            roles = {role for role, key in grants if key in elevated}
+        self._liwan_assert_self_grant(user, company, keys_before, roles=roles, branch=company, elevated=elevated)
+
+    @api.model
     def _liwan_add_membership(self, login, assignments, company_id=None, employee_id=None):
         """Add the active account LOGIN to a company with ASSIGNMENTS there and return the elevated account."""
         company = self._liwan_membership_company(company_id)
@@ -282,18 +300,16 @@ class LiwanMembershipService(models.AbstractModel):
         self._liwan_lock_company(company)
         self.env.invalidate_all()
         user = self._liwan_membership_account(login, company)
-        if user == self.env.user:
-            # The assignment rows are created in the elevated environment, where the self-grant check stands down:
-            # a root administrator adding their own account meets the receiving company's policy here, as the caller.
-            roles = self._liwan_membership_env()['liwan.access.role'].browse(role_ids)
-            self._liwan_assert_self_grant(
-                user, company, self._liwan_capability_keys(user, company=company),
-                set(roles.permission_ids.mapped('key')), roles.mapped('key'),
-            )
+        # The caller adding their own account meets the receiving company's policy, as the caller: the assignment
+        # rows are created in the elevated environment, where that check stands down. The whole change is compared,
+        # because the branch policy then gives them keys the submitted roles never name.
+        keys_before = self._liwan_effective_capability_keys(user, company) if user == self.env.user else None
         with self.env.cr.savepoint():
             user.write({'company_ids': [Command.link(company.id)]})
             self._liwan_clear_branch_cache()
             _before, after = self._liwan_membership_write_roles(user, company, role_ids)
+            if keys_before is not None:
+                self._liwan_membership_assert_self_grant(user, company, keys_before)
             self._liwan_membership_link_employee(user, company, employee_id)
             self._liwan_bump_policy(company)
         self._liwan_membership_audit('user.membership_added', user, company, None, {'assignments': after})

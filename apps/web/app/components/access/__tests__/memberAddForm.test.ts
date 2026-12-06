@@ -4,6 +4,7 @@ import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError as RealApiError } from '../../../composables/useApi'
 import { membershipErrorMessage } from '../../../utils/accessErrors'
+import en from '../../../../i18n/locales/en/access.json'
 import { setupSfc, mutation } from './sfcSetup'
 
 function form(add: (...args: any[]) => Promise<unknown>) {
@@ -73,6 +74,22 @@ describe('adding a member to a branch', () => {
     state.roleIds.value = [4]
     await state.submit()
     expect(state.error.value).toBe('policy text')
+  })
+
+  it('names the branch in the localized self-grant refusal', async () => {
+    const t = (key: string, params?: Record<string, unknown>) => key === 'access.errors.self_grant_restricted'
+      ? en.access.errors.self_grant_restricted.replace('{branch}', String(params?.branch)) : key
+    const refused = new RealApiError(403, 'self_grant_restricted', 'raw server message', 'assignments', { roles: ['payroll'], permissions: ['payroll.manage'], branch: { id: 7, name: 'الرياض' } })
+    const { state } = setupSfc(resolve(import.meta.dirname, '../users/MemberAddForm.vue'), { companyId: 7, roles: [] }, {
+      ApiError: RealApiError, RoleCheckboxes: {}, membershipErrorMessage, useAddMembership: () => mutation(async () => { throw refused }),
+      useI18n: () => ({ t, locale: Vue.ref('en') }), useId: () => 'member-add-form',
+    })
+    state.login.value = 'me@example.com'
+    state.roleIds.value = [4]
+    await state.submit()
+    expect(state.error.value).toBe(en.access.errors.self_grant_restricted.replace('{branch}', 'الرياض'))
+    expect(state.error.value).toContain('الرياض')
+    expect(state.error.value).not.toContain('raw server message')
   })
 
   it('keeps the add panel form wiring the panel footer expects', () => {
