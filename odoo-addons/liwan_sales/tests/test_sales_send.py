@@ -8,6 +8,7 @@ from odoo.tests import tagged
 
 from .common import FAKE_PDF, MODES, SENDER, QuotationCase
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
+from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
 
 ORDERS = '/api/v1/sales/orders'
 ANSWER_MODES = ('none', 'accept', 'accept_and_sign')
@@ -44,6 +45,10 @@ class TestSalesSend(QuotationCase):
         mail = self.env['mail.mail'].search([('id', 'not in', mails.ids)])
         self.assertEqual(len(mail), 1)
         self.assertEqual((mail.email_to, mail.email_from), ('buyer@example.test', SENDER))
+        self.assertEqual((mail.liwan_kind, mail.model, mail.res_id), ('sales.quotation', 'sale.order', order.id))
+        self.env['mail.mail'].process_email_queue()
+        self.assertTrue(mail.exists(), 'the stock-mail gate must not delete a contract row')
+        self.assertIn(mail.state, ('outgoing', 'sent'))
         self.assertIn(f'{order.get_base_url()}/quote/{order.id}?access_token={order.access_token}', mail.body_html)
         self.assertIn(order.name, mail.subject)
         self.assertRegex(mail.body_html, '[؀-ۿ]')
@@ -219,6 +224,21 @@ class TestSalesSend(QuotationCase):
         self.refused(self.api_as(self.agent, 'POST', f'{ORDERS}/{online.id}/send'), 403, 'forbidden')
         self.assertEqual(self.env['mail.mail'].search_count([]), mails)
         self.assertEqual((without_email.state, expired.state, empty.state), ('draft',) * 3)
+
+    def test_a_domain_that_may_not_send_is_a_503_with_its_own_code_before_any_write(self):
+        for code, text in (('mail_domain_unverified', 'not verified'), ('mail_paused', 'paused')):
+            with self.subTest(code=code):
+                order = self.quotation()
+                mails = self.env['mail.mail'].search_count([])
+
+                def refuse(model, code=code, text=text):
+                    raise LiwanMailRefused(text, code)
+
+                self.patch(type(self.env['liwan.mail.send']), '_liwan_sender', refuse)
+                self.refused(self.api_as(self.agent, 'POST', f'{ORDERS}/{order.id}/send'), 503, code)
+                order.invalidate_recordset()
+                self.assertEqual((order.state, order.access_token), ('draft', False))
+                self.assertEqual(self.env['mail.mail'].search_count([]), mails)
 
     def test_no_sender_address_is_a_503_before_any_write(self):
         self.env['ir.config_parameter'].set_param('mail.default.from', False)

@@ -27,6 +27,9 @@ RETRY_DELAYS = (timedelta(minutes=5), timedelta(minutes=30))
 MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
 RETRYABLE_FAILURES = ('mail_smtp', 'unknown')
 RETENTION = timedelta(days=90)
+# A stock row ``send`` cancelled is kept this long, then purged: it holds no business log.
+BLOCKED_RETENTION = timedelta(days=1)
+BLOCKED_REASON = 'stock_mail_blocked'
 # The failure reasons ``send`` writes when it holds a row back: no attempt was made, so none is spent.
 HOLD_REASONS = ('mail_domain_unverified', 'mail_paused', 'mail_sender_changed')
 # The provider status of a row stops being asked once it is final, or once the row is older than this.
@@ -54,7 +57,8 @@ PAUSE_COMPLAINT_RATE_PARAM = 'liwan_notify.mail_pause_complaint_rate'
 class LiwanMailMail(models.Model):
     """The delivery log of tenant business mail lives on the stock outgoing row, as one source of truth.
 
-    A contract row is one with ``liwan_kind`` set; stock Odoo mail without a kind is never touched here.
+    A contract row is one with ``liwan_kind`` set. A row without a kind is mail Odoo built itself (a template, a
+    follower notification): ``send`` cancels it (owner decision 2026-12-06) and it never reaches the mail server.
     ``liwan_attempts`` counts the times the row was queued for sending (the first send is attempt 1).
     ``scheduled_date`` is the moment the contract lets the row leave, so every ceiling count reads it.
     """
@@ -128,14 +132,27 @@ class LiwanMailMail(models.Model):
             attachments.unlink()
 
     def send(self, auto_commit=False, raise_exception=False, post_send_callback=None):
-        """Hold back a contract row whose sender the tenant may not use now (unverified, paused, or a changed domain).
+        """Send contract rows only, and hold back one whose sender the tenant may not use now (unverified, paused, or a changed domain).
 
-        The rule is checked again at the moment of sending, so a row deferred by a ceiling cannot leave after its
+        A waiting row without ``liwan_kind`` is marked cancelled (``stock_mail_blocked``), its email notifications marked
+        cancelled, and is never passed on. It is not deleted: that would also remove its ``mail.message`` and the
+        message's inbox notifications, and invalidate the whole cache in the middle of the caller's work.
+        The sender rule is checked again at the moment of sending, so a row deferred by a ceiling cannot leave after its
         domain lost verification or was paused. A held row goes to ``exception`` with a ``HOLD_REASONS`` reason and
-        spends no attempt; the retry cron sends it once the domain may send again.
+        spends no attempt; the retry cron sends it once the domain may send again. A row that no longer exists is
+        skipped: ``send_after_commit`` queues ids, and a savepoint rolled back after it removes the row but not the queued send.
         """
         held = self.browse()
-        contract = self.filtered('liwan_kind')
+        existing = self.exists()
+        contract = existing.filtered('liwan_kind')
+        stock = (existing - contract).filtered(lambda mail: mail.state == 'outgoing')
+        if stock:
+            _logger.warning('stock mail blocked: %s row(s) without a kind cancelled', len(stock))
+            blocked = self.env['liwan.mail.send']._liwan_outbox().browse(stock.ids)
+            blocked.env['mail.notification'].search([
+                ('notification_type', '=', 'email'), ('mail_mail_id', 'in', blocked.ids),
+            ]).write({'notification_status': 'canceled'})
+            blocked.write({'state': 'cancel', 'failure_reason': BLOCKED_REASON})
         if contract:
             sender, refusal = self.env['liwan.mail.send']._liwan_sender_or_refusal()
             held = contract.filtered(lambda mail: refusal or mail.email_from != sender)
@@ -144,7 +161,7 @@ class LiwanMailMail(models.Model):
                     'state': 'exception', 'failure_type': 'unknown',
                     'failure_reason': refusal.code if refusal else 'mail_sender_changed',
                 })
-        return super(LiwanMailMail, self - held).send(
+        return super(LiwanMailMail, contract - held).send(
             auto_commit=auto_commit, raise_exception=raise_exception, post_send_callback=post_send_callback,
         )
 
@@ -193,13 +210,20 @@ class LiwanMailMail(models.Model):
 
     @api.model
     def _liwan_purge_old(self):
-        """Remove the contract rows past the retention, whatever their state, with the attachments the contract made for them."""
+        """Remove the contract rows past the retention, whatever their state, with the attachments the contract made for them.
+
+        Stock rows ``send`` cancelled go after the shorter ``BLOCKED_RETENTION``; their attachments are left alone.
+        """
         old = self.search([
             ('liwan_kind', '!=', False),
             ('create_date', '<', fields.Datetime.now() - RETENTION),
         ])
         old.attachment_ids.unlink()
         old.unlink()
+        self.search([
+            ('liwan_kind', '=', False), ('state', '=', 'cancel'), ('failure_reason', '=', BLOCKED_REASON),
+            ('create_date', '<', fields.Datetime.now() - BLOCKED_RETENTION),
+        ]).unlink()
 
     @api.model
     def _liwan_fetch_delivery_status(self):

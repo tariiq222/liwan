@@ -30,6 +30,7 @@
         'report/meeting_report_templates.xml',
         'report/meeting_report.xml',
     ],
+    'external_dependencies': {'python': ['vobject']},
     'installable': True,
     'application': False,
 }

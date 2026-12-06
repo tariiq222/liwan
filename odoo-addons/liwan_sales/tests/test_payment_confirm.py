@@ -9,6 +9,7 @@ from odoo.tests import tagged
 
 from .common import SENDER
 from .payment_common import ORDERS, TOTAL, SalesPaymentsCase
+from odoo.addons.liwan_notify.models.mail_domain import LiwanMailRefused
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -252,6 +253,10 @@ class TestConfirmByPayment(SalesPaymentsCase):
             self.assertNotIn(closed, body)
         self.assertIn(f'/quote/{order.id}?access_token={order.access_token}', body)
         self.assertEqual((mail.email_from, mail.email_to), (SENDER, order.partner_id.email))
+        self.assertEqual((mail.liwan_kind, mail.model, mail.res_id), ('sales.order_confirmed', 'sale.order', order.id))
+        self.env['mail.mail'].process_email_queue()
+        self.assertTrue(mail.exists(), 'the stock-mail gate must not delete a contract row')
+        self.assertIn(mail.state, ('outgoing', 'sent'))
 
     def test_a_payment_confirms_without_a_sender_and_the_order_says_no_mail_went(self):
         order = self.payable('full')
@@ -379,3 +384,26 @@ class TestConfirmByPayment(SalesPaymentsCase):
         self.assertEqual(inclusive.amount_total, 100.0)
         self.pay(inclusive, 100.0)
         self.assertEqual(inclusive.state, 'sale')
+
+    def test_a_payment_confirms_when_the_customer_has_no_usable_email(self):
+        for email in (False, 'not-an-address'):
+            with self.subTest(email=email):
+                order = self.payable('full')
+                order.partner_id.email = email
+                self.pay(order, TOTAL)
+                self.assertEqual(order.state, 'sale')
+                self.assertFalse(self.confirmation_mails(order))
+                self.assertEqual(self.note_count(order, 'no confirmation e-mail was sent'), 1)
+
+    def test_a_payment_confirms_when_the_sending_domain_may_not_send(self):
+        orders = {code: self.payable('full') for code in ('mail_domain_unverified', 'mail_paused')}
+        for code, order in orders.items():
+            with self.subTest(code=code):
+                def refuse(model, code=code):
+                    raise LiwanMailRefused(code, code)
+
+                self.patch(type(self.env['liwan.mail.send']), '_liwan_sender', refuse)
+                self.pay(order, TOTAL)
+                self.assertEqual(order.state, 'sale')
+                self.assertFalse(self.confirmation_mails(order))
+                self.assertEqual(self.note_count(order, 'no confirmation e-mail was sent'), 1)

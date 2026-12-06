@@ -3,15 +3,18 @@ import re
 
 from markupsafe import Markup
 
-from odoo import Command, api, models
+from odoo import api, models
 from odoo.exceptions import UserError
 
+from .sales_service import _deliverable_email
 from .sales_settings import payments_open
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
 REPORT = 'sale.action_report_saleorder'
 # wkhtmltopdf states in which the PDF cannot be produced (the others are quality warnings).
 PDF_BROKEN_STATES = ('install', 'broken')
+MAIL_KIND_QUOTATION = 'sales.quotation'
+MAIL_KIND_CONFIRMATION = 'sales.order_confirmed'
 UNSAFE_FILENAME_CHARS = re.compile(r'[\x00-\x1f\x7f"\\/]+')
 
 
@@ -91,32 +94,31 @@ class LiwanSalesDocument(models.AbstractModel):
         customer, company = order.partner_id.name, order.company_id.name
         return self._liwan_mail(
             order,
+            MAIL_KIND_QUOTATION,
             f'عرض سعر {order.name} / Quotation {order.name}',
             f'مرحبًا {customer}، أرسلت لك {company} عرض السعر {order.name}. افتح الرابط لقراءته.',
             f'Hello {customer}, {company} sent you quotation {order.name}. Open the link to read it.',
-            attachments=[Command.create({
-                'name': self._liwan_filename(order), 'raw': self._liwan_pdf(order), 'mimetype': 'application/pdf',
-            })],
+            attachments=[(self._liwan_filename(order), self._liwan_pdf(order))],
         )
 
     @api.model
     def _liwan_queue_confirmation_mail(self, order):
         """Queue the e-mail that tells the customer ``order`` is confirmed, with the link of its public page; False when
-        the tenant has no sender address (nothing is queued, the caller decides what that means)."""
-        if not self.env['liwan.outbound.mail']._liwan_sender():
-            return False
+        the customer has no usable address or the tenant has no sender or may not send now (nothing is queued, the caller decides what that means)."""
         customer, company = order.partner_id.name, order.company_id.name
         return self._liwan_mail(
             order,
+            MAIL_KIND_CONFIRMATION,
             f'تأكيد الطلب {order.name} / Order {order.name} confirmed',
             f'مرحبًا {customer}، أكّدت {company} طلبك {order.name}. افتح الرابط لقراءته.',
             f'Hello {customer}, {company} confirmed your order {order.name}. Open the link to read it.',
         )
 
     @api.model
-    def _liwan_mail(self, order, subject, ar, en, attachments=()):
-        """Queue one bilingual e-mail about ``order`` to its customer from the tenant's outbound sender: ``ar`` then ``en``,
-        each followed by the link of the order's public page (never an Odoo portal link) and the notes."""
+    def _liwan_mail(self, order, kind, subject, ar, en, attachments=()):
+        """Queue one bilingual e-mail of ``kind`` about ``order`` to its customer through the tenant mail contract: ``ar``
+        then ``en``, each followed by the link of the order's public page (never an Odoo portal link) and the notes.
+        ``attachments`` are ``(name, bytes)`` pairs; the row comes back empty when the customer has no usable address or the tenant may not send now."""
         link = f'{order.get_base_url()}/quote/{order.id}?access_token={order.access_token}'
         notes = self._liwan_payment_notes(order)
         body = Markup(
@@ -127,13 +129,10 @@ class LiwanSalesDocument(models.AbstractModel):
             ar_notes=self._liwan_note_markup(notes, 'ar'),
             en_notes=self._liwan_note_markup(notes, 'en'),
         )
-        # Mailing needs the outgoing-mail right, which no Sales capability carries.
-        return self.env['mail.mail'].sudo().create({
-            'subject': subject,
-            'body_html': body,
-            'email_from': self.env['liwan.outbound.mail']._liwan_sender(),
-            'email_to': order.partner_id.email,
-            'author_id': self.env.user.partner_id.id,
-            'auto_delete': True,
-            'attachment_ids': list(attachments),
-        })
+        send = self.env['liwan.mail.send']
+        if not _deliverable_email(order.partner_id.email) or not send._liwan_sender_or_refusal()[0]:
+            return send.env['mail.mail']
+        return send._liwan_send(
+            order._name, order.id, kind, [order.partner_id.email], subject, body,
+            attachments=attachments, download_link=link,
+        )

@@ -244,6 +244,13 @@
       },
       "portalEnabled": "Customer page",
       "portalEnabledHint": "A link through which the customer reads the ticket, replies and closes it without an account.",
+      "customerStageMail": "Email the customer when the ticket stage changes",
+      "customerStageMailHint": "When the customer is emailed about their ticket's stage.",
+      "stageMail": {
+        "every_change": "On every stage change",
+        "closed_only": "On closing only",
+        "off": "Never"
+      },
       "autoCloseDays": "Close inactive tickets after (days)",
       "autoCloseDaysHint": "Zero turns automatic closing off.",
       "autoCloseStages": "Auto-close stages",

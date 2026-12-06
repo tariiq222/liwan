@@ -10,6 +10,7 @@ from . import (
     meeting_access,
     meeting_access_service,
     meeting_directory,
+    meeting_invitation,
     meeting_links,
     meeting_mail_message,
     meeting_minute,

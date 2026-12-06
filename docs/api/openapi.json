@@ -21919,6 +21919,15 @@
         ],
         "type": "string"
       },
+      "CustomerStageMailSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "every_change",
+          "closed_only",
+          "off"
+        ],
+        "type": "string"
+      },
       "DeadlineNotificationSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -40574,6 +40583,14 @@
             },
             "type": "array"
           },
+          "customer_stage_mail": {
+            "enum": [
+              "every_change",
+              "closed_only",
+              "off"
+            ],
+            "type": "string"
+          },
           "default_priority": {
             "enum": [
               "0",
@@ -40657,6 +40674,14 @@
             },
             "type": "array"
           },
+          "customer_stage_mail": {
+            "enum": [
+              "every_change",
+              "closed_only",
+              "off"
+            ],
+            "type": "string"
+          },
           "default_priority": {
             "enum": [
               "0",
@@ -40686,6 +40711,25 @@
           "options": {
             "additionalProperties": false,
             "properties": {
+              "customer_stage_mail": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "value",
+                    "label"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "presets": {
                 "items": {
                   "additionalProperties": false,
@@ -40770,6 +40814,7 @@
             "required": [
               "presets",
               "visibility",
+              "customer_stage_mail",
               "priorities",
               "priority_names",
               "ranges"
@@ -40820,6 +40865,7 @@
           "first_response_hours",
           "resolution_hours",
           "portal_enabled",
+          "customer_stage_mail",
           "auto_close_days",
           "auto_close_stage_ids",
           "options"

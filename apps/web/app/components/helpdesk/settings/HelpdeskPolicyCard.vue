@@ -22,7 +22,7 @@ const { mutateAsync: saveSettings } = useSaveHelpdeskSettings()
 type Draft = Pick<HelpdeskSettings,
   | 'preset' | 'visibility' | 'default_team_id' | 'default_priority'
   | 'reference_prefix' | 'reopen_days' | 'first_response_hours' | 'resolution_hours'
-  | 'portal_enabled' | 'auto_close_days' | 'auto_close_stage_ids'
+  | 'portal_enabled' | 'customer_stage_mail' | 'auto_close_days' | 'auto_close_stage_ids'
 >
 
 const readDraft = (source: HelpdeskSettings): Draft => ({
@@ -35,6 +35,7 @@ const readDraft = (source: HelpdeskSettings): Draft => ({
   first_response_hours: source.first_response_hours,
   resolution_hours: source.resolution_hours,
   portal_enabled: source.portal_enabled,
+  customer_stage_mail: source.customer_stage_mail,
   auto_close_days: source.auto_close_days,
   auto_close_stage_ids: [...source.auto_close_stage_ids],
 })
@@ -56,6 +57,7 @@ const { draft, state, save, revert, reload } = useSettingsForm<HelpdeskSettings,
 const NO_TEAM = 'none'
 const presetItems = computed(() => props.settings.options.presets.map(item => ({ value: item.value, label: t(`helpdesk.settings.presets.${item.value}`) })))
 const visibilityItems = computed(() => props.settings.options.visibility.map(item => ({ value: item.value, label: t(`helpdesk.settings.visibility.${item.value}`) })))
+const stageMailItems = computed(() => props.settings.options.customer_stage_mail.map(item => ({ value: item.value, label: t(`helpdesk.settings.stageMail.${item.value}`) })))
 const priorityItems = computed(() => props.settings.options.priorities.map(item => ({ value: item.value, label: t(`helpdesk.priority.${props.settings.options.priority_names[item.value] ?? 'medium'}`) })))
 const stageItems = computed(() => props.stages.map(stage => ({ value: stage.id, label: stage.name })))
 const teamItems = computed(() => [{ value: NO_TEAM, label: t('helpdesk.form.none') }, ...props.teams.map(team => ({ value: String(team.id), label: team.name }))])
@@ -96,6 +98,9 @@ const locked = computed(() => !hydrated.value || !props.canEdit || state.value.s
       </UFormField>
       <UFormField :label="t('helpdesk.settings.resolution')" name="helpdesk-resolution" :help="t('helpdesk.settings.resolutionHint')">
         <UInputNumber :model-value="draft.resolution_hours" class="w-full" :min="0" :max="8760" :disabled="locked" data-testid="helpdesk-settings-resolution" @update:model-value="value => { draft.resolution_hours = Number(value ?? 0) }" />
+      </UFormField>
+      <UFormField :label="t('helpdesk.settings.customerStageMail')" name="helpdesk-stage-mail" :help="t('helpdesk.settings.customerStageMailHint')">
+        <USelect v-model="draft.customer_stage_mail" class="w-full" :items="stageMailItems" :disabled="locked" data-testid="helpdesk-settings-stage-mail" />
       </UFormField>
       <UFormField :label="t('helpdesk.settings.autoCloseDays')" name="helpdesk-auto-close" :help="t('helpdesk.settings.autoCloseDaysHint')">
         <UInputNumber :model-value="draft.auto_close_days" class="w-full" :min="0" :max="365" :disabled="locked" data-testid="helpdesk-settings-auto-close" @update:model-value="value => { draft.auto_close_days = Number(value ?? 0) }" />

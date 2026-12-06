@@ -46,7 +46,7 @@ class MailDomainBusy(UserError):
 
 
 class LiwanMailRefused(UserError):
-    """Tenant mail may not leave now; ``code`` is the structured error the API returns with 422."""
+    """Tenant mail may not leave now; ``code`` is the structured error code; the route that catches it picks the HTTP status (422 on the domain test send, 503 where a caller reports delivery as unavailable)."""
 
     def __init__(self, message, code, reason=None):
         super().__init__(message)
