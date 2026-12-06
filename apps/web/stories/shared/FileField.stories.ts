@@ -33,7 +33,7 @@ export const InDocumentCard: Story = {
 
 export const IconOnly: Story = {
   name: 'أيقونة فقط في شريط أدوات',
-  parameters: storyContext('apps/web/app/components/inbox/InboxComposer.vue:423', 'زر مرفق بلا نص داخل صف أدوات المحرّر؛ التسمية في aria-label وتلميح يغلّفه المستدعي.'),
+  parameters: storyContext('apps/web/app/components/inbox/InboxComposer.vue:566', 'زر مرفق بلا نص داخل صف أدوات المحرّر؛ التسمية في aria-label وتلميح يغلّفه المستدعي.'),
   render: args => ({
     components: { FileField },
     setup: () => ({ args, t: useI18n().t }),

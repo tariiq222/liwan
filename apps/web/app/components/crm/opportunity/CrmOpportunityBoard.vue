@@ -5,6 +5,7 @@ import type { CrmOpportunity, CrmStage } from '@liwan/contracts'
 import { avatarProps } from '@liwan/ui/app/utils/avatarTone'
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import CrmCallButton from './CrmCallButton.vue'
+import CrmSourceChip from './CrmSourceChip.vue'
 import type { BoardMove } from '@/utils/crmBoardMove'
 import { isCallDue } from '@/utils/crmOpportunity'
 
@@ -76,26 +77,26 @@ function columnCreateTo(column: Column): RouteLocationRaw | null {
 
 <template>
   <!-- While the records or stages load: columns of placeholder cards in the board's own geometry (never an empty board). -->
-  <div v-if="props.loading" role="status" aria-busy="true" :aria-label="t('app.loading')" class="flex min-h-0 min-w-0 items-start gap-4 overflow-hidden pb-3" data-testid="crm-board-loading">
+  <div v-if="props.loading" role="status" aria-busy="true" :aria-label="t('app.loading')" class="flex min-h-0 min-w-0 items-stretch gap-(--liwan-gap-card) overflow-hidden pb-3" data-testid="crm-board-loading">
     <span class="sr-only">{{ t('app.loading') }}</span>
-    <div v-for="column in 4" :key="column" class="flex w-[290px] shrink-0 flex-col gap-[10px]" aria-hidden="true">
+    <div v-for="column in 4" :key="column" class="liwan-board-column flex w-[290px] shrink-0 flex-col gap-[10px] rounded-card bg-elevated p-3" aria-hidden="true">
       <USkeleton class="h-7 w-32" />
       <USkeleton v-for="card in 3" :key="card" class="h-[104px] rounded-card" />
     </div>
   </div>
   <template v-else>
-    <div class="liwan-soft-in liwan-board-scroll flex min-h-0 min-w-0 items-start gap-4 overflow-x-auto pb-3" data-testid="crm-board">
-      <section v-for="column in columns" :key="column.key" class="flex w-[290px] shrink-0 flex-col gap-[10px]" :data-testid="`crm-board-column-${column.key}`" :aria-label="column.title">
-        <header class="flex items-center gap-2 px-0.5 py-1">
+    <div class="liwan-soft-in liwan-board-scroll liwan-thin-scroll flex min-h-0 min-w-0 items-stretch gap-(--liwan-gap-card) overflow-x-auto pb-3" data-testid="crm-board">
+      <section v-for="column in columns" :key="column.key" class="liwan-board-column flex w-[290px] shrink-0 flex-col gap-[10px] rounded-card bg-elevated p-3" :data-testid="`crm-board-column-${column.key}`" :aria-label="column.title">
+        <header class="flex items-center gap-2 px-1 py-0.5">
           <h2 class="truncate text-(length:--liwan-fs-section) font-semibold text-highlighted">{{ column.title }}</h2>
-          <span class="rounded-inner bg-elevated px-2.5 text-xs/5 font-semibold text-muted tabular-nums">{{ column.items.length }}</span>
+          <span class="rounded-inner bg-default px-2.5 text-xs/5 font-semibold text-muted ring-1 ring-default tabular-nums">{{ column.items.length }}</span>
         </header>
         <p v-if="dragging && soldBlocked(column)" class="px-0.5 py-1 text-sm text-muted" data-testid="crm-board-win-hint">{{ t('crm.opportunities.board.winByOrder') }}</p>
         <p v-if="!column.items.length" class="px-0.5 py-1 text-sm text-muted">{{ t('crm.opportunities.board.emptyColumn') }}</p>
         <!-- A short press starts a drag on touch, so a swipe still scrolls the board; reordering inside a column is meaningless. -->
         <VueDraggable
           v-model="lists[column.key]!"
-          class="flex min-h-16 flex-col gap-[10px]"
+          class="flex min-h-16 flex-1 flex-col gap-[10px]"
           :group="groupOf(column)"
           :sort="false"
           :animation="0"
@@ -122,6 +123,7 @@ function columnCreateTo(column: Column): RouteLocationRaw | null {
                 <SharedStatusBadge v-if="item.needs_manager" tone="warning" size="sm" :label="t('crm.opportunities.tag.needsManager')" />
                 <SharedStatusBadge v-else-if="isCallDue(item, clock)" tone="warning" size="sm" :label="t('crm.opportunities.tag.due')" />
                 <time v-else-if="item.next_call_at" :datetime="item.next_call_at" class="tabular-nums">{{ formatDateTime(item.next_call_at, timeZone) }}</time>
+                <CrmSourceChip v-if="item.source" :source="item.source" data-testid="crm-board-source" />
               </span>
             </NuxtLink>
             <div class="absolute end-[10px] top-[10px] flex gap-1.5">
@@ -130,7 +132,7 @@ function columnCreateTo(column: Column): RouteLocationRaw | null {
           </div>
           </div>
         </VueDraggable>
-        <NuxtLink v-if="columnCreateTo(column)" :to="columnCreateTo(column)!" class="flex h-[46px] items-center justify-center gap-1.5 rounded-control border-[1.5px] border-dashed border-default text-sm text-muted transition-colors hover:border-(--primary-solid) hover:bg-[color-mix(in_srgb,var(--primary-solid)_5%,transparent)] hover:text-highlighted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none" data-testid="crm-board-add">
+        <NuxtLink v-if="columnCreateTo(column)" :to="columnCreateTo(column)!" class="flex h-[46px] items-center justify-center gap-1.5 rounded-control border-[1.5px] border-dashed border-accented bg-default/50 text-sm text-muted transition-colors hover:border-(--primary-solid) hover:bg-default hover:text-highlighted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none" data-testid="crm-board-add">
           <UIcon name="i-lucide-plus" class="size-4" aria-hidden="true" />
           <span>{{ createLabel }}</span>
         </NuxtLink>

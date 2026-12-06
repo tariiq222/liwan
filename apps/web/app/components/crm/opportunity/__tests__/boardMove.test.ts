@@ -24,6 +24,7 @@ async function boardHtml(items: unknown[], canMove?: (item: { id: number }) => b
       '@liwan/ui/app/utils/formatDate': { formatDateTime: () => '' },
       '@liwan/ui/app/utils/avatarTone': { avatarProps: () => ({}) },
       './CrmCallButton.vue': { __esModule: true, default: Vue.defineComponent({ setup: () => () => Vue.h('i') }) },
+      './CrmSourceChip.vue': { __esModule: true, default: Vue.defineComponent({ props: ['source'], setup: props => () => Vue.h('span', props.source?.name) }) },
       '@/utils/crmOpportunity': { isCallDue },
       '@/utils/crmBoardMove': boardMove,
       'vue-draggable-plus': { VueDraggable: Draggable },

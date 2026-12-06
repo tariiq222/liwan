@@ -15,6 +15,7 @@ describe('HomeRail', () => {
     expect(html).toContain('tabindex="0"')
     expect(html).toContain('aria-label="ابدأ بالأهم"')
     expect(html).toContain('snap-x')
+    expect(html).toMatch(/role="region"[^>]*class="[^"]*\bitems-stretch\b/)
     expect(html).toContain('liwan-scroll-fade-x')
     expect(html).toContain('card')
   })

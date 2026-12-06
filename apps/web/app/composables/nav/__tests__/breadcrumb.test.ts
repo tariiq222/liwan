@@ -48,4 +48,22 @@ describe('shell breadcrumb', () => {
     expect(shellBreadcrumb({ path: '/settings/company', pageTitle: 'هوية', t, rail })).toEqual([{ label: 'nav.settings' }, { label: 'settings.sections.company.title', to: '/settings/company' }, { label: 'هوية' }])
     expect(shellBreadcrumb({ path: '/settings/company', pageTitle: null, t, rail })).toEqual([{ label: 'nav.settings' }])
   })
+
+  it('drops the link on an unreachable ancestor section crumb while keeping it when reachable', () => {
+    const features = ['inbox.enabled', 'inbox.flows']
+    const platform = { readable_features: features, writable_features: features }
+    const reader = { capabilities: ['inbox.conversations.read'], platform }
+    const flowsManager = { capabilities: ['inbox.conversations.read', 'inbox.flows.manage'], platform }
+
+    expect(shellBreadcrumb({ path: '/inbox/flows/1', pageTitle: 'إجابات النموذج', t, rail: fullRail, identity: reader })).toEqual([
+      { label: 'inbox.title', to: '/inbox' },
+      { label: 'inbox.flows.title' },
+      { label: 'إجابات النموذج' },
+    ])
+    expect(shellBreadcrumb({ path: '/inbox/flows/1', pageTitle: 'إجابات النموذج', t, rail: fullRail, identity: flowsManager })).toEqual([
+      { label: 'inbox.title', to: '/inbox' },
+      { label: 'inbox.flows.title', to: '/inbox/flows' },
+      { label: 'إجابات النموذج' },
+    ])
+  })
 })

@@ -17,7 +17,7 @@ const positive = (value: unknown) => {
 }
 const catalogId = computed(() => positive(route.params.catalogId))
 const id = computed(() => positive(route.params.itemId))
-const backTo = computed(() => `/settings/apps/inbox/catalog/${catalogId.value}`)
+const backTo = computed(() => `/inbox/catalog/${catalogId.value}`)
 const manage = computed(() => can('inbox.catalog.manage'))
 const query = useInboxCatalogItem(id)
 const item = query.data

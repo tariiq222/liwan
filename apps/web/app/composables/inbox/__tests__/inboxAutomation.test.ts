@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { InboxInteractive, InboxRule } from '@liwan/contracts'
 import {
   autoContentToDraft, automationToDraft, automationWrite, buildAutoContent, draftToHours, emptyAutoContentDraft, emptyHoursDraft, emptyRuleDraft,
-  hoursToDraft, hoursValid, moveRuleId, overlappingWeekdays, ruleActionKeys, ruleToDraft, ruleWrite, ruleWriteCandidate, timezoneChoices,
+  hoursToDraft, hoursValid, moveRuleId, overlappingWeekdays, ruleReplyPreview, ruleToDraft, ruleWrite, ruleWriteCandidate, timezoneChoices,
 } from '../inboxAutomation'
 import { buildInteractive, emptyInteractiveDraft, interactiveToDraft } from '../inboxInteractive'
 import { emptyCommerceDraft } from '../inboxCommerce'
@@ -185,10 +185,16 @@ describe('rule draft', () => {
     expect(ruleWriteCandidate({ ...draft, matchKind: 'any' })).toMatchObject({ flow_id: null })
   })
 
-  it('lists the actions of a rule and moves one step inside the list only', () => {
-    expect(ruleActionKeys(rule)).toEqual(['reply', 'department', 'tags', 'priority'])
+  it('moves a rule one step inside the list only', () => {
     expect(moveRuleId([1, 2, 3], 2, -1)).toEqual([2, 1, 3])
     expect(moveRuleId([1, 2, 3], 3, 1)).toEqual([1, 2, 3])
     expect(moveRuleId([1, 2, 3], 1, -1)).toEqual([1, 2, 3])
+  })
+
+  it('extracts a preview kind and body from text, interactive and commerce replies', () => {
+    expect(ruleReplyPreview({ body: 'مرحبًا بك' })).toEqual({ kind: 'text', text: 'مرحبًا بك' })
+    expect(ruleReplyPreview({ interactive: BUTTONS })).toEqual({ kind: 'interactive', text: 'اختر' })
+    expect(ruleReplyPreview({ commerce: { type: 'product', body: 'قهوة مختصة', footer: null, product_retailer_id: 'wv-1' } })).toEqual({ kind: 'commerce', text: 'قهوة مختصة' })
+    expect(ruleReplyPreview({ commerce: { type: 'product', body: null, footer: null, product_retailer_id: 'wv-1' } })).toEqual({ kind: 'commerce', text: '' })
   })
 })

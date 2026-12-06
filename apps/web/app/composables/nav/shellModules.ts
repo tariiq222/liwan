@@ -144,6 +144,7 @@ export interface ShellContextLink {
   icon: AppIcon
   to: RouteLocationRaw
   capability: string
+  anyCapabilities?: string[]
   feature?: string
   active?: boolean
   pinned?: boolean
@@ -245,5 +246,8 @@ export function moduleContextLinks(module: ShellModule, path?: string): ShellCon
 }
 
 export function contextLinksForModule(module: ShellModule, identity: AccessIdentity, path?: string): ShellContextLink[] {
-  return resolveContextLinks(module, path, identity).filter(link => navAllowed(identity, link.capability, typeof link.to === 'string' ? link.to : link.to.path, link.feature))
+  return resolveContextLinks(module, path, identity).filter((link) => {
+    const linkPath = typeof link.to === 'string' ? link.to : link.to.path
+    return [link.capability, ...(link.anyCapabilities ?? [])].some(capability => navAllowed(identity, capability, linkPath, link.feature))
+  })
 }

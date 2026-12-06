@@ -86,6 +86,15 @@ const seedLists = () => ({
   sources: [
     { id: 1, name: 'الموقع', active: true },
     { id: 2, name: 'معرض', active: true },
+    { id: 3, name: 'واتساب', active: true },
+    { id: 4, name: 'تيك توك', active: true },
+    { id: 5, name: 'ملف إكسل', active: true },
+    { id: 6, name: 'بريد إلكتروني', active: true },
+    { id: 7, name: 'اتصال هاتفي', active: true },
+    { id: 8, name: 'زيارة للفرع', active: true },
+    { id: 9, name: 'توصية من عميل', active: true },
+    { id: 10, name: 'إنستغرام', active: true },
+    { id: 11, name: 'سناب شات', active: true },
   ],
   // The company's packages are products of the products service (products-mock-routes.mjs): the unit price as typed on the product.
   packages: [
@@ -160,6 +169,32 @@ let mappings = []
 // When a won record was closed (the contract's opportunity has no such field); the seeded sale closed today, so the month figures hold on the first of a month.
 const seedClosedAt = () => new Map([[5, iso(0)]])
 let closedAt = seedClosedAt()
+let linkedConversations = new Map()
+const resetListeners = new Set()
+
+export function onCrmPreviewReset(cb) {
+  resetListeners.add(cb)
+}
+
+export function clearCrmLinkedConversations() {
+  linkedConversations = new Map()
+}
+
+export function setOpportunityConversation(opportunityId, conversation) {
+  const list = linkedConversations.get(opportunityId) ?? []
+  const index = list.findIndex(item => item.id === conversation.id)
+  if (index >= 0) list[index] = conversation
+  else list.unshift(conversation)
+  linkedConversations.set(opportunityId, list)
+}
+
+export function removeOpportunityConversation(opportunityId, conversationId) {
+  const list = linkedConversations.get(opportunityId)
+  if (!list) return
+  const next = list.filter(item => item.id !== conversationId)
+  if (next.length) linkedConversations.set(opportunityId, next)
+  else linkedConversations.delete(opportunityId)
+}
 // Whether Sales is in the plan beside CRM (the bridge): off, an opportunity is won with a package. The switch
 // `POST /api/v1/__mock/crm-win-by-order {on, can_quote}` puts Sales in the plan and links the second record to the customer
 // «مؤسسة النخيل» (id 2), so a quotation can be written for it; `reset-crm` turns it off again. Whether an order then wins
@@ -245,7 +280,7 @@ export function crmPreviewData(path, url) {
   if (record) {
     const found = opportunities.find(item => item.id === Number(record[1]))
     if (!found) return undefined
-    if (record[2] === '/conversations') return page([], url)
+    if (record[2] === '/conversations') return page(linkedConversations.get(found.id) ?? [], url)
     return record[2] ? page(calls[found.id] ?? [], url) : found
   }
   return undefined
@@ -296,6 +331,8 @@ export function crmPreviewWrite(method, path, body) {
     batches = []
     mappings = []
     closedAt = seedClosedAt()
+    linkedConversations = new Map()
+    for (const cb of resetListeners) cb()
     setSalesCrmPlan(false)
     setSalesCrmWin('order_confirmed')
     nextPropertyKey = 1
@@ -385,9 +422,11 @@ function followUp(lead) {
 // discount above the ceiling -> 403) and answer with the shapes of packages/contracts/src/crm.
 function crmOpportunityWrite(method, path, body) {
   if (method === 'POST' && path === '/api/v1/crm/opportunities') {
-    if (opportunities.some(item => item.phone === body.phone)) return invalid('phone', 'duplicate phone', 'duplicate_phone')
+    const phone = String(body.phone ?? '')
+    if (!validPhone(phone)) return invalid('phone', 'invalid phone', 'invalid_phone')
+    if (opportunities.some(item => phoneDigits(item.phone) === phoneDigits(phone))) return invalid('phone', 'duplicate phone', 'duplicate_phone')
     const created = withWinFlags({
-      id: Math.max(0, ...opportunities.map(item => item.id)) + 1, contact_name: body.contact_name, phone: body.phone, email: body.email ?? '', notes: '',
+      id: Math.max(0, ...opportunities.map(item => item.id)) + 1, contact_name: body.contact_name, phone, email: body.email ?? '', notes: '',
       stage: ref(lists.stages, firstStage().id), user: mockUserRef('user_id' in body ? body.user_id : 2), source: ref(lists.sources, body.source_id),
       package: null, lost_reason: null, customer: null, status: 'pending', list_price: 0, discount_percent: 0, final_price: 0, expected_revenue: 0, probability: 0, attempt_count: 0,
       next_call_at: null, cycle: 0, recycle_at: null, needs_manager: false, active: true, created_at: iso(0), properties: propertiesOf(settings.values.lead_properties),

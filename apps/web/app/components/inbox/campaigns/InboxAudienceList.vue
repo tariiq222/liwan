@@ -27,10 +27,10 @@ function setPage(next: number) {
   if (hydrated.value && !list.isFetching.value) setFilters({ offset: campaignPageOffset(next, total.value) })
 }
 const columns = computed<TableColumn<InboxAudience>[]>(() => [
-  { accessorKey: 'name', header: t('inbox.settings.name'), meta: { title: true } },
-  { accessorKey: 'tags', header: t('inbox.panel.tags') },
-  { accessorKey: 'contact_count', header: t('inbox.campaigns.audiences.contacts'), meta: { class: { th: 'w-[110px]', td: 'w-[110px]' } } },
-  { accessorKey: 'reachable_count', header: t('inbox.campaigns.audiences.reachable'), meta: { class: { th: 'w-[110px]', td: 'w-[110px]' } } },
+  { accessorKey: 'name', header: t('inbox.settings.name'), meta: { title: true, class: { th: 'min-w-[220px]' } } },
+  { accessorKey: 'tags', header: t('inbox.panel.tags'), meta: { class: { th: 'w-[260px]', td: 'w-[260px]' } } },
+  { accessorKey: 'contact_count', header: t('inbox.campaigns.audiences.contacts'), meta: { class: { th: 'w-[130px] text-end', td: 'w-[130px] text-end' } } },
+  { accessorKey: 'reachable_count', header: t('inbox.campaigns.audiences.reachable'), meta: { class: { th: 'w-[160px] text-end', td: 'w-[160px] text-end' } } },
 ])
 const rowTo = (audience: InboxAudience) => ({ path: `/inbox/campaigns/audiences/${audience.id}`, query: returnToQuery(route.fullPath) })
 </script>
@@ -41,7 +41,7 @@ const rowTo = (audience: InboxAudience) => ({ path: `/inbox/campaigns/audiences/
       <SharedFilterBar embedded class="w-full" :active-count="filters.q ? 1 : 0" :disabled="!hydrated" @clear="setFilters({ q: '' })">
         <template #search>
           <UInput
-            :model-value="filters.q" class="min-w-48 flex-1" icon="i-lucide-search" :disabled="!hydrated"
+            :model-value="filters.q" class="w-full sm:max-w-sm" icon="i-lucide-search" :disabled="!hydrated"
             :aria-label="t('inbox.campaigns.audiences.search')" :placeholder="t('inbox.campaigns.audiences.search')" data-testid="inbox-audiences-search"
             @update:model-value="setFilters({ q: String($event ?? '').trim() })"
           />
@@ -59,8 +59,8 @@ const rowTo = (audience: InboxAudience) => ({ path: `/inbox/campaigns/audiences/
           <span v-if="row.original.tags.length" class="flex flex-wrap gap-1"><SharedStatusBadge v-for="tag in row.original.tags" :key="tag.id" size="sm" tone="neutral" :label="tag.name" /></span>
           <span v-else class="text-muted">{{ t('inbox.campaigns.audiences.everyone') }}</span>
         </template>
-        <template #contact_count-cell="{ row }"><span class="tabular-nums">{{ row.original.contact_count }}</span></template>
-        <template #reachable_count-cell="{ row }"><span class="tabular-nums">{{ row.original.reachable_count }}</span></template>
+        <template #contact_count-cell="{ row }"><span class="text-muted tabular-nums">{{ row.original.contact_count }}</span></template>
+        <template #reachable_count-cell="{ row }"><span class="font-semibold text-highlighted tabular-nums">{{ row.original.reachable_count }}</span></template>
         <template #mobile-row="{ row }">
           <p class="font-semibold text-highlighted">{{ row.name }}</p>
           <p class="mt-1 text-sm text-muted">{{ t('inbox.campaigns.audiences.reachableOf', { reachable: row.reachable_count, total: row.contact_count }) }}</p>

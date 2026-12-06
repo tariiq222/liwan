@@ -219,8 +219,8 @@ describe('answers', () => {
 })
 
 describe('routes', () => {
-  it('builds the settings, responses and conversation links, keeping the query', () => {
-    expect(flowsRoute(4, { status: 'draft' }, '/new')).toEqual({ path: '/settings/apps/inbox/channels/4/flows/new', query: { status: 'draft' } })
+  it('builds the forms, responses and conversation links, keeping the query', () => {
+    expect(flowsRoute(4, { status: 'draft' }, '/new')).toEqual({ path: '/inbox/flows/channels/4/new', query: { status: 'draft' } })
     expect(flowResponsesRoute(9)).toEqual({ path: '/inbox/flows/9', query: {} })
     expect(conversationRoute(5, 17, { state: 'open' })).toEqual({ path: '/inbox/5', query: { state: 'open', message: '17' } })
     expect(conversationRoute(5)).toEqual({ path: '/inbox/5', query: {} })

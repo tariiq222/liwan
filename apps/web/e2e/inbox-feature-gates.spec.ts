@@ -29,8 +29,9 @@ test('automation off: its settings pages and entries disappear', async ({ page }
   await expect(page.getByTestId('inbox-settings')).toBeVisible()
   // The automation area registers its own pages: with the sub-feature off they are neither in the sidebar nor offered.
   await expect(page.getByRole('link', { name: 'ساعات العمل' })).toHaveCount(0)
-  await expect(page.getByRole('link', { name: 'قواعد الرد الآلي' })).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'الرسائل الآلية' })).toHaveCount(0)
+  await open(page, '/inbox')
+  await expect(page.getByRole('link', { name: 'قواعد الرد الآلي' })).toHaveCount(0)
   // The route guard closes the page itself with the locked-application page, instead of rendering an editor the server would refuse.
   await page.goto('/settings/apps/inbox/working-hours', { waitUntil: 'domcontentloaded' })
   await expect(page.getByRole('heading', { name: 'هذا التطبيق غير مشمول في باقتك' })).toBeVisible({ timeout: 30_000 })

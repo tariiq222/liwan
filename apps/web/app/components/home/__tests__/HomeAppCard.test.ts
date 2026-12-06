@@ -12,6 +12,7 @@ const figureDefs = [{ labelKey: 'launcher.figures.crm.due' }, { labelKey: 'launc
 const row = (id: string, extra: Record<string, unknown> = {}) => ({ id, label: `بند ${id}`, to: `/r/${id}`, tone: 'normal', module: 'crm', work: 'execute', ...extra })
 
 const cardClasses = (html: string) => html.match(/<article[^>]*class="([^"]*)"/)![1]!.split(' ')
+const openClasses = (html: string) => html.match(/<a[^>]*data-testid="home-app-open"[^>]*class="([^"]*)"|<a[^>]*class="([^"]*)"[^>]*data-testid="home-app-open"/)!.slice(1).find(Boolean)!.split(' ')
 
 async function render({ figures = [] as Array<{ labelKey: string; value: number }>, rows = [] as ReturnType<typeof row>[], props = {} as Record<string, unknown> } = {}) {
   const useAttention = vi.fn(() => ({ rows: Vue.computed(() => rows) }))
@@ -75,11 +76,20 @@ describe('HomeAppCard', () => {
     expect(options).toEqual({ limit: 3 })
   })
 
-  it('has no preview panel when nothing in the application needs the person, adapts height, and stretches the open link across the card', async () => {
+  it('keeps a uniform baseline height with a bottom-aligned open button when empty, and expands when preview rows exist', async () => {
     const empty = (await render({ rows: [] })).html
     expect(empty).not.toContain('home-app-preview')
-    expect(empty).not.toContain('h-[430px]')
+    expect(cardClasses(empty)).toContain('min-h-[224px]')
+    expect(cardClasses(empty)).not.toContain('min-h-[400px]')
+    expect(openClasses(empty)).toContain('mt-auto')
+    expect(openClasses(empty)).not.toContain('mb-3.5')
     expect(empty).toContain('after:absolute after:inset-0')
     expect(empty).toContain('motion-reduce:group-hover:rotate-0')
+
+    const withRows = (await render({ rows: [row('a')] })).html
+    expect(cardClasses(withRows)).toContain('min-h-[400px]')
+    expect(cardClasses(withRows)).not.toContain('min-h-[224px]')
+    expect(openClasses(withRows)).toContain('mb-3.5')
+    expect(openClasses(withRows)).not.toContain('mt-auto')
   })
 })

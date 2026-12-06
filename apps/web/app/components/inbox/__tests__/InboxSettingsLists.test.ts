@@ -15,7 +15,7 @@ const departmentHoursFile = new URL('../InboxDepartmentHours.vue', import.meta.u
 const departmentEditPageFile = new URL('../../../pages/settings/apps/inbox/departments/[id]/edit.vue', import.meta.url)
 const cannedFile = new URL('../InboxCannedRepliesSection.vue', import.meta.url)
 const cannedFormFile = new URL('../InboxCannedReplyForm.vue', import.meta.url)
-const cannedEditPageFile = new URL('../../../pages/settings/apps/inbox/canned-replies/[id]/edit.vue', import.meta.url)
+const cannedEditPageFile = new URL('../../../pages/inbox/canned-replies/[id]/edit.vue', import.meta.url)
 const inboxSettingsPageFile = new URL('../../../pages/settings/apps/inbox.vue', import.meta.url)
 
 describe('InboxTagsSection', () => {
@@ -121,8 +121,8 @@ describe('InboxDepartmentsSection and InboxCannedRepliesSection', () => {
     const cannedSource = readFileSync(cannedFile, 'utf8')
     expect(cannedSource).not.toContain('<form')
     expect(cannedSource).not.toContain('useToast')
-    expect(cannedSource).toContain('/settings/apps/inbox/canned-replies/new')
-    expect(cannedSource).toContain('/settings/apps/inbox/canned-replies/${reply.id}/edit')
+    expect(cannedSource).toContain('/inbox/canned-replies/new')
+    expect(cannedSource).toContain('/inbox/canned-replies/${reply.id}/edit')
     expect(cannedSource).toContain('<SharedRowActions')
     expect(cannedSource).toContain('<SharedInlineConfirm')
   })
@@ -143,7 +143,7 @@ describe('InboxDepartmentsSection and InboxCannedRepliesSection', () => {
     const cannedMount = mountScript(cannedFile, {
       returnToQuery,
       saveErrorMessage,
-      useRoute: () => ({ fullPath: '/settings/apps/inbox?tab=replies#canned-replies' }),
+      useRoute: () => ({ fullPath: '/inbox/canned-replies' }),
       useInboxCannedReplies: () => ({ data: Vue.ref({ items: [reply], total: 1 }), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
       useDeleteInboxCannedReply: () => ({ mutateAsync: removeReply, isPending: Vue.ref(false) }),
     }, {})
@@ -165,8 +165,8 @@ describe('InboxDepartmentsSection and InboxCannedRepliesSection', () => {
 
       const replyActions = cannedMount.state.rowActions(reply)
       expect(replyActions[0]?.to).toEqual({
-        path: '/settings/apps/inbox/canned-replies/9/edit',
-        query: { returnTo: '/settings/apps/inbox?tab=replies#canned-replies' },
+        path: '/inbox/canned-replies/9/edit',
+        query: { returnTo: '/inbox/canned-replies' },
       })
       expect(replyActions[1]?.destructive).toBe(true)
       replyActions[1]?.onSelect?.()
@@ -257,7 +257,6 @@ describe('inbox settings page shell', () => {
       InboxCampaignSettingsCard: stub,
       InboxAgentsSection: stub,
       InboxAutoMessagesSection: stub,
-      InboxCannedRepliesSection: stub,
       InboxChannelsSection: stub,
       InboxDepartmentsSection: stub,
       InboxPolicyCard: stub,
@@ -271,11 +270,11 @@ describe('inbox settings page shell', () => {
     }, {})
 
     try {
-      for (const overlaid of ['/settings/apps/inbox', '/settings/apps/inbox/channels/new', '/settings/apps/inbox/departments/new', '/settings/apps/inbox/canned-replies/new']) {
+      for (const overlaid of ['/settings/apps/inbox', '/settings/apps/inbox/channels/new', '/settings/apps/inbox/departments/new']) {
         route.path = overlaid
         expect(state.isSubPage, overlaid).toBe(false)
       }
-      for (const subPage of ['/settings/apps/inbox/channels/4', '/settings/apps/inbox/departments/4/edit', '/settings/apps/inbox/canned-replies/9/edit']) {
+      for (const subPage of ['/settings/apps/inbox/channels/4', '/settings/apps/inbox/departments/4/edit', '/settings/apps/inbox/working-hours', '/settings/apps/inbox/auto-messages/1']) {
         route.path = subPage
         expect(state.isSubPage, subPage).toBe(true)
       }

@@ -16,7 +16,10 @@
     "sidebar": {
       "work": "Daily work",
       "outreach": "Outreach",
-      "insight": "Insight"
+      "tools": "Reply tools",
+      "insight": "Insight",
+      "settings": "Settings",
+      "appSettings": "App settings"
     },
     "states": {
       "open": "Open",
@@ -302,7 +305,6 @@
       "newMessages": "New messages"
     },
     "composer": {
-      "mode": "Message type",
       "reply": "Reply",
       "note": "Internal note",
       "placeholder": "Write a reply to the customer",
@@ -412,7 +414,8 @@
       "off_shift": "Off shift"
     },
     "availability": {
-      "label": "My availability for new conversations"
+      "label": "My availability for new conversations",
+      "available": "Available for chats"
     },
     "panel": {
       "title": "Customer and conversation",
@@ -646,7 +649,7 @@
       },
       "groups": {
         "basics": "Basics",
-        "replies": "Replies and campaigns",
+        "replies": "Auto-messages and campaigns",
         "channels": "Channels",
         "label": "Inbox settings sections"
       }
@@ -855,6 +858,7 @@
       "content": {
         "text": "Text",
         "interactive": "Interactive",
+        "commerce": "Products",
         "body": "Message text"
       },
       "hours": {
@@ -948,8 +952,6 @@
           "inside": "Inside working hours only",
           "outside": "Outside working hours only"
         },
-        "when": "When",
-        "then": "Do",
         "active": "Rule is active",
         "replyAction": "Send a reply",
         "department": "Move to a department",
@@ -962,14 +964,10 @@
         "stopHint": "Later rules are not tried when this one matches.",
         "actionRequired": "Choose at least one action.",
         "actions": {
-          "reply": "Reply",
           "department": "Department",
           "assignee": "Assign",
-          "tags": "Tags",
-          "priority": "Priority",
-          "resolve": "Resolve"
+          "priority": "Priority"
         },
-        "continues": "Continues",
         "toggle": "Enable rule {name}",
         "moveUp": "Move {name} up",
         "moveDown": "Move {name} down",
@@ -980,13 +978,42 @@
         "flowRequired": "Choose a form.",
         "flowNeedsChannel": "Choose a specific channel first to pick its form."
       },
+      "flow": {
+        "startTitle": "Customer message arrives",
+        "startHint": "Automation starts as soon as a new customer message arrives.",
+        "hoursTitle": "Working hours & automatic messages",
+        "editHours": "Edit working hours",
+        "ifLabel": "If condition matches",
+        "thenLabel": "Run actions",
+        "interactiveReply": "Interactive",
+        "commerceReply": "Products",
+        "matched": "Matched in test",
+        "paused": "Paused",
+        "stopMatch": "On match: stop here",
+        "noMatchNext": "Otherwise continue to next rule",
+        "continueNext": "Runs and continues to next rule",
+        "emptyHint": "Add your first rule to route conversations or reply automatically to common questions.",
+        "endTitle": "Hand off to team inbox",
+        "endHint": "The conversation stays open for the team unless a rule resolved it.",
+        "clearTest": "Clear test",
+        "stepWhen": "When does this rule run?",
+        "stepThen": "What actions should it take?",
+        "stepAfter": "What happens next?"
+      },
       "test": {
         "title": "Try it",
         "hint": "Type a sample customer message to see what the automation would do. Nothing is sent.",
         "channel": "Channel",
+        "mode": "Simulation type",
+        "modes": {
+          "text": "Text message",
+          "flow": "Form submission",
+          "option": "Option choice"
+        },
         "option": "Chosen option (optional)",
         "optionHint": "For example btn_1",
         "message": "Customer message",
+        "messagePlaceholder": "Example: What are your prices?",
         "run": "Try",
         "hours": "Right now",
         "inside": "Inside working hours",
@@ -999,6 +1026,7 @@
         "none": "None",
         "rules": "Matching rules, in order",
         "noRules": "No rule matches.",
+        "highlightedHint": "Matching rules are highlighted in the flowchart above.",
         "flow": "A form the customer submitted (optional)",
         "flowHint": "To try the rules that run when a form is submitted."
       },
@@ -2195,9 +2223,19 @@
           "unknown": "Campaigns reach them only if the policy allows customers who have not opted out.",
           "opted_in": "I confirm I have these customers' consent to receive marketing messages."
         },
-        "note": "Proof of consent",
-        "noteHint": "Where and when they agreed, for example: website form.",
-        "noteRequired": "Write the proof of consent",
+        "note": "Consent source",
+        "noteHint": "Choose how these customers agreed to receive marketing messages.",
+        "notePlaceholder": "Choose a consent source",
+        "noteCustomPlaceholder": "Describe where and when they consented",
+        "noteRequired": "Choose or enter the consent source",
+        "notePresets": {
+          "website": "Website form",
+          "branch": "In-branch registration form",
+          "invoice": "Customer invoice or agreement",
+          "whatsapp": "WhatsApp opt-in",
+          "event": "Event or exhibition",
+          "other": "Other (specify)"
+        },
         "submit": "Import",
         "done": "{created} added and {updated} updated",
         "created": "Added",

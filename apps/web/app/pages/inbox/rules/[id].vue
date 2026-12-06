@@ -11,7 +11,7 @@ const id = computed(() => {
   const value = Number(route.params.id)
   return Number.isSafeInteger(value) && value > 0 ? value : null
 })
-const backTo = '/settings/apps/inbox/rules'
+const backTo = '/inbox/rules'
 const query = useInboxRule(id)
 </script>
 

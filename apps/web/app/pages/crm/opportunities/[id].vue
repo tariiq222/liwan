@@ -15,6 +15,7 @@ import CrmOpportunityOrders from '@/components/crm/opportunity/CrmOpportunityOrd
 import CrmOpportunityLostForm from '@/components/crm/opportunity/CrmOpportunityLostForm.vue'
 import CrmOpportunitySaleForm, { type CrmSaleDraft } from '@/components/crm/opportunity/CrmOpportunitySaleForm.vue'
 import CrmOpportunityTasks from '@/components/crm/opportunity/CrmOpportunityTasks.vue'
+import CrmSourceChip from '@/components/crm/opportunity/CrmSourceChip.vue'
 import { useCustomerConflict } from '@/composables/customers/useCustomerConflict'
 import { useCrmLostReasonChoices, useCrmOutcomeChoices, useCrmPackageChoices, useCrmSourceChoices, useCrmStageChoices } from '@/composables/crm/useCrmLists'
 import { useOpportunityConversationAccess, useOpportunityConversations, useCreateOpportunityMeeting, useCreateOpportunityOrder, useCreateOpportunityTask, useOpportunityMeetingAccess, useOpportunityMeetings, useOpportunityOrderAccess, useOpportunityOrders, useOpportunityTaskAccess, useOpportunityTasks } from '@/composables/crm/useOpportunityBridges'
@@ -375,6 +376,7 @@ const overflowActions = computed<RowAction[]>(() => {
         <template #meta>
           <span v-if="record.stage && !canWork" class="inline-flex items-center gap-1.5"><UIcon name="i-lucide-columns-3" class="size-4 shrink-0" aria-hidden="true" /><span><span class="sr-only">{{ t('crm.opportunities.record.stage') }}: </span>{{ record.stage.name }}</span></span>
           <span class="inline-flex items-center gap-1.5"><UIcon name="i-lucide-user" class="size-4 shrink-0" aria-hidden="true" /><span><span class="sr-only">{{ t('crm.opportunities.record.agent') }}: </span>{{ record.user?.name ?? t('crm.opportunities.tag.pool') }}</span></span>
+          <span v-if="record.source" class="inline-flex items-center gap-1.5" data-testid="crm-hero-source"><span class="sr-only">{{ t('crm.opportunities.record.source') }}: </span><CrmSourceChip :source="record.source" variant="inline" /></span>
           <span v-if="!canWork" class="inline-flex items-center gap-1.5 tabular-nums" data-testid="crm-probability"><UIcon name="i-lucide-percent" class="size-4 shrink-0" aria-hidden="true" /><span>{{ t('crm.opportunities.record.probability') }}: <bdi dir="ltr">{{ record.probability }}%</bdi></span></span>
           <a :href="`tel:${record.phone}`" class="inline-flex items-center gap-1.5 font-medium text-primary hover:underline" data-testid="crm-phone"><UIcon name="i-lucide-phone" class="size-4 shrink-0" aria-hidden="true" /><span><span class="sr-only">{{ t('crm.opportunities.record.phone') }}: </span><bdi dir="ltr" class="tabular-nums">{{ record.phone }}</bdi></span></a>
         </template>
@@ -435,7 +437,7 @@ const overflowActions = computed<RowAction[]>(() => {
       </SharedRecordSection>
       <SharedPropertiesPanel :title="t('crm.opportunities.record.details')">
         <SharedPropertyRow :label="t('crm.opportunities.record.email')" :value="record.email" />
-        <SharedPropertyRow :label="t('crm.opportunities.record.source')" :value="record.source?.name" />
+        <SharedPropertyRow :label="t('crm.opportunities.record.source')"><CrmSourceChip v-if="record.source" :source="record.source" variant="inline" /><span v-else class="text-muted" aria-hidden="true">—</span></SharedPropertyRow>
         <SharedPropertyRow v-if="record.package" :label="term('package', 'one')" :value="record.package.name" />
         <SharedPropertyRow v-if="record.package" :label="t('crm.opportunities.record.listPrice', { term: term('package', 'one') })"><bdi dir="ltr" class="tabular-nums">{{ formatPrice(record.list_price) }}</bdi></SharedPropertyRow>
         <SharedPropertyRow v-if="record.package" :label="t('crm.opportunities.record.discount')"><bdi dir="ltr" class="tabular-nums">{{ record.discount_percent }}%</bdi></SharedPropertyRow>

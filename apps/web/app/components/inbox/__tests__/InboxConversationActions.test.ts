@@ -9,7 +9,6 @@ function mount(conversation: Record<string, unknown> = {}, userId = 1) {
   const save = vi.fn()
   const { state } = mountScript(filename, {
     useMe: () => ({ me: Vue.ref({ id: userId }) }),
-    useMediaQuery: () => Vue.ref(true),
     useInboxConversationSave: () => ({ save, patching: Vue.ref(false) }),
     PRIORITIES: ['low', 'normal', 'high', 'urgent'],
   }, { conversation: { ...base, ...conversation } })

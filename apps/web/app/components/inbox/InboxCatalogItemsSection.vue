@@ -38,7 +38,7 @@ function clear() {
 <template>
   <SharedRecordSection id="items" variant="list" :title="t('inbox.catalog.items.title')" :description="t('inbox.catalog.items.hint')">
     <template v-if="props.manage" #actions>
-      <UButton :to="{ path: `/settings/apps/inbox/catalog/${props.catalogId}/items/new`, query: route.query }" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.catalog.items.add')" data-testid="inbox-catalog-item-add" />
+      <UButton :to="{ path: `/inbox/catalog/${props.catalogId}/items/new`, query: route.query }" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.catalog.items.add')" data-testid="inbox-catalog-item-add" />
     </template>
     <div class="px-(--liwan-card-pad) py-3">
       <SharedFilterBar embedded class="w-full" :active-count="Number(!!syncState) + Number(!!committedSearch.trim())" :disabled="!hydrated" @clear="clear">

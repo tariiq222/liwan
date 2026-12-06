@@ -24,7 +24,7 @@ const rowActions = (reply: InboxCannedReply): RowAction[] => canManage.value
       {
         label: t('app.edit'),
         icon: 'i-lucide-pencil',
-        to: { path: `/settings/apps/inbox/canned-replies/${reply.id}/edit`, query: returnToQuery(route.fullPath) },
+        to: { path: `/inbox/canned-replies/${reply.id}/edit`, query: returnToQuery(route.fullPath) },
       },
       {
         label: t('inbox.settings.delete'),
@@ -51,11 +51,11 @@ async function confirmDelete() {
 </script>
 
 <template>
-  <SharedRecordSection id="canned-replies" variant="panel" class="liwan-settings-anchor" :title="t('inbox.settings.canned.title')" :description="t('inbox.settings.canned.hint')">
+  <SharedRecordSection id="canned-replies" variant="panel" :title="t('inbox.settings.canned.title')" :description="t('inbox.settings.canned.hint')">
     <template #actions>
       <UButton
         v-if="canManage"
-        :to="{ path: '/settings/apps/inbox/canned-replies/new', query: returnToQuery(route.fullPath) }"
+        :to="{ path: '/inbox/canned-replies/new', query: returnToQuery(route.fullPath) }"
         icon="i-lucide-plus"
         :disabled="!hydrated"
         :label="t('inbox.settings.canned.add')"

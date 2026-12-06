@@ -168,16 +168,11 @@ export function ruleWrite(draft: RuleDraft): InboxRuleWrite | null {
   return parsed.success ? parsed.data : null
 }
 
-/** What a rule does, as the locale keys of its actions, for the list rows. */
-export function ruleActionKeys(rule: InboxRule): string[] {
-  return [
-    ...(rule.reply ? ['reply'] : []),
-    ...(rule.department ? ['department'] : []),
-    ...(rule.assignee ? ['assignee'] : []),
-    ...(rule.tags.length ? ['tags'] : []),
-    ...(rule.priority ? ['priority'] : []),
-    ...(rule.resolve ? ['resolve'] : []),
-  ]
+/** Short readable preview of a rule's reply content for the visual flowchart. */
+export function ruleReplyPreview(content: InboxAutoContent): { kind: AutoContentMode; text: string } {
+  if ('interactive' in content) return { kind: 'interactive', text: content.interactive.body }
+  if ('commerce' in content) return { kind: 'commerce', text: content.commerce.body ?? '' }
+  return { kind: 'text', text: content.body }
 }
 
 /** The order after moving one rule a step; the same list when it is already at that end. */

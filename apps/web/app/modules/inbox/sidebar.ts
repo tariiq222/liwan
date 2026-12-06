@@ -12,15 +12,18 @@ const inAudiences = (route: AppSidebarRoute) => insidePath(route, '/inbox/campai
 
 const workSection = { id: 'inbox-work', titleKey: 'inbox.sidebar.work' } as const
 const outreachSection = { id: 'inbox-outreach', titleKey: 'inbox.sidebar.outreach' } as const
+const toolsSection = { id: 'inbox-tools', titleKey: 'inbox.sidebar.tools' } as const
 const insightSection = { id: 'inbox-insight', titleKey: 'inbox.sidebar.insight' } as const
+const settingsSection = { id: 'inbox-settings', titleKey: 'inbox.sidebar.settings' } as const
 
 /** One open queue's `limit=1` count; its row opens the same list without the limit. */
 const queueFilters = (assignee: 'unassigned' | 'me') => ({ state: 'open', assignee, limit: 1 })
 
 /**
  * The inbox sidebar: pinned create action (`inbox-new-campaign`), the conversations workspace with the agent's two
- * open queues (unassigned, mine), the orders, the campaigns with their audiences, and the reports. The numbers are the
- * server's `limit: 1` totals of the same queries the rows open, so a number always matches the list it leads to.
+ * open queues (unassigned, mine), orders, outreach (campaigns, audiences, templates, forms), reply tools (canned
+ * replies, catalog, automation rules), reports, and app settings. The numbers are the server's `limit: 1` totals of
+ * the same queries the rows open, so a number always matches the list it leads to.
  */
 export const inboxSidebar: AppSidebarMenu = {
   create: 'inbox-new-campaign',
@@ -56,9 +59,42 @@ export const inboxSidebar: AppSidebarMenu = {
       active: inAudiences,
     },
     {
+      id: 'inbox-templates', labelKey: 'inbox.templates.title', icon: 'i-lucide-file-text', to: { path: '/inbox/templates' },
+      capability: 'inbox.templates.manage', anyCapabilities: ['inbox.channels.manage'], section: outreachSection,
+      active: route => insidePath(route, '/inbox/templates'),
+    },
+    {
+      id: 'inbox-flows', labelKey: 'inbox.flows.title', icon: 'i-lucide-clipboard-list', to: { path: '/inbox/flows' },
+      capability: 'inbox.flows.manage', anyCapabilities: ['inbox.channels.manage'], section: outreachSection,
+      active: route => insidePath(route, '/inbox/flows'),
+    },
+    {
+      id: 'inbox-canned-replies', labelKey: 'inbox.settings.canned.title', icon: 'i-lucide-message-square-quote', to: { path: '/inbox/canned-replies' },
+      capability: 'inbox.settings.manage', section: toolsSection,
+      active: route => insidePath(route, '/inbox/canned-replies'),
+    },
+    {
+      id: 'inbox-catalog', labelKey: 'inbox.catalog.title', icon: 'i-lucide-store', to: { path: '/inbox/catalog' },
+      capability: 'inbox.catalog.manage', section: toolsSection,
+      active: route => insidePath(route, '/inbox/catalog'),
+    },
+    {
+      id: 'inbox-rules', labelKey: 'inbox.automation.rules.title', icon: 'i-lucide-list-checks', to: { path: '/inbox/rules' },
+      capability: 'inbox.automation.manage', section: toolsSection,
+      active: route => insidePath(route, '/inbox/rules'),
+    },
+    {
       id: 'inbox-reports', labelKey: 'inbox.nav.reports', icon: 'i-lucide-chart-column', to: { path: '/inbox/reports' },
       capability: 'inbox.reports.read', section: insightSection,
       active: route => insidePath(route, '/inbox/reports'),
+    },
+    {
+      id: 'inbox-settings', labelKey: 'inbox.sidebar.appSettings', icon: 'i-lucide-settings',
+      to: { path: '/settings/apps/inbox' },
+      capability: 'inbox.settings.manage',
+      anyCapabilities: ['inbox.channels.manage', 'inbox.automation.manage', 'inbox.campaigns.manage', 'inbox.conversations.assign'],
+      section: settingsSection,
+      active: route => insidePath(route, '/settings/apps/inbox'),
     },
   ],
   counts: [

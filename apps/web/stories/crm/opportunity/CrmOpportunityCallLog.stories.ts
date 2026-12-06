@@ -6,7 +6,7 @@ import { calls } from './crmOpportunityFixtures'
 const meta = {
   title: 'CRM/CrmOpportunityCallLog',
   component: CrmOpportunityCallLog,
-  parameters: storyContext('apps/web/app/pages/crm/opportunities/[id].vue:422', 'سجل الاتصالات على الفرصة، الأحدث أولًا.'),
+  parameters: storyContext('apps/web/app/pages/crm/opportunities/[id].vue:424', 'سجل الاتصالات على الفرصة، الأحدث أولًا.'),
   args: { calls, total: calls.length, hasMore: false, loadingMore: false },
 } satisfies Meta<typeof CrmOpportunityCallLog>
 export default meta

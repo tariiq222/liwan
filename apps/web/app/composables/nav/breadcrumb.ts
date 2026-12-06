@@ -1,7 +1,7 @@
 // Relative imports: unit-tested directly under plain vitest.
 import { activeShellModule, contextModuleFor } from './activeRoute'
 import { allNavItems, LAUNCHER_MODULE, moduleContextLinks, shellModuleList } from './shellModules'
-import { isNavPathActive } from '../../utils/accessPolicy'
+import { canReachPath, isNavPathActive, type AccessIdentity } from '../../utils/accessPolicy'
 
 import type { ShellCrumb } from '@liwan/ui/app/types/shell'
 
@@ -14,7 +14,7 @@ const target = (to: unknown): string => (typeof to === 'string' ? to : (to as { 
  * carries no link. A module links to its visible rail target; one the user cannot see keeps its
  * label without a link.
  */
-export function shellBreadcrumb(input: { path: string; pageTitle?: string | null; t: (key: string) => string; rail: readonly { id: string; to: string }[] }): ShellCrumb[] {
+export function shellBreadcrumb(input: { path: string; pageTitle?: string | null; t: (key: string) => string; rail: readonly { id: string; to: string }[]; identity?: AccessIdentity }): ShellCrumb[] {
   if (normalize(input.path).startsWith('/account/')) return [{ label: input.t('nav.account'), to: '/account' }]
   const crumbs: ShellCrumb[] = []
   const push = (crumb: ShellCrumb) => {
@@ -37,7 +37,8 @@ export function shellBreadcrumb(input: { path: string; pageTitle?: string | null
       const sectionPath = target(section.to)
       // Sidebar labels may be abbreviated; the trail keeps the owning navigation label.
       const labelKey = allNavItems().find(item => normalize(item.to) === normalize(sectionPath))?.labelKey ?? section.labelKey
-      push({ label: input.t(labelKey), to: sectionPath || undefined })
+      const reachable = !input.identity || !sectionPath || canReachPath(input.identity, sectionPath)
+      push({ label: input.t(labelKey), to: reachable && sectionPath ? sectionPath : undefined })
       sectionIsPage = crumbs.length > before && normalize(target(section.to)) === normalize(input.path)
     }
   }

@@ -4,7 +4,7 @@ import InboxCannedReplyForm from '@/components/inbox/InboxCannedReplyForm.vue'
 import { useInboxCannedReplies } from '@/composables/inbox/useInbox'
 
 // Edit one canned reply shortcut and body.
-const DEFAULT_BACK_TO = '/settings/apps/inbox?tab=replies#canned-replies'
+const DEFAULT_BACK_TO = '/inbox/canned-replies'
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
@@ -17,7 +17,7 @@ const id = computed(() => {
   const parsed = Number(raw)
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
 })
-const backTo = computed(() => safeReturnTo(route.query.returnTo, DEFAULT_BACK_TO, ['/settings/apps/inbox']))
+const backTo = computed(() => safeReturnTo(route.query.returnTo, DEFAULT_BACK_TO, ['/inbox/canned-replies']))
 const query = useInboxCannedReplies(() => canManage.value && id.value !== null)
 const reply = computed(() => (id.value === null ? null : query.data.value?.items.find(item => item.id === id.value) ?? null))
 const loading = computed(() => id.value !== null && query.isPending.value)

@@ -4,6 +4,7 @@ import { avatarProps } from '@liwan/ui/app/utils/avatarTone'
 import InboxAvailabilitySwitch from '@/components/inbox/InboxAvailabilitySwitch.vue'
 import InboxComposer from '@/components/inbox/InboxComposer.vue'
 import InboxConversationActions from '@/components/inbox/InboxConversationActions.vue'
+import InboxOpportunityHeaderAction from '@/components/inbox/InboxOpportunityHeaderAction.vue'
 import InboxContactPanel from '@/components/inbox/InboxContactPanel.vue'
 import InboxOrderPanel from '@/components/inbox/InboxOrderPanel.vue'
 import InboxConversationList from '@/components/inbox/InboxConversationList.vue'
@@ -85,9 +86,8 @@ function updateRoute(next: InboxListRoute, options?: { replace: boolean }) {
 <template>
   <SharedPageContainer>
     <SharedPageHeader :title="t('inbox.title')" :compact="hasSelection" :kpi-toggle="hydrated && !hasSelection">
-      <template v-if="can('inbox.channels.manage') || can('inbox.conversations.reply')" #actions>
+      <template v-if="can('inbox.conversations.reply')" #actions>
         <InboxAvailabilitySwitch />
-        <UButton v-if="can('inbox.channels.manage')" to="/settings/apps/inbox?tab=channels#channels" color="neutral" variant="soft" icon="i-lucide-settings" :label="t('inbox.settings.channels.title')" data-testid="inbox-channels-link" />
       </template>
     </SharedPageHeader>
     <SharedKpiStrip v-if="hydrated && kpisShown && !hasSelection" :tiles="kpis.tiles.value" :loading="kpis.loading.value" :label="t('inbox.kpi.label')" data-testid="inbox-kpi-strip" />
@@ -120,53 +120,38 @@ function updateRoute(next: InboxListRoute, options?: { replace: boolean }) {
         <InboxConversationList class="min-h-0 flex-1" :route-state="routeState" :selected-id="props.conversationId" @update:route-state="updateRoute" />
       </template>
       <template #header>
-        <header class="flex items-center gap-1 border-b-[1.5px] border-default bg-default px-3 py-3 md:gap-2 md:px-[18px]">
-          <UTooltip :text="t('app.back')">
-            <UButton color="neutral" variant="ghost" square class="md:hidden" :to="{ path: '/inbox', query: listQuery }" :aria-label="t('app.back')">
-              <UIcon name="i-lucide-arrow-left" class="size-5 rtl:rotate-180" aria-hidden="true" />
-            </UButton>
-          </UTooltip>
-          <UAvatar v-bind="avatarProps(contactName, data?.contact.id)" class="size-10 shrink-0 max-md:hidden" />
-          <!-- Phones: the name, then one non-wrapping line (channel icon, state, priority, CSAT, referral) clipped at the block edge so
-               nothing paints over the neighbouring actions; from 768px the wrappers dissolve and the name block and the badges are
-               separate header items. -->
-          <div class="grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1.5 md:contents">
-            <div class="contents min-w-0 text-start md:block md:flex-1">
-              <h2 class="col-span-2 truncate text-start text-(length:--liwan-fs-conversation-title)/[1.3] font-semibold text-highlighted">{{ contactName || t('inbox.title') }}</h2>
-              <p v-if="data" class="flex min-w-0 items-center gap-1 text-start text-xs text-muted max-md:contents">
+        <header class="@container flex items-center justify-between gap-2 border-b border-default bg-default px-3 py-2.5 md:gap-3 md:px-5">
+          <div class="flex min-w-0 flex-1 items-center gap-2.5">
+            <UTooltip :text="t('app.back')">
+              <UButton size="sm" square color="neutral" variant="ghost" icon="i-lucide-arrow-left" :ui="{ leadingIcon: 'rtl:rotate-180' }" class="md:hidden" :to="{ path: '/inbox', query: listQuery }" :aria-label="t('app.back')" />
+            </UTooltip>
+            <UAvatar v-bind="avatarProps(contactName, data?.contact.id)" class="hidden size-9 shrink-0 @[420px]:inline-flex" />
+            <div class="min-w-0 flex-1">
+              <h2 class="truncate text-base font-semibold leading-snug text-highlighted">{{ contactName || t('inbox.title') }}</h2>
+              <div v-if="data" class="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted">
                 <UIcon :name="CHANNEL_KIND_ICON[data.channel.kind]" class="size-3.5 shrink-0" :class="{ 'text-(color:--liwan-whatsapp)': data.channel.kind === 'whatsapp' }" aria-hidden="true" />
-                <span class="truncate max-md:hidden">{{ data.channel.name }}</span>
-                <span v-if="data.contact.phone" class="flex min-w-0 items-center gap-1 max-md:hidden">· <bdi dir="ltr" class="truncate tabular-nums">{{ data.contact.phone }}</bdi></span>
-              </p>
-            </div>
-            <div class="flex min-w-0 items-center gap-1 overflow-hidden md:contents">
-              <SharedStatusBadge v-if="data?.csat" :tone="CSAT_TONE[data.csat.score]" icon="i-lucide-star" :label="t('inbox.csat.badge', { score: t(`inbox.csat.${data.csat.score}`) })" class="max-md:order-3 max-md:shrink-0" data-testid="inbox-csat-badge" />
-              <UTooltip v-if="data?.referral_source" :text="data.referral_ref ? t('inbox.referral.ref', { ref: data.referral_ref }) : t('inbox.referral.badge', { source: t(`inbox.referral.${data.referral_source}`) })">
-                <SharedStatusBadge tone="info" icon="i-lucide-megaphone" class="max-md:order-4 max-md:shrink-0" :label="t('inbox.referral.badge', { source: t(`inbox.referral.${data.referral_source}`) })" data-testid="inbox-referral-badge" />
-              </UTooltip>
-              <SharedStatusBadge v-if="data" :tone="CONVERSATION_STATE_TONE[data.state]" :label="t(`inbox.states.${data.state}`)" class="max-md:order-1 max-md:shrink-0" />
-              <SharedStatusBadge v-if="data && INBOX_PRIORITY_TONE[data.priority]" :tone="INBOX_PRIORITY_TONE[data.priority]!" :label="t(`inbox.priorities.${data.priority}`)" class="max-md:order-2 max-md:shrink-0" data-testid="inbox-thread-priority-badge" />
+                <span class="hidden truncate @[420px]:inline">{{ data.channel.name }}</span>
+                <span v-if="data.contact.phone" class="hidden shrink-0 items-center gap-1 @[520px]:inline-flex">· <bdi dir="ltr" class="tabular-nums">{{ data.contact.phone }}</bdi></span>
+                <SharedStatusBadge size="sm" :tone="CONVERSATION_STATE_TONE[data.state]" :label="t(`inbox.states.${data.state}`)" />
+                <SharedStatusBadge v-if="INBOX_PRIORITY_TONE[data.priority]" size="sm" :tone="INBOX_PRIORITY_TONE[data.priority]!" :label="t(`inbox.priorities.${data.priority}`)" data-testid="inbox-thread-priority-badge" />
+                <SharedStatusBadge v-if="data.csat" size="sm" :tone="CSAT_TONE[data.csat.score]" icon="i-lucide-star" :label="t('inbox.csat.badge', { score: t(`inbox.csat.${data.csat.score}`) })" data-testid="inbox-csat-badge" />
+                <UTooltip v-if="data.referral_source" :text="data.referral_ref ? t('inbox.referral.ref', { ref: data.referral_ref }) : t('inbox.referral.badge', { source: t(`inbox.referral.${data.referral_source}`) })">
+                  <SharedStatusBadge size="sm" tone="info" icon="i-lucide-megaphone" :label="t('inbox.referral.badge', { source: t(`inbox.referral.${data.referral_source}`) })" data-testid="inbox-referral-badge" />
+                </UTooltip>
+              </div>
             </div>
           </div>
-          <InboxConversationActions v-if="data" :conversation="data" />
-          <UTooltip v-if="ordersAvailable" :text="t('inbox.orders.title')">
-            <UButton color="neutral" :variant="ordersOpen ? 'soft' : 'ghost'" square :to="ordersOpen ? threadTo : ordersTo" :aria-expanded="ordersOpen" :aria-label="t('inbox.orders.title')" data-testid="inbox-orders-toggle">
-              <UIcon name="i-lucide-shopping-cart" class="size-5" aria-hidden="true" />
-            </UButton>
-          </UTooltip>
-          <UTooltip :text="t('inbox.panel.title')">
-            <UButton
-              color="neutral"
-              :variant="infoOpen ? 'soft' : 'ghost'"
-              square
-              :to="infoOpen ? threadTo : infoTo"
-              :aria-expanded="infoOpen"
-              :aria-label="t('inbox.panel.title')"
-              data-testid="inbox-info-toggle"
-            >
-              <UIcon name="i-lucide-info" class="size-5" aria-hidden="true" />
-            </UButton>
-          </UTooltip>
+          <div class="flex shrink-0 items-center gap-0.5">
+            <InboxConversationActions v-if="data" :conversation="data" />
+            <span v-if="data" aria-hidden="true" class="mx-1 h-4 w-px bg-(--ui-border)" />
+            <InboxOpportunityHeaderAction v-if="data" :conversation-id="data.id" :contact-phone="data.contact.phone" :can-reply="data.can_reply" :info-to="infoTo" />
+            <UTooltip v-if="ordersAvailable" :text="t('inbox.orders.title')">
+              <UButton size="sm" square :color="ordersOpen ? 'primary' : 'neutral'" :variant="ordersOpen ? 'soft' : 'ghost'" icon="i-lucide-shopping-cart" :to="ordersOpen ? threadTo : ordersTo" :aria-expanded="ordersOpen" :aria-label="t('inbox.orders.title')" data-testid="inbox-orders-toggle" />
+            </UTooltip>
+            <UTooltip :text="t('inbox.panel.title')">
+              <UButton size="sm" square :color="infoOpen ? 'primary' : 'neutral'" :variant="infoOpen ? 'soft' : 'ghost'" icon="i-lucide-info" :to="infoOpen ? threadTo : infoTo" :aria-expanded="infoOpen" :aria-label="t('inbox.panel.title')" data-testid="inbox-info-toggle" />
+            </UTooltip>
+          </div>
         </header>
       </template>
       <template #thread>

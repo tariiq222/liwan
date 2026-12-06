@@ -3,8 +3,9 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
-import type { InboxChannelAutomation, InboxRule } from '@liwan/contracts'
+import type { InboxChannelAutomation, InboxRule, InboxRuleTestResult } from '@liwan/contracts'
 import * as helpers from '../../../composables/inbox/inboxAutomation'
+import { INBOX_PRIORITY_TONE } from '../../../composables/inbox/inboxPresentation'
 
 // The scripts of the automation components, compiled and run against stubbed composables (as the other component tests do).
 function run(file: string, bindings: Record<string, unknown>, props: Record<string, unknown> = {}) {
@@ -30,15 +31,15 @@ const rule = (id: number, extra: Partial<InboxRule> = {}): InboxRule => ({
 })
 
 describe('InboxRulesSection', () => {
-  function mount(items: InboxRule[]) {
+  function mount(items: InboxRule[], testResult: InboxRuleTestResult | null = null) {
     const reorder = vi.fn(); const patch = vi.fn(); const remove = vi.fn(); const toast = vi.fn()
     const state = run('InboxRulesSection.vue', {
-      ...helpers, useToast: () => ({ add: toast }),
+      ...helpers, INBOX_PRIORITY_TONE, useToast: () => ({ add: toast }),
       useInboxRules: () => ({ data: Vue.ref({ items, total: items.length }), isLoading: Vue.ref(false), error: Vue.ref(null), refetch: vi.fn() }),
       useReorderInboxRules: () => ({ mutate: reorder, isPending: Vue.ref(false) }),
       useSaveInboxRule: () => ({ mutate: patch, isPending: Vue.ref(false) }),
       useDeleteInboxRule: () => ({ mutate: remove, isPending: Vue.ref(false) }),
-    })
+    }, { testResult })
     return { state, reorder, patch, remove }
   }
 
@@ -70,6 +71,15 @@ describe('InboxRulesSection', () => {
     const { state } = mount([])
     expect(state.summary(rule(1, { match_kind: 'contains', keywords: ['حجز', 'موعد'], channel: { id: 1, name: 'واتساب' }, hours: 'outside' })))
       .toBe('inbox.automation.rules.match.contains: حجز، موعد · واتساب · inbox.automation.rules.hours.outside')
+  })
+
+  it('tracks matched rule ids from the active simulation result', () => {
+    const { state } = mount([rule(1), rule(2)], {
+      inside_hours: true,
+      auto_message: 'welcome',
+      rules: [{ id: 2, name: 'rule 2' }],
+    })
+    expect([...state.matchedIds]).toEqual([2])
   })
 })
 

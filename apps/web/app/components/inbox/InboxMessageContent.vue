@@ -44,45 +44,47 @@ const showBody = computed(() => !!props.message.body && !props.message.interacti
       </a>
     </template>
 
-    <SharedSubCard v-if="props.message.location" class="flex flex-col gap-1" data-testid="inbox-location-card">
-      <p class="flex items-center gap-1.5 font-medium"><UIcon name="i-lucide-map-pin" class="size-4 shrink-0 text-primary" aria-hidden="true" />{{ props.message.location.name || t('inbox.thread.location') }}</p>
+    <div v-if="props.message.location" class="flex flex-col gap-2" data-testid="inbox-location-card">
+      <p class="flex items-center gap-1.5 font-semibold text-highlighted"><UIcon name="i-lucide-map-pin" class="size-4 shrink-0 text-(--app-accent-text,var(--ui-primary))" aria-hidden="true" />{{ props.message.location.name || t('inbox.thread.location') }}</p>
       <p v-if="props.message.location.address" class="text-sm text-muted">{{ props.message.location.address }}</p>
-      <p class="text-xs text-muted"><bdi dir="ltr">{{ props.message.location.latitude }}, {{ props.message.location.longitude }}</bdi></p>
-      <a :href="locationMapUrl(props.message.location)" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-sm text-brand-link underline">
+      <p class="text-xs text-muted tabular-nums"><bdi dir="ltr">{{ props.message.location.latitude }}, {{ props.message.location.longitude }}</bdi></p>
+      <a :href="locationMapUrl(props.message.location)" target="_blank" rel="noopener" class="mt-1 flex w-full items-center justify-center gap-1.5 rounded-control bg-default px-3 py-1.5 text-sm font-medium text-(--app-accent-text,var(--brand-link)) ring-1 ring-default transition-colors hover:bg-elevated dark:bg-white/10 dark:ring-white/15 dark:hover:bg-white/15">
         <UIcon name="i-lucide-external-link" class="size-3.5" aria-hidden="true" />{{ t('inbox.thread.openMap') }}
       </a>
-    </SharedSubCard>
+    </div>
 
-    <SharedSubCard v-if="props.message.interactive?.type === 'flow'" data-testid="inbox-interactive-card">
+    <div v-if="props.message.interactive?.type === 'flow'" class="flex flex-col gap-2" data-testid="inbox-interactive-card">
       <InboxFlowBubble :message="props.message.interactive" />
-    </SharedSubCard>
-    <SharedSubCard v-else-if="props.message.interactive" class="flex flex-col gap-1.5" data-testid="inbox-interactive-card">
+    </div>
+    <div v-else-if="props.message.interactive" class="flex flex-col gap-2" data-testid="inbox-interactive-card">
       <p v-if="props.message.interactive.header" class="font-semibold">{{ props.message.interactive.header }}</p>
       <p class="whitespace-pre-wrap">{{ props.message.interactive.body }}</p>
       <p v-if="props.message.interactive.footer" class="text-xs text-muted">{{ props.message.interactive.footer }}</p>
       <ul v-if="props.message.interactive.type === 'buttons'" class="flex flex-wrap gap-1.5" :aria-label="t('inbox.thread.buttons')">
-        <li v-for="button in props.message.interactive.buttons" :key="button.id" class="rounded-control px-3 py-1 text-sm text-primary ring ring-default">{{ button.title }}</li>
+        <li v-for="button in props.message.interactive.buttons" :key="button.id" class="rounded-control bg-default px-3 py-1.5 text-sm font-medium text-(--app-accent-text,var(--ui-primary)) ring-1 ring-default dark:bg-white/10 dark:ring-white/15">{{ button.title }}</li>
       </ul>
       <template v-else-if="props.message.interactive.type === 'list'">
-        <p class="inline-flex items-center gap-1.5 self-start rounded-control px-3 py-1 text-sm text-primary ring ring-default"><UIcon name="i-lucide-list" class="size-4" aria-hidden="true" />{{ props.message.interactive.button }}</p>
-        <section v-for="(section, index) in props.message.interactive.sections" :key="index" class="text-sm">
-          <h4 v-if="section.title" class="text-xs font-medium text-muted">{{ section.title }}</h4>
-          <ul class="mt-0.5 flex flex-col gap-0.5">
-            <li v-for="row in section.rows" :key="row.id">{{ row.title }}<span v-if="row.description" class="text-xs text-muted"> · {{ row.description }}</span></li>
-          </ul>
-        </section>
+        <p class="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-control bg-default px-3 py-1.5 text-sm font-semibold text-(--app-accent-text,var(--ui-primary)) ring-1 ring-default dark:bg-white/10 dark:ring-white/15"><UIcon name="i-lucide-list" class="size-4" aria-hidden="true" />{{ props.message.interactive.button }}</p>
+        <div v-if="props.message.interactive.sections.length" class="flex flex-col divide-y divide-default/70 rounded-control bg-default/85 px-3 py-2 ring-1 ring-default/80 dark:bg-black/20 dark:ring-white/10">
+          <section v-for="(section, index) in props.message.interactive.sections" :key="index" class="py-2 first:pt-0.5 last:pb-0.5">
+            <h4 v-if="section.title" class="mb-1.5 text-xs font-semibold text-muted">{{ section.title }}</h4>
+            <ul class="flex flex-col gap-1.5">
+              <li v-for="row in section.rows" :key="row.id"><span class="block text-sm font-medium text-highlighted">{{ row.title }}</span><span v-if="row.description" class="block text-xs text-muted">{{ row.description }}</span></li>
+            </ul>
+          </section>
+        </div>
       </template>
-      <a v-else :href="props.message.interactive.url" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 self-start rounded-control px-3 py-1 text-sm text-primary ring ring-default">
+      <a v-else :href="props.message.interactive.url" target="_blank" rel="noopener noreferrer" class="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-control bg-default px-3 py-1.5 text-sm font-semibold text-(--app-accent-text,var(--ui-primary)) ring-1 ring-default transition-colors hover:bg-elevated dark:bg-white/10 dark:ring-white/15 dark:hover:bg-white/15">
         <UIcon name="i-lucide-external-link" class="size-4" aria-hidden="true" />{{ props.message.interactive.display_text }}
       </a>
-    </SharedSubCard>
+    </div>
 
-    <SharedSubCard v-if="props.message.flow_response" data-testid="inbox-flow-response-card">
+    <div v-if="props.message.flow_response" class="flex flex-col gap-2" data-testid="inbox-flow-response-card">
       <InboxFlowSubmissionCard :submission="props.message.flow_response" />
-    </SharedSubCard>
+    </div>
     <InboxCommerceMessage v-if="props.message.commerce" :message="props.message" :conversation-id="props.conversationId" :channel-id="props.channelId" :window-open="props.windowOpen" />
 
-    <p v-if="props.message.selected_option" class="inline-flex items-center gap-1.5 self-start rounded-control bg-primary/10 px-3 py-1 text-sm font-medium text-primary" data-testid="inbox-selected-option">
+    <p v-if="props.message.selected_option" class="inline-flex items-center gap-1.5 self-start rounded-control bg-[color-mix(in_srgb,var(--app-accent,var(--primary))_12%,var(--ui-bg))] px-3 py-1 text-sm font-medium text-(--app-accent-text,var(--ui-primary)) ring-1 ring-[color-mix(in_srgb,var(--app-accent,var(--primary))_24%,var(--ui-border))]" data-testid="inbox-selected-option">
       <UIcon name="i-lucide-circle-check" class="size-4" aria-hidden="true" />{{ t('inbox.thread.selected', { title: props.message.selected_option.title }) }}
     </p>
     <p v-if="props.message.template?.header_text" dir="auto" class="font-semibold" data-testid="inbox-template-header">{{ props.message.template.header_text }}</p>
@@ -90,7 +92,7 @@ const showBody = computed(() => !!props.message.body && !props.message.interacti
     <p v-else-if="props.message.kind === 'unsupported' && !props.message.body" class="text-muted">{{ t('inbox.thread.unsupported') }}</p>
     <p v-if="props.message.template?.footer" dir="auto" class="text-xs text-muted" data-testid="inbox-template-footer">{{ props.message.template.footer }}</p>
     <ul v-if="props.message.template?.buttons.length" class="flex flex-wrap gap-1.5" :aria-label="t('inbox.thread.buttons')" data-testid="inbox-template-buttons">
-      <li v-for="(button, index) in props.message.template.buttons" :key="index" class="inline-flex items-center gap-1.5 rounded-control px-3 py-1 text-sm text-primary ring ring-default"><UIcon v-if="button.type === 'flow'" name="i-lucide-file-pen-line" class="size-4" aria-hidden="true" />{{ button.text }}</li>
+      <li v-for="(button, index) in props.message.template.buttons" :key="index" class="inline-flex items-center gap-1.5 rounded-control bg-default px-3 py-1.5 text-sm font-medium text-(--app-accent-text,var(--ui-primary)) ring-1 ring-default dark:bg-white/10 dark:ring-white/15"><UIcon v-if="button.type === 'flow'" name="i-lucide-file-pen-line" class="size-4" aria-hidden="true" />{{ button.text }}</li>
     </ul>
   </div>
 </template>

@@ -170,95 +170,121 @@ const deliveryLabel = (item: InboxMessage) => t(`inbox.delivery.${item.delivery_
     <SharedErrorState v-if="isError && !items.length" :error="error" class="m-4" @retry="refetch()" />
     <SharedLoadingSkeleton v-else-if="isLoading" class="m-4" />
     <SharedEmptyState icon="i-lucide-message-square" v-else-if="!items.length" :title="t('inbox.thread.empty')" class="m-4" />
-    <div v-else ref="scroller" class="min-h-0 flex-1 overflow-y-auto bg-elevated px-5 py-4 dark:bg-(--liwan-canvas)" data-testid="inbox-thread-scroller" @scroll.passive="onScroll">
+    <div v-else ref="scroller" class="liwan-thin-scroll min-h-0 flex-1 overflow-y-auto bg-(--liwan-sidebar) px-4 py-5 md:px-6 dark:bg-(--liwan-canvas)" data-testid="inbox-thread-scroller" @scroll.passive="onScroll">
       <div v-if="hasNextPage" class="flex justify-center p-2">
         <UButton type="button" color="neutral" variant="ghost" size="sm" :disabled="!hydrated || isFetchingNextPage" :label="t('inbox.thread.loadOlder')" @click="loadOlder" />
       </div>
-      <ol class="flex flex-col gap-2" :aria-label="t('inbox.thread.label')">
+      <ol class="mx-auto flex w-full max-w-4xl flex-col gap-3" :aria-label="t('inbox.thread.label')">
         <template v-for="row in rows" :key="row.kind === 'day' ? row.key : row.item.id">
-          <li v-if="row.kind === 'day'" class="my-1 text-center text-xs text-muted"><time :datetime="row.key">{{ dayFormat.format(new Date(`${row.key}T12:00:00`)) }}</time></li>
+          <li v-if="row.kind === 'day'" class="my-2 flex justify-center"><time :datetime="row.key" class="rounded-inner bg-default px-3 py-1 text-xs font-medium text-muted ring-1 ring-default">{{ dayFormat.format(new Date(`${row.key}T12:00:00`)) }}</time></li>
           <li
             v-else
             :data-message-id="row.item.id"
             :data-direction="row.item.direction"
-            class="group flex max-w-[min(100%,28rem)] flex-col gap-1 supports-[(content-visibility:auto)_and_(contain-intrinsic-block-size:auto_1px)_and_(overflow-clip-margin:1px)]:[content-visibility:auto] [contain-intrinsic-block-size:auto_var(--liwan-row-h)] [overflow-clip-margin:var(--liwan-subcard-pad)] print:[content-visibility:visible]"
-            :class="row.item.direction === 'out' ? 'ms-auto items-end' : row.item.direction === 'in' ? 'me-auto items-start' : 'w-full max-w-none items-stretch'"
+            class="group flex flex-col gap-1 supports-[(content-visibility:auto)_and_(contain-intrinsic-block-size:auto_1px)_and_(overflow-clip-margin:1px)]:[content-visibility:auto] [contain-intrinsic-block-size:auto_var(--liwan-row-h)] [overflow-clip-margin:var(--liwan-subcard-pad)] print:[content-visibility:visible]"
+            :class="row.item.direction === 'out' ? 'ms-auto max-w-full items-end' : row.item.direction === 'in' ? 'me-auto max-w-full items-start' : 'w-full items-stretch'"
           >
-            <div
-              class="max-w-full rounded-card px-[14px] py-[9px] text-start text-sm break-words shadow-[0_1px_2px_rgb(20_16_42/6%)] transition-shadow dark:shadow-(--liwan-message-edge)"
-              :data-highlighted="highlightedId === row.item.id || undefined"
-              :class="{
-                'bg-default rounded-es-[5px]': row.item.direction === 'in',
-                'bg-(--brand-soft) text-highlighted rounded-ee-[5px]': row.item.direction === 'out',
-                'bg-status-warning-soft': row.item.direction === 'note' && row.item.author,
-                'bg-default': row.item.direction === 'note' && !row.item.author,
-                'ring-2 ring-primary': highlightedId === row.item.id,
-              }"
-            >
-              <p v-if="row.item.direction === 'note' && !row.item.author" class="mb-0.5 flex items-center gap-1 text-xs font-medium text-muted" data-testid="inbox-system-note">
-                <UIcon name="i-lucide-bot" class="size-3.5" aria-hidden="true" />{{ t('inbox.thread.system') }}
-              </p>
-              <p v-else-if="row.item.direction === 'note'" class="mb-0.5 flex items-center gap-1 text-xs font-medium text-status-warning-foreground">
-                <UIcon name="i-lucide-lock" class="size-3.5" aria-hidden="true" />{{ t('inbox.thread.note') }}
-              </p>
-              <p v-if="row.item.automated" class="mb-0.5 flex items-center gap-1 text-xs text-muted" data-testid="inbox-automated">
-                <UIcon name="i-lucide-bot" class="size-3.5" aria-hidden="true" />{{ t('inbox.thread.automated') }}
-              </p>
-              <p v-if="row.item.campaign" class="mb-0.5 flex items-center gap-1 text-xs text-muted" data-testid="inbox-campaign-label">
-                <UIcon name="i-lucide-megaphone" class="size-3.5" aria-hidden="true" />{{ t('inbox.thread.campaign', { name: row.item.campaign.name }) }}
-              </p>
-              <p v-if="row.item.template" class="mb-0.5 flex items-center gap-1 text-xs text-muted">
-                <UIcon name="i-lucide-file-text" class="size-3.5" aria-hidden="true" />{{ t('inbox.thread.template', { name: row.item.template.name }) }}
-              </p>
-              <component
-                :is="loadedIds.has(row.item.reply_to.id) ? 'button' : 'div'"
-                v-if="row.item.reply_to"
-                :type="loadedIds.has(row.item.reply_to.id) ? 'button' : undefined"
-                class="mb-1.5 flex w-full flex-col rounded-control border-s-2 border-primary bg-elevated/60 px-2 py-1 text-start text-xs"
-                :class="{ 'cursor-pointer hover:bg-elevated': loadedIds.has(row.item.reply_to.id) }"
-                data-testid="inbox-quote"
-                @click="loadedIds.has(row.item.reply_to.id) && showQuoted(row.item.reply_to.id)"
+            <div :class="row.item.direction === 'note' ? 'w-full' : ['flex max-w-full items-end gap-2', { 'flex-row-reverse': row.item.direction === 'out' }]">
+              <div
+                class="min-w-0 rounded-card text-start text-sm leading-relaxed break-words transition-shadow"
+                :data-highlighted="highlightedId === row.item.id || undefined"
+                :class="[
+                  row.item.direction === 'in' && 'max-w-[min(100%,28rem)] rounded-es-[5px] bg-default px-4 py-2.5 text-highlighted shadow-[0_1px_2px_rgb(20_16_42/5%)] dark:shadow-(--liwan-message-edge)',
+                  row.item.direction === 'out' && 'max-w-[min(100%,28rem)] rounded-ee-[5px] bg-[color-mix(in_srgb,var(--app-accent,var(--primary))_10%,var(--ui-bg))] px-4 py-2.5 text-highlighted shadow-[0_1px_2px_rgb(20_16_42/4%)] dark:bg-[color-mix(in_srgb,var(--app-accent,var(--primary))_18%,var(--ui-bg))]',
+                  row.item.direction === 'note' && row.item.author && 'w-full border-s-[3px] border-status-warning bg-status-warning-soft/85 px-4 py-3 shadow-none',
+                  row.item.direction === 'note' && !row.item.author && 'w-full bg-default/90 px-4 py-2.5 shadow-none',
+                  highlightedId === row.item.id
+                    ? 'ring-2 ring-primary'
+                    : row.item.direction === 'out'
+                      ? 'ring-1 ring-[color-mix(in_srgb,var(--app-accent,var(--primary))_22%,var(--ui-border))] dark:ring-[color-mix(in_srgb,var(--app-accent,var(--primary))_32%,var(--ui-border))]'
+                      : row.item.direction === 'note' && row.item.author
+                        ? 'ring-1 ring-(--status-warning-border)'
+                        : 'ring-1 ring-default',
+                ]"
               >
-                <span class="font-medium text-primary">{{ t('inbox.thread.inReplyTo') }}</span>
-                <span class="truncate text-muted">{{ row.item.reply_to.preview || t('inbox.thread.quotedMedia') }}</span>
-              </component>
-              <InboxMessageContent :message="row.item" :conversation-id="props.conversationId" :channel-id="props.channelId" :window-open="props.windowOpen" />
-              <p class="mt-1 flex items-center justify-end gap-1.5 text-xs text-muted">
-                <span v-if="row.item.author && row.item.direction !== 'in'">{{ row.item.author.name }}</span>
-                <time :datetime="row.item.created_at">{{ timeFormat.format(new Date(row.item.created_at)) }}</time>
-                <span v-if="row.item.direction === 'out'" class="inline-flex items-center gap-0.5" :class="{ 'text-error': row.item.delivery_state === 'failed', 'text-brand-link': row.item.delivery_state === 'read' }" :data-delivery="row.item.delivery_state">
-                  <UIcon :name="DELIVERY_ICON[row.item.delivery_state]" class="size-3.5" aria-hidden="true" />{{ deliveryLabel(row.item) }}
-                </span>
-              </p>
+                <div v-if="row.item.direction === 'note'" class="mb-1.5 flex items-center justify-between gap-2">
+                  <p v-if="!row.item.author" class="flex items-center gap-1 text-xs font-medium text-muted" data-testid="inbox-system-note">
+                    <UIcon name="i-lucide-bot" class="size-3.5 shrink-0" aria-hidden="true" />{{ t('inbox.thread.system') }}
+                  </p>
+                  <p v-else class="flex items-center gap-1 text-xs font-medium text-status-warning-foreground">
+                    <UIcon name="i-lucide-sticky-note" class="size-3.5 shrink-0" aria-hidden="true" />{{ t('inbox.thread.note') }}
+                  </p>
+                  <p class="flex shrink-0 items-center gap-1.5 text-xs text-muted/90 tabular-nums">
+                    <template v-if="row.item.author">
+                      <span>{{ row.item.author.name }}</span>
+                      <span aria-hidden="true">·</span>
+                    </template>
+                    <time :datetime="row.item.created_at">{{ timeFormat.format(new Date(row.item.created_at)) }}</time>
+                  </p>
+                </div>
+                <div v-if="row.item.automated || row.item.campaign || row.item.template" class="mb-1.5 flex flex-wrap items-center gap-1">
+                  <p v-if="row.item.automated" class="inline-flex items-center gap-1 rounded-inner bg-default/65 px-2 py-0.5 text-xs font-medium text-(--app-accent-text,var(--ui-text-muted)) dark:bg-(--liwan-canvas)/50" data-testid="inbox-automated">
+                    <UIcon name="i-lucide-bot" class="size-3.5 shrink-0" aria-hidden="true" />{{ t('inbox.thread.automated') }}
+                  </p>
+                  <p v-if="row.item.campaign" class="inline-flex items-center gap-1 rounded-inner bg-default/65 px-2 py-0.5 text-xs font-medium text-(--app-accent-text,var(--ui-text-muted)) dark:bg-(--liwan-canvas)/50" data-testid="inbox-campaign-label">
+                    <UIcon name="i-lucide-megaphone" class="size-3.5 shrink-0" aria-hidden="true" />{{ t('inbox.thread.campaign', { name: row.item.campaign.name }) }}
+                  </p>
+                  <p v-if="row.item.template" class="inline-flex items-center gap-1 rounded-inner bg-default/65 px-2 py-0.5 text-xs font-medium text-(--app-accent-text,var(--ui-text-muted)) dark:bg-(--liwan-canvas)/50">
+                    <UIcon name="i-lucide-file-text" class="size-3.5 shrink-0" aria-hidden="true" />{{ t('inbox.thread.template', { name: row.item.template.name }) }}
+                  </p>
+                </div>
+                <component
+                  :is="loadedIds.has(row.item.reply_to.id) ? 'button' : 'div'"
+                  v-if="row.item.reply_to"
+                  :type="loadedIds.has(row.item.reply_to.id) ? 'button' : undefined"
+                  class="mb-2 flex w-full flex-col gap-0.5 rounded-inner border-s-[3px] border-(--app-accent,var(--primary)) bg-default/75 px-2.5 py-1.5 text-start text-xs dark:bg-(--liwan-canvas)/50"
+                  :class="{ 'cursor-pointer hover:bg-default dark:hover:bg-(--liwan-canvas)/70': loadedIds.has(row.item.reply_to.id) }"
+                  data-testid="inbox-quote"
+                  @click="loadedIds.has(row.item.reply_to.id) && showQuoted(row.item.reply_to.id)"
+                >
+                  <span class="font-semibold text-(--app-accent-text,var(--ui-primary))">{{ t('inbox.thread.inReplyTo') }}</span>
+                  <span class="truncate text-muted">{{ row.item.reply_to.preview || t('inbox.thread.quotedMedia') }}</span>
+                </component>
+                <InboxMessageContent :message="row.item" :conversation-id="props.conversationId" :channel-id="props.channelId" :window-open="props.windowOpen" />
+                <p v-if="row.item.direction !== 'note'" class="mt-1.5 flex items-center justify-end gap-1.5 text-xs text-muted/90 tabular-nums">
+                  <template v-if="row.item.author && row.item.direction !== 'in'">
+                    <span>{{ row.item.author.name }}</span>
+                    <span aria-hidden="true">·</span>
+                  </template>
+                  <time :datetime="row.item.created_at">{{ timeFormat.format(new Date(row.item.created_at)) }}</time>
+                  <span v-if="row.item.direction === 'out'" class="inline-flex items-center gap-0.5" :class="{ 'text-error': row.item.delivery_state === 'failed', 'text-(--app-accent-text,var(--brand-link))': row.item.delivery_state === 'read' }" :data-delivery="row.item.delivery_state">
+                    <UIcon :name="DELIVERY_ICON[row.item.delivery_state]" class="size-3.5" aria-hidden="true" />{{ deliveryLabel(row.item) }}
+                  </span>
+                </p>
+              </div>
+              <div v-if="canAct(row.item)" class="flex shrink-0 items-center gap-0.5 rounded-control bg-default/95 p-0.5 opacity-0 shadow-sm ring-1 ring-default transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+                <UTooltip :text="t('inbox.thread.reply')">
+                  <UButton type="button" size="xs" color="neutral" variant="ghost" square icon="i-lucide-reply" :aria-label="t('inbox.thread.reply')" :disabled="!hydrated" data-testid="inbox-reply-action" @click="quote(row.item)" />
+                </UTooltip>
+                <UPopover v-if="props.channelKind !== 'tiktok'">
+                  <UTooltip :text="t('inbox.thread.react')">
+                    <UButton type="button" size="xs" color="neutral" variant="ghost" square icon="i-lucide-smile-plus" :aria-label="t('inbox.thread.react')" :disabled="!hydrated" data-testid="inbox-react-action" />
+                  </UTooltip>
+                  <template #content>
+                    <div class="flex gap-0.5 p-1" role="group" :aria-label="t('inbox.thread.react')">
+                      <UButton
+                        v-for="emoji in INBOX_REACTION_EMOJIS"
+                        :key="emoji"
+                        type="button"
+                        size="sm"
+                        color="neutral"
+                        :variant="row.item.reactions.agent === emoji ? 'soft' : 'ghost'"
+                        square
+                        :aria-pressed="row.item.reactions.agent === emoji"
+                        :aria-label="emoji"
+                        @click="pickReaction(row.item, emoji)"
+                      >
+                        <span class="text-lg" aria-hidden="true">{{ emoji }}</span>
+                      </UButton>
+                    </div>
+                  </template>
+                </UPopover>
+              </div>
             </div>
-            <ul v-if="row.item.reactions.customer || row.item.reactions.agent" class="-mt-1 flex gap-1 px-2" :aria-label="t('inbox.thread.reactions')" data-testid="inbox-reactions">
-              <li v-if="row.item.reactions.customer" class="rounded-inner bg-default px-1.5 text-sm ring ring-default" :aria-label="t('inbox.thread.customerReaction', { emoji: row.item.reactions.customer })">{{ row.item.reactions.customer }}</li>
-              <li v-if="row.item.reactions.agent" class="rounded-inner bg-(--brand-soft) px-1.5 text-sm ring ring-default" :aria-label="t('inbox.thread.agentReaction', { emoji: row.item.reactions.agent })">{{ row.item.reactions.agent }}</li>
+            <ul v-if="row.item.reactions.customer || row.item.reactions.agent" class="z-10 -mt-2.5 flex gap-1 px-2" :aria-label="t('inbox.thread.reactions')" data-testid="inbox-reactions">
+              <li v-if="row.item.reactions.customer" class="rounded-inner bg-default px-2 py-0.5 text-xs shadow-xs ring-1 ring-default" :aria-label="t('inbox.thread.customerReaction', { emoji: row.item.reactions.customer })">{{ row.item.reactions.customer }}</li>
+              <li v-if="row.item.reactions.agent" class="rounded-inner bg-[color-mix(in_srgb,var(--app-accent,var(--primary))_12%,var(--ui-bg))] px-2 py-0.5 text-xs shadow-xs ring-1 ring-[color-mix(in_srgb,var(--app-accent,var(--primary))_28%,var(--ui-border))]" :aria-label="t('inbox.thread.agentReaction', { emoji: row.item.reactions.agent })">{{ row.item.reactions.agent }}</li>
             </ul>
-            <div v-if="canAct(row.item)" class="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
-              <UButton type="button" size="xs" color="neutral" variant="ghost" icon="i-lucide-reply" :label="t('inbox.thread.reply')" :disabled="!hydrated" data-testid="inbox-reply-action" @click="quote(row.item)" />
-              <UPopover v-if="props.channelKind !== 'tiktok'">
-                <UButton type="button" size="xs" color="neutral" variant="ghost" icon="i-lucide-smile-plus" :label="t('inbox.thread.react')" :disabled="!hydrated" data-testid="inbox-react-action" />
-                <template #content>
-                  <div class="flex gap-0.5 p-1" role="group" :aria-label="t('inbox.thread.react')">
-                    <UButton
-                      v-for="emoji in INBOX_REACTION_EMOJIS"
-                      :key="emoji"
-                      type="button"
-                      size="sm"
-                      color="neutral"
-                      :variant="row.item.reactions.agent === emoji ? 'soft' : 'ghost'"
-                      square
-                      :aria-pressed="row.item.reactions.agent === emoji"
-                      :aria-label="emoji"
-                      @click="pickReaction(row.item, emoji)"
-                    >
-                      <span class="text-lg" aria-hidden="true">{{ emoji }}</span>
-                    </UButton>
-                  </div>
-                </template>
-              </UPopover>
-            </div>
             <p v-if="row.item.media_failed" class="text-xs text-error" role="alert" data-testid="inbox-inbound-error">{{ t('inbox.thread.mediaFailed', { kind: t(`inbox.kinds.${row.item.kind}`) }) }}</p>
             <div v-if="row.item.direction === 'out' && row.item.delivery_state === 'failed'" class="flex flex-wrap items-center gap-2 text-xs text-error" role="alert">
               <span>{{ row.item.unconfirmed ? t('inbox.providerError.uncertain') : row.item.error ? providerText(row.item.error, row.item.error_code) : t('inbox.thread.failed') }}</span>

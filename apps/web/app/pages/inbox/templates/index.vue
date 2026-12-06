@@ -6,7 +6,7 @@ const { t } = useI18n()
 </script>
 
 <template>
-  <SharedRecordPage :title="t('inbox.templates.title')" back-to="/settings/apps/inbox" :back-label="t('inbox.title')">
+  <SharedRecordPage :title="t('inbox.templates.title')">
     <InboxChannelPicker section="templates" />
   </SharedRecordPage>
 </template>

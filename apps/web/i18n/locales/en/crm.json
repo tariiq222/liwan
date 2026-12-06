@@ -218,6 +218,7 @@
       "cols": {
         "phone": "Phone",
         "stage": "Stage",
+        "source": "Source",
         "probability": "Probability",
         "agent": "Agent",
         "nextCall": "Next call"
