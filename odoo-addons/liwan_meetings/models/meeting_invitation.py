@@ -49,13 +49,14 @@ class LiwanMeetingInvitation(models.AbstractModel):
     def _liwan_send(self, meeting, event, partners, kind, link=None):
         """Queue the ``kind`` mail of ``event`` to each of ``partners`` that has a usable address; return the rows.
 
-        The organizer and the acting user are never mailed, and neither is anyone once the event has started. Without the
+        The organizer and the acting user are never mailed, and neither is anyone once a single event has started. Without the
         meetings feature, a sender or a valid address nothing is queued for that part and the meeting is untouched.
         """
         rows = self.env['mail.mail']
         if not (event and partners and self.env['liwan.entitlement.service']._liwan_feature_write(FEATURE)):
             return rows
-        if event.start <= fields.Datetime.now():
+        # A recurring event carries its future occurrences in its rule, so only a single event can be too late.
+        if not event.recurrency and event.start <= fields.Datetime.now():
             return rows
         send = self.env['liwan.mail.send']
         if not send._liwan_sender_or_refusal()[0]:

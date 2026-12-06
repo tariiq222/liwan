@@ -420,7 +420,7 @@ class LiwanHelpdeskService(models.AbstractModel):
 
     @api.model
     def _liwan_mail_reply(self, ticket, message):
-        """Email an agent's public reply to the ticket's customer: the reply and the files of the message."""
+        """Email an agent's public reply to the ticket's customer."""
         customer = ticket.partner_id.name or ticket.partner_name or ''
         company = ticket.company_id.name
         return self._liwan_mail_customer(
@@ -429,7 +429,6 @@ class LiwanHelpdeskService(models.AbstractModel):
             f'مرحبًا {customer}، رد جديد من {company} على طلبك {ticket.number}: {ticket.name}',
             f'Hello {customer}, {company} replied to your request {ticket.number}: {ticket.name}',
             content=Markup(html_sanitize(message.body)),
-            attachments=[(item.name, item.raw) for item in message.attachment_ids],
         )
 
     @api.model
@@ -453,7 +452,7 @@ class LiwanHelpdeskService(models.AbstractModel):
         )
 
     @api.model
-    def _liwan_mail_customer(self, ticket, kind, subject, ar, en, content=Markup(''), attachments=()):
+    def _liwan_mail_customer(self, ticket, kind, subject, ar, en, content=Markup('')):
         """Queue one bilingual email of ``kind`` about ``ticket`` to its customer through the tenant mail contract.
 
         ``ar`` then ``en``, each followed by ``content`` (sanitized HTML) and the customer's own page link when the page
@@ -479,7 +478,7 @@ class LiwanHelpdeskService(models.AbstractModel):
         ).format(ar=ar, en=en, content=content, link=link_markup)
         try:
             return send._liwan_send(
-                ticket._name, ticket.id, kind, [address], subject, body, attachments=attachments, download_link=link,
+                ticket._name, ticket.id, kind, [address], subject, body,
             )
         except (LiwanMailRefused, ValidationError) as error:
             _logger.warning('helpdesk ticket %s mail %s not queued: %s', ticket.id, kind, error)

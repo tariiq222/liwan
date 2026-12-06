@@ -7,7 +7,7 @@ requester, distinct from the customer contact), when an agent first answered it 
 number the reports measure), and the tickets an agent declares related. Nothing here duplicates an
 engine field.
 """
-from odoo import fields, models
+from odoo import api, fields, models
 
 RELATED_RELATION = 'liwan_helpdesk_ticket_related_rel'
 
@@ -47,10 +47,18 @@ class HelpdeskTicket(models.Model):
         templates.pop('stage_id', None)
         return templates
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        tickets = super().create(vals_list)
+        service = self.env['liwan.helpdesk.service']
+        for ticket in tickets:
+            service._liwan_mail_stage(ticket)
+        return tickets
+
     def write(self, vals):
-        before = {ticket.id: ticket.stage_id for ticket in self} if 'stage_id' in vals else {}
+        before = {ticket.id: ticket.stage_id for ticket in self}
         result = super().write(vals)
         service = self.env['liwan.helpdesk.service']
-        for ticket in self.filtered(lambda item: item.id in before and item.stage_id != before[item.id]):
+        for ticket in self.filtered(lambda item: item.stage_id != before[item.id]):
             service._liwan_mail_stage(ticket)
         return result

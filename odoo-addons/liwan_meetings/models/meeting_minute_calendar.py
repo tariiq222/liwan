@@ -78,6 +78,7 @@ class LiwanMeetingMinuteCalendar(models.Model):
             'start': self.start_datetime,
             'stop': self.end_datetime,
             'location': self.location,
+            'videocall_location': self.meeting_url or False,
             'user_id': self.organizer_id.id,
             'partner_ids': [(6, 0, partners.ids)],
             'privacy': 'confidential',

@@ -13,6 +13,10 @@ RECIPIENT = 'customer@example.com'
 STOCK_BRAND = re.compile(r'odoo|openerp', re.IGNORECASE)
 
 
+class _Rollback(Exception):
+    """Raised by a test to roll its savepoint back."""
+
+
 @tagged('post_install', '-at_install', 'liwan')
 class TestStockMailGate(TransactionCase):
     """Only LiwanOS mail leaves: a ``mail.mail`` row without ``liwan_kind`` is deleted before the mail server."""
@@ -91,3 +95,21 @@ class TestStockMailGate(TransactionCase):
         for content in bodies.values():
             self.assertNotRegex(str(content), STOCK_BRAND)
         self.assertNotRegex(message.as_string(), STOCK_BRAND)
+
+    def test_a_send_queued_before_a_rolled_back_savepoint_is_skipped(self):
+        queued = self.env['mail.mail']
+
+        def queue(mails):
+            nonlocal queued
+            queued |= mails
+
+        with patch.object(type(self.env['mail.mail']), 'send_after_commit', queue), \
+                self.assertRaises(_Rollback), self.env.cr.savepoint():
+            self.env['liwan.mail.send']._liwan_send(
+                'res.partner', self.partner.id, 'test.kind', [RECIPIENT], 'Your document', '<p>Hello</p>',
+            )
+            raise _Rollback
+        self.assertTrue(queued)
+        self.assertFalse(queued.exists())
+        queued.send()
+        self.smtp.assert_not_called()

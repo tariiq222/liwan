@@ -74,3 +74,61 @@ class TestMeetingInvitationMail(LiwanMeetingEngineCase):
                 meeting, meeting.calendar_event_id, self.attendee.partner_id, 'meetings.invitation',
             )
         self.assertNotIn('not an address', self._liwan_rows().mapped('email_to'))
+
+    def test_the_ics_carries_the_online_link(self):
+        self._schedule()
+        row = self._liwan_rows()[:1]
+        self.assertIn(b'https://meet.example.com/x', row.attachment_ids.raw)
+
+    def test_feature_off_sends_nothing(self):
+        before = self._liwan_rows()
+        feature = 'odoo.addons.liwan_platform.models.entitlement_service.LiwanEntitlementService._liwan_feature_write'
+        with patch(feature, return_value=False):
+            self._schedule()
+        self.assertEqual(self._liwan_rows(), before)
+
+    def test_an_attendee_added_later_gets_the_invitation(self):
+        meeting = self._schedule()
+        self.outsider.partner_id.email = 'late@example.com'
+        before = self._liwan_rows()
+        with patch(SENDER, return_value='no-reply@example.com'):
+            meeting.with_user(self.organizer).write({'attendee_ids': [(4, self.outsider.id)]})
+        self.assertEqual((self._liwan_rows() - before).mapped('email_to'), ['late@example.com'])
+
+    def test_the_time_is_shown_in_the_recipients_timezone(self):
+        self.attendee.tz = 'Asia/Tokyo'
+        self.secretary.tz = 'Asia/Riyadh'
+        meeting = self._schedule()
+        start = meeting.calendar_event_id.start
+        rows = {row.email_to: row for row in self._liwan_rows().filtered(lambda row: row.res_id == meeting.id)}
+        tokyo = (start + timedelta(hours=9)).strftime('%Y-%m-%d %H:%M')
+        riyadh = (start + timedelta(hours=3)).strftime('%Y-%m-%d %H:%M')
+        self.assertIn(f'{tokyo} - ', rows['attendee@example.com'].body_html)
+        self.assertIn('(JST)', rows['attendee@example.com'].body_html)
+        self.assertIn(f'{riyadh} - ', rows['secretary@example.com'].body_html)
+
+    def test_update_skips_the_organizer_and_the_acting_user(self):
+        self.manager.partner_id.email = 'manager@example.com'
+        meeting = self._schedule(attendee_ids=[(6, 0, [self.attendee.id, self.manager.id])])
+        start = meeting.start_datetime + timedelta(days=1)
+        with patch(SENDER, return_value='no-reply@example.com'):
+            meeting.with_user(self.manager).write({'start_datetime': start, 'end_datetime': start + timedelta(hours=1)})
+        updates = self.env['mail.mail'].sudo().search([('liwan_kind', '=', 'meetings.update')])
+        recipients = updates.mapped('email_to')
+        self.assertIn('attendee@example.com', recipients)
+        self.assertNotIn('organizer@example.com', recipients)
+        self.assertNotIn('manager@example.com', recipients)
+
+    def test_a_series_sends_one_invitation_even_when_its_first_meeting_has_started(self):
+        series = self.env['liwan.meeting.series'].with_user(self.organizer).create({
+            'name': 'Weekly ops', 'recurrence': 'weekly', 'until_count': 3, 'organizer_id': self.organizer.id,
+            'attendee_ids': [(6, 0, [self.attendee.id])], 'meeting_url': 'https://meet.example.com/s',
+        })
+        start = fields.Datetime.now() - timedelta(days=1)
+        before = self._liwan_rows()
+        with patch(SENDER, return_value='no-reply@example.com'):
+            series.action_generate_occurrences(start, start + timedelta(hours=1))
+        rows = self._liwan_rows() - before
+        self.assertEqual(rows.mapped('email_to'), ['attendee@example.com'])
+        self.assertEqual((rows.model, rows.res_id), ('liwan.meeting.series', series.id))
+        self.assertIn(f'/meetings/series/{series.id}', rows.body_html)

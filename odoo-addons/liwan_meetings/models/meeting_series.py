@@ -237,6 +237,7 @@ class LiwanMeetingSeries(models.Model):
             'start': start,
             'stop': stop,
             'location': self.location or False,
+            'videocall_location': self.meeting_url or False,
             'user_id': self.organizer_id.id,
             'partner_ids': [(6, 0, self._liwan_participants().mapped('partner_id').ids)],
             'privacy': 'confidential',

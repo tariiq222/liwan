@@ -134,11 +134,13 @@ class LiwanMailMail(models.Model):
         A waiting row without ``liwan_kind`` is deleted, its email notifications marked cancelled, and is never passed on.
         The sender rule is checked again at the moment of sending, so a row deferred by a ceiling cannot leave after its
         domain lost verification or was paused. A held row goes to ``exception`` with a ``HOLD_REASONS`` reason and
-        spends no attempt; the retry cron sends it once the domain may send again.
+        spends no attempt; the retry cron sends it once the domain may send again. A row that no longer exists is
+        skipped: ``send_after_commit`` queues ids, and a savepoint rolled back after it removes the row but not the queued send.
         """
         held = self.browse()
-        contract = self.filtered('liwan_kind')
-        stock = (self - contract).filtered(lambda mail: mail.state == 'outgoing')
+        existing = self.exists()
+        contract = existing.filtered('liwan_kind')
+        stock = (existing - contract).filtered(lambda mail: mail.state == 'outgoing')
         if stock:
             _logger.warning('stock mail blocked: %s row(s) without a kind deleted', len(stock))
             blocked = self.env['liwan.mail.send']._liwan_outbox().browse(stock.ids)
