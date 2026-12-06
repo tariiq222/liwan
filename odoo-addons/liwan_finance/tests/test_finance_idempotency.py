@@ -10,6 +10,8 @@ from odoo.tests import tagged
 
 from .write_common import INVOICES, PASSWORD, PAYMENTS, LiwanFinanceWriteCase
 
+ENTRIES = '/api/v1/finance/entries'
+
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestFinanceIdempotency(LiwanFinanceWriteCase):
@@ -26,6 +28,26 @@ class TestFinanceIdempotency(LiwanFinanceWriteCase):
 
     def count(self, model):
         return self.env[model].search_count([('company_id', '=', self.company.id)])
+
+    def count_entries(self):
+        return self.env['account.move'].search_count([
+            ('company_id', '=', self.company.id), ('move_type', '=', 'entry'),
+        ])
+
+    def entry_body(self):
+        """A balanced 500 SAR manual entry in the first company."""
+        accounts = self.env['account.account'].search([('company_ids', 'in', self.company.id)])
+        expense = accounts.filtered(lambda account: account.account_type == 'expense')[:1]
+        income = accounts.filtered(lambda account: account.account_type == 'income')[:1]
+        return {
+            'journal_id': self._journal(self.company, 'general').id,
+            'date': '2026-10-18',
+            'ref': 'REPLAY-ENTRY-1',
+            'lines': [
+                {'account_id': expense.id, 'name': 'Rent', 'debit': 500},
+                {'account_id': income.id, 'name': 'Rent', 'credit': 500},
+            ],
+        }
 
     def branch_replay_fixture(self):
         branch = self.env['res.company'].create({'name': 'Replay Branch', 'parent_id': self.company.id})
@@ -57,7 +79,7 @@ class TestFinanceIdempotency(LiwanFinanceWriteCase):
             'user_id': self.manager.id, 'role_id': reader.id, 'company_id': branch.id,
         })
         assignments = {}
-        for kind in ('payments', 'invoices'):
+        for kind in ('payments', 'invoices', 'entries'):
             role = self.env['liwan.access.role'].with_company(branch)._liwan_access_create({
                 'key': f'replay_branch_{kind}_manager', 'name_ar': f'Branch {kind} manager',
                 'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
@@ -179,6 +201,46 @@ class TestFinanceIdempotency(LiwanFinanceWriteCase):
                 self.assert_replay_forbidden(denied)
                 self.assertEqual(self.env['account.payment'].search_count([('company_id', '=', branch.id)]), before)
                 self.assertEqual(self.env['liwan.finance.idempotency'].search_count([('key', '=', 'denied-branch-delivery')]), 0)
+
+    def test_unguarded_route_replay_after_grant_loss_gets_no_stored_answer(self):
+        """An unguarded keyed route returns nothing on a replay whose claim the caller may no longer see.
+
+        The entry route declares no replay guard, so a matched replay would answer the stored body without reading the
+        record. The claim row is visible only in the companies of the capability scope, so once the grant in the working
+        company is gone the claim is invisible: the request is treated as a first delivery, and the store's unique key
+        refuses the claim it tries to insert. The refusal carries the code and message only, never the stored answer.
+        """
+        branch, _invoice, _journal, _assignments = self.branch_replay_fixture()
+        body = self.entry_body()
+        key = 'unguarded-entry-replay'
+        before = self.count_entries()
+        first = self.send(ENTRIES, body, key)
+        self.assertEqual(first.status_code, 201, first.text)
+        self.assertEqual(self.count_entries(), before + 1)
+        claim = self.env['liwan.finance.idempotency'].search([('key', '=', key)])
+        self.assertEqual((len(claim), claim.company_id), (1, self.company))
+        snapshot = (claim.id, claim.user_id.id, claim.request_hash, claim.status, claim.body)
+        self.env['liwan.access.assignment'].search([
+            ('user_id', '=', self.manager.id), ('company_id', '=', self.company.id),
+        ])._liwan_access_unlink()
+        service = self.env(user=self.manager)['liwan.access.service']
+        self.assertFalse(service._liwan_has_capability(self.manager, 'finance.entries.manage', company=self.company))
+        self.assertTrue(service._liwan_has_capability(self.manager, 'finance.entries.manage', company=branch))
+        self.assertEqual(self.manager.company_id, self.company)
+        self.assertIn(branch, self.manager.company_ids)
+        denied = self.send(ENTRIES, body, key)
+        self.assertRefused(denied, 409, 'duplicate_request')
+        self.assertEqual(set(denied.json()) - {'code', 'message'}, set())
+        created = first.json()
+        self.assertIsNone(created['name'])
+        self.assertNotIn(created['ref'], denied.text)
+        self.assertNotIn(created['journal']['name'], denied.text)
+        self.assertNotRegex(denied.text, rf'(?<!\d){created["id"]}(?!\d)')
+        self.assertNotIn(str(created['amount_total']), denied.text)
+        claim.invalidate_recordset()
+        self.assertEqual((claim.id, claim.user_id.id, claim.request_hash, claim.status, claim.body), snapshot)
+        self.assertEqual(self.count_entries(), before + 1)
+        self.assertEqual(self.env['liwan.finance.idempotency'].search_count([('key', '=', key)]), 1)
 
     def test_a_repeated_receipt_is_created_once_and_answered_the_same(self):
         before = self.count('account.payment')
