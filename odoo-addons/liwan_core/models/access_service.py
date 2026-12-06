@@ -523,11 +523,13 @@ class LiwanAccessService(models.AbstractModel):
     @api.model
     def _liwan_raise_self_grant(self, elevated, roles, *, branch=None):
         code = 'self_grant_restricted'
-        message = f'{ARABIC_MESSAGES[code]} ({branch.name})' if branch else None
-        raise LiwanAccessRule(
-            code, message, status=403, field='assignments',
-            details={'roles': sorted(set(roles)), 'permissions': sorted(elevated)},
-        )
+        message = None
+        details = {'roles': sorted(set(roles)), 'permissions': sorted(elevated)}
+        if branch:
+            name = branch.name
+            message = f'{ARABIC_MESSAGES[code]} ({name})'
+            details['branch'] = {'id': branch.id, 'name': name}
+        raise LiwanAccessRule(code, message, status=403, field='assignments', details=details)
 
     @api.model
     def _liwan_user_version(self, user):

@@ -69,6 +69,7 @@ class TestBranchAccess(TransactionCase):
         with self.assertRaises(LiwanAccessRule) as caught:
             operation()
         self.assertEqual(caught.exception.code, 'self_grant_restricted')
+        self.assertEqual(caught.exception.details['branch'], {'id': self.branch.id, 'name': self.branch.name})
         self.assertEqual(before, self.policy_snapshot())
         return caught.exception
 

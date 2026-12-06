@@ -82,6 +82,7 @@ class TestBranchStrict(TransactionCase):
         with self.assertRaises(LiwanAccessRule) as caught:
             self.service._liwan_set_branch_strict('sensitive_probe', False)
         self.assertEqual(caught.exception.code, 'self_grant_restricted')
+        self.assertEqual(caught.exception.details['branch'], {'id': self.branch.id, 'name': self.branch.name})
         remaining = self.env['liwan.access.branch.strict'].search([('scope', '=', 'sensitive_probe')])
         self.assertEqual(before, (self.service._liwan_branch_policy_version(),
                                   [(row.id, row.company_id.id, row.scope) for row in remaining],

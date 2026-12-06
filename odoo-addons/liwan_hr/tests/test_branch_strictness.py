@@ -121,7 +121,11 @@ class TestHrBranchStrictness(LiwanHrCase):
         baseline = grants['liwan_core.role_system_admin'] | grants['liwan_core.role_employee']
         permissions = sorted(key for key in role.permission_ids.mapped('key')
                              if key.startswith(covered) and not key.startswith(left) and key not in baseline)
-        self.assertEqual(body['details'], {'roles': [role.key], 'permissions': permissions})
+        self.assertEqual(body['details'], {
+            'roles': [role.key],
+            'permissions': permissions,
+            'branch': {'id': self.branch.id, 'name': self.branch.name},
+        })
         self.assertEqual(self.api('GET', path).json(), {'scope': scope, 'enabled': True})
         self.assertTrue(self.env['liwan.access.branch.strict'].search([
             ('company_id', '=', self.parent.id), ('scope', '=', scope)]))
@@ -157,7 +161,10 @@ class TestHrBranchStrictness(LiwanHrCase):
         baseline = grants['liwan_core.role_system_admin'] | grants['liwan_core.role_employee']
         permissions = sorted(set((self.hr_role | self.payroll_role).permission_ids.mapped('key')) - baseline)
         self.assertEqual(body['details'], {
-            'roles': sorted([self.hr_role.key, self.payroll_role.key]), 'permissions': permissions})
+            'roles': sorted([self.hr_role.key, self.payroll_role.key]),
+            'permissions': permissions,
+            'branch': {'id': self.branch.id, 'name': self.branch.name},
+        })
         self.assertEqual(self.api('GET', '/api/v1/admin/access/branches').json(), before)
 
     def test_an_application_manager_without_access_roles_switches_and_is_audited(self):

@@ -89,6 +89,7 @@ class TestFinanceBranchStrictness(LiwanApiCase):
         self.assertEqual(body['details']['roles'], sorted(body['details']['roles']))
         self.assertEqual(body['details']['permissions'], sorted(body['details']['permissions']))
         self.assertIn(READ, body['details']['permissions'])
+        self.assertEqual(body['details']['branch'], {'id': self.branch.id, 'name': self.branch.name})
         self.assertTrue(self.env['liwan.access.branch.strict'].search_count([
             ('company_id', '=', self.parent.id), ('scope', '=', 'finance')]))
 

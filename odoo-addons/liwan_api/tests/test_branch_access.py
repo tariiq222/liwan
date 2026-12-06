@@ -121,12 +121,16 @@ class TestBranchPolicySelfGrantApi(LiwanApiCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
-    def refuse(self, path, payload, before):
+    def refuse(self, path, payload, before, *, branch):
         response = self.api('PATCH', path, json=payload)
         self.assertEqual(response.status_code, 403, response.text)
         body = response.json()
         self.assertEqual((body['code'], body['field']), ('self_grant_restricted', 'assignments'))
-        self.assertEqual(body['details'], {'roles': [self.role.key], 'permissions': ['probe.branch.read']})
+        self.assertEqual(body['details'], {
+            'roles': [self.role.key],
+            'permissions': ['probe.branch.read'],
+            'branch': {'id': branch.id, 'name': branch.name},
+        })
         self.assertEqual(self.policy(), before)
 
     def isolated(self, dormant=False):
@@ -142,22 +146,22 @@ class TestBranchPolicySelfGrantApi(LiwanApiCase):
         self.refuse('/api/v1/admin/access/branches', {
             'expected_version': before['version'], 'mode': 'inherited',
             'branches': [{'id': self.branches[0].id, 'inherit': True, 'role_ids': [self.role.id]}],
-        }, before)
+        }, before, branch=self.branches[0])
 
     def test_central_preset_refuses_new_effective_capability(self):
         before = self.policy()
         self.refuse('/api/v1/admin/access/branches/preset', {
-            'expected_version': before['version'], 'preset': 'central_branches'}, before)
+            'expected_version': before['version'], 'preset': 'central_branches'}, before, branch=self.branches[0])
 
     def test_direct_reopening_refuses_dormant_assignment(self):
         before = self.isolated(dormant=True)
         self.refuse('/api/v1/admin/access/branches', {
-            'expected_version': before['version'], 'mode': 'delegated', 'branches': []}, before)
+            'expected_version': before['version'], 'mode': 'delegated', 'branches': []}, before, branch=self.branches[0])
 
     def test_preset_reopening_refuses_dormant_assignment(self):
         before = self.isolated(dormant=True)
         self.refuse('/api/v1/admin/access/branches/preset', {
-            'expected_version': before['version'], 'preset': 'independent_branches'}, before)
+            'expected_version': before['version'], 'preset': 'independent_branches'}, before, branch=self.branches[0])
 
     def test_direct_reopening_without_dormant_assignment_succeeds(self):
         before = self.isolated()
@@ -176,7 +180,7 @@ class TestBranchPolicySelfGrantApi(LiwanApiCase):
             'user_id': self.actor.id, 'company_id': self.branches[0].id, 'role_id': self.role.id})
         before = self.policy()
         self.refuse('/api/v1/admin/access/branches/preset', {
-            'expected_version': before['version'], 'preset': 'central_branches'}, before)
+            'expected_version': before['version'], 'preset': 'central_branches'}, before, branch=self.branches[1])
 
     def test_root_membership_grants_another_user_sensitive_role(self):
         member = new_test_user(
