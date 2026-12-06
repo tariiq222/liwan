@@ -27,6 +27,9 @@ RETRY_DELAYS = (timedelta(minutes=5), timedelta(minutes=30))
 MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
 RETRYABLE_FAILURES = ('mail_smtp', 'unknown')
 RETENTION = timedelta(days=90)
+# A stock row ``send`` cancelled is kept this long, then purged: it holds no business log.
+BLOCKED_RETENTION = timedelta(days=1)
+BLOCKED_REASON = 'stock_mail_blocked'
 # The failure reasons ``send`` writes when it holds a row back: no attempt was made, so none is spent.
 HOLD_REASONS = ('mail_domain_unverified', 'mail_paused', 'mail_sender_changed')
 # The provider status of a row stops being asked once it is final, or once the row is older than this.
@@ -149,7 +152,7 @@ class LiwanMailMail(models.Model):
             blocked.env['mail.notification'].search([
                 ('notification_type', '=', 'email'), ('mail_mail_id', 'in', blocked.ids),
             ]).write({'notification_status': 'canceled'})
-            blocked.write({'state': 'cancel', 'failure_reason': 'stock_mail_blocked'})
+            blocked.write({'state': 'cancel', 'failure_reason': BLOCKED_REASON})
         if contract:
             sender, refusal = self.env['liwan.mail.send']._liwan_sender_or_refusal()
             held = contract.filtered(lambda mail: refusal or mail.email_from != sender)
@@ -207,13 +210,20 @@ class LiwanMailMail(models.Model):
 
     @api.model
     def _liwan_purge_old(self):
-        """Remove the contract rows past the retention, whatever their state, with the attachments the contract made for them."""
+        """Remove the contract rows past the retention, whatever their state, with the attachments the contract made for them.
+
+        Stock rows ``send`` cancelled go after the shorter ``BLOCKED_RETENTION``; their attachments are left alone.
+        """
         old = self.search([
             ('liwan_kind', '!=', False),
             ('create_date', '<', fields.Datetime.now() - RETENTION),
         ])
         old.attachment_ids.unlink()
         old.unlink()
+        self.search([
+            ('liwan_kind', '=', False), ('state', '=', 'cancel'), ('failure_reason', '=', BLOCKED_REASON),
+            ('create_date', '<', fields.Datetime.now() - BLOCKED_RETENTION),
+        ]).unlink()
 
     @api.model
     def _liwan_fetch_delivery_status(self):

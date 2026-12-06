@@ -10,6 +10,7 @@ from odoo.tests import TransactionCase, new_test_user, tagged
 from odoo.tools import config
 
 from odoo.addons.liwan_notify.models.mail_mail import (
+    BLOCKED_RETENTION,
     CHUNK_BYTES,
     DAILY_CEILING_PARAM,
     HOLD_REASONS,
@@ -213,6 +214,18 @@ class TestMailSend(TransactionCase):
         self.env['mail.mail']._liwan_purge_old()
         self.assertFalse(old.exists() or attached.exists() or attachment.exists())
         self.assertTrue(recent.exists() and stock.exists())
+
+    def test_retention_purges_an_old_blocked_stock_row_and_keeps_a_fresh_one(self):
+        old = self.env['mail.mail'].create({'subject': 'stock', 'email_to': 'a@example.com'})
+        fresh = self.env['mail.mail'].create({'subject': 'stock', 'email_to': 'a@example.com'})
+        (old + fresh).send()
+        self.assertEqual(set((old + fresh).mapped('state')), {'cancel'})
+        long_ago = fields.Datetime.now() - BLOCKED_RETENTION - timedelta(hours=1)
+        self.env.cr.execute('UPDATE mail_mail SET create_date = %s WHERE id = %s', (long_ago, old.id))
+        self.env['mail.mail'].invalidate_model(['create_date'])
+        self.env['mail.mail']._liwan_purge_old()
+        self.assertFalse(old.exists())
+        self.assertTrue(fresh.exists())
 
     def test_the_tenant_day_ends_at_riyadh_midnight_not_utc_midnight(self):
         self._set_ceilings(daily=1, per_minute=0)

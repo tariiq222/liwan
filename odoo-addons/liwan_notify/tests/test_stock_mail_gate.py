@@ -97,6 +97,20 @@ class TestStockMailGate(TransactionCase):
         self.env['mail.mail'].process_email_queue()
         self._assert_blocked(mail)
 
+    def test_a_blocked_row_put_back_in_the_queue_is_cancelled_again(self):
+        mail = self.env['mail.mail'].create({'subject': 'Stock', 'body_html': '<p>Stock</p>', 'email_to': RECIPIENT})
+        mail.send()
+        mail.mark_outgoing()
+        self.env['mail.mail'].process_email_queue()
+        self._assert_blocked(mail)
+
+    def test_a_stock_row_in_exception_stays_unsent_after_a_retry(self):
+        mail = self.env['mail.mail'].create({'subject': 'Stock', 'body_html': '<p>Stock</p>', 'email_to': RECIPIENT})
+        mail.write({'state': 'exception'})
+        mail.action_retry()
+        self.env['mail.mail'].process_email_queue()
+        self._assert_blocked(mail)
+
     def test_a_contract_row_leaves_without_the_stock_brand(self):
         mail = self.env['liwan.mail.send']._liwan_send(
             'res.partner', self.partner.id, 'test.kind', [RECIPIENT], 'Your document',
