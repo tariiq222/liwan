@@ -91,6 +91,16 @@ class TestAccessAdminUsers(LiwanApiCase):
         self.assertEqual((filtered.status_code, filtered.json()['code']), (400, 'unsupported_filter'))
         self.assertEqual(filtered.json()['field'], 'color')
 
+    def test_system_user_is_hidden_from_list_and_detail(self):
+        self._admin()
+        root_id = self.env.ref('base.user_root').id
+        for query in ('', '?status=stopped', '?limit=200'):
+            response = self.api('GET', '/api/v1/admin/users' + query)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertNotIn(root_id, [item['id'] for item in response.json()['items']])
+        detail = self.api('GET', f'/api/v1/admin/users/{root_id}')
+        self.assertEqual((detail.status_code, detail.json()['code']), (404, 'not_found'))
+
     def test_zero_limit_lists_the_default_page_of_users(self):
         # #468: limit=0 reached search(limit=0), which Odoo treats as unlimited.
         self._admin()
