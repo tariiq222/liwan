@@ -89,9 +89,65 @@ class TestAccessTokenLogMask(TransactionCase):
         self.assertTrue(masked.endswith('HTTP/1.1'))
 
     def test_a_parameter_that_merely_contains_a_payer_word_is_kept(self):
-        """A name that contains 'pan', 'email' or 'phone' by accident is not payer data."""
-        line = 'GET /api/v1/public/payments/hooks/paymob/return?company=Layla&panorama=riyadh&emailbox=2&phonebook=3 HTTP/1.1'
+        """A name that contains 'pan', 'email' or 'phone' by accident is not payer data: the match is a whole segment."""
+        line = (
+            'GET /api/v1/public/payments/hooks/paymob/return?company=Layla&panorama=riyadh&emailbox=2&phonebook=3'
+            '&span=1h&japan=2&microphone=4 HTTP/1.1'
+        )
         self.assertEqual(mask_access_tokens(line), line)
+
+    def test_a_payer_field_is_masked_in_any_namespace_and_with_any_separator(self):
+        """The field segment counts in any namespace and with any separator: brackets, hyphen, dots, percent-encoded."""
+        for line, name, value in (
+            ('GET /r?source_data[pan]=5123456789012345 HTTP/1.1', 'source_data[pan]', '5123456789012345'),
+            ('GET /r?billing-data[pan]=5123456789012345 HTTP/1.1', 'billing-data[pan]', '5123456789012345'),
+            (
+                'GET /r?order.billing_data[email]=nawaf.alqahtani@example.sa HTTP/1.1',
+                'order.billing_data[email]', 'nawaf.alqahtani@example.sa',
+            ),
+            (
+                'GET /r?order.billing_data.email=nawaf.alqahtani@example.sa HTTP/1.1',
+                'order.billing_data.email', 'nawaf.alqahtani@example.sa',
+            ),
+            ('GET /r?billing_data%5Bfirst_name%5D=Nawaf HTTP/1.1', 'billing_data%5Bfirst_name%5D', 'Nawaf'),
+        ):
+            with self.subTest(line=line):
+                masked = mask_access_tokens(line)
+                self.assertIn(f'{name}=***', masked)
+                self.assertNotIn(value, masked)
+                self.assertTrue(masked.endswith('HTTP/1.1'))
+
+    def test_the_payer_and_card_field_names_are_masked_wherever_they_appear(self):
+        """A field the gateway names for the card or the payer carries payer data outside the billing-data namespace."""
+        for name, value in (
+            ('first_name', 'Nawaf'),
+            ('last_name', 'Al-Qahtani'),
+            ('phone_number', '%2B966501234567'),
+            ('pan_number', '5123456789012345'),
+            ('card_number', '5123456789012345'),
+            ('expiry', '12%2F28'),
+            ('cvv', '123'),
+        ):
+            with self.subTest(name=name):
+                masked = mask_access_tokens(f'GET /r?{name}={value} HTTP/1.1')
+                self.assertIn(f'{name}=***', masked)
+                self.assertNotIn(value, masked)
+
+    def test_a_quoted_pair_is_masked_and_keeps_its_name(self):
+        """`pprint` writes the payload dicts stock logs as ``'name': 'value'``; the pair is masked, the name stays."""
+        for text, name, value in (
+            ("{'source_data': {'pan': '5123456789012345'}}", 'pan', '5123456789012345'),
+            (
+                '{"billing_data": {"email": "nawaf.alqahtani@example.sa", "phone_number": "+966501234567"}}',
+                'email', 'nawaf.alqahtani@example.sa',
+            ),
+            ("{'billing_data': {'first_name': 'Nawaf', 'amount_cents': 11500}}", 'first_name', 'Nawaf'),
+        ):
+            with self.subTest(text=text):
+                masked = mask_access_tokens(text)
+                self.assertNotIn(value, masked)
+                self.assertIn(name, masked)
+                self.assertIn('***', masked)
 
     def test_the_filter_masks_the_formatted_arguments_of_a_record(self):
         record = logging.LogRecord('werkzeug', logging.INFO, __file__, 1, '"%s" %s %s', (

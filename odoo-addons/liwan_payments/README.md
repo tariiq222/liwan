@@ -270,3 +270,12 @@ message makes the filter inert and turns the leak test of that callback red. It 
 controllers load, so nothing is filtered before that. It removes nothing already written: lines
 logged before this filter was in place stay in the existing logs until they rotate. The tests capture
 the stock logger and the relay logger only; no other logger and no log file was checked.
+
+Limits of the mask. It reads two shapes: a query pair (`?name=value`, after `?`, `&` or `;`) and a
+quoted pair (`'name': 'value'` or `"name": "value"`, which is what `pprint` writes for the payload
+dicts stock logs). A name is judged by its own segments, split on `.`, `_`, `-` and a bracket, plain
+(`billing_data[email]`) or percent-encoded (`billing_data%5Bemail%5D`), so `source_data[pan]`,
+`billing-data[pan]`, `order.billing_data.email` and `phone_number` lose their value in any namespace
+while `span`, `japan`, `microphone`, `emailbox`, `phonebook`, `monkey` and `key2` stay readable. What
+it does not catch: a free text sentence that merely names a field, a field name it does not know
+(`'iban': '…'`), and a value that is not written as one of those two pairs.

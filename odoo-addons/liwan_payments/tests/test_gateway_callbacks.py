@@ -12,14 +12,17 @@ from odoo.tests import tagged
 from odoo.tools import mute_logger
 
 from .common import PAYMOB_CREDENTIALS, LiwanPayerCase
+from odoo.addons.liwan_payments.controllers.hooks import STOCK_PAYMOB_LOGGER
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 from odoo.addons.payment_paymob.controllers.main import PaymobController
 
 HOOK = '/api/v1/public/payments/hooks/paymob/%s'
 
 # The stock controller's logger, the root of the payments addon's own loggers, and the access log of the request.
-STOCK_LOGGER = 'odoo.addons.payment_paymob.controllers.main'
+STOCK_LOGGER = STOCK_PAYMOB_LOGGER
 PAYMENTS_LOGGER = 'odoo.addons.liwan_payments'
+# The relay's own logger: the one line it writes before it calls stock.
+RELAY_LOGGER = f'{PAYMENTS_LOGGER}.controllers.hooks'
 ACCESS_LOGGER = 'werkzeug'
 
 # What a live notification carries and no log line may repeat: the card's own digits and the payer's details.
@@ -178,7 +181,7 @@ class TestGatewayCallbacks(LiwanPayerCase):
         self.assertTrue(cron.active, 'the cron must stay on while a transaction waits for it')
         self.assertTrue(self.env['ir.cron.trigger'].search_count([('cron_id', '=', cron.id)]))
 
-    @mute_logger('odoo.addons.payment_paymob.controllers.main', 'odoo.http')
+    @mute_logger(STOCK_PAYMOB_LOGGER, 'odoo.http')
     def test_a_tampered_or_unsigned_webhook_changes_nothing(self):
         payload = self.payload()
         signature = self.signature(payload)
@@ -202,7 +205,7 @@ class TestGatewayCallbacks(LiwanPayerCase):
             with self.subTest(path=path):
                 self.assertEqual(self.url_open(path, data='{}', headers={'Content-Type': 'application/json'}).status_code, 404)
 
-    @mute_logger('odoo.addons.payment_paymob.controllers.main')
+    @mute_logger(STOCK_PAYMOB_LOGGER)
     def test_the_return_is_processed_and_answers_no_content(self):
         payload = self.payload()
         normalized = PaymobController._normalize_response(payload['obj'], None)
@@ -212,7 +215,7 @@ class TestGatewayCallbacks(LiwanPayerCase):
         self.env.invalidate_all()
         self.assertEqual(self.tx.state, 'done')
 
-    @mute_logger('odoo.addons.payment_paymob.controllers.main')
+    @mute_logger(STOCK_PAYMOB_LOGGER)
     def test_a_declined_return_marks_last_attempt_failed_and_keeps_document_payable(self):
         payload = self.payload()
         payload['obj']['success'] = False
@@ -226,7 +229,7 @@ class TestGatewayCallbacks(LiwanPayerCase):
         summary = self.api('GET', self.summary_url()).json()
         self.assertEqual((summary['status'], summary['last_attempt_failed'], summary['receipt']), ('payable', True, None))
 
-    @mute_logger('odoo.addons.liwan_payments.controllers.hooks', 'odoo.http')
+    @mute_logger(RELAY_LOGGER, 'odoo.http')
     def test_a_body_that_is_not_a_json_object_is_refused_before_stock_reads_it(self):
         for body in ('not json', '[1, 2]', '"text"'):
             with self.subTest(body=body):
@@ -237,7 +240,7 @@ class TestGatewayCallbacks(LiwanPayerCase):
         self.env.invalidate_all()
         self.assertEqual(self.tx.state, 'draft')
 
-    @mute_logger('odoo.addons.payment_paymob.controllers.main', 'odoo.http')
+    @mute_logger(STOCK_PAYMOB_LOGGER, 'odoo.http')
     def test_the_refusals_of_the_relay_are_json(self):
         payload = self.payload()
         bad = self.post_webhook(payload, 'wrong')
@@ -245,7 +248,7 @@ class TestGatewayCallbacks(LiwanPayerCase):
         unknown = self.url_open('/api/v1/public/payments/hooks/stripe/webhook', data='{}', headers={'Content-Type': 'application/json'})
         self.assertEqual((unknown.status_code, unknown.json()['code']), (404, 'not_found'))
 
-    @mute_logger('odoo.addons.liwan_payments.controllers.hooks')
+    @mute_logger(RELAY_LOGGER)
     def test_post_processing_gives_up_on_a_locked_row_and_the_gateway_still_gets_its_answer(self):
         seen = []
 
@@ -263,7 +266,7 @@ class TestGatewayCallbacks(LiwanPayerCase):
         cron = self.env.ref('payment.cron_post_process_payment_tx')
         self.assertTrue(self.env['ir.cron.trigger'].search_count([('cron_id', '=', cron.id)]))
 
-    @mute_logger('odoo.addons.payment_paymob.controllers.main', 'odoo.http')
+    @mute_logger(STOCK_PAYMOB_LOGGER, 'odoo.http')
     def test_a_refused_notification_leaves_the_transaction_untouched(self):
         payload = self.payload()
         reference = self.tx.provider_reference
@@ -316,6 +319,12 @@ class TestGatewayCallbacks(LiwanPayerCase):
         with captured_logs(STOCK_LOGGER, PAYMENTS_LOGGER, ACCESS_LOGGER) as lines:
             response = self.url_open(f'{HOOK % "return"}?{urlencode(query)}')
         self.assertEqual(response.status_code, 204)
+        # A positive control: the return does reach the captured log, masked, so silence cannot pass this test.
+        self.assertTrue(lines, 'the return wrote no log line, so this test would prove nothing')
+        self.assertTrue(
+            any(HOOK % 'return' in line and '***' in line for line in lines),
+            'no captured line carries the masked return request:\n' + '\n'.join(lines),
+        )
         self.assert_no_payer_data(lines)
         self.env.invalidate_all()
         self.assertEqual(self.tx.state, 'done')
