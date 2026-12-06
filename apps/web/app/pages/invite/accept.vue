@@ -166,14 +166,14 @@ async function submit() {
         </ul>
       </div>
       <UAlert v-if="formError" role="alert" :color="formError === 'unavailable' ? 'warning' : 'error'" variant="subtle" :icon="formError === 'unavailable' ? 'i-lucide-cloud-off' : 'i-lucide-circle-alert'" :title="t(`invite.${formError}Title`)" :description="t(`invite.${formError}Body`)" />
-      <UButton type="submit" size="lg" class="w-full justify-center" :disabled="!hydrated || pending" :loading="pending" :label="formError === 'unavailable' ? t('invite.retry') : t('invite.submit')" />
+      <UButton type="submit" size="xl" class="w-full justify-center" :disabled="!hydrated || pending" :loading="pending" :label="formError === 'unavailable' ? t('invite.retry') : t('invite.submit')" />
     </form>
 
     <div v-else-if="state === 'invalid'" class="grid gap-4">
       <UAlert role="alert" color="warning" variant="subtle" icon="i-lucide-circle-alert" :title="t('invite.invalidTitle')" :description="t('invite.invalidBody')" />
       <p class="text-center text-sm text-muted">{{ t('invite.alreadyActive') }}</p>
       <div class="grid gap-1">
-        <UButton to="/login" color="neutral" variant="outline" size="lg" class="w-full justify-center" :label="t('invite.signIn')" />
+        <UButton to="/login" color="neutral" variant="outline" size="xl" class="w-full justify-center" :label="t('invite.signIn')" />
         <UButton to="/forgot-password" color="neutral" variant="link" class="justify-center" :label="t('invite.forgotPassword')" />
       </div>
     </div>
@@ -181,7 +181,7 @@ async function submit() {
     <div v-else-if="state === 'accountUnavailable'" class="grid gap-4">
       <UAlert role="alert" color="error" variant="subtle" icon="i-lucide-user-x" :title="t('invite.accountUnavailableTitle')" :description="t('invite.accountUnavailableBody')" />
       <div class="grid gap-1">
-        <UButton to="/login" color="neutral" variant="outline" size="lg" class="w-full justify-center" :label="t('invite.signIn')" />
+        <UButton to="/login" color="neutral" variant="outline" size="xl" class="w-full justify-center" :label="t('invite.signIn')" />
         <UButton to="/forgot-password" color="neutral" variant="link" class="justify-center" :label="t('invite.forgotPassword')" />
       </div>
     </div>
@@ -197,7 +197,7 @@ async function submit() {
           </p>
         </template>
       </UAlert>
-      <UButton :to="loginHref" size="lg" class="w-full justify-center" :label="t('invite.signIn')" />
+      <UButton :to="loginHref" size="xl" class="w-full justify-center" :label="t('invite.signIn')" />
     </div>
   </SharedStandalonePage>
 </template>

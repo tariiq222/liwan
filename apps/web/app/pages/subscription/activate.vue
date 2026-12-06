@@ -79,7 +79,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(retryTimer) })
     </template>
     <div v-if="delayedEnd" class="grid gap-3">
       <UAlert role="status" color="warning" variant="subtle" :title="t('subscription.activation.delayed', { date: formatDateTime(delayedEnd, 'Asia/Riyadh') })" />
-      <UButton type="button" size="lg" block variant="outline" color="neutral" :disabled="!hydrated" :label="t('subscription.activation.continue')" @click="continueWithoutTrial" />
+      <UButton type="button" size="xl" block variant="outline" color="neutral" :disabled="!hydrated" :label="t('subscription.activation.continue')" @click="continueWithoutTrial" />
     </div>
     <div v-else-if="!failed" role="status" class="flex flex-col items-center gap-3 text-center">
       <SharedSaduLoader />
@@ -87,8 +87,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(retryTimer) })
     </div>
     <div v-else class="grid gap-3">
       <UAlert role="alert" color="error" variant="subtle" :title="t('subscription.activation.failed')" />
-      <UButton type="button" size="lg" block :loading="busy" :disabled="!hydrated || busy" :label="t('subscription.activation.retry')" @click="openTrial(true)" />
-      <UButton type="button" size="lg" block variant="outline" color="neutral" :disabled="!hydrated" :label="t('subscription.activation.continue')" @click="continueWithoutTrial" />
+      <UButton type="button" size="xl" block :loading="busy" :disabled="!hydrated || busy" :label="t('subscription.activation.retry')" @click="openTrial(true)" />
+      <UButton type="button" size="xl" block variant="outline" color="neutral" :disabled="!hydrated" :label="t('subscription.activation.continue')" @click="continueWithoutTrial" />
     </div>
   </SharedStandalonePage>
 </template>

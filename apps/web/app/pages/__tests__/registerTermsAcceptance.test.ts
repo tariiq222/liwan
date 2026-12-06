@@ -258,7 +258,7 @@ describe('register page, dynamic signup offer', () => {
   })
 
   it('parameterizes trial_days, base price, included apps, and VAT note in template and both locales', () => {
-    expect(pageSource).toContain("v-if=\"step === 'details' && offer\"")
+    expect(pageSource).toContain("v-if=\"(step === 'details' || step === 'apps') && offer\"")
     expect(pageSource).toContain("t('signup.trial', { days: quantity.value.format(offer.value.trial_days) }, offer.value.trial_days)")
     expect(pageSource).toContain('data-testid="offer-base-price"')
     expect(pageSource).toContain('data-testid="offer-vat-note"')
@@ -268,6 +268,8 @@ describe('register page, dynamic signup offer', () => {
     for (const locale of [ar, en]) {
       expect(locale.signup.trial).toContain('{days}')
       expect(locale.signup.trial).not.toContain('14')
+      expect(locale.signup.offer.todayTrial).toContain('{days}')
+      expect(locale.signup.offer.todayTrial).not.toContain('14')
       expect(locale.signup.offer.includedApps).toBeTruthy()
       expect(locale.signup.offer.basePrice).toContain('{price}')
       expect(locale.signup.offer.vatNote).toContain('{rate}')
@@ -278,5 +280,80 @@ describe('register page, dynamic signup offer', () => {
       expect(locale.signup.offer.apps.people.description).toBeTruthy()
       expect(locale.signup.offer.apps.finance.description).toBeTruthy()
     }
+  })
+
+  it('splits company details (step 1) and app selection (step 2), preserving data when navigating back', async () => {
+    const { state } = mount(vi.fn())
+    state.legal.value = current
+    await Vue.nextTick()
+    state.slugState.value = 'available'
+
+    expect(state.totalSteps.value).toBe(4)
+    expect(state.stepNumber.value).toBe(1)
+    expect(state.usesAppsStep.value).toBe(true)
+
+    // Blocked while terms are unchecked.
+    state.details.accept_terms = false
+    state.continueToApps()
+    expect(state.step.value).toBe('details')
+
+    // Blocked when slug is unavailable.
+    state.details.accept_terms = true
+    state.slugState.value = 'unavailable'
+    state.continueToApps()
+    expect(state.step.value).toBe('details')
+
+    // Blocked when details fail validation.
+    state.slugState.value = 'available'
+    state.details.company_name = ''
+    state.continueToApps()
+    expect(state.step.value).toBe('details')
+
+    // Advances to step 2 when valid.
+    state.details.company_name = person.company_name
+    state.selectedApps.value = ['crm']
+    state.continueToApps()
+    expect(state.step.value).toBe('apps')
+    expect(state.stepNumber.value).toBe(2)
+
+    // Returning to step 1 preserves typed details and selected apps.
+    state.backToDetails()
+    expect(state.step.value).toBe('details')
+    expect(state.stepNumber.value).toBe(1)
+    expect(state.details.company_name).toBe(person.company_name)
+    expect(state.selectedApps.value).toEqual(['crm'])
+  })
+
+  it('drops to 3 steps and skips the apps step when a loaded offer has zero apps', () => {
+    const { state } = mount(vi.fn())
+    state.offer.value = { ...defaultOffer, apps: [], included_apps: [] }
+    expect(state.totalSteps.value).toBe(3)
+    expect(state.usesAppsStep.value).toBe(false)
+    state.step.value = 'verify'
+    expect(state.stepNumber.value).toBe(2)
+    state.step.value = 'preparing'
+    expect(state.stepNumber.value).toBe(3)
+  })
+
+  it('moves to the apps step on offer_changed when the revised offer still has apps', async () => {
+    const revisedOffer: SignupOffer = { ...defaultOffer, offer_revision: '00000000-0000-4000-8000-000000000099' }
+    const fetch = vi.fn((url: string) => {
+      if (url.endsWith('/start')) return Promise.reject({ data: { code: 'offer_changed' } })
+      if (url.endsWith('/offer')) return Promise.resolve(revisedOffer)
+      return Promise.resolve({})
+    })
+    const { state } = mount(fetch)
+    state.legal.value = current
+    state.details.accept_terms = true
+    state.step.value = 'apps'
+    await Vue.nextTick()
+    // Turnstile verifies on the apps step after the step transition watcher has cleared any prior token.
+    state.humanToken.value = 'tok'
+    state.slugState.value = 'available'
+    await state.submitDetails()
+    expect(fetch).toHaveBeenCalledWith('/api/commercial/signup/start', expect.any(Object))
+    expect(state.step.value).toBe('apps')
+    expect(state.offer.value?.offer_revision).toBe(revisedOffer.offer_revision)
+    expect(state.errorKey.value).toBe('signup.errors.offerChanged')
   })
 })

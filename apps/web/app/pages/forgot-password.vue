@@ -93,14 +93,14 @@ function tryAnother() {
           <template #email><bdi dir="ltr" class="font-medium text-highlighted">{{ submittedEmail }}</bdi></template>
         </i18n-t>
       </p>
-      <p class="text-center text-xs text-muted">{{ t('accountLink.forgot.spamHint') }}</p>
+      <p class="text-center text-sm text-muted">{{ t('accountLink.forgot.spamHint') }}</p>
       <UAlert v-if="rateLimited" role="alert" color="warning" variant="subtle" icon="i-lucide-clock" :title="t('accountLink.forgot.rateLimitedTitle')" :description="t('accountLink.forgot.rateLimitedBody')" />
       <UAlert v-else-if="unavailable" role="alert" color="warning" variant="subtle" icon="i-lucide-cloud-off" :title="t('accountLink.unavailableTitle')" :description="t('accountLink.unavailableBody')" />
       <UButton
         type="button"
         color="neutral"
         variant="outline"
-        size="lg"
+        size="xl"
         class="w-full justify-center"
         :disabled="!hydrated || pending || resendWait.waiting.value"
         :loading="pending"
@@ -139,7 +139,7 @@ function tryAnother() {
       </UFormField>
       <UAlert v-if="rateLimited" role="alert" color="warning" variant="subtle" icon="i-lucide-clock" :title="t('accountLink.forgot.rateLimitedTitle')" :description="t('accountLink.forgot.rateLimitedBody')" />
       <UAlert v-else-if="unavailable" role="alert" color="warning" variant="subtle" icon="i-lucide-cloud-off" :title="t('accountLink.unavailableTitle')" :description="t('accountLink.unavailableBody')" />
-      <UButton type="submit" size="lg" class="w-full justify-center" :disabled="!hydrated || pending" :loading="pending" :label="unavailable ? t('accountLink.retry') : t('accountLink.forgot.submit')" />
+      <UButton type="submit" size="xl" class="w-full justify-center" :disabled="!hydrated || pending" :loading="pending" :label="unavailable ? t('accountLink.retry') : t('accountLink.forgot.submit')" />
       <UButton to="/login" color="neutral" variant="link" class="justify-center" :label="t('accountLink.backToSignIn')" />
     </form>
   </SharedStandalonePage>

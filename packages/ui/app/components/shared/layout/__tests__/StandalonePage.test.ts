@@ -31,7 +31,7 @@ describe('SharedStandalonePage', () => {
     expect(html).toContain('lg:grid-cols-2')
     expect(html).toContain('bg-(--liwan-brand-surface)')
     expect(html).toContain('liwan-auth-pattern')
-    expect(html).toContain('max-w-[560px]')
+    expect(html).toContain('max-w-[420px]')
     expect(html).toMatch(/<p[^>]*>One system<\/p>/)
     expect(html).toMatch(/<h1[^>]*tabindex="-1"[^>]*>Start<\/h1>/)
     expect(html).toContain('>Fill in<')

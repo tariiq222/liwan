@@ -173,6 +173,7 @@ async function signOut() {
           autocomplete="tel"
           placeholder="+966 5X XXX XXXX"
           dir="ltr"
+          size="xl"
           class="w-full text-start"
           :disabled="!hydrated || pending"
           @blur="mobileTouched = true"
@@ -180,7 +181,7 @@ async function signOut() {
       </UFormField>
       <UAlert v-if="failed" role="alert" color="warning" variant="subtle" icon="i-lucide-cloud-off" :title="t('accountLink.unavailableTitle')" :description="t('accountLink.unavailableBody')" />
       <UAlert v-else-if="sendRefusal" role="alert" color="warning" variant="subtle" icon="i-lucide-clock" :title="sendRefusalText" />
-      <UButton type="submit" size="lg" class="w-full justify-center" :disabled="!hydrated || pending || sendWaiting" :loading="pending" :label="t('accountLink.mobileStep.sendCode')" />
+      <UButton type="submit" size="xl" class="w-full justify-center" :disabled="!hydrated || pending || sendWaiting" :loading="pending" :label="t('accountLink.mobileStep.sendCode')" />
       <UButton v-if="required" type="button" color="neutral" variant="link" class="justify-center" :disabled="!hydrated" :label="t('accountLink.mobileStep.signOut')" @click="signOut" />
       <UButton v-else to="/account/settings" color="neutral" variant="link" class="justify-center" :label="t('accountLink.mobileStep.back')" />
       <UAlert v-if="signOutFailed" role="alert" color="error" variant="subtle" :title="t('accountLink.mobileStep.signOutFailed')" />
@@ -193,13 +194,13 @@ async function signOut() {
         </i18n-t>
       </p>
       <UFormField :label="t('accountLink.mobileStep.codeLabel')" name="code" :error="codeRefusal ? t(`accountLink.mobileStep.${codeRefusal}`) : undefined" required>
-        <UInput id="mobile-code" v-model="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" dir="ltr" class="w-full text-center tracking-widest" :disabled="!hydrated || pending" />
+        <UInput id="mobile-code" v-model="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" dir="ltr" size="xl" class="w-full text-center tracking-widest" :disabled="!hydrated || pending" />
       </UFormField>
       <p class="text-center text-sm text-muted">{{ t('accountLink.mobileStep.codeValidity') }}</p>
       <UAlert v-if="failed" role="alert" color="warning" variant="subtle" icon="i-lucide-cloud-off" :title="t('accountLink.unavailableTitle')" :description="t('accountLink.unavailableBody')" />
       <UAlert v-else-if="sendRefusal && sendRefusal !== 'cooldown'" role="alert" color="warning" variant="subtle" icon="i-lucide-clock" :title="sendRefusalText" />
-      <UButton type="submit" size="lg" class="w-full justify-center" :disabled="!hydrated || pending" :loading="pending" :label="t('accountLink.mobileStep.verify')" />
-      <UButton type="button" color="neutral" variant="outline" class="w-full justify-center" :disabled="resendIn > 0 || pending || !hydrated" :label="resendIn > 0 ? t('accountLink.mobileStep.resendIn', { seconds: resendIn }, resendIn) : t('accountLink.mobileStep.resend')" @click="send" />
+      <UButton type="submit" size="xl" class="w-full justify-center" :disabled="!hydrated || pending" :loading="pending" :label="t('accountLink.mobileStep.verify')" />
+      <UButton type="button" color="neutral" variant="outline" size="xl" class="w-full justify-center" :disabled="resendIn > 0 || pending || !hydrated" :label="resendIn > 0 ? t('accountLink.mobileStep.resendIn', { seconds: resendIn }, resendIn) : t('accountLink.mobileStep.resend')" @click="send" />
       <UButton type="button" color="neutral" variant="link" class="justify-center" :disabled="!hydrated" :label="t('accountLink.mobileStep.changeNumber')" @click="backToNumber" />
     </form>
   </SharedStandalonePage>

@@ -15,23 +15,52 @@ export default defineAppConfig({
     // in the same conflict group as every rounded-* utility (the later class wins).
     tv: { twMergeConfig: { extend: { theme: { radius: ['tile', 'inner', 'control', 'card', 'surface'] } } } },
 
-    // The 40px control floor applies to the default (md) size, 34px to sm; xs stays compact. Buttons are 600 weight and lift 1px on hover.
+    // The 40px control floor applies to the default (md) size, 34px to sm, 44px to lg and 48px to xl; xs stays compact. Buttons are 600 weight and lift 1px on hover.
     // The solid primary paints from --primary-solid (ink with a white label in light mode, #f3f3f6 with a dark label in dark mode;
     // a paid application repaints it in its button shade, app-identity.css). --primary is for fills, icons and rings without text.
     button: {
       slots: { base: 'rounded-control font-semibold transition-[color,background-color,translate,scale,box-shadow,filter] [&:not([disabled],[aria-disabled=true])]:hover:-translate-y-px active:scale-[.97] motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100' },
-      variants: { size: { xs: { base: 'rounded-inner', leadingIcon: 'size-3.5', trailingIcon: 'size-3.5' }, sm: { base: 'min-h-(--liwan-control-h-sm) px-3.5 text-(length:--liwan-fs-small-label) rounded-control', leadingIcon: 'size-3.5', trailingIcon: 'size-3.5' }, md: { base: 'min-h-(--liwan-control-h) px-5 gap-2', leadingIcon: 'size-4', trailingIcon: 'size-4' } } },
+      variants: {
+        size: {
+          xs: { base: 'rounded-inner', leadingIcon: 'size-3.5', trailingIcon: 'size-3.5' },
+          sm: { base: 'min-h-(--liwan-control-h-sm) px-3.5 text-(length:--liwan-fs-small-label) rounded-control', leadingIcon: 'size-3.5', trailingIcon: 'size-3.5' },
+          md: { base: 'min-h-(--liwan-control-h) px-5 gap-2', leadingIcon: 'size-4', trailingIcon: 'size-4' },
+          lg: { base: 'min-h-(--liwan-control-h-lg) px-5 gap-2 text-sm rounded-control', leadingIcon: 'size-4.5', trailingIcon: 'size-4.5' },
+          xl: { base: 'min-h-(--liwan-control-h-xl) px-6 gap-2 text-base rounded-control', leadingIcon: 'size-5', trailingIcon: 'size-5' },
+        },
+      },
       compoundVariants: [
         { size: 'sm', square: true, class: 'min-w-(--liwan-control-h-sm) justify-center' },
         { size: 'md', square: true, class: 'min-w-(--liwan-control-h) justify-center' },
+        { size: 'lg', square: true, class: 'min-w-(--liwan-control-h-lg) justify-center' },
+        { size: 'xl', square: true, class: 'min-w-(--liwan-control-h-xl) justify-center' },
         { color: 'primary', variant: 'solid', class: 'bg-(--primary-solid) text-(--primary-solid-foreground) shadow-[0_6px_14px_-6px_color-mix(in_srgb,var(--primary-solid)_45%,transparent)] hover:bg-(--primary-solid-hover) hover:text-(--primary-solid-hover-foreground) hover:shadow-[0_10px_20px_-8px_color-mix(in_srgb,var(--primary-solid)_50%,transparent)] active:bg-(--primary-solid-active) active:text-(--primary-solid-active-foreground) disabled:bg-(--primary-solid) aria-disabled:bg-(--primary-solid) dark:hover:brightness-110' },
       ],
     },
-    input: { slots: { base: 'rounded-control bg-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h)' } } } },
-    inputNumber: { slots: { base: 'rounded-control bg-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h)' } } } },
+    input: { slots: { base: 'rounded-control bg-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h)' }, lg: { base: 'min-h-(--liwan-control-h-lg)' }, xl: { base: 'min-h-(--liwan-control-h-xl)' } } } },
+    inputNumber: { slots: { base: 'rounded-control bg-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: 'rounded-control', md: 'min-h-(--liwan-control-h)', lg: 'min-h-(--liwan-control-h-lg)', xl: 'min-h-(--liwan-control-h-xl)' } } },
     textarea: { slots: { base: 'rounded-control bg-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' } } },
-    select: { slots: { base: 'rounded-control bg-default', content: 'z-[var(--liwan-ui-z-menu)] rounded-control shadow-lg ring ring-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h)' } } } },
-    selectMenu: { slots: { base: 'rounded-control bg-default', content: 'z-[var(--liwan-ui-z-menu)] rounded-control shadow-lg ring ring-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h)' } } } },
+    select: { slots: { base: 'rounded-control bg-default', content: 'z-[var(--liwan-ui-z-menu)] rounded-control shadow-lg ring ring-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h)' }, lg: { base: 'min-h-(--liwan-control-h-lg)' }, xl: { base: 'min-h-(--liwan-control-h-xl)' } } } },
+    selectMenu: { slots: { base: 'rounded-control bg-default', content: 'z-[var(--liwan-ui-z-menu)] rounded-control shadow-lg ring ring-default' }, variants: { variant: { outline: 'ring-[1.5px] ring-(--ui-border)' }, size: { sm: { base: 'rounded-control' }, md: { base: 'min-h-(--liwan-control-h)' }, lg: { base: 'min-h-(--liwan-control-h-lg)' }, xl: { base: 'min-h-(--liwan-control-h-xl)' } } } },
+    // Checkboxes keep a crisp rounded square (`rounded-tile`, 28% of the side) with a clear 1.5px border
+    // (>= 3:1 non-text contrast in both modes) and an unclipped check icon sized cleanly inside the box.
+    checkbox: {
+      slots: {
+        base: 'rounded-tile bg-default ring-[1.5px] ring-inset ring-(--ui-text-muted)/80 transition-colors [&:not([disabled],[data-disabled])]:hover:ring-primary data-[state=checked]:ring-transparent data-[state=indeterminate]:ring-transparent',
+      },
+      variants: {
+        size: {
+          sm: { base: 'size-4', icon: 'size-3', container: 'h-5', wrapper: 'text-xs' },
+          md: { base: 'size-5', icon: 'size-3.5', container: 'h-6', wrapper: 'text-sm' },
+          lg: { base: 'size-5.5', icon: 'size-4', container: 'h-6', wrapper: 'text-base' },
+          xl: { base: 'size-6', icon: 'size-4.5', container: 'h-7', wrapper: 'text-base' },
+        },
+        indicator: {
+          start: { wrapper: 'ms-2.5' },
+          end: { wrapper: 'me-2.5' },
+        },
+      },
+    },
 
     // Surfaces: a 1.5px hairline border (a 4% top highlight in dark mode), no resting shadow, 20px padding (--liwan-card-pad).
     card: { slots: { root: 'rounded-card bg-default ring-0 border-[1.5px] border-default shadow-none dark:shadow-(--liwan-card-highlight)', header: 'px-(--liwan-card-pad) py-3 sm:px-(--liwan-card-pad)', body: 'p-(--liwan-card-pad) sm:p-(--liwan-card-pad)', footer: 'px-(--liwan-card-pad) py-3 sm:px-(--liwan-card-pad)' }, variants: { variant: { outline: { root: 'ring-0' }, subtle: { root: 'ring-0 border-[1.5px] border-default' } } } },

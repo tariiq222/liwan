@@ -82,9 +82,14 @@ def parse_assignments(value, allow_empty=False):
     return normalized
 
 
+def _not_system_user():
+    # OdooBot (base.user_root) is an internal technical account, never a managed user.
+    return ('id', '!=', request.env.ref('base.user_root').id)
+
+
 def _target_user(user_id):
     user = request.env['res.users'].with_context(active_test=False).search([
-        ('id', '=', user_id), ('company_id', '=', request.env.company.id),
+        ('id', '=', user_id), _not_system_user(), ('company_id', '=', request.env.company.id),
     ], limit=1)
     if not user:
         raise ApiError(404, 'not_found', 'user does not exist')
@@ -122,7 +127,7 @@ class AccessAdminUsersController(http.Controller):
         filters, limit, offset = parse_query(
             {'q', 'role_id', 'status', 'limit', 'offset'} | service._liwan_account_filter_keys(),
         )
-        domain = [('company_id', '=', request.env.company.id), ('share', '=', False)]
+        domain = [('company_id', '=', request.env.company.id), ('share', '=', False), _not_system_user()]
         if filters.get('q'):
             domain += ['|', ('name', 'ilike', filters['q']), ('login', 'ilike', filters['q'])]
         status = filters.get('status')

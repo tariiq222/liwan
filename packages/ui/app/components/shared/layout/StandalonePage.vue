@@ -33,7 +33,7 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
 
 <template>
   <main v-if="props.variant === 'split'" data-template="standalone-page" data-variant="split" class="grid min-h-svh bg-default lg:grid-cols-2">
-    <aside data-slot="brand-half" class="relative flex flex-col gap-8 overflow-hidden bg-(--liwan-brand-surface) px-6 py-8 text-white lg:px-16 lg:py-14">
+    <aside data-slot="brand-half" class="relative flex flex-col gap-4 overflow-hidden bg-(--liwan-brand-surface) px-6 py-6 text-white lg:gap-8 lg:px-16 lg:py-14">
       <span aria-hidden="true" class="liwan-auth-pattern" />
       <SharedBrandWordmark size="xl" inverted class="relative" data-testid="auth-brand" />
       <div class="relative my-auto grid gap-4">
@@ -51,7 +51,7 @@ defineExpose({ focusHeading: () => heading.value?.focus() })
         <div><slot name="topbar-start" /></div>
         <div><slot name="topbar-end" /></div>
       </div>
-      <div class="mx-auto my-auto grid w-full max-w-[560px] gap-6 py-8">
+      <div class="mx-auto my-auto grid w-full max-w-[420px] gap-6 py-8">
         <div
           v-if="props.steps && props.step" role="progressbar" :aria-label="props.stepLabel" :aria-valuenow="props.step" aria-valuemin="1"
           :aria-valuemax="props.steps" class="flex gap-2"
