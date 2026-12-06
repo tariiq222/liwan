@@ -77,9 +77,13 @@ class LiwanHelpdeskCron(models.AbstractModel):
 
     @api.model
     def _liwan_close_ticket(self, ticket):
-        closed_stage = ticket.team_id._get_applicable_stages().filtered(lambda stage: stage.closed)[:1]
-        if not closed_stage:
-            return False
+        """Close ``ticket`` in the closed stage of its own team or company, and tell its owner.
+
+        The stage is read in the ticket's own company: the run elevates, and a teamless ticket never takes the stage of
+        the session company. A company with no closed stage refuses here, and ``_liwan_close_batch`` logs and skips it.
+        """
+        closed_stage = self.env['liwan.helpdesk.service']._liwan_default_stage(
+            ticket.team_id, ticket.company_id, closed=True)
         ticket.write({'stage_id': closed_stage.id})
         for user in (ticket.user_id | ticket.liwan_requester_user_id):
             if user and user.partner_id:

@@ -671,6 +671,33 @@ class BranchTicketScopeTest(LiwanApiCase):
             self.assertEqual(stored.stage_id.company_id, self.branch, action)
             self.assertEqual(stored.stage_id.closed, closed, action)
 
+    def test_the_customer_page_closes_a_teamless_branch_ticket_in_the_branch_company(self):
+        """The page authorises by the ticket's token alone, so the closed stage it writes is the branch's.
+
+        The page admits only a ticket of the tenant, so the fixture's parent company is made the tenant root here: the
+        branch it holds is then the shape a customer's desk has. A teamless branch ticket has no team to take a stage
+        from, and the page carries no session company of its own to fall back on.
+        """
+        profile = self.env.ref('liwan_platform.tenant_profile')
+        set_feature(self, 'helpdesk.portal', True)
+        self.addCleanup(set_feature, self, 'helpdesk.portal', False)
+        self.addCleanup(profile.write, {'root_company_id': profile.root_company_id.id})
+        profile.root_company_id = self.root
+        ticket = self._branch_ticket(team_id=False, user_id=False)
+        portal = self.env['liwan.helpdesk.portal']
+        portal._liwan_close(ticket.id, portal._liwan_issue_token(ticket))
+        stored = self._stored(ticket.id)
+        self.assertTrue(stored.stage_id.closed)
+        self.assertEqual(stored.stage_id.company_id, self.branch)
+
+    def test_the_auto_close_cron_closes_a_teamless_branch_ticket_in_the_branch_company(self):
+        """The run elevates, so only the ticket's own company may name the closed stage it lands on."""
+        ticket = self._branch_ticket(team_id=False, user_id=False)
+        self.assertTrue(self.env['liwan.helpdesk.cron']._liwan_close_ticket(ticket))
+        stored = self._stored(ticket.id)
+        self.assertTrue(stored.stage_id.closed)
+        self.assertEqual(stored.stage_id.company_id, self.branch)
+
     def test_a_branch_agent_keeps_its_ordinary_writes(self):
         """Answering stays a write of the branch: the agent changes its own visible ticket as today."""
         ticket = self._branch_ticket()

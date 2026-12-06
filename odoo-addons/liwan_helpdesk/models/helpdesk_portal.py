@@ -7,6 +7,7 @@ company tree bounds what may be read. A wrong token, a ticket of another tenant,
 ticket all answer the same 404, so the page never tells one from the other.
 """
 import secrets
+from contextlib import suppress
 
 from odoo import api, fields, models
 from odoo.exceptions import MissingError
@@ -147,9 +148,9 @@ class LiwanHelpdeskPortal(models.AbstractModel):
         )
         changes = {'liwan_last_activity_at': fields.Datetime.now()}
         if ticket.stage_id.unattended:
-            open_stage = ticket.team_id._get_applicable_stages().filtered(lambda stage: not stage.closed)[:1]
-            if open_stage:
-                changes['stage_id'] = open_stage.id
+            # A company with no open stage keeps the ticket where it waits: the answer is still recorded.
+            with suppress(LiwanAccessRule):
+                changes['stage_id'] = self._liwan_stage(ticket).id
         ticket.write(changes)
         return self._liwan_dump(ticket)
 
@@ -160,8 +161,16 @@ class LiwanHelpdeskPortal(models.AbstractModel):
         self._liwan_require_enabled(ticket)
         if ticket.stage_id.closed:
             raise LiwanAccessRule(INVALID, self.env._('the ticket is already closed'), status=422)
-        closed = ticket.team_id._get_applicable_stages().filtered(lambda stage: stage.closed)[:1]
-        if not closed:
-            raise LiwanAccessRule(INVALID, self.env._('the team has no closed stage'), status=422)
+        closed = self._liwan_stage(ticket, closed=True)
         ticket.write({'stage_id': closed.id})
         return self._liwan_dump(ticket)
+
+    def _liwan_stage(self, ticket, *, closed=False):
+        """The stage ``ticket`` moves to, read in the ticket's own elevated environment.
+
+        The page has no session company: the token is the whole authorization, and the public user holds no ACL on a
+        stage, so the stage is read through the environment the ticket itself was read in. A teamless ticket takes the
+        stage of the company that owns it, exactly as the agents' action path decides it.
+        """
+        service = ticket.env['liwan.helpdesk.service']
+        return service._liwan_default_stage(ticket.team_id, ticket.company_id, closed=closed)
