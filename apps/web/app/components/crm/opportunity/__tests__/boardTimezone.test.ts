@@ -27,6 +27,7 @@ async function boardHtml(runtimeZone: string, userZone?: string, extra: { items?
       '@liwan/ui/app/utils/formatDate': formatting,
       '@liwan/ui/app/utils/avatarTone': avatarTone,
       './CrmCallButton.vue': { __esModule: true, default: CallButton },
+      './CrmSourceChip.vue': { __esModule: true, default: Vue.defineComponent({ props: ['source'], setup: props => () => Vue.h('span', props.source?.name) }) },
       '@/utils/crmOpportunity': { isCallDue },
       'vue-draggable-plus': { VueDraggable: Draggable },
     },
