@@ -7,68 +7,74 @@ from urllib.parse import unquote
 # is shared between tenants, so these values must never reach it (#543). The filter is a platform duty, installed for every
 # database whether or not the application that owns a route is installed.
 #
-# A name is secret when one of its own segments is, in any casing, camelCase included, and in any namespace: `access_token`
-# on `/book/...` and `/pay/...`, the `hub.verify_token` handshake, `accessToken`, `apiKey`, a gateway's `hmac`, and the card
-# number or the payer's own details (`source_data[pan]`, `billing-data[pan]`, `order.billing_data.email`, `phone_number`).
-# A name is split on the separators a query, a form or a dict dump uses -- `.`, `_`, `-` and a bracket, plain
-# (`billing_data[first_name]`) or percent-encoded (`billing_data%5Bfirst_name%5D`) -- and a segment starts at an upper
-# letter that follows a lower one or a digit (`accessToken`, `phoneNumber`). Matching is by whole segment, never inside a
-# word, so `span`, `japan`, `microphone`, `emailbox`, `phonebook`, `monkey` and `key2` stay readable. `token` also counts at
-# the end of a segment, because a route or a server runs it together with its subject (`accesstoken`, `verifytoken`,
-# `mytoken`), while `pan`, `key`, `phone` and `email` end ordinary words and need a segment of their own.
+# A name carries a secret when one of its own segments does, whatever namespace, separator or casing it uses. A name is
+# split on the separators a query, a form or a dict dump writes -- `.`, `_`, `-` and a bracket -- and at a camelCase
+# boundary, after `unquote()` has decoded a percent-encoded bracket. Only `token`, `signature`, `hmac`, `secret`,
+# `password`, `cvv` and `expiry` are matched at the end of a segment with any prefix (`clientsecret`, `webhookhmac`,
+# `otpsecret`, `xsignature`, `accesstoken`): no ordinary word ends with one. `pan`, `email` and `phone` are English words,
+# so they are matched as a whole segment, with a trailing digit run allowed (`pan2`, `phone_number`), which keeps `span`,
+# `japan`, `microphone`, `panorama`, `emailbox`, `phonebook` and `monkey` readable, and `key2` with them because `key`
+# itself must be the whole segment.
 #
 # Three shapes carry a value and all are masked, keeping the name and the route readable:
 # - a query pair, `?name=value` (after `?`, `&` or `;`);
-# - a quoted pair, `'name': 'value'` or `"name": "value"`, a repr-shaped line;
+# - a quoted pair, `'name': 'value'` or `"name": "value"`, a repr-shaped line, either quote on either side;
 # - a path token, `/api/v1/public/inbox/catalog/images/<id>/<token>`.
-# A payer namespace (`billing_data` and `source_data`, and their `.`/`-` spellings) masks every quoted value the dict it
-# carries holds, because the field names inside it are the gateway's to choose.
+# A payer namespace (`billing_data` and `source_data`, and their `.`/`-` spellings) masks every value of the dict or the
+# list it carries -- a quoted string, a bare number, and the value that holds an apostrophe -- because the field names
+# inside it are the gateway's to choose.
 # Free text that merely names a field is not caught: the mask reads pairs, not prose.
-SEPARATOR = re.compile(r'[\[\]._-]')
+SEPARATOR = re.compile(r'[._\-\[\]]')
 CAMEL = re.compile(r'(?<=[a-z0-9])(?=[A-Z])')
-# A name segment that is a secret by itself.
-SECRET_SEGMENTS = frozenset((
-    'token', 'signature', 'hmac', 'secret', 'password', 'key', 'pan', 'email', 'phone', 'cvv', 'expiry',
-))
+TRAILING_DIGITS = re.compile(r'\d+$')
+# A suffix that no ordinary word ends with, so any prefix may carry it.
+SECRET_SUFFIXES = ('token', 'signature', 'hmac', 'secret', 'password', 'cvv', 'expiry')
+# An English word that names payer data only as a whole segment, so `span`, `japan` and `microphone` stay readable.
+SECRET_WORDS = frozenset(('pan', 'email', 'phone'))
 # A secret spelled as adjacent segments: the payer's and the card's own field names, and the namespace that holds them.
 SECRET_SEGMENT_RUNS = (
     ('first', 'name'), ('last', 'name'), ('card', 'number'), ('billing', 'data'),
 )
-# A word a name runs its subject into without camelCase or a separator. Only the technical ones: the rest end ordinary
-# words, so they are matched on a whole segment.
-SECRET_ENDINGS = ('token',)
-# Two secret words a query or a form runs together: `api` + `key` and `card` + `pan`.
-RUN_TOGETHER_NAMES = frozenset(('apikey', 'cardpan'))
-# A payer namespace and the dict it carries, whose every quoted value is payer data whatever the gateway named it.
-PAYER_PAYLOAD = re.compile(r'(["\'])((?:billing|source)[._\-]?data)\1(\s*:\s*)\{', re.IGNORECASE)
-QUOTED_VALUE = re.compile(r'(:)(\s*)(["\'])([^"\']*)\3')
+# A secret word a name runs together with its subject, in the lowercase form a route or a form may use.
+SECRET_COMPOUND_STARTS = ('apikey', 'cardpan')
+# A payer namespace and the value it carries: a dict of fields, or a list of them.
+PAYER_NAMESPACE_VALUE = re.compile(r'(["\'])([^"\':=\s]{1,64})\1(\s*:\s*)([{\[])')
+QNAME = r'[^"\':=\s]{1,64}'
+QUOTED_PAIR = re.compile(rf'(["\'])({QNAME})\1(\s*:\s*)(["\'])(.*?)\4')
+# A value inside a payer namespace's dict: a quoted string (either quote), or a bare token or number.
+PAYLOAD_VALUE = re.compile(r'(:)(\s*)(?:("[^"]*")|(\'[^\']*\')|([^,}\]\s]+))')
 QUERY_PAIR = re.compile(r'(?<=[?&;])([^=&\s"\']+)=([^&\s"\']+)')
-QUOTED_PAIR = re.compile(r'(["\'])([^"\':=\s]{1,64})\1(\s*:\s*)(["\'])([^"\']*)\4')
 # A token that is a path segment: the public catalog image route names the item and then its own token.
 SECRET_PATH = re.compile(r'(?i)(/api/v1/public/inbox/catalog/images/\d+/)([^/\s"\']+)')
 PATH_MASK = r'\1***'
 
 
 def _segments(name):
-    """The segments of a parameter or field name, lowercased, split at its separators and at a camelCase boundary.
-
-    A percent-encoded bracket is decoded first, so `billing_data%5Bfirst_name%5D` names the same field as
-    `billing_data[first_name]` and a proxy that flattens the namespace with `.` or `-` still names it.
-    """
-    return [segment for segment in SEPARATOR.split(CAMEL.sub('_', unquote(name)).lower()) if segment]
+    """The segments of a parameter, field or namespace name: decoded, split at its separators and at a camelCase run."""
+    decoded = CAMEL.sub('_', unquote(name))
+    return [segment for segment in SEPARATOR.split(decoded.lower()) if segment]
 
 
 def _is_secret_name(name):
-    """Whether ``name`` carries a secret, whatever namespace its value lives in."""
+    """Whether ``name`` carries a secret, whatever namespace and separator its owner spells it with."""
     segments = _segments(name)
-    if any(
-        segment in SECRET_SEGMENTS or segment in RUN_TOGETHER_NAMES or segment.endswith(SECRET_ENDINGS)
-        for segment in segments
-    ):
-        return True
+    for segment in segments:
+        stem = TRAILING_DIGITS.sub('', segment)
+        if (
+            segment == 'key'
+            or stem.endswith(SECRET_SUFFIXES)
+            or stem in SECRET_WORDS
+            or segment.startswith(SECRET_COMPOUND_STARTS)
+        ):
+            return True
+    return any(tuple(segments[start:start + len(run)]) == run for run in SECRET_SEGMENT_RUNS for start in range(len(segments)))
+
+
+def _is_payer_namespace(name):
+    """Whether ``name`` is the namespace a gateway puts the payer's fields in."""
+    segments = _segments(name)
     return any(
-        tuple(segments[start:start + len(run)]) == run
-        for run in SECRET_SEGMENT_RUNS
+        tuple(segments[start:start + 2]) in (('billing', 'data'), ('source', 'data'))
         for start in range(len(segments))
     )
 
@@ -85,37 +91,56 @@ def _mask_quoted_pair(match):
     return f'{opening}{name}{opening}{separator}{quote}***{quote}'
 
 
-def _dict_end(text, start):
-    """The index of the ``}`` closing the dict that opens before ``start``, or ``len(text)`` when the line is cut off."""
-    index, depth = start, 1
+def _block_end(text, start):
+    """The index of the ``}`` or ``]`` closing the dict or list that opens at ``start``, or ``len(text)`` when cut off."""
+    opener = text[start]
+    closer = '}' if opener == '{' else ']'
+    index, depth = start + 1, 1
     while index < len(text):
         char = text[index]
         if char in '"\'':
             closing = text.find(char, index + 1)
             index = len(text) if closing < 0 else closing + 1
             continue
-        depth += {'{': 1, '}': -1}.get(char, 0)
-        if not depth:
-            return index
+        if char == opener:
+            depth += 1
+        elif char == closer:
+            depth -= 1
+            if not depth:
+                return index
         index += 1
     return len(text)
 
 
+def _mask_payload_value(match):
+    colon, space = match.group(1, 2)
+    quoted = match.group(3) or match.group(4)
+    if quoted:
+        return f'{colon}{space}{quoted[0]}***{quoted[0]}'
+    return f'{colon}{space}***'
+
+
 def _mask_payer_payloads(text):
-    """Mask every quoted value inside each dict a payer namespace carries: the gateway chooses the names in it."""
+    """Mask every value the dict or list of a payer namespace carries: the gateway chooses the field names in it."""
     parts, position = [], 0
-    for match in PAYER_PAYLOAD.finditer(text):
-        if match.start() < position:
+    for match in PAYER_NAMESPACE_VALUE.finditer(text):
+        if match.start() < position or not _is_payer_namespace(match.group(2)):
             continue
-        end = _dict_end(text, match.end())
-        parts.append(text[position:match.end()])
-        parts.append(QUOTED_VALUE.sub(r'\1\2\3***\3', text[match.end():end]))
-        position = end
+        start = match.end() - 1
+        end = _block_end(text, start)
+        parts.append(text[position:start + 1])
+        parts.append(PAYLOAD_VALUE.sub(_mask_payload_value, text[start + 1:end]))
+        parts.append(text[end:end + 1] if end < len(text) else '')
+        position = min(end + 1, len(text))
     parts.append(text[position:])
     return ''.join(parts)
 
 
 def mask_access_tokens(text):
-    """``text`` with every secret query value, quoted pair value and path token replaced by ``***``, route readable."""
-    masked = QUOTED_PAIR.sub(_mask_quoted_pair, QUERY_PAIR.sub(_mask_query_pair, text))
-    return SECRET_PATH.sub(PATH_MASK, _mask_payer_payloads(masked))
+    """``text`` masked: every secret query value, quoted pair value, path token and payer-namespace payload value.
+
+    The route, the parameter and field names stay readable, and each masked value is ``***``.
+    """
+    masked = QUERY_PAIR.sub(_mask_query_pair, text)
+    masked = QUOTED_PAIR.sub(_mask_quoted_pair, _mask_payer_payloads(masked))
+    return SECRET_PATH.sub(PATH_MASK, masked)

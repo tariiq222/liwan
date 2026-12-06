@@ -134,10 +134,11 @@ class TestAccessTokenLogMask(TransactionCase):
                 self.assertNotIn(value, masked)
 
     def test_a_name_without_a_separator_is_still_masked(self):
-        """A camelCase name and a word the name runs together are split into segments before the match."""
+        """A technical suffix matches with any prefix, any casing and a trailing digit run, so main's coverage holds."""
         for name in (
             'accessToken', 'apiKey', 'apikey', 'verifyToken', 'mytoken', 'cardPan',
-            'accesstoken', 'verifytoken', 'cardpan',
+            'accesstoken', 'verifytoken', 'cardpan', 'clientsecret', 'webhookhmac', 'userpassword',
+            'otpsecret', 'xsignature', 'token2', 'apikeyv2',
         ):
             with self.subTest(name=name):
                 masked = mask_access_tokens(f'GET /r?{name}=SECRETVALUE HTTP/1.1')
@@ -145,10 +146,17 @@ class TestAccessTokenLogMask(TransactionCase):
                 self.assertNotIn('SECRETVALUE', masked)
 
     def test_a_payer_namespace_dict_loses_every_value(self):
-        """Inside the dict a payer namespace carries, every value is payer data whatever the gateway named it."""
+        """A payer namespace loses every value it carries: dict or list, quoted, a bare number, an apostrophe.
+
+        The field names inside it are the gateway's to choose, so no name rule can cover them.
+        """
         for text, name, value in (
             ("{'billing_data': {'street': '7712 King Fahd Road'}}", 'street', '7712 King Fahd Road'),
             ("{'source_data': {'type': 'card'}}", 'type', 'card'),
+            ("{'billing%5Fdata': {'street': '7712 King Fahd Road'}}", 'street', '7712 King Fahd Road'),
+            ("{'billing_data': {'last_name': \"O'Brien\"}}", 'last_name', "O'Brien"),
+            ("{'billing_data': {'pan': 5123456789012345}}", 'pan', '5123456789012345'),
+            ("{'billing_data': [{'street': 'A B'}]}", 'street', 'A B'),
         ):
             with self.subTest(text=text):
                 masked = mask_access_tokens(text)

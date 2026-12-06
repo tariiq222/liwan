@@ -274,12 +274,15 @@ the stock logger and the relay logger only; no other logger and no log file was 
 Limits of the mask. It reads three shapes: a query pair (`?name=value`, after `?`, `&` or `;`), a
 path token (`/api/v1/public/inbox/catalog/images/<id>/<token>`), and a quoted pair (`'name': 'value'`
 or `"name": "value"`; the stock payload dumps are dropped by the filter above, so this shape covers
-exception text and other repr-shaped lines). A name is judged by its own segments, split on `.`, `_`,
-`-`, a bracket (plain or percent-encoded) and a camelCase boundary, so `accessToken`, `apiKey`,
-`apikey`, `verifyToken`, `mytoken`, `cardPan`, `source_data[pan]`, `billing-data[pan]`,
-`order.billing_data.email` and `phone_number` lose their value in any namespace while `span`, `japan`,
-`microphone`, `emailbox`, `phonebook`, `monkey` and `key2` stay readable. A payer namespace
-(`billing_data`, `source_data` and their `.`/`-` spellings) loses every value of the dict it carries,
-however the gateway named the field. What it does not catch: a free text sentence that merely names a
-field, a field name it does not know (`'iban': '…'`), and a value that is not written as one of those
-three shapes.
+exception text and other repr-shaped lines). A name is decoded, split on `.`, `_`, `-`, a bracket and
+a camelCase boundary, and matched on its segments: `token`, `signature`, `hmac`, `secret`, `password`,
+`cvv` and `expiry` match at the end of a segment with any prefix and a trailing digit run
+(`clientsecret`, `webhookhmac`, `otpsecret`, `xsignature`, `mytoken`, `token2`), while `pan`, `email`,
+`phone` and `key` are English words and need a segment of their own, so `span`, `japan`, `microphone`,
+`panorama`, `emailbox`, `phonebook`, `monkey` and `key2` stay readable; `apikey` and `cardpan` are
+compounds the mask knows by name. `source_data[pan]`, `billing-data[pan]`, `order.billing_data.email`
+and `phone_number` lose their value in any namespace. A payer namespace (`billing_data`, `source_data`
+and their `.`/`-` spellings, percent-encoded too) loses every value of the dict or the list it
+carries: a quoted value in either quote, an apostrophe inside a double-quoted one, or a bare number.
+What it does not catch: a free text sentence that merely names a field, a field name it does not know
+(`'iban': '…'`), and a value that is not written as one of those three shapes.
