@@ -1,6 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import re
+
 from odoo import Command, http
-from odoo.exceptions import MissingError, UserError, ValidationError
+from odoo.exceptions import MissingError, UserError
+from odoo.fields import Domain
 from odoo.http import request
 
 from .common import filter_domain, list_page, require_capability
@@ -33,6 +36,8 @@ LEFTOVER_EXCLUDED_TYPES = ('asset_receivable', 'liability_payable', 'asset_cash'
 STATEMENT_JOURNAL_TYPES = ('bank', 'cash')
 # The proposals are ranked in Python (exact amount first), so at most this many open items are examined.
 MAX_PROPOSAL_CANDIDATES = 1000
+AUTO_MATCH_PAGE_SIZE = 256
+ENTRY_TOKEN = re.compile(r'\w+(?:[./-]+\w+)*')
 
 
 def _find_statement(statement_id):
@@ -121,23 +126,51 @@ def _reconcile_line(line, items, account=None, label=None):
     line.reconcile_bank_line()
 
 
-def _certain_matches(line):
-    """The open items that settle ``line`` to the cent and are tied to it by the partner or by the entry number in the reference.
-
-    Matching is only certain when exactly one such item exists; the caller leaves every other line to a person.
-    """
-    domain = _open_items_domain(line)
-    candidates = request.env['account.move.line'].search(domain, limit=MAX_PROPOSAL_CANDIDATES)
+def _certain_matches(line, *, item_id=None):
+    """Find all exact matches, or recheck one previously proven item after locking it."""
+    items = line.env['account.move.line']
     currency = line.company_id.currency_id
-    reference = (line.payment_ref or '').lower()
-    partners = (line.partner_id | line.partner_id.commercial_partner_id) if line.partner_id else request.env['res.partner']
-    exact = candidates.filtered(
-        lambda item: line.currency_id == currency and currency.is_zero(abs(item.amount_residual) - abs(line.amount)),
+    if line.currency_id != currency or line.foreign_currency_id:
+        return items.browse()
+
+    amount = currency.round(line.amount)
+    rounding = currency.rounding
+    partners = set((line.partner_id | line.partner_id.commercial_partner_id).ids)
+    entry_tokens = set(ENTRY_TOKEN.findall(line.payment_ref or ''))
+    identity = Domain('partner_id', 'in', partners) | Domain.OR(
+        Domain('move_name', '=ilike', token.replace('_', r'\_')) for token in entry_tokens
     )
-    return exact.filtered(
-        lambda item: (item.partner_id and item.partner_id in partners)
-        or (item.move_id.name and item.move_id.name != '/' and item.move_id.name.lower() in reference),
-    )
+    tokens = {token.lower() for token in entry_tokens}
+    # Give the ORM a conservative signed range and reference filter. The exact checks below
+    # reject adjacent currency units and unaccented SQL matches that are not the same token.
+    domain = Domain([
+        *_open_items_domain(line), ('reconciled', '=', False),
+        ('amount_residual', '>=', amount - rounding), ('amount_residual', '<=', amount + rounding),
+    ]) & identity
+    if item_id is not None:
+        domain &= Domain('id', '=', item_id)
+
+    matches = []
+    last_id = 0
+    while True:
+        page = items.search_fetch(
+            domain & Domain('id', '>', last_id), ['amount_residual', 'partner_id', 'move_name'],
+            order='id', limit=AUTO_MATCH_PAGE_SIZE,
+        )
+        matches.extend(
+            item.id for item in page
+            if currency.compare_amounts(item.amount_residual, amount) == 0
+            and (item.partner_id.id in partners or (item.move_name or '').lower() in tokens)
+        )
+        if len(page) < AUTO_MATCH_PAGE_SIZE:
+            break
+        last_id = page[-1].id
+
+    candidates = items.browse(matches)
+    # Foreign items still count toward ambiguity, but cannot be auto-reconciled on their own.
+    if len(candidates) == 1 and candidates.currency_id != currency:
+        return items.browse()
+    return candidates
 
 
 class FinanceBankController(http.Controller):
@@ -292,18 +325,32 @@ class FinanceBankController(http.Controller):
         statement = _find_statement(statement_id)
         matched, review = [], []
         for line in statement.line_ids.filtered(lambda item: not item.is_reconciled):
-            candidates = _certain_matches(line)
-            if len(candidates) != 1:
-                review.append({'line_id': line.id, 'reason': 'ambiguous' if candidates else 'no_match', 'candidates': candidates.ids})
+            if line.company_id != statement.company_id:
                 continue
-            if apply:
+            candidates = _certain_matches(line)
+            if apply and len(candidates) == 1:
                 try:
                     with request.env.cr.savepoint():
-                        _reconcile_line(line, candidates)
-                except (ApiError, UserError, ValidationError) as error:
+                        # A busy row is a refusal, not evidence that a candidate disappeared. If a writer
+                        # already committed, Odoo retries a stale snapshot on serialization failure.
+                        line.lock_for_update()
+                        line.invalidate_recordset()
+                        if line.is_reconciled:
+                            continue
+                        if line.statement_id != statement or line.company_id != statement.company_id:
+                            raise MissingError(request.env._('The statement line is no longer available.'))
+                        candidates.lock_for_update()
+                        candidates.invalidate_recordset()
+                        candidates = _certain_matches(line, item_id=candidates.id)
+                        if candidates:
+                            _reconcile_line(line, candidates)
+                except (ApiError, UserError) as error:
                     review.append({'line_id': line.id, 'reason': 'failed', 'candidates': candidates.ids, 'message': str(error)})
                     continue
-            matched.append({'line_id': line.id, 'move_line_id': candidates.id, 'entry': candidates.move_id.name})
+            if len(candidates) == 1:
+                matched.append({'line_id': line.id, 'move_line_id': candidates.id, 'entry': candidates.move_id.name})
+            else:
+                review.append({'line_id': line.id, 'reason': 'ambiguous' if candidates else 'no_match', 'candidates': candidates.ids})
         if apply and matched:
             request.env['liwan.finance.audit.event']._liwan_log('bank_statement_auto_reconciled', statement, outcome=f'{len(matched)} lines')
         return {'applied': apply, 'matched': matched, 'review': review}

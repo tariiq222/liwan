@@ -1,9 +1,17 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import Command
-from odoo.tests import tagged
+from functools import partial
+from inspect import unwrap
+from unittest.mock import patch
+from uuid import uuid4
+
+from odoo import SUPERUSER_ID, Command, api
+from odoo.models import Model
+from odoo.service import model as service_model
+from odoo.tests import TransactionCase, tagged
 
 from .oca_common import BANK, BANK_LINES, LiwanFinanceOcaCase
 from .write_common import PASSWORD
+from odoo.addons.liwan_finance.controllers import finance_bank
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -319,6 +327,149 @@ class TestFinanceBank(LiwanFinanceOcaCase):
         plan = self.auto(body['id'])
         self.assertEqual([item['line_id'] for item in plan['matched']], [next(iter(lines.values()))])
 
+    def test_candidates_across_search_pages_are_ambiguous_until_one_is_settled(self):
+        second = self.env['account.move'].with_company(self.company).create({
+            'move_type': 'out_invoice', 'partner_id': self.partner.id,
+            'invoice_date': '2026-10-18', 'invoice_date_due': '2026-11-01',
+            'invoice_line_ids': [Command.create({
+                'name': 'Second receipt', 'quantity': 1, 'price_unit': 750, 'tax_ids': [Command.clear()],
+            })],
+        })
+        second.action_post()
+        body, lines = self.statement(lines=[{
+            'date': '2026-10-28', 'payment_ref': 'Receipt', 'partner_id': self.partner.id, 'amount': 750,
+        }], balance_end_real=750)
+        line_id = lines['Receipt']
+        items = self.receivable(self.invoice) | self.receivable(second)
+        self.assertEqual(len(items), 2)
+        before = self.api('GET', f'{BANK}/{body["id"]}').json()
+        audit = self.env['liwan.finance.audit.event'].search_count([
+            ('action', '=', 'bank_statement_auto_reconciled'), ('res_id', '=', body['id']),
+        ])
+        with patch.object(finance_bank, 'AUTO_MATCH_PAGE_SIZE', 1):
+            for apply in (False, True):
+                plan = self.auto(body['id'], apply=apply)
+                self.assertEqual(set(plan), {'applied', 'matched', 'review'})
+                self.assertEqual(plan['applied'], apply)
+                self.assertEqual(plan['matched'], [])
+                self.assertEqual([(row['line_id'], row['reason']) for row in plan['review']], [(line_id, 'ambiguous')])
+                self.assertEqual(set(plan['review'][0]['candidates']), set(items.ids))
+                items.invalidate_recordset()
+                self.assertEqual(sorted(items.mapped('amount_residual')), [750, 750])
+                self.assertEqual(self.api('GET', f'{BANK}/{body["id"]}').json(), before)
+                self.assertEqual(self.env['liwan.finance.audit.event'].search_count([
+                    ('action', '=', 'bank_statement_auto_reconciled'), ('res_id', '=', body['id']),
+                ]), audit)
+
+            _other, other_lines = self.statement(lines=[{
+                'date': '2026-10-29', 'payment_ref': 'Manual receipt', 'partner_id': self.partner.id, 'amount': 750,
+            }], balance_end_real=750)
+            settled = self.receivable(second)
+            self.assertEqual(len(settled), 1)
+            result = self.reconcile(other_lines['Manual receipt'], move_line_ids=settled.ids)
+            self.assertEqual(result.status_code, 200, result.text)
+            plan = self.auto(body['id'], apply=True)
+            self.assertEqual([(row['line_id'], row['move_line_id']) for row in plan['matched']], [
+                (line_id, (items - settled).id),
+            ])
+            self.assertEqual(plan['review'], [])
+
+    def test_auto_match_requires_a_full_case_insensitive_entry_token(self):
+        entry = self.invoice.name
+        body, lines = self.statement(lines=[
+            {'date': '2026-10-28', 'payment_ref': f'Payment {entry}0', 'amount': 750},
+            {'date': '2026-10-29', 'payment_ref': f'Payment {entry.lower()}', 'amount': 750},
+        ], balance_end_real=1500)
+        plan = self.auto(body['id'])
+        self.assertEqual([(row['line_id'], row['reason']) for row in plan['review']], [
+            (lines[f'Payment {entry}0'], 'no_match'),
+        ])
+        self.assertEqual([(row['line_id'], row['move_line_id']) for row in plan['matched']], [
+            (lines[f'Payment {entry.lower()}'], self.receivable(self.invoice).id),
+        ])
+        self.invoice.invalidate_recordset()
+        self.assertEqual(self.invoice.amount_residual, 750)
+        self.assertFalse(any(row['is_reconciled'] for row in self.api('GET', f'{BANK}/{body["id"]}').json()['lines']))
+
+    def test_auto_match_without_candidates_reports_no_match(self):
+        body, lines = self.statement(lines=[{
+            'date': '2026-10-28', 'payment_ref': 'No candidate', 'amount': 123.45,
+        }], balance_end_real=123.45)
+        plan = self.auto(body['id'], apply=True)
+        self.assertEqual(plan['matched'], [])
+        self.assertEqual([(row['line_id'], row['reason']) for row in plan['review']], [
+            (lines['No candidate'], 'no_match'),
+        ])
+
+    def test_auto_match_excludes_other_company_and_wrong_sign(self):
+        body, lines = self.statement(lines=[
+            {'date': '2026-10-28', 'payment_ref': 'Foreign amount', 'partner_id': self.partner.id, 'amount': 1150},
+            {'date': '2026-10-29', 'payment_ref': 'Wrong sign', 'partner_id': self.vendor.id, 'amount': 460},
+        ], balance_end_real=1610)
+        plan = self.auto(body['id'], apply=True)
+        self.assertEqual(plan['matched'], [])
+        self.assertEqual({row['line_id']: row['reason'] for row in plan['review']}, {
+            lines['Foreign amount']: 'no_match', lines['Wrong sign']: 'no_match',
+        })
+        self.other_invoice.invalidate_recordset()
+        self.bill.invalidate_recordset()
+        self.assertEqual((self.other_invoice.amount_residual, self.bill.amount_residual), (1150, 460))
+
+    def test_auto_match_one_remaining_candidate_after_manual_reconciliation(self):
+        second = self.env['account.move'].with_company(self.company).create({
+            'move_type': 'out_invoice', 'partner_id': self.partner.id,
+            'invoice_date': '2026-10-18', 'invoice_date_due': '2026-11-01',
+            'invoice_line_ids': [Command.create({
+                'name': 'Second receipt', 'quantity': 1, 'price_unit': 750, 'tax_ids': [Command.clear()],
+            })],
+        })
+        second.action_post()
+        body, lines = self.statement(lines=[{
+            'date': '2026-10-28', 'payment_ref': 'Receipt', 'partner_id': self.partner.id, 'amount': 750,
+        }], balance_end_real=750)
+        _other, manual = self.statement(lines=[{
+            'date': '2026-10-29', 'payment_ref': 'Manual receipt', 'partner_id': self.partner.id, 'amount': 750,
+        }], balance_end_real=750)
+        result = self.reconcile(manual['Manual receipt'], move_line_ids=self.receivable(second).ids)
+        self.assertEqual(result.status_code, 200, result.text)
+        plan = self.auto(body['id'], apply=True)
+        self.assertEqual([(row['line_id'], row['move_line_id']) for row in plan['matched']], [
+            (lines['Receipt'], self.receivable(self.invoice).id),
+        ])
+        self.assertEqual(plan['review'], [])
+
+    def test_auto_match_requires_the_same_amount_at_one_cent_boundary(self):
+        partner = self.env['res.partner'].create({'name': 'Cent boundary', 'liwan_party': True})
+
+        def invoice(amount):
+            move = self.env['account.move'].with_company(self.company).create({
+                'move_type': 'out_invoice', 'partner_id': partner.id,
+                'invoice_date': '2026-10-18', 'invoice_date_due': '2026-11-01',
+                'invoice_line_ids': [Command.create({
+                    'name': 'Cent boundary', 'quantity': 1, 'price_unit': amount, 'tax_ids': [Command.clear()],
+                })],
+            })
+            move.action_post()
+            return move
+
+        different = invoice(750.01)
+        body, lines = self.statement(lines=[{
+            'date': '2026-10-28', 'payment_ref': 'Cent receipt', 'partner_id': partner.id, 'amount': 750,
+        }], balance_end_real=750)
+        line_id = lines['Cent receipt']
+        plan = self.auto(body['id'])
+        self.assertEqual(plan['matched'], [])
+        self.assertEqual([(row['line_id'], row['reason']) for row in plan['review']], [(line_id, 'no_match')])
+        exact = invoice(750)
+        plan = self.auto(body['id'])
+        self.assertEqual([(row['line_id'], row['move_line_id']) for row in plan['matched']], [
+            (line_id, self.receivable(exact).id),
+        ])
+        self.assertEqual(plan['review'], [])
+        different.invalidate_recordset()
+        exact.invalidate_recordset()
+        self.assertEqual((different.amount_residual, exact.amount_residual), (750.01, 750))
+
     def test_auto_reconcile_refusals(self):
         body, _lines = self.statement()
         self.assertRefused(self.api('POST', f'{BANK}/{body["id"]}/auto-reconcile', json={'apply': 'yes'}), 422, 'invalid', 'apply')
@@ -327,3 +478,123 @@ class TestFinanceBank(LiwanFinanceOcaCase):
         self.user_with('bank_reader', ['finance.bank.read'])
         self.authenticate('bank_reader', PASSWORD)
         self.assertRefused(self.api('POST', f'{BANK}/{body["id"]}/auto-reconcile', json={}), 403, 'forbidden')
+
+
+class BankRaceRequest:
+    def __init__(self, env):
+        self.env = env
+
+    def __bool__(self):
+        return False
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestFinanceBankRace(TransactionCase):
+    """Exercise the route's accounting logic with committed, independent transactions."""
+
+    def _fixture(self):
+        self.assertTrue(self.env.cr.dbname.startswith('liwan_scratch_'), 'race requires a scratch database')
+        tag = uuid4().hex[:8]
+        company_id = self.env.ref('base.main_company').id
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, {'allowed_company_ids': [company_id]})
+            company = env['res.company'].browse(company_id)
+            partner = env['res.partner'].create({'name': f'Bank race {tag}', 'company_id': company.id})
+            code_base = 900000 + int(tag[:6], 16) * 10
+            accounts = env['account.account'].create([
+                {'code': str(code_base + offset), 'name': f'Bank race {tag} {name}', 'account_type': kind,
+                 'reconcile': reconcile, 'company_ids': [Command.set(company.ids)]}
+                for offset, (name, kind, reconcile) in enumerate((
+                    ('receivable', 'asset_receivable', True),
+                    ('income', 'income', False),
+                    ('cash', 'asset_cash', False),
+                    ('suspense', 'asset_current', True),
+                ), start=1)
+            ])
+            receivable, income, cash, suspense = accounts
+            general = env['account.journal'].create({
+                'name': f'Bank race {tag}', 'code': 'G' + tag[:4], 'type': 'general', 'company_id': company.id,
+            })
+            bank = env['account.journal'].create({
+                'name': f'Bank race {tag}', 'code': 'B' + tag[:4], 'type': 'bank', 'company_id': company.id,
+                'default_account_id': cash.id, 'suspense_account_id': suspense.id,
+            })
+            move = env['account.move'].create({
+                'move_type': 'entry', 'date': '2026-10-18', 'journal_id': general.id,
+                'line_ids': [
+                    Command.create({'name': 'Race receivable', 'account_id': receivable.id,
+                                    'partner_id': partner.id, 'debit': 750}),
+                    Command.create({'name': 'Race income', 'account_id': income.id, 'credit': 750}),
+                ],
+            })
+            move.action_post()
+            item = move.line_ids.filtered(lambda line: line.account_id == receivable)
+            statement = env['account.bank.statement'].create({
+                'date': '2026-10-31', 'line_ids': [Command.create({
+                    'journal_id': bank.id, 'date': '2026-10-28', 'payment_ref': f'Race {tag}',
+                    'partner_id': partner.id, 'amount': 750,
+                })],
+            })
+            fixture = (company.id, partner.id, accounts.ids, general.id, bank.id, move.id, item.id, statement.id)
+            cursor.commit()
+        return fixture
+
+    def _cleanup(self, fixture):
+        company_id, partner_id, account_ids, general_id, bank_id, move_id, _item_id, statement_id = fixture
+        with self.registry.cursor() as cursor:
+            env = api.Environment(cursor, SUPERUSER_ID, {'allowed_company_ids': [company_id]})
+            statement = env['account.bank.statement'].browse(statement_id).exists()
+            statement_lines = statement.line_ids
+            moves = env['account.move'].browse(move_id).exists() | statement_lines.move_id
+            partials = env['account.partial.reconcile'].search([
+                '|', ('debit_move_id.move_id', 'in', moves.ids), ('credit_move_id.move_id', 'in', moves.ids),
+            ])
+            partials.unlink()
+            events = env['liwan.finance.audit.event'].search([
+                ('company_id', '=', company_id), '|', '|',
+                '&', ('res_model', '=', 'account.bank.statement'), ('res_id', '=', statement_id),
+                '&', ('res_model', '=', 'account.bank.statement.line'), ('res_id', 'in', statement_lines.ids),
+                '&', ('res_model', '=', 'account.move'), ('res_id', 'in', moves.ids),
+            ])
+            Model.unlink(events)
+            if statement:
+                statement.unlink()
+            moves.exists().with_context(force_delete=True).unlink()
+            env['account.journal'].browse([general_id, bank_id]).exists().unlink()
+            env['account.account'].browse(account_ids).exists().unlink()
+            env['res.partner'].browse(partner_id).exists().unlink()
+            cursor.commit()
+
+    def test_concurrent_applies_reconcile_an_item_once(self):
+        """The second review may be empty, no_match or ambiguous; this test does not assert it."""
+        fixture = self._fixture()
+        company_id, _partner_id, _accounts, _general, _bank, _move, item_id, statement_id = fixture
+        request_stub = BankRaceRequest(None)
+        route = unwrap(finance_bank.FinanceBankController.auto_reconcile)
+
+        def apply(env):
+            request_stub.env = env
+            return route(finance_bank.FinanceBankController(), statement_id, apply=True)
+
+        try:
+            with patch.object(finance_bank, 'request', request_stub), patch.object(finance_bank, 'require_capability'):
+                with self.registry.cursor() as loser:
+                    loser_env = api.Environment(loser, SUPERUSER_ID, {'allowed_company_ids': [company_id]})
+                    loser_line = loser_env['account.bank.statement'].browse(statement_id).line_ids
+                    self.assertFalse(loser_line.is_reconciled)
+                    self.assertEqual(loser_env['account.move.line'].browse(item_id).amount_residual, 750)
+                    with self.registry.cursor() as winner:
+                        winner_env = api.Environment(winner, SUPERUSER_ID, {'allowed_company_ids': [company_id]})
+                        first = apply(winner_env)
+                        winner.commit()
+                    self.assertEqual([row['move_line_id'] for row in first['matched']], [item_id])
+                    second = service_model.retrying(partial(apply, loser_env), env=loser_env)
+                    self.assertEqual(second['matched'], [])
+            with self.registry.cursor() as cursor:
+                env = api.Environment(cursor, SUPERUSER_ID, {'allowed_company_ids': [company_id]})
+                item = env['account.move.line'].browse(item_id)
+                self.assertEqual(item.amount_residual, 0)
+                self.assertTrue(item.reconciled)
+                self.assertEqual(len(item.matched_debit_ids | item.matched_credit_ids), 1)
+        finally:
+            self._cleanup(fixture)

@@ -374,10 +374,22 @@ refused by the wizard (422 `invalid`); a draft or already removed asset is 422 `
   reversed (`keep`). A line that is not reconciled is 422 `invalid_state`.
 - `PATCH /bank-statements/<id>` corrects the name and the opening and closing balances; `DELETE` removes a statement none
   of whose lines is reconciled (422 `has_reconciliations`, `details.line_ids`: undo them first). Both are audited.
-- `POST /bank-statements/<id>/auto-reconcile` `{apply?}` matches only the lines that have exactly one certain item: one open
-  item that clears the line to the cent and is tied to it by the same partner or by its entry number in the line reference.
-  Without `apply: true` nothing is written. Every other line is listed in `review` as `ambiguous`, `no_match` or `failed`;
-  nothing is guessed, and each line is matched in its own savepoint so one refusal does not stop the rest.
+- `POST /bank-statements/<id>/auto-reconcile` `{apply?}` answers `{applied, matched, review}` and matches only the lines
+  that have exactly one certain item: one open item that clears the line exactly, at the company currency's precision,
+  and is tied to it by the same partner or by its entry number in the line reference. Uniqueness is proven over every
+  row the search can see, never sampled: the search is narrowed in SQL to the posted, unreconciled items of the line's
+  company on reconcilable accounts, on the line's side of the money, within one rounding of its signed amount and tied
+  to the line, and is read in id order until it is exhausted, with no cap (the 1,000 limit belongs to the manual
+  proposals alone). The entry number must be a whole token of the reference, compared without case (`INV/0001` does not
+  match `INV/00010`). One proven item matches; two or more make the line `ambiguous`, and nothing is written for it: no
+  residual, statement or audit change. A line in a currency other than the company's, and an open item in a foreign
+  currency on its own, are never auto-matched (`no_match`); not covered by a test. Without `apply: true` nothing is
+  written. Every other line is listed in `review` as `ambiguous`, `no_match` or `failed`; nothing is guessed, and each
+  line is matched in its own savepoint so one refusal does not stop the rest. A statement line that a competing apply
+  reconciled meanwhile appears in neither `matched` nor `review`.
+- With `apply: true` the line is locked, then its item, and both are checked again before OCA reconciles them: a line
+  that someone reconciled meanwhile is left alone, an item that no longer qualifies makes the line `no_match`, and a row
+  another request holds is `failed`.
 - Not done: foreign-currency exchange differences in a reconciliation, partial matches proposed automatically, and OCA
   reconcile models and rules (the route above is the only automatic rule).
 
@@ -847,7 +859,7 @@ invoice line, and the recompute triggers (a board is not recomputed when the fis
 ### Bank (`finance.bank.*`)
 
 `POST /bank-statements {journal_id, date, lines[{date, payment_ref, amount, partner_id?}], name?, balance_start?,
-balance_end_real?}` creates a statement on a bank journal (at least one line, none with a zero amount).
+balance_end_real?}` creates a statement on a bank or cash journal (at least one line, none with a zero amount).
 `GET /bank-statement-lines/<id>/reconcile-proposals` lists the open journal items on reconcilable accounts that could
 clear the line (same direction of money, the line's partner when it has one), the exact-amount ones first (`exact`),
 at most 1000 examined. `POST /bank-statement-lines/<id>/reconcile {move_line_ids?, account_id?, label?}` matches the line
@@ -857,9 +869,9 @@ what the items leave over is booked on `account_id`, a company account that is n
 answer is 422 `not_balanced`; a reconciled line is 422 `invalid_state`.
 The reconcile and proposal routes call private methods of account_reconcile_oca (`_default_reconcile_data`,
 `_add_account_move_line`, `_recompute_suspense_line`): **a pin bump of `account_reconcile_oca` must re-run
-`test_finance_bank`.**
-Not covered: reconcile models and automatic rules, foreign-currency exchange
-differences and cash journals.
+`test_finance_bank`.** The auto-reconcile route also calls the core `Model.lock_for_update`, an `@api.private` method
+used here without override.
+Not covered: OCA reconcile models and rules, and foreign-currency exchange differences.
 
 ## Budgets (`finance.budgets.*`)
 
