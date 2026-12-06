@@ -33,6 +33,17 @@ ADMIN_LOGIN = 'finance_setup_admin'
 READER_LOGIN = 'finance_setup_reader'
 REPORTER_LOGIN = 'finance_setup_reporter'
 MANAGER_NO_ADMIN_LOGIN = 'finance_setup_manager'
+BRANCH_READER_LOGIN = 'finance_setup_branch_reader'
+DUAL_READER_LOGIN = 'finance_setup_dual_reader'
+BRANCH_MANAGER_LOGIN = 'finance_setup_branch_manager'
+# The setup identity of the parent company and of its branch, told apart in the read tests.
+SETUP_PARENT_VAT = '310000000000003'
+SETUP_PARENT_REGISTRY = '1010444444'
+SETUP_PARENT_LOCK_DATE = '2026-08-31'
+SETUP_PARENT_HARD_LOCK_DATE = '2026-05-31'
+SETUP_BRANCH_VAT = '320000000000003'
+SETUP_BRANCH_REGISTRY = '1010555555'
+SETUP_BRANCH_LOCK_DATE = '2026-09-30'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -631,3 +642,109 @@ class TestFinanceSetup(LiwanFinanceCase):
         ):
             with self.subTest(route=route):
                 self.assertEqual(self._api(method, route, {'fiscalyear_last_day': 30}).status_code, 403)
+
+    def _setup_branch(self):
+        """A branch below the fresh company that states a setup identity and a lock date of its own."""
+        branch = self.env['res.company'].create({'name': 'Finance Setup Branch', 'parent_id': self.fresh.id})
+        self.fresh.write({
+            'vat': SETUP_PARENT_VAT, 'company_registry': SETUP_PARENT_REGISTRY,
+            'fiscalyear_lock_date': SETUP_PARENT_LOCK_DATE,
+        })
+        branch.write({
+            'vat': SETUP_BRANCH_VAT, 'company_registry': SETUP_BRANCH_REGISTRY,
+            'fiscalyear_lock_date': SETUP_BRANCH_LOCK_DATE,
+        })
+        return branch
+
+    def _setup_grantee(self, login, branch, granted_companies, keys=('finance.setup.read',)):
+        """A member of the fresh company and its branch, granted the ``keys`` capabilities in ``granted_companies``."""
+        user = new_test_user(
+            self.env, login=login, password=PASSWORD, name=login, groups='liwan_core.group_employee',
+            company_id=self.fresh.id, company_ids=[Command.set((self.fresh | branch).ids)],
+        )
+        permissions = self.env['liwan.access.permission'].search([('key', 'in', list(keys))])
+        for company in granted_companies:
+            role = self.env['liwan.access.role'].with_company(company)._liwan_access_create({
+                'key': f'{login}_{company.id}', 'name_ar': login,
+                'permission_ids': [Command.set(permissions.ids)],
+            })
+            self.env['liwan.access.assignment']._liwan_access_create({
+                'user_id': user.id, 'role_id': role.id, 'company_id': company.id,
+            })
+        return user
+
+    def _switch_to(self, company):
+        """Move the signed-in session to ``company``, the branch the same reader may work in."""
+        result = self._api('POST', '/api/v1/me/company', {'company_id': company.id})
+        self.assertEqual(result.status_code, 200, result.text)
+
+    def _read_setup_for(self, company):
+        """The setup read of a session that works in ``company``, stating that company in the precondition headers."""
+        result = self._api('GET', '/api/v1/finance/setup', company=company)
+        self.assertEqual(result.status_code, 200, result.text)
+        return result.json()
+
+    def _setup_identity(self, body):
+        return (body['company']['name'], body['company']['vat'], body['company']['company_registry'],
+                body['fiscal']['fiscalyear_lock_date'])
+
+    def test_a_branch_only_reader_cannot_read_the_parent_setup(self):
+        # The grant lives in the branch; the session works in the parent, so the parent's setup is not authorized:
+        # the read is refused and its body carries none of the parent's identity or lock dates.
+        branch = self._setup_branch()
+        self._setup_grantee(BRANCH_READER_LOGIN, branch, [branch])
+        self.authenticate(BRANCH_READER_LOGIN, PASSWORD)
+
+        result = self._api('GET', '/api/v1/finance/setup')
+
+        self.assertEqual(result.status_code, 403, result.text)
+        self.assertEqual(result.json()['code'], 'forbidden')
+        for value in (SETUP_PARENT_VAT, SETUP_PARENT_REGISTRY, SETUP_PARENT_LOCK_DATE):
+            self.assertNotIn(value, result.text)
+
+    def test_the_same_reader_sees_the_branch_setup_after_switching(self):
+        branch = self._setup_branch()
+        self._setup_grantee(BRANCH_READER_LOGIN, branch, [branch])
+        self.authenticate(BRANCH_READER_LOGIN, PASSWORD)
+
+        self._switch_to(branch)
+
+        self.assertEqual(
+            self._setup_identity(self._read_setup_for(branch)),
+            (branch.name, SETUP_BRANCH_VAT, SETUP_BRANCH_REGISTRY, SETUP_BRANCH_LOCK_DATE),
+        )
+
+    def test_a_dual_grant_reader_sees_only_the_selected_company(self):
+        branch = self._setup_branch()
+        self._setup_grantee(DUAL_READER_LOGIN, branch, [self.fresh, branch])
+        self.authenticate(DUAL_READER_LOGIN, PASSWORD)
+
+        self.assertEqual(
+            self._setup_identity(self._read_setup_for(self.fresh)),
+            (self.fresh.name, SETUP_PARENT_VAT, SETUP_PARENT_REGISTRY, SETUP_PARENT_LOCK_DATE),
+        )
+        self._switch_to(branch)
+        self.assertEqual(
+            self._setup_identity(self._read_setup_for(branch)),
+            (branch.name, SETUP_BRANCH_VAT, SETUP_BRANCH_REGISTRY, SETUP_BRANCH_LOCK_DATE),
+        )
+
+    def test_a_branch_only_manager_cannot_probe_the_parent_hard_lock(self):
+        # The manage grant lives in the branch while the session works in the parent. Posting the parent's own
+        # hard lock date must be refused, and the body must carry none of the parent's setup: the branch grant
+        # neither lets the request read that setup nor reveals the date through a lock_date_loosening answer.
+        branch = self._setup_branch()
+        self.fresh.write({'hard_lock_date': SETUP_PARENT_HARD_LOCK_DATE})
+        self._setup_grantee(
+            BRANCH_MANAGER_LOGIN, branch, [branch], ('finance.setup.read', 'finance.setup.manage'),
+        )
+        self.authenticate(BRANCH_MANAGER_LOGIN, PASSWORD)
+
+        result = self._write('POST', 'fiscal/lock', {
+            'hard_lock_date': SETUP_PARENT_HARD_LOCK_DATE, 'confirm': True,
+        })
+
+        self.assertEqual(result.status_code, 403, result.text)
+        self.assertEqual(result.json()['code'], 'forbidden')
+        for value in (SETUP_PARENT_VAT, SETUP_PARENT_REGISTRY, SETUP_PARENT_LOCK_DATE, SETUP_PARENT_HARD_LOCK_DATE):
+            self.assertNotIn(value, result.text)
