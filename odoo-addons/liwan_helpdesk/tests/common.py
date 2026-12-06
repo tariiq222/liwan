@@ -40,7 +40,12 @@ class LiwanHelpdeskCase(LiwanApiCase):
             cls.env, login='helpdesk_outsider', password='helpdesk_outsider_pass_123',
             name='No support access', groups='liwan_core.group_employee',
         )
-        cls.other_company = cls.env['res.company'].create({'name': 'Other support company'})
+        company_values = {'name': 'Other support company'}
+        # The ZATCA mode field exists only where the ZATCA module is installed, which the standalone
+        # stage does not install; where it exists it is required and carries no database default.
+        if 'l10n_sa_api_mode' in cls.env['res.company']._fields:
+            company_values['l10n_sa_api_mode'] = 'sandbox'
+        cls.other_company = cls.env['res.company'].create(company_values)
         cls.other_team = cls._team(cls.other_company, 'Other support team')
         cls.other_agent = cls._member(
             'helpdesk_other_agent', 'liwan_helpdesk.role_helpdesk_agent', company=cls.other_company,
