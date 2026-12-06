@@ -124,18 +124,26 @@ is written. A source that cannot be found keeps the route's usual answer (404 fo
 savepoint. Unchanged: the key, its owner and digest, the status and body of a stored answer, the two-day retention, the `201`
 answers, 422 `idempotency_key_reused` and 409 `duplicate_request`.
 
-The other keyed routes of this addon declare no guard and behave as before. There the company fence on the claim row does this
-job, because the row is visible only in the companies of the request's capability scope (`rule_finance_idempotency_company_user`
-plus the fresh company fence of `liwan_core`). A caller whose grant survives only in a branch therefore does not see the
-parent's claim: the request is treated as a first delivery, and the company fence refuses the claim it tries to write (403
-`forbidden`). A caller with no grant left in any company is stopped by the capability gate itself.
+The other keyed routes of this addon declare no guard and behave as before. A matched replay on them returns the stored body
+without reading the record, so only the company scope is checked again. The claim row is visible only in the companies of the
+request's capability scope (`rule_finance_idempotency_company_user` plus the fresh company fence of `liwan_core`). When the
+caller's grant in the working company is gone and survives only in a branch, the outcome splits in two. If a claim for that
+key already exists in the working company, it is invisible: the request is treated as a first delivery, the new claim meets
+the store's unique `(company, key)` constraint, and the request is answered 409 `duplicate_request` with its generic message
+and none of the stored answer. If no claim exists (a true first delivery), the company fence refuses the write with 403
+`forbidden` and nothing is stored. A caller with no grant left in any company is stopped by the capability gate itself. The
+limit: a record deleted, hidden or unreadable inside the working company, while the caller still holds the grant there, still
+replays its stored answer on these routes.
 
 Tests (`tests/test_finance_idempotency.py`) cover the replay refused after the branch grant is revoked (payment, credit note,
 debit note), the claim left unchanged by the refusal, the original answer after the grant is restored, a payment or an invoice
-made invisible by a record rule, an authorized branch replay, a first payment refused without the grant (no payment, no claim)
-and the injected race. Not exercised by a test: a refusal that arrives after the write has created the record, because the
-test revokes the grant before the request; and the fence on the claim row, which was read from the code (no test replays an
-unguarded route with a grant that survives only in a branch).
+made invisible by a record rule, an authorized branch replay, a first payment refused without the grant (no payment, no claim),
+the injected race and the grant-loss case of an unguarded route
+(`test_unguarded_route_replay_after_grant_loss_gets_no_stored_answer`: 409 `duplicate_request`, no stored answer). Not
+exercised by a test: a refusal that arrives after the write has created the record, because the test revokes the grant before
+the request; the same lost grant on a first delivery with a new key, whose 403 comes from the company fence; and an unguarded
+route whose record becomes invisible while the caller still holds the grant in the working company. The last two were read
+from the code.
 
 ## Write semantics
 
