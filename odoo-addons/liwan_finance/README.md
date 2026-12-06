@@ -93,21 +93,23 @@ An action in neither list is not offered. The routes still enforce everything; t
 
 ## Repeated requests (`Idempotency-Key`)
 
-The routes that create a document or a payment (`POST /invoices`, `/payments`, `/payments/standalone`, `/payments/transfer`,
-`/entries`, `/bank-statements`, `/bank-statements/import`, `/invoices/<id>/credit-note` and `/invoices/<id>/debit-note`) accept an
-optional `Idempotency-Key` header (8 to 128 of letters, digits and `_ . : -`). A client that lost the answer sends the request
-again with the same key and gets the first answer back (on the three routes of the next paragraph, while it still holds access);
-nothing is created twice. The key is claimed in the route's own transaction, so a refused request leaves no key and can be sent
-again corrected. The same key with another route, user or body is 422 `idempotency_key_reused`; the loser of two requests with
+These routes of this addon accept an optional `Idempotency-Key` header (8 to 128 of letters, digits and `_ . : -`): those that
+create a document or a payment (`POST /invoices`, `/payments`, `/payments/standalone`, `/payments/transfer`, `/entries`,
+`/bank-statements`, `/bank-statements/import`, `/invoices/<id>/credit-note` and `/invoices/<id>/debit-note`) and
+`POST /invoices/<id>/zatca/retry`, which sends a posted invoice of the working company again. `POST /api/v1/sales/orders/<id>/invoices`
+consumes the same store from the `liwan_sales_finance` bridge (`liwan_sales_finance/controllers/order_invoices.py`) and is
+outside this README's scope. A client that lost the answer sends the request again with the same key and gets the first answer
+back (on the three routes of the next paragraph, while it still holds access); nothing is created twice. The key is claimed in
+the route's own transaction, so a refused request leaves no key and can be sent again corrected. The same key with another route, user or body is 422 `idempotency_key_reused`; the loser of two requests with
 one key racing each other is 409 `duplicate_request`. Keys are per company, kept two days (`liwan.finance.idempotency`, the
 caller's own rows only) and need no cron: the next request purges the old ones. Without the header nothing changes. The 409
 answer is covered by a test that injects the `IntegrityError` of the unique `(company, key)` constraint; a real race between two
 requests is not exercised (the test cases run in one transaction).
 
 **Live access check.** `POST /payments`, `POST /invoices/<id>/credit-note` and `POST /invoices/<id>/debit-note` can write in a
-branch company, and the route's capability gate is met by a grant in the working company without looking at the company that
-owns the records. These three routes therefore declare a read-only guard (the `guard` argument of `idempotent` in
-`controllers/idempotency.py`). It runs before the first answer is delivered, with or without a key, and again before a stored
+branch company, and a route's capability gate is met by a grant in the working company or in one of its descendant memberships,
+so the gate alone does not notice a grant lost in the company that owns the records. These three routes therefore declare a
+read-only guard (the `guard` argument of `idempotent` in `controllers/idempotency.py`). It runs before the first answer is delivered, with or without a key, and again before a stored
 answer is replayed. The caller must still hold the route's capability in the owning company of the created record and of every
 referred record, and must see each of them through the ordinary rules: for a payment, the payment, the `invoice_ids` of the
 request and the `invoices` of the stored answer; for a credit or debit note, the source invoice and the new note. The ids come
@@ -120,13 +122,20 @@ request whose source the caller can read without holding the grant in its compan
 is written. A source that cannot be found keeps the route's usual answer (404 for the invoice of a note, 422 `invalid` on
 `invoice_ids` for a payment). A refusal raised after the write has run undoes the record and the claim through the API
 savepoint. Unchanged: the key, its owner and digest, the status and body of a stored answer, the two-day retention, the `201`
-answers, 422 `idempotency_key_reused` and 409 `duplicate_request`. The other keyed routes declare no guard and behave as before.
+answers, 422 `idempotency_key_reused` and 409 `duplicate_request`.
+
+The other keyed routes of this addon declare no guard and behave as before. There the company fence on the claim row does this
+job, because the row is visible only in the companies of the request's capability scope (`rule_finance_idempotency_company_user`
+plus the fresh company fence of `liwan_core`). A caller whose grant survives only in a branch therefore does not see the
+parent's claim: the request is treated as a first delivery, and the company fence refuses the claim it tries to write (403
+`forbidden`). A caller with no grant left in any company is stopped by the capability gate itself.
 
 Tests (`tests/test_finance_idempotency.py`) cover the replay refused after the branch grant is revoked (payment, credit note,
 debit note), the claim left unchanged by the refusal, the original answer after the grant is restored, a payment or an invoice
 made invisible by a record rule, an authorized branch replay, a first payment refused without the grant (no payment, no claim)
 and the injected race. Not exercised by a test: a refusal that arrives after the write has created the record, because the
-test revokes the grant before the request.
+test revokes the grant before the request; and the fence on the claim row, which was read from the code (no test replays an
+unguarded route with a grant that survives only in a branch).
 
 ## Write semantics
 
