@@ -26,6 +26,7 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `POST /journals` (201), `PATCH /journals/<id>`, `POST /journals/<id>/archive`, `/unarchive` | `finance.journals.manage` |
 | `GET /setup` | `finance.setup.read` |
 | `PATCH /setup/fiscal` | `finance.setup.manage` |
+| `POST /setup/fiscal/lock` | `finance.setup.manage` |
 | `GET /reports/vat?date_from&date_to`, `GET /reports/vat-return?date_from&date_to`, `GET /reports/vat-return/items?code&column&date_from&date_to`, `GET /reports/withholding?date_from&date_to` | `finance.reports.read` |
 | `GET /entries` (`state`, `journal_id`, `date_from`, `date_to`, `q`), `GET /entries/<id>` | `finance.entries.read` |
 | `POST /entries` (201, a draft), `PATCH /entries/<id>`, `DELETE /entries/<id>` (204) | `finance.entries.manage` |
@@ -564,7 +565,12 @@ Odoo's translated names, in the language of the request user; nothing is hardcod
 
 ## Setup and VAT report routes
 
-- `GET /setup`: `finance.setup.read`. Chart, company tax identity (read-only here; written by the company profile, `PATCH /api/v1/admin/company`), fiscal settings, journal and tax counts,
+- `GET /setup`: `finance.setup.read`, held in the company the read returns. The route gate also admits a
+  grant held in a descendant branch, but the answer is one company's own identity and lock dates, so the
+  read rechecks the capability in the working company: a reader granted only in a branch answers 403
+  `forbidden` from a parent session and the body carries no field of the parent. Switched into the branch
+  (`POST /api/v1/me/company`), the same reader reads the branch setup (`tests/test_finance_setup.py`).
+  Chart, company tax identity (read-only here; written by the company profile, `PATCH /api/v1/admin/company`), fiscal settings, journal and tax counts,
   ZATCA readiness, `ready` and stable `blockers` codes (`vat_15_tax_missing`,
   `company_vat_missing`, `company_registry_missing`, `company_address_incomplete`, `zatca_not_onboarded`).
   The chart is not a setup step: provisioning makes the root company Saudi (`liwan_platform`) before
@@ -572,7 +578,19 @@ Odoo's translated names, in the language of the request user; nothing is hardcod
   into every new branch. This module's install hook rounds the taxes of the Saudi companies globally.
 - `PATCH /setup/fiscal` (`fiscalyear_last_day`, `fiscalyear_last_month`, the sale, purchase, tax and
   global lock dates; never the irreversible hard lock date): `finance.setup.manage` (needs
-  `finance.setup.read`); it returns the full setup status
+  `finance.setup.read`), held in the company it writes. The route gate also admits a grant held in a
+  descendant branch, but every setup write acts on one company's own fiscal settings, so the write
+  rechecks the capability in the working company: a manager granted only in a branch answers 403
+  `forbidden` from a parent session and nothing is written. Switched into the branch
+  (`POST /api/v1/me/company`), the same manager writes the branch setup
+  (`tests/test_finance_setup.py`); it returns the full setup status
+- `POST /setup/fiscal/lock` (`hard_lock_date`, `confirm: true`): `finance.setup.manage`, held in the
+  company it writes. The route gate also admits a grant held in a descendant branch, but the lock write
+  acts on one company's own lock date, so the write rechecks the capability in the working company: a
+  manager granted only in a branch answers 403 `forbidden` from a parent session and nothing is written.
+  Switched into the branch (`POST /api/v1/me/company`), the same manager hard locks the branch
+  (`tests/test_finance_setup.py`). The confirmed date only moves later; drafts or unreconciled bank
+  lines up to it refuse the lock (422)
 - `GET /reports/vat?date_from&date_to`: `finance.reports.read`. Per tax base and tax amount for sales
   and purchases of the posted entries of the current company, and `net_payable` (output minus input VAT)
 
@@ -584,10 +602,12 @@ one method, which checks `finance.setup.manage` itself before it elevates (a dir
 company only, restricted to a field whitelist (the fiscal year day/month and the four non-hard lock dates). Any
 other field, including `hard_lock_date`, raises `AccessError`.
 
-Through `PATCH /setup/fiscal` a lock date can only be tightened (set, or moved later); removing or
-moving one earlier is 422 `lock_date_loosening`, done by an accounting administrator in Odoo. Stock
-`RedirectWarning`s (for example unreconciled bank lines before a lock date) become 422 `invalid`
-without the action link.
+Through `POST /setup/fiscal/lock` a hard lock date earlier than the stored one is 422
+`lock_date_loosening`; the date only moves later and is never removed. `PATCH /setup/fiscal` never
+compares lock dates: a soft lock accepts `null` or any earlier date, so loosening one answers 200, and
+`hard_lock_date` sent there is refused as 422 `invalid` by the payload whitelist (the `AccessError`
+above appears only on a direct ORM write of a field outside the whitelist). Stock `RedirectWarning`s
+(for example unreconciled bank lines before a lock date) become 422 `invalid` without the action link.
 
 It re-checks that the record is the current company. Reads, validation and serializers stay in the
 caller's environment. A caller without `finance.setup.manage` gets 403 and nothing changes

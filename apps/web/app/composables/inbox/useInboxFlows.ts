@@ -1,5 +1,5 @@
 import type { MaybeRefOrGetter } from 'vue'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   InboxFlowListSchema,
   InboxFlowPreviewSchema,
@@ -64,6 +64,22 @@ export function useInboxFlow(id: MaybeRefOrGetter<number | null>) {
     enabled: computed(() => !!toValue(id)),
     retry: false,
     queryFn: () => $api(`/api/v1/inbox/flows/${toValue(id)}`, { schema: InboxFlowSchema }),
+  })
+}
+
+/** Several forms by id (reusing cached entries; empty input runs zero queries), indexed by flow id. */
+export function useInboxFlowsByIds(ids: MaybeRefOrGetter<readonly number[]>) {
+  const { $api } = useApi()
+  const uniqueIds = computed(() => [...new Set(toValue(ids).filter(id => id > 0))])
+  return useQueries({
+    queries: computed(() => uniqueIds.value.map(id => ({
+      queryKey: inboxFlowKeys.flow(id),
+      retry: false,
+      queryFn: () => $api(`/api/v1/inbox/flows/${id}`, { schema: InboxFlowSchema }),
+    }))),
+    combine: results => new Map<number, InboxFlow>(
+      results.flatMap(result => (result.data ? [[result.data.id, result.data] as const] : [])),
+    ),
   })
 }
 

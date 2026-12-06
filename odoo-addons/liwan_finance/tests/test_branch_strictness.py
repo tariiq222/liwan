@@ -77,6 +77,35 @@ class TestFinanceBranchStrictness(LiwanApiCase):
         self.authenticate('strict_root_manager', 'strict_root_manager_pw')
         self.assertEqual(self.api('PATCH', path, json={'enabled': False}).json(), {'scope': 'finance', 'enabled': False})
 
+    def branch_only_member(self, login, role):
+        """A member of both companies whose only grant is in the branch."""
+        user = new_test_user(
+            self.env, login=login, password=f'{login}_pw', groups='base.group_user',
+            company_id=self.parent.id, company_ids=[Command.set((self.parent | self.branch).ids)])
+        self.env['liwan.access.assignment'].create({
+            'user_id': user.id, 'company_id': self.branch.id, 'role_id': role.id})
+
+    def test_a_branch_only_manager_cannot_disable_the_parent_finance_scope(self):
+        self.branch_only_member('strict_finance_branch_only', self.role)
+        self.service._liwan_set_branch_strict('finance', True)
+        version = self.service._liwan_branch_policy_version()
+        self.assertEqual(self.scoped_companies(), [self.parent.id])
+        self.authenticate('strict_finance_branch_only', 'strict_finance_branch_only_pw')
+        response = self.api('PATCH', '/api/v1/finance/branch-strictness', json={'enabled': False})
+        self.assertEqual((response.status_code, response.json().get('code')), (403, 'forbidden'), response.text)
+        self.assertTrue(self.env['liwan.access.branch.strict'].search_count([
+            ('company_id', '=', self.parent.id), ('scope', '=', 'finance')]))
+        self.assertEqual(version, self.service._liwan_branch_policy_version())
+        self.assertEqual(self.scoped_companies(), [self.parent.id])
+
+    def test_a_branch_only_reader_cannot_read_the_parent_finance_scope(self):
+        self.branch_only_member('strict_finance_branch_reader', self.env.ref('liwan_finance.role_finance_auditor'))
+        self.service._liwan_set_branch_strict('finance', True)
+        self.authenticate('strict_finance_branch_reader', 'strict_finance_branch_reader_pw')
+        response = self.api('GET', '/api/v1/finance/branch-strictness')
+        self.assertEqual((response.status_code, response.json().get('code')), (403, 'forbidden'), response.text)
+        self.assertNotIn('enabled', response.json())
+
     def test_restricted_member_cannot_restore_inherited_finance_to_self(self):
         self.service._liwan_set_branch_strict('finance', True)
         self.assertEqual(self.parent.liwan_self_grant_policy, 'restricted')

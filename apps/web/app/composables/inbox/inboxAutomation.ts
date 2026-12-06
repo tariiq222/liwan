@@ -1,6 +1,6 @@
 import {
   InboxAutoContentSchema, InboxChannelAutomationSchema, InboxRuleWriteSchema, InboxWorkingHoursSchema,
-  type InboxAutoContent, type InboxChannelAutomation, type InboxChannelKind, type InboxPriority, type InboxRule, type InboxRuleMatchKind, type InboxRuleWrite, type InboxWorkingHours,
+  type InboxAutoContent, type InboxChannelAutomation, type InboxChannelKind, type InboxFlow, type InboxFlowField, type InboxPriority, type InboxRule, type InboxRuleMatchKind, type InboxRuleWrite, type InboxWorkingHours,
 } from '@liwan/contracts'
 import { buildCommerceContent, commerceToDraft, emptyCommerceDraft, type CommerceDraft } from './inboxCommerce'
 import { TIKTOK_INTERACTIVE_LIMITS, buildInteractive, emptyInteractiveDraft, interactiveToDraft, type InteractiveDraft } from './inboxInteractive'
@@ -122,6 +122,10 @@ export interface RuleDraft {
   optionId: string
   /** The form whose submission triggers the rule, for the `flow` match. */
   flowId: number | null
+  /** Optional form field key whose answer must match `flowAnswerValue`, for the `flow` match. */
+  flowFieldKey: string | null
+  /** Expected answer value (choice key, 'true'/'false', ISO date, or text) when `flowFieldKey` is set. */
+  flowAnswerValue: string
   hours: InboxRuleHours
   stop: boolean
   replyEnabled: boolean
@@ -134,30 +138,63 @@ export interface RuleDraft {
 }
 
 export const emptyRuleDraft = (): RuleDraft => ({
-  name: '', active: true, channelId: null, matchKind: 'contains', keywords: [], optionId: '', flowId: null, hours: 'any', stop: true,
+  name: '', active: true, channelId: null, matchKind: 'contains', keywords: [], optionId: '', flowId: null, flowFieldKey: null, flowAnswerValue: '', hours: 'any', stop: true,
   replyEnabled: true, reply: emptyAutoContentDraft(), departmentId: null, assigneeId: null, tagIds: [], priority: null, resolve: false,
 })
 
 export function ruleToDraft(rule: InboxRule): RuleDraft {
   return {
     name: rule.name, active: rule.active, channelId: rule.channel?.id ?? null, matchKind: rule.match_kind, keywords: [...rule.keywords],
-    optionId: rule.option_id ?? '', flowId: rule.flow?.id ?? null, hours: rule.hours, stop: rule.stop, replyEnabled: rule.reply !== null, reply: autoContentToDraft(rule.reply),
+    optionId: rule.option_id ?? '', flowId: rule.flow?.id ?? null, flowFieldKey: rule.flow_field_key, flowAnswerValue: rule.flow_answer_value ?? '',
+    hours: rule.hours, stop: rule.stop, replyEnabled: rule.reply !== null, reply: autoContentToDraft(rule.reply),
     departmentId: rule.department?.id ?? null, assigneeId: rule.assignee?.id ?? null, tagIds: rule.tags.map(tag => tag.id), priority: rule.priority, resolve: rule.resolve,
   }
 }
 
-/** The write body for a draft: keywords only for a text match, the option id only for an option match. */
+/** The write body for a draft: keywords only for a text match, the option id only for an option match, and a form (with optional field/answer pair) only for a flow match. */
 export function ruleWriteCandidate(draft: RuleDraft): Record<keyof InboxRuleWrite, unknown> {
   const text = TEXT_MATCH_KINDS.includes(draft.matchKind)
+  const isFlow = draft.matchKind === 'flow'
+  const flowFieldKey = isFlow && draft.flowFieldKey ? draft.flowFieldKey : null
+  const flowAnswerValue = flowFieldKey ? draft.flowAnswerValue.trim() || null : null
   return {
     name: draft.name.trim(), active: draft.active, channel_id: draft.channelId, match_kind: draft.matchKind,
     keywords: text ? draft.keywords.map(word => word.trim()).filter(Boolean) : [],
     option_id: draft.matchKind === 'option' ? draft.optionId.trim() || null : null,
-    flow_id: draft.matchKind === 'flow' ? draft.flowId : null,
+    flow_id: isFlow ? draft.flowId : null,
+    flow_field_key: flowFieldKey,
+    flow_answer_value: flowAnswerValue,
     hours: draft.hours, stop: draft.stop,
     reply: draft.replyEnabled ? buildAutoContent(draft.reply) : null,
     resolve: draft.resolve, department_id: draft.departmentId, assignee_id: draft.assigneeId, tag_ids: draft.tagIds, priority: draft.priority,
   }
+}
+
+export type InboxFlowInputField = Extract<InboxFlowField, { key: string }>
+
+/** All fields of a form that collect an answer (those carrying a `key`). */
+export function flowInputFields(flow: Pick<InboxFlow, 'screens'> | null | undefined): InboxFlowInputField[] {
+  if (!flow) return []
+  return flow.screens.flatMap(screen => screen.fields).filter((field): field is InboxFlowInputField => 'key' in field)
+}
+
+/** Human-readable field and answer labels for a form rule's optional answer condition, falling back to stored keys. */
+export function formatFlowRuleCondition(
+  rule: Pick<InboxRule, 'flow_field_key' | 'flow_answer_value'>,
+  flow: Pick<InboxFlow, 'screens'> | null | undefined,
+  t: (key: string) => string,
+): { fieldLabel: string; answerLabel: string } | null {
+  if (!rule.flow_field_key || !rule.flow_answer_value) return null
+  const field = flowInputFields(flow).find(item => item.key === rule.flow_field_key)
+  const fieldLabel = field?.label ?? rule.flow_field_key
+  let answerLabel = rule.flow_answer_value
+  if (field && 'options' in field) {
+    answerLabel = field.options.find(opt => opt.key === rule.flow_answer_value)?.title ?? rule.flow_answer_value
+  } else if (field?.kind === 'opt_in') {
+    if (rule.flow_answer_value === 'true') answerLabel = t('inbox.automation.rules.flowOptInYes')
+    else if (rule.flow_answer_value === 'false') answerLabel = t('inbox.automation.rules.flowOptInNo')
+  }
+  return { fieldLabel, answerLabel }
 }
 
 /** The write body, or null while the draft is incomplete; a reply that is switched on but cannot be built is never sent as "no reply". */

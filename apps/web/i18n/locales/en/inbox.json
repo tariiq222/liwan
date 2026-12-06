@@ -564,6 +564,14 @@
         "actionsNamed": "Actions for {name}",
         "members": "Members",
         "membersHint": "Staff who see this department's conversations and reply to them.",
+        "assignmentPolicy": "Conversation assignment policy",
+        "assignmentPolicyHint": "Sets how this department's conversations are assigned automatically, or follows the company policy.",
+        "assignmentOptions": {
+          "inherit": "Follow company policy",
+          "manual": "Manual",
+          "round_robin": "Round robin",
+          "least_open": "Least busy"
+        },
         "noMembers": "No members",
         "empty": "No departments yet.",
         "deleteTitle": "Delete the department \"{name}\"?",
@@ -976,7 +984,15 @@
         "flow": "Form",
         "flowHint": "The rule runs when the customer submits this form.",
         "flowRequired": "Choose a form.",
-        "flowNeedsChannel": "Choose a specific channel first to pick its form."
+        "flowNeedsChannel": "Choose a specific channel first to pick its form.",
+        "flowField": "Condition on a specific answer (optional)",
+        "flowFieldHint": "Leave on \"Any answer\" to run on any submission of this form, or choose a field to match a specific answer.",
+        "flowFieldAny": "Any answer (entire form)",
+        "flowAnswer": "Matching answer",
+        "flowAnswerRequired": "Choose or enter the matching answer.",
+        "flowAnswerPlaceholder": "Choose an answer",
+        "flowOptInYes": "Yes (agreed)",
+        "flowOptInNo": "No"
       },
       "flow": {
         "startTitle": "Customer message arrives",
@@ -987,6 +1003,8 @@
         "thenLabel": "Run actions",
         "interactiveReply": "Interactive",
         "commerceReply": "Products",
+        "flowName": "Form: {name}",
+        "flowFieldCondition": "Field: {field} = {value}",
         "matched": "Matched in test",
         "paused": "Paused",
         "stopMatch": "On match: stop here",
@@ -1028,7 +1046,10 @@
         "noRules": "No rule matches.",
         "highlightedHint": "Matching rules are highlighted in the flowchart above.",
         "flow": "A form the customer submitted (optional)",
-        "flowHint": "To try the rules that run when a form is submitted."
+        "flowHint": "To try the rules that run when a form is submitted.",
+        "flowAnswers": "Sample form answers (optional)",
+        "flowAnswersHint": "Fill in the fields you want to test answer-based rules against.",
+        "noAnswer": "No answer"
       },
       "tiktok": {
         "title": "TikTok limits",

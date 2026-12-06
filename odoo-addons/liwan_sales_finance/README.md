@@ -1,10 +1,12 @@
 # liwan_sales_finance
 
-Bridge (rank 5, `auto_install` on `liwan_sales` and `liwan_finance`): a draft customer invoice, or a down payment, made from
-a confirmed staff order, and the links between the order and its invoices. It defines no model (R3) and neither application
-names the other. It extends the Sales hooks (`_liwan_staff_extras`, `_liwan_actions`, the settings parsers and wire extras),
-one Finance hook (`account.move._liwan_detail_extras`) and calls stock's `sale.advance.payment.inv` and `sale.order`; it
-copies none of their methods (R9).
+Bridge (rank 5, `auto_install` on `liwan_sales` and `liwan_finance`): the route that makes a draft customer invoice, or a
+down payment, from a confirmed staff order, and the links between the order and its invoices. It defines no model (R3) and
+neither application names the other. It keeps the caller's authorization and the wire facts: the invoice, what may be billed
+and the order's invoicing figures come from the Sales billing plan (`liwan.sales.billing`), which a gateway settlement uses
+too. It extends the Sales hooks (`_liwan_staff_extras`, `_liwan_actions`, the settings parsers and wire extras), one Finance
+hook (`account.move._liwan_detail_extras`) and stock's `account.move.action_post`, and reads stock's `sale.order`; it copies
+none of their methods (R9).
 
 ## The route
 
@@ -13,7 +15,7 @@ body is one of:
 
 | Body | Makes |
 | --- | --- |
-| `{method: 'order'}` | An invoice of what is invoiceable, less the down payments already invoiced (stock's regular invoice with `deduct_down_payments`) |
+| `{method: 'order'}` | An invoice of the invoiceable quantity, less the down payments already invoiced (stock's regular invoice with `deduct_down_payments`). Stock's `invoice_status` decides, so a posted deposit that covers the whole sale still leaves this final invoice, at zero |
 | `{method: 'percent', percent}` | A down payment of 1 to 100 percent of the order total |
 | `{method: 'amount', amount}` | A down payment of that total, taxes included, above zero |
 
@@ -48,18 +50,20 @@ The policy is read on the server for the route and mirrored in `can_invoice` and
 | Not the caller's order while `invoice_actor` is `owner` | 403 `forbidden`, `details.reason` `not_the_salesperson` |
 | Another request holds the order right now | 409 `conflict` (retry; see Concurrency) |
 | Not confirmed (draft, sent, cancelled) | 422 `order_not_confirmed` |
-| Nothing left to invoice (all invoiced or drafted, or the whole order refused by stock because nothing is due) | 422 `nothing_to_invoice` |
+| Nothing left to invoice: `{method: 'order'}` while stock's `invoice_status` is not `to invoice` (every quantity invoiced, or nothing due under the delivery policy); a down payment while no amount is left (all invoiced or drafted) | 422 `nothing_to_invoice` |
 | A down payment while the setting refuses it | 422 `down_payment_refused` on `method` |
 | `percent` outside 1 to 100, `amount` not above zero, a body with another key or a figure that does not suit its method | 422 `invalid` on the field |
 | A down payment above what is left to invoice | 422 `invalid` on `percent` or `amount`, `details.max_amount` |
+| A final invoice that deducts a down payment the order no longer holds (its deposit invoice was cancelled) | 422 `invalid`; checked when the draft is made and again when it posts |
 | The company has no sales journal (a branch has none of its own until one is made) | 422 `no_journal` on `journal_id` |
 | Either application not included | 403 `feature_not_included` |
 
 ## Concurrency
 
 The route locks the order row (`lock_for_update(allow_referencing=True)`, the same `NO KEY UPDATE` lock Sales takes when a
-payment confirms an order: the invoice only adds lines that point at the row) right after the caller is allowed to act on it and reads the order
-again before it counts anything. Two requests for one order therefore never both find room: the second finds the row held and
+payment confirms an order: the invoice only adds lines that point at the row) right after the caller is allowed to act on it
+and reads the order again before it counts anything. The lock is the Sales billing plan's (`_liwan_lock`), so the gateway
+settlement takes the same one on the same order. Two requests for one order therefore never both find room: the second finds the row held and
 answers 409 `conflict` (the client may retry; with an `Idempotency-Key` a retry of the first request replays its answer), and
 a later one finds the first invoice among the figures (422 `nothing_to_invoice`, or the down payment room that is left).
 `tests/test_invoice_lock.py` pins that the lock is taken before the figures are read.
@@ -92,12 +96,18 @@ document's company and the visibility setting shows it to them); otherwise `null
 ## Payments and invoices
 
 Money reaches an order through two doors and `amount_paid` counts one: what payments settled on the posted invoices, less
-what posted credit notes gave back. The bridge reads only finance (no payments table, no `sudo()`), so it works without
-`liwan_sales` and cannot disagree with it.
+what posted credit notes gave back. The amounts come from the Sales billing plan, which counts the order's customer invoices
+and credit notes only (no payments table, no elevated read), so the order's two doors cannot disagree.
 
-- `sale.automatic_invoice` on (the LiwanOS default, set by `liwan_payments`): a gateway payment on a confirmed staff order
-  makes and posts its invoice at once through stock (a down payment while the order is partly paid, a final invoice when it
-  is paid in full), reconciled with the payment, so the order shows invoiced and paid together.
+- `sale.automatic_invoice` on (the LiwanOS default, set by `liwan_payments`): stock's settlement hook
+  (`payment.transaction._invoice_sale_orders`) sends a confirmed staff order to the Sales billing plan instead of billing it
+  again. The plan settles the posted receivables of the order first and links them, then makes at most the one invoice the
+  receipt still earns: stock's final invoice when the receipt pays the order whole and a quantity is left to invoice, else a
+  down payment of what the receivables did not cover, within the amount the order has left to invoice. A sale already
+  billed in full therefore gains no invoice when a late settlement arrives: the money settles the posted invoice,
+  `amount_paid` counts it and `amount_to_invoice` stays zero. Stock's payment post-processing posts the invoices the plan
+  links, as it posts stock's own, reconciled with the payment; a repeated notification bills nothing more and applies its
+  payment once.
 - Off: the transaction stays on the order and only the payment block of `liwan_sales` shows it. When staff make the
   invoice here, stock links the transaction to it, and when finance posts the invoice stock reconciles them: `amount_paid`
   counts the money from that moment. Until then `amount_paid` is 0 and the money is the order's `payment.amount_received`.
@@ -133,21 +143,24 @@ present in the settings only while the tenant has Finance; writing either withou
 | `invoice_down_payment` | `allow`, `refuse` | `allow` | Read each time an invoice is made. `refuse`: only `{method: 'order'}` is accepted (422 `down_payment_refused`), `can_down_payment` is false |
 | `invoice_actor` | `owner`, `any_biller` | `owner` | Read each time an invoice is made, on the server and in `can_invoice` and `can_down_payment`. `owner`: the order's salesperson or a holder of `sales.documents.assign`; `any_biller`: any caller who reads the order and holds both capabilities (see Who may do it) |
 
-## One `sudo()`
+## `sudo()`
 
-`liwan.sales.service._liwan_make_invoice` runs stock's wizard elevated with the order's company, as stock itself creates the
-invoice with `sudo()` so that a salesperson need not hold billing rights: the preparation reads `project.project` (stock
-`sale_project`, readable only by project groups) and a branch session cannot read the root company's taxes, so a down payment
-computed there would carry none. It runs after every check, touches one order and its invoice, never posts, and the invoice
-returns in the caller's environment (`tools/arch_documented_sudo.json`).
+The bridge elevates nothing: every read and write runs as the caller. The draft invoice is made by the Sales billing plan
+(`liwan.sales.billing._liwan_draft_invoice`), which runs stock's wizard elevated with the order's company, as stock itself
+creates the invoice with `sudo()` so that a salesperson need not hold billing rights: the preparation reads `project.project`
+(stock `sale_project`, readable only by project groups) and a branch session cannot read the root company's taxes, so a down
+payment computed there would carry none. That is Sales' documented case (`tools/arch_documented_sudo.json`); it runs after
+every check, touches one order and its invoice, never posts, and the invoice returns in the caller's environment.
 
 ## Stock entry points
 
 `sale.advance.payment.inv` (`_create_invoices`, `_check_amount_is_positive`, `advance_payment_method`, `amount`,
 `fixed_amount`, `deduct_down_payments`, `consolidated_billing`, `sale_order_ids`), `sale.order` (`_create_invoices`,
 `_prepare_invoice`, `_get_invoiceable_lines`, `invoice_ids`, `invoice_status`), `sale.order.line._prepare_invoice_line` and
-`account.move.line.is_downpayment` are pinned by `tests/test_stock_entry_points.py`, so a stock rename fails there.
-`_prepare_invoice` is extended (a public hook) to give the invoice its company's own sales journal.
+`account.move.line.is_downpayment` are pinned by `tests/test_stock_entry_points.py`, so a stock rename fails there; the
+wizard is now called by the Sales billing plan, not by the bridge. `_prepare_invoice` is extended (a public hook) to give
+the invoice its company's own sales journal, and `account.move.action_post` (a public hook) to refuse a final invoice whose
+deducted down payment the order no longer holds.
 
 ## Both modes
 

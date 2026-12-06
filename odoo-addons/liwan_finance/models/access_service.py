@@ -2,6 +2,7 @@
 from odoo import api, models
 
 from .res_company import ZATCA_ENVIRONMENT_PERMISSION
+from odoo.addons.liwan_core.models.access_branch import BranchStrictCapabilities
 
 FINANCE_PERMISSIONS = frozenset({
     'finance.invoices.read', 'finance.payments.read',
@@ -78,6 +79,12 @@ class LiwanFinanceAccessService(models.AbstractModel):
     @api.model
     def _liwan_branch_strict_definitions(self):
         return {**super()._liwan_branch_strict_definitions(), 'finance': ('finance.', ())}
+
+    @api.model
+    def _liwan_branch_strict_capabilities(self):
+        # Finance setup is its own key pair: reading the switch never needs the right to change it.
+        return {**super()._liwan_branch_strict_capabilities(),
+                'finance': BranchStrictCapabilities('finance.setup.read', 'finance.setup.manage')}
 
     @api.model
     def _liwan_model_company_ids(self, model_name, operation):

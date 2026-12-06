@@ -35,6 +35,7 @@ from odoo.addons.liwan_inbox.models.rule import (
     HOURS_CONDITIONS,
     MATCH_KINDS,
     PRIORITIES,
+    LiwanInboxRule,
 )
 
 CLOCK = re.compile(r'^([01]\d|2[0-3]):[0-5]\d$|^24:00$')
@@ -44,9 +45,13 @@ MAX_HOLIDAYS = 100
 MAX_KEYWORDS = 50
 MAX_KEYWORD = 128
 MAX_RULE_TAGS = 20
+MAX_FLOW_FIELD_KEY = 40
+MAX_FLOW_ANSWER_VALUE = 200
+MAX_FLOW_ANSWERS = 100
+MAX_FLOW_ANSWER_CHOICES = 200
 RULE_FIELDS = {
-    'channel_id', 'name', 'active', 'match_kind', 'keywords', 'option_id', 'flow_id', 'hours', 'stop', 'reply', 'resolve',
-    'department_id', 'assignee_id', 'tag_ids', 'priority',
+    'channel_id', 'name', 'active', 'match_kind', 'keywords', 'option_id', 'flow_id', 'flow_field_key',
+    'flow_answer_value', 'hours', 'stop', 'reply', 'resolve', 'department_id', 'assignee_id', 'tag_ids', 'priority',
 }
 TEXT_MATCH_KINDS = ('contains', 'exact', 'starts_with')
 
@@ -212,20 +217,26 @@ def automation_channel(value):
 def rule_state(rule):
     """The facts of a stored rule that the shape and action checks need (a new rule has none)."""
     if not rule:
-        return {'match_kind': None, 'keywords': [], 'option_id': None, 'flow_id': None, 'actions': set()}
+        return {
+            'match_kind': None, 'keywords': [], 'option_id': None, 'flow_id': None,
+            'flow_field_key': None, 'flow_answer_value': None, 'actions': set(),
+        }
     actions = {name for name, present in (
         ('reply', rule.reply_ids), ('department', rule.department_id), ('assignee', rule.assignee_id),
         ('tags', rule.tag_ids), ('priority', rule.priority), ('resolve', rule.resolve),
     ) if present}
     return {
         'match_kind': rule.match_kind, 'keywords': rule.keyword_ids.mapped('value'),
-        'option_id': rule.option_id or None, 'flow_id': rule.flow_id.id or None, 'actions': actions,
+        'option_id': rule.option_id or None, 'flow_id': rule.flow_id.id or None,
+        'flow_field_key': rule.flow_field_key or None, 'flow_answer_value': rule.flow_answer_value or None,
+        'actions': actions,
     }
 
 
 def check_rule_state(state):
     """A text match needs keywords only, an option match an option id only, a form match a form only, and a rule does something."""
     kind, keywords, option_id, flow_id = state['match_kind'], state['keywords'], state['option_id'], state['flow_id']
+    field_key, answer_value = state['flow_field_key'], state['flow_answer_value']
     if kind == 'option':
         valid = option_id is not None and not keywords and flow_id is None
     elif kind == 'flow':
@@ -236,6 +247,16 @@ def check_rule_state(state):
         valid = not keywords and option_id is None and flow_id is None
     if not valid:
         reject('keywords go with contains, exact and starts_with; an option id goes with option; a form goes with flow', 'match_kind')
+    if kind != 'flow':
+        if field_key is not None:
+            reject('flow_field_key is only allowed when match_kind is flow', 'flow_field_key')
+        if answer_value is not None:
+            reject('flow_answer_value is only allowed when match_kind is flow', 'flow_answer_value')
+    elif field_key is not None or answer_value is not None:
+        flow = request.env['liwan.inbox.flow'].browse(flow_id)
+        problem = LiwanInboxRule._liwan_flow_condition_problem(flow, field_key, answer_value)
+        if problem:
+            reject(problem[1], problem[0])
     if not state['actions']:
         reject('a rule needs at least one action')
 
@@ -304,6 +325,12 @@ def parse_rule(payload, rule=None):
     if state['flow_id']:
         company = rule.company_id if rule else channel.owner_company_id or request.env.company
         check_rule_flow(request.env['liwan.inbox.flow'].browse(state['flow_id']), channel_id, company)
+    if 'flow_field_key' in payload:
+        state['flow_field_key'] = parse_string(payload['flow_field_key'], 'flow_field_key', MAX_FLOW_FIELD_KEY, nullable=True)
+        values['flow_field_key'] = state['flow_field_key'] or False
+    if 'flow_answer_value' in payload:
+        state['flow_answer_value'] = parse_string(payload['flow_answer_value'], 'flow_answer_value', MAX_FLOW_ANSWER_VALUE, nullable=True)
+        values['flow_answer_value'] = state['flow_answer_value'] or False
     if 'priority' in payload:
         values['priority'] = parse_choice(payload['priority'], 'priority', PRIORITIES) if payload['priority'] is not None else False
         state['actions'].discard('priority')
@@ -323,14 +350,47 @@ def parse_rule(payload, rule=None):
     return parsed
 
 
+def _valid_flow_answer(answer):
+    if isinstance(answer, bool):
+        return True
+    if isinstance(answer, str):
+        return len(answer) <= MAX_BODY
+    return (
+        isinstance(answer, list)
+        and len(answer) <= MAX_FLOW_ANSWER_CHOICES
+        and all(isinstance(item, str) and 1 <= len(item) <= MAX_FLOW_ANSWER_VALUE for item in answer)
+    )
+
+
+def parse_flow_answers(value):
+    """Optional `{field_key: bool | str | list[str]}` for dry-run form rules; None when omitted or null."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or len(value) > MAX_FLOW_ANSWERS:
+        reject(f'flow_answers must be an object with at most {MAX_FLOW_ANSWERS} entries', 'flow_answers')
+    answers = {}
+    for key, answer in value.items():
+        if not isinstance(key, str) or not 1 <= len(key) <= MAX_FLOW_FIELD_KEY or key.strip() != key:
+            reject(f'flow_answers keys must be non-empty trimmed strings of at most {MAX_FLOW_FIELD_KEY} characters', 'flow_answers')
+        if not _valid_flow_answer(answer):
+            reject('flow_answers values must be a boolean, string, or list of choice strings', 'flow_answers')
+        answers[key] = answer
+    return answers
+
+
 def parse_test(payload):
-    """The dry-run body: a channel, the text and/or chosen option, and the moment (UTC, default now)."""
-    check_fields(payload, {'channel_id', 'text', 'option_id', 'flow_id', 'at'}, required=('channel_id', 'text', 'option_id', 'flow_id', 'at'))
+    """The dry-run body: a channel, the text and/or chosen option, form (and optional answers), and the moment (UTC, default now)."""
+    check_fields(
+        payload,
+        {'channel_id', 'text', 'option_id', 'flow_id', 'flow_answers', 'at'},
+        required=('channel_id', 'text', 'option_id', 'flow_id', 'at'),
+    )
     channel = automation_channel(payload['channel_id'])
     flow_id = find_one('liwan.inbox.flow', payload['flow_id'], 'flow_id').id if payload['flow_id'] is not None else None
     text = parse_string(payload['text'], 'text', MAX_BODY, minimum=0, nullable=True)
     option_id = parse_string(payload['option_id'], 'option_id', MAX_OPTION_ID, nullable=True)
+    flow_answers = parse_flow_answers(payload.get('flow_answers'))
     at = payload['at']
     if at is not None and not (isinstance(at, str) and UTC_DATETIME.match(at)):
         reject('at must be a UTC time as YYYY-MM-DDTHH:MM:SSZ', 'at')
-    return channel, text, option_id, flow_id, datetime.strptime(at, '%Y-%m-%dT%H:%M:%SZ') if at else None
+    return channel, text, option_id, flow_id, flow_answers, datetime.strptime(at, '%Y-%m-%dT%H:%M:%SZ') if at else None

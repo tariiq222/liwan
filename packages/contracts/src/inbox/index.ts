@@ -407,22 +407,25 @@ export const InboxTemplateWriteSchema = z.union([StandardTemplateWrite, Authenti
 
 // ---------------------------------------------------------------- settings
 
+export const InboxAssignmentPolicySchema = z.enum(['manual', 'round_robin', 'least_open'])
+
 export const InboxDepartmentSchema = z.object({
   id: Id,
   name: z.string(),
   members: z.array(InboxRefSchema),
+  // Department's own assignment policy, or null to follow the company's setting.
+  assignment_policy: InboxAssignmentPolicySchema.nullable(),
 }).strict()
 export const InboxDepartmentListSchema = list(InboxDepartmentSchema)
 export const InboxDepartmentWriteSchema = z.object({
   name: z.string().min(1).max(128),
   member_ids: z.array(Id),
+  assignment_policy: InboxAssignmentPolicySchema.nullable(),
 }).strict()
 
 export const InboxTagSchema = InboxRefSchema
 export const InboxTagListSchema = list(InboxTagSchema)
 export const InboxTagWriteSchema = z.object({ name: z.string().min(1).max(64) }).strict()
-
-export const InboxAssignmentPolicySchema = z.enum(['manual', 'round_robin', 'least_open'])
 
 export const InboxUnavailableReleaseSchema = z.enum(['keep', 'release'])
 
@@ -719,6 +722,9 @@ const RuleFields = {
   keywords: z.array(z.string().min(1).max(128)).max(50),
   // The interactive option id chosen by the customer, for match_kind option.
   option_id: z.string().min(1).max(200).nullable(),
+  // Optional answer match on a submitted form, for match_kind flow; both set or both null.
+  flow_field_key: z.string().trim().min(1).max(40).nullable(),
+  flow_answer_value: z.string().trim().min(1).max(200).nullable(),
   hours: InboxRuleHoursSchema,
   // Stop evaluating later rules when this one matches.
   stop: z.boolean(),
@@ -726,11 +732,22 @@ const RuleFields = {
   resolve: z.boolean(),
 }
 
-// Keywords go with the text kinds, an option id with option and a form with flow; `any` takes none of them.
-const ruleShape = (rule: { match_kind: string, keywords: string[], option_id: string | null, flow_id: number | null }) => {
+// Keywords go with the text kinds, an option id with option, and a form (with an optional field/answer pair) with flow; `any` and `order` take none of them.
+const ruleShape = (rule: {
+  match_kind: string
+  keywords: string[]
+  option_id: string | null
+  flow_id: number | null
+  flow_field_key: string | null
+  flow_answer_value: string | null
+}) => {
   const keywords = rule.keywords.length > 0
   const option = rule.option_id !== null
   const flow = rule.flow_id !== null
+  const hasFieldKey = rule.flow_field_key !== null
+  const hasAnswerValue = rule.flow_answer_value !== null
+  if (hasFieldKey !== hasAnswerValue) return false
+  if (hasFieldKey && rule.match_kind !== 'flow') return false
   if (rule.match_kind === 'option') return option && !keywords && !flow
   if (rule.match_kind === 'flow') return flow && !keywords && !option
   if (['contains', 'exact', 'starts_with'].includes(rule.match_kind)) return keywords && !option && !flow
@@ -760,11 +777,21 @@ export const InboxRuleWriteSchema = z.object({
   tag_ids: z.array(Id).max(20),
   priority: InboxPrioritySchema.nullable(),
 }).strict()
-  .refine(ruleShape, 'keywords go with contains, exact and starts_with; an option id with option; a form with flow')
+  .refine(ruleShape, 'keywords go with contains, exact and starts_with; an option id with option; a form and optional field/answer pair with flow')
   .refine(rule => rule.reply !== null || rule.department_id !== null || rule.assignee_id !== null || rule.tag_ids.length > 0
     || rule.priority !== null || rule.resolve, 'a rule needs at least one action')
 
 export const InboxRuleReorderSchema = z.object({ ids: z.array(Id).min(1).max(500) }).strict()
+
+const FlowAnswerTestKey = z.string().min(1).max(40).refine(key => key.trim() === key, 'flow_answers keys must be trimmed')
+const FlowAnswerTestValue = z.union([
+  z.string().max(4096),
+  z.array(z.string().min(1).max(200)).max(200),
+  z.boolean(),
+])
+
+export const InboxRuleTestFlowAnswersSchema = z.record(FlowAnswerTestKey, FlowAnswerTestValue)
+  .refine(answers => Object.keys(answers).length <= 100, 'at most 100 flow answers')
 
 // Dry run: which rule (if any) a message would trigger, and the automatic message it would get. Nothing is sent.
 export const InboxRuleTestSchema = z.object({
@@ -772,6 +799,7 @@ export const InboxRuleTestSchema = z.object({
   text: z.string().max(4096).nullable(),
   option_id: z.string().min(1).max(200).nullable(),
   flow_id: Id.nullable(),
+  flow_answers: InboxRuleTestFlowAnswersSchema.nullable().optional(),
   at: UtcDateTime.nullable(),
 }).strict()
 export const InboxRuleTestResultSchema = z.object({
@@ -833,6 +861,7 @@ export type InboxChannelAutomation = z.infer<typeof InboxChannelAutomationSchema
 export type InboxRuleMatchKind = z.infer<typeof InboxRuleMatchKindSchema>
 export type InboxRule = z.infer<typeof InboxRuleSchema>
 export type InboxRuleWrite = z.infer<typeof InboxRuleWriteSchema>
+export type InboxRuleTestFlowAnswers = z.infer<typeof InboxRuleTestFlowAnswersSchema>
 export type InboxRuleTest = z.infer<typeof InboxRuleTestSchema>
 export type InboxRuleTestResult = z.infer<typeof InboxRuleTestResultSchema>
 export type InboxPresetPreview = z.infer<typeof InboxPresetPreviewSchema>

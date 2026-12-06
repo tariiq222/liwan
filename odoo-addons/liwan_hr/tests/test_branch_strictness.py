@@ -1,10 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from odoo.exceptions import AccessError
 from odoo.fields import Command
 from odoo.tests import new_test_user, tagged
 
 from .common import LiwanHrCase
 
 READ, PAYROLL = 'hr.employees.read', 'hr.payroll.read'
+PAYROLL_CONFIG = 'hr.payroll.config'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -106,6 +108,75 @@ class TestHrBranchStrictness(LiwanHrCase):
             self.authenticate('strict_root_manager', 'strict_root_manager_pw')
             self.assertEqual(self.api('PATCH', path, json={'enabled': False}).json(), {'scope': scope, 'enabled': False})
             self.authenticate('strict_hr_manager', 'strict_hr_manager_pw')
+
+    def branch_only_member(self, login, *roles):
+        """A member of both companies whose only grants are in the branch."""
+        user = new_test_user(
+            self.env, login=login, password=f'{login}_pw', groups='base.group_user',
+            company_id=self.parent.id, company_ids=[Command.set((self.parent | self.branch).ids)])
+        for role in roles:
+            self.env['liwan.access.assignment'].create({
+                'user_id': user.id, 'company_id': self.branch.id, 'role_id': role.id})
+        return user
+
+    def assert_refused_in_the_parent(self, method, path, **payload):
+        response = self.api(method, path, json=payload or None)
+        self.assertEqual((response.status_code, response.json().get('code')), (403, 'forbidden'), response.text)
+        self.assertNotIn('enabled', response.json())
+
+    def test_a_branch_only_hr_manager_cannot_disable_the_parent_hr_scope(self):
+        self.branch_only_member('strict_hr_branch_only', self.hr_role, self.payroll_role)
+        self.service._liwan_set_branch_strict('hr', True)
+        version = self.service._liwan_branch_policy_version()
+        self.assertFalse(self.has(READ))
+        self.authenticate('strict_hr_branch_only', 'strict_hr_branch_only_pw')
+        self.assert_refused_in_the_parent('PATCH', '/api/v1/hr/branch-strictness', enabled=False)
+        self.assertTrue(self.env['liwan.access.branch.strict'].search_count([
+            ('company_id', '=', self.parent.id), ('scope', '=', 'hr')]))
+        self.assertEqual(version, self.service._liwan_branch_policy_version())
+        self.assertFalse(self.has(READ))
+
+    def test_a_branch_only_hr_manager_cannot_read_the_parent_hr_scope(self):
+        self.branch_only_member('strict_hr_branch_reader', self.hr_role)
+        self.service._liwan_set_branch_strict('hr', True)
+        self.authenticate('strict_hr_branch_reader', 'strict_hr_branch_reader_pw')
+        self.assert_refused_in_the_parent('GET', '/api/v1/hr/branch-strictness')
+
+    def test_a_branch_only_payroll_manager_cannot_disable_the_parent_payroll_scope(self):
+        self.branch_only_member('strict_payroll_branch_only', self.hr_role, self.payroll_role)
+        self.service._liwan_set_branch_strict('payroll', True)
+        version = self.service._liwan_branch_policy_version()
+        self.assertFalse(self.has(PAYROLL))
+        self.authenticate('strict_payroll_branch_only', 'strict_payroll_branch_only_pw')
+        self.assert_refused_in_the_parent('PATCH', '/api/v1/hr/payroll/branch-strictness', enabled=False)
+        self.assertTrue(self.env['liwan.access.branch.strict'].search_count([
+            ('company_id', '=', self.parent.id), ('scope', '=', 'payroll')]))
+        self.assertEqual(version, self.service._liwan_branch_policy_version())
+        self.assertFalse(self.has(PAYROLL))
+
+    def test_a_branch_only_payroll_reader_cannot_read_the_parent_payroll_scope(self):
+        self.branch_only_member('strict_payroll_reader', self.env.ref('liwan_hr.role_payroll_offboarding_officer'))
+        self.service._liwan_set_branch_strict('payroll', True)
+        self.authenticate('strict_payroll_reader', 'strict_payroll_reader_pw')
+        self.assert_refused_in_the_parent('GET', '/api/v1/hr/payroll/branch-strictness')
+
+    def test_a_branch_only_holder_cannot_switch_the_scope_in_the_policy_company(self):
+        """The writer itself checks the scope's owning write capability in the policy company, not only the route."""
+        holder = self.branch_only_member('strict_payroll_branch_holder', self.payroll_role)
+        self.service._liwan_set_branch_strict('payroll', True)
+        version = self.service._liwan_branch_policy_version()
+        service = self.env['liwan.access.service'].with_user(holder).with_context(
+            allowed_company_ids=[self.parent.id, self.branch.id])
+        self.assertTrue(service._liwan_has_capability(holder, PAYROLL_CONFIG, company=self.branch))
+        self.assertFalse(service._liwan_has_capability(holder, PAYROLL_CONFIG), 'the session works in the parent')
+        with self.assertRaises(AccessError) as caught:
+            service._liwan_set_branch_strict('payroll', False)
+        # A plain AccessError reaches the client as 403 forbidden; a LiwanAccessRule must carry that
+        # code, so an invalid payload or a self-grant refusal fails here.
+        self.assertEqual(getattr(caught.exception, 'code', 'forbidden'), 'forbidden')
+        self.assertTrue(self.env['liwan.access.branch.strict'].search_count([
+            ('company_id', '=', self.parent.id), ('scope', '=', 'payroll')]))
+        self.assertEqual(version, service._liwan_branch_policy_version())
 
     def assert_strict_disable_refused(self, scope, path, role):
         self.service._liwan_set_branch_strict(scope, True)

@@ -3,6 +3,7 @@ from odoo import api, models
 
 from .hr_applicant import HIRE_FRAME_ATTRIBUTE
 from .leave_cancellation import OWNER_AUTHORIZATION_KEYS, OWNER_AUTHORIZATION_MARKER
+from odoo.addons.liwan_core.models.access_branch import BranchStrictCapabilities
 
 HR_PERMISSIONS = frozenset(
     {
@@ -203,6 +204,13 @@ class LiwanHrAccessService(models.AbstractModel):
         # Payroll keys share the hr. prefix, so HR leaves them to the payroll scope.
         return {**super()._liwan_branch_strict_definitions(),
                 'hr': ('hr.', ('hr.payroll.',)), 'payroll': ('hr.payroll.', ())}
+
+    @api.model
+    def _liwan_branch_strict_capabilities(self):
+        # HR has one managing key; payroll reads its switch with its own read key and changes it with config.
+        return {**super()._liwan_branch_strict_capabilities(),
+                'hr': BranchStrictCapabilities('hr.employees.manage', 'hr.employees.manage'),
+                'payroll': BranchStrictCapabilities('hr.payroll.read', 'hr.payroll.config')}
 
     @api.model
     def _liwan_capability_definitions(self):

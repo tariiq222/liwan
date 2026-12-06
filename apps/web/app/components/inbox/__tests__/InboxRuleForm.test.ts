@@ -3,18 +3,34 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as Vue from 'vue'
 import { describe, expect, it, vi } from 'vitest'
-import type { InboxRule } from '@liwan/contracts'
+import type { InboxFlow, InboxRule } from '@liwan/contracts'
 import * as helpers from '../../../composables/inbox/inboxAutomation'
 import { PRIORITIES } from '../../../composables/inbox/inboxPresentation'
 
 const filename = new URL('../InboxRuleForm.vue', import.meta.url).pathname
 const STORED: InboxRule = {
-  id: 4, sequence: 10, channel: null, flow: null, name: 'حجز', active: true, match_kind: 'contains', keywords: ['حجز'], option_id: null, hours: 'any', stop: true,
+  id: 4, sequence: 10, channel: null, flow: null, name: 'حجز', active: true, match_kind: 'contains', keywords: ['حجز'], option_id: null,
+  flow_field_key: null, flow_answer_value: null, hours: 'any', stop: true,
   reply: { body: 'تفضل' }, resolve: false, department: null, assignee: null, tags: [], priority: null,
+}
+const SAMPLE_FLOW: Pick<InboxFlow, 'id' | 'name' | 'screens'> = {
+  id: 9, name: 'طلب موعد',
+  screens: [{
+    id: 1, key: 'SCREEN_A', title: 'تفاصيل', footer_label: 'إرسال',
+    fields: [
+      { id: 1, kind: 'heading', text: 'مرحبًا' },
+      { id: 2, kind: 'dropdown', key: 'service', label: 'نوع الخدمة', required: true, sensitive: false, options: [{ key: 'o1', title: 'كشف', description: null }, { key: 'o2', title: 'متابعة', description: null }] },
+      { id: 3, kind: 'opt_in', key: 'consent', label: 'أوافق على التواصل', required: false },
+    ],
+  }],
 }
 
 // The component script is compiled and run against stubbed composables, as the other component tests do.
-function mountForm(props: { rule?: InboxRule } = {}, saveImpl?: () => Promise<unknown>) {
+function mountForm(
+  props: { rule?: InboxRule } = {},
+  saveImpl?: () => Promise<unknown>,
+  flowsById: Record<number, Pick<InboxFlow, 'id' | 'name' | 'screens'>> = { 9: SAMPLE_FLOW },
+) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-rule-form' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
   const save = vi.fn(saveImpl ?? (async (_input: { id?: number; body: unknown }) => ({ ...STORED, id: 9 })))
@@ -22,11 +38,17 @@ function mountForm(props: { rule?: InboxRule } = {}, saveImpl?: () => Promise<un
   const emitted: Array<[string, unknown]> = []
   const list = (items: unknown[] = []) => ({ data: Vue.ref({ items, total: items.length }) })
   const bindings = {
-    _defineComponent: Vue.defineComponent, _unref: Vue.unref, ref: Vue.ref, reactive: Vue.reactive, computed: Vue.computed,
+    _defineComponent: Vue.defineComponent, _unref: Vue.unref, ref: Vue.ref, reactive: Vue.reactive, computed: Vue.computed, watch: Vue.watch,
     useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useToast: () => ({ add: toast }),
     ...helpers, PRIORITIES, InboxAutoContentEditor: {}, InboxFlowPicker: {},
     useSaveInboxRule: () => ({ mutateAsync: save, isPending: Vue.ref(false) }),
     useInboxCatalogEnabled: () => Vue.ref(true),
+    useInboxFlow: (id: Vue.MaybeRefOrGetter<number | null>) => ({
+      data: Vue.computed(() => {
+        const value = Vue.toValue(id)
+        return value ? flowsById[value] ?? null : null
+      }),
+    }),
     useInboxAutomationChannels: () => list(), useInboxDepartments: () => list(), useInboxTags: () => list(), useInboxAgents: () => list(),
   }
   const code = ts.transpileModule(script, { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } }).outputText
@@ -101,6 +123,52 @@ describe('InboxRuleForm', () => {
     expect(state.matchError).toBe('inbox.automation.rules.flowRequired')
     state.draft.flowId = 9
     await state.submit()
-    expect(save).toHaveBeenCalledWith({ id: undefined, body: expect.objectContaining({ match_kind: 'flow', flow_id: 9, channel_id: 3, keywords: [], option_id: null }) })
+    expect(save).toHaveBeenCalledWith({ id: undefined, body: expect.objectContaining({ match_kind: 'flow', flow_id: 9, flow_field_key: null, flow_answer_value: null, channel_id: 3, keywords: [], option_id: null }) })
+  })
+
+  it('loads form input fields, requires an answer once a field is chosen without firing replyError, and clears condition on flow or channel switch', async () => {
+    const { state, save } = mountForm()
+    state.draft.name = 'توجيه كشف'
+    state.draft.matchKind = 'flow'
+    state.draft.channelId = 3
+    state.draft.flowId = 9
+    state.draft.reply.body = 'مرحبًا بك'
+
+    expect(state.inputFields.map((field: { key: string }) => field.key)).toEqual(['service', 'consent'])
+    state.selectFlowField('service')
+    expect(state.flowOptionItems).toEqual([{ value: 'o1', label: 'كشف' }, { value: 'o2', label: 'متابعة' }])
+
+    await state.submit()
+    expect(save).not.toHaveBeenCalled()
+    expect(state.flowAnswerError).toBe('inbox.automation.rules.flowAnswerRequired')
+    expect(state.replyError).toBeUndefined()
+
+    state.draft.flowAnswerValue = 'o1'
+    await state.submit()
+    expect(save).toHaveBeenCalledWith({
+      id: undefined,
+      body: expect.objectContaining({ match_kind: 'flow', flow_id: 9, flow_field_key: 'service', flow_answer_value: 'o1' }),
+    })
+
+    state.draft.flowId = 10
+    expect(state.draft.flowFieldKey).toBeNull()
+    expect(state.draft.flowAnswerValue).toBe('')
+
+    state.draft.flowFieldKey = 'service'
+    state.draft.flowAnswerValue = 'o2'
+    state.draft.channelId = 4
+    expect(state.draft.flowId).toBeNull()
+    expect(state.draft.flowFieldKey).toBeNull()
+    expect(state.draft.flowAnswerValue).toBe('')
+  })
+
+  it('preserves a saved flow condition before the form finishes loading', () => {
+    const saved: InboxRule = {
+      ...STORED, match_kind: 'flow', keywords: [], channel: { id: 3, name: 'واتساب' }, flow: { id: 9, name: 'طلب موعد' },
+      flow_field_key: 'service', flow_answer_value: 'o1',
+    }
+    const { state } = mountForm({ rule: saved }, undefined, {})
+    expect(state.dirty).toBe(false)
+    expect(state.flowFieldItems).toContainEqual({ value: 'service', label: 'service' })
   })
 })

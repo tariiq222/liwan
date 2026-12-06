@@ -5,6 +5,7 @@ from . import (
     entitlement_service,
     feature_registry,
     ir_http,
+    ir_rule,
     res_company,
     telephony_call,
     telephony_cron,

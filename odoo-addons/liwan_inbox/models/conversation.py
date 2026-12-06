@@ -196,22 +196,40 @@ class LiwanInboxConversation(models.Model):
 
     @api.model
     def _liwan_visible_domain(self, user=None):
-        """The one definition of which conversations `user` may see (policy of the user's company)."""
+        """The one definition of which conversations `user` may see: each company in scope by its own policy.
+
+        Every company of the request's scope contributes one clause that carries its own read capability and its own
+        policy, so the policy of one company never decides another company's rows and the working company never widens
+        the scope.
+        """
         user = user or self.env.user
+        companies = self.env['res.company'].browse(self.env['liwan.access.service']._liwan_pinned_company_ids())
+        return Domain.OR(self._liwan_company_visible_domain(user, company) for company in companies)
+
+    @api.model
+    def _liwan_company_visible_domain(self, user, company):
+        """`user`'s own rows of `company`: readable there, and visible by that company's own policy.
+
+        The read capability, the assign capability and the policy are all resolved in `company` itself.
+        """
         service = self.env['liwan.access.service']
-        if service._liwan_has_capability(user, ASSIGN):
-            return Domain.TRUE
-        policy = self.env['liwan.inbox.settings']._liwan_read_for_company().visibility_policy
-        if policy == 'all':
-            return Domain.TRUE
-        mine = Domain('assignee_id', '=', user.id)
-        if policy == 'assigned_only':
-            return mine
-        return (
-            mine
-            | Domain('department_id.member_ids', 'in', [user.id])
-            | (Domain('assignee_id', '=', False) & Domain('department_id', '=', False))
+        if not service._liwan_has_capability(user, READ, company=company):
+            return Domain.FALSE
+        policy = 'all' if service._liwan_has_capability(user, ASSIGN, company=company) else (
+            self.env['liwan.inbox.settings']._liwan_read_for_company(company).visibility_policy
         )
+        mine = Domain('assignee_id', '=', user.id)
+        if policy == 'all':
+            predicate = Domain.TRUE
+        elif policy == 'assigned_only':
+            predicate = mine
+        else:
+            predicate = (
+                mine
+                | Domain('department_id.member_ids', 'in', [user.id])
+                | (Domain('assignee_id', '=', False) & Domain('department_id', '=', False))
+            )
+        return Domain('company_id', '=', company.id) & predicate
 
     @api.model
     def _liwan_search_visible(self, domain=(), **kwargs):
@@ -221,32 +239,26 @@ class LiwanInboxConversation(models.Model):
     def _liwan_count_visible(self, domain=()):
         return self.search_count(Domain.AND([Domain(list(domain)), self._liwan_visible_domain()]))
 
-    def _liwan_company_readers(self, company):
-        """Active users who hold the read capability in `company`.
-
-        The capability is checked once per user here, so a batch of conversations resolves its readers once per
-        company instead of once per conversation and reader.
-        """
-        readers = self.env.ref('liwan_inbox.group_cap_inbox_conversations_read').all_user_ids.filtered('active')
-        service = self.env['liwan.access.service'].with_company(company)
-        return readers.filtered(lambda user: service._liwan_has_capability(user, READ, company=company))
-
     def _liwan_notify_bus(self):
         """Tell every user who may see the conversations that they changed: one notification per user, with their ids.
 
-        The payload names ids only, never content. A user gets one message for the whole batch, and the readers of
-        each company are resolved once (one capability check and one visibility filter per reader for every
-        conversation of the batch), never once per conversation.
+        The payload names ids only, never content. A user gets one message for the whole batch, and each conversation
+        is filtered by the clause of its own company, so a reader is checked once per company and never once per
+        conversation.
         """
         bus = self.env['bus.bus']
+        readers = self.env.ref('liwan_inbox.group_cap_inbox_conversations_read').all_user_ids.filtered('active')
         audience = defaultdict(set)
         by_company = defaultdict(list)
         for conversation in self:
             by_company[conversation.company_id].append(conversation.id)
         for company, conversation_ids in by_company.items():
             scoped = self.browse(conversation_ids).with_company(company)
-            for user in scoped._liwan_company_readers(company):
-                visible = scoped.filtered_domain(scoped._liwan_visible_domain(user))
+            for user in readers:
+                clause = scoped._liwan_company_visible_domain(user, company)
+                if clause == Domain.FALSE:  # no read capability there: nothing can match, so skip the search
+                    continue
+                visible = scoped.filtered_domain(clause)
                 if visible:
                     audience[user.partner_id] |= set(visible.ids)
         for partner, conversation_ids in audience.items():

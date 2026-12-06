@@ -6,7 +6,7 @@ from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
 from .constants import FLOWS_FEATURE, REPLY_WINDOWS
-from .flow import FIELD_KINDS, INPUT_KINDS
+from .flow import CHOICE_KINDS, FIELD_KINDS, INPUT_KINDS
 
 MAX_TEXT = 4096
 MAX_UNKNOWN_KEY = 64
@@ -147,6 +147,23 @@ class LiwanInboxFlowSubmission(models.Model):
         if isinstance(value, list) and all(isinstance(item, str) for item in value):
             return '، '.join(value)
         return None
+
+    def _liwan_answer_map(self):
+        """Submitted answers as `{field_key: value}` for rule matching (empty dict when the recordset is empty)."""
+        if not self:
+            return {}
+        self.ensure_one()
+        answers = {}
+        for answer in self.answer_ids:
+            if answer.kind in CHOICE_KINDS:
+                answers[answer.key] = answer.choice_ids.mapped('key')
+            elif answer.kind == 'opt_in':
+                answers[answer.key] = answer.value_boolean
+            elif answer.kind == 'date':
+                answers[answer.key] = answer.value_date.isoformat() if answer.value_date else None
+            elif answer.kind in ('text_input', 'text_area'):
+                answers[answer.key] = answer.value_text or ''
+        return answers
 
     @api.constrains('flow_id', 'conversation_id')
     def _check_channel(self):

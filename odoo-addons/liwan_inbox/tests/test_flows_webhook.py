@@ -6,7 +6,7 @@ from odoo.tests import tagged
 
 from . import whatsapp_payloads as wa
 from .common import BUSINESS_ACCOUNT_ID, PHONE_ID
-from .flows_common import BASE, SUBMISSION_KEYS, FlowCase, choice, text_input
+from .flows_common import BASE, SUBMISSION_KEYS, FlowCase, choice, form_body, text_input
 from odoo.addons.liwan_inbox.adapters import whatsapp
 from odoo.addons.liwan_inbox.models import automation as engine
 from odoo.addons.liwan_inbox.models import flow_submission
@@ -246,6 +246,61 @@ class TestFlowSubmissions(FlowCase):
         bodies = self.automated(conversation).filtered(lambda m: m.id != request.id).mapped('body')
         self.assertEqual(bodies, ['Thank you!', 'We got your form'])
         self.assertIn(engine.NOTE_RULE_REPLY % rule.name, self.notes(conversation))
+
+    def test_form_field_answer_rules_route_live_submissions(self):
+        screens = form_body()['screens']
+        screens[0]['fields'].append(choice('radio', 'branch', ['Riyadh', 'Jeddah']))
+        flow = self.make_flow(name='Routing form', completion_message=False, screens=screens)
+        tags = {name: self.env['liwan.inbox.tag'].create({'name': name}) for name in (
+            'Dental', 'Jeddah', 'Whitening', 'OptIn', 'OptOut', 'VIP', 'SpecialDay', 'Fallback',
+        )}
+        for name, field_key, answer_value, tag_name in (
+            ('on dropdown', 'service', 'o2', 'Dental'),
+            ('on radio', 'branch', 'o2', 'Jeddah'),
+            ('on checkbox', 'extras', 'o3', 'Whitening'),
+            ('on opt_in true', 'consent', 'true', 'OptIn'),
+            ('on opt_in false', 'consent', 'false', 'OptOut'),
+            ('on text', 'full_name', 'أحمد', 'VIP'),
+            ('on date', 'day', '2026-11-20', 'SpecialDay'),
+        ):
+            self.make_rule(
+                name=name, match_kind='flow', flow_id=flow.id,
+                flow_field_key=field_key, flow_answer_value=answer_value,
+                tag_ids=[(6, 0, tags[tag_name].ids)], reply=None, stop=False,
+            )
+        self.make_rule(
+            name='fallback', match_kind='flow', flow_id=flow.id,
+            tag_ids=[(6, 0, tags['Fallback'].ids)], reply=None, stop=True,
+        )
+
+        # Matching submission exercises dropdown, radio, checkbox, opt_in=true, normalized Arabic text_input and date.
+        conv1 = self.make_conversation()
+        req1 = self.send_form(flow, conv1)
+        self.deliver_form({
+            'flow_token': req1.flow_token,
+            'service': 'o2', 'branch': 'o2', 'extras': ['o1', 'o3'],
+            'consent': True, 'full_name': '  احْمَد  ', 'day': '2026-11-20',
+        }, wa_id=conv1.identity_id.address)
+        self.assertEqual(
+            set(conv1.tag_ids.mapped('name')),
+            {'Dental', 'Jeddah', 'Whitening', 'OptIn', 'VIP', 'SpecialDay', 'Fallback'},
+        )
+
+        # Non-matching values and omitted optional fields skip every specific rule and fall through to fallback (plus opt_in=false).
+        conv2 = self.make_conversation()
+        req2 = self.send_form(flow, conv2)
+        self.deliver_form({
+            'flow_token': req2.flow_token,
+            'service': 'o1', 'branch': 'o1', 'extras': [],
+            'consent': False, 'full_name': 'خالد', 'day': '2026-11-21',
+        }, wa_id=conv2.identity_id.address)
+        self.assertEqual(set(conv2.tag_ids.mapped('name')), {'OptOut', 'Fallback'})
+
+        # Missing answers fall through cleanly without firing any field-specific rule.
+        conv3 = self.make_conversation()
+        req3 = self.send_form(flow, conv3)
+        self.deliver_form({'flow_token': req3.flow_token}, wa_id=conv3.identity_id.address)
+        self.assertEqual(set(conv3.tag_ids.mapped('name')), {'Fallback'})
 
     def test_welcome_and_away_do_not_fire_on_a_form_answer(self):
         self.set_text('welcome', 'Welcome!')

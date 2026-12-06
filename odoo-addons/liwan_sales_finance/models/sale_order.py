@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from odoo import fields, models
+from odoo import models
 
 from .sales_settings import FEATURE as FINANCE_FEATURE
 from odoo.addons.liwan_finance.serializers.common import dump_day, dump_number
@@ -45,60 +45,6 @@ class SaleOrder(models.Model):
             and access._liwan_has_capability(user, ORDERS_CONFIRM, company=self.company_id)
             and access._liwan_has_capability(user, INVOICES_MANAGE, company=self.company_id),
         )
-
-    def _liwan_invoice_moves(self):
-        """The customer invoices of this order and the credit notes that reverse or settle them, newest first.
-
-        Stock links an invoice through its lines (``invoice_ids``, refunds made from the order included); a credit note
-        made from an invoice is found by the invoice it reverses.
-        """
-        self.ensure_one()
-        linked = self.invoice_ids
-        reversals = self.env['account.move'].search([
-            ('move_type', '=', 'out_refund'), ('reversed_entry_id', 'in', linked.filtered(lambda move: move.move_type == 'out_invoice').ids),
-        ])
-        return (linked | reversals).sorted('id', reverse=True)
-
-    def _liwan_in_order_currency(self, move, amount):
-        """``amount`` of ``move`` in the currency of the order (an invoice may have been re-priced in another one)."""
-        return move.currency_id._convert(
-            amount, self.currency_id, self.company_id, move.invoice_date or fields.Date.context_today(self), round=False,
-        )
-
-    def _liwan_invoice_figures(self, moves=None):
-        """What this order invoiced, credited and holds in draft invoices, what is still to invoice and what was paid.
-
-        Counted in the order's currency from the customer invoices and credit notes found by ``_liwan_invoice_moves``:
-        - ``invoiced``: posted invoices; ``credited``: posted credit notes;
-        - ``drafted``: draft invoices, which claim an amount until they are posted or cancelled (cancelling one gives it back);
-        - ``to_invoice``: the total of a confirmed order less the invoiced and the drafted, never below zero. A credit note
-          does not open it again, as in stock: finance drafts a new invoice if the credited work is billed again;
-        - ``paid``: what payments settled on the posted invoices, less what the posted credit notes gave back, never below
-          zero. Money a customer paid at the gateway before an invoice existed is on the order's payment
-          (``liwan_sales``) until the invoice is posted, when stock reconciles it with the invoice and it counts here.
-        Needs ``finance.invoices.read``: the caller has checked it.
-        """
-        self.ensure_one()
-        moves = self._liwan_invoice_moves() if moves is None else moves
-        posted = moves.filtered(lambda move: move.state == 'posted')
-        invoices = posted.filtered(lambda move: move.move_type == 'out_invoice')
-        credit_notes = posted - invoices
-        convert = self._liwan_in_order_currency
-        invoiced = sum(convert(move, move.amount_total) for move in invoices)
-        credited = sum(convert(move, move.amount_total) for move in credit_notes)
-        paid = sum(convert(move, move.amount_total - move.amount_residual) for move in invoices) - sum(
-            convert(move, move.amount_total - move.amount_residual) for move in credit_notes
-        )
-        drafted = sum(
-            convert(move, move.amount_total)
-            for move in moves.filtered(lambda move: move.state == 'draft' and move.move_type == 'out_invoice')
-        )
-        to_invoice = max(self.amount_total - invoiced - drafted, 0.0) if self.state == CONFIRMED else 0.0
-        money = self.currency_id.round
-        return {
-            'invoiced': money(invoiced), 'credited': money(credited), 'drafted': money(drafted),
-            'to_invoice': money(to_invoice), 'paid': money(max(paid, 0.0)),
-        }
 
     def _liwan_invoicing_status(self, figures, moves):
         """``none`` (not confirmed, or nothing to bill), ``to_invoice`` (no live invoice yet), ``partial`` (some invoiced,

@@ -1,7 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from datetime import date
+
 from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
+from .flow import CHOICE_KINDS
 from .normalization import normalize_text, word_tokens
 
 MATCH_KINDS = [
@@ -36,8 +39,10 @@ class LiwanInboxRule(models.Model):
     match_kind = fields.Selection(MATCH_KINDS, required=True, default='contains')
     keyword_ids = fields.One2many('liwan.inbox.rule.keyword', 'rule_id')
     option_id = fields.Char()
-    # The form whose submission triggers the rule (match_kind flow).
+    # The form whose submission triggers the rule (match_kind flow), optionally narrowed to one field answer.
     flow_id = fields.Many2one('liwan.inbox.flow', index=True, ondelete='cascade')
+    flow_field_key = fields.Char()
+    flow_answer_value = fields.Char()
     hours_condition = fields.Selection(HOURS_CONDITIONS, required=True, default='any')
     stop = fields.Boolean(default=True)
     reply_ids = fields.One2many('liwan.inbox.auto.message', 'rule_id')
@@ -54,13 +59,84 @@ class LiwanInboxRule(models.Model):
             self.reply_ids, {'purpose': 'rule', 'rule_id': self.id}, content,
         )
 
-    @api.constrains('match_kind', 'flow_id')
+    @staticmethod
+    def _liwan_flow_condition_problem(flow, field_key, answer_value):
+        """Return `(field_name, message)` when a form-answer condition is invalid for `flow`, else None."""
+        if not field_key and not answer_value:
+            return None
+        if bool(field_key) != bool(answer_value):
+            if field_key:
+                return ('flow_answer_value', 'flow_answer_value is required when flow_field_key is set')
+            return ('flow_field_key', 'flow_field_key is required when flow_answer_value is set')
+        if not flow or not flow.supported:
+            return ('flow_field_key', 'flow_field_key does not match an input field of this form')
+        field = flow._liwan_input_fields().filtered(lambda f: f.key == field_key)[:1]
+        if not field:
+            return ('flow_field_key', 'flow_field_key does not match an input field of this form')
+        if field.kind in CHOICE_KINDS:
+            if answer_value not in field.option_ids.mapped('key'):
+                return ('flow_answer_value', 'flow_answer_value must match an option key of this field')
+            return None
+        if field.kind == 'opt_in':
+            if answer_value not in ('true', 'false'):
+                return ('flow_answer_value', 'flow_answer_value must be true or false')
+            return None
+        if field.kind == 'date':
+            try:
+                valid = len(answer_value) == 10 and date.fromisoformat(answer_value).isoformat() == answer_value
+            except ValueError:
+                valid = False
+            if not valid:
+                return ('flow_answer_value', 'flow_answer_value must be a date as YYYY-MM-DD')
+            return None
+        if field.kind in ('text_input', 'text_area'):
+            if not normalize_text(answer_value):
+                return ('flow_answer_value', 'flow_answer_value must contain at least one letter, digit, or symbol')
+            return None
+        return ('flow_field_key', 'flow_field_key does not match a supported input field')
+
+    @api.constrains('match_kind', 'flow_id', 'flow_field_key', 'flow_answer_value')
     def _check_flow(self):
         for rule in self:
             if (rule.match_kind == 'flow') != bool(rule.flow_id):
                 raise ValidationError(self.env._('A form rule names its form, and only a form rule does.'))
+            if (rule.flow_field_key or rule.flow_answer_value) and rule.match_kind != 'flow':
+                raise ValidationError(self.env._('A form field condition can only be set on a form rule.'))
+            if rule.flow_field_key or rule.flow_answer_value:
+                problem = self._liwan_flow_condition_problem(rule.flow_id, rule.flow_field_key, rule.flow_answer_value)
+                if problem:
+                    raise ValidationError(problem[1])
 
-    def _liwan_matches(self, text, option_id, inside, flow_id=None, is_order=False):
+    def _liwan_matches_flow_answer(self, flow_answers):
+        """Whether `flow_answers` satisfies this rule's `(flow_field_key, flow_answer_value)` condition."""
+        self.ensure_one()
+        if not flow_answers or self.flow_field_key not in flow_answers:
+            return False
+        raw = flow_answers[self.flow_field_key]
+        if raw is None:
+            return False
+        field = self.flow_id._liwan_input_fields().filtered(lambda f: f.key == self.flow_field_key)[:1]
+        if not field:
+            return False
+        if field.kind in CHOICE_KINDS:
+            if isinstance(raw, list):
+                return self.flow_answer_value in raw
+            if isinstance(raw, str):
+                return raw == self.flow_answer_value
+            return False
+        if field.kind == 'opt_in':
+            if isinstance(raw, bool):
+                return ('true' if raw else 'false') == self.flow_answer_value
+            if isinstance(raw, str) and raw in ('true', 'false'):
+                return raw == self.flow_answer_value
+            return False
+        if field.kind in ('text_input', 'text_area'):
+            return isinstance(raw, str) and normalize_text(raw) == normalize_text(self.flow_answer_value)
+        if field.kind == 'date':
+            return isinstance(raw, str) and raw == self.flow_answer_value
+        return False
+
+    def _liwan_matches(self, text, option_id, inside, flow_id=None, is_order=False, flow_answers=None):
         """Whether the rule fires for an inbound message with this text (None for a file or location), chosen option, submitted form and cart."""
         self.ensure_one()
         if self.hours_condition != 'any' and (self.hours_condition == 'inside') != inside:
@@ -72,21 +148,23 @@ class LiwanInboxRule(models.Model):
         if self.match_kind == 'option':
             return option_id is not None and option_id == self.option_id
         if self.match_kind == 'flow':
-            return flow_id is not None and flow_id == self.flow_id.id
+            if flow_id is None or flow_id != self.flow_id.id:
+                return False
+            return True if not self.flow_field_key else self._liwan_matches_flow_answer(flow_answers)
         if text is None:
             return False
         matcher, normalized = TEXT_MATCHERS[self.match_kind], normalize_text(text)
         return any(matcher(keyword.normalized, normalized) for keyword in self.keyword_ids if word_tokens(keyword.value))
 
     @api.model
-    def _liwan_triggered(self, channel, text, option_id, inside, flow_id=None, is_order=False):
+    def _liwan_triggered(self, channel, text, option_id, inside, flow_id=None, is_order=False, flow_answers=None):
         """The rules (in order) that fire for a message on `channel`, up to and including the first one that stops."""
         triggered = self.browse()
         rules = self.search([
             ('company_id', '=', channel.owner_company_id.id), '|', ('channel_id', '=', False), ('channel_id', '=', channel.id),
         ])
         for rule in rules:
-            if rule._liwan_matches(text, option_id, inside, flow_id=flow_id, is_order=is_order):
+            if rule._liwan_matches(text, option_id, inside, flow_id=flow_id, is_order=is_order, flow_answers=flow_answers):
                 triggered |= rule
                 if rule.stop:
                     break

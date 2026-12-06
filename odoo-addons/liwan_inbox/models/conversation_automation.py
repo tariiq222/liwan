@@ -69,7 +69,9 @@ class LiwanInboxConversationAutomation(models.Model):
         """
         self.ensure_one()
         scoped = self.with_company(self.company_id)
-        readers = self._liwan_agents().filtered(lambda user: scoped.filtered_domain(scoped._liwan_visible_domain(user)))
+        readers = self._liwan_agents().filtered(
+            lambda user: scoped.filtered_domain(scoped._liwan_company_visible_domain(user, self.company_id)),
+        )
         available = self.env['liwan.inbox.agent']._liwan_available_agents
         recipients = available(self.assignee_id, self.company_id) or available(readers, self.company_id)
         return recipients or self.assignee_id or readers
