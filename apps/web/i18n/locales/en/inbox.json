@@ -16,8 +16,10 @@
     "sidebar": {
       "work": "Daily work",
       "outreach": "Outreach",
+      "tools": "Reply tools",
       "insight": "Insight",
-      "settings": "Settings"
+      "settings": "Settings",
+      "appSettings": "App settings"
     },
     "states": {
       "open": "Open",
@@ -648,7 +650,7 @@
       },
       "groups": {
         "basics": "Basics",
-        "replies": "Replies and campaigns",
+        "replies": "Auto-messages and campaigns",
         "channels": "Channels",
         "label": "Inbox settings sections"
       }

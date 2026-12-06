@@ -3,7 +3,7 @@ import InboxCatalogCard from '@/components/inbox/InboxCatalogCard.vue'
 import { useInboxCatalogs } from '@/composables/inbox/useInboxCatalog'
 
 // The connected catalogs, one card per WhatsApp business account; with none connected, an empty state whose action
-// opens the route-backed connect panel (/settings/apps/inbox/catalog/new).
+// opens the route-backed connect panel (/inbox/catalog/new).
 const { t } = useI18n()
 const hydrated = useHydrated()
 const { can } = useAccess()
@@ -17,7 +17,7 @@ const items = computed(() => query.data.value?.items ?? [])
   <SharedLoadingSkeleton v-else-if="query.isPending.value" />
   <SharedPageState v-else-if="query.error.value" :error="query.error.value" @retry="query.refetch()" />
   <SharedEmptyState v-else-if="!items.length" icon="i-lucide-store" bordered :title="t('inbox.catalog.empty')" :description="t('inbox.catalog.emptyDescription')" data-testid="inbox-catalog-empty">
-    <template #action><UButton to="/settings/apps/inbox/catalog/new" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.catalog.connect.title')" data-testid="inbox-catalog-connect-cta" /></template>
+    <template #action><UButton to="/inbox/catalog/new" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.catalog.connect.title')" data-testid="inbox-catalog-connect-cta" /></template>
   </SharedEmptyState>
   <div v-else class="flex flex-col gap-(--liwan-gap-card)">
     <InboxCatalogCard v-for="catalog in items" :key="catalog.id" :catalog="catalog" :manage="manage" />

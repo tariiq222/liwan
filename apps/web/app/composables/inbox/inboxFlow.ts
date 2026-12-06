@@ -73,7 +73,7 @@ export function flowLanguageItems(locale: string) {
 
 /** A page of a channel's forms (`tail` is '', '/new' or '/<id>'); the list filters in `query` travel with it. */
 export function flowsRoute(channelId: number, query: LocationQuery, tail = '') {
-  return { path: `/settings/apps/inbox/channels/${channelId}/flows${tail}`, query }
+  return { path: `/inbox/flows/channels/${channelId}${tail}`, query }
 }
 
 /** The responses page of a form, in the inbox app. */

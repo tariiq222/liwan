@@ -49,7 +49,7 @@ const select = (value: string | number | undefined) => { flowId.value = value ==
     <p v-if="query.isError.value" class="text-xs text-error" role="alert">{{ t('inbox.flows.picker.failed') }}</p>
     <p v-else-if="empty" class="text-xs text-muted" data-testid="inbox-flow-picker-empty">
       {{ t('inbox.flows.picker.empty') }}
-      <NuxtLink v-if="can('inbox.flows.manage')" :to="`/settings/apps/inbox/channels/${props.channelId}/flows`" class="text-brand-link underline">{{ t('inbox.flows.picker.manage') }}</NuxtLink>
+      <NuxtLink v-if="can('inbox.flows.manage')" :to="`/inbox/flows/channels/${props.channelId}`" class="text-brand-link underline">{{ t('inbox.flows.picker.manage') }}</NuxtLink>
     </p>
   </div>
 </template>

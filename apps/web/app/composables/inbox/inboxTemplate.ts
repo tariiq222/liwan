@@ -22,7 +22,7 @@ export const TEMPLATE_LIMITS = {
 
 /** A page of a channel's templates (`tail` is '', '/new' or '/<id>'); the list filters in `query` (`?status=&category=&q=`) travel with it. */
 export function templatesRoute(channelId: number, query: LocationQuery, tail = '') {
-  return { path: `/settings/apps/inbox/channels/${channelId}/templates${tail}`, query }
+  return { path: `/inbox/templates/channels/${channelId}${tail}`, query }
 }
 
 export const TEMPLATE_CATEGORIES: readonly InboxTemplateCategory[] = ['marketing', 'utility', 'authentication']

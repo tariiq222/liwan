@@ -16,7 +16,7 @@ const id = computed(() => {
   const value = Number(route.params.catalogId)
   return Number.isSafeInteger(value) && value > 0 ? value : null
 })
-const backTo = '/settings/apps/inbox/catalog'
+const backTo = '/inbox/catalog'
 const manage = computed(() => can('inbox.catalog.manage'))
 const query = useInboxCatalog(id)
 const catalog = query.data

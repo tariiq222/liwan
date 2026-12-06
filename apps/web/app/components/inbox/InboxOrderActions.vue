@@ -108,7 +108,7 @@ function confirmCancel() {
             <template #empty>
               <p class="text-sm text-status-warning-foreground" data-testid="inbox-order-no-template">
                 {{ t('inbox.orders.noPayTemplate') }}
-                <NuxtLink v-if="canManageTemplates" class="underline" :to="`/settings/apps/inbox/channels/${props.channelId}/templates`" data-testid="inbox-order-templates-link">
+                <NuxtLink v-if="canManageTemplates" class="underline" :to="`/inbox/templates/channels/${props.channelId}`" data-testid="inbox-order-templates-link">
                   {{ t('inbox.orders.manageTemplates') }}
                 </NuxtLink>
               </p>

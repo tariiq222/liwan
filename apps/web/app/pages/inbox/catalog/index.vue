@@ -8,9 +8,9 @@ const { can } = useAccess()
 </script>
 
 <template>
-  <SharedRecordPage :title="t('inbox.catalog.title')" back-to="/settings/apps/inbox" :back-label="t('inbox.title')">
+  <SharedRecordPage :title="t('inbox.catalog.title')">
     <template v-if="can('inbox.catalog.manage')" #actions>
-      <UButton to="/settings/apps/inbox/catalog/new" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.catalog.connect.title')" data-testid="inbox-catalog-connect" />
+      <UButton to="/inbox/catalog/new" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.catalog.connect.title')" data-testid="inbox-catalog-connect" />
     </template>
     <InboxCatalogsSection />
   </SharedRecordPage>

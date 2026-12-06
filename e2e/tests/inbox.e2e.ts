@@ -64,15 +64,14 @@ test('an agent opens a conversation, replies, and opens the inbox settings', { t
   await screen.getByRole('button', 'إرسال').tap();
   await expect(screen.getByText(question).first()).toBeVisible(slow);
 
-  // The Inbox sidebar's channels link opens the settings on its channels tab: the tab is named in the address, so the
-  // page does not rely on the default tab, and the channels section is the one on screen.
-  await screen.getByTestId('context-link-inbox-channels').tap();
-  await expect(browser).toHaveURL(/\/settings\/apps\/inbox\?tab=channels(?:#channels)?$/, slow);
-  await expect(screen.getByRole('heading', 'القنوات')).toBeVisible(slow);
-
-  // The default tab sits next to it and still carries the general policy form.
-  await screen.getByTestId('settings-tab-basics').tap();
+  // The Inbox sidebar's app settings link opens the settings page on its default basics tab, and the channels tab
+  // sits alongside it.
+  await screen.getByTestId('context-link-inbox-settings').tap();
+  await expect(browser).toHaveURL(/\/settings\/apps\/inbox$/, slow);
   await expect(screen.getByRole('heading', 'السياسة العامة')).toBeVisible(slow);
+
+  await screen.getByTestId('settings-tab-channels').tap();
+  await expect(screen.getByRole('heading', 'القنوات')).toBeVisible(slow);
 });
 
 test('a manager creates a WhatsApp template and sees it waiting for Meta review', { tags: ['journey', 'inbox'] }, async ({ app, screen, browser }) => {
@@ -86,13 +85,13 @@ test('a manager creates a WhatsApp template and sees it waiting for Meta review'
   await expect(browser).toHaveURL(/^(?!.*\/login)/, slow);
 
   // The channel's templates: the seeded ones with the status Meta gave each.
-  await app.open('/settings/apps/inbox/channels/1/templates');
+  await app.open('/inbox/templates/channels/1');
   await expect(screen.getByText('appointment_reminder')).toBeVisible(slow);
   await expect(screen.getByText('summer_offer')).toBeVisible(slow);
 
   // Create one: the name is slugged as typed and the preview follows the body and its example.
   await screen.getByTestId('inbox-template-create').tap();
-  await expect(browser).toHaveURL(/\/templates\/new/, slow);
+  await expect(browser).toHaveURL(/\/inbox\/templates\/channels\/1\/new/, slow);
   await screen.getByTestId('inbox-template-name').fill(name);
   await screen.getByTestId('inbox-template-body').fill('مرحبًا ');
   await screen.getByTestId('inbox-template-add-variable').tap();
@@ -101,9 +100,9 @@ test('a manager creates a WhatsApp template and sees it waiting for Meta review'
   await screen.getByTestId('inbox-template-submit').tap();
 
   // It opens as a page, in review and read-only, and appears in the list as waiting.
-  await expect(browser).toHaveURL(/\/templates\/\d+$/, slow);
+  await expect(browser).toHaveURL(/\/inbox\/templates\/channels\/1\/\d+$/, slow);
   await expect(screen.getByTestId('inbox-template-readonly')).toBeVisible(slow);
-  await app.open('/settings/apps/inbox/channels/1/templates?status=pending');
+  await app.open('/inbox/templates/channels/1?status=pending');
   await expect(screen.getByText(name)).toBeVisible(slow);
 });
 
@@ -118,18 +117,18 @@ test('a manager creates a keyword rule and tries it in the dry run', { tags: ['j
   await expect(browser).toHaveURL(/^(?!.*\/login)/, slow);
 
   // The rules list: the seeded rules in the order they are tried.
-  await app.open('/settings/apps/inbox/rules');
+  await app.open('/inbox/rules');
   await expect(screen.getByText('حجز موعد')).toBeVisible(slow);
 
   // Create one: the route-backed panel, a keyword and a text reply.
   await screen.getByTestId('inbox-rule-add').tap();
-  await expect(browser).toHaveURL(/\/rules\/new/, slow);
+  await expect(browser).toHaveURL(/\/inbox\/rules\/new/, slow);
   await screen.getByTestId('inbox-rule-name').fill(name);
   await screen.getByLabel('الكلمات').fill('أسعار');
   await screen.getByLabel('الكلمات').press('Enter');
   await screen.getByTestId('inbox-auto-content-body').fill('الأسعار في القائمة المرفقة.');
   await screen.getByTestId('inbox-rule-submit').tap();
-  await expect(browser).toHaveURL(/\/settings\/apps\/inbox\/rules$/, slow);
+  await expect(browser).toHaveURL(/\/inbox\/rules$/, slow);
   await expect(screen.getByText(name)).toBeVisible(slow);
 
   // Try it: a message with the keyword matches the new rule.
@@ -149,16 +148,16 @@ test('a manager builds and publishes a form, an agent sends it, and the answer s
   await expect(browser).toHaveURL(/^(?!.*\/login)/, slow);
 
   // The channel's forms: the seeded ones with the state each has.
-  await app.open('/settings/apps/inbox/channels/1/flows');
+  await app.open('/inbox/flows/channels/1');
   await expect(screen.getByText('طلب موعد').first()).toBeVisible(slow);
   await expect(screen.getByText('استفسار عن طلب').first()).toBeVisible(slow);
 
   // Create one from a blank form: the route-backed panel, then its builder with the live preview.
   await screen.getByTestId('inbox-flow-create').tap();
-  await expect(browser).toHaveURL(/\/flows\/new/, slow);
+  await expect(browser).toHaveURL(/\/inbox\/flows\/channels\/1\/new/, slow);
   await screen.getByTestId('inbox-flow-name').fill(name);
   await screen.getByTestId('inbox-flow-submit').tap();
-  await expect(browser).toHaveURL(/\/flows\/\d+$/, slow);
+  await expect(browser).toHaveURL(/\/inbox\/flows\/channels\/1\/\d+$/, slow);
   await expect(screen.getByTestId('inbox-flow-builder')).toBeVisible(slow);
 
   // Change the question's label: the preview follows it, and the draft is saved.
@@ -249,7 +248,7 @@ test('a manager adds a product, sends a product list, and a customer cart is pai
   expect(await post('/api/v1/__mock/reset-inbox', {})).toBe(200);
 
   // The connected catalog and its items; add an existing product through the route-backed panel.
-  await app.open('/settings/apps/inbox/catalog');
+  await app.open('/inbox/catalog');
   await expect(screen.getByText('كتالوج المتجر').first()).toBeVisible(slow);
   await screen.getByTestId('inbox-catalog-open').tap();
   await expect(browser).toHaveURL(/\/catalog\/1$/, slow);

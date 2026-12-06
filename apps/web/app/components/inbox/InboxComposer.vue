@@ -33,7 +33,7 @@ const { can } = useAccess()
 // A templates manager gets the way to create one; anyone else is told to ask for it. Only creating is offered: that page
 // needs the templates capability, which channel administration alone does not give.
 const canCreateTemplate = computed(() => can('inbox.templates.manage'))
-const newTemplatePath = computed(() => `/settings/apps/inbox/channels/${props.conversation.channel.id}/templates/new`)
+const newTemplatePath = computed(() => `/inbox/templates/channels/${props.conversation.channel.id}/new`)
 const kind = computed(() => props.conversation.channel.kind)
 const tiktok = computed(() => kind.value === 'tiktok')
 // TikTok takes images only, and limits them to some country pairs: where it refuses, the attachment control is off.

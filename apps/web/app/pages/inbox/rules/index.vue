@@ -8,7 +8,7 @@ const { can } = useAccess()
 </script>
 
 <template>
-  <SharedRecordPage :title="t('inbox.automation.rules.title')" back-to="/settings/apps/inbox" :back-label="t('inbox.title')">
+  <SharedRecordPage :title="t('inbox.automation.rules.title')">
     <div v-if="can('inbox.automation.manage')" class="flex flex-col gap-(--liwan-gap-card)">
       <InboxRulesSection />
       <InboxRuleTester />

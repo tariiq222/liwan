@@ -24,8 +24,9 @@ export function channelTabs(kind: InboxChannelKind): readonly InboxChannelTab[] 
   return kind === 'tiktok' ? TIKTOK_TABS : WHATSAPP_TABS
 }
 
-/** The route of one section: the details are the channel page itself, the others live below it. */
+/** The route of one section: the details are the channel page itself, templates live under /inbox/templates, and the others live below the channel page. */
 export function channelTabPath(channelId: number, tab: InboxChannelTab): string {
+  if (tab === 'templates') return `/inbox/templates/channels/${channelId}`
   const base = `/settings/apps/inbox/channels/${channelId}`
   return tab === 'details' ? base : `${base}/${tab}`
 }

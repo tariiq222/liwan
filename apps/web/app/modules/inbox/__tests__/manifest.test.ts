@@ -15,7 +15,7 @@ it('presents customer messages consistently without changing inbox routes', () =
 })
 
 const CHANNEL = '/settings/apps/inbox/channels/4'
-const TEMPLATES = `${CHANNEL}/templates`
+const TEMPLATES = '/inbox/templates/channels/4'
 const reach = (path: string, ...capabilities: string[]) => canReachPath({ capabilities }, path)
 
 describe('inbox template pages', () => {
@@ -38,7 +38,7 @@ describe('inbox template pages', () => {
   })
 })
 
-const FLOWS = `${CHANNEL}/flows`
+const FLOWS = '/inbox/flows/channels/4'
 describe('inbox form pages', () => {
   it.each([FLOWS, `${FLOWS}/9`])('%s opens for a forms manager without channel administration, and for a channels manager', (path) => {
     expect(reach(path, 'inbox.flows.manage')).toBe(true)
@@ -100,7 +100,7 @@ describe('inbox reports', () => {
 })
 
 describe('inbox catalog pages', () => {
-  const CATALOG = '/settings/apps/inbox/catalog'
+  const CATALOG = '/inbox/catalog'
   const withFeatures = (capabilities: string[], features: string[]) => ({ capabilities, platform: { readable_features: features, writable_features: features } })
   const on = ['inbox.enabled', 'inbox.catalog']
 
@@ -166,25 +166,51 @@ describe('inbox campaigns', () => {
   })
 })
 
-describe('inbox templates and forms settings entries', () => {
+describe('inbox templates, forms and automation rules routes', () => {
+  const withFeatures = (capabilities: string[], features: string[]) => ({ capabilities, platform: { readable_features: features, writable_features: features } })
   const part = (id: string) => manifest.settings?.parts.find(item => item.id === id)
+  const nav = (to: string) => manifest.nav.find(item => item.to === to)
 
-  it('lists templates and forms as sidebar parts of their own pages, gated like the channel pages', () => {
-    expect(part('templates')).toMatchObject({ capability: 'inbox.templates.manage', anyCapabilities: ['inbox.channels.manage'], feature: 'inbox.templates', to: '/settings/apps/inbox/templates', within: '/settings/apps/inbox/templates' })
-    expect(part('flows')).toMatchObject({ capability: 'inbox.flows.manage', anyCapabilities: ['inbox.channels.manage'], feature: 'inbox.flows', to: '/settings/apps/inbox/flows', within: '/settings/apps/inbox/flows' })
+  it('registers templates, forms, canned replies, catalog and rules in inbox nav instead of settings parts', () => {
+    for (const id of ['templates', 'flows', 'canned-replies', 'catalog', 'rules']) {
+      expect(part(id), id).toBeUndefined()
+    }
+    expect(nav('/inbox/templates')).toMatchObject({ capability: 'inbox.templates.manage', anyCapabilities: ['inbox.channels.manage'], feature: 'inbox.templates' })
+    expect(nav('/inbox/flows')).toMatchObject({ capability: 'inbox.flows.manage', anyCapabilities: ['inbox.channels.manage'], feature: 'inbox.flows' })
+    expect(nav('/inbox/canned-replies')).toMatchObject({ capability: 'inbox.settings.manage' })
+    expect(nav('/inbox/catalog')).toMatchObject({ capability: 'inbox.catalog.manage', feature: 'inbox.catalog' })
+    expect(nav('/inbox/rules')).toMatchObject({ capability: 'inbox.automation.manage', feature: 'inbox.automation' })
+    for (const path of ['/inbox/templates', '/inbox/flows', '/inbox/canned-replies', '/inbox/catalog', '/inbox/rules']) {
+      expect(manifest.isNavActive?.(path, '/inbox'), path).toBe(false)
+    }
   })
 
-  it.each([['templates', 'inbox.templates.manage'], ['flows', 'inbox.flows.manage']])('the %s picker opens for its manager and for a channels manager only', (page, capability) => {
-    const path = `/settings/apps/inbox/${page}`
+  it.each([
+    ['templates', 'inbox.templates.manage', 'inbox.templates'],
+    ['flows', 'inbox.flows.manage', 'inbox.flows'],
+  ])('the %s picker opens for its manager and for a channels manager only, and closes when its feature is off', (page, capability, feature) => {
+    const path = `/inbox/${page}`
     expect(reach(path, capability)).toBe(true)
     expect(reach(path, 'inbox.channels.manage')).toBe(true)
     expect(reach(path, 'inbox.conversations.read')).toBe(false)
     expect(reach(path)).toBe(false)
+    expect(canReachPath(withFeatures([capability], ['inbox.enabled']), path)).toBe(false)
+    expect(canReachPath(withFeatures(['inbox.channels.manage'], ['inbox.enabled']), path)).toBe(false)
+    expect(canReachPath(withFeatures([capability], ['inbox.enabled', feature]), path)).toBe(true)
+    expect(canReachPath(withFeatures(['inbox.channels.manage'], ['inbox.enabled', feature]), path)).toBe(true)
   })
 
   it('the forms manager does not reach the templates picker, nor the reverse', () => {
-    expect(reach('/settings/apps/inbox/templates', 'inbox.flows.manage')).toBe(false)
-    expect(reach('/settings/apps/inbox/flows', 'inbox.templates.manage')).toBe(false)
+    expect(reach('/inbox/templates', 'inbox.flows.manage')).toBe(false)
+    expect(reach('/inbox/flows', 'inbox.templates.manage')).toBe(false)
+  })
+
+  it('automation rules require inbox.automation.manage and the inbox.automation sub-feature', () => {
+    for (const path of ['/inbox/rules', '/inbox/rules/new', '/inbox/rules/4']) {
+      expect(canReachPath(withFeatures(['inbox.automation.manage'], ['inbox.enabled', 'inbox.automation']), path)).toBe(true)
+      expect(canReachPath(withFeatures(['inbox.automation.manage'], ['inbox.enabled']), path)).toBe(false)
+      expect(canReachPath(withFeatures(['inbox.settings.manage', 'inbox.conversations.read'], ['inbox.enabled', 'inbox.automation']), path)).toBe(false)
+    }
   })
 })
 
@@ -205,8 +231,9 @@ describe('inbox departments and canned replies routes', () => {
   const ROUTES = [
     '/settings/apps/inbox/departments/new',
     '/settings/apps/inbox/departments/4/edit',
-    '/settings/apps/inbox/canned-replies/new',
-    '/settings/apps/inbox/canned-replies/9/edit',
+    '/inbox/canned-replies',
+    '/inbox/canned-replies/new',
+    '/inbox/canned-replies/9/edit',
   ]
 
   it.each(ROUTES)('%s requires inbox.settings.manage only', (path) => {

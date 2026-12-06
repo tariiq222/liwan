@@ -554,7 +554,7 @@ describe('InboxComposer', () => {
     it('offers a templates manager the page that creates one for this conversation channel', () => {
       const { state } = mountComposer('2026-10-28T20:00:00Z', undefined, undefined, 'whatsapp', ['inbox.templates.manage'])
       expect(state.canCreateTemplate.value).toBe(true)
-      expect(state.newTemplatePath.value).toBe('/settings/apps/inbox/channels/1/templates/new')
+      expect(state.newTemplatePath.value).toBe('/inbox/templates/channels/1/new')
     })
 
     it('only tells anyone else to ask a manager, as the create page needs the templates capability', () => {

@@ -27,7 +27,7 @@ test('a templates manager reaches the channels it can work on, without channel a
   await expect(page.getByTestId('inbox-work-flows-1')).toHaveCount(0)
 
   await page.getByTestId('inbox-work-templates-1').click()
-  await expect(page).toHaveURL(/\/settings\/apps\/inbox\/channels\/1\/templates$/)
+  await expect(page).toHaveURL(/\/inbox\/templates\/channels\/1$/)
   await expect(page.getByText('appointment_reminder')).toBeVisible({ timeout: 30_000 })
 })
 
@@ -41,7 +41,7 @@ test('a forms manager reaches the forms of a channel, without channel administra
   await expect(page.getByTestId('inbox-channel-1')).toHaveCount(0)
 
   await page.getByTestId('inbox-work-flows-1').click()
-  await expect(page).toHaveURL(/\/settings\/apps\/inbox\/channels\/1\/flows$/)
+  await expect(page).toHaveURL(/\/inbox\/flows\/channels\/1$/)
   await expect(page.getByText('طلب موعد').first()).toBeVisible({ timeout: 30_000 })
 })
 

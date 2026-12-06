@@ -17,7 +17,7 @@ const admin = useInboxChannels(computed(() => allowed.value && canAdmin.value))
 const work = useInboxChannelWork(computed(() => allowed.value && !canAdmin.value))
 const source = computed(() => (canAdmin.value ? admin : work))
 const channels = computed<InboxChannelWork[]>(() => (source.value.data.value?.items ?? []).filter(channel => channel.kind === 'whatsapp'))
-const sectionPath = (id: number) => `/settings/apps/inbox/channels/${id}/${props.section}`
+const sectionPath = (id: number) => `/inbox/${props.section}/channels/${id}`
 const settled = computed(() => allowed.value && !source.value.isLoading.value && !source.value.error.value)
 watch([settled, channels], () => {
   const [only] = channels.value

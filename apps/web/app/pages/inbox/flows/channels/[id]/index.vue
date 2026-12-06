@@ -16,8 +16,6 @@ const id = computed(() => {
 })
 const channel = useInboxChannelRef(id)
 const { mutate: sync, isPending: syncing } = useSyncInboxFlows(() => id.value ?? 0)
-// The channel page is channel administration: only whoever holds that capability gets a way back to it.
-const backTo = computed(() => can('inbox.channels.manage') ? `/settings/apps/inbox/channels/${id.value}` : undefined)
 const readable = computed(() => can('inbox.channels.manage') || can('inbox.flows.manage'))
 const manage = computed(() => can('inbox.flows.manage'))
 function runSync() {
@@ -31,8 +29,6 @@ function runSync() {
 <template>
   <SharedRecordPage
     :title="t('inbox.flows.pageTitle', { name: channel.data.value?.name ?? '' })"
-    :back-to="backTo"
-    :back-label="backTo ? channel.data.value?.name ?? t('inbox.settings.channels.title') : undefined"
     :loading="id !== null && channel.isPending.value"
     :error="id === null ? { status: 404 } : channel.error.value"
     @retry="hydrated && channel.refetch()"

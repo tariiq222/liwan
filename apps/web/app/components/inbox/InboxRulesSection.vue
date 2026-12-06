@@ -39,7 +39,7 @@ const summary = (rule: InboxRule) => [
 <template>
   <SharedRecordSection variant="list" :title="t('inbox.automation.rules.title')" :description="t('inbox.automation.rules.hint')">
     <template #actions>
-      <UButton to="/settings/apps/inbox/rules/new" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.automation.rules.add')" data-testid="inbox-rule-add" />
+      <UButton to="/inbox/rules/new" icon="i-lucide-plus" :disabled="!hydrated" :label="t('inbox.automation.rules.add')" data-testid="inbox-rule-add" />
     </template>
     <SharedLoadingSkeleton v-if="isLoading" class="m-4" />
     <SharedPageState v-else-if="error" class="m-4" :error="error" @retry="refetch()" />
@@ -47,7 +47,7 @@ const summary = (rule: InboxRule) => [
     <ol v-else class="divide-y divide-default" :aria-label="t('inbox.automation.rules.title')">
       <li v-for="(rule, index) in items" :key="rule.id" class="flex flex-wrap items-center gap-3 px-(--liwan-card-pad) py-3" :data-testid="`inbox-rule-${rule.id}`">
         <span class="flex w-6 shrink-0 justify-center text-xs text-muted" aria-hidden="true">{{ index + 1 }}</span>
-        <NuxtLink :to="`/settings/apps/inbox/rules/${rule.id}`" class="min-w-0 flex-1 text-start focus-visible:outline-2 focus-visible:outline-primary">
+        <NuxtLink :to="`/inbox/rules/${rule.id}`" class="min-w-0 flex-1 text-start focus-visible:outline-2 focus-visible:outline-primary">
           <span class="block truncate text-sm font-medium text-highlighted" :class="{ 'text-muted': !rule.active }">{{ rule.name }}</span>
           <span class="block truncate text-xs text-muted">{{ summary(rule) }}</span>
           <span class="mt-1 flex flex-wrap gap-1">

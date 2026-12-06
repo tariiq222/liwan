@@ -27,19 +27,19 @@ function mountPicker(section: 'templates' | 'flows', capabilities: string[], ite
 describe('InboxChannelPicker', () => {
   it('opens the section of the only WhatsApp channel at once, replacing the picker in the history', () => {
     const { navigateTo } = mountPicker('templates', ['inbox.templates.manage'], [WHATSAPP(4), TIKTOK])
-    expect(navigateTo).toHaveBeenCalledExactlyOnceWith('/settings/apps/inbox/channels/4/templates', { replace: true })
+    expect(navigateTo).toHaveBeenCalledExactlyOnceWith('/inbox/templates/channels/4', { replace: true })
   })
 
   it('opens the forms section for the forms picker', () => {
     const { navigateTo } = mountPicker('flows', ['inbox.channels.manage'], [WHATSAPP(4)])
-    expect(navigateTo).toHaveBeenCalledExactlyOnceWith('/settings/apps/inbox/channels/4/flows', { replace: true })
+    expect(navigateTo).toHaveBeenCalledExactlyOnceWith('/inbox/flows/channels/4', { replace: true })
   })
 
   it('lists the WhatsApp channels without redirecting when there are several', () => {
     const { state, navigateTo } = mountPicker('templates', ['inbox.templates.manage'], [WHATSAPP(4), WHATSAPP(5), TIKTOK])
     expect(navigateTo).not.toHaveBeenCalled()
     expect(state.channels.map((channel: { id: number }) => channel.id)).toEqual([4, 5])
-    expect(state.sectionPath(5)).toBe('/settings/apps/inbox/channels/5/templates')
+    expect(state.sectionPath(5)).toBe('/inbox/templates/channels/5')
   })
 
   it('is empty, without redirecting, when only a TikTok channel exists', () => {

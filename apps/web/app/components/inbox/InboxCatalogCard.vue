@@ -31,7 +31,7 @@ function toggle(channelId: number, body: { cart_enabled: boolean } | { catalog_v
     <template #actions>
       <SharedStatusBadge :tone="CATALOG_STATE_TONE[props.catalog.state]" :label="t(`inbox.catalog.states.${props.catalog.state}`)" data-testid="inbox-catalog-state" />
       <UButton v-if="props.manage" type="button" color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="syncing" :disabled="busy" :label="t('inbox.catalog.syncNow')" data-testid="inbox-catalog-sync" @click="runSync" />
-      <UButton :to="`/settings/apps/inbox/catalog/${props.catalog.id}`" color="neutral" variant="outline" icon="i-lucide-package" :label="t('inbox.catalog.open')" :disabled="!hydrated" data-testid="inbox-catalog-open" />
+      <UButton :to="`/inbox/catalog/${props.catalog.id}`" color="neutral" variant="outline" icon="i-lucide-package" :label="t('inbox.catalog.open')" :disabled="!hydrated" data-testid="inbox-catalog-open" />
     </template>
     <div class="flex flex-col gap-4">
       <UAlert v-if="props.catalog.last_error" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="t('inbox.catalog.lastError')" :description="providerText(props.catalog.last_error)" data-testid="inbox-catalog-error" />

@@ -5,7 +5,7 @@ import InboxCatalogsSection from '@/components/inbox/InboxCatalogsSection.vue'
 // Connect a catalog: the route-backed create panel over the catalogs list.
 const { t } = useI18n()
 const { can } = useAccess()
-const backTo = '/settings/apps/inbox/catalog'
+const backTo = '/inbox/catalog'
 </script>
 
 <template>

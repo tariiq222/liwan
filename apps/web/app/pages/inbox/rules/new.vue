@@ -6,7 +6,7 @@ import InboxRuleTester from '@/components/inbox/InboxRuleTester.vue'
 // Create a rule: the route-backed create panel over the rules list.
 const { t } = useI18n()
 const { can } = useAccess()
-const backTo = '/settings/apps/inbox/rules'
+const backTo = '/inbox/rules'
 </script>
 
 <template>

@@ -21,8 +21,9 @@ describe('channel tabs', () => {
     }
   })
 
-  it('opens the details tab on the channel page itself and every other tab below it', () => {
+  it('opens the details tab on the channel page itself, templates under /inbox/templates, and every other tab below the channel page', () => {
     expect(channelTabPath(7, 'details')).toBe('/settings/apps/inbox/channels/7')
+    expect(channelTabPath(7, 'templates')).toBe('/inbox/templates/channels/7')
     expect(channelTabPath(7, 'import')).toBe('/settings/apps/inbox/channels/7/import')
   })
 

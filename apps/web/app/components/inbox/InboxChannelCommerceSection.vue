@@ -33,11 +33,11 @@ function saveNotice() {
     <div v-else-if="commerce.data.value" class="flex flex-col gap-4">
       <p v-if="commerce.data.value.catalog" class="text-sm">
         {{ t('inbox.catalog.channelBlock.catalog') }}:
-        <NuxtLink :to="`/settings/apps/inbox/catalog/${commerce.data.value.catalog.id}`" class="text-brand-link underline" data-testid="inbox-channel-catalog-link">{{ commerce.data.value.catalog.name }}</NuxtLink>
+        <NuxtLink :to="`/inbox/catalog/${commerce.data.value.catalog.id}`" class="text-brand-link underline" data-testid="inbox-channel-catalog-link">{{ commerce.data.value.catalog.name }}</NuxtLink>
       </p>
       <template v-else>
         <p class="text-sm text-muted" data-testid="inbox-channel-no-catalog">{{ t('inbox.catalog.channelBlock.none') }}</p>
-        <UButton v-if="props.manage" to="/settings/apps/inbox/catalog/new" class="self-start" color="neutral" variant="outline" icon="i-lucide-plus" :label="t('inbox.catalog.connect.title')" :disabled="!hydrated" />
+        <UButton v-if="props.manage" to="/inbox/catalog/new" class="self-start" color="neutral" variant="outline" icon="i-lucide-plus" :label="t('inbox.catalog.connect.title')" :disabled="!hydrated" />
       </template>
       <template v-if="commerce.data.value.catalog">
         <label class="flex items-center gap-3 text-sm">

@@ -24,16 +24,45 @@ describe('the inbox sidebar menu', () => {
       ['inbox-orders', 'inbox.conversations.read', { path: '/inbox/orders' }, 'inbox-work'],
       ['inbox-campaigns', 'inbox.campaigns.manage', { path: '/inbox/campaigns' }, 'inbox-outreach'],
       ['inbox-audiences', 'inbox.campaigns.manage', { path: '/inbox/campaigns/audiences' }, 'inbox-outreach'],
+      ['inbox-templates', 'inbox.templates.manage', { path: '/inbox/templates' }, 'inbox-outreach'],
+      ['inbox-flows', 'inbox.flows.manage', { path: '/inbox/flows' }, 'inbox-outreach'],
+      ['inbox-canned-replies', 'inbox.settings.manage', { path: '/inbox/canned-replies' }, 'inbox-tools'],
+      ['inbox-catalog', 'inbox.catalog.manage', { path: '/inbox/catalog' }, 'inbox-tools'],
+      ['inbox-rules', 'inbox.automation.manage', { path: '/inbox/rules' }, 'inbox-tools'],
       ['inbox-reports', 'inbox.reports.read', { path: '/inbox/reports' }, 'inbox-insight'],
-      ['inbox-channels', 'inbox.channels.manage', { path: '/settings/apps/inbox', query: { tab: 'channels' } }, 'inbox-settings'],
+      ['inbox-settings', 'inbox.settings.manage', { path: '/settings/apps/inbox' }, 'inbox-settings'],
     ])
   })
 
   it('shows an agent only the rows their capabilities and the route rules open', () => {
-    const canOpen = (capability: string) => capability === 'inbox.conversations.read'
-    const menu = flatSidebar({ menu: inboxSidebar, route: route('/inbox'), canOpen, create: null, counts: {}, recents: [], translate: key => key })
-    expect(menu.actions).toEqual([])
-    expect(menu.sections.flatMap(section => section.items.map(item => item.id))).toEqual(['inbox-conversations', 'inbox-unassigned', 'inbox-mine', 'inbox-orders'])
+    const idsFor = (...caps: string[]) => flatSidebar({
+      menu: inboxSidebar,
+      route: route('/inbox'),
+      canOpen: capability => caps.includes(capability),
+      create: null,
+      counts: {},
+      recents: [],
+      translate: key => key,
+    }).sections.flatMap(section => section.items.map(item => item.id))
+
+    const agent = flatSidebar({
+      menu: inboxSidebar,
+      route: route('/inbox'),
+      canOpen: capability => capability === 'inbox.conversations.read',
+      create: null,
+      counts: {},
+      recents: [],
+      translate: key => key,
+    })
+    expect(agent.actions).toEqual([])
+    expect(agent.sections.flatMap(section => section.items.map(item => item.id))).toEqual(['inbox-conversations', 'inbox-unassigned', 'inbox-mine', 'inbox-orders'])
+    expect(idsFor('inbox.channels.manage')).toEqual(['inbox-templates', 'inbox-flows', 'inbox-settings'])
+    expect(idsFor('inbox.templates.manage')).toEqual(['inbox-templates'])
+    expect(idsFor('inbox.flows.manage')).toEqual(['inbox-flows'])
+    expect(idsFor('inbox.settings.manage')).toEqual(['inbox-canned-replies', 'inbox-settings'])
+    expect(idsFor('inbox.catalog.manage')).toEqual(['inbox-catalog'])
+    expect(idsFor('inbox.automation.manage')).toEqual(['inbox-rules', 'inbox-settings'])
+    expect(idsFor('inbox.conversations.assign')).toEqual(['inbox-settings'])
   })
 
   it('lights one row per inbox destination, an open conversation keeping its queue', () => {
@@ -46,10 +75,20 @@ describe('the inbox sidebar menu', () => {
     expect(activeRows(route('/inbox/campaigns/new'))).toEqual(['inbox-campaigns'])
     expect(activeRows(route('/inbox/campaigns/7'))).toEqual(['inbox-campaigns'])
     expect(activeRows(route('/inbox/campaigns/audiences/3'))).toEqual(['inbox-audiences'])
+    expect(activeRows(route('/inbox/templates'))).toEqual(['inbox-templates'])
+    expect(activeRows(route('/inbox/templates/channels/1/new'))).toEqual(['inbox-templates'])
+    expect(activeRows(route('/inbox/flows'))).toEqual(['inbox-flows'])
+    expect(activeRows(route('/inbox/flows/channels/1/5'))).toEqual(['inbox-flows'])
+    expect(activeRows(route('/inbox/flows/5'))).toEqual(['inbox-flows'])
+    expect(activeRows(route('/inbox/canned-replies'))).toEqual(['inbox-canned-replies'])
+    expect(activeRows(route('/inbox/canned-replies/9/edit'))).toEqual(['inbox-canned-replies'])
+    expect(activeRows(route('/inbox/catalog/3/items/9'))).toEqual(['inbox-catalog'])
+    expect(activeRows(route('/inbox/rules/4'))).toEqual(['inbox-rules'])
     expect(activeRows(route('/inbox/reports/templates'))).toEqual(['inbox-reports'])
-    expect(activeRows(route('/settings/apps/inbox', { tab: 'channels' }))).toEqual(['inbox-channels'])
-    expect(activeRows(route('/settings/apps/inbox/channels/1'))).toEqual(['inbox-channels'])
-    expect(activeRows(route('/inbox/flows/5'))).toEqual([])
+    expect(activeRows(route('/settings/apps/inbox'))).toEqual(['inbox-settings'])
+    expect(activeRows(route('/settings/apps/inbox', { tab: 'channels' }))).toEqual(['inbox-settings'])
+    expect(activeRows(route('/settings/apps/inbox/channels/1'))).toEqual(['inbox-settings'])
+    expect(activeRows(route('/settings/apps/inbox/working-hours'))).toEqual(['inbox-settings'])
   })
 
   it('counts the open queues with limit=1 totals of the same queries the rows open', async () => {

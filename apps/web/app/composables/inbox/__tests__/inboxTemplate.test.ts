@@ -167,8 +167,8 @@ describe('template routes', () => {
   const query = { status: 'rejected', category: 'utility', q: 'order' }
 
   it('carry the list filters to the create, detail and list pages', () => {
-    expect(templatesRoute(4, query)).toEqual({ path: '/settings/apps/inbox/channels/4/templates', query })
-    expect(templatesRoute(4, query, '/new')).toEqual({ path: '/settings/apps/inbox/channels/4/templates/new', query })
-    expect(templatesRoute(4, query, '/9')).toEqual({ path: '/settings/apps/inbox/channels/4/templates/9', query })
+    expect(templatesRoute(4, query)).toEqual({ path: '/inbox/templates/channels/4', query })
+    expect(templatesRoute(4, query, '/new')).toEqual({ path: '/inbox/templates/channels/4/new', query })
+    expect(templatesRoute(4, query, '/9')).toEqual({ path: '/inbox/templates/channels/4/9', query })
   })
 })
