@@ -6,6 +6,7 @@ from odoo.addons.liwan_api.tests.common import MEMBERSHIPS, MembershipCase
 
 ACCESS_CHANGED = 'access_changed'
 ACCESS_MEMBERSHIP = 'access_membership'
+NOTIFICATIONS = '/api/v1/notifications'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -16,6 +17,21 @@ class TestMembershipNotification(MembershipCase):
             ('res_partner_id', '=', user.partner_id.id), ('mail_message_id.liwan_notification', '=', True),
             ('mail_message_id.liwan_notification_kind', '=', kind),
         ], order='id')
+
+    def bell(self, login):
+        """The kinds the bell lists for a fixture login, signed in as that account."""
+        self.sign_in(login)
+        response = self.api('GET', NOTIFICATIONS)
+        self.assertEqual(response.status_code, 200, response.text)
+        return [item['kind'] for item in response.json()['items']]
+
+    def demote(self, user, company):
+        """Replace the roles of USER in their home COMPANY with the employee role, as an administrator would."""
+        self.env['liwan.access.service']._liwan_replace_assignments(
+            user, [{'role_id': self.employee_role.id, 'company_id': company.id}],
+        )
+        self.env['liwan.access.service']._liwan_clear_branch_cache()
+        self.env.invalidate_all()
 
     def counts(self, kind):
         return {
@@ -113,3 +129,31 @@ class TestMembershipNotification(MembershipCase):
         self.assertEqual(self.add('mb_member', self.fresh_branch, company_id=self.fresh_branch).status_code, 201)
         self.assertEqual(len(self.rows(self.a_admin, ACCESS_MEMBERSHIP)), 2)
         self.assertEqual(len(self.rows(self.root_admin, ACCESS_MEMBERSHIP)), 1)  # the actor is never told about their own act
+
+    def test_a_reader_who_loses_the_right_after_delivery_stops_seeing_the_row(self):
+        self.sign_in('mb_b_admin')
+        self.assertEqual(self.add('mb_member', self.branch_b, self.employee_role).status_code, 201)
+        row = self.rows(self.a_admin, ACCESS_MEMBERSHIP)
+        self.assertEqual(len(row), 1)
+        self.assertIn(ACCESS_MEMBERSHIP, self.bell('mb_a_admin'))
+        self.demote(self.a_admin, self.branch_a)
+        self.assertNotIn(ACCESS_MEMBERSHIP, self.bell('mb_a_admin'))
+        # The row is still in the table; only the read path stops reaching it.
+        self.assertEqual(len(self.rows(self.a_admin, ACCESS_MEMBERSHIP)), 1)
+        self.assertEqual(self.api('POST', f'{NOTIFICATIONS}/{row.id}/read', {}).status_code, 404)
+
+    def test_a_reader_who_keeps_the_right_still_sees_the_row(self):
+        self.sign_in('mb_b_admin')
+        self.assertEqual(self.add('mb_member', self.branch_b, self.employee_role).status_code, 201)
+        self.assertIn(ACCESS_MEMBERSHIP, self.bell('wc_roamer'))
+
+    def test_the_removed_member_never_sees_a_membership_row(self):
+        self.sign_in('mb_b_admin')
+        self.assertEqual(self.add('mb_member', self.branch_b, self.employee_role).status_code, 201)
+        row = self.rows(self.a_admin, ACCESS_MEMBERSHIP)
+        self.assertEqual(len(row), 1)
+        self.assertEqual(self.api('DELETE', f'{MEMBERSHIPS}/{self.member.id}').status_code, 204)
+        kinds = self.bell('mb_member')
+        self.assertIn(ACCESS_CHANGED, kinds)
+        self.assertNotIn(ACCESS_MEMBERSHIP, kinds)
+        self.assertEqual(self.api('POST', f'{NOTIFICATIONS}/{row.id}/read', {}).status_code, 404)
