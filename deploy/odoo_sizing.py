@@ -60,7 +60,7 @@ AI_STATE_CONNECTIONS_PER_PROCESS = 160
 # Processes that hold the tenant pools at once. The long-lived service counts. The scheduled retention cleanup
 # (`python -m liwan_ai_service.cleanup`) builds its own pools too, but counting it as well (2) at the plan's 10 MiB per
 # backend takes the default box from 9 workers and 40 tenants to 8 workers and 15 tenants, so it stays outside the
-# default until the owner decides how to bound it; the cleanup then borrows the connection headroom.
+# default by the owner's decision (2026-12-07); the cleanup then borrows the connection headroom while it runs.
 AI_STATE_PROCESSES = 1
 # One application server's Odoo-side ceiling: the plan's 9 workers + 2 cron threads at 8 connections each, plus the
 # gevent process's pool, shared with the runtime gate in deploy/shared/validate_odoo_config.py
