@@ -4,6 +4,9 @@
 The person gets the platform's ``access_changed`` kind with a text that names the company. The holders of
 ``access.users.read`` in the person's home company get a kind of their own, ``access_membership``, that names the
 person, the company and the administrator who acted. Neither belongs to an application, so neither has a feature key.
+
+A reader row records the company whose read right delivered it (``record_company_id``) and stays visible only while
+the caller still holds that right there: losing ``access.users.read`` hides the row, and the row itself is kept.
 """
 from odoo import api, fields, models
 from odoo.tools import html2plaintext
@@ -39,7 +42,7 @@ class LiwanNotifyMembershipTypes(models.AbstractModel):
     def _liwan_notification_types(self):
         return (
             *super()._liwan_notification_types(),
-            {'kind': KIND, 'owner': 'liwan_notify', 'model': USER_MODEL},
+            {'kind': KIND, 'owner': 'liwan_notify', 'model': USER_MODEL, 'live': True},
         )
 
     @api.model
@@ -48,6 +51,14 @@ class LiwanNotifyMembershipTypes(models.AbstractModel):
             *super()._liwan_notify_visible_domain(),
             [('mail_message_id.liwan_notification_kind', '=', KIND), ('mail_message_id.model', '=', USER_MODEL)],
         ]
+
+    @api.model
+    def _liwan_notify_row_visible(self, row):
+        message = row.mail_message_id
+        if message.liwan_notification_kind != KIND:
+            return super()._liwan_notify_row_visible(row)
+        service = self.env['liwan.access.service']
+        return service._liwan_membership_read_held(self.env.user, message.record_company_id), None
 
     @api.model
     def _liwan_notify_dump(self, row, extra):
@@ -83,32 +94,51 @@ class LiwanNotifyMembershipService(models.AbstractModel):
         if self.env.company != company:
             # The administrator of the root acts on a branch they may not belong to: the branch's readers hear of it.
             companies |= company
-        for partner in self._liwan_membership_reader_partners(user, actor, companies):
-            notify._liwan_deliver(USER_MODEL, user.id, KIND, partner, body)
+        for reader_company, partners in self._liwan_membership_reader_partners(user, actor, companies):
+            notify._liwan_deliver(
+                USER_MODEL, user.id, KIND, partners, body, values={'record_company_id': reader_company.id},
+            )
+
+    @api.model
+    def _liwan_membership_read_held(self, user, company):
+        """Whether USER still holds the read capability in COMPANY, judged as USER would see that company.
+
+        The row of a told reader records that company, and the read path asks this again on every request: a
+        revoked right hides the row, while the row itself stays in the table. A company the row does not name
+        cannot be checked, so such a row is not visible.
+        """
+        if not company:
+            return False
+        # USER's own view of the company: their memberships, with the root of the company as the root. Only a root
+        # member can hold inherited roles, and only then does the root matter.
+        root = company.root_id if company.root_id in user.company_ids else company
+        service = self.env['liwan.access.service']
+        service = service.with_env(service.env(user=user.id)).with_context(allowed_company_ids=[root.id])
+        return READ_PERMISSION in service._liwan_capability_keys(user, company=company)
 
     @api.model
     def _liwan_membership_reader_partners(self, user, actor, companies):
-        """The contacts of the active internal users who hold the read capability in any of COMPANIES.
+        """``(company, contacts)`` to tell, in the order of COMPANIES, each contact under one company only.
 
         Neither USER nor ACTOR is among them. The holders are homed in companies the acting administrator cannot see,
         so they are found elevated and only their contacts leave this function. What each holds in a company is
         decided as the candidate would see it, with the root of that company as the root company, whatever company the
-        caller works in, so that roles a branch inherits from its root count.
+        caller works in, so that roles a branch inherits from its root count. A contact that reads more than one of
+        COMPANIES hears once, about the first company that reaches them.
         """
         excluded = set(self.env['liwan.entitlement.service']._liwan_excluded_user_ids()) | {user.id, actor.id}
         candidates = self.env.ref('liwan_core.group_cap_access_users_read').sudo().all_user_ids.filtered(
             lambda candidate: candidate.active and not candidate.share and candidate.id not in excluded,
         )
-        partners = self.env['res.partner']
+        holders = []
+        told = self.env['res.partner']
         for company in companies:
-            holders = candidates.browse()
-            for candidate in candidates.filtered(lambda candidate: company in candidate.company_ids):
-                # The candidate's own view of the company: their memberships, with the root of the company as the root.
-                # Only a root member can hold inherited roles, and only then does the root matter.
-                root = company.root_id if company.root_id in candidate.company_ids else company
-                service = candidate.env['liwan.access.service']
-                service = service.with_env(service.env(user=candidate.id)).with_context(allowed_company_ids=[root.id])
-                if READ_PERMISSION in service._liwan_capability_keys(candidate, company=company):
-                    holders |= candidate
-            partners |= holders.partner_id
-        return partners
+            readers = candidates.filtered(
+                lambda candidate: company in candidate.company_ids
+                and self._liwan_membership_read_held(candidate, company),
+            )
+            partners = readers.partner_id - told
+            if partners:
+                told |= partners
+                holders.append((company, partners))
+        return holders
