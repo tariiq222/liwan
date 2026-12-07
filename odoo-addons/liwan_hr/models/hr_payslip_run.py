@@ -4,7 +4,7 @@ from decimal import Decimal
 from dateutil.relativedelta import relativedelta
 
 from odoo import api, fields, models
-from odoo.exceptions import AccessError, ValidationError
+from odoo.exceptions import AccessError, LockError, ValidationError
 
 from .hr_payslip import AMOUNT_KEYS, INPUT_CODES, RULE_VALUE_KEYS
 from .payroll_math import money
@@ -18,6 +18,7 @@ FIXED_RUN_FIELDS = frozenset({
 DUPLICATE = 'duplicate'
 STRUCTURE_MISSING = 'structure_missing'
 TRANSITION_FORBIDDEN = 'transition_forbidden'
+CONFLICT = 'conflict'
 NEGATIVE_NET = 'negative_net'
 RUN_EMPTY = 'run_empty'
 RUN_STALE = 'run_stale'
@@ -89,6 +90,31 @@ class HrPayslipRun(models.Model):
         """Refuse a transition from any other lifecycle state (403 ``transition_forbidden``)."""
         if any(run.liwan_state not in states for run in self):
             raise LiwanHrRule(TRANSITION_FORBIDDEN, message, status=403, details=details)
+
+    def _liwan_lock(self):
+        """Lock the run and its payslips for this transaction before their figures are read or written.
+
+        Approval validates the stored lines, a compute rewrites them and an input save makes them stale: unless the
+        three take the same rows, a save that commits after the approver read the amounts approves a month that no
+        longer exists, and two approvers each approve. A row already locked belongs to a change of this run that has
+        not committed, so the request answers 409 ``conflict`` instead of reading figures that are about to move;
+        the caller retries and reads them as they then stand.
+
+        The cache is dropped before the lock, so the payslips and the state read under it come from the database and
+        not from a read taken while another request could still commit; it is dropped again after it, so the caller
+        reads what the lock guarantees.
+        """
+        self.invalidate_recordset()
+        try:
+            self.lock_for_update(allow_referencing=True)
+            self.slip_ids.lock_for_update(allow_referencing=True)
+        except LockError as error:
+            raise LiwanHrRule(
+                CONFLICT, self.env._('Another change to this payroll run is in progress: reload and try again.'),
+                status=409,
+            ) from error
+        self.invalidate_recordset()
+        self.slip_ids.invalidate_recordset()
 
     def _liwan_audit_refused_write(self, names):
         """Record a refusal the run's guards are about to raise, so a direct write leaves a trail."""
@@ -243,6 +269,7 @@ class HrPayslipRun(models.Model):
 
     def _liwan_compute(self):
         self.ensure_one()
+        self._liwan_lock()
         self._liwan_require_state(EDITABLE_STATES, self.env._('An approved run cannot be computed again.'))
         self._liwan_sync_payslips()
         self.slip_ids.compute_sheet()
@@ -278,7 +305,7 @@ class HrPayslipRun(models.Model):
         """Ids of the employees whose payslip no longer matches what payroll would compute today.
 
         An employee is stale when they became due or stopped being due, or when the contract,
-        paid days, GOSI class or calculated lines no longer match the computed payslip.
+        paid days, GOSI class, entered inputs or calculated lines no longer match the computed payslip.
         """
         stale = set(self._liwan_compensated_employees().ids) ^ set(self.slip_ids.employee_id.ids)
         calculator = self.env['liwan.hr.payroll.calculator']
@@ -291,6 +318,7 @@ class HrPayslipRun(models.Model):
                 continue
             values = calculator._liwan_payslip_values(slip, version, periods)
             lines = {line.code: money(Decimal(str(line.total))) for line in slip.line_ids}
+            entered = slip._liwan_input_line_totals()
             if (
                 slip.liwan_paid_days != values['paid_days']
                 or slip.liwan_gosi_class != values['gosi_class']
@@ -298,6 +326,7 @@ class HrPayslipRun(models.Model):
                     lines.get(code, money(0)) != money(Decimal(str(sign * values[key])))
                     for code, (key, sign) in RULE_VALUE_KEYS.items()
                 )
+                or any(lines.get(code, money(0)) != total for code, total in entered.items())
             ):
                 stale.add(slip.employee_id.id)
         return sorted(stale)
@@ -348,6 +377,7 @@ class HrPayslipRun(models.Model):
 
     def _liwan_approve(self):
         self.ensure_one()
+        self._liwan_lock()
         self._liwan_require_state(('computed',), self.env._('Only a computed run can be approved.'))
         own = self.slip_ids.filtered(lambda slip: slip.employee_id.user_id == self.env.user)
         if own:
@@ -393,6 +423,7 @@ class HrPayslipRun(models.Model):
     def _liwan_set_inputs(self, payslip, values):
         """Write input amounts by engine input code. A computed run goes back to draft: its figures are stale."""
         self.ensure_one()
+        self._liwan_lock()
         self._liwan_require_state(
             EDITABLE_STATES,
             self.env._('The inputs of an approved run cannot be edited.'),

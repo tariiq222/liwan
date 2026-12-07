@@ -43,6 +43,15 @@ RULE_VALUE_KEYS = {
     'GOSI_ER_ANN': ('gosi_er_annuities', 1), 'GOSI_ER_SANED': ('gosi_er_saned', 1), 'GOSI_ER_OH': ('gosi_er_hazards', 1),
     'GOSI_WAGE': ('gosi_wage', 1),
 }
+# The structure lines a salary rule computes straight from an entered input: the line code, the engine input code it
+# reads and the sign of its line (data/hr_payroll_structure_data.xml). A stored line that differs from the entered
+# amount was computed before that input.
+INPUT_LINE_CODES = {
+    'OVERTIME': ('WV_OVERTIME', 1),
+    'BONUS': ('WV_BONUS', 1),
+    'DEDUCTION': ('WV_DEDUCTION', -1),
+    'ADVANCE': ('WV_ADVANCE', -1),
+}
 
 
 class HrPayslip(models.Model):
@@ -278,6 +287,19 @@ class HrPayslip(models.Model):
         self.ensure_one()
         entered = {line.code: line.amount for line in self.input_line_ids}
         return {key: entered.get(code, 0) for key, code in INPUT_CODES.items()}
+
+    def _liwan_input_line_totals(self):
+        """``{line_code: total}`` the structure makes of the entered inputs stored on the payslip today.
+
+        The figures approval sees are the stored lines, so a line that differs from this was computed before its
+        input was entered: the run is stale and must be computed again.
+        """
+        self.ensure_one()
+        entered = {line.code: Decimal(str(line.amount)) for line in self.input_line_ids}
+        return {
+            code: money(Decimal(sign) * entered.get(input_code, Decimal(0)))
+            for code, (input_code, sign) in INPUT_LINE_CODES.items()
+        }
 
     def _liwan_paid_iban(self):
         """``{payslip_id: IBAN}``: the live compensation IBAN of an editable run, the approval snapshot of a fixed one.
