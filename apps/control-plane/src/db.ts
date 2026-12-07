@@ -62,7 +62,12 @@ export const ALLOW_EMPTY_DATABASE = 'CONTROL_ALLOW_EMPTY_DATABASE'
 export interface MigrateOptions {
   /** Migrate a database that carries no applied migration. Default: the environment says it is a fresh test database. */
   allowEmptyDatabase?: boolean
-  log?: (message: string) => void
+}
+
+/** The schema version the database carried before this migration and the one it carries after it. */
+export interface MigrateResult {
+  before: number | null
+  after: number | null
 }
 
 /** Whether this database ever recorded a migration. Two statements, because a failed one would abort the transaction. */
@@ -92,11 +97,14 @@ function requireMigratable(before: number | null, migrations: Map<number, string
   if (!migrations.has(before)) throw new Error(`refusing to migrate schema version ${before}: this build has no such migration (known: 1..${newest}, without 40 and 41)`)
 }
 
-export async function migrate(pool: Pool, options: MigrateOptions = {}): Promise<void> {
+/**
+ * Applies every migration this build has and the database lacks, and returns the versions it moved between. Only the
+ * migration command reports them: the API, the workers and the admin CLI migrate silently, on stdout and stderr both.
+ */
+export async function migrate(pool: Pool, options: MigrateOptions = {}): Promise<MigrateResult> {
   const migrations = await loadMigrations()
   const allowEmptyDatabase = options.allowEmptyDatabase ?? process.env[ALLOW_EMPTY_DATABASE] === '1'
-  const log = options.log ?? ((message: string) => console.log(message))
-  await transaction(pool, async (client) => {
+  return transaction(pool, async (client) => {
     await client.query('SELECT pg_advisory_xact_lock(1397969233)')
     const before = await recordedVersion(client)
     requireMigratable(before, migrations, allowEmptyDatabase)
@@ -109,7 +117,7 @@ export async function migrate(pool: Pool, options: MigrateOptions = {}): Promise
         after = version
       }
     }
-    log(`[control-plane] schema_migrations ${before ?? 'empty'} -> ${after ?? 'empty'}`)
+    return { before, after }
   })
 }
 
