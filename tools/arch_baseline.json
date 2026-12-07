@@ -7,7 +7,7 @@
     "bridge-model odoo-addons/liwan_api_account": 1,
     "bridge-model odoo-addons/liwan_hr_finance": 5,
     "bridge-model odoo-addons/liwan_tasks_pmo": 1,
-    "bridge-size odoo-addons/liwan_hr_finance": 407
+    "bridge-size odoo-addons/liwan_hr_finance": 401
   },
   "R4": {},
   "R5": {},

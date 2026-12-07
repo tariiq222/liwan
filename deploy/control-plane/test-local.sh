@@ -21,6 +21,9 @@ CONTROL_DSN="$(<"$HOME_DIR/control-database-url")"
 export LIWAN_CONTROL_DB_PASSWORD="$(<"$HOME_DIR/control-db-password")"
 export CONTROL_TEST_DATABASE_URL="postgresql://liwan_control:${LIWAN_CONTROL_DB_PASSWORD}@127.0.0.1:55432/$TEST_DB"
 [[ "$CONTROL_TEST_DATABASE_URL" != "$CONTROL_DSN" && "$TEST_DB" != "liwan_control" && "$CONTROL_TEST_DATABASE_URL" == "postgresql://liwan_control:"*"@127.0.0.1:55432/$TEST_DB" ]] || { printf 'Test DSN does not select the fresh isolated scratch DB.\n' >&2; exit 6; }
+# The test database is created empty below: the migration gate refuses an empty database unless its creator declares it
+# fresh, and a release never does.
+export CONTROL_ALLOW_EMPTY_DATABASE=1
 COMPOSE=(docker compose -p liwan-saas-control-local -f "$ROOT/deploy/control-plane/compose.yml")
 "${COMPOSE[@]}" ps --status running --services | grep -qx control-db || { printf 'Own isolated PostgreSQL is not running; start with run-local.sh.\n' >&2; exit 7; }
 EXISTS="$("${COMPOSE[@]}" exec -T control-db psql -U liwan_control -d postgres -Atqc "SELECT 1 FROM pg_database WHERE datname='$TEST_DB'")"

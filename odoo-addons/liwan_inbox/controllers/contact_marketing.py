@@ -16,6 +16,7 @@ from odoo.addons.liwan_api.controllers.common import (
 )
 from odoo.addons.liwan_inbox.controllers.campaign_parsing import (
     parse_marketing_patch,
+    require_campaigns,
 )
 from odoo.addons.liwan_inbox.controllers.conversation_files import decode_upload
 from odoo.addons.liwan_inbox.controllers.helpers import (
@@ -203,5 +204,6 @@ class ContactMarketingController(http.Controller):
     @requires_feature('inbox.enabled', CAMPAIGNS_FEATURE, operation='write')
     @requires_capability(CAMPAIGNS)
     def import_contacts(self, **payload):
+        require_campaigns(request.env.company)
         raw, tags, consent, note = parse_import(payload)
         return ContactImport(tags, consent, note).run(read_rows(raw))

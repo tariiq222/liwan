@@ -43,6 +43,9 @@ drop_all() {
 trap 'drop_all; rm -rf "$REPORTS"' EXIT
 drop_all
 for db in "${DBS[@]}"; do createdb -h "$HOST" -p "$PORT" -U "$USER_NAME" "$db"; done
+# The five databases above are empty by construction: the migration gate refuses an empty database unless its creator
+# declares it fresh, and a release never does.
+export CONTROL_ALLOW_EMPTY_DATABASE=1
 
 url() { printf 'postgres://%s:%s@%s:%s/%s' "$USER_NAME" "$PGPASSWORD" "$HOST" "$PORT" "$1"; }
 

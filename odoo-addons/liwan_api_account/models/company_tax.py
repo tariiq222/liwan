@@ -66,8 +66,9 @@ class LiwanCompanyTaxService(models.AbstractModel):
 
         Both legs need ``settings.company.vat.manage`` in the root company, checked in the caller's own
         environment before anything is written. The price mode is refused with ``409 tax_mode_locked`` while
-        the establishment or any branch has a journal item, stock's own lock. Sending the values the
-        establishment already has writes nothing.
+        the establishment or any branch has a journal item, stock's own lock. Switching tax on is refused with
+        ``422 invalid`` while the establishment has no sale tax. Sending the values the establishment already
+        has writes nothing.
         """
         service = self.env['liwan.access.service']
         session = self.env.company
@@ -83,6 +84,9 @@ class LiwanCompanyTaxService(models.AbstractModel):
         if price_change and current['locked']:
             message = self.env._('The price mode cannot change once the establishment has a journal item.')
             raise LiwanAccessRule(TAX_MODE_LOCKED, message, status=409)
+        if registered is not None and bool(registered) != current['registered'] and bool(registered):
+            # Before any write: the setting may only report tax on over a sale tax list that can charge one.
+            self._liwan_require_sale_tax_list(root)
         if price_change:
             # The root alone: base's root-delegated propagation writes the active branches, and a reactivated branch
             # takes its parent's value in ``res.company.write``. ``marked`` is this addon's own guarded operation.
@@ -92,3 +96,22 @@ class LiwanCompanyTaxService(models.AbstractModel):
             # The VAT leg stays unelevated: the core profile path keeps its number check and audit entry.
             root._liwan_write_company_profile({'liwan_vat_registered': bool(registered)})
         return self._liwan_establishment_values()
+
+    @api.model
+    def _liwan_require_sale_tax_list(self, company):
+        """Refuse to report tax enabled over an empty sale tax list.
+
+        Switching tax off and back on must leave a list a product or a document line can carry a tax from. With the
+        setting on and no active sale tax, every invoice line goes out untaxed while the configuration says tax is
+        enabled, and nothing says so: ``422 invalid`` on ``registered`` names the gap instead of storing the change.
+        The list is the company's own active sale taxes (``type_tax_use = 'sale'``), the taxes its documents are
+        issued under; a company whose chart never loaded, or whose taxes were all archived, is the refused state.
+        """
+        if self.env['account.tax'].search_count([('company_id', '=', company.id), ('type_tax_use', '=', 'sale')]):
+            return
+        message = self.env._(
+            'Registering for VAT needs a sale tax: this company has none, so its invoices would be issued without tax. '
+            'Load its chart of accounts or add a sale tax, then register.',
+        )
+        code = 'invalid'
+        raise LiwanAccessRule(code, message, field='registered', status=422)

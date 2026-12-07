@@ -1,11 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Parsing and validation of the campaign, audience, consent and policy bodies."""
+"""Parsing, validation and the campaign-company decision of the campaign, audience, consent and policy bodies."""
 from datetime import datetime
 
 from odoo import fields
 from odoo.http import request
 
-from odoo.addons.liwan_api.controllers.common import parse_positive_int
+from odoo.addons.liwan_api.controllers.common import ApiError, parse_positive_int
 from odoo.addons.liwan_inbox.adapters import media_rules
 from odoo.addons.liwan_inbox.controllers.helpers import (
     check_fields,
@@ -117,9 +117,19 @@ def parse_params(value):
     return params
 
 
-def find_template(template_id, channel=None):
-    """A template of the caller's company (and of `channel`); 422 otherwise."""
-    template = find_one('liwan.inbox.template', template_id, 'template_id', request.env.company)
+def require_campaigns(company):
+    """403 unless the caller holds `inbox.campaigns.manage` in `company`, whichever company the session works in.
+
+    A campaign is judged in its own company: a create in the working company (which the new campaign's company is), a
+    preview of a template in the working company, and every existing campaign in `campaign.company_id`.
+    """
+    if not holds(CAMPAIGNS, company):
+        raise ApiError(403, 'forbidden', f'{CAMPAIGNS} capability is required in the campaign company')
+
+
+def find_template(template_id, company, channel=None):
+    """A template of `company` (and of `channel`); 422 otherwise."""
+    template = find_one('liwan.inbox.template', template_id, 'template_id', company)
     if channel and template.channel_id != channel:
         reject('template_id names a template of another channel', 'template_id')
     if template.category == 'authentication':
@@ -129,9 +139,10 @@ def find_template(template_id, channel=None):
     return template
 
 
-def find_channel(channel_id):
+def find_channel(channel_id, company):
+    """A WhatsApp channel of `company`, the campaign's own company; 422 otherwise."""
     channel = request.env['liwan.inbox.channel'].search([('id', '=', parse_positive_int(channel_id, 'channel_id'))], limit=1)
-    if not channel or channel.owner_company_id != request.env.company or not holds(CAMPAIGNS, channel.owner_company_id):
+    if not channel or channel.owner_company_id != company:
         reject('channel_id names a record that does not exist', 'channel_id')
     require_kind(channel, 'whatsapp')
     return channel
@@ -153,8 +164,11 @@ def find_header(attachment_id, template, campaign):
 
 
 def parse_campaign(payload, campaign=None):
-    """Validated campaign values of a create or patch body (params as ORM commands); 422 naming the field otherwise."""
+    """Validated campaign values of a create (in the working company) or a patch (in the campaign's own company) body.
+
+    `params` become ORM commands; anything else 422 naming the field."""
     creating = campaign is None
+    company = request.env.company if creating else campaign.company_id
     check_fields(payload, CAMPAIGN_FIELDS, required=sorted(CAMPAIGN_FIELDS) if creating else ())
     if campaign:
         if not campaign.can_edit:
@@ -166,11 +180,11 @@ def parse_campaign(payload, campaign=None):
     values = {}
     if 'name' in payload:
         values['name'] = parse_text(payload, 'name', 128)
-    channel = find_channel(payload['channel_id']) if 'channel_id' in payload else (campaign.channel_id if campaign else None)
+    channel = find_channel(payload['channel_id'], company) if 'channel_id' in payload else (campaign.channel_id if campaign else None)
     if 'channel_id' in payload:
         values['channel_id'] = channel.id
     if 'audience_id' in payload:
-        values['audience_id'] = find_one('liwan.inbox.audience', payload['audience_id'], 'audience_id', request.env.company).id
+        values['audience_id'] = find_one('liwan.inbox.audience', payload['audience_id'], 'audience_id', company).id
     if 'send_within_hours' in payload:
         values['send_within_hours'] = parse_bool(payload, 'send_within_hours')
     if 'daily_cap' in payload:
@@ -180,17 +194,17 @@ def parse_campaign(payload, campaign=None):
         if moment and moment < fields.Datetime.now():
             reject('scheduled_at is in the past', 'scheduled_at')
         values['scheduled_at'] = moment or False
-    values.update(parse_content(payload, campaign, channel))
+    values.update(parse_content(payload, campaign, channel, company))
     return values
 
 
-def parse_content(payload, campaign, channel):
+def parse_content(payload, campaign, channel, company):
     """The template, parameter and header-file values, checked against each other (the set of parameters must equal the template's)."""
     if campaign and channel != campaign.channel_id and 'template_id' not in payload:
         reject('template_id is required with a new channel', 'template_id')
     if not ({'template_id', 'params', 'header_attachment_id'} & set(payload)):
         return {}
-    template = find_template(payload['template_id'], channel) if 'template_id' in payload else campaign.template_id
+    template = find_template(payload['template_id'], company, channel) if 'template_id' in payload else campaign.template_id
     if not template:
         reject('template_id is required', 'template_id')
     changed = bool(campaign) and template != campaign.template_id
@@ -216,7 +230,7 @@ def parse_content(payload, campaign, channel):
 
 def parse_preview(payload):
     check_fields(payload, {'template_id', 'params', 'contact_id'}, required=('template_id', 'params'))
-    template = find_template(payload['template_id'])
+    template = find_template(payload['template_id'], request.env.company)
     contact = find_one('liwan.inbox.contact', payload['contact_id'], 'contact_id', request.env.company) if 'contact_id' in payload else None
     return template, parse_params(payload['params']), contact
 

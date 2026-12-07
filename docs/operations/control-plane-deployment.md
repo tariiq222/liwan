@@ -58,7 +58,8 @@ On a host run by `deploy/release/release.py` (staging, production), do steps 1 a
 2. Fill the private env files from the templates: `LIWAN_CONTROL_ENV_FILE` (`env.production.example`), `LIWAN_VENDOR_ADMIN_ENV_FILE` (`deploy/vendor-admin/env.example`), `/etc/liwan/shared-worker.env` (`shared-worker.env.example`). Generate each key with `openssl rand -hex 32`; the keys are distinct. Set the compose variables (`LIWAN_IMAGE_TAG`, the three `LIWAN_CONTROL_*` directories, `LIWAN_SHARED_COMPOSE_FILE`, `LIWAN_SHARED_ENV_FILE`, `LIWAN_COMMERCIAL_CONTROL_NETWORK`, `LIWAN_CONTROL_EDGE_NETWORK`, `LIWAN_ADMIN_EDGE_NETWORK`) in a compose env file.
 3. Render: `docker compose -f deploy/control-plane/compose.production.yml -f deploy/control-plane/compose.host-link.yml --env-file <compose env> config`.
 4. Database: `... up -d control-db`, wait for healthy.
-5. Migrate: `... --profile migrate run --rm control-migrate`. It must exit 0.
+5. Migrate: `... --profile migrate run --rm -e CONTROL_ALLOW_EMPTY_DATABASE=1 control-migrate`. It must exit 0. A fresh
+   deployment passes the declaration because this database is new; without it the migration refuses an empty database.
 6. Bootstrap the owner: `... --profile admin run --rm control-admin bootstrap-owner <email> "<name>" "<reason>"`. It prints a one-time enrollment link; hand it over directly, never through chat. Then `catalog-import <version> "<reason>"`, which validates the catalog itself, and publish the catalog in the console.
 7. Start the API: `... up -d control-api`. Check health (below).
 8. Shared worker: install the unit (`liwan-shared-worker.service` header) before the first release and do not start it; the unit carries `ConditionPathExists=/var/lib/liwan-release/worker-permit`, the release writes that permit at its `committed` step and starts the worker, and until then systemd skips every start. After the API is up (so the internal effect certificate is in use), check `systemctl is-active liwan-shared-worker` and watch for `commercial_scheduler_tick` in `journalctl -u liwan-shared-worker`.
@@ -140,7 +141,11 @@ A provision that stays in step 1 for minutes is building the template: `journalc
 
 1. Take a fresh control database backup (`backup-control-plane.sh daily`), and confirm it is complete.
 2. Build and tag the new images; set `LIWAN_IMAGE_TAG`.
-3. Migrate first: `... --profile migrate run --rm control-migrate`. Migrations are additive and advisory-locked; the old API keeps working against the new schema between steps 3 and 5.
+3. Migrate first: `... --profile migrate run --rm control-migrate` (no empty-database declaration: this database is
+   served and must sit on a version the new build knows, or be older than its newest migration). Migrations are additive
+   and advisory-locked; the old API keeps working against the new schema between steps 3 and 5. The release command runs
+   the same migration on a restored copy of the control backup before it stops anything (`release/README.md`, "Rehearsal
+   of the control migration").
 4. Stop the scheduler cleanly: `systemctl stop liwan-shared-worker`. It stops claiming work, finishes the mail in flight and exits (`TimeoutStopSec=300`). Do not kill it. If it does not exit, wait; a repeated stop is harmless.
 5. Update the code the unit runs (`/opt/liwan/current`), then recreate the API: `... up -d control-api` (30 seconds to drain), then `up -d vendor-console`.
 6. Start the scheduler again: `systemctl start liwan-shared-worker` (the unit starts only while the release permit exists). Only one scheduler runs at any time, and during steps 4 and 5 none does: renewals, notices and refunds wait and then run, nothing is lost.

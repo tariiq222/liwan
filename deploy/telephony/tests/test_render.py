@@ -714,12 +714,49 @@ class AsteriskShape(unittest.TestCase):
             credentials = (self.rendered(directory, LIWAN_TELEPHONY_TRUNK_AUTH='credentials') / 'asterisk/pjsip.conf').read_text()
             self.assertIn('[trunk-registration]', credentials)
             self.assertIn('[trunk-auth]', credentials)
-            self.assertNotIn('[trunk-identify]', credentials)
         with tempfile.TemporaryDirectory() as directory:
             address = (self.rendered(directory, LIWAN_TELEPHONY_TRUNK_AUTH='ip') / 'asterisk/pjsip.conf').read_text()
-            self.assertIn('[trunk-identify]', address)
             self.assertNotIn('[trunk-registration]', address)
+            self.assertNotIn('[trunk-auth]', address)
             self.assertIn('external_signaling_address=192.0.2.10', address)
+
+    def test_the_trunk_is_identified_by_the_provider_address_and_never_by_the_from_user(self):
+        """The provider-only trunk of design D4/12.3: the only way into ``[trunk]`` is an identify section matching the
+        provider's address. Without an explicit ``identify_by`` PJSIP keeps its default ``username,ip``, so any host can
+        put the endpoint name ``trunk`` in the From user and be taken for the provider, and the address match the package
+        writes is never reached. Both authentication modes promise the same fence for the address, so both write it."""
+        for method in ('ip', 'credentials'):
+            with self.subTest(method=method), tempfile.TemporaryDirectory() as directory:
+                text = (self.rendered(directory, LIWAN_TELEPHONY_TRUNK_AUTH=method) / 'asterisk/pjsip.conf').read_text()
+                objects = pjsip_objects(text)
+                endpoint = objects['trunk'][0]
+                self.assertEqual('endpoint', endpoint['type'])
+                self.assertEqual('ip', endpoint['identify_by'])
+                identify = objects['trunk-identify'][0]
+                self.assertEqual('identify', identify['type'])
+                self.assertEqual('trunk', identify['endpoint'])
+                self.assertEqual('sip.provider.example', identify['match'])
+
+    def test_the_credentials_trunk_requires_the_provider_credential_on_an_inbound_call(self):
+        """The credentials mode names the provider by its username and password, not only by address: an inbound call
+        to the trunk is challenged with ``[trunk-auth]``. ``auth`` is the inbound object and ``outbound_auth`` the
+        registration's, so the same credential is required in both directions."""
+        with tempfile.TemporaryDirectory() as directory:
+            text = (self.rendered(directory, LIWAN_TELEPHONY_TRUNK_AUTH='credentials') / 'asterisk/pjsip.conf').read_text()
+        endpoint = pjsip_objects(text)['trunk'][0]
+        self.assertEqual('trunk-auth', endpoint['auth'])
+        self.assertEqual('trunk-auth', endpoint['outbound_auth'])
+        self.assertEqual('userpass', pjsip_objects(text)['trunk-auth'][0]['auth_type'])
+
+    def test_a_registered_device_keeps_an_open_inbound_leg_and_no_identify_section(self):
+        """The fence is the trunk's alone: a mode-b device registers from any address with its own password, so its
+        endpoint must stay usable by username and must never be pinned to the provider's address."""
+        with tempfile.TemporaryDirectory() as directory:
+            text = (self.rendered(directory, LIWAN_TELEPHONY_TRUNK_AUTH='credentials') / 'asterisk/pjsip.conf').read_text()
+        endpoint = pjsip_objects(text)['103'][0]
+        self.assertEqual('auth103', endpoint['auth'])
+        self.assertNotIn('identify_by', endpoint)
+        self.assertEqual([], [name for name in pjsip_objects(text) if name == '103-identify'])
 
     def test_the_dialplan_records_by_linkedid_under_the_company_policy_and_answers_a_moving_line(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1188,13 +1225,13 @@ class Templates(unittest.TestCase):
 
     def test_the_toggles_are_derived_from_the_line_and_the_devices(self):
         self.assertEqual(
-            {'LIWAN_TELEPHONY_PUBLIC_SIP': False, 'LIWAN_TELEPHONY_TRUNK_IP_AUTH': False,
-             'LIWAN_TELEPHONY_TRUNK_CREDENTIALS': True, 'LIWAN_TELEPHONY_TURN_PUBLISHED': True,
-             'LIWAN_TELEPHONY_INTERNATIONAL_CALLS': False}, render.toggles_of(FIXED))
+            {'LIWAN_TELEPHONY_PUBLIC_SIP': False, 'LIWAN_TELEPHONY_TRUNK_CREDENTIALS': True,
+             'LIWAN_TELEPHONY_TURN_PUBLISHED': True, 'LIWAN_TELEPHONY_INTERNATIONAL_CALLS': False},
+            render.toggles_of(FIXED))
         self.assertEqual(True, render.toggles_of({**FIXED, 'LIWAN_TELEPHONY_INTERNATIONAL_CALLS': 'true'})[
             'LIWAN_TELEPHONY_INTERNATIONAL_CALLS'])
         self.assertEqual(True, render.toggles_of({**FIXED, 'LIWAN_TELEPHONY_MODE_B_DEVICES': 'true'})['LIWAN_TELEPHONY_PUBLIC_SIP'])
-        self.assertEqual(True, render.toggles_of({**FIXED, 'LIWAN_TELEPHONY_TRUNK_AUTH': 'ip'})['LIWAN_TELEPHONY_TRUNK_IP_AUTH'])
+        self.assertEqual(True, render.toggles_of({**FIXED, 'LIWAN_TELEPHONY_TRUNK_AUTH': 'ip'})['LIWAN_TELEPHONY_PUBLIC_SIP'])
 
     def test_the_env_reader_matches_the_release_reader(self):
         with tempfile.TemporaryDirectory() as directory:

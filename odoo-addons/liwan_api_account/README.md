@@ -20,7 +20,10 @@ journal item in the establishment).
   `price_mode`. The mode is written on the root alone, through the core guard's `_liwan_marked_write_fields` marker
   (`liwan_api_account.price_mode_company_ids`); base's own elevated propagation reaches the active branches. VAT
   registration goes through `res.company._liwan_write_company_profile`, so the VAT number check and the access audit
-  still apply. Values equal to the current ones write nothing.
+  still apply. Switching tax on (`registered: true` away from `false`) is refused with `422 invalid` on `registered`
+  while the company has no active sale tax (`type_tax_use = 'sale'`): with the setting on and an empty list, every
+  invoice line would go out untaxed while the configuration reported tax enabled. The refusal names the gap and
+  writes nothing, and the values equal to the current ones write nothing.
 - A new root starts at `tax_included` (the owner's default) and a new branch takes its root's value; the install
   hook writes the same default on every establishment without a journal item.
 - Every purchase tax without a `price_include_override` gets `tax_excluded` ("tax added"), at install and after a

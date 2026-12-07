@@ -73,6 +73,18 @@ RELEASE_FOLDER = re.compile(r'^([0-9a-f]{40})(\.partial|\.tar)?$')
 CONTROL_DB = 'liwan_control'
 CONTROL_DB_USER = 'liwan_control'
 CONTROL_PROJECT = 'liwan-control'
+CONTROL_MIGRATE_SERVICE = 'control-migrate'
+# The scratch database a release restores the control backup into, to migrate that copy before the maintenance window.
+CONTROL_REHEARSAL_DB = 'liwan_control_rehearsal'
+# The migration gate refuses an empty database unless its creator declares it fresh (apps/control-plane/src/db.ts). Only a
+# host's first deploy may declare it: it has no control database yet, so an empty one is what that release must migrate.
+CONTROL_ALLOW_EMPTY_DATABASE = 'CONTROL_ALLOW_EMPTY_DATABASE'
+# Runs inside the candidate's control-migrate container. The control database URL is derived there, so the password never
+# reaches a command line, and a URL that cannot be pointed at another database refuses instead of migrating production.
+REHEARSAL_MIGRATE_SCRIPT = (
+    'set -e; rehearsal="${CONTROL_DATABASE_URL%/*}/' + CONTROL_REHEARSAL_DB + '"; '
+    '[ "$rehearsal" != "$CONTROL_DATABASE_URL" ] || { echo "CONTROL_DATABASE_URL names no database; refusing" >&2; exit 2; }; '
+    'CONTROL_DATABASE_URL="$rehearsal" exec node --import tsx src/migrate.ts')
 SHARED_WORKER_UNIT = 'liwan-shared-worker.service'
 APP_SERVICES = ('odoo', 'web', 'ai')
 PROXY_SERVICE = 'proxy'
@@ -728,7 +740,8 @@ class Releaser:
         return {'tenantId': item['tenantId'], 'database': database, 'filestore': str(filestore)}
 
     def capture(self, run: dict) -> None:
-        """Encrypted disaster copy of every tenant and the control plane, through the existing pipeline."""
+        """Encrypted disaster copy of every tenant and the control plane, through the existing pipeline, then the control
+        migration rehearsed on that copy. Both happen before anything enters maintenance."""
         if run['previous'] is None:
             return  # first deploy: no stack has run, so there is no data to copy
         self.assert_runtime_role(self.pool.current.resolve(), run)  # refused before anything but the worker stopped
@@ -751,6 +764,56 @@ class Releaser:
                 env=env)
         except CommandFailed:
             raise ReleaseError('backup_failed') from None
+        self.rehearse_control_migration(run)
+
+    def rehearse_control_migration(self, run: dict) -> None:
+        """Migrate a restored copy of the control backup this run captured, before the maintenance window touches production.
+
+        The real migration runs in ``upgrade``, after the stop, so a database the new build refuses, a statement it breaks
+        or a lock it waits on would be discovered only inside maintenance, after the snapshot. This rehearsal restores the
+        copy into a scratch database with ``restore_control_plane.py`` (the disaster-drill tool, so there is one restore
+        path) and runs the candidate's own ``control-migrate`` on it. The scratch database is dropped whatever the outcome:
+        no plaintext copy of the billing database outlives the rehearsal.
+        """
+        checkout = self.checkout(run['commit'])
+        scratch = self.file(f'runs/{run["commit"]}/backup/rehearsal')
+        shutil.rmtree(scratch, ignore_errors=True)  # a resumed run finds the work directory of the earlier attempt
+        client_bin = Path(self.config['LIWAN_RELEASE_PG_DUMP']).parent  # psql and pg_restore beside the pinned pg_dump
+        drop = f'DROP DATABASE IF EXISTS {identifier(CONTROL_REHEARSAL_DB)};\n'
+        restore = ['python3', '-B', str(checkout / 'deploy/control-plane/restore_control_plane.py'), 'restore',
+                   '--target-db', CONTROL_REHEARSAL_DB, '--scratch-root', str(scratch),
+                   '--psql', str(client_bin / 'psql'), '--pg-restore', str(client_bin / 'pg_restore'),
+                   '--pg-host', self.config['LIWAN_RELEASE_CONTROL_PG_HOST'],
+                   '--pg-port', self.db_port(CONTROL_DB_PORT), '--pg-user', CONTROL_DB_USER,
+                   '--owner-role', CONTROL_DB_USER]
+        if self.config.get('LIWAN_RELEASE_BACKUP_STORE_ROOT'):
+            restore += ['--store-root', self.config['LIWAN_RELEASE_BACKUP_STORE_ROOT']]
+        # The candidate's image, not the served one: compose takes the image tag from this file for interpolation.
+        candidate = self.file(f'runs/{run["commit"]}/rehearsal.env')
+        write_atomic(candidate, release_env_text(run['commit'], run['document']['release']['odooCommit']))
+        migrate = self.control_compose(checkout, candidate) + [
+            '--profile', 'migrate', 'run', '--rm', '--pull', 'never', '-T', '--entrypoint', 'sh', CONTROL_MIGRATE_SERVICE,
+            '-c', REHEARSAL_MIGRATE_SCRIPT]
+        self.log(f'rehearsing the control migration on the captured backup in {CONTROL_REHEARSAL_DB}')
+        try:
+            try:
+                self.psql(checkout, drop, control=True)
+                self.run_command(restore, env={**self.child_env, 'PYTHONPATH': str(checkout)})
+                self.log_schema_versions(self.run_command(migrate)[1])
+            except CommandFailed:
+                raise ReleaseError('control_migration_rehearsal_failed') from None
+        finally:
+            candidate.unlink(missing_ok=True)
+            try:
+                self.psql(checkout, drop, control=True)
+            except CommandFailed:
+                self.log(f'{CONTROL_REHEARSAL_DB} could not be dropped; the next run drops it before restoring again')
+
+    def log_schema_versions(self, output: str) -> None:
+        """The migration's own record of the version it found and the one it left: the release log names both."""
+        for line in output.splitlines():
+            if line.startswith('[control-plane] schema_migrations '):
+                self.log(line.strip())
 
     def stack(self, checkout: Path, release_env: Path, missing: str = 'candidate_not_stack') -> StackBundle:
         """The stack of ``checkout`` for this environment, rendered by that checkout's own renderer into ``stack/<commit>/`` of the
@@ -1227,9 +1290,11 @@ class Releaser:
         modules = ','.join(run['document']['release']['upgradeModules'])
         for tenant in run['tenants']:
             self.upgrade_tenant(run, checkout, tenant['database'], modules)
+        migrate = self.control_compose(checkout) + ['--profile', 'migrate', 'run', '--rm', '--pull', 'never', '-T']
+        if run['previous'] is None:
+            migrate += ['-e', f'{CONTROL_ALLOW_EMPTY_DATABASE}=1']  # the host's first deploy: it has no control database yet
         try:
-            self.run_command(self.control_compose(checkout) + ['--profile', 'migrate', 'run', '--rm', '--pull',
-                                                               'never', '-T', 'control-migrate'], env=self.child_env)
+            self.log_schema_versions(self.run_command(migrate + [CONTROL_MIGRATE_SERVICE], env=self.child_env)[1])
         except CommandFailed:
             raise ReleaseError('control_migrate_failed') from None
         self.initialize_ai_control(checkout)

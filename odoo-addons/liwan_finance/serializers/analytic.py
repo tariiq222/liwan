@@ -9,7 +9,7 @@ per account, which keeps the percentage each plan receives.
 """
 import re
 
-from .common import dump_day, dump_ref
+from .common import collapse_guarded_lines, dump_day, dump_ref
 from .parsing import (
     parse_bool,
     parse_id,
@@ -183,4 +183,5 @@ def dump_analytic_report_line(line):
 
 
 def dump_analytic_report_lines(lines):
-    return [dump_analytic_report_line(line) for line in lines]
+    """The analytic items of one cost center, the guarded ones summed per accounting fact."""
+    return collapse_guarded_lines(lines, dump_analytic_report_line, ('amount',), 'name')

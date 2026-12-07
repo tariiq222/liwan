@@ -202,7 +202,7 @@ suite('seed trial migration', () => {
     await migrateThrough83()
     const seed = await current()
     const trialId = randomUUID()
-    let migration: Promise<void> | undefined
+    let migration: ReturnType<typeof migrate> | undefined
     try {
       await transaction(pool, async publisher => {
         await publishOperatorRevision(publisher, seed.id, trialId, 30)
@@ -238,7 +238,7 @@ suite('seed trial migration', () => {
       FOR EACH ROW WHEN (NEW.action = 'plan.withdraw') EXECUTE FUNCTION pause_plan_withdrawal()`)
     const withdraw = () => client(pool)('POST', `/plans/${operatorId}/withdraw`, { edit_revision: operator.edit_revision, reason: 'Take plan off sale' })
     let withdrawal: ReturnType<typeof withdraw> | undefined
-    let migration: Promise<void> | undefined
+    let migration: ReturnType<typeof migrate> | undefined
     try {
       await withBarrier(async (blocker, pid) => {
         withdrawal = withdraw()
@@ -306,7 +306,7 @@ suite('seed trial migration', () => {
       BEGIN PERFORM pg_advisory_xact_lock(${barrier}); RETURN NULL; END $$;
       CREATE TRIGGER pause_seed_withdrawal BEFORE UPDATE ON plan_revisions
       FOR EACH STATEMENT EXECUTE FUNCTION pause_seed_withdrawal()`)
-    let migration: Promise<void> | undefined
+    let migration: ReturnType<typeof migrate> | undefined
     let draft: ReturnType<typeof allocate> | undefined
     try {
       await withBarrier(async (blocker, pid) => {

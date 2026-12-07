@@ -49,10 +49,10 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         totals = defaultdict(Decimal)
         for line in slip.line_ids:
             totals[line.code] += Decimal(str(line.total))
-        amounts = []
-        for code, role in RULE_ACCOUNT_ROLES.items():
-            if code in totals:
-                amounts.append((role, -totals[code] if code in CREDIT_CODES else totals[code]))
+        amounts = [
+            (role, -totals[code] if code in CREDIT_CODES else totals[code])
+            for code, role in RULE_ACCOUNT_ROLES.items() if code in totals
+        ]
         employer = sum((totals[code] for code in EMPLOYER_GOSI_CODES), Decimal(0))
         amounts += [('gosi_expense', employer), ('gosi_payable', -employer)]
         return [(role, amount) for role, amount in amounts if amount]
@@ -97,13 +97,17 @@ class LiwanHrPayrollPosting(models.AbstractModel):
                     cost_center = analytic
                 employee = slip.employee_id if per_employee or role in EMPLOYEE_ROLES else self.env['hr.employee']
                 balances[role, cost_center.id, employee] += amount
-        missing = sorted({role for role, _analytic, _employee in balances if not settings[account_field(role)]})
+        return self._liwan_lines(run, settings, balances), warnings
+
+    def _liwan_lines(self, run, settings, balances):
+        """The entry lines of ``balances``, refusing the roles the settings leave without an account."""
+        missing = sorted(role for role, _cost_center, _employee in balances if not settings[account_field(role)])
         if missing:
             raise ApiError(
                 422, 'settings_incomplete', 'the payroll accounts are not all set', field='accounts',
                 details={'accounts': missing},
             )
-        return [self._liwan_line(run, settings, key, balance) for key, balance in balances.items() if money(balance)], warnings
+        return [self._liwan_line(run, settings, key, balance) for key, balance in balances.items() if money(balance)]
 
     def _liwan_line(self, run, settings, key, balance):
         role, analytic_id, employee = key
@@ -133,24 +137,32 @@ class LiwanHrPayrollPosting(models.AbstractModel):
             raise ApiError(422, 'invalid', 'the journal must be in the company currency', field='journal_id')
         return journal
 
+    @api.model
+    def _liwan_create_entry(self, run, journal, ref, origin, lines):
+        """Create the run's entry of ``lines`` in its company on its end date and post it."""
+        move = self.env['account.move'].create({
+            'move_type': 'entry', 'date': run.date_end, 'journal_id': journal.id, 'ref': ref,
+            'liwan_payroll_origin': origin,
+            'line_ids': [
+                Command.create({key: value for key, value in line.items() if key != 'employee_id'}) for line in lines
+            ],
+        })
+        attempt(move.action_post, day=run.date_end, journal=journal, company=run.company_id)
+        return move
+
     def _liwan_preview(self, run):
         """``(settings, lines, warnings)`` of the preview, refusing what posting refuses."""
         run.ensure_one()
         settings = self.env['liwan.hr.payroll.finance.settings']._liwan_for_company(run.company_id)
         self._liwan_journal(settings)
-        lines, warnings = self._liwan_posting_lines(run, settings)
-        return settings, lines, warnings
+        return settings, *self._liwan_posting_lines(run, settings)
 
     def _liwan_post(self, run):
         """Book the approved ``run`` and post its entry; the run becomes ``posted``."""
         run.ensure_one()
         run._liwan_require_state(('approved',), self.env._('Only an approved run can be posted.'))
-        if self.env['liwan.hr.payroll.eos.provision'].search_count([
-            ('company_id', '=', run.company_id.id), ('month', '>', run.date_start),
-        ]):
-            raise ApiError(
-                422, 'provision_after_run', 'a later month already has its end-of-service provision', field='state',
-            )
+        if self.env['liwan.hr.payroll.eos.provision'].search_count([('company_id', '=', run.company_id.id), ('month', '>', run.date_start)]):
+            raise ApiError(422, 'provision_after_run', 'a later month already has its end-of-service provision', field='state')
         settings = self.env['liwan.hr.payroll.finance.settings']._liwan_for_company(run.company_id)
         journal = self._liwan_journal(settings)
         lines, _warnings = self._liwan_posting_lines(run, settings)
@@ -158,14 +170,7 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         if is_period_locked(run.date_end, journal, company=run.company_id):  # the run's company owns the lock
             raise period_locked(field='date')
         with marked(self.env, {NET_CREATE_MARKER: [self.env.uid]}):
-            move = self.env['account.move'].create({
-                'move_type': 'entry', 'date': run.date_end, 'journal_id': journal.id, 'ref': run.name,
-                'liwan_payroll_origin': 'run',
-                'line_ids': [
-                    Command.create({key: value for key, value in line.items() if key != 'employee_id'}) for line in lines
-                ],
-            })
-        attempt(move.action_post, day=run.date_end, journal=journal, company=run.company_id)
+            move = self._liwan_create_entry(run, journal, run.name, 'run', lines)
         run.write({'liwan_move_id': move.id, 'liwan_state': 'posted'})
         return move
 

@@ -1,6 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The one place that calls the company's ``pbx-agent`` (design 12.3, 12.6).
 
+The addon asks it for three things about recordings: the policy a manager saved, the stop of the recorders a policy
+turn-off leaves running, and the deletion of the recordings past their retention.
+
 The agent answers on the package's private network and verifies every reverse-direction request with an HMAC-SHA256
 signature over ``<timestamp>\\n<METHOD>\\n<path>\\n<body>`` using the key derived from ``liwan.telephony.events_key_root``
 (or a direct 64-hex ``liwan.telephony.reverse_key``). Those settings are system parameters, which only an Odoo
@@ -37,6 +40,7 @@ AGENT_NOT_CONFIGURED = 'The telephony package is not configured for this company
 AGENT_UNREACHABLE = 'The telephone system did not answer.'
 AGENT_BAD_ANSWER = 'The telephone system returned an unexpected answer.'
 AGENT_NOT_FOUND = 'The requested telephony resource was not found.'
+STOP_RECORDINGS_PATH = '/recordings/stop'
 
 
 def _valid_hex_key(value):
@@ -127,6 +131,31 @@ class LiwanTelephonyAgent(models.AbstractModel):
         if not isinstance(answer, dict):
             raise ApiError(502, 'bad_gateway', AGENT_BAD_ANSWER)
         return answer
+
+    @api.model
+    def _liwan_stop_recordings(self, *, config=None):
+        """Ask the agent to stop recording every call that is up, and report what it did not confirm.
+
+        The dialplan reads the recording policy when a call starts, so a call already up keeps recording after the
+        switch is turned off: this is the request that ends it, and it leaves after the off policy so the pbx never
+        holds a stop without the policy behind it. It names no calls, because the policy is the database's and the
+        agent is the party that sees every live channel of it; the calls Odoo has rows for are not the whole set (a
+        branch's call and a call whose events were lost are live all the same). The agent answers the calls it stopped;
+        a request it refuses, or an answer that is not a stopped list, is reported with the database's name and the
+        next save asks again.
+        """
+        database = self.env.cr.dbname
+        try:
+            answer = self._liwan_request('POST', STOP_RECORDINGS_PATH, {'database': database}, config=config)
+        except ApiError as error:
+            _logger.warning(
+                'liwan_telephony: the agent did not stop the recordings of database %s: %s', database, error.message,
+            )
+            return
+        if not isinstance(answer.get('stopped'), list):
+            _logger.warning(
+                'liwan_telephony: the agent answered an unexpected recording stop report for database %s', database,
+            )
 
     def _liwan_send(self, method, url, payload, headers):
         """The one network call of the addon. A test replaces this method so no test needs a network."""

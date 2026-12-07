@@ -99,5 +99,31 @@ describe('commercial scheduler', () => {
       expect(writes).toHaveLength(1)
       expect(writes[0]!.startsWith(expected)).toBe(true)
       expect(log).toHaveBeenCalledWith(`invitation.issue row-1 failed (attempt ${attempts + 1})`, expect.objectContaining({ message: 'database_hiccup' }))
-    })
+    });
+  // The tick is the proof the worker ran, not the proof an invitation exists: a subscription that cannot yet name its
+  // manager writes nothing, so the row must be refused and retried, never closed as done with no invitation behind it.
+  it.each([0, 4])('keeps an invitation.issue row open when the subscription named no manager (%i earlier attempts)', async attempts => {
+    vi.spyOn(console, 'debug').mockImplementation(() => {})
+    const writes: Array<{ text: string; params: unknown[] }> = []
+    const pool = {
+      query: async (sql: string, params: unknown[] = []) => {
+        const text = String(sql)
+        if (text.includes('FOR UPDATE SKIP LOCKED') && (params[0] as string[]).includes('invitation.issue')) {
+          return { rows: [{ id: 'row-1', created_at: new Date(1000), payload: { subscription_id: 'sub-1' }, attempts }], rowCount: 1 }
+        }
+        if (text.includes('FROM subscriptions s JOIN customers c')) {
+          return { rows: [{ customer_id: 'c-1', tenant_id: 't-1', applied_revision_id: 'r-1', admin_login: null }], rowCount: 1 }
+        }
+        if (text.startsWith('UPDATE commercial_outbox') && !text.includes('tenant_deletion_requests')) writes.push({ text: text.replace(/\s+/g, ' ').trim(), params })
+        return { rows: [], rowCount: 0 }
+      },
+    }
+    const log = vi.fn()
+    await createCommercialScheduler({ pool: pool as never, config: {} as never, env: {}, log }).tick()
+    expect(writes.some(w => w.text.startsWith("UPDATE commercial_outbox SET status='done'"))).toBe(false)
+    expect(writes).toHaveLength(1)
+    expect(writes[0]!.text.startsWith(attempts + 1 >= 5 ? "UPDATE commercial_outbox SET status='failed'" : 'UPDATE commercial_outbox SET attempts = attempts + 1')).toBe(true)
+    expect(writes[0]!.params[1]).toBe('not_ready')
+    expect(log).toHaveBeenCalledWith(`invitation.issue row-1 failed (attempt ${attempts + 1})`, expect.objectContaining({ message: 'not_ready' }))
+  })
 });

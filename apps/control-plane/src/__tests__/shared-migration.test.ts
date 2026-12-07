@@ -5,6 +5,8 @@ function fixture(applied: number[], fail = false, rollbackFails = false) {
   const query = vi.fn(async (sql: string) => {
     if (rollbackFails && sql === 'ROLLBACK') throw new Error('rollback_failure')
     if (fail && sql.includes('ALTER TABLE operations ADD COLUMN')) throw new Error('migration_failure')
+    if (sql.includes('to_regclass')) return { rowCount: 1, rows: [{ present: true }] }
+    if (sql === 'SELECT max(version) AS version FROM schema_migrations') return { rowCount: 1, rows: [{ version: Math.max(...applied) }] }
     const match = sql.match(/SELECT version FROM schema_migrations WHERE version=(\d+)/)
     return { rowCount: match && applied.includes(Number(match[1])) ? 1 : 0, rows: [] }
   })

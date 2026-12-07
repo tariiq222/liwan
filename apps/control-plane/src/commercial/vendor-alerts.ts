@@ -21,6 +21,9 @@ export const ALERT_LOOKBACK_HOURS = 72
 export const WORKSPACE_LATE_MINUTES = 30
 /** With the outbox backoff (1, 2, 4 ... 60 minutes) this is about eleven hours of retries before a channel gives up. */
 export const ALERT_MAX_ATTEMPTS = 12
+/** A row that gave up is reopened with a fresh ALERT_MAX_ATTEMPTS budget this long after the give-up, so a channel that comes back still
+ * reaches the owner: the interval is the ceiling, not the first failed budget, and the delivered facts are the ones already stored. */
+export const ALERT_REOPEN_HOURS = 24
 const NAME_MAX = 80
 const DETAIL_MAX = 120
 const SUBJECT_MAX = 150
@@ -59,12 +62,13 @@ const EVENTS = {
 export type AlertEvent = keyof typeof EVENTS
 
 /**
- * Attention kinds with no alert of their own here: `past_due` is the overdue-invoice alert, `renewal_soon` needs nothing from the owner, and
- * `service_down` is alerted only by the host timer (deploy/control-plane/service_health_alert.py), which still works when the mail adapter or the worker is down.
+ * Attention kinds with no alert of their own here: `past_due` is the overdue-invoice alert, `renewal_soon` needs nothing from the owner,
+ * `service_down` is alerted only by the host timer (deploy/control-plane/service_health_alert.py), which still works when the mail adapter
+ * or the worker is down, and `alert_failed` is an alert the channels could not carry, so it waits in the attention list instead.
  */
 const ATTENTION_ALERT_EVENT: Partial<Record<AttentionKind, AlertEvent>> = { bank_transfer_claimed: 'bank_transfer_claimed', refund_rejected: 'refund_rejected', refund_not_sent: 'refund_not_sent', refund_unrecorded: 'refund_unrecorded', tenant_deletion_due: 'deletion_due', tenant_deletion_stuck: 'deletion_stuck' }
-const ATTENTION_SKIPPED: readonly AttentionKind[] = ['past_due', 'renewal_soon', 'service_down']
-const ATTENTION_LABELS: Record<Exclude<AttentionKind, 'bank_transfer_claimed' | 'refund_rejected' | 'refund_not_sent' | 'refund_unrecorded' | 'tenant_deletion_due' | 'tenant_deletion_stuck' | 'past_due' | 'renewal_soon' | 'service_down'>, string> = {
+const ATTENTION_SKIPPED: readonly AttentionKind[] = ['past_due', 'renewal_soon', 'service_down', 'alert_failed']
+const ATTENTION_LABELS: Record<Exclude<AttentionKind, 'bank_transfer_claimed' | 'refund_rejected' | 'refund_not_sent' | 'refund_unrecorded' | 'tenant_deletion_due' | 'tenant_deletion_stuck' | 'past_due' | 'renewal_soon' | 'service_down' | 'alert_failed'>, string> = {
   billing_blocked: 'الفوترة موقوفة لهذا العميل',
   free_base_blocked: 'تعذّر رجوع العميل إلى الباقة المجانية',
   renewal_failed: 'فشل تجديد الاشتراك',
@@ -309,9 +313,22 @@ async function markSent(pool: Pool, id: string, channel: 'email' | 'telegram') {
 
 const reason = (error: unknown) => cleanAlertText(error instanceof Error ? (error as { code?: string }).code ?? error.message : 'error', 120)
 
+/**
+ * Reopens the rows that gave up, the way the sibling notifiers reopen their own failed rows (workspace-delay-notice.ts, trial-notices.ts),
+ * with the difference the interval makes: a channel outage is not a customer fact, so the row waits ALERT_REOPEN_HOURS and then gets a fresh
+ * attempt budget. The channels that already took the message keep their `sent_` flag, so the fact is never announced twice.
+ */
+async function reopenGivenUp(pool: Pick<Pool, 'query'>): Promise<void> {
+  await pool.query(`UPDATE commercial_outbox SET status='pending', processed_at=NULL, attempts=0, next_attempt_at=now(), payload=payload-'error'
+    WHERE kind=$1 AND status='failed' AND COALESCE(processed_at, created_at) <= now() - make_interval(hours => ${ALERT_REOPEN_HOURS})`, [VENDOR_ALERT_KIND])
+}
+
 /** Each configured channel is tried on its own; a channel that already took the message is never sent it again, and one failing never stops the other. */
 async function deliver(pool: Pool, input: { env: Env; mail?: MailAdapter; telegram?: TelegramSender; signal?: AbortSignal; log: (m: string, e?: unknown) => void }) {
   const channels = alertChannels(input.env, input)
+  // A row that gave up is retried once ALERT_REOPEN_HOURS have passed. Only while a channel is configured: without one the reopened row
+  // would be completed as skipped and its fact lost, while a failed row stays in the attention list until it is delivered.
+  if (channels.email || channels.telegram) await reopenGivenUp(pool)
   const rows = (await pool.query(`SELECT id,attempts,payload FROM commercial_outbox WHERE kind=$1 AND status='pending' AND next_attempt_at <= now() ORDER BY created_at,id LIMIT ${DELIVERY_BATCH}`, [VENDOR_ALERT_KIND])).rows as Pending[]
   let sent = 0
   for (const row of rows) {

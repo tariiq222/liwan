@@ -131,6 +131,25 @@ describe('register page, waiting for the workspace', () => {
     }
   })
 
+  it('shows the failed workspace and stops polling once the control plane reports a parked onboarding', async () => {
+    vi.useFakeTimers()
+    const fetch = routes(() => Promise.resolve({ state: 'failed' }))
+    const page = mount(fetch)
+    page.state.startPreparing()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(page.state.preparing.value).toBe('failed')
+    expect(page.state.stage.value).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/status'))).toHaveLength(1)
+    for (const locale of [ar, en]) {
+      expect(locale.signup.preparing.failedTitle).toBeTruthy()
+      expect(locale.signup.preparing.failedBody.length).toBeGreaterThan(40)
+      // The customer keeps a way out and back in: workspace lookup and a fresh signup.
+      expect(locale.signup.findLater).toBeTruthy()
+      expect(locale.signup.startOver).toBeTruthy()
+    }
+  })
+
   it('starting over clears the cookie and returns to the form', async () => {
     const fetch = routes(() => Promise.reject(notFound))
     const page = mount(fetch)

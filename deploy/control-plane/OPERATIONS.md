@@ -66,6 +66,7 @@ The shared worker's `vendor-alerts` job tells the owner about commercial events 
 Behavior to know when operating it:
 
 - A channel that fails is retried with the outbox backoff (1, 2, 4 ... 60 minutes) up to 12 attempts and then the row is `failed` with the reason. The other channel is never held back, and a channel that already took a message is not sent it again.
+- A `failed` alert is given up, not lost: it is listed in the console's attention list as `alert_failed` (the event kind and the channel error), and the worker reopens it with a fresh 12-attempt budget once a day has passed since the give-up, so fixing the channel is enough for it to be delivered — the channels that already took the message are not sent it again, and the item leaves the list when the row is delivered.
 - With no channel configured, the rows are completed with `skipped: no_channel_configured` and a log line; configuring a channel later does not replay them.
 - A burst collapses: more than 5 alerts of one kind within an hour become one summary line (at most one per kind per hour); the held facts are never announced individually. Kinds that need the owner (a bank transfer to confirm, a failed or stuck refund, a stuck workspace) are never collapsed.
 - Only facts from the last 72 hours are announced, so a fresh install or a long worker outage does not flood the owner.
