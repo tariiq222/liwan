@@ -222,3 +222,17 @@ describe('sanitizeHtml numeric entities and link rel', () => {
       .toBe('<a href="https://x.test" rel="noopener noreferrer">t</a>')
   })
 })
+
+describe('sanitizeHtml protocol-relative bypasses', () => {
+  it.each(['&sol;&sol;evil.com', '/\\evil.com', '\\\\evil.com', '&bsol;&bsol;evil.com', ' //evil.com'])(
+    'drops the href %s',
+    (href) => {
+      expect(sanitizeHtml(`<a href="${href}">t</a>`)).toBe('<a>t</a>')
+    },
+  )
+
+  it('still keeps ordinary paths and https links', () => {
+    expect(sanitizeHtml('<a href="/ok/path">t</a>')).toBe('<a href="/ok/path" rel="noopener noreferrer">t</a>')
+    expect(sanitizeHtml('<a href="https://ok">t</a>')).toBe('<a href="https://ok" rel="noopener noreferrer">t</a>')
+  })
+})

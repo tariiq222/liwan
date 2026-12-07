@@ -25,6 +25,8 @@ const NAMED_ENTITIES: Record<string, string> = {
   Tab: '\t',
   newline: '\n',
   NewLine: '\n',
+  sol: '/',
+  bsol: '\\',
   amp: '&',
   quot: '"',
   apos: '\'',
@@ -67,7 +69,8 @@ function decodeEntities(value: string): string {
 }
 
 function isSafeHref(raw: string): boolean {
-  const href = decodeEntities(raw).toLowerCase().trim()
+  // Browsers treat `\` as `/` in special-scheme URLs, so `/\evil.com` and `\\evil.com` are protocol-relative too.
+  const href = decodeEntities(raw).toLowerCase().trim().replace(/\\/g, '/')
   if (!href) return false
   if (href.startsWith('http://') || href.startsWith('https://') || href.startsWith('mailto:')) return true
   if (href.startsWith('//')) return false // protocol-relative

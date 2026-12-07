@@ -127,13 +127,10 @@ export function useCallChipHost(options: CallChipHostOptions = {}) {
     }
   }
 
-  // Client only: SSR never unmounts, so a server registration would never be released.
-  const unregisterTeardown = isClient
-    ? registerSessionTeardown({
-      teardown: () => teardown(SESSION_TEARDOWN_OPTIONS),
-      restore: () => sync(),
-    })
-    : () => {}
+  const unregisterTeardown = registerSessionTeardown({
+    teardown: () => teardown(SESSION_TEARDOWN_OPTIONS),
+    restore: () => sync(),
+  })
 
   const stopWatch = watch(
     () => [hydrated.value, canUse.value, context.me.value?.id ?? null, context.me.value?.company.id ?? null] as const,
