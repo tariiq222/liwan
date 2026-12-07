@@ -284,6 +284,8 @@ class LiwanInboxCampaignDispatch(models.Model):
     def _liwan_send_test(self, contact):
         """Send the campaign's template once to `contact` (an agent's check, not a recipient); returns the queued message."""
         self.ensure_one()
+        if contact.company_id != self.company_id:
+            raise ValidationError(self.env._('The contact belongs to another company.'))
         problem = self._liwan_template_problem() or self._liwan_params_problem()
         if problem:
             raise ValidationError(problem)

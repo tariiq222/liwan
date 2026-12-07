@@ -218,7 +218,7 @@ class CampaignController(http.Controller):
     def test_send(self, campaign_id, **payload):
         campaign = campaign_of(campaign_id)
         check_fields(payload, {'contact_id'}, required=('contact_id',))
-        contact = find_one('liwan.inbox.contact', payload['contact_id'], 'contact_id', request.env.company)
+        contact = find_one('liwan.inbox.contact', payload['contact_id'], 'contact_id', campaign.company_id)
         try:
             message = campaign._liwan_send_test(contact)
         except errors.ProviderError as error:

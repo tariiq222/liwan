@@ -168,6 +168,48 @@ class TestCampaignCompanies(CampaignCase):
         campaign = self.make_campaign()
         self.assertError(self.api('POST', f'{BASE}/campaigns/{campaign.id}/test', {'contact_id': foreign.id}), 422, 'invalid')
 
+    def test_a_test_send_never_reaches_a_contact_of_another_company(self):
+        """A branch campaign refuses a contact of the tenant company, and the model refuses it before any send work.
+
+        The caller manages campaigns in the tenant company and in the branch (a branch campaign enters the routes'
+        capability scope only when the branch holds the grant), so the route reaches the branch campaign; the contact
+        belongs to the tenant company. Before the fix the test send resolved the contact in the session company, judged
+        the send with the branch consent policy, created a branch identity for the tenant contact and queued the message
+        in a branch conversation, which let the branch channel's webhook write consent into the tenant contact. The
+        refusal is the existing 422 `invalid` shape, and it leaves the contact, its identities and the branch queue
+        untouched.
+        """
+        role = self.env['liwan.access.role'].create({
+            'key': 'inbox_tenant_and_branch_campaigns', 'name_ar': 'x', 'name_en': 'x', 'type': 'built_in',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                ('key', '=', 'inbox.campaigns.manage'),
+            ]).ids)],
+        })
+        self.env['liwan.access.service']._liwan_replace_assignments(self.branch_user, [
+            {'role_id': role.id, 'company_id': self.env.company.id},
+        ])
+        self.env['liwan.access.assignment'].create({
+            'user_id': self.branch_user.id, 'role_id': role.id, 'company_id': self.branch.id,
+        })
+        branch_channel = self.make_channel(phone_id='100000000098', owner_company_id=self.branch.id)
+        campaign = self.make_campaign(
+            audience=self.env['liwan.inbox.audience'].create({'name': 'Branch', 'company_id': self.branch.id}),
+            template=self.make_template(channel=branch_channel, category='marketing', body='Hi {{1}}', company_id=self.branch.id),
+            channel=branch_channel, company_id=self.branch.id,
+        )
+        contact = self.make_contact()
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            campaign._liwan_send_test(contact)
+        self.authenticate(self.branch_user.login, PASSWORD)
+        self.assertError(self.api('POST', f'{BASE}/campaigns/{campaign.id}/test', {'contact_id': contact.id}), 422, 'invalid')
+        self.assertFalse(self.env['liwan.inbox.contact.identity'].search([
+            ('company_id', '=', self.branch.id), ('contact_id', '=', contact.id),
+        ]))
+        self.assertFalse(self.env['liwan.inbox.message'].search_count([
+            ('company_id', '=', self.branch.id), ('conversation_id.contact_id', '=', contact.id),
+        ]))
+        self.assertEqual(self.reload(contact).marketing_consent, 'opted_in')
+
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestCampaignMedia(CampaignCase):
