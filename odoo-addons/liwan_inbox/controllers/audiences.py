@@ -5,6 +5,7 @@ from odoo.fields import Domain
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import (
+    ApiError,
     api_handler,
     get_record,
     parse_page,
@@ -13,6 +14,7 @@ from odoo.addons.liwan_api.controllers.common import (
 )
 from odoo.addons.liwan_inbox.controllers.campaign_parsing import parse_audience
 from odoo.addons.liwan_inbox.controllers.helpers import (
+    holds,
     no_content,
     reject,
     unique_as_invalid,
@@ -33,6 +35,24 @@ def search_term(args):
     if len(query) > MAX_SEARCH:
         reject(f'q must be at most {MAX_SEARCH} characters', 'q')
     return query
+
+
+def require_campaigns(company):
+    """403 unless the caller holds `inbox.campaigns.manage` in `company`, the company the audience is decided in.
+
+    An audience belongs to one company: a create is decided in the working company and every action on an existing
+    audience in `audience.company_id`. The route gate answers in every company the caller holds the capability in,
+    so it admits a session whose working company carries no grant.
+    """
+    if not holds(CAMPAIGNS, company):
+        raise ApiError(403, 'forbidden', f'{CAMPAIGNS} capability is required in the audience company')
+
+
+def audience_of(audience_id):
+    """The audience, which the caller must manage in the audience's own company."""
+    audience = get_record('liwan.inbox.audience', audience_id)
+    require_campaigns(audience.company_id)
+    return audience
 
 
 class AudienceController(http.Controller):
@@ -56,7 +76,8 @@ class AudienceController(http.Controller):
     @requires_feature('inbox.enabled', CAMPAIGNS_FEATURE, operation='write')
     @requires_capability(CAMPAIGNS)
     def create_audience(self, **payload):
-        values = parse_audience(payload)
+        require_campaigns(request.env.company)
+        values = parse_audience(payload, request.env.company)
         with unique_as_invalid('name', 'an audience with this name exists', 'inbox_audience_name_taken'):
             audience = request.env['liwan.inbox.audience'].create(values)
         return request.make_json_response(dump_audience(audience), status=201)
@@ -66,15 +87,15 @@ class AudienceController(http.Controller):
     @requires_feature('inbox.enabled', CAMPAIGNS_FEATURE, operation='read')
     @requires_capability(CAMPAIGNS)
     def read_audience(self, audience_id, **_):
-        return dump_audience(get_record('liwan.inbox.audience', audience_id))
+        return dump_audience(audience_of(audience_id))
 
     @http.route('/api/v1/inbox/audiences/<int:audience_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
     @requires_feature('inbox.enabled', CAMPAIGNS_FEATURE, operation='write')
     @requires_capability(CAMPAIGNS)
     def patch_audience(self, audience_id, **payload):
-        audience = get_record('liwan.inbox.audience', audience_id)
-        values = parse_audience(payload, partial=True)
+        audience = audience_of(audience_id)
+        values = parse_audience(payload, audience.company_id, partial=True)
         with unique_as_invalid('name', 'an audience with this name exists', 'inbox_audience_name_taken'):
             audience.write(values)
         return dump_audience(audience)
@@ -84,7 +105,7 @@ class AudienceController(http.Controller):
     @requires_feature('inbox.enabled', CAMPAIGNS_FEATURE, operation='write')
     @requires_capability(CAMPAIGNS)
     def delete_audience(self, audience_id, **_):
-        audience = get_record('liwan.inbox.audience', audience_id)
+        audience = audience_of(audience_id)
         if audience.campaign_ids:
             reject('an audience used by a campaign cannot be deleted')
         audience.unlink()
@@ -95,7 +116,7 @@ class AudienceController(http.Controller):
     @requires_feature('inbox.enabled', CAMPAIGNS_FEATURE, operation='read')
     @requires_capability(CAMPAIGNS)
     def list_members(self, audience_id, **_):
-        audience = get_record('liwan.inbox.audience', audience_id)
+        audience = audience_of(audience_id)
         args = request.httprequest.args
         limit, offset = parse_page(args)
         domain = audience._liwan_contact_domain()

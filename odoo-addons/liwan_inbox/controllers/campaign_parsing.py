@@ -76,7 +76,11 @@ def parse_utc(value, key):
 
 # ---------------------------------------------------------------- audiences
 
-def parse_audience(payload, partial=False):
+def parse_audience(payload, company, partial=False):
+    """Validated audience values of a create or patch body, with the tags resolved in `company`.
+
+    `company` is the audience's own company: the working company of a create, the company of an existing audience on
+    a patch, so a tag of that company is found whichever company the session works in."""
     check_fields(payload, AUDIENCE_FIELDS, required=() if partial else sorted(AUDIENCE_FIELDS))
     values = {}
     if 'name' in payload:
@@ -86,7 +90,7 @@ def parse_audience(payload, partial=False):
             ids = parse_ids(payload[key], key)
             if len(ids) > 50:
                 reject(f'{key} has at most 50 tags', key)
-            values[field] = [(6, 0, find_ids('liwan.inbox.tag', ids, key, request.env.company).ids)]
+            values[field] = [(6, 0, find_ids('liwan.inbox.tag', ids, key, company).ids)]
     if 'tag_match' in payload:
         values['tag_match'] = parse_choice(payload, 'tag_match', [('any', ''), ('all', '')])
     if 'active_within_days' in payload:
