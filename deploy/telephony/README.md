@@ -102,7 +102,8 @@ all record nothing.
 
 This mechanism was accepted on an isolated stack, not on a company package: a pinned Asterisk 22.11 with the pinned
 PostgreSQL 16 on a private local network, where the rendered `[record-call]` was byte-identical to this repository's
-template of it (sha256 `6e2b4dee…`) and loaded unchanged (`core show dialplan record-call` shows all nine priorities,
+template of it at the time (sha256 `6e2b4dee…`; a later comment-only edit of the template changes that digest, not the
+loaded dialplan) and loaded unchanged (`core show dialplan record-call` shows all nine priorities,
 `ClearHash` and the single `REALTIME_HASH` read among them), and the extconfig read of the seeded row returned
 `1|off|t`. Five synthetic calls settled the outcomes: the seeded `off` row records nothing and plays no notice;
 `always` with `announce = t` writes one non-empty WAV (15724 bytes) and plays the notice to the answering leg only;
@@ -124,7 +125,9 @@ leaves a file — steps 1–6 under "Test with Linphone" settle those.
 - **What it means.** `always` records both legs of a bridged call with `MixMonitor`; `off` records nothing. The lookup
   fails closed: an empty answer — no row, or `pbx-db` unreachable — records nothing, so no call is ever recorded
   without a configured policy. The seed row is `off`, which is why a package whose policy was never set records
-  nothing.
+  nothing. The row is a snapshot taken when a call starts, so `off` alone would leave the channels already up
+  recording: Odoo sends `POST /recordings/stop` after the off policy, and the agent stops each of those channels'
+  recorder and removes what it wrote.
 - **The announcement.** `announce` is the database's second setting, a PostgreSQL boolean whose realtime value is `t`
   or `f`. It only has an effect on a recorded call: when the policy is `always` and `announce` is `t`, `[record-call]`
   sets `RECORDING_ANNOUNCE_OPTION` to Dial's `A(<sound>)` option and every `Dial` in the dialplan passes it in its

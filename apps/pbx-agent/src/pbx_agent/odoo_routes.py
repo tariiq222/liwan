@@ -10,6 +10,8 @@ reverse key before inspecting or validating any request payload:
 * ``DELETE /extensions/{extension}`` disables an extension and removes its PJSIP objects.
 * ``POST /recordings/link`` returns a short-lived signed recording URL with bounded clock tolerance.
 * ``PUT /recording/config`` writes the company's recording policy row the dialplan reads through Asterisk realtime.
+* ``POST /recordings/stop`` stops the recorder of every live channel of the tenant and removes what each live call
+  wrote, for a policy that is now off.
 * ``POST /recordings/delete`` deletes the recordings of the calls Odoo is retaining no longer, leaving a live call's file.
 """
 
@@ -25,8 +27,9 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
 
+from pbx_agent.ari import AriError
 from pbx_agent.pbx_db import PbxStoreError
-from pbx_agent.recordings import delete_recording, recording_path
+from pbx_agent.recordings import delete_recording, recording_path, stop_recordings
 from pbx_agent.signing import (
     CALL_ID,
     DATABASE_HEADER,
@@ -40,6 +43,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
+    from pbx_agent.ari import AriClient
     from pbx_agent.pbx_db import PbxStore
     from pbx_agent.sessions import SessionManager
     from pbx_agent.settings import Settings
@@ -92,6 +96,12 @@ class RecordingConfigRequest(BaseModel):
     database: str = Field(min_length=1, max_length=64)
     policy: Literal["always", "off"]
     announce: StrictBool
+
+
+class RecordingStopRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    database: str = Field(min_length=1, max_length=64)
 
 
 class RecordingDeleteRequest(BaseModel):
@@ -168,6 +178,18 @@ def _require_call_ids(linkedids: list[str]) -> list[str]:
     return list(dict.fromkeys(linkedids))
 
 
+def _stop_recordings(ari: AriClient, root: Path) -> list[str]:
+    """Stop every live call's recorder, remove what it wrote, and report the calls it stopped.
+
+    A failed ARI call raises, so the route answers 502: Odoo is never told the recordings stopped when they may still
+    run.
+    """
+    stopped = stop_recordings(ari, root)
+    for call_id in stopped:
+        log.info("recording stopped: call %s", call_id)
+    return stopped
+
+
 def _delete_recordings(root: Path, linkedids: Sequence[str], live_call: Callable[[str], bool]) -> tuple[list[str], list[str]]:
     """Delete the recordings of the calls Odoo no longer keeps and report what happened to each.
 
@@ -195,6 +217,7 @@ def register_odoo_routes(
     store: PbxStore,
     *,
     live_call: Callable[[str], bool],
+    ari: AriClient,
     clock: Callable[[], float] = time.time,
 ) -> None:
     """Mount all private Odoo -> pbx-agent routes on ``app``."""
@@ -291,6 +314,19 @@ def register_odoo_routes(
             # Odoo is told the policy did not reach the dialplan instead of being told it did.
             raise HTTPException(status_code=502) from error
         return {"applied": True}
+
+    @app.post("/recordings/stop")
+    async def stop_calls(request: Request) -> dict:
+        now = clock()
+        raw_body, header_db = await _verify_reverse(request, settings, now=now)
+        _parse_body(raw_body, RecordingStopRequest, settings, header_db)
+        try:
+            stopped = await run_in_threadpool(_stop_recordings, ari, settings.recordings_dir)
+        except AriError as error:
+            # The channel list or a stop failed: Odoo is told the recordings may still be running instead of that
+            # they stopped.
+            raise HTTPException(status_code=502) from error
+        return {"stopped": stopped}
 
     @app.post("/recordings/delete")
     async def delete_recordings(request: Request) -> dict:

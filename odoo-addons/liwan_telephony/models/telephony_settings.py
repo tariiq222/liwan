@@ -55,8 +55,12 @@ class LiwanTelephonySettings(models.Model):
         """Queue telling the agent this database's recording policy, once this transaction has committed.
 
         The pbx must never hold a policy Odoo rolled back, so the request leaves after the commit: the pbx may lag
-        Odoo by one save and never lead it. A push that fails is a logged warning naming the database, the row keeps
-        the choice the manager made, and the next save sends the saved policy again.
+        Odoo by one save and never lead it. A policy that turns recording off also stops the recorders of the calls
+        that are up, because the dialplan read the previous policy when they started and nothing else ends them before
+        they hang up: both requests leave after the commit, the policy first, and the stop is still asked when the
+        policy push failed, because the recorders are running either way. A push that fails is a logged warning naming
+        the database, the row keeps the choice the manager made, and the next save sends the saved policy and asks for
+        the stop again.
         """
         self.ensure_one()
         database = self.env.cr.dbname
@@ -69,15 +73,17 @@ class LiwanTelephonySettings(models.Model):
             'policy': self.recording_policy,
             'announce': self.recording_announcement,
         }
+        stopping = self.recording_policy == 'off'
 
         def push():
-            # The configuration was read inside the transaction, so the hook needs no ORM and no second cursor.
             try:
                 agent._liwan_request('PUT', RECORDING_CONFIG_PATH, payload, config=config)
             except ApiError as error:
                 _log_failed_push(database, error.message)
             except Exception as error:  # noqa: BLE001 - a postcommit hook must not raise after the commit
                 _log_failed_push(database, type(error).__name__)
+            if stopping:
+                agent._liwan_stop_recordings(config=config)
 
         self.env.cr.postcommit.add(push)
 

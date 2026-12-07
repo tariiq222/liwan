@@ -419,7 +419,8 @@ class RecordingRoutesTest(unittest.TestCase):
         )
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
-        app = create_app(self.settings, AriClient(FakeAri()), pbx_store=self.store, ingest=self.ingest, clock=lambda: self.now)
+        self.ari = FakeAri()
+        app = create_app(self.settings, AriClient(self.ari), pbx_store=self.store, ingest=self.ingest, clock=lambda: self.now)
         self.client = stack.enter_context(TestClient(app))
 
     def recording(self, linkedid: str) -> Path:
@@ -434,6 +435,17 @@ class RecordingRoutesTest(unittest.TestCase):
     def delete(self, linkedids, **kwargs):
         payload = {"database": "liwan_acme", "linkedids": list(linkedids)}
         return signed_request(self.client, "POST", "/recordings/delete", payload=payload, **kwargs)
+
+    def stop(self, **kwargs):
+        payload = {"database": "liwan_acme"}
+        return signed_request(self.client, "POST", "/recordings/stop", payload=payload, **kwargs)
+
+    def live_channels(self, *channels):
+        """The channel list ARI answers with: ``(channel id, call id)`` pairs of the calls that are up."""
+        self.ari.answers[("GET", "/channels")] = (
+            200,
+            [{"id": channel, "linkedid": linkedid, "name": channel} for channel, linkedid in channels],
+        )
 
     def raw_request(self, method: str, path: str, payload: dict, *, signed_method: str | None = None, signed_path: str | None = None):
         """Send a body signed as if it were another method or path, keeping the sent method and path."""
@@ -560,6 +572,85 @@ class RecordingRoutesTest(unittest.TestCase):
         answer = self.delete(["1764049999.1"], timestamp=int(self.now))
         self.assertEqual(answer.status_code, 200, answer.text)
         self.assertEqual(answer.json(), {"deleted": ["1764049999.1"], "missing": []})
+        self.assertFalse(file.exists())
+
+    def test_stop_route_requires_a_reverse_signed_request_and_the_company_database(self) -> None:
+        payload = {"database": "liwan_acme"}
+        self.assertEqual(self.client.post("/recordings/stop", json=payload).status_code, 401)
+        self.assertEqual(signed_request(self.client, "POST", "/recordings/stop", payload=payload, key=OTHER).status_code, 401)
+        self.assertEqual(signed_request(self.client, "POST", "/recordings/stop", payload=payload, timestamp=NOW - 301).status_code, 401)
+        # Signed as the other recordings route: the path is inside the signature.
+        self.assertEqual(self.raw_request("POST", "/recordings/stop", payload, signed_path="/recordings/delete").status_code, 401)
+        self.assertEqual(signed_request(self.client, "POST", "/recordings/stop", payload=payload, database="liwan_other").status_code, 403)
+        self.assertEqual(
+            signed_request(self.client, "POST", "/recordings/stop", payload={**payload, "database": "liwan_other"}).status_code,
+            403,
+        )
+        self.assertEqual(self.ari.requests, [])
+
+    def test_stop_body_is_strict(self) -> None:
+        self.assertEqual(
+            self.raw_request("POST", "/recordings/stop", {"database": "liwan_acme", "linkedids": ["1764049999.1"]}).status_code,
+            422,
+        )
+        capped = {"database": "liwan_acme", "linkedids": ["1764049999.1"] * 501}
+        self.assertEqual(signed_request(self.client, "POST", "/recordings/stop", payload=capped).status_code, 422)
+        self.assertEqual(signed_request(self.client, "POST", "/recordings/stop", payload={"database": ""}).status_code, 403)
+        self.assertEqual(signed_request(self.client, "POST", "/recordings/stop", payload={"database": None}).status_code, 422)
+        self.assertEqual(self.ari.requests, [])
+
+    def test_stop_ends_every_live_channel_and_removes_what_each_live_call_wrote(self) -> None:
+        """The policy is the database's, so the request names no call: every channel the stream sees stops, the file of
+        its call goes with it, and the end event that follows can announce no recording Odoo would keep."""
+        first = self.recording("1764049999.1")
+        second = self.recording("1764049999.2")
+        self.live_channels(
+            ("1764049999.1.1", "1764049999.1"),
+            ("1764049999.1.2", "1764049999.1"),
+            ("1764049999.2.1", "1764049999.2"),
+        )
+        with self.assertLogs("pbx_agent.odoo_routes", level=logging.INFO):
+            answer = self.stop()
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertEqual(answer.json(), {"stopped": ["1764049999.1", "1764049999.2"]})
+        self.assertFalse(first.exists())
+        self.assertFalse(second.exists())
+        monitor_stops = [(method, path) for method, path, _params, _body in self.ari.requests if method == "DELETE"]
+        self.assertEqual(sorted(monitor_stops), [
+            ("DELETE", "/channels/1764049999.1.1/mixmonitor"),
+            ("DELETE", "/channels/1764049999.1.2/mixmonitor"),
+            ("DELETE", "/channels/1764049999.2.1/mixmonitor"),
+        ])
+        # One channel list for the whole request.
+        self.assertEqual([path for method, path, _params, _body in self.ari.requests if method == "GET"], ["/channels"])
+
+    def test_nothing_is_live_is_an_empty_stop(self) -> None:
+        leftover = self.recording("1764049999.1")
+        self.live_channels()
+        answer = self.stop()
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertEqual(answer.json(), {"stopped": []})
+        # A file with no live channel is retention's, not this request's: nothing was recording it.
+        self.assertTrue(leftover.exists())
+        self.assertEqual([request for request in self.ari.requests if request.method == "DELETE"], [])
+
+    def test_an_ari_failure_answers_502_and_removes_nothing(self) -> None:
+        """The channel list is how a stop is proven: without it the route claims nothing and deletes no file."""
+        file = self.recording("1764049999.1")
+        self.ari.answers[("GET", "/channels")] = (500, None)
+        answer = self.stop()
+        self.assertEqual(answer.status_code, 502)
+        self.assertTrue(file.exists())
+        self.assertEqual([request for request in self.ari.requests if request.method == "DELETE"], [])
+
+    def test_a_channel_with_no_recorder_left_is_nothing_to_stop(self) -> None:
+        """A channel that hung up between the list and the stop answers 404: the caller asked for no recorder."""
+        file = self.recording("1764049999.1")
+        self.live_channels(("1764049999.1.1", "1764049999.1"))
+        self.ari.answers[("DELETE", "/channels/1764049999.1.1/mixmonitor")] = (404, None)
+        answer = self.stop()
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertEqual(answer.json(), {"stopped": ["1764049999.1"]})
         self.assertFalse(file.exists())
 
     def test_delete_refuses_a_name_outside_the_call_id_rule(self) -> None:
