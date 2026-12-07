@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS ps_aors (
     default_expiration INTEGER,
     maximum_expiration INTEGER,
     minimum_expiration INTEGER,
-    contact VARCHAR(255),
+    contact VARCHAR(512),
     qualify_frequency INTEGER
 );
 
@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS ps_endpoints (
     transport VARCHAR(64),
     aors VARCHAR(200),
     auth VARCHAR(200),
+    outbound_auth VARCHAR(200),
     context VARCHAR(64),
     disallow VARCHAR(200),
     allow VARCHAR(200),
@@ -48,10 +49,31 @@ CREATE TABLE IF NOT EXISTS ps_endpoints (
     allow_transfer VARCHAR(8),
     from_user VARCHAR(80),
     from_domain VARCHAR(255),
+    contact_user VARCHAR(80),
     callerid VARCHAR(128),
     identify_by VARCHAR(80),
     -- Read by the stock res_pjsip_mwi, whose load filters ps_endpoints by this column; no endpoint here has a mailbox.
     mailboxes TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ps_endpoint_id_ips (
+    id VARCHAR(80) PRIMARY KEY,
+    endpoint VARCHAR(80) NOT NULL,
+    match VARCHAR(255) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ps_registrations (
+    id VARCHAR(80) PRIMARY KEY,
+    transport VARCHAR(64),
+    outbound_auth VARCHAR(80),
+    server_uri VARCHAR(512),
+    client_uri VARCHAR(512),
+    contact_user VARCHAR(80),
+    retry_interval INTEGER,
+    forbidden_retry_interval INTEGER,
+    expiration INTEGER,
+    line VARCHAR(8),
+    endpoint VARCHAR(80)
 );
 
 -- The company's recording policy: one row, written by pbx-agent when a manager saves the settings, read by the
@@ -65,3 +87,19 @@ CREATE TABLE IF NOT EXISTS liwan_recording_config (
 );
 
 INSERT INTO liwan_recording_config (id, policy, announce) VALUES (1, 'off', TRUE) ON CONFLICT (id) DO NOTHING;
+
+-- Inbound DID-to-extension routing table populated by pbx-agent when lines are synced from Odoo.
+CREATE TABLE IF NOT EXISTS liwan_inbound_routes (
+    did VARCHAR(32) PRIMARY KEY,
+    line_id INTEGER NOT NULL,
+    target_extension VARCHAR(16) NOT NULL
+);
+
+-- Default outbound line configuration (single row, id = 1), written by pbx-agent and read by [dial-outbound].
+CREATE TABLE IF NOT EXISTS liwan_outbound_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    endpoint VARCHAR(80) NOT NULL,
+    caller_id VARCHAR(32),
+    dial_prefix VARCHAR(16),
+    max_concurrent INTEGER
+);

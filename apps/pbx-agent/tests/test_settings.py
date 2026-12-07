@@ -53,6 +53,36 @@ class SettingsTest(unittest.TestCase):
         self.assertIsNone(settings.turn_url)
         self.assertIsNone(settings.turn_secret)
         self.assertIsNone(settings.line_endpoint)
+        self.assertEqual(settings.sip_host, "acme.example.com")
+        self.assertEqual(settings.sip_port, 5060)
+        self.assertIsNone(settings.static_address)
+
+    def test_sip_host_port_and_static_address_are_optional_and_validated(self) -> None:
+        env = dict(
+            self.environ,
+            PBX_SIP_HOST="sip.acme.example.com",
+            PBX_SIP_PORT="5062",
+            PBX_STATIC_ADDRESS="192.0.2.10",
+        )
+        settings = Settings.from_env(env)
+        self.assertEqual(settings.sip_host, "sip.acme.example.com")
+        self.assertEqual(settings.sip_port, 5062)
+        self.assertEqual(settings.static_address, "192.0.2.10")
+
+        for bad_host in ("https://sip.example.com", "sip.example.com:5060", "bad host"):
+            with self.assertRaises(SettingsError) as caught:
+                Settings.from_env(dict(self.environ, PBX_SIP_HOST=bad_host))
+            self.assertEqual(caught.exception.variable, "PBX_SIP_HOST")
+
+        for bad_port in ("0", "65536", "notaport"):
+            with self.assertRaises(SettingsError) as caught:
+                Settings.from_env(dict(self.environ, PBX_SIP_PORT=bad_port))
+            self.assertEqual(caught.exception.variable, "PBX_SIP_PORT")
+
+        for bad_addr in ("http://192.0.2.10", "192.0.2.10:5060", "192.0.2.10/24"):
+            with self.assertRaises(SettingsError) as caught:
+                Settings.from_env(dict(self.environ, PBX_STATIC_ADDRESS=bad_addr))
+            self.assertEqual(caught.exception.variable, "PBX_STATIC_ADDRESS")
 
     def test_a_missing_variable_names_itself_and_no_value(self) -> None:
         del self.environ["PBX_ARI_PASSWORD"]

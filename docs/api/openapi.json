@@ -119673,6 +119673,78 @@
         ],
         "type": "string"
       },
+      "TelephonyLineDeleteSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "deleted": {
+            "const": true,
+            "type": "boolean"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted",
+          "id"
+        ],
+        "type": "object"
+      },
+      "TelephonyLineHostInfoSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "agentConfigured": {
+            "type": "boolean"
+          },
+          "sipHost": {
+            "anyOf": [
+              {
+                "maxLength": 253,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sipPort": {
+            "anyOf": [
+              {
+                "maximum": 65535,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "staticAddress": {
+            "anyOf": [
+              {
+                "maxLength": 253,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "agentConfigured",
+          "staticAddress",
+          "sipHost",
+          "sipPort"
+        ],
+        "type": "object"
+      },
       "TelephonyLineKindSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -119697,6 +119769,18 @@
                   ],
                   "type": "string"
                 },
+                "authUsername": {
+                  "anyOf": [
+                    {
+                      "maxLength": 80,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "callerId": {
                   "anyOf": [
                     {
@@ -119713,6 +119797,9 @@
                   "maximum": 9007199254740991,
                   "type": "integer"
                 },
+                "isDefaultOutbound": {
+                  "type": "boolean"
+                },
                 "kind": {
                   "enum": [
                     "sip_trunk",
@@ -119720,6 +119807,17 @@
                     "mobile_gateway"
                   ],
                   "type": "string"
+                },
+                "lastTestedAt": {
+                  "anyOf": [
+                    {
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "maxConcurrent": {
                   "maximum": 1000,
@@ -119740,8 +119838,56 @@
                 },
                 "numbers": {
                   "items": {
-                    "pattern": "^\\+[1-9]\\d{6,14}$",
-                    "type": "string"
+                    "additionalProperties": false,
+                    "properties": {
+                      "extension": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991,
+                                "type": "integer"
+                              },
+                              "number": {
+                                "pattern": "^\\d{2,10}$",
+                                "type": "string"
+                              },
+                              "userName": {
+                                "anyOf": [
+                                  {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "number",
+                              "userName"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "number": {
+                        "pattern": "^\\+[1-9]\\d{6,14}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "number",
+                      "extension"
+                    ],
+                    "type": "object"
                   },
                   "type": "array"
                 },
@@ -119773,6 +119919,21 @@
                   "maximum": 65535,
                   "minimum": 1,
                   "type": "integer"
+                },
+                "state": {
+                  "enum": [
+                    "untested",
+                    "connected",
+                    "unregistered",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                "stateDetail": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -119783,10 +119944,15 @@
                 "authMethod",
                 "providerHost",
                 "providerPort",
+                "authUsername",
                 "numbers",
                 "outboundFormat",
                 "callerId",
-                "maxConcurrent"
+                "maxConcurrent",
+                "state",
+                "stateDetail",
+                "lastTestedAt",
+                "isDefaultOutbound"
               ],
               "type": "object"
             },
@@ -119812,6 +119978,124 @@
         ],
         "type": "string"
       },
+      "TelephonyLineNumberExtensionSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "number": {
+            "pattern": "^\\d{2,10}$",
+            "type": "string"
+          },
+          "userName": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "userName"
+        ],
+        "type": "object"
+      },
+      "TelephonyLineNumberSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "extension": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "number": {
+                    "pattern": "^\\d{2,10}$",
+                    "type": "string"
+                  },
+                  "userName": {
+                    "anyOf": [
+                      {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "number",
+                  "userName"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "number": {
+            "pattern": "^\\+[1-9]\\d{6,14}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "extension"
+        ],
+        "type": "object"
+      },
+      "TelephonyLineProvisioningSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "devicePassword": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "deviceUsername": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sipHost": {
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sipPort": {
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deviceUsername",
+          "devicePassword",
+          "sipHost",
+          "sipPort"
+        ],
+        "type": "object"
+      },
       "TelephonyLineSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -119822,6 +120106,18 @@
               "credentials"
             ],
             "type": "string"
+          },
+          "authUsername": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "callerId": {
             "anyOf": [
@@ -119839,6 +120135,9 @@
             "maximum": 9007199254740991,
             "type": "integer"
           },
+          "isDefaultOutbound": {
+            "type": "boolean"
+          },
           "kind": {
             "enum": [
               "sip_trunk",
@@ -119846,6 +120145,17 @@
               "mobile_gateway"
             ],
             "type": "string"
+          },
+          "lastTestedAt": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "maxConcurrent": {
             "maximum": 1000,
@@ -119866,8 +120176,56 @@
           },
           "numbers": {
             "items": {
-              "pattern": "^\\+[1-9]\\d{6,14}$",
-              "type": "string"
+              "additionalProperties": false,
+              "properties": {
+                "extension": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "number": {
+                          "pattern": "^\\d{2,10}$",
+                          "type": "string"
+                        },
+                        "userName": {
+                          "anyOf": [
+                            {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "number",
+                        "userName"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "number": {
+                  "pattern": "^\\+[1-9]\\d{6,14}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "number",
+                "extension"
+              ],
+              "type": "object"
             },
             "type": "array"
           },
@@ -119899,6 +120257,21 @@
             "maximum": 65535,
             "minimum": 1,
             "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "untested",
+              "connected",
+              "unregistered",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "stateDetail": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -119909,10 +120282,263 @@
           "authMethod",
           "providerHost",
           "providerPort",
+          "authUsername",
           "numbers",
           "outboundFormat",
           "callerId",
-          "maxConcurrent"
+          "maxConcurrent",
+          "state",
+          "stateDetail",
+          "lastTestedAt",
+          "isDefaultOutbound"
+        ],
+        "type": "object"
+      },
+      "TelephonyLineStateSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "enum": [
+          "untested",
+          "connected",
+          "unregistered",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "TelephonyLineWriteSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "authMethod": {
+            "enum": [
+              "ip",
+              "credentials"
+            ],
+            "type": "string"
+          },
+          "authUsername": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "callerId": {
+            "anyOf": [
+              {
+                "pattern": "^\\+[1-9]\\d{6,14}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "isDefaultOutbound": {
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "sip_trunk",
+              "analog_gateway",
+              "mobile_gateway"
+            ],
+            "type": "string"
+          },
+          "lastTestedAt": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxConcurrent": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "a",
+              "b"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "numbers": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "extension": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "type": "integer"
+                        },
+                        "number": {
+                          "pattern": "^\\d{2,10}$",
+                          "type": "string"
+                        },
+                        "userName": {
+                          "anyOf": [
+                            {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "number",
+                        "userName"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "number": {
+                  "pattern": "^\\+[1-9]\\d{6,14}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "number",
+                "extension"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "outboundFormat": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{1,10}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "providerHost": {
+            "anyOf": [
+              {
+                "maxLength": 253,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "providerPort": {
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "provisioning": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "devicePassword": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "deviceUsername": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "sipHost": {
+                    "maxLength": 253,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "sipPort": {
+                    "maximum": 65535,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "deviceUsername",
+                  "devicePassword",
+                  "sipHost",
+                  "sipPort"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "untested",
+              "connected",
+              "unregistered",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "stateDetail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "mode",
+          "authMethod",
+          "providerHost",
+          "providerPort",
+          "authUsername",
+          "numbers",
+          "outboundFormat",
+          "callerId",
+          "maxConcurrent",
+          "state",
+          "stateDetail",
+          "lastTestedAt",
+          "isDefaultOutbound",
+          "provisioning"
         ],
         "type": "object"
       },
@@ -173883,7 +174509,149 @@
         }
       }
     },
+    "/api/v1/telephony/lines/host-info": {
+      "get": {
+        "operationId": "liwan_telephony.TelephonyLinesController.line_host_info.get",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "line_host_info",
+        "tags": [
+          "liwan_telephony"
+        ],
+        "x-liwan": {
+          "addon": "liwan_telephony",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "telephony",
+          "controller": "TelephonyLinesController",
+          "feature_keys": [
+            "telephony.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "line_host_info",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      }
+    },
     "/api/v1/telephony/lines/{line_id}": {
+      "delete": {
+        "operationId": "liwan_telephony.TelephonyLinesController.delete_line.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "line_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "delete_line",
+        "tags": [
+          "liwan_telephony"
+        ],
+        "x-liwan": {
+          "addon": "liwan_telephony",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "telephony",
+          "controller": "TelephonyLinesController",
+          "feature_keys": [
+            "telephony.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "delete_line",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      },
+      "get": {
+        "operationId": "liwan_telephony.TelephonyLinesController.get_line.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "line_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "get_line",
+        "tags": [
+          "liwan_telephony"
+        ],
+        "x-liwan": {
+          "addon": "liwan_telephony",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "telephony",
+          "controller": "TelephonyLinesController",
+          "feature_keys": [
+            "telephony.enabled"
+          ],
+          "feature_operation": "read",
+          "handler": "get_line",
+          "readonly": true,
+          "route_type": "json2"
+        }
+      },
       "patch": {
         "operationId": "liwan_telephony.TelephonyLinesController.patch_line.patch",
         "parameters": [
@@ -173931,6 +174699,112 @@
           ],
           "feature_operation": "write",
           "handler": "patch_line",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/telephony/lines/{line_id}/rotate-credentials": {
+      "post": {
+        "operationId": "liwan_telephony.TelephonyLinesController.rotate_line_credentials.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "line_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Generate fresh gateway credentials on ``pbx-agent`` and return them once.",
+        "tags": [
+          "liwan_telephony"
+        ],
+        "x-liwan": {
+          "addon": "liwan_telephony",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "telephony",
+          "controller": "TelephonyLinesController",
+          "feature_keys": [
+            "telephony.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "rotate_line_credentials",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/telephony/lines/{line_id}/test": {
+      "post": {
+        "operationId": "liwan_telephony.TelephonyLinesController.test_line.post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "line_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Sync the line to ``pbx-agent``, run a connectivity test, and record its result.",
+        "tags": [
+          "liwan_telephony"
+        ],
+        "x-liwan": {
+          "addon": "liwan_telephony",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "telephony",
+          "controller": "TelephonyLinesController",
+          "feature_keys": [
+            "telephony.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "test_line",
           "readonly": null,
           "route_type": "json2"
         }

@@ -1,9 +1,10 @@
 """The HTTP surface and the lifecycle of the background work (design 2, 4.1, 4.4, 4.6).
 
-Two routes are public, ``GET /health`` and ``GET /pbx/recordings/<token>``, and eight are called by Odoo alone on the
+Two routes are public, ``GET /health`` and ``GET /pbx/recordings/<token>``, and twelve are called by Odoo alone on the
 company's private network: ``POST /registration``, ``DELETE /registration/{extension}``, ``PUT /extensions/{extension}``,
-``DELETE /extensions/{extension}``, ``POST /recordings/link``, ``PUT /recording/config``, ``POST /recordings/stop`` and
-``POST /recordings/delete``. The ARI event stream, the delivery worker, the reconciliation pass and the session reaper
+``DELETE /extensions/{extension}``, ``POST /recordings/link``, ``PUT /recording/config``, ``POST /recordings/stop``,
+``POST /recordings/delete``, ``GET /lines/info``, ``PUT /lines/{line_id}``, ``DELETE /lines/{line_id}`` and
+``POST /lines/{line_id}/test``. The ARI event stream, the delivery worker, the reconciliation pass and the session reaper
 are daemon threads started with the app and stopped with it. The ARI probe, the queue and the disk read the health
 report are pushed off the event loop, since each may wait on the network or on SQLite.
 
