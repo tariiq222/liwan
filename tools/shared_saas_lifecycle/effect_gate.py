@@ -39,8 +39,8 @@ MAX_HEAD_LINE = 1024
 MAX_CONFIG = 65536
 HEAD_TIMEOUT = 30
 # KILL_GRACE covers the longest cleanup of an effect that gets SIGTERM: odoo_effect's `cancel` (docker kill 15 s +
-# child wait 10 s) and the restart of the shared odoo service (RESTART_TIMEOUT 30 s) = 55 s, so 60 s here; the unit's
-# TimeoutStopSec (90 s) must stay above it.
+# child wait 10 s) and the restart of the shared odoo service a restore may have stopped (RESTART_TIMEOUT 30 s) = 55 s,
+# so 60 s here; the unit's TimeoutStopSec (90 s) must stay above it. A backup stops no service and needs no restart.
 KILL_GRACE = 60
 REFUSED_EXIT = 2
 CONFIG_ENV = 'LIWAN_SHARED_RUNTIME_CONFIG'

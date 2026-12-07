@@ -144,7 +144,7 @@ describe.skipIf(!url)('shared restore waiting for commercial reconciliation', ()
     const jobId = randomUUID()
     await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason) VALUES($1,$2,$3,$4,$5,$6,7,'Authority fixture')",
       [jobId, f.tenant, businessKey(backupJob), backupJob, payloadDigest(backupJob), issuer])
-    await pool.query("INSERT INTO shared_odoo_backups(backup_id,job_id,format,manifest_sha256,source_registry_revision) VALUES($1,$2,'odoo-pg-filestore-v1',$3,1)",
+    await pool.query("INSERT INTO shared_odoo_backups(backup_id,job_id,manifest_sha256,source_registry_revision) VALUES($1,$2,$3,1)",
       [backup.backupId, jobId, 'd'.repeat(64)])
     const runtime: SharedRuntimeConfig = {
       schemaVersion: 1, projectName: 'liwan-saas-restore-test', domainSuffix: 'isolated.test',

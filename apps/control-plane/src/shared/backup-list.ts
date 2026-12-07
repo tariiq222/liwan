@@ -14,11 +14,6 @@ type StartRefusal = 'operations_unavailable' | 'job_in_progress'
  * A backup is listed only once it is verified: the record exists after the readback check and its job is `verified`.
  * An approval counts as usable only while it is unconsumed, unexpired and no restore job was queued from it, which is the
  * exact condition under which `enqueueSharedJob` accepts it.
- *
- * Starting a backup is a short outage for every workspace on the shared stack, not only this one. The worker
- * (`tools/shared_saas_lifecycle/odoo_backup.py`, `capture`) refuses a project with a running effect container, then runs
- * `compose stop odoo`, checks that Odoo stopped and no writer session remains, dumps the database and filestore, and runs
- * `compose start odoo` and waits for it to be healthy.
  */
 export async function listSharedBackups(pool: Pool, controlTenantId: string) {
   z.uuid().parse(controlTenantId)
@@ -39,7 +34,7 @@ export async function listSharedBackups(pool: Pool, controlTenantId: string) {
         AND NOT EXISTS (SELECT 1 FROM shared_jobs r WHERE r.control_tenant_id=a.control_tenant_id AND r.payload->>'operation'='restore' AND r.payload->>'approvalId'=a.id::text)
       ORDER BY a.created_at DESC LIMIT 1
     ) ap ON true
-    WHERE b.control_tenant_id=$1 AND b.consistency='verified'
+    WHERE b.control_tenant_id=$1 AND b.consistency='verified' AND b.purged_at IS NULL
     ORDER BY b.created_at DESC, b.id LIMIT ${BACKUP_LIST_LIMIT}`, [controlTenantId])
   const ids = backups.rows.map(row => row.backup_id as string)
   const restores = ids.length ? await pool.query(`SELECT a.backup_id, a.id AS approval_id, r.id AS job_id, r.state, r.created_at

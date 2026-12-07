@@ -28,10 +28,12 @@ describe.skipIf(!url)('real Odoo backup/restore authority (live PostgreSQL)',()=
   await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)',[tenant,binding.tenantId,binding.tenantId+'.invalid',db])
   const receipt={schemaVersion:1,operation:'backup',binding,businessKey:businessKey(job),payloadDigest:payloadDigest(job),attemptId:randomUUID(),sequence:3,status:'verified'}
   await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state,receipt) VALUES($1,$2,$3,$4,$5,$6,7,'Real fixture','verified',$7)",[jobId,tenant,businessKey(job),job,payloadDigest(job),issuer,receipt])
-  const manifest={schemaVersion:1,format:'odoo-pg-filestore-v1',backupId,controlTenantId:tenant,binding,businessKey:businessKey(job),payloadDigest:payloadDigest(job),databaseSha256:'a'.repeat(64),filestoreSha256:'b'.repeat(64),databaseCiphertextSha256:'e'.repeat(64),filestoreCiphertextSha256:'f'.repeat(64),databaseCiphertextBytes:1024,filestoreCiphertextBytes:2048,cipher:'aes-256-cbc-pbkdf2',sourceImageId:'sha256:'+'c'.repeat(64),postgresImageId:'sha256:'+'d'.repeat(64),capturedAt:new Date().toISOString(),inventory:{databaseAttachments:[],attachments:[],projects:1,tasks:1,modules:[],profile:[]}}
-  const directory=join(root,'backups',backupId);await mkdir(directory,{recursive:true});const bytes=JSON.stringify(manifest);await writeFile(join(directory,'manifest.json'),bytes)
-  await pool.query("INSERT INTO shared_backups(id,control_tenant_id,tenant_id,database_name,filestore,snapshot,database_sha256,filestore_sha256,artifact_path,consistency,created_by) VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8,'verified',$9)",[backupId,tenant,binding.tenantId,db,manifest,manifest.databaseSha256,manifest.filestoreSha256,directory,issuer])
-  await pool.query("INSERT INTO shared_odoo_backups(backup_id,job_id,format,manifest_sha256,source_registry_revision) VALUES($1,$2,'odoo-pg-filestore-v1',$3,1)",[backupId,jobId,createHash('sha256').update(bytes).digest('hex')])
+  const stamp='2026-10-01T000000Z'
+  const manifest={format:'odoo-pg-bucket-v2',tenant:binding.tenantId,kind:'candidate',captured_at:stamp,plaintext_sha256:'e'.repeat(64),ciphertext_sha256:'f'.repeat(64),plaintext_bytes:4096,ciphertext_bytes:4128,database_sha256:'a'.repeat(64),contents_sha256:'b'.repeat(64),contents_object_count:1,contents_object_bytes:64,cipher:'aes-256-cbc-pbkdf2',consistency:'SNAPSHOT',authentication_tag:'9'.repeat(64)}
+  const directory=join(root,'backups',backupId),capture=join(directory,'store',binding.tenantId,'candidate',stamp);await mkdir(capture,{recursive:true});const bytes=JSON.stringify(manifest);await writeFile(join(capture,'manifest.json'),bytes)
+  await writeFile(join(directory,'reservation.json'),JSON.stringify({digest:payloadDigest(job),attemptId:randomUUID(),sourceImageId:'sha256:'+'c'.repeat(64),postgresImageId:'sha256:'+'d'.repeat(64)}))
+  await pool.query("INSERT INTO shared_backups(id,control_tenant_id,tenant_id,database_name,filestore,snapshot,database_sha256,filestore_sha256,artifact_path,consistency,created_by) VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8,'verified',$9)",[backupId,tenant,binding.tenantId,db,manifest,manifest.database_sha256,manifest.contents_sha256,directory,issuer])
+  await pool.query("INSERT INTO shared_odoo_backups(backup_id,job_id,manifest_sha256,source_registry_revision) VALUES($1,$2,$3,1)",[backupId,jobId,createHash('sha256').update(bytes).digest('hex')])
  })
  afterAll(async()=>{await pool.end();if(root)await rm(root,{recursive:true,force:true})})
  it('binds a single queue job to one immutable new target and consumes approval once',async()=>{
@@ -65,11 +67,38 @@ describe.skipIf(!url)('real Odoo backup/restore authority (live PostgreSQL)',()=
   await expect(pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,false,1)',[other,'t'+other.replaceAll('-',''),'t'+other+'.invalid',target])).rejects.toThrow('permanently reserved')
  })
  it('rejects a synthetic backup without real metadata even if its manifest has the expected shape',async()=>{
-  const synthetic=randomUUID(),dir=join(root,'backups',synthetic);await mkdir(dir,{recursive:true})
-  const source=JSON.parse(await (await import('node:fs/promises')).readFile(join(root,'backups',backupId,'manifest.json'),'utf8'));source.backupId=synthetic
-  await writeFile(join(dir,'manifest.json'),JSON.stringify(source))
-  await pool.query("INSERT INTO shared_backups(id,control_tenant_id,tenant_id,database_name,filestore,snapshot,database_sha256,filestore_sha256,artifact_path,consistency,created_by) VALUES($1,$2,$3,$4,$4,$5,$6,$7,$8,'verified',$9)",[synthetic,tenant,binding.tenantId,db,source,source.databaseSha256,source.filestoreSha256,dir,issuer])
+  const synthetic=randomUUID(),dir=join(root,'backups',synthetic)
+  await (await import('node:fs/promises')).cp(join(root,'backups',backupId),dir,{recursive:true})
+  await pool.query("INSERT INTO shared_backups(id,control_tenant_id,tenant_id,database_name,filestore,snapshot,database_sha256,filestore_sha256,artifact_path,consistency,created_by) VALUES($1,$2,$3,$4,$4,'{}',$5,$6,$7,'verified',$8)",[synthetic,tenant,binding.tenantId,db,'a'.repeat(64),'b'.repeat(64),dir,issuer])
   await expect(approveOdooRestore(pool,runtime,actor,tenant,{backup_id:synthetic,reason:'Reference artifact refused'})).rejects.toThrow('shared_backup_unavailable')
+ })
+ it('refuses an artifact that changed or that another job reserved',async()=>{
+  const directory=join(root,'backups',backupId),path=join(directory,'store',binding.tenantId,'candidate','2026-10-01T000000Z','manifest.json')
+  const {readFile}=await import('node:fs/promises'),original=await readFile(path,'utf8'),reservation=await readFile(join(directory,'reservation.json'),'utf8')
+  await writeFile(join(directory,'reservation.json'),JSON.stringify({...JSON.parse(reservation),digest:'0'.repeat(64)}))
+  await expect(approveOdooRestore(pool,runtime,actor,tenant,{backup_id:backupId,reason:'Another job reserved it'})).rejects.toThrow('shared_artifact_mismatch')
+  await writeFile(join(directory,'reservation.json'),reservation)
+  await writeFile(path,original.replace('"contents_object_count":1','"contents_object_count":2'))
+  await expect(approveOdooRestore(pool,runtime,actor,tenant,{backup_id:backupId,reason:'Changed manifest'})).rejects.toThrow('shared_backup_unavailable')
+  await writeFile(path,original)
+ })
+ it('approves a second verified backup, and refuses it once its record is retired',async()=>{
+  const retired=randomUUID(),retiredJobId=randomUUID(),dir=join(root,'backups',retired),other:SharedJob={schemaVersion:1,operation:'backup',requestId:retired,binding}
+  const {cp,readFile}=await import('node:fs/promises');await cp(join(root,'backups',backupId),dir,{recursive:true})
+  await writeFile(join(dir,'reservation.json'),JSON.stringify({...JSON.parse(await readFile(join(dir,'reservation.json'),'utf8')),digest:payloadDigest(other)}))
+  const bytes=await readFile(join(dir,'store',binding.tenantId,'candidate','2026-10-01T000000Z','manifest.json'))
+  const receipt={schemaVersion:1,operation:'backup',binding,businessKey:businessKey(other),payloadDigest:payloadDigest(other),attemptId:randomUUID(),sequence:3,status:'verified'}
+  await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state,receipt) VALUES($1,$2,$3,$4,$5,$6,7,'Second fixture','verified',$7)",[retiredJobId,tenant,businessKey(other),other,payloadDigest(other),issuer,receipt])
+  await pool.query("INSERT INTO shared_backups(id,control_tenant_id,tenant_id,database_name,filestore,snapshot,database_sha256,filestore_sha256,artifact_path,consistency,created_by) VALUES($1,$2,$3,$4,$4,'{}',$5,$6,$7,'verified',$8)",[retired,tenant,binding.tenantId,db,'a'.repeat(64),'b'.repeat(64),dir,issuer])
+  await pool.query("INSERT INTO shared_odoo_backups(backup_id,job_id,manifest_sha256,source_registry_revision) VALUES($1,$2,$3,1)",[retired,retiredJobId,createHash('sha256').update(bytes).digest('hex')])
+  expect(await approveOdooRestore(pool,runtime,actor,tenant,{backup_id:retired,reason:'Before the record is retired'})).toHaveProperty('approval_id')
+  const client=await pool.connect()
+  try{
+   await client.query('BEGIN');await client.query('ALTER TABLE shared_backups DISABLE TRIGGER shared_backups_immutable')
+   await client.query("UPDATE shared_backups SET purged_at=clock_timestamp(),artifact_path=NULL,snapshot='{}'::jsonb WHERE id=$1",[retired])
+   await client.query('ALTER TABLE shared_backups ENABLE TRIGGER shared_backups_immutable');await client.query('COMMIT')
+  }finally{client.release()}
+  await expect(approveOdooRestore(pool,runtime,actor,tenant,{backup_id:retired,reason:'Retired record'})).rejects.toThrow('shared_backup_unavailable')
  })
  it.each(['consumed','expired'])('replays only the exact verified request after approval is %s',async(state)=>{
   // Persist a historical verified effect directly: this fixture tests enqueue

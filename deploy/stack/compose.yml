@@ -708,8 +708,10 @@ services:
 
   # The restore profile (`--profile restore`, the only profile tools/shared_saas_lifecycle/odoo_backup.py selects) is
   # the isolated copy of Postgres and Odoo that a verified backup is restored into. Neither service starts with the
-  # stack. They share no network with `db` or `odoo`, so a restored tenant can reach the live database and the live
-  # database cannot reach it; only the guard reaches restore-odoo, and only for hosts in the restore registry.
+  # stack. The profile serves restores only: a backup reads the running tenant through `db` and `odoo` and stops
+  # neither (deploy/backup/snapshot.py). The two share no network with `db` or `odoo`, so a restored tenant cannot
+  # reach the live database and the live database cannot reach it; only the guard reaches restore-odoo, and only for
+  # hosts in the restore registry.
   restore-db:
     profiles: [restore]
     # The same pinned image as `db`: the restore runner refuses a Postgres image that differs from the backup's.

@@ -663,9 +663,7 @@ def _candidate_manifest_ok(candidate, database):
     except (OSError, ValueError):
         return False
     return (isinstance(value, dict) and value.get('db_name') == database
-            and value.get('database_dump') == 'database.dump'
-            and value.get('filestore_copy') == 'filestore'
-            and value.get('consistency') == 'UNVERIFIED'
+            and value.get('consistency') == 'SNAPSHOT'
             and value.get('recovery_ready') is False)
 
 

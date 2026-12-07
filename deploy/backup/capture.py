@@ -153,16 +153,13 @@ def capture(
 ) -> BackupManifest:
     """Capture, encrypt and upload one artifact; the manifest is uploaded last.
 
-    Everything is staged under ``work_root`` in a private directory and the store only ever
+    The source keeps running: the dump is one snapshot, and the objects are exactly the
+    ones that dump references (:func:`deploy.backup.snapshot.snapshot`). Everything is staged under ``work_root`` in a private directory and the store only ever
     receives fully encrypted bytes. A failure at any step raises and leaves no manifest
     behind, so the presence of a manifest in the bucket means the whole artifact arrived.
     """
     require_tenant(tenant)
     require_kind(kind)
-    # P6 condition: this check rejects `bucket=None` for a tenant, but an empty BucketSource
-    # listing still produces `contents_object_count=0` (same shape as database-only). P6 must
-    # compare the `store_fname` keys the database references against the index and refuse a
-    # shortfall, so a tenant capture can never pass as database-only.
     require(
         (source.bucket is None) == (tenant == CONTROL_PLANE_SOURCE),
         f'{CONTROL_PLANE_SOURCE!r} is the one database-only source, and only it is database-only',

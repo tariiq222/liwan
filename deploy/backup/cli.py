@@ -107,7 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     restore = commands.add_parser('verify', help='restore one extracted artifact into a scratch database')
     restore.add_argument('--backup-dir', required=True, type=Path,
-                         help='the artifact directory: database.dump, filestore/ and manifest.json')
+                         help='the artifact directory: database.dump, objects.index, objects/ and manifest.json')
     restore.add_argument('--target-db', required=True)
     restore.add_argument('--target-filestore', required=True, type=Path)
     restore.add_argument('--pg-restore', required=True)

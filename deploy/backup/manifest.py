@@ -13,9 +13,11 @@ shape to fall back to. An empty bucket is not a missing half: it is captured as 
 index under the same ``FORMAT`` (the control plane's database-only source is the documented
 case), so absence of objects never has its own format.
 
-``consistency`` is ``UNVERIFIED`` by contract: this package copies a running database
-and never claims quiescence it did not prove, so a manifest can never be read back with
-a stronger word than the capture wrote.
+``consistency`` is ``SNAPSHOT`` by contract, the one value there is: the dump is one
+database snapshot and every object that snapshot references was fetched and checked
+against the checksum inside the dump. It claims no quiescence, no object written after the
+snapshot and no restore proof, so a manifest can never be read back with a stronger word
+than the capture wrote.
 """
 from __future__ import annotations
 
@@ -43,10 +45,11 @@ BACKUP_KINDS = (KIND_HOURLY, KIND_DAILY)
 CAPTURE_KINDS = (*BACKUP_KINDS, KIND_CANDIDATE)
 
 CIPHER = 'aes-256-cbc-pbkdf2'
-# The one format of one backup: a database dump beside the tenant bucket. Any other value
-# in a manifest is not a backup this package wrote, and is refused rather than upgraded.
-FORMAT = 'odoo-pg-bucket-v1'
-CONSISTENCY_UNVERIFIED = 'UNVERIFIED'
+# The one format of one backup: a database dump beside the objects that dump references.
+# Any other value in a manifest is not a backup this package wrote, and is refused rather
+# than upgraded.
+FORMAT = 'odoo-pg-bucket-v2'
+CONSISTENCY_SNAPSHOT = 'SNAPSHOT'
 ZEROED_DIGEST = '0' * 64
 STAMP_FORMAT = '%Y-%m-%dT%H%M%SZ'
 TENANT_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,62}$')
@@ -58,7 +61,7 @@ MANIFEST_TAG_FIELD = 'authentication_tag'
 HALF_FIELDS = ('database_sha256', 'contents_sha256', 'contents_object_count', 'contents_object_bytes')
 # A field the format has a default for may be absent from the JSON; the tag is computed
 # over the payload with the defaults, so an absent field and its default are one manifest.
-MANIFEST_DEFAULTS = {'cipher': CIPHER, 'consistency': CONSISTENCY_UNVERIFIED}
+MANIFEST_DEFAULTS = {'cipher': CIPHER, 'consistency': CONSISTENCY_SNAPSHOT}
 
 
 def require_tenant(tenant: str) -> str:
@@ -146,7 +149,7 @@ class BackupManifest:
     contents_object_count: int
     contents_object_bytes: int
     cipher: str = CIPHER
-    consistency: str = CONSISTENCY_UNVERIFIED
+    consistency: str = CONSISTENCY_SNAPSHOT
 
     def __post_init__(self) -> None:
         require_tenant(self.tenant)
@@ -170,9 +173,9 @@ class BackupManifest:
         )
         require(self.cipher == CIPHER, f'cipher must be {CIPHER}')
         require(
-            self.consistency == CONSISTENCY_UNVERIFIED,
-            'consistency is UNVERIFIED by contract: this package copies a running '
-            'database and cannot claim quiescence',
+            self.consistency == CONSISTENCY_SNAPSHOT,
+            f'consistency is {CONSISTENCY_SNAPSHOT} by contract: one database snapshot and '
+            'the objects it references, and no stronger claim',
         )
 
     def payload(self) -> dict[str, object]:
