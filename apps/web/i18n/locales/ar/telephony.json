@@ -99,7 +99,7 @@
       "lineAuthIpHint": "يسمح المزود بالاتصال من عنوان IP المخصص لشركتك دون كلمة مرور.",
       "lineStaticIpTitle": "عنوان IP الثابت للشركة",
       "lineStaticIpHint": "أعطِ هذا العنوان لمزود الخدمة لإضافته إلى قائمة السماح (Allowlist):",
-      "lineStaticIpPending": "سيظهر عنوان IP الثابت هنا بمجرد ربط حزمة الاتصالات الخاصة بشركتك.",
+      "lineStaticIpPending": "سيظهر عنوان IP الثابت هنا بمجرد ربط خدمة الاتصالات الخاصة بشركتك.",
       "lineProviderHost": "خادم المزود (Host / IP)",
       "lineProviderHostHint": "اسم النطاق أو عنوان IPv4 الذي يوفّره المزود.",
       "lineProviderPort": "المنفذ (Port)",

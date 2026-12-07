@@ -99,7 +99,7 @@
       "lineAuthIpHint": "Your provider allows calls from your company's dedicated static IP without a password.",
       "lineStaticIpTitle": "Company static IP address",
       "lineStaticIpHint": "Give this address to your provider to add to their allowlist:",
-      "lineStaticIpPending": "Your static IP address will appear here once your company's telephony package is linked.",
+      "lineStaticIpPending": "Your static IP address will appear here once your company's telephony service is linked.",
       "lineProviderHost": "Provider host (Host / IP)",
       "lineProviderHostHint": "Hostname or IPv4 address supplied by your provider.",
       "lineProviderPort": "Port",
