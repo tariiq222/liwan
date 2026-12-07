@@ -3,9 +3,11 @@
 
 Both routes need the support and the tasks features and capabilities. The ticket is found through the
 desk's own visibility (404 for a hidden, foreign or missing one); a task is created through the tasks
-application's own service, so its validation, privacy rule and assignment bell apply. Nothing here uses
-``sudo()``: the list is a search in the caller's environment, so the personal-task rule still hides the
-tasks the caller is neither creator nor assignee of.
+application's own service, so its validation, privacy rule and assignment bell apply. Both routes work in the
+ticket's company, never in the company the session works in, and the link field refuses a ticket of another
+company, so a branch ticket's follow-up stays the branch's. Nothing here uses ``sudo()``: the list is a search
+in the caller's environment, so the personal-task rule still hides the tasks the caller is neither creator nor
+assignee of.
 """
 from odoo import http
 from odoo.http import request
@@ -53,7 +55,7 @@ class HelpdeskTicketTasksController(http.Controller):
         Task = request.env['project.task']
         domain = [
             ('liwan_helpdesk_ticket_id', '=', ticket.id), ('liwan_personal', '=', True),
-            ('company_id', '=', request.env.company.id),
+            ('company_id', '=', ticket.company_id.id),
         ]
         tasks = Task.search(domain, order=SORTS['deadline'], limit=limit, offset=offset)
         return {'items': [dump_list_item(task) for task in tasks], 'total': Task.search_count(domain)}
@@ -70,6 +72,6 @@ class HelpdeskTicketTasksController(http.Controller):
         values = create_values(ticket, payload)
         if ticket.stage_id.closed:
             raise ApiError(422, 'invalid', 'a closed ticket takes no new task', field='ticket_id')
-        task = request.env['liwan.my.task.service']._create_task(
+        task = request.env['liwan.my.task.service'].with_company(ticket.company_id)._create_task(
             values, link_values={'liwan_helpdesk_ticket_id': ticket.id})
         return dump_personal_task(task)

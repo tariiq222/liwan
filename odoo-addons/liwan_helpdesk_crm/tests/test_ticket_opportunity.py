@@ -1,8 +1,17 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The opportunity of one ticket: owner decision D1 (2026-11-20), who may link, replace, unlink and see it."""
+from odoo import Command
+from odoo.exceptions import UserError
 from odoo.tests import new_test_user
 
-from odoo.addons.liwan_helpdesk.tests.common import LiwanHelpdeskCase, set_feature
+from odoo.addons.liwan_api.tests.common import LiwanApiCase
+from odoo.addons.liwan_helpdesk.tests.common import (
+    LiwanHelpdeskCase,
+    authenticate_user,
+    company_values,
+    seed_team,
+    set_feature,
+)
 
 URL = '/api/v1/helpdesk/tickets/{}/opportunity'
 READ_ONLY = ['helpdesk.tickets.read', 'crm.leads.read']
@@ -230,4 +239,106 @@ class TicketOpportunityTest(LiwanHelpdeskCase):
         self.as_user(self.agent)
         response = self.api('POST', URL.format(ticket.id), json={'opportunity_id': self.lead.id})
         self.assertIn(response.status_code, (404, 405))
+        self.assertFalse(ticket.liwan_lead_id)
+
+
+class TicketOpportunityCompanyTest(LiwanApiCase):
+    """The ticket's opportunity is resolved in the ticket's company, never in the session's.
+
+    The fixture is a fresh chart-less company and one branch of it, the shape the desk's own branch cases use:
+    creating a company schedules the load of its parent's chart template, so a branch of the tenant's charted root
+    fails the class setup. The agent is homed in that parent, which is the session's working company, and holds
+    both roles in the branch alone, which is where the ticket lives.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        set_feature(cls)
+        cls.ticket_root = cls.env['res.company'].create(company_values(cls.env, 'Opportunity root company'))
+        cls.ticket_company = cls.env['res.company'].create(
+            company_values(cls.env, 'Opportunity branch company', parent_id=cls.ticket_root.id))
+        cls.team = seed_team(cls.env, cls.ticket_company, 'Opportunity branch support')
+        cls.stage = cls.team._get_applicable_stages().sorted('sequence').filtered(
+            lambda stage: not stage.closed)[:1]
+        roles = ('liwan_helpdesk.role_helpdesk_agent', 'liwan_crm.role_crm_agent')
+        cls.agent = cls._granted('opportunity_branch_agent', cls.ticket_root, [cls.ticket_root, cls.ticket_company], {
+            cls.ticket_root: roles, cls.ticket_company: roles,
+        })
+        cls.team.write({'user_ids': [(4, cls.agent.id)]})
+        cls.crm_owner = new_test_user(
+            cls.env, login='opportunity_owner', password='opportunity_owner_pass_123', name='Opportunity owner',
+            groups='liwan_core.group_employee', company_id=cls.ticket_root.id,
+            company_ids=[Command.set([cls.ticket_root.id, cls.ticket_company.id])],
+        )
+        # Both companies read every opportunity: the session company's own lookup must not hide the difference.
+        for company in (cls.ticket_root, cls.ticket_company):
+            cls.env['liwan.crm.settings'].create({'company_id': company.id, 'visibility': 'all'})
+
+    @classmethod
+    def _granted(cls, login, home, companies, roles):
+        """A member of ``companies``, homed in ``home``, holding one assignment per company and role xmlid."""
+        user = new_test_user(
+            cls.env, login=login, password=f'{login}_pass_123', name=login, groups='liwan_core.group_employee',
+            company_id=home.id, company_ids=[Command.set([company.id for company in companies])],
+        )
+        for company, role_xmlids in roles.items():
+            for role_xmlid in role_xmlids:
+                cls.env['liwan.access.assignment'].create({
+                    'user_id': user.id, 'company_id': company.id, 'role_id': cls.env.ref(role_xmlid).id,
+                })
+        return user
+
+    def ticket(self):
+        """A ticket of the branch, as the engine holds it before any route touches it."""
+        return self.env['helpdesk.ticket'].with_company(self.ticket_company).create({
+            'name': 'Branch delivery broke', 'description': '<p>It broke.</p>',
+            'company_id': self.ticket_company.id, 'team_id': self.team.id, 'stage_id': self.stage.id,
+            'user_id': self.agent.id,
+        })
+
+    def lead(self, company, name):
+        return self.env['crm.lead'].with_company(company).with_context(mail_auto_subscribe_no_notify=True).create({
+            'name': name, 'type': 'opportunity', 'company_id': company.id, 'user_id': self.crm_owner.id,
+        })
+
+    def put(self, ticket, opportunity_id):
+        return self.api('PUT', URL.format(ticket.id), json={'opportunity_id': opportunity_id})
+
+    def test_an_opportunity_of_the_tickets_company_is_linked(self):
+        ticket = self.ticket()
+        branch_lead = self.lead(self.ticket_company, 'Branch deal')
+        authenticate_user(self, self.agent)
+        linked = self.put(ticket, branch_lead.id)
+        self.assertEqual(linked.status_code, 200, linked.text)
+        self.assertEqual(linked.json()['opportunity']['id'], branch_lead.id)
+        self.assertEqual(ticket.liwan_lead_id, branch_lead)
+
+    def test_the_link_reads_the_tickets_company(self):
+        ticket = self.ticket()
+        branch_lead = self.lead(self.ticket_company, 'Branch deal')
+        ticket.liwan_lead_id = branch_lead
+        authenticate_user(self, self.agent)
+        answer = self.api('GET', URL.format(ticket.id))
+        self.assertEqual(answer.json(), {'opportunity': {
+            'id': branch_lead.id, 'contact_name': '', 'stage': {
+                'id': branch_lead.stage_id.id, 'name': branch_lead.stage_id.display_name,
+            },
+            'status': 'pending', 'active': True,
+        }, 'hidden': False})
+
+    def test_an_opportunity_of_another_company_is_refused(self):
+        ticket = self.ticket()
+        session_lead = self.lead(self.ticket_root, 'Session deal')
+        authenticate_user(self, self.agent)
+        refused = self.put(ticket, session_lead.id)
+        self.assertEqual(refused.status_code, 404, refused.text)
+        self.assertEqual(refused.json()['code'], 'not_found')
+        self.assertFalse(ticket.liwan_lead_id)
+
+    def test_a_link_to_another_companys_opportunity_is_refused(self):
+        ticket = self.ticket()
+        session_lead = self.lead(self.ticket_root, 'Session deal')
+        with self.assertRaises(UserError):
+            ticket.write({'liwan_lead_id': session_lead.id})
         self.assertFalse(ticket.liwan_lead_id)

@@ -1,8 +1,17 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The follow-up tasks of one ticket, and the personal-task rule that keeps them private."""
-from odoo.tests import tagged
+from odoo import Command
+from odoo.exceptions import UserError
+from odoo.tests import new_test_user, tagged
 
-from odoo.addons.liwan_helpdesk.tests.common import LiwanHelpdeskCase
+from odoo.addons.liwan_api.tests.common import LiwanApiCase
+from odoo.addons.liwan_helpdesk.tests.common import (
+    LiwanHelpdeskCase,
+    authenticate_user,
+    company_values,
+    seed_team,
+    set_feature,
+)
 
 
 # After install: liwan_tasks_pmo lets the link field through PMO's create whitelist and loads after this bridge.
@@ -68,3 +77,92 @@ class TicketTasksTest(LiwanHelpdeskCase):
         own = self.ticket_body(subject='Mine', description='Only mine.')
         # A requester reads their own ticket; a follow-up task is the agent's job.
         self.assertEqual(self.task(own['id']).status_code, 403)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TicketTasksCompanyTest(LiwanApiCase):
+    """The ticket's follow-up task is created and listed in the ticket's company, never in the session's.
+
+    The fixture is a fresh chart-less company and one branch of it, the shape the desk's own branch cases use:
+    creating a company schedules the load of its parent's chart template, so a branch of the tenant's charted root
+    fails the class setup. The agent is homed in that parent, which is the session's working company, and holds
+    the desk and personal-task roles in the branch alone, which is where the ticket lives.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        set_feature(cls)
+        cls.ticket_root = cls.env['res.company'].create(company_values(cls.env, 'Task root company'))
+        cls.ticket_company = cls.env['res.company'].create(
+            company_values(cls.env, 'Task branch company', parent_id=cls.ticket_root.id))
+        cls.team = seed_team(cls.env, cls.ticket_company, 'Task branch support')
+        cls.stage = cls.team._get_applicable_stages().sorted('sequence').filtered(
+            lambda stage: not stage.closed)[:1]
+        roles = ('liwan_helpdesk.role_helpdesk_agent', 'liwan_core.role_employee')
+        cls.agent = cls._granted('task_branch_agent', cls.ticket_root, [cls.ticket_root, cls.ticket_company], {
+            cls.ticket_root: roles, cls.ticket_company: roles,
+        })
+        cls.team.write({'user_ids': [(4, cls.agent.id)]})
+
+    @classmethod
+    def _granted(cls, login, home, companies, roles):
+        """A member of ``companies``, homed in ``home``, holding one assignment per company and role xmlid."""
+        user = new_test_user(
+            cls.env, login=login, password=f'{login}_pass_123', name=login, groups='liwan_core.group_employee',
+            company_id=home.id, company_ids=[Command.set([company.id for company in companies])],
+        )
+        for company, role_xmlids in roles.items():
+            for role_xmlid in role_xmlids:
+                cls.env['liwan.access.assignment'].create({
+                    'user_id': user.id, 'company_id': company.id, 'role_id': cls.env.ref(role_xmlid).id,
+                })
+        return user
+
+    def ticket(self):
+        """A ticket of the branch, as the engine holds it before any route touches it."""
+        return self.env['helpdesk.ticket'].with_company(self.ticket_company).create({
+            'name': 'Branch printer is down', 'description': '<p>It does not print.</p>',
+            'company_id': self.ticket_company.id, 'team_id': self.team.id, 'stage_id': self.stage.id,
+            'user_id': self.agent.id,
+        })
+
+    def task(self, ticket_id, **values):
+        payload = {'name': 'Call the vendor', 'date_deadline': '2026-12-01', **values}
+        return self.api('POST', f'/api/v1/helpdesk/tickets/{ticket_id}/tasks', json=payload)
+
+    def tasks_of(self, ticket_id):
+        response = self.api('GET', f'/api/v1/helpdesk/tickets/{ticket_id}/tasks')
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def test_a_follow_up_task_is_created_in_the_tickets_company(self):
+        ticket = self.ticket()
+        authenticate_user(self, self.agent)
+        created = self.task(ticket.id)
+        self.assertEqual(created.status_code, 200, created.text)
+        task = self.env['project.task'].browse(created.json()['id'])
+        self.assertEqual(task.company_id, self.ticket_company)
+        self.assertEqual(task.liwan_helpdesk_ticket_id, ticket)
+        self.assertEqual([row['id'] for row in self.tasks_of(ticket.id)['items']], [task.id])
+
+    def test_the_list_reads_the_tickets_company(self):
+        ticket = self.ticket()
+        task = self.env['project.task'].with_company(self.ticket_company).with_context(
+            mail_auto_subscribe_no_notify=True).create({
+            'name': 'Branch follow-up', 'company_id': self.ticket_company.id,
+            'liwan_helpdesk_ticket_id': ticket.id, 'user_ids': [(4, self.agent.id)],
+        })
+        authenticate_user(self, self.agent)
+        listing = self.tasks_of(ticket.id)
+        self.assertEqual(([row['id'] for row in listing['items']], listing['total']), ([task.id], 1))
+
+    def test_a_link_to_another_companys_ticket_is_refused(self):
+        ticket = self.ticket()
+        task = self.env['project.task'].with_context(mail_auto_subscribe_no_notify=True).create({
+            'name': 'Working company follow-up', 'company_id': self.ticket_root.id,
+            'user_ids': [(4, self.agent.id)],
+        })
+        with self.assertRaises(UserError):
+            task.write({'liwan_helpdesk_ticket_id': ticket.id})
+        self.assertFalse(task.liwan_helpdesk_ticket_id)
