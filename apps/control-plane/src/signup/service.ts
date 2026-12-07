@@ -284,14 +284,17 @@ export class SignupService {
     if (given.length !== row.handoff_digest.length || !timingSafeEqual(given, row.handoff_digest)) refuse('not_found', 404)
     const w = (await this.pool.query(`SELECT w.customer_id,w.state,w.created_at,c.tenant_id,c.admin_login,s.applied_revision_id,
         EXISTS(SELECT 1 FROM orders o WHERE o.subscription_id=s.id AND o.fulfillment_state IN ('failed','needs_intervention')) AS failed,
-        EXISTS(SELECT 1 FROM shared_onboardings so JOIN shared_jobs j ON j.id=so.job_id WHERE so.control_tenant_id=c.tenant_id AND j.state='needs_intervention') AS stuck,
+        -- Parked: the shared job was quarantined, or the onboarding itself was (a readiness quarantine writes the onboarding
+        -- row and cannot rewrite the verified job's immutable receipt). Either one never completes by itself.
+        EXISTS(SELECT 1 FROM shared_onboardings so LEFT JOIN shared_jobs j ON j.id=so.job_id
+          WHERE so.control_tenant_id=c.tenant_id AND (so.stage='needs_intervention' OR j.state='needs_intervention')) AS parked,
         EXISTS(SELECT 1 FROM shared_onboardings so LEFT JOIN shared_jobs j ON j.id=so.job_id
           WHERE so.control_tenant_id=c.tenant_id AND (so.stage IN ('activating','active') OR j.state='verified')) AS database_verified,
         EXISTS(SELECT 1 FROM orders o WHERE o.subscription_id=s.id AND o.fulfillment_state IN ('applying','applied')) AS applying
       FROM workspace_slugs w JOIN customers c ON c.id=w.customer_id LEFT JOIN subscriptions s ON s.customer_id=c.id
       WHERE w.slug=$1`, [row.slug])).rows[0]
     if (!w) refuse('not_found', 404)
-    if (w.failed || w.stuck) return { state: 'failed' }
+    if (w.failed || w.parked) return { state: 'failed' }
     // Storage never gates readiness: only the applied first fulfillment on an active host does.
     if (w.state !== 'active' || !w.tenant_id || !w.applied_revision_id) {
       const stage = w.applied_revision_id ? 'access' : w.applying ? 'subscription' : w.database_verified ? 'company' : 'database'
