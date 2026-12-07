@@ -76,6 +76,7 @@ const ATTENTION_LABELS: Record<Exclude<AttentionKind, 'bank_transfer_claimed' | 
   suspension_undelivered: 'التعليق لم يصل إلى مساحة العميل',
   resume_undelivered: 'استئناف الاشتراك لم يصل إلى مساحة العميل',
   stalled_activation: 'تفعيل الاشتراك متعثر',
+  onboarding_needs_intervention: 'تأهيل مساحة عميل موقوف يحتاج مراجعة',
   invitation_failed: 'تعذّر إرسال دعوة المدير',
   notice_failed: 'تعذّر إرسال إشعار للعميل',
   operation_failed: 'عملية تشغيل فاشلة',
