@@ -47,6 +47,18 @@ class TestTikTokShortcuts(LiwanInboxCase):
     def create(self, payload, channel=None):
         return self.api('POST', self.path(channel=channel), payload)
 
+    def push(self):
+        """The cron step that calls TikTok for the queued items."""
+        self.env['liwan.inbox.tiktok.shortcut']._liwan_run_pushes()
+
+    def pushed(self, payload, provider_id):
+        """An item created through the route and pushed by the cron, as the route's body."""
+        created = self.create(payload)
+        self.assertEqual(created.status_code, 201, created.text)
+        with patch.object(tiktok, 'create_auto_message', return_value=provider_id):
+            self.push()
+        return created.json()
+
     def shortcut(self, payload=None, **values):
         return self.env['liwan.inbox.tiktok.shortcut'].create({
             'channel_id': self.tiktok.id, **(payload or QUESTION), **values,
@@ -58,12 +70,16 @@ class TestTikTokShortcuts(LiwanInboxCase):
         with patch('odoo.fields.Datetime.now', return_value=later):
             self.env['liwan.inbox.event']._liwan_run_events()
 
-    def test_a_question_is_pushed_and_stored_as_reviewing(self):
+    def test_a_question_is_queued_then_pushed_and_stored_as_reviewing(self):
         with patch.object(tiktok, 'create_auto_message', return_value='am-1') as create:
             response = self.create(QUESTION)
-        self.assertEqual(response.status_code, 201, response.text)
-        body = response.json()
-        self.assertEqual((body['kind'], body['provider_id'], body['audit']), ('question', 'am-1', 'reviewing'))
+            self.assertEqual(response.status_code, 201, response.text)
+            body = response.json()
+            self.assertEqual((body['kind'], body['provider_id'], body['audit']), ('question', None, 'draft'))
+            self.assertEqual(create.call_count, 0, 'the request must not call TikTok')
+            self.push()
+        shortcut = self.env['liwan.inbox.tiktok.shortcut'].browse(body['id'])
+        self.assertEqual((shortcut.provider_id, shortcut.audit, shortcut.sync_error), ('am-1', 'reviewing', False))
         credentials, auto_type, content = create.call_args.args
         self.assertEqual((credentials.business_id, auto_type), (tt.BUSINESS_ID, 'SUGGESTED_QUESTION'))
         self.assertEqual(content, {'suggested_question': {'question': QUESTION['question'], 'answer': QUESTION['answer']}})
@@ -71,6 +87,7 @@ class TestTikTokShortcuts(LiwanInboxCase):
     def test_a_prompt_is_pushed_as_a_chat_prompt(self):
         with patch.object(tiktok, 'create_auto_message', return_value='am-2') as create:
             response = self.create(PROMPT)
+            self.push()
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()['kind'], 'prompt')
         self.assertEqual(create.call_args.args[1], 'CHAT_PROMPT')
@@ -79,15 +96,13 @@ class TestTikTokShortcuts(LiwanInboxCase):
         })
 
     def test_three_questions_and_six_prompts_are_the_limits(self):
-        with patch.object(tiktok, 'create_auto_message', side_effect=[f'am-q{number}' for number in range(3)]):
-            for _number in range(3):
-                self.assertEqual(self.create(QUESTION).status_code, 201)
+        for _number in range(3):
+            self.assertEqual(self.create(QUESTION).status_code, 201)
         refused = self.create(QUESTION)
         self.assertError(refused, 422, 'invalid')
         self.assertEqual(refused.json()['details']['reason'], REASON_LIMIT)
-        with patch.object(tiktok, 'create_auto_message', side_effect=[f'am-p{number}' for number in range(6)]):
-            for _number in range(6):
-                self.assertEqual(self.create(PROMPT).status_code, 201)
+        for _number in range(6):
+            self.assertEqual(self.create(PROMPT).status_code, 201)
         refused = self.create(PROMPT)
         self.assertError(refused, 422, 'invalid')
         self.assertEqual(refused.json()['details']['reason'], REASON_LIMIT)
@@ -104,8 +119,7 @@ class TestTikTokShortcuts(LiwanInboxCase):
             self.assertError(self.create(payload), 422, 'invalid')
 
     def test_a_reviewing_item_cannot_be_edited(self):
-        with patch.object(tiktok, 'create_auto_message', return_value='am-1'):
-            created = self.create(QUESTION).json()
+        created = self.pushed(QUESTION, 'am-1')
         shortcut = self.env['liwan.inbox.tiktok.shortcut'].browse(created['id'])
         self.assertEqual(shortcut.audit, 'reviewing')
         response = self.api('PATCH', self.path(f'/{shortcut.id}'), {'question': 'Still there?'})
@@ -114,18 +128,22 @@ class TestTikTokShortcuts(LiwanInboxCase):
         shortcut.write({'audit': 'approved'})
         with patch.object(tiktok, 'update_auto_message') as update:
             accepted = self.api('PATCH', self.path(f'/{shortcut.id}'), {'question': 'Still there?'})
-        self.assertEqual(accepted.status_code, 200, accepted.text)
-        self.assertEqual(accepted.json()['question'], 'Still there?')
+            self.assertEqual(accepted.status_code, 200, accepted.text)
+            self.assertEqual((accepted.json()['question'], accepted.json()['audit']), ('Still there?', 'draft'))
+            self.assertEqual(update.call_count, 0, 'the request must not call TikTok')
+            self.push()
+        self.assertEqual(shortcut.audit, 'reviewing')
         self.assertEqual(update.call_args.args[2:], ('am-1', {'suggested_question': {'question': 'Still there?', 'answer': QUESTION['answer']}}))
 
     def test_enabling_recreates_every_stored_item(self):
-        with patch.object(tiktok, 'create_auto_message', side_effect=['am-1', 'am-2']):
-            self.assertEqual(self.create(QUESTION).status_code, 201)
-            self.assertEqual(self.create({**QUESTION, 'question': 'Are you open?'}).status_code, 201)
+        self.pushed(QUESTION, 'am-1')
+        self.pushed({**QUESTION, 'question': 'Are you open?'}, 'am-2')
         with patch.object(tiktok, 'set_auto_message_status') as status, patch.object(
             tiktok, 'create_auto_message', side_effect=['am-3', 'am-4'],
         ) as create:
             response = self.api('POST', self.path('/enable'), {'kind': 'question', 'enabled': True})
+            self.assertEqual(create.call_count, 0, 'the request must not call TikTok for the items')
+            self.push()
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(status.call_args.args[1:], ('SUGGESTED_QUESTION', True))
         self.assertEqual(create.call_count, 2)
@@ -146,18 +164,17 @@ class TestTikTokShortcuts(LiwanInboxCase):
         self.assertFalse(self.tiktok.tiktok_questions_enabled, 'a refused switch must not be stored as enabled')
 
     def test_disabling_keeps_the_stored_items(self):
-        with patch.object(tiktok, 'create_auto_message', return_value='am-1'):
-            self.create(QUESTION)
+        self.pushed(QUESTION, 'am-1')
         with patch.object(tiktok, 'set_auto_message_status') as status, patch.object(tiktok, 'create_auto_message') as create:
             response = self.api('POST', self.path('/enable'), {'kind': 'question', 'enabled': False})
+            self.push()
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(status.call_args.args[1:], ('SUGGESTED_QUESTION', False))
         self.assertEqual(create.call_count, 0)
         self.assertEqual(self.env['liwan.inbox.tiktok.shortcut'].search([('channel_id', '=', self.tiktok.id)]).provider_id, 'am-1')
 
     def test_an_audit_event_updates_the_stored_status(self):
-        with patch.object(tiktok, 'create_auto_message', return_value='am-1'):
-            created = self.create(QUESTION).json()
+        created = self.pushed(QUESTION, 'am-1')
         shortcut = self.env['liwan.inbox.tiktok.shortcut'].browse(created['id'])
         self.tiktok.write({'tiktok_welcome_id': 'am-w', 'tiktok_questions_enabled': True})
         welcome = tt.auto_message_item('WELCOME_MESSAGE', 'am-w', 'APPROVED', {'content': 'Welcome'})
@@ -176,9 +193,24 @@ class TestTikTokShortcuts(LiwanInboxCase):
         self.tiktok.invalidate_recordset(['tiktok_questions_enabled'])
         self.assertFalse(self.tiktok.tiktok_questions_enabled)
 
-    def test_delete_removes_the_item_at_tiktok(self):
+    def test_a_refused_push_keeps_the_error_and_no_provider_item_until_the_item_is_saved_again(self):
+        created = self.create(QUESTION).json()
+        shortcut = self.env['liwan.inbox.tiktok.shortcut'].browse(created['id'])
+        refusal = errors.ProviderError('auto message refused', retryable=False, code=40001)
+        with patch.object(tiktok, 'create_auto_message', side_effect=refusal) as create:
+            self.push()
+            self.assertEqual((shortcut.provider_id, shortcut.audit), (False, 'draft'))
+            self.assertIn('auto message refused', shortcut.sync_error)
+            self.push()
+            self.assertEqual(create.call_count, 1, 'a refused item leaves the queue')
         with patch.object(tiktok, 'create_auto_message', return_value='am-1'):
-            created = self.create(QUESTION).json()
+            saved = self.api('PATCH', self.path(f'/{shortcut.id}'), {'answer': 'Yes, everywhere.'})
+            self.assertEqual((saved.status_code, saved.json()['sync_error']), (200, None), saved.text)
+            self.push()
+        self.assertEqual((shortcut.provider_id, shortcut.audit, shortcut.sync_error), ('am-1', 'reviewing', False))
+
+    def test_delete_removes_the_item_at_tiktok(self):
+        created = self.pushed(QUESTION, 'am-1')
         with patch.object(tiktok, 'delete_auto_message') as delete:
             self.assertEqual(self.api('DELETE', self.path(f'/{created["id"]}')).status_code, 204)
         self.assertEqual(delete.call_args.args[1:], ('SUGGESTED_QUESTION', 'am-1'))

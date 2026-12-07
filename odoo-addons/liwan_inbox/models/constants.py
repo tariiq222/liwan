@@ -48,6 +48,9 @@ TYPING_MAX_AGE = timedelta(seconds=25)
 OUTBOX_CRON = 'liwan_inbox.ir_cron_inbox_send_outbox'
 EVENT_CRON = 'liwan_inbox.ir_cron_inbox_process_events'
 TIKTOK_SYNC_CRON = 'liwan_inbox.ir_cron_inbox_tiktok_sync'
+TIKTOK_SHORTCUT_CRON = 'liwan_inbox.ir_cron_inbox_tiktok_shortcuts'
+# The suggested questions and chat prompts one cron run pushes to TikTok.
+TIKTOK_SHORTCUT_BATCH = 50
 
 # Automation guards: automated replies per conversation per hour, and how long an agent's reply keeps rule replies quiet.
 MAX_AUTOMATED_PER_HOUR = 5

@@ -10,6 +10,7 @@ import {
   type InboxTikTokShortcutEnable,
   type InboxTikTokShortcutPatch,
 } from '@liwan/contracts'
+import { shortcutPollDelay } from './inboxTikTokShortcuts'
 
 // The TikTok channel's own surface: the refusal reasons its routes answer with. Every
 // reason becomes one translated line in the inbox namespace, so a failed reply or settings save never shows the
@@ -55,10 +56,23 @@ const syncPath = (channelId: number) => `/api/v1/inbox/channels/${channelId}/tik
 /** One channel's suggested questions and chat prompts, with TikTok's audit status for each. */
 export function useInboxTikTokShortcuts(channelId: MaybeRefOrGetter<number | null>) {
   const { $api } = useApi()
+  // The cron queue pushes a saved item a few seconds later: poll while one is pending, for a bounded window that
+  // restarts whenever the list changes (a new save). TanStack stops the interval when the component unmounts.
+  let signature = ''
+  let since = Date.now()
   return useQuery({
     queryKey: computed(() => inboxTikTokKeys.shortcuts(toValue(channelId) ?? 0)),
     enabled: computed(() => !!toValue(channelId)),
     retry: false,
+    refetchInterval: (query) => {
+      const items = query.state.data?.items
+      const next = JSON.stringify(items ?? [])
+      if (next !== signature) {
+        signature = next
+        since = Date.now()
+      }
+      return shortcutPollDelay(items, since, Date.now())
+    },
     queryFn: () => $api(shortcutsPath(toValue(channelId) ?? 0), { schema: InboxTikTokShortcutListSchema }),
   })
 }
