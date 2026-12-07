@@ -40,7 +40,9 @@ ready=0
 for _ in $(seq 1 60); do if docker exec liwan-saas-control-local-control-db-1 pg_isready -U liwan_control -d liwan_control >/dev/null 2>&1; then ready=1; break; fi; sleep 1; done
 [[ "$ready" == 1 ]] || { printf 'Isolated DB failed readiness.\n' >&2; exit 7; }
 set -a; . "$HOME_DIR/runtime.env"; set +a
-"$NPM" -w apps/control-plane run migrate >/dev/null
+# The local runtime owns its database volume, so an empty one is this harness's own fresh state; the migration gate
+# refuses an empty database otherwise (a release never sets this).
+CONTROL_ALLOW_EMPTY_DATABASE=1 "$NPM" -w apps/control-plane run migrate >/dev/null
 # The lock descriptor remains held while all process owner records are published.
 # The shared control-plane worker (src/shared-worker-main.ts) owns the commercial
 # scheduler: trial expiry, renewals, dunning, refunds and the tenant status push to

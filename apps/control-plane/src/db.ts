@@ -52,17 +52,72 @@ export async function loadMigrations(directory: URL = MIGRATIONS_DIRECTORY): Pro
   return migrations
 }
 
-export async function migrate(pool: Pool): Promise<void> {
+/**
+ * An empty database is migrated only when this says `1`. `deploy/control-plane/ci-test.sh`, `test-local.sh` and
+ * `run-local.sh` create their database empty and set it; a release sets it only on a host's first deploy, whose control
+ * database is created by that release.
+ */
+export const ALLOW_EMPTY_DATABASE = 'CONTROL_ALLOW_EMPTY_DATABASE'
+
+export interface MigrateOptions {
+  /** Migrate a database that carries no applied migration. Default: the environment says it is a fresh test database. */
+  allowEmptyDatabase?: boolean
+}
+
+/** The schema version the database carried before this migration and the one it carries after it. */
+export interface MigrateResult {
+  before: number | null
+  after: number | null
+}
+
+/** Whether this database ever recorded a migration. Two statements, because a failed one would abort the transaction. */
+const MIGRATIONS_TABLE_PRESENT = "SELECT to_regclass('schema_migrations') IS NOT NULL AS present"
+const RECORDED_VERSION = 'SELECT max(version) AS version FROM schema_migrations'
+
+/** The highest applied version, or null when no migration was ever applied here (no table, or an empty one). */
+async function recordedVersion(client: PoolClient): Promise<number | null> {
+  if (!(await client.query<{ present: boolean }>(MIGRATIONS_TABLE_PRESENT)).rows[0]?.present) return null
+  const { rows } = await client.query<{ version: number | null }>(RECORDED_VERSION)
+  const version = rows[0]?.version
+  return version === null || version === undefined ? null : Number(version)
+}
+
+/**
+ * Refuse a database this build cannot place. An empty one is only the fresh test database its creator declared; a
+ * populated one must sit on a version this build wrote, because a version it does not know belongs to another build and
+ * one newer than its newest migration was written by a release that already ran forward.
+ */
+function requireMigratable(before: number | null, migrations: Map<number, string>, allowEmptyDatabase: boolean): void {
+  if (before === null) {
+    if (allowEmptyDatabase) return
+    throw new Error(`refusing to migrate an empty database: it holds no schema_migrations row. Set ${ALLOW_EMPTY_DATABASE}=1 only for a fresh test, CI or local database; a release never treats a served database as new`)
+  }
+  const newest = Math.max(...migrations.keys())
+  if (before > newest) throw new Error(`refusing to migrate schema version ${before}: it is newer than this build's newest migration (${newest})`)
+  if (!migrations.has(before)) throw new Error(`refusing to migrate schema version ${before}: this build has no such migration (known: 1..${newest}, without 40 and 41)`)
+}
+
+/**
+ * Applies every migration this build has and the database lacks, and returns the versions it moved between. Only the
+ * migration command reports them: the API, the workers and the admin CLI migrate silently, on stdout and stderr both.
+ */
+export async function migrate(pool: Pool, options: MigrateOptions = {}): Promise<MigrateResult> {
   const migrations = await loadMigrations()
-  await transaction(pool, async (client) => {
+  const allowEmptyDatabase = options.allowEmptyDatabase ?? process.env[ALLOW_EMPTY_DATABASE] === '1'
+  return transaction(pool, async (client) => {
     await client.query('SELECT pg_advisory_xact_lock(1397969233)')
+    const before = await recordedVersion(client)
+    requireMigratable(before, migrations, allowEmptyDatabase)
     await client.query('CREATE TABLE IF NOT EXISTS schema_migrations(version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())')
+    let after = before
     for (const [version, body] of migrations) {
       if (!(await client.query(`SELECT version FROM schema_migrations WHERE version=${version}`)).rowCount) {
         await client.query(body)
         await client.query(`INSERT INTO schema_migrations(version) VALUES(${version})`)
+        after = version
       }
     }
+    return { before, after }
   })
 }
 
