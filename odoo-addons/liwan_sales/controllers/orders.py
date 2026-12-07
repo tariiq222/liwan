@@ -29,11 +29,17 @@ from odoo.addons.liwan_sales.serializers.parsing import refuse_unknown
 MAX_SALESPEOPLE = 50
 
 
-def _visible_orders(extra=()):
-    """The orders the caller reads in the working company, narrowed by ``extra``."""
-    user = request.env.user
-    domain = request.env['liwan.sales.visibility']._liwan_domain(user)
-    return request.env['sale.order'], [*domain, *extra]
+def _visible_orders(extra=(), company=None):
+    """The orders the caller reads in ``company`` (default: the working one), narrowed by ``extra``.
+
+    A bridge that acts on a record of another company passes that company, so the answer is the visibility of the
+    company that owns the record, never the one the session happens to work in.
+    """
+    orders = request.env['sale.order']
+    visibility = request.env['liwan.sales.visibility']
+    if company:
+        orders, visibility = orders.with_company(company), visibility.with_company(company)
+    return orders, [*visibility._liwan_domain(request.env.user), *extra]
 
 
 def _service():

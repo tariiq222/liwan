@@ -32,16 +32,22 @@ def _visibility():
     return request.env['liwan.crm.visibility']
 
 
-def visible_domain():
+def visible_domain(company=None):
+    """The opportunities the caller reads in ``company`` (default: the working one)."""
+    if company:
+        return _visibility().with_company(company)._liwan_domain(request.env.user)
     return _visibility()._liwan_domain(request.env.user)
 
 
-def find_opportunity(lead_id):
-    """The opportunity, lost ones included, when the caller may read it.
+def find_opportunity(lead_id, company=None):
+    """The opportunity, lost ones included, when the caller may read it in ``company`` (default: the working one).
 
     404 for a hidden, foreign or missing one alike.
     """
-    lead = request.env['crm.lead'].with_context(active_test=False).search([('id', '=', lead_id), *visible_domain()], limit=1)
+    # The domain carries the company: pinning the environment again would be a second owner of the same fact.
+    lead = request.env['crm.lead'].with_context(active_test=False).search(
+        [('id', '=', lead_id), *visible_domain(company)], limit=1,
+    )
     if not lead:
         raise ApiError(404, 'not_found', 'Record does not exist')
     # Back to the normal archive filter: whatever the lead reads or searches next ignores archived records.

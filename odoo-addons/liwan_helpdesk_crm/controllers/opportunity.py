@@ -3,10 +3,14 @@
 
 Owner decision D1 (2026-11-20): the desk agent who sees an opportunity may link a ticket to it. Linking needs the
 desk's write capability on a visible ticket, CRM's read capability and CRM's visibility of the opportunity (404 for
-a hidden, missing or another company's one, since both lookups are pinned to the working company; 422 for an archived
-one, which a lost opportunity is); nothing is checked on the opportunity's write side because the link is a ticket
-column and the opportunity does not change. Unlinking needs only the ticket's write right and clears whatever was
-linked, visible or not. An opportunity the caller may not read is never named: ``GET`` answers ``hidden: true``.
+a hidden, missing or another company's one; 422 for an archived one, which a lost opportunity is); nothing is checked
+on the opportunity's write side because the link is a ticket column and the opportunity does not change. The
+opportunity lookup and the desk capability check are pinned to the ticket's own company, never the company the
+session works in, so a branch ticket links an opportunity of the branch; the ticket lookup itself is the desk's
+visibility over the companies the request is pinned to, which include the ticket's. The link field's
+``check_company`` refuses a link that crosses companies at all.
+Unlinking needs only the ticket's write right and clears whatever was linked, visible or not. An opportunity the
+caller may not read is never named: ``GET`` answers ``hidden: true``.
 """
 from odoo import http
 from odoo.http import request
@@ -34,8 +38,9 @@ def link_answer(ticket):
     that the caller may not read."""
     if not ticket.liwan_lead_id:
         return {'opportunity': None, 'hidden': False}
+    # The domain carries the ticket's company, as in ``find_opportunity``: one owner of the pin.
     lead = request.env['crm.lead'].with_context(active_test=False).search(
-        [('id', '=', ticket.liwan_lead_id.id), *visible_domain()], limit=1,
+        [('id', '=', ticket.liwan_lead_id.id), *visible_domain(ticket.company_id)], limit=1,
     )
     if not lead:
         return {'opportunity': None, 'hidden': True}
@@ -56,7 +61,7 @@ class HelpdeskOpportunityController(http.Controller):
     @requires_feature('helpdesk.enabled', 'crm.enabled')
     @requires_capability('helpdesk.tickets.write', 'crm.leads.read')
     def link_ticket_opportunity(self, ticket_id, **payload):
-        """Link the ticket to an opportunity of its company, replacing any earlier link."""
+        """Link the ticket to an opportunity of the ticket's company, replacing any earlier link."""
         unknown = sorted(set(payload) - LINK_FIELDS)
         if unknown:
             raise ApiError(422, 'invalid', 'field is not writable', field=unknown[0])
@@ -64,7 +69,7 @@ class HelpdeskOpportunityController(http.Controller):
             raise ApiError(422, 'invalid', 'opportunity_id is required', field='opportunity_id')
         opportunity_id = parse_positive_int(payload['opportunity_id'], 'opportunity_id')
         ticket = find(ticket_id, 'helpdesk.tickets.write')
-        lead = find_opportunity(opportunity_id)
+        lead = find_opportunity(opportunity_id, company=ticket.company_id)
         if not lead.active:
             raise ApiError(422, 'invalid', 'an archived opportunity takes no ticket', field='opportunity_id')
         ticket.write({'liwan_lead_id': lead.id})

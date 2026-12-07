@@ -142062,7 +142062,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "Link the ticket to an opportunity of its company, replacing any earlier link.",
+        "summary": "Link the ticket to an opportunity of the ticket's company, replacing any earlier link.",
         "tags": [
           "liwan_helpdesk_crm"
         ],

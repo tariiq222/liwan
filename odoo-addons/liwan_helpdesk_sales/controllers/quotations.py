@@ -3,7 +3,9 @@
 
 The ticket is found through the desk's own visibility and the quotation is created through the sales service, so
 its pricing, discount limits and visibility apply unchanged. The customer of the quotation comes from the ticket's
-own customer; an agent who may not quote asks a seller instead of writing the order here.
+own customer; an agent who may not quote asks a seller instead of writing the order here. The quotation belongs to
+the ticket's company, never to the company the session works in: both routes resolve the orders in the company that
+owns the ticket, and the link field refuses a ticket of another company outright.
 """
 from odoo import http
 from odoo.http import request
@@ -41,7 +43,7 @@ class TicketQuotationsController(http.Controller):
         # so a seller reads the quotations of a ticket inside it and gets the same 404 outside it.
         ticket = find_visible(ticket_id)
         limit, offset = parse_page(request.httprequest.args)
-        orders, domain = _visible_orders([('helpdesk_ticket_id', '=', ticket.id)])
+        orders, domain = _visible_orders([('helpdesk_ticket_id', '=', ticket.id)], company=ticket.company_id)
         rows = orders.search(domain, limit=limit, offset=offset, order='id desc')
         return {
             'items': [quotation_ref(order) for order in rows],
@@ -62,6 +64,6 @@ class TicketQuotationsController(http.Controller):
         if ticket.stage_id.closed:
             raise ApiError(422, 'invalid', 'a closed ticket takes no new quotation', field='ticket_id')
         values = parse_order_body({**payload, 'customer_id': ticket.partner_id.id}, True)
-        order = request.env['liwan.sales.service']._liwan_create(values)
+        order = request.env['liwan.sales.service'].with_company(ticket.company_id)._liwan_create(values)
         order.write({'helpdesk_ticket_id': ticket.id})
         return _detail(order)
