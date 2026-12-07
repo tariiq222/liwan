@@ -22,7 +22,7 @@ from odoo.addons.liwan_finance.serializers.bank import (
     dump_bank_line,
     dump_bank_statement_detail,
     dump_bank_statements,
-    dump_reconcile_proposal,
+    dump_reconcile_proposals,
     parse_reconcile,
     parse_statement_create,
     parse_statement_patch,
@@ -226,7 +226,7 @@ class FinanceBankController(http.Controller):
         if line.partner_id:
             domain.append(('partner_id', 'in', (line.partner_id | line.partner_id.commercial_partner_id).ids))
         candidates = request.env['account.move.line'].search(domain, order='date desc, id desc', limit=MAX_PROPOSAL_CANDIDATES)
-        proposals = [dump_reconcile_proposal(item, line) for item in candidates]
+        proposals = dump_reconcile_proposals(candidates, line)
         proposals.sort(key=lambda proposal: not proposal['exact'])
         limit, offset = parse_page(request.httprequest.args)
         return {'items': proposals[offset:offset + limit], 'total': len(proposals)}

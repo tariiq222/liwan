@@ -49,8 +49,8 @@ class LiwanHrPayrollEosAccrual(models.Model):
         paid = defaultdict(Decimal)
         for line in lines:
             employee = line.slip_id.employee_id
-            accrued_month = accruals[employee].month if employee in accruals else None
-            if line.slip_id.payslip_run_id.date_start > (accrued_month or date.min):
+            accrued = accruals[employee].month if employee in accruals else date.min
+            if line.slip_id.payslip_run_id.date_start > accrued:
                 paid[employee] += Decimal(str(line.total))
         return paid
 
@@ -60,18 +60,16 @@ class LiwanHrPayrollEosAccrual(models.Model):
         ``delta = target - (last accrual - paid)``: what was paid out of the provision since the last accrual is
         not owed any more, so it does not have to be provisioned again, whichever month it was paid in.
         """
-        month_start = run.date_start
-        compensations = self.env['liwan.hr.compensation'].search([('company_id', '=', run.company_id.id)])
+        wages = {wage.employee_id: wage for wage in self.env['liwan.hr.compensation'].search([('company_id', '=', run.company_id.id)])}
         accruals = {accrual.employee_id: accrual for accrual in self.search([('company_id', '=', run.company_id.id)])}
         slips = {slip.employee_id: slip for slip in run.slip_ids}
-        wages = {compensation.employee_id: compensation for compensation in compensations}
         paid = self._liwan_paid_since_accrual(run, accruals)
         rows = []
         for employee in sorted(
             wages.keys() | accruals.keys() | paid.keys(), key=lambda employee: (employee.name or '', employee.id),
         ):
             compensation = wages.get(employee)
-            target = self._liwan_target(employee, compensation, month_start, run.date_end) if compensation else money(0)
+            target = self._liwan_target(employee, compensation, run.date_start, run.date_end) if compensation else money(0)
             last = Decimal(str(accruals[employee].amount)) if employee in accruals else Decimal(0)
             delta = money(target - (last - paid[employee]))
             if delta or employee in accruals or target:

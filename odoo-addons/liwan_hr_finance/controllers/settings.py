@@ -34,26 +34,22 @@ FEATURES = ('hr.enabled', 'hr.payroll', 'finance.enabled')
 
 def _optional_record(model, record_id, field, domain):
     """The record ``record_id`` names among ``domain``, or the empty recordset when it is None."""
-    if record_id is None:
-        return request.env[model]
-    return company_records(model, [record_id], field, domain)
+    return request.env[model] if record_id is None else company_records(model, [record_id], field, domain)
 
 
 def _settings_values(parsed, company):
     """The ORM values of the parsed request, every record checked against the company."""
     values = {}
     if 'journal_id' in parsed:
-        journal = _optional_record(
+        values['journal_id'] = _optional_record(
             'account.journal', parsed['journal_id'], 'journal_id',
             [('company_id', '=', company.id), ('type', '=', 'general')],
-        )
-        values['journal_id'] = journal.id
+        ).id
     if 'default_analytic_account_id' in parsed:
-        analytic = _optional_record(
+        values['default_analytic_account_id'] = _optional_record(
             'account.analytic.account', parsed['default_analytic_account_id'], 'default_analytic_account_id',
             company_analytic_domain(),
-        )
-        values['default_analytic_account_id'] = analytic.id
+        ).id
     for key, account_id in parsed.get('accounts', {}).items():
         field = f'accounts.{key}'
         account = _optional_record('account.account', account_id, field, [('company_ids', 'in', [company.id])])
@@ -112,9 +108,7 @@ class HrPayrollFinanceSettingsController(http.Controller):
         if 'analytic_account_id' not in payload:
             raise ApiError(422, 'invalid', 'analytic_account_id is required', field='analytic_account_id')
         company = current_company()
-        department = request.env['hr.department'].search([
-            ('id', '=', department_id), ('company_id', '=', company.id),
-        ])
+        department = request.env['hr.department'].search([('id', '=', department_id), ('company_id', '=', company.id)])
         if not department:
             raise MissingError(request.env._('hr.department %(id)s does not exist', id=department_id))
         analytic = _optional_record(
