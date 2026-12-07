@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import date
+from unittest.mock import patch
 
+from odoo.exceptions import LockError
 from odoo.tests import tagged
 
 from .payroll_common import PayrollCase
@@ -354,6 +356,44 @@ class TestPayrollRuns(PayrollCase):
         res = self._post(self.approver, run['id'], 'approve')
         self.assertEqual((res.status_code, res.json()['code']), (422, 'run_stale'))
         self.assertEqual(res.json()['details'], {'employee_ids': [late.id]})
+
+    def test_an_input_saved_behind_the_computed_figures_makes_the_run_stale(self):
+        """An input that reached the slip after the compute is not in its stored lines: approval refuses it."""
+        run = self._created_run()
+        self.assertEqual(self._post(self.officer, run['id'], 'compute').status_code, 200)
+        slip = self.env['hr.payslip'].search([('payslip_run_id', '=', run['id'])], limit=1)
+        slip.input_line_ids.filtered(lambda line: line.code == 'WV_BONUS').amount = 900
+        res = self._post(self.approver, run['id'], 'approve')
+        self.assertEqual((res.status_code, res.json()['code']), (422, 'run_stale'), res.text)
+        self.assertEqual(res.json()['details'], {'employee_ids': [self.worker.id]})
+        self.assertEqual(self.env['hr.payslip.run'].browse(run['id']).liwan_state, 'computed')
+        self.assertEqual(self.env['hr.payslip'].browse(slip.id).state, 'verify')
+        self.assertEqual(self._post(self.officer, run['id'], 'compute').status_code, 200)
+        self.assertEqual(self._post(self.approver, run['id'], 'approve').status_code, 200)
+
+    def test_a_concurrent_approval_of_the_same_run_refuses_one_of_the_two(self):
+        """A run held by another request answers 409 ``conflict``; the approval that then finds it approved 403."""
+        run = self._created_run()
+        self.assertEqual(self._post(self.officer, run['id'], 'compute').status_code, 200)
+        Run = type(self.env['hr.payslip.run'])
+        original = Run.lock_for_update
+        held = []
+        locked_message = 'the run is locked by another request'
+
+        def lock_once(records, *args, **kwargs):
+            if not held:
+                held.append(records)
+                raise LockError(locked_message)
+            return original(records, *args, **kwargs)
+
+        with patch.object(Run, 'lock_for_update', lock_once):
+            res = self._post(self.approver, run['id'], 'approve')
+        self.assertEqual((res.status_code, res.json()['code']), (409, 'conflict'), res.text)
+        self.assertEqual(self.env['hr.payslip.run'].browse(run['id']).liwan_state, 'computed')
+        self.assertEqual(self._post(self.approver, run['id'], 'approve').status_code, 200)
+        res = self._post(self.approver, run['id'], 'approve')
+        self.assertEqual((res.status_code, res.json()['code']), (403, 'transition_forbidden'), res.text)
+        self.assertEqual(self.env['hr.payslip.run'].browse(run['id']).liwan_state, 'approved')
 
     def test_an_unchanged_computed_run_is_approved(self):
         run = self._created_run()
