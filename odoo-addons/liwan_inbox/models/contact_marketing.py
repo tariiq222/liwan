@@ -73,12 +73,16 @@ class LiwanInboxContactMarketing(models.Model):
 
     @api.model
     def _liwan_apply_preference(self, channel, item):
-        """A customer's stop or resume of marketing messages from inside WhatsApp (the `user_preferences` webhook)."""
+        """A customer's stop or resume of marketing messages from inside WhatsApp (the `user_preferences` webhook).
+
+        The channel's company owns the decision: an identity of another company's contact is skipped like an unknown
+        number, so a row written before this rule can never carry consent across companies.
+        """
         identity = self.env['liwan.inbox.contact.identity'].search([
             ('company_id', '=', channel.owner_company_id.id), ('channel_kind', '=', channel.kind), ('address', '=', item.wa_id),
         ], limit=1)
         contact = identity.contact_id
-        if not contact:
+        if not contact or contact.company_id != identity.company_id:
             return
         if item.value == 'stop':
             recipient = self.env['liwan.inbox.campaign.recipient']._liwan_latest_for_contact(contact)

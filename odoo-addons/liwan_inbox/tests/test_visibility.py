@@ -7,7 +7,13 @@ from odoo.tests import new_test_user, tagged
 
 from .common import PASSWORD, LiwanInboxCase
 from odoo.addons.liwan_api.serializers import csv_export
-from odoo.addons.liwan_inbox.models.access_service import ASSIGN, EXPORT, READ, REPLY
+from odoo.addons.liwan_inbox.models.access_service import (
+    ASSIGN,
+    CAMPAIGNS,
+    EXPORT,
+    READ,
+    REPLY,
+)
 
 BRANCH_PHONE_ID = '100000000002'
 
@@ -252,6 +258,11 @@ class TestBranchVisibility(LiwanInboxCase):
         cls.manager = cls._member('inbox_branch_manager', {cls.env.company: reader_exporter, cls.branch: reader_exporter})
         cls.branch_manager = cls._member('inbox_branch_supervisor', {cls.env.company: reader_exporter, cls.branch: branch_assigner})
         cls.branch_agent = cls._member('inbox_branch_agent', {cls.branch: branch_responder}, home=cls.branch)
+        parent_campaigns = cls._role('inbox_branch_parent_campaigns', READ, CAMPAIGNS)
+        parent_reader = cls._role('inbox_branch_parent_reader', READ)
+        cls.parent_campaigns = cls._member('inbox_branch_parent_campaigns_manager', {
+            cls.env.company: parent_campaigns, cls.branch: parent_reader,
+        })
         cls.settings.visibility_policy = 'all'
         cls.branch_settings = cls.env['liwan.inbox.settings'].create({
             'company_id': cls.branch.id, 'visibility_policy': 'assigned_only',
@@ -358,6 +369,25 @@ class TestBranchVisibility(LiwanInboxCase):
         self.assertEqual(exported.status_code, 200)
         self.assertNotIn(self.branch_mine.contact_id.name, exported.text)
         self.assertIn(self.parent_others.contact_id.name, exported.text)
+
+    def test_a_parent_campaign_grant_does_not_open_a_branch_contact_s_marketing(self):
+        """`inbox.campaigns.manage` in the parent company is decided in the contact's own company, not the session's.
+
+        The caller reads in both companies and manages campaigns in the tenant company only, so the branch contact is
+        readable and the route passes. Before the fix the capability was read in the session company, so the
+        conversation visibility test was skipped and the caller read the branch contact's consent and could change it.
+        After the fix the capability is decided in the contact's company (the branch, where the caller holds no
+        campaigns grant) and the caller falls back to the branch conversation visibility, which hides the contact:
+        404 `not_found` on read and on write, and the contact's consent is untouched.
+        """
+        self.login(self.parent_campaigns)
+        base = f'/api/v1/inbox/contacts/{self.branch_others.contact_id.id}/marketing'
+        self.assertError(self.get(base), 404, 'not_found')
+        self.assertError(self.api('PATCH', base, {'consent': {'state': 'opted_out'}}), 404, 'not_found')
+        self.assertEqual(self.reload(self.branch_others.contact_id).marketing_consent, 'unknown')
+        # The conversation-visibility fallback itself is unchanged: the branch agent assigned the conversation reads it.
+        self.login(self.branch_agent)
+        self.assertEqual(self.get(base).status_code, 200)
 
     def test_the_bus_audience_follows_the_same_per_company_policy(self):
         branch_audience = self.audience(self.branch_others)

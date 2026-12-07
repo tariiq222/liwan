@@ -41,9 +41,9 @@ IMPORT_FIELDS = {'name', 'data', 'tag_ids', 'consent', 'consent_note'}
 
 
 def visible_contact(contact_id):
-    """The contact: any contact of the company for a campaign manager, else one in a conversation the caller may see."""
+    """The contact: any contact of its own company for a campaign manager there, else one in a conversation the caller may see."""
     contact = get_record('liwan.inbox.contact', contact_id)
-    holds_campaigns = request.env['liwan.access.service']._liwan_has_capability(request.env.user, CAMPAIGNS, company=request.env.company)
+    holds_campaigns = request.env['liwan.access.service']._liwan_has_capability(request.env.user, CAMPAIGNS, company=contact.company_id)
     if not holds_campaigns and not request.env['liwan.inbox.conversation']._liwan_search_visible(
         [('contact_id', '=', contact.id)], limit=1,
     ):
