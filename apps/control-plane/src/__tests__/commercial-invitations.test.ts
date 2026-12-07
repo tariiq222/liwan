@@ -2,7 +2,7 @@ import { describe, expect, it, beforeAll, afterAll, beforeEach, vi } from 'vites
 import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { url, setup } from './commercial-helpers.js'
-import { acceptInvitation, issueHandoffInvitation, issueInvitation, sendInvitationOutbox, InvitationError, INVITATION_MAX_ATTEMPTS, HANDOFF_INVITATION_TTL_SECONDS } from '../commercial/invitations.js'
+import { acceptInvitation, issueHandoffInvitation, issueInvitation, onSubscriptionActivated, sendInvitationOutbox, InvitationError, INVITATION_MAX_ATTEMPTS, HANDOFF_INVITATION_TTL_SECONDS } from '../commercial/invitations.js'
 import { applyReceipt } from '../commercial/fulfillment.js'
 import { isAllowedInvitationOrigin } from '../commercial/invitation-tokens.js'
 import { invitationHttp, ACCEPT_PATH } from '../commercial/invitation-http.js'
@@ -409,6 +409,23 @@ d('admin invitations', () => {
       const s = await firstActivation()
       await applyReceipt(pool, { order_id: s.order, receipt: receipt(s, 7) })
       expect((await pool.query('SELECT first_admin_user_id FROM public_signup_trials WHERE customer_id=$1', [customer])).rows[0].first_admin_user_id).toBe(7)
+    })
+    // The first issue answers with an invitation the database holds, not with the fact that its worker ran.
+    it('answers with the row it wrote, and with that same row when it is called again', async () => {
+      await pool.query('UPDATE customers SET admin_login=$2 WHERE id=$1', [customer, 'admin@x.test'])
+      const s = await firstActivation()
+      await applyReceipt(pool, { order_id: s.order, receipt: receipt(s) })
+      const id = await onSubscriptionActivated(pool, s.sub)
+      const rows = (await pool.query('SELECT id, tenant_id, admin_login, delivery_status FROM admin_invitations')).rows
+      expect(rows).toEqual([{ id, tenant_id: tenant, admin_login: 'admin@x.test', delivery_status: 'queued' }])
+      expect(await onSubscriptionActivated(pool, s.sub)).toBe(id)
+      expect((await pool.query('SELECT count(*)::int AS n FROM admin_invitations')).rows[0].n).toBe(1)
+    })
+    it('refuses when the subscription cannot name its manager yet, writing no invitation', async () => {
+      const s = await firstActivation()
+      await applyReceipt(pool, { order_id: s.order, receipt: receipt(s) })
+      await expect(onSubscriptionActivated(pool, s.sub)).rejects.toMatchObject({ code: 'not_ready' })
+      expect((await pool.query('SELECT count(*)::int AS n FROM admin_invitations')).rows[0].n).toBe(0)
     })
   })
   const port = process.env.LIWAN_MAILPIT_SMTP_PORT, api = process.env.LIWAN_MAILPIT_API_PORT
