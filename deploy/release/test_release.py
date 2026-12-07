@@ -659,6 +659,10 @@ class ReleaseTest(unittest.TestCase):
     def commands(self, word):
         return [call for call in self.runner.calls if word in call]
 
+    def control_migrations(self):
+        """Only the production migration: the rehearsal runs the same service with a shell entrypoint override."""
+        return [call for call in self.runner.calls if call[-1] == 'control-migrate']
+
     def worker_mutations(self):
         return [call for call in self.runner.calls if call[0] == 'systemctl' and call[1] in ('start', 'stop')]
 
@@ -686,7 +690,8 @@ class ReleaseTest(unittest.TestCase):
         upgrade = next(call for call in self.runner.calls if '-u' in call)
         self.assertIn('/usr/local/bin/liwan-odoo', upgrade)
         self.assertEqual(upgrade[upgrade.index('-u') + 1], 'liwan_core,liwan_api')
-        self.assertTrue(self.commands('control-migrate'))
+        self.assertEqual(len(self.control_migrations()), 1)
+        self.assertNotIn('-e', self.control_migrations()[0])  # a served host never declares its database fresh
         self.assertEqual(len(self.commands('capture')), 2)
 
     def test_candidate_comes_from_github_and_the_document_from_ghcr(self):
@@ -1610,7 +1615,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.postgres.acls['tenant_one'],
                          {'': {('TEMPORARY', False)}, 'liwan_ai': {('CONNECT', False)},
                           'odoo': {('CREATE', False), ('TEMPORARY', False), ('CONNECT', False)}})
-        self.assertFalse(self.commands('control-migrate'))
+        self.assertEqual(self.control_migrations(), [])  # the rollback never migrated the restored control database
         self.assertEqual(self.alert_events(), ['deploy_failed'])
         self.assertFalse(self.pool.marker.exists())
 
@@ -1732,6 +1737,62 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.runner.envs[self.runner.calls.index(capture)]['PYTHONPATH'], str(release.ROOT))
         self.assertTrue([call for call in self.runner.calls if call[:2] == ['systemctl', 'start']])
         self.assertFalse(self.compose_stops())
+
+    def test_the_control_migration_is_rehearsed_on_the_captured_backup_before_maintenance(self):
+        self.assertEqual(self.main(), release.EXIT_OK)
+        (restore,) = [call for call in self.runner.calls if any('restore_control_plane.py' in word for word in call)]
+        self.assertEqual(restore[2], str(self.paths.releases / NEW / 'deploy/control-plane/restore_control_plane.py'))
+        self.assertEqual(restore[restore.index('--target-db') + 1], 'liwan_control_rehearsal')
+        self.assertEqual(restore[restore.index('--pg-host') + 1], '127.0.0.1')
+        self.assertEqual(restore[restore.index('--pg-port') + 1], '15432')
+        self.assertEqual(self.runner.envs[self.runner.calls.index(restore)]['PYTHONPATH'], str(self.paths.releases / NEW))
+        rehearsal = next(call for call in self.runner.calls if call[-1] == release.REHEARSAL_MIGRATE_SCRIPT)
+        self.assertEqual(rehearsal[-3:], ['control-migrate', '-c', release.REHEARSAL_MIGRATE_SCRIPT])
+        # The scratch database is derived from the served URL inside the container, so the served database is never migrated.
+        self.assertIn(f'CONTROL_DATABASE_URL%/*}}/{release.CONTROL_REHEARSAL_DB}', release.REHEARSAL_MIGRATE_SCRIPT)
+        candidate = str(self.state / f'runs/{NEW}/rehearsal.env')
+        self.assertIn(candidate, rehearsal)  # the candidate's image tag, not the served release.env
+        self.assertNotIn(str(self.state / 'release.env'), rehearsal)
+        first_stop = next(index for index, call in enumerate(self.runner.calls) if 'compose' in call and 'stop' in call)
+        self.assertLess(self.runner.calls.index(restore), first_stop)
+        self.assertLess(self.runner.calls.index(rehearsal), first_stop)
+        drops = [sql for sql in self.sql if 'DROP DATABASE IF EXISTS "liwan_control_rehearsal"' in sql]
+        self.assertEqual(len(drops), 2)  # before the restore, and again after the rehearsal
+        self.assertEqual(self.served(), NEW)
+        self.assertFalse(self.pool.marker.exists())  # the rehearsal ran before maintenance, not inside it
+
+    def test_the_control_schema_version_is_logged_before_and_after_both_migrations(self):
+        original = self.runner.answer
+
+        def report_the_versions(argv, stdin):
+            if argv[-1] == release.REHEARSAL_MIGRATE_SCRIPT:
+                return 0, '[control-plane] schema_migrations 82 -> 83\n'
+            if argv[-1] == 'control-migrate':
+                return 0, '[control-plane] schema_migrations 83 -> 84\n'
+            return original(argv, stdin)
+
+        self.runner.answer = report_the_versions
+        self.assertEqual(self.main(), release.EXIT_OK)
+        log = self.log_stream.getvalue()
+        self.assertIn('schema_migrations 82 -> 83', log)  # the rehearsal on the restored copy
+        self.assertIn('schema_migrations 83 -> 84', log)  # the served database, inside maintenance
+
+    def test_a_failed_control_migration_rehearsal_stops_the_release_before_maintenance(self):
+        original = self.runner.answer
+
+        def fail_the_rehearsal(argv, stdin):
+            # Only the rehearsal's own command fails: the production migration spells the service without the shell override.
+            if argv[-1] == release.REHEARSAL_MIGRATE_SCRIPT:
+                return 1, 'refusing to migrate schema version 85: it is newer than this build'
+            return original(argv, stdin)
+
+        self.runner.answer = fail_the_rehearsal
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back control_migration_rehearsal_failed')
+        self.assertEqual(self.served(), OLD)
+        self.assertFalse(self.compose_stops() or self.pool.marker.exists())
+        self.assertEqual(self.control_migrations(), [])  # production was never migrated
+        self.assertTrue(any('DROP DATABASE IF EXISTS "liwan_control_rehearsal"' in sql for sql in self.sql))
 
     def test_insufficient_disk_is_refused_before_anything_stops(self):
         self.tenant_names = ['tenant_one', 'tenant_two']
@@ -2062,7 +2123,7 @@ class ReleaseTest(unittest.TestCase):
         original = self.runner.answer
 
         def watch(argv, stdin):
-            if 'control-migrate' in argv:
+            if argv[-1] == 'control-migrate':  # the production migration, not the pre-maintenance rehearsal
                 seen.append(self.pool.marker.exists())
             return original(argv, stdin)
         self.runner.answer = watch
@@ -2295,7 +2356,7 @@ class ReleaseTest(unittest.TestCase):
         shared.write_text(shared.read_text() + 'AI_DATABASE_URL=postgresql://liwan_ai:pw@db:5432/liwan_ai\n')
         self.assertEqual(self.main(), release.EXIT_OK)
         calls = self.runner.calls
-        migrate = next(i for i, call in enumerate(calls) if 'control-migrate' in call)
+        migrate = calls.index(self.control_migrations()[0])
         initialize = next(i for i, call in enumerate(calls) if '--initialize-control' in call)
         sync_index = next(i for i, call in enumerate(calls) if 'catalog-sync' in call)
         up = next(i for i, call in enumerate(calls) if 'up' in call and '--wait' in call)
@@ -2337,7 +2398,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(), release.EXIT_FAILED)
         self.assertEqual(self.result(), 'rolled back catalog_sync_failed')
         self.assertEqual(self.served(), OLD)
-        self.assertTrue(self.commands('control-migrate'))
+        self.assertEqual(len(self.control_migrations()), 1)
         self.assertEqual(len(self.ai_initializations()), 1)
         self.assertEqual(len(self.catalog_syncs()), 1)
         self.assertFalse([event for event in self.runner.up_events if event[0] in ('starting', 'opening')])
@@ -2354,7 +2415,7 @@ class ReleaseTest(unittest.TestCase):
         (initialize,) = self.ai_initializations()
         self.assertEqual(initialize[initialize.index('run'):], [
             'run', '--rm', '--pull', 'never', '-T', 'ai', 'python', '-m', 'liwan_ai_service.store', '--initialize-control'])
-        migrate = next(i for i, call in enumerate(calls) if 'control-migrate' in call)
+        migrate = calls.index(self.control_migrations()[0])
         sync = next(i for i, call in enumerate(calls) if 'catalog-sync' in call)
         up = next(i for i, call in enumerate(calls) if 'up' in call and '--wait' in call)
         self.assertLess(migrate, calls.index(initialize))
@@ -2912,7 +2973,7 @@ class ReleaseTest(unittest.TestCase):
     def test_tooling_sql_and_the_dump_run_as_the_admin_role_and_the_grantee_is_the_runtime_role(self):
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assertEqual(self.psql_users(), {'postgres'})
-        dumps = [call for call in self.runner.calls if '--pg-user' in call and '--control-plane' not in call]
+        dumps = [call for call in self.commands('capture') if '--tenant' in call]  # the tenant dumps, not a control copy
         self.assertEqual({call[call.index('--pg-user') + 1] for call in dumps}, {'postgres'})
         self.assertEqual(len(dumps), len(self.tenant_names))
 
@@ -3040,6 +3101,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse(self.compose_stops() or self.commands('capture'))
         self.assertEqual(len(self.sql), 1)  # only the runtime role assertion, run before any application starts
         self.assertIn("RAISE EXCEPTION 'privileged_or_missing_role'", self.sql[0])
+        (migration,) = self.control_migrations()
+        self.assertEqual(migration[-3:], ['-e', 'CONTROL_ALLOW_EMPTY_DATABASE=1', 'control-migrate'])
 
     def test_first_deploy_failure_stops_halts_and_stays_in_maintenance(self):
         self.first_deploy()
@@ -3334,7 +3397,7 @@ class ReleaseTest(unittest.TestCase):
         original = self.runner.answer
 
         def watch(argv, stdin):
-            if 'control-migrate' in argv:
+            if argv[-1] == 'control-migrate':  # the production migration, not the pre-maintenance rehearsal
                 seen.append(self.pool.marker.exists())
             return original(argv, stdin)
         self.runner.answer = watch
