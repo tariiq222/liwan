@@ -44,10 +44,10 @@ def find_opportunity(lead_id, company=None):
 
     404 for a hidden, foreign or missing one alike.
     """
-    leads = request.env['crm.lead']
-    if company:
-        leads = leads.with_company(company)
-    lead = leads.with_context(active_test=False).search([('id', '=', lead_id), *visible_domain(company)], limit=1)
+    # The domain carries the company: pinning the environment again would be a second owner of the same fact.
+    lead = request.env['crm.lead'].with_context(active_test=False).search(
+        [('id', '=', lead_id), *visible_domain(company)], limit=1,
+    )
     if not lead:
         raise ApiError(404, 'not_found', 'Record does not exist')
     # Back to the normal archive filter: whatever the lead reads or searches next ignores archived records.

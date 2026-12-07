@@ -33,7 +33,7 @@ The ref is `liwan_crm.serializers.opportunity.dump_opportunity_ref`: `{id, conta
 | --- | --- |
 | Ticket lookup | `liwan_helpdesk.controllers.tickets.find` (with `helpdesk.tickets.write` for `PUT` and `DELETE`): a ticket outside the desk's visibility is 404 |
 | Opportunity lookup | `liwan_crm.controllers.opportunities.find_opportunity`: archived ones found, CRM's own visibility applied, so a hidden, foreign or missing one is 404; `PUT` then refuses an archived one with 422 |
-| Company | both lookups are pinned to the ticket's own company, never the company the session works in: an opportunity of any other company is 404, like a missing one |
+| Company | the opportunity lookup and the capability check are pinned to the ticket's own company, never the company the session works in, so an opportunity of any other company is 404 like a missing one; the ticket lookup is the desk's visibility over the request's pinned companies, the ticket's included |
 | Requester | a user with only `helpdesk.requests.read` gets 403 on all three |
 
 The link is written in the caller's environment under both applications' record rules; the bridge has no

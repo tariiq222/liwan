@@ -4,9 +4,11 @@
 Owner decision D1 (2026-11-20): the desk agent who sees an opportunity may link a ticket to it. Linking needs the
 desk's write capability on a visible ticket, CRM's read capability and CRM's visibility of the opportunity (404 for
 a hidden, missing or another company's one; 422 for an archived one, which a lost opportunity is); nothing is checked
-on the opportunity's write side because the link is a ticket column and the opportunity does not change. Both lookups
-are pinned to the ticket's own company, never the company the session works in, so a branch ticket links an
-opportunity of the branch, and the link field's ``check_company`` refuses a link that crosses companies at all.
+on the opportunity's write side because the link is a ticket column and the opportunity does not change. The
+opportunity lookup and the desk capability check are pinned to the ticket's own company, never the company the
+session works in, so a branch ticket links an opportunity of the branch; the ticket lookup itself is the desk's
+visibility over the companies the request is pinned to, which include the ticket's. The link field's
+``check_company`` refuses a link that crosses companies at all.
 Unlinking needs only the ticket's write right and clears whatever was linked, visible or not. An opportunity the
 caller may not read is never named: ``GET`` answers ``hidden: true``.
 """
@@ -36,7 +38,8 @@ def link_answer(ticket):
     that the caller may not read."""
     if not ticket.liwan_lead_id:
         return {'opportunity': None, 'hidden': False}
-    lead = request.env['crm.lead'].with_company(ticket.company_id).with_context(active_test=False).search(
+    # The domain carries the ticket's company, as in ``find_opportunity``: one owner of the pin.
+    lead = request.env['crm.lead'].with_context(active_test=False).search(
         [('id', '=', ticket.liwan_lead_id.id), *visible_domain(ticket.company_id)], limit=1,
     )
     if not lead:

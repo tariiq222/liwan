@@ -52,7 +52,7 @@ class HelpdeskTicketTasksController(http.Controller):
     def list_ticket_tasks(self, ticket_id, **_):
         ticket = find(ticket_id)
         limit, offset = parse_page(request.httprequest.args)
-        Task = request.env['project.task']
+        Task = request.env['project.task'].with_company(ticket.company_id)
         domain = [
             ('liwan_helpdesk_ticket_id', '=', ticket.id), ('liwan_personal', '=', True),
             ('company_id', '=', ticket.company_id.id),
