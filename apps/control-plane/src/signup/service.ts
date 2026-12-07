@@ -175,6 +175,11 @@ export class SignupService {
     return row ?? refuse('signup_expired', 409)
   }
 
+  /**
+   * A resend spends its budget and sends before it touches the stored code: an unsent message must never replace the
+   * code the visitor already holds. Only a message the transport accepted rotates the code, in one statement that
+   * replaces the digest and its lifetime and clears the attempts; a refused send answers 503 with the old code valid.
+   */
   async resend(id: string, channel: Channel, ip: string) {
     const code = codeValue()
     const now = this.now()
@@ -184,11 +189,12 @@ export class SignupService {
       if (row.completed) refuse('invalid_code', 422)
       const to = channel === 'sms' ? row.mobile : row.email
       await this.reserveDelivery(client, channel, to, ip, now)
-      await client.query(`UPDATE public_signups SET ${channel}_digest=$2,${channel}_expires_at=$3,${channel}_attempts=0 WHERE id=$1`,
-        [id, this.digest(id, channel, code), new Date(+now + CODE_TTL_MS)])
       return to
     })
     await this.deliver(channel, destination, code)
+    // The lifetime counts from acceptance, so the code the visitor just received is the one that stays valid.
+    await this.pool.query(`UPDATE public_signups SET ${channel}_digest=$2,${channel}_expires_at=$3,${channel}_attempts=0 WHERE id=$1`,
+      [id, this.digest(id, channel, code), new Date(+this.now() + CODE_TTL_MS)])
     return ok
   }
 

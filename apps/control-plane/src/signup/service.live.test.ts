@@ -82,7 +82,10 @@ describe.skipIf(!url)('public signup on scratch PostgreSQL', () => {
       await service.verify(signup_id, 'email', email)
       return signup_id
     }
-    return { input, ip, service, start, reachEmail, sms: () => sms, email: () => email,
+    // A second service on the same clock and signup, for a test that needs a channel to go up or down mid-wait.
+    const withSenders = (senders: { sms: (to: string, code: string) => Promise<void>; email: (to: string, code: string) => Promise<void> }) =>
+      new SignupService(pool, { planId, legal, humanCheck, paused, secret: 'a'.repeat(32), dailyLimit: 100, now: () => now, ...senders })
+    return { input, ip, service, start, reachEmail, withSenders, sms: () => sms, email: () => email,
       advance: (minutes: number) => { now = new Date(now.getTime() + minutes * 60_000) } }
   }
 
@@ -292,6 +295,45 @@ describe.skipIf(!url)('public signup on scratch PostgreSQL', () => {
     smsUp = true
     await service.resend(signup_id, 'sms', f.ip)
     await expect(service.verify(signup_id, 'sms', sms)).resolves.toEqual({ ok: true })
+  })
+
+  describe('a resend the transport never accepted', () => {
+    it('keeps the previous code valid and answers the failure', async () => {
+      const f = fixture()
+      const { signup_id } = await f.start()
+      const previous = f.email()
+      f.advance(2)
+      const down = f.withSenders({ sms: async () => {}, email: async () => { throw new Error('synthetic transport failure') } })
+      await expect(down.resend(signup_id, 'email', f.ip)).rejects.toMatchObject({ code: 'unavailable', status: 503 })
+      await expect(f.service.verify(signup_id, 'email', previous)).resolves.toEqual({ ok: true })
+    })
+
+    it('rotates the code after the message leaves, and kills the old one', async () => {
+      const f = fixture()
+      const { signup_id } = await f.start()
+      const previous = f.email()
+      f.advance(2)
+      let delivered = ''
+      const up = f.withSenders({ sms: async () => {}, email: async (_address, code) => { delivered = code } })
+      await expect(up.resend(signup_id, 'email', f.ip)).resolves.toEqual({ ok: true })
+      expect(delivered).not.toBe(previous)
+      await expect(f.service.verify(signup_id, 'email', previous)).rejects.toMatchObject({ code: 'invalid_code' })
+      await expect(f.service.verify(signup_id, 'email', delivered)).resolves.toEqual({ ok: true })
+    })
+
+    it('fails the old code after a successful rotation even when the resend is replayed', async () => {
+      const f = fixture()
+      const { signup_id } = await f.start()
+      const previous = f.email()
+      f.advance(2)
+      let delivered = ''
+      const up = f.withSenders({ sms: async () => {}, email: async (_address, code) => { delivered = code } })
+      await expect(up.resend(signup_id, 'email', f.ip)).resolves.toEqual({ ok: true })
+      // A replay inside the destination cooldown is refused and rotates nothing.
+      await expect(f.service.resend(signup_id, 'email', f.ip)).rejects.toMatchObject({ code: 'rate_limited', status: 429 })
+      await expect(f.service.verify(signup_id, 'email', previous)).rejects.toMatchObject({ code: 'invalid_code' })
+      await expect(f.service.verify(signup_id, 'email', delivered)).resolves.toEqual({ ok: true })
+    })
   })
 
   it('serializes concurrent issuance and expires codes', async () => {
