@@ -636,6 +636,30 @@ describe.skipIf(!url)('public signup on scratch PostgreSQL', () => {
       await pool.query('UPDATE subscriptions SET tenant_id=$2,applied_revision_id=target_revision_id,revision=revision+1 WHERE customer_id=$1', [customer_id, tenantId])
       expect(await stage()).toBe('access')
     })
+
+    it('reports a quarantined onboarding as failed instead of a progressing signup', async () => {
+      const f = fixture()
+      const id = await f.reachEmail()
+      const { handoff_secret } = await f.service.complete(id)
+      const { customer_id } = await customerOf(f.input.slug)
+      const tenantId = randomUUID(), slug = `t${tenantId.replaceAll('-', '').slice(0, 20)}`, database = `liwan_scratch_${tenantId.replaceAll('-', '')}`
+      await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled,status) VALUES($1,'T','saas','shared_managed',$2,true,'provisioning')", [tenantId, `inv-${tenantId}`])
+      await pool.query('UPDATE customers SET tenant_id=$2 WHERE id=$1', [customer_id, tenantId])
+      await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,true,1)', [tenantId, slug, `${slug}.invalid`, database])
+      await pool.query("INSERT INTO shared_onboardings(request_id,control_tenant_id,issuer,actor_uid,request_digest,admin_name,admin_login,host,tenant_slug,database_name) VALUES($1,$1,'issuer',1,$2,'A','a@b.test',$3,$4,$5)",
+        [tenantId, 'a'.repeat(64), `${slug}.h.test`, slug, database])
+      const jobId = randomUUID(), digest = 'b'.repeat(64)
+      await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state) VALUES($1,$2,'provision',$3,$4,'issuer',1,'Signup quarantine regression','verified')", [jobId, tenantId, '{}', digest])
+      await pool.query("UPDATE shared_onboardings SET job_id=$2,job_digest=$3,stage='activating' WHERE control_tenant_id=$1", [tenantId, jobId, digest])
+      await expect(f.service.status(id, handoff_secret)).resolves.toEqual({ state: 'preparing', stage: 'company' })
+      // A readiness quarantine parks the onboarding row; the verified job it points at keeps its immutable receipt.
+      await pool.query("UPDATE shared_onboardings SET stage='needs_intervention',error_code='readiness_recheck_failed' WHERE control_tenant_id=$1", [tenantId])
+      await pool.query("UPDATE tenants SET status='needs_intervention' WHERE id=$1", [tenantId])
+      await expect(f.service.status(id, handoff_secret)).resolves.toEqual({ state: 'failed' })
+      // Past the delay window it stays failed: the wait never becomes a countdown to a completion that cannot come.
+      f.advance(25)
+      await expect(f.service.status(id, handoff_secret)).resolves.toEqual({ state: 'failed' })
+    })
   })
 
   describe('dynamic public signup offers', () => {
