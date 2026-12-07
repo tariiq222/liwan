@@ -11,7 +11,7 @@
 #   check          decide what this run does and write it as `state=` to $GITHUB_OUTPUT: `published` (the document of
 #                  the commit already covers linux/arm64: nothing is rebuilt, so the digests a host may have pulled stay
 #                  valid and the caller only tells the environment again) or `build`. The ref must be a release tag
-#                  whose commit is in origin/main
+#                  whose commit is in origin/main, and the full ci run of that commit on main must be green
 #   build          build every image for linux/arm64 into the local daemon (nothing reaches the registry), then
 #                  smoke-check and scan them with deploy/ci/image.sh (the same images, tagged locally)
 #   push           only after build passed: push each image under <commit>-arm64 and check the tag holds exactly what
@@ -44,6 +44,22 @@ require_in_main() {
   git rev-parse --verify --quiet origin/main > /dev/null || fail "origin/main is not fetched: check out with the full history"
   git merge-base --is-ancestor "$GITHUB_SHA" origin/main || fail "$GITHUB_REF names $GITHUB_SHA, which is not in main"
 }
+# The tag publishes the images of one commit, and nothing is proved about that commit if its own full ci run on main
+# is not green: every one of the thirteen stage groups, every matrix job and ci-result. The newest completed push run
+# of $GITHUB_SHA is read from the GitHub API with the job token, then its jobs; a run that failed, was cancelled or
+# never completed refuses, and so does a stage job that was skipped, because a skipped job is not a green one. The
+# refusal names the run and the stage (deploy/ci/lib/ci_gate.py decides).
+require_full_ci() {
+  local runs run jobs answer
+  runs="$(api "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&status=completed&per_page=100")" \
+    || fail "cannot read the ci runs of $GITHUB_SHA from the GitHub API"
+  run="$(python3 -B deploy/ci/lib/ci_gate.py select --sha "$GITHUB_SHA" --runs <(printf '%s' "$runs"))" || fail "$run"
+  jobs="$(api "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100")" \
+    || fail "cannot read the jobs of ci run $run from the GitHub API"
+  answer="$(python3 -B deploy/ci/lib/ci_gate.py verify --sha "$GITHUB_SHA" --runs <(printf '%s' "$runs") \
+    --jobs <(printf '%s' "$jobs"))" || fail "$answer"
+  echo "publish: $answer"
+}
 manifest_digest() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | python3 -c 'import json, sys; print(json.load(sys.stdin)["digest"])'; }
 metadata_digest() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$1"; }
 # /release.json of a release document image, on stdout: a scratch image has no command, so it is created, not run, for $PLATFORM because the carrier image is built for that platform only and the runner is amd64. The
@@ -65,10 +81,15 @@ anchor_exists() {
   grep -qiE 'not found|manifest unknown' <<< "$output" || fail "cannot tell whether $1 exists: $output"
   return 1
 }
+# The GitHub API for this repository. The job token comes from the environment through a config file, so it never
+# reaches an argument or a log.
+api() {
+  curl -fsS --max-time 60 --config <(printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN") \
+    -H 'Accept: application/vnd.github+json' "$@"
+}
 # The visibility the GitHub packages API reports for one container package of the registry owner; empty on any failure.
 package_visibility() {
-  curl -fsS --max-time 30 --config <(printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN") \
-    -H 'Accept: application/vnd.github+json' "https://api.github.com/users/${1%%/*}/packages/container/$2" 2> /dev/null \
+  api "https://api.github.com/users/${1%%/*}/packages/container/$2" 2> /dev/null \
     | python3 -c 'import json, sys; print(json.load(sys.stdin).get("visibility", ""))' 2> /dev/null || true
 }
 # 0 if every reference of the platforms file $1 records $PLATFORM.
@@ -144,10 +165,11 @@ login() {
 }
 
 check() {
-  : "${GITHUB_SHA:?}" "${GITHUB_REF:?}"
+  : "${GITHUB_SHA:?}" "${GITHUB_REF:?}" "${GITHUB_REPOSITORY:?}"
   require_ref
   packages
   require_in_main
+  require_full_ci
   if document_covers; then
     echo "publish: $(registry)/liwan-release:$GITHUB_SHA already covers $PLATFORM: not rebuilding, staging is told again"
     set_output state published
