@@ -70,6 +70,12 @@ dedicated customer is an environment (one pool, one tenant) behind the same guar
 - `LIWAN_RELEASE_TAG_POLICY` is `highest` (the environment follows the highest release tag) or `explicit` (it applies only the tag
   `release.py run --tag` gives); an environment is any `/etc/liwan-release/<name>.env`, there is no fixed list of names.
 - Sizing is not typed: the renderer exports the container ceilings and PostgreSQL settings from `deploy/odoo_sizing.py`.
+- The plan counts Odoo's gevent (websocket) process: its memory at `limit_memory_hard` (`limit_memory_hard_gevent` stays unset) in the
+  Odoo container ceiling, and its own pool `db_maxconn_gevent` (one connection is the permanent `LISTEN imbus`) in the client and
+  PostgreSQL totals. The AI service's worst case (`AI_STATE_CONNECTIONS_PER_PROCESS`, mirrored from `apps/ai-service`) is added to
+  PostgreSQL `max_connections`; the scheduled `liwan_ai_service.cleanup` sweep builds its own pools and is not counted by default.
+- With `--profile pgbouncer` the mounted `pgbouncer.ini` (compose config `pgbouncer_ini`) serves tenant databases per transaction and the
+  `postgres` database per session, where Odoo's `LISTEN imbus` and `cron_trigger` live. The profile stays opt-in.
 - The Odoo config is rendered, not hand-written: `release.py` fills `deploy/stack/odoo.conf.template` from `DB_PASSWORD`,
   `LIWAN_ODOO_ADMIN_PASSWD` (the `$pbkdf2-sha512$...` hash of Odoo's master password, never the plain one) and the sizing plan into
   `<LIWAN_SHARED_ODOO_CONFIG>.next`, validates it with the candidate's `deploy/shared/validate_odoo_config.py`, and renames it into

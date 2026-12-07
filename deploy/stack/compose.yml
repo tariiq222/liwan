@@ -643,16 +643,15 @@ services:
       # The pinned image's postgres user (UID/GID 70) generates its config and userlist.
       - /etc/pgbouncer:uid=70,gid=70,mode=0700,noexec,nosuid,nodev
     environment:
-      DB_HOST: db
-      DB_PORT: "5432"
+      # The image writes the userlist from these two; the settings are in the `pgbouncer_ini` config below.
       DB_USER: odoo
       DB_PASSWORD: "${DB_PASSWORD}"
-      POOL_MODE: ${LIWAN_PGBOUNCER_POOL_MODE:?set by render.py from deploy/odoo_sizing.py}
-      MAX_CLIENT_CONN: "${LIWAN_PGBOUNCER_MAX_CLIENT_CONN:?}"
-      DEFAULT_POOL_SIZE: "${LIWAN_PGBOUNCER_DEFAULT_POOL_SIZE:?}"
-      MAX_DB_CONNECTIONS: "${LIWAN_PGBOUNCER_MAX_DB_CONNECTIONS:?}"
-      RESERVE_POOL_SIZE: "${LIWAN_PGBOUNCER_RESERVE_POOL_SIZE:?}"
       AUTH_TYPE: scram-sha-256
+    # A mounted pgbouncer.ini stops the image from generating one, which could only describe a single database.
+    configs:
+      - source: pgbouncer_ini
+        target: /etc/pgbouncer/pgbouncer.ini
+        mode: 0444
     expose: ["5432"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U odoo"]
@@ -829,6 +828,30 @@ networks:
       com.docker.network.bridge.name: liwan-dbhost
       com.docker.network.bridge.enable_ip_masquerade: "false"
   # @endif
+
+# pgbouncer's settings come from deploy/odoo_sizing.py. Tenant databases are pooled per transaction; the `postgres`
+# database serves Odoo's `LISTEN imbus` (bus, gevent process) and `cron_trigger` sessions, which a transaction pool cannot
+# keep (a LISTEN dies when its server connection is handed to another client), so it is pooled per session.
+configs:
+  pgbouncer_ini:
+    content: |
+      [databases]
+      ${LIWAN_PGBOUNCER_SESSION_DATABASE:?set by render.py from deploy/odoo_sizing.py} = host=db port=5432 auth_user=odoo pool_mode=${LIWAN_PGBOUNCER_SESSION_POOL_MODE:?} pool_size=${LIWAN_PGBOUNCER_SESSION_POOL_SIZE:?}
+      * = host=db port=5432 auth_user=odoo
+
+      [pgbouncer]
+      listen_addr = 0.0.0.0
+      listen_port = 5432
+      unix_socket_dir =
+      user = postgres
+      auth_file = /etc/pgbouncer/userlist.txt
+      auth_type = scram-sha-256
+      ignore_startup_parameters = extra_float_digits
+      pool_mode = ${LIWAN_PGBOUNCER_POOL_MODE:?set by render.py from deploy/odoo_sizing.py}
+      max_client_conn = ${LIWAN_PGBOUNCER_MAX_CLIENT_CONN:?}
+      default_pool_size = ${LIWAN_PGBOUNCER_DEFAULT_POOL_SIZE:?}
+      reserve_pool_size = ${LIWAN_PGBOUNCER_RESERVE_POOL_SIZE:?}
+      max_db_connections = ${LIWAN_PGBOUNCER_MAX_DB_CONNECTIONS:?}
 
 volumes:
   caddy_data: {}

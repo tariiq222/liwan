@@ -43,10 +43,34 @@ MEMORY_RESERVE_MIB = 1024
 BYTES_PER_MIB = 1024 * 1024
 LIMIT_MEMORY_SOFT_MIB = 640
 LIMIT_MEMORY_HARD_MIB = 800
-# One application server's Odoo-side ceiling: the plan's 9 workers + 2 cron threads
-# at 8 connections each, shared with the runtime gate in
-# deploy/shared/validate_odoo_config.py (MAX_ODOO_CLIENT_CONNECTIONS).
-MAX_ODOO_CLIENT_CONNECTIONS = 88
+# Odoo 19 prefork starts one gevent (longpolling/websocket) process besides the workers and the cron
+# threads (`odoo/service/server.py:944-948`). Named assumption: with `limit_memory_hard_gevent` unset its memory ceiling
+# falls back to `limit_memory_hard`, so the plan budgets it at the worker's hard limit.
+ODOO_GEVENT_PROCESSES = 1
+# That process takes its pool size from `db_maxconn_gevent` and falls back to `db_maxconn` when it is unset
+# (`odoo/sql_db.py:823`), so the plan sets it. One connection is held for good by `LISTEN imbus`
+# (`addons/bus/models/bus.py:240`); the rest serve the bus polls and websocket requests.
+GEVENT_LISTEN_CONNECTIONS = 1
+GEVENT_WORKING_CONNECTIONS = 7
+ODOO_DB_MAXCONN_GEVENT = GEVENT_LISTEN_CONNECTIONS + GEVENT_WORKING_CONNECTIONS
+# The AI service connects to PostgreSQL directly, not through pgbouncer. One process keeps at most 32 tenant pools of 5
+# connections open: `MAX_STATE_CONNECTIONS` in `apps/ai-service/src/liwan_ai_service/tenant_state.py`, mirrored here
+# because `deploy/` imports no app package; `test_odoo_sizing.py` reads that file and fails when the two differ.
+AI_STATE_CONNECTIONS_PER_PROCESS = 160
+# Processes that hold the tenant pools at once. The long-lived service counts. The scheduled retention cleanup
+# (`python -m liwan_ai_service.cleanup`) builds its own pools too, but counting it as well (2) at the plan's 10 MiB per
+# backend takes the default box from 9 workers and 40 tenants to 8 workers and 15 tenants, so it stays outside the
+# default until the owner decides how to bound it; the cleanup then borrows the connection headroom.
+AI_STATE_PROCESSES = 1
+# One application server's Odoo-side ceiling: the plan's 9 workers + 2 cron threads at 8 connections each, plus the
+# gevent process's pool, shared with the runtime gate in deploy/shared/validate_odoo_config.py
+# (MAX_ODOO_CLIENT_CONNECTIONS).
+MAX_ODOO_CLIENT_CONNECTIONS = 96
+# The database that serves `LISTEN imbus` and `cron_trigger` notifications: one long-lived session per Odoo process
+# that listens, which transaction pooling cannot keep.
+PGBOUNCER_SESSION_DATABASE = 'postgres'
+PGBOUNCER_SESSION_POOL_MODE = 'session'
+PGBOUNCER_TRANSACTION_POOL_MODE = 'transaction'
 # The smallest PostgreSQL plan worth running: one backend per cron and worker
 # process plus the reserve, so a probe never asks for a pool nobody can hold.
 MIN_PG_BACKENDS = 20
@@ -96,6 +120,10 @@ class Assumptions:
     # Odoo's default is 64, which no shared box can afford; the plan keeps a small
     # pool per process and lets pgbouncer absorb the concurrency.
     db_maxconn_per_process: int = 8
+    # The gevent process's own pool (`db_maxconn_gevent`): the `LISTEN imbus` connection plus the working ones.
+    db_maxconn_gevent: int = ODOO_DB_MAXCONN_GEVENT
+    # Processes that open the AI service's tenant pools at once; 0 for a box that does not run the `ai` profile.
+    ai_state_processes: int = AI_STATE_PROCESSES
     # PostgreSQL: a quarter of the box is the conventional shared_buffers size; when
     # it is not overridden the plan takes the fraction, so a smaller box is not
     # budgeted with a big box's buffers. `None` means "derive from the box".
@@ -122,6 +150,9 @@ class Sizing:
     workers: int
     max_cron_threads: int
     db_maxconn: int
+    db_maxconn_gevent: int
+    ai_state_connections: int
+    pgbouncer_session_connections: int
     limit_memory_soft_mib: int
     limit_memory_hard_mib: int
     pgbouncer_max_client_conn: int
@@ -158,8 +189,8 @@ class Sizing:
 
     @property
     def odoo_client_connections(self) -> int:
-        """Every Odoo process (worker or cron thread) opens its own pool."""
-        return (self.workers + self.max_cron_threads) * self.db_maxconn
+        """Every Odoo process opens its own pool: workers and cron threads at ``db_maxconn``, the gevent process at its own."""
+        return (self.workers + self.max_cron_threads) * self.db_maxconn + self.db_maxconn_gevent
 
     def odoo_fragment(self) -> str:
         """The ``[options]`` lines the production override passes to Odoo."""
@@ -167,6 +198,7 @@ class Sizing:
             ('workers', self.workers),
             ('max_cron_threads', self.max_cron_threads),
             ('db_maxconn', self.db_maxconn),
+            ('db_maxconn_gevent', self.db_maxconn_gevent),
             ('limit_memory_soft', self.limit_memory_soft),
             ('limit_memory_hard', self.limit_memory_hard),
         ))
@@ -188,7 +220,10 @@ class Sizing:
 
     def pgbouncer_settings(self) -> dict[str, object]:
         return {
-            'pool_mode': 'transaction',
+            'pool_mode': PGBOUNCER_TRANSACTION_POOL_MODE,
+            'session_database': PGBOUNCER_SESSION_DATABASE,
+            'session_pool_mode': PGBOUNCER_SESSION_POOL_MODE,
+            'session_pool_size': self.pgbouncer_session_connections,
             'max_client_conn': self.pgbouncer_max_client_conn,
             'default_pool_size': self.pgbouncer_pool_size,
             'max_db_connections': self.pgbouncer_max_db_connections,
@@ -204,6 +239,8 @@ class Sizing:
                 'worker_rss_hard_mib': self.assumptions.worker_rss_hard_mib,
                 'max_cron_threads': self.assumptions.max_cron_threads,
                 'db_maxconn_per_process': self.assumptions.db_maxconn_per_process,
+                'db_maxconn_gevent': self.assumptions.db_maxconn_gevent,
+                'ai_state_processes': self.assumptions.ai_state_processes,
                 'postgres_shared_buffers_mib': self.assumptions.postgres_shared_buffers_mib,
                 'postgres_per_connection_mib': self.assumptions.postgres_per_connection_mib,
                 'web_rss_mib': self.assumptions.web_rss_mib,
@@ -214,12 +251,14 @@ class Sizing:
                 'workers': self.workers,
                 'max_cron_threads': self.max_cron_threads,
                 'db_maxconn': self.db_maxconn,
+                'db_maxconn_gevent': self.db_maxconn_gevent,
                 'limit_memory_soft': self.limit_memory_soft,
                 'limit_memory_hard': self.limit_memory_hard,
                 'limit_memory_soft_mib': self.limit_memory_soft_mib,
                 'limit_memory_hard_mib': self.limit_memory_hard_mib,
                 'client_connections': self.odoo_client_connections,
             },
+            'ai_state_connections': self.ai_state_connections,
             'pgbouncer': self.pgbouncer_settings(),
             'postgres': self.postgres_settings(),
             'memory': {'plan': list(self.memory_plan), 'total_mib': self.memory_total_mib,
@@ -244,6 +283,9 @@ def _validate_inputs(box: Box, assumptions: Assumptions) -> None:
     _require(assumptions.worker_rss_soft_mib < assumptions.worker_rss_hard_mib,
              'the soft worker limit is below the hard one')
     _require(assumptions.db_maxconn_per_process > 0, 'each process opens at least one connection')
+    _require(assumptions.db_maxconn_gevent > GEVENT_LISTEN_CONNECTIONS,
+             'the gevent process holds `LISTEN imbus` and needs at least one more connection')
+    _require(assumptions.ai_state_processes >= 0, 'AI service processes cannot be negative')
     _require(assumptions.postgres_per_connection_mib > 0, 'a backend has a positive footprint')
     _require(assumptions.postgres_backends_per_tenant > 0, 'an active tenant needs a backend')
     _require(0 < assumptions.postgres_shared_buffers_fraction < 1,
@@ -270,7 +312,12 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
         shared_buffers_mib = int(memory_total_mib * assumptions.postgres_shared_buffers_fraction)
     caps: list[str] = []
     per_connection = assumptions.postgres_per_connection_mib
-    extra_sessions = POSTGRES_RESERVED_CONNECTIONS + POSTGRES_HEADROOM_CONNECTIONS
+    # Sessions PostgreSQL serves besides pgbouncer's tenant pools: the AI service's own pools (direct, not pooled) and
+    # the session-mode `postgres` database (the gevent `LISTEN` plus one per cron thread), on top of the reserve.
+    ai_state_connections = assumptions.ai_state_processes * AI_STATE_CONNECTIONS_PER_PROCESS
+    session_connections = GEVENT_LISTEN_CONNECTIONS + assumptions.max_cron_threads
+    extra_sessions = (POSTGRES_RESERVED_CONNECTIONS + POSTGRES_HEADROOM_CONNECTIONS
+                      + ai_state_connections + session_connections)
 
     # The services that must exist on the box whatever its size.
     services_mib = (
@@ -279,6 +326,7 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
         + assumptions.web_rss_mib
         + assumptions.sidecar_rss_mib
         + assumptions.max_cron_threads * assumptions.worker_rss_hard_mib
+        + ODOO_GEVENT_PROCESSES * assumptions.worker_rss_hard_mib
     )
     usable_mib = memory_total_mib - MEMORY_RESERVE_MIB
     _require(services_mib < usable_mib, 'the box cannot hold its own services')
@@ -297,7 +345,7 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
         caps.append('workers_memory_cap')
 
     process_count = workers + assumptions.max_cron_threads
-    client_connections = process_count * assumptions.db_maxconn_per_process
+    client_connections = process_count * assumptions.db_maxconn_per_process + assumptions.db_maxconn_gevent
     # Every one of those connections is an Odoo-side socket; past the gate's ceiling
     # the box is not one application server any more, so the plan is refused rather
     # than rendered with numbers a second server should own.
@@ -348,6 +396,8 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
          'mib': workers * assumptions.worker_rss_hard_mib},
         {'item': f'Odoo {assumptions.max_cron_threads} cron threads at their hard limit',
          'mib': assumptions.max_cron_threads * assumptions.worker_rss_hard_mib},
+        {'item': f'Odoo {ODOO_GEVENT_PROCESSES} gevent (websocket) process at its hard limit',
+         'mib': ODOO_GEVENT_PROCESSES * assumptions.worker_rss_hard_mib},
         {'item': 'Nuxt server', 'mib': assumptions.web_rss_mib},
         {'item': 'guard, edge and AI idle', 'mib': assumptions.sidecar_rss_mib},
     )
@@ -359,10 +409,10 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
          'holds': client_connections <= pgbouncer_max_client_conn,
          'detail': f'{client_connections} client connections <= {pgbouncer_max_client_conn}'},
         {'name': 'pgbouncer_fits_postgres',
-         'holds': pgbouncer_max_db_connections + POSTGRES_RESERVED_CONNECTIONS
-                  + POSTGRES_HEADROOM_CONNECTIONS == postgres_max_connections,
-         'detail': f'{pgbouncer_max_db_connections} + {POSTGRES_RESERVED_CONNECTIONS} reserved '
-                   f'+ {POSTGRES_HEADROOM_CONNECTIONS} headroom = {postgres_max_connections}'},
+         'holds': pgbouncer_max_db_connections + extra_sessions == postgres_max_connections,
+         'detail': f'{pgbouncer_max_db_connections} + {session_connections} session + {ai_state_connections} AI '
+                   f'+ {POSTGRES_RESERVED_CONNECTIONS} reserved + {POSTGRES_HEADROOM_CONNECTIONS} headroom '
+                   f'= {postgres_max_connections}'},
         {'name': 'memory_fits_box',
          'holds': planned_mib <= memory_total_mib - MEMORY_RESERVE_MIB,
          'detail': f'{planned_mib} MiB planned of {memory_total_mib} MiB, '
@@ -380,6 +430,9 @@ def compute(box: Box, assumptions: Assumptions) -> Sizing:
         workers=workers,
         max_cron_threads=assumptions.max_cron_threads,
         db_maxconn=assumptions.db_maxconn_per_process,
+        db_maxconn_gevent=assumptions.db_maxconn_gevent,
+        ai_state_connections=ai_state_connections,
+        pgbouncer_session_connections=session_connections,
         limit_memory_soft_mib=assumptions.worker_rss_soft_mib,
         limit_memory_hard_mib=assumptions.worker_rss_hard_mib,
         pgbouncer_max_client_conn=pgbouncer_max_client_conn,
@@ -415,10 +468,10 @@ def _mib_as_postgres_size(mib: int) -> str:
 def compose_variables(sizing: Sizing) -> dict[str, str]:
     """The values the one stack template interpolates for sizing: container ceilings and the database settings.
 
-    The container ceilings are the plan's memory rounded up to whole GiB: Odoo's workers and cron threads at their hard
-    limit, PostgreSQL's shared buffers plus every backend.
+    The container ceilings are the plan's memory rounded up to whole GiB: Odoo's workers, cron threads and gevent process at
+    their hard limit, PostgreSQL's shared buffers plus every backend.
     """
-    odoo_mib = (sizing.workers + sizing.max_cron_threads) * sizing.limit_memory_hard_mib
+    odoo_mib = (sizing.workers + sizing.max_cron_threads + ODOO_GEVENT_PROCESSES) * sizing.limit_memory_hard_mib
     postgres_mib = next(item['mib'] for item in sizing.memory_plan if item['item'] == 'PostgreSQL shared buffers') \
         + sizing.postgres_max_connections * sizing.assumptions.postgres_per_connection_mib
     postgres = sizing.postgres_settings()
@@ -433,6 +486,9 @@ def compose_variables(sizing: Sizing) -> dict[str, str]:
         'LIWAN_PG_WORK_MEM': str(postgres['work_mem']),
         'LIWAN_PG_MAINTENANCE_WORK_MEM': str(postgres['maintenance_work_mem']),
         'LIWAN_PGBOUNCER_POOL_MODE': str(pgbouncer['pool_mode']),
+        'LIWAN_PGBOUNCER_SESSION_DATABASE': str(pgbouncer['session_database']),
+        'LIWAN_PGBOUNCER_SESSION_POOL_MODE': str(pgbouncer['session_pool_mode']),
+        'LIWAN_PGBOUNCER_SESSION_POOL_SIZE': str(pgbouncer['session_pool_size']),
         'LIWAN_PGBOUNCER_MAX_CLIENT_CONN': str(pgbouncer['max_client_conn']),
         'LIWAN_PGBOUNCER_DEFAULT_POOL_SIZE': str(pgbouncer['default_pool_size']),
         'LIWAN_PGBOUNCER_MAX_DB_CONNECTIONS': str(pgbouncer['max_db_connections']),

@@ -44,6 +44,7 @@ python3 -B deploy/odoo_sizing.py --render json
 workers = 9
 max_cron_threads = 2
 db_maxconn = 8
+db_maxconn_gevent = 8
 limit_memory_soft = 671088640
 limit_memory_hard = 838860800
 ```
@@ -53,15 +54,18 @@ limit_memory_hard = 838860800
 | `workers` | 9 | صيغة Odoo الموثّقة: `2 × OCPU + 1`، ولا يتجاوزها سقف الذاكرة |
 | `max_cron_threads` | 2 | خيطا cron يفصلان المهام المجدولة عن طلبات المستخدمين |
 | `db_maxconn` | 8 | اتصالات لكل عملية Odoo؛ الافتراضي في Odoo 64 يُفرط في حجز الاتصالات |
+| `db_maxconn_gevent` | 8 | حوض عملية gevent (websocket): اتصال `LISTEN imbus` دائم + 7 للعمل. Odoo يعود إلى `db_maxconn` إن لم يُضبط |
 | `limit_memory_soft` | 640 MiB | عامل يتجاوزه يُعاد تدويره بأمان |
 | `limit_memory_hard` | 800 MiB | سقف العملية قبل أن تصبح خطرًا على الخادم |
-| اتصالات عملاء Odoo | 88 | `(9 + 2) × 8` |
-| `pgbouncer max_client_conn` | `130` | `88 × 1.25 + 20` مرفوعًا إلى مضاعف 10 |
-| `pgbouncer max_db_connections` | `170` | `40 عميلًا × 2 + 88` |
-| `pgbouncer default_pool_size` | `4` | `170 ÷ 40` لكل قاعدة |
-| `pgbouncer reserve_pool_size` | `2` | `4 ÷ 4` بحد أدنى 2 |
-| `pgbouncer pool_mode` | `transaction` | الوضع الذي يسمح بعملاء أكثر من backends |
-| PostgreSQL `max_connections` | `318` | `170 + 20 محجوزة + 128 هامش` |
+| اتصالات عملاء Odoo | 96 | `(9 + 2) × 8 + 8` |
+| `pgbouncer max_client_conn` | `140` | `96 × 1.25 + 20` مرفوعًا إلى مضاعف 10 |
+| `pgbouncer max_db_connections` | `110` | سقف الذاكرة المتبقية بعد حجز اتصالات خدمة AI (المطلوب `40 × 2 + 96` ثم يُقصّ إلى 110) |
+| `pgbouncer default_pool_size` | `2` | `110 ÷ 40` لكل قاعدة |
+| `pgbouncer reserve_pool_size` | `2` | `2 ÷ 4` بحد أدنى 2 |
+| `pgbouncer pool_mode` | `transaction` | الوضع الذي يسمح بعملاء أكثر من backends، لقواعد العملاء |
+| `pgbouncer` قاعدة `postgres` | `session`، حوض 3 | `LISTEN imbus` و`cron_trigger` تحتاج جلسة دائمة: اتصال gevent + خيطا cron |
+| اتصالات خدمة AI | 160 | `32 حوضًا × 5` في عملية واحدة (`MAX_STATE_CONNECTIONS`)، مباشرة إلى PostgreSQL |
+| PostgreSQL `max_connections` | `421` | `110 + 3 جلسات + 160 AI + 20 محجوزة + 128 هامش` |
 | PostgreSQL `shared_buffers` | 6GB | ربع ذاكرة الخادم تقريبًا (العُرف المتّبع) |
 | فاصل الذاكرة المتبقي | 1024 MiB | احتياط إلزامي للخادم بعد كل البنود |
 
@@ -74,15 +78,16 @@ limit_memory_hard = 838860800
 | --- | --- |
 | نظام التشغيل وDocker وpage cache | 2048 |
 | PostgreSQL shared buffers | 6144 |
-| PostgreSQL 318 backendًا × 10 MiB | 3180 |
+| PostgreSQL 421 backendًا × 10 MiB | 4210 |
 | 9 عمال HTTP × 800 MiB | 7200 |
 | خيطا cron × 800 MiB | 1600 |
+| عملية gevent واحدة × 800 MiB | 800 |
 | خادم Nuxt | 1024 |
 | guard والحافة وAI في وضع الخمول | 512 |
-| **المجموع المحجوز** | **21708** |
-| **المتبقي من 24576** | **2868** |
+| **المجموع المحجوز** | **23538** |
+| **المتبقي من 24576** | **1038** |
 
-المتبقي (2868 MiB) أكبر من الاحتياط الإلزامي (1024 MiB)، لذلك يمرّ التخطيط.
+المتبقي (1038 MiB) أكبر من الاحتياط الإلزامي (1024 MiB) بهامش ضيّق، لذلك يمرّ التخطيط.
 الاختبار `test_total_reservation_fits_the_box_with_headroom` يفرض هذا الشرط،
 و`test_a_memory_tight_box_shrinks_workers_instead_of_overcommitting` يثبت أن
 خادمًا أصغر يُنقص عدد العمال بدل تجاوز الذاكرة.
@@ -92,10 +97,10 @@ limit_memory_hard = 838860800
 السلسلة تُفحص كسلسلة واحدة، لا كأرقام منفصلة:
 
 ```
-(9 workers + 2 cron) × 8 db_maxconn  =  88  اتصال عميل Odoo
-88 × 1.25 + 20                       = 130  pgbouncer max_client_conn   (88 ≤ 130)
-40 × 2 + 88                          = 170  pgbouncer max_db_connections
-170 + 20 محجوزة + 128 هامش           = 318  PostgreSQL max_connections
+(9 workers + 2 cron) × 8 + 8 gevent  =  96  اتصال عميل Odoo
+96 × 1.25 + 20                       = 140  pgbouncer max_client_conn   (96 ≤ 140)
+حوض pgbouncer بعد حجز AI             = 110  pgbouncer max_db_connections
+110 + 3 جلسات + 160 AI + 20 + 128    = 421  PostgreSQL max_connections
 ```
 
 القواعد المفروضة في `compute()`:
@@ -106,6 +111,19 @@ limit_memory_hard = 838860800
   `max_connections` بالضبط، فلا يُحجز رقم لا يُستخدم ولا يُتجاهل رقم.
 - `memory_fits_box`: مجموع الخطة + الاحتياط ≤ ذاكرة الخادم.
 - `workers_within_cpu_formula`: العمال لا يتجاوزون صيغة Odoo للأقراص المتاحة.
+
+عملية gevent (websocket) تبدأها Odoo 19 في وضع prefork إلى جانب العمال وcron
+(`odoo/service/server.py:944-948`). فرضية مسمّاة: بلا `limit_memory_hard_gevent` يعود
+سقف ذاكرتها إلى `limit_memory_hard`، فتُحجز بـ800 MiB وتدخل في سقف حاوية Odoo.
+حوضها `db_maxconn_gevent` يُضبط صراحة (وإلا استعملت `db_maxconn`، `odoo/sql_db.py:823`)،
+وفيه اتصال `LISTEN imbus` الدائم (`addons/bus/models/bus.py:240`).
+
+خدمة AI تتصل بـPostgreSQL مباشرة لا عبر pgbouncer، وأسوأ حالة لعملية واحدة
+`MAX_STATE_CONNECTIONS = 160` في `apps/ai-service`؛ القيمة منسوخة في
+`AI_STATE_CONNECTIONS_PER_PROCESS` ويقرأ الاختبار ملف الخدمة فيفشل عند أي تباعد.
+مهمة التنظيف المجدولة (`liwan_ai_service.cleanup`) تبني أحواضها الخاصة أيضًا لكنها
+خارج الافتراض (`AI_STATE_PROCESSES = 1`): عدّها (2) يُنزل الخطة إلى 8 عمال و15 عميلًا.
+قرار المالك مفتوح.
 
 الهامش (128) هو ضعف حمولة عملية Odoo الافتراضية (64)، فيتحمل إعادة تشغيل عملية
 أو خادم تطبيق ثانٍ دون رفض اتصال. الاختبار
@@ -138,6 +156,9 @@ limit_memory_hard = 838860800
 `python3 -B -m deploy.backup drill`؛ لا تُعلن قبل نجاح تمرين حقيقي.
 
 ## 6. pgpouncer: ما لم يُثبَت بعد
+
+قاعدة `postgres` (تُستعمل لـ`LISTEN imbus` و`cron_trigger`) تُخدَم بوضع `session` في
+الملف المُركَّب `pgbouncer.ini`، وقواعد العملاء تبقى `transaction`.
 
 الوضع `transaction` مُجرَّب في اختبار دخان على قاعدة scratch
 (`deploy/loadtest/results/COMPARISON.md`): قراءات وكتابات وcron تعمل. ما لم يُثبت
