@@ -46,6 +46,9 @@ jobs:
     permissions:
       contents: read
       packages: read
+      # `check` reads the ci run of the tag's commit and its jobs: a tag on a commit whose full ci run is not green
+      # is refused before anything is built.
+      actions: read
     outputs:
       state: ${{ steps.check.outputs.state }}
     steps:

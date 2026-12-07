@@ -1,12 +1,17 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The CI workflow's own supply chain: pinned actions and one Node version across CI and images."""
+"""The CI workflow's own supply chain: pinned actions, one Node version, and the ci run a release tag must carry."""
+import importlib.util
+import json
 import re
 import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW_DIR = ROOT / '.github'
+GATE = ROOT / 'deploy/ci/lib/ci_gate.py'
 DOCKERFILES = sorted(p for base in ('apps', 'deploy') for p in (ROOT / base).rglob('Dockerfile')
                      if 'node_modules' not in p.parts)
 # `uses: actions/x@<40 hex>` or a local composite action (`./.github/actions/...`).
@@ -15,6 +20,14 @@ COMMIT_SHA = re.compile(r'^[^@]+@[0-9a-f]{40}$')
 CONTAINER_IMAGE = re.compile(r'^\s*image:\s+(\S+)')
 IMAGE_DIGEST = re.compile(r'^[^@\s]+:[^@\s]+@sha256:[0-9a-f]{64}$')
 NODE_IMAGE = re.compile(r'^FROM\s+node:([0-9]+\.[0-9]+\.[0-9]+)-')
+
+
+def load_gate():
+    """deploy/ci/lib/ci_gate.py, the decision `deploy/ci/publish.sh check` runs on the ci run of a tagged commit."""
+    spec = importlib.util.spec_from_file_location('ci_gate', GATE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def workflow_files():
@@ -169,6 +182,112 @@ class ContractFixturesJobTest(unittest.TestCase):
     def test_a_red_job_fails_the_aggregate(self):
         aggregate = re.search(r'(?ms)^  ci-result:\n(.*?)(?=^  [a-z][a-z0-9-]*:\n)', self.workflow).group(1)
         self.assertRegex(aggregate, r'needs: \[[^\]]*\bcontract-fixtures\b')
+
+
+class PublishCIGateTest(unittest.TestCase):
+    """A release tag must not publish a commit whose full ci run on main never passed; publish.sh check runs the gate."""
+    SHA = 'a' * 40
+    OTHER = 'b' * 40
+
+    @classmethod
+    def setUpClass(cls):
+        cls.gate = load_gate()
+
+    def run_of(self, **changes):
+        return {'id': 4242, 'html_url': 'https://github.com/o/r/actions/runs/4242', 'head_sha': self.SHA,
+                'event': 'push', 'head_branch': 'main', 'status': 'completed', 'conclusion': 'success',
+                'created_at': '2026-12-01T00:00:00Z', **changes}
+
+    def runs(self, *runs):
+        return {'workflow_runs': list(runs)}
+
+    def jobs(self, omit=(), **conclusions):
+        """One job per stage group plus the aggregate, green unless a test names a conclusion."""
+        names = [name for name in (*self.gate.STAGES, self.gate.AGGREGATE) if name not in omit]
+        return [{'name': name, 'conclusion': conclusions.get(name, 'success')} for name in names]
+
+    def test_the_required_stages_are_the_stage_jobs_the_workflow_declares(self):
+        workflow = (WORKFLOW_DIR / 'workflows/ci.yml').read_text()
+        jobs = re.search(r'(?ms)^jobs:\n(.*)\Z', workflow).group(1)
+        declared = re.findall(r'(?m)^  ([a-z][a-z0-9-]+):$', jobs)
+        self.assertEqual(tuple(name for name in declared if name in self.gate.STAGES), self.gate.STAGES)
+        self.assertEqual(sorted(set(declared) - set(self.gate.STAGES)),
+                         ['ci-result', 'contract-fixtures', 'main-alert', 'scope'])
+
+    def test_a_green_run_passes(self):
+        self.assertIsNone(self.gate.check_run(self.run_of(), self.jobs(), self.SHA))
+
+    def test_a_failed_stage_refuses_and_names_the_run_and_the_stage(self):
+        for job in ('odoo', 'odoo (shard 2/6)'):
+            with self.subTest(job=job):
+                jobs = [entry for entry in self.jobs() if entry['name'] != 'odoo']
+                jobs.append({'name': job, 'conclusion': 'failure'})
+                reason = self.gate.check_run(self.run_of(), jobs, self.SHA)
+                self.assertIn('ci run 4242', reason)
+                self.assertIn(f'stage odoo is not green: {job} concluded failure', reason)
+
+    def test_a_cancelled_run_refuses(self):
+        reason = self.gate.check_run(self.run_of(conclusion='cancelled'), self.jobs(), self.SHA)
+        self.assertIn('ci run 4242', reason)
+        self.assertIn('concluded cancelled, not success', reason)
+
+    def test_a_run_without_ci_result_refuses(self):
+        reason = self.gate.check_run(self.run_of(), self.jobs(omit=(self.gate.AGGREGATE,)), self.SHA)
+        self.assertIn('has no ci-result job', reason)
+
+    def test_a_stage_the_run_never_covered_refuses(self):
+        reason = self.gate.check_run(self.run_of(), self.jobs(omit=('image',)), self.SHA)
+        self.assertIn('has no image job', reason)
+
+    def test_a_skipped_job_is_not_green(self):
+        reason = self.gate.check_run(self.run_of(), self.jobs(static='skipped'), self.SHA)
+        self.assertIn('stage static is not green: static concluded skipped', reason)
+
+    def test_a_run_for_another_sha_refuses(self):
+        self.assertIn(f'is a run of {self.OTHER}', self.gate.check_run(self.run_of(head_sha=self.OTHER), self.jobs(), self.SHA))
+        run, reason = self.gate.select_run(self.runs(self.run_of(head_sha=self.OTHER)), self.SHA)
+        self.assertIsNone(run)
+        self.assertIn('no completed push run of main', reason)
+
+    def test_only_a_completed_push_run_of_main_is_judged(self):
+        for change in ({'status': 'in_progress', 'conclusion': None}, {'event': 'pull_request', 'head_branch': 'feature'},
+                       {'event': 'workflow_dispatch'}, {'head_branch': 'feature'}):
+            with self.subTest(run=change):
+                run, reason = self.gate.select_run(self.runs(self.run_of(**change)), self.SHA)
+                self.assertIsNone(run)
+                self.assertIn('no completed push run of main', reason)
+
+    def test_the_newest_completed_run_is_the_one_judged(self):
+        older = self.run_of(id=1, created_at='2026-11-01T00:00:00Z')
+        newer = self.run_of(id=2, created_at='2026-12-01T00:00:00Z', conclusion='failure')
+        run, reason = self.gate.select_run(self.runs(older, newer), self.SHA)
+        self.assertIsNone(reason)
+        self.assertEqual(run['id'], 2)
+        self.assertIn('ci run 2', self.gate.check_run(run, self.jobs(), self.SHA))
+
+    def command(self, *args):
+        return subprocess.run([sys.executable, '-B', str(GATE), *args], capture_output=True, text=True, check=False, cwd=ROOT)
+
+    def test_the_command_line_prints_the_run_or_the_reason_and_answers_with_its_status(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runs, jobs = Path(folder) / 'runs.json', Path(folder) / 'jobs.json'
+            runs.write_text(json.dumps(self.runs(self.run_of())))
+            jobs.write_text(json.dumps({'total_count': len(self.jobs()), 'jobs': self.jobs()}))
+            selected = self.command('select', '--sha', self.SHA, '--runs', str(runs))
+            self.assertEqual((selected.returncode, selected.stdout.strip()), (0, '4242'))
+            verified = self.command('verify', '--sha', self.SHA, '--runs', str(runs), '--jobs', str(jobs))
+            self.assertEqual(verified.returncode, 0, verified.stdout)
+            self.assertIn('is green', verified.stdout)
+            runs.write_text(json.dumps(self.runs(self.run_of(conclusion='failure'))))
+            refused = self.command('verify', '--sha', self.SHA, '--runs', str(runs), '--jobs', str(jobs))
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn('concluded failure', refused.stdout)
+            jobs.write_text(json.dumps({'total_count': len(self.jobs()) + 1, 'jobs': self.jobs()}))
+            self.assertIn('the job list is truncated', self.command(
+                'verify', '--sha', self.SHA, '--runs', str(runs), '--jobs', str(jobs)).stdout)
+            unreadable = self.command('select', '--sha', self.SHA, '--runs', str(Path(folder) / 'none.json'))
+            self.assertEqual(unreadable.returncode, 1)
+            self.assertIn('cannot read', unreadable.stdout)
 
 
 if __name__ == '__main__':

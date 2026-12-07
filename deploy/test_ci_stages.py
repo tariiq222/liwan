@@ -24,6 +24,14 @@ def load_release_manifest():
     return module
 
 
+def load_ci_gate():
+    """deploy/ci/lib/ci_gate.py, the decision `publish.sh check` runs on the ci run of a tagged commit."""
+    spec = importlib.util.spec_from_file_location('ci_gate', ROOT / 'deploy/ci/lib/ci_gate.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def commands(name):
     """The stage script, as bash source."""
     return (ROOT / 'deploy/ci' / (name + '.sh')).read_text()
@@ -964,13 +972,17 @@ exit 0
     curl_stub = r"""#!/usr/bin/env bash
 echo "curl $*" >> "$STUB_LOG"
 for arg in "$@"; do url="$arg"; done
-name="${url##*/}"
-mode="${STUB_VISIBILITY:-private}"
-[ "$name" = "${STUB_ONLY_PACKAGE:-$name}" ] || mode=private
-case "$mode" in
-  private|public|internal) echo "{\"visibility\":\"$mode\"}" ;;
-  empty) echo '{}' ;;
-  *) exit 22 ;;
+case "$url" in
+  */actions/workflows/ci.yml/runs*) cat "$STUB_CI_RUNS" ;;
+  */actions/runs/*/jobs*) cat "$STUB_CI_JOBS" ;;
+  *) name="${url##*/}"
+     mode="${STUB_VISIBILITY:-private}"
+     [ "$name" = "${STUB_ONLY_PACKAGE:-$name}" ] || mode=private
+     case "$mode" in
+       private|public|internal) echo "{\"visibility\":\"$mode\"}" ;;
+       empty) echo '{}' ;;
+       *) exit 22 ;;
+     esac ;;
 esac
 """
 
@@ -1019,7 +1031,23 @@ esac
         (folder / 'release.json').write_text(process.stdout)
         return folder, covered
 
-    def run_publish(self, command, ref, anchor='missing', docs=None, sha=None, **env):
+    def ci_run(self, **changes):
+        """The push run of main for the tagged commit, green unless a test changes it."""
+        return {'id': 4242, 'html_url': 'https://github.com/o/r/actions/runs/4242', 'head_sha': self.main_sha,
+                'event': 'push', 'head_branch': 'main', 'status': 'completed', 'conclusion': 'success',
+                'created_at': '2026-12-01T00:00:00Z', **changes}
+
+    def ci_runs(self, *runs):
+        return {'total_count': len(runs), 'workflow_runs': list(runs)}
+
+    def ci_jobs(self, omit=(), **conclusions):
+        """One job per stage group plus the aggregate, green unless a test names a conclusion."""
+        module = load_ci_gate()
+        names = [name for name in (*module.STAGES, module.AGGREGATE) if name not in omit]
+        return {'total_count': len(names),
+                'jobs': [{'name': name, 'conclusion': conclusions.get(name, 'success')} for name in names]}
+
+    def run_publish(self, command, ref, anchor='missing', docs=None, sha=None, ci_runs=None, ci_jobs=None, **env):
         for path in (self.out, ):
             for old in path.glob('*'):
                 old.unlink()
@@ -1027,13 +1055,17 @@ esac
         (self.root / 'github_output').write_text('')
         shutil.rmtree(self.root / 'local', ignore_errors=True)
         (self.root / 'local').mkdir()
+        (self.root / 'ci').mkdir(exist_ok=True)
+        (self.root / 'ci/runs.json').write_text(json.dumps(ci_runs if ci_runs is not None else self.ci_runs(self.ci_run())))
+        (self.root / 'ci/jobs.json').write_text(json.dumps(ci_jobs if ci_jobs is not None else self.ci_jobs()))
         completed = subprocess.run(
             ['bash', str(ROOT / 'deploy/ci/publish.sh'), command], capture_output=True, text=True, check=False, cwd=ROOT,
             env={'PATH': f'{self.bin}:{os.environ["PATH"]}', 'HOME': str(self.root), 'GIT_DIR': str(self.server),
                  'GITHUB_REF': ref, 'GITHUB_SHA': sha or self.main_sha, 'GITHUB_OUTPUT': str(self.root / 'github_output'),
                  'GITHUB_TOKEN': 'token-value', 'GITHUB_ACTOR': 'actor', 'GITHUB_REPOSITORY': 'o/r',
                  'GITHUB_SERVER_URL': f'file://{self.root}/gh', 'GITHUB_RUN_ID': '7', 'STUB_LOG': str(self.log),
-                 'STUB_ANCHOR': anchor, 'STUB_LOCAL': str(self.root / 'local'), 'STUB_DOCDIR': str(docs or self.root), 'STUB_OUT': str(self.out), **env})
+                 'STUB_ANCHOR': anchor, 'STUB_LOCAL': str(self.root / 'local'), 'STUB_DOCDIR': str(docs or self.root), 'STUB_OUT': str(self.out),
+                 'STUB_CI_RUNS': str(self.root / 'ci/runs.json'), 'STUB_CI_JOBS': str(self.root / 'ci/jobs.json'), **env})
         self.assertNotIn('token-value', completed.stdout + completed.stderr + self.log.read_text())
         return completed
 
@@ -1096,6 +1128,65 @@ esac
         self.assertEqual(process.returncode, 1)
         self.assertIn('not in main', process.stderr)
         self.assertEqual(self.outputs(), {})
+
+    def test_a_tag_on_a_commit_whose_ci_run_is_red_is_refused(self):
+        process = self.run_publish('check', self.tag, ci_runs=self.ci_runs(self.ci_run(conclusion='failure')))
+        self.assertEqual(process.returncode, 1)
+        self.assertIn('ci run 4242', process.stderr)
+        self.assertIn('concluded failure', process.stderr)
+        self.assertEqual(self.outputs(), {})
+        self.assertFalse([call for call in self.calls() if call.startswith('docker buildx build')])
+
+    def test_a_tag_on_a_commit_with_only_a_cancelled_ci_run_is_refused(self):
+        process = self.run_publish('check', self.tag, ci_runs=self.ci_runs(self.ci_run(conclusion='cancelled')))
+        self.assertEqual(process.returncode, 1)
+        self.assertIn('concluded cancelled', process.stderr)
+        self.assertEqual(self.outputs(), {})
+
+    def test_a_tag_on_a_commit_without_a_completed_ci_run_on_main_is_refused(self):
+        for name, runs in (('in progress', self.ci_runs(self.ci_run(status='in_progress', conclusion=None))),
+                           ('other branch', self.ci_runs(self.ci_run(head_branch='feature'))),
+                           ('other event', self.ci_runs(self.ci_run(event='workflow_dispatch'))),
+                           ('no run', self.ci_runs())):
+            with self.subTest(run=name):
+                process = self.run_publish('check', self.tag, ci_runs=runs)
+                self.assertEqual(process.returncode, 1)
+                self.assertIn('no completed push run of main', process.stderr)
+                self.assertEqual(self.outputs(), {})
+
+    def test_a_green_run_of_another_commit_refuses_the_tag(self):
+        process = self.run_publish('check', self.tag, ci_runs=self.ci_runs(self.ci_run(head_sha=self.other_sha)))
+        self.assertEqual(process.returncode, 1)
+        self.assertIn(f'no completed push run of main for {self.main_sha}', process.stderr)
+        self.assertEqual(self.outputs(), {})
+
+    def test_a_stage_job_that_is_not_green_refuses_the_tag_and_is_named(self):
+        for conclusion in ('failure', 'cancelled', 'skipped'):
+            with self.subTest(conclusion=conclusion):
+                process = self.run_publish('check', self.tag, ci_jobs=self.ci_jobs(odoo=conclusion))
+                self.assertEqual(process.returncode, 1)
+                self.assertIn('ci run 4242', process.stderr)
+                self.assertIn(f'stage odoo is not green: odoo concluded {conclusion}', process.stderr)
+                self.assertEqual(self.outputs(), {})
+
+    def test_a_run_without_ci_result_refuses_the_tag(self):
+        process = self.run_publish('check', self.tag, ci_jobs=self.ci_jobs(omit=('ci-result',)))
+        self.assertEqual(process.returncode, 1)
+        self.assertIn('has no ci-result job', process.stderr)
+        self.assertEqual(self.outputs(), {})
+
+    def test_a_stage_the_run_never_covered_refuses_the_tag(self):
+        process = self.run_publish('check', self.tag, ci_jobs=self.ci_jobs(omit=('e2e-odoo',)))
+        self.assertEqual(process.returncode, 1)
+        self.assertIn('has no e2e-odoo job', process.stderr)
+        self.assertEqual(self.outputs(), {})
+
+    def test_a_green_full_run_of_the_commit_passes_and_is_reported(self):
+        process = self.run_publish('check', self.tag)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertIn('ci run 4242', process.stdout)
+        self.assertIn('is green', process.stdout)
+        self.assertEqual(self.outputs(), {'state': 'build'})
 
     def test_merge_reads_only_arm64_tags_and_writes_a_document_listing_exactly_arm64(self):
         process = self.run_publish('merge', self.tag)
@@ -1170,10 +1261,11 @@ esac
 
     def test_every_package_is_checked_before_anything_is_pushed_and_only_private_passes(self):
         self.assertEqual(self.run_publish('check', self.tag).returncode, 0)
-        asked = [call.split()[-1].rsplit('/', 1)[1] for call in self.calls() if call.startswith('curl')]
+        asked = [call.split()[-1].rsplit('/', 1)[1] for call in self.calls()
+                 if call.startswith('curl') and '/packages/container/' in call]
         self.assertEqual(sorted(asked), sorted({build[1] for build in self.builds} | {'liwan-release'}))
         self.assertTrue(all(call.split()[-1].startswith('https://api.github.com/users/tariiq222/packages/container/')
-                            for call in self.calls() if call.startswith('curl')))
+                            for call in self.calls() if call.startswith('curl') and '/packages/container/' in call))
         for mode in ('public', 'internal', 'missing', 'forbidden', 'empty'):  # 404 and 403 and a network error exit non-zero
             for command in ('check', 'merge', 'push'):
                 with self.subTest(mode=mode, command=command):
