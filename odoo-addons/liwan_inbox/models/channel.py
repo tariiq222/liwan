@@ -4,6 +4,7 @@ import re
 from odoo import api, fields, models
 from odoo.exceptions import UserError, ValidationError
 
+from .access_service import MANAGE_CHANNELS
 from .constants import CHANNEL_FEATURES, CHANNEL_USES
 from .integration_registry import USE_PROVIDERS
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -13,9 +14,18 @@ from odoo.addons.liwan_integrations_sa.providers import errors as integration_er
 
 PROVIDER_ID = re.compile(r'^\d{5,32}$')
 INVALID = 'invalid'
+FORBIDDEN = 'forbidden'
 
 
 class LiwanInboxChannel(models.Model):
+    """The tenant's webhook routing record: the provider account and number whose deliveries it owns.
+
+    Every write is a write of the tenant's inbound destination, so `_liwan_require_destination_writer` authorizes
+    it first: the row is written from the company that owns it, by a caller holding the channel settings
+    capability in that company's tenant root, never from a branch grant and never for another company's row.
+    The system's own bookkeeping of a channel (its connection health, its import progress) runs as the superuser,
+    which the rule does not fence.
+    """
     _name = 'liwan.inbox.channel'
     _description = 'Customer Messages channel'
     _order = 'name, id'
@@ -94,9 +104,41 @@ class LiwanInboxChannel(models.Model):
             if channel.department_id.company_id != channel.owner_company_id:
                 raise ValidationError(self.env._('The department of a channel belongs to its own company.'))
 
+    @api.model
+    def _liwan_require_destination_writer(self, companies):
+        """Refuse a destination write this session may not make; COMPANIES are the rows' owning companies.
+
+        The row routes the tenant's inbound traffic, so it is written from the owning company's own session only,
+        by a caller holding the channel settings capability in that company's tenant root. A grant held in a
+        branch alone therefore never authorizes a destination, and no session writes another company's row.
+        """
+        if self.env.su:
+            return
+        service = self.env['liwan.access.service']
+        for company in companies:
+            if company != self.env.company:
+                raise LiwanAccessRule(
+                    FORBIDDEN, self.env._('The inbound destination of another company cannot be written here.'),
+                    status=403,
+                )
+            root = service._liwan_policy_company(company)
+            # The tenant root is pinned only when the caller belongs to it: env.company refuses a company the
+            # caller is not a member of, and a caller outside the root holds no capability there anyway.
+            if root.id not in self.env.user._get_company_ids() or not service.with_company(root)._liwan_has_capability(
+                self.env.user, MANAGE_CHANNELS, company=root,
+            ):
+                raise LiwanAccessRule(
+                    FORBIDDEN,
+                    self.env._('Writing the inbound destination needs the channel settings capability in the tenant root.'),
+                    status=403,
+                )
+
     @api.model_create_multi
     def create(self, vals_list):
-        """Gate each new channel by its own kind's sub-feature, then by the tenant's channel limit."""
+        """Gate each new channel by who may own a destination, then by its kind's sub-feature, then by the limit."""
+        self._liwan_require_destination_writer(
+            self.env['res.company'].browse(values.get('owner_company_id') or self.env.company.id) for values in vals_list
+        )
         entitlement = self.env['liwan.entitlement.service']
         for feature in sorted({
             CHANNEL_FEATURES[kind] for kind in (vals.get('kind') or 'whatsapp' for vals in vals_list)
@@ -106,7 +148,15 @@ class LiwanInboxChannel(models.Model):
         entitlement._liwan_claim_channels(len(vals_list))
         return super().create(vals_list)
 
+    def write(self, vals):
+        owners = self.owner_company_id
+        if vals.get('owner_company_id'):
+            owners |= self.env['res.company'].browse(vals['owner_company_id'])
+        self._liwan_require_destination_writer(owners)
+        return super().write(vals)
+
     def unlink(self):
+        self._liwan_require_destination_writer(self.owner_company_id)
         if self.conversation_ids:
             raise LiwanAccessRule(
                 INVALID, self.env._('A channel with conversations cannot be deleted; disable it instead.'),
