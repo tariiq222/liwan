@@ -11,7 +11,7 @@ from odoo.tests import new_test_user, tagged
 
 from .campaign_common import BASE, FIRST_NAME, CampaignCase
 from .common import PASSWORD
-from .health_common import meta
+from .health_common import meta, process
 from .media_samples import PNG
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -120,6 +120,22 @@ class TestCampaignCompanies(CampaignCase):
         })
         cls.env['liwan.access.service']._liwan_replace_assignments(cls.branch_user, [{'role_id': role.id, 'company_id': cls.env.company.id}])
 
+    def grant_campaigns_in_tenant_and_branch(self):
+        """`inbox.campaigns.manage` for `branch_user` in the tenant and in the branch, so a branch campaign is reachable
+        from a session working in the parent company (the routes' capability gate answers in the session company)."""
+        role = self.env['liwan.access.role'].create({
+            'key': 'inbox_tenant_and_branch_campaigns', 'name_ar': 'x', 'name_en': 'x', 'type': 'built_in',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                ('key', '=', 'inbox.campaigns.manage'),
+            ]).ids)],
+        })
+        self.env['liwan.access.service']._liwan_replace_assignments(self.branch_user, [
+            {'role_id': role.id, 'company_id': self.env.company.id},
+        ])
+        self.env['liwan.access.assignment'].create({
+            'user_id': self.branch_user.id, 'role_id': role.id, 'company_id': self.branch.id,
+        })
+
     def test_the_models_refuse_records_of_another_company(self):
         branch_channel = self.make_channel(phone_id='100000000099', owner_company_id=self.branch.id)
         branch_template = self.make_template(channel=branch_channel, category='marketing', body='Hi {{1}}', company_id=self.branch.id)
@@ -151,7 +167,7 @@ class TestCampaignCompanies(CampaignCase):
         self.assertError(self.api('POST', f'{BASE}/contacts/import', {
             'name': 'a.csv', 'data': data, 'tag_ids': [self.foreign_tag.id], 'consent': 'unknown'}), 422, 'invalid')
 
-    def test_the_import_and_the_test_send_stay_inside_the_current_company(self):
+    def test_the_import_stays_in_the_current_company_and_the_send_refuses_a_contact_of_another_company(self):
         foreign = self.env['liwan.inbox.contact'].create({'name': 'Foreign', 'phone': '+966501118888', 'company_id': self.branch.id})
         self.env['liwan.inbox.contact.identity'].create({
             'contact_id': foreign.id, 'company_id': self.branch.id, 'channel_kind': 'whatsapp', 'address': '966501118888',
@@ -179,18 +195,7 @@ class TestCampaignCompanies(CampaignCase):
         refusal is the existing 422 `invalid` shape, and it leaves the contact, its identities and the branch queue
         untouched.
         """
-        role = self.env['liwan.access.role'].create({
-            'key': 'inbox_tenant_and_branch_campaigns', 'name_ar': 'x', 'name_en': 'x', 'type': 'built_in',
-            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
-                ('key', '=', 'inbox.campaigns.manage'),
-            ]).ids)],
-        })
-        self.env['liwan.access.service']._liwan_replace_assignments(self.branch_user, [
-            {'role_id': role.id, 'company_id': self.env.company.id},
-        ])
-        self.env['liwan.access.assignment'].create({
-            'user_id': self.branch_user.id, 'role_id': role.id, 'company_id': self.branch.id,
-        })
+        self.grant_campaigns_in_tenant_and_branch()
         branch_channel = self.make_channel(phone_id='100000000098', owner_company_id=self.branch.id)
         campaign = self.make_campaign(
             audience=self.env['liwan.inbox.audience'].create({'name': 'Branch', 'company_id': self.branch.id}),
@@ -209,6 +214,69 @@ class TestCampaignCompanies(CampaignCase):
             ('company_id', '=', self.branch.id), ('conversation_id.contact_id', '=', contact.id),
         ]))
         self.assertEqual(self.reload(contact).marketing_consent, 'opted_in')
+
+    def test_a_test_send_from_a_parent_session_reaches_a_branch_contact(self):
+        """The test send resolves its contact in the campaign's company, so a branch campaign sends from a parent session.
+
+        The campaign, its channel and its contact are the branch's, and the caller's session works in the tenant company
+        while holding `inbox.campaigns.manage` in both. Reverting the resolution in `test_send` to the session company
+        would look the branch contact up among the tenant's contacts and answer 422 `invalid`; here the send answers
+        200, queues exactly one message in a branch conversation and leaves the tenant contact that holds the same
+        number with its own consent and no branch identity or message.
+        """
+        self.grant_campaigns_in_tenant_and_branch()
+        branch_channel = self.make_channel(phone_id='100000000097', owner_company_id=self.branch.id)
+        campaign = self.make_campaign(
+            audience=self.env['liwan.inbox.audience'].create({'name': 'Branch', 'company_id': self.branch.id}),
+            template=self.make_template(channel=branch_channel, category='marketing', body='Hi {{1}}', company_id=self.branch.id),
+            channel=branch_channel, company_id=self.branch.id,
+        )
+        tenant = self.make_contact(address='966501119000')
+        contact = self.env['liwan.inbox.contact'].create({
+            'name': 'Branch Customer', 'phone': '+966501119000', 'company_id': self.branch.id,
+        })
+        contact._liwan_record_consent('opted_in', 'agent', note='test')
+        self.env['liwan.inbox.contact.identity'].create({
+            'contact_id': contact.id, 'company_id': self.branch.id, 'channel_kind': 'whatsapp', 'address': '966501119000',
+        })
+        self.authenticate(self.branch_user.login, PASSWORD)
+        response = self.api('POST', f'{BASE}/campaigns/{campaign.id}/test', {'contact_id': contact.id})
+        self.assertEqual(response.status_code, 200, response.text)
+        message = self.env['liwan.inbox.message'].browse(response.json()['message_id'])
+        self.assertEqual((message.company_id, message.delivery_state), (self.branch, 'queued'))
+        self.assertEqual(message.conversation_id.company_id, self.branch)
+        self.assertEqual(message.conversation_id.contact_id, contact)
+        self.assertEqual(self.env['liwan.inbox.message'].search_count([
+            ('company_id', '=', self.branch.id), ('conversation_id.contact_id', '=', contact.id),
+        ]), 1)
+        self.assertEqual(self.reload(tenant).marketing_consent, 'opted_in')
+        self.assertFalse(self.env['liwan.inbox.contact.identity'].search([
+            ('company_id', '=', self.branch.id), ('contact_id', '=', tenant.id),
+        ]))
+        self.assertFalse(self.env['liwan.inbox.message'].search_count([
+            ('company_id', '=', self.branch.id), ('conversation_id.contact_id', '=', tenant.id),
+        ]))
+
+    def test_a_legacy_identity_never_writes_consent_onto_another_company_s_contact(self):
+        """An identity of the branch that still names a tenant contact is skipped, like an unknown number.
+
+        The row was possible before this branch: the preference webhook resolves the customer by the channel's company,
+        kind and address, so an identity carrying the branch's company could name a contact of the tenant company and a
+        `stop` there wrote an opt-out onto that contact. The decision belongs to the identity's own company, so the
+        tenant contact keeps its consent and gets no `whatsapp` event.
+        """
+        tenant = self.make_contact(address='966501119001')
+        self.env['liwan.inbox.contact.identity'].create({
+            'contact_id': tenant.id, 'company_id': self.branch.id, 'channel_kind': 'whatsapp', 'address': '966501119001',
+        })
+        branch_channel = self.make_channel(phone_id='100000000096', owner_company_id=self.branch.id)
+        payload = self.keyword_event('966501119001', 'stop')
+        payload['entry'][0]['changes'][0]['value']['metadata']['phone_number_id'] = branch_channel.phone_number_id
+        process(self, branch_channel, payload)
+        self.assertEqual(self.reload(tenant).marketing_consent, 'opted_in')
+        self.assertFalse(self.env['liwan.inbox.contact.consent'].search([
+            ('contact_id', '=', tenant.id), ('source', '=', 'whatsapp'),
+        ]))
 
 
 @tagged('post_install', '-at_install', 'liwan')
