@@ -6,8 +6,9 @@ only writer of Asterisk's realtime tables in `pbx-db` (the PJSIP ones and the di
 only party that writes and deletes recordings, and the only sender of call events to Odoo.
 
 It holds no Odoo code, imports nothing from Odoo and never opens an Odoo database. Its call and recording contract
-with Odoo is four things: the signed `POST` to the events route (4.5), the signed recording link (4.4), the recording
-policy Odoo pushes on save (4.4), and the retention deletions Odoo asks for (4.4). The agent does not derive the two
+with Odoo is five things: the signed `POST` to the events route (4.5), the signed recording link (4.4), the recording
+policy Odoo pushes on save (4.4), the stop Odoo asks for when recording is turned off (4.4), and the retention
+deletions it asks for (4.4). The agent does not derive the two
 company keys; the shared side derives them (12.6) and they reach this host as values or as a secret file.
 
 ## What it does
@@ -36,10 +37,11 @@ company keys; the shared side derives them (12.6) and they reach this host as va
 | `/extensions/{extension}` | DELETE | private (Odoo) | Disables an extension and deletes its PJSIP `endpoint`, `aor`, and `auth` objects |
 | `/recordings/link` | POST | private (Odoo) | Mints a short-lived signed recording URL with bounded clock tolerance |
 | `/recording/config` | PUT | private (Odoo) | Writes the company's recording policy row (`always`/`off` plus the announcement flag) that the dialplan reads through Asterisk realtime; answers `{"applied": true}` |
+| `/recordings/stop` | POST | private (Odoo) | Stops the recorder of every live channel of the tenant and removes what each live call wrote, for a policy that is now `off`; answers `{"stopped": [...]}` |
 | `/recordings/delete` | POST | private (Odoo) | Deletes the recordings of up to 500 calls by `linkedid`, skipping a call the stream observed within the last 12 hours, and answers `{"deleted": [...], "missing": [...]}` |
 
 Caddy exposes only `/pbx/recordings/<token>` (GET) and the Asterisk WebSocket path to the internet; `/health` and the
-seven Odoo routes are reachable only on the private network.
+eight Odoo routes are reachable only on the private network.
 
 The health route answers 200 while the process serves, and its `status` field is `ok` or `degraded`. It is
 `degraded` when ARI does not answer, when the event stream is not connected, when the recordings volume is below
@@ -150,9 +152,9 @@ token's `exp` is capped at `min(expires_at, now + 60)`. The agent verifies the s
 `PBX_RECORDINGS_DIR`; the resolved path must stay in that directory, so traversal, a symlink leaving the directory and
 listing are all refused with 404.
 
-## The recording policy, and deleting a recording
+## The recording policy, stopping a recording, and deleting one
 
-Two siblings of the link share its signature and its one-row contract with Odoo (design 4.4).
+Three siblings of the link share its signature and its one-row contract with Odoo (design 4.4).
 
 - **`PUT /recording/config`** (`{"database", "policy", "announce"}`) upserts the single `liwan_recording_config` row in
   `pbx-db` in one transaction. The dialplan reads that row through Asterisk realtime on every call, as one
@@ -161,6 +163,17 @@ Two siblings of the link share its signature and its one-row contract with Odoo 
   and a missing, incomplete or invalid row records nothing rather than reading a missing announcement as an
   intentional "off". The fixed `id = 1` keeps the table one row, so a repeat push updates rather than contradicts. A
   failed write answers `502`, and Odoo keeps the previous policy until the next save pushes the row again.
+- **`POST /recordings/stop`** (`{"database"}`) is what makes an `off` policy true for the calls already up: the
+  dialplan takes its policy snapshot when a call starts, so nothing would end a recorder started under the previous
+  policy before the call hangs up. It names no calls, because the policy is the database's and this agent is the
+  party that sees every live channel of it — a branch's call, and a call whose events were lost, are live all the
+  same and Odoo's own rows are not that set. The channel list is read once (`GET /channels`), every live channel stops
+  its recorder (`DELETE /channels/<id>/mixmonitor`), and each live call's file is removed through the same name rule
+  and containment check the link uses, so the end event that follows announces no recording Odoo would keep. A file
+  whose call has no live channel is left to retention: nothing records it any more. A channel that hung up between the
+  list and the stop answers `404` and is not a failure; a failed channel list or stop answers `502` and removes
+  nothing, because Odoo must not be told a recording stopped that may still run. The answer is `{"stopped": [...]}`:
+  the calls whose channels were stopped.
 - **`POST /recordings/delete`** (`{"database", "linkedids"}`) unlinks `<linkedid>.wav` for each call, through the same
   name rule and containment check the signed link uses, so a traversal, a symlink out and a directory named like a
   recording delete nothing. It deletes nothing under a call the stream still observes: a `linkedid` it saw within the

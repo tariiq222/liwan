@@ -1,8 +1,8 @@
 """The HTTP surface and the lifecycle of the background work (design 2, 4.1, 4.4, 4.6).
 
-Two routes are public, ``GET /health`` and ``GET /pbx/recordings/<token>``, and seven are called by Odoo alone on the
+Two routes are public, ``GET /health`` and ``GET /pbx/recordings/<token>``, and eight are called by Odoo alone on the
 company's private network: ``POST /registration``, ``DELETE /registration/{extension}``, ``PUT /extensions/{extension}``,
-``DELETE /extensions/{extension}``, ``POST /recordings/link``, ``PUT /recording/config`` and
+``DELETE /extensions/{extension}``, ``POST /recordings/link``, ``PUT /recording/config``, ``POST /recordings/stop`` and
 ``POST /recordings/delete``. The ARI event stream, the delivery worker, the reconciliation pass and the session reaper
 are daemon threads started with the app and stopped with it. The ARI probe, the queue and the disk read the health
 report are pushed off the event loop, since each may wait on the network or on SQLite.
@@ -137,7 +137,7 @@ def create_app(
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
-    register_odoo_routes(app, settings, sessions, store, live_call=stream.live_call, clock=clock)
+    register_odoo_routes(app, settings, sessions, store, live_call=stream.live_call, ari=ari, clock=clock)
 
     @app.get("/health")
     async def health() -> dict:

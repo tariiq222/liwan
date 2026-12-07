@@ -22,6 +22,8 @@
         'data/telephony_events_user.xml',
         'data/telephony_cron.xml',
     ],
+    # Recording is off on the pbx before the addon's policy and sweep go: an uninstalled addon cannot stop a channel.
+    'uninstall_hook': 'uninstall_hook',
     'installable': True,
     'application': False,
 }

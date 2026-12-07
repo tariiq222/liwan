@@ -70,7 +70,8 @@ class AriTransport:
 
 
 class AriClient:
-    """The ARI surface the agent uses: the health probe and one endpoint's state."""
+    """The ARI surface the agent uses: the health probe, one endpoint's state, and the one call it must make to end a
+    recording Odoo no longer allows: the live channels of a call and the stop of a channel's recorder."""
 
     def __init__(self, request: Callable[[str, str, dict | None, dict | None], tuple[int, object]]) -> None:
         self._request = request
@@ -93,6 +94,37 @@ class AriClient:
             return None
         state = payload.get("state")
         return state if isinstance(state, str) else None
+
+    def channels_by_call(self) -> dict[str, list[str]]:
+        """Every live channel, grouped by the call it belongs to: ``GET /channels`` keyed by ``linkedid``.
+
+        A call's channels are the only place Asterisk says which channel records it, and the recording runs on the
+        channel the dialplan started it on. An answer that is not a channel list is a failed read, never an empty one:
+        a caller that cannot see the channels must not report a recording stopped.
+        """
+        status, payload = self._request("GET", "/channels", None, None)
+        if status != 200 or not isinstance(payload, list):
+            msg = f"ARI GET /channels answered {status}"
+            raise AriError(msg)
+        channels: dict[str, list[str]] = {}
+        for channel in payload:
+            if not isinstance(channel, dict) or not isinstance(channel.get("id"), str):
+                continue
+            linkedid = channel.get("linkedid") or channel["id"]
+            if isinstance(linkedid, str):
+                channels.setdefault(linkedid, []).append(channel["id"])
+        return channels
+
+    def stop_mixmonitor(self, channel: str) -> None:
+        """``DELETE /channels/{id}/mixmonitor``: stop the recorder of one live channel.
+
+        A channel that hung up between the list and the stop has no recorder left, which is what the caller asked for;
+        any other answer is a failed stop, and the caller must not report the recording as stopped.
+        """
+        status, _payload = self._request("DELETE", f"/channels/{quote(channel, safe='')}/mixmonitor", None, None)
+        if not 200 <= status < 300 and status != 404:
+            msg = f"ARI DELETE mixmonitor answered {status}"
+            raise AriError(msg)
 
 
 def events_url(base_url: str, username: str, password: str) -> str:

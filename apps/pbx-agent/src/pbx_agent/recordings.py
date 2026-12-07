@@ -1,4 +1,4 @@
-"""Where a call recording lives, how it is served, deleted, and how Odoo learns it exists (design 4.4).
+"""Where a call recording lives, how it is served, stopped, deleted, and how Odoo learns it exists (design 4.4).
 
 Asterisk's MixMonitor writes ``<linkedid>.wav`` into the mounted recordings directory. The only name this module
 accepts is that call id; the resolved file must stay directly inside the directory, so a traversal, a symlink out of
@@ -16,6 +16,7 @@ from pbx_agent.signing import CALL_ID
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from pbx_agent.ari import AriClient
     from pbx_agent.queue import EventQueue
 
 RECORDING_SUFFIX = ".wav"
@@ -60,3 +61,20 @@ def delete_recording(root: Path, call_id: str) -> bool:
     except FileNotFoundError:
         return False
     return True
+
+
+def stop_recordings(ari: AriClient, root: Path) -> list[str]:
+    """Stop the recorder of every live channel of the tenant and delete what each live call wrote (design 4.4).
+
+    The dialplan reads the recording policy when a call starts, so a call already up keeps recording after Odoo turns
+    recording off: this is the request that ends it, and the tenant's one policy is why it names no calls — every
+    channel the stream knows is one the policy no longer allows. The channel list is read once, every channel stops
+    its recorder, and each live call's file goes with it, so the end event that follows announces no recording Odoo
+    would keep. Returns the calls it stopped.
+    """
+    channels = ari.channels_by_call()
+    for call_id, call_channels in channels.items():
+        for channel in call_channels:
+            ari.stop_mixmonitor(channel)
+        delete_recording(root, call_id)
+    return list(channels)
