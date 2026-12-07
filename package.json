@@ -36,11 +36,11 @@
     "tailwind-variants": "3.3.1"
   },
   "devDependencies": {
-    "@ai-sdk/openai": "^4.0.125",
-    "@ai-sdk/openai-compatible": "^3.0.96",
-    "@e2e-dev/web": "^0.17.0",
-    "ai": "^7.0.183",
-    "e2e": "^0.26.0",
-    "playwright": "^1.65.1"
+    "@ai-sdk/openai": "^4.0.129",
+    "@ai-sdk/openai-compatible": "^3.0.99",
+    "@e2e-dev/web": "^0.17.2",
+    "ai": "^7.1.0",
+    "e2e": "^0.26.1",
+    "playwright": "^1.65.2"
   }
 }
