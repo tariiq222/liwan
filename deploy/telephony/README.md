@@ -219,8 +219,11 @@ file.
 The credentials mode (design 12.3): the RTP block is public, so the provider has an address to send media to, and the
 transport advertises `LIWAN_TELEPHONY_STATIC_ADDRESS` in the SDP and the Contact in every mode. The SIP port stays
 closed in this mode, so an inbound INVITE can only arrive over the registration's own flow; a provider that always
-dials the Contact's address needs IP authentication with a dedicated address, or mode-b devices. Which behaviour the
-provider has is one of the phase-1 line tests of section 13.
+dials the Contact's address needs IP authentication with a dedicated address, or mode-b devices. The rendered
+`pjsip.conf` fences the trunk in both modes: an inbound call must come from `LIWAN_TELEPHONY_TRUNK_HOST`, and in this
+mode it must also answer `[trunk-auth]`, because `auth` challenges it with the provider's own credential. A provider
+that delivers inbound calls without that credential needs IP authentication. Which behaviour the provider has is one of
+the phase-1 line tests of section 13.
 
 ## Render and start
 
@@ -314,7 +317,8 @@ port and RTP block published, which is why the acceptance env sets `MODE_B_DEVIC
 3. Call the trunk's own DID from a mobile: the call rings 101 (keep the test page registered), and the recording
    appears; in phase 1 every user part the provider sends rings 101 (`s`, a DID, an E.164 number, or anything else
    addressed to the contact). In the credentials mode the provider reaches the package only if it delivers the INVITE
-   over the registration flow; a provider that always dials the public SIP port needs IP authentication or mode-b
+   over the registration flow, from `LIWAN_TELEPHONY_TRUNK_HOST` and answering the trunk credential; a provider that
+   always dials the public SIP port, or does not authenticate inbound calls, needs IP authentication or mode-b
    devices.
 4. On a phone behind 4G (NAT), configure Linphone's TURN with the temporary TURN REST credentials and confirm both
    audio directions; this is the TURN check of section 13.

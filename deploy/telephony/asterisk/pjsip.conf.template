@@ -89,6 +89,10 @@ direct_media=no
 rtp_symmetric=yes
 force_rport=yes
 rewrite_contact=yes
+; The address fence below is the only way in. PJSIP's default is `username,ip`, and its username identifier matches the
+; From user against endpoint names, so without this line any host could send `From: <sip:trunk@...>` and be taken for
+; the provider even when the address does not match.
+identify_by=ip
 ; The From user the provider assigned. It is also what the provider sees as the outbound From, so it can override the
 ; caller id the dialplan sets; which of the two the provider shows is a phase-1 line check (README).
 from_user={{TRUNK_FROM_USER}}
@@ -97,6 +101,9 @@ from_domain={{TRUNK_HOST}}
 ; the customer card would never match. Outbound caller id is set in the dialplan.
 aors=trunk-aor
 ; @if LIWAN_TELEPHONY_TRUNK_CREDENTIALS
+; The provider's own username and password, in both directions: `outbound_auth` signs the registration out, and `auth`
+; challenges an inbound call, so the address and the credential must both hold.
+auth=trunk-auth
 outbound_auth=trunk-auth
 ; @endif
 
@@ -130,11 +137,11 @@ line=yes
 endpoint=trunk
 ; @endif
 
-; @if LIWAN_TELEPHONY_TRUNK_IP_AUTH
-; The provider authenticates this host by address: its own allowlist holds the address the operator gave it (the
-; published address when the SIP port is public), and every call from that address is the trunk.
+; The trunk's one inbound fence, in both authentication modes: an identify section is the only thing that maps an
+; inbound request to [trunk], and it matches the provider's host alone. In the address mode the provider's allowlist
+; holds the address the operator gave it (the published address when the SIP port is public); in the credentials mode
+; the provider returns the calls to this same host, and the endpoint's `auth` adds its credential to the address.
 [trunk-identify]
 type=identify
 endpoint=trunk
 match={{TRUNK_HOST}}
-; @endif
