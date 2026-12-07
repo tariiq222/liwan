@@ -14,6 +14,7 @@ from odoo.tests import TransactionCase, tagged
 from odoo.tools import mute_logger
 
 from .common import RUNS, VALID_IBAN, PayrollFinanceCase
+from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_finance.controllers import write_support
 from odoo.addons.liwan_hr.rules import LiwanHrRule
 from odoo.addons.liwan_hr.tests.common import set_hr_feature
@@ -56,9 +57,10 @@ class RaceFixture(NamedTuple):
 class RaceRequest:
     """Stands in for ``odoo.http.request`` while the posting helpers run outside a browser request.
 
-    ``require_balanced`` and ``is_period_locked`` read the company from ``request.env``; the falsy
-    stand-in also keeps ``odoo.service.model.retrying`` from reaching into a request session, its
-    uploaded files or its input stream when it re-runs a request after a serialization failure.
+    ``is_period_locked`` reads the company from ``request.env`` when the caller names none, as ``refusal``
+    does; the falsy stand-in also keeps ``odoo.service.model.retrying`` from reaching into a request
+    session, its uploaded files or its input stream when it re-runs a request after a serialization
+    failure.
     """
 
     def __init__(self, env):
@@ -284,6 +286,47 @@ class TestPayrollPosting(PayrollFinanceCase):
         self.assertEqual(res.json()['field'], 'date')
         self.assertFalse(self.env['account.move'].search_count([('liwan_payroll_origin', '=', 'run')]))
         self.assertEqual(self.api('GET', f"{RUNS}/{run['id']}").json()['state'], 'approved')
+
+    def test_post_reads_the_lock_of_the_run_company_while_working_elsewhere(self):
+        """The lock of the run's own company refuses the post, not the one of the session's working company."""
+        run = self.env['hr.payslip.run'].browse(self._approved_run([self.e1, self.e2], MONTH)['id'])
+        self.company.hard_lock_date = date(2026, 11, 30)
+        env = self.env(context={'allowed_company_ids': [self.other_company.id, self.company.id]})
+        with race_request() as request_stub:
+            request_stub.env = env
+            with self.assertRaises(ApiError) as refusal:
+                env['liwan.hr.payroll.posting']._liwan_post(run)
+        self.assertEqual((refusal.exception.status, refusal.exception.code), (422, 'period_locked'))
+        self.assertEqual(refusal.exception.field, 'date')
+        self.assertEqual(run.liwan_state, 'approved')
+        self.assertFalse(self.env['account.move'].search_count([('liwan_payroll_origin', '=', 'run')]))
+
+    def test_post_ignores_a_locked_period_of_the_working_company(self):
+        """The run's company is open, so a session whose own company locked the day still posts it."""
+        run = self.env['hr.payslip.run'].browse(self._approved_run([self.e1, self.e2], MONTH)['id'])
+        self.other_company.hard_lock_date = date(2026, 11, 30)
+        env = self.env(context={'allowed_company_ids': [self.other_company.id, self.company.id]})
+        with race_request() as request_stub:
+            request_stub.env = env
+            move = env['liwan.hr.payroll.posting']._liwan_post(run)
+        self.assertEqual((move.company_id, move.state), (self.company, 'posted'))
+        self.assertEqual(run.liwan_state, 'posted')
+
+    def test_post_refusal_keeps_the_run_company_when_the_working_company_is_locked(self):
+        """A failure that is not a lock answers its own code, not the working company's period_locked."""
+        run = self.env['hr.payslip.run'].browse(self._approved_run([self.e1, self.e2], MONTH)['id'])
+        self.other_company.hard_lock_date = date(2026, 11, 30)
+        env = self.env(context={'allowed_company_ids': [self.other_company.id, self.company.id]})
+        refused = UserError('the analytic distribution is not valid')
+        with race_request() as request_stub, patch.object(
+            self.env.registry['account.move'], 'action_post', side_effect=refused,
+        ):
+            request_stub.env = env
+            with self.assertRaises(ApiError) as refusal:
+                env['liwan.hr.payroll.posting']._liwan_post(run)
+        self.assertEqual((refusal.exception.status, refusal.exception.code), (422, 'invalid'))
+        self.assertEqual(str(refusal.exception), str(refused))
+        self.assertEqual(run.liwan_state, 'approved')
 
     def test_posting_uses_payslip_department_snapshot(self):
         run = self._approved_run([self.e1, self.e2], MONTH)
