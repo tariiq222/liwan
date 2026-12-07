@@ -11,7 +11,14 @@ from psycopg.conninfo import make_conninfo
 from liwan_ai_service.control import StateCompatibilityError
 from liwan_ai_service.store import initialize_tenant
 from liwan_ai_service.tenancy import DATABASE_NAME, TenantDirectory, UnknownTenant
-from liwan_ai_service.tenant_state import TenantState, TenantStates, TenantStateUnavailable
+from liwan_ai_service.tenant_state import (
+    MAX_OPEN_POOLS,
+    MAX_STATE_CONNECTIONS,
+    POOL_MAX_SIZE,
+    TenantState,
+    TenantStates,
+    TenantStateUnavailable,
+)
 
 requires_postgres = pytest.mark.skipif(not os.environ.get("AI_TEST_DATABASE_URL"), reason="needs AI_TEST_DATABASE_URL")
 
@@ -91,6 +98,82 @@ async def test_a_memory_state_is_kept_for_the_process():
         assert await state_of(states, "a") is first
     finally:
         await states.aclose()
+
+
+class FakePool:
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+class Pooled(TenantStates):
+    """Memory states behind fake pools: the pool bookkeeping without a database."""
+
+    def __init__(self, directory: MappingDirectory, **options) -> None:
+        super().__init__(directory, "postgresql://unused", graph_factory, **options)
+        self.pools: dict[str, FakePool] = {}
+
+    async def _build(self, database):
+        pool = self.pools[database] = FakePool()
+        return self._memory_state(database), pool
+
+
+async def test_a_sweep_does_not_keep_an_unused_pool_open():
+    states = Pooled(MappingDirectory({"a": "db_a"}), idle_seconds=0.05)
+    try:
+        await state_of(states, "a")
+        await asyncio.sleep(0.1)
+        assert [state.database async for state in states.each()] == ["db_a"]
+        await states.close_idle()
+        assert states.pools["db_a"].closed is True  # idle time counts from the request, not from the sweep
+    finally:
+        await states.aclose()
+
+
+async def test_a_sweep_closes_what_it_opened_but_not_a_pool_a_request_used_meanwhile():
+    states = Pooled(MappingDirectory({"a": "db_a", "b": "db_b"}))
+    try:
+        async for state in states.each():
+            if state.database == "db_a":
+                await state_of(states, "a")
+        assert states.pools["db_a"].closed is False and states.pools["db_b"].closed is True
+    finally:
+        await states.aclose()
+
+
+async def test_the_bound_refuses_one_more_pool_while_every_pool_is_in_use():
+    states = Pooled(MappingDirectory({"a": "db_a", "b": "db_b"}), max_open=1, pool_wait_seconds=0.05)
+    try:
+        async with states.use("a"):
+            with pytest.raises(TenantStateUnavailable) as raised:
+                await state_of(states, "b")
+            assert str(raised.value) == "ai_state_unavailable"
+            assert list(states.pools) == ["db_a"] and states.pools["db_a"].closed is False
+        assert (await state_of(states, "b")).database == "db_b"  # the freed pool makes room
+        assert states.pools["db_a"].closed is True
+    finally:
+        await states.aclose()
+
+
+async def test_the_bound_waits_for_a_pool_to_be_freed():
+    states = Pooled(MappingDirectory({"a": "db_a", "b": "db_b"}), max_open=1, pool_wait_seconds=30)
+    try:
+        async with states.use("a"):
+            waiting = asyncio.create_task(state_of(states, "b"))
+            await asyncio.sleep(0.05)
+            assert not waiting.done() and "db_b" not in states.pools
+        assert (await asyncio.wait_for(waiting, 5)).database == "db_b"
+        assert states.pools["db_a"].closed is True and states.pools["db_b"].closed is False
+    finally:
+        await states.aclose()
+
+
+def test_the_worst_case_connection_count_is_the_bound_times_the_pool_size():
+    assert MAX_STATE_CONNECTIONS == MAX_OPEN_POOLS * POOL_MAX_SIZE == 160
+    states = memory_states(MappingDirectory({}))
+    assert (states.max_open, states.pool_max_size) == (MAX_OPEN_POOLS, POOL_MAX_SIZE)
 
 
 def database_url() -> str:
@@ -190,7 +273,7 @@ async def test_close_idle_closes_a_pool_unused_for_the_idle_window():
 
 
 @requires_postgres
-async def test_a_pool_in_use_is_neither_idle_closed_nor_evicted():
+async def test_a_pool_in_use_is_neither_idle_closed_nor_evicted_and_holds_the_bound():
     first, second = ScratchDatabase(), ScratchDatabase()
     await first.create()
     await second.create()
@@ -198,13 +281,15 @@ async def test_a_pool_in_use_is_neither_idle_closed_nor_evicted():
     await initialize_tenant(tenant_conninfo(second.name))
     states = TenantStates(
         MappingDirectory({"a": first.name, "b": second.name}), database_url(), graph_factory, max_open=1, idle_seconds=0,
+        pool_wait_seconds=0.05,
     )
     try:
         async with states.use("a") as busy:
             await asyncio.sleep(0.01)
             await states.close_idle()
-            other = await state_of(states, "b")  # max_open is exceeded rather than closing the busy pool
-            assert busy.store.pool.closed is False and other.store.pool.closed is False
+            with pytest.raises(TenantStateUnavailable, match="ai_state_unavailable"):
+                await state_of(states, "b")  # refused rather than closing the busy pool or opening past max_open
+            assert busy.store.pool.closed is False
             assert await busy.store.create("r_1", "42") is not None
         await asyncio.sleep(0.01)
         await states.close_idle()
