@@ -241,3 +241,53 @@ A post-processing that fails after a settlement is logged as an error carrying t
 reference and the exception class name only, never the message or the stack: either can hold payer
 or credential data. Evidence: `test_failed_post_processing_logs_the_exception_class` in
 `tests/test_reconciliation.py`.
+
+Inbound callbacks. The stock Paymob controller logs the whole redirection query and the whole
+notification object at INFO, and they carry the card's digits and the payer's name, email, phone and
+address (`source_data.pan`, `order.billing_data`). `controllers/hooks.py` installs a filter once at
+import on the stock logger `odoo.addons.payment_paymob.controllers.main`: it drops the records whose
+message text starts with `Handling redirection from Paymob with data:` or
+`Notification received from Paymob with data:` (stock's two payload dumps) and passes every other
+record of that logger, with the logger's level and handlers untouched. The relay writes one INFO line
+before it calls stock, so a callback that stock then refuses or fails leaves it too:
+`Relaying <kind> callback from gateway <code>.` on `odoo.addons.liwan_payments.controllers.hooks`
+(for example `Relaying webhook callback from gateway paymob.`). It carries the kind of callback and
+the gateway code only. A refused callback answers JSON carrying stock's own reason for the refusal
+(`error.name`), never the gateway's body, so the answer follows the same rule as the log. The request
+line itself is the platform's to mask: `liwan_platform/secret_mask.py` replaces the value of every
+secret parameter with `***` and keeps the parameter name and the route readable, so a payer's return
+line reads `billing_data[email]=***` and `source_data.pan=***`. The signature check, the settlement and
+the acknowledgements are stock's and are unchanged. Regression evidence at the Odoo `HttpCase`
+layer, in `tests/test_gateway_callbacks.py`: `test_the_webhook_log_carries_no_payer_data_or_pan` and
+`test_the_return_log_carries_no_payer_data_or_pan` assert that no record of the stock logger or of
+the relay logger repeats the card number or a payer value, and
+`test_the_relay_still_logs_its_own_safe_line` asserts the relay's own line. The mask's own evidence is
+`test_the_payer_return_line_keeps_its_route_and_loses_the_payer_data` in
+`liwan_platform/tests/test_access_token_log_mask.py`.
+
+Limits of the filter. It knows a dump by its message text, so a stock upgrade that rewords either
+message makes the filter inert and turns the leak test of that callback red. It is installed when the
+controllers load, so nothing is filtered before that. It removes nothing already written: lines
+logged before this filter was in place stay in the existing logs until they rotate. The tests capture
+the stock logger and the relay logger only; no other logger and no log file was checked.
+
+Limits of the mask. It reads three shapes: a query pair (`?name=value`, after `?`, `&` or `;`), a
+path token (`/api/v1/public/inbox/catalog/images/<id>/<token>`), and a quoted pair (`'name': 'value'`
+or `"name": "value"`; the stock payload dumps are dropped by the filter above, so this shape covers
+exception text and other repr-shaped lines). A name is decoded, split on `.`, `_`, `-`, a bracket and
+a camelCase boundary, and matched on its segments: `token`, `signature`, `hmac`, `secret`, `password`,
+`cvv` and `expiry` match at the end of a segment with any prefix and a trailing digit run
+(`clientsecret`, `webhookhmac`, `otpsecret`, `xsignature`, `mytoken`, `token2`), while `pan`, `email`
+and `phone` are English words and match a whole segment, optionally followed by a digit run (`pan2`,
+`email2`, `phone_number`), which keeps `span`, `japan`, `microphone`, `panorama`, `emailbox`,
+`phonebook` and `monkey` readable; `key` matches only exactly, so `key2` stays readable, and `apikey`
+and `cardpan` are compounds the mask knows by prefix, so `apikeyzz` masks. A query or quoted name is a
+namespace only when its segments run `billing` + `data`: `order.billing_data.iban` loses its value
+while `order.source_data.iban` stays readable, and `source_data[pan]` masks through the field word
+`pan`, not through its namespace. In a quoted dump, a payer namespace (`billing_data`, `source_data`
+and their `.`/`-` spellings, percent-encoded too) masks every value inside its braced or bracketed
+region at any depth: a quoted value in either quote, a value holding an apostrophe, or a bare number.
+Its field names and its braces, brackets, commas and colons stay, so the printed shape reads on:
+`{'billing_data': {'nested': {'pan': '***'}}}` and `{'billing_data': [***, ***]}`. What it does not
+catch: a free text sentence that merely names a field, a field name it does not know (`'iban': '…'`),
+and a value that is not written as one of those three shapes.
