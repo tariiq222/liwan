@@ -3,8 +3,10 @@
 from datetime import timedelta
 
 from odoo import fields
+from odoo.fields import Command
+from odoo.tests import new_test_user
 
-from .common import LiwanHelpdeskCase
+from .common import LiwanHelpdeskCase, company_values
 
 
 class ReportsApiTest(LiwanHelpdeskCase):
@@ -95,3 +97,74 @@ class ReportsApiTest(LiwanHelpdeskCase):
         body = self.report('30')
         self.assertEqual(body['total'], 1)
         self.assertEqual([row['count'] for row in body['stages']], [1])
+
+
+class ReportsCompanyScopeTest(LiwanHelpdeskCase):
+    """A report measures the tickets of one company against that company's own targets.
+
+    A delegated branch keeps its own settings, so a parent's target applied to a branch ticket would
+    report a compliance nobody promised. The lead holds the desk supervisor role in both companies, which
+    pins both into the request's working set: the report still answers for the company the session works in.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # A company without a chart keeps the branch fixture free of the accounting precommit a child inherits.
+        cls.root = cls.env['res.company'].create(company_values(cls.env, 'Report root'))
+        cls.branch = cls.env['res.company'].create(
+            company_values(cls.env, 'Report branch', parent_id=cls.root.id))
+        cls.root_team = cls._team(cls.root, 'Root support')
+        cls.branch_team = cls._team(cls.branch, 'Branch support')
+        cls.env['liwan.helpdesk.settings'].create([
+            {'company_id': cls.root.id, 'first_response_hours': 5, 'resolution_hours': 40},
+            {'company_id': cls.branch.id, 'first_response_hours': 2, 'resolution_hours': 16},
+        ])
+        supervisor = cls.env.ref('liwan_helpdesk.role_helpdesk_supervisor')
+        cls.lead = new_test_user(
+            cls.env, login='report_branch_lead', password='report_branch_lead_pass_123', name='report_branch_lead',
+            groups='liwan_core.group_employee', company_id=cls.root.id,
+            company_ids=[Command.set([cls.root.id, cls.branch.id])],
+        )
+        cls.env['liwan.access.assignment'].create([
+            {'user_id': cls.lead.id, 'role_id': supervisor.id, 'company_id': cls.root.id},
+            {'user_id': cls.lead.id, 'role_id': supervisor.id, 'company_id': cls.branch.id},
+        ])
+        cls._ticket(cls.root, cls.root_team, 'Root printer')
+        cls._ticket(cls.branch, cls.branch_team, 'Branch printer')
+
+    @classmethod
+    def _ticket(cls, company, team, subject):
+        return cls.env['helpdesk.ticket'].create({
+            'name': subject, 'description': '<p>Report fixture</p>', 'company_id': company.id,
+            'team_id': team.id, 'stage_id': team._get_applicable_stages()[:1].id, 'user_id': cls.lead.id,
+        })
+
+    def sign_in(self):
+        self.authenticate(self.lead.login, f'{self.lead.login}_pass_123')
+
+    def switch(self, company):
+        response = self.api('POST', '/api/v1/me/company', json={'company_id': company.id})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response
+
+    def report(self):
+        response = self.api('GET', '/api/v1/helpdesk/reports?period=30')
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def test_the_report_of_the_parent_company_leaves_the_branch_numbers_out(self):
+        self.sign_in()
+        body = self.report()
+        # The branch ticket is inside the working set, yet the parent answers for the parent's desk only.
+        self.assertEqual(body['total'], 1)
+        self.assertEqual(body['kpis']['first_response_target'], 5)
+        self.assertEqual(body['kpis']['resolution_target'], 40)
+
+    def test_the_report_of_the_branch_measures_against_the_branch_targets(self):
+        self.sign_in()
+        self.switch(self.branch)
+        body = self.report()
+        self.assertEqual(body['total'], 1)
+        self.assertEqual(body['kpis']['first_response_target'], 2)
+        self.assertEqual(body['kpis']['resolution_target'], 16)

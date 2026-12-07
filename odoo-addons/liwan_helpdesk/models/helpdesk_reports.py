@@ -1,9 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The numbers of the desk: first response, resolution, service-level compliance and each agent's load.
 
-Every figure is read from the tickets the caller may see and computed with one pass over them, so two
-people opening the page at the same moment never see different answers for the same period. The targets
-come from the company's settings; a zero target disables that measure instead of reporting a zero.
+Every figure is read from the working company's own tickets the caller may see and computed with one pass
+over them, so two people opening the page at the same moment never see different answers for the same
+period. The targets come from that company's settings; a zero target disables that measure instead of
+reporting a zero.
 """
 from datetime import timedelta
 
@@ -39,10 +40,21 @@ class LiwanHelpdeskReports(models.AbstractModel):
 
     @api.model
     def _liwan_report(self, period):
-        """``{period, kpis, agents, stages}`` of the working company for the last ``period`` days."""
-        settings = self.env['liwan.helpdesk.settings']._liwan_for(self.env.company)
+        """``{period, kpis, agents, stages}`` of the working company's own tickets for the last ``period`` days.
+
+        The rows and the targets are read in the same company: a delegated branch keeps its own settings, so
+        a parent's target applied to a branch ticket would report a compliance nobody promised, and the
+        reverse would hide a breach the branch actually has. The report is therefore one company's desk
+        even when the caller administers several; the others have their own, in their own working company.
+        """
+        company = self.env.company
+        settings = self.env['liwan.helpdesk.settings']._liwan_for(company)
         since = fields.Datetime.now() - timedelta(days=period)
-        domain = [*self.env['liwan.helpdesk.visibility']._liwan_domain(), ('create_date', '>=', since)]
+        domain = [
+            ('company_id', '=', company.id),
+            *self.env['liwan.helpdesk.visibility']._liwan_domain(),
+            ('create_date', '>=', since),
+        ]
         tickets = self.env['helpdesk.ticket'].search(domain, order='create_date')
         now = fields.Datetime.now()
         response_hours, resolution_hours, met, late = [], [], 0, 0
