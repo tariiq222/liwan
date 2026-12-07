@@ -33,7 +33,8 @@
     "e2e": {
       "zod": "^4.6.7"
     },
-    "tailwind-variants": "3.3.1"
+    "tailwind-variants": "3.3.1",
+    "tar": "^8.1.4"
   },
   "devDependencies": {
     "@ai-sdk/openai": "^4.0.125",
