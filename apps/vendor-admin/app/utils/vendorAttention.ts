@@ -60,6 +60,9 @@ export function attentionPresentation(item: AttentionItem): AttentionPresentatio
       return { to: customerTab(item, 'workspace'), tone: 'destructive', icon: 'i-lucide-mail-x', actionKey: action(item.kind) }
     case 'notice_failed':
       return { to: customerTab(item, 'subscription'), tone: 'warning', icon: 'i-lucide-mail-warning', actionKey: action(item.kind) }
+    case 'alert_failed':
+      // Read only: the alert itself named the page and could not be delivered, so there is nothing the list opens.
+      return { to: null, tone: 'destructive', icon: 'i-lucide-mail-x', actionKey: null }
     case 'operation_failed':
       return { to: item.operation_id ? { path: `/operations/${item.operation_id}`, query: { source: 'legacy', returnTo: '/overview' } } : null, tone: 'destructive', icon: 'i-lucide-circle-alert', actionKey: action(item.kind) }
     case 'shared_operation_failed':
@@ -116,6 +119,7 @@ export function attentionMessage(item: AttentionItem, now: Date): { key: string,
         : { key: 'stalled_waiting', days: Math.max(0, daysBetween(item.since, now)), operation: null }
     case 'invitation_failed': return { key: 'invitation_failed', days: null, operation: null }
     case 'notice_failed': return { key: 'notice_failed', days: null, operation: item.detail }
+    case 'alert_failed': return { key: 'alert_failed', days: null, operation: item.detail }
     case 'operation_failed': return { key: 'operation_failed', days: null, operation: item.detail }
     case 'shared_operation_failed': return { key: 'shared_operation_failed', days: null, operation: item.detail }
     case 'setup_required': return { key: 'setup_required', days: null, operation: null }

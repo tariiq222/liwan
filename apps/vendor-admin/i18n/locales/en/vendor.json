@@ -86,6 +86,7 @@
         "invitation_failed": "The admin invitation could not be delivered after several attempts: nobody can open the workspace yet",
         "bank_transfer_claimed": "The customer says it transferred on {operation}: confirm the transfer once the money arrives",
         "notice_failed": "A notice to the customer could not be sent ({operation})",
+        "alert_failed": "An owner alert could not be delivered ({operation}), so this fact was not announced. Fix the mail or Telegram channel: the alert is retried a day after it gave up.",
         "operation_failed": "Operation failed: {operation}",
         "shared_operation_failed": "A shared-runtime operation is stuck or was abandoned: {operation}",
         "setup_required": "Needs commercial setup",
