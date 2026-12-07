@@ -86,6 +86,7 @@
         "invitation_failed": "تعذّر تسليم دعوة المدير بعد عدة محاولات: لا أحد يستطيع دخول مساحة العمل بعد",
         "bank_transfer_claimed": "يقول العميل إنه حوّل المبلغ بتاريخ {operation}: أكّد التحويل عند وصول المال",
         "notice_failed": "تعذّر إرسال إشعار إلى العميل ({operation})",
+        "alert_failed": "تعذّر إرسال تنبيه للمالك ({operation})، فلم يصل هذا الحدث إليه. أصلح قناة البريد أو Telegram: يُعاد الإرسال بعد يوم من التوقف.",
         "operation_failed": "فشلت عملية: {operation}",
         "shared_operation_failed": "عملية على البيئة المشتركة متعثرة أو أُغلقت: {operation}",
         "setup_required": "يحتاج إعدادًا تجاريًا",

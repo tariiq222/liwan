@@ -161,6 +161,14 @@ const subjectsSql = `WITH latest AS (
     AND NOT EXISTS (SELECT 1 FROM commercial_outbox later WHERE later.kind=ob.kind AND later.aggregate_id=ob.aggregate_id
       AND later.status='done' AND later.created_at>ob.created_at)
   ORDER BY c.id, ob.processed_at DESC
+), failed_alerts AS (
+  -- An owner alert whose every channel gave up: the owner was never told about that fact, and the failed row is the only record of
+  -- it. detail is the alert's event kind and the channel error that stopped it; the row reopens a day later (vendor-alerts.ts), so
+  -- the item leaves this list once the next attempt delivers, and a fact that is delivered is never alerted twice.
+  SELECT (ob.payload->>'customer_id')::uuid AS customer_id, c.tenant_id, COALESCE(c.name, 'payment provider') AS name,
+    COALESCE(ob.processed_at, ob.created_at) AS at, ob.payload->>'event' || COALESCE(': ' || (ob.payload->>'error'), '') AS detail
+  FROM commercial_outbox ob LEFT JOIN customers c ON c.id=(ob.payload->>'customer_id')::uuid
+  WHERE ob.kind='vendor.alert' AND ob.status='failed'
 ), deletion_due AS (
   -- A customer's own deletion request whose withdrawal window has ended: it is in its final hold (the workspace still works and the vendor can still
   -- withdraw it if it is not legitimate); the runner carries the deletion out when the hold ends.
@@ -228,6 +236,7 @@ const subjectsSql = `WITH latest AS (
   UNION ALL SELECT 4,'stalled_activation', customer_id, tenant_id, NULL, NULL, name, ${iso('order_created_at')}, fulfillment_state, order_created_at FROM stalled
   UNION ALL SELECT 4,'invitation_failed', customer_id, tenant_id, NULL, NULL, name, ${iso('created_at')}, NULL, created_at FROM invitation_failures
   UNION ALL SELECT 4,'notice_failed', customer_id, tenant_id, NULL, NULL, name, ${iso('processed_at')}, reason, processed_at FROM failed_notices
+  UNION ALL SELECT 4,'alert_failed', customer_id, tenant_id, NULL, NULL, name, ${iso('at')}, detail, at FROM failed_alerts
   UNION ALL SELECT 5,'operation_failed', customer_id, tenant_id, id, NULL, name, ${iso('updated_at')}, type, updated_at FROM failed_ops
   UNION ALL SELECT 5,'shared_operation_failed', customer_id, tenant_id, id, NULL, name, ${iso('at')}, type, at FROM failed_jobs
   UNION ALL SELECT 6,'setup_required', customer_id, tenant_id, NULL, NULL, name, ${iso('customer_created_at')}, NULL, customer_created_at FROM setup
