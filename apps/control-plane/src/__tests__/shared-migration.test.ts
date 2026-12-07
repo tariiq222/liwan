@@ -341,8 +341,9 @@ it('registers version eighty-four once and supersedes the trial-less seed revisi
   const sql = f.query.mock.calls.map(([s]) => String(s))
   expect(sql.filter((s) => s === 'INSERT INTO schema_migrations(version) VALUES(84)')).toHaveLength(1)
   const mark84 = sql.indexOf('INSERT INTO schema_migrations(version) VALUES(84)')
-  // The file is sent as one batch, and the run commits right after its ledger row: it has no transaction control of its own.
-  expect(sql.slice(mark84, mark84 + 2)).toEqual(['INSERT INTO schema_migrations(version) VALUES(84)', 'COMMIT'])
+  // The file is sent as one batch and has no transaction control of its own; the run moves on to the next version.
+  expect(sql.slice(mark84, mark84 + 2)).toEqual(['INSERT INTO schema_migrations(version) VALUES(84)',
+    'SELECT version FROM schema_migrations WHERE version=85'])
   const body84 = sql[mark84 - 1]!
   expect(body84).not.toMatch(/\b(COMMIT|ROLLBACK)\b/i)
   // The lock is a separate statement before reading revision state, so the reads see the publisher's commit.
@@ -363,4 +364,21 @@ it('registers version eighty-four once and supersedes the trial-less seed revisi
   const g = fixture([...applied, 84])
   await migrate(g.pool)
   expect(g.query.mock.calls.map(([s]) => s)).not.toContain('INSERT INTO schema_migrations(version) VALUES(84)')
+})
+it('registers version eighty-five once and guards the audit, operation and payment events', async () => {
+  const applied = Array.from({ length: 84 }, (_, i) => i + 1).filter((v) => v !== 40 && v !== 41)
+  const f = fixture(applied)
+  await migrate(f.pool)
+  const sql = f.query.mock.calls.map(([s]) => String(s))
+  expect(sql.filter((s) => s === 'INSERT INTO schema_migrations(version) VALUES(85)')).toHaveLength(1)
+  const mark85 = sql.indexOf('INSERT INTO schema_migrations(version) VALUES(85)')
+  // The file is sent as one batch, and the run commits right after its ledger row: it has no transaction control of its own.
+  expect(sql.slice(mark85, mark85 + 2)).toEqual(['INSERT INTO schema_migrations(version) VALUES(85)', 'COMMIT'])
+  const body85 = sql[mark85 - 1]!
+  expect(body85).not.toMatch(/\b(COMMIT|ROLLBACK)\b/i)
+  for (const table of ['operation_events', 'audit_events', 'payment_events'])
+    expect(body85).toMatch(new RegExp(`CREATE TRIGGER ${table}_guard BEFORE UPDATE OR DELETE ON ${table}\\s+FOR EACH ROW`))
+  const g = fixture([...applied, 85])
+  await migrate(g.pool)
+  expect(g.query.mock.calls.map(([s]) => s)).not.toContain('INSERT INTO schema_migrations(version) VALUES(85)')
 })

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Pool } from 'pg'
 import { migrate } from '../db.js'
+import { removeAuditEvents } from './helpers/audit-events.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
 const root = fileURLToPath(new URL('../..', import.meta.url))
@@ -89,7 +90,7 @@ else describe('admin CLI', () => {
     expect(refused.code).toBe(1); expect(refused.stderr).toMatch(/catalog check failed/)
     expect((await pool.query('SELECT 1 FROM catalog_entries WHERE version=$1', [refusedVersion])).rowCount).toBe(0)
 
-    await pool.query('DELETE FROM audit_events WHERE subject=$1', [stored.rows[0].id])
+    await removeAuditEvents(pool, 'subject=$1', [stored.rows[0].id])
     await pool.query('DELETE FROM catalog_entries WHERE version=$1', [version])
   }, 120_000)
   it('validates a legacy draft on re-import and refuses different bytes under the same version', async () => {
@@ -113,7 +114,7 @@ else describe('admin CLI', () => {
     expect(refused.code).toBe(1); expect(refused.stderr).toMatch(/different source bytes/)
     expect((await pool.query('SELECT status FROM catalog_entries WHERE version=$1', [other])).rows[0].status).toBe('draft')
 
-    await pool.query('DELETE FROM audit_events WHERE subject = ANY($1::text[])', [[id, otherId]])
+    await removeAuditEvents(pool, 'subject = ANY($1::text[])', [[id, otherId]])
     await pool.query('DELETE FROM catalog_entries WHERE id = ANY($1::uuid[])', [[id, otherId]])
   }, 120_000)
 })
