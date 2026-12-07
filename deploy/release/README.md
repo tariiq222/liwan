@@ -676,3 +676,33 @@ then run `rollback`: it clears the halt and failed-candidate records and finishe
 already committed, and inspects the loaded unit first like `run` (`worker_unit_unfenced`). A rollback that halted after `rolled_back` has its swap behind it: `rollback` repeats only the ending, the old services and `proxy`, the ingress check and the permit, never a second swap. The one halt `rollback` cannot finish is `run_journal_unsupported`: the journal itself is what it cannot read, so it answers the same refusal and clears nothing; the way back is the served checkout's own driver, named in the refusal table. A run that stopped before the stop (phases `verified`, `quiescing`, `captured`) holds no snapshot and may have no
 tenant inventory, so `rollback` only cancels it: no maintenance, no stop; when the worker had been fenced the permit is written back for the served release and its worker restarted; `run.json` is cleared. After a rolled-back failure there is no halt: the next job run tries the then-current candidate again.
 Never delete `run.json` by hand.
+
+### What a halted release leaves behind
+
+A halt a rollback writes (`rollback_halt` for a failed rollback ending) leaves this state on purpose, and nothing
+restores it on a timer:
+
+| What | State after the halt |
+| --- | --- |
+| maintenance marker (`<pool state>/maintenance/active`) | present: `enter_maintenance` is not undone |
+| worker permit (`/var/lib/liwan-release/worker-permit`) | absent: `fence_worker` revoked it and `permit_worker` was never reached |
+| `proxy` | stopped (`stop_proxy`), so the site answers no maintenance `503`, only the missing listener |
+| `guard`, `web`, `ai`, `odoo`, `control-api`, `vendor-console` | stopped, or already started again by the previous release's private start, depending on where the rollback stopped; the databases stay up |
+| `run.json` | kept, at the phase it failed in, so `rollback` can finish that run |
+
+The first deploy halts the same way (`halt` in `roll_back`, with `stop_bootstrap` stopping the failed stack) but clears
+`run.json`, because there is nothing to roll back to: there `rollback` only clears the halt record, and the way out is a
+new `run` that reaches `opening` and removes the marker itself.
+
+The ways back are the endings of `release.py rollback`: `finish_cancel` for a run that stopped before the stop (no
+snapshots, no marker: it only writes the served release's permit back and starts its worker), and `finish_rollback` for a
+rollback, which starts the previous release in private, starts its `proxy`, removes the marker through `leave_maintenance`,
+requires the `200`, then writes the permit and starts the worker. A run that already reached `rolled_back` repeats only
+that ending. `rollback` deletes the halt record first; until it runs, `run` answers `RESULT: halted <reason>` (exit 3) and
+changes nothing (`run_journal_unsupported` is the one halt no `rollback` can finish, as the refusal table says).
+
+While both fences stay closed the shared worker has no permit and does not run, so provisioning, backups and restores,
+tenant deletion and every billing effect (renewals, dunning, notices, refunds) wait for it for every tenant, not just for
+the one being changed. Nothing is lost and nothing is charged: the queued work runs in order once an operator writes a
+permit. A halt is therefore an operational stop of the whole environment's lifecycle and billing, not a defect of the
+release.
