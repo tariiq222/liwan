@@ -51,6 +51,8 @@ EXIT_OK = 0
 EXIT_REFUSED = 2
 EXIT_NOT_VERIFIED = 3
 REGISTRY_ENVIRONMENT_VARIABLE = 'LIWAN_TENANT_REGISTRY_PATH'
+REGISTRY_RESOLVER = Path(__file__).resolve().parents[1] / 'shared' / 'backup-binding.mjs'
+REGISTRY_TIMEOUT_SECONDS = 10
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -213,15 +215,38 @@ def _registry_source(args: argparse.Namespace) -> CaptureSource:
     )
 
 
-def registry_binding(tenant: str) -> dict[str, object]:
-    """The published binding of one tenant: database, filestore and whether it is retired."""
+def _registry_path() -> Path:
     registry = Path(os.environ.get(REGISTRY_ENVIRONMENT_VARIABLE, ''))
     require(registry.is_absolute(), f'{REGISTRY_ENVIRONMENT_VARIABLE} must be an absolute tenant registry path')
-    resolver = Path(__file__).resolve().parents[1] / 'shared' / 'backup-binding.mjs'
+    return registry
+
+
+def registry_tenants() -> list[str]:
+    """The ids of every tenant the published registry still binds (retired ones are left out).
+
+    A host whose registry file does not exist yet has no tenant, the same answer the release gives.
+    """
+    registry = _registry_path()
+    if not registry.exists():
+        return []
     try:
         result = subprocess.run(
-            ['node', str(resolver), str(registry), tenant],
-            check=False, capture_output=True, text=True, timeout=10,
+            ['node', str(REGISTRY_RESOLVER), '--list', str(registry)],
+            check=False, capture_output=True, text=True, timeout=REGISTRY_TIMEOUT_SECONDS,
+        )
+        require(result.returncode == 0, 'tenant registry is unavailable')
+        return [require_tenant(str(item['tenantId'])) for item in json.loads(result.stdout)]
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, BackupError) as error:
+        raise BackupError('could not read the list of tenants from the registry') from error
+
+
+def registry_binding(tenant: str) -> dict[str, object]:
+    """The published binding of one tenant: database, filestore and whether it is retired."""
+    registry = _registry_path()
+    try:
+        result = subprocess.run(
+            ['node', str(REGISTRY_RESOLVER), str(registry), tenant],
+            check=False, capture_output=True, text=True, timeout=REGISTRY_TIMEOUT_SECONDS,
         )
         require(result.returncode == 0, 'tenant registry is unavailable or the tenant has no published binding')
         binding = json.loads(result.stdout)
@@ -267,8 +292,8 @@ def _write_json(payload: Mapping[str, object]) -> None:
     sys.stdout.write(json.dumps(payload, indent=2, sort_keys=True) + '\n')
 
 
-def _store(args: argparse.Namespace) -> ObjectStore:
-    return build_store(args.store_root, os.environ)
+def _store(args: argparse.Namespace, *, deleting: bool = False) -> ObjectStore:
+    return build_store(args.store_root, os.environ, deleting=deleting)
 
 
 def _run_capture(args: argparse.Namespace, runner, _tools) -> int:
@@ -293,13 +318,13 @@ def _run_capture(args: argparse.Namespace, runner, _tools) -> int:
 
 
 def _run_prune(args: argparse.Namespace, _runner, _tools) -> int:
-    report = prune(_store(args), _source_name(args), now=_parse_now(args.now))
+    report = prune(_store(args, deleting=True), _source_name(args), now=_parse_now(args.now))
     _write_json(report.as_dict())
     return EXIT_OK
 
 
 def _run_purge(args: argparse.Namespace, _runner, _tools) -> int:
-    report = purge_tenant(_store(args), args.tenant, args.settle_seconds)
+    report = purge_tenant(_store(args, deleting=True), args.tenant, args.settle_seconds)
     _write_json({**report.as_dict(), 'status': 'purged'})
     return EXIT_OK
 

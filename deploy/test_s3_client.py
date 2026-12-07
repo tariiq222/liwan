@@ -168,7 +168,7 @@ class TestS3StoreOverAnInjectedTransport(unittest.TestCase):
         )
         self.sent = []
         self.reply = (200, {}, b'')
-        self.store = s3_client.S3Store(self.credentials, transport=self.transport)
+        self.store = s3_client.S3Store(self.credentials, transport=self.transport, allow_delete=True)
 
     def transport(self, request):
         self.sent.append(request)

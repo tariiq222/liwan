@@ -1542,6 +1542,75 @@ class TestCommandLine(PipelineCase):
         self.assertIn('backup_pipeline:', stderr)
 
 
+BUCKET_ENVIRON = {
+    'LIWAN_BACKUP_S3_ENDPOINT': 'https://objectstorage.example.test',
+    'LIWAN_BACKUP_S3_REGION': 'me-jeddah-1',
+    'LIWAN_BACKUP_S3_BUCKET': 'liwan-backups',
+}
+CAPTURE_KEY_ENVIRON = {
+    'LIWAN_BACKUP_S3_ACCESS_KEY': 'capture-access-synthetic',
+    'LIWAN_BACKUP_S3_SECRET_KEY': 'capture-secret-synthetic',
+}
+PRUNE_KEY_ENVIRON = {
+    'LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY': 'prune-access-synthetic',
+    'LIWAN_BACKUP_S3_PRUNE_SECRET_KEY': 'prune-secret-synthetic',
+}
+
+
+class TestBackupKeySplit(unittest.TestCase):
+    """The capture key never deletes; the prune key is loaded by prune and purge alone."""
+
+    def test_a_store_built_from_the_capture_key_refuses_delete_without_a_request(self):
+        built = store_module.build_store(None, {**BUCKET_ENVIRON, **CAPTURE_KEY_ENVIRON})
+        with mock.patch('deploy.s3_client.urlopen_transport') as transport, \
+                self.assertRaises(StorageError):
+            built.delete('tenant_a/hourly/x.dump.age')
+        transport.assert_not_called()
+
+    def test_the_capture_store_does_not_need_the_prune_key(self):
+        store_module.build_store(None, {**BUCKET_ENVIRON, **CAPTURE_KEY_ENVIRON})
+
+    def test_a_deleting_store_signs_with_the_prune_key_not_the_capture_key(self):
+        sent = []
+
+        def transport(request):
+            sent.append(request)
+            return 200, {'Content-Length': '1'}, b''
+
+        environ = {**BUCKET_ENVIRON, **CAPTURE_KEY_ENVIRON, **PRUNE_KEY_ENVIRON}
+        with mock.patch('deploy.s3_client.urlopen_transport', transport):
+            store_module.build_store(None, environ, deleting=True).delete('tenant_a/hourly/x.dump.age')
+        self.assertEqual([request.method for request in sent], ['HEAD', 'DELETE'])
+        for request in sent:
+            authorization = request.headers['authorization']
+            self.assertIn('prune-access-synthetic/', authorization)
+            self.assertNotIn('capture-access-synthetic', authorization)
+
+    def test_a_deleting_store_has_no_fallback_to_the_capture_key(self):
+        with self.assertRaises(StorageError) as caught:
+            store_module.build_store(None, {**BUCKET_ENVIRON, **CAPTURE_KEY_ENVIRON}, deleting=True)
+        self.assertIn('LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY is required', str(caught.exception))
+
+    def test_prune_and_purge_refuse_to_run_without_the_prune_key(self):
+        environ = {**BUCKET_ENVIRON, **CAPTURE_KEY_ENVIRON}
+        for argv in (['prune', '--tenant', TENANT], ['purge', '--tenant', TENANT, '--settle-seconds', '0']):
+            with self.subTest(command=argv[0]), mock.patch.dict(os.environ, environ, clear=True):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    code = main(argv)
+                self.assertEqual(code, EXIT_REFUSED)
+                self.assertIn('LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY is required', stderr.getvalue())
+
+    def test_a_capture_command_does_not_load_the_prune_key(self):
+        environ = {**BUCKET_ENVIRON, **PRUNE_KEY_ENVIRON}
+        with mock.patch.dict(os.environ, environ, clear=True):
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                code = main(['age', '--tenant', TENANT])
+        self.assertEqual(code, EXIT_REFUSED)
+        self.assertIn('LIWAN_BACKUP_S3_ACCESS_KEY is required', stderr.getvalue())
+
+
 class _ScriptedStore(FilesystemStore):
     """A filesystem store with seams: a list hook, a ghost key, a page cap and a delete that may do nothing."""
 

@@ -518,11 +518,26 @@ Every credential is an environment variable, never a repository file:
 LIWAN_BACKUP_S3_ENDPOINT   # the Object Storage endpoint, for example the Riyadh namespace host
 LIWAN_BACKUP_S3_REGION     # the Object Storage region
 LIWAN_BACKUP_S3_BUCKET     # the backup bucket
-LIWAN_BACKUP_S3_ACCESS_KEY # Customer Secret Key access key
-LIWAN_BACKUP_S3_SECRET_KEY # Customer Secret Key secret
+LIWAN_BACKUP_S3_ACCESS_KEY # capture key (Customer Secret Key): put, get and list; it cannot delete
+LIWAN_BACKUP_S3_SECRET_KEY # capture key secret
+LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY # prune key: the only key that may delete; read by prune and purge alone
+LIWAN_BACKUP_S3_PRUNE_SECRET_KEY # prune key secret; no fallback between the two key sets
 LIWAN_BACKUP_PASSPHRASE_FILE # mode 0600 or 0400; one strong line (for example 32 random bytes as hex)
 LIWAN_TENANT_REGISTRY_PATH # absolute path to the trusted shared tenant registry snapshot
 ```
+
+### Scheduled tenant backups
+
+`liwan-tenant-backup.timer` (`deploy/control-plane/`) starts `liwan-tenant-backup.service` at minute 15 of every hour. One run is
+`python3 -B -m deploy.backup.schedule`: it lists the tenants the published registry still binds (the list `deploy/shared/backup-binding.mjs --list`
+gives the release; retired tenants are left out, suspended ones are kept), then for each tenant in turn captures an `hourly` artifact (and a
+`daily` one in the 02:00 UTC hour), prunes, and checks that the newest complete artifact is within the RPO. The check runs after the capture,
+so it reports a tenant whose capture produced nothing new, not the normal gap between two runs. A failed capture or prune raises `backup_failed`
+and a stale or missing newest artifact raises `backup_stale`, both through `deploy/alerts.py` with the tenant id as the target; one tenant's
+failure does not stop the others, and the run exits 1. The stated target is **one hour of data loss (RPO)** from hourly captures; there is no
+point-in-time recovery. Retention stays 7 days hourly and 30 days daily. Configuration is `/etc/liwan/tenant-backup.env`, made from
+`deploy/control-plane/tenant-backup.env.example`; install is step A6.4 of `docs/operations/environment-bringup.md`. A daily artifact is missed
+if the 02:15 run itself fails; the newest of each kind is never pruned.
 
 Run capture from this checkout with the repository's Node version on PATH. The CLI
 uses the tenant's published registry binding to derive the database and filestore.
