@@ -22,6 +22,7 @@ from . import (
     meeting_minute_schedule_scope,
     meeting_minute_snapshot,
     meeting_notification_types,
+    meeting_organizer_guard,
     meeting_resolution,
     meeting_series,
     meeting_settings,
