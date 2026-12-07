@@ -1,11 +1,14 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from datetime import date
 from decimal import Decimal
+from unittest.mock import patch
 
 from odoo.exceptions import UserError
 from odoo.tests import tagged
 
 from .common import RUNS, PayrollFinanceCase
+from .test_payroll_posting import race_request
+from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_hr.models.payroll_math import money
 
 PAYROLL_READ = ('hr.payroll.read', 'hr.employees.read')
@@ -265,6 +268,49 @@ class TestPayrollEosProvision(PayrollFinanceCase):
         self.company.hard_lock_date = date(2026, 11, 30)
         res = self._provision('2026-11')
         self.assertEqual(res.status_code, 422, res.text)
+        self.assertFalse(self.env['liwan.hr.payroll.eos.provision'].search([('company_id', '=', self.company.id)]))
+        self.assertFalse(self._accrual())
+
+    def test_provision_reads_the_lock_of_its_company_while_working_elsewhere(self):
+        """The lock of the provision's company refuses it, not the one of the session's working company."""
+        self._posted_run('2026-11')
+        self.company.hard_lock_date = date(2026, 11, 30)
+        env = self.env(context={'allowed_company_ids': [self.other_company.id, self.company.id]})
+        with race_request() as request_stub:
+            request_stub.env = env
+            with self.assertRaises(ApiError) as refusal:
+                env['liwan.hr.payroll.eos.provision']._liwan_post_provision(self.company, date(2026, 11, 1))
+        self.assertEqual((refusal.exception.status, refusal.exception.code), (422, 'period_locked'))
+        self.assertEqual(refusal.exception.field, 'month')
+        self.assertFalse(self.env['liwan.hr.payroll.eos.provision'].search([('company_id', '=', self.company.id)]))
+        self.assertFalse(self._accrual())
+
+    def test_provision_ignores_a_locked_period_of_the_working_company(self):
+        """The provision's company is open, so a session whose own company locked the month still posts it."""
+        self._posted_run('2026-11')
+        self.other_company.hard_lock_date = date(2026, 11, 30)
+        env = self.env(context={'allowed_company_ids': [self.other_company.id, self.company.id]})
+        with race_request() as request_stub:
+            request_stub.env = env
+            provision = env['liwan.hr.payroll.eos.provision']._liwan_post_provision(
+                self.company, date(2026, 11, 1),
+            )
+        self.assertEqual((provision.company_id, provision.move_id.state), (self.company, 'posted'))
+
+    def test_provision_refusal_keeps_its_company_when_the_working_company_is_locked(self):
+        """A failure that is not a lock answers its own code, not the working company's period_locked."""
+        self._posted_run('2026-11')
+        self.other_company.hard_lock_date = date(2026, 11, 30)
+        env = self.env(context={'allowed_company_ids': [self.other_company.id, self.company.id]})
+        refused = UserError('the analytic distribution is not valid')
+        with race_request() as request_stub, patch.object(
+            self.env.registry['account.move'], 'action_post', side_effect=refused,
+        ):
+            request_stub.env = env
+            with self.assertRaises(ApiError) as refusal:
+                env['liwan.hr.payroll.eos.provision']._liwan_post_provision(self.company, date(2026, 11, 1))
+        self.assertEqual((refusal.exception.status, refusal.exception.code), (422, 'invalid'))
+        self.assertEqual(str(refusal.exception), str(refused))
         self.assertFalse(self.env['liwan.hr.payroll.eos.provision'].search([('company_id', '=', self.company.id)]))
         self.assertFalse(self._accrual())
 

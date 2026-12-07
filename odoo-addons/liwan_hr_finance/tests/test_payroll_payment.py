@@ -3,10 +3,12 @@ from datetime import date, timedelta
 from unittest.mock import patch
 
 from odoo import fields
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, UserError
 from odoo.tests import tagged
 
 from .common import RUNS, PayrollFinanceCase
+from .test_payroll_posting import race_request
+from odoo.addons.liwan_api.controllers.common import ApiError
 
 MONTH = '2026-11'
 PAYROLL_READ = ('hr.payroll.read', 'hr.employees.read')
@@ -230,6 +232,49 @@ class TestPayrollPayment(PayrollFinanceCase):
         self.assertEqual(res.json()['field'], 'date')
         self.assertFalse(self.env['account.payment'].search_count([('memo', '=', MONTH)]))
         self.assertEqual(self.api('GET', f"{RUNS}/{run['id']}").json()['state'], 'posted')
+
+    def test_payment_reads_the_lock_of_the_run_company_while_working_elsewhere(self):
+        """The lock of the run's own company refuses the payment, not the one of the session's working company."""
+        run = self.env['hr.payslip.run'].browse(self._posted_run()['id'])
+        self.company.hard_lock_date = date(2026, 12, 31)
+        env = self.env(context={'allowed_company_ids': [self.other_company.id, self.company.id]})
+        with race_request() as request_stub:
+            request_stub.env = env
+            with self.assertRaises(ApiError) as refusal:
+                env['liwan.hr.payroll.posting']._liwan_record_payment(run, self.bank_journal, date(2026, 12, 1))
+        self.assertEqual((refusal.exception.status, refusal.exception.code), (422, 'period_locked'))
+        self.assertEqual(refusal.exception.field, 'date')
+        self.assertEqual(run.liwan_state, 'posted')
+        self.assertFalse(self.env['account.payment'].search_count([('memo', '=', MONTH)]))
+
+    def test_payment_ignores_a_locked_period_of_the_working_company(self):
+        """The run's company is open, so a session whose own company locked the day still pays it."""
+        run = self.env['hr.payslip.run'].browse(self._posted_run()['id'])
+        self.other_company.hard_lock_date = date(2026, 12, 31)
+        env = self.env(context={'allowed_company_ids': [self.other_company.id, self.company.id]})
+        with race_request() as request_stub:
+            request_stub.env = env
+            payment = env['liwan.hr.payroll.posting']._liwan_record_payment(
+                run, self.bank_journal, date(2026, 12, 1),
+            )
+        self.assertEqual((payment.company_id, payment.state), (self.company, 'in_process'))
+        self.assertEqual(run.liwan_state, 'paid')
+
+    def test_payment_refusal_keeps_the_run_company_when_the_working_company_is_locked(self):
+        """A failure that is not a lock answers its own code, not the working company's period_locked."""
+        run = self.env['hr.payslip.run'].browse(self._posted_run()['id'])
+        self.other_company.hard_lock_date = date(2026, 12, 31)
+        env = self.env(context={'allowed_company_ids': [self.other_company.id, self.company.id]})
+        refused = UserError('the analytic distribution is not valid')
+        with race_request() as request_stub, patch.object(
+            self.env.registry['account.payment'], 'action_post', side_effect=refused,
+        ):
+            request_stub.env = env
+            with self.assertRaises(ApiError) as refusal:
+                env['liwan.hr.payroll.posting']._liwan_record_payment(run, self.bank_journal, date(2026, 12, 1))
+        self.assertEqual((refusal.exception.status, refusal.exception.code), (422, 'invalid'))
+        self.assertEqual(str(refusal.exception), str(refused))
+        self.assertEqual(run.liwan_state, 'posted')
 
     def test_payment_needs_posted_run(self):
         run = self._approved_run([self.e1, self.e2], MONTH)

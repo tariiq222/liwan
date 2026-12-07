@@ -154,8 +154,8 @@ class LiwanHrPayrollPosting(models.AbstractModel):
         settings = self.env['liwan.hr.payroll.finance.settings']._liwan_for_company(run.company_id)
         journal = self._liwan_journal(settings)
         lines, _warnings = self._liwan_posting_lines(run, settings)
-        require_balanced(lines)
-        if is_period_locked(run.date_end, journal):
+        require_balanced(lines, company=run.company_id)
+        if is_period_locked(run.date_end, journal, company=run.company_id):  # the run's company owns the lock
             raise period_locked(field='date')
         with marked(self.env, {NET_CREATE_MARKER: [self.env.uid]}):
             move = self.env['account.move'].create({
@@ -165,7 +165,7 @@ class LiwanHrPayrollPosting(models.AbstractModel):
                     Command.create({key: value for key, value in line.items() if key != 'employee_id'}) for line in lines
                 ],
             })
-        attempt(move.action_post, day=run.date_end, journal=journal)
+        attempt(move.action_post, day=run.date_end, journal=journal, company=run.company_id)
         run.write({'liwan_move_id': move.id, 'liwan_state': 'posted'})
         return move
 
@@ -183,7 +183,7 @@ class LiwanHrPayrollPosting(models.AbstractModel):
             raise ApiError(422, 'invalid', 'the run has no posted payroll entry', field='state')
         if fields.Date.to_date(day) < move.date:
             raise ApiError(422, 'invalid', 'the payment date is before the payroll entry', field='date')
-        if is_period_locked(day, journal):
+        if is_period_locked(day, journal, company=run.company_id):  # the run's company owns the lock
             raise period_locked(field='date')
         owed = move.line_ids.filtered('liwan_payroll_net_salary')
         payable = owed.account_id
@@ -200,7 +200,7 @@ class LiwanHrPayrollPosting(models.AbstractModel):
             'payment_type': 'outbound', 'partner_type': 'supplier', 'amount': float(amount),
             'date': day, 'journal_id': journal.id, 'memo': run.name, 'destination_account_id': payable.id,
         })
-        attempt(payment.action_post, day=day, journal=journal)
+        attempt(payment.action_post, day=day, journal=journal, company=run.company_id)
         payment.move_id.liwan_payroll_origin = 'payment'
         (owed | payment.move_id.line_ids.filtered(lambda line: line.account_id == payable and line.debit > 0)).reconcile()
         if not all(owed.mapped('reconciled')):

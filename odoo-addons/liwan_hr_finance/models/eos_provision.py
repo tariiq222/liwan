@@ -96,13 +96,13 @@ class LiwanHrPayrollEosProvision(models.Model):
             )
         settings = self.env['liwan.hr.payroll.finance.settings']._liwan_for_company(company)
         journal = self.env['liwan.hr.payroll.posting']._liwan_journal(settings)
-        if is_period_locked(run.date_end, journal):
+        if is_period_locked(run.date_end, journal, company=company):  # the provision's company owns the lock
             raise period_locked(field='month')
         rows = self.env['liwan.hr.payroll.eos.accrual']._liwan_deltas(run)
         lines = self._liwan_provision_lines(run, settings, rows)
         if not lines:
             raise ApiError(422, 'invalid', 'there is no end-of-service provision to post for this month', field='month')
-        require_balanced(lines)
+        require_balanced(lines, company=company)
         move = self.env['account.move'].create({
             'move_type': 'entry',
             'date': run.date_end,
@@ -113,6 +113,6 @@ class LiwanHrPayrollEosProvision(models.Model):
                 Command.create({key: value for key, value in line.items() if key != 'employee_id'}) for line in lines
             ],
         })
-        attempt(move.action_post, day=run.date_end, journal=journal)
+        attempt(move.action_post, day=run.date_end, journal=journal, company=company)
         self.env['liwan.hr.payroll.eos.accrual']._liwan_remember(rows, month_start)
         return self.create({'company_id': company.id, 'month': month_start, 'move_id': move.id})
