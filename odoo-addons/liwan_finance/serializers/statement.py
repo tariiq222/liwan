@@ -4,7 +4,7 @@
 The OCA report models return large dictionaries meant for their QWeb templates; only the figures listed
 here are copied out (the general ledger and the aged balance come as plain rows from the statement model), rounded to the company currency.
 """
-from .common import dump_day
+from .common import collapse_guarded_lines, dump_day
 from odoo.addons.liwan_finance.models.statement_report import AGED_BUCKET_NAMES
 
 # The same buckets in the partner statement report.
@@ -75,6 +75,20 @@ def _dump_ledger_line(entry, currency):
     }
 
 
+def _dump_ledger_items(entries, currency):
+    """One page of an account's items, the guarded ones summed per accounting fact, and the page's running balance."""
+    if not entries:
+        return []
+    lines = entries[0]['line'].env['account.move.line'].concat(*(entry['line'] for entry in entries))
+    balances = {entry['line']: entry['balance'] for entry in entries}
+    return collapse_guarded_lines(
+        lines,
+        lambda line: _dump_ledger_line({'line': line, 'balance': balances[line]}, currency),
+        ('debit', 'credit'),
+        'label',
+    )
+
+
 def dump_general_ledger(company, date_from, date_to, only_posted, rows):
     """Per account: the opening balance, the period debit and credit, the closing balance and one page of lines.
 
@@ -92,7 +106,7 @@ def dump_general_ledger(company, date_from, date_to, only_posted, rows):
                 'debit': currency.round(row['debit']),
                 'credit': currency.round(row['credit']),
                 'ending_balance': currency.round(row['ending_balance']),
-                'lines': {'items': [_dump_ledger_line(entry, currency) for entry in row['lines']], 'total': row['total']},
+                'lines': {'items': _dump_ledger_items(row['lines'], currency), 'total': row['total']},
             }
             for row in rows
         ],
@@ -165,6 +179,22 @@ def statement_line_ids(values):
     return ids
 
 
+def _dump_statement_lines(block_lines, move_lines, activity):
+    """One currency block's lines, the guarded ones summed per accounting fact."""
+    if not block_lines:
+        return []
+    items = {}
+    for item in block_lines:
+        items.setdefault(move_lines[item['ids'][0] if 'ids' in item else item['id']], item)
+    lines = next(iter(items)).env['account.move.line'].concat(*items)
+    return collapse_guarded_lines(
+        lines,
+        lambda line: _dump_statement_line(items[line], line, activity),
+        ('debit', 'credit', 'open_amount'),
+        'label',
+    )
+
+
 def dump_partner_statement(company, partner, account_type, date_from, date_to, values, move_lines):
     """One block per currency of the partner's items, in that currency (a statement is a document sent to the partner).
 
@@ -176,10 +206,7 @@ def dump_partner_statement(company, partner, account_type, date_from, date_to, v
     blocks = []
     for currency_id, block in values['data'][partner.id]['currencies'].items():
         currency = currencies[currency_id]
-        lines = [
-            _dump_statement_line(line, move_lines[line['ids'][0] if 'ids' in line else line['id']], activity)
-            for line in block['lines']
-        ]
+        lines = _dump_statement_lines(block['lines'], move_lines, activity)
         buckets = block.get('buckets') or {}
         blocks.append({
             'currency': currency.name,

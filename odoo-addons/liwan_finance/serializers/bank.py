@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from .common import dump_day, dump_number, dump_ref
+from .common import dump_day, dump_number, dump_ref, mask_guarded_lines
 from .parsing import (
     parse_day,
     parse_id,
@@ -73,6 +73,15 @@ def dump_reconcile_proposal(move_line, statement_line):
             and company_currency.is_zero(abs(move_line.amount_residual) - abs(statement_line.amount))
         ),
     }
+
+
+def dump_reconcile_proposals(candidates, statement_line):
+    """The open items ``candidates`` the caller may match ``statement_line`` with, the guarded ones under their label.
+
+    A proposal is one matchable item: its id and its residual are what the reconcile call sends, so a guarded item
+    keeps both and only loses its own text and the partner it names.
+    """
+    return mask_guarded_lines(candidates, lambda item: dump_reconcile_proposal(item, statement_line), 'label')
 
 
 def _parse_statement_line(item, index):
