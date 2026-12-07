@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import type { Pool } from 'pg'
-import { migrate } from '../db.js'
+import { loadMigrations, migrate } from '../db.js'
 function fixture(applied: number[], fail = false, rollbackFails = false) {
   const query = vi.fn(async (sql: string) => {
     if (rollbackFails && sql === 'ROLLBACK') throw new Error('rollback_failure')
@@ -336,13 +336,14 @@ it('registers version eighty-three once and drops the retired Package-6 sandbox 
 })
 it('registers version eighty-four once and supersedes the trial-less seed revision', async () => {
   const applied = Array.from({ length: 83 }, (_, i) => i + 1).filter((v) => v !== 40 && v !== 41)
-  const f = fixture(applied)
+  const later = [...(await loadMigrations()).keys()].filter((v) => v > 84)
+  const f = fixture([...applied, ...later])
   await migrate(f.pool)
   const sql = f.query.mock.calls.map(([s]) => String(s))
   expect(sql.filter((s) => s === 'INSERT INTO schema_migrations(version) VALUES(84)')).toHaveLength(1)
   const mark84 = sql.indexOf('INSERT INTO schema_migrations(version) VALUES(84)')
   // The file is sent as one batch, and the run commits right after its ledger row: it has no transaction control of its own.
-  expect(sql.slice(mark84, mark84 + 2)).toEqual(['INSERT INTO schema_migrations(version) VALUES(84)', 'COMMIT'])
+  expect(sql.slice(mark84).filter((s) => !s.startsWith('SELECT version FROM schema_migrations')).slice(0, 2)).toEqual(['INSERT INTO schema_migrations(version) VALUES(84)', 'COMMIT'])
   const body84 = sql[mark84 - 1]!
   expect(body84).not.toMatch(/\b(COMMIT|ROLLBACK)\b/i)
   // The lock is a separate statement before reading revision state, so the reads see the publisher's commit.
@@ -360,7 +361,23 @@ it('registers version eighty-four once and supersedes the trial-less seed revisi
   // The version is allocated by the plan's next_version, never by max(version)+1, so a deleted draft's number is not reused.
   expect(body84).toContain('next_version = next_version + 1')
   expect(body84).toContain('RETURNING next_version - 1 AS version')
-  const g = fixture([...applied, 84])
+  const g = fixture([...applied, 84, ...later])
   await migrate(g.pool)
   expect(g.query.mock.calls.map(([s]) => s)).not.toContain('INSERT INTO schema_migrations(version) VALUES(84)')
+})
+it('registers version eighty-five once and retires the old console backups', async () => {
+  const applied = Array.from({ length: 84 }, (_, i) => i + 1).filter((v) => v !== 40 && v !== 41)
+  const later = [...(await loadMigrations()).keys()].filter((v) => v > 85)
+  const f = fixture([...applied, ...later])
+  await migrate(f.pool)
+  const sql = f.query.mock.calls.map(([s]) => String(s))
+  expect(sql.filter((s) => s === 'INSERT INTO schema_migrations(version) VALUES(85)')).toHaveLength(1)
+  const mark85 = sql.indexOf('INSERT INTO schema_migrations(version) VALUES(85)')
+  expect(sql.slice(mark85).filter((s) => !s.startsWith('SELECT version FROM schema_migrations')).slice(0, 2)).toEqual(['INSERT INTO schema_migrations(version) VALUES(85)', 'COMMIT'])
+  const body85 = sql[mark85 - 1]!
+  expect(body85).not.toMatch(/\b(COMMIT|ROLLBACK)\b/i)
+  expect(body85).toContain('DROP COLUMN format')
+  const g = fixture([...applied, 85, ...later])
+  await migrate(g.pool)
+  expect(g.query.mock.calls.map(([s]) => s)).not.toContain('INSERT INTO schema_migrations(version) VALUES(85)')
 })
