@@ -32,6 +32,14 @@ const NAMED_ENTITIES: Record<string, string> = {
   gt: '>',
 }
 
+// Maps a numeric character reference to its character. Values outside the
+// Unicode range, NaN and surrogates become U+FFFD (as browsers do) instead of
+// making String.fromCodePoint throw.
+function fromCodePointSafe(code: number): string {
+  const valid = Number.isInteger(code) && code >= 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)
+  return valid ? String.fromCodePoint(code) : '\uFFFD'
+}
+
 // Decodes HTML character references so a scheme check can't be bypassed by
 // entity-encoding it (e.g. `&#106;avascript:` or `javascript&#58;`). Runs
 // repeatedly until the string stops changing (capped) to catch double
@@ -42,8 +50,8 @@ function decodeEntities(value: string): string {
   let out = value
   for (let pass = 0; pass < 5; pass++) {
     const next = out
-      .replace(/&#0*([0-9]+);?/g, (_m, dec: string) => String.fromCodePoint(Number(dec)))
-      .replace(/&#[xX]0*([0-9a-fA-F]+);?/g, (_m, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+      .replace(/&#0*([0-9]+);?/g, (_m, dec: string) => fromCodePointSafe(Number(dec)))
+      .replace(/&#[xX]0*([0-9a-fA-F]+);?/g, (_m, hex: string) => fromCodePointSafe(parseInt(hex, 16)))
       .replace(/&([a-zA-Z]+);?/g, (m, name: string) => (name in NAMED_ENTITIES ? NAMED_ENTITIES[name]! : m))
     if (next === out) break
     out = next
@@ -169,7 +177,7 @@ function renderTag(tag: Tag): string {
   if (VOID_TAGS.has(tag.name)) return `<${tag.name}>`
   if (tag.name === 'a') {
     const href = tag.attrs.find((a) => a.name === 'href')
-    if (href && isSafeHref(href.value)) return `<a href="${escapeAttr(href.value)}">`
+    if (href && isSafeHref(href.value)) return `<a href="${escapeAttr(href.value)}" rel="noopener noreferrer">`
     return '<a>'
   }
   return `<${tag.name}>`

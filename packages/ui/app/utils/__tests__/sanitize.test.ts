@@ -27,7 +27,7 @@ describe('sanitizeHtml', () => {
   })
 
   it('keeps safe http(s) hrefs on anchors', () => {
-    expect(sanitizeHtml('<a href="https://example.com">link</a>')).toBe('<a href="https://example.com">link</a>')
+    expect(sanitizeHtml('<a href="https://example.com">link</a>')).toBe('<a href="https://example.com" rel="noopener noreferrer">link</a>')
   })
 
   it('preserves allowlisted formatting tags', () => {
@@ -90,31 +90,31 @@ describe('sanitizeHtml', () => {
 
   describe('allowlisted href schemes are kept', () => {
     it('keeps https hrefs', () => {
-      expect(sanitizeHtml('<a href="https://example.com">link</a>')).toBe('<a href="https://example.com">link</a>')
+      expect(sanitizeHtml('<a href="https://example.com">link</a>')).toBe('<a href="https://example.com" rel="noopener noreferrer">link</a>')
     })
 
     it('keeps http hrefs with query and fragment', () => {
-      expect(sanitizeHtml('<a href="http://example.com/a?b=1#c">link</a>')).toBe('<a href="http://example.com/a?b=1#c">link</a>')
+      expect(sanitizeHtml('<a href="http://example.com/a?b=1#c">link</a>')).toBe('<a href="http://example.com/a?b=1#c" rel="noopener noreferrer">link</a>')
     })
 
     it('keeps mailto hrefs', () => {
-      expect(sanitizeHtml('<a href="mailto:a@b.com">link</a>')).toBe('<a href="mailto:a@b.com">link</a>')
+      expect(sanitizeHtml('<a href="mailto:a@b.com">link</a>')).toBe('<a href="mailto:a@b.com" rel="noopener noreferrer">link</a>')
     })
 
     it('keeps root-relative hrefs', () => {
-      expect(sanitizeHtml('<a href="/tasks/12">link</a>')).toBe('<a href="/tasks/12">link</a>')
+      expect(sanitizeHtml('<a href="/tasks/12">link</a>')).toBe('<a href="/tasks/12" rel="noopener noreferrer">link</a>')
     })
 
     it('keeps fragment-only hrefs', () => {
-      expect(sanitizeHtml('<a href="#anchor">link</a>')).toBe('<a href="#anchor">link</a>')
+      expect(sanitizeHtml('<a href="#anchor">link</a>')).toBe('<a href="#anchor" rel="noopener noreferrer">link</a>')
     })
 
     it('keeps query-only hrefs', () => {
-      expect(sanitizeHtml('<a href="?q=1">link</a>')).toBe('<a href="?q=1">link</a>')
+      expect(sanitizeHtml('<a href="?q=1">link</a>')).toBe('<a href="?q=1" rel="noopener noreferrer">link</a>')
     })
 
     it('keeps schemeless relative-path hrefs', () => {
-      expect(sanitizeHtml('<a href="relative/path">link</a>')).toBe('<a href="relative/path">link</a>')
+      expect(sanitizeHtml('<a href="relative/path">link</a>')).toBe('<a href="relative/path" rel="noopener noreferrer">link</a>')
     })
   })
 
@@ -155,7 +155,7 @@ describe('sanitizeHtml', () => {
 
   describe('hostile / malformed input is escaped rather than emitted', () => {
     it('keeps a > inside a quoted attribute from ending an allowed tag early', () => {
-      expect(sanitizeHtml('<a href="https://x.test" title="a>b">t</a>')).toBe('<a href="https://x.test">t</a>')
+      expect(sanitizeHtml('<a href="https://x.test" title="a>b">t</a>')).toBe('<a href="https://x.test" rel="noopener noreferrer">t</a>')
     })
 
     it('drops a non-allowlisted tag whose name contains a digit', () => {
@@ -167,11 +167,11 @@ describe('sanitizeHtml', () => {
     })
 
     it('accepts spaces around = in an attribute', () => {
-      expect(sanitizeHtml('<a href = "https://x.test">t</a>')).toBe('<a href="https://x.test">t</a>')
+      expect(sanitizeHtml('<a href = "https://x.test">t</a>')).toBe('<a href="https://x.test" rel="noopener noreferrer">t</a>')
     })
 
     it('accepts an unquoted href value', () => {
-      expect(sanitizeHtml('<a href=https://x.test>t</a>')).toBe('<a href="https://x.test">t</a>')
+      expect(sanitizeHtml('<a href=https://x.test>t</a>')).toBe('<a href="https://x.test" rel="noopener noreferrer">t</a>')
     })
 
     it('escapes a lone < that does not start a tag', () => {
@@ -201,5 +201,24 @@ describe('sanitizeHtml', () => {
       expect(out).not.toContain('<script')
       expect(out).toBe('alert(1)')
     })
+  })
+})
+
+describe('sanitizeHtml numeric entities and link rel', () => {
+  it.each(['&#x110000;', '&#99999999;', '&#xD800;', '&#55296;', '&#99999999999999999999;'])(
+    'does not throw on out-of-range or surrogate reference %s in an href',
+    (ref) => {
+      expect(() => sanitizeHtml(`<a href="/x${ref}y">t</a>`)).not.toThrow()
+    },
+  )
+
+  it('decodes an invalid reference to U+FFFD and still judges the scheme', () => {
+    expect(sanitizeHtml('<a href="&#x110000;javascript:alert(1)">t</a>')).toBe('<a>t</a>')
+    expect(sanitizeHtml('<a href="/p&#xD800;">t</a>')).toBe('<a href="/p&#xD800;" rel="noopener noreferrer">t</a>')
+  })
+
+  it('adds rel to every kept link and drops target', () => {
+    expect(sanitizeHtml('<a href="https://x.test" target="_blank">t</a>'))
+      .toBe('<a href="https://x.test" rel="noopener noreferrer">t</a>')
   })
 })
