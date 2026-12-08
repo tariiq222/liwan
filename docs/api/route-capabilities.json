@@ -750,6 +750,20 @@
       "handler": "delete_task_attachment",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/telephony/lines/{line_id}": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled"
+      ],
+      "handler": "delete_line",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/telephony/session": {
       "addon": "liwan_telephony",
       "auth": "user",
@@ -7157,6 +7171,34 @@
         "telephony.enabled"
       ],
       "handler": "list_lines",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/telephony/lines/host-info": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled"
+      ],
+      "handler": "line_host_info",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/telephony/lines/{line_id}": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.use"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled"
+      ],
+      "handler": "get_line",
       "no_capability_reason": null
     },
     "GET /api/v1/telephony/lookup": {
@@ -15018,6 +15060,34 @@
         "telephony.enabled"
       ],
       "handler": "create_line",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/telephony/lines/{line_id}/rotate-credentials": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled"
+      ],
+      "handler": "rotate_line_credentials",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/telephony/lines/{line_id}/test": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled"
+      ],
+      "handler": "test_line",
       "no_capability_reason": null
     },
     "POST /api/v1/telephony/session": {

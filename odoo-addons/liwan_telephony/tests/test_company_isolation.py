@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Company isolation of the call routes: a call belongs to one company and is not-found in every other."""
+"""Company isolation of the call and line routes: each record belongs to one company and is not-found in every other."""
 from odoo.tests import tagged
 
 from .common import AGENT_KEY, AGENT_URL, EVENTS_FEATURE, set_feature
@@ -12,13 +12,15 @@ from odoo.addons.liwan_telephony.models.feature_registry import RECORDING_FEATUR
 
 CALL = '/api/v1/telephony/calls/{}'
 CALLS = '/api/v1/telephony/calls'
+LINE = '/api/v1/telephony/lines/{}'
+LINES = '/api/v1/telephony/lines'
 SWITCH_COMPANY = '/api/v1/me/company'
-EXPECTED_GET_RECORD_ROUTES = 2
+EXPECTED_GET_RECORD_ROUTES = 3
 
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestTelephonyCompanyIsolation(CompanyIsolationCase):
-    """The company matrix, a telephony manager's grant in each company and one recorded call in each."""
+    """The company matrix, a telephony manager's grant in each company and one recorded call and line in each."""
 
     @classmethod
     def setUpClass(cls):
@@ -38,6 +40,14 @@ class TestTelephonyCompanyIsolation(CompanyIsolationCase):
                 'started_at': '2026-11-25 09:00:00', 'ended_at': '2026-11-25 09:01:00',
             })
             for index, (tag, company) in enumerate(cls.by_tag.items())
+        }
+        cls.lines = {
+            tag: cls.env['liwan.telephony.line'].with_company(company).create({
+                'name': f'Line {tag}',
+                'kind': 'sip_trunk',
+                'company_id': company.id,
+            })
+            for tag, company in cls.by_tag.items()
         }
 
     def setUp(self):
@@ -78,6 +88,16 @@ class TestTelephonyCompanyIsolation(CompanyIsolationCase):
             self.assertEqual([item['id'] for item in listed['items']], [self.calls[tag].id])
             self.assertEqual({item['companyId'] for item in listed['items']}, {company.id})
 
+    def test_a_line_belongs_to_one_company(self):
+        for current, company in self.by_tag.items():
+            self.env_in(company)
+            listed = self.api('GET', LINES).json()
+            self.assertEqual([item['id'] for item in listed['items']], [self.lines[current].id])
+            self.assertEqual(self.assertVisible(LINE.format(self.lines[current].id)).json()['id'], self.lines[current].id)
+            for tag, line in self.lines.items():
+                if tag != current:
+                    self.assertHiddenEveryWay('GET', LINE.format(line.id), self.by_tag[tag].id)
+
     def test_discovery_covers_every_get_record_route(self):
         assert_isolation_discovery(self, 'liwan_telephony', EXPECTED_GET_RECORD_ROUTES)
 
@@ -85,4 +105,5 @@ class TestTelephonyCompanyIsolation(CompanyIsolationCase):
 cover_isolation_routes((
     '/api/v1/telephony/calls/<int:call_id>',
     '/api/v1/telephony/calls/<int:call_id>/recording',
+    '/api/v1/telephony/lines/<int:line_id>',
 ), 'liwan_telephony/tests/test_company_isolation.py')

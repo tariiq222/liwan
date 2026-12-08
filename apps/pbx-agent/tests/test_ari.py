@@ -58,10 +58,28 @@ class AriClientTest(unittest.TestCase):
         self.assertIsNone(AriClient(failing).endpoint_state("trunk_main"))
 
     def test_an_endpoint_state_is_reported_when_ari_knows_it(self) -> None:
-        client, _fake = self.client({("GET", "/endpoints/PJSIP/trunk_main"): (200, {"state": "online"})})
+        client, _fake = self.client({("GET", "/endpoints/PJSIP/trunk_main"): (200, {"state": "online", "resource": "trunk_main"})})
         self.assertEqual(client.endpoint_state("trunk_main"), "online")
+        self.assertEqual(client.endpoint_details("trunk_main"), {"state": "online", "resource": "trunk_main"})
         missing, _fake = self.client({})
         self.assertIsNone(missing.endpoint_state("trunk_main"))
+        self.assertIsNone(missing.endpoint_details("trunk_main"))
+
+    def test_reload_module_returns_true_on_200_or_204_and_false_on_error(self) -> None:
+        ok204, fake204 = self.client({("PUT", "/asterisk/modules/res_pjsip_outbound_registration.so"): (204, None)})
+        self.assertTrue(ok204.reload_module("res_pjsip_outbound_registration.so"))
+        self.assertEqual(fake204.requests, [AriRequest("PUT", "/asterisk/modules/res_pjsip_outbound_registration.so", None, None)])
+
+        ok200, _ = self.client({("PUT", "/asterisk/modules/res_pjsip_outbound_registration.so"): (200, None)})
+        self.assertTrue(ok200.reload_module("res_pjsip_outbound_registration.so"))
+
+        missing, _ = self.client({("PUT", "/asterisk/modules/res_pjsip_outbound_registration.so"): (404, None)})
+        self.assertFalse(missing.reload_module("res_pjsip_outbound_registration.so"))
+
+        def failing(_method, _path, _params, _body):
+            raise AriError("ARI PUT failed")
+
+        self.assertFalse(AriClient(failing).reload_module("res_pjsip_outbound_registration.so"))
 
 
 class AriTransportTest(unittest.TestCase):
