@@ -228,6 +228,10 @@ services:
       PBX_CEL_PATH: /var/log/asterisk/cel-custom.csv
       # The company host the signed recording token is bound to (4.4).
       PBX_PUBLIC_HOST: "${LIWAN_TELEPHONY_HOST_NAME:?}"
+      # SIP connection details returned for mode-b gateways and line sync.
+      PBX_SIP_HOST: "${LIWAN_TELEPHONY_SIP_DNS_NAME:?}"
+      PBX_SIP_PORT: "${LIWAN_TELEPHONY_SIP_PORT:?}"
+      PBX_STATIC_ADDRESS: "${LIWAN_TELEPHONY_STATIC_ADDRESS:?}"
       # The health endpoint of 4.6, on the private network only and never published.
       PBX_LISTEN_HOST: "0.0.0.0"
       PBX_LISTEN_PORT: "8601"

@@ -5,7 +5,7 @@ import { url, setup, client } from './commercial-helpers.js'
 import { failEnqueueTerminally, failFulfillment, failFulfillmentOn, processFulfillmentOutbox } from '../commercial/fulfillment.js'
 import { recoverPaidFulfillment } from '../commercial/paid-fulfillment-recovery.js'
 import { completeOutbox, deferOutbox, failOutbox } from '../commercial/outbox.js'
-import { attention } from '../commercial/attention.js'
+import { allAttentionItems, attention } from '../commercial/attention.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { processRefundOutbox } from '../commercial/settlements.js'
 import { onboardSharedTenant } from '../shared/onboarding.js'
@@ -39,6 +39,20 @@ suite('fulfillment enqueue retry on scratch PostgreSQL', () => {
     await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key) VALUES($1,'fulfillment.enqueue',$2,$3)", [randomUUID(), order, target])
     if (opts.invoice !== false) await pool.query("INSERT INTO invoices(id,customer_id,subscription_id,order_id,kind,status,currency,exponent,subtotal_minor,tax_minor,total_minor,period_start,period_end) VALUES($1,$2,$3,$4,'initial','paid','SAR',2,100,15,115,'2026-01-01','2027-01-01')", [randomUUID(), customer, subscription, order])
     return { customer, subscription, order, target }
+  }
+  /** A tenant whose onboarding is in this stage, with its shared job in this state: the readiness quarantine writes the
+   * onboarding row and the tenant status, and never the verified job whose receipt is immutable. */
+  async function onboarded(s: { customer: string; subscription: string }, stage: string, jobState: string, error: string | null = null) {
+    const tenantId = randomUUID(), hex = tenantId.replaceAll('-', ''), slug = `t${hex.slice(0, 20)}`, name = `Onboarding ${hex.slice(0, 6)}`
+    await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled,status) VALUES($1,$2,'saas','shared_managed',$3,true,'provisioning')", [tenantId, name, `inv-${tenantId}`])
+    await pool.query('UPDATE customers SET tenant_id=$2 WHERE id=$1', [s.customer, tenantId])
+    await pool.query('UPDATE subscriptions SET tenant_id=$2,revision=revision+1 WHERE id=$1', [s.subscription, tenantId])
+    await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,false,1)', [tenantId, slug, `${slug}.h.test`, `liwan_scratch_${hex}`])
+    const jobId = randomUUID(), digest = 'a'.repeat(64)
+    await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state) VALUES($1,$2,'provision',$3,$4,'fulfillment-test',7,'fixture',$5)", [jobId, tenantId, { operation: 'provision' }, digest, jobState])
+    await pool.query(`INSERT INTO shared_onboardings(request_id,control_tenant_id,issuer,actor_uid,request_digest,admin_name,admin_login,host,tenant_slug,database_name,job_id,job_digest,stage,error_code)
+      VALUES($1,$1,'fulfillment-test',7,$2,'A','a@b.test',$3,$4,$5,$6,$7,$8,$9)`, [tenantId, digest, `${slug}.h.test`, slug, `liwan_scratch_${hex}`, jobId, digest, stage, error])
+    return { tenantId, name }
   }
   // The outbox is shared by every suite on this database: claim the whole backlog so each test reaches its own order.
   const run = () => processFulfillmentOutbox(pool, { limit: 1000, enrollment })
@@ -201,6 +215,38 @@ suite('fulfillment enqueue retry on scratch PostgreSQL', () => {
     expect(await retryRows(s.order)).toBe(0)
     expect((await pool.query('SELECT fulfillment_state,cancelled FROM orders WHERE id=$1', [s.order])).rows[0]).toEqual({ fulfillment_state: 'failed', cancelled: false })
     expect(await stalled()).toBe(stalledBefore + 1)
+  })
+
+  it('fails a paid order whose onboarding is quarantined instead of waiting on it forever', async () => {
+    const s = await seed()
+    const { tenantId, name } = await onboarded(s, 'needs_intervention', 'verified', 'readiness_recheck_failed')
+    // The quarantine is on the onboarding and the tenant, never on the verified job: waiting would never finish.
+    expect(await run()).toContainEqual({ order_id: s.order, reason: 'provision_needs_intervention' })
+    expect(await orderState(s.order)).toBe('needs_intervention')
+    expect(await row(s.order)).toMatchObject({ status: 'failed', payload: { error: 'provision_needs_intervention' } })
+    // The operator reads the parked workspace by name and the stored reason, uncapped.
+    expect((await allAttentionItems(pool)).filter(item => item.tenant_id === tenantId))
+      .toContainEqual(expect.objectContaining({ kind: 'onboarding_needs_intervention', customer_id: s.customer, name, detail: 'readiness_recheck_failed' }))
+  })
+
+  it('keeps waiting on an onboarding that is still in progress', async () => {
+    const s = await seed()
+    await onboarded(s, 'verifying', 'queued')
+    expect(await run()).toContainEqual({ order_id: s.order, reason: 'enrollment_pending' })
+    expect(await orderState(s.order)).toBe('queued')
+    expect(await row(s.order)).toMatchObject({ status: 'pending' })
+  })
+
+  it('keeps a first trial parked while its onboarding is quarantined, and rejoins the retries once it is repaired', async () => {
+    const s = await seed({ payment: 'not_required', invoice: false })
+    const { tenantId } = await onboarded(s, 'needs_intervention', 'verified', 'readiness_recheck_failed')
+    await pool.query("UPDATE orders SET fulfillment_state='needs_intervention',fulfillment_failure_code='provision_needs_intervention',fulfillment_retry_at=now() WHERE id=$1", [s.order])
+    await recoverPaidFulfillment(pool, new Date())
+    expect(await retryRows(s.order)).toBe(0)
+    // The vendor repaired the onboarding: the order rejoins the retries without a manual re-queue once its deferral passes.
+    await pool.query("UPDATE shared_onboardings SET stage='verifying',error_code=NULL WHERE control_tenant_id=$1", [tenantId])
+    await recoverPaidFulfillment(pool, new Date(Date.now() + 20 * 60_000))
+    expect(await retryRows(s.order)).toBe(1)
   })
 
   it('sends a stale target to needs_intervention without a credit note', async () => {

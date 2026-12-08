@@ -13,12 +13,24 @@ from pbx_agent.pbx_db import (  # noqa: E402
     DELETE_AOR_SQL,
     DELETE_AUTH_SQL,
     DELETE_ENDPOINT_SQL,
+    DELETE_IDENTIFY_SQL,
+    DELETE_INBOUND_ROUTES_SQL,
     DELETE_ORPHAN_AUTHS_SQL,
+    DELETE_OUTBOUND_CONFIG_SQL,
+    DELETE_REGISTRATION_SQL,
+    UPDATE_AUTH_USERNAME_SQL,
     UPDATE_ENDPOINT_AUTH_SQL,
     UPSERT_AOR_SQL,
     UPSERT_AUTH_SQL,
     UPSERT_ENDPOINT_SQL,
+    UPSERT_IDENTIFY_SQL,
+    UPSERT_INBOUND_ROUTE_SQL,
+    UPSERT_LINE_AOR_DYNAMIC_SQL,
+    UPSERT_LINE_AOR_STATIC_SQL,
+    UPSERT_LINE_ENDPOINT_SQL,
+    UPSERT_OUTBOUND_CONFIG_SQL,
     UPSERT_RECORDING_CONFIG_SQL,
+    UPSERT_REGISTRATION_SQL,
     PbxStoreError,
     PostgresPbxStore,
     _escape_like_prefix,
@@ -264,6 +276,226 @@ class PostgresPbxStoreTest(unittest.TestCase):
         self.assertEqual(str(caught.exception), "pbx database write failed")
         for record in logs.output:
             self.assertNotIn(SECRET_PASSWORD, record)
+
+    def test_upsert_line_mode_a_credentials_writes_registration_routes_and_outbound_in_one_transaction(self) -> None:
+        conn = FakeConnection()
+        store = PostgresPbxStore(TEST_DSN, connect=lambda _dsn, **_kw: conn)
+        store.upsert_line(
+            line_id=7,
+            kind="sip_trunk",
+            mode="a",
+            auth_method="credentials",
+            provider_host="sip.provider.example",
+            provider_port=5060,
+            auth_username="acme-trunk",
+            auth_password="trunk-password",
+            outbound_format="9",
+            caller_id="+966112345678",
+            max_concurrent=20,
+            active=True,
+            is_default_outbound=True,
+            sip_host="sip.acme.example",
+            routes=[("+966112345678", "101"), ("+966112345679", "102")],
+        )
+
+        self.assertEqual(conn.transactions_started, 1)
+        self.assertEqual(conn.transactions_committed, 1)
+        self.assertEqual(
+            conn.statements,
+            [
+                (UPSERT_AUTH_SQL, ("line_7_auth", "acme-trunk", "trunk-password")),
+                (UPSERT_LINE_AOR_STATIC_SQL, ("line_7", "sip:sip.provider.example:5060")),
+                (
+                    UPSERT_LINE_ENDPOINT_SQL,
+                    ("line_7", "line_7", None, "line_7_auth", "acme-trunk", "sip.provider.example", "ip", None, None),
+                ),
+                (UPSERT_IDENTIFY_SQL, ("line_7_id", "line_7", "sip.provider.example")),
+                (
+                    UPSERT_REGISTRATION_SQL,
+                    (
+                        "line_7_reg",
+                        "line_7_auth",
+                        "sip:sip.provider.example:5060",
+                        "sip:acme-trunk@sip.provider.example:5060",
+                        "+966112345678",
+                        "line_7",
+                    ),
+                ),
+                (DELETE_INBOUND_ROUTES_SQL, (7,)),
+                (UPSERT_INBOUND_ROUTE_SQL, ("+966112345678", 7, "101")),
+                (UPSERT_INBOUND_ROUTE_SQL, ("+966112345679", 7, "102")),
+                (UPSERT_OUTBOUND_CONFIG_SQL, ("line_7", "+966112345678", "9", 20)),
+            ],
+        )
+
+    def test_upsert_line_mode_a_credentials_without_password_keeps_existing_password(self) -> None:
+        conn = FakeConnection()
+        store = PostgresPbxStore(TEST_DSN, connect=lambda _dsn, **_kw: conn)
+        store.upsert_line(
+            line_id=7,
+            kind="sip_trunk",
+            mode="a",
+            auth_method="credentials",
+            provider_host="sip.provider.example",
+            provider_port=5061,
+            auth_username="renamed-user",
+            auth_password=None,
+            outbound_format=None,
+            caller_id=None,
+            max_concurrent=10,
+            active=True,
+            is_default_outbound=False,
+            sip_host="sip.acme.example",
+            routes=[],
+        )
+
+        self.assertIn((UPDATE_AUTH_USERNAME_SQL, ("renamed-user", "line_7_auth")), conn.statements)
+        self.assertNotIn(UPSERT_AUTH_SQL, [sql for sql, _ in conn.statements])
+        self.assertIn((DELETE_OUTBOUND_CONFIG_SQL, ("line_7",)), conn.statements)
+
+    def test_upsert_line_mode_a_ip_writes_identify_and_removes_auth_and_registration(self) -> None:
+        conn = FakeConnection()
+        store = PostgresPbxStore(TEST_DSN, connect=lambda _dsn, **_kw: conn)
+        store.upsert_line(
+            line_id=3,
+            kind="sip_trunk",
+            mode="a",
+            auth_method="ip",
+            provider_host="203.0.113.5",
+            provider_port=5060,
+            auth_username=None,
+            auth_password=None,
+            outbound_format=None,
+            caller_id="+966110000001",
+            max_concurrent=15,
+            active=True,
+            is_default_outbound=True,
+            sip_host="sip.acme.example",
+            routes=[("+966110000001", "105")],
+        )
+
+        self.assertEqual(
+            conn.statements,
+            [
+                (DELETE_REGISTRATION_SQL, ("line_3_reg",)),
+                (DELETE_AUTH_SQL, ("line_3_auth",)),
+                (UPSERT_LINE_AOR_STATIC_SQL, ("line_3", "sip:203.0.113.5:5060")),
+                (
+                    UPSERT_LINE_ENDPOINT_SQL,
+                    ("line_3", "line_3", None, None, None, "203.0.113.5", "ip", None, None),
+                ),
+                (UPSERT_IDENTIFY_SQL, ("line_3_id", "line_3", "203.0.113.5")),
+                (DELETE_INBOUND_ROUTES_SQL, (3,)),
+                (UPSERT_INBOUND_ROUTE_SQL, ("+966110000001", 3, "105")),
+                (UPSERT_OUTBOUND_CONFIG_SQL, ("line_3", "+966110000001", None, 15)),
+            ],
+        )
+
+    def test_upsert_line_mode_a_without_provider_host_deletes_stale_aor_identify_and_registration(self) -> None:
+        for auth_method in ("credentials", "ip"):
+            with self.subTest(auth_method=auth_method):
+                conn = FakeConnection()
+                store = PostgresPbxStore(TEST_DSN, connect=lambda _dsn, _conn=conn, **_kw: _conn)
+                store.upsert_line(
+                    line_id=8,
+                    kind="sip_trunk",
+                    mode="a",
+                    auth_method=auth_method,
+                    provider_host=None,
+                    provider_port=5060,
+                    auth_username="acme-trunk" if auth_method == "credentials" else None,
+                    auth_password=None,
+                    outbound_format=None,
+                    caller_id=None,
+                    max_concurrent=10,
+                    active=True,
+                    is_default_outbound=False,
+                    sip_host="sip.acme.example",
+                    routes=[],
+                )
+                self.assertIn((DELETE_AOR_SQL, ("line_8",)), conn.statements)
+                self.assertIn((DELETE_IDENTIFY_SQL, ("line_8_id",)), conn.statements)
+                self.assertIn((DELETE_REGISTRATION_SQL, ("line_8_reg",)), conn.statements)
+                self.assertNotIn(UPSERT_LINE_AOR_STATIC_SQL, [sql for sql, _ in conn.statements])
+                self.assertNotIn(UPSERT_IDENTIFY_SQL, [sql for sql, _ in conn.statements])
+                self.assertNotIn(UPSERT_REGISTRATION_SQL, [sql for sql, _ in conn.statements])
+                endpoint_params = next(params for sql, params in conn.statements if sql == UPSERT_LINE_ENDPOINT_SQL)
+                # identify_by must always be "ip" on mode-a trunks so unknown hosts cannot spoof From username.
+                self.assertEqual(endpoint_params[6], "ip")
+
+    def test_upsert_line_mode_b_writes_dynamic_aor_and_inbound_auth(self) -> None:
+        conn = FakeConnection()
+        store = PostgresPbxStore(TEST_DSN, connect=lambda _dsn, **_kw: conn)
+        store.upsert_line(
+            line_id=9,
+            kind="analog_gateway",
+            mode="b",
+            auth_method="credentials",
+            provider_host=None,
+            provider_port=5060,
+            auth_username="line_9",
+            auth_password="generated-password",
+            outbound_format=None,
+            caller_id=None,
+            max_concurrent=4,
+            active=True,
+            is_default_outbound=False,
+            sip_host="sip.acme.example",
+            routes=[],
+        )
+
+        self.assertEqual(
+            conn.statements,
+            [
+                (DELETE_REGISTRATION_SQL, ("line_9_reg",)),
+                (DELETE_IDENTIFY_SQL, ("line_9_id",)),
+                (UPSERT_AUTH_SQL, ("line_9_auth", "line_9", "generated-password")),
+                (UPSERT_LINE_AOR_DYNAMIC_SQL, ("line_9",)),
+                (
+                    UPSERT_LINE_ENDPOINT_SQL,
+                    ("line_9", "line_9", "line_9_auth", None, None, "sip.acme.example", None, "rfc4733", "yes"),
+                ),
+                (DELETE_INBOUND_ROUTES_SQL, (9,)),
+                (DELETE_OUTBOUND_CONFIG_SQL, ("line_9",)),
+            ],
+        )
+
+    def test_upsert_line_inactive_and_delete_line_remove_all_rows_atomically(self) -> None:
+        expected = [
+            (DELETE_IDENTIFY_SQL, ("line_5_id",)),
+            (DELETE_REGISTRATION_SQL, ("line_5_reg",)),
+            (DELETE_ENDPOINT_SQL, ("line_5",)),
+            (DELETE_AOR_SQL, ("line_5",)),
+            (DELETE_AUTH_SQL, ("line_5_auth",)),
+            (DELETE_INBOUND_ROUTES_SQL, (5,)),
+            (DELETE_OUTBOUND_CONFIG_SQL, ("line_5",)),
+        ]
+        conn_inactive = FakeConnection()
+        store_inactive = PostgresPbxStore(TEST_DSN, connect=lambda _dsn, **_kw: conn_inactive)
+        store_inactive.upsert_line(
+            line_id=5,
+            kind="sip_trunk",
+            mode="a",
+            auth_method="credentials",
+            provider_host="sip.provider.example",
+            provider_port=5060,
+            auth_username="u",
+            auth_password="p",
+            outbound_format=None,
+            caller_id=None,
+            max_concurrent=10,
+            active=False,
+            is_default_outbound=True,
+            sip_host="sip.acme.example",
+            routes=[("+966112345678", "101")],
+        )
+        self.assertEqual(conn_inactive.statements, expected)
+
+        conn_del = FakeConnection()
+        store_del = PostgresPbxStore(TEST_DSN, connect=lambda _dsn, **_kw: conn_del)
+        store_del.delete_line(line_id=5)
+        self.assertEqual(conn_del.transactions_committed, 1)
+        self.assertEqual(conn_del.statements, expected)
 
 
 if __name__ == "__main__":

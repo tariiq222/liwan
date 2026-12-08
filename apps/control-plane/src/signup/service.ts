@@ -9,6 +9,7 @@ import { issueHandoffInvitation } from '../commercial/invitations.js'
 import { buildInvitationUrl } from '../commercial/invitation-tokens.js'
 import type { ReturnOrigin } from '../commercial/return-origin.js'
 import { WORKSPACE_DELAY_MS } from '../commercial/workspace-delay-notice.js'
+import { quarantinedOnboardingSql } from '../shared/onboarding.js'
 import { companyDomain } from './company-domain.js'
 import { isFreeMailAddress } from './free-mail.js'
 import { loadSignupOffer, signupCadence } from './offer.js'
@@ -290,10 +291,9 @@ export class SignupService {
     if (given.length !== row.handoff_digest.length || !timingSafeEqual(given, row.handoff_digest)) refuse('not_found', 404)
     const w = (await this.pool.query(`SELECT w.customer_id,w.state,w.created_at,c.tenant_id,c.admin_login,s.applied_revision_id,
         EXISTS(SELECT 1 FROM orders o WHERE o.subscription_id=s.id AND o.fulfillment_state IN ('failed','needs_intervention')) AS failed,
-        -- Parked: the shared job was quarantined, or the onboarding itself was (a readiness quarantine writes the onboarding
-        -- row and cannot rewrite the verified job's immutable receipt). Either one never completes by itself.
+        -- Parked: the onboarding or the shared job it points at was quarantined, and neither ever completes by itself.
         EXISTS(SELECT 1 FROM shared_onboardings so LEFT JOIN shared_jobs j ON j.id=so.job_id
-          WHERE so.control_tenant_id=c.tenant_id AND (so.stage='needs_intervention' OR j.state='needs_intervention')) AS parked,
+          WHERE so.control_tenant_id=c.tenant_id AND ${quarantinedOnboardingSql('so','j')}) AS parked,
         EXISTS(SELECT 1 FROM shared_onboardings so LEFT JOIN shared_jobs j ON j.id=so.job_id
           WHERE so.control_tenant_id=c.tenant_id AND (so.stage IN ('activating','active') OR j.state='verified')) AS database_verified,
         EXISTS(SELECT 1 FROM orders o WHERE o.subscription_id=s.id AND o.fulfillment_state IN ('applying','applied')) AS applying

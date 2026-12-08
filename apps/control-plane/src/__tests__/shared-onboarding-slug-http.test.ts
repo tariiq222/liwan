@@ -3,7 +3,8 @@ import type { Pool } from 'pg'
 import { signMock as signServiceRequest, mockSessionQuery } from './helpers/vendor-session.js'
 import { createApp } from '../http.js'
 import { onboardSharedTenant } from '../shared/onboarding.js'
-vi.mock('../shared/onboarding.js', () => ({
+vi.mock('../shared/onboarding.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../shared/onboarding.js')>(),
   onboardSharedTenant: vi.fn(), sharedProvisioningProgress: vi.fn(), sharedOnboardingEnabled: vi.fn(async () => true),
 }))
 const key='shared-onboarding-slug-http-synthetic-key-'.repeat(2)

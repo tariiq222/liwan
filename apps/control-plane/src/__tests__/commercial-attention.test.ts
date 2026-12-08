@@ -322,4 +322,36 @@ suite('vendor attention list on PostgreSQL', () => {
       expect(reviewKinds((await get(['vendor.read'])).items)).toEqual([])
     })
   })
+
+  describe('a quarantined onboarding', () => {
+    /** A workspace customer whose onboarding and shared job are in these states; the quarantine never rewrites the verified job. */
+    async function workspace(stage: string, jobState: string, error: string | null = null) {
+      const customer = randomUUID(), tenantId = randomUUID(), hex = tenantId.replaceAll('-', ''), slug = `t${hex.slice(0, 20)}`
+      const name = `${tag} onboarding ${hex.slice(0, 6)}`
+      await pool.query("INSERT INTO tenants(id,name,commercial_mode,hosting_model,inventory_target,operations_enabled,status) VALUES($1,$2,'saas','shared_managed',$3,true,'provisioning')", [tenantId, name, `inv-${tenantId}`])
+      await pool.query('INSERT INTO customers(id,name,tenant_id) VALUES($1,$2,$3)', [customer, name, tenantId])
+      await subscription(customer, 'active', new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10), tenantId)
+      await pool.query('INSERT INTO shared_registry_bindings(control_tenant_id,tenant_id,host,database_name,filestore,enabled,registry_revision) VALUES($1,$2,$3,$4,$4,false,1)', [tenantId, slug, `${slug}.h.test`, `liwan_scratch_${hex}`])
+      const jobId = randomUUID(), digest = 'a'.repeat(64)
+      await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state) VALUES($1,$2,'provision',$3,$4,'attention-test',7,'fixture',$5)", [jobId, tenantId, { operation: 'provision' }, digest, jobState])
+      await pool.query(`INSERT INTO shared_onboardings(request_id,control_tenant_id,issuer,actor_uid,request_digest,admin_name,admin_login,host,tenant_slug,database_name,job_id,job_digest,stage,error_code)
+        VALUES($1,$1,'attention-test',7,$2,'A','a@b.test',$3,$4,$5,$6,$7,$8,$9)`, [tenantId, digest, `${slug}.h.test`, slug, `liwan_scratch_${hex}`, jobId, digest, stage, error])
+      return { customer, tenantId, name }
+    }
+
+    it('is listed by workspace name with the stored reason until the onboarding is repaired', async () => {
+      const parked = await workspace('needs_intervention', 'verified', 'readiness_recheck_failed')
+      const healthy = await workspace('active', 'verified')
+      const own = await get(BILLING, parked.customer)
+      expect(own.items).toEqual([expect.objectContaining({ kind: 'onboarding_needs_intervention', customer_id: parked.customer,
+        tenant_id: parked.tenantId, operation_id: null, invoice_id: null, name: parked.name, detail: 'readiness_recheck_failed' })])
+      expect(Date.now() - Date.parse(own.items[0]!.since)).toBeLessThan(60_000)
+      expect((await get(BILLING, healthy.customer)).items).toEqual([])
+      // A quarantined job is the `shared_operation_failed` item; the same fact is never listed twice.
+      const both = await workspace('needs_intervention', 'needs_intervention', 'readiness_recheck_failed')
+      expect((await get(BILLING, both.customer)).items.map(i => i.kind)).toEqual(['shared_operation_failed'])
+      await pool.query("UPDATE shared_onboardings SET stage='verifying',error_code=NULL WHERE control_tenant_id=$1", [parked.tenantId])
+      expect((await get(BILLING, parked.customer)).items).toEqual([])
+    })
+  })
 })

@@ -13,20 +13,20 @@ class LiwanFinanceLinePayload(models.AbstractModel):
     _inherit = 'liwan.finance.line.payload'
 
     @api.model
+    def _liwan_line_scope(self):
+        """The payroll entries and the capability that reads one person's amount."""
+        return [('liwan_payroll_origin', 'in', NAMED_ORIGINS)], 'hr.payroll.read'
+
+    @api.model
     def _liwan_line_labels(self, lines):
         labels = super()._liwan_line_labels(lines)
-        access, roles = self.env['liwan.access.service'], {}
-        for line in lines:
-            move = line.move_line_id.move_id if line._name == 'account.analytic.line' else line.move_id
-            if move.liwan_payroll_origin not in NAMED_ORIGINS or access._liwan_has_capability(
-                self.env.user, 'hr.payroll.read', company=move.company_id,
-            ):
-                continue
+        roles = {}
+        for line in self._liwan_line_hidden(lines):
+            move = self._liwan_line_move(line)
             if move.company_id.id not in roles:
                 settings = self.env['liwan.hr.payroll.finance.settings']._liwan_for_company(move.company_id)
                 roles[move.company_id.id] = {
-                    settings[account_field(key)]: key for key in ACCOUNT_KEYS if settings[account_field(key)]
-                }
+                    settings[account_field(key)]: key for key in ACCOUNT_KEYS if settings[account_field(key)]}
             role = roles[move.company_id.id].get(line.account_id)
             labels[line] = f'{move.ref or move.name} {role.replace("_", " ")}' if role else (move.ref or move.name)
         return labels
