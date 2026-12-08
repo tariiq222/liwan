@@ -367,7 +367,7 @@ class RelayTests(GateCase):
         env = dict(self.env, SECRET_TOKEN='S3CRET', CONTROL_DATABASE_URL='postgres://x', LIWAN_TENANT_DELETION_ENABLED='true',
                    DOCKER_HOST='unix:///run/docker.sock', DOCKER_CONFIG='/etc/liwan/docker', HOME='/nonexistent',
                    LIWAN_RELEASE_ROUTES_DIR='/r', LIWAN_RELEASE_HELPER_POOL_ID='p', PYTHONPATH='/evil',
-                   LIWAN_BACKUP_PASSPHRASE_FILE='/run/liwan-backup.passphrase')
+                   LIWAN_BACKUP_KEYRING_DIR='/run/liwan-backup-keys', LIWAN_BACKUP_KEY_ID='k2')
         lines, _ = self.converse({'effect': 'env'}, {}, env=env)
         child = lines[0]['env']
         self.assertNotIn('SECRET_TOKEN', child)
@@ -378,8 +378,8 @@ class RelayTests(GateCase):
         self.assertEqual(child['DOCKER_HOST'], 'unix:///run/docker.sock')
         self.assertNotIn('LIWAN_RELEASE_ROUTES_DIR', child)
         self.assertNotIn('LIWAN_RELEASE_HELPER_POOL_ID', child)
-        # The operator's backup key path reaches the backup effect: the artifacts are encrypted per file.
-        self.assertEqual(child['LIWAN_BACKUP_PASSPHRASE_FILE'], '/run/liwan-backup.passphrase')
+        # The operator's backup keyring path and key id reach the backup effect: the artifacts are encrypted per file.
+        self.assertEqual((child['LIWAN_BACKUP_KEYRING_DIR'], child['LIWAN_BACKUP_KEY_ID']), ('/run/liwan-backup-keys', 'k2'))
         self.assertEqual(child['PYTHONUNBUFFERED'], '1')
         self.assertEqual(child['PATH'], '/usr/bin:/bin')
 

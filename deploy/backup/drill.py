@@ -50,6 +50,7 @@ from deploy.backup.verify import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+    from deploy.backup.keyring import Keyring
     from deploy.backup.store import ObjectStore
 
 RECORD_SCHEMA_VERSION = 1
@@ -73,7 +74,7 @@ def run_drill(
     *,
     scratch_root: Path,
     target_db: str,
-    passphrase_file: Path,
+    keyring: Keyring,
     runner: Callable[..., object] = subprocess.run,
     now: datetime | None = None,
     policy: RetentionPolicy | None = None,
@@ -104,7 +105,7 @@ def run_drill(
     with tempfile.TemporaryDirectory(prefix='restore-', dir=scratch_root) as private:
         fetched = fetch_artifact(
             store, ref, Path(private) / BACKUP_DIR_NAME,
-            passphrase_file=passphrase_file, runner=runner,
+            keyring=keyring, runner=runner,
         )
         result = restore_verified(
             artifact=fetched.artifact_dir,

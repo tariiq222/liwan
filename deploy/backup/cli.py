@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The one command line of the backup package.
 
-``capture``, ``prune``, ``purge``, ``age``, ``status``, ``fetch``, ``verify`` and ``drill``.
+``capture``, ``prune``, ``purge``, ``age``, ``status``, ``fetch``, ``verify``, ``drill`` and ``keys``.
 Exit codes follow the evidence: 0 the command did what it says, 2 refused (nothing was
 written or deleted), 3 not verified (the run finished but did not prove what it reports).
 A refusal is one line on stderr with the ``backup_pipeline:`` prefix the release and the
@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from deploy import s3_client
-from deploy.backup.artifact import passphrase_from_environment
 from deploy.backup.bucket import DirectoryBucket
 from deploy.backup.capture import (
     CONTROL_PLANE_SOURCE,
@@ -36,8 +35,9 @@ from deploy.backup.capture import (
 from deploy.backup.drill import run_drill
 from deploy.backup.dump import validate_db_name
 from deploy.backup.errors import BackupError, PurgeIncompleteError, TenantRetiredError, require
+from deploy.backup.keyring import keyring_from_environment
 from deploy.backup.manifest import CAPTURE_KINDS, KIND_CANDIDATE, require_tenant
-from deploy.backup.recover import fetch_artifact, latest_artifact, newest_of_kind
+from deploy.backup.recover import fetch_artifact, key_census, latest_artifact, newest_of_kind
 from deploy.backup.snapshot import CaptureSource, validate_filestore
 from deploy.backup.store import build_store
 from deploy.backup.verify import PostgresConnection, RestoreTools, restore_verified
@@ -130,7 +130,11 @@ def build_parser() -> argparse.ArgumentParser:
     restore_drill.add_argument('--now', help='override the drill start time, ISO 8601 (tests only)')
     restore_drill.add_argument('--store-root', type=Path, help='a filesystem store instead of a bucket')
 
-    for subparser in (take, retention, purge, freshness, fetch):
+    key_report = commands.add_parser(
+        'keys', help='count the stored artifacts per key id, to see which key files can be retired',
+    )
+
+    for subparser in (take, retention, purge, freshness, fetch, key_report):
         subparser.add_argument('--store-root', type=Path, help='a filesystem store instead of a bucket')
     return parser
 
@@ -151,6 +155,7 @@ def main(
         'fetch': _run_fetch,
         'verify': _run_verify,
         'drill': _run_drill,
+        'keys': _run_keys,
     }
     try:
         return handlers[args.command](args, runner, tools)
@@ -297,7 +302,7 @@ def _store(args: argparse.Namespace, *, deleting: bool = False) -> ObjectStore:
 
 
 def _run_capture(args: argparse.Namespace, runner, _tools) -> int:
-    passphrase_file = passphrase_from_environment(os.environ)
+    keyring = keyring_from_environment(os.environ)
     try:
         source = _capture_source(args)
     except TenantRetiredError:
@@ -309,7 +314,7 @@ def _run_capture(args: argparse.Namespace, runner, _tools) -> int:
         source=source,
         kind=args.kind,
         work_root=args.work_root,
-        passphrase_file=passphrase_file,
+        keyring=keyring,
         now=_parse_now(args.now),
         runner=runner,
     )
@@ -355,13 +360,29 @@ def _run_fetch(args: argparse.Namespace, runner, _tools) -> int:
     require(ref is not None, f'source {source!r} has no complete artifact to fetch')
     fetched = fetch_artifact(
         store, ref, args.destination,
-        passphrase_file=passphrase_from_environment(os.environ), runner=runner,
+        keyring=keyring_from_environment(os.environ), runner=runner,
     )
     _write_json({
         **fetched.manifest.payload(),
         'status': 'fetched',
         'fetched_to': str(fetched.artifact_dir),
         'source_manifest_sha256': fetched.manifest_sha256,
+    })
+    return EXIT_OK
+
+
+def _run_keys(args: argparse.Namespace, _runner, _tools) -> int:
+    """Per key id: the artifacts that name it and whether its file is in the ring."""
+    keyring = keyring_from_environment(os.environ)
+    census = key_census(_store(args))
+    ring = keyring.key_ids()
+    _write_json({
+        'current': keyring.current_id,
+        'keys': {
+            key_id: {'artifacts': census.get(key_id, 0), 'in_ring': key_id in ring}
+            for key_id in sorted({*ring, *(label for label in census if label is not None)})
+        },
+        'unlabelled_artifacts': census.get(None, 0),
     })
     return EXIT_OK
 
@@ -386,7 +407,7 @@ def _run_drill(args: argparse.Namespace, runner, tools) -> int:
         args.tenant,
         scratch_root=args.scratch_root,
         target_db=args.target_db,
-        passphrase_file=passphrase_from_environment(os.environ),
+        keyring=keyring_from_environment(os.environ),
         runner=runner,
         now=_parse_now(args.now),
         tools=tools or RestoreTools.from_environment(runner=runner),

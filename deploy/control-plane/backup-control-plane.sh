@@ -36,7 +36,7 @@ if [ "$mode" = check ]; then
 fi
 
 : "${LIWAN_CONTROL_BACKUP_DB_NAME:?}" "${LIWAN_CONTROL_BACKUP_PG_DUMP:?}"
-: "${LIWAN_CONTROL_BACKUP_WORK_ROOT:?}" "${LIWAN_BACKUP_PASSPHRASE_FILE:?}"
+: "${LIWAN_CONTROL_BACKUP_WORK_ROOT:?}" "${LIWAN_BACKUP_KEYRING_DIR:?}" "${LIWAN_BACKUP_KEY_ID:?}"
 pipeline capture --control-plane --kind "$mode" --db-name "$LIWAN_CONTROL_BACKUP_DB_NAME" \
   --work-root "$LIWAN_CONTROL_BACKUP_WORK_ROOT" --pg-dump "$LIWAN_CONTROL_BACKUP_PG_DUMP" \
   ${connection[@]+"${connection[@]}"} ${store[@]+"${store[@]}"} > /dev/null || fail "$mode capture failed"

@@ -27,9 +27,9 @@ python3 deploy/classification.py fixture --database "$SRC_DB" --mode non_saas --
   --addons-path="$ODOO_ROOT/odoo/addons,$ODOO_ROOT/addons,$PWD/odoo-addons,$OCA_PATH" --data-dir="$W/data" \
   -d "$SRC_DB" -i "$MODULES" \
   --without-demo=all --http-port="$ODOO_PORT" --workers=0 --max-cron-threads=0 --stop-after-init
-# The backup package's only key: one random line in a mode-0600 file, never an argument.
-export LIWAN_BACKUP_PASSPHRASE_FILE="$W/backup-passphrase"
-(umask 077 && openssl rand -hex 32 > "$LIWAN_BACKUP_PASSPHRASE_FILE")
+# The backup package's keyring: a mode-0700 directory with one key file (one random line, mode 0600), never an argument.
+export LIWAN_BACKUP_KEYRING_DIR="$W/backup-keyring" LIWAN_BACKUP_KEY_ID=k1
+(umask 077 && mkdir "$LIWAN_BACKUP_KEYRING_DIR" && openssl rand -hex 32 > "$LIWAN_BACKUP_KEYRING_DIR/$LIWAN_BACKUP_KEY_ID")
 backup() { python3 -B -m deploy.backup "$@"; }
 # Captured encrypted into a local store through the same registry-bound path a release runs,
 # then fetched back as the plaintext artifact this stage restores.

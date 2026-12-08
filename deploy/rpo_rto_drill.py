@@ -249,10 +249,16 @@ def pg_env(cfg: DrillConfig) -> dict:
     return env
 
 
-def write_passphrase(path: Path) -> None:
-    """The drill's own backup key: one random line in a mode-0600 file, never echoed."""
-    path.write_text(os.urandom(32).hex() + '\n', encoding='utf-8')
-    path.chmod(0o600)
+DRILL_KEY_ID = 'drill'
+
+
+def write_keyring(directory: Path) -> None:
+    """The drill's own backup keyring: one mode-0700 directory holding one random-line, mode-0600 key file."""
+    directory.mkdir(mode=0o700)
+    directory.chmod(0o700)
+    key_file = directory / DRILL_KEY_ID
+    key_file.write_text(os.urandom(32).hex() + '\n', encoding='utf-8')
+    key_file.chmod(0o600)
 
 
 def dropdb(cfg: DrillConfig, name: str) -> None:
@@ -383,13 +389,15 @@ def run_drill(cfg: DrillConfig) -> dict:
     restored_dir = cfg.work_dir / 'restored'
     backup_dir = cfg.work_dir / 'backup'
     store_root = cfg.work_dir / 'store'
-    passphrase_file = cfg.work_dir / 'backup-passphrase'
+    keyring_dir = cfg.work_dir / 'backup-keyring'
     logs_dir = cfg.work_dir / 'logs'
     for d in (data_dir, restored_dir, logs_dir):
         d.mkdir(parents=True, exist_ok=True)
     if backup_dir.exists():
         shutil.rmtree(backup_dir)
-    write_passphrase(passphrase_file)
+    if keyring_dir.exists():
+        shutil.rmtree(keyring_dir)
+    write_keyring(keyring_dir)
 
     require_absent(cfg, cfg.db)
     require_absent(cfg, cfg.restored_db)
@@ -445,7 +453,8 @@ def run_drill(cfg: DrillConfig) -> dict:
     }), encoding='utf-8')
     backup_env = {
         **pg_env(cfg),
-        'LIWAN_BACKUP_PASSPHRASE_FILE': str(passphrase_file),
+        'LIWAN_BACKUP_KEYRING_DIR': str(keyring_dir),
+        'LIWAN_BACKUP_KEY_ID': DRILL_KEY_ID,
         'LIWAN_TENANT_REGISTRY_PATH': str(registry_path),
     }
     backup_t0 = time.monotonic()
