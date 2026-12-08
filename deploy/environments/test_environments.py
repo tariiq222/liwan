@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from deploy.stack import render as stack_render
 from deploy.stack.compose_normalise import flatten
@@ -168,6 +169,13 @@ class EnvironmentTemplates(unittest.TestCase):
                     self.assertRegex(pair, r'^[a-z0-9_-]+:\S+$')
                 self.assertIn(values['AI_KEY_ENCRYPTION_KEY_ID'], {pair.split(':')[0] for pair in values['AI_KEY_ENCRYPTION_KEYS'].split(',')})
 
+    def test_the_odoo_ring_inputs_are_placeholders_in_every_template(self):
+        local = parse_env(ENVIRONMENTS / 'local.env.example')
+        for name, values in {**self.values, 'local': local}.items():
+            with self.subTest(template=name):
+                self.assertEqual('REPLACE_WITH_GENERATED_SECRET_KEYRING', values['LIWAN_SECRET_KEYS'])
+                self.assertEqual('REPLACE_WITH_CURRENT_KEY_ID', values['LIWAN_SECRET_KEY_ID'])
+
     def test_every_variable_the_compose_set_requires_is_declared(self):
         required = set()
         for names in STACKS.values():
@@ -220,6 +228,14 @@ class EnvironmentTemplates(unittest.TestCase):
                                              normalise(leaf, production[leaf], replacements['production'],
                                                        exact['production']),
                                              f'{leaf} differs outside the allowlist')
+
+    @unittest.skipIf(shutil.which('docker') is None, 'docker CLI not installed: cannot render the compose set')
+    def test_compose_refuses_empty_odoo_ring_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ('LIWAN_SECRET_KEYS', 'LIWAN_SECRET_KEY_ID'):
+                with self.subTest(name=name), patch.dict(os.environ, {name: ''}):
+                    with self.assertRaisesRegex(AssertionError, f'set {name} in the shared env file'):
+                        render('shared', ENVIRONMENTS / 'local.env.example', Path(tmp))
 
     @unittest.skipIf(shutil.which('docker') is None, 'docker CLI not installed: cannot render the compose set')
     def test_edge_publishes_the_env_values(self):

@@ -8,6 +8,7 @@ from odoo import fields
 from odoo.tests import tagged
 
 from .common import ACCESS_TOKEN, PHONE_ID, LiwanInboxCase
+from odoo.addons.liwan_core.models.secret_box import KEY_ID_ENV, KEYS_ENV
 from odoo.addons.liwan_inbox.adapters import whatsapp
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
@@ -129,9 +130,9 @@ class TestOutbox(LiwanInboxCase):
         self.run_outbox(MagicMock(return_value=response(400, {'error': {'message': 'Invalid parameter'}})))
         self.assertEqual((message.delivery_state, message.attempts, message.error), ('failed', 1, 'Invalid parameter'))
 
-    def test_a_missing_master_key_fails_the_message_with_a_clear_error(self):
+    def test_a_missing_keyring_fails_the_message_with_a_clear_error(self):
         message = self.queue()
-        with patch.dict('os.environ', {'LIWAN_INBOX_SECRET_KEY': ''}):
+        with patch.dict('os.environ', {KEYS_ENV: '', KEY_ID_ENV: ''}):
             self.run_outbox(MagicMock())
         self.assertEqual((message.delivery_state, message.error), ('failed', 'Secret storage is not configured.'))
 

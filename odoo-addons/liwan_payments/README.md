@@ -41,9 +41,10 @@ once paid (invoice when paid on, and no sales journal in the company).
 ## Gateway keys
 
 The Paymob secret, HMAC and API keys are stored encrypted (`liwan_core.models.secret_box`, purpose
-`liwan_payments`, the platform master key `LIWAN_INBOX_SECRET_KEY`); stock's own fields are computed
-views over the ciphertext columns, so stock code reads plaintext and a database dump holds none.
-`data/neutralize.sql` empties the ciphertext columns of a neutralized copy.
+`liwan_payments`). The `LIWAN_SECRET_KEYS` ring holds the masters; new ciphertext starts with the
+`LIWAN_SECRET_KEY_ID` in use. Set the original master as `k1` before upgrading an existing database.
+Stock's fields are computed views over the ciphertext columns, so stock code reads plaintext and a
+DB dump holds none. `data/neutralize.sql` empties the ciphertext columns of a neutralized copy.
 
 ## Reconciliation
 
