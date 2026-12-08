@@ -78,8 +78,8 @@ def _passes_iban_check(value):
     return remainder == 1
 
 
-def _iban_length(written):
-    """How much of ``written`` is an IBAN: as many characters as its country writes, with check digits that hold. 0: none."""
+def _listed_iban_length(written):
+    """How much of ``written`` is a listed country's IBAN: as many characters as it writes, with check digits that hold. 0: none."""
     length = _IBAN_LENGTHS.get(written[:2].upper())
     if not length:
         return 0
@@ -92,10 +92,23 @@ def _iban_length(written):
     return end if len(value) == length and _passes_iban_check(value) else 0
 
 
-def _card_length(written):
-    """How much of ``written`` is a card: all of it, or what is left once the groups that only followed the number are cut off. 0: none."""
+def _checked_length(written, holds):
+    """How much of ``written`` holds up: all of it, or what is left once the groups that only followed the value are cut off. 0: none."""
     ends = [match.start() for match in _GROUP_BREAK.finditer(written)] + [len(written)]
-    return next((end for end in reversed(ends) if _is_card_number(_GROUP_BREAK.sub('', written[:end]))), 0)
+    return next((end for end in reversed(ends) if holds(_GROUP_BREAK.sub('', written[:end]))), 0)
+
+
+def _is_unlisted_iban(value):
+    return 15 <= len(value) <= 34 and _passes_iban_check(value)
+
+
+def _unlisted_iban_length(written):
+    """A country the table does not list: any length ISO 13616 allows, with check digits that hold. 0: none, or a listed country."""
+    return 0 if written[:2] in _IBAN_LENGTHS else _checked_length(written, _is_unlisted_iban)
+
+
+def _card_length(written):
+    return _checked_length(written, _is_card_number)
 
 
 def _saudi_id_length(written):
@@ -115,12 +128,17 @@ _PATTERNS = (
     # Any other (another country's, or a Saudi one with letters) needs its country's length and check digits, in any case.
     ('iban', re.compile(
         rf'(?<![0-9A-Za-z])(?=([A-Za-z]{{2}}{_DIGIT}{{2}}(?:{_BREAK}?[0-9A-Za-z]){{11,30}}))',
-    ), _iban_length),
-    # Dates and times are set aside: their digits would otherwise read as an identity or a phone number.
+    ), _listed_iban_length),
+    # A country the table lacks is read in capitals only, ending a word: with no length to hold it to, words would pass for one.
+    ('iban', re.compile(
+        rf'(?<![0-9A-Za-z])(?=([A-Z]{{2}}{_DIGIT}{{2}}(?:{_BREAK}?[0-9A-Z]){{11,30}}(?![0-9A-Za-z])))',
+    ), _unlisted_iban_length),
+    # Dates and times are set aside: their digits would otherwise read as an identity or a phone number. A date that goes on
+    # into more digits is the head of a longer number, not a date.
     (None, re.compile(
         r'(?<![0-9])(?:(?:19|20)[0-9]{2}[\-/.](?:0[1-9]|1[0-2])[\-/.](?:0[1-9]|[12][0-9]|3[01])'
-        r'|(?:0[1-9]|[12][0-9]|3[01])[\-/.](?:0[1-9]|1[0-2])[\-/.](?:19|20)[0-9]{2}'
-        r'|(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?)(?![0-9])',
+        r'|(?:0[1-9]|[12][0-9]|3[01])[\-/.](?:0[1-9]|1[0-2])[\-/.](?:19|20)[0-9]{2})(?![\-/.]?[0-9])'
+        r'|(?<![0-9])(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?(?![0-9])',
     ), None),
     # A card in groups of four digits or more (the last may be shorter), or without breaks. After a plus, only a number too
     # long to be a phone.

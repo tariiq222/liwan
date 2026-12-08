@@ -70,8 +70,8 @@ function passesIbanCheck(value: string): boolean {
   return remainder === 1
 }
 
-/** How much of `written` is an IBAN: as many characters as its country writes, with check digits that hold. 0: none. */
-function ibanLength(written: string): number {
+/** How much of `written` is a listed country's IBAN: as many characters as it writes, with check digits that hold. 0: none. */
+function listedIbanLength(written: string): number {
   const length = IBAN_LENGTHS.get(written.slice(0, 2).toUpperCase())
   if (!length) return 0
   let value = ''
@@ -83,11 +83,17 @@ function ibanLength(written: string): number {
   return value.length === length && passesIbanCheck(value) ? end : 0
 }
 
-/** How much of `written` is a card: all of it, or what is left once the groups that only followed the number are cut off. 0: none. */
-function cardLength(written: string): number {
+/** How much of `written` holds up: all of it, or what is left once the groups that only followed the value are cut off. 0: none. */
+function checkedLength(written: string, holds: (value: string) => boolean): number {
   const ends = [...written.matchAll(GROUP_BREAK)].map(match => match.index).concat(written.length)
-  return ends.reverse().find(end => isCardNumber(written.slice(0, end).replace(GROUP_BREAK, ''))) ?? 0
+  return ends.reverse().find(end => holds(written.slice(0, end).replace(GROUP_BREAK, ''))) ?? 0
 }
+
+const isUnlistedIban = (value: string) => value.length >= 15 && value.length <= 34 && passesIbanCheck(value)
+/** A country the table does not list: any length ISO 13616 allows, with check digits that hold. 0: none, or a listed country. */
+const unlistedIbanLength = (written: string) => (IBAN_LENGTHS.has(written.slice(0, 2)) ? 0 : checkedLength(written, isUnlistedIban))
+
+const cardLength = (written: string) => checkedLength(written, isCardNumber)
 
 const saudiIdLength = (written: string) => (isSaudiId(written.replace(GROUP_BREAK, '')) ? written.length : 0)
 
@@ -106,9 +112,12 @@ const PATTERNS: Pattern[] = [
   // A Saudi IBAN written in digits is withheld on its shape alone, glued to other text included.
   { kind: 'iban', shape: shape(String.raw`[Ss][Aa](?:${BREAK}?[0-9]){22}`) },
   // Any other (another country's, or a Saudi one with letters) needs its country's length and check digits, in any case.
-  { kind: 'iban', shape: shape(String.raw`(?<![0-9A-Za-z])(?=([A-Za-z]{2}[0-9]{2}(?:${BREAK}?[0-9A-Za-z]){11,30}))`), accept: ibanLength },
-  // Dates and times are set aside: their digits would otherwise read as an identity or a phone number.
-  { kind: null, shape: shape(String.raw`(?<![0-9])(?:(?:19|20)[0-9]{2}[\-/.](?:0[1-9]|1[0-2])[\-/.](?:0[1-9]|[12][0-9]|3[01])|(?:0[1-9]|[12][0-9]|3[01])[\-/.](?:0[1-9]|1[0-2])[\-/.](?:19|20)[0-9]{2}|(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?)(?![0-9])`) },
+  { kind: 'iban', shape: shape(String.raw`(?<![0-9A-Za-z])(?=([A-Za-z]{2}[0-9]{2}(?:${BREAK}?[0-9A-Za-z]){11,30}))`), accept: listedIbanLength },
+  // A country the table lacks is read in capitals only, ending a word: with no length to hold it to, words would pass for one.
+  { kind: 'iban', shape: shape(String.raw`(?<![0-9A-Za-z])(?=([A-Z]{2}[0-9]{2}(?:${BREAK}?[0-9A-Z]){11,30}(?![0-9A-Za-z])))`), accept: unlistedIbanLength },
+  // Dates and times are set aside: their digits would otherwise read as an identity or a phone number. A date that goes on
+  // into more digits is the head of a longer number, not a date.
+  { kind: null, shape: shape(String.raw`(?<![0-9])(?:(?:19|20)[0-9]{2}[\-/.](?:0[1-9]|1[0-2])[\-/.](?:0[1-9]|[12][0-9]|3[01])|(?:0[1-9]|[12][0-9]|3[01])[\-/.](?:0[1-9]|1[0-2])[\-/.](?:19|20)[0-9]{2})(?![\-/.]?[0-9])|(?<![0-9])(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?(?![0-9])`) },
   // A card in groups of four digits or more (the last may be shorter), or without breaks. After a plus, only a number too
   // long to be a phone.
   { kind: 'card', shape: shape(String.raw`(?<![0-9])(?:(?<!\+)|(?=[0-9]{16}))(?=([0-9]{4,19}(?:${BREAK}[0-9]{4,15}){0,3}(?:${BREAK}[0-9]{1,3})?(?![0-9])))`), accept: cardLength },

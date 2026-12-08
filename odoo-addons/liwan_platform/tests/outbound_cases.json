@@ -57,5 +57,14 @@
   {"name": "words after sa", "text": "usa 20 26 revenue forecast for the next five years", "withheld": "usa 20 26 revenue forecast for the next five years"},
   {"name": "words after SA in capitals", "text": "USA 20 26 REVENUE FORECAST FOR THE NEXT FIVE YEARS", "withheld": "USA 20 26 REVENUE FORECAST FOR THE NEXT FIVE YEARS"},
   {"name": "decimals before a number", "text": "المبلغ 1,500.00 12345678", "withheld": "المبلغ 1,500.00 12345678"},
-  {"name": "mobile-shaped invoice number stays withheld", "text": "INV-0501234567", "withheld": "INV-[phone withheld]"}
+  {"name": "mobile-shaped invoice number stays withheld", "text": "INV-0501234567", "withheld": "INV-[phone withheld]"},
+  {"name": "IBAN of a country outside the table (IR)", "text": "IR270170000000100324200001", "withheld": "[iban withheld]"},
+  {"name": "IBAN of a country outside the table (MA)", "text": "MA64011519000001205000534921", "withheld": "[iban withheld]"},
+  {"name": "IBAN of a country outside the table (DZ)", "text": "DZ580002100001113000000570", "withheld": "[iban withheld]"},
+  {"name": "IBAN of a country outside the table (CM)", "text": "CM2110003001000500000605306", "withheld": "[iban withheld]"},
+  {"name": "grouped IBAN outside the table before a word", "text": "IR27 0170 0000 0010 0324 2000 01 today", "withheld": "[iban withheld] today"},
+  {"name": "a mobile whose head looks like a date", "text": "05-12-2034-56", "withheld": "[phone withheld]"},
+  {"name": "an identity number whose head looks like a date", "text": "2012-05-01-22", "withheld": "[national_id withheld]"},
+  {"name": "a longer dated number failing the identity check", "text": "2012-05-01-23", "withheld": "2012-05-01-23"},
+  {"name": "mobile before a date", "text": "050 123 4567 on 15/10/2023", "withheld": "[phone withheld] on 15/10/2023"}
 ]
