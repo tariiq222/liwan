@@ -36,6 +36,12 @@ msgstr "لكل شركة قيد إقفال سنة مالية واحد لكل سن
 
 #. module: liwan_finance
 #. odoo-python
+#: code:addons/liwan_finance/models/account_move_line.py:0
+msgid "A sales line of a company not registered for VAT has no tax."
+msgstr "سطر المبيعات في منشأة غير مسجلة في ضريبة القيمة المضافة لا يحمل ضريبة."
+
+#. module: liwan_finance
+#. odoo-python
 #: code:addons/liwan_finance/controllers/finance_payments.py:0
 msgid "A transfer leg cannot be edited: cancel the transfer and create it again."
 msgstr "لا يمكن تعديل أحد طرفي التحويل: ألغِ التحويل وأنشئه من جديد."
@@ -842,8 +848,7 @@ msgid "The Saudi VAT return definition is not installed."
 msgstr "تعريف إقرار ضريبة القيمة المضافة السعودي غير مثبّت."
 
 #. module: liwan_finance
-#. odoo-python
-#: code:addons/liwan_finance/models/zakat.py:0
+#: model:ir.model.constraint,message:liwan_finance.constraint_liwan_finance_zakat_adjustment_amount_positive
 msgid "The amount of an adjustment must be above zero."
 msgstr "يجب أن يكون مبلغ التسوية أكبر من صفر."
 

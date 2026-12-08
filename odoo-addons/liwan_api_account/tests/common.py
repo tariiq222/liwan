@@ -186,13 +186,13 @@ class CompanyTaxCase(LiwanApiCase):
         return line.price_total, line.price_subtotal
 
     def establishment_with_mode(self, mode, branch=False):
-        """A fresh Saudi establishment whose price mode is ``mode`` before any document exists.
+        """A fresh Saudi establishment, registered for VAT, whose price mode is ``mode`` before any document exists.
 
         The mode cannot change once a journal item exists (stock's lock), so each measured mode needs its
         own establishment. The mode is written on the root: base's root-delegated propagation carries it to
         the branches, and a branch created afterwards starts from its root.
         """
-        root = self.saudi_root(f'Measured {mode} {branch}')
+        root = self.saudi_root(f'Measured {mode} {branch}', vat=VALID_VAT, liwan_vat_registered=True)
         root.write({'account_price_include': mode})
         if not branch:
             return root, root

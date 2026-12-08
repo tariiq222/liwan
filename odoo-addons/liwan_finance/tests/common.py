@@ -22,6 +22,8 @@ SETUP_EXPECTED_COMPANY_HEADER = 'X-Liwan-Expected-Company-Id'
 # default (liwan_api_account). A branch never states its own value: base copies its root's and refuses a difference.
 TAX_EXCLUDED = 'tax_excluded'
 TAX_INCLUDED = 'tax_included'
+# A number stock accepts for a Saudi company (15 digits, first and last 3): the fixture companies are registered for VAT.
+SAUDI_VAT = '300000000000003'
 
 
 def company_values(name, price_mode=TAX_EXCLUDED, **values):
@@ -46,14 +48,24 @@ class LiwanFinanceCase(LiwanApiCase):
         saudi_arabia = cls.env.ref('base.sa')
         company = cls.env['res.company'].create(company_values(
             name, price_mode, country_id=saudi_arabia.id, currency_id=cls.env.ref('base.SAR').id,
+            vat=SAUDI_VAT, liwan_vat_registered=True,
         ))
         cls._assert_company_price_mode(company, price_mode)
         cls.env['account.chart.template'].try_loading('sa', company)
-        # ZATCA phase 2 refuses to post until a journal is onboarded against ZATCA; the fixtures
-        # sell through journals without that format. The ZATCA tests link it back where they need it.
+        cls._unlink_zatca(company)
+        return company
+
+    @classmethod
+    def _unlink_zatca(cls, company):
+        """Take the ZATCA format off the journals of ``company``, a company registered for VAT.
+
+        The fixtures charge VAT, so their companies are registered for it and their sale journals carry the ZATCA
+        format, which refuses to post until a journal is onboarded against ZATCA; the fixtures sell through journals
+        without that format. The link follows the registration, so a test that registers a company again calls
+        this again. The ZATCA tests link the format back where they need it.
+        """
         zatca = cls.env.ref('l10n_sa_edi.edi_sa_zatca')
         cls.env['account.journal'].search([('company_id', '=', company.id)]).edi_format_ids = [Command.unlink(zatca.id)]
-        return company
 
     @classmethod
     def _fresh_company_manager(cls, name, login, password, price_mode=TAX_EXCLUDED):

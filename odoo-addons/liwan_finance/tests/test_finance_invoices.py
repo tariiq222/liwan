@@ -89,7 +89,7 @@ class TestFinanceInvoices(LiwanFinanceCase):
         self.assertEqual(body['zatca']['confirmation_datetime'], issued)
 
     def test_the_zatca_qr_is_null_until_the_company_has_a_vat_number(self):
-        self.assertFalse(self.company.vat)
+        self.company.write({'liwan_vat_registered': False, 'vat': False})
         zatca = self.api('GET', f'{INVOICES}/{self.invoice.id}').json()['zatca']
         self.assertIsNone(zatca['qr_code'])
         self.assertIsNotNone(zatca['confirmation_datetime'])

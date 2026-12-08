@@ -22,6 +22,10 @@ class AccountMove(models.Model):
         self.ensure_one()
         return {}
 
+    def _liwan_reversed_taxes(self):
+        """The taxes the invoice lines of the entry this credit note reverses carry; empty for any other document."""
+        return self.reversed_entry_id.invoice_line_ids.tax_ids
+
     def _liwan_zatca_qr_data_uri(self):
         """The ZATCA QR of a Saudi invoice as an inline PNG, so the PDF never fetches /report/barcode."""
         self.ensure_one()
