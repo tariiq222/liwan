@@ -3,10 +3,10 @@
 
 The platform's own kind: it belongs to no application, so it has no feature key. Storage is tenant-wide, so the
 recipients are the holders of the settings-administration capabilities in the tenant's root company (the people who
-open ``/subscription``), whichever company the uploading user works in. A notice goes out only when a claim crosses a
-threshold upward, and only in SaaS: the upgrade page it links to is commercial and does not exist otherwise. Nothing is
+open ``/subscription``), whichever company the uploading user works in. A notice goes out when an internal user's claim
+leaves usage at or above a threshold the administrator was not told about, and only in SaaS: the upgrade page it links to is commercial and does not exist otherwise. Nothing is
 elevated here: the delivery runs in the uploader's environment, like the AI limit warning, and an upload by a portal
-or public user warns nobody (the next internal upload does). Upgrading storage stays manual and the hard refusal at
+or public user warns nobody (the next internal upload does). Earlier notices are looked up as their recipient. Upgrading storage stays manual and the hard refusal at
 100% is the platform's.
 """
 from odoo import api, fields, models
@@ -84,12 +84,11 @@ class LiwanNotifyStorageEntitlement(models.AbstractModel):
         super()._liwan_storage_claimed(used_before, used_after, limit_bytes)
         if self._liwan_profile().commercial_mode != 'saas' or (self.env.user.share and not self.env.su):
             return
-        # The highest threshold this claim crosses upward; a claim that starts at or above a threshold crosses nothing.
-        percent = next(
-            (step for step in WARNING_PERCENTS if used_before * 100 < step * limit_bytes <= used_after * 100), None,
-        )
+        # The highest threshold usage has reached, whether this claim or an earlier one that warned nobody crossed it.
+        percent = next((step for step in WARNING_PERCENTS if step * limit_bytes <= used_after * 100), None)
         if percent is not None:
-            self.env['liwan.notify.storage.limit']._liwan_warn(percent, limit_bytes // 1048576)
+            crossed = used_before * 100 < percent * limit_bytes
+            self.env['liwan.notify.storage.limit']._liwan_warn(percent, limit_bytes // 1048576, crossed)
 
 
 class LiwanNotifyStorageLimit(models.AbstractModel):
@@ -116,16 +115,20 @@ class LiwanNotifyStorageLimit(models.AbstractModel):
         )
 
     @api.model
-    def _liwan_warn(self, percent, limit_mb):
+    def _liwan_warn(self, percent, limit_mb, crossed):
         """Tell each administrator once per threshold and limit: a new limit after an upgrade warns again.
 
-        The caller sends only for an upward crossing, so no earlier-notice lookup is needed; the delivery key makes a
-        repeated crossing of the same threshold under the same limit a no-op.
+        Without an upward crossing, a higher notice already sent also silences this one: usage that fell from 95% into
+        the 80% band is not news.
         """
+        told_by = (percent,) if crossed else tuple(step for step in WARNING_PERCENTS if step >= percent)
         profile = self.env['liwan.entitlement.service']._liwan_profile()
         notify = self.env['liwan.notify.service']
         mail = self.env['liwan.notify.mail']
         for user in self._liwan_administrators():
+            # Only the recipient reads their own bell rows; the uploader's lookup would find nothing.
+            if any(notify.with_user(user)._liwan_key_taken(self._liwan_key(step, limit_mb, user)) for step in told_by):
+                continue
             delivered = notify._liwan_deliver(
                 PROFILE_MODEL, profile.id, KIND, user.partner_id, BODIES[percent],
                 key=self._liwan_key(percent, limit_mb, user),

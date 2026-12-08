@@ -240,6 +240,21 @@ class TestStorageLimitNotification(TransactionCase):
         self.assertTrue(self._claim(80, user=portal))
         self.assertEqual(self._bell(self.admin), [])
 
+    def test_the_next_internal_upload_after_a_portal_crossing_warns_once(self):
+        portal = new_test_user(self.env, login='storage_portal2@example.com', groups='base.group_portal')
+        other = new_test_user(
+            self.env, login='storage_other3@example.com', name='Other uploader', groups='liwan_core.group_employee',
+        )
+        for crossing, after, threshold in ((80, 81, '80%'), (95, 96, '95%')):
+            with self.subTest(threshold=threshold):
+                self._claim(crossing, user=portal)
+                self._claim(after, from_percent=crossing)
+                self._claim(after + 1, from_percent=after, user=other)
+                titles = [item['title'] for item in self._bell(self.admin)]
+                self.assertEqual(sum(threshold in title for title in titles), 1)
+        self.assertEqual(len(self._bell(self.admin)), 2)
+        self.assertEqual(len(self._emails()), 2)
+
     def test_vendor_support_accounts_are_not_warned(self):
         support = new_test_user(
             self.env, login='storage_support@example.com', groups='liwan_core.group_vendor_support',
