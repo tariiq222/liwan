@@ -1,34 +1,29 @@
--- Only the Node migrator can seal the existing tokens during this transaction.
-DO $$ BEGIN
-  IF current_setting('liwan.seal_payment_tokens', true) IS DISTINCT FROM 'on' THEN
-    RAISE EXCEPTION 'payment token deletion sealing requires the control-plane Node migrator';
+-- Audit, operation and payment events are history: rows are appended and never removed.
+CREATE TRIGGER operation_events_guard BEFORE UPDATE OR DELETE ON operation_events
+  FOR EACH ROW EXECUTE FUNCTION commercial_immutable();
+
+-- The workspace deletion run strips personal keys from metadata; nothing else in an audit row may change.
+CREATE FUNCTION audit_events_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'audit_events_immutable'; END IF;
+  IF to_jsonb(NEW) - 'metadata' IS DISTINCT FROM to_jsonb(OLD) - 'metadata' THEN
+    RAISE EXCEPTION 'audit_events_immutable';
   END IF;
-
-  LOCK TABLE commercial_outbox IN ACCESS EXCLUSIVE MODE;
-  PERFORM pg_advisory_xact_lock_shared(1414482756, 1);
+  RETURN NEW;
 END $$;
+CREATE TRIGGER audit_events_guard BEFORE UPDATE OR DELETE ON audit_events
+  FOR EACH ROW EXECUTE FUNCTION audit_events_guard();
 
--- data-step: seal-payment-token-deletions
-DO $$ BEGIN
-  IF current_setting('liwan.seal_payment_tokens', true) IS DISTINCT FROM 'on' THEN
-    RAISE EXCEPTION 'payment token deletion sealing requires the control-plane Node migrator';
+-- A confirmed provider event is recorded as accepted with no attempt, then judged once in the same transaction:
+-- that judgement sets outcome, reason and attempt_id. A rejected event and an event bound to its attempt are final.
+CREATE FUNCTION payment_events_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'payment_events_immutable'; END IF;
+  IF OLD.outcome <> 'accepted' OR OLD.attempt_id IS NOT NULL THEN RAISE EXCEPTION 'payment_events_immutable'; END IF;
+  IF to_jsonb(NEW) - 'outcome' - 'reason' - 'attempt_id' IS DISTINCT FROM to_jsonb(OLD) - 'outcome' - 'reason' - 'attempt_id' THEN
+    RAISE EXCEPTION 'payment_events_immutable';
   END IF;
-
-  -- Closed jobs do not need a token. The Node step only converts pending jobs.
-  UPDATE commercial_outbox SET payload=payload-'token'
-    WHERE kind='payment_token.delete' AND status<>'pending' AND payload ? 'token';
-
-  ALTER TABLE commercial_outbox ADD CONSTRAINT commercial_outbox_payment_token_delete_box CHECK (
-    kind <> 'payment_token.delete' OR NOT (payload ? 'token') OR (
-      status = 'pending' AND COALESCE(
-        payload->'token' = jsonb_build_object('box', payload#>>'{token,box}')
-          AND (payload#>>'{token,box}') ~ '^([A-Za-z0-9+/]{4})+([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$', false)
-    )
-  );
-
-  -- A box written by direct SQL must also commit on one side of the key retirement check.
-  CREATE TRIGGER commercial_outbox_token_write_fence
-    AFTER INSERT OR UPDATE OF id, payload, kind ON commercial_outbox
-    FOR EACH ROW WHEN (NEW.kind = 'payment_token.delete' AND NEW.payload ? 'token')
-    EXECUTE FUNCTION payment_methods_token_write_fence();
+  RETURN NEW;
 END $$;
+CREATE TRIGGER payment_events_guard BEFORE UPDATE OR DELETE ON payment_events
+  FOR EACH ROW EXECUTE FUNCTION payment_events_guard();

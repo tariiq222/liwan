@@ -1,9 +1,10 @@
 import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { dispatchRestorePublication } from './shared/restore-publication.js'
-import { Pool } from 'pg'
+import type { Pool } from 'pg'
 import { getConfig } from './config.js'
-import { attachPoolErrorHandler, migrate } from './db.js'
+import { createPool, requireServingDatabase } from './db.js'
+import { claimServiceNonce, startServiceNoncePruning } from './service-nonces.js'
 import { createOdooAdapter, reconcileOdooOnboardings } from './shared/odoo-adapter.js'
 import { sharedOnboardingEnabled } from './shared/onboarding.js'
 import { createCommercialScheduler } from './commercial/scheduler.js'
@@ -31,8 +32,7 @@ export async function runSharedWorkerMain(): Promise<void> {
   const config = getConfig()
   if (!await sharedOnboardingEnabled(config)) throw Error('shared_adapter_unavailable')
   if (!admission.check()) return
-  const pool = new Pool({ connectionString: config.databaseUrl, max: 8 })
-  attachPoolErrorHandler(pool)
+  const pool = createPool(config.databaseUrl, { max: 8 })
   const controller = new AbortController()
   const signal = controller.signal
   const stopping = AbortSignal.any([signal, admission.signal])
@@ -41,8 +41,9 @@ export async function runSharedWorkerMain(): Promise<void> {
   admission.watch(stopping)
   let scheduler: ReturnType<typeof createCommercialScheduler> | undefined
   let storageLoop: Promise<void> | undefined
+  let stopPruning: (() => void) | undefined
   try {
-    await admission.dispatch(() => migrate(pool))
+    await admission.dispatch(() => requireServingDatabase(pool))
     if (!admission.check() || signal.aborted) return
     const startedAt = new Date()
     // The worker's own beat runs on a timer, not in the job loop: a long backup or restore holds the loop, not the timer.
@@ -76,12 +77,10 @@ export async function runSharedWorkerMain(): Promise<void> {
         startInternalEffectServer({ host: effect.host, port: effect.port, tls: effect.tls }, {
           key: effect.key, admission, inFlight: new Set<string>(),
           run: (input, requestSignal) => runner(input, AbortSignal.any([requestSignal, signal])),
-          claimNonce: async (issuer, nonce) => {
-            await pool.query('DELETE FROM service_nonces WHERE expires_at < now()')
-            const claimed = await pool.query("INSERT INTO service_nonces(issuer,nonce,expires_at) VALUES($1,$2,now()+interval '60 seconds') ON CONFLICT DO NOTHING RETURNING nonce", [issuer, nonce])
-            return claimed.rowCount === 1
-          },
+          claimNonce: (issuer, nonce, timestamp) => claimServiceNonce(pool, { issuer, nonce, timestamp }),
         }, stopping)
+        stopPruning = startServiceNoncePruning(pool, admission.dispatch)
+        stopping.addEventListener('abort', stopPruning, { once: true })
       }
     } catch { console.error('internal_effect_unavailable', 'start_failed') }
     const commercial = scheduler = createCommercialScheduler({
@@ -104,6 +103,7 @@ export async function runSharedWorkerMain(): Promise<void> {
     if (storageRunner) storageLoop = runTenantStorageLoop(pool, storageRunner, { signal, admission, log })
     await runSharedWorker({ pool, adapter, signal, admission, afterDispatch: createMaintenanceRunner(maintenance, { isStopping, log, now: Date.now }) })
   } finally {
+    stopPruning?.()
     if (!admission.signal.aborted) controller.abort()
     await storageLoop?.catch(() => {})
     await scheduler?.usageIdle().catch(() => {})

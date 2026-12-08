@@ -381,3 +381,21 @@ it('registers version eighty-five once and retires the old console backups', asy
   await migrate(g.pool)
   expect(g.query.mock.calls.map(([s]) => s)).not.toContain('INSERT INTO schema_migrations(version) VALUES(85)')
 })
+it('registers version eighty-eight once and guards the audit, operation and payment events', async () => {
+  const applied = Array.from({ length: 87 }, (_, i) => i + 1).filter((v) => v !== 40 && v !== 41)
+  const later = [...(await loadMigrations()).keys()].filter((v) => v > 88)
+  const f = fixture([...applied, ...later])
+  await migrate(f.pool)
+  const sql = f.query.mock.calls.map(([s]) => String(s))
+  expect(sql.filter((s) => s === 'INSERT INTO schema_migrations(version) VALUES(88)')).toHaveLength(1)
+  const mark88 = sql.indexOf('INSERT INTO schema_migrations(version) VALUES(88)')
+  // The file is sent as one batch, and the run commits right after its ledger row: it has no transaction control of its own.
+  expect(sql.slice(mark88).filter((s) => !s.startsWith('SELECT version FROM schema_migrations')).slice(0, 2)).toEqual(['INSERT INTO schema_migrations(version) VALUES(88)', 'COMMIT'])
+  const body88 = sql[mark88 - 1]!
+  expect(body88).not.toMatch(/\b(COMMIT|ROLLBACK)\b/i)
+  for (const table of ['operation_events', 'audit_events', 'payment_events'])
+    expect(body88).toMatch(new RegExp(`CREATE TRIGGER ${table}_guard BEFORE UPDATE OR DELETE ON ${table}\\s+FOR EACH ROW`))
+  const g = fixture([...applied, 88, ...later])
+  await migrate(g.pool)
+  expect(g.query.mock.calls.map(([s]) => s)).not.toContain('INSERT INTO schema_migrations(version) VALUES(88)')
+})

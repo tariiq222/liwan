@@ -54,6 +54,7 @@ from liwan_ai_service.graph import (
     interrupted_replies,
     resume_value,
     run_config,
+    spent_cap,
     text_of,
 )
 from liwan_ai_service.knowledge import QUEUE_MAX_AGE_HOURS, KnowledgeStore
@@ -473,9 +474,11 @@ def create_app(platform: PlatformModel, states: TenantStates, control: ControlSt
                     decided = ("done", None)
                     answer_text = text_of(last.content) if last else ""
                     yield format_event("answer", {"text": answer_text, "records": records_from_results(values["results"], answer_text)})
-                    # After the answer is on the wire, before the stream ends: the list refetch sees the title.
-                    async for event in name_run(tenant, run_id, values["messages"], values["turn"], run_models):
-                        yield event
+                    # After the answer is on the wire, before the stream ends: the list refetch sees the title. The title is
+                    # one more paid call of this request, so a spent per-run cap keeps the provisional one.
+                    if spent_cap(values) is None:
+                        async for event in name_run(tenant, run_id, values["messages"], values["turn"], run_models):
+                            yield event
         except Exception as error:  # noqa: BLE001 - every failure must reach the client as an event, without its text
             if isinstance(error, TimeoutError) and deadline.expired():  # the run's deadline; a provider's own TimeoutError is a failure
                 decided = ("limit_reached", None)
@@ -733,7 +736,7 @@ def create_app(platform: PlatformModel, states: TenantStates, control: ControlSt
         host = spec.host
         if body.base_url is not None:
             try:
-                host = await check_base_url(body.base_url)
+                host = await check_base_url(body.base_url, behind_proxy=egress.directory is not None)
             except BaseUrlRefusedError as refused:
                 raise HTTPException(422, {"code": refused.code, "field": "base_url"}) from None
         async with tenant_state(who) as tenant, egress.serialized(tenant.database):

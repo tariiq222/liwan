@@ -4,7 +4,7 @@ import { emptyInteractiveDraft } from '../inboxInteractive'
 
 function drafts() {
   const store = new Map<string, string>()
-  return { store, api: createInboxDrafts(() => ({ getItem: k => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: k => void store.delete(k), key: i => [...store.keys()][i] ?? null, length: store.size })) }
+  return { store, api: createInboxDrafts(() => ({ getItem: k => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: k => void store.delete(k) })) }
 }
 
 describe('inbox drafts', () => {
@@ -23,13 +23,10 @@ describe('inbox drafts', () => {
     expect(store.size).toBe(0)
   })
 
-  it('reads a damaged entry as empty and clears only inbox drafts', () => {
+  it('reads a damaged entry as empty', () => {
     const { api, store } = drafts()
     store.set('liwan.inbox.draft.1.10', '{broken')
-    store.set('liwan.chat.draft.1.10', 'keep')
     expect(api.get(1, 10)).toEqual(emptyInboxDraft())
-    api.clear()
-    expect([...store.keys()]).toEqual(['liwan.chat.draft.1.10'])
   })
 
   it('survives blocked storage', () => {

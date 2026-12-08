@@ -33,6 +33,7 @@ it('expires leases before selecting eligible work and delegates trusted adapter'
   const adapter={observe:vi.fn(),applyFenced:vi.fn()}
   const query=vi.fn(async(sql:string)=>{
     expect(expireSharedLeases).toHaveBeenCalled()
+    expect(sql).toContain('queued.lease_until<=now()')
     expect(sql).toContain('tenant.operations_enabled=true')
     expect(sql).toContain('binding.enabled=true')
     expect(sql).toContain("queued.payload->>'operation' IN ('provision','backup','restore')")

@@ -17,6 +17,7 @@ from odoo.addons.liwan_inbox.controllers.conversation_files import parse_upload
 from odoo.addons.liwan_inbox.controllers.helpers import (
     check_fields,
     get_channel,
+    media_upload_body_limit,
     no_content,
     parse_text,
     reject,
@@ -133,7 +134,10 @@ class ChannelHealthController(http.Controller):
         provider_call(whatsapp.update_business_profile, channel._liwan_credentials(), values)
         return profile_of(channel)
 
-    @http.route('/api/v1/inbox/channels/<int:channel_id>/profile/picture', type='json2', auth='user', methods=['PUT'], readonly=False)
+    @http.route(
+        '/api/v1/inbox/channels/<int:channel_id>/profile/picture', type='json2', auth='user', methods=['PUT'],
+        readonly=False, max_content_length=media_upload_body_limit,
+    )
     @api_handler
     @requires_feature('inbox.enabled', WHATSAPP_FEATURE, operation='write')
     @requires_capability(MANAGE_CHANNELS)

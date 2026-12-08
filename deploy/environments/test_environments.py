@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from deploy.stack import render as stack_render
 from deploy.stack.compose_normalise import flatten
@@ -37,7 +38,7 @@ STACKS = {
     'control': ('control-plane/compose.production.yml', 'control-plane/compose.host-link.yml'),
 }
 # Files the control-plane compose reads at render time (`env_file`); the test points them at empty files.
-RENDER_FILE_VARIABLES = ('LIWAN_CONTROL_ENV_FILE', 'LIWAN_VENDOR_ADMIN_ENV_FILE')
+RENDER_FILE_VARIABLES = ('LIWAN_CONTROL_ENV_FILE', 'LIWAN_CONTROL_MIGRATE_ENV_FILE', 'LIWAN_VENDOR_ADMIN_ENV_FILE')
 # Variables whose value may differ between environments: names, domains, secrets, host paths, networks, and
 # the edge in front of the stack (publish address and ports, the proxy Caddy trusts, who terminates TLS).
 VALUE_ALLOWLIST = frozenset({
@@ -49,7 +50,7 @@ VALUE_ALLOWLIST = frozenset({
     'LIWAN_TENANT_REGISTRY_DIR', 'LIWAN_RESTORE_REGISTRY_DIR', 'LIWAN_COMMERCIAL_CONTROL_NETWORK', 'LIWAN_ADMIN_EDGE_NETWORK',
     'LIWAN_CONTROL_EDGE_NETWORK',
     'LIWAN_CONTROL_CONFIG_DIR', 'LIWAN_CONTROL_STATE_DIR', 'LIWAN_CONTROL_PRIVATE_DIR', 'LIWAN_CONTROL_ENV_FILE',
-    'LIWAN_VENDOR_ADMIN_ENV_FILE', 'LIWAN_SHARED_COMPOSE_FILE', 'LIWAN_SHARED_ENV_FILE', 'LIWAN_AI_PLATFORM_DIR',
+    'LIWAN_CONTROL_MIGRATE_ENV_FILE', 'LIWAN_VENDOR_ADMIN_ENV_FILE', 'LIWAN_SHARED_COMPOSE_FILE', 'LIWAN_SHARED_ENV_FILE', 'LIWAN_AI_PLATFORM_DIR',
     'LIWAN_RELEASE_TAG_POLICY', 'LIWAN_TENANT_STORAGE_FILES_DIR', 'LIWAN_RELEASE_PROOF_DIR',
 })
 MIN_SUBSTITUTION_LENGTH = 6  # shorter values (k1, ports) are never substituted inside other text
@@ -168,6 +169,13 @@ class EnvironmentTemplates(unittest.TestCase):
                     self.assertRegex(pair, r'^[a-z0-9_-]+:\S+$')
                 self.assertIn(values['AI_KEY_ENCRYPTION_KEY_ID'], {pair.split(':')[0] for pair in values['AI_KEY_ENCRYPTION_KEYS'].split(',')})
 
+    def test_the_odoo_ring_inputs_are_placeholders_in_every_template(self):
+        local = parse_env(ENVIRONMENTS / 'local.env.example')
+        for name, values in {**self.values, 'local': local}.items():
+            with self.subTest(template=name):
+                self.assertEqual('REPLACE_WITH_GENERATED_SECRET_KEYRING', values['LIWAN_SECRET_KEYS'])
+                self.assertEqual('REPLACE_WITH_CURRENT_KEY_ID', values['LIWAN_SECRET_KEY_ID'])
+
     def test_every_variable_the_compose_set_requires_is_declared(self):
         required = set()
         for names in STACKS.values():
@@ -220,6 +228,14 @@ class EnvironmentTemplates(unittest.TestCase):
                                              normalise(leaf, production[leaf], replacements['production'],
                                                        exact['production']),
                                              f'{leaf} differs outside the allowlist')
+
+    @unittest.skipIf(shutil.which('docker') is None, 'docker CLI not installed: cannot render the compose set')
+    def test_compose_refuses_empty_odoo_ring_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ('LIWAN_SECRET_KEYS', 'LIWAN_SECRET_KEY_ID'):
+                with self.subTest(name=name), patch.dict(os.environ, {name: ''}):
+                    with self.assertRaisesRegex(AssertionError, f'set {name} in the shared env file'):
+                        render('shared', ENVIRONMENTS / 'local.env.example', Path(tmp))
 
     @unittest.skipIf(shutil.which('docker') is None, 'docker CLI not installed: cannot render the compose set')
     def test_edge_publishes_the_env_values(self):

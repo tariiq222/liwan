@@ -32,9 +32,14 @@ class TestSettings(LiwanPmoCase):
         self.assertEqual(self.api(
             'PATCH', '/api/v1/settings/projects', {'project_creators': 'employees'},
         ).status_code, 403)
+        # the route gate refuses before the payload is looked at
+        self.assertEqual(self.api('PATCH', '/api/v1/settings/projects', {'other': 1}).status_code, 403)
 
         self.authenticate('api_mgr', 'api_mgr_pass_123')
         self.assertEqual(self.api('GET', '/api/v1/settings/projects').status_code, 200)
+        self.assertEqual(self.api(
+            'PATCH', '/api/v1/settings/projects', {'project_creators': 'employees'},
+        ).status_code, 200)
 
     def test_require_charter_approval_policy(self):
         self.authenticate('api_admin', 'api_admin_pass_123')

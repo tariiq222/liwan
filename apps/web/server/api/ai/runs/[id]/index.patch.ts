@@ -4,6 +4,7 @@ import { serviceFetch } from '../../../../utils/ai/upstream'
 import { assertTenantWritable } from '../../../../utils/ai/policy'
 import { runSession } from '../../../../utils/ai/session'
 import { restoreValue } from '../../../../utils/ai/outbound'
+import { runIdParam } from '../../../../utils/ai/runId'
 import { boundedTenantJson } from '../../../../utils/tenantTransport'
 
 // A rename is a title of at most 80 characters and an archive flag: 4 KiB, refused with a 413 before it is parsed (issue #479).
@@ -11,8 +12,7 @@ const MAX_BODY = 4 * 1024
 
 export default defineEventHandler(async (event) => {
   assertSameSiteJson(event)
-  const id = getRouterParam(event, 'id') ?? event.context.params?.id
-  if (!id) throw createError({ statusCode: 404, data: { code: 'not_found', message: 'run not found' } })
+  const id = runIdParam(getRouterParam(event, 'id') ?? event.context.params?.id)
   const parsed = AiRunPatchSchema.safeParse(await boundedTenantJson<Record<string, unknown>>(event, MAX_BODY))
   if (!parsed.success) throw createError({ statusCode: 422, data: { code: 'invalid', message: 'invalid request', field: String(parsed.error.issues[0]?.path[0] ?? 'body') } })
   const session = await runSession(event)

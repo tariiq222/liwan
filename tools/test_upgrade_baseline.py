@@ -28,3 +28,18 @@ class UpgradeBaselineTest(unittest.TestCase):
         self.assertIn(selector, source)
         self.assertLess(source.index(selector), source.index('SCRATCH_DB="liwan_ci_upgrade_scratch"'))
         self.assertIn('no LiwanOS-namespace release baseline: the upgrade gate cannot run" >&2; exit 1', source)
+
+    def test_secret_fixture_runs_on_each_side_of_the_upgrade(self):
+        source = (upgrade_baseline.ROOT / 'deploy/ci/upgrade.sh').read_text()
+        seed = source.index('LIWAN_UPGRADE_BOX_STAGE=seed')
+        upgrade = source.index('-u "$MODULES" -i "$MODULES"')
+        check = source.index('LIWAN_UPGRADE_BOX_STAGE=check')
+        self.assertLess(source.index(' -i "$MODULES" --without-demo=all'), seed)
+        self.assertIn('baseline_id=k1', source[:seed])
+        self.assertIn('current_id=k2', source[:seed])
+        self.assertIn('LIWAN_INBOX_SECRET_KEY="$legacy_master" LIWAN_SECRET_KEY_ID="$baseline_id"', source[:seed])
+        self.assertIn('$SCRATCH_ROOT/baseline/odoo-addons', source[seed:upgrade])
+        self.assertIn('export LIWAN_SECRET_KEY_ID="$current_id"', source[seed:upgrade])
+        self.assertLess(upgrade, check)
+        self.assertIn('$PWD/odoo-addons', source[check:])
+        self.assertIn('grep -qx SECRET_UPGRADE_FIXTURE_OK', source[check:])

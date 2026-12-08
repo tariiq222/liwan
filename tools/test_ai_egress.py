@@ -32,8 +32,9 @@ class RenderCase(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.conf = Path(self.tmp.name) / 'squid.conf'
 
-    def render(self, hosts, expect_success=True, tenant_dir=None):
-        env = {'PATH': os.environ.get('PATH', ''), 'AI_EGRESS_HOSTS': hosts, 'SQUID_CONF': str(self.conf)}
+    def render(self, hosts, expect_success=True, tenant_dir=None, bin_dir=None):
+        path = os.environ.get('PATH', '')
+        env = {'PATH': path if bin_dir is None else f'{bin_dir}:{path}', 'AI_EGRESS_HOSTS': hosts, 'SQUID_CONF': str(self.conf)}
         if tenant_dir is not None:
             env['AI_TENANT_EGRESS_DIR'] = str(tenant_dir)
         completed = subprocess.run(['sh', str(RENDER)], env=env, capture_output=True, text=True, check=False)
@@ -113,6 +114,40 @@ class RenderCase(unittest.TestCase):
                 self.assertEqual(self.lines(text, 'http_access allow'), [])
 
 
+class LocalDestinationsCase(RenderCase):
+    def stub_hostname(self, script):
+        directory = Path(self.tmp.name) / 'bin'
+        directory.mkdir(exist_ok=True)
+        (directory / 'hostname').write_text(f'#!/bin/sh\n{script}\n', encoding='utf-8')
+        (directory / 'hostname').chmod(0o755)
+        return directory
+
+    def test_a_resolved_address_is_held_even_when_its_record_says_zero(self):
+        _, text = self.render('openrouter.ai')
+        self.assertEqual(self.lines(text, 'negative_dns_ttl'), ['negative_dns_ttl 60 seconds'])  # squid's floor for a positive answer
+        self.assertEqual(self.lines(text, 'positive_dns_ttl'), ['positive_dns_ttl 5 minutes'])
+
+    def test_local_and_own_addresses_are_refused_before_any_allow(self):
+        bin_dir = self.stub_hostname('[ "$1" = -I ] && echo "172.20.0.3 fd00::3 "')
+        directory = Path(self.tmp.name) / 'tenants'
+        directory.mkdir()
+        (directory / 'acme.hosts').write_text('llm.tenant.example\n', encoding='utf-8')
+        _, text = self.render('openrouter.ai,ollama:11434', tenant_dir=directory, bin_dir=bin_dir)
+        destinations = self.lines(text, 'acl egress_local dst')[0].split()[3:]
+        self.assertEqual(destinations, ['0.0.0.0/8', '127.0.0.0/8', '169.254.0.0/16', '::/128', '::1/128', 'fe80::/10',
+                                        '172.20.0.3', 'fd00::3'])
+        access = self.lines(text, 'http_access')
+        for host in ('egress_host_1', 'egress_host_2', 'tenant_host'):
+            allow = next(index for index, line in enumerate(access) if line.startswith(f'http_access allow {host} '))
+            self.assertLess(access.index(f'http_access deny {host} egress_local'), allow)
+        self.assertEqual(self.lines(text, 'acl tenant_resolved'), ['acl tenant_resolved dst all'])
+
+    def test_unlisted_own_addresses_are_reported_and_loopback_stays_refused(self):
+        completed, text = self.render('openrouter.ai', bin_dir=self.stub_hostname('exit 1'))
+        self.assertIn("cannot list this host's addresses", completed.stderr)
+        self.assertIn('127.0.0.0/8', self.lines(text, 'acl egress_local dst')[0])
+
+
 class TenantHostsCase(RenderCase):
     def tenant_dir(self, **files):
         directory = Path(self.tmp.name) / 'tenants'
@@ -145,7 +180,7 @@ class TenantHostsCase(RenderCase):
             self.assertIn(network, private)
         access = self.lines(text, 'http_access')
         deny = access.index('http_access deny tenant_host tenant_private')
-        allow = access.index('http_access allow tenant_host tenant_port egress_connect')
+        allow = access.index('http_access allow tenant_host tenant_port egress_connect tenant_resolved')
         # The private-destination denial is evaluated before the allow, and the static rule for openrouter.ai comes first.
         self.assertLess(deny, allow)
         self.assertLess(access.index('http_access allow egress_host_1 egress_port_1 egress_connect'), deny)
@@ -379,6 +414,37 @@ class SquidParseCase(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertNotIn('WARNING', completed.stderr)  # an overlapping range would be reported here
         self.assertNotIn('ERROR', completed.stderr)
+
+    def test_squid_refuses_local_and_unresolved_destinations(self):
+        # No network at all: a request the rules allow fails to connect (503), a refused one is denied (403).
+        probe = (
+            'import socket, time\n'
+            'for host in ("loop.test.example", "meta.test.example", "missing.test.invalid", "public.test.example"):\n'
+            '    for _ in range(50):\n'
+            '        try:\n'
+            '            proxy = socket.create_connection(("127.0.0.1", 3128), timeout=90)\n'
+            '            break\n'
+            '        except OSError:\n'
+            '            time.sleep(0.2)\n'
+            '    proxy.sendall(f"CONNECT {host}:443 HTTP/1.1\\r\\nHost: {host}:443\\r\\n\\r\\n".encode())\n'
+            '    print(host, proxy.recv(64).split()[1].decode())\n'
+            '    proxy.close()\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, 'acme.hosts').write_text('missing.test.invalid\npublic.test.example\n', encoding='utf-8')
+            os.chmod(tmp, 0o755)
+            os.chmod(Path(tmp, 'acme.hosts'), 0o644)
+            completed = subprocess.run(
+                ['docker', 'run', '--rm', '--pull', 'never', '--network', 'none', '--user', 'proxy', '--tmpfs', '/run:uid=13,gid=13,mode=0750',
+                 '--add-host', 'loop.test.example:127.0.0.1', '--add-host', 'meta.test.example:169.254.169.254',
+                 '--add-host', 'public.test.example:93.184.216.34', '-e', 'AI_EGRESS_HOSTS=loop.test.example,meta.test.example',
+                 '-e', 'AI_TENANT_EGRESS_DIR=/egress', '-v', f'{tmp}:/egress:ro', '--entrypoint', 'sh', self.image, '-c',
+                 'sh /usr/local/lib/ai-egress/entrypoint.sh >/dev/null 2>&1 & python3 -I -c "$0"', probe],
+                capture_output=True, text=True, timeout=400, check=False,
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.stdout.split(), ['loop.test.example', '403', 'meta.test.example', '403',
+                                                    'missing.test.invalid', '403', 'public.test.example', '503'])
 
     def test_squid_parses_the_odoo_instance_configuration(self):
         # The Odoo instance: `.domain` items and the private-destination denial, no tenant files (deploy/stack/compose.yml).

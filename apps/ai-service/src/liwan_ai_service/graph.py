@@ -57,9 +57,9 @@ class AgentState(TypedDict):
     steps: int
     results: list[tuple[str, dict[str, Any]]]
     outcome: str | None
-    output_tokens: int  # what the provider reported for this request's plan calls
+    output_tokens: int  # what the provider reported for this request's plan, route and summary calls
     max_output_tokens: int | None  # the policy's per-run cap (platform runs); None means no cap
-    input_tokens: int  # the summed input tokens the provider reported for this request's plan calls
+    input_tokens: int  # the summed input tokens the provider reported for this request's plan, route and summary calls
     max_input_tokens: int | None  # the tenant's per-run ceiling on input tokens (issue #554); None means no ceiling
     limit: str | None  # which limit stopped the run, when the graph itself decided it
     agents: list[dict[str, Any]]  # the specialists Odoo declared for this user and request
@@ -280,6 +280,29 @@ def text_of(content: str | list[Any]) -> str:
     return "".join(parts)
 
 
+def spent_cap(state: AgentState) -> str | None:
+    """The per-run token cap this request's calls have reached (``output_tokens`` or ``input_tokens``), or None."""
+    for counter in ("output_tokens", "input_tokens"):
+        cap = state.get(f"max_{counter}")
+        if cap is not None and state.get(counter, 0) >= cap:
+            return counter
+    return None
+
+
+def counted(state: AgentState, reply: AIMessage) -> dict[str, int]:
+    """The request's token counters with what the provider reported for one more call.
+
+    The caps are checked between calls (a call that crosses one completes); a provider reporting no usage cannot be capped
+    at all, and that is logged rather than hidden.
+    """
+    used, spent = tokens_of([reply])
+    if spent is None and state.get("max_output_tokens") is not None:
+        log.warning("a capped run's provider reported no output tokens; the per-run cap cannot count this call")
+    if used is None and state.get("max_input_tokens") is not None:
+        log.warning("a capped run's provider reported no input tokens; the per-run input ceiling cannot count this call")
+    return {"input_tokens": state.get("input_tokens", 0) + (used or 0), "output_tokens": state.get("output_tokens", 0) + (spent or 0)}
+
+
 def resume_value(result: ToolResult) -> dict[str, Any]:
     return result.model_dump(exclude_none=True)
 
@@ -400,10 +423,11 @@ def build_graph(checkpointer):
         """Decide the capability of the new user message once, and clear any fallback to the default model from the previous one.
 
         It can never fail the run: any problem selects ``standard``. No model is called when the request's models cannot differ
-        by capability. The call is outside ``max_steps`` and the per-run token caps on purpose, bounded by its timeout and one attempt.
+        by capability, or a per-run token cap is already spent. The call is outside ``max_steps``, bounded by its timeout and one
+        attempt; its tokens count against the per-run caps.
         """
         run_models: RunModels = config["configurable"][RUN_MODELS_KEY]
-        if not run_models.can_route:
+        if not run_models.can_route or spent_cap(state):
             return {"capability": DEFAULT_CAPABILITY, "on_default_model": False}
         message = next(m for m in reversed(state["messages"]) if isinstance(m, HumanMessage))
         quick = run_models.for_capability("quick")
@@ -414,12 +438,13 @@ def build_graph(checkpointer):
         except Exception as error:  # noqa: BLE001 - classification is best effort; the cause is logged by class only, never its text
             log.warning("classification failed: %s", type(error).__name__)
             return {"capability": DEFAULT_CAPABILITY, "on_default_model": False}
-        return {"capability": parse_capability(text_of(reply.content)), "on_default_model": False}
+        return {"capability": parse_capability(text_of(reply.content)), "on_default_model": False, **counted(state, reply)}
 
     async def summarize(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         """Refresh the rolling summary once a batch of user messages has left the recent window.
 
-        One attempt on the ``quick`` model, outside ``max_steps`` and the per-run token caps like ``route``. It reads at most
+        One attempt on the ``quick`` model, outside ``max_steps``; like ``route`` its tokens count against the per-run caps and a
+        spent cap skips it. It reads at most
         ``SUMMARY_TRANSCRIPT_CHARS`` of the oldest uncovered messages and covers exactly those. Any problem keeps the previous summary
         (what it does not cover stays in the view verbatim) and waits for ``SUMMARY_RETRY_AFTER_USER_MESSAGES`` more user messages
         before the next attempt. The cause is logged by class only, never any text.
@@ -431,7 +456,7 @@ def build_graph(checkpointer):
             return {}
         start = view_start(messages, state.get("summary_covers", 0))
         leaving = messages[start:recent_start(messages)]
-        if sum(isinstance(message, HumanMessage) for message in leaving) < SUMMARY_BATCH_USER_MESSAGES:
+        if sum(isinstance(message, HumanMessage) for message in leaving) < SUMMARY_BATCH_USER_MESSAGES or spent_cap(state):
             return {}
         included, item_chars = fit_transcript(leaving)
         quick = config["configurable"][RUN_MODELS_KEY].for_capability("quick")
@@ -444,20 +469,16 @@ def build_graph(checkpointer):
             return {"summary_failed_users": users}
         if not summary:
             log.warning("summary failed: empty reply")
-            return {"summary_failed_users": users}
-        return {"summary": summary, "summary_covers": start + len(included), "summary_failed_users": None}
+            return {"summary_failed_users": users, **counted(state, reply)}
+        return {"summary": summary, "summary_covers": start + len(included), "summary_failed_users": None, **counted(state, reply)}
 
     async def plan(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
         if state["steps"] >= state["limits"]["max_steps"]:
             return {"outcome": "limit_reached"}
-        cap = state.get("max_output_tokens")
-        if cap is not None and state.get("output_tokens", 0) >= cap:
-            return {"outcome": "limit_reached", "limit": "output_tokens"}
-        # The tenant's ceiling on input tokens (issue #554): every plan call sends the whole prompt and history, so the
-        # calls already made are what the next one costs again. A run that has spent its ceiling stops before spending more.
-        input_cap = state.get("max_input_tokens")
-        if input_cap is not None and state.get("input_tokens", 0) >= input_cap:
-            return {"outcome": "limit_reached", "limit": "input_tokens"}
+        # The output cap, and the tenant's ceiling on input tokens (issue #554): every plan call sends the whole prompt and
+        # history, so the calls already made are what the next one costs again. A spent run stops before spending more.
+        if limit := spent_cap(state):
+            return {"outcome": "limit_reached", "limit": limit}
         current = state.get("agent", CORE_AGENT)
         visible = visible_tools(state["tools"], current)
         specs = [ToolSpec.model_validate(tool) for tool in visible]
@@ -480,19 +501,10 @@ def build_graph(checkpointer):
             config["configurable"][RUN_MODELS_KEY], state.get("capability", DEFAULT_CAPABILITY), state.get("on_default_model", False),
             tool_defs, [prompt, *history], state["turn"], get_stream_writer(), config["configurable"].get(DEADLINE_KEY),
         )
-        used, spent = tokens_of([response])
-        if spent is None and cap is not None:
-            # The cap is checked between plan calls (a call that crosses it completes); a provider reporting no usage
-            # cannot be capped at all, and that is logged rather than hidden.
-            log.warning("a capped run's provider reported no output tokens; the per-run cap cannot count this call")
-        if used is None and input_cap is not None:
-            log.warning("a capped run's provider reported no input tokens; the per-run input ceiling cannot count this call")
-        update: dict[str, Any] = {
-            "messages": [response], "steps": state["steps"] + 1, "output_tokens": state.get("output_tokens", 0) + (spent or 0),
-            "input_tokens": state.get("input_tokens", 0) + (used or 0),
-        }
+        update: dict[str, Any] = {"messages": [response], "steps": state["steps"] + 1, **counted(state, response)}
         if on_default and not state.get("on_default_model", False):
             update["on_default_model"] = True  # the fallback served this call: the rest of the message stays on the default
+        input_cap = state.get("max_input_tokens")
         if input_cap is not None and update["input_tokens"] >= input_cap:
             # The call that reached the ceiling completes (its text has already streamed to the browser) and the run stops
             # there, exactly as the output cap does: no further prompt is spent, and a tool request it carried is not made.

@@ -147,7 +147,7 @@ it('expires shared leases to intervention, never back to queued, except an AI pu
   const sql=query.mock.calls[0]?.[0] as string
   expect(sql).toContain("'failed' ELSE 'needs_intervention'")
   expect(sql).toContain('fence=fence+1')
-  expect(sql).toContain('lease_until<=clock_timestamp()')
+  expect(sql).toContain('lease_until<=now()')
   expect(sql).not.toContain("'queued'")
   expect(sql).toContain('INSERT INTO audit_events')
   expect(sql).toContain('shared_job.lease_expired')

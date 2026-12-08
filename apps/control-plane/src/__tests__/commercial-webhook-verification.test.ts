@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { Pool } from 'pg'
 import { migrate } from '../db.js'
 import { url } from './commercial-helpers.js'
+import { removeAuditEvents } from './helpers/audit-events.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { handleProviderEvent } from '../commercial/payments.js'
 import { UNSIGNED_PER_HOUR, WEBHOOK_VERIFICATION_ACTION } from '../commercial/payment-webhook-verification.js'
@@ -13,7 +14,7 @@ suite('the provider webhook registration code reaches the operator', () => {
   const adapter = new SimulatorAdapter()
   const open = new SimulatorAdapter({ webhookRegistrationOpen: true })
   beforeAll(async () => { await migrate(pool) })
-  beforeEach(async () => { await pool.query("DELETE FROM audit_events WHERE action=$1", [WEBHOOK_VERIFICATION_ACTION]); await pool.query('TRUNCATE commercial_outbox') })
+  beforeEach(async () => { await removeAuditEvents(pool, 'action=$1', [WEBHOOK_VERIFICATION_ACTION]); await pool.query('TRUNCATE commercial_outbox') })
   afterAll(async () => { await pool.end() })
   const deliver = (body: Uint8Array, using: SimulatorAdapter = adapter) => handleProviderEvent(pool, { provider: 'simulator', adapter: using, rawBody: body, headers: {} })
   const rows = async () => (await pool.query('SELECT * FROM audit_events WHERE action=$1 ORDER BY created_at', [WEBHOOK_VERIFICATION_ACTION])).rows

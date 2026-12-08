@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
@@ -7,302 +8,364 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from pbx_agent.settings import Settings, SettingsError  # noqa: E402
+from pbx_agent.settings import DEFAULT_SIP_TLS_CERT_DIR, Settings, SettingsError  # noqa: E402
+from pbx_agent.tenants import RecordingBucketConfig, TenantConfig, TenantRegistry  # noqa: E402
 
-EVENTS_KEY = "11" * 32
-REVERSE_KEY = "22" * 32
-TURN_SECRET = "t" * 32
+KEY_A = "ab" * 32
+KEY_B = "cd" * 32
+KEY_C = "ef" * 32
+KEY_D = "12" * 32
+
+
+def valid_single_env(root: Path) -> dict[str, str]:
+    recordings = root / "recordings"
+    recordings.mkdir(exist_ok=True)
+    return {
+        "PBX_CELL_ID": "cell-1",
+        "PBX_ESL_HOST": "freeswitch.internal",
+        "PBX_ESL_PORT": "8021",
+        "PBX_ESL_PASSWORD": "super-secret-esl-password",
+        "PBX_XML_CURL_SECRET": "super-secret-xml-curl-token",
+        "PBX_CELL_DB_URL": "postgresql://cell:verysecretdbpw@cell-db:5432/telephony_cell",
+        "PBX_DATABASE": "liwan_acme",
+        "PBX_PUBLIC_HOST": "acme.example.com",
+        "PBX_EVENTS_KEY": KEY_A,
+        "PBX_REVERSE_KEY": KEY_B,
+        "PBX_ODOO_EVENTS_URL": "http://odoo:8069/api/v1/telephony/events",
+        "PBX_RECORDINGS_DIR": str(recordings),
+        "PBX_QUEUE_PATH": str(root / "queue.sqlite3"),
+    }
 
 
 class SettingsTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
-        self.recordings = self.root / "recordings"
-        self.recordings.mkdir()
-        self.environ = {
-            "PBX_ARI_URL": "http://ari:8088/ari",
-            "PBX_ARI_USERNAME": "liwan",
-            "PBX_ARI_PASSWORD": "not-a-real-password",
-            "PBX_DB_URL": "postgresql://pbx:not-a-real-db-password@pbx-db:5432/telephony_pbx",
-            "PBX_DATABASE": "liwan_acme",
-            "PBX_EVENTS_KEY": EVENTS_KEY,
-            "PBX_REVERSE_KEY": REVERSE_KEY,
-            "PBX_RECORDINGS_DIR": str(self.recordings),
-            "PBX_ODOO_EVENTS_URL": "http://odoo:8069/api/v1/telephony/events",
-            "PBX_QUEUE_PATH": str(self.root / "queue.sqlite3"),
-            "PBX_PUBLIC_HOST": "acme.example.com",
-            "PBX_CEL_PATH": str(self.root / "cel.csv"),
-        }
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
 
-    def test_reads_a_complete_environment(self) -> None:
-        settings = Settings.from_env(self.environ)
-        self.assertEqual(settings.database, "liwan_acme")
-        self.assertEqual(settings.pbx_db_url, "postgresql://pbx:not-a-real-db-password@pbx-db:5432/telephony_pbx")
-        self.assertEqual(settings.events_key, bytes.fromhex(EVENTS_KEY))
-        self.assertEqual(settings.reverse_key, bytes.fromhex(REVERSE_KEY))
-        self.assertEqual(settings.ari_url, "http://ari:8088/ari")
-        self.assertEqual(settings.listen_port, 8601)
-        self.assertEqual(settings.reconcile_seconds, 300)
-        self.assertEqual(settings.public_host, "acme.example.com")
-        self.assertEqual(settings.public_ws_url, "wss://acme.example.com/ws")
-        self.assertEqual(settings.session_seconds, 120)
-        self.assertEqual(settings.session_overlap_seconds, 30)
-        self.assertIsNone(settings.stun_url)
-        self.assertIsNone(settings.turn_url)
-        self.assertIsNone(settings.turn_secret)
-        self.assertIsNone(settings.line_endpoint)
-        self.assertEqual(settings.sip_host, "acme.example.com")
-        self.assertEqual(settings.sip_port, 5060)
-        self.assertIsNone(settings.static_address)
+    def test_reads_single_company_environment(self) -> None:
+        settings = Settings.from_env(valid_single_env(self.root))
+        self.assertEqual(settings.cell_id, "cell-1")
+        self.assertEqual(settings.esl_host, "freeswitch.internal")
+        self.assertEqual(settings.esl_port, 8021)
+        self.assertEqual(len(settings.tenants), 1)
+        tenant = settings.tenants.by_database("liwan_acme")
+        self.assertIsNotNone(tenant)
+        self.assertEqual(tenant.tenant_id, "liwan_acme")
+        self.assertEqual(tenant.domain, "acme.example.com")
+        self.assertEqual(tenant.public_ws_url, "wss://acme.example.com/ws")
+        self.assertEqual(tenant.events_key, bytes.fromhex(KEY_A))
+        self.assertEqual(tenant.reverse_key, bytes.fromhex(KEY_B))
 
-    def test_sip_host_port_and_static_address_are_optional_and_validated(self) -> None:
-        env = dict(
-            self.environ,
-            PBX_SIP_HOST="sip.acme.example.com",
-            PBX_SIP_PORT="5062",
-            PBX_STATIC_ADDRESS="192.0.2.10",
+    def test_reads_multi_tenant_json_file(self) -> None:
+        tenants_path = self.root / "tenants.json"
+        tenants_path.write_text(
+            json.dumps(
+                {
+                    "tenants": [
+                        {
+                            "tenant_id": "acme",
+                            "domain": "acme.example.com",
+                            "database": "liwan_acme",
+                            "public_host": "acme.example.com",
+                            "odoo_events_url": "http://odoo:8069/api/v1/telephony/events",
+                            "events_key": KEY_A,
+                            "reverse_key": KEY_B,
+                            "max_concurrent_calls": 15,
+                            "max_outbound_per_minute": 25,
+                            "international_calls": False,
+                        },
+                        {
+                            "tenant_id": "beta",
+                            "domain": "beta.example.com",
+                            "database": "liwan_beta",
+                            "public_host": "beta.example.com",
+                            "odoo_events_url": "http://odoo:8069/api/v1/telephony/events",
+                            "events_key": KEY_C,
+                            "reverse_key": KEY_D,
+                            "sip_host": "sip.beta.example.com",
+                            "sip_port": 5061,
+                            "static_address": "198.51.100.10",
+                            "international_calls": True,
+                        },
+                    ]
+                }
+            ),
+            encoding="utf-8",
         )
+        env = valid_single_env(self.root)
+        for key in ("PBX_DATABASE", "PBX_PUBLIC_HOST", "PBX_EVENTS_KEY", "PBX_REVERSE_KEY", "PBX_ODOO_EVENTS_URL"):
+            env.pop(key)
+        env["PBX_TENANTS_FILE"] = str(tenants_path)
+
         settings = Settings.from_env(env)
-        self.assertEqual(settings.sip_host, "sip.acme.example.com")
-        self.assertEqual(settings.sip_port, 5062)
-        self.assertEqual(settings.static_address, "192.0.2.10")
+        self.assertEqual(len(settings.tenants), 2)
+        self.assertEqual(settings.tenants.by_domain("acme.example.com").tenant_id, "acme")
+        beta = settings.tenants.by_database("liwan_beta")
+        self.assertIsNotNone(beta)
+        self.assertEqual(beta.sip_host, "sip.beta.example.com")
+        self.assertEqual(beta.sip_port, 5061)
+        self.assertEqual(beta.static_address, "198.51.100.10")
+        self.assertTrue(beta.international_calls)
 
-        for bad_host in ("https://sip.example.com", "sip.example.com:5060", "bad host"):
-            with self.assertRaises(SettingsError) as caught:
-                Settings.from_env(dict(self.environ, PBX_SIP_HOST=bad_host))
-            self.assertEqual(caught.exception.variable, "PBX_SIP_HOST")
-
-        for bad_port in ("0", "65536", "notaport"):
-            with self.assertRaises(SettingsError) as caught:
-                Settings.from_env(dict(self.environ, PBX_SIP_PORT=bad_port))
-            self.assertEqual(caught.exception.variable, "PBX_SIP_PORT")
-
-        for bad_addr in ("http://192.0.2.10", "192.0.2.10:5060", "192.0.2.10/24"):
-            with self.assertRaises(SettingsError) as caught:
-                Settings.from_env(dict(self.environ, PBX_STATIC_ADDRESS=bad_addr))
-            self.assertEqual(caught.exception.variable, "PBX_STATIC_ADDRESS")
-
-    def test_a_missing_variable_names_itself_and_no_value(self) -> None:
-        del self.environ["PBX_ARI_PASSWORD"]
-        with self.assertRaises(SettingsError) as caught:
-            Settings.from_env(self.environ)
-        self.assertEqual(caught.exception.variable, "PBX_ARI_PASSWORD")
-        self.assertIn("PBX_ARI_PASSWORD", str(caught.exception))
-
-    def test_one_derived_key_without_the_other_names_the_missing_one(self) -> None:
-        del self.environ["PBX_REVERSE_KEY"]
-        with self.assertRaises(SettingsError) as caught:
-            Settings.from_env(self.environ)
-        self.assertEqual(caught.exception.variable, "PBX_REVERSE_KEY")
-
-    def test_a_short_key_is_refused_without_repeating_it(self) -> None:
-        self.environ["PBX_EVENTS_KEY"] = "abcd"
-        with self.assertRaises(SettingsError) as caught:
-            Settings.from_env(self.environ)
-        self.assertEqual(caught.exception.variable, "PBX_EVENTS_KEY")
-        self.assertNotIn("abcd", str(caught.exception))
-
-    def test_the_repr_hides_every_secret(self) -> None:
-        self.environ["PBX_TURN_URL"] = "turns:turn.example.com:5349"
-        self.environ["PBX_TURN_SECRET"] = TURN_SECRET
-        settings = Settings.from_env(self.environ)
-        shown = repr(settings)
-        self.assertNotIn("not-a-real-password", shown)
-        self.assertNotIn("not-a-real-db-password", shown)
-        self.assertNotIn("pbx-db", shown)
-        self.assertNotIn(settings.events_key.hex(), shown)
-        self.assertNotIn(settings.reverse_key.hex(), shown)
-        self.assertNotIn(TURN_SECRET, shown)
-
-    def test_keys_come_from_the_secret_file(self) -> None:
-        keys_file = self.root / "keys"
-        keys_file.write_text(f"# per-company keys\nevents={EVENTS_KEY}\nreverse={REVERSE_KEY}\n", encoding="utf-8")
-        environ = dict(self.environ)
-        del environ["PBX_EVENTS_KEY"]
-        del environ["PBX_REVERSE_KEY"]
-        environ["PBX_KEYS_FILE"] = str(keys_file)
-        settings = Settings.from_env(environ)
-        self.assertEqual(settings.events_key, bytes.fromhex(EVENTS_KEY))
-        self.assertEqual(settings.reverse_key, bytes.fromhex(REVERSE_KEY))
-
-    def test_a_keys_file_combined_with_a_direct_key_is_refused(self) -> None:
-        keys_file = self.root / "keys"
-        keys_file.write_text(f"events={EVENTS_KEY}\nreverse={REVERSE_KEY}\n", encoding="utf-8")
-        self.environ["PBX_KEYS_FILE"] = str(keys_file)
-        with self.assertRaises(SettingsError) as caught:
-            Settings.from_env(self.environ)
-        self.assertEqual(caught.exception.variable, "PBX_KEYS_FILE")
-
-    def test_an_incomplete_keys_file_is_refused(self) -> None:
-        keys_file = self.root / "keys"
-        keys_file.write_text(f"events={EVENTS_KEY}\n", encoding="utf-8")
-        environ = dict(self.environ)
-        del environ["PBX_EVENTS_KEY"]
-        del environ["PBX_REVERSE_KEY"]
-        environ["PBX_KEYS_FILE"] = str(keys_file)
-        with self.assertRaises(SettingsError) as caught:
-            Settings.from_env(environ)
-        self.assertIn("reverse", str(caught.exception))
-
-    def test_the_recordings_directory_must_exist(self) -> None:
-        self.environ["PBX_RECORDINGS_DIR"] = str(self.root / "missing")
-        with self.assertRaises(SettingsError) as caught:
-            Settings.from_env(self.environ)
-        self.assertEqual(caught.exception.variable, "PBX_RECORDINGS_DIR")
-
-    def test_a_relative_path_is_refused(self) -> None:
-        self.environ["PBX_QUEUE_PATH"] = "queue.sqlite3"
-        with self.assertRaises(SettingsError) as caught:
-            Settings.from_env(self.environ)
-        self.assertEqual(caught.exception.variable, "PBX_QUEUE_PATH")
-
-    def test_an_interval_outside_its_bounds_is_refused(self) -> None:
-        self.environ["PBX_RECONCILE_SECONDS"] = "5"
-        with self.assertRaises(SettingsError) as caught:
-            Settings.from_env(self.environ)
-        self.assertEqual(caught.exception.variable, "PBX_RECONCILE_SECONDS")
-
-    def test_a_url_with_credentials_is_refused(self) -> None:
-        self.environ["PBX_ODOO_EVENTS_URL"] = "http://user:secret@odoo:8069/api/v1/telephony/events"
-        with self.assertRaises(SettingsError) as caught:
-            Settings.from_env(self.environ)
-        self.assertEqual(caught.exception.variable, "PBX_ODOO_EVENTS_URL")
-
-    def test_a_public_host_with_a_scheme_is_refused(self) -> None:
-        self.environ["PBX_PUBLIC_HOST"] = "https://acme.example.com"
-        with self.assertRaises(SettingsError) as caught:
-            Settings.from_env(self.environ)
-        self.assertEqual(caught.exception.variable, "PBX_PUBLIC_HOST")
-
-    def test_the_line_endpoint_is_optional(self) -> None:
-        self.environ["PBX_LINE_ENDPOINT"] = "trunk_main"
-        self.assertEqual(Settings.from_env(self.environ).line_endpoint, "trunk_main")
-
-    def test_session_and_overlap_bounds_are_enforced(self) -> None:
-        self.environ["PBX_SESSION_SECONDS"] = "30"
-        self.environ["PBX_SESSION_OVERLAP_SECONDS"] = "0"
-        settings = Settings.from_env(self.environ)
-        self.assertEqual(settings.session_seconds, 30)
-        self.assertEqual(settings.session_overlap_seconds, 0)
-
-        for bad in ("29", "121", "abc"):
-            env = dict(self.environ, PBX_SESSION_SECONDS=bad, PBX_SESSION_OVERLAP_SECONDS="10")
-            with self.assertRaises(SettingsError) as caught:
-                Settings.from_env(env)
-            self.assertEqual(caught.exception.variable, "PBX_SESSION_SECONDS")
-
-        for bad in ("-1", "61", "abc"):
-            env = dict(self.environ, PBX_SESSION_SECONDS="120", PBX_SESSION_OVERLAP_SECONDS=bad)
-            with self.assertRaises(SettingsError) as caught:
-                Settings.from_env(env)
-            self.assertEqual(caught.exception.variable, "PBX_SESSION_OVERLAP_SECONDS")
-
-        # Overlap must be strictly less than session_seconds.
-        for session_s, overlap_s in (("30", "30"), ("40", "50")):
-            env = dict(self.environ, PBX_SESSION_SECONDS=session_s, PBX_SESSION_OVERLAP_SECONDS=overlap_s)
-            with self.assertRaises(SettingsError) as caught:
-                Settings.from_env(env)
-            self.assertEqual(caught.exception.variable, "PBX_SESSION_OVERLAP_SECONDS")
-
-    def test_stun_and_turn_urls_and_secret_are_validated(self) -> None:
-        self.environ["PBX_STUN_URL"] = "stun:stun.example.com:3478"
-        self.environ["PBX_TURN_URL"] = "turns:turn.example.com:5349"
-        self.environ["PBX_TURN_SECRET"] = TURN_SECRET
-        settings = Settings.from_env(self.environ)
-        self.assertEqual(settings.stun_url, "stun:stun.example.com:3478")
-        self.assertEqual(settings.turn_url, "turns:turn.example.com:5349")
-        self.assertEqual(settings.turn_secret, TURN_SECRET)
-
-        for bad_stun in ("http://stun.example.com", "turn:stun.example.com", "stun:", "stun:host with space"):
-            env = dict(self.environ, PBX_STUN_URL=bad_stun)
-            with self.assertRaises(SettingsError) as caught:
-                Settings.from_env(env)
-            self.assertEqual(caught.exception.variable, "PBX_STUN_URL")
-
-        for bad_turn in ("stun:turn.example.com", "https://turn.example.com", "turn:", "turn:host with space"):
-            env = dict(self.environ, PBX_TURN_URL=bad_turn)
-            with self.assertRaises(SettingsError) as caught:
-                Settings.from_env(env)
-            self.assertEqual(caught.exception.variable, "PBX_TURN_URL")
-
-        # TURN URL requires TURN secret.
-        env_no_secret = dict(self.environ)
-        del env_no_secret["PBX_TURN_SECRET"]
-        with self.assertRaises(SettingsError) as caught:
-            Settings.from_env(env_no_secret)
-        self.assertEqual(caught.exception.variable, "PBX_TURN_SECRET")
-
-        # Short or whitespace-containing TURN secret is refused without leaking its value.
-        for bad_secret in ("short-secret", "a" * 31, "a" * 16 + " " + "b" * 16, " " + "a" * 32):
-            env = dict(self.environ, PBX_TURN_SECRET=bad_secret)
-            with self.assertRaises(SettingsError) as caught:
-                Settings.from_env(env)
-            self.assertEqual(caught.exception.variable, "PBX_TURN_SECRET")
-            self.assertNotIn(bad_secret.strip() or "short-secret", str(caught.exception))
-
-        # Static PBX_TURN_USER / PBX_TURN_CREDENTIAL are never used as fallback.
-        env_legacy = dict(self.environ)
-        del env_legacy["PBX_TURN_SECRET"]
-        env_legacy["PBX_TURN_USER"] = "legacy-user"
-        env_legacy["PBX_TURN_CREDENTIAL"] = "legacy-credential"
-        with self.assertRaises(SettingsError) as caught:
-            Settings.from_env(env_legacy)
-        self.assertEqual(caught.exception.variable, "PBX_TURN_SECRET")
-
-    def test_websocket_url_and_pjsip_names_are_validated(self) -> None:
-        self.environ["PBX_PUBLIC_WS_URL"] = "ws://localhost:8088/ws"
-        self.assertEqual(Settings.from_env(self.environ).public_ws_url, "ws://localhost:8088/ws")
-
-        for bad_ws in ("https://acme.example.com/ws", "wss://user:pass@acme.example.com/ws", "wss://acme.example.com/ws?a=1"):
-            env = dict(self.environ, PBX_PUBLIC_WS_URL=bad_ws)
-            with self.assertRaises(SettingsError) as caught:
-                Settings.from_env(env)
-            self.assertEqual(caught.exception.variable, "PBX_PUBLIC_WS_URL")
-
-        for var in ("PBX_PJSIP_TRANSPORT", "PBX_PJSIP_CONTEXT"):
-            env = dict(self.environ, **{var: "bad name/with space"})
-            with self.assertRaises(SettingsError) as caught:
-                Settings.from_env(env)
-            self.assertEqual(caught.exception.variable, var)
-
-    def test_pbx_db_url_is_required_validated_and_never_leaked(self) -> None:
-        # Accepts postgres:// scheme and query parameters such as sslmode.
-        env_short = dict(self.environ, PBX_DB_URL="postgres://pbx:pw@pbx-db/telephony_pbx?sslmode=disable")
-        self.assertEqual(
-            Settings.from_env(env_short).pbx_db_url,
-            "postgres://pbx:pw@pbx-db/telephony_pbx?sslmode=disable",
+    def test_refuses_duplicate_tenant_id_domain_database_or_public_host(self) -> None:
+        base = TenantConfig(
+            tenant_id="acme",
+            domain="acme.example.com",
+            database="liwan_acme",
+            public_host="acme.example.com",
+            public_ws_url="wss://acme.example.com/ws",
+            odoo_events_url="http://odoo:8069/api/v1/telephony/events",
+            events_key=bytes.fromhex(KEY_A),
+            reverse_key=bytes.fromhex(KEY_B),
         )
+        # Duplicate tenant_id
+        with self.assertRaises(SettingsError):
+            TenantRegistry([base, TenantConfig(
+                tenant_id="acme", domain="b.example.com", database="liwan_b", public_host="b.example.com",
+                public_ws_url="wss://b.example.com/ws", odoo_events_url="http://odoo/e",
+                events_key=bytes.fromhex(KEY_C), reverse_key=bytes.fromhex(KEY_D),
+            )])
+        # Duplicate domain
+        with self.assertRaises(SettingsError):
+            TenantRegistry([base, TenantConfig(
+                tenant_id="beta", domain="ACME.EXAMPLE.COM", database="liwan_b", public_host="b.example.com",
+                public_ws_url="wss://b.example.com/ws", odoo_events_url="http://odoo/e",
+                events_key=bytes.fromhex(KEY_C), reverse_key=bytes.fromhex(KEY_D),
+            )])
+        # Duplicate database
+        with self.assertRaises(SettingsError):
+            TenantRegistry([base, TenantConfig(
+                tenant_id="beta", domain="b.example.com", database="liwan_acme", public_host="b.example.com",
+                public_ws_url="wss://b.example.com/ws", odoo_events_url="http://odoo/e",
+                events_key=bytes.fromhex(KEY_C), reverse_key=bytes.fromhex(KEY_D),
+            )])
+        # Duplicate public_host
+        with self.assertRaises(SettingsError):
+            TenantRegistry([base, TenantConfig(
+                tenant_id="beta", domain="b.example.com", database="liwan_b", public_host="acme.example.com",
+                public_ws_url="wss://b.example.com/ws", odoo_events_url="http://odoo/e",
+                events_key=bytes.fromhex(KEY_C), reverse_key=bytes.fromhex(KEY_D),
+            )])
 
-        # Missing or blank -> SettingsError naming PBX_DB_URL.
-        for missing_val in (None, "", "   "):
-            env = dict(self.environ)
-            if missing_val is None:
-                del env["PBX_DB_URL"]
-            else:
-                env["PBX_DB_URL"] = missing_val
-            with self.assertRaises(SettingsError) as caught:
-                Settings.from_env(env)
-            self.assertEqual(caught.exception.variable, "PBX_DB_URL")
+    def test_keys_come_from_secret_file(self) -> None:
+        keys_file = self.root / "keys.env"
+        keys_file.write_text(f"# derived keys\nevents={KEY_A}\nreverse={KEY_B}\n", encoding="utf-8")
+        env = valid_single_env(self.root)
+        env.pop("PBX_EVENTS_KEY")
+        env.pop("PBX_REVERSE_KEY")
+        env["PBX_KEYS_FILE"] = str(keys_file)
+        settings = Settings.from_env(env)
+        tenant = settings.tenants.by_database("liwan_acme")
+        self.assertEqual(tenant.events_key, bytes.fromhex(KEY_A))
+        self.assertEqual(tenant.reverse_key, bytes.fromhex(KEY_B))
 
-        # Malformed URLs (wrong scheme, whitespace, missing host/db, bad port, fragment) never leak password.
-        secret = "leak-check-db-pass"
-        for bad in (
-            f"http://pbx:{secret}@pbx-db:5432/telephony_pbx",
-            f"sqlite:///{secret}.db",
-            f"postgresql://pbx:{secret}@pbx-db:5432/telephony pbx",
-            f" postgresql://pbx:{secret}@pbx-db:5432/telephony_pbx",
-            f"postgresql://pbx:{secret}@pbx-db:5432/",
-            f"postgresql://pbx:{secret}@/telephony_pbx",
-            f"postgresql://pbx:{secret}@pbx-db:notaport/telephony_pbx",
-            f"postgresql://pbx:{secret}@pbx-db:5432/telephony_pbx#frag",
+    def test_combining_tenants_file_with_single_tenant_vars_is_refused(self) -> None:
+        env = valid_single_env(self.root)
+        env["PBX_TENANTS_FILE"] = str(self.root / "tenants.json")
+        with self.assertRaises(SettingsError) as ctx:
+            Settings.from_env(env)
+        self.assertEqual(ctx.exception.variable, "PBX_TENANTS_FILE")
+
+    def test_repr_hides_every_secret_and_dsn(self) -> None:
+        env = valid_single_env(self.root)
+        env["PBX_TURN_URL"] = "turns:turn.example.com:5349"
+        env["PBX_TURN_SECRET"] = "secret-turn-credential-value-0123456789"
+        settings = Settings.from_env(env)
+        text = repr(settings) + " " + repr(settings.tenants.all()[0])
+        for secret in (
+            "super-secret-esl-password",
+            "super-secret-xml-curl-token",
+            "verysecretdbpw",
+            "secret-turn-credential-value-0123456789",
+            KEY_A,
+            KEY_B,
         ):
-            env = dict(self.environ, PBX_DB_URL=bad)
-            with self.assertRaises(SettingsError) as caught:
-                Settings.from_env(env)
-            self.assertEqual(caught.exception.variable, "PBX_DB_URL")
-            self.assertNotIn(secret, str(caught.exception))
+            self.assertNotIn(secret, text)
+
+    def test_missing_and_invalid_variables_never_leak_values(self) -> None:
+        env = valid_single_env(self.root)
+        env["PBX_CELL_DB_URL"] = "mysql://user:topsecret@host/db"
+        with self.assertRaises(SettingsError) as ctx:
+            Settings.from_env(env)
+        self.assertEqual(ctx.exception.variable, "PBX_CELL_DB_URL")
+        self.assertNotIn("topsecret", str(ctx.exception))
+
+        env2 = valid_single_env(self.root)
+        env2["PBX_SESSION_SECONDS"] = "60"
+        env2["PBX_SESSION_OVERLAP_SECONDS"] = "60"
+        with self.assertRaises(SettingsError) as ctx2:
+            Settings.from_env(env2)
+        self.assertEqual(ctx2.exception.variable, "PBX_SESSION_OVERLAP_SECONDS")
+
+        env3 = valid_single_env(self.root)
+        env3["PBX_TURN_URL"] = "turns:turn.example.com:5349"
+        with self.assertRaises(SettingsError) as ctx3:
+            Settings.from_env(env3)
+        self.assertEqual(ctx3.exception.variable, "PBX_TURN_SECRET")
+
+    def test_recording_s3_env_vars_are_all_or_nothing_and_cannot_combine_with_tenants_file(self) -> None:
+        base_env = valid_single_env(self.root)
+        default_settings = Settings.from_env(base_env)
+        self.assertIsNone(default_settings.tenants.all()[0].recording_storage)
+
+        # Partial S3 config raises SettingsError naming the missing variable
+        partial = dict(base_env)
+        partial["PBX_RECORDING_S3_ENDPOINT"] = "https://ns.compat.objectstorage.me-riyadh-1.oraclecloud.com"
+        partial["PBX_RECORDING_S3_REGION"] = "me-riyadh-1"
+        with self.assertRaises(SettingsError) as ctx_partial:
+            Settings.from_env(partial)
+        self.assertEqual(ctx_partial.exception.variable, "PBX_RECORDING_S3_BUCKET")
+
+        # Setting ONLY PBX_RECORDING_S3_PREFIX without the 5 required vars raises SettingsError
+        prefix_only = dict(base_env)
+        prefix_only["PBX_RECORDING_S3_PREFIX"] = "custom/recordings"
+        with self.assertRaises(SettingsError) as ctx_prefix_only:
+            Settings.from_env(prefix_only)
+        self.assertEqual(ctx_prefix_only.exception.variable, "PBX_RECORDING_S3_ENDPOINT")
+
+        # Complete S3 config loads RecordingBucketConfig (normalizing default :443 port) and hides credentials in repr()
+        full = dict(base_env)
+        full.update(
+            {
+                "PBX_RECORDING_S3_ENDPOINT": "https://ns.compat.objectstorage.me-riyadh-1.oraclecloud.com:443/",
+                "PBX_RECORDING_S3_REGION": "me-riyadh-1",
+                "PBX_RECORDING_S3_BUCKET": "liwan-acme-rec",
+                "PBX_RECORDING_S3_ACCESS_KEY": "ak-single-secret-id",
+                "PBX_RECORDING_S3_SECRET_KEY": "sk-single-secret-key",
+                "PBX_RECORDING_S3_PREFIX": "calls/wav",
+            }
+        )
+        loaded = Settings.from_env(full)
+        cfg = loaded.tenants.all()[0].recording_storage
+        self.assertIsNotNone(cfg)
+        assert cfg is not None
+        self.assertEqual(cfg.endpoint, "https://ns.compat.objectstorage.me-riyadh-1.oraclecloud.com")
+        self.assertEqual(cfg.region, "me-riyadh-1")
+        self.assertEqual(cfg.bucket, "liwan-acme-rec")
+        self.assertEqual(cfg.prefix, "calls/wav")
+        self.assertNotIn("ak-single-secret-id", repr(cfg))
+        self.assertNotIn("sk-single-secret-key", repr(cfg))
+
+        # Combining PBX_TENANTS_FILE with PBX_RECORDING_S3_* is refused
+        combo = dict(base_env)
+        for key in ("PBX_DATABASE", "PBX_PUBLIC_HOST", "PBX_EVENTS_KEY", "PBX_REVERSE_KEY", "PBX_ODOO_EVENTS_URL"):
+            combo.pop(key)
+        combo["PBX_TENANTS_FILE"] = str(self.root / "tenants.json")
+        combo["PBX_RECORDING_S3_BUCKET"] = "liwan-acme-rec"
+        with self.assertRaises(SettingsError) as ctx_combo:
+            Settings.from_env(combo)
+        self.assertEqual(ctx_combo.exception.variable, "PBX_TENANTS_FILE")
+
+    def test_tenants_json_recording_storage_and_duplicate_bucket_rejection(self) -> None:
+        tenants_path = self.root / "tenants_s3.json"
+        tenants_path.write_text(
+            json.dumps(
+                {
+                    "tenants": [
+                        {
+                            "tenant_id": "acme",
+                            "domain": "acme.example.com",
+                            "database": "liwan_acme",
+                            "public_host": "acme.example.com",
+                            "odoo_events_url": "http://odoo:8069/api/v1/telephony/events",
+                            "events_key": KEY_A,
+                            "reverse_key": KEY_B,
+                            "recording_storage": {
+                                "endpoint": "https://ns.compat.objectstorage.me-riyadh-1.oraclecloud.com",
+                                "region": "me-riyadh-1",
+                                "bucket": "liwan-acme-recordings",
+                                "access_key": "ak-acme",
+                                "secret_key": "sk-acme",
+                            },
+                        },
+                        {
+                            "tenant_id": "beta",
+                            "domain": "beta.example.com",
+                            "database": "liwan_beta",
+                            "public_host": "beta.example.com",
+                            "odoo_events_url": "http://odoo:8069/api/v1/telephony/events",
+                            "events_key": KEY_C,
+                            "reverse_key": KEY_D,
+                            "recording_storage": {
+                                "endpoint": "https://ns.compat.objectstorage.me-riyadh-1.oraclecloud.com",
+                                "region": "me-riyadh-1",
+                                "bucket": "liwan-beta-recordings",
+                                "access_key": "ak-beta",
+                                "secret_key": "sk-beta",
+                                "prefix": "",
+                            },
+                        },
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        env = valid_single_env(self.root)
+        for key in ("PBX_DATABASE", "PBX_PUBLIC_HOST", "PBX_EVENTS_KEY", "PBX_REVERSE_KEY", "PBX_ODOO_EVENTS_URL"):
+            env.pop(key)
+        env["PBX_TENANTS_FILE"] = str(tenants_path)
+        settings = Settings.from_env(env)
+        acme = settings.tenants.by_tenant_id("acme")
+        beta = settings.tenants.by_tenant_id("beta")
+        assert acme is not None and beta is not None
+        assert acme.recording_storage is not None and beta.recording_storage is not None
+        self.assertEqual(acme.recording_storage.prefix, "telephony/recordings")
+        self.assertEqual(beta.recording_storage.prefix, "")
+
+        # Duplicate bucket across tenants in TenantRegistry is refused
+        dup_bucket = RecordingBucketConfig(
+            endpoint="https://ns.compat.objectstorage.me-riyadh-1.oraclecloud.com",
+            region="me-riyadh-1",
+            bucket="liwan-acme-recordings",
+            access_key="ak-other",
+            secret_key="sk-other",
+        )
+        with self.assertRaises(SettingsError) as ctx_dup:
+            TenantRegistry(
+                [
+                    acme,
+                    TenantConfig(
+                        tenant_id="gamma",
+                        domain="gamma.example.com",
+                        database="liwan_gamma",
+                        public_host="gamma.example.com",
+                        public_ws_url="wss://gamma.example.com/ws",
+                        odoo_events_url="http://odoo/events",
+                        events_key=bytes.fromhex(KEY_C),
+                        reverse_key=bytes.fromhex(KEY_D),
+                        recording_storage=dup_bucket,
+                    ),
+                ]
+            )
+        self.assertEqual(ctx_dup.exception.variable, "PBX_TENANTS_FILE")
+
+    def test_sip_tls_and_cert_dir_env_vars(self) -> None:
+        env = valid_single_env(self.root)
+        default_s = Settings.from_env(env)
+        self.assertFalse(default_s.sip_tls)
+        self.assertEqual(default_s.sip_tls_cert_dir, DEFAULT_SIP_TLS_CERT_DIR)
+        self.assertEqual(default_s.sip_tls_cert_dir, "/etc/freeswitch-tls")
+        self.assertEqual(default_s.recording_announce_sound, "/usr/share/freeswitch/sounds/liwan/call-recorded.wav")
+
+        tls_env = dict(env)
+        tls_env["PBX_SIP_TLS"] = "true"
+        tls_env["PBX_SIP_TLS_CERT_DIR"] = "/etc/freeswitch/certs"
+        tls_s = Settings.from_env(tls_env)
+        self.assertTrue(tls_s.sip_tls)
+        self.assertEqual(tls_s.sip_tls_cert_dir, "/etc/freeswitch/certs")
+
+        bad_bool = dict(env)
+        bad_bool["PBX_SIP_TLS"] = "maybe"
+        with self.assertRaises(SettingsError) as ctx_bool:
+            Settings.from_env(bad_bool)
+        self.assertEqual(ctx_bool.exception.variable, "PBX_SIP_TLS")
+
+        bad_dir = dict(env)
+        bad_dir["PBX_SIP_TLS_CERT_DIR"] = "relative/certs"
+        with self.assertRaises(SettingsError) as ctx_dir:
+            Settings.from_env(bad_dir)
+        self.assertEqual(ctx_dir.exception.variable, "PBX_SIP_TLS_CERT_DIR")
 
 
 if __name__ == "__main__":

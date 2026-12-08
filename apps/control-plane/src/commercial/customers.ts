@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { Pool } from 'pg'
 import { CommercialHttpError } from './lifecycle.js'
-import { getSubscription } from './subscriptions.js'
+import { cancelledFirstOrderSql, getSubscription, latestUnresolvedOrderSql, subscriptionView, subscriptionViewColumnsSql, subscriptionViewJoinsSql } from './subscriptions.js'
 
 // Match subscriptionDisplayState, using the same latest unresolved order as
 // getSubscription. Filter/count in SQL before slicing; hydrate only this page.
@@ -13,17 +13,13 @@ const statesSql = `WITH customer_states AS (
     WHEN o.payment_state IN ('refund_pending','refunded') THEN 'failed'
     WHEN o.id IS NOT NULL THEN 'activating'
     WHEN s.state IN ('suspended','cancelled') THEN 'inactive'
-    WHEN s.state='pending' AND s.applied_revision_id IS NULL AND EXISTS (SELECT 1 FROM orders x WHERE x.subscription_id=s.id AND x.cancelled) THEN 'inactive'
+    WHEN s.state='pending' AND ${cancelledFirstOrderSql('s')} THEN 'inactive'
     WHEN s.state='pending' AND s.applied_revision_id IS NULL THEN 'awaiting_payment'
     WHEN s.state='pending' OR s.applied_revision_id IS NULL THEN 'activating'
     ELSE 'active' END AS display_state
   FROM customers c
   LEFT JOIN subscriptions s ON s.customer_id=c.id
-  LEFT JOIN LATERAL (
-    SELECT id,payment_state,fulfillment_state FROM orders
-    WHERE subscription_id=s.id AND NOT cancelled AND fulfillment_state<>'applied'
-    ORDER BY created_at DESC,id DESC LIMIT 1
-  ) o ON true
+  LEFT JOIN LATERAL (${latestUnresolvedOrderSql('s.id')}) o ON true
   WHERE ($1='' OR strpos(lower(c.name),lower($1))>0)
     AND ($3::uuid IS NULL OR c.tenant_id=$3::uuid)
 ), filtered AS (SELECT * FROM customer_states WHERE ($2::text IS NULL OR display_state=$2))`
@@ -59,11 +55,20 @@ export async function listCustomers(pool: Pool, url: URL) {
   const tenantId = url.searchParams.get('tenant_id')
   if (tenantId !== null && !z.uuid().safeParse(tenantId).success) throw new CommercialHttpError('invalid', 422, 'tenant_id')
   // Count and page share one statement/snapshot; an empty page still has a total.
-  const result = await pool.query(`${statesSql}
-    SELECT (SELECT count(*)::int FROM filtered) AS total,
-      COALESCE((SELECT jsonb_agg(p ORDER BY p.created_at DESC,p.id)
-        FROM (SELECT * FROM filtered ORDER BY created_at DESC,id LIMIT $4 OFFSET $5) p), '[]'::jsonb) AS items`,
-  [q, state, tenantId, limit, offset])
-  const row = result.rows[0]
-  return { items: await Promise.all(row.items.map((customer: Record<string, any>) => customerView(pool, customer))), total: row.total as number }
+  const { rows } = await pool.query(`${statesSql},
+    page AS (SELECT * FROM filtered ORDER BY created_at DESC,id LIMIT $4 OFFSET $5)
+    SELECT counts.total, to_jsonb(p) AS customer, signup.terms_version, signup.terms_accepted_at,
+      ${subscriptionViewColumnsSql}
+    FROM (SELECT count(*)::int AS total FROM filtered) counts
+    LEFT JOIN page p ON true
+    LEFT JOIN public_signup_trials signup ON signup.customer_id=p.id AND signup.terms_version IS NOT NULL
+    LEFT JOIN subscriptions s ON s.customer_id=p.id
+    ${subscriptionViewJoinsSql}
+    ORDER BY p.created_at DESC,p.id`, [q, state, tenantId, limit, offset])
+  const items = rows.filter(row => row.customer !== null).map(row => ({
+    ...row.customer,
+    subscription: row.id === null ? null : subscriptionView(row),
+    signup_acceptance: row.terms_version === null ? null : { terms_version: row.terms_version, accepted_at: row.terms_accepted_at.toISOString() },
+  }))
+  return { items, total: rows[0].total as number }
 }

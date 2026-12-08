@@ -23,12 +23,17 @@ async function syncDirectory(path: string): Promise<void> {
   const directory = await open(dirname(path), 'r')
   try { await directory.sync() } finally { await directory.close() }
 }
-/** Single shared local filesystem only. Never reclaim by TTL/PID: a paused
- * publisher may still resume. Crash leftovers require offline operator repair
- * after stopping all publishers, preserving any pending barrier. */
 export async function withPublicationLock<T>(path: string, action: () => Promise<T>): Promise<T> {
   if (!isAbsolute(path)) throw new Error('registry_path_invalid')
   await ensureReadableDirectory(path)
+  return withPublicationLockInExistingDirectory(path, action)
+}
+
+/** Single shared local filesystem only. Never reclaim by TTL/PID: a paused
+ * publisher may still resume. Crash leftovers require offline operator repair
+ * after stopping all publishers, preserving any pending barrier. */
+export async function withPublicationLockInExistingDirectory<T>(path: string, action: () => Promise<T>): Promise<T> {
+  if (!isAbsolute(path)) throw new Error('registry_path_invalid')
   const lockPath = `${path}.publisher-lock`
   const lock = await open(lockPath, 'wx', 0o600).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') throw new Error('registry_lock_unavailable', { cause: error })

@@ -45,8 +45,10 @@ const panelUi = computed(() => ({
 async function onOpenUpdate(next: boolean) {
   open.value = true
   if (next) return
-  await router.push(props.backTo)
-  open.value = true
+  // A guard that keeps the page (unsaved changes) resolves with a failure. A navigation that happened closes the
+  // panel now, so it does not sit there while the target page is still loading.
+  const failure = await router.push(props.backTo)
+  open.value = Boolean(failure)
 }
 </script>
 

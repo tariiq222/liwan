@@ -1,0 +1,14 @@
+<!-- Rendered by deploy/telephony/render.py for FreeSWITCH cell {{CELL_ID}}. -->
+<!-- Static fallback ACLs: liwan_esl restricts ESL to loopback and RFC1918 private networks;
+     liwan_ip_trunks defaults to deny and is populated dynamically per cell by pbx-agent via mod_xml_curl (acl.conf). -->
+<configuration name="acl.conf" description="Network Lists">
+  <network-lists>
+    <list name="liwan_esl" default="deny">
+      <node type="allow" cidr="127.0.0.1/32"/>
+      <node type="allow" cidr="10.0.0.0/8"/>
+      <node type="allow" cidr="172.16.0.0/12"/>
+      <node type="allow" cidr="192.168.0.0/16"/>
+    </list>
+    <list name="liwan_ip_trunks" default="deny"/>
+  </network-lists>
+</configuration>

@@ -1,17 +1,25 @@
-import { Pool } from 'pg'
 import { createApp } from './http.js'
 import { getConfig } from './config.js'
-import { attachPoolErrorHandler, migrate } from './db.js'
+import { createPool, requireServingDatabase } from './db.js'
 import { syncProviderFile } from './ai-provider/sync.js'
+import { startServiceNoncePruning } from './service-nonces.js'
 
 const config = getConfig()
-const pool = new Pool({ connectionString: config.databaseUrl, max: 10 })
-attachPoolErrorHandler(pool)
-await migrate(pool)
+const pool = createPool(config.databaseUrl, { max: 10 })
+await requireServingDatabase(pool)
 await syncProviderFile(pool, config)
 const server = createApp(pool, config)
+let closing = false
+let stopPruning: (() => void) | undefined
 server.on('error', () => { console.error('[control-plane] HTTP server error') })
+server.once('listening', () => { if (!closing) stopPruning = startServiceNoncePruning(pool) })
 server.listen(config.port, config.host)
-const shutdown = async () => { server.close(); await pool.end() }
+const shutdown = async () => {
+  if (closing) return
+  closing = true
+  stopPruning?.()
+  await new Promise<void>(resolve => server.close(() => resolve()))
+  await pool.end()
+}
 process.once('SIGTERM', () => { void shutdown() })
 process.once('SIGINT', () => { void shutdown() })

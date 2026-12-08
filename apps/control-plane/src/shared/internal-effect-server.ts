@@ -8,7 +8,7 @@ export type InternalEffectDeps = {
   key: string
   admission?: ReleaseAdmission
   /** Records the nonce durably; false when it was already seen. */
-  claimNonce: (issuer: string, nonce: string) => Promise<boolean>
+  claimNonce: (issuer: string, nonce: string, timestamp: number) => Promise<boolean>
   run: (input: EffectRequest, signal: AbortSignal) => Promise<unknown>
   /** Tenant ids with an effect currently running (one at a time per tenant). */
   inFlight: Set<string>
@@ -50,8 +50,8 @@ export async function handleInternalEffect(req: IncomingMessage, res: ServerResp
   await admitted
 }
 
-async function handleAuthenticatedEffect(raw: string, res: ServerResponse, deps: InternalEffectDeps, signed: { issuer: string; nonce: string }): Promise<void> {
-  if (!await deps.claimNonce(signed.issuer, signed.nonce)) return respond(res, 401, { code: 'unauthorized' })
+async function handleAuthenticatedEffect(raw: string, res: ServerResponse, deps: InternalEffectDeps, signed: { issuer: string; nonce: string; timestamp: number }): Promise<void> {
+  if (!await deps.claimNonce(signed.issuer, signed.nonce, signed.timestamp)) return respond(res, 401, { code: 'unauthorized' })
   let input: EffectRequest
   try {
     const parsed = effectRequestSchema.safeParse(JSON.parse(raw))

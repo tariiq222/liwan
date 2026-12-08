@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import base64
 
+from odoo.fields import Command
 from odoo.tests import tagged
 from odoo.tests.common import new_test_user
 
@@ -45,29 +46,84 @@ class TestChatSecurity(LiwanApiCase):
         self.authenticate('api_emp', 'api_emp_pass_123')
         return self.api('POST', '/api/v1/chat/conversations', {'user_ids': [self.peer.id]}).json()
 
-    def test_non_member_and_admin_are_denied(self):
+    def test_non_member_and_admin_get_the_missing_conversation_answer(self):
+        """Every conversation route answers a non-member exactly as it answers an id that does not exist."""
         conversation = self._direct()
-        path = f"/api/v1/chat/conversations/{conversation['id']}"
-        self.authenticate('sec_out', 'sec_out_pass_123')
-        self.assertEqual(self.api('GET', path).status_code, 403)
-        self.assertEqual(self.api('GET', f'{path}/messages').status_code, 403)
-        self.assertEqual(self.api('POST', f'{path}/messages', {'body': 'nope'}).status_code, 403)
-        # CHT-9, CHT-72, CHT-117: every route answers the documented sentence, never Odoo's text naming the model and the user.
-        for method, suffix, body in (
-            ('GET', '', None), ('GET', '/messages', None), ('POST', '/messages', {'body': 'nope'}),
-            ('GET', '/members', None), ('GET', '/attachments', None), ('POST', '/read', {}),
-        ):
-            refused = self.api(method, path + suffix, body)
-            self.assertEqual(
-                (refused.status_code, refused.json()['code'], refused.json()['message']),
-                (403, 'forbidden', 'You are not a member of this conversation.'), f'{method} {suffix}',
-            )
-        self.authenticate('sec_admin', 'sec_admin_pass_123')
-        denied = self.api('GET', path)
-        self.assertEqual(denied.status_code, 403)
-        self.assertEqual(denied.json()['code'], 'forbidden')
-        self.assertEqual(self.api('GET', f'{path}/members').status_code, 403)
-        self.assertEqual(self.api('GET', f'{path}/attachments').status_code, 403)
+        message = self.api('POST', f"/api/v1/chat/conversations/{conversation['id']}/messages", {'body': 'private'}).json()
+        message_path = f"/messages/{message['id']}"
+        routes = (
+            ('GET', '', None), ('PATCH', '', {'muted': True}),
+            ('GET', '/messages', None), ('POST', '/messages', {'body': 'nope'}),
+            ('PATCH', message_path, {'body': 'nope'}), ('DELETE', message_path, None),
+            ('POST', f'{message_path}/reactions', {'content': '👍', 'action': 'add'}),
+            ('POST', f'{message_path}/pin', {'pinned': True}), ('POST', f'{message_path}/star', {}),
+            ('POST', '/read', {'message_id': message['id']}),
+            ('GET', '/members', None), ('POST', '/members', {'user_ids': [self.outsider.id]}),
+            ('DELETE', f'/members/{self.peer.id}', None), ('POST', '/leave', {}),
+            ('POST', '/typing', {'is_typing': True}),
+            ('GET', '/attachments', None), ('GET', f"/attachments/{message['id']}/download", None),
+        )
+        for login, password in (('sec_out', 'sec_out_pass_123'), ('sec_admin', 'sec_admin_pass_123')):
+            self.authenticate(login, password)
+            for method, suffix, body in routes:
+                hidden, missing = (
+                    self.api(method, f'/api/v1/chat/conversations/{conversation_id}{suffix}', body)
+                    for conversation_id in (conversation['id'], 999999999)
+                )
+                self.assertEqual((hidden.status_code, hidden.json()['code']), (404, 'not_found'), f'{login} {method} {suffix}')
+                self.assertEqual(hidden.json(), missing.json(), f'{login} {method} {suffix}')
+
+    def test_recipient_domain_matches_the_chat_eligibility_predicate(self):
+        """The SQL domain and ``_liwan_is_internal_chat_user`` state one rule: they must pick the same users."""
+        current = self.env.company
+        other = self.env['res.company'].create({'name': 'Chat other company'})
+        both = [Command.set([current.id, other.id])]
+        legacy = new_test_user(self.env, login='eq_legacy', groups='base.group_user,liwan_core.group_access_admin')
+        no_access = new_test_user(self.env, login='eq_nothing', groups='base.group_user')
+        portal = new_test_user(self.env, login='eq_portal', groups='base.group_portal')
+        outside = new_test_user(
+            self.env, login='eq_outside', groups='liwan_core.group_employee',
+            company_id=other.id, company_ids=[Command.set([other.id])],
+        )
+        legacy_elsewhere = new_test_user(
+            self.env, login='eq_legacy_elsewhere', groups='base.group_user,liwan_core.group_access_admin',
+            company_id=other.id, company_ids=both,
+        )
+        managed_elsewhere = new_test_user(
+            self.env, login='eq_managed_elsewhere', groups='base.group_user', company_id=other.id, company_ids=both,
+        )
+        self.env['liwan.access.service'].with_company(other)._liwan_replace_assignments(
+            managed_elsewhere, [{'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': other.id}],
+        )
+
+        service = self.env['liwan.chat.service'].with_user(self.employee)
+        visible = service.env['res.users'].with_context(active_test=False).search([('id', '!=', self.employee.id)])
+        by_predicate = set(visible.filtered(service._liwan_is_internal_chat_user).ids)
+        by_domain = set(service.env['res.users'].search(service._liwan_recipient_domain()).ids)
+        self.assertEqual(by_domain, by_predicate)
+        self.assertLessEqual({self.peer.id, self.managed_empty.id, legacy.id}, by_domain)
+        self.assertFalse(by_domain & {no_access.id, portal.id, outside.id, legacy_elsewhere.id, managed_elsewhere.id})
+
+    def test_recipient_search_is_paged(self):
+        service = self.env['liwan.chat.service'].with_user(self.employee)
+        expected = service.env['res.users'].search(service._liwan_recipient_domain(), order='name, id').ids
+        self.authenticate('api_emp', 'api_emp_pass_123')
+        paged = []
+        for offset in range(0, len(expected) + 2, 2):
+            body = self.api('GET', f'/api/v1/chat/recipients?limit=2&offset={offset}').json()
+            self.assertEqual((set(body), body['total']), ({'items', 'total'}, len(expected)))
+            paged += [item['id'] for item in body['items']]
+        self.assertEqual(paged, expected)
+        searched = self.api('GET', '/api/v1/chat/recipients?q=SecPeer&limit=1').json()
+        self.assertEqual(([item['id'] for item in searched['items']], searched['total']), ([self.peer.id], 1))
+        beyond = self.api('GET', '/api/v1/chat/recipients?offset=99999999999999999999')
+        self.assertEqual((beyond.status_code, beyond.json()), (200, {'items': [], 'total': len(expected)}))
+
+    def test_nul_search_text_is_invalid(self):
+        conversation = self._direct()
+        for path in ('recipients', 'conversations', f"conversations/{conversation['id']}/messages"):
+            refused = self.api('GET', f'/api/v1/chat/{path}?q=%00')
+            self.assertEqual((refused.status_code, refused.json()['code']), (422, 'invalid'), path)
 
     def test_read_rejects_foreign_message(self):
         first = self._direct()
@@ -99,7 +155,7 @@ class TestChatSecurity(LiwanApiCase):
         self.authenticate('sec_out', 'sec_out_pass_123')
         self.assertEqual(url, f"/api/v1/chat/conversations/{conversation['id']}/attachments/{sent['attachments'][0]['id']}/download")
         blocked = self.api('GET', url)
-        self.assertEqual(blocked.status_code, 403)
+        self.assertEqual(blocked.status_code, 404)
         self.authenticate('sec_peer', 'sec_peer_pass_123')
         allowed = self.api('GET', url)
         self.assertEqual(allowed.status_code, 200)
@@ -110,9 +166,9 @@ class TestChatSecurity(LiwanApiCase):
         member.unlink()
         self.authenticate('sec_peer', 'sec_peer_pass_123')
         revoked_api = self.api('GET', f"/api/v1/chat/conversations/{conversation['id']}")
-        self.assertEqual(revoked_api.status_code, 403)
+        self.assertEqual(revoked_api.status_code, 404)
         revoked_file = self.api('GET', url)
-        self.assertEqual(revoked_file.status_code, 403)
+        self.assertEqual(revoked_file.status_code, 404)
 
     def test_non_member_system_admin_cannot_download(self):
         conversation = self._direct()
@@ -126,7 +182,7 @@ class TestChatSecurity(LiwanApiCase):
         }).json()
         self.authenticate('admin', 'admin')
         download = self.api('GET', sent['attachments'][0]['url'])
-        self.assertEqual(download.status_code, 403)
+        self.assertEqual(download.status_code, 404)
 
     def test_inactive_or_self_recipients_are_rejected(self):
         self.authenticate('api_emp', 'api_emp_pass_123')
@@ -200,4 +256,4 @@ class TestChatSecurity(LiwanApiCase):
         })
         self.authenticate('api_emp', 'api_emp_pass_123')
         denied = self.api('GET', path)
-        self.assertEqual(denied.status_code, 403, denied.text)
+        self.assertEqual(denied.status_code, 404, denied.text)

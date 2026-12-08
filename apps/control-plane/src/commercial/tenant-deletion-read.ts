@@ -40,6 +40,10 @@ export const assertOrderNotRetiring = (pool: Pick<Pool, 'query'>, orderId: strin
 /** What the tenant sees of its open request, or null. */
 export async function tenantDeletionOf(pool: Pick<Pool, 'query'>, customerId: string): Promise<TenantDeletion | null> {
   const row = (await pool.query(`SELECT * FROM tenant_deletion_requests WHERE customer_id=$1 AND state=ANY($2::text[])`, [customerId, OPEN_DELETION_STATES])).rows[0]
+  return tenantDeletionView(row ?? null)
+}
+
+export function tenantDeletionView(row: Record<string, any> | null): TenantDeletion | null {
   return row ? tenantDeletionSchema.parse({ state: row.state, requested_at: iso(row.requested_at), code_expires_at: iso(row.code_expires_at),
     confirmed_at: iso(row.confirmed_at), due_at: iso(row.due_at), hold_until: iso(row.hold_until), can_withdraw: row.state !== 'deleting' }) : null
 }

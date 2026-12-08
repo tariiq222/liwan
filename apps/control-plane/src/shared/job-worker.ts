@@ -44,21 +44,24 @@ function nextSequence(sequence: number): number {
   if (!Number.isSafeInteger(sequence) || sequence < 0 || sequence >= Number.MAX_SAFE_INTEGER) throw new Error('shared_sequence_invalid')
   return sequence + 1
 }
-export async function expireSharedLeases(pool: Pool): Promise<number> {
-  // The transition and its audit succeed or roll back together. Preserve the
-  // last intent journal so read-only recovery can reconcile a crashed effect.
-  // An AI balance push carries no order and is re-sent by the periodic sweep, so an expired one is failed (which blocks
-  // nothing) instead of quarantined; everything else goes to needs_intervention.
-  const result = await pool.query(`WITH expired AS (
+// Each sweep is one autocommit statement. Leases that expire after its cutoff are picked up by the next sweep.
+export const EXPIRE_SHARED_LEASES_SQL = `WITH expired AS (
     UPDATE shared_jobs SET state=CASE WHEN payload->'authority'->>'ai_push'='true' THEN 'failed' ELSE 'needs_intervention' END,fence=fence+1,lease_until=NULL
-    WHERE state='running' AND lease_until<=clock_timestamp()
+    WHERE state='running' AND lease_until<=now()
     RETURNING id,control_tenant_id,attempt_id,fence,state
   ), audited AS (
     INSERT INTO audit_events(id,actor,action,subject,reason)
     SELECT gen_random_uuid(),'shared-worker','shared_job.lease_expired',id::text,
       'Lease expired; ' || CASE WHEN state='failed' THEN 'failed AI push' ELSE 'quarantined' END || ' attempt ' || attempt_id::text || ' at fence ' || fence::text
     FROM expired RETURNING 1
-  ) SELECT id,control_tenant_id,state FROM expired`)
+  ) SELECT id,control_tenant_id,state FROM expired`
+
+export async function expireSharedLeases(pool: Pool): Promise<number> {
+  // The transition and its audit succeed or roll back together. Preserve the
+  // last intent journal so read-only recovery can reconcile a crashed effect.
+  // An AI balance push carries no order and is re-sent by the periodic sweep, so an expired one is failed (which blocks
+  // nothing) instead of quarantined; everything else goes to needs_intervention.
+  const result = await pool.query(EXPIRE_SHARED_LEASES_SQL)
   for (const row of result.rows) if (row.state === 'failed') await observeTenantNext(pool, row.control_tenant_id)
   for (const row of result.rows) if (row.state === 'failed') console.error('[control-plane] AI balance push %s for tenant %s failed: lease expired; the sweep re-sends', row.id, row.control_tenant_id)
   return result.rows.length

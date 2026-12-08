@@ -1,11 +1,14 @@
-# The telephony package of one company: Asterisk 22 LTS, PostgreSQL 16 (PJSIP realtime), coturn and pbx-agent, running
-# beside LiwanOS and shared with no other company (D2; docs/superpowers/specs/2026-10-28-liwan-telephony-design.md
-# sections 2, 3, 11.2, 12.3).
-# deploy/telephony/render.py turns this template into the Compose file of one company. The only structural variation is
-# a rendered block, marked with the toggle it depends on (`LIWAN_TELEPHONY_<NAME>`), kept only when every service of
-# that block belongs to the company's mode. The RTP block is published in every mode and the SIP port only when the
-# line needs it; both are derived, never typed, so neither can be published or withheld by a typo. Render and review,
-# then start from the rendered directory with the same env file:
+# Multi-tenant FreeSWITCH telephony cell: FreeSWITCH (MPL 1.1), PostgreSQL 16 (cell-db), optional coturn and pbx-agent
+# (D2 2026-12-08; docs/superpowers/specs/2026-10-28-liwan-telephony-design.md sections 2, 3, 11.2, 12.3).
+# The exact same image and Compose file serve a multi-tenant SaaS cell (with LIWAN_TELEPHONY_TENANTS_FILE) and a
+# single-company dedicated/non_saas cell (with single-tenant env vars).
+#
+# deploy/telephony/render.py turns this template into the Compose file of one cell. Structural variations use
+# conditional blocks controlled by LIWAN_TELEPHONY_<NAME> toggles:
+#   - LIWAN_TELEPHONY_PUBLIC_SIP publishes standard SIP (5060 UDP/TCP) on LIWAN_TELEPHONY_STATIC_ADDRESS.
+#   - LIWAN_TELEPHONY_SIP_TLS publishes SIP TLS (5061 TCP) and mounts LIWAN_TELEPHONY_SIP_TLS_CERT_DIR read-only.
+#   - LIWAN_TELEPHONY_TURN_PUBLISHED publishes coturn on a dedicated address (shared SaaS uses shared coturn instead).
+# Render and review, then start from the rendered directory with the same env file:
 #   python3 -B deploy/telephony/render.py --env deploy/telephony/env.example --out /tmp/telephony
 #   docker compose --project-directory /tmp/telephony --env-file <env file> up -d
 # NOT deployment authorization.
@@ -17,12 +20,10 @@ x-logging: &liwan-logging
 
 services:
   volumes-init:
-    # One-shot preparation of the company volumes before either process starts. A fresh named volume is created with the
-    # ownership of the image path it shadows, and the Asterisk image's spool is mode 0750 owned by its own user, so the
-    # processes that run as uid/gid 10002 cannot write it. This job runs as root with the two capabilities it needs —
-    # CHOWN to set the owner, DAC_OVERRIDE to reach into the image's 0750 spool to do so — prepares every directory
-    # both services use, and exits 0; nothing else in the package runs as root or keeps a capability.
-    image: andrius/asterisk:22.11.0_debian-trixie@sha256:d4aa1629e92b24e42c3b4555db8e3b2b54eca29e2c9ce7a56653d4257381e3c4
+    # One-shot preparation of the cell volumes before FreeSWITCH or pbx-agent starts. Both runtime processes run as
+    # uid/gid 10002 with every capability dropped; this job runs as root with only CHOWN and DAC_OVERRIDE on
+    # network_mode=none, hands the four shared/state directories to 10002:10002, and exits 0.
+    image: safarov/freeswitch:1.10.12@sha256:b31c743f4c911a19687c61e3214968f2a24f93f9d3d667cc26284192e158ffc6
     restart: "no"
     logging: *liwan-logging
     user: "0:0"
@@ -35,18 +36,19 @@ services:
     command:
       - |
         set -e
-        mkdir -p /var/lib/pbx-agent
-        chown -R 10002:10002 /var/spool/asterisk /var/log/asterisk /var/lib/asterisk /var/lib/pbx-agent
+        mkdir -p /recordings /var/lib/pbx-agent /var/log/freeswitch/json_cdr /var/log/freeswitch/json_cdr_err /var/lib/freeswitch/db
+        chown -R 10002:10002 /recordings /var/lib/pbx-agent /var/log/freeswitch /var/lib/freeswitch/db
     volumes:
-      - telephony_recordings:/var/spool/asterisk
-      - telephony_logs:/var/log/asterisk
-      - telephony_asterisk_state:/var/lib/asterisk
+      - telephony_recordings:/recordings
+      - telephony_logs:/var/log/freeswitch
+      - telephony_freeswitch_state:/var/lib/freeswitch/db
       - telephony_agent_state:/var/lib/pbx-agent
 
-  pbx-db:
-    # PJSIP realtime database for this company only (ps_aors, ps_auths, ps_endpoints): pinned to the same postgres:16
-    # index digest as deploy/control-plane/compose.production.yml and hardened identically. Internal network only;
-    # never published.
+  cell-db:
+    # Local PostgreSQL 16 configuration database for this cell (cell_tenants, fs_extensions, fs_extension_sessions,
+    # fs_lines, fs_inbound_routes, fs_recording_config). Call reconciliation reads FreeSWITCH mod_json_cdr files from
+    # /var/log/freeswitch/json_cdr. Pinned to the same postgres:16 index digest as
+    # deploy/control-plane/compose.production.yml and hardened identically. Internal network only; never published.
     image: postgres:16@sha256:e17e86066e5ef83e0952a9347f5c792b7ece00972e2aa787a6986f471b3dd3d5
     restart: unless-stopped
     logging: *liwan-logging
@@ -56,134 +58,111 @@ services:
     read_only: true
     tmpfs: ["/tmp", "/var/run/postgresql:uid=999,gid=999"]
     environment:
-      POSTGRES_DB: telephony_pbx
-      POSTGRES_USER: telephony_pbx
-      POSTGRES_PASSWORD: "${LIWAN_TELEPHONY_PBX_DB_PASSWORD:?}"
+      POSTGRES_DB: telephony_cell
+      POSTGRES_USER: telephony_cell
+      POSTGRES_PASSWORD: "${LIWAN_TELEPHONY_CELL_DB_PASSWORD:?}"
     volumes:
-      - telephony_pbx_db:/var/lib/postgresql/data
+      - telephony_cell_db:/var/lib/postgresql/data
       - ./postgres/01-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
-      - ./postgres/02-seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
     expose: ["5432"]
     networks: [telephony_internal]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U telephony_pbx -d telephony_pbx"]
+      test: ["CMD-SHELL", "pg_isready -U telephony_cell -d telephony_cell"]
       interval: 10s
       timeout: 5s
       retries: 12
       start_period: 30s
 
-  asterisk:
-    # Asterisk 22 LTS, the version the design pins (section 3). No official image exists, so this is the community
-    # image built from Asterisk's own sources; the tag is the exact LTS release and the digest was resolved on
-    # 2026-11-25 with `docker buildx imagetools inspect andrius/asterisk:22.11.0_debian-trixie`. Re-resolve the digest
-    # when the base image moves (deploy/image_pins.py owns the production stack's record).
-    image: andrius/asterisk:22.11.0_debian-trixie@sha256:d4aa1629e92b24e42c3b4555db8e3b2b54eca29e2c9ce7a56653d4257381e3c4
+  freeswitch:
+    # FreeSWITCH 1.10.12-release (linux/amd64), pinned by digest; includes all 13 required modules including
+    # mod_xml_curl, mod_hash, mod_json_cdr, and mod_opus (design D2, 2026-12-08).
+    image: safarov/freeswitch:1.10.12@sha256:b31c743f4c911a19687c61e3214968f2a24f93f9d3d667cc26284192e158ffc6
     restart: unless-stopped
     logging: *liwan-logging
-    # The process runs as the agent image's uid/gid (apps/pbx-agent/Dockerfile) and drops every capability: the image's
-    # default command starts Asterisk as root and drops to its own user, which needs SETUID and SETGID, so the command
-    # below is Asterisk itself and no root step is left. /var/run/asterisk is a tmpfs owned by the same uid because it
-    # is not a volume; /var/lib/asterisk (astdb, sounds) is a volume volumes-init prepares.
+    # Runs as uid/gid 10002 (matching apps/pbx-agent/Dockerfile) with all capabilities dropped. Bypassing the image's
+    # default entrypoint avoids root chown steps and ensures FreeSWITCH loads only the rendered /etc/freeswitch.
     user: "10002:10002"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    # The CLI complains when its working directory is not accessible to the user; `/` is.
     working_dir: /
-    command: ["/usr/sbin/asterisk", "-f", "-p"]
+    entrypoint: ["/usr/bin/freeswitch"]
+    command:
+      - "-nf"
+      - "-nc"
+      - "-nonat"
+      - "-conf"
+      - "/etc/freeswitch"
+      - "-log"
+      - "/var/log/freeswitch"
+      - "-db"
+      - "/var/lib/freeswitch/db"
+      - "-run"
+      - "/var/run/freeswitch"
     environment:
-      # Asterisk's CEL eventtime is a wall clock and the agent reads it as UTC (apps/pbx-agent/Dockerfile), so both
-      # containers of the package share the zone.
       TZ: "UTC"
     volumes:
-      # Rendered by deploy/telephony/render.py and read-only: a running PBX cannot rewrite its own configuration. The
-      # files the image ships for everything else (indications.conf, ...) stay in the image. The rendered files are
-      # 0644 inside the 0700 render directory, so this non-root process can read them.
-      - ./asterisk/modules.conf:/etc/asterisk/modules.conf:ro
-      - ./asterisk/pjsip.conf:/etc/asterisk/pjsip.conf:ro
-      - ./asterisk/extensions.conf:/etc/asterisk/extensions.conf:ro
-      - ./asterisk/http.conf:/etc/asterisk/http.conf:ro
-      - ./asterisk/ari.conf:/etc/asterisk/ari.conf:ro
-      - ./asterisk/rtp.conf:/etc/asterisk/rtp.conf:ro
-      - ./asterisk/logger.conf:/etc/asterisk/logger.conf:ro
-      # CEL on, and the CSV the agent tails for reconciliation (design 4.6).
-      - ./asterisk/cel.conf:/etc/asterisk/cel.conf:ro
-      - ./asterisk/cel_custom.conf:/etc/asterisk/cel_custom.conf:ro
-      # PJSIP realtime through PostgreSQL (pbx-db) with static pjsip.conf fallback.
-      - ./asterisk/sorcery.conf:/etc/asterisk/sorcery.conf:ro
-      - ./asterisk/extconfig.conf:/etc/asterisk/extconfig.conf:ro
-      - ./asterisk/res_pgsql.conf:/etc/asterisk/res_pgsql.conf:ro
-      # Recordings, on their own named volume so they survive `down` (design 4.4, 11.1); volumes-init made it writable
-      # by uid 10002. MixMonitor writes /var/spool/asterisk/monitor/<linkedid>.wav there, the directory the agent
-      # serves and prunes.
-      - telephony_recordings:/var/spool/asterisk
-      # The shared log directory, prepared by volumes-init: Asterisk creates cel-custom.csv 0644 under its umask and the
-      # agent reads it. No other file is logged there (logger.conf writes only to stdout).
-      - telephony_logs:/var/log/asterisk
-      # astdb and the sound files; a volume so the image's content is copied once and the process can write astdb.
-      - telephony_asterisk_state:/var/lib/asterisk
-    # The control socket and pid file live here; it is not a volume, so a tmpfs hands it to the service's uid.
-    tmpfs: ["/var/run/asterisk:uid=10002,gid=10002,mode=0755"]
-    expose: ["5060", "8088"]
+      # Mounting the rendered freeswitch/ directory over /etc/freeswitch read-only guarantees no stock default
+      # users (1000..1019) or stock dialplans exist inside the container, and the running PBX cannot rewrite its config.
+      - ./freeswitch:/etc/freeswitch:ro
+      # Temporary per-tenant recordings (/recordings/<tenant>/<linkedid>.wav), prepared by volumes-init for uid 10002.
+      - telephony_recordings:/recordings
+      - telephony_logs:/var/log/freeswitch
+      - telephony_freeswitch_state:/var/lib/freeswitch/db
+      # @if LIWAN_TELEPHONY_SIP_TLS
+      - "${LIWAN_TELEPHONY_SIP_TLS_CERT_DIR}:/etc/freeswitch-tls:ro"
+      # @endif
+    tmpfs:
+      - "/var/run/freeswitch:uid=10002,gid=10002,mode=0755"
+      - "/tmp:uid=10002,gid=10002,mode=1777"
+    # 5066 (WebRTC WS) and 8021 (ESL) are exposed on telephony_internal only and are NEVER published here.
+    expose: ["5060", "5061", "5066", "8021"]
     ports:
-      # The company's fixed RTP block is published in every mode: the provider's media arrives there in the credentials
-      # mode too (design 12.3), and so do the mode-b devices' media. The browser leg's relayed media arrives on this
-      # same block, from coturn's relay on the same address.
+      # The cell's shared RTP block is published on the cell's static address in every mode (design 12.3).
       - "${LIWAN_TELEPHONY_STATIC_ADDRESS}:${LIWAN_TELEPHONY_RTP_START}-${LIWAN_TELEPHONY_RTP_END}:${LIWAN_TELEPHONY_RTP_START}-${LIWAN_TELEPHONY_RTP_END}/udp"
       # @if LIWAN_TELEPHONY_PUBLIC_SIP
-      # The SIP port is published only for a provider that authenticates the company by address, or for mode-b devices
-      # registering from outside (design 12.3): the company's own port on the operator's address.
-      - "${LIWAN_TELEPHONY_STATIC_ADDRESS}:${LIWAN_TELEPHONY_SIP_PORT}:5060/udp"
-      - "${LIWAN_TELEPHONY_STATIC_ADDRESS}:${LIWAN_TELEPHONY_SIP_PORT}:5060/tcp"
+      # Standard SIP (5060 UDP/TCP) serving all tenants of the cell (design D2 #4, 12.3).
+      - "${LIWAN_TELEPHONY_STATIC_ADDRESS}:${LIWAN_TELEPHONY_SIP_PORT:-5060}:${LIWAN_TELEPHONY_SIP_PORT:-5060}/udp"
+      - "${LIWAN_TELEPHONY_STATIC_ADDRESS}:${LIWAN_TELEPHONY_SIP_PORT:-5060}:${LIWAN_TELEPHONY_SIP_PORT:-5060}/tcp"
       # @endif
-    # The private network carries ARI and the browser leg; the uplink carries the trunk to the provider and nothing
-    # else is attached to it.
+      # @if LIWAN_TELEPHONY_SIP_TLS
+      # SIP TLS (5061 TCP) published only when SIP TLS and its certificate directory are enabled.
+      - "${LIWAN_TELEPHONY_STATIC_ADDRESS}:${LIWAN_TELEPHONY_TLS_PORT:-5061}:${LIWAN_TELEPHONY_TLS_PORT:-5061}/tcp"
+      # @endif
     networks: [telephony_internal, telephony_uplink]
     healthcheck:
-      # The container runs as the asterisk user with every capability dropped, so it owns the 0660 control socket the
-      # CLI talks to and this check passes; a root healthcheck cannot open that socket without DAC_OVERRIDE, and `su`
-      # cannot switch user under no-new-privileges, which is why the earlier root check never turned healthy and held
-      # pbx-agent behind `service_healthy`.
-      test: ["CMD", "/usr/sbin/asterisk", "-rx", "core show uptime"]
+      # Probes the internal ESL listener with BusyBox sh/nc (no bash or `nc -z`) without exposing the ESL password.
+      test: ["CMD-SHELL", "nc -w 2 127.0.0.1 8021 </dev/null"]
       interval: 10s
       timeout: 5s
       retries: 3
       start_period: 30s
     depends_on:
       volumes-init: { condition: service_completed_successfully }
-      pbx-db: { condition: service_healthy }
+      cell-db: { condition: service_healthy }
 
   coturn:
-    # coturn 4.19.2, pinned by version and index digest (resolved 2026-11-25 with
-    # `docker buildx imagetools inspect coturn/coturn:4.19.2`); the image runs as `nobody` and binds no privileged port.
+    # coturn 4.19.2, pinned by version and index digest; runs as `nobody` and binds no privileged port.
     image: coturn/coturn:4.19.2@sha256:ccdbc51e6f072130b0fc9eebda21f8d026d0a25581746c52557e887818011a3f
     restart: unless-stopped
     logging: *liwan-logging
-    # One explicit config file: the path cannot move with the image.
     command: ["-c", "/etc/coturn/turnserver.conf"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     read_only: true
-    # The relay keeps no state with TURN REST; the image's spool is the only writable path.
     tmpfs: ["/tmp", "/var/lib/coturn:uid=65534,gid=65534"]
     volumes:
       - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
     expose: ["3478", "3478/udp"]
     # @if LIWAN_TELEPHONY_TURN_PUBLISHED
-    # This package is the company's TURN server: the listener and the relay range are published on the operator's
-    # address, because a browser behind NAT cannot reach TURN otherwise. In the shared SaaS deployment the host's
-    # shared coturn serves the browser leg (D2) and this block stays out of the file, with no port published.
+    # Published only when this cell runs its own TURN server on a dedicated address (non_saas / standalone). Shared SaaS
+    # deployments use the shared coturn instead and omit this block.
     ports:
       - "${LIWAN_TELEPHONY_STATIC_ADDRESS}:${LIWAN_TELEPHONY_TURN_PORT}:3478/udp"
       - "${LIWAN_TELEPHONY_STATIC_ADDRESS}:${LIWAN_TELEPHONY_TURN_PORT}:3478/tcp"
       - "${LIWAN_TELEPHONY_STATIC_ADDRESS}:${LIWAN_TELEPHONY_TURN_MIN_PORT}-${LIWAN_TELEPHONY_TURN_MAX_PORT}:${LIWAN_TELEPHONY_TURN_MIN_PORT}-${LIWAN_TELEPHONY_TURN_MAX_PORT}/udp"
     # @endif
-    # The uplink is the only network: coturn relays to Asterisk's published RTP block on the operator's address and back
-    # to the browser (a container on an internal network alone has no path to either). It has no route to the private
-    # network, so it reaches no pbx-db. ARI is on the uplink network too, but TURN cannot relay to it (UDP only, and
-    # every peer except the static address is denied).
     networks: [telephony_uplink]
     healthcheck:
-      # The image ships bash, and turnserver listens on TCP as well as UDP (turnserver.conf does not disable it).
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3478"]
       interval: 10s
       timeout: 5s
@@ -191,86 +170,84 @@ services:
       start_period: 10s
 
   pbx-agent:
-    # Built by the app part from apps/pbx-agent and run by the release tag, like the stack's own services.
+    # Built from apps/pbx-agent and run by release tag, like the stack's own services.
     image: liwan-pbx-agent:${LIWAN_IMAGE_TAG:?set LIWAN_IMAGE_TAG to the built image tag}
     restart: unless-stopped
     logging: *liwan-logging
-    # The image's own user (pbx, uid/gid 10002 in apps/pbx-agent/Dockerfile); Asterisk adopts the same uid above, so
-    # the recordings volume it writes is the one this container serves and prunes.
     user: "10002:10002"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
-      # The exact variable contract of apps/pbx-agent/src/pbx_agent/settings.py. A value comes from this company's env
-      # file when the package has one; the rest name this package's own PJSIP objects, dialplan contexts and internal
-      # paths, so the agent and the rendered Asterisk configuration cannot disagree.
-      # ARI is reached on the private network only (design 11.2) and is the http base URL the agent turns into ws.
-      PBX_ARI_URL: http://asterisk:8088/ari
-      PBX_ARI_USERNAME: "${LIWAN_TELEPHONY_ARI_USER:?}"
-      PBX_ARI_PASSWORD: "${LIWAN_TELEPHONY_ARI_PASSWORD:?}"
-      # The company database name carried in every event (12.5).
-      PBX_DATABASE: "${LIWAN_TELEPHONY_DATABASE:?}"
-      # Events go to Odoo's signed machine route (design 4.5) with the company's derived events key; the reverse key
-      # signs the signed recording URL and every request Odoo makes to the agent (12.6). Both reach this host only as
-      # derived keys: the root key never leaves the shared side.
-      PBX_EVENTS_KEY: "${LIWAN_TELEPHONY_EVENTS_KEY:?}"
-      PBX_REVERSE_KEY: "${LIWAN_TELEPHONY_REVERSE_KEY:?}"
-      # The keys-file alternative cannot be combined with the two keys above (settings.py), and this package passes the
-      # keys directly; empty rather than omitted keeps the whole contract in one place.
-      PBX_KEYS_FILE: ""
-      PBX_ODOO_EVENTS_URL: "${LIWAN_TELEPHONY_EVENTS_URL:?}"
-      # MixMonitor writes <linkedid>.wav into this directory on the shared recordings volume, mounted at /recordings
-      # below, which is the mount the agent image expects. The retention period is a company setting in Odoo whose cron
-      # deletes through the agent (design 4.4), so this package carries none; only the free-space floor of the health
-      # report (4.6) reads the volume here.
-      PBX_RECORDINGS_DIR: /recordings/monitor
-      PBX_RECORDINGS_MIN_FREE_BYTES: "${LIWAN_TELEPHONY_RECORDINGS_MIN_FREE_BYTES:?}"
-      # The agent's durable queue (4.6) on its own company volume, and the CEL CSV Asterisk writes for reconciliation.
-      PBX_QUEUE_PATH: /var/lib/pbx-agent/queue.sqlite3
-      PBX_CEL_PATH: /var/log/asterisk/cel-custom.csv
-      # The company host the signed recording token is bound to (4.4).
-      PBX_PUBLIC_HOST: "${LIWAN_TELEPHONY_HOST_NAME:?}"
-      # SIP connection details returned for mode-b gateways and line sync.
-      PBX_SIP_HOST: "${LIWAN_TELEPHONY_SIP_DNS_NAME:?}"
-      PBX_SIP_PORT: "${LIWAN_TELEPHONY_SIP_PORT:?}"
+      # Cell identity and FreeSWITCH control plane (ESL + mod_xml_curl on telephony_internal only, design 11.2).
+      PBX_CELL_ID: "${LIWAN_TELEPHONY_CELL_ID:?}"
+      PBX_ESL_HOST: "freeswitch"
+      PBX_ESL_PORT: "8021"
+      PBX_ESL_PASSWORD: "${LIWAN_TELEPHONY_ESL_PASSWORD:?}"
+      PBX_XML_CURL_SECRET: "${LIWAN_TELEPHONY_XML_CURL_SECRET:?}"
+      PBX_CELL_DB_URL: "postgresql://telephony_cell:${LIWAN_TELEPHONY_CELL_DB_PASSWORD}@cell-db:5432/telephony_cell"
+      # Multi-tenant cell: JSON file listing each tenant's domain, database, public_host and derived keys.
+      # Single-company cell / local dev: leave PBX_TENANTS_FILE empty and pass the single-tenant vars below.
+      PBX_TENANTS_FILE: "${LIWAN_TELEPHONY_TENANTS_FILE:-}"
+      PBX_DATABASE: "${LIWAN_TELEPHONY_DATABASE:-}"
+      PBX_EVENTS_KEY: "${LIWAN_TELEPHONY_EVENTS_KEY:-}"
+      PBX_REVERSE_KEY: "${LIWAN_TELEPHONY_REVERSE_KEY:-}"
+      PBX_KEYS_FILE: "${LIWAN_TELEPHONY_KEYS_FILE:-}"
+      PBX_ODOO_EVENTS_URL: "${LIWAN_TELEPHONY_EVENTS_URL:-}"
+      PBX_PUBLIC_HOST: "${LIWAN_TELEPHONY_HOST_NAME:-}"
+      PBX_PUBLIC_WS_URL: "${LIWAN_TELEPHONY_PUBLIC_WS_URL:-}"
+      # SIP connection details returned for mode-b gateways and line sync (design 12.3).
+      PBX_SIP_HOST: "${LIWAN_TELEPHONY_SIP_DNS_NAME:-}"
+      PBX_SIP_PORT: "${LIWAN_TELEPHONY_SIP_PORT:-5060}"
+      PBX_SIP_TLS: "${LIWAN_TELEPHONY_SIP_TLS:-false}"
+      PBX_SIP_TLS_CERT_DIR: "/etc/freeswitch-tls"
+      PBX_TLS_PORT: "${LIWAN_TELEPHONY_TLS_PORT:-5061}"
+      PBX_WS_PORT: "${LIWAN_TELEPHONY_WS_PORT:-5066}"
       PBX_STATIC_ADDRESS: "${LIWAN_TELEPHONY_STATIC_ADDRESS:?}"
-      # The health endpoint of 4.6, on the private network only and never published.
+      # Temporary per-tenant recordings (/recordings/<tenant>/<linkedid>.wav), durable event queue and JSON CDR dir.
+      PBX_RECORDINGS_DIR: "/recordings"
+      PBX_RECORDINGS_MIN_FREE_BYTES: "${LIWAN_TELEPHONY_RECORDINGS_MIN_FREE_BYTES:?}"
+      # Optional single-tenant OCI Object Storage (S3-compatible) recording storage.
+      # Multi-tenant cells declare `recording_storage` per tenant inside tenants.json instead.
+      PBX_RECORDING_S3_ENDPOINT: "${LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT:-}"
+      PBX_RECORDING_S3_REGION: "${LIWAN_TELEPHONY_RECORDING_S3_REGION:-}"
+      PBX_RECORDING_S3_BUCKET: "${LIWAN_TELEPHONY_RECORDING_S3_BUCKET:-}"
+      PBX_RECORDING_S3_ACCESS_KEY: "${LIWAN_TELEPHONY_RECORDING_S3_ACCESS_KEY:-}"
+      PBX_RECORDING_S3_SECRET_KEY: "${LIWAN_TELEPHONY_RECORDING_S3_SECRET_KEY:-}"
+      PBX_RECORDING_S3_PREFIX: "${LIWAN_TELEPHONY_RECORDING_S3_PREFIX:-}"
+      PBX_QUEUE_PATH: "/var/lib/pbx-agent/queue.sqlite3"
+      PBX_CDR_DIR: "/var/log/freeswitch/json_cdr"
+      # Internal HTTP server (/health, /fs/xml-curl, Odoo private routes, signed recording streaming via edge).
       PBX_LISTEN_HOST: "0.0.0.0"
       PBX_LISTEN_PORT: "8601"
       PBX_RECONCILE_SECONDS: "${LIWAN_TELEPHONY_RECONCILE_SECONDS:?}"
-      # The inbound context of the rendered extensions.conf, and the trunk endpoint reported as the line in /health.
-      PBX_INBOUND_CONTEXT: from-trunk
-      PBX_LINE_ENDPOINT: trunk
-      # Browser session registration (design 4.1): WebSocket URL on the company host, optional STUN/TURN URLs, TURN
-      # REST secret for per-session HMAC credentials, credential lifetime/overlap, and the PJSIP objects written to
-      # pbx-db (non-empty validation of the database password is enforced on the pbx-db service above).
-      PBX_DB_URL: "postgresql://telephony_pbx:${LIWAN_TELEPHONY_PBX_DB_PASSWORD}@pbx-db:5432/telephony_pbx"
-      PBX_PUBLIC_WS_URL: "wss://${LIWAN_TELEPHONY_HOST_NAME:?}/ws"
+      # Browser session TURN/STUN parameters (design 4.1).
       PBX_STUN_URL: "${LIWAN_TELEPHONY_STUN_URL:-}"
       PBX_TURN_URL: "${LIWAN_TELEPHONY_TURN_URL:-}"
       PBX_TURN_SECRET: "${LIWAN_TELEPHONY_TURN_SECRET:?}"
       PBX_SESSION_SECONDS: "${LIWAN_TELEPHONY_SESSION_SECONDS:-120}"
       PBX_SESSION_OVERLAP_SECONDS: "${LIWAN_TELEPHONY_SESSION_OVERLAP_SECONDS:-30}"
-      PBX_PJSIP_TRANSPORT: "transport-ws"
-      PBX_PJSIP_CONTEXT: "from-extension"
+      # Outbound destination policy and noisy-neighbor / toll-fraud ceilings enforced via mod_xml_curl (design 11.3).
+      PBX_INTERNATIONAL_CALLS: "${LIWAN_TELEPHONY_INTERNATIONAL_CALLS:-false}"
+      PBX_OUTBOUND_MAX_CALLS: "${LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS:-10}"
+      PBX_OUTBOUND_MAX_CALLS_PER_EXTENSION: "${LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_EXTENSION:-2}"
+      PBX_OUTBOUND_MAX_CALLS_PER_MINUTE: "${LIWAN_TELEPHONY_OUTBOUND_MAX_CALLS_PER_MINUTE:-5}"
+      PBX_OUTBOUND_MAX_SECONDS: "${LIWAN_TELEPHONY_OUTBOUND_MAX_SECONDS:-3600}"
+      PBX_RECORDING_ANNOUNCE_SOUND: "${LIWAN_TELEPHONY_RECORDING_ANNOUNCE_SOUND:?}"
+      PBX_UNAVAILABLE_SOUND: "${LIWAN_TELEPHONY_UNAVAILABLE_SOUND:?}"
     volumes:
-      # Asterisk's recordings volume, at the path the agent image expects (`/recordings`, apps/pbx-agent/README.md).
-      # Read-write: the agent serves a recording from monitor/ and deletes it at the company's retention period.
       - telephony_recordings:/recordings
-      # The durable queue file: the image creates /var/lib/pbx-agent for its user, and the volume keeps it across a
-      # recreate (design 4.6).
       - telephony_agent_state:/var/lib/pbx-agent
-      # The CEL CSV Asterisk appends. The agent reads it by byte offset and starts again at zero when the file's
-      # identity (device, inode, digest of its first bytes) changes, so a rotation or rewrite is safe; mounted
-      # read-write under the same uid so the file is the same object in both containers.
-      - telephony_logs:/var/log/asterisk
+      # Read-only access to FreeSWITCH's mod_json_cdr output directory (/var/log/freeswitch/json_cdr) for reconciliation.
+      - telephony_logs:/var/log/freeswitch:ro
+      # @if LIWAN_TELEPHONY_TENANTS_FILE_MOUNT
+      - "${LIWAN_TELEPHONY_TENANTS_FILE}:${LIWAN_TELEPHONY_TENANTS_FILE}:ro"
+      # @endif
+      # @if LIWAN_TELEPHONY_KEYS_FILE_MOUNT
+      - "${LIWAN_TELEPHONY_KEYS_FILE}:${LIWAN_TELEPHONY_KEYS_FILE}:ro"
+      # @endif
     expose: ["8601"]
-    # The uplink is how events reach Odoo. PBX_ODOO_EVENTS_URL is the address the package host actually reaches: on the
-    # shared deployment the private path between the package host and the app hosts (design 12.3), not the public
-    # tenant edge.
     networks: [telephony_internal, telephony_uplink]
     healthcheck:
-      # The image's own probe (apps/pbx-agent/Dockerfile), on the port above.
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8601/health', timeout=2)"]
       interval: 10s
       timeout: 5s
@@ -278,33 +255,26 @@ services:
       start_period: 30s
     depends_on:
       volumes-init: { condition: service_completed_successfully }
-      pbx-db: { condition: service_healthy }
-      asterisk: { condition: service_healthy }
+      cell-db: { condition: service_healthy }
+      freeswitch: { condition: service_healthy }
 
 networks:
-  # The company's private network: Asterisk's ARI, the browser leg and pbx-db. Nothing from here is ever published; only
-  # the ports above leave the host.
+  # Cell-private network carrying ESL, mod_xml_curl, cell-db and internal WebRTC WS. Never published off the host.
   telephony_internal:
-    name: ${LIWAN_TELEPHONY_COMPANY_ID:?}-telephony-internal
+    name: ${LIWAN_TELEPHONY_CELL_ID:?}-telephony-internal
     internal: true
-  # The provider's leg, the event path to Odoo, and TURN's relayed traffic to Asterisk's RTP block and back to the
-  # browser. Asterisk, pbx-agent and coturn are the members.
+  # Uplink network carrying provider trunks, Odoo events and optional coturn relay traffic.
   telephony_uplink:
-    name: ${LIWAN_TELEPHONY_COMPANY_ID:?}-telephony-uplink
+    name: ${LIWAN_TELEPHONY_CELL_ID:?}-telephony-uplink
 
 volumes:
-  # Named for the company, so a company's recordings are never a directory another company's package can mount.
   telephony_recordings:
-    name: ${LIWAN_TELEPHONY_COMPANY_ID:?}-telephony-recordings
-  # The agent's durable event queue (design 4.6), separate from the call audio.
+    name: ${LIWAN_TELEPHONY_CELL_ID:?}-telephony-recordings
   telephony_agent_state:
-    name: ${LIWAN_TELEPHONY_COMPANY_ID:?}-telephony-agent-state
-  # Asterisk's own state (astdb, the sound files copied from the image), prepared by volumes-init.
-  telephony_asterisk_state:
-    name: ${LIWAN_TELEPHONY_COMPANY_ID:?}-telephony-asterisk-state
-  # The CEL CSV Asterisk writes and the agent tails (design 4.6); named for the company like the other volumes.
+    name: ${LIWAN_TELEPHONY_CELL_ID:?}-telephony-agent-state
+  telephony_freeswitch_state:
+    name: ${LIWAN_TELEPHONY_CELL_ID:?}-telephony-freeswitch-state
   telephony_logs:
-    name: ${LIWAN_TELEPHONY_COMPANY_ID:?}-telephony-logs
-  # PostgreSQL 16 data for PJSIP realtime (ps_aors, ps_auths, ps_endpoints); isolated per company.
-  telephony_pbx_db:
-    name: ${LIWAN_TELEPHONY_COMPANY_ID:?}-telephony-pbx-db
+    name: ${LIWAN_TELEPHONY_CELL_ID:?}-telephony-logs
+  telephony_cell_db:
+    name: ${LIWAN_TELEPHONY_CELL_ID:?}-telephony-cell-db

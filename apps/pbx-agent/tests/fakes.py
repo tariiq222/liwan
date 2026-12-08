@@ -1,42 +1,66 @@
-"""The stand-ins of the agent's tests: ARI, PostgreSQL pbx-db store, and the HTTP call to Odoo."""
+"""The stand-ins of the FreeSWITCH cell agent's tests: ESL command runner, CellStore, HTTP recorder and factories."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, NamedTuple
+import sys
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+_SRC = str(Path(__file__).resolve().parents[1] / "src")
+if _SRC not in sys.path:
+    sys.path.insert(0, _SRC)
+
+from pbx_agent.cell_db import (  # noqa: E402
+    CellStoreError,
+    ExtensionSessionRow,
+    LineRouteRow,
+    LineRow,
+    RecordingConfigRow,
+    _select_ip_did_match,
+    parse_gateway_name,
+)
+from pbx_agent.object_storage import ObjectStorageError  # noqa: E402
+from pbx_agent.settings import Settings  # noqa: E402
+from pbx_agent.tenants import RecordingBucketConfig, TenantConfig, TenantRegistry  # noqa: E402
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
 
-class AriRequest(NamedTuple):
-    """One call the agent made: the method, the path, the query parameters and the JSON body."""
+class FakeEsl:
+    """In-memory ESL ``command(cmd) -> str`` stand-in recording every FreeSWITCH command issued."""
 
-    method: str
-    path: str
-    params: dict | None
-    body: dict | None
+    def __init__(self, answers: dict[str, str | Exception] | None = None) -> None:
+        self.answers: dict[str, str | Exception] = dict(answers or {})
+        self.commands: list[str] = []
 
-
-class FakeAri:
-    """Answers like ARI: the answer scripted for a ``(method, path)``, and 204 for every other request."""
-
-    def __init__(self, answers: dict | None = None) -> None:
-        self.answers = answers or {}
-        self.requests: list[AriRequest] = []
-
-    def __call__(self, method: str, path: str, params: dict | None = None, body: dict | None = None) -> tuple[int, object]:
-        self.requests.append(AriRequest(method, path, params, body))
-        return self.answers.get((method, path), (204, None))
+    def __call__(self, cmd: str) -> str:
+        self.commands.append(cmd)
+        if cmd in self.answers:
+            answer = self.answers[cmd]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        if cmd == "status":
+            return "UP 0 years, 0 days, 1 hour, 0 minutes\nFreeSWITCH (Version 1.10.12) is ready\n"
+        if cmd == "show channels as json":
+            return '{"row_count":0,"rows":[]}'
+        if cmd.startswith("uuid_record "):
+            return "+OK Success\n"
+        if cmd.startswith("sofia profile external "):
+            return "+OK\n"
+        return "+OK\n"
 
 
 class Recorder:
-    """Stands in for the HTTP call: records every attempt and answers what the test told it to."""
+    """Stands in for HTTP POST to Odoo: records every attempt and returns scripted answers."""
 
     def __init__(self, answers: list) -> None:
         self.answers = answers
         self.calls: list[dict] = []
 
-    def __call__(self, url, body, headers, timeout) -> int:
+    def __call__(self, url: str, body: bytes, headers: dict[str, str], timeout: float) -> int:
         self.calls.append({"url": url, "body": body, "headers": headers, "timeout": timeout})
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
@@ -44,130 +68,132 @@ class Recorder:
         return answer
 
 
-class FakePbxStore:
-    """In-memory stand-in for ``PostgresPbxStore`` that models atomic transactions and records calls."""
+class FakeCellStore:
+    """In-memory multi-tenant stand-in for ``PostgresCellStore`` strictly partitioned by ``tenant_id``."""
 
-    def __init__(self, *, fail_on: set[str] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        fail_on: set[str] | None = None,
+        clock: Callable[[], float] = time.time,
+        is_reachable: bool = True,
+    ) -> None:
         self.fail_on: set[str] = set(fail_on or ())
+        self._clock = clock
+        self.is_reachable = is_reachable
         self.calls: list[tuple[str, dict[str, object]]] = []
-        self.auths: dict[str, dict[str, str]] = {}
-        self.aors: dict[str, dict[str, object]] = {}
-        self.endpoints: dict[str, dict[str, object]] = {}
-        self.identifies: dict[str, dict[str, object]] = {}
-        self.registrations: dict[str, dict[str, object]] = {}
-        self.inbound_routes: dict[str, dict[str, object]] = {}
-        self.outbound_config: dict[int, dict[str, object]] = {}
-        # The dialplan's policy is one row with a fixed id: a second write updates it, never adds another.
-        self.recording_config: dict[int, dict[str, object]] = {}
+        self.tenants: dict[str, dict[str, str]] = {}
+        self.extensions: dict[tuple[str, str], bool] = {}
+        self.sessions: dict[tuple[str, str], ExtensionSessionRow] = {}
+        self.lines: dict[tuple[str, int], LineRow] = {}
+        self.inbound_routes: dict[tuple[str, str], tuple[int, str]] = {}
+        self.recording_config: dict[str, RecordingConfigRow] = {}
 
     def _check_failure(self, op: str) -> None:
         if op in self.fail_on:
-            from pbx_agent.pbx_db import PbxStoreError
+            raise CellStoreError("cell database operation failed")
 
-            raise PbxStoreError("pbx database write failed")
+    def reachable(self) -> bool:
+        return self.is_reachable
+
+    def sync_tenants(self, tenants: Sequence[TenantConfig]) -> None:
+        self.calls.append(("sync_tenants", {"tenant_ids": [t.tenant_id for t in tenants]}))
+        self._check_failure("sync_tenants")
+        for t in tenants:
+            self.tenants[t.tenant_id] = {
+                "domain": t.domain,
+                "database": t.database,
+                "static_ip": t.static_address or "",
+            }
 
     def upsert_extension_session(
         self,
+        tenant_id: str,
         *,
         extension: str,
         auth_id: str,
         auth_username: str,
         password: str,
-        auth_ids: Sequence[str],
-        session_seconds: int,
-        transport: str,
-        context: str,
-        from_domain: str,
+        expires_at: float,
         drop_auth_ids: Sequence[str] = (),
     ) -> None:
         payload: dict[str, object] = {
+            "tenant_id": tenant_id,
             "extension": extension,
             "auth_id": auth_id,
             "auth_username": auth_username,
             "password": password,
-            "auth_ids": list(auth_ids),
-            "session_seconds": session_seconds,
-            "transport": transport,
-            "context": context,
-            "from_domain": from_domain,
+            "expires_at": expires_at,
             "drop_auth_ids": list(drop_auth_ids),
         }
         self.calls.append(("upsert_extension_session", payload))
         self._check_failure("upsert_extension_session")
-        self.auths[auth_id] = {"auth_type": "userpass", "username": auth_username, "password": password}
-        self.aors[extension] = {
-            "max_contacts": 1,
-            "remove_existing": "yes",
-            "default_expiration": session_seconds,
-            "maximum_expiration": session_seconds,
-        }
-        self.endpoints[extension] = {
-            "transport": transport,
-            "aors": extension,
-            "auth": ",".join(auth_ids),
-            "context": context,
-            "from_domain": from_domain,
-            "callerid": f"Extension {extension} <{extension}>",
-        }
+        self.extensions[(tenant_id, extension)] = True
+        self.sessions[(tenant_id, auth_id)] = ExtensionSessionRow(
+            tenant_id=tenant_id,
+            extension=extension,
+            auth_id=auth_id,
+            auth_username=auth_username,
+            password=password,
+            expires_at=expires_at,
+        )
         for dropped in drop_auth_ids:
-            self.auths.pop(dropped, None)
+            self.sessions.pop((tenant_id, dropped), None)
 
-    def update_endpoint_auths(
+    def revoke_extension_sessions(
         self,
+        tenant_id: str,
         *,
         extension: str,
-        auth_ids: Sequence[str],
-        drop_auth_ids: Sequence[str],
+        auth_ids: Sequence[str] = (),
     ) -> None:
         payload: dict[str, object] = {
+            "tenant_id": tenant_id,
             "extension": extension,
             "auth_ids": list(auth_ids),
-            "drop_auth_ids": list(drop_auth_ids),
         }
-        self.calls.append(("update_endpoint_auths", payload))
-        self._check_failure("update_endpoint_auths")
-        if extension in self.endpoints:
-            self.endpoints[extension]["auth"] = ",".join(auth_ids)
-        for dropped in drop_auth_ids:
-            self.auths.pop(dropped, None)
+        self.calls.append(("revoke_extension_sessions", payload))
+        self._check_failure("revoke_extension_sessions")
+        if auth_ids:
+            for auth_id in auth_ids:
+                row = self.sessions.get((tenant_id, auth_id))
+                if row is not None and row.extension == extension:
+                    del self.sessions[(tenant_id, auth_id)]
+        else:
+            for key in [k for k, v in self.sessions.items() if k[0] == tenant_id and v.extension == extension]:
+                del self.sessions[key]
 
-    def delete_extension(
+    def set_extension_active(self, tenant_id: str, *, extension: str, active: bool) -> None:
+        self.calls.append(("set_extension_active", {"tenant_id": tenant_id, "extension": extension, "active": active}))
+        self._check_failure("set_extension_active")
+        self.extensions[(tenant_id, extension)] = active
+
+    def is_extension_active(self, tenant_id: str, *, extension: str) -> bool:
+        return bool(self.extensions.get((tenant_id, extension), False))
+
+    def list_active_sessions(
         self,
+        tenant_id: str,
         *,
-        extension: str,
-        auth_ids: Sequence[str],
-    ) -> None:
-        payload: dict[str, object] = {"extension": extension, "auth_ids": list(auth_ids)}
-        self.calls.append(("delete_extension", payload))
-        self._check_failure("delete_extension")
-        self.endpoints.pop(extension, None)
-        self.aors.pop(extension, None)
-        for auth_id in auth_ids:
-            self.auths.pop(auth_id, None)
-        prefix = f"{extension}_"
-        for orphan in [key for key in self.auths if key.startswith(prefix)]:
-            del self.auths[orphan]
-
-    def upsert_recording_config(self, *, policy: str, announce: bool) -> None:
-        payload: dict[str, object] = {"policy": policy, "announce": announce}
-        self.calls.append(("upsert_recording_config", payload))
-        self._check_failure("upsert_recording_config")
-        self.recording_config[1] = payload
-
-    def _remove_line_rows(self, line_id: int) -> None:
-        endpoint = f"line_{line_id}"
-        self.identifies.pop(f"line_{line_id}_id", None)
-        self.registrations.pop(f"line_{line_id}_reg", None)
-        self.endpoints.pop(endpoint, None)
-        self.aors.pop(endpoint, None)
-        self.auths.pop(f"line_{line_id}_auth", None)
-        for did in [key for key, row in self.inbound_routes.items() if row["line_id"] == line_id]:
-            del self.inbound_routes[did]
-        if self.outbound_config.get(1, {}).get("endpoint") == endpoint:
-            self.outbound_config.pop(1, None)
+        extension: str | None = None,
+        auth_username: str | None = None,
+        now: float | None = None,
+    ) -> list[ExtensionSessionRow]:
+        moment = self._clock() if now is None else now
+        rows = [
+            row
+            for (tid, _aid), row in self.sessions.items()
+            if tid == tenant_id
+            and row.expires_at > moment
+            and (extension is None or row.extension == extension)
+            and (auth_username is None or row.auth_username == auth_username)
+        ]
+        rows.sort(key=lambda r: r.expires_at, reverse=True)
+        return rows
 
     def upsert_line(
         self,
+        tenant_id: str,
         *,
         line_id: int,
         kind: str,
@@ -182,10 +208,10 @@ class FakePbxStore:
         max_concurrent: int,
         active: bool,
         is_default_outbound: bool,
-        sip_host: str,
         routes: Sequence[tuple[str, str]],
     ) -> None:
         payload: dict[str, object] = {
+            "tenant_id": tenant_id,
             "line_id": line_id,
             "kind": kind,
             "mode": mode,
@@ -199,114 +225,297 @@ class FakePbxStore:
             "max_concurrent": max_concurrent,
             "active": active,
             "is_default_outbound": is_default_outbound,
-            "sip_host": sip_host,
             "routes": list(routes),
         }
         self.calls.append(("upsert_line", payload))
         self._check_failure("upsert_line")
-        if not active:
-            self._remove_line_rows(line_id)
-            return
+        effective_default = bool(active and is_default_outbound)
+        if effective_default:
+            for (tid, lid), existing_line in list(self.lines.items()):
+                if tid == tenant_id and lid != line_id and existing_line.is_default_outbound:
+                    self.lines[(tid, lid)] = LineRow(
+                        tenant_id=existing_line.tenant_id,
+                        line_id=existing_line.line_id,
+                        kind=existing_line.kind,
+                        mode=existing_line.mode,
+                        auth_method=existing_line.auth_method,
+                        provider_host=existing_line.provider_host,
+                        provider_port=existing_line.provider_port,
+                        auth_username=existing_line.auth_username,
+                        auth_password=existing_line.auth_password,
+                        outbound_format=existing_line.outbound_format,
+                        caller_id=existing_line.caller_id,
+                        max_concurrent=existing_line.max_concurrent,
+                        active=existing_line.active,
+                        is_default_outbound=False,
+                        routes=existing_line.routes,
+                    )
+        existing = self.lines.get((tenant_id, line_id))
+        kept_pw = auth_password if auth_password is not None else (existing.auth_password if existing else None)
+        route_rows = tuple(LineRouteRow(did=did, target_extension=ext) for did, ext in routes) if active else ()
+        self.lines[(tenant_id, line_id)] = LineRow(
+            tenant_id=tenant_id,
+            line_id=line_id,
+            kind=kind,
+            mode=mode,
+            auth_method=auth_method,
+            provider_host=provider_host,
+            provider_port=provider_port,
+            auth_username=auth_username,
+            auth_password=kept_pw,
+            outbound_format=outbound_format,
+            caller_id=caller_id,
+            max_concurrent=max_concurrent,
+            active=active,
+            is_default_outbound=effective_default,
+            routes=route_rows,
+        )
+        for key in [k for k, v in self.inbound_routes.items() if k[0] == tenant_id and v[0] == line_id]:
+            del self.inbound_routes[key]
+        if active:
+            for did, ext in routes:
+                self.inbound_routes[(tenant_id, did)] = (line_id, ext)
 
-        endpoint = f"line_{line_id}"
-        auth_id = f"line_{line_id}_auth"
-        aor_id = f"line_{line_id}"
-        reg_id = f"line_{line_id}_reg"
-        identify_id = f"line_{line_id}_id"
-        if mode == "a" and auth_method == "credentials":
-            if auth_password is not None:
-                self.auths[auth_id] = {"auth_type": "userpass", "username": auth_username or "", "password": auth_password}
-            elif auth_username is not None and auth_id in self.auths:
-                self.auths[auth_id]["username"] = auth_username
-            if provider_host:
-                self.aors[aor_id] = {"contact": f"sip:{provider_host}:{provider_port}", "qualify_frequency": 60}
-            else:
-                self.aors.pop(aor_id, None)
-            self.endpoints[endpoint] = {
-                "transport": "transport-udp",
-                "aors": aor_id,
-                "auth": None,
-                "outbound_auth": auth_id,
-                "context": "from-trunk",
-                "from_user": auth_username,
-                "from_domain": provider_host,
-                "identify_by": "ip",
-            }
-            if provider_host:
-                self.identifies[identify_id] = {"endpoint": endpoint, "match": provider_host}
-            else:
-                self.identifies.pop(identify_id, None)
-            if provider_host and auth_username:
-                self.registrations[reg_id] = {
-                    "outbound_auth": auth_id,
-                    "server_uri": f"sip:{provider_host}:{provider_port}",
-                    "client_uri": f"sip:{auth_username}@{provider_host}:{provider_port}",
-                    "contact_user": caller_id or auth_username,
-                    "endpoint": endpoint,
-                }
-            else:
-                self.registrations.pop(reg_id, None)
-        elif mode == "a" and auth_method == "ip":
-            self.registrations.pop(reg_id, None)
-            self.auths.pop(auth_id, None)
-            if provider_host:
-                self.aors[aor_id] = {"contact": f"sip:{provider_host}:{provider_port}", "qualify_frequency": 60}
-            else:
-                self.aors.pop(aor_id, None)
-            self.endpoints[endpoint] = {
-                "transport": "transport-udp",
-                "aors": aor_id,
-                "auth": None,
-                "outbound_auth": None,
-                "context": "from-trunk",
-                "from_domain": provider_host,
-                "identify_by": "ip",
-            }
-            if provider_host:
-                self.identifies[identify_id] = {"endpoint": endpoint, "match": provider_host}
-            else:
-                self.identifies.pop(identify_id, None)
-        else:
-            self.registrations.pop(reg_id, None)
-            self.identifies.pop(identify_id, None)
-            if auth_password is not None:
-                self.auths[auth_id] = {
-                    "auth_type": "userpass",
-                    "username": auth_username or endpoint,
-                    "password": auth_password,
-                }
-            self.aors[aor_id] = {
-                "max_contacts": 1,
-                "remove_existing": "yes",
-                "default_expiration": 120,
-                "maximum_expiration": 120,
-            }
-            self.endpoints[endpoint] = {
-                "transport": "transport-udp",
-                "aors": aor_id,
-                "auth": auth_id,
-                "outbound_auth": None,
-                "context": "from-trunk",
-                "from_domain": sip_host,
-                "dtmf_mode": "rfc4733",
-                "allow_transfer": "yes",
-            }
+    def close(self) -> None:
+        self.calls.append(("close", {}))
 
-        for did in [key for key, row in self.inbound_routes.items() if row["line_id"] == line_id]:
-            del self.inbound_routes[did]
-        for did, ext in routes:
-            self.inbound_routes[did] = {"line_id": line_id, "target_extension": ext}
-        if is_default_outbound:
-            self.outbound_config[1] = {
-                "endpoint": endpoint,
-                "caller_id": caller_id,
-                "dial_prefix": outbound_format,
-                "max_concurrent": max_concurrent,
-            }
-        elif self.outbound_config.get(1, {}).get("endpoint") == endpoint:
-            self.outbound_config.pop(1, None)
-
-    def delete_line(self, *, line_id: int) -> None:
-        self.calls.append(("delete_line", {"line_id": line_id}))
+    def delete_line(self, tenant_id: str, *, line_id: int) -> None:
+        self.calls.append(("delete_line", {"tenant_id": tenant_id, "line_id": line_id}))
         self._check_failure("delete_line")
-        self._remove_line_rows(line_id)
+        self.lines.pop((tenant_id, line_id), None)
+        for key in [k for k, v in self.inbound_routes.items() if k[0] == tenant_id and v[0] == line_id]:
+            del self.inbound_routes[key]
+
+    def get_line(self, tenant_id: str, *, line_id: int) -> LineRow | None:
+        return self.lines.get((tenant_id, line_id))
+
+    def list_active_gateways(self) -> list[LineRow]:
+        rows = [line for line in self.lines.values() if line.mode == "a" and line.active]
+        rows.sort(key=lambda r: (r.tenant_id, r.line_id))
+        return rows
+
+    def get_default_outbound_line(self, tenant_id: str) -> LineRow | None:
+        matches = [
+            line
+            for (tid, _lid), line in self.lines.items()
+            if tid == tenant_id and line.active and line.is_default_outbound
+        ]
+        matches.sort(key=lambda r: r.line_id)
+        return matches[0] if matches else None
+
+    def find_mode_b_line_by_username(self, tenant_id: str, auth_username: str) -> LineRow | None:
+        matches = [
+            line
+            for (tid, _lid), line in self.lines.items()
+            if tid == tenant_id and line.mode == "b" and line.active and line.auth_username == auth_username
+        ]
+        matches.sort(key=lambda r: r.line_id)
+        return matches[0] if matches else None
+
+    def find_inbound_route(self, tenant_id: str, did: str) -> tuple[int, str] | None:
+        return self.inbound_routes.get((tenant_id, did))
+
+    def find_line_by_gateway_name(self, gw_name: str) -> LineRow | None:
+        parsed = parse_gateway_name(gw_name)
+        if parsed is None:
+            return None
+        return self.get_line(parsed[0], line_id=parsed[1])
+
+    def find_inbound_by_ip_and_did(
+        self,
+        source_ip: str,
+        did: str,
+        *,
+        local_ip: str | Sequence[str] | None = None,
+    ) -> tuple[str, int, str] | None:
+        ip_clean = source_ip.strip().lower()
+        candidates: list[tuple[str, int, str, str | None]] = []
+        for (tid, route_did), (line_id, target_ext) in self.inbound_routes.items():
+            if route_did != did:
+                continue
+            line = self.lines.get((tid, line_id))
+            if (
+                line is not None
+                and line.active
+                and line.mode == "a"
+                and line.auth_method == "ip"
+                and (line.provider_host or "").lower() == ip_clean
+            ):
+                static_ip = self.tenants.get(tid, {}).get("static_ip") or None
+                candidates.append((tid, line_id, target_ext, static_ip))
+        return _select_ip_did_match(candidates, local_ip)
+
+    def upsert_recording_config(self, tenant_id: str, *, policy: str, announce: bool) -> None:
+        payload: dict[str, object] = {"tenant_id": tenant_id, "policy": policy, "announce": announce}
+        self.calls.append(("upsert_recording_config", payload))
+        self._check_failure("upsert_recording_config")
+        self.recording_config[tenant_id] = RecordingConfigRow(tenant_id=tenant_id, policy=policy, announce=announce)
+
+    def get_recording_config(self, tenant_id: str) -> RecordingConfigRow | None:
+        return self.recording_config.get(tenant_id)
+
+
+class FakeObjectStore:
+    """In-memory multi-bucket S3/OCI Object Storage stand-in keyed strictly by ``(endpoint, bucket, call_id)``."""
+
+    def __init__(self, *, fail_on: set[str] | None = None, chunk_size: int = 8) -> None:
+        self.fail_on: set[str] = set(fail_on or ())
+        self._chunk_size = chunk_size
+        self.objects: dict[tuple[str, str, str], bytes] = {}
+        self.calls: list[dict[str, str]] = []
+
+    def _record(self, op: str, cfg: RecordingBucketConfig, call_id: str) -> None:
+        self.calls.append(
+            {
+                "op": op,
+                "endpoint": cfg.endpoint,
+                "region": cfg.region,
+                "bucket": cfg.bucket,
+                "prefix": cfg.prefix,
+                "call_id": call_id,
+                "access_key": cfg.access_key,
+                "secret_key": cfg.secret_key,
+            }
+        )
+
+    def _check_fail(self, op: str, cfg: RecordingBucketConfig) -> None:
+        if op in self.fail_on or f"{op}:{cfg.bucket}" in self.fail_on:
+            raise ObjectStorageError(f"simulated object storage {op} failure")
+
+    def _key(self, cfg: RecordingBucketConfig, call_id: str) -> tuple[str, str, str]:
+        return (cfg.endpoint.lower(), cfg.bucket.lower(), call_id)
+
+    def put_file(self, bucket_cfg: RecordingBucketConfig, call_id: str, local_path: Path) -> None:
+        self._record("put_file", bucket_cfg, call_id)
+        self._check_fail("put_file", bucket_cfg)
+        self.objects[self._key(bucket_cfg, call_id)] = local_path.read_bytes()
+
+    def exists(self, bucket_cfg: RecordingBucketConfig, call_id: str) -> bool:
+        self._record("exists", bucket_cfg, call_id)
+        self._check_fail("exists", bucket_cfg)
+        return self._key(bucket_cfg, call_id) in self.objects
+
+    def open_stream(
+        self,
+        bucket_cfg: RecordingBucketConfig,
+        call_id: str,
+    ) -> tuple[Iterator[bytes], int | None] | None:
+        self._record("open_stream", bucket_cfg, call_id)
+        self._check_fail("open_stream", bucket_cfg)
+        data = self.objects.get(self._key(bucket_cfg, call_id))
+        if data is None:
+            return None
+        size = len(data)
+        chunk_size = self._chunk_size
+
+        def _gen() -> Iterator[bytes]:
+            for idx in range(0, size, chunk_size):
+                yield data[idx : idx + chunk_size]
+
+        return _gen(), size
+
+    def delete(self, bucket_cfg: RecordingBucketConfig, call_id: str) -> bool:
+        self._record("delete", bucket_cfg, call_id)
+        self._check_fail("delete", bucket_cfg)
+        return self.objects.pop(self._key(bucket_cfg, call_id), None) is not None
+
+
+def make_bucket(
+    tenant_id: str = "acme",
+    *,
+    endpoint: str = "https://ns.compat.objectstorage.me-riyadh-1.oraclecloud.com",
+    region: str = "me-riyadh-1",
+    bucket: str | None = None,
+    access_key: str | None = None,
+    secret_key: str | None = None,
+    prefix: str = "telephony/recordings",
+) -> RecordingBucketConfig:
+    return RecordingBucketConfig(
+        endpoint=endpoint,
+        region=region,
+        bucket=bucket or f"liwan-{tenant_id}-recordings",
+        access_key=access_key or f"ak-{tenant_id}-key",
+        secret_key=secret_key or f"sk-{tenant_id}-secret-value",
+        prefix=prefix,
+    )
+
+
+def make_tenant(
+    tenant_id: str = "acme",
+    *,
+    domain: str | None = None,
+    database: str | None = None,
+    public_host: str | None = None,
+    events_key: bytes | None = None,
+    reverse_key: bytes | None = None,
+    sip_host: str | None = None,
+    sip_port: int = 5060,
+    static_address: str | None = None,
+    max_concurrent_calls: int = 20,
+    max_outbound_per_minute: int = 30,
+    max_recording_bytes: int = 5 * 1024 * 1024 * 1024,
+    international_calls: bool = False,
+    recording_storage: RecordingBucketConfig | None = None,
+) -> TenantConfig:
+    host = public_host or f"{tenant_id}.example.test"
+    dom = domain or host
+    db = database or f"liwan_{tenant_id}"
+    return TenantConfig(
+        tenant_id=tenant_id,
+        domain=dom,
+        database=db,
+        public_host=host,
+        public_ws_url=f"wss://{host}/ws",
+        odoo_events_url=f"http://{tenant_id}.odoo.test/api/v1/telephony/events",
+        events_key=events_key or bytes.fromhex("ab" * 32),
+        reverse_key=reverse_key or bytes.fromhex("cd" * 32),
+        sip_host=sip_host or f"sip.{host}",
+        sip_port=sip_port,
+        static_address=static_address,
+        max_concurrent_calls=max_concurrent_calls,
+        max_outbound_per_minute=max_outbound_per_minute,
+        max_recording_bytes=max_recording_bytes,
+        international_calls=international_calls,
+        recording_storage=recording_storage,
+    )
+
+
+def make_settings(
+    tmp: Path,
+    *,
+    tenants: Sequence[TenantConfig] | None = None,
+    cdr_dir: Path | None = None,
+    session_seconds: int = 120,
+    session_overlap_seconds: int = 30,
+    stun_url: str | None = "stun:stun.example.test:3478",
+    turn_url: str | None = "turns:turn.example.test:5349",
+    turn_secret: str | None = "t" * 32,
+    sip_tls: bool = False,
+    sip_tls_cert_dir: str = "/etc/freeswitch-tls",
+) -> Settings:
+    recordings = tmp / "recordings"
+    recordings.mkdir(exist_ok=True)
+    registry = TenantRegistry(list(tenants) if tenants is not None else [make_tenant()])
+    return Settings(
+        cell_id="cell-1",
+        esl_host="127.0.0.1",
+        esl_port=8021,
+        esl_password="esl-secret-password",
+        xml_curl_secret="xml-curl-shared-secret",
+        cell_db_url="postgresql://cell:cellpass@cell-db:5432/telephony_cell",
+        tenants=registry,
+        recordings_dir=recordings,
+        recordings_min_free_bytes=0,
+        queue_path=tmp / "queue.sqlite3",
+        reconcile_seconds=300,
+        cdr_dir=cdr_dir,
+        listen_host="127.0.0.1",
+        listen_port=8601,
+        stun_url=stun_url,
+        turn_url=turn_url,
+        turn_secret=turn_secret,
+        session_seconds=session_seconds,
+        session_overlap_seconds=session_overlap_seconds,
+        sip_tls=sip_tls,
+        sip_tls_cert_dir=sip_tls_cert_dir,
+    )

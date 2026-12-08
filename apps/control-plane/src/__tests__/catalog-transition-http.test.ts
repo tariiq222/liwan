@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { vendorSession } from './helpers/vendor-session.js'
+import { removeAuditEvents } from './helpers/audit-events.js'
 import { createApp } from '../http.js'
 import { migrate } from '../db.js'
 import { url } from './commercial-helpers.js'
@@ -51,7 +52,7 @@ describe.skipIf(!url)('catalog publish is the only transition and re-checks the 
   })
   afterAll(async () => {
     if (created.length) {
-      await pool.query('DELETE FROM audit_events WHERE subject = ANY($1::text[])', [created])
+      await removeAuditEvents(pool, 'subject = ANY($1::text[])', [created])
       await pool.query('DELETE FROM catalog_entries WHERE id = ANY($1::uuid[])', [created])
     }
     await new Promise<void>(resolve => server.close(() => resolve())); await new Promise<void>(resolve => brokenServer.close(() => resolve())); await pool.end()

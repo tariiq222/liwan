@@ -26,7 +26,7 @@ NODE22 = Path(shutil.which('node') or '/nonexistent/node')  # any Node >= 22 on 
 SCRIPTS = ('run-local.sh', 'local-process.sh', 'status-local.sh', 'stop-local.sh',
            'process_lock.py', 'startup_handoff.py', 'begin_generation.py',
            'recover_generation.py', 'resource_guard.py', 'runtime-trap.sh',
-           'runtime-trap-cleanup.sh', 'runtime-tenancy.sh')
+           'runtime-trap-cleanup.sh', 'runtime-tenancy.sh', 'ensure-roles.sh', 'control-roles.sql', 'control-database.sql')
 
 DOCKER_PY = r'''import json, sys, os
 args = sys.argv[1:]
@@ -52,6 +52,8 @@ elif args[:2] == ['volume', 'inspect']:
     print(json.dumps([{'Name': 'liwan-saas-control-local-db', 'Labels': {'com.docker.compose.project': 'liwan-saas-control-local', 'com.docker.compose.volume': 'control_db_data'}}]))
 elif args[:2] == ['network', 'inspect']:
     print(json.dumps([{'Name': 'liwan-saas-control-local-private', 'Labels': {'com.docker.compose.project': 'liwan-saas-control-local', 'com.docker.compose.network': 'control-private'}}]))
+elif args[:1] == ['exec'] and '-f' in args:
+    sys.stdin.read()  # ensure-roles.sh pipes the role SQL into psql
 else:
     sys.exit(0)
 '''
@@ -74,8 +76,10 @@ class PartialRuntimeStop(unittest.TestCase):
         for name in SCRIPTS:
             os.symlink(HERE / name, self.root / 'deploy' / 'control-plane' / name)
         (self.home / 'logs').mkdir()
-        for name in ('control-db-password', 'control-service-key', 'control-database-url', 'inventory-v2.json'):
+        for name in ('control-db-password', 'control-service-key', 'control-database-url', 'control-migration-database-url', 'inventory-v2.json'):
             (self.home / name).write_text('{}' if name.endswith('.json') else 'fake')
+        for name in ('control-db-owner-password', 'control-db-app-password'):  # ensure-roles.sh refuses anything shorter than 16 plain characters
+            (self.home / name).write_text('a' * 32)
         (self.home / 'runtime.env').write_text('')
         (self.home / 'processes.lock').touch()
         tsx = self.root / 'node_modules' / 'tsx' / 'dist' / 'cli.mjs'

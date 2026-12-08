@@ -20,11 +20,13 @@ from odoo.addons.liwan_inbox.controllers.campaign_parsing import (
 )
 from odoo.addons.liwan_inbox.controllers.conversation_files import decode_upload
 from odoo.addons.liwan_inbox.controllers.helpers import (
+    UPLOAD_ENVELOPE_BYTES,
     check_fields,
     find_ids,
     not_found,
     parse_ids,
     parse_text,
+    refuse_larger_body,
     reject,
 )
 from odoo.addons.liwan_inbox.models.access_service import CAMPAIGNS, READ, REPLY
@@ -33,6 +35,7 @@ from odoo.addons.liwan_inbox.serializers.campaigns import dump_contact_marketing
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_ENCODED = 2_800_000
+MAX_IMPORT_BODY_BYTES = MAX_ENCODED + UPLOAD_ENVELOPE_BYTES
 MAX_ROWS = 10_000
 MAX_ROW_ERRORS = 50
 NAME_LENGTH = 255
@@ -66,6 +69,10 @@ def normalize_phone(raw, country_code):
     else:
         digits = text
     return (digits, None) if PHONE_DIGITS.match(digits) else (None, 'the phone number must have 8 to 15 digits')
+
+
+def import_body_limit(_controller):
+    return refuse_larger_body(MAX_IMPORT_BODY_BYTES, 'the file is too large')
 
 
 def parse_import(payload):
@@ -199,7 +206,10 @@ class ContactMarketingController(http.Controller):
             contact.write({'tag_ids': [(6, 0, tag_ids)]})
         return dump_contact_marketing(contact)
 
-    @http.route('/api/v1/inbox/contacts/import', type='json2', auth='user', methods=['POST'], readonly=False)
+    @http.route(
+        '/api/v1/inbox/contacts/import', type='json2', auth='user', methods=['POST'], readonly=False,
+        max_content_length=import_body_limit,
+    )
     @api_handler
     @requires_feature('inbox.enabled', CAMPAIGNS_FEATURE, operation='write')
     @requires_capability(CAMPAIGNS)

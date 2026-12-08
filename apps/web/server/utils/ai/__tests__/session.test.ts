@@ -12,7 +12,7 @@ const bareEvent = { node: { req: { headers: {} } }, headers: new Headers() }
 
 beforeEach(() => {
   tenantRequest.mockReset(); odooJson.mockReset()
-  config = { odooDb: '' }
+  config = { odooDb: '', aiTokenKey: 'k'.repeat(32) }
   vi.stubGlobal('useRuntimeConfig', () => config)
   vi.stubGlobal('createError', (e: any) => Object.assign(new Error(e.data?.code ?? 'err'), e))
   odooJson.mockImplementation(async (_e: unknown, _m: string, path: string) => path === '/api/v1/me' ? { status: 200, body: { id: 42, company: { id: 7 } } } : { status: 200, body: TOOLS })
@@ -28,12 +28,12 @@ describe('runSession tenant identity', () => {
   it('uses the tenant resolved by the shared edge before odooDb', async () => {
     process.env.LIWAN_TENANCY_MODE = 'shared'
     tenantRequest.mockReturnValue({ tenantId: 'acme', database: 'acme_db', registryRevision: 3, host: 'acme.liwan.test' })
-    config = { odooDb: 'ignored' }
+    config = { ...config, odooDb: 'ignored' }
     expect(await owner()).toEqual({ tenant: 'acme', user: '42' })
   })
   it('uses odooDb in the dedicated lane', async () => {
     tenantRequest.mockReturnValue(null)
-    config = { odooDb: 'odoo19' }
+    config = { ...config, odooDb: 'odoo19' }
     expect(await owner()).toEqual({ tenant: 'odoo19', user: '42' })
   })
   it('falls back to the company id only in dedicated mode', async () => {
