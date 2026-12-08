@@ -2,7 +2,7 @@
 
 The control plane's own PostgreSQL database holds every customer, subscription, order, invoice, payment attempt, invoice adjustment (credit and debit notes), audit event, the commercial outbox, the tenant registry bindings and the vendor accounts. Tenant backups (`python3 -B -m deploy.backup`, described in `deploy/OPERATIONS.md`) cover only each tenant's Odoo database and filestore. This runbook covers the other database.
 
-Status: implemented and proven locally against scratch PostgreSQL 16 with a filesystem store. No real bucket has been written, no schedule is installed, and no production restore has been timed. Those are listed at the end. That status is the record of the day it was written. On 2026-12-06 the restore path was re-checked and found to carry an open defect ("Restore to a new instance"); whether a schedule or a bucket exists on a live host was not inspected.
+Status: a scratch PostgreSQL 16 drill used the filesystem store and a database migrated to version 87. It verified database ownership and checked the runtime and health grants. Granting PUBLIC execute on the health function made `verify` fail. This is not evidence of a scheduled backup, a bucket restore, or a production recovery time.
 
 ## What is backed up
 
@@ -52,38 +52,56 @@ What each tenant holds meanwhile: the last status and entitlement the control pl
 
 ## Restore to a new instance
 
-Status (2026-12-06): this path carries an open defect in `deploy/control-plane/restore_control_plane.py`, and the code is not changed. What the script does: it creates the target database in the `--pg-user` session without `OWNER`, so that role owns the database, and then restores every object under `SET ROLE <owner-role>` (`pg_restore --no-owner --no-acl --exit-on-error --role`). Between the two commands there is no grant and no ownership step, and a target that already exists is refused, so the owner cannot be corrected before or during the run. On PostgreSQL 15 or newer the `public` schema of a new database belongs to `pg_database_owner`, which stands for the database owner and nobody else. The consequences:
+Prerequisites: a PostgreSQL 16 server and matching `psql` and `pg_restore`, the repository checkout, the bucket variables and the keyring from the operator's secret store, and a private location for the new scratch directory. Do not start the API, the worker or the shared worker yet.
 
-- Fails: a separate administrator as `--pg-user` with a plain application role as `--owner-role`. The first object `pg_restore` creates in `public` is refused with `permission denied for schema public`. The script exits 2 and leaves the new empty database behind, owned by the administrator. Its message shows only the last line of the error text of `pg_restore` (the tail of the failing statement), not the PostgreSQL error.
-- Completes: `--pg-user` is the owner role itself and that role can create the database. That is what the shipped definitions produce: `compose.production.yml` and the local `compose.yml` start PostgreSQL with `POSTGRES_USER: liwan_control` and `POSTGRES_DB: liwan_control`, so there `liwan_control` is the cluster's bootstrap superuser (the "control database superuser" of step A6.3 in `environment-bringup.md`). With `--owner-role liwan_control --pg-user liwan_control` the restoring role is the database owner. That configuration was run once, on the scratch server described below, with the owner role as a plain role holding `CREATEDB`: exit 0, verified and stamped. On a compose host that role is the bootstrap superuser; a superuser holds everything the plain role holds, so the permission refusal is not expected there either, once the target name is free; it was not run on such a host. The target name must be free. On a host first started from that compose file it is not: `POSTGRES_DB` makes the image create `liwan_control`, empty, at first start, and the script refuses an existing target (exit 2, `database "<name>" already exists`). Freeing that name, or restoring under another name and pointing the control plane at it, is an operator decision that this runbook does not prescribe: neither was run.
-- Must not: drop `--owner-role` to get past the first failure. The restore then exits 0 and is recorded as verified, but every object belongs to the administrator and the control plane's own role can read none of them (`permission denied for table customers`).
-- Not carried over: `--no-acl` restores no grant and no revoke. The restriction migration 77 puts on `service_health_states` (`REVOKE ALL ... FROM PUBLIC`) and the grant step A6.3 gives `liwan_control_health` are absent from the restored copy: the function is executable by every login that may connect, and the health role holds no grant of its own. A verified copy is therefore not access-equivalent to the source, and no step of this command repairs that.
+Use the bootstrap administrator as `--pg-user` (`liwan_control` on the shipped Compose definitions). Before restoring, use `ensure-roles.sh` without `--database` to provision `liwan_control_owner`, `liwan_control_app`, and `liwan_control_health` in the target cluster. Set the two password-file variables to private files from the operator's secret store. Roles named by the archived object ACLs must already exist in the target cluster.
 
-Source of these four points: the script, read on 2026-12-06, and four runs of it that day against a throwaway PostgreSQL 16.14 server (a Homebrew build reached over a socket, a tiny stand-in database carrying the tables the script verifies, real `pg_dump`, `pg_restore` and `openssl`): a separate superuser as the administrator with the plain owner role; an existing target name; the owner role itself as `--pg-user`, after it was given `CREATEDB`; and the separate superuser without `--owner-role`. The PostgreSQL error itself was read with `psql` for the same statement on that server, because the script's line does not show it. Not executed: the pinned `postgres:16` image (so not the empty database its first start creates either), the owner role as a superuser, a real control-plane backup, a bucket, the host-link port, any production host.
-
-Prerequisites: a new PostgreSQL 16 server (the same major version as the `pg_dump` that captured), the role that will own the objects (`liwan_control` on the shipped definitions), reached as that same role, `psql` and `pg_restore` of that version, the repository checkout, the bucket variables and the keyring from the operator's secret store, and a private empty scratch directory. Do not start the API, the worker or the shared worker yet.
+Run from the repository root. Set `PGHOST` to the new server and `EXPECTED_MIGRATION` to the highest migration of the control plane build you will run (the largest number in `apps/control-plane/src/migrations/`). Choose a target database name that does not exist; Compose creates `liwan_control` on first start, and a restore never replaces it.
 
 ```sh
+export LIWAN_CONTROL_OWNER_PASSWORD_FILE=/path/to/owner-password-file
+export LIWAN_CONTROL_APP_PASSWORD_FILE=/path/to/app-password-file
 export LIWAN_BACKUP_KEYRING_DIR=/path/to/keyring LIWAN_BACKUP_KEY_ID=k1   # plus the LIWAN_BACKUP_S3_* variables
 export PGPASSFILE=/path/to/pgpass
+: "${PGHOST:?Set PGHOST to the new server}"
+: "${EXPECTED_MIGRATION:?Set EXPECTED_MIGRATION to the build's highest migration}"
+deploy/control-plane/ensure-roles.sh -- psql -h "$PGHOST" -U liwan_control
 PYTHONPATH=. python3 -B deploy/control-plane/restore_control_plane.py restore \
-  --scratch-root /var/tmp/control-plane-restore-<date> --target-db liwan_control \
-  --owner-role liwan_control --pg-host <new-server> --pg-user liwan_control --expect-migration <N>
+  --scratch-root /var/tmp/control-plane-restore-example --target-db liwan_control_recovered \
+  --owner-role liwan_control_owner --pg-host "$PGHOST" --pg-user liwan_control \
+  --expect-migration "$EXPECTED_MIGRATION"
 ```
 
-`--pg-user` is the owner role. With any other administrator this command is the failing case above, not the working one.
+The restore requires the bootstrap superuser and refuses missing or unsafe control roles before creating a database. It creates the target from `template0` with `OWNER liwan_control_owner` and with connections disabled. It removes PUBLIC database access and the owner's `CONNECT` before allowing superuser connections. It restores objects as `liwan_control_owner` and replays archived object ACLs in the same transaction as the data, without re-running the runtime grants migration.
 
-`<N>` is the highest `schema_migrations` version the control plane build you will run records, which is the largest number among the `schema_` files of `apps/control-plane/src/migrations/` (84 on 2026-12-06); omit it for a backup taken before that build and run the build's migration afterwards (`npm -w apps/control-plane run migrate`, forward only), then verify again with `restore_control_plane.py verify --target-db liwan_control --expect-migration <N>`.
+The target remains isolated until every check passes. The restore then grants `CONNECT` to the owner, and to the app and health roles only from migration 87. The record names the roles opened in `control_role_connect_grantees`. `pg_restore` skips database-level ACLs when it does not create the database. If the source uses a dedicated backup role with `pg_read_all_data`, re-grant that role `CONNECT` after isolation checks and before resuming backup captures. Never grant PUBLIC `CONNECT` or `TEMP`.
 
-The script refuses a missing or tampered artifact (the manifest tag is checked before the ciphertext is fetched, both digests before it is trusted), refuses an artifact that carries an `objects/` tree (this source is database-only), refuses a target database that already exists, refuses `odoo19`, `production`, `postgres` and `template*` names, restores with `--no-owner --no-acl`, and writes `control-plane-restore.json`. It exits 0 verified, 3 not verified, 2 refused. The verification reads back:
+If the backup predates the build, omit `--expect-migration` for the restore. Run `npm -w apps/control-plane run migrate` with the owner's `CONTROL_MIGRATION_DATABASE_URL` pointing to the restored database. If the restored schema was older than migration 87, revoke the owner's database `CONNECT` after migrating, then use the isolated verification and reopening steps below. Otherwise verify with the same connection and target options and the required `--expect-migration`. Point the runtime `CONTROL_DATABASE_URL` at the restored database as `liwan_control_app`, not as the owner or bootstrap administrator.
+
+The script refuses missing or tampered artifacts, artifacts with tenant objects, existing targets, and protected database names such as `odoo19`, `production`, `postgres` and `template1`. It writes `control-plane-restore.json` with UTC `started_at` and `finished_at`. It exits 0 verified, 3 not verified, 2 refused. The verification reads back:
 
 - row counts of `tenants`, `customers`, `subscriptions`, `orders`, `invoices`, `invoice_lines`, `invoice_adjustments`, `payment_attempts`, `payment_events`, `commercial_outbox`, `audit_events`, `shared_registry_bindings`, `vendor_accounts`;
 - the `invoice_number_seq` position, which must be ahead of the highest issued invoice number (`NSQ-<year>-<serial>`), together with the latest invoice number;
-- the highest `schema_migrations` version.
+- the highest `schema_migrations` version;
+- the `service_health_states_acl` check: `service_health_states(timestamptz)` must exist from migration 77 and must not allow PUBLIC `EXECUTE`;
+- valid control roles and canonical ownership: `liwan_control_owner` owns the database, the `public` schema, and its tables, views, materialized views, foreign tables, sequences and routines; the app and health roles own no objects;
+- the `canonical_grants` check: database access matches the restore phase. Excess public-object grants fail at every migration, and the owner retains PostgreSQL's default owner privileges on each public object. Before migration 87, PostgreSQL's legacy PUBLIC function defaults and the documented health-role function grant are allowed, except PUBLIC `EXECUTE` on the health function itself. From migration 87, app and health grants, including direct schema `USAGE`, and the owner's default ACLs must match the migrated policy. PUBLIC may have schema `USAGE` but not `CREATE`. The record lists missing and unexpected grants in `observed.privilege_parity`.
+
+On verification failure, `restore` exits 3 and records `restore_verified: false` and `control_role_connect_granted: false`. It leaves the recovered database in place without owner, app, health or PUBLIC `CONNECT`. As the bootstrap superuser, resolve ownership issues and normalize privileges using [database setup](../../deploy/control-plane/control-database.sql) and [migration 87](../../apps/control-plane/src/migrations/schema_087.sql) as the policy references. Do not run database setup unchanged against the isolated copy: it grants runtime `CONNECT`.
+
+Before opening access to a repaired target, run the read-only verification in isolated mode:
+
+```sh
+PYTHONPATH=. python3 -B deploy/control-plane/restore_control_plane.py verify \
+  --target-db liwan_control_recovered --isolated --pg-host "$PGHOST" --pg-user liwan_control \
+  --expect-migration "$EXPECTED_MIGRATION"
+```
+
+Isolated verification rejects database grants to outside roles, including a dedicated backup login. After it exits 0, grant database `CONNECT` to `liwan_control_owner` and, at migration 87 or later, to `liwan_control_app` and `liwan_control_health`. Run `verify` again without `--isolated` before using the recovered copy. Neither invocation changes privileges.
 
 After `pg_restore` and before it reads anything back, `restore` stamps `control_plane_state.restored_at` with the restore time in the new database and records `restored_at_stamped` in `control-plane-restore.json`. The deletion runner starts no customer's workspace deletion until `restored_at` plus 72 hours has passed: from the preflight on, a request that is `due` stays `due` (working and withdrawable) with its hold renewed to that moment and a new notice that says why, and a request that was `deleting` but not committed when the backup was taken is withdrawn by the system, its workspace reinstated, and replaced by a fresh `due` request with the same hold. The reason: a control plane restored from an older backup may have lost a customer's withdrawal of a deletion request, and replaying the old request would destroy a workspace the customer chose to keep. Within those 72 hours the customer or the vendor can withdraw again; the final hold is meant to give that time. A backup taken before the table existed (before migration 66) holds no deletion request to replay, so it stays unstamped and the record says `restored_at_stamped: false`; run the build's migration afterwards as above. `verify` (a read of an already restored database) never writes the stamp, so a database restored by hand with `pg_restore` instead of this script needs exactly `UPDATE control_plane_state SET restored_at = now() WHERE singleton = true;` run against the restored database before the control plane or its shared worker starts. A manual `pg_restore` never writes the stamp, so without that statement a withdrawal lost in the restore would not be protected.
 
-A passing verification says the restored copy is complete and readable. It does not say the copy is current: see the next section.
+A passing verification confirms these checks, not that the copy is current. Reconcile changes since capture before serving it.
 
 ## Reconcile after a restore up to one hour old
 
@@ -104,23 +122,22 @@ Write down the capture start time and the time the old control plane stopped; th
 
 ## Test the restore
 
-Run the same command against a scratch database on the production host class, at least monthly and after any change to the pipeline or the schema, and keep the JSON record:
+Run a restore into a scratch database on the production host class at least monthly and after changes to the pipeline or schema. Use the roles, connection settings, and backup configuration above. Choose a new scratch directory and keep the JSON record:
 
 ```sh
 PYTHONPATH=. python3 -B deploy/control-plane/restore_control_plane.py restore \
-  --scratch-root /var/tmp/control-plane-drill-<date> --target-db liwan_control_scratch_drill \
-  --compare-with liwan_control --pg-host <host> --pg-user <role>
+  --scratch-root /var/tmp/control-plane-drill-example --target-db liwan_control_scratch_drill \
+  --compare-with liwan_control --pg-host "$PGHOST" --pg-user liwan_control \
+  --owner-role liwan_control_owner --expect-migration "$EXPECTED_MIGRATION"
+python3 -B -m deploy.backup status --record /var/tmp/control-plane-drill-example/control-plane-restore.json
 ```
 
-`<role>` is the owner role (`liwan_control`), for the reason under "Restore to a new instance": with another administrator the restored objects belong to it.
+`--compare-with` also requires the counts, the sequence and the migration version to equal the source database. Writes since capture can cause differences, so a drill against a live source can report a mismatch. Drop only the scratch database afterwards. The record holds `finished_at`, `backup_age_seconds_at_start`, `elapsed_seconds`, `rpo_ok` and `rto_ok`. `status` reports verified only if the restore passed, the one-hour RPO and four-hour RTO hold, and the record is fresh.
 
-`--compare-with` also requires the counts, the sequence and the migration version to equal the live database. They differ by whatever was written since the capture, so a drill on a live system reads the difference, not a pass. Drop the scratch database afterwards. The record holds `backup_age_seconds_at_start`, `elapsed_seconds`, `rpo_ok` and `rto_ok` against the 1 hour and 4 hour budgets, from the same functions the tenant drill uses.
-
-Offline checks: `PYTHONPATH=deploy python3 -B -m unittest deploy/test_backup.py` and `python3 -B -m unittest deploy/control-plane/test_restore_control_plane.py` (both run in the CI `static` stage).
+Offline checks: `PYTHONPATH=deploy python3 -B -m unittest deploy/test_backup.py` and `PYTHONPATH=deploy python3 -B -m unittest deploy/control-plane/test_restore_control_plane.py` (both run in the CI `static` stage).
 
 ## Not covered and still open
 
-- The restore to a new instance depends on the administrator being the owner role and restores no ACL; the script has no step for either ("Restore to a new instance", status of 2026-12-06).
 - No schedule is installed and no real bucket has been written; the first production capture, its multipart upload and a restore from the bucket are untested.
 - The restore was timed only on a tiny scratch database. The 4 hour RTO is unmeasured for the production database.
 - The `check` watchdog on the same host as the captures fails with them; it should run elsewhere.
