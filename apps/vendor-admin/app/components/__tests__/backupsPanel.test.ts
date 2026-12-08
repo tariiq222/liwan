@@ -105,13 +105,13 @@ describe('BackupsPanel: starting a backup', () => {
     expect(buttonOf(captured)).toMatchObject({ disabled: true }); expect(html).toContain('vendor.backups.needsPermission')
     state.startBackup(); expect(state.startBusy.value).toBe(false)
   })
-  it('sends nothing before the operator confirms the outage', async () => {
+  it('sends nothing before the operator confirms the backup', async () => {
     const { render, state, request } = panel({ data: listing() })
     state.startReason.value = 'Before the upgrade'
     state.confirmStart.value = true
     const { captured, html } = await render()
     const confirm = captured.find(entry => entry.name === 'SharedInlineConfirm')!.attrs
-    expect(confirm).toMatchObject({ color: 'warning', title: 'vendor.backups.confirmStart', description: 'vendor.backups.outage', 'confirm-label': 'vendor.backups.start' })
+    expect(confirm).toMatchObject({ color: 'warning', title: 'vendor.backups.confirmStart', description: 'vendor.backups.runningNote', 'confirm-label': 'vendor.backups.start' })
     expect(html).not.toContain('<button'); expect(request).not.toHaveBeenCalled()
     state.startReason.value = 'Before the upgrade, edited'
     await Vue.nextTick(); expect(state.confirmStart.value).toBe(false)

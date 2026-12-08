@@ -10,7 +10,7 @@ release module installed, no module stuck mid-transition, every referenced attac
 present.
 
 The result is written to ``restore-verification.json`` beside the artifact. The manifest
-itself is never edited: the capture-time consistency claim stays ``UNVERIFIED``, and this
+itself is never edited: the capture-time consistency claim stays ``SNAPSHOT``, and this
 file records that the copy was actually restored and what was checked.
 """
 from __future__ import annotations
@@ -34,7 +34,7 @@ from deploy.backup.artifact import (
 )
 from deploy.backup.dump import validate_db_name, validate_existing_file
 from deploy.backup.errors import BackupError, require
-from deploy.backup.manifest import CONSISTENCY_UNVERIFIED, is_real_sha256, is_valid_contents_totals
+from deploy.backup.manifest import CONSISTENCY_SNAPSHOT, is_real_sha256, is_valid_contents_totals
 from deploy.release.tenant_postgres import tenant_create_database_sql, tenant_isolation_sql
 
 if TYPE_CHECKING:
@@ -120,8 +120,8 @@ def load_manifest_integrity(manifest_path: Path) -> dict[str, object]:
 
     A manifest without the digests and the file count is not one this package wrote: there is
     nothing to verify the copy against, so it is refused before any database is touched. A
-    manifest that claims a stronger consistency than a running copy can have is refused for
-    the same reason: the claim is the one thing this package never makes.
+    manifest that states any other consistency than the one a capture writes is refused for
+    the same reason: it is not a claim this package makes.
     """
     try:
         payload = json.loads(manifest_path.read_text(encoding='utf-8'))
@@ -133,11 +133,11 @@ def load_manifest_integrity(manifest_path: Path) -> dict[str, object]:
         isinstance(payload.get('db_name'), str) and bool(payload['db_name']),
         f'{MANIFEST_NAME} does not name the database it copied',
     )
-    consistency = payload.get('consistency', CONSISTENCY_UNVERIFIED)
+    consistency = payload.get('consistency')
     require(
-        consistency == CONSISTENCY_UNVERIFIED,
-        f'{MANIFEST_NAME} claims consistency {consistency!r}: this package cannot '
-        f'certify more than {CONSISTENCY_UNVERIFIED}',
+        consistency == CONSISTENCY_SNAPSHOT,
+        f'{MANIFEST_NAME} claims consistency {consistency!r}: this package writes '
+        f'{CONSISTENCY_SNAPSHOT} and nothing else',
     )
     pinned = all(is_real_sha256(payload.get(name)) for name in ('database_sha256', 'contents_sha256'))
     sized = is_valid_contents_totals(
@@ -287,7 +287,8 @@ def restore_verified(
     stuck = int(query(SQL_STUCK).strip() or 0)
     referenced = [line for line in query(SQL_ATTACHMENTS).splitlines() if line]
     if verified_bucket_keys is not None:
-        missing = [name for name in referenced if name not in verified_bucket_keys]
+        # A bucket attachment is `<storage code>://<key>`; the index names bare keys, so map as capture does.
+        missing = [name for name in referenced if target_bucket.reference_key(name) not in verified_bucket_keys]
     else:
         assert destination is not None
         missing = [name for name in referenced if not (destination / name).is_file()]

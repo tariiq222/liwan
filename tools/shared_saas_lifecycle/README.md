@@ -7,7 +7,7 @@ and `apps/control-plane/src/shared/admin-password-runner.ts`.
 | Module | Purpose |
 |---|---|
 | `odoo_effect.py` | Provision one scratch Odoo database from a catalog solution and read it back. The database is a copy of the release's sealed tenant template (`deploy/release/tenant_template.py`, described in `deploy/release/README.md`), built first when it is missing; the copy gets its own `database.secret` and `database.uuid` before the policy is applied. |
-| `odoo_backup.py` | Back up and restore one tenant database and filestore. |
+| `odoo_backup.py` | Back up and restore one tenant database and filestore. A backup is the one `deploy.backup.capture()` run while the shared Odoo keeps serving: one `candidate` artifact in the backup's own store at `<stateDir>/backups/<backupId>/store/`, beside `reservation.json`. The effect only supplies the compose transports (dump and table listings through `db`, the referenced files through `odoo`). `reconcile` removes the plaintext directory a killed attempt left. |
 | `subscription_effect.py` | Observe and reconfigure a tenant against its subscription (no module install). |
 | `admin_password_effect.py` | Set the tenant administrator password for one accepted invitation. |
 | `tenant_status_effect.py` | Set the tenant profile status (`active` or `suspended`) so a suspended subscription stops the tenant's users. |

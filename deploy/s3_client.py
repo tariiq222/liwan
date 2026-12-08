@@ -51,7 +51,6 @@ IF_NONE_MATCH_ANY = '*'
 LIST_TYPE = '2'
 LIST_CONTENTS = 'Contents'
 LIST_KEY = 'Key'
-LIST_SIZE = 'Size'
 LIST_IS_TRUNCATED = 'IsTruncated'
 LIST_NEXT_CONTINUATION_TOKEN = 'NextContinuationToken'
 TRUE_LITERAL = 'true'
@@ -66,13 +65,22 @@ METADATA_LIMIT_BYTES = 2 * 1024 * 1024
 MULTIPART_PART_BYTES = 32 * 1024 * 1024
 MULTIPART_MAX_PARTS = 10_000
 
-ENVIRONMENT_FIELDS = (
+BUCKET_ENVIRONMENT_FIELDS = (
     ('LIWAN_BACKUP_S3_ENDPOINT', 'endpoint'),
     ('LIWAN_BACKUP_S3_REGION', 'region'),
     ('LIWAN_BACKUP_S3_BUCKET', 'bucket'),
+)
+# Two key sets name the same bucket: the capture key puts, gets and lists; the prune key is
+# the only one that may delete, and it is loaded by `prune` and `purge_tenant` alone.
+CAPTURE_KEY_FIELDS = (
     ('LIWAN_BACKUP_S3_ACCESS_KEY', 'access_key'),
     ('LIWAN_BACKUP_S3_SECRET_KEY', 'secret_key'),
 )
+PRUNE_KEY_FIELDS = (
+    ('LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY', 'access_key'),
+    ('LIWAN_BACKUP_S3_PRUNE_SECRET_KEY', 'secret_key'),
+)
+ENVIRONMENT_FIELDS = BUCKET_ENVIRONMENT_FIELDS + CAPTURE_KEY_FIELDS
 CREDENTIAL_FIELDS = tuple(field for _variable, field in ENVIRONMENT_FIELDS)
 
 
@@ -110,10 +118,15 @@ class Credentials:
                 raise StorageError(message)
 
     @classmethod
-    def from_environment(cls, environ: Mapping[str, str]) -> Credentials:
-        """Read every required variable; a missing one names only the variable."""
+    def from_environment(cls, environ: Mapping[str, str], *, prune: bool = False) -> Credentials:
+        """Read every required variable; a missing one names only the variable.
+
+        The bucket is shared; the key pair is the capture key, or with ``prune`` the prune
+        key alone. There is no fallback from one pair to the other.
+        """
         values: dict[str, str] = {}
-        for variable, field in ENVIRONMENT_FIELDS:
+        key_fields = PRUNE_KEY_FIELDS if prune else CAPTURE_KEY_FIELDS
+        for variable, field in BUCKET_ENVIRONMENT_FIELDS + key_fields:
             raw = environ.get(variable, '')
             if not raw.strip():
                 message = f'{variable} is required'
@@ -393,14 +406,23 @@ class S3Store:
 
     `delete` differs from `FilesystemStore`: S3 deletes idempotently, so an absent key
     answers 204 and is reported as success. Every other error is a `StorageError`.
+    A store holds either the capture key or the prune key: only one built with
+    ``allow_delete`` (the prune key) may delete, so the capture key never reaches a delete.
     """
 
-    def __init__(self, credentials: Credentials, transport: Callable | None = None) -> None:
+    def __init__(
+        self,
+        credentials: Credentials,
+        transport: Callable | None = None,
+        *,
+        allow_delete: bool = False,
+    ) -> None:
         scheme = urlsplit(credentials.endpoint).scheme.lower()
         if scheme not in ALLOWED_SCHEMES:
             message = f'endpoint must use one of {", ".join(ALLOWED_SCHEMES)}'
             raise StorageError(message)
         self._credentials = credentials
+        self._allow_delete = allow_delete
         self._client = S3Client(credentials)
         self._transport = transport or urlopen_transport
 
@@ -510,24 +532,10 @@ class S3Store:
             if not token:
                 return sorted(keys)
 
-    def list_objects(self, prefix: str) -> list[tuple[str, int]]:
-        """List objects under ``prefix`` as key-sorted ``(key, size)`` pairs."""
-        objects: list[tuple[str, int]] = []
-        token = ''
-        while True:
-            params = {'list-type': LIST_TYPE, 'prefix': prefix}
-            if token:
-                params['continuation-token'] = token
-            status, _headers, body = self._send(
-                'GET', (), query=canonical_query_string(params),
-            )
-            self._require_success(status, prefix, 'list')
-            page, token = _parse_listing_objects(body, prefix)
-            objects.extend(page)
-            if not token:
-                return sorted(objects, key=lambda item: item[0])
-
     def delete(self, key: str) -> None:
+        if not self._allow_delete:
+            message = 'this store was built from the capture key and cannot delete'
+            raise StorageError(message)
         # S3 answers 204 for an absent key, so absence is checked first: retention
         # pruning must behave identically against a bucket and against a filesystem.
         self.head(key)
@@ -625,33 +633,3 @@ def _parse_listing(body: bytes, prefix: str) -> tuple[list[str], str]:
         message = f'list response for {prefix} claims more pages without a continuation token'
         raise StorageError(message)
     return keys, token
-
-
-def _parse_listing_objects(body: bytes, prefix: str) -> tuple[list[tuple[str, int]], str]:
-    """Read one ListBucketResult page: its ``(key, size)`` entries and continuation token."""
-    root = _require_xml(body, 'ListBucketResult')
-    namespace = _namespace_of(root.tag)
-    entries = root.findall(namespace + LIST_CONTENTS)
-    objects: list[tuple[str, int]] = []
-    for entry in entries:
-        key = _element_text(entry, LIST_KEY, namespace)
-        if not key:
-            continue
-        raw_size = _element_text(entry, LIST_SIZE, namespace)
-        try:
-            size = int(raw_size)
-        except ValueError as error:
-            message = f'list response for {prefix} has invalid size for {key}'
-            raise StorageError(message) from error
-        if size < 0:
-            message = f'list response for {prefix} has negative size for {key}'
-            raise StorageError(message)
-        objects.append((key, size))
-    truncated = _element_text(root, LIST_IS_TRUNCATED, namespace).lower() == TRUE_LITERAL
-    token = _element_text(root, LIST_NEXT_CONTINUATION_TOKEN, namespace)
-    if not truncated:
-        return objects, ''
-    if not token:
-        message = f'list response for {prefix} claims more pages without a continuation token'
-        raise StorageError(message)
-    return objects, token

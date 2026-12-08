@@ -417,7 +417,7 @@
       "start": "Start a backup",
       "needsPermission": "Starting a backup needs the permission to run operations.",
       "confirmStart": "Start a backup of this workspace?",
-      "outage": "Taking the backup stops the shared Odoo service for every customer workspace on this stack, not only this one, and starts it again when the capture is complete. Everyone's sessions are interrupted meanwhile. If the capture fails after the stop, the service can stay stopped until an operator recovers the job.",
+      "runningNote": "The backup is taken while the service keeps running; customer sessions are not interrupted.",
       "errors": {
         "generic": "The action could not be completed.",
         "shared_reconciliation_required": "An operation is running or needs attention for this workspace. Finish or resolve it first, then try again.",

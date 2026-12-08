@@ -147,7 +147,7 @@ async function startBackup() {
         <UAlert v-if="startError" color="error" variant="subtle" :title="t(sharedBackupErrorKey(startError))" data-testid="backup-start-error" />
         <UFormField :label="t('vendor.backups.reason')" required><UTextarea v-model="startReason" maxlength="1000" class="w-full" :disabled="!hydrated || startBusy" /></UFormField>
         <p v-if="!can('vendor.operations.run')" class="text-sm text-muted">{{ t('vendor.backups.needsPermission') }}</p>
-        <SharedInlineConfirm v-if="confirmStart" color="warning" :title="t('vendor.backups.confirmStart')" :description="t('vendor.backups.outage')" :confirm-label="t('vendor.backups.start')" :pending="startBusy" :disabled="!canStart" @cancel="confirmStart = false" @confirm="startBackup" />
+        <SharedInlineConfirm v-if="confirmStart" color="warning" :title="t('vendor.backups.confirmStart')" :description="t('vendor.backups.runningNote')" :confirm-label="t('vendor.backups.start')" :pending="startBusy" :disabled="!canStart" @cancel="confirmStart = false" @confirm="startBackup" />
         <div v-else><UButton type="submit" icon="i-lucide-database-backup" :disabled="!canStart">{{ t('vendor.backups.start') }}</UButton></div>
       </form>
     </template>

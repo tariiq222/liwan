@@ -1,10 +1,13 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The external processes this package runs, and the one ``pg_dump`` command line.
+"""The external processes this package runs, and the two PostgreSQL command lines.
 
-Two rules live here. Which database names may be copied at all: a name that resembles a
-live or template database is refused before a process starts. And the exact ``pg_dump``
-argv: a custom-format archive of a serializable, deferrable snapshot with no password
-flag, because the secret travels through libpq's own environment and never an argument.
+Three rules live here. Which database names may be copied at all: a name that resembles a
+live or template database is refused before a process starts. The exact ``pg_dump`` argv:
+a custom-format archive of a serializable, deferrable snapshot with no password flag,
+because the secret travels through libpq's own environment and never an argument. And how
+one table is read back out of that archive: ``pg_restore --data-only`` prints the table's
+``COPY`` block without a database, so what a capture knows about the tenant's rows comes
+from the dump's own snapshot and never from the live database after it.
 
 :func:`run_checked` is the process seam every module shares; the tests replace it by
 injecting a runner.
@@ -18,7 +21,7 @@ from typing import TYPE_CHECKING
 from deploy.backup.errors import BackupError, require
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator, Sequence
 
 FORBIDDEN_DB_EXACT = frozenset({
     'odoo19',
@@ -37,6 +40,14 @@ PG_USER_RE = re.compile(r'[A-Za-z0-9_]+')
 # A command a database container runs: a bare name on its PATH or an absolute path inside it.
 CONTAINER_COMMAND_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]*$')
 PG_DUMP_COMMAND = 'pg_dump'
+PG_RESTORE_COMMAND = 'pg_restore'
+TABLE_NAME_RE = re.compile(r'^[a-z][a-z0-9_]*$')
+# The script `pg_restore --data-only` prints for one table: a header naming the columns,
+# one tab-separated line per row, and the terminator. A NULL is this marker, not a value.
+COPY_HEADER = 'COPY public.{table} ('
+COPY_HEADER_END = ') FROM stdin;'
+COPY_TERMINATOR = '\\.'
+COPY_NULL = '\\N'
 
 
 def validate_db_name(name: str) -> str:
@@ -60,15 +71,20 @@ def validate_existing_file(path_str: str | Path, *, what: str) -> Path:
     return resolved
 
 
-def validate_container_command(name: str | None) -> str:
-    """The dump command a database container runs: its own ``pg_dump``, or an absolute path inside it."""
-    command = PG_DUMP_COMMAND if name is None else name
-    require(isinstance(command, str) and bool(command), 'pg_dump is required')
+def validate_container_command(name: str | None, *, default: str = PG_DUMP_COMMAND) -> str:
+    """The command a database container runs: its own ``default``, or an absolute path inside it."""
+    command = default if name is None else name
+    require(isinstance(command, str) and bool(command), f'{default} is required')
     if command.startswith('/'):
-        require('..' not in command.split('/'), 'pg_dump container path must not traverse')
+        require('..' not in command.split('/'), f'{default} container path must not traverse')
         return command
-    require(bool(CONTAINER_COMMAND_RE.fullmatch(command)), 'pg_dump container command must be a bare name')
+    require(bool(CONTAINER_COMMAND_RE.fullmatch(command)), f'{default} container command must be a bare name')
     return command
+
+
+def pg_restore_beside(pg_dump: str | Path) -> Path:
+    """The ``pg_restore`` of the configured ``pg_dump``: the same directory, so the same version."""
+    return validate_existing_file(Path(pg_dump).parent / PG_RESTORE_COMMAND, what=PG_RESTORE_COMMAND)
 
 
 def build_pg_dump_argv(
@@ -115,6 +131,64 @@ def build_pg_dump_argv(
     if any(token in {'--password', '-W'} for token in argv):
         raise BackupError('pg_dump argv must not include a password flag')
     return argv
+
+
+def build_pg_restore_table_argv(
+    *,
+    pg_restore: str | None = None,
+    table: str,
+    dump_file: str | None = None,
+    output_file: str | None = None,
+    container: bool = False,
+) -> list[str]:
+    """The only command line that reads one table's rows out of a dump, without a database.
+
+    The host form reads ``dump_file`` and writes the script to ``output_file``, both
+    absolute. ``container=True`` builds the same command for a process inside the database
+    container: it reads the archive from stdin and prints the script to stdout, and refuses
+    either file.
+    """
+    require(isinstance(table, str) and bool(TABLE_NAME_RE.fullmatch(table)),
+            'table name must match [a-z][a-z0-9_]*')
+    argv = ['--data-only', '--schema=public', f'--table={table}']
+    if container:
+        require(dump_file is None and output_file is None,
+                'container pg_restore reads stdin and prints to stdout; omit both files')
+        return [validate_container_command(pg_restore, default=PG_RESTORE_COMMAND), *argv, '-f', '-']
+    require(pg_restore is not None, 'pg_restore is required')
+    command = str(validate_existing_file(pg_restore, what=PG_RESTORE_COMMAND))
+    for path, what in ((dump_file, 'pg_restore dump file'), (output_file, 'pg_restore output file')):
+        require(bool(path) and Path(path).is_absolute(), f'{what} must be an absolute path')
+    return [command, *argv, '-f', str(output_file), str(dump_file)]
+
+
+def copy_rows(script: Path, table: str, columns: Sequence[str]) -> Iterator[tuple[str | None, ...]]:
+    """The named columns of every row in the ``COPY`` block of one table's data script.
+
+    A value is the raw ``COPY`` text, never unescaped: a caller accepts only values of a
+    fixed shape, and an escape sequence is not one of them. A script without the table's
+    block, without one of the columns, or cut short before the terminator is a refusal,
+    because a short read would pass as a table with fewer rows.
+    """
+    header = COPY_HEADER.format(table=table)
+    names: list[str] | None = None
+    positions: list[int] = []
+    with script.open(encoding='utf-8', errors='surrogateescape', newline='\n') as handle:
+        for raw in handle:
+            line = raw.removesuffix('\n')
+            if names is None:
+                if line.startswith(header) and line.endswith(COPY_HEADER_END):
+                    names = [name.strip('"') for name in line[len(header):-len(COPY_HEADER_END)].split(', ')]
+                    require(all(column in names for column in columns),
+                            f'the dump holds no {table} table with the columns a capture reads')
+                    positions = [names.index(column) for column in columns]
+                continue
+            if line == COPY_TERMINATOR:
+                return
+            fields = line.split('\t')
+            require(len(fields) == len(names), f'the dump holds a malformed {table} row')
+            yield tuple(None if fields[position] == COPY_NULL else fields[position] for position in positions)
+    raise BackupError(f'the dump holds no complete {table} data: the listing was cut short or the table is absent')
 
 
 def run_checked(runner: Callable[..., object], argv: list[str], what: str) -> object:

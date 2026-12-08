@@ -1,0 +1,13 @@
+# Starts liwan-tenant-backup.service at minute 15 of every hour (the daily artifact is captured by the 02:15 UTC run). Persistent=true
+# runs a start missed while the host was off. See the service file for the install steps.
+[Unit]
+Description=Liwan tenant backups, every hour
+
+[Timer]
+OnCalendar=*-*-* *:15:00
+AccuracySec=1min
+Persistent=true
+Unit=liwan-tenant-backup.service
+
+[Install]
+WantedBy=timers.target

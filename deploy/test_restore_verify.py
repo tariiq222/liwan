@@ -49,7 +49,7 @@ def write_manifest(backup_dir: Path) -> None:
     (backup_dir / CONTENTS_MEMBER).write_bytes(contents.index)
     (backup_dir / 'manifest.json').write_text(json.dumps({
         'db_name': 'src',
-        'consistency': 'UNVERIFIED',
+        'consistency': 'SNAPSHOT',
         'database_sha256': hashlib.sha256((backup_dir / 'database.dump').read_bytes()).hexdigest(),
         'contents_sha256': contents.index_sha256,
         'contents_object_count': contents.object_count,
@@ -154,7 +154,7 @@ class TestRestoreVerify(unittest.TestCase):
         self.assertEqual(result['checks']['missing_attachment_files'], [])
         written = json.loads((backup / 'restore-verification.json').read_text())
         self.assertTrue(written['restore_verified'])
-        self.assertEqual(json.loads((backup / 'manifest.json').read_text())['consistency'], 'UNVERIFIED')
+        self.assertEqual(json.loads((backup / 'manifest.json').read_text())['consistency'], 'SNAPSHOT')
 
     def test_fails_when_an_attachment_file_is_missing(self):
         backup = make_backup(self.tmp)
@@ -277,7 +277,7 @@ class TestRestoreVerify(unittest.TestCase):
                 self.addCleanup(shutil.rmtree, root, True)
                 backup = make_backup(root)
                 (backup / 'manifest.json').write_text(json.dumps({
-                    'db_name': 'src', 'consistency': 'UNVERIFIED', **pinned,
+                    'db_name': 'src', 'consistency': 'SNAPSHOT', **pinned,
                 }), encoding='utf-8')
                 with self.assertRaisesRegex(BackupError, 'does not pin the backup'):
                     self.run_verify(backup, [])

@@ -34,14 +34,13 @@ export function subscriptionObservationRequest(binding:{tenantId:string;database
   if(binding.database!==input.database || binding.filestore!==input.database)throw Error('tenant_binding_mismatch')
   return {action:'observe',tenant:{database:binding.database,host:binding.host},attemptId:randomUUID(),fence:0}
 }
-export const PROVISION_ERROR_CODES=new Set(['target_mismatch','profile_invalid','classification_conflict','policy_already_initialized','modules_mismatch','features_mismatch','snapshot_invalid','policy_script_failed','catalog_source_unavailable','catalog_source_ambiguous','policy_invalid','policy_too_large','policy_duplicate_key','policy_channel_mismatch','commercial_mode_unsupported','catalog_reference_invalid','catalog_unavailable','catalog_digest_mismatch','catalog_invalid','policy_composition_mismatch','runtime_writer_present','runtime_writer_after_effect','odoo_restart_failed','inventory_too_large','backup_key_unavailable'])
+export const PROVISION_ERROR_CODES=new Set(['target_mismatch','profile_invalid','classification_conflict','policy_already_initialized','modules_mismatch','features_mismatch','snapshot_invalid','policy_script_failed','catalog_source_unavailable','catalog_source_ambiguous','policy_invalid','policy_too_large','policy_duplicate_key','policy_channel_mismatch','commercial_mode_unsupported','catalog_reference_invalid','catalog_unavailable','catalog_digest_mismatch','catalog_invalid','policy_composition_mismatch','runtime_writer_present','runtime_writer_after_effect','backup_key_unavailable'])
 
-/** Whether a failed apply may have left the shared Odoo stopped, so that a reconcile repairs it.
- * A refusal that ran no effect repairs nothing, and its job need not be the tenant whose intent the reconcile
- * reads: starting the shared Odoo there would resume that tenant's writers mid-capture. Provision never touches
- * the shared Odoo at all. A reconcile refused because another attempt owns the gate or has a live container is
- * reported as `shared_effect_unverified`, which does arrive here: the effect's own reconcile check refuses it
- * before starting anything, so it is reconciled and repairs nothing. */
+/** Whether a failed apply may have left plaintext behind, so that a reconcile sweeps it.
+ * A killed backup or restore leaves its private plaintext directory under `backups/<id>/`. A refusal that ran no
+ * effect left nothing, and provision writes no backup plaintext at all. A reconcile refused because another attempt
+ * owns the gate or has a live container is reported as `shared_effect_unverified`, which does arrive here: the
+ * effect's own reconcile check refuses it before removing anything, so it is reconciled and sweeps nothing. */
 export function reconcileAfterFailure(operation:SharedJob['operation'],error:unknown):boolean{
   if(operation==='provision')return false
   const code=error instanceof Error?error.message:''
@@ -51,7 +50,7 @@ export function reconcileAfterFailure(operation:SharedJob['operation'],error:unk
 /** Non-reclaimable physical reservation + current durable claim per stage.
  * Losing the control connection cancels the owned child and cannot activate.
  * Unknown physical state always remains quarantined. */
-export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):SharedFencedAdapter & Required<import('../commercial/invitation-odoo.js').OdooPasswordAdapter> & {setTenantStatus:import('../commercial/suspension.js').TenantStatusRunner;reconcileBackup(job:SharedJob,attemptId?:string):Promise<'done'|'resumed'>} {
+export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):SharedFencedAdapter & Required<import('../commercial/invitation-odoo.js').OdooPasswordAdapter> & {setTenantStatus:import('../commercial/suspension.js').TenantStatusRunner;reconcileBackup(job:SharedJob,attemptId?:string):Promise<'done'>} {
   if(!config.sharedRuntimeConfigPath || !config.tenantRegistryPath)throw Error('shared_adapter_unavailable')
   const runtime=loadSharedRuntimeConfig(config.sharedRuntimeConfigPath)
   const adminPasswordRunner=createAdminPasswordRunner(pool,config)
@@ -90,8 +89,8 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
             if(failed)return
             const message=JSON.parse(line)
             if(message.permit){
-              // A reconcile never mutates tenant data: it starts the shared Odoo a killed attempt left stopped, and takes no permit.
-              const stages=action==='reconcile'?[]:job.operation==='provision'?['runtime','reserve','install','policy','password','admin','complete','release']:job.operation==='backup'?['runtime','reserve','drain','capture','resume','complete','release']:['runtime','reserve','restore-database','restore-filestore','verify','complete','release']
+              // A reconcile never mutates tenant data: it removes the plaintext a killed attempt left behind, and takes no permit.
+              const stages=action==='reconcile'?[]:job.operation==='provision'?['runtime','reserve','install','policy','password','admin','complete','release']:job.operation==='backup'?['runtime','reserve','capture','complete','release']:['runtime','reserve','restore-database','restore-filestore','verify','complete','release']
               if(!claim || !stages.includes(message.permit))throw Error('shared_protocol_invalid')
               await assertCurrent()
               if(job.operation==='restore' && ['runtime','reserve','restore-database'].includes(message.permit))await resolveOdooBackupAuthority(pool,runtime,job,{starting:true})
@@ -194,11 +193,11 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
   }
   // The same read-only observe action; the collector validates every field it keeps.
   const observeUsage:NonNullable<SharedFencedAdapter['observeUsage']>=async input=>await observeSubscription(input) as unknown
-  /** Start the shared Odoo the intent of one attempt left stopped: the effect starts it only for the intent that
-   * names that attempt, and refuses while another attempt's container or gate is still live. */
+  /** Sweep the plaintext a killed attempt left under `backups/`: the effect removes it only when no other attempt's
+   * container or gate is still live. */
   const reconcileBackup=async(job:SharedJob,attemptId?:string)=>{
     if(job.operation==='provision')throw Error('unexpected_job')
-    const result=z.object({state:z.enum(['done','resumed'])}).parse(await execute(job,'reconcile',undefined,attemptId))
+    const result=z.object({state:z.literal('done')}).parse(await execute(job,'reconcile',undefined,attemptId))
     return result.state
   }
   return {
@@ -215,9 +214,8 @@ export function createOdooAdapter(pool:Pool,config:Config,signal:AbortSignal):Sh
         await input.assertOwned()
         if(input.job.operation==='backup')await recordOdooBackup(pool,runtime,input.job,input)
       }catch(error){
-        // A failure may have been killed between its stop and its start, or its own cleanup may have failed: this
-        // attempt's intent is still there, so a reconcile starts the shared Odoo. Best effort; the job reports the
-        // original failure. A refusal that ran no effect is left alone (see `reconcileAfterFailure`).
+        // A failed or killed attempt may have left its plaintext directory behind: a reconcile sweeps it. Best
+        // effort; the job reports the original failure. A refusal that ran no effect is left alone (see `reconcileAfterFailure`).
         if(reconcileAfterFailure(input.job.operation,error))await reconcileBackup(input.job,input.attemptId).catch(()=>undefined)
         throw error
       }

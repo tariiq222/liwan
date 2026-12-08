@@ -50,7 +50,7 @@ describe.skipIf(!url)('durable publication (live PG, physical observation seam)'
     const backupJob: SharedJob = {schemaVersion:1,operation:'backup',requestId:backupId,binding}
     const backupJobId = randomUUID()
     await pool.query("INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason,state) VALUES($1,$2,$3,$4,$5,$6,7,'Backup fixture','verified')", [backupJobId,tenant,businessKey(backupJob),backupJob,payloadDigest(backupJob),issuer])
-    await pool.query("INSERT INTO shared_odoo_backups(backup_id,job_id,format,manifest_sha256,source_registry_revision) VALUES($1,$2,'odoo-pg-filestore-v1',$3,1)", [backupId,backupJobId,'d'.repeat(64)])
+    await pool.query("INSERT INTO shared_odoo_backups(backup_id,job_id,manifest_sha256,source_registry_revision) VALUES($1,$2,$3,1)", [backupId,backupJobId,'d'.repeat(64)])
     await pool.query('INSERT INTO shared_odoo_restore_targets(approval_id,backup_id,control_tenant_id,target_database,source_binding,runtime_scope) VALUES($1,$2,$3,$4,$5,$6)', [approval,backupId,tenant,target,binding,runtime.projectName])
     const restored: SharedJob = { ...job, requestId: randomUUID(), approvalId: approval, binding, backup: { ...job.backup, backupId, binding } }
     const receipt = { schemaVersion:1,operation:'restore',binding,businessKey:businessKey(restored),payloadDigest:payloadDigest(restored),attemptId:randomUUID(),sequence:3,status:'verified' }
