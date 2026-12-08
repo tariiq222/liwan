@@ -154,6 +154,6 @@ class TestOAuthRefreshCommittedCursors(TransactionCase):
                 with self.assertRaises(ReconnectRequired):
                     self.connection(cursor)._liwan_oauth_fresh()
                 cursor.rollback()
-            self.assertEqual(refresh.call_count, 2)
+            self.assertEqual(refresh.call_count, 1, 'a connection marked dead is not sent to the provider again')
         with self.registry.cursor() as cursor:
             self.assertEqual(self.connection(cursor).write_date, written, 'an unchanged marker is not written again')

@@ -148,8 +148,10 @@ class IntegrationConnectionController(http.Controller):
                 reject('this provider is connected by authorization, not by keys', 'secrets')
             connection._liwan_store_secrets(parse_secrets(payload, provider))
         if state == 'pending' and provider['auth'] == AUTH_OAUTH:
-            # The test below refreshes a token near its deadline on a cursor of its own, which cannot lock a row
-            # this request has written: refresh before the first write. The test reports a failure itself.
+            # The refresh commits on a cursor of its own and is refused when this request has already written the
+            # row, so it runs before the first write. A write after it fails with a serialization failure (this
+            # request's snapshot predates the commit) and the request retry runs again with the token valid.
+            # The test below reports a failure itself.
             with contextlib.suppress(errors.ProviderError, ReconnectRequired):
                 connection._liwan_oauth_fresh()
         connection.write(values)

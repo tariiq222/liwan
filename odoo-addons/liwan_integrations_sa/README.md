@@ -27,12 +27,16 @@ connection._liwan_secret(name)             # one decrypted secret
 ```
 
 An oauth connection refreshes its access token inside `_liwan_access`. A token still valid is returned as it is.
-Otherwise the refresh is serialized by an advisory lock on a cursor of its own (`pg_advisory_xact_lock`; a concurrent
-caller waits, then reads the committed token and does not call the provider), the provider is called with no row lock
-held, and the new grant is committed in a short transaction of its own. A refresh refused by the provider commits the
-state `error` the same way, so it stays when the caller rolls back, and raises `ReconnectRequired` (a `UserError`).
+Otherwise the refresh runs on a cursor of its own: READ COMMITTED, it takes the advisory lock
+(`pg_advisory_xact_lock`; a concurrent caller waits, then reads the committed token and does not call the provider),
+calls the provider with no row lock held, and stores the new grant on that same cursor under a waiting
+`FOR NO KEY UPDATE` row lock (a row that references the connection does not block it; a writer delays it for at most
+five seconds). The OAuth callback takes the same advisory lock before it stores a grant. A refresh refused by the
+provider commits the state `error` the same way (unless the grant changed meanwhile), so it stays when the caller rolls
+back, and raises `ReconnectRequired` (a `UserError`); a connection already marked is not sent to the provider again.
 The caller's snapshot does not see either commit: `_liwan_access` returns the token to use, and a transaction that
 writes the connection row after a refresh gets a serialization failure (a request is retried; a cron run is not).
+A transaction that has already written the row gets a retryable `ConcurrencyError` before the provider is called.
 The refresh token never leaves the service.
 
 ## Routes
