@@ -25,6 +25,10 @@ from liwan_ai_service.tenant_config import MemoryTenantConfig, PostgresTenantCon
 log = logging.getLogger(__name__)
 UNINITIALIZED = "ai_state_uninitialized"  # the one StateCompatibilityError a sweep may skip
 CONNECT_TIMEOUT_SECONDS = 5  # a tenant database that does not answer fails the request fast, not after the pool's retries
+MAX_OPEN_POOLS = 32  # tenant pools one process keeps open at once; the bound is strict
+POOL_MAX_SIZE = 5  # connections of one tenant pool
+MAX_STATE_CONNECTIONS = MAX_OPEN_POOLS * POOL_MAX_SIZE  # worst case of one process, read by the Postgres sizing
+POOL_WAIT_SECONDS = 10  # how long a caller waits for a busy pool to free a place at the bound before it is refused
 
 
 class TenantStateUnavailable(RuntimeError):
@@ -50,9 +54,10 @@ class TenantStates:
         base_conninfo: str | None,
         graph_factory: Callable[[object], object],
         *,
-        max_open: int = 32,
+        max_open: int = MAX_OPEN_POOLS,
         idle_seconds: float = 300,
-        pool_max_size: int = 5,
+        pool_max_size: int = POOL_MAX_SIZE,
+        pool_wait_seconds: float = POOL_WAIT_SECONDS,
     ) -> None:
         if max_open < 1:
             msg = "max_open must be at least 1"
@@ -63,6 +68,7 @@ class TenantStates:
         self.max_open = max_open
         self.idle_seconds = idle_seconds
         self.pool_max_size = pool_max_size
+        self.pool_wait_seconds = pool_wait_seconds
         self._states: dict[str, TenantState] = {}
         self._pools: dict[str, object] = {}
         self._used_at: dict[str, float] = {}
@@ -71,12 +77,15 @@ class TenantStates:
         self._active: dict[str, int] = {}  # requests and sweeps using a state now: its pool is never closed under them
         self._locks: dict[str, asyncio.Lock] = {}
         self._pool_changes = asyncio.Lock()  # opening, evicting and closing a pool never interleave
+        self._pool_freed = asyncio.Event()  # set when a state stops being used: an opener waiting at the bound retries
 
     @asynccontextmanager
     async def use(self, tenant: str) -> AsyncIterator[TenantState]:
         """The tenant's state, kept open until the block ends; ``UnknownTenant`` when this deployment does not serve it.
 
-        Idle and least-recently-used closing skip a state in use, so a long run never loses its pool midway.
+        Idle and least-recently-used closing skip a state in use, so a long run never loses its pool midway. When
+        ``max_open`` pools are open and all in use, opening another waits ``pool_wait_seconds`` for one to be freed,
+        then raises ``TenantStateUnavailable``.
         """
         database = self.directory.database_for(tenant)
         state = await self._state_for(database)
@@ -93,7 +102,8 @@ class TenantStates:
         error, and the iteration goes on. Callers close it with ``contextlib.aclosing`` so a failure mid-sweep
         releases its states at once.
         The Postgres states this iteration itself opened are closed afterwards, unless a request used them
-        meanwhile; a memory state lives for the process.
+        meanwhile; a memory state lives for the process. Visiting a state that was already open is not a use: its
+        idle time keeps counting from the last request.
         """
         opened: dict[str, int] = {}
         try:
@@ -134,7 +144,8 @@ class TenantStates:
     async def _state_for(self, database: str, opened: dict[str, int] | None = None) -> TenantState:
         """The cached state of one database, opened and cached once even for concurrent callers.
 
-        With ``opened``, a state this call itself opened is recorded so a sweep can close it afterwards.
+        With ``opened`` the caller is a sweep: a state this call itself opened is recorded so the sweep can close it
+        afterwards, and a state that was already open keeps its last use.
         """
         async with self._lock_for(database):  # one opener per database: concurrent callers share one state
             cached = self._states.get(database)
@@ -145,7 +156,8 @@ class TenantStates:
                     opened[database] = self._touches[database]
             else:
                 state = cached
-                self._touch(database)
+                if opened is None:
+                    self._touch(database)
             self._active[database] = self._active.get(database, 0) + 1  # same step as the lookup: no close in between
             return state
 
@@ -154,16 +166,27 @@ class TenantStates:
 
         Eviction, opening and registration hold one lock, so the bound over open pools is strict and the least
         recently used pool is closed before the new one is opened. A per-database lock already serializes opens
-        of the same database, so this only orders different ones.
+        of the same database, so this only orders different ones. While every open pool is in use at the bound,
+        the lock is released and the open waits for a state to be freed, at most ``pool_wait_seconds`` in all.
         """
-        async with self._pool_changes:
-            for evicted in self._evict_oldest():
-                await evicted.close()
-            state, pool = await self._build(database)
-            if pool is not None:
-                self._pools[database] = pool
-            self._states[database] = state
-            return state
+        deadline = time.monotonic() + self.pool_wait_seconds
+        while True:
+            async with self._pool_changes:
+                if self._has_room():
+                    for evicted in self._evict_oldest():
+                        await evicted.close()
+                    state, pool = await self._build(database)
+                    if pool is not None:
+                        self._pools[database] = pool
+                    self._states[database] = state
+                    return state
+                self._pool_freed.clear()  # same step as the check: a release after it is never missed
+            try:
+                async with asyncio.timeout(deadline - time.monotonic()):
+                    await self._pool_freed.wait()
+            except TimeoutError:
+                log.warning("all %d open AI state pools stayed in use; %s was not opened", len(self._pools), database)
+                raise TenantStateUnavailable("ai_state_unavailable") from None
 
     async def _build(self, database: str) -> tuple[TenantState, object | None]:
         if self.base_conninfo is None:
@@ -206,18 +229,21 @@ class TenantStates:
         await pool.open()
         return pool, AsyncPostgresSaver(pool)
 
+    def _has_room(self) -> bool:
+        """Whether one more pool fits under ``max_open``, as it is or after evicting the idle ones."""
+        return len(self._pools) - len(self._idle_pools()) < self.max_open
+
+    def _idle_pools(self) -> list[str]:
+        return [database for database in self._pools if not self._active.get(database)]
+
     def _evict_oldest(self) -> list[object]:
         """Forget the least recently used idle pools while one more open state would exceed ``max_open``.
 
-        Pools in use are never evicted, so the bound may be exceeded while every open pool is busy.
+        Pools in use are never evicted; the caller checks ``_has_room`` first, so enough idle ones exist.
         """
         evicted = []
         while len(self._pools) >= self.max_open:
-            idle = [database for database in self._pools if not self._active.get(database)]
-            if not idle:
-                log.warning("all %d open AI state pools are in use; opening one more", len(self._pools))
-                break
-            pool = self._forget(min(idle, key=lambda database: self._used_at[database]))
+            pool = self._forget(min(self._idle_pools(), key=lambda database: self._used_at[database]))
             if pool is not None:
                 evicted.append(pool)
         return evicted
@@ -251,6 +277,7 @@ class TenantStates:
             self._active[database] = remaining
         else:
             self._active.pop(database, None)
+            self._pool_freed.set()
         if touch and database in self._used_at:
             self._touch(database)  # idle time counts from the end of the last use, not its start
 

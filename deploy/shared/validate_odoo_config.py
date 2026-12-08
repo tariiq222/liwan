@@ -13,10 +13,14 @@ import sys
 # `deploy/test_odoo_sizing.py` makes. A plan that needs more belongs on a second
 # application server.
 MAX_WORKERS = 9
-MAX_ODOO_CLIENT_CONNECTIONS = 88
-MAX_CLIENT_CONNECTIONS = 130
+MAX_ODOO_CLIENT_CONNECTIONS = 96
+MAX_CLIENT_CONNECTIONS = 140
 # Odoo's default pool of 64 connections per process cannot fit any shared box plan.
 MAX_DB_MAXCONN = 8
+# The gevent (websocket) process has its own pool: without `db_maxconn_gevent` it would fall back to `db_maxconn`.
+# It holds one connection for `LISTEN imbus`, so a pool of one cannot serve a request.
+MIN_DB_MAXCONN_GEVENT = 2
+MAX_DB_MAXCONN_GEVENT = 8
 # The limits below are the plan's own recycle/ceiling pair; soft must stay below hard.
 # Odoo's limit_memory_* options are in bytes, so the ceilings are too.
 MAX_LIMIT_MEMORY_SOFT = 640 * 1024 * 1024
@@ -106,7 +110,7 @@ def _validate_sizing(options):
     if workers is None or workers < 1 or workers > MAX_WORKERS:
         raise ConfigRejected()
     budget = {name: _positive_int(options, name)
-              for name in ('db_maxconn', 'limit_memory_soft', 'limit_memory_hard')}
+              for name in ('db_maxconn', 'db_maxconn_gevent', 'limit_memory_soft', 'limit_memory_hard')}
     stated = [name for name, value in budget.items() if value is not None]
     if not stated:
         # The small local shape. It is safe for a stated reason, not by exemption:
@@ -120,14 +124,17 @@ def _validate_sizing(options):
     if len(stated) != len(budget):
         raise ConfigRejected()
     db_maxconn = budget['db_maxconn']
+    db_maxconn_gevent = budget['db_maxconn_gevent']
     soft = budget['limit_memory_soft']
     hard = budget['limit_memory_hard']
     if db_maxconn < 1 or db_maxconn > MAX_DB_MAXCONN:
         raise ConfigRejected()
+    if db_maxconn_gevent < MIN_DB_MAXCONN_GEVENT or db_maxconn_gevent > MAX_DB_MAXCONN_GEVENT:
+        raise ConfigRejected()
     if soft >= hard or hard > MAX_LIMIT_MEMORY_HARD:
         raise ConfigRejected()
     cron = _positive_int(options, 'max_cron_threads') or 0
-    if (workers + cron) * db_maxconn > MAX_ODOO_CLIENT_CONNECTIONS:
+    if (workers + cron) * db_maxconn + db_maxconn_gevent > MAX_ODOO_CLIENT_CONNECTIONS:
         raise ConfigRejected()
 
 
