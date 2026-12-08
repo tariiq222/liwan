@@ -264,13 +264,6 @@ class TestIntegrationOAuth(LiwanIntegrationsCase):
         refresh.assert_not_called()
         self.assertEqual(access['access_token'], TIKTOK_ACCESS)
 
-    def test_the_refresh_takes_a_blocking_row_lock_before_it_reads_the_tokens(self):
-        connection = self.make_tiktok()
-        with patch.object(type(connection), '_liwan_lock', autospec=True) as lock, patch.object(tiktok, 'refresh_tokens'):
-            connection._liwan_access('test.tiktok')
-        lock.assert_called_once_with(connection)
-        connection._liwan_lock()
-
     def reading_application_user(self):
         """A user whose only access to connections and secrets is a read ACL row, as an application's own group gives."""
         group = self.env['res.groups'].create({'name': 'Test reading application'})

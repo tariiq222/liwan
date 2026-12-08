@@ -1,4 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import contextlib
 import re
 
 from odoo import http
@@ -25,10 +26,13 @@ from odoo.addons.liwan_integrations_sa.controllers.helpers import (
 from odoo.addons.liwan_integrations_sa.models.constants import (
     AUTH_EXTERNAL,
     AUTH_KEYS,
+    AUTH_OAUTH,
     FEATURE,
     MANAGE,
     READ,
 )
+from odoo.addons.liwan_integrations_sa.models.errors import ReconnectRequired
+from odoo.addons.liwan_integrations_sa.providers import errors
 from odoo.addons.liwan_integrations_sa.serializers.connection import (
     dump_connection,
     dump_external,
@@ -143,6 +147,11 @@ class IntegrationConnectionController(http.Controller):
             if provider['auth'] != AUTH_KEYS:
                 reject('this provider is connected by authorization, not by keys', 'secrets')
             connection._liwan_store_secrets(parse_secrets(payload, provider))
+        if state == 'pending' and provider['auth'] == AUTH_OAUTH:
+            # The test below refreshes a token near its deadline on a cursor of its own, which cannot lock a row
+            # this request has written: refresh before the first write. The test reports a failure itself.
+            with contextlib.suppress(errors.ProviderError, ReconnectRequired):
+                connection._liwan_oauth_fresh()
         connection.write(values)
         if state == 'disabled':
             connection.write({'state': 'disabled'})

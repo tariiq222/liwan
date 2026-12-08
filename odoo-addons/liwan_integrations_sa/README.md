@@ -26,8 +26,13 @@ connection._liwan_test()                   # provider probe; writes state, statu
 connection._liwan_secret(name)             # one decrypted secret
 ```
 
-An oauth connection refreshes its access token inside `_liwan_access` under a blocking row lock (`SELECT ... FOR UPDATE`; a concurrent caller waits and reads the stored token); a
-refresh refused by the provider marks the connection `error` and raises `ReconnectRequired` (a `UserError`).
+An oauth connection refreshes its access token inside `_liwan_access`. A token still valid is returned as it is.
+Otherwise the refresh is serialized by an advisory lock on a cursor of its own (`pg_advisory_xact_lock`; a concurrent
+caller waits, then reads the committed token and does not call the provider), the provider is called with no row lock
+held, and the new grant is committed in a short transaction of its own. A refresh refused by the provider commits the
+state `error` the same way, so it stays when the caller rolls back, and raises `ReconnectRequired` (a `UserError`).
+The caller's snapshot does not see either commit: `_liwan_access` returns the token to use, and a transaction that
+writes the connection row after a refresh gets a serialization failure (a request is retried; a cron run is not).
 The refresh token never leaves the service.
 
 ## Routes
