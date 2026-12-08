@@ -40,6 +40,7 @@ from deploy.backup.artifact import PASSPHRASE_ENVIRONMENT_VARIABLE
 from deploy.backup.errors import BackupError
 from deploy.backup.verify import PostgresConnection, RestoreTools
 from deploy.s3_client import FilesystemStore, StorageError
+from deploy.test_backup import fake_pg_dump
 
 TENANT = 'acme'
 STAMP = '2026-11-08T00:00:00+00:00'
@@ -140,11 +141,20 @@ class DrillCase(unittest.TestCase):
         path.write_text('', encoding='utf-8')
         return path
 
-    def capture(self, *, now: datetime, kind: str = 'hourly') -> object:
-        def fake_pg_dump(argv, **_kwargs) -> Completed:
-            Path(argv[argv.index('-f') + 1]).write_bytes(DUMP_BYTES)
-            return Completed()
+    def capture_clients(self):
+        """The fake ``pg_dump`` and ``pg_restore`` of a capture: this drill's dump, referencing its filestore."""
+        clients = fake_pg_dump(filestore=self.filestore)
 
+        def postgres(argv, **kwargs) -> Completed:
+            if Path(argv[0]).name == 'pg_dump':
+                Path(argv[argv.index('-f') + 1]).write_bytes(DUMP_BYTES)
+                return Completed()
+            return clients(argv, **kwargs)
+
+        self.binary('pg_restore')
+        return postgres
+
+    def capture(self, *, now: datetime, kind: str = 'hourly') -> object:
         return capture(
             store=self.store,
             tenant=TENANT,
@@ -156,7 +166,7 @@ class DrillCase(unittest.TestCase):
             work_root=self.root / 'capture-work' / kind,
             passphrase_file=self.passphrase_file,
             now=now,
-            runner=OpensslRunner(fake_pg_dump),
+            runner=OpensslRunner(self.capture_clients()),
         )
 
     def run_drill(self, *, target_db: str = 'liwan_drill_scratch', now: datetime | None = None,
@@ -231,7 +241,7 @@ class TestSuccessfulDrill(DrillCase):
         )
         self.assertEqual(pinned['contents_object_bytes'], len(ATTACHMENT_BYTES))
         self.assertEqual(pinned['contents_object_count'], 1)
-        self.assertEqual(pinned['consistency'], 'UNVERIFIED')
+        self.assertEqual(pinned['consistency'], 'SNAPSHOT')
         self.assertNotIn('quiesce', pinned)
 
     def test_the_rpo_uses_the_artifact_capture_time(self):
@@ -470,16 +480,12 @@ class TestStatusAfterADrill(DrillCase):
         # The clock is real here: the point is that a drill which just finished
         # reads back as fresh without any caller-supplied `now`.
         started_at = datetime.now(timezone.utc) - timedelta(minutes=10)
-        def fake_pg_dump(argv, **_kwargs) -> Completed:
-            Path(argv[argv.index('-f') + 1]).write_bytes(DUMP_BYTES)
-            return Completed()
-
         capture(store=self.store, tenant='fresh', source=snapshot.CaptureSource(
             db_name='liwan_scratch', bucket=bucket.DirectoryBucket(self.filestore),
             pg_dump=self.pg_dump,
         ), kind='hourly', work_root=self.root / 'fresh-work',
             passphrase_file=self.passphrase_file, now=started_at,
-            runner=OpensslRunner(fake_pg_dump))
+            runner=OpensslRunner(self.capture_clients()))
         clock = iter([0.0, 60.0])
         run_drill(
             self.store, 'fresh', scratch_root=self.root / 'fresh-scratch',

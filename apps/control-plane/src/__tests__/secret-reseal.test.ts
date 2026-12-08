@@ -70,7 +70,7 @@ else describe('sealed value keyring', () => {
 
   it('labels the boxes written before the keyring as k1, leaves absent keys null, and opens them under the ring', async () => {
     await seedLegacy()
-    const sql = await readFile(new URL('../migrations/schema_085.sql', import.meta.url), 'utf8')
+    const sql = await readFile(new URL('../migrations/schema_086.sql', import.meta.url), 'utf8')
     await pool.query(sql)
     for (const account of accounts) {
       expect(label(await totpBox(account))).toEqual(LABEL_K1)
@@ -90,7 +90,7 @@ else describe('sealed value keyring', () => {
 
   it('re-seals k1 values to k2, proves it with k1 gone from the ring, and a rerun changes nothing', async () => {
     await seedLegacy()
-    await pool.query(await readFile(new URL('../migrations/schema_085.sql', import.meta.url), 'utf8'))
+    await pool.query(await readFile(new URL('../migrations/schema_086.sql', import.meta.url), 'utf8'))
     const before = [await totpBox(accounts[0]!), await totpBox(accounts[1]!), (await aiBox('one'))!, (await aiBox('two'))!]
 
     const check = await resealAll(pool, both, true)
@@ -115,7 +115,7 @@ else describe('sealed value keyring', () => {
 
   it('refuses a box copied to another row, counts it as failed and leaves it as it is', async () => {
     await seedLegacy()
-    await pool.query(await readFile(new URL('../migrations/schema_085.sql', import.meta.url), 'utf8'))
+    await pool.query(await readFile(new URL('../migrations/schema_086.sql', import.meta.url), 'utf8'))
     const first = await totpBox(accounts[0]!)
     await pool.query('UPDATE vendor_totp SET secret_box=$2 WHERE account_id=$1', [accounts[1], first])
     expect(() => open(k1, first, totpBoxAad(accounts[1]!))).toThrow()
@@ -126,7 +126,7 @@ else describe('sealed value keyring', () => {
 
   it('counts a value that names an unknown key id or is unreadable as failed', async () => {
     await seedLegacy()
-    await pool.query(await readFile(new URL('../migrations/schema_085.sql', import.meta.url), 'utf8'))
+    await pool.query(await readFile(new URL('../migrations/schema_086.sql', import.meta.url), 'utf8'))
     const unknown = Buffer.concat([Buffer.from([2]), Buffer.from('k9'), (await totpBox(accounts[0]!)).subarray(3)])
     await pool.query('UPDATE vendor_totp SET secret_box=$2 WHERE account_id=$1', [accounts[0], unknown])
     await pool.query("UPDATE ai_provider SET api_key_sealed='\\x00' WHERE id='one'")

@@ -139,6 +139,17 @@ def test_initialize_tenant_rejects_bad_name(tmp_path):
         assert "ValueError" in result.stderr and "127.0.0.1" not in result.stderr + result.stdout
 
 
+def test_a_connection_failure_prints_only_its_class(tmp_path):
+    """Only a StateCompatibilityError's own text is printed: a connection error's text can quote the conninfo.
+
+    Slow on purpose: the pool retries the refused port for its 30 second timeout before the command gives up.
+    """
+    result = _cli(tmp_path, "--initialize-tenant", "liwan_ai", database_url="postgresql://operator:s3cret@127.0.0.1:1/liwan_ai")
+    assert result.returncode == 1
+    assert result.stderr.splitlines()[-1] == "AI initialization failed: PoolTimeout"
+    assert "s3cret" not in result.stderr + result.stdout
+
+
 def test_the_old_initialize_flag_is_gone(tmp_path):
     result = _cli(tmp_path, "--initialize")
     assert result.returncode == 2

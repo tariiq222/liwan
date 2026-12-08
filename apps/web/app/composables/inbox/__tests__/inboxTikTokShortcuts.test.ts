@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { InboxTikTokShortcut } from '@liwan/contracts'
 import {
-  buildShortcut, emptyShortcutDraft, nextShortcutSequence, shortcutEditBlocked, shortcutLimitReached, shortcutToDraft,
+  SHORTCUT_POLL_INTERVAL_MS, SHORTCUT_POLL_WINDOW_MS, buildShortcut, emptyShortcutDraft, nextShortcutSequence, shortcutEditBlocked, shortcutLimitReached, shortcutPollDelay, shortcutToDraft,
 } from '../inboxTikTokShortcuts'
 
 const shortcut = (overrides: Partial<InboxTikTokShortcut> = {}): InboxTikTokShortcut => ({
@@ -66,5 +66,15 @@ describe('sequence', () => {
   it('appends after the highest stored sequence', () => {
     expect(nextShortcutSequence([])).toBe(0)
     expect(nextShortcutSequence([shortcut({ sequence: 0 }), shortcut({ id: 2, sequence: 4 })])).toBe(5)
+  })
+})
+
+describe('shortcut polling', () => {
+  it('polls only while an item is a draft without an error, inside the window', () => {
+    expect(shortcutPollDelay([shortcut()], 0, 1_000)).toBe(SHORTCUT_POLL_INTERVAL_MS)
+    expect(shortcutPollDelay([shortcut()], 0, SHORTCUT_POLL_WINDOW_MS)).toBe(false)
+    expect(shortcutPollDelay([shortcut({ audit: 'reviewing' })], 0, 1_000)).toBe(false)
+    expect(shortcutPollDelay([shortcut({ sync_error: 'boom' })], 0, 1_000)).toBe(false)
+    expect(shortcutPollDelay(undefined, 0, 1_000)).toBe(false)
   })
 })

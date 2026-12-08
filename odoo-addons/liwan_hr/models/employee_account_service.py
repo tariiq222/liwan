@@ -228,15 +228,20 @@ class LiwanAccessHrService(models.AbstractModel):
         # No record is read: the actor may lack employee read access, and the company is the one the SQL is scoped to.
         self.env['hr.employee']._liwan_assert_lifecycle_writable({'company_id': company_id, 'user_id': user_id})
         user_id = user_id or None
+        # A pending ORM write on either row must reach the database first, or the cache would hide it from the SQL.
+        self.env['hr.employee'].flush_model()
+        self.env['resource.resource'].flush_model()
         self.env.cr.execute(
             """
             UPDATE resource_resource
                SET user_id = %s
              WHERE id = (SELECT resource_id FROM hr_employee WHERE id = %s AND company_id = %s)
                AND company_id = %s
+            RETURNING id
             """,
             [user_id, employee_id, company_id, company_id],
         )
+        resource_ids = [row[0] for row in self.env.cr.fetchall()]
         self.env.cr.execute(
             'UPDATE hr_employee SET user_id = %s WHERE id = %s AND company_id = %s',
             [user_id, employee_id, company_id],
@@ -245,6 +250,9 @@ class LiwanAccessHrService(models.AbstractModel):
             msg = 'not_found'
             raise LiwanAccessRule(msg, 'employee is not available', status=404)
         employee = self.env['hr.employee'].browse(employee_id)
+        resource = self.env['resource.resource'].browse(resource_ids)
+        resource.invalidate_recordset(['user_id'])
+        resource.modified(['user_id'])
         employee.invalidate_recordset(['user_id'])
         employee.modified(['user_id'])
 

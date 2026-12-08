@@ -93,7 +93,6 @@ class TestActualAccount(PmoFinanceCase):
     def _set_mode(self, mode, creators='managers'):
         self.company.with_company(self.company)._liwan_write_pmo_settings({
             'liwan_pmo_finance_cost_center_mode': mode,
-            'liwan_pmo_settings_initialized': True,
             'liwan_pmo_project_creators': creators,
             'liwan_pmo_default_stages': '[{"name": "New", "fold": false}]',
         })

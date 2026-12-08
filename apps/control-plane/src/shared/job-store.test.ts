@@ -135,6 +135,7 @@ function restoreFixture(approval: Record<string, unknown> | null, flags: { dupli
     if (sql.includes('FROM shared_restore_approvals')) {
       const available=Boolean(approval && !approval.consumed_at && approval.expires_at!=='expired')
       if(!approval || (sql.includes('WHERE a.id=$1 AND a.consumed_at IS NULL') && !available))return result()
+      if(approval.purged_at && sql.includes('b.purged_at IS NULL'))return result()
       return result([{...approval,approval_available:available}])
     }
     if (sql.includes("blocker.state='running'")) return result([])
@@ -171,6 +172,7 @@ it.each([
   ['foreign backup', { ...approvalRow, backup_tenant_id: 'ad03d956-efef-4f80-baf3-9c23ea46e945' }],
   ['already consumed', { ...approvalRow, consumed_at: '2026-01-01T00:00:00Z' }],
   ['expired', { ...approvalRow, expires_at: 'expired' }],
+  ['purged backup', { ...approvalRow, purged_at: '2026-01-01T00:00:00Z' }],
 ])('rejects a %s restore approval before any job is queued', async (_name,approval)=>{
   const f=restoreFixture(approval as Record<string, unknown>)
   await expect(enqueueSharedJob(f.pool,request.requestId,actor,restoreRequest,'Restore')).rejects.toThrow('shared_restore_approval_unavailable')

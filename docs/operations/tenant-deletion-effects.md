@@ -109,7 +109,7 @@ A finished drop also leaves `<tenant-storage>/<tenantId>.dropped` in the effect'
 
 ## Off-site backups
 
-`python3 -B -m deploy.backup purge --tenant <registry id> --settle-seconds <n>` lists every key under `<id>/`, deletes, waits, lists and deletes again, then lists once more and fails (exit 3, `status: incomplete`) unless the prefix is empty. It refuses an empty id, a slash, anything outside `^[a-z][a-z0-9_-]{0,62}$` and `control-plane`. It is not `prune`: nothing is kept. The report holds counts only.
+`python3 -B -m deploy.backup purge --tenant <registry id> --settle-seconds <n>` lists every key under `<id>/`, deletes, waits, lists and deletes again, then lists once more and fails (exit 3, `status: incomplete`) unless the prefix is empty. It refuses an empty id, a slash, anything outside `^[a-z][a-z0-9_-]{0,62}$` and `control-plane`. It deletes with the separate prune key (`LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY` and `LIWAN_BACKUP_S3_PRUNE_SECRET_KEY`, next to the bucket variables the effect already receives); the capture key cannot delete, and a missing prune key refuses the purge before any request. It is not `prune`: nothing is kept. The report holds counts only.
 
 ## What is never touched
 

@@ -13,6 +13,7 @@ from liwan_ai_service.control import StateCompatibilityError, queue_writer_role
 from liwan_ai_service.knowledge import (
     DRAIN_BATCH,
     QUEUE_MAX_AGE_HOURS,
+    SEARCH_LIMIT,
     PgvectorMissing,
     PostgresKnowledgeStore,
     QueueRow,
@@ -89,6 +90,15 @@ async def queue(pool, kind, model=None, res_id=None, company_id=None, chunks=Non
 
 async def upsert(pool, res_id, chunks, company_id=1, model="project.task"):
     await queue(pool, "upsert", model, res_id, company_id, chunks)
+
+
+async def insert_chunks(pool, rows):
+    """Index ``(res_id, vector literal)`` rows directly, as one chunk each of company 1."""
+    async with pool.connection() as conn, conn.cursor() as cursor:
+        await cursor.executemany(
+            "INSERT INTO ai_knowledge_chunk (model, res_id, company_id, chunk_no, embed_model, embedding)"
+            " VALUES ('project.task', %s, 1, 0, 'fake:1', %s::vector)", rows,
+        )
 
 
 async def count(pool, table):
@@ -226,6 +236,16 @@ async def test_a_search_is_ordered_by_cosine_distance_and_stays_in_its_company_a
     assert await store.search(3, VECTORS["alpha"], "fake:1") == []
     assert await store.search(1, VECTORS["alpha"], "another:model") == []  # vectors of another model are another space
     assert await store.search(1, [1.0, 0.0], "fake:1") == []  # and a vector of another size is never compared
+
+
+async def test_a_search_goes_past_the_first_page_and_stops_at_the_bound(pool):
+    store = PostgresKnowledgeStore(pool)
+    await insert_chunks(pool, [(res_id, "[1,0,0]") for res_id in range(1, 41)] + [(41, "[0.9,0.1,0]")])
+    refs = await store.search(1, VECTORS["alpha"], "fake:1")
+    assert [ref["res_id"] for ref in refs] == list(range(1, 42))  # the 41st nearest is a candidate Odoo may still resolve
+    await insert_chunks(pool, [(res_id, "[0,1,0]") for res_id in range(42, SEARCH_LIMIT + 6)])
+    refs = await store.search(1, VECTORS["alpha"], "fake:1")
+    assert [ref["res_id"] for ref in refs] == list(range(1, SEARCH_LIMIT + 1))  # never more, however large the index
 
 
 async def test_a_new_embedding_model_is_searched_apart_until_the_index_is_rebuilt(pool):

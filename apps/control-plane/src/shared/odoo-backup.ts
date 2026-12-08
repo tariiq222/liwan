@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto'
-import {readFile,stat,mkdir,writeFile,rename,chmod} from 'node:fs/promises'
+import {readFile,readdir,stat,mkdir,writeFile,rename,chmod} from 'node:fs/promises'
 import {join} from 'node:path'
 import type {Pool,PoolClient} from 'pg'
 import {z} from 'zod'
@@ -16,50 +16,63 @@ import {RegistryError} from './registry-store.js'
 import { actorHolds, actorLabel } from '../admin-auth/grants.js'
 
 const hash=z.string().regex(/^[a-f0-9]{64}$/)
-/** A console artifact's manifest. `databaseSha256`/`filestoreSha256` are the plaintext digests a restore
- * compares with the approval; every artifact is encrypted per file, so the ciphertext digests, sizes and
- * `cipher` are required and a manifest without them is rejected. */
+/** The one backup manifest (`deploy/backup/manifest.py`, `BackupManifest`): the HMAC-authenticated record beside the
+ * ciphertext. A console artifact is a `candidate` of one database snapshot plus every object that snapshot
+ * references. The control plane holds no key, so it cannot check `authentication_tag`; the effect does in `observe`. */
 export const manifestSchema=z.strictObject({
- schemaVersion:z.literal(1),format:z.literal('odoo-pg-filestore-v1'),backupId:z.uuid(),controlTenantId:z.uuid(),binding:tenantBindingSchema,
- businessKey:z.string(),payloadDigest:hash,databaseSha256:hash,filestoreSha256:hash,
- databaseCiphertextSha256:hash,filestoreCiphertextSha256:hash,
- databaseCiphertextBytes:z.number().int().positive(),filestoreCiphertextBytes:z.number().int().positive(),
- cipher:z.literal('aes-256-cbc-pbkdf2'),
- sourceImageId:z.string().regex(/^sha256:[a-f0-9]{64}$/),postgresImageId:z.string().regex(/^sha256:[a-f0-9]{64}$/),capturedAt:z.iso.datetime(),
- inventory:z.strictObject({databaseAttachments:z.array(z.tuple([z.number().int(),hash,z.number().int().nonnegative()])),attachments:z.array(z.tuple([z.number().int(),z.string().nullable(),z.string().nullable(),z.number().int()])),projects:z.number().int(),tasks:z.number().int(),modules:z.array(z.unknown()),profile:z.array(z.unknown())}),
+ format:z.literal('odoo-pg-bucket-v2'),tenant:tenantBindingSchema.shape.tenantId,kind:z.literal('candidate'),
+ captured_at:z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{6}Z$/),
+ plaintext_sha256:hash,ciphertext_sha256:hash,plaintext_bytes:z.number().int().positive(),ciphertext_bytes:z.number().int().positive(),
+ database_sha256:hash,contents_sha256:hash,contents_object_count:z.number().int().nonnegative(),contents_object_bytes:z.number().int().nonnegative(),
+ cipher:z.literal('aes-256-cbc-pbkdf2'),consistency:z.literal('SNAPSHOT'),authentication_tag:hash,
 })
-export function validateRealBackupManifest(value:unknown,expected:{backupId:string;binding:TenantBinding;controlTenantId:string}){
- const manifest=manifestSchema.parse(value)
- if(manifest.backupId!==expected.backupId || manifest.controlTenantId!==expected.controlTenantId)throw Error('shared_artifact_mismatch')
- assertSameBinding(manifest.binding,expected.binding)
+/** What the effect reserved before the capture: the job it ran for and the images it captured from. */
+const reservationSchema=z.strictObject({digest:hash,attemptId:z.uuid(),
+ sourceImageId:z.string().regex(/^sha256:[a-f0-9]{64}$/),postgresImageId:z.string().regex(/^sha256:[a-f0-9]{64}$/)})
+/** The artifact must be the one this job's effect wrote for this tenant: the manifest names the tenant, and the
+ * reservation beside the store names the job's payload digest. */
+export function validateRealBackupManifest(artifact:{manifest:unknown;reservation:unknown},expected:{binding:TenantBinding;payloadDigest:string}){
+ const manifest=manifestSchema.parse(artifact.manifest),reservation=reservationSchema.parse(artifact.reservation)
+ if(manifest.tenant!==expected.binding.tenantId || reservation.digest!==expected.payloadDigest)throw Error('shared_artifact_mismatch')
  return manifest
 }
 export function realRestoreHost(approvalId:string,suffix:string){
  z.uuid().parse(approvalId);z.string().regex(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/).parse(suffix)
  return `r${approvalId.replaceAll('-','')}.restore.${suffix}`
 }
-async function readManifest(runtime:SharedRuntimeConfig,backupId:string){
- z.uuid().parse(backupId)
- const directory=join(runtime.stateDir,'backups',backupId),path=join(directory,'manifest.json')
+const MAX_MANIFEST_BYTES=64*1024
+async function readSmallJson(path:string){
  assertNoSymlink(path)
- if((await stat(path)).size>16*1024*1024)throw Error('shared_artifact_invalid')
+ if((await stat(path)).size>MAX_MANIFEST_BYTES)throw Error('shared_artifact_invalid')
  const bytes=await readFile(path)
- return {directory,value:JSON.parse(bytes.toString('utf8')) as unknown,sha256:createHash('sha256').update(bytes).digest('hex')}
+ return {value:JSON.parse(bytes.toString('utf8')) as unknown,sha256:createHash('sha256').update(bytes).digest('hex')}
+}
+/** The single artifact of one console backup: `backups/<id>/store/<tenantId>/candidate/<stamp>/manifest.json`, in the
+ * per-backup store the effect captured into, and the reservation beside that store. */
+async function readManifest(runtime:SharedRuntimeConfig,backupId:string,tenantId:string){
+ z.uuid().parse(backupId);tenantBindingSchema.shape.tenantId.parse(tenantId)
+ const directory=join(runtime.stateDir,'backups',backupId),captures=join(directory,'store',tenantId,'candidate')
+ assertNoSymlink(captures)
+ const stamps=await readdir(captures)
+ if(stamps.length!==1)throw Error('shared_artifact_invalid')
+ const manifest=await readSmallJson(join(captures,stamps[0]!,'manifest.json'))
+ if((manifest.value as {captured_at?:unknown}|null)?.captured_at!==stamps[0])throw Error('shared_artifact_invalid')
+ const reservation=await readSmallJson(join(directory,'reservation.json'))
+ return {directory,manifest:manifest.value,reservation:reservation.value,sha256:manifest.sha256}
 }
 export async function recordOdooBackup(pool:Pool,runtime:SharedRuntimeConfig,job:SharedJob,claim:{attemptId:string;fence:number;assertOwned:()=>Promise<void>}){
  if(job.operation!=='backup')throw Error('unexpected_job')
- const stored=await readManifest(runtime,job.requestId)
+ const stored=await readManifest(runtime,job.requestId,job.binding.tenantId)
  await claim.assertOwned()
  return transaction(pool,async client=>{
   const rows=await client.query('SELECT id,control_tenant_id,issuer,actor_uid FROM shared_jobs WHERE business_key=$1 AND payload_digest=$2 AND state=\'running\' AND lease_until>clock_timestamp() AND attempt_id=$3 AND fence=$4 FOR UPDATE',[businessKey(job),payloadDigest(job),claim.attemptId,claim.fence])
   if(rows.rowCount!==1)throw Error('shared_lease_lost')
   const row=rows.rows[0];await requireJobAuthority(client,row.control_tenant_id,{issuer:row.issuer,actorUid:Number(row.actor_uid)})
-  const manifest=validateRealBackupManifest(stored.value,{backupId:job.requestId,binding:job.binding,controlTenantId:row.control_tenant_id})
-  if(manifest.payloadDigest!==payloadDigest(job) || manifest.businessKey!==businessKey(job))throw Error('shared_artifact_mismatch')
+  const manifest=validateRealBackupManifest(stored,{binding:job.binding,payloadDigest:payloadDigest(job)})
   await client.query(`INSERT INTO shared_backups(id,control_tenant_id,tenant_id,database_name,filestore,snapshot,database_sha256,filestore_sha256,artifact_path,consistency,created_by)
-   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'verified',$10)`,[job.requestId,row.control_tenant_id,job.binding.tenantId,job.binding.database,job.binding.filestore,manifest,manifest.databaseSha256,manifest.filestoreSha256,stored.directory,actorLabel({issuer:row.issuer,actorUid:Number(row.actor_uid)})])
-  await client.query("INSERT INTO shared_odoo_backups(backup_id,job_id,format,manifest_sha256,source_registry_revision) VALUES($1,$2,'odoo-pg-filestore-v1',$3,$4)",[job.requestId,row.id,stored.sha256,job.binding.registryRevision])
-  await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',[randomUUID(),actorLabel({issuer:row.issuer,actorUid:Number(row.actor_uid)}),'shared_odoo_backup.verified',job.requestId,'Quiesced database and filestore capture verified',{databaseSha256:manifest.databaseSha256,filestoreSha256:manifest.filestoreSha256}])
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'verified',$10)`,[job.requestId,row.control_tenant_id,job.binding.tenantId,job.binding.database,job.binding.filestore,manifest,manifest.database_sha256,manifest.contents_sha256,stored.directory,actorLabel({issuer:row.issuer,actorUid:Number(row.actor_uid)})])
+  await client.query("INSERT INTO shared_odoo_backups(backup_id,job_id,manifest_sha256,source_registry_revision) VALUES($1,$2,$3,$4)",[job.requestId,row.id,stored.sha256,job.binding.registryRevision])
+  await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',[randomUUID(),actorLabel({issuer:row.issuer,actorUid:Number(row.actor_uid)}),'shared_odoo_backup.verified',job.requestId,'Database snapshot and referenced files capture verified',{databaseSha256:manifest.database_sha256,filestoreSha256:manifest.contents_sha256}])
  })
 }
 export async function resolveOdooBackupAuthority(pool:Pool,runtime:SharedRuntimeConfig,job:SharedJob,options:{starting?:boolean}={}){
@@ -131,17 +144,18 @@ export async function findVerifiedRestoreCommercialEffect(pool:Pool,controlTenan
 export async function approveOdooRestore(pool:Pool,runtime:SharedRuntimeConfig,actor:RegistryActor,controlTenantId:string,input:unknown){
  const request=sharedRestoreApprovalRequestSchema.parse(input)
  z.uuid().parse(controlTenantId)
- const artifact=await readManifest(runtime,request.backup_id)
  return transaction(pool,async client=>{
   await client.query('SELECT pg_advisory_xact_lock($1)',[REGISTRY_ADVISORY_LOCK])
   await requireJobAuthority(client,controlTenantId,actor)
   const {enabled,...binding}=await resolveRegistryBinding(client,controlTenantId)
   if(!enabled)throw Error('tenant_unavailable')
-  const rows=await client.query(`SELECT m.manifest_sha256 FROM shared_odoo_backups m JOIN shared_backups b ON b.id=m.backup_id
-   JOIN shared_jobs j ON j.id=m.job_id WHERE b.id=$1 AND b.control_tenant_id=$2 AND j.state='verified' AND j.receipt->>'status'='verified'
+  const rows=await client.query(`SELECT m.manifest_sha256,j.payload_digest FROM shared_odoo_backups m JOIN shared_backups b ON b.id=m.backup_id
+   JOIN shared_jobs j ON j.id=m.job_id WHERE b.id=$1 AND b.control_tenant_id=$2 AND b.purged_at IS NULL AND j.state='verified' AND j.receipt->>'status'='verified'
    AND j.receipt->>'payloadDigest'=j.payload_digest`,[request.backup_id,controlTenantId])
-  if(rows.rowCount!==1 || rows.rows[0].manifest_sha256!==artifact.sha256)throw Error('shared_backup_unavailable')
-  validateRealBackupManifest(artifact.value,{backupId:request.backup_id,controlTenantId,binding})
+  if(rows.rowCount!==1)throw Error('shared_backup_unavailable')
+  const artifact=await readManifest(runtime,request.backup_id,binding.tenantId)
+  if(rows.rows[0].manifest_sha256!==artifact.sha256)throw Error('shared_backup_unavailable')
+  validateRealBackupManifest(artifact,{binding,payloadDigest:rows.rows[0].payload_digest})
   const approvalId=randomUUID(),target='liwan_scratch_'+randomUUID().replaceAll('-','')
   const reserved=await client.query('SELECT 1 FROM shared_registry_bindings WHERE database_name=$1 OR filestore=$1',[target])
   if(reserved.rowCount)throw Error('restore_target_reserved')

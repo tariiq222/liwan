@@ -20,8 +20,6 @@ class TestProjectCharterApi(LiwanPmoCase):
     def setUp(self):
         super().setUp()
         params = self.env['ir.config_parameter'].sudo()
-        params.set_param('liwan_pmo.project_creators', 'managers')
-        params.set_param('liwan_pmo.default_stages', False)
         params.set_param(f'liwan_pmo.require_manager_on_create.{self.env.company.id}', 'false')
         params.set_param(f'liwan_pmo.require_end_date_on_create.{self.env.company.id}', 'false')
         self.type_tech = self.env['liwan.project.type'].search([

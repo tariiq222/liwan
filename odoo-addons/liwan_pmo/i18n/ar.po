@@ -1611,11 +1611,6 @@ msgid "Liwan Pmo Project Creators"
 msgstr "منشئو المشاريع في مكتب المشاريع"
 
 #. module: liwan_pmo
-#: model:ir.model.fields,field_description:liwan_pmo.field_res_company__liwan_pmo_settings_initialized
-msgid "Liwan Pmo Settings Initialized"
-msgstr "تهيئة إعدادات مكتب المشاريع"
-
-#. module: liwan_pmo
 #: model:ir.model.fields,field_description:liwan_pmo.field_project_project__liwan_priority
 msgid "Liwan Priority"
 msgstr "الأولوية"

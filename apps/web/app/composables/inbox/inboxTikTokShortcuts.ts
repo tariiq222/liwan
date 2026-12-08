@@ -60,3 +60,18 @@ export function buildShortcut(draft: ShortcutDraft): InboxTikTokShortcutCreate |
 export function nextShortcutSequence(items: readonly InboxTikTokShortcut[]): number {
   return items.reduce((next, item) => Math.max(next, item.sequence + 1), 0)
 }
+
+/** How often, and for how long after a change, the list is refetched while the server has not pushed an item yet. */
+export const SHORTCUT_POLL_INTERVAL_MS = 3_000
+export const SHORTCUT_POLL_WINDOW_MS = 30_000
+
+/** An item the cron queue has not pushed yet: still a draft and carrying no error. */
+export function shortcutPending(shortcut: Pick<InboxTikTokShortcut, 'audit' | 'sync_error'>): boolean {
+  return shortcut.audit === 'draft' && !shortcut.sync_error
+}
+
+/** The refetch delay: the interval while an item is pending and the window since the change is open, else false. */
+export function shortcutPollDelay(items: readonly InboxTikTokShortcut[] | undefined, sinceMs: number, nowMs: number): number | false {
+  if (!items?.some(shortcutPending)) return false
+  return nowMs - sinceMs < SHORTCUT_POLL_WINDOW_MS ? SHORTCUT_POLL_INTERVAL_MS : false
+}

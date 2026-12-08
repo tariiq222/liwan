@@ -71,3 +71,19 @@ async def test_the_outbox_forgets_a_leaver_and_the_sweep_deletes_their_runs(pool
     assert await store.expired_leavers(0) == []
     with pytest.raises(ValueError, match="left"):  # still marked until reactivated
         await store.remember("42", "after the sweep")
+
+
+async def test_a_backlog_larger_than_one_batch_is_drained_whole_and_in_order(pool, monkeypatch):
+    monkeypatch.setattr("liwan_ai_service.memory.OUTBOX_BATCH", 2)
+    store = PostgresMemoryStore(pool)
+    async with pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO ai_outbox (kind, user_ref) VALUES ('user_deactivated', '50'), ('user_deactivated', '51'),"
+            " ('user_reactivated', '50'), ('user_deactivated', '52'), ('user_reactivated', '52')",
+        )
+    assert await store.drain_outbox() == 5
+    async with pool.connection() as conn:
+        (left,) = await (await conn.execute("SELECT count(*) FROM ai_outbox")).fetchone()
+        leavers = await (await conn.execute("SELECT user_ref FROM ai_leavers ORDER BY user_ref")).fetchall()
+    assert left == 0 and leavers == [("51",)]  # a reactivation in a later batch still answers its deactivation
+    assert await store.drain_outbox() == 0

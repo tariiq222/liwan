@@ -2,7 +2,7 @@
 {
     'name': 'Liwan Approval Service',
     'summary': 'Versioned approval processes, decisions and audit records',
-    'version': '19.0.1.0.0',
+    'version': '19.0.1.1.0',
     'category': 'Hidden',
     'license': 'LGPL-3',
     'depends': ['liwan_api', 'base_tier_validation'],

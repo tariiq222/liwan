@@ -477,9 +477,8 @@ export function createApp(pool: Pool, config: Config & { tls?: { key: Buffer; ce
         return respond(res, 200, await sharedProvisioningProgress(pool,sharedProgress[1]!))
       }
       // The backups of one workspace for the console: ids, times, names and states only (see shared/backup-list.ts).
-      // Starting one (`POST .../jobs`, operation backup) stops the shared Odoo service for EVERY workspace on the stack
-      // while the capture runs, then starts it again; a capture that fails after the stop leaves it stopped until an
-      // operator recovers the job (tools/shared_saas_lifecycle/odoo_backup.py, `capture`).
+      // Starting one (`POST .../jobs`, operation backup) takes the capture while the shared Odoo service keeps running:
+      // nothing is stopped, so a failed capture leaves no service to recover (tools/shared_saas_lifecycle/odoo_backup.py, `capture`).
       const sharedBackups = pathname.match(new RegExp(`^/v1/shared/tenants/(${UUID})/backups$`))
       if (method === 'GET' && sharedBackups) {
         requireCapability(auth, 'vendor.read')

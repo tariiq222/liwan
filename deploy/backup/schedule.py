@@ -1,0 +1,205 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+"""The hourly run of ``liwan-tenant-backup.timer``: capture every active tenant, prune, check freshness.
+
+``python3 -B -m deploy.backup.schedule`` lists the tenants the published registry still binds
+(the same list the release captures from; retired tenants are not in it), then for each one in
+turn captures an hourly artifact (and a daily one in the daily hour), prunes it with the
+retention rule and checks that its newest complete artifact is within the RPO. The freshness
+check runs after the capture, so it reports a tenant whose capture did not produce a new
+artifact, never the normal hourly gap. The target is one hour of data loss (RPO), with no
+point-in-time recovery.
+
+A tenant that fails does not stop the others. Every failure raises ``backup_failed`` (or
+``backup_stale``) through ``deploy/alerts.py`` with a closed reason, and the run exits 1.
+Configuration is the environment in ``control-plane/tenant-backup.env.example``.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from deploy import alerts
+from deploy.backup import cli
+from deploy.backup.capture import RPO_SECONDS
+from deploy.backup.errors import BackupError, require
+from deploy.backup.manifest import KIND_DAILY, KIND_HOURLY
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+EXIT_OK = 0
+EXIT_FAILED = 1
+
+# The daily artifact is captured in the run that starts in this UTC hour (02:15, as the control plane's).
+DAILY_CAPTURE_HOUR_UTC = 2
+
+ENV_WORK_ROOT = 'LIWAN_TENANT_BACKUP_WORK_ROOT'
+ENV_DATA_DIR = 'LIWAN_TENANT_BACKUP_DATA_DIR'
+ENV_PG_DUMP = 'LIWAN_TENANT_BACKUP_PG_DUMP'
+ENV_PG_HOST = 'LIWAN_TENANT_BACKUP_PG_HOST'
+ENV_PG_PORT = 'LIWAN_TENANT_BACKUP_PG_PORT'
+ENV_PG_USER = 'LIWAN_TENANT_BACKUP_PG_USER'
+ENV_STORE_ROOT = 'LIWAN_TENANT_BACKUP_STORE_ROOT'
+
+# The alert target when no tenant can be named: the list itself could not be read.
+REGISTRY_TARGET = 'tenant-registry'
+REASON_REGISTRY = 'tenant list unavailable'
+REASON_NO_BACKUP = 'no complete backup exists'
+REASON_PRUNE = 'retention prune failed'
+REASON_AGE_CHECK = 'freshness check could not run'
+
+Invoke = Callable[[list[str]], tuple[int, str]]
+Alert = Callable[[list[str]], int]
+
+
+@dataclass(frozen=True)
+class ScheduleConfig:
+    """Where the captures read from and work in; every path is the operator's, none is a secret."""
+
+    work_root: Path
+    data_dir: Path
+    pg_dump: Path
+    pg_host: str | None = None
+    pg_port: str | None = None
+    pg_user: str | None = None
+    store_root: Path | None = None
+
+    @classmethod
+    def from_environment(cls, environ: Mapping[str, str]) -> ScheduleConfig:
+        def required(name: str) -> str:
+            value = environ.get(name, '').strip()
+            require(bool(value), f'{name} is required')
+            return value
+
+        def optional(name: str) -> str | None:
+            return environ.get(name, '').strip() or None
+
+        store_root = optional(ENV_STORE_ROOT)
+        return cls(
+            work_root=Path(required(ENV_WORK_ROOT)),
+            data_dir=Path(required(ENV_DATA_DIR)),
+            pg_dump=Path(required(ENV_PG_DUMP)),
+            pg_host=optional(ENV_PG_HOST),
+            pg_port=optional(ENV_PG_PORT),
+            pg_user=optional(ENV_PG_USER),
+            store_root=Path(store_root) if store_root else None,
+        )
+
+    def store_arguments(self) -> list[str]:
+        return ['--store-root', str(self.store_root)] if self.store_root else []
+
+    def capture_arguments(self, tenant: str, kind: str) -> list[str]:
+        arguments = [
+            'capture', '--tenant', tenant, '--kind', kind,
+            '--work-root', str(self.work_root), '--data-dir', str(self.data_dir),
+            '--pg-dump', str(self.pg_dump),
+        ]
+        for flag, value in (('--pg-host', self.pg_host), ('--pg-port', self.pg_port), ('--pg-user', self.pg_user)):
+            if value:
+                arguments += [flag, value]
+        return arguments + self.store_arguments()
+
+
+def capture_kinds(now: datetime) -> tuple[str, ...]:
+    """The kinds one run captures: hourly always, daily as well in the daily hour."""
+    return (KIND_HOURLY, KIND_DAILY) if now.hour == DAILY_CAPTURE_HOUR_UTC else (KIND_HOURLY,)
+
+
+def invoke_cli(argv: list[str]) -> tuple[int, str]:
+    """Run one backup command in this process; its JSON report is returned, not printed."""
+    stdout = io.StringIO()
+    with contextlib.redirect_stdout(stdout):
+        code = cli.main(argv)
+    return code, stdout.getvalue()
+
+
+def send_alert(argv: list[str]) -> int:
+    return alerts.main(argv)
+
+
+def run(
+    config: ScheduleConfig,
+    *,
+    now: datetime | None = None,
+    tenants: Callable[[], list[str]] = cli.registry_tenants,
+    invoke: Invoke = invoke_cli,
+    alert: Alert = send_alert,
+) -> int:
+    """Back up every active tenant once; the exit code is 0 only when every tenant is fresh."""
+    current = now or datetime.now(timezone.utc)
+    failures = 0
+
+    def fail(target: str, reason: str, alert_arguments: list[str] | None = None) -> None:
+        nonlocal failures
+        failures += 1
+        sys.stderr.write(f'tenant-backup: {target}: {reason}\n')
+        arguments = alert_arguments or ['backup_failed', '--database', target, '--reason', reason]
+        if alert(arguments) != alerts.EXIT_OK:
+            sys.stderr.write('tenant-backup: the alert was not delivered\n')
+
+    try:
+        active = tenants()
+    except BackupError:
+        fail(REGISTRY_TARGET, REASON_REGISTRY)
+        return EXIT_FAILED
+
+    for tenant in active:
+        captured = True
+        for kind in capture_kinds(current):
+            code, _report = invoke(config.capture_arguments(tenant, kind))
+            if code != cli.EXIT_OK:
+                captured = False
+                fail(tenant, f'{kind} capture failed')
+        # A failed capture leaves the previous artifacts; the retention rule always keeps the newest of each kind.
+        code, _report = invoke(['prune', '--tenant', tenant, *config.store_arguments()])
+        if code != cli.EXIT_OK:
+            fail(tenant, REASON_PRUNE)
+        if captured:
+            check_freshness(config, tenant, invoke, fail)
+    return EXIT_FAILED if failures else EXIT_OK
+
+
+def check_freshness(
+    config: ScheduleConfig,
+    tenant: str,
+    invoke: Invoke,
+    fail: Callable[..., None],
+) -> None:
+    """Report a tenant whose newest complete artifact is older than the RPO, or absent."""
+    code, report = invoke(['age', '--tenant', tenant, *config.store_arguments()])
+    if code == cli.EXIT_OK:
+        return
+    if code != cli.EXIT_NOT_VERIFIED:
+        fail(tenant, REASON_AGE_CHECK)
+        return
+    try:
+        age = json.loads(report)['age_seconds']
+    except (ValueError, KeyError, TypeError):
+        fail(tenant, REASON_AGE_CHECK)
+        return
+    if age is None:
+        fail(tenant, REASON_NO_BACKUP)
+        return
+    fail(tenant, f'newest backup is {int(age)} seconds old',
+         ['backup_stale', '--database', tenant, '--age-seconds', str(int(age)), '--rpo-seconds', str(RPO_SECONDS)])
+
+
+def main(environ: Mapping[str, str] | None = None) -> int:
+    try:
+        config = ScheduleConfig.from_environment(environ if environ is not None else os.environ)
+    except BackupError as error:
+        sys.stderr.write(f'tenant-backup: {error}\n')
+        return cli.EXIT_REFUSED
+    return run(config)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
