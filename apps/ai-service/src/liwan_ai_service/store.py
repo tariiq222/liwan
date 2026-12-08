@@ -7,6 +7,7 @@ bootstrap of a tenant database's ``liwan_ai`` schema; the runtime only validates
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 import secrets
 from dataclasses import dataclass, field
@@ -22,7 +23,7 @@ from liwan_ai_service.tenant_config import DEFAULT_RETENTION_DAYS
 ACTIVE = ("running", "executing")  # a process holds the run: only its lease settles it
 EXECUTING = "executing"  # a claimed write: it may already have run, so a stale one is never re-entered by claim or resume
 DRAIN_ACTIVE = (*ACTIVE, "waiting_tool")  # the BFF is still answering an automatic read between two service streams
-TENANT_LOCK = (184732, 2)  # operator-only session lock: serializes the tenant bootstrap across processes
+TENANT_LOCK = (184732, 2)  # operator-only session lock: serializes the tenant bootstrap and upgrade across processes
 
 
 def is_stale(record: RunRecord, stale_after_seconds: float) -> bool:
@@ -205,9 +206,28 @@ CREATE_TENANT_SCHEMA = (
     " CONSTRAINT ai_tenant_config_key_base_url_check CHECK (key_base_url IS NULL OR key_provider IS NOT NULL))",
     "INSERT INTO ai_tenant_config (retention_days) VALUES (%(retention_days)s) ON CONFLICT (singleton) DO NOTHING",
     "CREATE TABLE ai_tenant_schema (singleton BOOLEAN PRIMARY KEY DEFAULT true CHECK (singleton),"
-    " state_version TEXT NOT NULL, checkpoint_version INTEGER NOT NULL)",
+    " state_version TEXT NOT NULL, checkpoint_version INTEGER NOT NULL, schema_version INTEGER NOT NULL)",
 )
-INSERT_TENANT_SCHEMA = "INSERT INTO ai_tenant_schema (state_version, checkpoint_version) VALUES (%s, %s)"
+INSERT_TENANT_SCHEMA = "INSERT INTO ai_tenant_schema (state_version, checkpoint_version, schema_version) VALUES (%s, %s, %s)"
+# Version 1 is the tenant schema as the release before versioning created it: every table of that release, and no
+# ``schema_version`` column. The CREATE statements always describe the current version; a schema created by an older
+# release reaches it through SCHEMA_STEPS.
+BASELINE_SCHEMA_VERSION = 1
+# The forward steps in order, each a tuple of SQL statements: the step at index ``i`` brings version ``i + 1`` to
+# ``i + 2``. A change to the CREATE statements lands together with the step that makes the same change to an existing schema.
+SCHEMA_STEPS: tuple[tuple[str, ...], ...] = ()
+LABEL_BASELINE = (
+    f"ALTER TABLE ai_tenant_schema ADD COLUMN schema_version INTEGER NOT NULL DEFAULT {BASELINE_SCHEMA_VERSION}",
+    "ALTER TABLE ai_tenant_schema ALTER COLUMN schema_version DROP DEFAULT",
+)
+SET_SCHEMA_VERSION = "UPDATE ai_tenant_schema SET schema_version = %s WHERE singleton"
+
+
+def schema_version() -> int:
+    """The tenant schema version this release creates and requires."""
+    return BASELINE_SCHEMA_VERSION + len(SCHEMA_STEPS)
+
+
 RUN_COLUMNS = "run_id, user_ref, status, created_at, updated_at, lease, pending_call_id, title, title_locked, archived_at"
 _OLD_RUN_IDS = "SELECT run_id FROM ai_runs WHERE updated_at < now() - make_interval(days => %s) FOR UPDATE"
 DELETE_USER_CHECKPOINTS = (
@@ -420,8 +440,76 @@ TENANT_COLUMNS_QUERY = (
 )
 
 
-async def _require_defined_columns(conn) -> None:
-    """Refuse a schema whose columns differ from this release's definition (an older bootstrap, a hand edit)."""
+# Every column of the service's own tables (all named ``ai_*``), as TENANT_COLUMNS_QUERY reads them.
+OWN_COLUMNS_QUERY = (
+    "SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull FROM pg_attribute a"
+    " JOIN pg_class c ON c.oid = a.attrelid"
+    " WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind = 'r' AND left(c.relname, 3) = 'ai_'"
+    " AND a.attnum > 0 AND NOT a.attisdropped"
+)
+# columns_fingerprint of the version 1 schema: what an unversioned schema must equal to be labelled version 1.
+BASELINE_COLUMNS_SHA256 = "4c3e77a0828faff6815b62c57946ce69fad409ded2edf30b38cfe3087201f0a0"
+SCHEMA_VERSION_COLUMN = (
+    "SELECT 1 FROM pg_attribute"
+    " WHERE attrelid = to_regclass('ai_tenant_schema') AND attname = 'schema_version' AND NOT attisdropped"
+)
+
+
+def columns_fingerprint(rows: list[tuple[str, str, str, bool]]) -> str:
+    """One digest of ``(table, column, catalog type, not null)`` rows, whatever their order."""
+    lines = sorted(f"{table}.{column} {kind} {'not null' if not_null else 'null'}" for table, column, kind, not_null in rows)
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()
+
+
+def _incompatible(found: int | None, detail: str) -> StateCompatibilityError:
+    label = "is unversioned" if found is None else f"is at version {found}"
+    return StateCompatibilityError(
+        f"ai_state_incompatible: the tenant schema {label} and this release expects version {schema_version()}: {detail}"
+    )
+
+
+async def stored_schema_version(conn) -> int | None:
+    """The version the tenant schema is labelled with; None for a schema created before versioning."""
+    if not await (await conn.execute(SCHEMA_VERSION_COLUMN)).fetchone():
+        return None
+    row = await (await conn.execute("SELECT schema_version FROM ai_tenant_schema WHERE singleton")).fetchone()
+    if not row:
+        raise StateCompatibilityError("ai_state_incompatible: ai_tenant_schema holds no version row")
+    return row[0]
+
+
+async def _label_baseline(conn) -> None:
+    """Label an unversioned schema as version 1, only when it is exactly the schema that release created."""
+    rows = await (await conn.execute(OWN_COLUMNS_QUERY)).fetchall()
+    if columns_fingerprint(rows) != BASELINE_COLUMNS_SHA256:
+        raise _incompatible(None, f"its columns are not those of version {BASELINE_SCHEMA_VERSION}, so it cannot be upgraded")
+    async with conn.transaction():
+        for statement in LABEL_BASELINE:
+            await conn.execute(statement)
+
+
+async def _run_schema_steps(conn, found: int) -> None:
+    """Bring a labelled schema forward one version at a time; a step and its version bump commit together."""
+    if found < BASELINE_SCHEMA_VERSION:
+        raise _incompatible(found, "no such version exists")
+    for version in range(found + 1, schema_version() + 1):
+        async with conn.transaction():
+            for statement in SCHEMA_STEPS[version - BASELINE_SCHEMA_VERSION - 1]:
+                await conn.execute(statement)
+            await conn.execute(SET_SCHEMA_VERSION, (version,))
+
+
+async def upgrade_tenant(conn) -> None:
+    """Bring an existing tenant schema to this release's version; a schema already there is left untouched."""
+    found = await stored_schema_version(conn)
+    if found is None:
+        await _label_baseline(conn)
+        found = BASELINE_SCHEMA_VERSION
+    await _run_schema_steps(conn, found)
+
+
+async def _require_defined_columns(conn, found: int) -> None:
+    """Refuse a schema whose columns differ from this release's definition (a hand edit, a step applied by hand)."""
     rows = await (await conn.execute(TENANT_COLUMNS_QUERY, (list(TENANT_COLUMNS),))).fetchall()
     actual: dict[str, set[tuple[str, str, bool]]] = {table: set() for table in TENANT_COLUMNS}
     for table, column, kind, not_null in rows:
@@ -429,8 +517,7 @@ async def _require_defined_columns(conn) -> None:
     for table, expected in TENANT_COLUMNS.items():
         if actual[table] != expected:
             differing = sorted({column for column, *_ in actual[table] ^ expected})
-            msg = f"ai_state_incompatible: {table} columns differ from this release ({', '.join(differing)})"
-            raise StateCompatibilityError(msg)
+            raise _incompatible(found, f"{table} columns differ ({', '.join(differing)})")
 
 
 async def _tenant_tables(conn):
@@ -438,7 +525,7 @@ async def _tenant_tables(conn):
 
 
 async def create_tenant_tables(conn, retention_days: int) -> None:
-    """The clean tenant schema of this release, created once; nothing here alters an existing table."""
+    """The tenant schema at this release's version, created once; nothing here alters an existing table."""
     for statement in CREATE_TENANT_SCHEMA:
         await conn.execute(statement, {"retention_days": retention_days} if "%(" in statement else None)
     for statement in CREATE_MEMORY:
@@ -457,16 +544,21 @@ async def validate_tenant(conn, checkpoint_version: int) -> None:
     if not all(tables):
         raise StateCompatibilityError("ai_state_incompatible")  # partial state (an incomplete restore) is never skipped
     await require_vector(conn)
-    await _require_defined_columns(conn)
+    found = await stored_schema_version(conn)
+    if found != schema_version():
+        raise _incompatible(found, "run --initialize-tenant for this database")
+    await _require_defined_columns(conn, found)
     version = await (await conn.execute("SELECT state_version, checkpoint_version FROM ai_tenant_schema WHERE singleton")).fetchone()
     migration = await (await conn.execute("SELECT max(v) FROM checkpoint_migrations")).fetchone()
     if (not version or len(version) != 2 or version != (AI_STATE_VERSION, checkpoint_version) or migration != (checkpoint_version,)):
-        raise StateCompatibilityError("ai_state_incompatible")
+        raise _incompatible(found, "its state or checkpoint version differs")
 
 
 async def initialize_tenant(conninfo: str, retention_days: int = DEFAULT_RETENTION_DAYS) -> None:
     """Operator bootstrap of one tenant database's ``liwan_ai`` schema; ``conninfo`` already sets ``search_path``.
 
+    Creates the schema at this release's version, or brings one an older release created forward step by step. It runs
+    as the schema's owner, and a schema already at this version is only validated.
     ``retention_days`` is the run retention window the tenant starts with (``AI_RUN_RETENTION_DAYS`` from the CLI).
     """
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
@@ -482,15 +574,16 @@ async def initialize_tenant(conninfo: str, retention_days: int = DEFAULT_RETENTI
             try:
                 await require_vector(conn)  # before any DDL: a schema without pgvector is not half-bootstrapped
                 tables = await _tenant_tables(conn)
-                if tables[-1]:  # the version marker is written last: a finished bootstrap is validated, never altered
-                    await validate_tenant(conn, checkpoint_version)
-                    return
-                # Both setups are idempotent, so a bootstrap interrupted before the marker simply completes here.
-                await checkpointer.setup()
-                await PostgresRunStore(pool).setup()
-                async with conn.transaction():
-                    await create_tenant_tables(conn, retention_days)
-                    await conn.execute(INSERT_TENANT_SCHEMA, (AI_STATE_VERSION, checkpoint_version))
+                if tables[-1]:  # the version marker is written last: a finished bootstrap is only brought forward
+                    await upgrade_tenant(conn)
+                else:
+                    # Both setups are idempotent, so a bootstrap interrupted before the marker simply completes here.
+                    await checkpointer.setup()
+                    await PostgresRunStore(pool).setup()
+                    async with conn.transaction():
+                        await create_tenant_tables(conn, retention_days)
+                        await conn.execute(INSERT_TENANT_SCHEMA, (AI_STATE_VERSION, checkpoint_version, schema_version()))
+                await validate_tenant(conn, checkpoint_version)
             finally:
                 await conn.execute(f"SELECT pg_advisory_unlock({TENANT_LOCK[0]}, {TENANT_LOCK[1]})")
     finally:
@@ -532,10 +625,10 @@ def _database_url() -> str:
 if __name__ == "__main__":
     import argparse
 
-    parser = argparse.ArgumentParser(description="One-time operator bootstrap of the AI control and tenant state")
+    parser = argparse.ArgumentParser(description="Operator bootstrap of the AI control state and bootstrap or upgrade of a tenant's state")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--initialize-control", action="store_true", help="create the release control tables in AI_DATABASE_URL")
-    mode.add_argument("--initialize-tenant", metavar="DATABASE", help="create schema liwan_ai in one tenant database")
+    mode.add_argument("--initialize-tenant", metavar="DATABASE", help="create or upgrade schema liwan_ai's tables in one tenant database")
     args = parser.parse_args()
     try:
         if args.initialize_control:
