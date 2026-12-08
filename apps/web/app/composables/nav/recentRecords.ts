@@ -17,6 +17,14 @@ export function savedRecentRecords(cookie: RecentRecordsCookie | null | undefine
   return cookie.items.filter(item => Number.isInteger(item?.id) && item.id > 0 && typeof item.name === 'string').slice(0, RECENT_RECORDS_MAX)
 }
 
+/** Sign-out: the cookies hold record names, so they do not outlive the session in this browser. */
+export function forgetRecentRecords(jar: { cookie: string }): void {
+  for (const entry of jar.cookie.split(';')) {
+    const name = entry.split('=')[0]!.trim()
+    if (name.startsWith(RECENT_RECORDS_COOKIE_PREFIX)) jar.cookie = `${name}=; Max-Age=0; Path=/`
+  }
+}
+
 /** The record moves to the front; an earlier entry of it goes, and only the newest `RECENT_RECORDS_MAX` stay. */
 export function rememberRecentRecord(items: readonly RecentRecord[], record: RecentRecord): RecentRecord[] {
   const entry = { id: record.id, name: record.name.slice(0, NAME_MAX) }

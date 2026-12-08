@@ -80,7 +80,7 @@ export function useApplyInboxPreset() {
   const { $api } = useApi()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (key: InboxPresetKey) => $api(`/api/v1/settings/inbox/presets/${key}`, { method: 'POST' }),
+    mutationFn: (key: InboxPresetKey) => $api(`/api/v1/settings/inbox/presets/${key}`, { method: 'POST', schema: InboxSettingsSchema }),
     onSuccess: () => qc.invalidateQueries({ queryKey: inboxKeys.all }),
   })
 }
@@ -248,15 +248,6 @@ export function useDeleteInboxChannel() {
 }
 
 /** The test and the template sync both change what the channel shows (state, last error, templates), so the channel is reloaded. */
-function useChannelAction(id: MaybeRefOrGetter<number>, path: 'templates/sync') {
-  const { $api } = useApi()
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: () => $api(`/api/v1/inbox/channels/${toValue(id)}/${path}`, { method: 'POST' }),
-    onSettled: () => qc.invalidateQueries({ queryKey: inboxKeys.all }),
-  })
-}
-
 export function useTestInboxChannel(id: MaybeRefOrGetter<number>) {
   const { $api } = useApi()
   const qc = useQueryClient()
@@ -265,7 +256,15 @@ export function useTestInboxChannel(id: MaybeRefOrGetter<number>) {
     onSettled: () => qc.invalidateQueries({ queryKey: inboxKeys.all }),
   })
 }
-export const useSyncInboxTemplates = (id: MaybeRefOrGetter<number>) => useChannelAction(id, 'templates/sync')
+
+export function useSyncInboxTemplates(id: MaybeRefOrGetter<number>) {
+  const { $api } = useApi()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => $api(`/api/v1/inbox/channels/${toValue(id)}/templates/sync`, { method: 'POST', schema: InboxTemplateListSchema }),
+    onSettled: () => qc.invalidateQueries({ queryKey: inboxKeys.all }),
+  })
+}
 
 // ---------------------------------------------------------------- templates (settings)
 /** A channel's id and name, readable by whoever manages its templates without administering the channel. */
