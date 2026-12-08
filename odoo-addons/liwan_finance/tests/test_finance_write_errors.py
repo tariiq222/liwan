@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from unittest.mock import patch
 
+from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests import tagged
 
@@ -18,6 +19,10 @@ class TestFinanceZatcaMapping(LiwanFinanceWriteCase):
 
     def _post(self, ready):
         draft = self.create_invoice()
+        # The fixtures sell through journals without the format; the refusal is the one of a journal that sends ZATCA.
+        self.env['account.move'].browse(draft['id']).journal_id.edi_format_ids = [
+            Command.link(self.env.ref('l10n_sa_edi.edi_sa_zatca').id),
+        ]
         journal = type(self.env['account.journal'])
         move = type(self.env['account.move'])
 

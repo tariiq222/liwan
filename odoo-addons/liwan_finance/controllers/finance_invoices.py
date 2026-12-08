@@ -135,15 +135,17 @@ def resolve_line_products(parsed, move_type, company, invoice=None):
 
     A sales line of a company not registered for VAT refuses taxes, with or without a product (422 on
     ``lines[i].tax_ids``): the establishment's one rule is that such a line has none (``account.move.line`` clears
-    the computed ones and refuses written ones). A credit note being edited keeps the taxes of the invoice it reverses.
+    the computed ones and refuses written ones). A credit note being edited keeps the taxes of the invoice it reverses:
+    a typed line is a new line of the draft, so it keeps what the document keeps (``account.move._liwan_credited_taxes``)
+    and nothing of the line it replaces.
     """
     kept = set(invoice.invoice_line_ids.product_id.product_tmpl_id.ids) if invoice else set()
     currency, day = _effective_currency_and_day(invoice, parsed)
     sale = _tax_use(move_type) == 'sale'
     untaxed = sale and not company._liwan_vat_registered()
-    reversed_taxes = set(invoice._liwan_reversed_taxes().ids) if invoice else set()
+    kept_taxes = set(invoice._liwan_credited_taxes().ids) if invoice else set()
     for index, line in enumerate(parsed.get('lines', ())):
-        if untaxed and set(line.get('tax_ids') or ()) - reversed_taxes:
+        if untaxed and set(line.get('tax_ids') or ()) - kept_taxes:
             raise ApiError(
                 422, 'invalid', 'a sales line of a company not registered for VAT has no tax',
                 field=f'lines[{index}].tax_ids',

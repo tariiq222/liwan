@@ -24,26 +24,39 @@ class AccountMoveLine(models.Model):
                 unregistered += lines
         return unregistered
 
+    def _liwan_kept_taxes(self):
+        """The taxes this line keeps while its establishment is not registered for VAT: those of the invoice its
+        credit note reverses, which carried that VAT when it was issued.
+
+        A bridge adds the taxes of the document the line was made from.
+        """
+        self.ensure_one()
+        return self.move_id._liwan_credited_taxes()
+
+    def _liwan_require_kept_taxes(self):
+        """Refuse a tax these lines do not keep on a sales line of an establishment not registered for VAT."""
+        refused = self._liwan_unregistered_sale_lines().filtered(
+            lambda line: line.tax_ids and line.tax_ids - line._liwan_kept_taxes(),
+        )
+        if refused:
+            raise ValidationError(self.env._('A sales line of a company not registered for VAT has no tax.'))
+
     def _compute_tax_ids(self):
         """Stock taxes first, then a line of a sale document of an establishment not registered for VAT loses every
-        tax (plan D20).
+        tax it does not keep (plan D20).
 
         It sits on the stock compute, so it holds whenever the line is created without explicit taxes or its product
         or account is edited. A line keeps the tax it was issued with when the registration changes. Every purchase
         line keeps what stock computed.
         """
         super()._compute_tax_ids()
-        self._liwan_unregistered_sale_lines().tax_ids = False
+        for line in self._liwan_unregistered_sale_lines().filtered('tax_ids'):
+            # A line still being created holds new ids, which a recordset intersection does not match to real taxes.
+            kept = line._liwan_kept_taxes()
+            line.tax_ids = line.tax_ids.filtered(lambda tax: tax._origin in kept)
 
     @api.constrains('tax_ids')
     def _check_liwan_unregistered_sale_tax(self):
-        """Taxes written on a line (which the compute never sees) are refused for the same establishment.
-
-        A credit note keeps the taxes of the entry it reverses: an establishment that left the registration still
-        credits an invoice it issued with VAT, and the reversal carries that VAT.
-        """
-        refused = self._liwan_unregistered_sale_lines().filtered(
-            lambda line: line.tax_ids - line.move_id._liwan_reversed_taxes(),
-        )
-        if refused:
-            raise ValidationError(self.env._('A sales line of a company not registered for VAT has no tax.'))
+        """Taxes written on a line (which the compute never sees) are refused for the same establishment, but the
+        ones the line keeps (``_liwan_kept_taxes``). ``account.move._post`` asks again when the document posts."""
+        self._liwan_require_kept_taxes()

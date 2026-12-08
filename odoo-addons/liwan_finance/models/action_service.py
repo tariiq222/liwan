@@ -18,7 +18,6 @@ from odoo.addons.liwan_finance.controllers.write_support import (
 from odoo.addons.liwan_finance.serializers.common import UNSET
 from odoo.addons.liwan_finance.serializers.invoice import WRITABLE_MOVE_TYPES
 from odoo.addons.liwan_finance.serializers.zatca import (
-    ZATCA_FORMAT_CODE,
     dump_zatca_submission,
     zatca_content_final,
     zatca_document,
@@ -96,11 +95,7 @@ class LiwanFinanceActions(models.AbstractModel):
     @api.model
     def _liwan_zatca_posting_block(self, invoice):
         """``zatca_not_onboarded`` when Odoo will refuse to post: the journal sends ZATCA e-invoices and is not onboarded."""
-        sends_zatca = any(
-            edi_format.code == ZATCA_FORMAT_CODE and edi_format._liwan_zatca_covers(invoice)
-            for edi_format in invoice.journal_id.edi_format_ids
-        )
-        return 'zatca_not_onboarded' if sends_zatca and zatca_blocks_posting(invoice) else None
+        return 'zatca_not_onboarded' if zatca_blocks_posting(invoice) else None
 
     @api.model
     def _liwan_posted_invoice_offers(self, invoice):

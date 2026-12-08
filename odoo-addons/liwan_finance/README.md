@@ -165,14 +165,19 @@ from the code.
   to the invoice's currency at the invoice date with the rate the invoice itself uses (`res.currency._convert`; no rate
   is the invoice's own 422 `missing_exchange_rate`). Both stay editable. Omitted `tax_ids`
   means the taxes stock puts on the product for the company (`[]` is still no tax). For an establishment not registered
-  for VAT (`res.company._liwan_vat_registered`) a sales line has no tax, with or without a product, one rule: the API
-  refuses non-empty `tax_ids` on such a line (422 `invalid` on `lines[i].tax_ids`, on create and on edit; `[]` is
-  accepted), `account.move.line._compute_tax_ids` clears the taxes of every invoice line of a sale document on every
-  recompute (the product's or the account's defaults, also on invoices stock makes from sale orders), and a
-  constraint on `tax_ids` refuses a tax written on such a line through the ORM, the rule `liwan_orders` applies to an
-  order line. One exception, in the API and the constraint alike: a credit note keeps the taxes of the invoice it
-  reverses (`reversed_entry_id`), so an establishment that left the registration still credits an invoice it issued
-  with VAT. The ZATCA format follows the same registration: `account.edi.format._is_compatible_with_journal` keeps
+  for VAT (`res.company._liwan_vat_registered`) a sales line carries only the taxes it keeps
+  (`account.move.line._liwan_kept_taxes`), with or without a product, one rule: the API refuses any other tax in
+  `tax_ids` on such a line (422 `invalid` on `lines[i].tax_ids`, on create and on edit; `[]` is accepted),
+  `account.move.line._compute_tax_ids` drops the other taxes of every invoice line of a sale document on every
+  recompute (the product's or the account's defaults), a constraint on `tax_ids` refuses one written through the ORM,
+  and `account.move._post` refuses to post a document that carries one (a draft taxed before the establishment left the
+  registration), the rule `liwan_orders` applies to an order line. A line keeps the taxes of the invoice its credit
+  note reverses (an `out_refund` whose `reversed_entry_id` is an `out_invoice`; the invoice stock makes by reversing a
+  credit note is a new invoice and keeps none), so an establishment that left the registration still credits an invoice
+  it issued with VAT. A bridge adds the taxes of the document the line was made from: `liwan_sales_finance` adds those
+  of the order lines the line invoices, which `liwan_orders` lets a confirmed order keep. A line typed through the API
+  is a new line of the draft, so it keeps what the document keeps and nothing of the line it replaces.
+  The ZATCA format follows the same registration: `account.edi.format._is_compatible_with_journal` keeps
   `sa_zatca` off the sale journals of an unregistered establishment, so it posts invoices and credit notes without
   onboarding, and `account.journal` recomputes the link for the root and its branches when the registration changes. A
   journal that issued ZATCA documents keeps the format after deregistration, and `_get_move_applicability` then covers

@@ -71,9 +71,10 @@ class AccountEdiFormat(models.Model):
     def _liwan_zatca_covers(self, move):
         """Whether ZATCA handles ``move``: its establishment is registered for VAT, the move already has a ZATCA
         document (issued while it was registered), which keeps its submission and its content, or it is the credit
-        note of an invoice that has one, which stays a VAT document whatever the registration says today."""
+        note of an invoice that has one (``account.move._liwan_credited_invoice``), which stays a VAT document
+        whatever the registration says today."""
         return move.company_id._liwan_vat_registered() or any(
-            document.edi_format_id == self for document in (move + move.reversed_entry_id).edi_document_ids
+            document.edi_format_id == self for document in (move + move._liwan_credited_invoice()).edi_document_ids
         )
 
     def _get_move_applicability(self, move):

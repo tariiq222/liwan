@@ -1,14 +1,14 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """A Saudi establishment that is not registered for VAT (the default) issues invoices and credit notes without tax.
 
-Its sale journals do not carry the ZATCA format, which follows the registration, and no sales line of it carries a tax,
-with or without a product. Nothing here unlinks the format by hand.
+Its sale journals do not carry the ZATCA format, which follows the registration, and a sales line of it carries only
+the taxes it keeps: those of the invoice its credit note reverses. Nothing here unlinks the format by hand.
 """
 import importlib.util
 from pathlib import Path
 
 from odoo import Command
-from odoo.exceptions import ValidationError
+from odoo.exceptions import UserError, ValidationError
 from odoo.tests import tagged
 
 from .common import SAUDI_VAT, LiwanFinanceCase
@@ -17,7 +17,9 @@ from .zatca_common import LiwanZatcaCase
 LOGIN = 'finance_unregistered_manager'
 PASSWORD = 'finance_unregistered_pass_123'
 INVOICES = '/api/v1/finance/invoices'
-MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.11.0' / 'post-zatca-format-follows-vat.py'
+MIGRATIONS = Path(__file__).parents[1] / 'migrations' / '19.0.1.11.0'
+PREVIOUS_VERSION = '19.0.1.10.0'
+LINE = {'name': 'Consulting', 'quantity': 1, 'price_unit': 1000}
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -43,7 +45,7 @@ class TestFinanceVatUnregistered(LiwanFinanceCase):
     def body(self, **overrides):
         return {
             'move_type': 'out_invoice', 'partner_id': self.customer.id, 'invoice_date': '2026-10-18',
-            'lines': [{'name': 'Consulting', 'quantity': 1, 'price_unit': 1000}], **overrides,
+            'lines': [LINE], **overrides,
         }
 
     def call(self, method, path, json=None, status=200):
@@ -54,15 +56,32 @@ class TestFinanceVatUnregistered(LiwanFinanceCase):
     def orm_invoice(self, line, move_type='out_invoice'):
         return self.env['account.move'].with_company(self.fresh).create({
             'move_type': move_type, 'partner_id': self.customer.id, 'invoice_date': '2026-10-18',
-            'invoice_line_ids': [Command.create({'name': 'Consulting', 'quantity': 1, 'price_unit': 1000, **line})],
+            'invoice_line_ids': [Command.create({**LINE, **line})],
         })
 
-    def migrate(self):
-        spec = importlib.util.spec_from_file_location('post_zatca_format_follows_vat', MIGRATION)
+    def migrate(self, script='post-zatca-format-follows-vat.py'):
+        spec = importlib.util.spec_from_file_location(Path(script).stem.replace('-', '_'), MIGRATIONS / script)
         migration = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(migration)
-        migration.migrate(self.env.cr, '19.0.1.10.0')
+        migration.migrate(self.env.cr, PREVIOUS_VERSION)
         self.env.invalidate_all()
+
+    def register(self):
+        self.fresh.write({'vat': SAUDI_VAT, 'liwan_vat_registered': True})
+        self._unlink_zatca(self.fresh)
+
+    def taxed_draft(self):
+        """A draft invoice of 1000 with the 15% VAT, made while the establishment is registered."""
+        return self.call('POST', INVOICES, self.body(lines=[{**LINE, 'tax_ids': [self.sale_vat.id]}]), 201)
+
+    def credit_note_after_deregistration(self):
+        """The draft credit note, taxed like its invoice, of an invoice posted before the establishment left."""
+        self.register()
+        invoice = self.taxed_draft()
+        self.call('POST', f'{INVOICES}/{invoice["id"]}/post', {})
+        self.fresh.write({'liwan_vat_registered': False})
+        note = self.call('POST', f'{INVOICES}/{invoice["id"]}/credit-note', {}, 201)
+        return self.env['account.move'].browse(note['id'])
 
     def test_a_fresh_company_posts_an_invoice_and_a_credit_note(self):
         self.assertFalse(self.fresh._liwan_vat_registered())
@@ -79,7 +98,7 @@ class TestFinanceVatUnregistered(LiwanFinanceCase):
         self.assertFalse(moves.invoice_line_ids.tax_ids)
 
     def test_a_typed_tax_is_refused_on_a_line_without_a_product(self):
-        line = {'name': 'Consulting', 'quantity': 1, 'price_unit': 1000, 'tax_ids': [self.sale_vat.id]}
+        line = {**LINE, 'tax_ids': [self.sale_vat.id]}
         for move_type in ('out_invoice', 'out_refund'):
             with self.subTest(move_type=move_type):
                 result = self.api('POST', INVOICES, json=self.body(move_type=move_type, lines=[line]))
@@ -110,10 +129,9 @@ class TestFinanceVatUnregistered(LiwanFinanceCase):
         self.assertEqual(bill.invoice_line_ids.tax_ids, purchase_vat)
 
     def test_a_deregistered_company_credits_a_taxed_invoice_with_its_tax(self):
-        self.fresh.write({'vat': SAUDI_VAT, 'liwan_vat_registered': True})
-        self._unlink_zatca(self.fresh)
-        taxed = {'name': 'Consulting', 'quantity': 1, 'price_unit': 1000, 'tax_ids': [self.sale_vat.id]}
-        invoice = self.call('POST', INVOICES, self.body(lines=[taxed]), 201)
+        self.register()
+        taxed = {**LINE, 'tax_ids': [self.sale_vat.id]}
+        invoice = self.taxed_draft()
         self.assertEqual(self.call('POST', f'{INVOICES}/{invoice["id"]}/post', {})['amount_total'], 1150)
         self.fresh.write({'liwan_vat_registered': False})
         note = self.call('POST', f'{INVOICES}/{invoice["id"]}/credit-note', {}, 201)
@@ -130,6 +148,47 @@ class TestFinanceVatUnregistered(LiwanFinanceCase):
         record = self.env['account.move'].browse(note['id'])
         self.assertEqual(record.invoice_line_ids.tax_ids, self.sale_vat)
         self.assertFalse(record.edi_document_ids)
+
+    def test_a_draft_taxed_before_the_deregistration_does_not_post_with_its_tax(self):
+        self.register()
+        draft = self.taxed_draft()
+        self.fresh.write({'liwan_vat_registered': False})
+        refused = self.api('POST', f'{INVOICES}/{draft["id"]}/post', json={})
+        self.assertEqual((refused.status_code, refused.json()['code']), (422, 'invalid'), refused.text)
+        record = self.env['account.move'].browse(draft['id'])
+        with self.assertRaises(ValidationError):
+            record.action_post()
+        self.assertEqual((record.state, record.invoice_line_ids.tax_ids), ('draft', self.sale_vat))
+        self.call('PATCH', f'{INVOICES}/{draft["id"]}', {'lines': [LINE]})
+        posted = self.call('POST', f'{INVOICES}/{draft["id"]}/post', {})
+        self.assertEqual((posted['state'], posted['amount_tax'], posted['amount_total']), ('posted', 0, 1000))
+
+    def test_the_reversal_of_a_credit_note_and_the_copy_of_a_taxed_invoice_carry_no_tax(self):
+        note = self.credit_note_after_deregistration()
+        invoice = note.reversed_entry_id
+        note.action_post()
+        self.assertEqual(note.invoice_line_ids.tax_ids, self.sale_vat)
+        # Stock reverses a credit note into an invoice that points back at it: a new invoice, which credits nothing.
+        with self.assertRaises(ValidationError):
+            note._reverse_moves()
+        with self.assertRaises(ValidationError):
+            invoice.copy()
+        untaxed = self.orm_invoice({})
+        untaxed.reversed_entry_id = note
+        self.assertFalse(untaxed._liwan_credited_invoice())
+        with self.assertRaises(ValidationError):
+            untaxed.invoice_line_ids.tax_ids = [Command.set(self.sale_vat.ids)]
+
+    def test_a_computed_tax_of_a_credit_note_line_stays_when_the_reversed_invoice_carries_it(self):
+        note = self.credit_note_after_deregistration()
+        other = self.sale_vat.copy({'name': 'Other VAT'})
+        income = note.invoice_line_ids.account_id
+        # Stock gives a line without a product the taxes of its account (account/models/account_move_line.py:967-972).
+        income.tax_ids = [Command.set((self.sale_vat + other).ids)]
+        note.write({'invoice_line_ids': [Command.create({'name': 'Travel', 'quantity': 1, 'price_unit': 100, 'account_id': income.id})]})
+        travel = note.invoice_line_ids.filtered(lambda line: line.name == 'Travel')
+        self.assertEqual(travel.tax_ids, self.sale_vat)
+        self.assertEqual(note.amount_total, 1265)
 
     def test_the_zatca_format_follows_the_registration_of_the_establishment(self):
         branch = self.env['res.company'].create({
@@ -161,6 +220,19 @@ class TestFinanceVatUnregistered(LiwanFinanceCase):
         self.assertNotIn(self.zatca, unregistered.edi_format_ids)
         for journal in registered:
             self.assertIn(self.zatca, journal.edi_format_ids)
+
+    def test_the_migration_stops_on_a_zakat_adjustment_that_is_not_above_zero(self):
+        adjustment = self.env['liwan.finance.zakat.adjustment'].create({
+            'company_id': self.fresh.id, 'date_to': '2026-12-31', 'kind': 'add', 'label': 'Reserve', 'amount': 5,
+        })
+        self.env.flush_all()
+        self.migrate('pre-zakat-adjustment-amount.py')
+        # A row of the version before the CHECK: the constraint is taken off for this transaction only.
+        self.env.cr.execute('ALTER TABLE liwan_finance_zakat_adjustment DROP CONSTRAINT liwan_finance_zakat_adjustment_amount_positive')
+        for amount in (0, -5):
+            self.env.cr.execute('UPDATE liwan_finance_zakat_adjustment SET amount = %s WHERE id = %s', (amount, adjustment.id))
+            with self.subTest(amount=amount), self.assertRaisesRegex(UserError, rf'\[{adjustment.id}\]'):
+                self.migrate('pre-zakat-adjustment-amount.py')
 
 
 @tagged('post_install', '-at_install', 'liwan')
