@@ -25,6 +25,9 @@ class LiwanResUsers(models.Model):
     )
     liwan_access_version = fields.Integer(default=0, required=True, readonly=True)
     liwan_access_managed = fields.Boolean(default=False, required=True, readonly=True)
+    # Part of the session token: bumping it ends every live session of the user. No default, so it stays NULL (which
+    # the token ignores) until the first reset and installing it ends no session.
+    liwan_session_version = fields.Integer(copy=False, readonly=True)
     # E.164, saved by the account holder through the account service and verified by an SMS code before
     # it may carry a sign-in code; only administrator shapes and /api/v1/me read it.
     liwan_mobile = fields.Char(copy=False)
@@ -131,6 +134,9 @@ class LiwanResUsers(models.Model):
     def _liwan_unversioned_fields(self):
         """Fields a write may change without bumping the access version."""
         return set()
+
+    def _get_session_token_fields(self):
+        return super()._get_session_token_fields() | {'liwan_session_version'}
 
     def _mfa_type(self):
         """Every interactive password sign-in has a second step: LiwanOS's own 6-digit code.
