@@ -148,11 +148,17 @@ def regular_deductions(monthly_wage, regular_pay, covered_days, pay_days, unpaid
 
 
 def service_years(start, end):
-    """Years of service from ``start`` to ``end`` inclusive: whole anniversaries plus the remaining days over 365."""
+    """Years of service from ``start`` to ``end`` inclusive: whole anniversaries plus the share of the running year.
+
+    The remaining days are taken over the length of the service year they fall in (365, or 366 when it holds a
+    29 February), so a year counts only once its anniversary is reached. A 29 February start has its anniversary
+    on 28 February in a common year.
+    """
     after = end + timedelta(days=1)
     full = relativedelta(after, start).years
     anniversary = start + relativedelta(years=full)
-    return Decimal(full) + Decimal((after - anniversary).days) / Decimal(365)
+    year_days = (start + relativedelta(years=full + 1) - anniversary).days
+    return Decimal(full) + Decimal((after - anniversary).days) / Decimal(year_days)
 
 
 def eos_award(wage, years, case):

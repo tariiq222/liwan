@@ -75,6 +75,15 @@ class TestPayrollEosProvision(PayrollFinanceCase):
             money(sum((Decimal(str(line.debit)) for line in lines), Decimal(0))),
         )
 
+    def test_provision_counts_a_leap_service_year_like_the_settlement(self):
+        self.employee.version_id.contract_date_start = date(2022, 3, 2)
+        compensation = self.env['liwan.hr.compensation'].search([('employee_id', '=', self.employee.id)])
+        target = self.env['liwan.hr.payroll.eos.accrual']._liwan_target(
+            self.employee, compensation, date(2024, 2, 1), date(2024, 2, 29),
+        )
+        # Half of the 13500 wage per year over 1 year and 365 of the 366 days of the second one.
+        self.assertEqual(target, Decimal('13481.56'))
+
     def test_first_provision_posts_full_accrual(self):
         self._posted_run('2026-11')
         res = self._provision('2026-11')
