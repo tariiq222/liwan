@@ -543,6 +543,78 @@ class RecordingStorageRoutesTest(unittest.TestCase):
         self.assertFalse(purged.exists())
         self.assertTrue(kept.exists())
 
+    def test_oci_sweep_deletes_remote_object_before_local_file_and_fails_closed_on_oci_error(self) -> None:
+        oci_root = self.root / "oci-sweep"
+        oci_root.mkdir()
+        bucket = make_bucket("acme")
+        tenant = make_tenant("acme", reverse_key=KEY, recording_storage=bucket)
+        oci_settings = make_settings(oci_root, tenants=[tenant])
+        tenant_dir = oci_settings.recordings_dir / "acme"
+        tenant_dir.mkdir(parents=True, exist_ok=True)
+        fake_oci = FakeObjectStore()
+
+        def stage(call_id: str, *, age: int = 300000, put_remote: bool = True) -> Path:
+            file = tenant_dir / f"{call_id}.wav"
+            file.write_bytes(b"RIFF-STAGED")
+            os.utime(file, (NOW - age, NOW - age))
+            if put_remote:
+                fake_oci.objects[(bucket.endpoint.lower(), bucket.bucket.lower(), call_id)] = b"RIFF-REMOTE"
+            return file
+
+        with contextlib.ExitStack() as stack:
+            app = create_app(
+                oci_settings,
+                EslClient(FakeEsl()),
+                cell_store=FakeCellStore(clock=lambda: float(NOW)),
+                object_store=fake_oci,
+                clock=lambda: float(NOW),
+            )
+            client = stack.enter_context(TestClient(app))
+
+            # (a) Healthy OCI sweep deletes BOTH remote OCI object and local staging file.
+            old_both = stage("1700000100.1", age=300000, put_remote=True)
+            res_ok = signed_request(
+                client,
+                "POST",
+                "/recordings/sweep",
+                payload={"database": "liwan_acme", "older_than": NOW - 200000},
+            )
+            self.assertEqual(res_ok.status_code, 200)
+            self.assertEqual(res_ok.json(), {"deleted": ["1700000100.1"], "failed": []})
+            self.assertFalse(old_both.exists())
+            self.assertNotIn((bucket.endpoint.lower(), bucket.bucket.lower(), "1700000100.1"), fake_oci.objects)
+
+            # (b) ObjectStorageError keeps local file untouched, reports failed, and continues the rest of the batch.
+            failing = stage("1700000100.2", age=400000, put_remote=True)
+            healthy = stage("1700000100.3", age=300000, put_remote=True)
+            orig_delete = fake_oci.delete
+
+            def fail_one(bucket_cfg, call_id: str) -> bool:
+                if call_id == "1700000100.2":
+                    from pbx_agent.object_storage import ObjectStorageError  # noqa: PLC0415
+
+                    raise ObjectStorageError("simulated per-object delete error")
+                return orig_delete(bucket_cfg, call_id)
+
+            fake_oci.delete = fail_one  # type: ignore[method-assign]
+            try:
+                with self.assertLogs("pbx_agent.odoo_routes", level=logging.WARNING):
+                    res_partial = signed_request(
+                        client,
+                        "POST",
+                        "/recordings/sweep",
+                        payload={"database": "liwan_acme", "older_than": NOW - 200000},
+                    )
+            finally:
+                fake_oci.delete = orig_delete  # type: ignore[method-assign]
+
+            self.assertEqual(res_partial.status_code, 200)
+            self.assertEqual(res_partial.json(), {"deleted": ["1700000100.3"], "failed": ["1700000100.2"]})
+            self.assertTrue(failing.exists())
+            self.assertIn((bucket.endpoint.lower(), bucket.bucket.lower(), "1700000100.2"), fake_oci.objects)
+            self.assertFalse(healthy.exists())
+            self.assertNotIn((bucket.endpoint.lower(), bucket.bucket.lower(), "1700000100.3"), fake_oci.objects)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -449,10 +449,11 @@ def register_odoo_routes(
         deleted, failed = await run_in_threadpool(
             sweep_recordings,
             settings.recordings_dir,
-            tenant.tenant_id,
+            tenant,
             older_than=body.older_than,
             live_call=live_call,
             limit=MAX_RECORDING_DELETIONS,
+            object_store=rec_store,
             queue=queue,
         )
         for linkedid in deleted:

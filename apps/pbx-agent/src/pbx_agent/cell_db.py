@@ -349,6 +349,7 @@ class PostgresCellStore:
         self._cache: dict[str, _TenantSnapshot] = {}
         self._idle_lock = threading.Lock()
         self._idle: list[Any] = []
+        self._closed = False
 
     def __repr__(self) -> str:
         """Never expose the DSN or embedded password."""
@@ -400,15 +401,16 @@ class PostgresCellStore:
             return result
         finally:
             with self._idle_lock:
-                keep = ok and len(self._idle) < MAX_IDLE_CONNECTIONS
+                keep = not self._closed and ok and len(self._idle) < MAX_IDLE_CONNECTIONS
                 if keep:
                     self._idle.append(conn)
             if not keep:
                 _close_conn(conn)
 
     def close(self) -> None:
-        """Close all idle pooled ``cell-db`` connections."""
+        """Mark the store closed and close all idle pooled ``cell-db`` connections."""
         with self._idle_lock:
+            self._closed = True
             idle, self._idle = self._idle, []
         for conn in idle:
             _close_conn(conn)
@@ -852,13 +854,16 @@ class PostgresCellStore:
 
 
 def _close_conn(conn: Any) -> None:
-    closer = getattr(conn, "close", None)
-    if callable(closer):
-        closer()
-    else:
-        exiter = getattr(conn, "__exit__", None)
-        if callable(exiter):
-            exiter(None, None, None)
+    try:
+        closer = getattr(conn, "close", None)
+        if callable(closer):
+            closer()
+        else:
+            exiter = getattr(conn, "__exit__", None)
+            if callable(exiter):
+                exiter(None, None, None)
+    except Exception as exc:  # noqa: BLE001 — one close error must never prevent closing remaining connections
+        log.warning("cell database connection close failed: %s", type(exc).__name__)
 
 
 def _session_from_row(row: Any) -> ExtensionSessionRow:

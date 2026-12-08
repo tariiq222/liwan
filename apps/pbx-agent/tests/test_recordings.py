@@ -21,7 +21,9 @@ from pbx_agent.recordings import (  # noqa: E402
     handle_call_recording,
     recording_available,
     recording_path,
+    recording_usage,
     stop_recordings,
+    sweep_recordings,
     tenant_recording_usage_bytes,
 )
 from pbx_agent.tenants import TenantRegistry  # noqa: E402
@@ -50,6 +52,27 @@ class RecordingsTest(unittest.TestCase):
         escaped = self.root / "acme" / "sneaky.wav"
         escaped.symlink_to(beta_file)
         self.assertIsNone(recording_path(self.root, "acme", "sneaky"))
+
+    def test_sibling_tenant_directory_symlink_is_refused(self) -> None:
+        beta_file = self.root / "beta" / "call-1.wav"
+        beta_file.write_bytes(b"RIFF-beta-secret")
+        (self.root / "acme").rmdir()
+        (self.root / "acme").symlink_to(self.root / "beta")
+
+        self.assertIsNone(recording_path(self.root, "acme", "call-1"))
+        self.assertEqual(tenant_recording_usage_bytes(self.root, "acme"), 0)
+        self.assertFalse(delete_recording(self.root, "acme", "call-1"))
+        with self.assertRaises(ValueError):
+            recording_usage(self.root, "acme")
+        with self.assertRaises(ValueError):
+            sweep_recordings(
+                self.root,
+                make_tenant("acme"),
+                older_than=9999999999,
+                live_call=lambda _t, _c: False,
+                limit=500,
+            )
+        self.assertTrue(beta_file.exists())
 
     def test_tenant_recording_usage_bytes_counts_only_regular_files_of_that_tenant(self) -> None:
         (self.root / "acme" / "a1.wav").write_bytes(b"12345")

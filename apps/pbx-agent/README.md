@@ -38,7 +38,7 @@ It holds no Odoo code, imports nothing from Odoo, never opens an Odoo database, 
 
 - **Write-before-`cell-db` sessions & connection reuse:** `POST /registration` persists the session row in SQLite before writing `fs_extension_sessions` in `cell-db`, so no password can exist in `cell-db` without an expiry the reaper knows; if the `cell-db` write reports a failure the row is marked due immediately so the reaper cleans up any commit that landed. `PostgresCellStore` reuses up to four idle `cell-db` connections and replaces a dropped idle connection automatically.
 - **Per-file delete failures vs. OCI fail-closed:** `POST /recordings/delete` catches per-file local `OSError` failures into `failed` so one stuck file never blocks the rest of a retention batch, while an OCI Object Storage error propagates as `502` without cancelling the pending upload or deleting the local copy.
-- **Orphan sweep protection:** `POST /recordings/sweep` scans only `<recordings_dir>/<tenant_id>/`, skips calls still observed live by ESL AND any file still tracked in `pending_uploads` by `RecordingUploader`, and reports per-file unlink failures in `failed`.
+- **Orphan sweep protection:** `POST /recordings/sweep` scans only `<recordings_dir>/<tenant_id>/`, skips calls still observed live by ESL AND any file still tracked in `pending_uploads` by `RecordingUploader`, deletes the tenant's OCI bucket object (when configured) before unlinking the local file, and reports per-file OCI or local delete failures in `failed` without removing the local copy or stopping the batch.
 
 ## Configuration
 

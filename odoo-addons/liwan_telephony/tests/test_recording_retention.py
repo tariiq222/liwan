@@ -11,6 +11,7 @@ from .common import AGENT_KEY, AGENT_URL, LiwanTelephonyCase, set_feature
 from odoo.addons.liwan_telephony.models.feature_registry import EVENTS_FEATURE
 from odoo.addons.liwan_telephony.models.telephony_cron import (
     DELETE_RECORDINGS_PATH,
+    LOST_END_GRACE,
     RETENTION_BATCH,
     SWEEP_RECORDINGS_PATH,
 )
@@ -121,10 +122,31 @@ class TestRecordingRetention(LiwanTelephonyCase):
         self.assertEqual(self.sent, [])
 
     def test_an_in_progress_call_is_never_asked_about(self):
-        answered = self.recorded_call('1764200002.1', state='answered', days_ago=RETENTION_DAYS + 10)
+        # Inside retention (30d): never asked about.
+        answered = self.recorded_call('1764200002.1', state='answered', days_ago=10, ended=False)
         self.assertEqual(self.expire(), 0)
         self.assertEqual((answered.state, answered.recording_state), ('answered', 'available'))
         self.assertEqual(self.sent, [])
+        # Even with 1-day retention, a call still within LOST_END_GRACE (24h) is never asked about.
+        self.env['liwan.telephony.settings']._liwan_current().write({'recording_retention_days': 1})
+        recent_live = self.recorded_call(
+            '1764200002.2',
+            state='answered',
+            ended=False,
+            started_at=fields.Datetime.now() - LOST_END_GRACE + timedelta(hours=2),
+        )
+        self.assertEqual(self.expire(), 1)
+        self.assertEqual(answered.recording_state, 'expired')
+        self.assertEqual((recent_live.state, recent_live.recording_state), ('answered', 'available'))
+        self.assertEqual(self.sent, [('POST', f'{AGENT_URL}{DELETE_RECORDINGS_PATH}', ['1764200002.1'])])
+
+    def test_a_stuck_non_terminal_call_past_retention_and_grace_is_expired_via_delete(self):
+        """A non-anonymised recorded call whose hang-up was lost still expires via /recordings/delete once past both
+        retention and LOST_END_GRACE, so OCI-stored recordings never leak after their local staging file is unlinked."""
+        stuck = self.recorded_call('1764200002.9', state='answered', days_ago=RETENTION_DAYS + 10, ended=False)
+        self.assertEqual(self.expire(), 1)
+        self.assertEqual(stuck.recording_state, 'expired')
+        self.assertEqual(self.sent, [('POST', f'{AGENT_URL}{DELETE_RECORDINGS_PATH}', ['1764200002.9'])])
 
     def test_a_recording_the_agent_reports_missing_is_expired(self):
         call = self.recorded_call('1764200003.1')
@@ -182,7 +204,7 @@ class TestRecordingRetention(LiwanTelephonyCase):
 
     def test_every_run_sweeps_the_files_older_than_the_retention_window(self):
         """A file no due row names is still deleted, and a row that did name a swept file is expired with it."""
-        stuck = self.recorded_call('1764200010.1', state='answered', days_ago=RETENTION_DAYS + 10)
+        stuck = self.recorded_call('1764200010.1', state='answered', days_ago=0, ended=False)
         self.orphans = ['1764200010.1', '1764200010.9']
         before = fields.Datetime.now() - timedelta(days=RETENTION_DAYS)
         self.assertEqual(self.expire(), 1)

@@ -40,8 +40,9 @@ def _tenant_dir(root: Path, tenant_id: str) -> Path | None:
     if not isinstance(tenant_id, str) or not TENANT_ID.fullmatch(tenant_id):
         return None
     root_dir = root.resolve()
-    tenant_dir = (root_dir / tenant_id).resolve()
-    if tenant_dir.parent != root_dir:
+    expected = root_dir / tenant_id
+    tenant_dir = expected.resolve()
+    if tenant_dir != expected:
         return None
     return tenant_dir
 
@@ -271,23 +272,28 @@ def recording_usage(root: Path, tenant_id: str) -> tuple[int, int]:
 
 def sweep_recordings(
     root: Path,
-    tenant_id: str,
+    tenant: TenantConfig,
     *,
     older_than: int,
     live_call: Callable[[str, str], bool],
     limit: int,
+    object_store: RecordingObjectStore | None = None,
     queue: EventQueue | None = None,
 ) -> tuple[list[str], list[str]]:
-    """Delete ``tenant_id``'s oldest local recordings last written before ``older_than``, at most ``limit``.
+    """Delete ``tenant``'s oldest local recordings last written before ``older_than``, at most ``limit``.
 
-    Scans strictly ``<root>/<tenant_id>/``, reaching orphan files whose calls Odoo never learned of. Calls the ESL
-    stream still observes AND recordings still queued/in-flight for object storage upload in ``queue`` are left alone.
-    A file the system refuses to delete is reported in ``failed`` and takes none of the ``limit``, so it never holds
-    back the files behind it.
+    Scans strictly ``<root>/<tenant.tenant_id>/``, reaching orphan files whose calls Odoo never learned of. Calls the
+    ESL stream still observes AND recordings still queued/in-flight for object storage upload in ``queue`` are left
+    alone. When ``tenant.recording_storage`` is configured, the remote object is deleted BEFORE unlinking the local
+    file; an ``ObjectStorageError`` leaves the local file untouched and reports the call in ``failed`` without
+    stopping the rest of the batch. A local ``OSError`` is likewise reported in ``failed`` and takes none of ``limit``.
     """
+    tenant_id = tenant.tenant_id
     tenant_dir = _tenant_dir(root, tenant_id)
     if tenant_dir is None:
         raise ValueError("invalid tenant_id")
+    if tenant.recording_storage is not None and object_store is None:
+        raise ValueError("object_store is required when tenant.recording_storage is configured")
     expired = sorted(
         (stat.st_mtime, call_id)
         for call_id, stat in _recording_files(tenant_dir)
@@ -303,10 +309,16 @@ def sweep_recordings(
         if live_call(tenant_id, call_id) or (queue is not None and queue.has_pending_upload(tenant_id, call_id)):
             continue
         try:
-            if delete_recording(root, tenant_id, call_id):
-                deleted.append(call_id)
-        except OSError:
+            if tenant.recording_storage is not None:
+                assert object_store is not None
+                removed = delete_tenant_recording(root, tenant, call_id, object_store=object_store, queue=None)
+            else:
+                removed = delete_recording(root, tenant_id, call_id)
+        except (ObjectStorageError, OSError):
             failed.append(call_id)
+            continue
+        if removed:
+            deleted.append(call_id)
     return deleted, failed[:limit]
 
 

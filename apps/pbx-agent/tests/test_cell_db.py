@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import sys
 import unittest
 from pathlib import Path
@@ -45,9 +46,12 @@ class _FakeConn:
         self._db_up = db_up
         self.closed = False
         self.fail_on_execute: Exception | None = None
+        self.fail_on_close: Exception | None = None
 
     def close(self) -> None:
         self.closed = True
+        if self.fail_on_close is not None:
+            raise self.fail_on_close
 
     @contextlib.contextmanager
     def transaction(self):
@@ -264,6 +268,40 @@ class PostgresCellStoreTest(unittest.TestCase):
 
         store.close()
         self.assertTrue(opened[1].closed)
+
+    def test_close_prevents_late_return_to_idle_pool_and_isolates_close_errors(self) -> None:
+        executed: list[tuple[str, tuple[Any, ...]]] = []
+        opened: list[_FakeConn] = []
+
+        def fake_connect(_dsn: str, **_kw: object) -> _FakeConn:
+            conn = _FakeConn(executed)
+            opened.append(conn)
+            return conn
+
+        # 1. An in-flight operation finishing after close() closes its connection instead of repopulating _idle.
+        store = PostgresCellStore("postgresql://u:p@host/db", connect=fake_connect)
+
+        def close_mid_flight(conn: Any) -> None:
+            conn.execute("SELECT 1")
+            store.close()
+
+        store._run(close_mid_flight, write=False)
+        self.assertEqual(len(opened), 1)
+        self.assertTrue(opened[0].closed)
+        self.assertEqual(store._idle, [])
+
+        # 2. One failing conn.close() must not raise or skip closing the remaining pooled connections.
+        store2 = PostgresCellStore("postgresql://u:p@host/db", connect=fake_connect)
+        bad_conn = _FakeConn(executed)
+        bad_conn.fail_on_close = OSError("socket already reset")
+        good_conn = _FakeConn(executed)
+        store2._idle.extend([bad_conn, good_conn])
+
+        with self.assertLogs("pbx_agent.cell_db", level=logging.WARNING):
+            store2.close()
+        self.assertTrue(bad_conn.closed)
+        self.assertTrue(good_conn.closed)
+        self.assertEqual(store2._idle, [])
 
     def test_parse_gateway_name(self) -> None:
         self.assertEqual(parse_gateway_name("t_acme_line_12"), ("acme", 12))

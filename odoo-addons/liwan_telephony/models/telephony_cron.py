@@ -64,14 +64,24 @@ class LiwanTelephonyCron(models.AbstractModel):
             return 0
         now = fields.Datetime.now()
         cutoff = now - timedelta(days=settings.recording_retention_days)
+        lost_end_cutoff = min(cutoff, now - LOST_END_GRACE)
         past_retention = (
             (Domain('ended_at', '!=', False) & Domain('ended_at', '<', cutoff))
             | (Domain('ended_at', '=', False) & Domain('create_date', '<', cutoff))
         )
+        lost_end_recorded = (
+            Domain('state', 'not in', TERMINAL_STATES)
+            & (
+                (Domain('started_at', '!=', False) & Domain('started_at', '<=', lost_end_cutoff))
+                | (Domain('started_at', '=', False) & Domain('create_date', '<=', lost_end_cutoff))
+            )
+        )
         finished = (
             Domain('recording_state', '=', 'available')
-            & Domain('state', 'in', TERMINAL_STATES)
-            & (Domain('anonymised_at', '!=', False) | past_retention)
+            & (
+                (Domain('state', 'in', TERMINAL_STATES) & (Domain('anonymised_at', '!=', False) | past_retention))
+                | lost_end_recorded
+            )
         )
         abandoned = (
             Domain('anonymised_at', '!=', False)
