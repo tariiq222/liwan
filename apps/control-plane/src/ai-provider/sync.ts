@@ -19,7 +19,7 @@ export class DeliveryError extends Error {
 /** A sealed key as plain text; one the control plane has no secret for, or cannot decrypt with it, is `secret_key_unavailable`. */
 function openSealedKey(config: Config, sealed: Buffer, revision: number | null, before: AiProviderSetting['delivery']): string {
   if (!config.admin) throw new DeliveryError('secret_key_unavailable', revision, before)
-  try { return openKey(config.admin.secretKey, sealed) } catch (error) { throw new DeliveryError('secret_key_unavailable', revision, before, error) }
+  try { return openKey(config.admin.keyring, sealed) } catch (error) { throw new DeliveryError('secret_key_unavailable', revision, before, error) }
 }
 export type Delivered = { outcome: DeliveryOutcome; stored: StoredConfig; before: AiProviderSetting['delivery'] }
 

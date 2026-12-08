@@ -75,8 +75,8 @@ On a host run by `deploy/release/release.py` (staging, production), do steps 1 a
 | --- | --- | --- |
 | Any required value of group 1 (`CONTROL_DATABASE_URL`, `CONTROL_INSTALLATION_ID`, `CONTROL_SERVICE_KEY` of 32 bytes or more, the three `LIWAN_CLI_*`/`LIWAN_REPOSITORY_ROOT` paths) | the process exits at start | container exit code and logs |
 | `CONTROL_HOST` not loopback without TLS key and certificate | refuses to start | start-up log |
-| `ADMIN_SECRET_KEY` unset | nobody can sign in to the console | console sign-in page answers; `bootstrap-owner` fails with "ADMIN_SECRET_KEY ... required" |
-| `ADMIN_SECRET_KEY` equal to a service key, or `ADMIN_ORIGIN` not the https origin of `ADMIN_RP_ID` | refuses to start | start-up log |
+| `ADMIN_SECRET_KEYS` unset | nobody can sign in to the console | console sign-in page answers; `bootstrap-owner` fails with "ADMIN_SECRET_KEYS ... required" |
+| `ADMIN_SECRET_KEYS` malformed or repeating an id, `ADMIN_SECRET_KEY_ID` missing from it, a secret equal to a service key, or `ADMIN_ORIGIN` not the https origin of `ADMIN_RP_ID` | refuses to start | start-up log |
 | `ADMIN_DEV_LOGIN_EMAIL` with `NODE_ENV=production` | refuses to start | never set it |
 | `CUSTOMER_COMMERCIAL_SERVICE_KEY` equal to `CONTROL_SERVICE_KEY` or shorter than 32 bytes | refuses to start | start-up log |
 | `INTERNAL_EFFECT_KEY` unset | every invitation acceptance answers 503 | accept a test invitation |
@@ -137,6 +137,18 @@ The shared worker creates a tenant database through the provision effect in four
 
 A provision that stays in step 1 for minutes is building the template: `journalctl -u 'liwan-effect@*'` shows one instance, and `docker ps` shows `<project>-effect-<attempt>-install`. The next provision copies.
 
+## Moving an existing host to the keyring (once, before the release that applies schema_085)
+
+Schema 85 labels every stored authenticator secret and AI provider key `k1`. On a host that already runs, before that release starts the new control plane, edit the env file: set `ADMIN_SECRET_KEYS=k1:<the current ADMIN_SECRET_KEY value, unchanged>` and `ADMIN_SECRET_KEY_ID=k1`, and delete `ADMIN_SECRET_KEY`. With any other id or secret every authenticator sign-in and every AI key delivery fails. A secret that contains a comma cannot enter the ring unchanged: the comma is the list separator, so the control plane refuses to start (or reads the text after the comma as another key). Such a host cannot keep its stored values under that secret and must re-enrol its authenticators and re-enter the AI provider keys under a new secret.
+
+## Rotating the admin keyring
+
+The authenticator secrets (`vendor_totp.secret_box`) and the platform AI provider keys (`ai_provider.api_key_sealed`) are sealed under the `ADMIN_SECRET_KEYS` ring; each stored value names the key id that sealed it. To rotate:
+
+1. Add the new key to `ADMIN_SECRET_KEYS`, set `ADMIN_SECRET_KEY_ID` to its id, and restart every process that reads the env file together.
+2. Run `npm -w apps/control-plane run reseal`. It opens each value under the id it names, writes it under the current id and prints `{by_key_id, opened, failed}` (no secret); it exits non-zero unless every value opens and ends under the current id. A rerun changes nothing.
+3. Take a fresh backup, remove the retired key from the ring, restart, and run `npm -w apps/control-plane run reseal -- --check`. It writes nothing and fails while any value still names a key the ring no longer holds. A pass is the proof that the retired key is no longer needed by the live database; a database dump taken earlier still needs it.
+
 ## Upgrade
 
 1. Take a fresh control database backup (`backup-control-plane.sh daily`), and confirm it is complete.
@@ -181,6 +193,6 @@ These live in files outside this change's ownership and are listed with the exac
 - Domains and DNS: the admin host (`ADMIN_DOMAIN`: `admin.staging.liwanos.com`, `admin.liwan.sa`), the webhook host (`CONTROL_WEBHOOK_DOMAIN`: `hooks.staging.liwanos.com` and `hooks.liwan.sa` are suggestions until DNS exists), the outer edge routes and TLS for both (`environment-bringup.md` section D), the operator addresses for `LIWAN_ADMIN_ALLOW` (space separated, never commas), and the owner's confirmation of the vendor console exposure decision.
 - A private CA and the control API certificate (SAN `control-api`) and the effect channel certificate (SAN `control-host.internal`).
 - A container registry account, so the three images can be published and pinned by digest.
-- Secrets from the operator's store: the database password, the four keys (`CONTROL_SERVICE_KEY`, `CUSTOMER_COMMERCIAL_SERVICE_KEY`, `ADMIN_SECRET_KEY`, `INTERNAL_EFFECT_KEY`), the Moyasar keys and webhook secret, the Authentica key and template, the Turnstile keys, SMTP credentials, the Telegram bot token and chat id.
+- Secrets from the operator's store: the database password, the four keys (`CONTROL_SERVICE_KEY`, `CUSTOMER_COMMERCIAL_SERVICE_KEY`, the `ADMIN_SECRET_KEYS` ring, `INTERNAL_EFFECT_KEY`), the Moyasar keys and webhook secret, the Authentica key and template, the Turnstile keys, SMTP credentials, the Telegram bot token and chat id.
 - The public monthly plan (`LIWAN_SIGNUP_PLAN_ID`, the plan id, not a revision id; sign-up and public pricing serve its latest published, available revision), the legal pages URL and the terms version.
 - The decision to publish a loopback database port for the host-run shared worker (`compose.host-link.yml`), or to move the worker's database access another way.

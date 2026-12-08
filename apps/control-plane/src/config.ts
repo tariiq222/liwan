@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { normalizeEmail } from './admin-auth/accounts.js'
+import { parseKeyring, type Keyring } from './shared/keyring.js'
 
-export type AdminConfig = { secretKey: Buffer; rpId: string; origin: string; rpName: 'LiwanOS'; /** Development only: the one account the dev sign-in routes may open. */ devLoginEmail?: string }
+export type AdminConfig = { keyring: Keyring; rpId: string; origin: string; rpName: 'LiwanOS'; /** Development only: the one account the dev sign-in routes may open. */ devLoginEmail?: string }
 
 export type Config = {
   admin?: AdminConfig
@@ -69,12 +70,12 @@ export function contactNotifyEmailConfig(env: Record<string, string | undefined>
   return value
 }
 
-/** Vendor admin sign-in is off without ADMIN_SECRET_KEY. Its secret must be its own key, never a service key. */
+/** Vendor admin sign-in is off without ADMIN_SECRET_KEYS. Every secret of its ring must be its own key, never a service key. */
 export function adminConfig(env: Record<string, string | undefined>): AdminConfig | undefined {
-  const secret = env.ADMIN_SECRET_KEY
-  if (!secret) return undefined
-  if (Buffer.byteLength(secret) < 32) throw new Error('ADMIN_SECRET_KEY must contain at least 32 bytes')
-  for (const other of [env.CONTROL_SERVICE_KEY, env.CUSTOMER_COMMERCIAL_SERVICE_KEY, env.INTERNAL_EFFECT_KEY]) if (other && other === secret) throw new Error('ADMIN_SECRET_KEY must be distinct from every service key')
+  const keyring = parseKeyring(env, { keys: 'ADMIN_SECRET_KEYS', currentId: 'ADMIN_SECRET_KEY_ID' })
+  if (!keyring) return undefined
+  const serviceKeys = [env.CONTROL_SERVICE_KEY, env.CUSTOMER_COMMERCIAL_SERVICE_KEY, env.INTERNAL_EFFECT_KEY]
+  for (const secret of keyring.secrets.values()) if (serviceKeys.some(other => other && Buffer.from(other).equals(secret))) throw new Error('ADMIN_SECRET_KEYS must be distinct from every service key')
   const rpId = env.ADMIN_RP_ID ?? ''
   if (!/^[a-z0-9.-]{1,253}$/.test(rpId)) throw new Error('ADMIN_RP_ID is required')
   let origin: URL
@@ -82,7 +83,7 @@ export function adminConfig(env: Record<string, string | undefined>): AdminConfi
   const loopback = rpId === 'localhost' && origin.hostname === 'localhost'
   if (origin.hostname !== rpId || (origin.protocol !== 'https:' && !(loopback && origin.protocol === 'http:')) || origin.pathname !== '/' || origin.search) throw new Error('ADMIN_ORIGIN must be the https origin of ADMIN_RP_ID')
   const devLoginEmail = devLoginEmailConfig(env, origin)
-  return { secretKey: Buffer.from(secret), rpId, origin: origin.origin, rpName: 'LiwanOS', ...(devLoginEmail ? { devLoginEmail } : {}) }
+  return { keyring, rpId, origin: origin.origin, rpName: 'LiwanOS', ...(devLoginEmail ? { devLoginEmail } : {}) }
 }
 
 /** A host name or address of this machine (a bracketed IPv6 literal from a URL is accepted). */

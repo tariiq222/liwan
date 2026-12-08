@@ -463,7 +463,7 @@ describe('executeClaimed lanes', () => {
     await chmod(fakePython, 0o700)
     config.python = fakePython
     await writeFile(join(fixture, 'classification.json'), JSON.stringify({ schema_version: 1, database: 'scratch_db', commercial_mode: 'saas', entitlement_source: 'control_plane' }))
-    const secrets = { CONTROL_DATABASE_URL: 'postgres://secret', MOYASAR_SECRET_KEY: 'sk_live_x', ADMIN_SECRET_KEY: 'admin-x', CONTROL_SERVICE_KEY: 'svc-x' }
+    const secrets = { CONTROL_DATABASE_URL: 'postgres://secret', MOYASAR_SECRET_KEY: 'sk_live_x', ADMIN_SECRET_KEYS: 'k1:admin-x', CONTROL_SERVICE_KEY: 'svc-x' }
     const needed = { PGPASSWORD: 'pg-x', PGPASSFILE: '/tmp/pgpass-x', AI_DATABASE_URL: 'postgres://ai-x' }
     const saved = Object.fromEntries([...Object.keys(secrets), ...Object.keys(needed)].map((name) => [name, process.env[name]]))
     Object.assign(process.env, secrets, needed)

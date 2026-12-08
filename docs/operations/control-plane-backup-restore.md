@@ -12,7 +12,7 @@ Status: implemented and proven locally against scratch PostgreSQL 16 with a file
 | Source name in the bucket | `control-plane`. Keys are `control-plane/<hourly or daily>/<UTC stamp>/`. A tenant of that name is refused. |
 | Capture | `pg_dump -Fc --serializable-deferrable`, run by `python3 -B -m deploy.backup capture --control-plane`. One transaction-consistent snapshot of this one database, so no quiescence step is needed. The manifest still carries the pipeline's fixed word `UNVERIFIED`; it is never upgraded. |
 | Artifact | `database.dump` alone, in the same reproducible archive as a tenant artifact, encrypted with AES-256-CBC and PBKDF2 through `openssl`. Three objects per capture (ciphertext, `checksums.sha256`, keyed manifest), the manifest last. |
-| Not in the artifact | Secrets held outside the database: `CONTROL_SERVICE_KEY`, `CUSTOMER_COMMERCIAL_SERVICE_KEY`, `ADMIN_SECRET_KEY`, the payment provider keys, the tenant registry file and the shared runtime config. Keep them in the operator's secret store; a restored database is useless to a control plane that cannot read its keys. |
+| Not in the artifact | Secrets held outside the database: `CONTROL_SERVICE_KEY`, `CUSTOMER_COMMERCIAL_SERVICE_KEY`, the `ADMIN_SECRET_KEYS` ring (every key a stored value names), the payment provider keys, the tenant registry file and the shared runtime config. Keep them in the operator's secret store; a restored database is useless to a control plane that cannot read its keys. |
 
 ## Schedule, RPO and retention
 

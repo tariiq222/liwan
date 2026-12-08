@@ -40,7 +40,7 @@ service key and forwards each call to the control plane (`apps/control-plane`) a
 | `NUXT_TRUST_PROXY` | `trustProxy` | `true` when a trusted reverse proxy sets `X-Forwarded-For`. |
 | `NUXT_PUBLIC_DEV_LOGIN` | `public.devLogin` | Local development only (the one public setting): `true` turns on the developer sign-in (see "Developer sign-in (local only)"). Never set it in production. |
 
-The control plane additionally needs `ADMIN_SECRET_KEY`, `ADMIN_RP_ID` and `ADMIN_ORIGIN` (see
+The control plane additionally needs `ADMIN_SECRET_KEYS`, `ADMIN_SECRET_KEY_ID`, `ADMIN_RP_ID` and `ADMIN_ORIGIN` (see
 `deploy/control-plane/env.example`); `ADMIN_ORIGIN` must equal `NUXT_ADMIN_ORIGIN`. `deploy/vendor-admin/env.example` is
 the template for this app.
 
