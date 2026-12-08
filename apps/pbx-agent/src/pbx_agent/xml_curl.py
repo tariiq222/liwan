@@ -1,0 +1,760 @@
+"""FreeSWITCH ``mod_xml_curl`` XML generator and FastAPI route (design D2 2026-12-08, 4.1-4.4, 11.2, 11.3).
+
+FreeSWITCH queries ``POST /fs/xml-curl`` on the cell's private network for:
+* ``directory``: per-tenant SIP user / mode-b gateway authentication strictly inside ``tenant.domain`` with
+  intra-tenant hijack protection (``sip_to_user`` / ``sip_from_user`` validation) and ``user_call`` routing.
+* ``dialplan``: per-tenant internal, outbound, and authenticated mode-b inbound routing (with Saudi allowlist,
+  emergency bypass, per-company/per-line/per-extension ``limit`` ceilings, ``liwan_direction`` + ``accountcode``
+  tagging, fail-closed recording with per-tenant quota) and ``public`` inbound routing by gateway name or
+  unique ``(source_ip, did, local_ip)``.
+* ``configuration``: full ``sofia.conf`` (both ``internal`` and ``external`` profiles, zero ``$${...}`` macros)
+  and ``acl.conf`` (``liwan_esl`` and ``liwan_ip_trunks``).
+
+Every request is authenticated with ``X-Liwan-FS-Secret`` (or HTTP Basic password) using
+``hmac.compare_digest``, and every dynamic value is XML-escaped before interpolation.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hmac
+import ipaddress
+import re
+import socket
+import time
+from typing import TYPE_CHECKING
+from urllib.parse import parse_qsl
+from xml.sax.saxutils import escape as xml_escape
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
+
+from pbx_agent.recordings import tenant_recording_usage_bytes
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+
+    from pbx_agent.cell_db import CellStore, LineRow
+    from pbx_agent.settings import Settings
+    from pbx_agent.tenants import TenantConfig
+
+FS_SECRET_HEADER = "X-Liwan-FS-Secret"
+XML_MEDIA_TYPE = "application/xml"
+
+NOT_FOUND_XML = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n'
+    '<document type="freeswitch/xml">\n'
+    '  <section name="result">\n'
+    '    <result status="not found"/>\n'
+    "  </section>\n"
+    "</document>\n"
+)
+
+EXTENSION_RE = re.compile(r"^[0-9]{2,10}$")
+DIALABLE_RE = re.compile(r"^\+?[0-9]{3,18}$")
+DID_RE = re.compile(r"^\+?[0-9]{3,16}$")
+
+# Saudi emergency numbers (always allowed outbound, bypass per-ext/rate/max-duration caps).
+EMERGENCY_NUMBERS = frozenset({"911", "997", "998", "999", "993", "112"})
+
+# Premium / toll-fraud prefixes that are ALWAYS blocked even when international calling is enabled.
+BLOCKED_PREMIUM_PATTERNS = (
+    re.compile(r"^(?:0|\+?966|00966)?700[0-9]+$"),
+    re.compile(r"^(?:0|\+?966|00966)?925[0-9]+$"),
+    re.compile(r"^(?:0|\+?966|00966)?900[0-9]+$"),
+    re.compile(r"^(?:\+|00)1900[0-9]+$"),
+    re.compile(r"^(?:\+|00)449[0-9]+$"),
+)
+
+# Saudi domestic allowlist: mobile, landline, unified 9200, toll-free 800.
+SAUDI_DOMESTIC_PATTERNS = (
+    re.compile(r"^(?:0|\+?966|00966)5[0-9]{8}$"),
+    re.compile(r"^(?:0|\+?966|00966)1[1-7][0-9]{7}$"),
+    re.compile(r"^(?:\+?966|00966)?9200[0-9]{5}$"),
+    re.compile(r"^(?:\+?966|00966)?800[0-9]{7}$"),
+)
+
+INTERNATIONAL_PATTERN = re.compile(r"^(?:\+|00)[1-9][0-9]{6,14}$")
+SAFE_CALLER_RE = re.compile(r"[^A-Za-z0-9_-]")
+ESL_ALLOW_CIDRS = ("127.0.0.1/32", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+
+
+def _esc(value: object) -> str:
+    """XML-escape any dynamic value including single and double quotes."""
+    return xml_escape(str(value), {'"': "&quot;", "'": "&apos;"})
+
+
+def verify_xml_curl_secret(headers: Mapping[str, str], expected_secret: str) -> bool:
+    """Verify ``X-Liwan-FS-Secret`` or HTTP Basic password against ``expected_secret`` in constant time."""
+    if not expected_secret:
+        return False
+    lower_headers = {k.lower(): v for k, v in headers.items()}
+    direct = lower_headers.get(FS_SECRET_HEADER.lower())
+    if isinstance(direct, str) and direct:
+        return hmac.compare_digest(direct, expected_secret)
+
+    auth = lower_headers.get("authorization", "")
+    if isinstance(auth, str) and auth.lower().startswith("basic "):
+        token = auth[6:].strip()
+        try:
+            decoded = base64.b64decode(token.encode("ascii"), validate=True).decode("utf-8")
+        except (ValueError, binascii.Error, UnicodeDecodeError):
+            return False
+        _, sep, password = decoded.partition(":")
+        candidate = password if sep else decoded
+        return hmac.compare_digest(candidate, expected_secret)
+    return False
+
+
+def is_outbound_destination_allowed(dest: str, *, international_calls: bool) -> bool:
+    """Enforce the strict Saudi domestic + emergency allowlist, blocking 700/925/premium codes."""
+    if not isinstance(dest, str) or not DIALABLE_RE.fullmatch(dest):
+        return False
+    if dest in EMERGENCY_NUMBERS:
+        return True
+    if any(pattern.fullmatch(dest) for pattern in BLOCKED_PREMIUM_PATTERNS):
+        return False
+    if any(pattern.fullmatch(dest) for pattern in SAUDI_DOMESTIC_PATTERNS):
+        return True
+    return bool(international_calls and INTERNATIONAL_PATTERN.fullmatch(dest))
+
+
+def _sanitize_did(raw: str) -> str | None:
+    cleaned = raw.strip()
+    if not DID_RE.fullmatch(cleaned):
+        return None
+    return cleaned
+
+
+def _recording_actions(tenant: TenantConfig, settings: Settings, store: CellStore) -> list[str]:
+    """Fail-closed recording actions for one tenant, ensuring tenant dir exists and enforcing disk quota."""
+    cfg = store.get_recording_config(tenant.tenant_id)
+    if cfg is None or cfg.policy != "always" or type(cfg.announce) is not bool:
+        return []
+    try:
+        (settings.recordings_dir / tenant.tenant_id).mkdir(mode=0o750, parents=True, exist_ok=True)
+    except OSError:
+        return []
+    usage = tenant_recording_usage_bytes(settings.recordings_dir, tenant.tenant_id)
+    if usage >= tenant.max_recording_bytes:
+        return []
+    rec_path = f"{str(settings.recordings_dir).rstrip('/')}/{tenant.tenant_id}/${{uuid}}.wav"
+    actions = ['        <action application="set" data="RECORD_STEREO=true"/>']
+    if cfg.announce is True:
+        sound = _esc(settings.recording_announce_sound)
+        actions.append(f'        <action application="export" data="nolocal:execute_on_answer=playback {sound}"/>')
+    actions.append('        <action application="set" data="media_bug_answer_req=true"/>')
+    actions.append(f'        <action application="record_session" data="{_esc(rec_path)}"/>')
+    return actions
+
+
+def _sip_auth_identity_matches(params: Mapping[str, str], allowed: set[str]) -> bool:
+    """Prevent intra-tenant hijack: ``sip_to_user`` (on REGISTER) / ``sip_from_user`` (on INVITE) must match the auth owner."""
+    method = (params.get("sip_auth_method") or "").strip().upper()
+    sip_to_user = (params.get("sip_to_user") or "").strip()
+    sip_from_user = (params.get("sip_from_user") or "").strip()
+    if method == "INVITE":
+        return not sip_from_user or sip_from_user in allowed
+    if method in ("", "REGISTER"):
+        if sip_to_user and sip_to_user not in allowed:
+            return False
+        return not sip_from_user or sip_from_user in allowed
+    return not sip_from_user or sip_from_user in allowed
+
+
+def _render_directory(params: Mapping[str, str], *, settings: Settings, store: CellStore, now: float) -> str:
+    domain = (params.get("domain") or "").strip().lower()
+    user = (params.get("user") or "").strip()
+    action = (params.get("action") or "sip_auth").strip().lower()
+    if not domain or not user:
+        return NOT_FOUND_XML
+    tenant = settings.tenants.by_domain(domain)
+    if tenant is None:
+        return NOT_FOUND_XML
+
+    if action == "user_call":
+        sessions = store.list_active_sessions(tenant.tenant_id, extension=user, now=now)
+        if sessions:
+            # Dial the stable extension AoR (``user``), not a rotating session auth_username.
+            return _directory_user_xml(
+                tenant=tenant,
+                user_id=user,
+                password=None,
+                caller_id_number=user,
+                dial_profile="internal",
+                dial_target=user,
+            )
+        mode_b = store.find_mode_b_line_by_username(tenant.tenant_id, user)
+        if mode_b is not None and mode_b.active:
+            return _directory_user_xml(
+                tenant=tenant,
+                user_id=user,
+                password=None,
+                caller_id_number=mode_b.caller_id or user,
+                dial_profile="external",
+                dial_target=user,
+                extra_vars={"liwan_mode_b_line_id": str(mode_b.line_id)},
+            )
+        return NOT_FOUND_XML
+
+    sessions = store.list_active_sessions(tenant.tenant_id, auth_username=user, now=now)
+    if sessions:
+        session = sessions[0]
+        if not _sip_auth_identity_matches(params, {session.extension, session.auth_username}):
+            return NOT_FOUND_XML
+        return _directory_user_xml(
+            tenant=tenant,
+            user_id=session.auth_username,
+            password=session.password,
+            caller_id_number=session.extension,
+            dial_profile="internal",
+            dial_target=session.extension,
+        )
+
+    mode_b = store.find_mode_b_line_by_username(tenant.tenant_id, user)
+    if mode_b is not None and mode_b.auth_password:
+        method = (params.get("sip_auth_method") or "").strip().upper()
+        if method in ("", "REGISTER") and not _sip_auth_identity_matches(params, {user}):
+            return NOT_FOUND_XML
+        return _directory_user_xml(
+            tenant=tenant,
+            user_id=user,
+            password=mode_b.auth_password,
+            caller_id_number=mode_b.caller_id or user,
+            dial_profile="external",
+            dial_target=user,
+            extra_vars={"liwan_mode_b_line_id": str(mode_b.line_id), "liwan_direction": "in"},
+        )
+
+    return NOT_FOUND_XML
+
+
+def _directory_user_xml(
+    *,
+    tenant: TenantConfig,
+    user_id: str,
+    password: str | None,
+    caller_id_number: str,
+    dial_profile: str,
+    dial_target: str,
+    extra_vars: Mapping[str, str] | None = None,
+) -> str:
+    params_lines = [
+        f'              <param name="dial-string" value="{{^^:sip_invite_domain=${{dialed_domain}}}}'
+        f'${{sofia_contact({_esc(dial_profile)}/{_esc(dial_target)}@{_esc(tenant.domain)})}}"/>'
+    ]
+    if password is not None:
+        params_lines.insert(0, f'              <param name="password" value="{_esc(password)}"/>')
+    params_block = "\n".join(params_lines)
+
+    var_lines = [
+        f'                <variable name="user_context" value="{_esc(tenant.context)}"/>',
+        f'                <variable name="domain_name" value="{_esc(tenant.domain)}"/>',
+        f'                <variable name="liwan_tenant_id" value="{_esc(tenant.tenant_id)}"/>',
+        f'                <variable name="accountcode" value="{_esc(tenant.tenant_id)}"/>',
+        f'                <variable name="effective_caller_id_number" value="{_esc(caller_id_number)}"/>',
+    ]
+    if extra_vars:
+        for k, v in extra_vars.items():
+            var_lines.append(f'                <variable name="{_esc(k)}" value="{_esc(v)}"/>')
+    vars_block = "\n".join(var_lines)
+
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n'
+        '<document type="freeswitch/xml">\n'
+        '  <section name="directory">\n'
+        f'    <domain name="{_esc(tenant.domain)}">\n'
+        "      <groups>\n"
+        '        <group name="default">\n'
+        "          <users>\n"
+        f'            <user id="{_esc(user_id)}">\n'
+        "              <params>\n"
+        f"{params_block}\n"
+        "              </params>\n"
+        "              <variables>\n"
+        f"{vars_block}\n"
+        "              </variables>\n"
+        "            </user>\n"
+        "          </users>\n"
+        "        </group>\n"
+        "      </groups>\n"
+        "    </domain>\n"
+        "  </section>\n"
+        "</document>\n"
+    )
+
+
+def _dialplan_xml(context: str, extension_name: str, actions: list[str]) -> str:
+    body = "\n".join(actions)
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n'
+        '<document type="freeswitch/xml">\n'
+        '  <section name="dialplan">\n'
+        f'    <context name="{_esc(context)}">\n'
+        f'      <extension name="{_esc(extension_name)}">\n'
+        '        <condition>\n'
+        f"{body}\n"
+        "        </condition>\n"
+        "      </extension>\n"
+        "    </context>\n"
+        "  </section>\n"
+        "</document>\n"
+    )
+
+
+def _reject_dialplan(context: str, sound: str, cause: str) -> str:
+    actions = [
+        '        <action application="answer"/>',
+        f'        <action application="playback" data="{_esc(sound)}"/>',
+        f'        <action application="hangup" data="{_esc(cause)}"/>',
+    ]
+    return _dialplan_xml(context, "liwan_reject", actions)
+
+
+def _render_mode_b_inbound(
+    tenant: TenantConfig,
+    raw_line_id: str,
+    dest: str,
+    *,
+    settings: Settings,
+    store: CellStore,
+) -> str:
+    if not raw_line_id.isascii() or not raw_line_id.isdigit():
+        return NOT_FOUND_XML
+    mode_b_line_id = int(raw_line_id)
+    line = store.get_line(tenant.tenant_id, line_id=mode_b_line_id)
+    if line is None or not line.active or line.mode != "b":
+        return NOT_FOUND_XML
+    did = _sanitize_did(dest)
+    if did is None:
+        return NOT_FOUND_XML
+    route = _lookup_did(store, tenant.tenant_id, did)
+    if route is None or route[0] != mode_b_line_id:
+        return NOT_FOUND_XML
+    target_ext = route[1]
+    actions = [
+        f'        <action application="set" data="domain_name={_esc(tenant.domain)}"/>',
+        f'        <action application="set" data="liwan_tenant_id={_esc(tenant.tenant_id)}"/>',
+        f'        <action application="set" data="accountcode={_esc(tenant.tenant_id)}"/>',
+        '        <action application="export" data="liwan_direction=in"/>',
+        f'        <action application="limit" data="hash liwan_co_calls {_esc(tenant.tenant_id)} {tenant.max_concurrent_calls} !USER_BUSY"/>',
+        '        <action application="set" data="hangup_after_bridge=true"/>',
+        *_recording_actions(tenant, settings, store),
+        f'        <action application="bridge" data="user/{_esc(target_ext)}@{_esc(tenant.domain)}"/>',
+    ]
+    return _dialplan_xml(tenant.context, f"mode_b_inbound_{mode_b_line_id}_{target_ext}", actions)
+
+
+def _render_tenant_dialplan(
+    tenant: TenantConfig,
+    params: Mapping[str, str],
+    *,
+    settings: Settings,
+    store: CellStore,
+    now: float,
+) -> str:
+    # Fail-closed domain check: the channel domain MUST match the tenant's own domain.
+    domain = (
+        params.get("variable_domain_name")
+        or params.get("domain")
+        or params.get("variable_sip_from_host")
+        or ""
+    ).strip().lower()
+    if domain != tenant.domain:
+        return NOT_FOUND_XML
+
+    dest = (params.get("Caller-Destination-Number") or params.get("Hunt-Destination-Number") or "").strip()
+    if not dest:
+        return NOT_FOUND_XML
+
+    # 0. Authenticated mode-b customer gateway inbound call.
+    raw_mode_b = (params.get("variable_liwan_mode_b_line_id") or "").strip()
+    if raw_mode_b:
+        return _render_mode_b_inbound(tenant, raw_mode_b, dest, settings=settings, store=store)
+
+    # 1. Internal extension call within THIS tenant ONLY (never emergency numbers).
+    if EXTENSION_RE.fullmatch(dest) and dest not in EMERGENCY_NUMBERS:
+        has_active_ext = store.is_extension_active(tenant.tenant_id, extension=dest) or bool(
+            store.list_active_sessions(tenant.tenant_id, extension=dest, now=now)
+        )
+        if has_active_ext:
+            actions = [
+                f'        <action application="set" data="domain_name={_esc(tenant.domain)}"/>',
+                f'        <action application="set" data="liwan_tenant_id={_esc(tenant.tenant_id)}"/>',
+                f'        <action application="set" data="accountcode={_esc(tenant.tenant_id)}"/>',
+                '        <action application="export" data="liwan_direction=internal"/>',
+                f'        <action application="limit" data="hash liwan_co_calls {_esc(tenant.tenant_id)} {tenant.max_concurrent_calls} !USER_BUSY"/>',
+                '        <action application="set" data="hangup_after_bridge=true"/>',
+                *_recording_actions(tenant, settings, store),
+                f'        <action application="bridge" data="user/{_esc(dest)}@{_esc(tenant.domain)}"/>',
+            ]
+            return _dialplan_xml(tenant.context, f"internal_{dest}", actions)
+
+    # 2. Outbound PSTN call: strict allowlist + per-company/per-line/per-ext ceilings + tenant's own gateway.
+    if not is_outbound_destination_allowed(dest, international_calls=tenant.international_calls):
+        return _reject_dialplan(tenant.context, settings.unavailable_sound, "CALL_REJECTED")
+
+    line = store.get_default_outbound_line(tenant.tenant_id)
+    if line is None or not line.active or line.tenant_id != tenant.tenant_id:
+        return _reject_dialplan(tenant.context, settings.unavailable_sound, "NORMAL_TEMPORARY_FAILURE")
+
+    is_emergency = dest in EMERGENCY_NUMBERS
+    # Key per-extension limits strictly on authenticated channel identity, never untrusted Caller-ID.
+    auth_identity = (
+        params.get("variable_effective_caller_id_number")
+        or params.get("variable_user_name")
+        or "unknown"
+    ).strip()
+    caller_key = SAFE_CALLER_RE.sub("_", auth_identity or "unknown")[:32]
+    prefix = line.outbound_format or ""
+    dial_number = f"{prefix}{dest}"
+
+    line_limit_key = f"{_esc(tenant.tenant_id)}_{line.line_id}"
+    ext_limit_key = f"{_esc(tenant.tenant_id)}_{_esc(caller_key)}"
+    ext_limit_max = settings.outbound_max_calls_per_extension
+
+    actions = [
+        f'        <action application="set" data="domain_name={_esc(tenant.domain)}"/>',
+        f'        <action application="set" data="liwan_tenant_id={_esc(tenant.tenant_id)}"/>',
+        f'        <action application="set" data="accountcode={_esc(tenant.tenant_id)}"/>',
+        '        <action application="export" data="liwan_direction=out"/>',
+        f'        <action application="limit" data="hash liwan_co_calls {_esc(tenant.tenant_id)} {tenant.max_concurrent_calls} !USER_BUSY"/>',
+        f'        <action application="limit" data="hash liwan_line_calls {line_limit_key} {line.max_concurrent} !USER_BUSY"/>',
+    ]
+    if not is_emergency:
+        rate_limit = f"hash liwan_co_rate {_esc(tenant.tenant_id)} {tenant.max_outbound_per_minute}/60 !USER_BUSY"
+        actions.extend(
+            [
+                f'        <action application="limit" data="{rate_limit}"/>',
+                f'        <action application="limit" data="hash liwan_ext_calls {ext_limit_key} {ext_limit_max} !USER_BUSY"/>',
+                f'        <action application="sched_hangup" data="+{settings.outbound_max_seconds} alloted_timeout"/>',
+            ]
+        )
+    actions.append('        <action application="set" data="hangup_after_bridge=true"/>')
+    if line.caller_id:
+        actions.append(f'        <action application="set" data="effective_caller_id_number={_esc(line.caller_id)}"/>')
+    actions.extend(_recording_actions(tenant, settings, store))
+
+    if line.mode == "a":
+        gw = tenant.gateway_name(line.line_id)
+        bridge_target = f"sofia/gateway/{_esc(gw)}/{_esc(dial_number)}"
+    else:
+        device_user = line.auth_username or f"line_{line.line_id}"
+        bridge_target = f"user/{_esc(device_user)}@{_esc(tenant.domain)}"
+    actions.append(f'        <action application="bridge" data="{bridge_target}"/>')
+    return _dialplan_xml(tenant.context, f"outbound_{line.line_id}", actions)
+
+
+def _render_public_dialplan(params: Mapping[str, str], *, settings: Settings, store: CellStore) -> str:
+    raw_dest = (params.get("Caller-Destination-Number") or params.get("Hunt-Destination-Number") or "").strip()
+    did = _sanitize_did(raw_dest)
+    if did is None:
+        return NOT_FOUND_XML
+
+    tenant: TenantConfig | None = None
+    target_ext: str | None = None
+
+    gw_name = (params.get("variable_sip_gateway_name") or "").strip()
+    if gw_name:
+        line = store.find_line_by_gateway_name(gw_name)
+        if line is None or not line.active:
+            return NOT_FOUND_XML
+        tenant = settings.tenants.by_tenant_id(line.tenant_id)
+        if tenant is None:
+            return NOT_FOUND_XML
+        route = _lookup_did(store, tenant.tenant_id, did)
+        if route is None or route[0] != line.line_id:
+            return NOT_FOUND_XML
+        target_ext = route[1]
+    else:
+        source_ip = (
+            params.get("variable_sip_network_ip")
+            or params.get("Caller-Network-Addr")
+            or ""
+        ).strip()
+        if not source_ip:
+            return NOT_FOUND_XML
+        local_ips = [
+            val
+            for key in ("variable_sip_local_network_addr", "variable_sip_to_host", "variable_sip_req_host")
+            if (val := (params.get(key) or "").strip())
+        ]
+        match = _lookup_did_by_ip(store, source_ip, did, local_ip=local_ips or None)
+        if match is None:
+            return NOT_FOUND_XML
+        matched_tenant_id, _line_id, target_ext = match
+        tenant = settings.tenants.by_tenant_id(matched_tenant_id)
+        if tenant is None:
+            return NOT_FOUND_XML
+
+    actions = [
+        f'        <action application="set" data="domain_name={_esc(tenant.domain)}"/>',
+        f'        <action application="set" data="liwan_tenant_id={_esc(tenant.tenant_id)}"/>',
+        f'        <action application="set" data="accountcode={_esc(tenant.tenant_id)}"/>',
+        '        <action application="export" data="liwan_direction=in"/>',
+        f'        <action application="limit" data="hash liwan_co_calls {_esc(tenant.tenant_id)} {tenant.max_concurrent_calls} !USER_BUSY"/>',
+        '        <action application="set" data="hangup_after_bridge=true"/>',
+        *_recording_actions(tenant, settings, store),
+        f'        <action application="bridge" data="user/{_esc(target_ext)}@{_esc(tenant.domain)}"/>',
+    ]
+    return _dialplan_xml("public", f"inbound_{tenant.tenant_id}_{target_ext}", actions)
+
+
+def _did_candidates(did: str) -> tuple[str, ...]:
+    if did.startswith("+"):
+        return (did,)
+    return (f"+{did}", did)
+
+
+def _lookup_did(store: CellStore, tenant_id: str, did: str) -> tuple[int, str] | None:
+    for candidate in _did_candidates(did):
+        route = store.find_inbound_route(tenant_id, candidate)
+        if route is not None:
+            return route
+    return None
+
+
+def _lookup_did_by_ip(
+    store: CellStore,
+    source_ip: str,
+    did: str,
+    *,
+    local_ip: str | Sequence[str] | None = None,
+) -> tuple[str, int, str] | None:
+    for candidate in _did_candidates(did):
+        match = store.find_inbound_by_ip_and_did(source_ip, candidate, local_ip=local_ip)
+        if match is not None:
+            return match
+    return None
+
+
+def _render_dialplan(params: Mapping[str, str], *, settings: Settings, store: CellStore, now: float) -> str:
+    context = (params.get("Caller-Context") or params.get("Hunt-Context") or "").strip()
+    if context == "public":
+        return _render_public_dialplan(params, settings=settings, store=store)
+    tenant = settings.tenants.by_context(context)
+    if tenant is not None:
+        return _render_tenant_dialplan(tenant, params, settings=settings, store=store, now=now)
+    return NOT_FOUND_XML
+
+
+def _gateway_xml(line: LineRow) -> str:
+    proxy = f"{line.provider_host}:{line.provider_port}"
+    register = "true" if (line.auth_method == "credentials" and line.auth_username) else "false"
+    params = [
+        f'            <param name="proxy" value="{_esc(proxy)}"/>',
+        f'            <param name="from-domain" value="{_esc(line.provider_host)}"/>',
+        f'            <param name="register" value="{register}"/>',
+        '            <param name="caller-id-in-from" value="true"/>',
+        '            <param name="extension-in-contact" value="true"/>',
+        '            <param name="ping" value="60"/>',
+    ]
+    if register == "true":
+        if line.auth_username:
+            params.append(f'            <param name="username" value="{_esc(line.auth_username)}"/>')
+            params.append(f'            <param name="from-user" value="{_esc(line.auth_username)}"/>')
+        if line.auth_password:
+            params.append(f'            <param name="password" value="{_esc(line.auth_password)}"/>')
+    else:
+        # FreeSWITCH mod_sofia refuses to load any gateway missing username/password even with register=false.
+        params.append('            <param name="username" value="not-used"/>')
+        params.append('            <param name="password" value="not-used"/>')
+    body = "\n".join(params)
+    return f'          <gateway name="{_esc(line.gateway_name)}">\n{body}\n          </gateway>'
+
+
+def _render_sofia_config(*, settings: Settings, store: CellStore) -> str:
+    gateways: list[str] = []
+    for line in store.list_active_gateways():
+        if line.mode != "a" or not line.active or not line.provider_host:
+            continue
+        if settings.tenants.by_tenant_id(line.tenant_id) is None:
+            continue
+        gateways.append(_gateway_xml(line))
+    gw_block = "\n".join(gateways)
+    ext_ip = _esc(settings.static_address) if settings.static_address else "auto-nat"
+    ws_binding = f":{settings.ws_port}"
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n'
+        '<document type="freeswitch/xml">\n'
+        '  <section name="configuration">\n'
+        '    <configuration name="sofia.conf" description="sofia Endpoint">\n'
+        "      <profiles>\n"
+        '        <profile name="internal">\n'
+        "          <aliases/>\n"
+        "          <gateways/>\n"
+        "          <domains>\n"
+        '            <domain name="all" alias="false" parse="false"/>\n'
+        "          </domains>\n"
+        "          <settings>\n"
+        '            <param name="user-agent-string" value="LiwanOS"/>\n'
+        '            <param name="dialplan" value="XML"/>\n'
+        '            <param name="context" value="default"/>\n'
+        '            <param name="sip-ip" value="auto"/>\n'
+        '            <param name="rtp-ip" value="auto"/>\n'
+        f'            <param name="ext-rtp-ip" value="{ext_ip}"/>\n'
+        f'            <param name="ext-sip-ip" value="{ext_ip}"/>\n'
+        '            <param name="sip-port" value="5080"/>\n'
+        f'            <param name="ws-binding" value="{_esc(ws_binding)}"/>\n'
+        '            <param name="accept-blind-reg" value="false"/>\n'
+        '            <param name="accept-blind-auth" value="false"/>\n'
+        '            <param name="auth-calls" value="true"/>\n'
+        '            <param name="inbound-reg-force-matching-username" value="false"/>\n'
+        '            <param name="multiple-registrations" value="false"/>\n'
+        '            <param name="aggressive-nat-detection" value="true"/>\n'
+        '            <param name="NDLB-received-in-nat-reg-contact" value="true"/>\n'
+        '            <param name="rtp-timeout-sec" value="300"/>\n'
+        '            <param name="rtp-hold-timeout-sec" value="1800"/>\n'
+        '            <param name="inbound-codec-prefs" value="OPUS,PCMU,PCMA"/>\n'
+        '            <param name="outbound-codec-prefs" value="OPUS,PCMU,PCMA"/>\n'
+        '            <param name="inbound-codec-negotiation" value="generous"/>\n'
+        '            <param name="dtmf-type" value="rfc2833"/>\n'
+        '            <param name="challenge-realm" value="auto_to"/>\n'
+        '            <param name="nonce-ttl" value="60"/>\n'
+        '            <param name="manage-presence" value="false"/>\n'
+        "          </settings>\n"
+        "        </profile>\n"
+        '        <profile name="external">\n'
+        "          <aliases/>\n"
+        "          <gateways>\n"
+        f"{gw_block}\n"
+        "          </gateways>\n"
+        "          <domains>\n"
+        '            <domain name="all" alias="false" parse="false"/>\n'
+        "          </domains>\n"
+        "          <settings>\n"
+        '            <param name="user-agent-string" value="LiwanOS"/>\n'
+        '            <param name="dialplan" value="XML"/>\n'
+        '            <param name="context" value="public"/>\n'
+        '            <param name="sip-ip" value="auto"/>\n'
+        '            <param name="rtp-ip" value="auto"/>\n'
+        f'            <param name="sip-port" value="{settings.sip_port}"/>\n'
+        '            <param name="tls" value="false"/>\n'
+        f'            <param name="tls-sip-port" value="{settings.tls_port}"/>\n'
+        f'            <param name="ext-sip-ip" value="{ext_ip}"/>\n'
+        f'            <param name="ext-rtp-ip" value="{ext_ip}"/>\n'
+        '            <param name="auth-calls" value="true"/>\n'
+        '            <param name="apply-inbound-acl" value="liwan_ip_trunks"/>\n'
+        '            <param name="accept-blind-reg" value="false"/>\n'
+        '            <param name="accept-blind-auth" value="false"/>\n'
+        '            <param name="aggressive-nat-detection" value="true"/>\n'
+        '            <param name="rtp-timeout-sec" value="300"/>\n'
+        '            <param name="rtp-hold-timeout-sec" value="1800"/>\n'
+        '            <param name="inbound-codec-prefs" value="PCMU,PCMA,OPUS"/>\n'
+        '            <param name="outbound-codec-prefs" value="PCMU,PCMA,OPUS"/>\n'
+        '            <param name="inbound-codec-negotiation" value="generous"/>\n'
+        '            <param name="dtmf-type" value="rfc2833"/>\n'
+        '            <param name="manage-presence" value="false"/>\n'
+        "          </settings>\n"
+        "        </profile>\n"
+        "      </profiles>\n"
+        "    </configuration>\n"
+        "  </section>\n"
+        "</document>\n"
+    )
+
+
+def _default_resolve_host(host: str) -> list[str]:
+    """Resolve IPv4 addresses for a provider hostname; fail closed (empty list) on DNS error."""
+    try:
+        infos = socket.getaddrinfo(host, None, socket.AF_INET)
+    except OSError:
+        return []
+    ips: list[str] = []
+    for info in infos:
+        addr = info[4][0]
+        if isinstance(addr, str) and addr not in ips:
+            ips.append(addr)
+    return ips
+
+
+def _render_acl_config(
+    *,
+    settings: Settings,
+    store: CellStore,
+    resolve_host: Callable[[str], Sequence[str]] = _default_resolve_host,
+) -> str:
+    esl_nodes = "\n".join(f'          <node type="allow" cidr="{cidr}"/>' for cidr in ESL_ALLOW_CIDRS)
+    trunk_ips: set[str] = set()
+    for line in store.list_active_gateways():
+        if (
+            line.mode != "a"
+            or line.auth_method not in ("ip", "credentials")
+            or not line.active
+            or not line.provider_host
+        ):
+            continue
+        if settings.tenants.by_tenant_id(line.tenant_id) is None:
+            continue
+        host = line.provider_host.strip()
+        try:
+            ip = ipaddress.IPv4Address(host)
+        except ValueError:
+            for resolved in resolve_host(host):
+                try:
+                    trunk_ips.add(f"{ipaddress.IPv4Address(resolved.strip())}/32")
+                except ValueError:
+                    continue
+        else:
+            trunk_ips.add(f"{ip}/32")
+    trunk_nodes = "\n".join(f'          <node type="allow" cidr="{_esc(cidr)}"/>' for cidr in sorted(trunk_ips))
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n'
+        '<document type="freeswitch/xml">\n'
+        '  <section name="configuration">\n'
+        '    <configuration name="acl.conf" description="Network Lists">\n'
+        "      <network-lists>\n"
+        '        <list name="liwan_esl" default="deny">\n'
+        f"{esl_nodes}\n"
+        "        </list>\n"
+        '        <list name="liwan_ip_trunks" default="deny">\n'
+        f"{trunk_nodes}\n"
+        "        </list>\n"
+        "      </network-lists>\n"
+        "    </configuration>\n"
+        "  </section>\n"
+        "</document>\n"
+    )
+
+
+def render_xml_curl(
+    params: Mapping[str, str],
+    *,
+    settings: Settings,
+    store: CellStore,
+    clock: Callable[[], float] = time.time,
+    resolve_host: Callable[[str], Sequence[str]] = _default_resolve_host,
+) -> str:
+    """Render one FreeSWITCH ``mod_xml_curl`` response document."""
+    section = (params.get("section") or "").strip().lower()
+    if section == "directory":
+        return _render_directory(params, settings=settings, store=store, now=clock())
+    if section == "dialplan":
+        return _render_dialplan(params, settings=settings, store=store, now=clock())
+    if section == "configuration":
+        key_value = (params.get("key_value") or "").strip().lower()
+        if key_value == "sofia.conf":
+            return _render_sofia_config(settings=settings, store=store)
+        if key_value == "acl.conf":
+            return _render_acl_config(settings=settings, store=store, resolve_host=resolve_host)
+    return NOT_FOUND_XML
+
+
+def register_xml_curl_route(
+    app: FastAPI,
+    settings: Settings,
+    store: CellStore,
+    *,
+    clock: Callable[[], float] = time.time,
+) -> None:
+    """Mount the internal ``POST /fs/xml-curl`` route on ``app``."""
+
+    @app.post("/fs/xml-curl")
+    async def xml_curl(request: Request) -> Response:
+        if not verify_xml_curl_secret(request.headers, settings.xml_curl_secret):
+            raise HTTPException(status_code=401)
+        raw_body = await request.body()
+        params = dict(parse_qsl(raw_body.decode("utf-8", "replace"), keep_blank_values=True))
+        xml = await run_in_threadpool(render_xml_curl, params, settings=settings, store=store, clock=clock)
+        return Response(content=xml, media_type=XML_MEDIA_TYPE)

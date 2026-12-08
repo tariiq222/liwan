@@ -616,6 +616,15 @@ def storage_request(**over):
     return request
 
 
+def telephony_request(**over):
+    operation = over.get('operation', 'ensure')
+    request = {'schemaVersion': 1, 'operation': operation, 'tenantId': 'acme', 'requestId': UUID_A}
+    if operation == 'ensure' and 'allocation' not in over:
+        request['allocation'] = {'cellId': 'cell-1', 'cellHost': 'cell-1.pbx.example.test', 'domain': 'sip.acme.example.test'}
+    request.update(over)
+    return request
+
+
 def at(request, path, value):
     """A deep copy of the request with the value at `path` replaced (a key of None removes it)."""
     copy = json.loads(json.dumps(request))
@@ -662,6 +671,10 @@ IDENTIFIER_FIELDS = [
         ('plan', 'host'), ('plan', 'controlPlaneDatabase'), ('plan', 'restoreCopies', 0), ('plan', 'backupIds', 0), ('action',))
 ] + [
     ('tenant_storage_effect', storage_request, path) for path in (('tenantId',), ('database',), ('requestId',), ('operation',), ('schemaVersion',))
+] + [
+    ('tenant_telephony_effect', telephony_request, path) for path in (
+        ('tenantId',), ('requestId',), ('operation',), ('schemaVersion',),
+        ('allocation', 'cellId'), ('allocation', 'cellHost'), ('allocation', 'domain'), ('allocation', 'staticIp'))
 ]
 
 VALID = [
@@ -685,7 +698,13 @@ VALID = [
 ] + [('tenant_drop_effect', drop_request(action=stage)) for stage in schema.DROP_STAGES] + [
     ('tenant_drop_effect', drop_request(action='drop_database', dryRun=True)),
     ('tenant_drop_effect', at(drop_request(), ('dryRun',), DELETE)),
-] + [('tenant_storage_effect', storage_request(operation=operation)) for operation in ('ensure', 'verify', 'rotate')]
+] + [('tenant_storage_effect', storage_request(operation=operation)) for operation in ('ensure', 'verify', 'rotate')] + [
+    ('tenant_telephony_effect', telephony_request()),
+    ('tenant_telephony_effect', telephony_request(allocation={'cellId': 'cell-1', 'cellHost': 'cell-1.pbx.example.test',
+                                                              'domain': 'sip.acme.example.test', 'staticIp': None})),
+    ('tenant_telephony_effect', telephony_request(allocation={'cellId': 'cell-1', 'cellHost': 'cell-1.pbx.example.test',
+                                                              'domain': 'sip.acme.example.test', 'staticIp': '198.51.100.24'})),
+] + [('tenant_telephony_effect', telephony_request(operation=operation)) for operation in ('verify', 'suspend', 'resume', 'drop')]
 
 
 def drop_marked(request):
@@ -811,6 +830,26 @@ class RequestSchemaTests(unittest.TestCase):
         for key in ('bucket', 'bucketName', 'user', 'policy', 'endpointUrl', 'keyId'):
             with self.subTest(key=key):
                 self.refuses('tenant_storage_effect', {**storage_request(), key: 'lw-0123456789abcdef01234567'})
+
+    def test_tenant_telephony_allocation_accepts_cell_assignment_and_refuses_legacy_ports_or_bad_ips(self):
+        base_alloc = telephony_request()['allocation']
+        self.accepts('tenant_telephony_effect', telephony_request(allocation={**base_alloc, 'staticIp': '203.0.113.10'}))
+        self.accepts('tenant_telephony_effect', telephony_request(allocation={**base_alloc, 'staticIp': None}))
+        self.refuses('tenant_telephony_effect', at(telephony_request(), ('allocation',), DELETE))
+        self.refuses('tenant_telephony_effect', telephony_request(operation='verify', allocation=base_alloc))
+        self.refuses('tenant_telephony_effect', {**telephony_request(), 'extra': 1})
+        self.refuses('tenant_telephony_effect', telephony_request(allocation={'host': 'acme.example.test', 'sipPort': 5060,
+                                                                              'rtpStart': 40100, 'rtpEnd': 40200}))
+        for legacy in ({'sipPort': 5060}, {'rtpStart': 40100}, {'rtpEnd': 40200}, {'host': 'acme.example.test'}):
+            with self.subTest(legacy=legacy):
+                self.refuses('tenant_telephony_effect', telephony_request(allocation={**base_alloc, **legacy}))
+        for bad_cell_id in ('Cell-1', '1cell', 'cell_1', 'a' * 33, ''):
+            with self.subTest(cellId=bad_cell_id):
+                self.refuses('tenant_telephony_effect', telephony_request(allocation={**base_alloc, 'cellId': bad_cell_id}))
+        for bad_ip in ('127.0.0.1', '127.10.0.1', '0.0.0.0', '::1', '2001:db8::1', '256.1.1.1',
+                       '198.51.100.24/32', '198.51.100.024', '198.51.100.24 ', '', 123, True):
+            with self.subTest(staticIp=bad_ip):
+                self.refuses('tenant_telephony_effect', telephony_request(allocation={**base_alloc, 'staticIp': bad_ip}))
 
     def test_oversize_values_are_refused(self):
         for effect, build, path, value in (

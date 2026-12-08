@@ -1,0 +1,12 @@
+<!-- Rendered by deploy/telephony/render.py for FreeSWITCH cell {{CELL_ID}}. -->
+<!-- Writes one JSON CDR per completed A-leg to /usr/local/freeswitch/log/json_cdr for pbx-agent reconciliation
+     (design 4.6). -->
+<configuration name="json_cdr.conf" description="JSON CDR">
+  <settings>
+    <param name="log-dir" value="/usr/local/freeswitch/log/json_cdr"/>
+    <param name="err-log-dir" value="/usr/local/freeswitch/log/json_cdr_err"/>
+    <param name="log-b-leg" value="false"/>
+    <param name="prefix-a-leg" value="true"/>
+    <param name="encode" value="false"/>
+  </settings>
+</configuration>
