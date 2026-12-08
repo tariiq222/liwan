@@ -895,12 +895,13 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
 
 
 class TestEdgeRoutingHeaders(unittest.TestCase):
-    """A routing header is the edge's to write: a client's copy is refused, and the client address reaches its routes only."""
+    """A routing header is the edge's to write: the internal ones are refused, client forwarding headers are removed, and the client address reaches its routes only."""
 
     HOST = 'a.example.test'
-    FORGED = ({'X-Forwarded-For': '203.0.113.9'}, {'X-Forwarded-Host': 'evil.example.test'}, {'X-Forwarded-Proto': 'https'},
-              {'Forwarded': 'for=203.0.113.9'}, {'X-Liwan-Client-Ip': '203.0.113.9'}, {'X-Liwan-Signup-Client': '203.0.113.9'},
+    FORGED = ({'X-Liwan-Client-Ip': '203.0.113.9'}, {'X-Liwan-Signup-Client': '203.0.113.9'},
               {'X-Liwan-Proxy-Token': 'forged'}, {'X-Liwan-Tenant-Revision': '1'})
+    FORWARDING = ({'X-Forwarded-For': '203.0.113.9'}, {'X-Forwarded-Host': 'evil.example.test'}, {'X-Forwarded-Proto': 'https'},
+                  {'Forwarded': 'for=203.0.113.9'})
     ADDRESSED = ('/api/invitations/check', '/api/invitations/accept', '/api/invitations/find-workspace',
                  '/api/commercial/payment-callback', '/api/commercial/payment-callback?attempt=x',
                  '/api/commercial/v1/deletion/request',
@@ -913,11 +914,38 @@ class TestEdgeRoutingHeaders(unittest.TestCase):
         return _probe_downloads(config, [(host, headers, path) for headers, path in cases])
 
     def test_a_forged_routing_header_is_answered_403(self) -> None:
-        """Behavioral: with no trusted proxy, every routing header a client sends is refused before the hop."""
+        """Behavioral: with no trusted proxy, every internal routing header a client sends is refused before the hop."""
         paths = ('/', '/api/v1/me', '/api/invitations/check', '/api/commercial/signup/start', '/websocket')
         cases = [(headers, path) for headers in self.FORGED for path in paths]
         self.assertEqual([status for status, _ in self._probe(cases)], [403] * len(cases))
         self.assertEqual([status for status, _ in self._probe([({}, path) for path in paths])], [200] * len(paths))
+
+    def test_a_client_forwarding_header_is_served_and_never_reaches_the_hop(self) -> None:
+        """Behavioral (owner decision 2026-12-08): X-Forwarded-* and Forwarded from an untrusted peer are removed, not refused."""
+        paths = ('/', '/api/v1/me', '/api/invitations/check', '/api/commercial/signup/start', '/websocket')
+        cases = [(headers, path) for headers in self.FORWARDING for path in paths]
+        results = self._probe(cases)
+        self.assertEqual([status for status, _ in results], [200] * len(cases))
+        # The hop itself is replaced by an echo in the probe, so the removal is read from the adapted configuration.
+        hops: list[dict] = []
+
+        def walk(obj: object) -> None:
+            if isinstance(obj, dict):
+                if obj.get('handler') == 'reverse_proxy':
+                    hops.append(obj)
+                for value in obj.values():
+                    walk(value)
+            elif isinstance(obj, list):
+                for item in obj:
+                    walk(item)
+
+        walk(_adapt_shared_caddyfile(SHARED_CADDYFILE.read_text(encoding='utf-8')))
+        self.assertTrue(hops)
+        for hop in hops:
+            deleted = {name.lower() for name in hop.get('headers', {}).get('request', {}).get('delete', [])}
+            self.assertGreaterEqual(deleted, {'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'forwarded'})
+        relay = self._probe([(headers, '/tiktok/webhook') for headers in self.FORWARDING], host='hooks.example.test')
+        self.assertEqual([status for status, _ in relay], [200] * len(self.FORWARDING))
 
     def test_the_relay_site_refuses_forged_routing_headers_too(self) -> None:
         cases = [(headers, '/tiktok/webhook') for headers in ({}, *self.FORGED)]

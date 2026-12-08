@@ -68,25 +68,20 @@
 	}
 }
 
-# A routing header is written by the edge and the hops behind it, never by a client: a request that carries one is
-# refused with 403 instead of having it silently removed. The private hop headers and the client-address headers are
-# refused from every peer. `X-Forwarded-*` and `Forwarded` are refused from a peer that is not a trusted outer edge
-# (`remote_ip` is the socket peer); a trusted edge's own are read for `{client_ip}` and deleted on the hop upstream.
-# Import inside an ordered route, before anything is forwarded.
+# A routing header is written by the edge and the hops behind it, never by a client. The private hop headers and the
+# client-address headers are refused with 403 from every peer. `X-Forwarded-*` and `Forwarded` are not refused (owner
+# decision 2026-12-08: corporate TLS-inspection proxies add them): from a peer that is not a trusted outer edge they
+# are ignored for `{client_ip}` (`remote_ip` is the socket peer) and deleted on the hop upstream, like a trusted edge's
+# own, which are read for `{client_ip}` first. Import inside an ordered route, before anything is forwarded.
 (refuse_forged_routing) {
 	@privateToken header X-Liwan-Proxy-Token *
 	@privateRevision header X-Liwan-Tenant-Revision *
 	@forgedClientAddress header X-Liwan-Client-Ip *
 	@forgedSignupClient header X-Liwan-Signup-Client *
-	@forgedForwarding {
-		not remote_ip {$LIWAN_TRUSTED_PROXIES:192.0.2.1/32}
-		expression `{http.request.header.X-Forwarded-For} != "" || {http.request.header.X-Forwarded-Host} != "" || {http.request.header.X-Forwarded-Proto} != "" || {http.request.header.Forwarded} != ""`
-	}
 	respond @privateToken 403
 	respond @privateRevision 403
 	respond @forgedClientAddress 403
 	respond @forgedSignupClient 403
-	respond @forgedForwarding 403
 }
 
 # The edge every guarded host gets: tenant hosts and restore hosts alike, so a restored copy is throttled,

@@ -131,10 +131,18 @@ test('dedicated Nuxt hop preserves browser CSRF while private and Odoo headers s
 
 test('other Host, browser selectors and private release headers cannot choose a pool or DB', async t => {
   const f = await fixture(t)
-  for (const [path, headers] of [['/', { host: 'other.test' }], ['/?db=foreign', {}], ['/', { 'x-liwan-release-pool': 'blue' }], ['/', { 'x-forwarded-host': 'other.test' }]]) {
+  for (const [path, headers] of [['/', { host: 'other.test' }], ['/?db=foreign', {}], ['/', { 'x-liwan-release-pool': 'blue' }]]) {
     assert.equal((await call(f.url, path, headers)).status, 403)
   }
   assert.equal(f.observed.length, 0)
+})
+
+test('client forwarding headers are served and never reach upstream', async t => {
+  const f = await fixture(t)
+  const forwarding = { 'x-forwarded-for': '192.0.2.99', 'x-forwarded-host': 'other.test', 'x-forwarded-proto': 'http', forwarded: 'for=192.0.2.99' }
+  assert.equal((await call(f.url, '/', forwarding)).status, 200)
+  assert.equal(f.observed.length, 1)
+  for (const name of Object.keys(forwarding)) assert.notEqual(f.observed.at(-1).headers[name], forwarding[name])
 })
 
 test('token and identity revision guard internal pin and auth DB parameter', async t => {

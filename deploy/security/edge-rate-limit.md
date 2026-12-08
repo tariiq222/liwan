@@ -55,8 +55,9 @@ release, and the document that names them stays `no-store`. Everything else the 
 ## Authentication client identity
 
 Odoo behind the guard keeps `proxy_mode=False` and sees the guard's address: the edge and the guard answer 403 to a client
-that sends a forwarding header (`X-Forwarded-*`, `Forwarded`, `X-Liwan-Client-Ip`, `X-Liwan-Signup-Client`, `x-odoo-*`),
-a trusted outer edge's own `X-Forwarded-*` are removed on the hop to the guard, and the client address reaches
+that sends an internal routing header (`X-Liwan-Client-Ip`, `X-Liwan-Signup-Client`, `x-odoo-*`). Client `X-Forwarded-*` and
+`Forwarded` are removed silently on the hop to the guard, as a trusted outer edge's own are (owner decision 2026-12-08:
+corporate TLS-inspection proxies add them, so refusing would lock those users out), and the client address reaches
 only the routes that need it (`X-Liwan-Client-Ip`, `X-Liwan-Signup-Client`, set by the edge). Nothing in Odoo keys a
 limit on that address, so nothing there needs attributing: slow guessing of one account is throttled per account in the
 tenant database (`liwan.login.throttle`, `odoo-addons/liwan_api/models/login_throttle.py`), and the per-address budget
@@ -96,8 +97,9 @@ What follows from it:
   allowlist empty, so the restore site answers 404 to everyone. Its address and the TikTok relay's carry
   `LIWAN_SITE_SCHEME=http://` there, so they sit on :80 with the tenant sites and the 404 is really served; without the
   prefix they would sit on :443, which the edge never reaches.
-- Caddy answers 403 to `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto` or `Forwarded` from a peer outside
-  `LIWAN_TRUSTED_PROXIES`, still deletes the trusted edge's own on the hop to the guard, and passes the client only through `X-Liwan-Client-Ip` and `X-Liwan-Signup-Client` on the routes that need it.
+- Caddy serves a request that carries `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto` or `Forwarded` from a peer
+  outside `LIWAN_TRUSTED_PROXIES` (owner decision 2026-12-08): the headers are ignored for `{client_ip}` and deleted on the hop
+  to the guard, as the trusted edge's own are. The 403 stays for `X-Liwan-*` internal headers, and passes the client only through `X-Liwan-Client-Ip` and `X-Liwan-Signup-Client` on the routes that need it.
 - If Cloudflare proxying is ever turned on in front of the edge, the edge rewrites the peer from `CF-Connecting-IP` for
   Cloudflare addresses only; the chain stays safe.
 - Odoo behind the guard still sees the guard's address (`proxy_mode=False`), as before.

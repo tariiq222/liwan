@@ -19,6 +19,7 @@ const CLIENT_ADDRESS_HEADER = 'x-liwan-client-ip'
 const paymentCallbackApi = '/api/commercial/payment-callback'
 const clientAddressPaths = new Set(['/api/invitations/check', '/api/invitations/accept', paymentCallbackApi, '/api/commercial/v1/deletion/request', '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw'])
 const clientAddressRoute = url => clientAddressPaths.has(url?.split('?')[0])
+const forwardingHeader = /^(forwarded$|x-forwarded-)/i
 const forbidden = /^(x-odoo-|x-openerp-|x-liwan-|forwarded$|x-forwarded-)/i
 // The web's double-submit CSRF token (compared with its cookie, never trusted as identity); Nuxt hop only.
 const browserHeaders = new Set(['x-liwan-csrf'])
@@ -139,7 +140,9 @@ export function prospectPlan(req, prospectHost, token) {
   const headers = { ...req.headers }
   for (const key of Object.keys(headers)) {
     if (!forbidden.test(key)) continue
-    // A routing header the edge did not set for this route is a forgery: refused, never silently dropped.
+    // Forwarding headers are dropped silently (owner decision 2026-12-08: TLS-inspection proxies add them).
+    if (forwardingHeader.test(key)) { delete headers[key]; continue }
+    // Any other routing header the edge did not set for this route is a forgery: refused.
     // The contact form's preflight needs no address: one that arrives with it is dropped with the rest.
     if (!browserHeaders.has(key) && !(signup && key === SIGNUP_CLIENT_HEADER) && !((addressed || contact) && key === CLIENT_ADDRESS_HEADER)) throw Error('forbidden_header')
     delete headers[key]

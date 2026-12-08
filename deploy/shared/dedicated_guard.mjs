@@ -9,6 +9,8 @@ import { orderedReleaseLeases, readReleaseRoute, readReleasePools } from '../../
 import { isReleaseAssetRequest, readAsset, validateAssetStore } from '../../apps/web/server/utils/releaseAssets.ts'
 import { hopCookies, hostPrefixedCookie } from './guard.mjs'
 
+// Client forwarding headers are dropped by cleanHeaders, not refused (owner decision 2026-12-08).
+const forwardingHeader = /^(forwarded$|x-forwarded-)/i
 const privateHeader = /^(x-odoo-|x-openerp-|x-liwan-|forwarded$|x-forwarded-)/i
 const selectors = /^(db|database|session_id|sid)$/i
 // Match the BFF's fixed public auth budgets before this edge buffers JSON.
@@ -116,7 +118,7 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     const internal = equal(req.headers['x-liwan-proxy-token'], proxyToken)
     const peerTrusted = trustedEdgeAddresses.includes(req.socket.remoteAddress)
     for (const name of Object.keys(req.headers)) {
-      if (privateHeader.test(name) && name !== 'x-liwan-csrf' && !(internal && internalNames.has(name)) && !(internal && name === UI_LOCALE_HEADER && uiLocale(req.headers[name])) && !(EXPECTED_ID_HEADERS.has(name) && expectedId(req.headers[name])) && !((peerTrusted || internal) && edgeNames.has(name))) throw fail()
+      if (privateHeader.test(name) && !forwardingHeader.test(name) && name !== 'x-liwan-csrf' && !(internal && internalNames.has(name)) && !(internal && name === UI_LOCALE_HEADER && uiLocale(req.headers[name])) && !(EXPECTED_ID_HEADERS.has(name) && expectedId(req.headers[name])) && !((peerTrusted || internal) && edgeNames.has(name))) throw fail()
     }
     if (internal && req.headers['x-liwan-tenant-revision'] !== String(binding.identityRevision)) throw fail()
     const suppliedEdge = [...edgeNames].filter(name => req.headers[name] !== undefined)

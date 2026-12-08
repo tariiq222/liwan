@@ -590,11 +590,16 @@ test('the LiwanOS public host serves only the payment-done page, the payment rel
   for (const headers of [{}, { 'x-liwan-client-ip': 'nope' }]) assert.throws(() => prospectPlan(prospect('/api/commercial/payment-callback?attempt=x', headers), 'app.liwan.test', token), /forbidden_route/)
   assert.equal(prospectPlan(prospect('/payment-done', {}, 'GET', 'APP.liwan.test'), 'app.liwan.test', token).prospect, true)
 })
-test('the public host answers a forged routing header with a refusal instead of dropping it', () => {
+test('the public host drops client forwarding headers and refuses the other forged routing headers', () => {
   const routes = [['/payment-done', {}, 'GET'], ['/api/commercial/signup/start', { 'x-liwan-signup-client': '192.0.2.9' }, 'POST'], ['/api/invitations/find-workspace', { 'x-liwan-client-ip': '192.0.2.9' }, 'POST']]
   for (const [url, edge, method] of routes) {
     assert.equal(prospectPlan(prospect(url, edge, method), 'app.liwan.test', token).path, url)
-    for (const forged of [{ 'x-forwarded-for': '192.0.2.99' }, { 'x-forwarded-host': 'evil' }, { 'x-forwarded-proto': 'https' }, { forwarded: 'for=192.0.2.99' }, { 'x-odoo-dbfilter': 'x' }, { 'x-openerp-session-id': 'x' }, { 'x-liwan-proxy-token': 'forged' }, { 'x-liwan-tenant-revision': '1' }]) {
+    for (const forwarding of [{ 'x-forwarded-for': '192.0.2.99' }, { 'x-forwarded-host': 'evil' }, { 'x-forwarded-proto': 'https' }, { forwarded: 'for=192.0.2.99' }]) {
+      const plan = prospectPlan(prospect(url, { ...edge, ...forwarding }, method), 'app.liwan.test', token)
+      assert.equal(plan.path, url)
+      assert.deepEqual(Object.keys(plan.headers).filter(name => /^(forwarded$|x-forwarded-)/i.test(name)), [], `${url} ${Object.keys(forwarding)}`)
+    }
+    for (const forged of [{ 'x-odoo-dbfilter': 'x' }, { 'x-openerp-session-id': 'x' }, { 'x-liwan-proxy-token': 'forged' }, { 'x-liwan-tenant-revision': '1' }]) {
       assert.throws(() => prospectPlan(prospect(url, { ...edge, ...forged }, method), 'app.liwan.test', token), /forbidden_header/, `${url} ${Object.keys(forged)}`)
     }
   }
