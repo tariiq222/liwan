@@ -546,7 +546,7 @@ Storage), and restore is performed by support on request.
 | Encryption | `deploy/backup/artifact.py` (`encrypt_file`/`decrypt_file` through the `openssl` CLI) |
 | Offsite transport | `deploy/s3_client.py` (SigV4; a real S3 store and a filesystem store) |
 | Restore drill | `python3 -B -m deploy.backup drill` (restores the newest artifact into a scratch database) |
-| Alerts | `deploy/alerts.py` (email and Telegram; seven events) |
+| Alerts | `deploy/alerts.py` (email and Telegram; fifteen events) |
 
 Every credential is an environment variable, never a repository file:
 
@@ -620,9 +620,11 @@ python3 -B -m deploy.backup drill --tenant <tenant-id> \
 ## Alerts (owner decisions 2026-11-06)
 
 Alerts reach the owner by **email and Telegram** (never WhatsApp). `deploy/alerts.py`
-emits exactly seven events — failed backup, backup older than the RPO, disk above the
+emits exactly fifteen events: failed backup, backup older than the RPO, disk above the
 threshold, container unhealthy, restore drill failed, deploy failed (rolled back, deploys
-halted) and deploy rollback failed (service left in maintenance) — and nothing else. A channel
+halted), deploy rollback failed (service left in maintenance), vendor service down and
+recovered, TLS certificate under 14 days, inodes at 80%, PostgreSQL connections at 80%,
+stuck queues, stuck crons, and a check that could not run. Nothing else. A channel
 that fails to deliver is reported, never silently dropped, and one failing channel
 does not stop the other. The bot token, chat id and SMTP credentials are environment
 values the owner provides.

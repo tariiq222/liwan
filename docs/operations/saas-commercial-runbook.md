@@ -380,7 +380,7 @@ npm -w apps/vendor-admin run dev -- --port 3100
 
 ## 5. التنبيهات والإجراء لكل منها
 
-**المراقبة موجودة في المصدر فقط، ولم تُجرَّب على قناة إنتاج.** المُصدِّر هو `deploy/alerts.py`: تسعة أحداث ثابتة، قناتان فقط (بريد إلى المالك وTelegram)، ولا واجهة لإرسال نص حر. الشيفرة ومحاكيها الآلي (بلا شبكة) موجودان، ولم يُسلَّم تنبيه واحد عبر SMTP أو Bot API حقيقي؛ لذلك حالة هذا القسم **[محلي جزئيًا]** للشيفرة و**[غير مختبر]** لكل مسار تسليم فعلي. لا يعني وجود الملف وجود مراقبة تعمل في الإنتاج.
+**المراقبة موجودة في المصدر فقط، ولم تُجرَّب على قناة إنتاج.** المُصدِّر هو `deploy/alerts.py`: خمسة عشر حدثًا ثابتًا، قناتان فقط (بريد إلى المالك وTelegram)، ولا واجهة لإرسال نص حر. الشيفرة ومحاكيها الآلي (بلا شبكة) موجودان، ولم يُسلَّم تنبيه واحد عبر SMTP أو Bot API حقيقي؛ لذلك حالة هذا القسم **[محلي جزئيًا]** للشيفرة و**[غير مختبر]** لكل مسار تسليم فعلي. لا يعني وجود الملف وجود مراقبة تعمل في الإنتاج.
 
 **ما لا يفعله هذا التعديل:** لا تستدعي أداة النسخ الاحتياطي (`python3 -B -m deploy.backup`) التنبيه بنفسها. المُشغِّل أو مهمة cron يشغّل الأمر المقابل في الجدول عند فشل الأداة أو تجاوز العتبة، والربط الآلي بين الأداة والتنبيه خطوة تالية غير منجزة. المستلم هو المالك عبر قناتي البريد وTelegram أدناه؛ ولا مسؤول مناوب مسمّى بعد، ويُحدَّد قبل الإطلاق.
 
@@ -409,9 +409,19 @@ python3 -B deploy/alerts.py deploy_failed --environment <env> --release <إصد�
 python3 -B deploy/alerts.py deploy_rollback_failed --environment <env> --release <إصدار> --phase <مرحلة> --reason <رمز_سبب>
 python3 -B deploy/alerts.py service_down --component <رمز_المكوّن> --state stale|unavailable
 python3 -B deploy/alerts.py service_recovered --component <رمز_المكوّن>
+python3 -B deploy/alerts.py tls_expiring --host <host> [--port 443] [--server-name <اسم>] [--ca-file <ملف_CA>] [--min-days 14]
+python3 -B deploy/alerts.py inodes_high --host <host> --path <مسار> [--threshold-percent 80]
+python3 -B deploy/alerts.py db_connections_high --host <host> [--threshold-percent 80] [--psql <مسار>]
+python3 -B deploy/alerts.py queue_stuck --database <db> [--max-age-seconds 3600] [--psql <مسار>]
+python3 -B deploy/alerts.py cron_stuck --database <db> [--max-age-seconds 3600] [--psql <مسار>]
+python3 -B deploy/alerts.py check_failed --check <رمز_الفحص> --target <الهدف> --reason "<سبب قصير>"
 ```
 
-`container_unhealthy` يُشغَّل بعد قراءة الحالة من Docker: الحالة `starting` لا تُنبّه، و`healthy` تُطبع `"alerted": false`، وأي حالة أخرى تُرفض (الرمز 2) ولا تُقرأ كسليمة. رموز الخروج: `0` أُرسل أو لم تُتجاوز العتبة (`"alerted": false`)، `1` فشلت قناة واحدة على الأقل ويُسمّى اسمها في stderr وفي حقل `channels`، `2` تهيئة أو مدخل مرفوض، ولم يُرسل شيء. فشل قناة لا يمنع الأخرى، ولا يُغلق الأمر بنجاح إذا بقي تنبيه غير مسلَّم.
+`container_unhealthy` يُشغَّل بعد قراءة الحالة من Docker: الحالة `starting` لا تُنبّه، و`healthy` تُطبع `"alerted": false`، وأي حالة أخرى تُرفض (الرمز 2) ولا تُقرأ كسليمة. رموز الخروج: `0` أُرسل أو لم تُتجاوز العتبة (`"alerted": false`)، `1` فشلت قناة واحدة على الأقل ويُسمّى اسمها في stderr وفي حقل `channels`، `2` تهيئة أو مدخل مرفوض، ولم يُرسل شيء، `3` تعذّر الفحص وأُرسل `check_failed`. فشل قناة لا يمنع الأخرى، ولا يُغلق الأمر بنجاح إذا بقي تنبيه غير مسلَّم.
+
+الأوامر الخمسة `tls_expiring` و`inodes_high` و`db_connections_high` و`queue_stuck` و`cron_stuck` تقيس بنفسها. أوامر قاعدة البيانات الثلاثة تحتاج `psql` على المضيف ومتغيرات `PGHOST` و`PGPORT` و`PGUSER` و`PGPASSFILE` لدور مراقبة مستقل يُمنح `pg_monitor` (يتضمن `pg_read_all_stats`، وبدونه يفشل `db_connections_high` لأنه لا يرى جلسات الأدوار الأخرى) و`pg_read_all_data` (لقراءة `ir_cron` و`liwan_tenant_export` و`liwan_ai.ai_knowledge_queue`): `GRANT pg_monitor, pg_read_all_data TO <دور_المراقبة>;`. دور Odoo لا يكفي لأن له `INSERT` فقط على طابور المعرفة. `queue_stuck` و`cron_stuck` يُشغَّلان لكل قاعدة مستأجر. لا يوجد بعد مؤقّت يشغّل هذه الأوامر.
+
+حدود `cron_stuck`: مهمة يومية فشلت مرة واحدة تبقى منبِّهة بعد ساعة وحتى نجاحها التالي؛ ومهمة تعالج تراكمًا على دفعات (`partially done`) تحتفظ بموعد `nextcall` القديم فتبدو متأخرة وهي تعمل. وبعد فشل متكرر يعطّل Odoo المهمة (`active = false`) فيسكت هذا التنبيه عنها دون أن تكون أُصلحت.
 
 | التنبيه | المُصدِّر | الإشارة | الإجراء الأول | الإجراء اللاحق |
 |---|---|---|---|---|
@@ -426,6 +436,12 @@ python3 -B deploy/alerts.py service_recovered --component <رمز_المكوّن
 | فشل تمرين الاستعادة | `restore_drill_failed` | `python3 -B -m deploy.backup drill` أو `verify` لم يعد النسخة قابلة للاستخدام | لا تعتبر النسخة قابلة للاستعادة؛ أعد التمرين على قاعدة scratch | أصلح سبب الفشل وحدّث تقرير التحقق |
 | امتلاء قرص المضيف | `disk_high` | نسبة الاستخدام ≥ العتبة المضبوطة | حرّر مساحة (سجلات أو نسخ قديمة) أو وسّع القرص | راجع النمو وأضف عتبة أدق بعد قياس |
 | حاوية غير سليمة | `container_unhealthy` | Docker health = `unhealthy` | `docker inspect` ثم `docker logs`، وأعد التشغيل بعد تحديد السبب | افحص `LIWAN_ODOO_*` وحدود الذاكرة إن تكرر |
+| شهادة TLS تقترب من الانتهاء | `tls_expiring` | بقي أقل من 14 يومًا | جدّد الشهادة أو افحص تجديد Caddy الآلي | أعد الفحص وتأكد من التاريخ الجديد |
+| نفاد inodes | `inodes_high` | استخدام inodes ≥ 80% | `df -i` ثم احذف لقطات الإصدارات القديمة | راجع نمو الملفات الصغيرة |
+| تشبّع اتصالات PostgreSQL | `db_connections_high` | اتصالات العملاء ≥ 80% من المتاح | اقرأ `pg_stat_activity` | راجع أحجام pool للخدمات |
+| طابور متعثر | `queue_stuck` | صف في `ai_knowledge_queue` أقدم من ساعة، أو تصدير نشط بلا تقدم ساعة | سجل خدمة الذكاء الاصطناعي وسجل Odoo | أصلح السبب؛ طابور المعرفة يحذف ما تجاوز 24 ساعة |
+| مهام مجدولة متعثرة | `cron_stuck` | مهمة نشطة متأخرة أو فاشلة منذ أكثر من ساعة | تأكد أن عامل cron يعمل واقرأ سجله | أثناء نافذة إصدار التأخر متوقع |
+| تعذّر فحص | `check_failed` | أحد الفحوص لم يستطع القياس | شغّل الأمر يدويًا | لا تعتبر الهدف سليمًا حتى ينجح الفحص |
 | خدمة في لوحة البائع متوقفة أو غير متاحة | `service_down` (مؤقّت المضيف) | العامل المشترك لم يرسل نبضة منذ دقيقتين، أو المجدول منذ 5 دقائق (ساعتين أثناء مهمة مشتركة)، أو محوّل لم يُبنَ عند التشغيل | 4.8: `systemctl status liwan-shared-worker` ثم `journalctl -u liwan-shared-worker`؛ أثناء نافذة إصدار التنبيه متوقع حتى الطور `committed` | أصلح المتغير الذي يسمّيه سطر السجل وأعد تشغيل العامل؛ وعند `shared_worker_release_fenced` اقرأ `release.py status` وأعد تشغيل مهمة الإصدار أو `rollback`، لا العامل |
 | عودة خدمة إلى العمل | `service_recovered` (مؤقّت المضيف) | المكوّن عاد `ok` بعد تنبيه | لا إجراء | اقرأ السجل لتعرف سبب التوقف |
 
