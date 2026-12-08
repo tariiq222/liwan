@@ -221,7 +221,7 @@ messages from `summary_covers` on. There are no provider cache markers yet.
   2,000 characters, at most 24,000 characters in all, never ending between a tool call and its results; the result is cut to 3,000);
   `summary_covers` moves over exactly the messages the call read, so a window too long for one call is summarised over several, and what
   is not covered yet stays verbatim. It is one attempt with a 15 second timeout
-  (also bounded by the run deadline), outside `max_steps` and the per-run token caps like `route`, reported as a `summary` call: `model_call`
+  (also bounded by the run deadline), outside `max_steps`, counted against the per-run token caps and skipped once one is spent like `route`, reported as a `summary` call: `model_call`
   and `model_usage` with outcome `ok`, `failed` or `aborted`. An error, a timeout or an empty reply keeps the previous summary, logs the
   exception class only, and the run goes on: messages no summary covers stay verbatim, so history is never dropped without a summary.
   The state then records `summary_failed_users` (the user-message count at the attempt) and no new attempt is made until 3 more user
@@ -244,7 +244,8 @@ without a key is refused with 409 `ai_tenant_key_missing`; there is no fallback 
 signed AI acknowledgement (`consent_signed` false) is refused with 403 `ai_consent_required` before any provider call,
 whatever the provider (spec 2026-11-04 §6.8); what may reach a provider is limited by the Nuxt server's outbound data
 policy (§6.12), never by a provider's location. `max_output_tokens` stops a platform run with `limit_reached`
-(`output_tokens`) once its plan calls reached the cap. Every `model_call` event names its `billing` and its `turn_id`. The routes
+(`output_tokens`) once its calls reached the cap. The `route`, `summary` and plan calls of a request count against both per-run caps, and a
+spent cap also skips the `title` call. Every `model_call` event names its `billing` and its `turn_id`. The routes
 `GET /v1/tenant/config`, `PUT /v1/tenant/config/retention`, `PUT|DELETE /v1/tenant/config/key` never return the key, only
 `configured`, the provider, the model, the base URL and its last four characters.
 
