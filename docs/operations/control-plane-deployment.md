@@ -137,9 +137,9 @@ The shared worker creates a tenant database through the provision effect in four
 
 A provision that stays in step 1 for minutes is building the template: `journalctl -u 'liwan-effect@*'` shows one instance, and `docker ps` shows `<project>-effect-<attempt>-install`. The next provision copies.
 
-## Moving an existing host to the keyring (once, before the release that applies schema_085)
+## Moving an existing host to the keyring (once, before the release that applies schema_086.sql)
 
-Schema 85 labels every stored authenticator secret and AI provider key `k1`. On a host that already runs, before that release starts the new control plane, edit the env file: set `ADMIN_SECRET_KEYS=k1:<the current ADMIN_SECRET_KEY value, unchanged>` and `ADMIN_SECRET_KEY_ID=k1`, and delete `ADMIN_SECRET_KEY`. With any other id or secret every authenticator sign-in and every AI key delivery fails. A secret that contains a comma cannot enter the ring unchanged: the comma is the list separator, so the control plane refuses to start (or reads the text after the comma as another key). Such a host cannot keep its stored values under that secret and must re-enrol its authenticators and re-enter the AI provider keys under a new secret.
+[`schema_086.sql`](../../apps/control-plane/src/migrations/schema_086.sql) labels every stored authenticator secret and AI provider key `k1`. On a host that already runs, before that release starts the new control plane, edit the env file: set `ADMIN_SECRET_KEYS=k1:<the current ADMIN_SECRET_KEY value, unchanged>` and `ADMIN_SECRET_KEY_ID=k1`, and delete `ADMIN_SECRET_KEY`. With any other id or secret every authenticator sign-in and every AI key delivery fails. A secret that contains a comma cannot enter the ring unchanged: the comma is the list separator, so the control plane refuses to start (or reads the text after the comma as another key). Such a host cannot keep its stored values under that secret and must re-enrol its authenticators and re-enter the AI provider keys under a new secret.
 
 ## Rotating the admin keyring
 
