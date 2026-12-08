@@ -67,9 +67,11 @@ DEFAULT_PSQL = 'psql'
 MAINTENANCE_DATABASE = 'postgres'
 PROBE_TIMEOUT_SECONDS = 30
 SECONDS_PER_DAY = 86400
+# Without pg_read_all_stats the backend_type of another role's session is NULL, so the count would miss it.
 SQL_CONNECTIONS = (
     "SELECT count(*), current_setting('max_connections')::int"
-    " - current_setting('superuser_reserved_connections')::int"
+    " - current_setting('superuser_reserved_connections')::int,"
+    " pg_has_role(current_user, 'pg_read_all_stats', 'USAGE')::int"
     " FROM pg_stat_activity WHERE backend_type = 'client backend'"
 )
 # A database without the AI service has no knowledge queue; that is the one absence that is not a failure.
@@ -855,7 +857,9 @@ def _query_numbers(probes: Probes, psql: str, database: str, sql: str, columns: 
 
 def check_db_connections(probes: Probes, *, host: str, psql: str, database: str, timestamp: datetime,
                          threshold_percent: float = DEFAULT_DB_CONNECTIONS_PERCENT) -> AlertMessage | None:
-    used, available = _query_numbers(probes, psql, database, SQL_CONNECTIONS, columns=2)
+    used, available, sees_all = _query_numbers(probes, psql, database, SQL_CONNECTIONS, columns=3)
+    if not sees_all:
+        raise CheckError('the role lacks pg_read_all_stats, so other sessions are not counted')
     if available <= 0:
         raise CheckError('PostgreSQL reports no available connections')
     return _evaluate_percent(AlertEvent.DB_CONNECTIONS_HIGH, target=host, used_percent=100 * used / available,
@@ -874,11 +878,16 @@ def _stuck_message(event: AlertEvent, *, database: str, counts: dict[str, int], 
 def check_queues(probes: Probes, *, psql: str, database: str, timestamp: datetime,
                  max_age_seconds: int = DEFAULT_STUCK_SECONDS) -> AlertMessage | None:
     _require(max_age_seconds > 0, 'the stuck age must be a positive number of seconds')
-    queries = {'tenant_export': SQL_STUCK_EXPORTS}
-    if _query_numbers(probes, psql, database, SQL_HAS_KNOWLEDGE_QUEUE)[0]:
-        queries['ai_knowledge_queue'] = SQL_STUCK_KNOWLEDGE
-    counts = {name: _query_numbers(probes, psql, database, sql.format(seconds=max_age_seconds))[0]
-              for name, sql in queries.items()}
+    def stuck(sql: str) -> int:
+        return _query_numbers(probes, psql, database, sql.format(seconds=max_age_seconds))[0]
+
+    counts = {'tenant_export': stuck(SQL_STUCK_EXPORTS)}
+    try:
+        if _query_numbers(probes, psql, database, SQL_HAS_KNOWLEDGE_QUEUE)[0]:
+            counts['ai_knowledge_queue'] = stuck(SQL_STUCK_KNOWLEDGE)
+    except CheckError as error:
+        # The failure still carries what was measured, so a stuck export is not lost with it.
+        raise CheckError(f'ai_knowledge_queue: {error}; tenant_export: {counts["tenant_export"]}') from error
     return _stuck_message(AlertEvent.QUEUE_STUCK, database=database, counts=counts,
                           max_age_seconds=max_age_seconds, timestamp=timestamp)
 

@@ -419,7 +419,9 @@ python3 -B deploy/alerts.py check_failed --check <رمز_الفحص> --target <�
 
 `container_unhealthy` يُشغَّل بعد قراءة الحالة من Docker: الحالة `starting` لا تُنبّه، و`healthy` تُطبع `"alerted": false`، وأي حالة أخرى تُرفض (الرمز 2) ولا تُقرأ كسليمة. رموز الخروج: `0` أُرسل أو لم تُتجاوز العتبة (`"alerted": false`)، `1` فشلت قناة واحدة على الأقل ويُسمّى اسمها في stderr وفي حقل `channels`، `2` تهيئة أو مدخل مرفوض، ولم يُرسل شيء، `3` تعذّر الفحص وأُرسل `check_failed`. فشل قناة لا يمنع الأخرى، ولا يُغلق الأمر بنجاح إذا بقي تنبيه غير مسلَّم.
 
-الأوامر الخمسة `tls_expiring` و`inodes_high` و`db_connections_high` و`queue_stuck` و`cron_stuck` تقيس بنفسها. أوامر قاعدة البيانات الثلاثة تحتاج `psql` على المضيف ومتغيرات `PGHOST` و`PGPORT` و`PGUSER` و`PGPASSFILE` لدور يرى `pg_stat_activity` ويقرأ `ir_cron` و`liwan_tenant_export` و`liwan_ai.ai_knowledge_queue`. `queue_stuck` و`cron_stuck` يُشغَّلان لكل قاعدة مستأجر. لا يوجد بعد مؤقّت يشغّل هذه الأوامر.
+الأوامر الخمسة `tls_expiring` و`inodes_high` و`db_connections_high` و`queue_stuck` و`cron_stuck` تقيس بنفسها. أوامر قاعدة البيانات الثلاثة تحتاج `psql` على المضيف ومتغيرات `PGHOST` و`PGPORT` و`PGUSER` و`PGPASSFILE` لدور مراقبة مستقل يُمنح `pg_monitor` (يتضمن `pg_read_all_stats`، وبدونه يفشل `db_connections_high` لأنه لا يرى جلسات الأدوار الأخرى) و`pg_read_all_data` (لقراءة `ir_cron` و`liwan_tenant_export` و`liwan_ai.ai_knowledge_queue`): `GRANT pg_monitor, pg_read_all_data TO <دور_المراقبة>;`. دور Odoo لا يكفي لأن له `INSERT` فقط على طابور المعرفة. `queue_stuck` و`cron_stuck` يُشغَّلان لكل قاعدة مستأجر. لا يوجد بعد مؤقّت يشغّل هذه الأوامر.
+
+حدود `cron_stuck`: مهمة يومية فشلت مرة واحدة تبقى منبِّهة بعد ساعة وحتى نجاحها التالي؛ ومهمة تعالج تراكمًا على دفعات (`partially done`) تحتفظ بموعد `nextcall` القديم فتبدو متأخرة وهي تعمل. وبعد فشل متكرر يعطّل Odoo المهمة (`active = false`) فيسكت هذا التنبيه عنها دون أن تكون أُصلحت.
 
 | التنبيه | المُصدِّر | الإشارة | الإجراء الأول | الإجراء اللاحق |
 |---|---|---|---|---|

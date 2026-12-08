@@ -96,7 +96,7 @@ def without_channel(env: dict[str, str], names: tuple[str, ...]) -> dict[str, st
 def fake_probes(*, days_left: float = 90, inodes: tuple[int, int] = (1000, 900),
                 answers: dict[str, str] | None = None, error: str | None = None) -> Probes:
     """Healthy by default; ``answers`` maps a fragment of the SQL to what psql prints."""
-    replies = {'pg_stat_activity': '10|100', 'to_regclass': '1', 'ai_knowledge_queue WHERE': '0',
+    replies = {'pg_stat_activity': '10|100|1', 'to_regclass': '1', 'ai_knowledge_queue WHERE': '0',
                'liwan_tenant_export': '0', 'ir_cron': '0', **(answers or {})}
 
     def probe(value):
@@ -149,7 +149,7 @@ def one_message(event: AlertEvent) -> AlertMessage:
     if event is AlertEvent.INODES_HIGH:
         return alerts.check_inodes(fake_probes(inodes=(100, 5)), host='app-1', path='/', timestamp=NOW)
     if event is AlertEvent.DB_CONNECTIONS_HIGH:
-        return alerts.check_db_connections(fake_probes(answers={'pg_stat_activity': '95|100'}),
+        return alerts.check_db_connections(fake_probes(answers={'pg_stat_activity': '95|100|1'}),
                                            host='db-1', psql='psql', database='postgres', timestamp=NOW)
     if event is AlertEvent.QUEUE_STUCK:
         return alerts.check_queues(fake_probes(answers={'liwan_tenant_export': '1'}), psql='psql',
@@ -604,8 +604,22 @@ class TestSelfMeasuringChecks(unittest.TestCase):
     def test_connections_alert_at_eighty_percent_of_the_available_ones(self):
         for used, expected in (('79', False), ('80', True), ('100', True)):
             with self.subTest(used=used):
-                probes = fake_probes(answers={'pg_stat_activity': f'{used}|100'})
+                probes = fake_probes(answers={'pg_stat_activity': f'{used}|100|1'})
                 self.assert_alerts(CHECK_COMMANDS[2], probes, expected)
+
+    def test_a_role_that_cannot_see_other_sessions_is_a_failed_check(self):
+        probes = fake_probes(answers={'pg_stat_activity': '1|100|0'})
+        code, stdout, _, _ = self.run_check(CHECK_COMMANDS[2], probes)
+        self.assertEqual(code, alerts.EXIT_CHECK_FAILED)
+        self.assertIn('pg_read_all_stats', json.loads(stdout)['body'])
+
+    def test_an_unreadable_knowledge_queue_still_reports_the_stuck_exports(self):
+        probes = fake_probes(answers={'liwan_tenant_export': '2', 'ai_knowledge_queue WHERE': 'denied'})
+        code, stdout, _, _ = self.run_check(CHECK_COMMANDS[3], probes)
+        payload = json.loads(stdout)
+        self.assertEqual((code, payload['event']), (alerts.EXIT_CHECK_FAILED, 'check_failed'))
+        for part in ('ai_knowledge_queue:', 'tenant_export: 2'):
+            self.assertIn(part, payload['body'])
 
     def test_either_stuck_queue_alerts_and_is_named(self):
         for key, name in (('ai_knowledge_queue WHERE', 'ai_knowledge_queue'),
@@ -634,7 +648,7 @@ class TestSelfMeasuringChecks(unittest.TestCase):
     def test_an_unusable_measurement_is_a_failed_check_not_a_pass(self):
         for argv, probes in (
                 (CHECK_COMMANDS[1], fake_probes(inodes=(0, 0))),
-                (CHECK_COMMANDS[2], fake_probes(answers={'pg_stat_activity': '5|0'})),
+                (CHECK_COMMANDS[2], fake_probes(answers={'pg_stat_activity': '5|0|1'})),
                 (CHECK_COMMANDS[3], fake_probes(answers={'to_regclass': ''})),
                 (CHECK_COMMANDS[4], fake_probes(answers={'ir_cron': 'ERROR'}))):
             with self.subTest(command=argv[0]):
