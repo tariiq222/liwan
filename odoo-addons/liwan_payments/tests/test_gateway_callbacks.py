@@ -236,7 +236,30 @@ class TestGatewayCallbacks(LiwanPayerCase):
                 response = self.url_open(
                     f'{HOOK % "webhook"}?hmac=x', data=body, headers={'Content-Type': 'application/json'},
                 )
-                self.assertEqual((response.status_code, response.json()['code']), (400, 'invalid'))
+                self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'))
+        self.env.invalidate_all()
+        self.assertEqual(self.tx.state, 'draft')
+
+    def test_an_incomplete_notification_is_refused_as_invalid(self):
+        complete = self.payload()['obj']
+        bodies = [{}, {'obj': None}, {'obj': 'text'}]
+        bodies += [{'obj': {**complete, key: value}} for key in ('data', 'order', 'source_data') for value in (None, 'text')]
+        bodies.append({'obj': {**complete, 'source_data': {'sub_type': 'MasterCard', 'type': 'card'}}})
+        for body in bodies:
+            with self.subTest(body=body):
+                response = self.post_webhook(body, 'x')
+                self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'))
+        form = self.url_open(f'{HOOK % "webhook"}?hmac=x', data={'obj': 'text'})
+        self.assertEqual((form.status_code, form.json()['code']), (422, 'invalid'))
+        self.env.invalidate_all()
+        self.assertEqual(self.tx.state, 'draft')
+
+    def test_a_non_ascii_signature_is_the_same_404_as_an_unknown_callback(self):
+        unknown = self.url_open(HOOK % 'refund')
+        payload = self.payload()
+        query = {**PaymobController._normalize_response(payload['obj'], None), 'hmac': 'أ'}
+        for response in (self.post_webhook(payload, quote('أ')), self.url_open(f'{HOOK % "return"}?{urlencode(query)}')):
+            self.assertEqual((response.status_code, response.json()), (404, unknown.json()))
         self.env.invalidate_all()
         self.assertEqual(self.tx.state, 'draft')
 

@@ -33,7 +33,8 @@ def _document_for(model, document_id, token):
     missing document, a wrong token and a document no pay link may name (a draft invoice, a
     refund, an order not paid online) are indistinguishable.
     """
-    if not isinstance(token, str) or not token or len(token) > MAX_TOKEN_LENGTH:
+    # ``isascii``: the constant-time comparison raises on any other string, and only for a record that exists.
+    if not isinstance(token, str) or not token or len(token) > MAX_TOKEN_LENGTH or not token.isascii():
         raise MissingError(request.env._("Record does not exist"))
     try:
         document = CustomerPortal()._document_check_access(model, document_id, access_token=token)

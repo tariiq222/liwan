@@ -45,6 +45,18 @@ if not any(isinstance(existing, StockPayloadDumpFilter) for existing in _stock_l
     _stock_logger.addFilter(StockPayloadDumpFilter())
 
 
+def _is_paymob_notification(body):
+    """Whether ``body`` has the objects and card texts the stock Paymob webhook reads without checking."""
+    notification = body.get('obj')
+    if not isinstance(notification, dict):
+        return False
+    data, order, source = (notification.get(key) for key in ('data', 'order', 'source_data'))
+    return (
+        all(isinstance(part, dict) for part in (data, order, source))
+        and all(isinstance(source.get(key), str) for key in ('pan', 'sub_type', 'type'))
+    )
+
+
 class GatewayCallbackController(http.Controller):
     """The gateway's server-to-server notification and the payer's return, relayed by Nuxt.
 
@@ -64,12 +76,13 @@ class GatewayCallbackController(http.Controller):
     def gateway_callback(self, code, kind, **_):
         definition = request.env['liwan.payments.provider.registry']._liwan_provider_map().get(code)
         stock_path = definition and kind in KINDS and definition['routes'].get(kind)
-        if not stock_path:
-            return self._refusal(404, 'not_found', 'unknown gateway callback')
-        if request.httprequest.method == 'POST' and not self._readable_body():
-            return self._refusal(400, 'invalid', 'the notification body is not a JSON object')
-        rule, args = request.env['ir.http']._match(stock_path)
         params = {**request.httprequest.args.to_dict(), **request.httprequest.form.to_dict()}
+        # A signature is ASCII, and stock's constant-time comparison raises on any other string.
+        if not stock_path or not params.get('hmac', '').isascii():
+            return self._refusal(404, 'not_found', 'unknown gateway callback')
+        if not self._readable_body(code, kind):
+            return self._refusal(422, 'invalid', 'the notification body is malformed')
+        rule, args = request.env['ir.http']._match(stock_path)
         processed = Collector()
         request.update_context(**{PROCESSED: processed, INBOUND_EVENT_CONTEXT: INBOUND_EVENT_TOKEN})
         try:
@@ -93,14 +106,21 @@ class GatewayCallbackController(http.Controller):
         return request.make_json_response({'code': code, 'message': message}, status=status)
 
     @staticmethod
-    def _readable_body():
-        """A JSON body must be a JSON object, as stock reads it; a form or an empty body is left to stock."""
-        if request.httprequest.mimetype != 'application/json':
+    def _readable_body(code, kind):
+        """Whether stock can read the body.
+
+        The Paymob webhook is read as JSON whatever its content type, so it must hold a whole notification.
+        Of any other callback only a JSON body is checked, to be an object; a form or an empty body is left to stock.
+        """
+        paymob_notification = (code, kind) == ('paymob', 'webhook')
+        sent_json = request.httprequest.method == 'POST' and request.httprequest.mimetype == 'application/json'
+        if not (paymob_notification or sent_json):
             return True
         try:
-            return isinstance(request.get_json_data(), dict)
+            body = request.get_json_data()
         except ValueError:
             return False
+        return isinstance(body, dict) and (not paymob_notification or _is_paymob_notification(body))
 
     @staticmethod
     def _post_process(transactions):

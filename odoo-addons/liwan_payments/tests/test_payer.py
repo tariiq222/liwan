@@ -86,6 +86,8 @@ class TestPayer(LiwanPayerCase):
             self.api('GET', self.summary_url(bill)),
             self.api('GET', self.summary_url(token='x' * 200)),
             self.start(access_token='wrong-token'),
+            self.api('GET', self.summary_url(token='أ')),
+            self.start(access_token='أ'),
         ]
         for response in responses:
             self.assertEqual((response.status_code, response.json()['code']), (404, 'not_found'))
