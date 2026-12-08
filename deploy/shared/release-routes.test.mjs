@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, mkdirSync, existsSync, readdirSync, realpathSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, mkdirSync, existsSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readReleaseRoute, selectReleaseRoute, withReleaseLease, createReleaseLease, currentReleaseWrite } from '../../apps/web/server/utils/releaseRouting.ts'
@@ -35,12 +35,15 @@ test('maintenance and malformed target deny that tenant without global publicati
 })
 test('durable write lease blocks maintenance race and is released after action settles', async () => {
   const f = fixture()
-  let done
+  let done, entered
+  const admitted = new Promise(resolve => { entered = resolve })
   const pending = withReleaseLease(f.root, f.tenant, { poolId: 'blue', routeRevision: 1, fence: 1 }, async () => {
     assert.equal(readdirSync(join(f.root, 'leases/tenant_a')).length, 1)
+    entered()
     await new Promise(resolve => { done = resolve })
     return 'committed'
   })
+  await admitted
   assert.equal(readdirSync(join(f.root, 'leases/tenant_a')).length, 1)
   done()
   assert.equal(await pending, 'committed')
@@ -54,18 +57,40 @@ test('durable write lease blocks maintenance race and is released after action s
 test('admitted continuation survives retirement and shielded dispatch uses its own child lease', async () => {
   const f=fixture()
   const pin={poolId:'blue',routeRevision:1,fence:1}
-  const outer=createReleaseLease(f.root,f.tenant,pin)
+  const outer=await createReleaseLease(f.root,f.tenant,pin)
   writeFileSync(join(f.root,'tenant_a.json'),JSON.stringify({...f.route,routeRevision:2,fence:2,poolId:'green',releaseId:'r2',draining:[{...pin,releaseId:'r1'}]}))
   writeFileSync(join(f.root,'tenant_a.blue.1.retired'),'{}')
-  assert.throws(()=>createReleaseLease(f.root,f.tenant,pin))
+  await assert.rejects(createReleaseLease(f.root,f.tenant,pin))
   await withReleaseLease(f.root,f.tenant,pin,async()=>{
     const writing=currentReleaseWrite()
     assert.ok(writing.admissionId && writing.admissionId!==outer.context.admissionId)
-    outer.release() // browser disconnect; the claimed write still owns its child lease.
-    const dispatched=createReleaseLease(f.root,f.tenant,pin,'http',writing.admissionId)
-    dispatched.release()
+    await outer.release() // browser disconnect; the claimed write still owns its child lease.
+    const dispatched=await createReleaseLease(f.root,f.tenant,pin,'http',writing.admissionId)
+    await dispatched.release()
   },outer.context.admissionId)
   assert.equal(currentReleaseWrite(),undefined)
   assert.equal(readdirSync(join(f.root,'leases/tenant_a')).length,0)
-  assert.throws(()=>createReleaseLease(f.root,f.tenant,pin,'http',outer.context.admissionId))
+  await assert.rejects(createReleaseLease(f.root,f.tenant,pin,'http',outer.context.admissionId))
+  // A refused admission leaves no lease behind.
+  assert.equal(readdirSync(join(f.root,'leases/tenant_a')).length,0)
+})
+
+test('ordered leases admit in arrival order, report a refusal to its own caller only, and tolerate a lease that is already gone', async () => {
+  const { orderedReleaseLeases } = await import('../../apps/web/server/utils/releaseRouting.ts')
+  const f = fixture()
+  const pin = { poolId: 'blue', routeRevision: 1, fence: 1 }
+  const lease = orderedReleaseLeases()
+  const order = []
+  const admitted = Array.from({ length: 12 }, (_, index) => lease(f.root, f.tenant, pin).then(held => { order.push(index); return held }))
+  const refused = lease(f.root, { ...f.tenant, registryRevision: 9 }, pin)
+  const after = lease(f.root, f.tenant, pin).then(held => { order.push(12); return held })
+  await assert.rejects(refused)
+  const held = [...await Promise.all(admitted), await after]
+  assert.deepEqual(order, Array.from({ length: 13 }, (_, index) => index))
+  assert.equal(readdirSync(join(f.root, 'leases/tenant_a')).length, 13)
+  // Two closes of one lease share one removal.
+  await Promise.all([held[0].release(), held[0].release()])
+  assert.equal(readdirSync(join(f.root, 'leases/tenant_a')).length, 12)
+  rmSync(join(f.root, 'leases'), { recursive: true })
+  await Promise.all(held.map(item => item.release()))
 })

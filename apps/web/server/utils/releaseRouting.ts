@@ -1,4 +1,5 @@
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { open, rename, unlink } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
@@ -68,9 +69,14 @@ export function selectReleaseRoute(tenant: { tenantId: string; registryRevision:
   if (pool.releaseId !== selected.releaseId) throw failure('release_pool_mismatch')
   return { ...pool, tenantId: tenant.tenantId, identityRevision: tenant.registryRevision, poolId: selected.poolId, routeRevision: selected.routeRevision, fence: selected.fence, aiMaintenance: false }
 }
-function sync(path: string) {
-  const descriptor = openSync(path, 'r')
-  try { fsyncSync(descriptor) } finally { closeSync(descriptor) }
+// The lease writes are flushed off the event loop: a slow disk delays this one admission, never every request of the process.
+async function sync(path: string): Promise<void> {
+  const handle = await open(path, 'r')
+  try { await handle.sync() } finally { await handle.close() }
+}
+async function writeDurable(path: string, record: object): Promise<void> {
+  const handle = await open(path, 'wx', 0o600)
+  try { await handle.writeFile(JSON.stringify(record)); await handle.sync() } finally { await handle.close() }
 }
 /** A continuation may only use the still-held lease of its authenticated parent request. */
 export function isReleaseContinuation(root: string, tenantId: string, pin: ReleasePin, admission?: string): boolean {
@@ -81,7 +87,7 @@ export function isReleaseContinuation(root: string, tenantId: string, pin: Relea
   } catch { return false }
 }
 /** Admission is recorded before checking the barrier; a migration waits for all leases. */
-export function createReleaseLease(root: string, tenant: { tenantId: string; registryRevision: number }, pin?: ReleasePin, operation = 'http', parentAdmission?: string) {
+export async function createReleaseLease(root: string, tenant: { tenantId: string; registryRevision: number }, pin?: ReleasePin, operation = 'http', parentAdmission?: string): Promise<{ context: ReleaseContext; release: () => Promise<void> }> {
   identifier(tenant.tenantId)
   const path = directory(root)
   const leases = join(path, 'leases')
@@ -92,11 +98,12 @@ export function createReleaseLease(root: string, tenant: { tenantId: string; reg
   if (realpathSync(tenantLeases) !== tenantLeases) throw failure()
   const admissionId = randomUUID()
   const lease = join(tenantLeases, `${admissionId}.json`)
-  const descriptor = openSync(lease, 'wx', 0o600)
-  try { writeFileSync(descriptor, JSON.stringify({ tenantId: tenant.tenantId, pid: process.pid, operation, poolId: 'pending', routeRevision: 0, fence: 0 })); fsyncSync(descriptor) } finally { closeSync(descriptor) }
-  sync(tenantLeases)
-  let closed = false
-  const release = () => { if (!closed) { closed = true; unlinkSync(lease); sync(tenantLeases) } }
+  await writeDurable(lease, { tenantId: tenant.tenantId, pid: process.pid, operation, poolId: 'pending', routeRevision: 0, fence: 0 })
+  await sync(tenantLeases)
+  let closing: Promise<void> | undefined
+  // Every caller of one lease shares one removal, so a second close waits for the first instead of unlinking twice.
+  // A lease or lease directory that is already gone holds nothing to release; any other failure is the caller's.
+  const release = () => closing ??= unlink(lease).then(() => sync(tenantLeases)).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error })
   try {
     const continuation = () => Boolean(pin && isReleaseContinuation(path, tenant.tenantId, pin, parentAdmission))
     const route = readReleaseRoute(path, tenant.tenantId, continuation())
@@ -104,18 +111,28 @@ export function createReleaseLease(root: string, tenant: { tenantId: string; reg
     const retired = join(path, `${tenant.tenantId}.${context.poolId}.${context.routeRevision}.retired`)
     if (existsSync(retired) && !continuation()) throw failure('release_generation_retired')
     const update = `${lease}.tmp`
-    const handle = openSync(update, 'wx', 0o600)
-    try { writeFileSync(handle, JSON.stringify({ tenantId: tenant.tenantId, pid: process.pid, operation, poolId: context.poolId, routeRevision: context.routeRevision, fence: context.fence })); fsyncSync(handle) } finally { closeSync(handle) }
-    renameSync(update, lease); sync(tenantLeases)
+    await writeDurable(update, { tenantId: tenant.tenantId, pid: process.pid, operation, poolId: context.poolId, routeRevision: context.routeRevision, fence: context.fence })
+    await rename(update, lease); await sync(tenantLeases)
     // Recheck after durable admission: a concurrent barrier or retirement wins.
     selectReleaseRoute(tenant, readReleaseRoute(path, tenant.tenantId, continuation()), readReleasePools(path), context)
     if (existsSync(retired) && !continuation()) throw failure('release_generation_retired')
     context.aiMaintenance = existsSync(join(path, 'ai.maintenance'))
     context.admissionId = admissionId
     return { context, release }
-  } catch (error) { release(); throw error }
+  } catch (error) { await release(); throw error }
+}
+/** Leases for one edge process, admitted one at a time in arrival order: the flush no longer blocks the event loop,
+ * and a request still cannot overtake an earlier one on its way to body admission. */
+export function orderedReleaseLeases(): typeof createReleaseLease {
+  let previous: Promise<unknown> = Promise.resolve()
+  return (...args) => {
+    const lease = previous.then(() => createReleaseLease(...args))
+    // The queue only orders: a refused admission is reported to its own caller through `lease`.
+    previous = lease.catch(() => undefined)
+    return lease
+  }
 }
 export async function withReleaseLease<T>(root: string, tenant: { tenantId: string; registryRevision: number }, pin: ReleasePin, action: () => Promise<T>, parentAdmission?: string): Promise<T> {
-  const lease = createReleaseLease(root, tenant, pin, 'write', parentAdmission)
-  try { return await writeContext.run(lease.context, action) } finally { lease.release() }
+  const lease = await createReleaseLease(root, tenant, pin, 'write', parentAdmission)
+  try { return await writeContext.run(lease.context, action) } finally { await lease.release() }
 }

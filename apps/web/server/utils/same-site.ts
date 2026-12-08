@@ -10,15 +10,35 @@ function crossSiteRefusal() {
 
 // These endpoints mint or drop the Odoo session cookie, so a cross-site form POST
 // must never reach them. Requiring a JSON body defeats the plain <form> attack
-// (a form can only send urlencoded/multipart/text), and Sec-Fetch-Site rejects
-// anything a browser labels as coming from another origin. Requests without the
-// header (curl, older browsers) still pass — the JSON check carries those.
+// (a form can only send urlencoded/multipart/text). A browser that sends
+// Sec-Fetch-Site must say `same-origin` (`none` is a user-typed navigation, never
+// a write); one that does not (an older browser) sends Origin on every write, and
+// it must name this host. A request with neither is not a browser's, so no cookie
+// rides it unseen and the JSON check carries it.
 export function assertSameSiteJson(event: H3Event): void {
   if (!getHeader(event, 'content-type')?.startsWith('application/json')) {
     throw createError({ statusCode: 415, data: { code: 'unsupported_media_type', message: 'JSON only' } })
   }
   const site = getHeader(event, 'sec-fetch-site')
-  if (site && site !== 'same-origin' && site !== 'none') throw crossSiteRefusal()
+  if (site) {
+    if (site === 'same-origin') return
+    throw crossSiteRefusal()
+  }
+  const origin = getHeader(event, 'origin')
+  // The edge overwrites this field on every hop, so it says which scheme the browser used when X-Forwarded-Proto is absent.
+  const clientProto = getHeader(event, 'x-liwan-client-proto')
+  if (origin !== undefined && !originNamesThisHost(event, origin, true, clientProto ? { 'x-liwan-client-proto': clientProto } : {})) throw crossSiteRefusal()
+}
+
+/** Whether an Origin is this host's own. Behind the edge it is https (the session and CSRF cookies are `__Host-` ones, held
+ * over HTTPS only); a local run with no edge in front is plain http. `httpsAnywhere` also takes the https form of this host
+ * when no edge announced one, so the edge never has to tell these endpoints its scheme. */
+function originNamesThisHost(event: H3Event, origin: string, httpsAnywhere: boolean, upstreamHeaders: Record<string, string> = {}): boolean {
+  const host = getHeader(event, 'host')?.toLowerCase()
+  if (!host) return false
+  const secure = authCookiesAreSecure(event, upstreamHeaders) || getRequestProtocol(event, { xForwardedProto: true }) === 'https'
+  const own = origin.toLowerCase()
+  return own === `https://${host}` ? secure || httpsAnywhere : !secure && own === `http://${host}`
 }
 
 // The /api/v1 paths a write may reach without being same-origin; nothing else is exempt.
@@ -42,10 +62,6 @@ export function assertSameOriginWrite(event: H3Event, apiPath: string, upstreamH
     throw crossSiteRefusal()
   }
   const origin = getHeader(event, 'origin')
-  const host = getHeader(event, 'host')
-  if (origin && host) {
-    const secure = authCookiesAreSecure(event, upstreamHeaders) || getRequestProtocol(event, { xForwardedProto: true }) === 'https'
-    if (origin.toLowerCase() === `${secure ? 'https' : 'http'}://${host.toLowerCase()}`) return
-  }
+  if (origin && originNamesThisHost(event, origin, false, upstreamHeaders)) return
   throw crossSiteRefusal()
 }

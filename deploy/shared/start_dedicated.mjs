@@ -21,7 +21,7 @@ export function loadDedicatedConfig(env = process.env) {
   const trustedEdgeAddresses = env.LIWAN_DEDICATED_TRUSTED_EDGE_IPS?.split(',').map(value => value.trim())
   const releaseAssetsDir = env.LIWAN_RELEASE_ASSETS_DIR
   if (releaseAssetsDir !== undefined) validateAssetStore(releaseAssetsDir)
-  return { bindingPath, releaseRoutesDir, proxyToken, ...(trustedEdgeAddresses ? { trustedEdgeAddresses } : {}), publicProto: env.LIWAN_DEDICATED_PUBLIC_PROTO ?? 'https', ...(releaseAssetsDir !== undefined ? { releaseAssetsDir } : {}) }
+  return { bindingPath, releaseRoutesDir, proxyToken, ...(trustedEdgeAddresses ? { trustedEdgeAddresses } : {}), ...(releaseAssetsDir !== undefined ? { releaseAssetsDir } : {}) }
 }
 export function startDedicated(env = process.env) {
   const config = loadDedicatedConfig(env)

@@ -14,7 +14,7 @@ test('atomic registry replacement revokes the next request without reader restar
   const registry = { schemaVersion: 1, snapshotRevision: 1, targets: [tenant] }
   writeFileSync(path, JSON.stringify(registry))
   const codec = sessionCodec({ test: 'k'.repeat(32) }, 'test')
-  const req = { url: '/api/v1/projects', headers: { host: 'a.invalid', cookie: `session_id=${codec.seal('synthetic_sid', tenant)}` } }
+  const req = { url: '/api/v1/projects', headers: { host: 'a.invalid', cookie: `__Host-session_id=${codec.seal('synthetic_sid', tenant)}` } }
   assert.equal(requestPlan(req, readTenantRegistry(path), 't'.repeat(32), codec).tenant.tenantId, 'tenant_a')
   // A crash after the writer raises its barrier must deny even while the old
   // enabled file remains intact. This exercises the real guard consumer path.

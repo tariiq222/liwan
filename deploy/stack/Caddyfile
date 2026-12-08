@@ -68,19 +68,38 @@
 	}
 }
 
-# The edge every guarded host gets: tenant hosts and restore hosts alike, so a restored copy is throttled,
-# stripped and forwarded exactly like a tenant and gains no route of its own (the guard decides the rest).
-(guarded_site) {
+# A routing header is written by the edge and the hops behind it, never by a client. The private hop headers and the
+# client-address headers are refused with 403 from every peer. `X-Forwarded-*` and `Forwarded` are not refused (owner
+# decision 2026-12-08: corporate TLS-inspection proxies add them): from a peer that is not a trusted outer edge they
+# are ignored for `{client_ip}` (`remote_ip` is the socket peer) and deleted on the hop upstream, like a trusted edge's
+# own, which are read for `{client_ip}` first. Import inside an ordered route, before anything is forwarded.
+(refuse_forged_routing) {
 	@privateToken header X-Liwan-Proxy-Token *
 	@privateRevision header X-Liwan-Tenant-Revision *
+	@forgedClientAddress header X-Liwan-Client-Ip *
+	@forgedSignupClient header X-Liwan-Signup-Client *
+	respond @privateToken 403
+	respond @privateRevision 403
+	respond @forgedClientAddress 403
+	respond @forgedSignupClient 403
+}
+
+# The edge every guarded host gets: tenant hosts and restore hosts alike, so a restored copy is throttled,
+# checked and forwarded exactly like a tenant and gains no route of its own (the guard decides the rest).
+(guarded_site) {
 	@signup path /api/commercial/signup/*
+	@invitationCheck path /api/invitations/check
 	@invitationAccept path /api/invitations/accept
+	@paymentReturn path /api/commercial/payment-callback
 	@workspaceLookup path /api/invitations/find-workspace
-	@publicContact path /api/commercial/public/contact
+	# The form's POST alone carries the address; its CORS preflight carries none.
+	@publicContact {
+		path /api/commercial/public/contact
+		method POST
+	}
 	@tenantDeletion path /api/commercial/v1/deletion/request /api/commercial/v1/deletion/confirm /api/commercial/v1/deletion/withdraw
 	route {
-		respond @privateToken 403
-		respond @privateRevision 403
+		import refuse_forged_routing
 		# The signed release proof of every commit this environment served (deploy/release/proof.py): static files under a
 		# read-only mount, so no proof request spends a client budget or reaches the application, which is why the route sits
 		# before the zones and the guard. One lowercase 40-hex commit and `.json` is a proof and nothing else is: another
@@ -201,6 +220,17 @@
 				window 1m
 				ipv6_prefix 64
 			}
+			# The bus: one upgrade per tab, repeated only when a connection drops. The guard admits a signed-in
+			# session's upgrade alone, so this budget bounds reconnect storms and upgrade attempts per address.
+			zone liwan_websocket {
+				match {
+					path /websocket
+				}
+				key {client_ip}
+				events 120
+				window 1m
+				ipv6_prefix 64
+			}
 			zone liwan_web {
 				match {
 					not path /api/auth/* /api/v1/* /web/* /odoo/* /jsonrpc /xmlrpc/* /report/* /mail/* /bus/* /discuss/* /websocket /_nuxt/* /_i18n/* /fonts/* /favicon.ico /robots.txt
@@ -211,9 +241,9 @@
 				ipv6_prefix 64
 			}
 		}
-		request_header -X-Liwan-Signup-Client
-		request_header -X-Liwan-Client-Ip
+		request_header @invitationCheck X-Liwan-Client-Ip {client_ip}
 		request_header @invitationAccept X-Liwan-Client-Ip {client_ip}
+		request_header @paymentReturn X-Liwan-Client-Ip {client_ip}
 		request_header @workspaceLookup X-Liwan-Client-Ip {client_ip}
 		request_header @publicContact X-Liwan-Client-Ip {client_ip}
 		request_header @tenantDeletion X-Liwan-Client-Ip {client_ip}
@@ -311,12 +341,9 @@
 # Tenants are reached through the relay. Compose supplies the reserved address for an empty or unset
 # host. The Caddyfile default covers direct validation when the variable is absent.
 {$LIWAN_SITE_SCHEME:}{$LIWAN_TIKTOK_RELAY_HOST:invalid.invalid} {
-	@privateToken header X-Liwan-Proxy-Token *
-	@privateRevision header X-Liwan-Tenant-Revision *
 	route {
 		import maintenance_gate
-		respond @privateToken 403
-		respond @privateRevision 403
+		import refuse_forged_routing
 		# TikTok's own servers are the clients of this relay shared by every tenant, so the key is effectively
 		# platform-wide: the budget is the tenant-side hook zone's (1200/min), because TikTok delivers in bursts
 		# after an outage and a 429 delays or loses deliveries it retries.
