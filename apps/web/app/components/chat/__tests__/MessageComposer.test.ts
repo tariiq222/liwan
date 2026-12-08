@@ -21,7 +21,7 @@ function mountComposer() {
   const members = { items: [{ id: 7, name: 'Sara', im_status: null }, { id: 8, name: 'Khaled', im_status: null }] }
   const draft = Vue.ref('')
   const store = new Map<string, string>()
-  const chatDrafts = createChatDrafts(() => ({ getItem: k => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: k => void store.delete(k), key: i => [...store.keys()][i] ?? null, length: store.size }))
+  const chatDrafts = createChatDrafts(() => ({ getItem: k => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: k => void store.delete(k) }))
   const bindings = {
     _defineComponent: Vue.defineComponent, _useModel: () => draft, _mergeModels: (a: object, b: object) => ({ ...a, ...b }), _unref: Vue.unref, ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, onUnmounted: Vue.onUnmounted,
     ApiError, chatDrafts, useMe: () => ({ me: Vue.ref({ id: 1 }) }), ATTACHMENT_ACCEPT, attachmentProblem, fileToBase64, composerKeyAction, mentionIdsInText, moveHighlight, shouldNotifyTyping, preserveFailedDraft,

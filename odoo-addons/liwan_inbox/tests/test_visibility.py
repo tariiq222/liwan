@@ -1,4 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import csv
+import io
 import json
 from unittest.mock import patch
 
@@ -188,10 +190,14 @@ class TestVisibilityPolicy(LiwanInboxCase):
             self.assertIn(self.mine.contact_id.name, exactly_at_the_limit.text)
 
     def test_export_neutralises_spreadsheet_formulas(self):
-        self.mine.contact_id.name = '=HYPERLINK("http://x")'
         self.set_policy('all')
         self.login(self.supervisor)
-        self.assertIn("'=HYPERLINK", self.get('/api/v1/inbox/conversations/export.csv').text)
+        for name in ('=HYPERLINK("http://x")', ' =1+1', '|cmd'):
+            with self.subTest(name=name):
+                self.mine.contact_id.name = name
+                text = self.get('/api/v1/inbox/conversations/export.csv').text
+                names = {row[1] for row in csv.reader(io.StringIO(text))}
+                self.assertIn(f"'{name}", names)
 
     def test_form_answers_follow_the_conversation_visibility(self):
         flow = self.env['liwan.inbox.flow'].create({

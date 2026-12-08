@@ -68,6 +68,12 @@ describe('usage collector yields to shared runtime jobs (no database)', () => {
     expect(seen).toEqual(['t1'])
     expect(result.busy).toBe(true)
   })
+  it('skips only the tenant a job holds back and observes the rest', async () => {
+    const seen: string[] = []
+    const result = await collectUsage(fakePool() as never, { runner: async i => { seen.push(i.tenant_id); return null }, busy: async id => id === 't1', log: () => {} })
+    expect(seen).toEqual(['t2', 't3'])
+    expect(result.busy).toBe(true)
+  })
   it('treats a failing busy check as busy and runs normally when idle', async () => {
     const seen: string[] = []
     const failing = await collectUsage(fakePool() as never, { runner: async i => { seen.push(i.tenant_id); return null }, busy: async () => { throw Error('x') }, log: () => {} })

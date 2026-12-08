@@ -1,42 +1,49 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 # ruff: noqa: BLE001, EM101, TRY301 -- an effect answers only with a code, and its last resort must catch everything
-"""Tenant telephony effect: one company's allocation (host, SIP port, RTP block) and its on/off state.
+"""Tenant telephony effect: one company's FreeSWITCH cell assignment and its on/off state.
 
-The provisioning side of a company's telephony package (`deploy/telephony/`) is the allocation the control plane
-decides: the company host, the SIP port the provider and devices reach, and the fixed RTP block for the media. This
-effect only records that decision, so a later phase can render and move a package from it; it starts no container,
-reaches no network and writes no Asterisk configuration.
+The provisioning side of a company's telephony cell assignment (`deploy/telephony/`) is the assignment the control
+plane decides: the target cell (`cellId`, `cellHost`), the company's isolated SIP domain (`domain`), and an optional
+dedicated IPv4 address (`staticIp`) when the company uses an IP-auth SIP trunk or an Option C mode-b exception. Standard
+SIP ports (5060/5061) and the cell's shared RTP range serve all companies in the cell — there is no per-company SIP port
+or RTP block allocation. This effect only records that decision, so a later phase can render and move a tenant from it;
+it starts no container, reaches no network and writes no FreeSWITCH configuration.
 
 Operations, all idempotent:
 
-- `ensure`: record the allocation it is given in `<tenant-telephony>/<tenantId>.json` and answer `active`/`verified`.
-  A record of this company holding the same allocation is idempotent and left alone; anything else that occupies the
-  target is refused with `existing_target_refused` and nothing is created: a differently allocated record of this
-  company (moving a block is a later phase, never a silent rewrite), a record naming another company, an unreadable
-  record, or another company's record this allocation would land on. An existing target is never adopted.
+- `ensure`: record the cell assignment it is given in `<tenant-telephony>/<tenantId>.json` and answer `active`/`verified`.
+  A record of this company holding the same assignment is idempotent and left alone; anything else that occupies the
+  target is refused with `existing_target_refused` and nothing is created: a differently assigned record of this
+  company (moving a company between cells is a later phase, never a silent rewrite), a record naming another company,
+  an unreadable record, another company's record holding the same SIP `domain` or `staticIp`, or a `staticIp` that is
+  still quarantined after a previous company's `drop`. An existing target is never adopted.
 - `verify`: re-read the company record and answer it (`active`/`verified`, or `suspended`/`suspended` while telephony is
   disabled), changing nothing.
 - `suspend`: mark the company telephony-disabled, keeping every recorded value; `resume` marks it active again.
-- `drop`: remove the company record and write `<tenant-telephony>/<tenantId>.dropped`; the answer is `removed`. A
-  later `ensure` answers `authority_lost`, so a run claimed before the deletion cannot record a package back.
+- `drop`: remove the company record, quarantine any `staticIp` it held under
+  `<tenant-telephony>/quarantined-ips/<ip>.json` (blocking reuse until an operator clears it after confirming the
+  carrier removed it from its allowlist — design §12.4), and write `<tenant-telephony>/<tenantId>.dropped`; the answer
+  is `removed`. A later `ensure` answers `authority_lost`, so a run claimed before the deletion cannot record a company
+  back.
 
 State is the only truth here: one JSON file per company under the effect-owned `tenant-telephony` state directory,
-plus the dropped marker, both written 0600 by the effect account. Every operation runs under one advisory lock per
-company (`<tenantId>.lock`), so two runs for one company never interleave; a `drop` that meets a run in flight
-answers `operation_in_progress` and is retried. An `ensure` additionally takes the directory lock (`.allocation.lock`)
-around its conflict scan and its write, so two companies can never record the same SIP port or overlapping RTP block.
-A record is written to a temporary sibling, forced to disk and renamed over its name, so a crash mid-write leaves the
-previous record whole instead of a partial one that every later `ensure` would refuse. A refusal is
-`{"error_code": ...}`: `request_invalid`,
-`existing_target_refused`, `state_missing`, `state_invalid`, `operation_in_progress`, `authority_lost`,
-`runtime_invalid`, `runtime_path_invalid` or `script_failed`. Every file access goes through
-`odoo_effect.no_symlink`, so a link in the state directory is refused, and the marker is cleared only by an explicit
-operator re-provision.
+the dropped marker, and any static-IP quarantine records under `quarantined-ips/`, all written 0600 by the effect
+account inside 0700 directories. Every operation runs under one advisory lock per company (`<tenantId>.lock`), so two
+runs for one company never interleave; a `drop` that meets a run in flight answers `operation_in_progress` and is
+retried. An `ensure` (and the quarantine+unlink step of `drop`) additionally takes the directory lock
+(`.allocation.lock`) around its conflict scan and its write, so two companies can never record the same SIP domain or
+static IP, and a dropped static IP has no unquarantined window. A record is written to a temporary sibling, forced to
+disk and renamed over its name, so a crash mid-write leaves the previous record whole instead of a partial one that
+every later `ensure` would refuse. A refusal is `{"error_code": ...}`: `request_invalid`, `existing_target_refused`,
+`state_missing`, `state_invalid`, `operation_in_progress`, `authority_lost`, `runtime_invalid`, `runtime_path_invalid`
+or `script_failed`. Every file access goes through `odoo_effect.no_symlink`, so a link in the state directory is
+refused, and the dropped marker and IP quarantine records are cleared only by an explicit operator action.
 """
 from __future__ import annotations
 
 import errno
 import fcntl
+import ipaddress
 import json
 import os
 import re
@@ -55,14 +62,18 @@ EFFECT_CODES = frozenset({'request_invalid', 'operation_in_progress', 'authority
                           'script_failed'})
 ERROR_CODES = FAILURE_CODES | EFFECT_CODES
 STATE_DIRECTORY = 'tenant-telephony'  # beside `reservations`, `tenant-storage`...: owned by the effect account (init-host.sh), 0700
-ALLOCATION_LOCK = '.allocation.lock'  # one `ensure` at a time across companies: the SIP port and RTP block are shared by every record
+QUARANTINED_IPS_DIRECTORY = 'quarantined-ips'  # dropped static IPs stay quarantined until an operator clears carrier allowlist
+ALLOCATION_LOCK = '.allocation.lock'  # one `ensure` or static-IP `drop` at a time across companies: domains and static IPs are unique
 STATE_SCHEMA_VERSION = 1
 MAX_STATE = 4096
 TENANT_ID = re.compile(r'[a-z][a-z0-9_-]{0,62}')
+CELL_ID = re.compile(r'[a-z][a-z0-9-]{0,31}')
 UUID = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}')
 HOST = re.compile(r'(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+')
 REQUEST_KEYS = {'schemaVersion', 'operation', 'tenantId', 'requestId', 'config'}
-ALLOCATION_KEYS = ('host', 'sipPort', 'rtpStart', 'rtpEnd')
+REQUIRED_ALLOCATION_KEYS = frozenset({'cellId', 'cellHost', 'domain'})
+OPTIONAL_ALLOCATION_KEYS = frozenset({'staticIp'})
+ALLOCATION_KEYS = ('cellId', 'cellHost', 'domain', 'staticIp')
 STATE_KEYS = {'schemaVersion', 'tenantId', *ALLOCATION_KEYS, 'enabled', 'recordedAt', 'requestId'}
 
 
@@ -71,14 +82,34 @@ def refuse(code):
     raise EffectError(code)
 
 
-def _port(value, low=1):
-    return type(value) is int and low <= value <= 65535
+def _static_ip_ok(value):
+    """Optional dedicated IPv4 for IP-auth SIP trunks or Option C mode-b exceptions; never loopback or unspecified."""
+    if value is None:
+        return True
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        address = ipaddress.IPv4Address(value)
+    except ValueError:
+        return False
+    return str(address) == value and not address.is_loopback and not address.is_unspecified
 
 
 def _allocation_ok(value):
-    return (isinstance(value, dict) and set(value) == set(ALLOCATION_KEYS) and isinstance(value['host'], str)
-            and HOST.fullmatch(value['host']) is not None and _port(value['sipPort'])
-            and _port(value['rtpStart'], 1024) and _port(value['rtpEnd'], 1024) and value['rtpStart'] <= value['rtpEnd'])
+    if not isinstance(value, dict):
+        return False
+    keys = set(value)
+    if not REQUIRED_ALLOCATION_KEYS <= keys <= REQUIRED_ALLOCATION_KEYS | OPTIONAL_ALLOCATION_KEYS:
+        return False
+    return (isinstance(value['cellId'], str) and CELL_ID.fullmatch(value['cellId']) is not None
+            and isinstance(value['cellHost'], str) and HOST.fullmatch(value['cellHost']) is not None
+            and isinstance(value['domain'], str) and HOST.fullmatch(value['domain']) is not None
+            and _static_ip_ok(value.get('staticIp')))
+
+
+def _normalize_allocation(value):
+    return {'cellId': value['cellId'], 'cellHost': value['cellHost'],
+            'domain': value['domain'], 'staticIp': value.get('staticIp')}
 
 
 def validate_request(request):
@@ -111,6 +142,15 @@ def state_file(state_dir, tenant_id):
 def dropped_marker(state_dir, tenant_id):
     """A finished `drop` leaves this marker: no `ensure` may record the company again until an operator clears it."""
     return odoo_effect.no_symlink(state_directory(state_dir) / (tenant_id + '.dropped'))
+
+
+def quarantined_ips_directory(state_dir):
+    """Static IPs released by `drop` live here until an operator confirms the carrier removed them from its allowlist."""
+    return odoo_effect.no_symlink(state_directory(state_dir) / QUARANTINED_IPS_DIRECTORY)
+
+
+def quarantined_ip_file(state_dir, static_ip):
+    return odoo_effect.no_symlink(quarantined_ips_directory(state_dir) / (static_ip + '.json'))
 
 
 @contextmanager
@@ -148,10 +188,9 @@ def tenant_lock(state_dir, tenant_id):
 
 @contextmanager
 def allocation_lock(state_dir):
-    """One `ensure` at a time across companies: every record shares the host's SIP port and RTP space, so the conflict
-    scan and the write it guards must not interleave with another company's. It waits rather than refusing with
-    `operation_in_progress` (`ensure` is the one operation that must record its allocation), and the kernel releases it
-    if the holder dies."""
+    """One `ensure` (or static-IP `drop`) at a time across companies: SIP domains and dedicated static IPs are unique
+    across every record, so the conflict scan and the write it guards must not interleave with another company's. It
+    waits rather than refusing with `operation_in_progress`, and the kernel releases it if the holder dies."""
     with _advisory_lock(state_dir, ALLOCATION_LOCK, blocking=True):
         yield
 
@@ -218,15 +257,28 @@ def read_state(path):
 
 
 def _conflicts(record, allocation):
-    """Same host with the same SIP port, or RTP blocks that overlap there."""
-    if record['host'] != allocation['host']:
+    """Another company holding the same SIP domain or the same dedicated static IP."""
+    if record['domain'] == allocation['domain']:
+        return True
+    return allocation['staticIp'] is not None and record['staticIp'] == allocation['staticIp']
+
+
+def _ip_quarantined(state_dir, static_ip):
+    """True when a dropped company's static IP is still quarantined under `quarantined-ips/<ip>.json`."""
+    if static_ip is None:
         return False
-    return (record['sipPort'] == allocation['sipPort']
-            or (record['rtpStart'] <= allocation['rtpEnd'] and allocation['rtpStart'] <= record['rtpEnd']))
+    path = quarantined_ip_file(state_dir, static_ip)
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        raise EffectError('runtime_invalid') from None
+    return True
 
 
 def _foreign_target(state_dir, tenant_id, allocation):
-    """Another company's record this allocation would land on: proof the target is not free for a new record."""
+    """Another company's record this assignment would collide with: same domain or same static IP."""
     directory = state_directory(state_dir)
     try:
         entries = list(os.scandir(directory))
@@ -288,15 +340,15 @@ class TenantTelephonyEffect:
             raise EffectError('existing_target_refused') from None
         if record is not None and record['tenantId'] != request['tenantId']:
             refuse('existing_target_refused')
-        allocation = request['allocation']
+        allocation = _normalize_allocation(request['allocation'])
         if record is not None:
             if any(record[key] != allocation[key] for key in ALLOCATION_KEYS):
-                refuse('existing_target_refused')  # a recorded block is never rewritten: moving it is a later phase
+                refuse('existing_target_refused')  # a recorded cell assignment is never rewritten: moving it is a later phase
             return self._answer(request, 'active', 'verified') if record['enabled'] else self._answer(request, 'suspended', 'suspended')
-        if _foreign_target(self.state_dir, request['tenantId'], allocation):
+        if _foreign_target(self.state_dir, request['tenantId'], allocation) or _ip_quarantined(self.state_dir, allocation['staticIp']):
             refuse('existing_target_refused')
         _write(path, {'schemaVersion': STATE_SCHEMA_VERSION, 'tenantId': request['tenantId'],
-                      **{key: allocation[key] for key in ALLOCATION_KEYS},
+                      **allocation,
                       'enabled': True, 'recordedAt': int(self.clock()), 'requestId': request['requestId']})
         return self._answer(request, 'active', 'verified')
 
@@ -318,17 +370,24 @@ class TenantTelephonyEffect:
         return self._set_enabled(request, True)
 
     def _drop(self, request):
-        """Remove the company record, then write the marker while the company lock is still held: an interrupted run leaves
-        either the record (and repeats) or the marker (and refuses), never a record that a later `ensure` would revive."""
+        """Remove the company record, quarantine any static IP it held, and write the marker while the company lock is
+        still held: an interrupted run leaves either the record (and repeats) or the marker (and refuses), never a
+        record that a later `ensure` would revive and never an unquarantined window for a dropped static IP."""
         path = state_file(self.state_dir, request['tenantId'])
         record = read_state(path)
         if record is not None and record['tenantId'] != request['tenantId']:
             refuse('existing_target_refused')
         if record is not None:
-            try:
-                os.unlink(path)
-            except OSError:
-                raise EffectError('runtime_invalid') from None
+            with allocation_lock(self.state_dir):
+                if record['staticIp'] is not None:
+                    _write(quarantined_ip_file(self.state_dir, record['staticIp']),
+                           {'schemaVersion': STATE_SCHEMA_VERSION, 'staticIp': record['staticIp'],
+                            'tenantId': request['tenantId'], 'requestId': request['requestId'],
+                            'quarantinedAt': int(self.clock())})
+                try:
+                    os.unlink(path)
+                except OSError:
+                    raise EffectError('runtime_invalid') from None
         _write(dropped_marker(self.state_dir, request['tenantId']),
                {'requestId': request['requestId'], 'droppedAt': int(self.clock())})
         return self._answer(request, 'removed', 'resources_removed')

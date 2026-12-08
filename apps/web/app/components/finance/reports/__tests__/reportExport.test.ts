@@ -80,4 +80,9 @@ describe('report csv', () => {
   it('keeps a text that looks like a formula as text', () => {
     expect(reportCsv(table)).toContain("'=SUM(A1),\r\n")
   })
+
+  it('also guards a pipe and a formula behind leading spaces or newlines, but not ordinary text or numbers', () => {
+    const csv = reportCsv({ title: 'T', columns: ['Name'], rows: [[' =1'], ['|cmd'], ['\n@x'], [' Riyadh'], ['a|b'], [-5]] })
+    expect(csv).toBe('\uFEFFName\r\n\' =1\r\n\'|cmd\r\n"\'\n@x"\r\n Riyadh\r\na|b\r\n-5\r\n')
+  })
 })

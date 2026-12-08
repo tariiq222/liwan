@@ -29,6 +29,12 @@ class TestBrandingEndpoint(HttpCase):
         self.assertEqual(body['font'], 'IBM_Plex_Sans_Arabic')
         self.assertRegex(body['logo_url'], rf'^/web/binary/company_logo\?company={company.id}&v=.+$')
 
+    def test_branding_writes_no_session_cookie_into_its_public_cache(self):
+        self.opener.cookies.clear()
+        res = self.url_open('/api/v1/branding')
+        self.assertEqual(res.status_code, 200)
+        self.assertNotIn('session_id', res.headers.get('Set-Cookie', ''))
+
     def test_branding_and_company_logo_stay_available_with_exhausted_storage(self):
         profile = self.env.ref('liwan_platform.tenant_profile').with_context(**{OPERATOR_CONTEXT: True})
         profile._liwan_initialize_legacy_policy(self.env['liwan.entitlement.service']._liwan_installed_modules())

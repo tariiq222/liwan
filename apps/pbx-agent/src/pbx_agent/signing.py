@@ -2,12 +2,12 @@
 
 All HMAC-SHA256 operations use the two derived company keys of design 12.6. An event signature covers
 ``<timestamp>\\n<body>``; a reverse-direction request from Odoo covers ``<timestamp>\\n<METHOD>\\n<path>\\n<body>``; a
-recording token carries only the call id, the company host and its expiry.
+recording token binds ``(tenant, call, host, exp)`` together so a token from one tenant in a shared cell can never
+access another tenant's recording.
 
 Key form: Odoo derives each key as 64 hex characters. That text is the key's *encoding*, not its bytes: the HMAC key
 is the 32 raw bytes obtained with ``bytes.fromhex``, never the 64 ASCII characters. This module only ever receives
-those 32 bytes. ``tests/test_signing.py`` pins shared vectors (key text, payload, timestamp, signature hex) so the
-Odoo side can reproduce these bytes exactly.
+those 32 bytes.
 """
 
 from __future__ import annotations
@@ -24,9 +24,10 @@ EVENT_SIGNATURE_HEADER = "X-Liwan-Telephony-Signature"
 DATABASE_HEADER = "X-Liwan-Telephony-Database"
 REVERSE_MAX_SKEW_SECONDS = 300
 CALL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+TENANT_ID = re.compile(r"[a-z][a-z0-9_-]{0,62}")
 TIMESTAMP_VALUE = re.compile(r"[0-9]{1,20}")
 HEX_SIGNATURE = re.compile(r"[0-9a-fA-F]{64}")
-TOKEN_FIELDS = frozenset({"call", "host", "exp"})
+TOKEN_FIELDS = frozenset({"tenant", "call", "host", "exp"})
 
 
 def canonical_json(payload: dict) -> bytes:
@@ -102,22 +103,32 @@ def turn_rest_credentials(secret: str, extension: str, *, session_seconds: int, 
     return username, credential
 
 
-def recording_token(key: bytes, *, call_id: str, host: str, expires_at: int) -> str:
-    """``<base64url payload>.<hex signature>``; Odoo mints it, the agent verifies it. One minute is Odoo's choice."""
-    if not CALL_ID.fullmatch(call_id):
+def recording_token(key: bytes, *, tenant_id: str, call_id: str, host: str, expires_at: int) -> str:
+    """``<base64url payload>.<hex signature>`` binding ``(tenant, call, host, exp)`` under the tenant's reverse key."""
+    if not isinstance(tenant_id, str) or not TENANT_ID.fullmatch(tenant_id):
+        msg = "a recording token needs a valid tenant id"
+        raise ValueError(msg)
+    if not isinstance(call_id, str) or not CALL_ID.fullmatch(call_id):
         msg = "a recording token needs a call id of letters, digits, dot, underscore or hyphen"
         raise ValueError(msg)
-    payload = canonical_json({"call": call_id, "host": host, "exp": int(expires_at)})
+    payload = canonical_json({"tenant": tenant_id, "call": call_id, "host": host, "exp": int(expires_at)})
     encoded = base64.urlsafe_b64encode(payload).rstrip(b"=").decode("ascii")
     signature = hmac.new(key, encoded.encode("ascii"), hashlib.sha256).hexdigest()
     return f"{encoded}.{signature}"
 
 
-def verify_recording_token(key: bytes, token: str, *, host: str, now: int) -> dict | None:
-    """The payload of a valid token, or ``None`` for anything wrong: shape, signature, expiry, host or call id.
+def verify_recording_token(
+    key: bytes,
+    token: str,
+    *,
+    host: str,
+    tenant_id: str,
+    now: int,
+) -> dict | None:
+    """The payload of a valid token, or ``None`` for anything wrong: shape, signature, tenant, expiry, host or call id.
 
-    Every rejection is the same ``None``, including a token that is not ASCII, so a malformed link is a 404 and
-    never an error the caller can tell apart from another.
+    Every rejection is the same ``None``, including a non-ASCII token, so a malformed or cross-tenant link is a 404
+    and never leaks distinguishing error detail.
     """
     if not isinstance(token, str) or token.count(".") != 1:
         return None
@@ -136,7 +147,16 @@ def verify_recording_token(key: bytes, token: str, *, host: str, now: int) -> di
         return None
     if not isinstance(payload, dict) or set(payload) != TOKEN_FIELDS:
         return None
-    call_id, token_host, expires_at = payload["call"], payload["host"], payload["exp"]
+    token_tenant, call_id, token_host, expires_at = (
+        payload["tenant"],
+        payload["call"],
+        payload["host"],
+        payload["exp"],
+    )
+    if not isinstance(token_tenant, str) or not TENANT_ID.fullmatch(token_tenant):
+        return None
+    if not hmac.compare_digest(token_tenant, tenant_id):
+        return None
     if not isinstance(call_id, str) or not CALL_ID.fullmatch(call_id):
         return None
     if not isinstance(token_host, str) or token_host.lower() != host.lower():

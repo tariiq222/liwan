@@ -144,7 +144,8 @@ function cashFlowSection(key: string): 'operating' | 'investing' | 'financing' |
 function field(cell: Cell): string {
   if (cell === null) return ''
   if (typeof cell === 'number') return String(cell)
-  const text = /^[=+\-@\t\r]/.test(cell) ? `'${cell}` : cell
+  // Some spreadsheets skip leading spaces and newlines before reading a formula.
+  const text = /^[ \n]*[=+\-@|\t\r]/.test(cell) ? `'${cell}` : cell
   return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
 }
 

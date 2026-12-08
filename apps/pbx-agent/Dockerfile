@@ -11,8 +11,7 @@ RUN pip install --no-cache-dir --no-deps --no-build-isolation --prefix=/install 
 
 FROM python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159
 WORKDIR /app
-# TZ=UTC is the reconciliation contract: Asterisk's CEL eventtime column is a wall clock, and the agent reads it as
-# UTC, so the Asterisk container of the same package must run with this value too.
+# TZ=UTC keeps FreeSWITCH ESL/CDR timestamps and recording filenames consistent across the cell.
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TZ=UTC
 RUN useradd --create-home --uid 10002 pbx \
     && mkdir -p /var/lib/pbx-agent /recordings \

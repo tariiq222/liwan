@@ -15,7 +15,7 @@ from .sms_gateway import SmsDeliveryError
 
 # Every limit of the sign-in code lives here, in one place, so no route repeats a number:
 # six digits, five minutes, five attempts, a 60-second resend cooldown, and three send caps: hourly and
-# daily per user, and a tenant-wide daily ceiling that only guards the messaging bill.
+# daily per user, and a tenant-wide daily ceiling on SMS that only guards the messaging bill.
 CODE_LENGTH = 6
 CODE_TTL = timedelta(minutes=5)
 CODE_ATTEMPTS = 5
@@ -170,7 +170,7 @@ class LiwanLoginCode(models.Model):
         """The refusal code the cooldown or a cap raises for this send, or None when it may go out.
 
         The cooldown and the per-user and per-destination caps count the codes of one purpose; the
-        tenant ceiling counts every send, whatever it is for.
+        tenant ceiling counts every SMS, whatever it is for, and never refuses an email.
         """
         now = fields.Datetime.now()
         latest = self.search([('user_id', '=', user.id), ('purpose', '=', purpose), *LIVE], limit=1)
@@ -190,15 +190,15 @@ class LiwanLoginCode(models.Model):
             destination_match, ('channel', '=', channel), ('purpose', '=', purpose), ('create_date', '>=', cutoff),
         ]) >= HOURLY_SENDS:
             return 'send_limit_reached'
-        if self._liwan_daily_sends() >= DAILY_SENDS:
+        if channel == 'sms' and self._liwan_daily_sends() >= DAILY_SENDS:
             self.env['liwan.login.code.alert']._liwan_raise()
             return 'daily_send_cap'
         return None
 
     @api.model
     def _liwan_daily_sends(self):
-        """How many codes went out today, across every user: the ceiling that guards the messaging bill."""
-        return self.search_count([('create_date', '>=', self._liwan_midnight())])
+        """How many SMS codes went out today, across every user: the ceiling that guards the messaging bill."""
+        return self.search_count([('channel', '=', 'sms'), ('create_date', '>=', self._liwan_midnight())])
 
     @api.model
     def _liwan_user_daily_sends(self, user, purpose):

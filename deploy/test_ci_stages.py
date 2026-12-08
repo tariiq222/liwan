@@ -53,7 +53,8 @@ class TestPipelineExecution(unittest.TestCase):
         for script in (ROOT / 'deploy/ci').glob('*.sh'):
             shutil.copy(script, self.root / 'deploy/ci' / script.name)
         shutil.copytree(ROOT / 'deploy/ci/lib', self.root / 'deploy/ci/lib')
-        shutil.copy(ROOT / 'deploy/ci/odoo_route_probe.py', self.root / 'deploy/ci/odoo_route_probe.py')
+        for helper in (ROOT / 'deploy/ci').glob('*.py'):
+            shutil.copy(helper, self.root / 'deploy/ci' / helper.name)
         shutil.copy(ROOT / 'deploy/image_pins.py', self.root / 'deploy/image_pins.py')
         shutil.copy(ROOT / 'deploy/production-images.json', self.root / 'deploy/production-images.json')
         (self.root / 'deploy/odoo').mkdir()
@@ -261,7 +262,11 @@ sys.exit(3)
         pin.write_text('a' * 40)
         (self.bin / 'git').unlink()
         (self.bin / 'git').symlink_to(git)
-        self.fake('odoo-python', "if 'shell' in args: print('UPGRADE_SMOKE_OK')\n")
+        # Each shell answers with the marker its stage greps for.
+        self.fake('odoo-python', """
+if 'shell' in args:
+ print({'seed': 'SECRET_UPGRADE_BASELINE_OK', 'check': 'SECRET_UPGRADE_FIXTURE_OK'}.get(os.environ.get('LIWAN_UPGRADE_BOX_STAGE'), 'UPGRADE_SMOKE_OK'))
+""")
         self.fake('python3', '''
 if args[0] == '-': os.execv(sys.executable, [sys.executable, *args])
 if 'tools/catalog_check.py' in args: print('liwan_tasks')
@@ -273,9 +278,10 @@ if 'deploy/classification.py' in args: Path(args[args.index('--output')+1]).writ
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
         calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
         odoo = [x for x in calls if x[0] == 'odoo-python']
-        self.assertEqual(len(odoo), 3)
-        self.assertTrue(odoo[0][1].endswith('/old-odoo/odoo-bin'))
-        self.assertEqual([x[1] for x in odoo[1:]], [str(self.odoo / 'odoo-bin')] * 2)
+        # The previous release installs and seeds its secrets on the previous pin; the upgrade and its checks use this commit's.
+        self.assertEqual(len(odoo), 5)
+        self.assertTrue(all(x[1].endswith('/old-odoo/odoo-bin') for x in odoo[:2]), odoo)
+        self.assertEqual([x[1] for x in odoo[2:]], [str(self.odoo / 'odoo-bin')] * 3)
         self.assertEqual(git_at(self.odoo, 'rev-parse', 'HEAD'), previous_pin)
         self.assertEqual(git_at(self.odoo, 'status', '--porcelain'), '')
         self.assertEqual(git_at(self.root, 'worktree', 'list', '--porcelain'), worktrees)
@@ -623,6 +629,14 @@ if args[:1] == ['run'] and 'tools/catalog_check.py' in joined: sys.exit(1)
         self.assertIn('| liwan-web:ci-123 | 1 | 0 |', process.stdout)
         self.assertEqual(len(self.trivy_runs()), 9)
 
+    def test_image_gate_fails_on_a_high_finding_when_high_blocks(self):
+        self.environment['LIWAN_IMAGE_BLOCK_HIGH'] = '1'
+        self.environment['TRIVY_FAKE'] = json.dumps({'liwan-web:ci-123': {'report': self.trivy_report('HIGH')}})
+        process = self.execute('image')
+        self.assertNotEqual(process.returncode, 0)
+        self.assertIn('liwan-web:ci-123 has 1 HIGH vulnerabilities with a fix available', process.stderr)
+        self.assertEqual(len(self.trivy_runs()), 9)
+
     def test_image_gate_fails_with_a_message_when_the_scanner_errors(self):
         self.environment['TRIVY_FAKE'] = json.dumps({'liwan-proxy:ci-123': {'exit': 1, 'report': {}}})
         process = self.execute('image')
@@ -901,6 +915,10 @@ class TestPublishWorkflow(unittest.TestCase):
         self.assertNotIn('image.sh', push)
         steps = [step.get('name') for step in self.jobs['build-arm64']['steps']]
         self.assertLess(steps.index('Build and scan the images'), steps.index('Push the images'))
+        scan = self.jobs['build-arm64']['steps'][steps.index('Build and scan the images')]
+        self.assertEqual(scan['env'], {'LIWAN_IMAGE_BLOCK_HIGH': '1'})
+        daily = (ROOT / '.github/workflows/image-scan.yml').read_text()
+        self.assertIn("\n  LIWAN_IMAGE_BLOCK_HIGH: '1'\n", daily)
 
     def test_the_pushed_tag_is_checked_against_the_pushed_digest_not_trusted(self):
         push = self.function('push')

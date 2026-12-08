@@ -126,4 +126,18 @@ describe('commercial scheduler', () => {
     expect(writes[0]!.params[1]).toBe('not_ready')
     expect(log).toHaveBeenCalledWith(`invitation.issue row-1 failed (attempt ${attempts + 1})`, expect.objectContaining({ message: 'not_ready' }))
   })
+
+  it('pushes tenant status before a workspace deletion can hold the tick', async () => {
+    vi.spyOn(console, 'debug').mockImplementation(() => {})
+    const seen: string[] = []
+    const pool = { query: async (sql: string) => {
+      if (sql.includes('ORDER BY s.manual_suspension')) seen.push('tenant-status')
+      if (sql.includes('deletion_enabled_since')) seen.push('tenant-deletion-run')
+      return { rows: [], rowCount: 0 }
+    } }
+    const scheduler = createCommercialScheduler({ pool: pool as never, config: { tenantRegistryPath: '/unused' } as never, env: {}, log: () => {},
+      tenantStatusRunner: async () => {}, tenantDeletionEffects: {} as never })
+    await scheduler.tick()
+    expect(seen.slice(0, 2)).toEqual(['tenant-status', 'tenant-deletion-run'])
+  });
 });

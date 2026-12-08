@@ -4,6 +4,7 @@ from markupsafe import Markup
 from odoo import api, models
 from odoo.exceptions import AccessError, MissingError
 from odoo.fields import Domain
+from odoo.tools import SQL
 from odoo.tools.mail import plaintext2html
 
 from odoo.addons.liwan_api.controllers.common import ApiError, parse_positive_int
@@ -61,15 +62,37 @@ class LiwanChatService(models.AbstractModel):
         return users.filtered(self._liwan_is_internal_chat_user)
 
     @api.model
+    def _liwan_recipient_domain(self):
+        """``_liwan_is_internal_chat_user`` as a domain, so the database filters and pages the recipients."""
+        company_id = self.env.company.id
+        self.env['liwan.access.assignment'].flush_model(['user_id', 'company_id'])
+        # Custom SQL: the assignment model refuses a search by a caller without access.users.read.
+        assigned = Domain.custom(to_sql=lambda model, alias, query: SQL(
+            '%s IN (SELECT user_id FROM liwan_access_assignment WHERE company_id = %s)',
+            SQL.identifier(alias, 'id'), company_id,
+        ))
+        granted = assigned | Domain('all_group_ids', 'in', [
+            self.env.ref('liwan_core.group_employee').id,
+            self.env.ref('liwan_core.group_vendor_support').id,
+        ])
+        eligible = Domain(self._liwan_eligible_user_domain())
+        # An account that roles do not manage holds keys through legacy groups that each application reads in
+        # Python, and only in its home company. Just those left over are asked one by one.
+        legacy = self._liwan_internal_users(self.env['res.users'].search(
+            eligible & ~granted
+            & Domain('liwan_access_managed', '=', False) & Domain('company_id', '=', company_id),
+        ))
+        return eligible & (granted | Domain('id', 'in', legacy.ids))
+
+    @api.model
     def _liwan_search_recipients(self, q=None, limit=20, offset=0):
         self._liwan_require_chat_access()
-        domain = self._liwan_eligible_user_domain()
+        domain = self._liwan_recipient_domain()
         if q:
-            domain.append(('name', 'ilike', q))
-        users = self._liwan_internal_users(
-            self.env['res.users'].search(domain, order='name, id'),
-        )
-        return users[offset:offset + limit], len(users)
+            domain &= Domain('name', 'ilike', q)
+        Users = self.env['res.users']
+        users = Users.search(domain, order='name, id', limit=limit, offset=offset)
+        return users, Users.search_count(domain)
 
     @api.model
     def _liwan_resolve_recipient_partners(self, user_ids):
@@ -108,25 +131,21 @@ class LiwanChatService(models.AbstractModel):
 
     @api.model
     def _liwan_member_channel(self, channel_id):
-        """Load a native chat/group only when the caller is an explicit member."""
+        """Load a native chat/group only when the caller is an explicit member.
+
+        Every other id answers like a missing one, so the answer does not tell which conversations exist.
+        """
         self._liwan_require_chat_access()
         channel = self.env['discuss.channel'].browse(int(channel_id))
-        if not channel.exists():
+        # The access check comes before any field is read. Stock group_system can read every channel;
+        # LiwanOS still requires membership.
+        if not (
+            channel.exists()
+            and channel.has_access('read')
+            and channel.channel_type in CHAT_TYPES
+            and self._liwan_self_member(channel)
+        ):
             raise MissingError(self.env._('Conversation %(id)s does not exist', id=channel_id))
-        # The access check comes before any field is read: reading one of a channel the caller cannot see
-        # raises Odoo's own refusal, which names the model and the user instead of the documented text.
-        # A channel of another type answers like an unreadable one, so the answer does not tell them apart.
-        not_member = AccessError(self.env._('You are not a member of this conversation.'))
-        try:
-            channel.check_access('read')
-        except AccessError:
-            raise not_member from None
-        if channel.channel_type not in CHAT_TYPES:
-            raise not_member
-        member = self._liwan_self_member(channel)
-        if not member:
-            # Stock group_system can read every channel. LiwanOS still requires membership.
-            raise AccessError(self.env._('You are not a member of this conversation.'))
         return channel
 
     @api.model
@@ -171,11 +190,10 @@ class LiwanChatService(models.AbstractModel):
                 lambda channel: channel.self_member_id and channel.self_member_id.message_unread_counter > 0,
             )
         elif list_filter == 'starred':
-            starred_ids = self.env['mail.message'].search([
-                ('model', '=', 'discuss.channel'),
-                ('message_type', '=', 'comment'),
+            starred_ids = set(self.env['mail.message'].search([
+                *self._liwan_comment_domain(channels.ids),
                 ('starred_partner_ids', 'in', self.env.user.partner_id.id),
-            ]).mapped('res_id')
+            ]).mapped('res_id'))
             channels = channels.filtered(lambda channel: channel.id in starred_ids)
         return channels
 
@@ -324,8 +342,6 @@ class LiwanChatService(models.AbstractModel):
     @api.model
     def _liwan_mark_read(self, channel, message_id):
         member = self._liwan_self_member(channel)
-        if not member:
-            raise AccessError(self.env._('You are not a member of this conversation.'))
         observed = parse_positive_int(message_id, 'message_id')
         message = self.env['mail.message'].search([
             ('id', '=', observed),

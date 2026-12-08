@@ -227,6 +227,34 @@ salary payment settles only the marked net-salary lines. A payroll run that was 
 carries no mark: its payment is refused, and it needs a controlled accounting review before anything is paid. The owning
 note is `odoo-addons/liwan_hr_finance/migrations/19.0.1.1.0/README.md`.
 
+## Odoo secret keyring cutover
+
+1. Verify the served release is `release/19.0.1.0.19`. If it is older, stop: first upgrade to that pre-keyring
+   baseline with `LIWAN_INBOX_SECRET_KEY`. Do not jump across the frozen Inbox and Payments migrations below that
+   tag with the new code or ring configuration.
+2. Set `LIWAN_SECRET_KEYS` to `k1:<original master key>` and `LIWAN_SECRET_KEY_ID=k1` in the shared env file.
+   Run `bringup.py --environment <env>` from the candidate checkout with the release job's environment. Require
+   `ok shared-required-values`. Compose's quiet preflight refuses missing inputs; bring-up also validates the ring.
+   Never print key values. Keep `LIWAN_INBOX_SECRET_KEY` unchanged until commit and verification. Rollback uses the
+   same shared env file, and only the old image needs that assignment to open its restored database.
+3. **Before starting the release driver**, hold automatic release triggers, drain writes, and stop shared Odoo and
+   all old writers, including cron, OAuth refresh, one-off Odoo jobs, and external workers. Prevent them from
+   restarting or reconnecting independently. Drain any pooler sessions. From the `postgres` maintenance database,
+   run this as the cluster administrator for every target tenant database and record **zero rows**:
+
+   ```sql
+   SELECT pid, usename, application_name, state
+   FROM pg_stat_activity
+   WHERE datname = '<target tenant database>' AND pid <> pg_backend_pid();
+   ```
+
+4. Start `release.py run --environment <env>` only after that proof. Keep the old writers fenced for the whole run.
+   Before service startup, allow only release-owned connections: backup readers, snapshot administration from
+   `postgres`, and the candidate upgrade and smoke sessions. Leave service start to the driver, including a restored
+   old image on rollback.
+   The driver does not enforce the source-tag or session gate. It runs snapshot and upgrade without pausing, and
+   snapshot reopens each database with `ALLOW_CONNECTIONS true`; neither step replaces the writer fence.
+
 ## The fence during a release
 
 Two fences keep a candidate from taking a write, or the shared worker a charge, before the release is durable: the pool's
@@ -446,7 +474,7 @@ whose bootstrap user is still `odoo`, so A4.4a is part of it. `<c>` is the serve
 6. `DB_ADMIN_PASSWORD` and the pgpass line, exactly as A4.4a step 4: put `DB_ADMIN_PASSWORD` (`openssl rand -hex 32`, different from `DB_PASSWORD`, never printed) in the shared env file and change the pgpass line for port 15433 to `postgres`. Check: `grep -c '^DB_ADMIN_PASSWORD=.' <shared.env>` prints `1`.
 7. Move the release state aside, not deleting it: `mkdir <state>/pre-cutover && mv <state>/served.json <state>/release.env <state>/pre-cutover/` and `failed.json`, `halted.json`, `run.json` when present (`release.env` is already saved as `release.env.pre-stack` by step 3).
 8. Put the candidate in place without building it by hand: `prepare` installs the worker dependencies and normalizes modes itself, so create no dependency marker. As the release user: `git clone --no-checkout https://github.com/tariiq222/liwan.git /tmp/liwan-src && mkdir -p /opt/liwan/releases/<n> && git -C /tmp/liwan-src archive --format=tar <n> | tar -x -C /opt/liwan/releases/<n> && rm -rf /tmp/liwan-src`, then `chmod 0755 /opt/liwan/releases && ln -sfn /opt/liwan/releases/<n> /opt/liwan/current`. Check: `python3 -B /opt/liwan/current/deploy/release/release.py status --environment <env>` prints `"served": null`.
-9. Add the new keys to the shared env file: `LIWAN_RELEASE_TAG_POLICY`, `LIWAN_STACK_COMMERCIAL_EDGE`, `LIWAN_STACK_DB_HOST_LINK`, `LIWAN_ODOO_ADMIN_PASSWD`, `LIWAN_TENANT_STORAGE_FILES_DIR` and the `OCI_*` tenant-storage keys (empty), and fill the required values of A4.16 to A4.23 in [environment-bringup.md](../../docs/operations/environment-bringup.md) (`LIWAN_INBOX_SECRET_KEY`, the `ODOO_MAIL_*` set, the Authentica pair, `LIWAN_RESTORE_REGISTRY_DIR` and `AI_TOKEN_KEY`; the check `shared-required-values` reports any still missing or placeholder); create `<LIWAN_CONTROL_STATE_DIR>/classifications` when it is missing; then check the host with `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env>` (every line `ok <item>` except `MISSING tenant-storage-files` and any `MISSING shared-required-values` still waiting for its values) and create that item as root with `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env> --apply` (`created tenant-storage-files`: the directory and the naming key; the OCI signing key stays yours); `--apply` takes no item argument, so it also creates every other missing item it can create, and the check is re-run after it.
+9. Add the new keys to the shared env file: `LIWAN_RELEASE_TAG_POLICY`, `LIWAN_STACK_COMMERCIAL_EDGE`, `LIWAN_STACK_DB_HOST_LINK`, `LIWAN_ODOO_ADMIN_PASSWD`, `LIWAN_TENANT_STORAGE_FILES_DIR` and the `OCI_*` tenant-storage keys (empty), and fill the required values of A4.16 to A4.23 in [environment-bringup.md](../../docs/operations/environment-bringup.md) (`LIWAN_SECRET_KEYS` and `LIWAN_SECRET_KEY_ID`, the `ODOO_MAIL_*` set, the Authentica pair, `LIWAN_RESTORE_REGISTRY_DIR` and `AI_TOKEN_KEY`; the check `shared-required-values` reports any still missing or placeholder); create `<LIWAN_CONTROL_STATE_DIR>/classifications` when it is missing; then check the host with `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env>` (every line `ok <item>` except `MISSING tenant-storage-files` and any `MISSING shared-required-values` still waiting for its values) and create that item as root with `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env> --apply` (`created tenant-storage-files`: the directory and the naming key; the OCI signing key stays yours); `--apply` takes no item argument, so it also creates every other missing item it can create, and the check is re-run after it.
 10. Install the Odoo config with the single recipe of row A4.7 (render the bundle from `/opt/liwan/current`, `install -o root -g 999 -m 0440`, validate on the host and in the container). The file from the pre-stack release stays as `.pre-stack`; the release adopts the new one and keeps its owner and mode.
 11. Run the release job: `python3 -B /opt/liwan/current/deploy/release/release.py run --environment <env>`. With no `served.json` it is the first deploy; the `db` init scripts create `postgres` and `odoo` on the empty volume. Check: `RESULT: committed <n>`, then `systemctl is-active liwan-shared-worker` prints `active` (the `committed` step writes the permit and starts the worker; a start by hand is skipped while no permit exists, and it still exits 0).
 
