@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.tests import new_test_user, tagged
 
-from odoo.addons.liwan_ai.controllers.knowledge import MAX_REFS
+from odoo.addons.liwan_ai.controllers.knowledge import MAX_REFS, PAGE_SIZE
 from odoo.addons.liwan_ai.models.knowledge_chunker import record_chunks
 from odoo.addons.liwan_ai.models.knowledge_indexer import KNOWLEDGE_FEATURE
 from odoo.addons.liwan_ai.models.knowledge_tool import KNOWLEDGE_TOOL
@@ -59,10 +59,7 @@ class TestAiKnowledgeResolve(AiProbe, LiwanApiCase):
         self.assertEqual(self._resolve([self._ref(self.partner, 5)]).json(), {'items': [], 'total': 0})
 
     def test_a_record_the_rules_hide_is_dropped_silently(self):
-        self.env['ir.rule'].create({
-            'name': 'probe: hide a function', 'model_id': self.env.ref('base.model_res_partner').id,
-            'domain_force': "[('function', '!=', 'hidden')]",
-        })
+        self._hide_function_hidden()
         hidden = self._partner(name='Hidden', function='hidden')
         items = self._resolve([self._ref(hidden), self._ref(self.partner)]).json()['items']
         self.assertEqual([item['res_id'] for item in items], [self.partner.id])
@@ -116,8 +113,35 @@ class TestAiKnowledgeResolve(AiProbe, LiwanApiCase):
                 response = self.api('POST', RESOLVE, body)
                 self.assertEqual(response.status_code, 422, response.text)
 
-    def test_forty_references_are_accepted(self):
-        self.assertEqual(self._resolve([self._ref(self.partner)] * 40).status_code, 200)
+    def test_the_most_references_a_search_sends_are_accepted(self):
+        self.assertEqual(self._resolve([self._ref(self.partner)] * MAX_REFS).status_code, 200)
+
+    def _hide_function_hidden(self):
+        self.env['ir.rule'].create({
+            'name': 'probe: hide a function', 'model_id': self.env.ref('base.model_res_partner').id,
+            'domain_force': "[('function', '!=', 'hidden')]",
+        })
+
+    def test_a_readable_chunk_past_a_page_of_hidden_ones_is_returned(self):
+        self._hide_function_hidden()
+        hidden = [self._partner(name=f'H{index}', function='hidden') for index in range(PAGE_SIZE)]
+        refs = [*(self._ref(partner) for partner in hidden), self._ref(self.partner)]
+        items = self._resolve(refs).json()['items']
+        self.assertEqual([item['res_id'] for item in items], [self.partner.id])
+
+    def test_a_caller_no_rule_restricts_still_gets_the_nearest_eight_in_order(self):
+        nearest = [self._partner(name=f'H{index}', function='hidden') for index in range(PAGE_SIZE)]
+        refs = [*(self._ref(partner) for partner in nearest), self._ref(self.partner)]
+        items = self._resolve(refs).json()['items']
+        self.assertEqual([item['res_id'] for item in items], [partner.id for partner in nearest[:8]])
+
+    def test_the_search_ends_empty_when_no_candidate_up_to_the_bound_is_readable(self):
+        self._hide_function_hidden()
+        hidden = [self._partner(name=f'H{index}', function='hidden') for index in range(PAGE_SIZE)]
+        refs = [self._ref(partner, chunk_no) for chunk_no in range(MAX_REFS // PAGE_SIZE) for partner in hidden]
+        self.assertEqual(len(refs), MAX_REFS)
+        self.assertEqual(self._resolve(refs).json(), {'items': [], 'total': 0})
+        self.assertEqual(self._resolve([*refs, self._ref(self.partner)]).status_code, 422)
 
     def test_a_caller_without_the_capability_is_refused(self):
         other = new_test_user(self.env, login='ai_no_use', password='ai_no_use_pass_123', name='Nour', groups='liwan_core.group_employee')
