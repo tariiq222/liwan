@@ -221,15 +221,31 @@ class TestOAuthRefreshCommittedCursors(TransactionCase):
             inserter.rollback()
 
     def test_a_caller_that_wrote_the_row_is_refused_before_the_provider_is_called(self):
-        with patch.object(connection_oauth, 'ROW_LOCK_TIMEOUT', SHORT_LOCK_TIMEOUT), \
-                patch.object(tiktok, 'refresh_tokens', return_value=self.fresh_grant()) as refresh, \
-                self.registry.cursor() as cursor:
-            connection = self.connection(cursor)
-            connection.write({'label': 'written by the caller'})
-            with self.assertRaises(ConcurrencyError):
-                connection._liwan_oauth_fresh()
-            refresh.assert_not_called()
-            cursor.rollback()
+        # The api_handler runs a route inside a savepoint, and a write there carries the subtransaction's id.
+        for in_savepoint in (False, True):
+            with self.subTest(in_savepoint=in_savepoint), \
+                    patch.object(connection_oauth, 'ROW_LOCK_TIMEOUT', SHORT_LOCK_TIMEOUT), \
+                    patch.object(tiktok, 'refresh_tokens', return_value=self.fresh_grant()) as refresh, \
+                    self.registry.cursor() as cursor:
+                connection = self.connection(cursor)
+                if in_savepoint:
+                    with cursor.savepoint():
+                        connection.write({'label': 'written by the caller'})
+                else:
+                    connection.write({'label': 'written by the caller'})
+                    connection.flush_recordset()
+                with self.assertRaises(ConcurrencyError):
+                    connection._liwan_oauth_fresh()
+                refresh.assert_not_called()
+                cursor.rollback()
+
+    def test_the_probe_does_not_keep_the_row_locked(self):
+        with patch.object(tiktok, 'refresh_tokens', return_value=self.fresh_grant()) as refresh, self.registry.cursor() as cursor:
+            self.assertEqual(self.connection(cursor)._liwan_oauth_fresh(), FRESH_ACCESS)
+        refresh.assert_called_once()
+        with self.registry.cursor() as cursor:
+            cursor.execute(LOCK_ROW.replace('FOR UPDATE', 'FOR UPDATE NOWAIT'), [self.connection_id])
+            self.assertEqual(cursor.fetchone()[0], self.connection_id)
 
     def test_a_caller_that_wrote_the_row_still_gets_the_reconnect_answer_without_waiting(self):
         self.commit_row(state='error')
@@ -244,6 +260,7 @@ class TestOAuthRefreshCommittedCursors(TransactionCase):
         with patch.object(connection_oauth, 'ROW_LOCK_TIMEOUT', timedelta(seconds=3)), self.registry.cursor() as cursor:
             connection = self.connection(cursor)
             connection.write({'label': 'written by the caller'})
+            connection.flush_recordset()
             started = time.monotonic()
             with self.assertRaises(ReconnectRequired):
                 connection._liwan_oauth_fresh()
@@ -251,9 +268,19 @@ class TestOAuthRefreshCommittedCursors(TransactionCase):
             cursor.rollback()
         self.assertEqual(self.committed_state(), 'connected', 'the marker cannot be written under the caller\'s own lock')
 
-    def test_a_busy_row_leaves_a_refused_connection_unmarked_but_still_raises_reconnect(self):
+    def test_a_busy_row_is_refused_before_the_provider_is_called(self):
         self.hold(LOCK_ROW, release_after=WAIT_SECONDS)
-        with patch.object(tiktok, 'refresh_tokens', side_effect=REFUSED), \
+        with patch.object(tiktok, 'refresh_tokens') as refresh, self.registry.cursor() as cursor:
+            with self.assertRaises(ConcurrencyError):
+                self.connection(cursor)._liwan_oauth_fresh()
+        refresh.assert_not_called()
+
+    def test_a_busy_row_leaves_a_refused_connection_unmarked_but_still_raises_reconnect(self):
+        def refused_while_the_row_is_busy(config, refresh_token):
+            self.hold(LOCK_ROW, release_after=WAIT_SECONDS)
+            raise REFUSED
+
+        with patch.object(tiktok, 'refresh_tokens', side_effect=refused_while_the_row_is_busy), \
                 self.registry.cursor() as cursor:
             with self.assertRaises(ReconnectRequired):
                 self.connection(cursor)._liwan_oauth_fresh()

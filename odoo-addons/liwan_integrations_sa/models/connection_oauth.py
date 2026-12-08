@@ -78,8 +78,9 @@ class LiwanIntegrationConnectionOAuth(models.Model):
         cursors are REPEATABLE READ): it reads what a holder of the lock committed and writes on top of it.
         The caller's snapshot cannot see that commit, so the caller uses the token this returns, and a caller
         that writes the connection row afterwards in the same transaction gets a serialization failure, which the
-        request retry answers (the retry finds the token valid). A transaction that has already written the
-        row is refused before the provider is called: the refresh could not store the grant it was issued.
+        request retry answers (the retry finds the token valid). A row that another transaction holds locked
+        (the caller's own flushed writes, savepoint writes included) is refused before the provider is called:
+        the refresh could not store the grant it was issued.
 
         A connection marked as needing a new authorization is not sent to the provider again by an automatic caller
         (a cron, a webhook, a send). The administrator's test passes ``recheck_marked`` to ask the provider again.
@@ -90,12 +91,11 @@ class LiwanIntegrationConnectionOAuth(models.Model):
             return token
         try:
             with closing(self.env.registry.cursor()) as cursor:
-                # The caller's pending writes are made first: the check for a written row and the harness's shared
-                # cursor read what the caller has flushed.
-                self.flush_recordset()
                 if _isolated(cursor):
                     cursor.execute(SQL('SET TRANSACTION ISOLATION LEVEL READ COMMITTED'))
                 else:
+                    # The harness's shared cursor reads what the caller has flushed.
+                    self.flush_recordset()
                     self.secret_ids.flush_recordset()
                 self._liwan_oauth_lock(cursor)
                 try:
@@ -109,20 +109,20 @@ class LiwanIntegrationConnectionOAuth(models.Model):
             self.secret_ids.invalidate_recordset()
             self.invalidate_recordset()
 
-    def _liwan_require_unwritten(self):
-        """Refuse a transaction that has already written this row, with a retryable error.
+    def _liwan_require_unlocked(self):
+        """Refuse a row that another transaction holds locked, with a retryable error, before the provider is called.
 
-        The row it wrote stays locked until that transaction ends, and the refresh could not store the grant the
-        provider issues (it would wait for the caller, which waits for it). Nothing has been sent to the provider
-        yet, so the request retry runs again with the row as it was committed. A write made inside a savepoint
-        carries the subtransaction's id and is not seen here.
+        The refresh stores the grant under a row lock on its own cursor (``self.env.cr``). A row the caller itself wrote
+        (a write inside a savepoint included) or another writer holds stays locked until that transaction ends, so the
+        store would wait for it, time out and lose the grant the provider issued. The probe takes the lock without
+        waiting inside a savepoint that is always rolled back, which releases the lock again. Nothing has been sent
+        to the provider yet, so the request retry runs again with the row as it was committed.
         """
-        self.env.cr.execute(SQL(
-            'SELECT 1 FROM %s WHERE id = %s AND xmin = pg_current_xact_id_if_assigned()::xid',
-            SQL.identifier(self._table), self.id,
-        ))
-        if self.env.cr.fetchone():
-            raise ConcurrencyError(f'The {self.provider} connection was written in this transaction before its token refresh.')
+        try:
+            with closing(self.env.cr.savepoint(flush=False)):
+                self._liwan_lock_row(nowait=True)
+        except LockNotAvailable:
+            raise ConcurrencyError(f'The {self.provider} connection is locked by a transaction before its token refresh.') from None
 
     def _liwan_lock_row(self, nowait=False):
         """Lock this row ``FOR NO KEY UPDATE``; false when the row no longer exists.
@@ -171,7 +171,7 @@ class LiwanIntegrationConnectionOAuth(models.Model):
             committed._liwan_reconnect_required(seen_deadline)
         config = self._liwan_oauth_config()
         if _isolated(cursor):
-            self._liwan_require_unwritten()
+            committed._liwan_require_unlocked()
         try:
             grant = providers.MODULES[self.provider].refresh_tokens(config, refresh_token)
         except errors.ProviderError as error:

@@ -40,8 +40,9 @@ does not send a marked connection to the provider again, while the administrator
 route, a patch to `pending`) asks the provider again and heals the connection when it answers.
 The caller's snapshot does not see either commit: `_liwan_access` returns the token to use, and a transaction that
 writes the connection row after a refresh gets a serialization failure (a request is retried; a cron run is not).
-A transaction that has already written the row gets a retryable `ConcurrencyError` just before the provider would be
-called, so a request that has to probe writes the row after the probe (the patch route does).
+A row that another transaction holds locked (the caller's own flushed writes, savepoint writes included) gets a retryable
+`ConcurrencyError` just before the provider would be called: a `FOR NO KEY UPDATE NOWAIT` probe on the refresh's cursor,
+rolled back to its savepoint, so a request that has to probe writes the row after the probe (the patch route does).
 The refresh token never leaves the service.
 
 ## Routes
