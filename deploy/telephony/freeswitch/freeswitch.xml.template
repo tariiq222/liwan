@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Rendered by deploy/telephony/render.py for FreeSWITCH cell {{CELL_ID}}. -->
+<!-- Minimal multi-tenant cell root XML: static profiles/modules only; all per-tenant directory, dialplan and gateways
+     are served dynamically by pbx-agent over mod_xml_curl on telephony_internal (design D2, 2026-12-08). -->
+<document type="freeswitch/xml">
+  <X-PRE-PROCESS cmd="include" data="vars.xml"/>
+
+  <section name="configuration" description="Various Configuration">
+    <X-PRE-PROCESS cmd="include" data="autoload_configs/*.xml"/>
+    <configuration name="sofia.conf" description="sofia Endpoint">
+      <global_settings>
+        <param name="log-level" value="0"/>
+        <param name="debug-presence" value="0"/>
+      </global_settings>
+      <profiles>
+        <X-PRE-PROCESS cmd="include" data="sip_profiles/*.xml"/>
+      </profiles>
+    </configuration>
+  </section>
+
+  <section name="dialplan" description="Regex/XML Dialplan">
+    <!-- Per-tenant dialplans are served dynamically by pbx-agent via mod_xml_curl; no static fallback routes exist. -->
+  </section>
+
+  <section name="directory" description="User Directory">
+    <!-- Per-tenant domains and extensions are served dynamically by pbx-agent via mod_xml_curl; no static users exist. -->
+  </section>
+</document>

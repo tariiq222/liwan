@@ -1,18 +1,9 @@
-"""Turning one live ARI event into queued rows (design 4.4, 4.5).
+"""Turning one live FreeSWITCH ESL event into tenant-scoped queued rows (design D2, 4.4, 4.5).
 
-A call leg is remembered as delivered only when the call ends. Marking it at the first event would make
-reconciliation treat the call as finished, and a call whose end event was lost would stay open in Odoo forever;
-with the mark at the end, CEL still rebuilds it.
-
-The recording of a call is announced when a leg of it ends and the stream knows of no leg of it still up: MixMonitor
-keeps writing until the channel it runs on hangs up, and that channel is one of the call's legs, so a call may still
-be recording while one of its legs is up.
-
-A call counts as live only while the stream keeps proving it active. The leg set is a memory of what the stream saw,
-never a fact about Asterisk: an end event lost to a reconnect, an agent restart or a dropped Stasis pairing would
-otherwise keep its call live for good, and a live call is a recording Odoo may never delete. So an entry the stream
-has not proven active for ``LIVE_LEG_WINDOW_SECONDS`` is dead, and a reconnect empties the set, which is then only a
-guess.
+Every ESL event is resolved STRICTLY to one tenant via its FreeSWITCH domain / context / tenant header:
+unknown domains and conflicting tenant markers are dropped immediately and never guessed. Live calls
+are tracked per ``(tenant_id, linkedid)`` so retention protection and recording-ready announcements are
+completely isolated across tenants sharing the same cell.
 """
 
 from __future__ import annotations
@@ -20,9 +11,9 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
-from pbx_agent.events import ari_call_event
+from pbx_agent.events import esl_call_event
 from pbx_agent.recordings import announce_recording
 
 if TYPE_CHECKING:
@@ -30,64 +21,101 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pbx_agent.queue import EventQueue
+    from pbx_agent.tenants import TenantConfig, TenantRegistry
 
 log = logging.getLogger(__name__)
 
-# How long a leg stays live without the stream proving its call active. A call costs at most a minute of dialling
-# plus talk time, so no real call reaches this; it only bounds the damage of an end event that never arrived, which
-# would otherwise pin the calls Odoo's retention pass asks for and stop retention for the whole company.
 LIVE_LEG_WINDOW_SECONDS = 12 * 60 * 60
 
 
-class AriIngest:
-    """The live stream's writer into the queue: each transition, the legs it finishes, and each finished call's recording.
+def resolve_event_tenant(event: dict[str, Any], tenants: TenantRegistry) -> TenantConfig | None:
+    """Resolve one ESL event strictly from authoritative server-set markers; fail closed on absence or conflict.
 
-    Only the stream's thread calls ``handle`` and ``stream_connected``; ``live_call`` is read from the routes' threads,
-    so the leg set is locked and the queue keeps its own lock.
+    Never reads untrusted SIP request headers (``variable_sip_req_host`` / ``variable_sip_from_host``), so
+    unauthenticated SIP scanners targeting a tenant hostname in ``public`` cannot inject events into any tenant.
     """
+    matched_ids: set[str] = set()
+
+    for tid_header in ("variable_liwan_tenant_id", "variable_accountcode"):
+        raw_tid = (event.get(tid_header) or "").strip()
+        if raw_tid:
+            t = tenants.by_tenant_id(raw_tid)
+            if t is None:
+                return None
+            matched_ids.add(t.tenant_id)
+
+    raw_ctx = (event.get("Caller-Context") or "").strip()
+    if raw_ctx.lower().startswith("tenant_"):
+        t = tenants.by_context(raw_ctx)
+        if t is None:
+            return None
+        matched_ids.add(t.tenant_id)
+
+    for domain_header in ("variable_domain_name", "variable_dialed_domain"):
+        raw_domain = (event.get(domain_header) or "").strip()
+        if raw_domain:
+            t = tenants.by_domain(raw_domain)
+            if t is None:
+                return None
+            matched_ids.add(t.tenant_id)
+
+    presence = (event.get("Channel-Presence-ID") or "").strip()
+    if "@" in presence:
+        pres_domain = presence.rsplit("@", 1)[1].strip()
+        if pres_domain:
+            t = tenants.by_domain(pres_domain)
+            if t is None:
+                return None
+            matched_ids.add(t.tenant_id)
+
+    if len(matched_ids) != 1:
+        return None
+    return tenants.by_tenant_id(next(iter(matched_ids)))
+
+
+class EslIngest:
+    """The live ESL stream's writer into the multi-tenant queue."""
 
     def __init__(
         self,
         queue: EventQueue,
         *,
-        database: str,
-        inbound_context: str,
+        tenants: TenantRegistry,
         recordings_dir: Path,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._queue = queue
-        self._database = database
-        self._inbound_context = inbound_context
+        self._tenants = tenants
         self._recordings_dir = recordings_dir
         self._live = _LiveLegs(clock=clock)
 
-    def handle(self, event: dict, *, now: float) -> None:
-        """Store the call event of an ARI event, mark the leg it ended, and announce the call's recording when that
-        was the last leg the stream knows of; an event that is not a transition stores nothing."""
+    def handle(self, event: dict[str, Any], *, now: float) -> None:
+        """Route one ESL event strictly by tenant domain, track live legs, and announce recordings on hangup."""
+        tenant = resolve_event_tenant(event, self._tenants)
+        if tenant is None:
+            return
         linkedid = _event_linkedid(event)
         if linkedid is not None:
-            self._live.observed(linkedid, now=now)
-        payload = ari_call_event(event, database=self._database, inbound_context=self._inbound_context, now=now)
+            self._live.observed(tenant.tenant_id, linkedid, now=now)
+        payload = esl_call_event(event, database=tenant.database, now=now)
         if payload is None:
             return
         moment = int(now)
-        self._queue.enqueue(payload, now=moment)
+        self._queue.enqueue(tenant.tenant_id, payload, now=moment)
         call = payload["call"]
         if call["state"] == "ringing":
-            self._live.started(call["linkedid"], now=now)
+            self._live.started(tenant.tenant_id, call["linkedid"], now=now)
         elif call["state"] == "ended":
-            self._queue.mark_leg(call["uniqueid"], now=moment)
-            if self._live.ended(call["linkedid"]):
-                announce_recording(self._queue, self._recordings_dir, payload, now=now)
+            self._queue.mark_leg(tenant.tenant_id, call["uniqueid"], now=moment)
+            if self._live.ended(tenant.tenant_id, call["linkedid"]):
+                announce_recording(self._queue, self._recordings_dir, tenant.tenant_id, payload, now=now)
 
-    def live_call(self, linkedid: str) -> bool:
-        """Whether the stream proved a leg of this call up within the window; a recording is not deleted under a
-        live call. An entry past the window is dropped here, so a lost end event cannot hold the recording forever."""
-        return self._live.live(linkedid)
+    def live_call(self, tenant_id: str, linkedid: str) -> bool:
+        """Whether the stream proved a leg of ``(tenant_id, linkedid)`` active within the 12-hour window."""
+        return self._live.live(tenant_id, linkedid)
 
     def stream_connected(self) -> None:
-        """Forget every leg when the ARI stream (re)connects: what the set held was the previous connection's view,
-        with every end event the outage swallowed missing from it."""
+        """Forget every leg when the ESL stream (re)connects."""
         self._live.clear()
 
 
@@ -97,52 +125,48 @@ class _Leg(NamedTuple):
 
 
 class _LiveLegs:
-    """How many legs each call still has on the stream, and when the stream last proved the call active.
-
-    The count is empty when the agent starts, so the end of a leg the agent never saw start counts as the end of
-    its call: a call that spans a restart is announced on its first ending leg, rather than never.
-    """
+    """Per-``(tenant_id, linkedid)`` count of active legs observed on the ESL stream."""
 
     def __init__(self, *, clock: Callable[[], float]) -> None:
         self._clock = clock
         self._lock = threading.Lock()
-        self._live: dict[str, _Leg] = {}
+        self._live: dict[tuple[str, str], _Leg] = {}
 
-    def started(self, linkedid: str, *, now: float) -> None:
+    def started(self, tenant_id: str, linkedid: str, *, now: float) -> None:
+        key = (tenant_id, linkedid)
         with self._lock:
-            leg = self._live.get(linkedid)
+            leg = self._live.get(key)
             count = 1 if leg is None else leg.count + 1
-            self._live[linkedid] = _Leg(count=count, last_seen=now)
+            self._live[key] = _Leg(count=count, last_seen=now)
 
-    def observed(self, linkedid: str, *, now: float) -> None:
-        """Refresh a call the stream already knows: an event proves an entry active, never creates one."""
+    def observed(self, tenant_id: str, linkedid: str, *, now: float) -> None:
+        key = (tenant_id, linkedid)
         with self._lock:
-            leg = self._live.get(linkedid)
+            leg = self._live.get(key)
             if leg is not None:
-                self._live[linkedid] = _Leg(count=leg.count, last_seen=now)
+                self._live[key] = _Leg(count=leg.count, last_seen=now)
 
-    def ended(self, linkedid: str) -> bool:
-        """Count one ended leg; ``True`` when the call has none left."""
+    def ended(self, tenant_id: str, linkedid: str) -> bool:
+        key = (tenant_id, linkedid)
         with self._lock:
-            leg = self._live.get(linkedid)
+            leg = self._live.get(key)
             if leg is not None and leg.count > 1:
-                self._live[linkedid] = _Leg(count=leg.count - 1, last_seen=leg.last_seen)
+                self._live[key] = _Leg(count=leg.count - 1, last_seen=leg.last_seen)
                 return False
-            self._live.pop(linkedid, None)
+            self._live.pop(key, None)
             return True
 
-    def live(self, linkedid: str) -> bool:
-        """Whether the stream proved a leg of this call up within the window; an expired entry is dropped."""
+    def live(self, tenant_id: str, linkedid: str) -> bool:
+        key = (tenant_id, linkedid)
         with self._lock:
-            leg = self._live.get(linkedid)
+            leg = self._live.get(key)
             if leg is None:
                 return False
             idle = self._clock() - leg.last_seen
             if idle < LIVE_LEG_WINDOW_SECONDS:
                 return True
-            del self._live[linkedid]
-        # Outside the lock, so the removal that logs is the one that happened and the lock never waits on a handler.
-        log.info("live leg expired: call %s last observed %d seconds ago", linkedid, int(idle))
+            del self._live[key]
+        log.info("live leg expired: tenant %s call %s last observed %d seconds ago", tenant_id, linkedid, int(idle))
         return False
 
     def clear(self) -> None:
@@ -150,10 +174,6 @@ class _LiveLegs:
             self._live.clear()
 
 
-def _event_linkedid(event: dict) -> str | None:
-    """The call an ARI event names, by the same rule the event envelope keys it: its linkedid, else its own id."""
-    channel = event.get("channel")
-    if not isinstance(channel, dict):
-        return None
-    linkedid = channel.get("linkedid") or channel.get("id")
-    return linkedid if isinstance(linkedid, str) and linkedid else None
+def _event_linkedid(event: dict[str, Any]) -> str | None:
+    linkedid = event.get("Channel-Call-UUID") or event.get("Other-Leg-Unique-ID") or event.get("Unique-ID")
+    return linkedid.strip() if isinstance(linkedid, str) and linkedid.strip() else None

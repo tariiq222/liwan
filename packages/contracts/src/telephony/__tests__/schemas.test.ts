@@ -85,7 +85,7 @@ const EVENT = {
   event_id: '6f1c9d3a-4b7e-4c1a-9f2d-8e5b7a0c3d14',
   database: 'liwan_acme',
   occurred_at: '2026-11-25T09:00:05.123000Z',
-  source: 'ari',
+  source: 'esl',
   reconciled: false,
   call: {
     linkedid: '1764049999.7',
@@ -247,14 +247,16 @@ describe('the extension and line shapes', () => {
 describe('TelephonyEventSchema', () => {
   it('accepts the envelope pbx-agent posts, with raw numbers and microseconds', () => {
     expect(TelephonyEventSchema.parse(EVENT)).toEqual(EVENT)
-    expect(TelephonyEventSchema.parse({ ...EVENT, source: 'cel', reconciled: true }).source).toBe('cel')
+    expect(TelephonyEventSchema.parse({ ...EVENT, source: 'cdr', reconciled: true }).source).toBe('cdr')
     expect(TelephonyEventSchema.parse({ ...EVENT, call: { ...EVENT.call, channel: null, caller_number: null } }).call.channel).toBeNull()
   })
 
-  it('rejects a missing event_id and an unknown source', () => {
+  it('rejects a missing event_id and an unknown or legacy source', () => {
     const { event_id: _id, ...noId } = EVENT
     expect(() => TelephonyEventSchema.parse(noId)).toThrow()
-    expect(() => TelephonyEventSchema.parse({ ...EVENT, source: 'ami' })).toThrow()
+    for (const source of ['ari', 'cel', 'ami']) {
+      expect(() => TelephonyEventSchema.parse({ ...EVENT, source })).toThrow()
+    }
     expect(() => TelephonyEventSchema.parse({ ...EVENT, event_id: '' })).toThrow()
   })
 

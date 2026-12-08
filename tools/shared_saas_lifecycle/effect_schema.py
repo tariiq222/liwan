@@ -16,6 +16,7 @@ keep their own, narrower checks; this layer cannot be bypassed because the gate 
 """
 from __future__ import annotations
 
+import ipaddress
 import re
 
 MAX_SAFE_INTEGER = 2 ** 53 - 1
@@ -265,21 +266,35 @@ TENANT_STORAGE_EFFECT = shape(
     {'schemaVersion': literal(1), 'operation': literal('ensure', 'verify', 'rotate', 'drop'), 'tenantId': TENANT_ID,
      'database': RESOURCE, 'requestId': UUID})
 
-# The company's telephony allocation: the host, the SIP port and the RTP block the control plane decided. `ensure` records
-# it; every other operation reads the record already in the effect's state directory.
-TELEPHONY_ALLOCATION = shape({'host': HOST, 'sipPort': integer(1, 65535), 'rtpStart': integer(1024, 65535),
-                              'rtpEnd': integer(1024, 65535)})
+# The company's telephony cell assignment: target cell id/host, isolated SIP domain, and an optional dedicated IPv4
+# staticIp (for IP-auth SIP trunks or Option C mode-b exceptions; never loopback or unspecified). `ensure` records it;
+# every other operation reads the record already in the effect's state directory.
+CELL_ID = pattern(r'[a-z][a-z0-9-]{0,31}', 32)
+
+
+def _ipv4_static(value):
+    if not isinstance(value, str) or len(value) > 15 or not _path_safe(value):
+        raise SchemaError
+    try:
+        address = ipaddress.IPv4Address(value)
+    except ValueError:
+        raise SchemaError from None
+    if str(address) != value or address.is_loopback or address.is_unspecified:
+        raise SchemaError
+    return value
+
+
+TELEPHONY_ALLOCATION = shape({'cellId': CELL_ID, 'cellHost': HOST, 'domain': HOST}, {'staticIp': nullable(_ipv4_static)})
 _TELEPHONY = shape({'schemaVersion': literal(1), 'operation': literal('ensure', 'verify', 'suspend', 'resume', 'drop'),
                     'tenantId': TENANT_ID, 'requestId': UUID}, {'allocation': TELEPHONY_ALLOCATION})
 
 
 def tenant_telephony_effect(request):
     _TELEPHONY(request)
-    allocation = request.get('allocation')
     if request['operation'] == 'ensure':
-        if allocation is None or allocation['rtpStart'] > allocation['rtpEnd']:
+        if 'allocation' not in request:
             raise SchemaError
-    elif allocation is not None:
+    elif 'allocation' in request:
         raise SchemaError
     return request
 

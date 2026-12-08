@@ -119478,8 +119478,8 @@
           },
           "source": {
             "enum": [
-              "ari",
-              "cel"
+              "esl",
+              "cdr"
             ],
             "type": "string"
           }
@@ -119497,8 +119497,8 @@
       "TelephonyEventSourceSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
-          "ari",
-          "cel"
+          "esl",
+          "cdr"
         ],
         "type": "string"
       },
