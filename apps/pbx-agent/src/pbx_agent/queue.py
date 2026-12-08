@@ -223,6 +223,15 @@ class EventQueue:
             )
             return cursor.rowcount > 0
 
+    def has_pending_upload(self, tenant_id: str, linkedid: str) -> bool:
+        """Return ``True`` when ``(tenant_id, linkedid)`` is queued or in flight for object storage upload."""
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT 1 FROM pending_uploads WHERE tenant_id = ? AND linkedid = ?",
+                (tenant_id, linkedid),
+            ).fetchone()
+        return row is not None
+
     def pending_upload_count(self) -> int:
         with self._lock:
             row = self._connection.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()

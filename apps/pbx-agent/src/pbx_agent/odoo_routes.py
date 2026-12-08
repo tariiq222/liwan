@@ -1,4 +1,4 @@
-"""The 12 private routes Odoo calls on the FreeSWITCH cell agent, authenticated with per-tenant reverse HMAC-SHA256.
+"""The 14 private routes Odoo calls on the FreeSWITCH cell agent, authenticated with per-tenant reverse HMAC-SHA256.
 
 Every request verifies ``X-Liwan-Telephony-Timestamp``, ``X-Liwan-Telephony-Signature`` and
 ``X-Liwan-Telephony-Database`` over ``<timestamp>\\n<METHOD>\\n<path>\\n<raw_body>`` by resolving
@@ -22,7 +22,13 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Valida
 from pbx_agent.cell_db import CellStoreError
 from pbx_agent.esl import EslError
 from pbx_agent.object_storage import ObjectStorageError, RecordingObjectStore, S3RecordingStore
-from pbx_agent.recordings import delete_tenant_recording, recording_available, stop_recordings
+from pbx_agent.recordings import (
+    delete_tenant_recording,
+    recording_available,
+    recording_usage,
+    stop_recordings,
+    sweep_recordings,
+)
 from pbx_agent.signing import (
     CALL_ID,
     DATABASE_HEADER,
@@ -51,6 +57,8 @@ EXTENSION_NUMBER = re.compile(r"[0-9]{2,10}")
 LINK_SECONDS = 60
 LINK_CLOCK_TOLERANCE_SECONDS = 300
 MAX_RECORDING_DELETIONS = 500
+# Odoo's shortest retention is one day: a sweep cutoff younger than that, clock drift aside, is refused.
+MIN_SWEEP_AGE_SECONDS = 86400 - 300
 
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
 
@@ -105,6 +113,13 @@ class RecordingDeleteRequest(BaseModel):
 
     database: str = Field(min_length=1, max_length=64)
     linkedids: list[str] = Field(min_length=1, max_length=MAX_RECORDING_DELETIONS)
+
+
+class RecordingSweepRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    database: str = Field(min_length=1, max_length=64)
+    older_than: StrictInt
 
 
 class LineRouteItem(BaseModel):
@@ -242,18 +257,33 @@ def _delete_recordings(
     live_call: Callable[[str, str], bool],
     object_store: RecordingObjectStore,
     queue: EventQueue | None,
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], list[str]]:
+    """Delete the recordings of the calls Odoo no longer keeps and report what happened to each.
+
+    A call the stream still has a leg of is left alone and reported in none of the lists: its recording is still being
+    written, and Odoo must keep it available. A call without a recording is ``missing``, which a repeat of the same
+    request reports again instead of failing. A local file the system refuses to delete is ``failed`` and the rest of
+    the request goes on; an object-storage failure propagates so the route answers 502 fail-closed.
+    """
     deleted: list[str] = []
     missing: list[str] = []
+    failed: list[str] = []
     for linkedid in linkedids:
         if live_call(tenant.tenant_id, linkedid):
             log.info("recording kept: tenant %s call %s is live", tenant.tenant_id, linkedid)
-        elif delete_tenant_recording(root, tenant, linkedid, object_store=object_store, queue=queue):
+            continue
+        try:
+            removed = delete_tenant_recording(root, tenant, linkedid, object_store=object_store, queue=queue)
+        except OSError:
+            log.warning("recording not deleted: tenant %s call %s cannot be removed", tenant.tenant_id, linkedid)
+            failed.append(linkedid)
+            continue
+        if removed:
             log.info("recording deleted: tenant %s call %s", tenant.tenant_id, linkedid)
             deleted.append(linkedid)
         else:
             missing.append(linkedid)
-    return deleted, missing
+    return deleted, missing, failed
 
 
 def register_odoo_routes(
@@ -268,7 +298,7 @@ def register_odoo_routes(
     queue: EventQueue | None = None,
     clock: Callable[[], float] = time.time,
 ) -> None:
-    """Mount all 12 private Odoo -> pbx-agent routes on ``app``."""
+    """Mount all 14 private Odoo -> pbx-agent routes on ``app``."""
     rec_store = object_store if object_store is not None else S3RecordingStore(clock=clock)
 
     @app.post("/registration", response_model=RegistrationAnswer)
@@ -396,7 +426,7 @@ def register_odoo_routes(
         body = _parse_body(raw_body, RecordingDeleteRequest, tenant)
         linkedids = _require_call_ids(body.linkedids)
         try:
-            deleted, missing = await run_in_threadpool(
+            deleted, missing, failed = await run_in_threadpool(
                 _delete_recordings,
                 settings.recordings_dir,
                 tenant,
@@ -407,7 +437,36 @@ def register_odoo_routes(
             )
         except ObjectStorageError as error:
             raise HTTPException(status_code=502) from error
-        return {"deleted": deleted, "missing": missing}
+        return {"deleted": deleted, "missing": missing, "failed": failed}
+
+    @app.post("/recordings/sweep")
+    async def sweep(request: Request) -> dict:
+        now = clock()
+        raw_body, tenant = await _verify_reverse(request, settings, now=now)
+        body = _parse_body(raw_body, RecordingSweepRequest, tenant)
+        if body.older_than > int(now) - MIN_SWEEP_AGE_SECONDS:
+            raise HTTPException(status_code=422)
+        deleted, failed = await run_in_threadpool(
+            sweep_recordings,
+            settings.recordings_dir,
+            tenant,
+            older_than=body.older_than,
+            live_call=live_call,
+            limit=MAX_RECORDING_DELETIONS,
+            object_store=rec_store,
+            queue=queue,
+        )
+        for linkedid in deleted:
+            log.info("recording swept: tenant %s call %s", tenant.tenant_id, linkedid)
+        for linkedid in failed:
+            log.warning("recording not swept: tenant %s call %s cannot be deleted", tenant.tenant_id, linkedid)
+        return {"deleted": deleted, "failed": failed}
+
+    @app.get("/recordings/usage")
+    async def usage(request: Request) -> dict:
+        _raw, tenant = await _verify_reverse(request, settings, now=clock())
+        total, files = await run_in_threadpool(recording_usage, settings.recordings_dir, tenant.tenant_id)
+        return {"bytes": total, "files": files}
 
     @app.get("/lines/info")
     async def lines_info(request: Request) -> dict:

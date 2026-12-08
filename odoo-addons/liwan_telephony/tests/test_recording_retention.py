@@ -2,7 +2,7 @@
 """The daily retention run (design 4.4): which recordings the agent is asked to delete, what the answer expires, and
 what stays available for the next run."""
 import json
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 from odoo import fields
 from odoo.tests import tagged
@@ -11,7 +11,9 @@ from .common import AGENT_KEY, AGENT_URL, LiwanTelephonyCase, set_feature
 from odoo.addons.liwan_telephony.models.feature_registry import EVENTS_FEATURE
 from odoo.addons.liwan_telephony.models.telephony_cron import (
     DELETE_RECORDINGS_PATH,
+    LOST_END_GRACE,
     RETENTION_BATCH,
+    SWEEP_RECORDINGS_PATH,
 )
 
 RETENTION_DAYS = 30
@@ -30,7 +32,19 @@ class TestRecordingRetention(LiwanTelephonyCase):
         })
         self.set_agent(AGENT_URL, AGENT_KEY)
         self.sent = []
-        self.patch_agent(self.answer_deleted)
+        self.sweeps = []
+        self.orphans = []
+        self.patch_batch(self.answer_deleted)
+
+    def patch_batch(self, handler):
+        """``handler`` answers the batched deletion; the sweep answers ``self.orphans``."""
+        def answer(method, url, payload, headers):
+            if url.endswith(SWEEP_RECORDINGS_PATH):
+                self.sweeps.append(json.loads(payload))
+                return {'deleted': self.orphans}
+            return handler(method, url, payload, headers)
+
+        self.patch_agent(answer)
 
     def answer_deleted(self, method, url, payload, headers):
         """The agent deletes every recording the run asks about."""
@@ -108,10 +122,31 @@ class TestRecordingRetention(LiwanTelephonyCase):
         self.assertEqual(self.sent, [])
 
     def test_an_in_progress_call_is_never_asked_about(self):
-        answered = self.recorded_call('1764200002.1', state='answered', days_ago=RETENTION_DAYS + 10)
+        # Inside retention (30d): never asked about.
+        answered = self.recorded_call('1764200002.1', state='answered', days_ago=10, ended=False)
         self.assertEqual(self.expire(), 0)
         self.assertEqual((answered.state, answered.recording_state), ('answered', 'available'))
         self.assertEqual(self.sent, [])
+        # Even with 1-day retention, a call still within LOST_END_GRACE (24h) is never asked about.
+        self.env['liwan.telephony.settings']._liwan_current().write({'recording_retention_days': 1})
+        recent_live = self.recorded_call(
+            '1764200002.2',
+            state='answered',
+            ended=False,
+            started_at=fields.Datetime.now() - LOST_END_GRACE + timedelta(hours=2),
+        )
+        self.assertEqual(self.expire(), 1)
+        self.assertEqual(answered.recording_state, 'expired')
+        self.assertEqual((recent_live.state, recent_live.recording_state), ('answered', 'available'))
+        self.assertEqual(self.sent, [('POST', f'{AGENT_URL}{DELETE_RECORDINGS_PATH}', ['1764200002.1'])])
+
+    def test_a_stuck_non_terminal_call_past_retention_and_grace_is_expired_via_delete(self):
+        """A non-anonymised recorded call whose hang-up was lost still expires via /recordings/delete once past both
+        retention and LOST_END_GRACE, so OCI-stored recordings never leak after their local staging file is unlinked."""
+        stuck = self.recorded_call('1764200002.9', state='answered', days_ago=RETENTION_DAYS + 10, ended=False)
+        self.assertEqual(self.expire(), 1)
+        self.assertEqual(stuck.recording_state, 'expired')
+        self.assertEqual(self.sent, [('POST', f'{AGENT_URL}{DELETE_RECORDINGS_PATH}', ['1764200002.9'])])
 
     def test_a_recording_the_agent_reports_missing_is_expired(self):
         call = self.recorded_call('1764200003.1')
@@ -121,13 +156,13 @@ class TestRecordingRetention(LiwanTelephonyCase):
             self.sent.append((method, url, asked))
             return {'deleted': [], 'missing': asked}
 
-        self.patch_agent(answer_missing)
+        self.patch_batch(answer_missing)
         self.assertEqual(self.expire(), 1)
         self.assertEqual(call.recording_state, 'expired')
 
     def test_a_recording_the_agent_still_holds_stays_available(self):
         call = self.recorded_call('1764200004.1')
-        self.patch_agent(lambda method, url, payload, headers: {'deleted': [], 'missing': []})
+        self.patch_batch(lambda method, url, payload, headers: {'deleted': [], 'missing': []})
         with self.assertLogs(CRON_LOGGER, level='WARNING'):
             self.assertEqual(self.expire(), 0)
         self.assertEqual(call.recording_state, 'available')
@@ -166,6 +201,36 @@ class TestRecordingRetention(LiwanTelephonyCase):
         self.assertEqual(len(logs.output), 1, logs.output)
         self.assertEqual(call.recording_state, 'available')
         self.assertEqual(self.sent, [])
+
+    def test_every_run_sweeps_the_files_older_than_the_retention_window(self):
+        """A file no due row names is still deleted, and a row that did name a swept file is expired with it."""
+        stuck = self.recorded_call('1764200010.1', state='answered', days_ago=0, ended=False)
+        self.orphans = ['1764200010.1', '1764200010.9']
+        before = fields.Datetime.now() - timedelta(days=RETENTION_DAYS)
+        self.assertEqual(self.expire(), 1)
+        self.assertEqual(stuck.recording_state, 'expired')
+        self.assertEqual(self.sent, [])
+        self.assertEqual(len(self.sweeps), 1)
+        self.assertEqual(self.sweeps[0]['database'], self.env.cr.dbname)
+        expected = int(before.replace(tzinfo=timezone.utc).timestamp())
+        self.assertAlmostEqual(self.sweeps[0]['older_than'], expected, delta=60)
+
+    def test_a_file_the_sweep_could_not_delete_is_reported(self):
+        self.patch_agent(lambda method, url, payload, headers: {'deleted': [], 'failed': ['1764200011.1']})
+        with self.assertLogs(CRON_LOGGER, level='WARNING') as logs:
+            self.assertEqual(self.expire(), 0)
+        self.assertIn('1764200011.1', logs.output[0])
+
+    def test_a_file_the_batch_could_not_delete_stays_available_and_the_rest_expire(self):
+        stuck = self.recorded_call('1764200012.1', days_ago=RETENTION_DAYS + 20)
+        expired = self.recorded_call('1764200012.2')
+        self.patch_batch(lambda method, url, payload, headers: {
+            'deleted': [expired.linkedid], 'missing': [], 'failed': [stuck.linkedid],
+        })
+        with self.assertLogs(CRON_LOGGER, level='WARNING') as logs:
+            self.assertEqual(self.expire(), 1)
+        self.assertEqual((stuck.recording_state, expired.recording_state), ('available', 'expired'))
+        self.assertIn(stuck.linkedid, logs.output[0])
 
     def test_no_agent_leaves_every_recording_available(self):
         self.env['ir.config_parameter'].sudo().set_param('liwan.telephony.agent_url', '')

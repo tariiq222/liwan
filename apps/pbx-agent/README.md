@@ -16,21 +16,29 @@ It holds no Odoo code, imports nothing from Odoo, never opens an Odoo database, 
 
 | Route | Method | Surface | Purpose |
 |---|---|---|---|
-| `/health` | GET | private | ESL reachability and stream state, `cell-db` reachability, tenant count, recordings free space, queue depth, delivery freshness and worker liveness |
-| `/pbx/recordings/<token>` | GET | public (edge) | Resolves tenant by `Host`, verifies `(tenant, call, host, exp)` token against that tenant's `reverse_key`, streams `audio/wav` from `<recordings_dir>/<tenant_id>/<linkedid>.wav` |
-| `/fs/xml-curl` | POST | cell-internal | Authenticated (`X-Liwan-FS-Secret` or HTTP Basic) FreeSWITCH `mod_xml_curl` endpoint for `directory`, `dialplan` and `configuration` (`sofia.conf`) |
-| `/registration` | POST | private (Odoo) | Mints a short-lived WebRTC SIP password with overlap rotation and TURN REST credentials for the authenticated tenant |
+| `/health` | GET | private | ESL reachability and stream state, `cell-db` reachability, tenant count, recordings free space, queue depth, pending OCI uploads, delivery freshness and worker liveness |
+| `/pbx/recordings/<token>` | GET | public (edge) | Resolves tenant by `Host`, verifies `(tenant, call, host, exp)` token against that tenant's `reverse_key`, streams `audio/wav` from that tenant's OCI bucket (when configured) or `<recordings_dir>/<tenant_id>/<linkedid>.wav` |
+| `/fs/xml-curl` | POST | cell-internal | Authenticated (`X-Liwan-FS-Secret` or HTTP Basic) FreeSWITCH `mod_xml_curl` endpoint for `directory`, `dialplan` and `configuration` (`sofia.conf`, `acl.conf`) |
+| `/registration` | POST | private (Odoo) | Mints a short-lived WebRTC SIP password with overlap rotation and TURN REST credentials for the authenticated tenant; records the session in SQLite before writing `cell-db` so the reaper tracks every password |
 | `/registration/{extension}` | DELETE | private (Odoo) | Revokes all active sessions for `(tenant, extension)` |
 | `/extensions/{extension}` | PUT | private (Odoo) | Activates or disables an extension in `cell-db` for the authenticated tenant |
 | `/extensions/{extension}` | DELETE | private (Odoo) | Disables an extension and revokes its sessions for the authenticated tenant |
 | `/recordings/link` | POST | private (Odoo) | Mints a short-lived signed recording URL binding `(tenant, call, host, exp)` |
 | `/recording/config` | PUT | private (Odoo) | Writes the tenant's recording policy (`always`/`off` + `announce`) atomically to `cell-db` |
-| `/recordings/stop` | POST | private (Odoo) | Stops recording on live FreeSWITCH channels of THAT tenant's domain only and removes partial files |
-| `/recordings/delete` | POST | private (Odoo) | Deletes recordings under THAT tenant's directory, skipping live calls observed in the last 12 hours |
+| `/recordings/stop` | POST | private (Odoo) | Stops recording on live FreeSWITCH channels of THAT tenant's domain only, cancels pending uploads, and removes partial files |
+| `/recordings/delete` | POST | private (Odoo) | Deletes recordings of up to 500 calls by `linkedid` for THAT tenant (OCI bucket + pending upload + local file), skipping live calls observed within the last 12 hours, and answers `{"deleted": [...], "missing": [...], "failed": [...]}`; one id purges one call; OCI delete errors fail closed with `502` |
+| `/recordings/sweep` | POST | private (Odoo) | Deletes up to 500 local recordings in THAT tenant's directory last written before `older_than` (refuses cutoffs younger than one day with `422`), skipping live calls and recordings still queued/in-flight for OCI upload, and answers `{"deleted": [...], "failed": [...]}` |
+| `/recordings/usage` | GET | private (Odoo) | Answers `{"bytes": n, "files": n}` for THAT tenant's local recordings directory (regular `<call_id>.wav` files only; unreadable directory errors instead of answering zero) |
 | `/lines/info` | GET | private (Odoo) | Returns the tenant's `sip_host`, `sip_port`, and `static_address` |
 | `/lines/{line_id}` | PUT | private (Odoo) | Upserts the tenant's line, inbound DID routes, and default outbound flag in `cell-db` and rescans external gateways |
 | `/lines/{line_id}` | DELETE | private (Odoo) | Removes the tenant's line and routes from `cell-db` and kills its Sofia gateway |
 | `/lines/{line_id}/test` | POST | private (Odoo) | Checks FreeSWITCH ESL reachability and live Sofia gateway / mode-b registration state |
+
+## Session and storage lifecycle notes
+
+- **Write-before-`cell-db` sessions & connection reuse:** `POST /registration` persists the session row in SQLite before writing `fs_extension_sessions` in `cell-db`, so no password can exist in `cell-db` without an expiry the reaper knows; if the `cell-db` write reports a failure the row is marked due immediately so the reaper cleans up any commit that landed. `PostgresCellStore` reuses up to four idle `cell-db` connections and replaces a dropped idle connection automatically.
+- **Per-file delete failures vs. OCI fail-closed:** `POST /recordings/delete` catches per-file local `OSError` failures into `failed` so one stuck file never blocks the rest of a retention batch, while an OCI Object Storage error propagates as `502` without cancelling the pending upload or deleting the local copy.
+- **Orphan sweep protection:** `POST /recordings/sweep` scans only `<recordings_dir>/<tenant_id>/`, skips calls still observed live by ESL AND any file still tracked in `pending_uploads` by `RecordingUploader`, deletes the tenant's OCI bucket object (when configured) before unlinking the local file, and reports per-file OCI or local delete failures in `failed` without removing the local copy or stopping the batch.
 
 ## Configuration
 

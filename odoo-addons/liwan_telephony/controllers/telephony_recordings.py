@@ -18,7 +18,10 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
-from odoo.addons.liwan_telephony.models.agent_client import AGENT_BAD_ANSWER
+from odoo.addons.liwan_telephony.models.agent_client import (
+    AGENT_BAD_ANSWER,
+    LINK_TIMEOUT_SECONDS,
+)
 from odoo.addons.liwan_telephony.models.feature_registry import (
     EVENTS_FEATURE,
     RECORDING_FEATURE,
@@ -54,10 +57,12 @@ class TelephonyRecordingController(http.Controller):
     def recording_link(self, call_id, **_):
         """A one-minute signed link to the recording of a call whose recording is ready.
 
-        A call outside the caller's visibility, and one whose recording is not ready, answer the same not-found.
+        A call outside the caller's visibility, one whose recording is not ready and an anonymised one answer the same
+        not-found. The agent is asked inside this request's transaction, which holds no row lock yet, so it gets a
+        short timeout.
         """
         call = get_visible_record('liwan.telephony.call', call_id)
-        if call.recording_state != 'available':
+        if call.recording_state != 'available' or call.anonymised_at:
             raise ApiError(404, 'not_found', NO_RECORDING)
         answer = request.env['liwan.telephony.agent']._liwan_request(
             'POST',
@@ -68,6 +73,7 @@ class TelephonyRecordingController(http.Controller):
                 'expires_at': int(time.time()) + RECORDING_LINK_SECONDS,
             },
             not_found_message=NO_RECORDING,
+            timeout=LINK_TIMEOUT_SECONDS,
         )
         url = answer.get('url')
         expires_in = answer.get('expiresInSeconds')
@@ -78,8 +84,5 @@ class TelephonyRecordingController(http.Controller):
         if not valid:
             raise ApiError(502, 'bad_gateway', AGENT_BAD_ANSWER)
         # The listen is recorded before the link is handed out, so the audit never misses a play it permitted.
-        request.env['liwan.telephony.recording.access'].create({
-            'call_id': call.id,
-            'user_id': request.env.user.id,
-        })
+        request.env['liwan.telephony.recording.access']._liwan_record_listen(call)
         return {'url': url, 'expiresInSeconds': expires_in}

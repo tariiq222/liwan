@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 CONNECT_TIMEOUT_SECONDS = 5
+MAX_IDLE_CONNECTIONS = 4
 GATEWAY_NAME_RE = re.compile(r"^t_([a-z][a-z0-9_-]{0,62})_line_([1-9][0-9]*)$")
 
 UPSERT_TENANT_SQL = (
@@ -316,6 +317,8 @@ class CellStore(Protocol):
 
     def reachable(self) -> bool: ...
 
+    def close(self) -> None: ...
+
 
 @dataclass
 class _TenantSnapshot:
@@ -344,6 +347,9 @@ class PostgresCellStore:
         self._clock = clock
         self._cache_lock = threading.Lock()
         self._cache: dict[str, _TenantSnapshot] = {}
+        self._idle_lock = threading.Lock()
+        self._idle: list[Any] = []
+        self._closed = False
 
     def __repr__(self) -> str:
         """Never expose the DSN or embedded password."""
@@ -371,14 +377,43 @@ class PostgresCellStore:
                 connect_fn = psycopg.connect
 
         try:
-            with connect_fn(self._dsn, connect_timeout=self._timeout) as conn:
-                if write:
-                    with conn.transaction():
-                        return action(conn)
-                return action(conn)
+            with self._idle_lock:
+                reused = self._idle.pop() if self._idle else None
+            if reused is not None:
+                try:
+                    return self._exec_on(reused, action, write=write)
+                except error_types as exc:
+                    # The server may have dropped the connection while idle. Every query and write here is
+                    # idempotent (SELECT, upsert, update or delete), so one retry on a fresh connection is safe.
+                    log.info("cell database connection replaced: %s", type(exc).__name__)
+            return self._exec_on(connect_fn(self._dsn, connect_timeout=self._timeout), action, write=write)
         except error_types as exc:
             log.warning("cell database %s failed: %s", "write" if write else "read", type(exc).__name__)
             raise CellStoreError("cell database operation failed") from None
+
+    def _exec_on(self, conn: Any, action: Callable[[Any], Any], *, write: bool) -> Any:
+        """Run ``action`` in one transaction on ``conn``, returning it to the idle pool only when it succeeds."""
+        ok = False
+        try:
+            with conn.transaction():
+                result = action(conn)
+            ok = True
+            return result
+        finally:
+            with self._idle_lock:
+                keep = not self._closed and ok and len(self._idle) < MAX_IDLE_CONNECTIONS
+                if keep:
+                    self._idle.append(conn)
+            if not keep:
+                _close_conn(conn)
+
+    def close(self) -> None:
+        """Mark the store closed and close all idle pooled ``cell-db`` connections."""
+        with self._idle_lock:
+            self._closed = True
+            idle, self._idle = self._idle, []
+        for conn in idle:
+            _close_conn(conn)
 
     def reachable(self) -> bool:
         try:
@@ -816,6 +851,19 @@ class PostgresCellStore:
         with self._cache_lock:
             self._tenant_cache(tenant_id).recording_config = cfg
         return cfg
+
+
+def _close_conn(conn: Any) -> None:
+    try:
+        closer = getattr(conn, "close", None)
+        if callable(closer):
+            closer()
+        else:
+            exiter = getattr(conn, "__exit__", None)
+            if callable(exiter):
+                exiter(None, None, None)
+    except Exception as exc:  # noqa: BLE001 — one close error must never prevent closing remaining connections
+        log.warning("cell database connection close failed: %s", type(exc).__name__)
 
 
 def _session_from_row(row: Any) -> ExtensionSessionRow:

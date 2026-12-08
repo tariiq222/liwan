@@ -276,6 +276,9 @@ class FakeCellStore:
             for did, ext in routes:
                 self.inbound_routes[(tenant_id, did)] = (line_id, ext)
 
+    def close(self) -> None:
+        self.calls.append(("close", {}))
+
     def delete_line(self, tenant_id: str, *, line_id: int) -> None:
         self.calls.append(("delete_line", {"tenant_id": tenant_id, "line_id": line_id}))
         self._check_failure("delete_line")

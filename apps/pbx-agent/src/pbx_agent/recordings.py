@@ -12,6 +12,7 @@ credentials, unlinked locally ONLY after upload succeeds, and announced ``ready`
 from __future__ import annotations
 
 import logging
+import os
 import time
 from typing import TYPE_CHECKING
 
@@ -20,7 +21,7 @@ from pbx_agent.object_storage import ObjectStorageError
 from pbx_agent.signing import CALL_ID, TENANT_ID
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from pbx_agent.esl import EslClient
@@ -39,8 +40,9 @@ def _tenant_dir(root: Path, tenant_id: str) -> Path | None:
     if not isinstance(tenant_id, str) or not TENANT_ID.fullmatch(tenant_id):
         return None
     root_dir = root.resolve()
-    tenant_dir = (root_dir / tenant_id).resolve()
-    if tenant_dir.parent != root_dir:
+    expected = root_dir / tenant_id
+    tenant_dir = expected.resolve()
+    if tenant_dir != expected:
         return None
     return tenant_dir
 
@@ -229,7 +231,12 @@ def recording_available(
 
 
 def delete_recording(root: Path, tenant_id: str, call_id: str) -> bool:
-    """Unlink ``(tenant_id, call_id)``'s local recording; ``False`` when absent or outside the tenant directory."""
+    """Unlink ``(tenant_id, call_id)``'s local recording; ``False`` when absent or outside the tenant directory.
+
+    ``recording_path`` owns both the name rule and the containment check, so a traversal, a symlink out of the
+    tenant directory and a directory named like a recording delete nothing. A file that vanishes between the check and
+    the unlink is ``False``; any other OS error propagates, so the caller never reports a kept file as gone.
+    """
     path = recording_path(root, tenant_id, call_id)
     if path is None:
         return False
@@ -238,6 +245,81 @@ def delete_recording(root: Path, tenant_id: str, call_id: str) -> bool:
     except FileNotFoundError:
         return False
     return True
+
+
+def _recording_files(tenant_dir: Path) -> Iterator[tuple[str, os.stat_result]]:
+    """``(call id, stat)`` of every recording: regular ``<call id>.wav`` files in ``tenant_dir`` and nothing else."""
+    with os.scandir(tenant_dir) as entries:
+        for entry in entries:
+            call_id = entry.name.removesuffix(RECORDING_SUFFIX)
+            if call_id == entry.name or not CALL_ID.fullmatch(call_id):
+                continue
+            try:
+                if entry.is_file(follow_symlinks=False):
+                    yield call_id, entry.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+
+
+def recording_usage(root: Path, tenant_id: str) -> tuple[int, int]:
+    """``(bytes, files)`` of ``tenant_id``'s local recordings. An unreadable directory raises: never reported empty."""
+    tenant_dir = _tenant_dir(root, tenant_id)
+    if tenant_dir is None:
+        raise ValueError("invalid tenant_id")
+    sizes = [stat.st_size for _call_id, stat in _recording_files(tenant_dir)]
+    return sum(sizes), len(sizes)
+
+
+def sweep_recordings(
+    root: Path,
+    tenant: TenantConfig,
+    *,
+    older_than: int,
+    live_call: Callable[[str, str], bool],
+    limit: int,
+    object_store: RecordingObjectStore | None = None,
+    queue: EventQueue | None = None,
+) -> tuple[list[str], list[str]]:
+    """Delete ``tenant``'s oldest local recordings last written before ``older_than``, at most ``limit``.
+
+    Scans strictly ``<root>/<tenant.tenant_id>/``, reaching orphan files whose calls Odoo never learned of. Calls the
+    ESL stream still observes AND recordings still queued/in-flight for object storage upload in ``queue`` are left
+    alone. When ``tenant.recording_storage`` is configured, the remote object is deleted BEFORE unlinking the local
+    file; an ``ObjectStorageError`` leaves the local file untouched and reports the call in ``failed`` without
+    stopping the rest of the batch. A local ``OSError`` is likewise reported in ``failed`` and takes none of ``limit``.
+    """
+    tenant_id = tenant.tenant_id
+    tenant_dir = _tenant_dir(root, tenant_id)
+    if tenant_dir is None:
+        raise ValueError("invalid tenant_id")
+    if tenant.recording_storage is not None and object_store is None:
+        raise ValueError("object_store is required when tenant.recording_storage is configured")
+    expired = sorted(
+        (stat.st_mtime, call_id)
+        for call_id, stat in _recording_files(tenant_dir)
+        if stat.st_mtime < older_than
+        and not live_call(tenant_id, call_id)
+        and (queue is None or not queue.has_pending_upload(tenant_id, call_id))
+    )
+    deleted: list[str] = []
+    failed: list[str] = []
+    for _mtime, call_id in expired:
+        if len(deleted) == limit:
+            break
+        if live_call(tenant_id, call_id) or (queue is not None and queue.has_pending_upload(tenant_id, call_id)):
+            continue
+        try:
+            if tenant.recording_storage is not None:
+                assert object_store is not None
+                removed = delete_tenant_recording(root, tenant, call_id, object_store=object_store, queue=None)
+            else:
+                removed = delete_recording(root, tenant_id, call_id)
+        except (ObjectStorageError, OSError):
+            failed.append(call_id)
+            continue
+        if removed:
+            deleted.append(call_id)
+    return deleted, failed[:limit]
 
 
 def delete_tenant_recording(

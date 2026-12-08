@@ -1,9 +1,11 @@
-"""All 12 private Odoo -> pbx-agent routes, GET /pbx/recordings/<token>, GET /health, and POST /fs/xml-curl."""
+"""All 14 private Odoo -> pbx-agent routes, GET /pbx/recordings/<token>, GET /health, and POST /fs/xml-curl."""
 
 from __future__ import annotations
 
 import contextlib
 import json
+import logging
+import os
 import sys
 import tempfile
 import unittest
@@ -265,7 +267,7 @@ class OdooRoutesTest(unittest.TestCase):
             payload={"database": "liwan_acme", "linkedids": ["call-1", "call-live", "call-missing"]},
         )
         self.assertEqual(deleted.status_code, 200)
-        self.assertEqual(deleted.json(), {"deleted": ["call-1"], "missing": ["call-missing"]})
+        self.assertEqual(deleted.json(), {"deleted": ["call-1"], "missing": ["call-missing"], "failed": []})
         self.assertTrue((self.settings.recordings_dir / "acme" / "call-live.wav").exists())
 
         # Stop recordings stops tenant's live channels and answers 502 on ESL failure
@@ -389,6 +391,229 @@ class OdooRoutesTest(unittest.TestCase):
                 ).status_code,
                 502,
             )
+
+
+class RecordingStorageRoutesTest(unittest.TestCase):
+    """Per-tenant recording usage, orphan sweep (preserving live calls & pending OCI uploads), and partial delete failure."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch("pbx_agent.app.EslListener.run_forever", side_effect=lambda stop: stop.wait())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        upload_patcher = mock.patch("pbx_agent.app._upload_loop", side_effect=lambda _u, stop, _l: stop.wait())
+        upload_patcher.start()
+        self.addCleanup(upload_patcher.stop)
+        self.root = Path(self.tmp.name)
+        self.tenant = make_tenant("acme", reverse_key=KEY)
+        self.settings = make_settings(self.root, tenants=[self.tenant])
+        (self.settings.recordings_dir / "acme").mkdir(parents=True, exist_ok=True)
+        self.queue = EventQueue(self.settings.queue_path)
+        self.addCleanup(self.queue.close)
+        self.ingest = EslIngest(
+            self.queue,
+            tenants=self.settings.tenants,
+            recordings_dir=self.settings.recordings_dir,
+            clock=lambda: float(NOW),
+        )
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        app = create_app(
+            self.settings,
+            EslClient(FakeEsl()),
+            cell_store=FakeCellStore(clock=lambda: float(NOW)),
+            ingest=self.ingest,
+            clock=lambda: float(NOW),
+        )
+        self.client = stack.enter_context(TestClient(app))
+
+    def record(self, name: str, *, age: int = 0, size: int = 4) -> Path:
+        file = self.settings.recordings_dir / "acme" / name
+        file.write_bytes(b"x" * size)
+        os.utime(file, (NOW - age, NOW - age))
+        return file
+
+    def sweep(self, older_than: int):
+        return signed_request(
+            self.client,
+            "POST",
+            "/recordings/sweep",
+            payload={"database": "liwan_acme", "older_than": older_than},
+        )
+
+    def test_usage_counts_the_recordings_alone(self) -> None:
+        self.record("1700000000.1.wav", size=10)
+        self.record("1700000000.2.wav", size=5)
+        self.record("notes.txt", size=100)
+        outside = self.root / "outside.wav"
+        outside.write_bytes(b"x" * 100)
+        (self.settings.recordings_dir / "acme" / "1700000000.3.wav").symlink_to(outside)
+
+        answer = signed_request(self.client, "GET", "/recordings/usage")
+        self.assertEqual(answer.status_code, 200)
+        self.assertEqual(answer.json(), {"bytes": 15, "files": 2})
+
+    def test_usage_and_sweep_require_the_signature_and_the_company_database(self) -> None:
+        self.assertEqual(self.client.get("/recordings/usage").status_code, 401)
+        self.assertEqual(signed_request(self.client, "GET", "/recordings/usage", database="liwan_other").status_code, 403)
+        payload = {"database": "liwan_acme", "older_than": NOW - 200000}
+        self.assertEqual(
+            signed_request(self.client, "POST", "/recordings/sweep", payload=payload, key=OTHER).status_code,
+            401,
+        )
+
+    def test_sweep_deletes_old_orphans_and_preserves_live_recent_and_pending_uploads(self) -> None:
+        old = self.record("1700000000.1.wav", age=300000)
+        live = self.record("1700000000.2.wav", age=300000)
+        recent = self.record("1700000000.3.wav", age=1000)
+        pending = self.record("1700000000.4.wav", age=300000)
+        other = self.record("notes.txt", age=300000)
+        self.ingest.handle(
+            {
+                "Event-Name": "CHANNEL_CREATE",
+                "Unique-ID": "u-live",
+                "Channel-Call-UUID": "1700000000.2",
+                "variable_domain_name": "acme.example.test",
+            },
+            now=float(NOW),
+        )
+        self.queue.enqueue_upload(
+            "acme",
+            "1700000000.4",
+            {"database": "liwan_acme", "source": "esl", "reconciled": False, "call": {"linkedid": "1700000000.4", "state": "ended"}},
+            now=NOW - 300000,
+        )
+
+        answer = self.sweep(NOW - 200000)
+        self.assertEqual(answer.status_code, 200)
+        self.assertEqual(answer.json(), {"deleted": ["1700000000.1"], "failed": []})
+        self.assertFalse(old.exists())
+        self.assertTrue(live.exists() and recent.exists() and pending.exists() and other.exists())
+
+    def test_sweep_reports_a_file_it_cannot_delete_and_goes_on(self) -> None:
+        stuck = self.record("1700000000.1.wav", age=400000)
+        old = self.record("1700000000.2.wav", age=300000)
+        unlink = Path.unlink
+
+        def refuse_one(path: Path, *args, **kwargs) -> None:
+            if path.name == stuck.name:
+                raise PermissionError
+            unlink(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "unlink", refuse_one), self.assertLogs("pbx_agent.odoo_routes", level=logging.WARNING):
+            answer = self.sweep(NOW - 200000)
+        self.assertEqual(answer.json(), {"deleted": ["1700000000.2"], "failed": ["1700000000.1"]})
+        self.assertTrue(stuck.exists())
+        self.assertFalse(old.exists())
+
+    def test_delete_reports_a_file_it_cannot_delete_and_goes_on(self) -> None:
+        stuck = self.record("1700000000.1.wav")
+        other = self.record("1700000000.2.wav")
+        unlink = Path.unlink
+
+        def refuse_one(path: Path, *args, **kwargs) -> None:
+            if path.name == stuck.name:
+                raise PermissionError
+            unlink(path, *args, **kwargs)
+
+        payload = {"database": "liwan_acme", "linkedids": ["1700000000.1", "1700000000.2"]}
+        with mock.patch.object(Path, "unlink", refuse_one), self.assertLogs("pbx_agent.odoo_routes", level=logging.WARNING):
+            answer = signed_request(self.client, "POST", "/recordings/delete", payload=payload)
+        self.assertEqual(answer.status_code, 200)
+        self.assertEqual(answer.json(), {"deleted": ["1700000000.2"], "missing": [], "failed": ["1700000000.1"]})
+        self.assertTrue(stuck.exists())
+        self.assertFalse(other.exists())
+
+    def test_sweep_refuses_a_cutoff_younger_than_a_day(self) -> None:
+        recent = self.record("1700000000.1.wav", age=1000)
+        self.assertEqual(self.sweep(NOW).status_code, 422)
+        self.assertTrue(recent.exists())
+
+    def test_delete_with_one_call_id_purges_that_call_alone(self) -> None:
+        purged = self.record("1700000000.1.wav")
+        kept = self.record("1700000000.2.wav")
+        answer = signed_request(
+            self.client,
+            "POST",
+            "/recordings/delete",
+            payload={"database": "liwan_acme", "linkedids": ["1700000000.1"]},
+        )
+        self.assertEqual(answer.json(), {"deleted": ["1700000000.1"], "missing": [], "failed": []})
+        self.assertFalse(purged.exists())
+        self.assertTrue(kept.exists())
+
+    def test_oci_sweep_deletes_remote_object_before_local_file_and_fails_closed_on_oci_error(self) -> None:
+        oci_root = self.root / "oci-sweep"
+        oci_root.mkdir()
+        bucket = make_bucket("acme")
+        tenant = make_tenant("acme", reverse_key=KEY, recording_storage=bucket)
+        oci_settings = make_settings(oci_root, tenants=[tenant])
+        tenant_dir = oci_settings.recordings_dir / "acme"
+        tenant_dir.mkdir(parents=True, exist_ok=True)
+        fake_oci = FakeObjectStore()
+
+        def stage(call_id: str, *, age: int = 300000, put_remote: bool = True) -> Path:
+            file = tenant_dir / f"{call_id}.wav"
+            file.write_bytes(b"RIFF-STAGED")
+            os.utime(file, (NOW - age, NOW - age))
+            if put_remote:
+                fake_oci.objects[(bucket.endpoint.lower(), bucket.bucket.lower(), call_id)] = b"RIFF-REMOTE"
+            return file
+
+        with contextlib.ExitStack() as stack:
+            app = create_app(
+                oci_settings,
+                EslClient(FakeEsl()),
+                cell_store=FakeCellStore(clock=lambda: float(NOW)),
+                object_store=fake_oci,
+                clock=lambda: float(NOW),
+            )
+            client = stack.enter_context(TestClient(app))
+
+            # (a) Healthy OCI sweep deletes BOTH remote OCI object and local staging file.
+            old_both = stage("1700000100.1", age=300000, put_remote=True)
+            res_ok = signed_request(
+                client,
+                "POST",
+                "/recordings/sweep",
+                payload={"database": "liwan_acme", "older_than": NOW - 200000},
+            )
+            self.assertEqual(res_ok.status_code, 200)
+            self.assertEqual(res_ok.json(), {"deleted": ["1700000100.1"], "failed": []})
+            self.assertFalse(old_both.exists())
+            self.assertNotIn((bucket.endpoint.lower(), bucket.bucket.lower(), "1700000100.1"), fake_oci.objects)
+
+            # (b) ObjectStorageError keeps local file untouched, reports failed, and continues the rest of the batch.
+            failing = stage("1700000100.2", age=400000, put_remote=True)
+            healthy = stage("1700000100.3", age=300000, put_remote=True)
+            orig_delete = fake_oci.delete
+
+            def fail_one(bucket_cfg, call_id: str) -> bool:
+                if call_id == "1700000100.2":
+                    from pbx_agent.object_storage import ObjectStorageError  # noqa: PLC0415
+
+                    raise ObjectStorageError("simulated per-object delete error")
+                return orig_delete(bucket_cfg, call_id)
+
+            fake_oci.delete = fail_one  # type: ignore[method-assign]
+            try:
+                with self.assertLogs("pbx_agent.odoo_routes", level=logging.WARNING):
+                    res_partial = signed_request(
+                        client,
+                        "POST",
+                        "/recordings/sweep",
+                        payload={"database": "liwan_acme", "older_than": NOW - 200000},
+                    )
+            finally:
+                fake_oci.delete = orig_delete  # type: ignore[method-assign]
+
+            self.assertEqual(res_partial.status_code, 200)
+            self.assertEqual(res_partial.json(), {"deleted": ["1700000100.3"], "failed": ["1700000100.2"]})
+            self.assertTrue(failing.exists())
+            self.assertIn((bucket.endpoint.lower(), bucket.bucket.lower(), "1700000100.2"), fake_oci.objects)
+            self.assertFalse(healthy.exists())
+            self.assertNotIn((bucket.endpoint.lower(), bucket.bucket.lower(), "1700000100.3"), fake_oci.objects)
 
 
 if __name__ == "__main__":

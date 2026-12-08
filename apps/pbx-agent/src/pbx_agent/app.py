@@ -3,11 +3,11 @@
 Routes served:
 * ``GET /pbx/recordings/<token>`` (public via Caddy edge): resolves tenant by ``Host`` header, verifies the
   ``(tenant, call, host, exp)`` token against that tenant's ``reverse_key``, and streams ``audio/wav`` from
-  ``<recordings_dir>/<tenant_id>/<linkedid>.wav``.
+  that tenant's object storage bucket (when configured) or ``<recordings_dir>/<tenant_id>/<linkedid>.wav``.
 * ``GET /health`` (private operator surface): cell ESL reachability/stream, ``cell-db`` reachability, tenant
-  count, recordings disk free space, queue depth, delivery freshness and background worker liveness.
+  count, recordings disk free space, queue depth, pending uploads, delivery freshness and background worker liveness.
 * ``POST /fs/xml-curl`` (cell-internal FreeSWITCH ``mod_xml_curl``): authenticated with ``X-Liwan-FS-Secret``.
-* 12 private Odoo -> cell-agent routes authenticated per tenant with reverse-direction HMAC-SHA256.
+* 14 private Odoo -> cell-agent routes authenticated per tenant with reverse-direction HMAC-SHA256.
 """
 
 from __future__ import annotations
@@ -186,6 +186,7 @@ def create_app(
             for worker in workers:
                 worker.join(timeout=WORKER_JOIN_SECONDS)
             sessions.close()
+            store.close()
             queue.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)

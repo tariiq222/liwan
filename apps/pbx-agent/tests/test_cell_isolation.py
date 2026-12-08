@@ -346,8 +346,32 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
             payload={"database": "liwan_acme", "linkedids": ["call-b"]},
         )
         self.assertEqual(del_from_a.status_code, 200)
-        self.assertEqual(del_from_a.json(), {"deleted": [], "missing": ["call-b"]})
+        self.assertEqual(del_from_a.json(), {"deleted": [], "missing": ["call-b"], "failed": []})
         self.assertTrue((self.settings.recordings_dir / "beta" / "call-b.wav").exists())
+
+        # Tenant A's /recordings/usage and /recordings/sweep only see and touch Tenant A's directory!
+        usage_a = signed_request(self.client, "GET", "/recordings/usage", key=REVERSE_KEY_A, database="liwan_acme")
+        self.assertEqual(usage_a.status_code, 200)
+        self.assertEqual(usage_a.json(), {"bytes": len(b"SECRET-AUDIO-ACME"), "files": 1})
+
+        old_a = self.settings.recordings_dir / "acme" / "old-a.wav"
+        old_b = self.settings.recordings_dir / "beta" / "old-b.wav"
+        old_a.write_bytes(b"old-acme")
+        old_b.write_bytes(b"old-beta")
+        os.utime(old_a, (NOW - 300000, NOW - 300000))
+        os.utime(old_b, (NOW - 300000, NOW - 300000))
+        sweep_a = signed_request(
+            self.client,
+            "POST",
+            "/recordings/sweep",
+            key=REVERSE_KEY_A,
+            database="liwan_acme",
+            payload={"database": "liwan_acme", "older_than": NOW - 200000},
+        )
+        self.assertEqual(sweep_a.status_code, 200)
+        self.assertEqual(sweep_a.json(), {"deleted": ["old-a"], "failed": []})
+        self.assertFalse(old_a.exists())
+        self.assertTrue(old_b.exists())
 
         # Realistic FreeSWITCH show channels as json inbound rows (context=public, accountcode=<tenant_id>, no domain col)
         self.esl.answers["show channels as json"] = json.dumps(
@@ -577,11 +601,16 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
             def __exit__(self, *_a):
                 return None
 
+            def close(self):
+                return None
+
             @contextlib.contextmanager
             def transaction(self):
                 yield
 
             def execute(self, _sql, _params=()):
+                if not db_up[0]:
+                    raise OSError("cell-db unreachable")
                 return _NoopResult()
 
         def connect(_dsn, **_kw):
@@ -892,7 +921,7 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
                 timestamp=int(self.now),
             )
             self.assertEqual(del_a_by_b.status_code, 200)
-            self.assertEqual(del_a_by_b.json(), {"deleted": [], "missing": ["call-a1"]})
+            self.assertEqual(del_a_by_b.json(), {"deleted": [], "missing": ["call-a1"], "failed": []})
             self.assertIn((bucket_a.endpoint.lower(), bucket_a.bucket.lower(), "call-a1"), fake_oci.objects)
 
             # 4. POST /recordings/stop cancels pending upload & deletes partial local file so nothing uploads to OCI!
@@ -962,7 +991,7 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
                 timestamp=int(self.now),
             )
             self.assertEqual(del_ok.status_code, 200)
-            self.assertEqual(del_ok.json(), {"deleted": ["call-a1", "call-pending-del"], "missing": []})
+            self.assertEqual(del_ok.json(), {"deleted": ["call-a1", "call-pending-del"], "missing": [], "failed": []})
             self.assertEqual(oci_queue.pending_upload_count(), 0)
             self.assertFalse(pending_local.exists())
             self.assertNotIn((bucket_a.endpoint.lower(), bucket_a.bucket.lower(), "call-a1"), fake_oci.objects)
