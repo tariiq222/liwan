@@ -31,7 +31,11 @@ test('raw/tampered/expired/revoked sessions, selectors, header and route bypass 
   const signed = codec.seal('sid_a', targets[0])
   assert.throws(() => requestPlan(req(0, { cookie: `__Host-session_id=${signed}; __Host-session_id=${signed}` }), registry, token, codec), /ambiguous_session/)
   for (const cookie of ['__Host-session_id=raw', `__Host-session_id=${signed}x`, `__Host-session_id=${signed}; __Host-session_id=${signed}`]) assert.throws(() => requestPlan(req(0, { cookie }), registry, token, codec))
-  for (const header of ['x-odoo-database', 'x-openerp-session-id', 'x-forwarded-host', 'forwarded', 'x-liwan-proxy-token']) assert.throws(() => requestPlan(req(0, { [header]: 'forged' }), registry, token, codec))
+  for (const header of ['x-odoo-database', 'x-openerp-session-id', 'x-liwan-proxy-token']) assert.throws(() => requestPlan(req(0, { [header]: 'forged' }), registry, token, codec))
+  for (const forwarding of ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port', 'x-forwarded-server', 'x-forwarded-prefix', 'x-forwarded-ssl', 'forwarded']) {
+    const plan = requestPlan(req(0, { [forwarding]: 'forged' }), registry, token, codec)
+    assert.deepEqual(Object.keys(plan.headers).filter(name => /^(forwarded$|x-forwarded-)/i.test(name)), [], forwarding)
+  }
   for (const path of ['/web/database/list', '/web/session/authenticate', '/jsonrpc', '/xmlrpc/2/object', '/api/v1/me?%64b=db_1', '/websocket?session_id=raw']) assert.throws(() => requestPlan(req(0, {}, path), registry, token, codec))
   // Reports embed their QR inline, so the stock barcode route is closed in every shape (AUDIT-098).
   const qr = 'barcode_type=QR&value=x&width=200&height=200'
@@ -83,7 +87,7 @@ test('rejected sessions recover only on exact public auth routes without forward
     assert.throws(() => requestPlan({ ...req(0, { cookie }, '/api/auth/login'), method: 'GET' }, current, token, codec))
     const disabled = { ...current, targets: [{ ...current.targets[0], enabled: false }] }
     assert.throws(() => requestPlan({ ...req(0, { cookie }, '/login'), method: 'GET' }, disabled, token, codec))
-    assert.throws(() => requestPlan({ ...req(0, { cookie, 'x-forwarded-host': 'forged' }, '/login'), method: 'GET' }, current, token, codec))
+    assert.throws(() => requestPlan({ ...req(0, { cookie, 'x-liwan-client-ip': 'forged' }, '/login'), method: 'GET' }, current, token, codec))
   }
 })
 test('registry revisions, authority, immutable binding and conflicts', () => {
@@ -503,7 +507,7 @@ test('unknown hosts and forged headers stay 403 tenant_boundary_rejected', async
   const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl })
   const url = await listen(guard)
   t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
-  for (const headers of [{ host: 'unknown.example.test' }, { host: targets[0].host, 'x-forwarded-host': 'forged' }, { host: targets[0].host, 'x-odoo-database': 'db_1' }]) {
+  for (const headers of [{ host: 'unknown.example.test' }, { host: targets[0].host, 'x-liwan-client-ip': 'forged' }, { host: targets[0].host, 'x-odoo-database': 'db_1' }]) {
     const response = await call(url, '/api/v1/me', headers)
     assert.equal(response.status, 403)
     assert.match(response.headers['content-type'], /^text\/plain/)
@@ -701,7 +705,7 @@ test('a restore host gets no route that a tenant host does not get', () => {
   for (const path of ['/web/database/list', '/web/session/authenticate', '/jsonrpc', '/xmlrpc/2/object', '/api/v1/me?db=other', '/websocket?session_id=raw', '/report/pdf/x', '/odoo']) {
     assert.throws(() => requestPlan(restoreReq(restore.host, {}, path), combined, token, codec), undefined, path)
   }
-  for (const header of ['x-odoo-database', 'x-openerp-session-id', 'x-forwarded-host', 'forwarded']) {
+  for (const header of ['x-odoo-database', 'x-openerp-session-id', 'x-liwan-client-ip']) {
     assert.throws(() => requestPlan(restoreReq(restore.host, { [header]: 'forged' }), combined, token, codec), undefined, header)
   }
   // The proxy token is still required for the Odoo hop and a stale revision is still refused.

@@ -901,7 +901,7 @@ class TestEdgeRoutingHeaders(unittest.TestCase):
     FORGED = ({'X-Liwan-Client-Ip': '203.0.113.9'}, {'X-Liwan-Signup-Client': '203.0.113.9'},
               {'X-Liwan-Proxy-Token': 'forged'}, {'X-Liwan-Tenant-Revision': '1'})
     FORWARDING = ({'X-Forwarded-For': '203.0.113.9'}, {'X-Forwarded-Host': 'evil.example.test'}, {'X-Forwarded-Proto': 'https'},
-                  {'Forwarded': 'for=203.0.113.9'})
+                  {'X-Forwarded-Port': '8443'}, {'X-Forwarded-Server': 'evil.example.test'}, {'Forwarded': 'for=203.0.113.9'})
     ADDRESSED = ('/api/invitations/check', '/api/invitations/accept', '/api/invitations/find-workspace',
                  '/api/commercial/payment-callback', '/api/commercial/payment-callback?attempt=x',
                  '/api/commercial/v1/deletion/request',

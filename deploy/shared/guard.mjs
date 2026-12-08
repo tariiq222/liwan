@@ -206,6 +206,8 @@ export function requestPlan(req, registry, token, codec) {
   const internal = equal(req.headers['x-liwan-proxy-token'], token)
   if (!token || token.length < 32) throw Error('invalid_proxy_token')
   for (const name of Object.keys(req.headers)) {
+    // Client forwarding headers are dropped silently below with the other routing headers (owner decision 2026-12-08).
+    if (forwardingHeader.test(name)) continue
     if (forbidden.test(name) && !browserHeaders.has(name) && !(name === CLIENT_ADDRESS_HEADER && clientAddressRoute(req.url) && isIP(req.headers[name])) && !(internal && name === UI_LOCALE_HEADER && uiLocale(req.headers[name])) && !(EXPECTED_ID_HEADERS.has(name) && expectedId(req.headers[name])) && !(internal && ['x-liwan-proxy-token', 'x-liwan-tenant-revision', 'x-liwan-release-pool', 'x-liwan-release-revision', 'x-liwan-release-fence', 'x-liwan-release-admission'].includes(name))) throw Error('forbidden_header')
   }
   if (internal && req.headers['x-liwan-tenant-revision'] !== String(tenant.registryRevision)) throw Error('stale_binding')
