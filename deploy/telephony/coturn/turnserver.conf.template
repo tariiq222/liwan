@@ -31,25 +31,25 @@ total-quota={{TURN_TOTAL_QUOTA}}
 max-bps={{TURN_MAX_BPS}}
 stale-nonce=600
 
-# No multicast relays, no loopback peers, no telnet CLI; the log goes to the container's bounded json file.
+# No multicast relays; the log goes to the container's bounded json file. coturn 4.19.2 keeps loopback peers, the telnet
+# CLI and DTLS off unless `allow-loopback-peers`, `cli` and `dtls` are set, so none of them is written here.
 no-multicast-peers
-no-loopback-peers
 #
-# The relay exists for browser media only: coturn forwards a browser's media and must never become a way onto the
-# company's internal network or its cloud metadata. Every private range a peer could otherwise reach is denied, and TCP
-# relaying is off, so an allocation carries only UDP media to a public peer. Asterisk advertises
-# LIWAN_TELEPHONY_STATIC_ADDRESS, so the browser leg reaches it as a public peer and never as a private one.
-# The listener itself stays on 3478/tcp; `no-tcp-relay` does not close it.
-denied-peer-ip=10.0.0.0-10.255.255.255
-denied-peer-ip=172.16.0.0-172.31.255.255
-denied-peer-ip=192.168.0.0-192.168.255.255
-denied-peer-ip=169.254.0.0-169.254.255.255
+# The relay exists for browser media only, and its only peer is the company's Asterisk, which advertises
+# LIWAN_TELEPHONY_STATIC_ADDRESS: coturn forwards a browser's media there and must never become a way onto the company's
+# internal network, its cloud metadata or any other host. So every address is denied and the PBX address alone is
+# allowed (`allowed-peer-ip` is checked before `denied-peer-ip`). Nothing is enumerated by range, so shared, CGNAT,
+# benchmarking, reserved and every IPv6 range are closed with the private and link-local ones. TCP relaying is off, so an
+# allocation carries only UDP media. The listener itself stays on 3478/tcp; `no-tcp-relay` does not close it.
+denied-peer-ip=0.0.0.0-255.255.255.255
+denied-peer-ip=::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+allowed-peer-ip={{STATIC_ADDRESS}}
 no-tcp-relay
-no-cli
 simple-log
 log-file=stdout
 
-# TLS and DTLS are off until the edge's certificate inventory is wired to them: the browser reaches TURN over UDP and
-# TCP today, and TURN over TLS is the fallback for networks that allow nothing else.
+# TLS stays off (DTLS is off by default): no certificate and key of a TURN host reach this container (compose.yml mounts none, and the
+# edge's certificates live in the proxy's own volume). `turns:` on 5349 needs a TURN host name, its certificate and key
+# mounted here and `tls-listening-port`, `cert` and `pkey` set from them; it is not wired until the operator provides
+# them. The browser reaches TURN over UDP and TCP meanwhile.
 no-tls
-no-dtls

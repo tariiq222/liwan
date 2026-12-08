@@ -96,8 +96,9 @@ def _access_log() -> str:
     return ''.join(snippets)
 
 
-def _probe(snippet: str, cases: list[tuple[str, str, str, int]], *, maintenance: bool = False) -> tuple[list[int], str]:
-    """Serve the shared Caddyfile with this snippet imported, and request each (host, method, path, expected) on loopback.
+def _probe(snippet: str, cases: list[tuple], *, maintenance: bool = False) -> tuple[list[int], str]:
+    """Serve the shared Caddyfile with this snippet imported, and request each (host, method, path, expected[, headers])
+    on loopback; `headers` is a tuple of `Name: value` request headers the client sends.
 
     The expected status is the caller's to compare; the probe returns what the requests answered, in case order, and
     everything Caddy wrote to its standard error, where the deployed `(access_log)` snippet sends the access log.
@@ -136,10 +137,11 @@ def _probe(snippet: str, cases: list[tuple[str, str, str, int]], *, maintenance:
             'done\n'
             '[ "$ready" = 1 ] || { cat /tmp/caddy.log >&2; exit 1; }\n'
         )
-        for host, method, path, _ in cases:
+        for host, method, path, _, *headers in cases:
+            sent = ''.join(f'-H {shlex.quote(header)} ' for header in (headers[0] if headers else ()))
             script += (f'printf \'%s\\n\' "$(curl -s --path-as-is --max-time 5 --noproxy "*" '
                        f'-o /dev/null -w "%{{http_code}}" -X {shlex.quote(method)} '
-                       f'-H {shlex.quote("Host: " + host)} '
+                       f'-H {shlex.quote("Host: " + host)} {sent}'
                        f'--request-target {shlex.quote(path)} http://127.0.0.1:{PROBE_PORT}/)"\n')
         script += "printf 'LIWAN_ACCESS_LOG\\n'\ncat /tmp/caddy.log\n"
         result = _docker(['run', '--rm', '--network', 'none',
@@ -192,9 +194,40 @@ class TestRender(unittest.TestCase):
         text = _rules(_rendered())
         self.assertEqual(len(re.findall(r'header_up -X-Liwan-Proxy-Token', text)), 2 * len(SNAPSHOT['companies']))
 
+    def test_every_forwarded_request_loses_the_clients_routing_headers(self):
+        """Both forwards sit above the guard, so each strips what the guarded site strips: the private families and the
+        client's own forwarding claims. Only /ws then sets X-Forwarded-For, to the address Caddy derived."""
+        rules = _rules(_rendered())
+        proxies = re.findall(r'reverse_proxy @telephony_(websocket|recording)_\d+ \S+ \{\n(.*?)\n\t\}', rules, re.S)
+        self.assertEqual(sorted(kind for kind, _ in proxies), ['recording', 'recording', 'websocket', 'websocket'])
+        for kind, body in proxies:
+            removed = set(re.findall(r'header_up -(\S+)', body))
+            with self.subTest(kind=kind):
+                self.assertTrue({*render_edge.REFUSED_HEADERS, *render_edge.STRIPPED_HEADERS} <= removed)
+                self.assertEqual('X-Forwarded-For' in removed, kind == 'recording')
+                self.assertEqual('header_up X-Forwarded-For {client_ip}' in body, kind == 'websocket')
+
+    def test_a_private_routing_header_is_refused_before_anything_is_forwarded(self):
+        """X-Liwan-*, X-Odoo-* and X-Openerp-* are the edge's and Odoo's own: a client that sends one is answered 403 on
+        each telephony path, above the proxy, for every company host."""
+        rules = _rules(_rendered())
+        for kind in ('websocket', 'recording'):
+            for index in range(len(SNAPSHOT['companies'])):
+                with self.subTest(kind=kind, index=index):
+                    self.assertIn(f'respond @telephony_{kind}_forged_{index} 403', rules)
+                    self.assertLess(rules.index(f'respond @telephony_{kind}_forged_{index} 403'),
+                                    rules.index(f'reverse_proxy @telephony_{kind}_{index} '))
+        for name in render_edge.REFUSED_HEADERS:
+            self.assertEqual(rules.count(f'{{http.request.header.{name}}} != ""'), 2 * len(SNAPSHOT['companies']), name)
+        # What the guard refuses by prefix is spelled out for the three private families, none of them forgotten.
+        for prefix in ('X-Liwan-', 'X-Odoo-', 'X-Openerp-'):
+            self.assertTrue([name for name in render_edge.REFUSED_HEADERS if name.startswith(prefix)], prefix)
+
     def test_a_recording_token_is_one_path_segment(self):
         # The agent's own route takes one segment; a longer or empty one is not its route, so the edge must not send it.
-        for pattern in re.findall(r'path_regexp \S+ (\S+)', _rules(_rendered())):
+        patterns = re.findall(r'path_regexp \S+ (\S+)', _rules(_rendered()))
+        self.assertTrue(patterns)
+        for pattern in patterns:
             self.assertTrue(pattern.endswith('/[A-Za-z0-9_.-]+$'), pattern)
             self.assertNotIn('(?:', pattern)
 
@@ -207,7 +240,7 @@ class TestRender(unittest.TestCase):
         text = _rules(_rendered())
         self.assertNotIn('/ari', text)
         self.assertEqual(sorted(re.findall(r'^\t\tpath (/\S+)$', text, re.MULTILINE)),
-                         ['/ws'] * len(SNAPSHOT['companies']))
+                         ['/ws'] * 2 * len(SNAPSHOT['companies']))  # the 403 matcher and the forwarding one
 
     def test_rendering_twice_gives_the_same_bytes(self):
         self.assertEqual(_rendered().encode(), _rendered().encode())
@@ -360,6 +393,26 @@ class TestCaddy(unittest.TestCase):
                             self.CASES)
         for (host, method, path, expected), status in zip(self.CASES, answers):
             with self.subTest(case=f'{host} {method} {path}'):
+                self.assertEqual(status, expected)
+
+    def test_a_forged_routing_header_is_refused_and_a_forwarding_claim_is_not(self):
+        """Caddy answers 403 for a private header on either path (any case, any value) before it forwards, and still
+        forwards (502 from the unreachable upstream) when the client only claims a forwarding address."""
+        company = COMPANY_HOST
+        cases = [
+            (company, 'GET', '/ws', 403, ('X-Liwan-Proxy-Token: forged',)),
+            (company, 'GET', '/ws', 403, ('x-liwan-client-ip: 1.2.3.4',)),
+            (company, 'GET', '/ws', 403, ('X-Odoo-Database: other',)),
+            (company, 'GET', '/ws', 403, ('X-Openerp-Session-Id: abc',)),
+            (company, 'GET', '/pbx/recordings/token.abc', 403, ('X-Liwan-Tenant-Revision: 1',)),
+            (company, 'GET', '/pbx/recordings/token.abc', 403, ('x-odoo-dbfilter: .*',)),
+            (company, 'GET', '/ws', 502, ('X-Forwarded-For: 6.6.6.6', 'X-Forwarded-Host: evil.test', 'Forwarded: for=6.6.6.6')),
+            (company, 'GET', '/pbx/recordings/token.abc', 502, ('X-Forwarded-For: 6.6.6.6', 'X-Forwarded-Proto: https')),
+            (company, 'GET', '/api/v1/me', 200, ('X-Odoo-Database: other',)),
+        ]
+        answers, _ = _probe(_rendered({'companies': {COMPANY_HOST: SNAPSHOT['companies'][COMPANY_HOST]}}), cases)
+        for (host, method, path, expected, headers), status in zip(cases, answers):
+            with self.subTest(case=f'{method} {path} {headers}'):
                 self.assertEqual(status, expected)
 
     def test_maintenance_blocks_telephony_before_forwarding(self):

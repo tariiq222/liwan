@@ -424,7 +424,11 @@ python3 -B deploy/telephony/edge/render_edge.py --snapshot <telephony-registry.j
   because Asterisk keys failed SIP registrations by impersonation and address together) and `GET /pbx/recordings/<token>`
   goes to its `pbx-agent`. The token is one path segment. Nothing else is forwarded: `/ari`, any other method on the
   recording path, and every other spelling of the two prefixes are answered 404 by the shared Caddyfile, which also
-  gives a company host absent from the snapshot the same 404. The edge's private headers never cross to a PBX host.
+  gives a company host absent from the snapshot the same 404. Both paths sit above the guard, so the snippet repeats its
+  header rules (owner decision 2026-12-08): a request carrying `X-Liwan-*`, `X-Odoo-*` or `X-Openerp-*` is answered 403
+  before anything is forwarded, and the client's own `X-Forwarded-*` and `Forwarded` are removed silently. Caddy matches a
+  header by name, so `render_edge.py` spells the names out (`REFUSED_HEADERS`, `STRIPPED_HEADERS`); a new private header
+  is added there.
 
 ## Not in this package yet
 
@@ -434,7 +438,10 @@ python3 -B deploy/telephony/edge/render_edge.py --snapshot <telephony-registry.j
 - The shared edge route's mount and publication: `deploy/telephony/edge/render_edge.py` renders the snippet and the
   shared Caddyfile imports it, but the step that mounts the generated file into the proxy container belongs to the
   stack, not this package. The shared coturn's per-company accounting (D2) is also still open.
-- TURN over TLS (5349), trunk TLS (5061) and the AMI fallback for events ARI does not deliver (section 13).
+- TURN over TLS (5349): no certificate and key of a TURN host reach coturn (the edge's certificates live in the proxy's
+  volume and nothing mounts one into this package), so `turnserver.conf` keeps `no-tls` and `no-dtls`. It needs a TURN
+  host name with its certificate and key mounted into the container.
+- Trunk TLS (5061) and the AMI fallback for events ARI does not deliver (section 13).
 - Recording encryption: the volume holds plain WAV files. The agent already serves the signed route
   (`GET /pbx/recordings/<token>`); publishing it on the company host is the separate edge part.
 
@@ -455,7 +462,7 @@ python3 -B deploy/telephony/edge/render_edge.py --snapshot <telephony-registry.j
 | `asterisk/cel.conf.template`, `asterisk/cel_custom.conf.template` | CEL on, the lifecycle events, the CSV path and the agent's 19 columns |
 | `postgres/01-schema.sql` | `ps_aors`, `ps_auths` and `ps_endpoints` for Asterisk PJSIP realtime, and `liwan_recording_config`, the one recording-policy row seeded `off` |
 | `postgres/02-seed.sql.template` | idempotent seed rows for WebRTC test extensions `101` and `102` |
-| `coturn/turnserver.conf.template` | TURN REST secret and realm, listener and relay range, native quotas |
+| `coturn/turnserver.conf.template` | TURN REST secret and realm, listener and relay range, native quotas, the PBX address as the only relay peer |
 | `logrotate/telephony-cel.template` | the size cap and rotation of the CEL CSV (installed on the host) |
 | `test-page/index.html` | the JsSIP test tool, pinned CDN version with SRI |
 | `tests/test_render.py` | the render results, the refusals, SQL escaping, Compose env forwarding and the no-secret-in-output rule |

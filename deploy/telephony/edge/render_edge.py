@@ -9,6 +9,10 @@ guard, and the snippet forwards exactly two paths of the hosts the snapshot name
   impersonation and address (11.3). Caddy forwards the WebSocket upgrade itself.
 - ``GET /pbx/recordings/<token>`` to that company's ``pbx-agent``; any other method on that path is not forwarded.
 
+Both paths sit above the guard, so the header rules of the guarded site are repeated here (owner decision 2026-12-08):
+a request that carries a private routing header (``X-Liwan-*``, ``X-Odoo-*``, ``X-Openerp-*``) is answered 403 before
+anything is forwarded, and the client's own ``X-Forwarded-*`` and ``Forwarded`` are removed silently.
+
 Nothing else is forwarded here, ``/ari`` among it. The 404 lives in ``deploy/stack/Caddyfile`` for every tenant host,
 so a company host that is absent from the snapshot and a snapshot file that is missing answer the same 404.
 
@@ -44,6 +48,18 @@ COMPANY_FIELDS = ('agent', 'asterisk')
 HOST = re.compile(r'(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+')
 # The token form of design 4.4: the agent's own route takes one path segment, so the edge takes exactly that one.
 RECORDING_TOKEN = '[A-Za-z0-9_.-]+'
+# Caddy matches a header by name, never by prefix, so the families the guard refuses (`forbidden` in
+# deploy/shared/guard.mjs: x-odoo-, x-openerp-, x-liwan-, forwarded, x-forwarded-) are spelled out by the names the
+# stack reads or writes. A client that sends one of REFUSED_HEADERS is answered 403; STRIPPED_HEADERS are client claims
+# about the route and are removed silently. Every name here is also removed from the forwarded request.
+REFUSED_HEADERS = (
+    'X-Liwan-Proxy-Token', 'X-Liwan-Tenant-Revision', 'X-Liwan-Client-Ip', 'X-Liwan-Signup-Client',
+    'X-Odoo-Database', 'X-Odoo-Dbfilter', 'X-Openerp-Dbfilter', 'X-Openerp-Session-Id',
+)
+STRIPPED_HEADERS = (
+    'Forwarded', 'X-Forwarded-Host', 'X-Forwarded-Proto', 'X-Forwarded-Port', 'X-Forwarded-Server',
+    'X-Forwarded-Prefix', 'X-Forwarded-Ssl',
+)
 MAX_PORT = 65535
 FILE_MODE = 0o644
 EXIT_USAGE = 2
@@ -153,9 +169,26 @@ def read_snapshot(path: Path) -> dict[str, dict[str, str]]:
     return companies
 
 
+def _refused_headers_expression() -> str:
+    """A CEL expression that is true when the request carries any REFUSED_HEADERS (an empty value is not a claim)."""
+    return ' || '.join(f'{{http.request.header.{name}}} != ""' for name in REFUSED_HEADERS)
+
+
+def _strip_headers(*extra: str) -> list[str]:
+    """``header_up`` lines that remove every private and client-claimed routing header, beyond the ``extra`` names."""
+    names = (*extra, *REFUSED_HEADERS, *STRIPPED_HEADERS)
+    return [f'\theader_up -{name}' for name in names]
+
+
 def _websocket(index: int, host: str, asterisk: str) -> list[str]:
     """The browser leg: ``wss://<company host>/ws`` to that company's Asterisk (design 12.8 decision 2)."""
     return [
+        f'@telephony_websocket_forged_{index} {{',
+        f'\thost {host}',
+        '\tpath /ws',
+        f'\texpression `{_refused_headers_expression()}`',
+        '}',
+        f'respond @telephony_websocket_forged_{index} 403',
         f'@telephony_websocket_{index} {{',
         f'\thost {host}',
         '\tpath /ws',
@@ -164,30 +197,30 @@ def _websocket(index: int, host: str, asterisk: str) -> list[str]:
         # Asterisk keys failed SIP registrations by impersonation and address together (11.3), so it needs the real
         # client; `client_ip` is the peer, or the address an outer edge appended, never a header the browser wrote.
         '\theader_up X-Forwarded-For {client_ip}',
-        # The edge's own private headers never cross to a PBX host (the guard's rule in deploy/stack/Caddyfile).
-        '\theader_up -X-Liwan-Proxy-Token',
-        '\theader_up -X-Liwan-Tenant-Revision',
-        '\theader_up -X-Liwan-Client-Ip',
-        '\theader_up -X-Liwan-Signup-Client',
-        '\theader_up -Forwarded',
+        *_strip_headers(),
         '}',
     ]
 
 
 def _recording(index: int, host: str, agent: str) -> list[str]:
     """The signed recording link of design 4.4: one GET path segment, nothing else, to that company's agent."""
+    path = f'path_regexp telephony_recording_token_{index} ^/pbx/recordings/{RECORDING_TOKEN}$'
     return [
+        f'@telephony_recording_forged_{index} {{',
+        f'\thost {host}',
+        '\tmethod GET',
+        f'\t{path}',
+        f'\texpression `{_refused_headers_expression()}`',
+        '}',
+        f'respond @telephony_recording_forged_{index} 403',
         f'@telephony_recording_{index} {{',
         f'\thost {host}',
         '\tmethod GET',
-        f'\tpath_regexp telephony_recording_token_{index} ^/pbx/recordings/{RECORDING_TOKEN}$',
+        f'\t{path}',
         '}',
         f'reverse_proxy @telephony_recording_{index} {agent} {{',
-        '\theader_up -X-Liwan-Proxy-Token',
-        '\theader_up -X-Liwan-Tenant-Revision',
-        '\theader_up -X-Liwan-Client-Ip',
-        '\theader_up -X-Liwan-Signup-Client',
-        '\theader_up -Forwarded',
+        # The agent serves a signed link and needs no client address: a client's own X-Forwarded-For is a claim too.
+        *_strip_headers('X-Forwarded-For'),
         '}',
     ]
 

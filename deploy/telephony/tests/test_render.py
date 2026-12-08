@@ -1237,24 +1237,40 @@ class CoturnShape(unittest.TestCase):
                 if turn_port != '3478':
                     self.assertNotIn(f'listening-port={turn_port}', text)
 
-    def test_the_relay_denies_the_private_ranges_and_carries_only_udp_media(self):
-        """The relay is for browser media only. A peer in a private range would be a path from the browser leg onto the
-        company's internal network or its link-local metadata, so every private range is denied and no TCP relay is
-        allowed."""
+    def test_the_relay_peer_is_the_pbx_address_alone_and_carries_only_udp_media(self):
+        """The relay is for browser media only and its one peer is the company's Asterisk at the static address. A peer
+        anywhere else (a private, CGNAT, benchmarking or reserved IPv4 range, any IPv6 address, the metadata address)
+        would be a path from the browser leg onto the company's network, so everything is denied and only that address
+        is allowed; no TCP relay is allowed."""
         with tempfile.TemporaryDirectory() as directory:
             text = self.rendered(directory)
         lines = text.splitlines()
-        for peer in ('denied-peer-ip=10.0.0.0-10.255.255.255',
-                     'denied-peer-ip=172.16.0.0-172.31.255.255',
-                     'denied-peer-ip=192.168.0.0-192.168.255.255',
-                     'denied-peer-ip=169.254.0.0-169.254.255.255',
-                     'no-tcp-relay'):
-            with self.subTest(line=peer):
-                self.assertIn(peer, lines)
+        self.assertEqual(['denied-peer-ip=0.0.0.0-255.255.255.255',
+                          'denied-peer-ip=::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'],
+                         [line for line in lines if line.startswith('denied-peer-ip=')])
+        self.assertEqual(['allowed-peer-ip=192.0.2.10'], [line for line in lines if line.startswith('allowed-peer-ip=')])
+        self.assertIn('no-tcp-relay', lines)
         # The restrictions sit with the other peer limits, all after the credentials and the relay range.
         self.assertLess(text.index('static-auth-secret='), text.index('denied-peer-ip='))
-        self.assertIn('no-loopback-peers', lines)
         self.assertIn('no-multicast-peers', lines)
+        # coturn 4.19.2 rejects `no-loopback-peers`, `no-dtls` and `no-cli`; each is off by default, so none is written
+        # and none of the opt-ins that would turn it on is either.
+        for directive in ('no-loopback-peers', 'no-dtls', 'no-cli', 'allow-loopback-peers', 'dtls', 'cli'):
+            self.assertNotIn(directive, lines)
+
+    def test_the_allowed_peer_follows_the_static_address(self):
+        with tempfile.TemporaryDirectory() as directory:
+            text = self.rendered(directory, LIWAN_TELEPHONY_STATIC_ADDRESS='198.51.100.7')
+        self.assertIn('allowed-peer-ip=198.51.100.7', text.splitlines())
+        self.assertNotIn('192.0.2.10', text)
+
+    def test_turn_over_tls_stays_off_while_no_certificate_reaches_coturn(self):
+        """compose.yml mounts no certificate into coturn, so `turns:` cannot be served; TLS stays explicitly off until a
+        TURN host certificate is wired, rather than leaving a listener that starts without one."""
+        with tempfile.TemporaryDirectory() as directory:
+            lines = self.rendered(directory).splitlines()
+        self.assertIn('no-tls', lines)
+        self.assertEqual([], [line for line in lines if line.startswith(('cert=', 'pkey=', 'tls-listening-port='))])
 
 
 class LocalOverride(unittest.TestCase):
