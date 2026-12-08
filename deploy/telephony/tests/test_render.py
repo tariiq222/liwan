@@ -120,6 +120,7 @@ FIXED = {
     'LIWAN_TELEPHONY_EXTENSION_102_PASSWORD': 'secret-102-value',
     'LIWAN_TELEPHONY_EXTENSION_103_PASSWORD': 'secret-103-value',
     'LIWAN_TELEPHONY_TURN_PUBLISHED': 'true',
+    'LIWAN_TELEPHONY_ADDRESS_DEDICATED': 'true',
     'LIWAN_TELEPHONY_TURN_PORT': '3478',
     'LIWAN_TELEPHONY_TURN_MIN_PORT': '40201',
     'LIWAN_TELEPHONY_TURN_MAX_PORT': '40250',
@@ -641,9 +642,10 @@ class ComposeShape(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             compose = self.compose(directory)
         networks = compose['services']['coturn']['networks']
-        self.assertIn('telephony_uplink', networks)
         # A container only on an internal network has no path back to the internet, so its published relay cannot work.
-        self.assertFalse(all(compose['networks'][name].get('internal') for name in networks))
+        # The uplink alone is enough: coturn relays to Asterisk's published RTP block and has no use for the private network.
+        self.assertEqual(['telephony_uplink'], networks)
+        self.assertFalse(compose['networks']['telephony_uplink'].get('internal'))
 
     def test_the_runtime_services_share_the_company_networks(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -653,8 +655,10 @@ class ComposeShape(unittest.TestCase):
         self.assertTrue(compose['networks']['telephony_internal']['internal'])
         self.assertNotIn('ports', compose['services']['pbx-agent'])
         self.assertNotIn('ports', compose['services']['pbx-db'])
-        for name in ('asterisk', 'coturn', 'pbx-agent', 'pbx-db'):
+        for name in ('asterisk', 'pbx-agent', 'pbx-db'):
             self.assertIn('telephony_internal', compose['services'][name]['networks'])
+        # coturn reaches Asterisk through the published RTP block, so it never joins the network that holds ARI and pbx-db.
+        self.assertNotIn('telephony_internal', compose['services']['coturn']['networks'])
         self.assertNotIn('telephony_uplink', compose['services']['pbx-db']['networks'])
         self.assertNotIn('networks', compose['services']['volumes-init'])
 
@@ -1237,24 +1241,62 @@ class CoturnShape(unittest.TestCase):
                 if turn_port != '3478':
                     self.assertNotIn(f'listening-port={turn_port}', text)
 
-    def test_the_relay_denies_the_private_ranges_and_carries_only_udp_media(self):
-        """The relay is for browser media only. A peer in a private range would be a path from the browser leg onto the
-        company's internal network or its link-local metadata, so every private range is denied and no TCP relay is
-        allowed."""
+    def test_the_relay_peer_is_the_pbx_address_alone_and_carries_only_udp_media(self):
+        """The relay is for browser media only and its one peer is the company's Asterisk at the static address. A peer
+        anywhere else (a private, CGNAT, benchmarking or reserved IPv4 range, any IPv6 address, the metadata address)
+        would be a path from the browser leg onto the company's network, so everything is denied and only that address
+        is allowed; no TCP relay is allowed."""
         with tempfile.TemporaryDirectory() as directory:
             text = self.rendered(directory)
         lines = text.splitlines()
-        for peer in ('denied-peer-ip=10.0.0.0-10.255.255.255',
-                     'denied-peer-ip=172.16.0.0-172.31.255.255',
-                     'denied-peer-ip=192.168.0.0-192.168.255.255',
-                     'denied-peer-ip=169.254.0.0-169.254.255.255',
-                     'no-tcp-relay'):
-            with self.subTest(line=peer):
-                self.assertIn(peer, lines)
+        self.assertEqual(['denied-peer-ip=0.0.0.0-255.255.255.255',
+                          'denied-peer-ip=::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'],
+                         [line for line in lines if line.startswith('denied-peer-ip=')])
+        self.assertEqual(['allowed-peer-ip=192.0.2.10'], [line for line in lines if line.startswith('allowed-peer-ip=')])
+        self.assertIn('no-tcp-relay', lines)
         # The restrictions sit with the other peer limits, all after the credentials and the relay range.
         self.assertLess(text.index('static-auth-secret='), text.index('denied-peer-ip='))
-        self.assertIn('no-loopback-peers', lines)
         self.assertIn('no-multicast-peers', lines)
+        # coturn 4.19.2 rejects `no-loopback-peers`, `no-dtls` and `no-cli`; each is off by default, so none is written
+        # and none of the opt-ins that would turn it on is either.
+        for directive in ('no-loopback-peers', 'no-dtls', 'no-cli', 'allow-loopback-peers', 'dtls', 'cli'):
+            self.assertNotIn(directive, lines)
+
+    def test_publishing_turn_needs_an_address_that_belongs_to_the_company_alone(self):
+        """`allowed-peer-ip` admits every port of the address, and the address is shared with other companies' SIP and RTP
+        ports and with coturn itself unless it is dedicated (12.3), so a relay on a shared address is refused by name."""
+        for overrides in ({'LIWAN_TELEPHONY_ADDRESS_DEDICATED': 'false'}, {'LIWAN_TELEPHONY_ADDRESS_DEDICATED': ''},
+                          {'LIWAN_TELEPHONY_ADDRESS_DEDICATED': 'yes'}):
+            with self.subTest(overrides=overrides), tempfile.TemporaryDirectory() as directory:
+                out = Path(directory) / 'package'
+                code, _, error = run('--env', write_env(directory, {**FIXED, **overrides}), '--out', out)
+                self.assertEqual(1, code)
+                self.assertIn('LIWAN_TELEPHONY_ADDRESS_DEDICATED', error)
+                self.assertFalse(out.exists())
+        lacking = {name: value for name, value in FIXED.items() if name != 'LIWAN_TELEPHONY_ADDRESS_DEDICATED'}
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(1, run('--env', write_env(directory, lacking), '--out', Path(directory) / 'package')[0])
+
+    def test_a_package_that_publishes_no_turn_needs_no_dedicated_address(self):
+        lacking = {name: value for name, value in FIXED.items() if name != 'LIWAN_TELEPHONY_ADDRESS_DEDICATED'}
+        with tempfile.TemporaryDirectory() as directory:
+            code, _, error = run('--env', write_env(directory, {**lacking, 'LIWAN_TELEPHONY_TURN_PUBLISHED': 'false'}),
+                                 '--out', Path(directory) / 'package')
+            self.assertEqual((0, ''), (code, error))
+
+    def test_the_allowed_peer_follows_the_static_address(self):
+        with tempfile.TemporaryDirectory() as directory:
+            text = self.rendered(directory, LIWAN_TELEPHONY_STATIC_ADDRESS='198.51.100.7')
+        self.assertIn('allowed-peer-ip=198.51.100.7', text.splitlines())
+        self.assertNotIn('192.0.2.10', text)
+
+    def test_turn_over_tls_stays_off_while_no_certificate_reaches_coturn(self):
+        """compose.yml mounts no certificate into coturn, so `turns:` cannot be served; TLS stays explicitly off until a
+        TURN host certificate is wired, rather than leaving a listener that starts without one."""
+        with tempfile.TemporaryDirectory() as directory:
+            lines = self.rendered(directory).splitlines()
+        self.assertIn('no-tls', lines)
+        self.assertEqual([], [line for line in lines if line.startswith(('cert=', 'pkey=', 'tls-listening-port='))])
 
 
 class LocalOverride(unittest.TestCase):
