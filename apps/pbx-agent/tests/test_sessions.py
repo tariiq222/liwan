@@ -181,6 +181,29 @@ class SessionManagerTest(unittest.TestCase):
             [(first_id, 1120.0)],
         )
 
+    def test_a_password_in_pbx_db_is_already_known_to_the_reaper(self) -> None:
+        """A crash right after the PBX write leaves a session with an expiry, so the reaper still removes it."""
+
+        class Crash(RuntimeError):
+            pass
+
+        class CrashingStore(FakePbxStore):
+            def upsert_extension_session(self, **kwargs) -> None:
+                super().upsert_extension_session(**kwargs)
+                raise Crash
+
+        store = CrashingStore()
+        manager = SessionManager(make_settings(self.root), store)
+        self.addCleanup(manager.close)
+
+        with self.assertRaises(Crash):
+            manager.issue("101", now=1000.0)
+
+        self.assertEqual(len(store.auths), 1)
+        self.assertEqual(manager.reap(now=2000.0), 1)
+        self.assertEqual(store.auths, {})
+        self.assertEqual(store.endpoints, {})
+
     def test_new_extension_db_failure_leaves_sqlite_empty(self) -> None:
         store = FakePbxStore(fail_on={"upsert_extension_session"})
         manager = SessionManager(make_settings(self.root), store)

@@ -3,7 +3,8 @@
 Asterisk 22's ``res_config_pgsql.so`` reads ``ps_auths``, ``ps_aors``, ``ps_endpoints`` and the dialplan's
 ``liwan_recording_config`` row live from ``pbx-db``, making ``pbx-agent`` the sole writer. Writing directly inside one
 PostgreSQL transaction avoids Asterisk 22's unquoted ``100rel`` identifier bug in ARI dynamic config pushes and
-guarantees all-or-nothing updates without best-effort multi-step rollbacks.
+guarantees all-or-nothing updates without best-effort multi-step rollbacks. A few idle connections are kept and
+reused, so a registration does not pay for a new one.
 
 ``psycopg`` is imported lazily inside ``PostgresPbxStore`` methods so pure-Python unit tests run without a
 PostgreSQL driver installed on the host. No DSN, password or driver error message ever appears in logs,
@@ -13,6 +14,7 @@ exceptions or ``repr()``.
 from __future__ import annotations
 
 import logging
+import threading
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
@@ -21,6 +23,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 CONNECT_TIMEOUT_SECONDS = 5
+MAX_IDLE_CONNECTIONS = 4
 
 UPSERT_AUTH_SQL = (
     "INSERT INTO ps_auths (id, auth_type, username, password) "
@@ -250,6 +253,8 @@ class PbxStore(Protocol):
 
     def delete_line(self, *, line_id: int) -> None: ...
 
+    def close(self) -> None: ...
+
 
 def _escape_like_prefix(value: str) -> str:
     """Escape SQL LIKE wildcards in an extension prefix for ``ESCAPE '\\'``."""
@@ -269,6 +274,8 @@ class PostgresPbxStore:
         self._dsn = dsn
         self._timeout = connect_timeout
         self._connect = connect
+        self._idle: list[Any] = []
+        self._idle_lock = threading.Lock()
 
     def __repr__(self) -> str:
         """Never expose the DSN or its embedded password."""
@@ -290,12 +297,43 @@ class PostgresPbxStore:
                 connect_fn = psycopg.connect
 
         try:
-            with connect_fn(self._dsn, connect_timeout=self._timeout) as conn, conn.transaction():
-                action(conn)
+            with self._idle_lock:
+                reused = self._idle.pop() if self._idle else None
+            if reused is not None:
+                try:
+                    self._commit_on(reused, action)
+                    return
+                except error_types as exc:
+                    # The server may have dropped the connection while it sat idle. Every write here is an upsert, an
+                    # update or a delete, so one repeat on a fresh connection is safe.
+                    log.info("pbx database connection replaced: %s", type(exc).__name__)
+            self._commit_on(connect_fn(self._dsn, connect_timeout=self._timeout), action)
         except error_types as exc:
             # Log only the exception class name; driver messages can carry connection details.
             log.warning("pbx database write failed: %s", type(exc).__name__)
             raise PbxStoreError("pbx database write failed") from None
+
+    def _commit_on(self, conn: Any, action: Callable[[Any], None]) -> None:
+        """Run ``action`` in one transaction on ``conn``, which is kept only when the transaction committed."""
+        committed = False
+        try:
+            with conn.transaction():
+                action(conn)
+            committed = True
+        finally:
+            with self._idle_lock:
+                keep = committed and len(self._idle) < MAX_IDLE_CONNECTIONS
+                if keep:
+                    self._idle.append(conn)
+            if not keep:
+                conn.close()
+
+    def close(self) -> None:
+        """Close the idle connections."""
+        with self._idle_lock:
+            idle, self._idle = self._idle, []
+        for conn in idle:
+            conn.close()
 
     def upsert_extension_session(
         self,

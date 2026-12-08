@@ -306,6 +306,9 @@ class FakePbxStore:
         elif self.outbound_config.get(1, {}).get("endpoint") == endpoint:
             self.outbound_config.pop(1, None)
 
+    def close(self) -> None:
+        self.calls.append(("close", {}))
+
     def delete_line(self, *, line_id: int) -> None:
         self.calls.append(("delete_line", {"line_id": line_id}))
         self._check_failure("delete_line")

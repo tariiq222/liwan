@@ -13,6 +13,8 @@ reverse key before inspecting or validating any request payload:
 * ``POST /recordings/stop`` stops the recorder of every live channel of the tenant and removes what each live call
   wrote, for a policy that is now off.
 * ``POST /recordings/delete`` deletes the recordings of the calls Odoo is retaining no longer, leaving a live call's file.
+* ``POST /recordings/sweep`` deletes the recordings written before Odoo's retention cutoff, whether or not it knows them.
+* ``GET /recordings/usage`` reports the bytes and the number of files the company's recordings hold.
 * ``GET /lines/info`` returns the package's SIP host, SIP port and static address.
 * ``PUT /lines/{line_id}`` syncs a line's PJSIP realtime objects, inbound DID routes and default outbound config.
 * ``DELETE /lines/{line_id}`` removes a line's PJSIP realtime objects, inbound DID routes and outbound config.
@@ -34,7 +36,13 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Valida
 
 from pbx_agent.ari import AriError
 from pbx_agent.pbx_db import PbxStoreError
-from pbx_agent.recordings import delete_recording, recording_path, stop_recordings
+from pbx_agent.recordings import (
+    delete_recording,
+    recording_path,
+    recording_usage,
+    stop_recordings,
+    sweep_recordings,
+)
 from pbx_agent.signing import (
     CALL_ID,
     DATABASE_HEADER,
@@ -60,6 +68,8 @@ LINK_SECONDS = 60
 LINK_CLOCK_TOLERANCE_SECONDS = 300
 # One request deletes the recordings of one retention pass; a larger list is refused rather than held in memory.
 MAX_RECORDING_DELETIONS = 500
+# Odoo's shortest retention is one day: a sweep cutoff younger than that, clock drift aside, is refused.
+MIN_SWEEP_AGE_SECONDS = 86400 - 300
 
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
 
@@ -114,6 +124,13 @@ class RecordingDeleteRequest(BaseModel):
 
     database: str = Field(min_length=1, max_length=64)
     linkedids: list[str] = Field(min_length=1, max_length=MAX_RECORDING_DELETIONS)
+
+
+class RecordingSweepRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    database: str = Field(min_length=1, max_length=64)
+    older_than: StrictInt
 
 
 class LineRouteItem(BaseModel):
@@ -383,6 +400,30 @@ def register_odoo_routes(
         linkedids = _require_call_ids(body.linkedids)
         deleted, missing = await run_in_threadpool(_delete_recordings, settings.recordings_dir, linkedids, live_call)
         return {"deleted": deleted, "missing": missing}
+
+    @app.post("/recordings/sweep")
+    async def sweep(request: Request) -> dict:
+        now = clock()
+        raw_body, header_db = await _verify_reverse(request, settings, now=now)
+        body = _parse_body(raw_body, RecordingSweepRequest, settings, header_db)
+        if body.older_than > int(now) - MIN_SWEEP_AGE_SECONDS:
+            raise HTTPException(status_code=422)
+        deleted = await run_in_threadpool(
+            sweep_recordings,
+            settings.recordings_dir,
+            older_than=body.older_than,
+            live_call=live_call,
+            limit=MAX_RECORDING_DELETIONS,
+        )
+        for linkedid in deleted:
+            log.info("recording swept: call %s", linkedid)
+        return {"deleted": deleted}
+
+    @app.get("/recordings/usage")
+    async def usage(request: Request) -> dict:
+        await _verify_reverse(request, settings, now=clock())
+        total, files = await run_in_threadpool(recording_usage, settings.recordings_dir)
+        return {"bytes": total, "files": files}
 
     @app.get("/lines/info")
     async def lines_info(request: Request) -> dict:

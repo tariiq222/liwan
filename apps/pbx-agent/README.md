@@ -38,10 +38,12 @@ company keys; the shared side derives them (12.6) and they reach this host as va
 | `/recordings/link` | POST | private (Odoo) | Mints a short-lived signed recording URL with bounded clock tolerance |
 | `/recording/config` | PUT | private (Odoo) | Writes the company's recording policy row (`always`/`off` plus the announcement flag) that the dialplan reads through Asterisk realtime; answers `{"applied": true}` |
 | `/recordings/stop` | POST | private (Odoo) | Stops the recorder of every live channel of the tenant and removes what each live call wrote, for a policy that is now `off`; answers `{"stopped": [...]}` |
-| `/recordings/delete` | POST | private (Odoo) | Deletes the recordings of up to 500 calls by `linkedid`, skipping a call the stream observed within the last 12 hours, and answers `{"deleted": [...], "missing": [...]}` |
+| `/recordings/delete` | POST | private (Odoo) | Deletes the recordings of up to 500 calls by `linkedid`, skipping a call the stream observed within the last 12 hours, and answers `{"deleted": [...], "missing": [...]}`; one id purges one call |
+| `/recordings/sweep` | POST | private (Odoo) | Deletes up to 500 recordings last written before `older_than`, whether or not Odoo knows them, and answers `{"deleted": [...]}` |
+| `/recordings/usage` | GET | private (Odoo) | Answers `{"bytes": n, "files": n}` for the company's recordings |
 
 Caddy exposes only `/pbx/recordings/<token>` (GET) and the Asterisk WebSocket path to the internet; `/health` and the
-eight Odoo routes are reachable only on the private network.
+Odoo routes are reachable only on the private network.
 
 The health route answers 200 while the process serves, and its `status` field is `ok` or `degraded`. It is
 `degraded` when ARI does not answer, when the event stream is not connected, when the recordings volume is below
@@ -101,7 +103,8 @@ Every attempt posts the same stored bytes, so the `event_id` never changes:
 ## Reverse-direction authentication (Odoo -> pbx-agent)
 
 Every private route Odoo calls — `/registration` (`POST` and `DELETE`), `/extensions/{extension}` (`PUT` and
-`DELETE`), `/recordings/link`, `/recording/config` and `/recordings/delete` — is authenticated with HMAC-SHA256 using
+`DELETE`), `/recordings/link`, `/recording/config`, `/recordings/stop`, `/recordings/delete`, `/recordings/sweep`,
+`/recordings/usage` and the line routes — is authenticated with HMAC-SHA256 using
 the 32 raw bytes of `PBX_REVERSE_KEY`:
 
 - `X-Liwan-Telephony-Timestamp`: Unix epoch seconds ASCII decimal (`^[0-9]{1,20}$`), within `±300` seconds of `now`.
@@ -127,10 +130,12 @@ endpoint. Each `POST /registration` therefore generates a unique 8-hex-character
 - PJSIP realtime rows are written directly to `pbx-db` (`PBX_DB_URL`) inside **one atomic PostgreSQL transaction**:
   upserting `ps_auths` (`<ext>_<slot>`), `ps_aors` (`<ext>`), and `ps_endpoints` (`<ext>`, with
   `auth=<comma-joined active auth ids>` and the Asterisk 22 WebRTC attributes) and deleting any stale auth rows.
+  The session is stored in SQLite before that transaction and removed when it fails, so no password can exist in
+  `pbx-db` without an expiry the reaper knows. Up to four idle `pbx-db` connections are reused.
   Asterisk 22's `res_config_pgsql.so` reads `ps_auths`, `ps_aors`, and `ps_endpoints` live from `pbx-db`, whereas
   Asterisk 22's ARI dynamic config `INSERT INTO ps_endpoints` omits identifier quotes around `100rel` and fails in
   PostgreSQL. Making `pbx-agent` the sole transactional writer avoids that bug and eliminates partial-write rollbacks:
-  if the transaction fails, PostgreSQL rolls back cleanly, SQLite is untouched, and `/registration` answers `502` with
+  if the transaction fails, PostgreSQL rolls back cleanly, no session stays in SQLite, and `/registration` answers `502` with
   no password.
 - A background reaper loop (`workers.sessions`) atomically updates `ps_endpoints.auth` and deletes expired/past-overlap
   `ps_auths` rows; when an extension has zero live sessions remaining, it deletes `ps_endpoints`, `ps_aors`, known
@@ -154,7 +159,7 @@ listing are all refused with 404.
 
 ## The recording policy, stopping a recording, and deleting one
 
-Three siblings of the link share its signature and its one-row contract with Odoo (design 4.4).
+The siblings of the link share its signature and its contract with Odoo (design 4.4).
 
 - **`PUT /recording/config`** (`{"database", "policy", "announce"}`) upserts the single `liwan_recording_config` row in
   `pbx-db` in one transaction. The dialplan reads that row through Asterisk realtime on every call, as one
@@ -187,6 +192,13 @@ Three siblings of the link share its signature and its one-row contract with Odo
   `missing` when there is no file — which a repeat of the same request reports again instead of failing. A list over
   the cap (500) or a name outside the call-id rule answers `422`, and any other OS error propagates so Odoo retries
   instead of being told a kept file is gone.
+- **`POST /recordings/sweep`** (`{"database", "older_than"}`) is the collector of the files no list names: a call whose
+  events never reached Odoo leaves a recording Odoo cannot ask for. Odoo sends its retention cutoff in Unix seconds on
+  every daily run, and the agent deletes the oldest `<call id>.wav` files last written before it, at most 500, leaving
+  a call the stream observes and anything in the directory that is not a recording. A cutoff younger than one day,
+  the shortest retention Odoo accepts, answers `422`. The answer is `{"deleted": [...]}`.
+- **`GET /recordings/usage`** answers `{"bytes", "files"}` over the same files. One agent serves one company
+  database, so these are that tenant's recording bytes. An unreadable directory is an error, never zero.
 
 ## Configuration
 

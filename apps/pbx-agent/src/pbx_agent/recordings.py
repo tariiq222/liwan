@@ -8,12 +8,14 @@ makes the agent tell Odoo the recording is ready, and the same rule is what lets
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING
 
 from pbx_agent.events import recording_ready_event
 from pbx_agent.signing import CALL_ID
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from pbx_agent.ari import AriClient
@@ -61,6 +63,40 @@ def delete_recording(root: Path, call_id: str) -> bool:
     except FileNotFoundError:
         return False
     return True
+
+
+def _recording_files(root: Path) -> Iterator[tuple[str, os.stat_result]]:
+    """``(call id, stat)`` of every recording: the regular ``<call id>.wav`` files of the directory and nothing else."""
+    with os.scandir(root) as entries:
+        for entry in entries:
+            call_id = entry.name.removesuffix(RECORDING_SUFFIX)
+            if call_id == entry.name or not CALL_ID.fullmatch(call_id):
+                continue
+            try:
+                if entry.is_file(follow_symlinks=False):
+                    yield call_id, entry.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+
+
+def recording_usage(root: Path) -> tuple[int, int]:
+    """``(bytes, files)`` the company's recordings hold. An unreadable directory raises: it is never reported empty."""
+    sizes = [stat.st_size for _call_id, stat in _recording_files(root)]
+    return sum(sizes), len(sizes)
+
+
+def sweep_recordings(root: Path, *, older_than: int, live_call: Callable[[str], bool], limit: int) -> list[str]:
+    """Delete the oldest recordings last written before ``older_than``, at most ``limit``, and return their call ids.
+
+    It reads the directory instead of a list of calls, so it also reaches the file of a call Odoo never learned of. A
+    call the stream still has a leg of is left alone.
+    """
+    expired = sorted(
+        (stat.st_mtime, call_id)
+        for call_id, stat in _recording_files(root)
+        if stat.st_mtime < older_than and not live_call(call_id)
+    )
+    return [call_id for _mtime, call_id in expired[:limit] if delete_recording(root, call_id)]
 
 
 def stop_recordings(ari: AriClient, root: Path) -> list[str]:

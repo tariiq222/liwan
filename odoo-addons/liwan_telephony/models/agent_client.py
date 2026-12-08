@@ -1,15 +1,16 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The one place that calls the company's ``pbx-agent`` (design 12.3, 12.6).
 
-The addon asks it for three things about recordings: the policy a manager saved, the stop of the recorders a policy
-turn-off leaves running, and the deletion of the recordings past their retention.
+The addon asks it for four things about recordings: the policy a manager saved, the stop of the recorders a policy
+turn-off leaves running, the signed link, and the deletion of the recordings it no longer keeps.
 
 The agent answers on the package's private network and verifies every reverse-direction request with an HMAC-SHA256
 signature over ``<timestamp>\\n<METHOD>\\n<path>\\n<body>`` using the key derived from ``liwan.telephony.events_key_root``
 (or a direct 64-hex ``liwan.telephony.reverse_key``). Those settings are system parameters, which only an Odoo
 administrator reads: this service holds the one elevated read, so no route reads them itself. A call that fails answers
-a fixed message, because the exception text names hosts and paths and never reaches a browser. A test replaces
-``_liwan_send`` and needs no network.
+a fixed message, because the exception text names hosts and paths and never reaches a browser. The request goes
+straight to the configured address: no proxy of the environment sees it and no redirect is followed, so the signed
+request never reaches another host. A test replaces ``_liwan_send`` and needs no network.
 """
 import hashlib
 import hmac
@@ -28,6 +29,8 @@ from odoo.addons.liwan_api.controllers.common import ApiError
 _logger = logging.getLogger(__name__)
 
 AGENT_TIMEOUT_SECONDS = 5
+# A person is waiting on a recording link and the agent only signs a token for it.
+LINK_TIMEOUT_SECONDS = 2
 AGENT_URL_PARAMETER = 'liwan.telephony.agent_url'
 AGENT_KEY_ROOT_PARAMETER = 'liwan.telephony.events_key_root'
 AGENT_KEY_PARAMETER = 'liwan.telephony.reverse_key'
@@ -51,6 +54,16 @@ def _liwan_sign_reverse(key_hex, timestamp, method, path, body_bytes):
     """Sign an Odoo → pbx-agent request with the reverse HMAC key (design 12.6)."""
     canonical = f'{timestamp}\n{method.upper()}\n{path}\n'.encode('ascii') + body_bytes
     return hmac.new(bytes.fromhex(key_hex), canonical, hashlib.sha256).hexdigest()
+
+
+class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect answer stays the HTTP error it is."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_AGENT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _RefuseRedirect())
 
 
 class LiwanTelephonyAgent(models.AbstractModel):
@@ -88,7 +101,9 @@ class LiwanTelephonyAgent(models.AbstractModel):
         return bool(base and key)
 
     @api.model
-    def _liwan_request(self, method, path, body=None, *, not_found_message=None, config=None):
+    def _liwan_request(
+        self, method, path, body=None, *, not_found_message=None, config=None, timeout=AGENT_TIMEOUT_SECONDS,
+    ):
         """Send a signed request to the agent's ``path`` and return the JSON object it answered.
 
         503 ``unavailable`` when the deployment names no agent, the network fails or the agent answers 5xx, 404
@@ -114,7 +129,7 @@ class LiwanTelephonyAgent(models.AbstractModel):
             headers['Content-Type'] = 'application/json'
         url = f'{base}{path}'
         try:
-            answer = self._liwan_send(verb, url, payload, headers)
+            answer = self._liwan_send(verb, url, payload, headers, timeout)
         except urllib.error.HTTPError as error:
             _logger.warning('liwan_telephony: the agent answered %s for %s %s', error.code, verb, path)
             if error.code == 404:
@@ -157,9 +172,9 @@ class LiwanTelephonyAgent(models.AbstractModel):
                 'liwan_telephony: the agent answered an unexpected recording stop report for database %s', database,
             )
 
-    def _liwan_send(self, method, url, payload, headers):
+    def _liwan_send(self, method, url, payload, headers, timeout):
         """The one network call of the addon. A test replaces this method so no test needs a network."""
         data = payload if payload else None
         agent_request = urllib.request.Request(url, data=data, headers=headers, method=method)
-        with urllib.request.urlopen(agent_request, timeout=AGENT_TIMEOUT_SECONDS) as response:
+        with _AGENT_OPENER.open(agent_request, timeout=timeout) as response:
             return json.loads(response.read() or b'{}')

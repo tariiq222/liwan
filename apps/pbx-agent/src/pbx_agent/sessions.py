@@ -150,20 +150,8 @@ class SessionManager:
                 stale_ids.extend(str(row["auth_id"]) for row in live)
                 stale_ids.extend(str(row["auth_id"]) for row in expired)
 
-            active_auth_ids = [auth_id] + [kept_id for kept_id, _ in kept]
-            self._store.upsert_extension_session(
-                extension=extension,
-                auth_id=auth_id,
-                auth_username=auth_username,
-                password=password,
-                auth_ids=active_auth_ids,
-                session_seconds=self._settings.session_seconds,
-                transport=self._settings.pjsip_transport,
-                context=self._settings.pjsip_context,
-                from_domain=self._settings.public_host,
-                drop_auth_ids=stale_ids,
-            )
-
+            # The session is recorded before its password reaches pbx-db, so the reaper knows of every password the
+            # PBX may hold: a failure or a crash between the two writes never leaves one without an expiry.
             expires_at = moment + self._settings.session_seconds
             with self._db_lock, self._connection:
                 self._connection.execute(
@@ -171,6 +159,27 @@ class SessionManager:
                     "VALUES (?, ?, ?, ?, ?)",
                     (auth_id, extension, auth_username, moment, expires_at),
                 )
+
+            active_auth_ids = [auth_id] + [kept_id for kept_id, _ in kept]
+            try:
+                self._store.upsert_extension_session(
+                    extension=extension,
+                    auth_id=auth_id,
+                    auth_username=auth_username,
+                    password=password,
+                    auth_ids=active_auth_ids,
+                    session_seconds=self._settings.session_seconds,
+                    transport=self._settings.pjsip_transport,
+                    context=self._settings.pjsip_context,
+                    from_domain=self._settings.public_host,
+                    drop_auth_ids=stale_ids,
+                )
+            except PbxStoreError:
+                with self._db_lock, self._connection:
+                    self._connection.execute("DELETE FROM sessions WHERE auth_id = ?", (auth_id,))
+                raise
+
+            with self._db_lock, self._connection:
                 for kept_id, overlap_until in kept:
                     self._connection.execute(
                         "UPDATE sessions SET expires_at = ? WHERE auth_id = ?",

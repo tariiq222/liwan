@@ -4,7 +4,8 @@
 Asterisk is the source of truth for the call's state; this model stores what it reported. A repeated ``event_id``
 changes nothing (design 4.5), and the duration is computed from the timestamps rather than stored, so the row cannot
 disagree with itself. The remote party is stored in E.164 or left empty: a number the phone library cannot read is
-never guessed with a plus in front of it.
+never guessed with a plus in front of it. An anonymised call keeps its row and its listen trail and forgets the other
+party for good.
 """
 import re
 from datetime import datetime, timezone
@@ -39,6 +40,8 @@ E164 = re.compile(r'^\+[1-9][0-9]{6,14}$')
 # to 127 of them or dot, underscore and dash (``CALL_ID`` in ``apps/pbx-agent/src/pbx_agent/signing.py``). Both sides
 # read one rule, so an event the agent could never delete a recording for is refused before it is stored.
 LINKEDID_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
+# The daily run that deletes recordings; an anonymisation asks for it right away.
+RETENTION_CRON = 'liwan_telephony.ir_cron_liwan_telephony_recording_retention'
 # The country a number without a country prefix is read in, when the call's company names none.
 DEFAULT_PHONE_COUNTRY = 'base.sa'
 TIMESTAMP_FIELDS = ('started_at', 'answered_at', 'ended_at')
@@ -83,6 +86,7 @@ class LiwanTelephonyCall(models.Model):
     answered_at = fields.Datetime(readonly=True)
     ended_at = fields.Datetime(readonly=True)
     recording_state = fields.Selection(RECORDING_STATES, default='none', required=True, readonly=True)
+    anonymised_at = fields.Datetime(readonly=True, index='btree_not_null')
     duration_seconds = fields.Integer(compute='_compute_duration_seconds')
     company_id = fields.Many2one(
         'res.company', required=True, default=lambda self: self.env.company, index=True,
@@ -181,8 +185,12 @@ class LiwanTelephonyCall(models.Model):
         The state and the recording state only move one way, and their last values are final: a late, retried or
         reconciled event leaves a finished call finished and an expired recording expired. The direction and the
         company were decided by the first event, the start and the remote number by the first event that carried them,
-        and the extension number stays once an extension is linked.
+        and the extension number stays once an extension is linked. An anonymised call takes neither a number nor a
+        recording again.
         """
+        if self.anonymised_at:
+            values.pop('remote_number', None)
+            values.pop('recording_state', None)
         for name, ladder in ORDERED_LADDERS.items():
             if name in values and not moves_forward(self[name], values[name], ladder):
                 del values[name]
@@ -194,6 +202,17 @@ class LiwanTelephonyCall(models.Model):
         if values:
             self.write(values)
         return self
+
+    def _liwan_anonymise(self):
+        """Forget the other party of these calls, keeping the rows and the trail of who listened to them.
+
+        It writes as the caller, so only someone who may change a call may anonymise it. The audio is the same
+        person's data: the retention run deletes it from the agent, asked for now and again until it is confirmed.
+        """
+        if not self:
+            return
+        self.write({'remote_number': False, 'partner_id': False, 'anonymised_at': fields.Datetime.now()})
+        self.env.ref(RETENTION_CRON)._trigger()
 
     def _liwan_link_participants(self):
         """Bind the call, each once, to the extension the event named, to that extension's user and to the partner

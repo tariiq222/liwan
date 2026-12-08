@@ -67,10 +67,7 @@ class FakeConnection:
         self.in_transaction = False
         self.closed = False
 
-    def __enter__(self) -> FakeConnection:
-        return self
-
-    def __exit__(self, *_exc) -> None:
+    def close(self) -> None:
         self.closed = True
 
     def transaction(self) -> FakeTransaction:
@@ -118,7 +115,7 @@ class PostgresPbxStoreTest(unittest.TestCase):
         self.assertEqual(conn.transactions_started, 1)
         self.assertEqual(conn.transactions_committed, 1)
         self.assertEqual(conn.transactions_rolled_back, 0)
-        self.assertTrue(conn.closed)
+        self.assertFalse(conn.closed)
         self.assertEqual(
             conn.statements,
             [
@@ -140,6 +137,28 @@ class PostgresPbxStoreTest(unittest.TestCase):
             ],
         )
 
+    def test_a_connection_is_reused_replaced_when_dropped_and_closed_with_the_store(self) -> None:
+        opened: list[FakeConnection] = []
+
+        def fake_connect(_dsn: str, **_kw) -> FakeConnection:
+            opened.append(FakeConnection())
+            return opened[-1]
+
+        store = PostgresPbxStore(TEST_DSN, connect=fake_connect)
+        store.upsert_recording_config(policy="always", announce=True)
+        store.upsert_recording_config(policy="off", announce=False)
+        self.assertEqual(len(opened), 1)
+
+        # The server dropped the idle connection: the write is repeated once on a new one.
+        opened[0].fail_on_execute = OSError("server closed the connection")
+        store.upsert_recording_config(policy="always", announce=False)
+        self.assertEqual(len(opened), 2)
+        self.assertTrue(opened[0].closed)
+        self.assertEqual(opened[1].statements, [(UPSERT_RECORDING_CONFIG_SQL, ("always", False))])
+
+        store.close()
+        self.assertTrue(opened[1].closed)
+
     def test_upsert_endpoint_sql_allows_g711_only(self) -> None:
         # The pinned Asterisk image has no opus translator: an opus browser leg records an empty WAV and bridges to the
         # ulaw trunk without audio, so the endpoint offers G.711 alone and a peer that offers none is refused.
@@ -159,7 +178,7 @@ class PostgresPbxStoreTest(unittest.TestCase):
 
         self.assertEqual(conn.transactions_started, 1)
         self.assertEqual(conn.transactions_committed, 1)
-        self.assertTrue(conn.closed)
+        self.assertFalse(conn.closed)
         self.assertEqual(
             conn.statements,
             [
@@ -176,7 +195,7 @@ class PostgresPbxStoreTest(unittest.TestCase):
 
         self.assertEqual(conn.transactions_started, 1)
         self.assertEqual(conn.transactions_committed, 1)
-        self.assertTrue(conn.closed)
+        self.assertFalse(conn.closed)
         self.assertEqual(
             conn.statements,
             [
@@ -199,7 +218,7 @@ class PostgresPbxStoreTest(unittest.TestCase):
 
         self.assertEqual(conn.transactions_started, 2)
         self.assertEqual(conn.transactions_committed, 2)
-        self.assertTrue(conn.closed)
+        self.assertFalse(conn.closed)
         self.assertEqual(
             conn.statements,
             [

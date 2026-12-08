@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import sys
 import tempfile
 import unittest
@@ -668,6 +669,85 @@ class RecordingRoutesTest(unittest.TestCase):
         answer = self.delete(["1764049999.1"])
         self.assertEqual(answer.status_code, 200, answer.text)
         self.assertEqual(answer.json(), {"deleted": [], "missing": ["1764049999.1"]})
+
+
+class RecordingStorageRoutesTest(unittest.TestCase):
+    """What the company's recordings hold, and the sweep of the files past retention."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch("pbx_agent.app.AriListener.run_forever", side_effect=lambda stop: stop.wait())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.root = Path(self.tmp.name)
+        self.settings = make_settings(self.root)
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.ingest = AriIngest(
+            EventQueue(self.root / "ingest.sqlite3"),
+            database=self.settings.database,
+            inbound_context=self.settings.inbound_context,
+            recordings_dir=self.settings.recordings_dir,
+            clock=lambda: float(NOW),
+        )
+        app = create_app(self.settings, AriClient(FakeAri()), pbx_store=FakePbxStore(), ingest=self.ingest, clock=lambda: float(NOW))
+        self.client = stack.enter_context(TestClient(app))
+
+    def record(self, name: str, *, age: int = 0, size: int = 4) -> Path:
+        file = self.settings.recordings_dir / name
+        file.write_bytes(b"x" * size)
+        os.utime(file, (NOW - age, NOW - age))
+        return file
+
+    def sweep(self, older_than: int):
+        return signed_request(self.client, "POST", "/recordings/sweep", payload={"database": "liwan_acme", "older_than": older_than})
+
+    def test_usage_counts_the_recordings_alone(self) -> None:
+        self.record("1700000000.1.wav", size=10)
+        self.record("1700000000.2.wav", size=5)
+        self.record("notes.txt", size=100)
+        outside = self.root / "outside.wav"
+        outside.write_bytes(b"x" * 100)
+        (self.settings.recordings_dir / "1700000000.3.wav").symlink_to(outside)
+
+        answer = signed_request(self.client, "GET", "/recordings/usage")
+        self.assertEqual(answer.status_code, 200)
+        self.assertEqual(answer.json(), {"bytes": 15, "files": 2})
+
+    def test_usage_and_sweep_require_the_signature_and_the_company_database(self) -> None:
+        self.assertEqual(self.client.get("/recordings/usage").status_code, 401)
+        self.assertEqual(signed_request(self.client, "GET", "/recordings/usage", database="liwan_other").status_code, 403)
+        payload = {"database": "liwan_acme", "older_than": NOW - 200000}
+        self.assertEqual(signed_request(self.client, "POST", "/recordings/sweep", payload=payload, key=OTHER).status_code, 401)
+
+    def test_sweep_deletes_what_was_written_before_the_cutoff(self) -> None:
+        old = self.record("1700000000.1.wav", age=300000)
+        live = self.record("1700000000.2.wav", age=300000)
+        recent = self.record("1700000000.3.wav", age=1000)
+        other = self.record("notes.txt", age=300000)
+        self.ingest.handle(channel_event("ChannelCreated", "1700000000.2"), now=float(NOW))
+
+        answer = self.sweep(NOW - 200000)
+        self.assertEqual(answer.status_code, 200)
+        self.assertEqual(answer.json(), {"deleted": ["1700000000.1"]})
+        self.assertFalse(old.exists())
+        self.assertTrue(live.exists() and recent.exists() and other.exists())
+
+    def test_sweep_refuses_a_cutoff_younger_than_a_day(self) -> None:
+        recent = self.record("1700000000.1.wav", age=1000)
+        self.assertEqual(self.sweep(NOW).status_code, 422)
+        self.assertTrue(recent.exists())
+
+    def test_delete_with_one_call_id_purges_that_call_alone(self) -> None:
+        purged = self.record("1700000000.1.wav")
+        kept = self.record("1700000000.2.wav")
+        answer = signed_request(
+            self.client, "POST", "/recordings/delete", payload={"database": "liwan_acme", "linkedids": ["1700000000.1"]}
+        )
+        self.assertEqual(answer.json(), {"deleted": ["1700000000.1"], "missing": []})
+        self.assertFalse(purged.exists())
+        self.assertTrue(kept.exists())
 
 
 class LineRoutesTest(unittest.TestCase):

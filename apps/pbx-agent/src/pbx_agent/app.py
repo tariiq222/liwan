@@ -1,12 +1,13 @@
 """The HTTP surface and the lifecycle of the background work (design 2, 4.1, 4.4, 4.6).
 
-Two routes are public, ``GET /health`` and ``GET /pbx/recordings/<token>``, and twelve are called by Odoo alone on the
+Two routes are public, ``GET /health`` and ``GET /pbx/recordings/<token>``, and fourteen are called by Odoo alone on the
 company's private network: ``POST /registration``, ``DELETE /registration/{extension}``, ``PUT /extensions/{extension}``,
 ``DELETE /extensions/{extension}``, ``POST /recordings/link``, ``PUT /recording/config``, ``POST /recordings/stop``,
-``POST /recordings/delete``, ``GET /lines/info``, ``PUT /lines/{line_id}``, ``DELETE /lines/{line_id}`` and
-``POST /lines/{line_id}/test``. The ARI event stream, the delivery worker, the reconciliation pass and the session reaper
-are daemon threads started with the app and stopped with it. The ARI probe, the queue and the disk read the health
-report are pushed off the event loop, since each may wait on the network or on SQLite.
+``POST /recordings/delete``, ``POST /recordings/sweep``, ``GET /recordings/usage``, ``GET /lines/info``,
+``PUT /lines/{line_id}``, ``DELETE /lines/{line_id}`` and ``POST /lines/{line_id}/test``. The ARI event stream, the
+delivery worker, the reconciliation pass and the session reaper are daemon threads started with the app and stopped with
+it. The ARI probe, the queue and the disk read the health report are pushed off the event loop, since each may wait on
+the network or on SQLite.
 
 A background pass that raises is logged by exception class and the worker keeps its tick: a dead worker thread would
 otherwise look exactly like a busy one, which is why the report carries a beat per worker.
@@ -134,6 +135,7 @@ def create_app(
             for worker in workers:
                 worker.join(timeout=WORKER_JOIN_SECONDS)
             sessions.close()
+            store.close()
             queue.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)

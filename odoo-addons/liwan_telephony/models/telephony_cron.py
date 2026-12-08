@@ -4,7 +4,11 @@
 The agent holds the audio; Odoo holds the policy and the row's state. A daily run reads the database's one recording
 policy and asks the agent to delete one bounded batch of the recordings whose retention window has passed, then marks
 ``expired`` exactly the calls the agent reported deleted or missing. A recording the agent still considers active stays
-``available`` and is reported, so the next run asks again rather than claiming a file the disk still holds.
+``available`` and is reported, so the next run asks again rather than claiming a file the disk still holds. The
+recording of an anonymised call is asked for whatever its age, ahead of the rest.
+
+A file no call row points at is never named by that batch, so each run also asks the agent to sweep every recording
+written before the same retention cutoff.
 
 One row never stops the run: the agent refuses a whole delete request for one call id outside its call-id rule, so a
 row stored under such an id is logged and skipped, and the rest of the batch is still asked about.
@@ -13,9 +17,10 @@ The recording's honest timestamp is the call's end: the file exists once the cal
 never recorded an end time falls back to the row's creation, never to a guess.
 """
 import logging
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 from odoo import api, fields, models
+from odoo.fields import Domain
 
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_telephony.models.telephony_call import (
@@ -28,6 +33,7 @@ _logger = logging.getLogger(__name__)
 # The most calls one agent request asks about: a bounded batch keeps a request and its answer small.
 RETENTION_BATCH = 200
 DELETE_RECORDINGS_PATH = '/recordings/delete'
+SWEEP_RECORDINGS_PATH = '/recordings/sweep'
 NO_AGENT = 'liwan_telephony: no agent is configured; recordings past retention stay available and are asked again'
 NO_SETTINGS = 'liwan_telephony: the recording settings record is missing; the retention run is skipped'
 
@@ -39,11 +45,11 @@ class LiwanTelephonyCron(models.AbstractModel):
 
     @api.model
     def _liwan_expire_recordings(self):
-        """Expire the recordings past the database's retention window; returns how many rows were expired.
+        """Delete the recordings past the database's retention window and those of anonymised calls; returns how many
+        rows were expired.
 
         The agent is the only one who can delete the file, so a deployment without one keeps its recordings rather
-        than reporting an expiry that never happened on disk. A call whose id the agent's call-id rule refuses is
-        reported and skipped: its row stays ``available``, and the batch it was selected in still runs.
+        than reporting an expiry that never happened on disk.
         """
         if not self.env['liwan.telephony.agent']._liwan_is_configured():
             _logger.warning(NO_AGENT)
@@ -53,13 +59,25 @@ class LiwanTelephonyCron(models.AbstractModel):
             _logger.warning(NO_SETTINGS)
             return 0
         cutoff = fields.Datetime.now() - timedelta(days=settings.recording_retention_days)
-        calls = self.env['liwan.telephony.call'].search([
-            ('recording_state', '=', 'available'),
-            ('state', 'in', TERMINAL_STATES),
-            '|',
-            '&', ('ended_at', '!=', False), ('ended_at', '<', cutoff),
-            '&', ('ended_at', '=', False), ('create_date', '<', cutoff),
-        ], limit=RETENTION_BATCH, order='ended_at, id')
+        return self._liwan_expire_calls(cutoff) + self._liwan_sweep(cutoff)
+
+    @api.model
+    def _liwan_expire_calls(self, cutoff):
+        """Expire one batch of the calls whose recording is due. A call whose id the agent's call-id rule refuses is
+        reported and skipped: its row stays as it was, and the batch it was selected in still runs."""
+        anonymised = Domain('anonymised_at', '!=', False) & Domain('recording_state', '!=', 'expired')
+        past_retention = (
+            Domain('recording_state', '=', 'available')
+            & Domain('state', 'in', TERMINAL_STATES)
+            & (
+                (Domain('ended_at', '!=', False) & Domain('ended_at', '<', cutoff))
+                | (Domain('ended_at', '=', False) & Domain('create_date', '<', cutoff))
+            )
+        )
+        # An empty ``anonymised_at`` sorts last, so an erasure never waits behind the retention backlog.
+        calls = self.env['liwan.telephony.call'].search(
+            anonymised | past_retention, limit=RETENTION_BATCH, order='anonymised_at, ended_at, id',
+        )
         if not calls:
             return 0
         askable = calls.filtered(lambda call: LINKEDID_PATTERN.fullmatch(call.linkedid))
@@ -81,10 +99,33 @@ class LiwanTelephonyCron(models.AbstractModel):
         still_active = askable - expired
         if still_active:
             _logger.warning(
-                'liwan_telephony: the agent still holds %s recording(s) past retention: %s',
+                'liwan_telephony: the agent still holds %s recording(s) due for deletion: %s',
                 len(still_active), ', '.join(still_active.mapped('linkedid')),
             )
         return len(expired)
+
+    @api.model
+    def _liwan_sweep(self, cutoff):
+        """Have the agent delete the files written before ``cutoff``, and expire the rows that still named one."""
+        try:
+            answer = self.env['liwan.telephony.agent']._liwan_request('POST', SWEEP_RECORDINGS_PATH, {
+                'database': self.env.cr.dbname,
+                'older_than': int(cutoff.replace(tzinfo=timezone.utc).timestamp()),
+            })
+        except ApiError as error:
+            _logger.warning('liwan_telephony: sweeping the recordings past retention failed: %s', error.message)
+            return 0
+        deleted = answer.get('deleted')
+        if not isinstance(deleted, list):
+            _logger.warning('liwan_telephony: the agent answered an unexpected recording sweep report')
+            return 0
+        calls = self.env['liwan.telephony.call'].search([
+            ('linkedid', 'in', [linkedid for linkedid in deleted if isinstance(linkedid, str)]),
+            ('recording_state', '=', 'available'),
+        ])
+        if calls:
+            calls.write({'recording_state': 'expired'})
+        return len(calls)
 
     @api.model
     def _liwan_delete(self, calls):
