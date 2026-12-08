@@ -38,9 +38,9 @@ from deploy.backup.artifact import (
     DATABASE_MEMBER,
     MANIFEST_NAME,
     OBJECTS_DIRECTORY,
-    PASSPHRASE_ENVIRONMENT_VARIABLE,
 )
 from deploy.backup.capture import CONTROL_PLANE_SOURCE, capture
+from deploy.backup.keyring import KEY_ID_ENVIRONMENT_VARIABLE, KEYRING_ENVIRONMENT_VARIABLE, Keyring
 from deploy.backup.snapshot import CaptureSource
 from deploy.s3_client import FilesystemStore
 
@@ -99,20 +99,25 @@ class ScriptedTools:
 class RestoreCase(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix='liwan-cp-restore-')).resolve()
-        self.passphrase = self.root / 'passphrase'
+        self.keyring_dir = self.root / 'keyring'
+        self.keyring_dir.mkdir(mode=0o700)
+        self.keyring_dir.chmod(0o700)
+        self.passphrase = self.keyring_dir / 'k1'
         self.passphrase.write_text(PASSPHRASE + '\n', encoding='utf-8')
         self.passphrase.chmod(0o600)
+        self.keyring = Keyring(self.keyring_dir, 'k1')
         self.bucket = self.root / 'bucket'
         pg_dump = self.root / 'pg_dump'
         pg_dump.write_text('', encoding='utf-8')
         capture(
             store=FilesystemStore(self.bucket), tenant=CONTROL_PLANE_SOURCE,
             source=CaptureSource('liwan_control', None, pg_dump), kind='hourly',
-            work_root=self.root / 'work', passphrase_file=self.passphrase,
+            work_root=self.root / 'work', keyring=self.keyring,
             now=datetime.now(timezone.utc), runner=ScriptedTools(),
         )
         self._environment = dict(os.environ)
-        os.environ[PASSPHRASE_ENVIRONMENT_VARIABLE] = str(self.passphrase)
+        os.environ[KEYRING_ENVIRONMENT_VARIABLE] = str(self.keyring_dir)
+        os.environ[KEY_ID_ENVIRONMENT_VARIABLE] = 'k1'
 
     def tearDown(self) -> None:
         os.environ.clear()
@@ -235,7 +240,7 @@ class TestRestore(RestoreCase):
             capture(
                 store=FilesystemStore(self.bucket), tenant=CONTROL_PLANE_SOURCE,
                 source=CaptureSource('liwan_control', None, pg_dump), kind='hourly',
-                work_root=self.root / 'work', passphrase_file=self.passphrase,
+                work_root=self.root / 'work', keyring=self.keyring,
                 now=datetime.now(timezone.utc) + timedelta(seconds=5), runner=ScriptedTools(),
             )
         tools = ScriptedTools()
@@ -259,7 +264,7 @@ class TestRestore(RestoreCase):
             capture(
                 store=FilesystemStore(self.bucket), tenant=CONTROL_PLANE_SOURCE,
                 source=CaptureSource('liwan_control', None, pg_dump), kind='hourly',
-                work_root=self.root / 'work', passphrase_file=self.passphrase,
+                work_root=self.root / 'work', keyring=self.keyring,
                 now=datetime.now(timezone.utc) + timedelta(seconds=5), runner=ScriptedTools(),
             )
         tools = ScriptedTools()

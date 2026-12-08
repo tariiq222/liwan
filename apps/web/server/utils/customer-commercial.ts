@@ -24,7 +24,8 @@ type CustomerConfig = {
 
 export type CustomerPrincipal = { actor_id: string; kind: 'customer'; tenant_id: string; capabilities: CustomerCommercialCapability[] }
 
-export const CSRF_COOKIE = 'liwan_csrf'
+/** `__Host-`: Secure, Path=/ and no Domain, so a sibling or parent domain cannot plant the token this browser double-submits. */
+export const CSRF_COOKIE = '__Host-liwan_csrf'
 export const CSRF_HEADER = 'x-liwan-csrf'
 /** Keys that carry identity or authority. They are only ever derived server-side, so a client sending one is rejected. */
 export const FORBIDDEN_KEYS = new Set(['tenant_id', 'customer_id', 'capabilities', 'capability', 'principal', 'actor_id', 'issuer', 'kind_principal', 'tenantid', 'customerid'])
@@ -144,7 +145,7 @@ export function ensureCsrfCookie(event: H3Event): string {
   const held = getCookie(event, CSRF_COOKIE)
   if (held) return held
   const token = randomBytes(24).toString('hex')
-  setCookie(event, CSRF_COOKIE, token, { sameSite: 'strict', secure: getRequestURL(event).protocol === 'https:', httpOnly: false, path: '/' })
+  setCookie(event, CSRF_COOKIE, token, { sameSite: 'strict', secure: true, httpOnly: false, path: '/' })
   return token
 }
 
@@ -573,7 +574,7 @@ export async function forwardWorkspaceLookup(event: H3Event): Promise<unknown> {
 }
 
 /** The edge (deploy/stack/Caddyfile) sets this from the client address on the invitation routes; the
- * guard strips it everywhere else. The control plane reads the same name, with the signature, to key its invitation rate limit. */
+ * guard refuses it everywhere else. The control plane reads the same name, with the signature, to key its invitation rate limit. */
 export const INVITATION_CLIENT_HEADER = 'x-liwan-client-ip'
 const MIN_SERVICE_KEY_LENGTH = 32
 

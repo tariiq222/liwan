@@ -126,8 +126,8 @@ services:
     expose: ["5060", "8088"]
     ports:
       # The company's fixed RTP block is published in every mode: the provider's media arrives there in the credentials
-      # mode too (design 12.3), and so do the mode-b devices' media. The browser leg needs none of it: coturn reaches
-      # Asterisk on the private network.
+      # mode too (design 12.3), and so do the mode-b devices' media. The browser leg's relayed media arrives on this
+      # same block, from coturn's relay on the same address.
       - "${LIWAN_TELEPHONY_STATIC_ADDRESS}:${LIWAN_TELEPHONY_RTP_START}-${LIWAN_TELEPHONY_RTP_END}:${LIWAN_TELEPHONY_RTP_START}-${LIWAN_TELEPHONY_RTP_END}/udp"
       # @if LIWAN_TELEPHONY_PUBLIC_SIP
       # The SIP port is published only for a provider that authenticates the company by address, or for mode-b devices
@@ -177,9 +177,11 @@ services:
       - "${LIWAN_TELEPHONY_STATIC_ADDRESS}:${LIWAN_TELEPHONY_TURN_PORT}:3478/tcp"
       - "${LIWAN_TELEPHONY_STATIC_ADDRESS}:${LIWAN_TELEPHONY_TURN_MIN_PORT}-${LIWAN_TELEPHONY_TURN_MAX_PORT}:${LIWAN_TELEPHONY_TURN_MIN_PORT}-${LIWAN_TELEPHONY_TURN_MAX_PORT}/udp"
     # @endif
-    # The private network reaches Asterisk's RTP; the uplink is the route the relayed traffic takes to the browser, so
-    # the published ports above work (a container on an internal network alone has no path back to the internet).
-    networks: [telephony_internal, telephony_uplink]
+    # The uplink is the only network: coturn relays to Asterisk's published RTP block on the operator's address and back
+    # to the browser (a container on an internal network alone has no path to either). It has no route to the private
+    # network, so it reaches no pbx-db. ARI is on the uplink network too, but TURN cannot relay to it (UDP only, and
+    # every peer except the static address is denied).
+    networks: [telephony_uplink]
     healthcheck:
       # The image ships bash, and turnserver listens on TCP as well as UDP (turnserver.conf does not disable it).
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3478"]
@@ -280,13 +282,13 @@ services:
       asterisk: { condition: service_healthy }
 
 networks:
-  # The company's private network: Asterisk's ARI and the browser leg, and coturn's path to Asterisk's RTP. Nothing
-  # from here is ever published; only the ports above leave the host.
+  # The company's private network: Asterisk's ARI, the browser leg and pbx-db. Nothing from here is ever published; only
+  # the ports above leave the host.
   telephony_internal:
     name: ${LIWAN_TELEPHONY_COMPANY_ID:?}-telephony-internal
     internal: true
-  # The provider's leg, the event path to Odoo, and TURN's relayed traffic back to the browser. Asterisk, pbx-agent and
-  # coturn are the members.
+  # The provider's leg, the event path to Odoo, and TURN's relayed traffic to Asterisk's RTP block and back to the
+  # browser. Asterisk, pbx-agent and coturn are the members.
   telephony_uplink:
     name: ${LIWAN_TELEPHONY_COMPANY_ID:?}-telephony-uplink
 

@@ -26,6 +26,7 @@ from deploy.backup import bucket as backup_bucket
 from deploy.backup import capture as capture_artifact, fetch_artifact
 from deploy.backup.dump import build_pg_dump_argv as build_dump_argv, build_pg_restore_table_argv
 from deploy.backup.errors import BackupError
+from deploy.backup.keyring import keyring_from_environment
 from deploy.backup.manifest import KIND_CANDIDATE, BackupManifest
 from deploy.backup.snapshot import CaptureSource
 from tools.shared_saas_lifecycle.odoo_effect import (
@@ -552,7 +553,7 @@ print('{}')
         if self.authority.get('manifestSha256'):
             require_hash(manifest_path, self.authority['manifestSha256'])
         try:
-            manifest = BackupManifest.from_json(manifest_path.read_bytes(), self.passphrase_file())
+            manifest = BackupManifest.from_json(manifest_path.read_bytes(), self.keyring())
         except BackupError:
             raise EffectError('manifest_invalid') from None
         if (manifest.tenant, manifest.kind, manifest.captured_at) != (ref.tenant, ref.kind, ref.captured_at):
@@ -596,7 +597,7 @@ print('{}')
     def fetch_plaintext(self, ref, manifest, private):
         """The artifact's verified plaintext tree: the dump, and the objects exactly as its index pins them."""
         try:
-            fetched = fetch_artifact(self.store(), ref, private / 'artifact', passphrase_file=self.passphrase_file())
+            fetched = fetch_artifact(self.store(), ref, private / 'artifact', keyring=self.keyring())
             index = (fetched.artifact_dir / backup_artifact.CONTENTS_MEMBER).read_bytes()
             objects = fetched.artifact_dir / backup_artifact.OBJECTS_DIRECTORY
             differing = backup_bucket.compare(index, objects)
@@ -609,10 +610,10 @@ print('{}')
             raise EffectError('artifact_hash_mismatch')
         return dump, objects, sorted(keys)
 
-    def passphrase_file(self):
-        """The operator's backup key file, from the one variable the release path already sets."""
+    def keyring(self):
+        """The operator's backup keyring and current key id, from the two variables the release path sets."""
         try:
-            return backup_artifact.passphrase_from_environment(os.environ)
+            return keyring_from_environment(os.environ)
         except BackupError:
             raise EffectError('backup_key_unavailable') from None
 
@@ -663,7 +664,7 @@ print('{}')
         self.assert_no_effect_containers()
         self.remove_plaintext_orphans()
         # Without the key no artifact can be written, and that is knowable before anything is reserved.
-        passphrase = self.passphrase_file()
+        keyring = self.keyring()
         source_image=self.inspect_service('odoo')['Image'];postgres_image=self.inspect_service(DB_SERVICE)['Image']
         permit('reserve')
         backups=self.root/'backups';backups.mkdir(mode=0o700,exist_ok=True);no_symlink(backups)
@@ -677,7 +678,7 @@ print('{}')
         with self.private_directory() as private:
             try:
                 capture_artifact(store=self.store(), tenant=self.tenant, source=source, kind=KIND_CANDIDATE,
-                                 work_root=private, passphrase_file=passphrase)
+                                 work_root=private, keyring=keyring)
             except BackupError:
                 # The package's message can name a path or a count; only the fact crosses the boundary.
                 raise EffectError('capture_refused') from None

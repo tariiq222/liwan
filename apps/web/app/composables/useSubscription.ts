@@ -17,7 +17,7 @@ export type BankTransferInstructions = {
   bank: { account_name: string; account_number: string; iban: string; instructions_ar: string; instructions_en: string }
   claim: BankTransferClaim | null
 }
-const CSRF_COOKIE = 'liwan_csrf'
+const CSRF_COOKIE = '__Host-liwan_csrf'
 /** Session cookie (no maxAge): the settled trial check dies with the browser session, like the identity it names. */
 const TRIAL_ACTIVATION_COOKIE = 'liwan_trial_activation_checked'
 /** The live value of the double-submit cookie, or null on the server and while the browser holds none. */

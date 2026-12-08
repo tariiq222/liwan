@@ -30,7 +30,6 @@ from pathlib import Path
 from unittest import mock
 
 from deploy.backup import artifact, bucket, lock as lock_module, recover, snapshot, store as store_module
-from deploy.backup.artifact import PASSPHRASE_ENVIRONMENT_VARIABLE
 from deploy.backup.capture import (
     CONTROL_PLANE_SOURCE,
     DELETE_BEYOND_WINDOW,
@@ -62,6 +61,13 @@ from deploy.backup.dump import (
     validate_db_name,
 )
 from deploy.backup.errors import BackupError, PurgeIncompleteError
+from deploy.backup.keyring import (
+    KEY_ID_ENVIRONMENT_VARIABLE,
+    KEYRING_ENVIRONMENT_VARIABLE,
+    Keyring,
+    keyring_from_environment,
+    read_passphrase,
+)
 from deploy.backup.lock import LOCK_DIR_NAME, database_lock, lock_directory
 from deploy.backup.manifest import (
     BackupManifest,
@@ -181,11 +187,15 @@ def fake_pg_dump(writes: bool = True, *, filestore: Path | None = None, modules=
 
 
 class PipelineCase(unittest.TestCase):
-    """A temporary tree with a passphrase file, a store and a work root."""
+    """A temporary tree with a keyring (current key ``k1``), a store and a work root."""
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix='liwan-pipeline-')).resolve()
+        self.keyring_dir = self.root / 'keyring'
+        self.keyring_dir.mkdir(mode=0o700)
+        self.keyring_dir.chmod(0o700)
         self.passphrase_file = self.write_passphrase()
+        self.keyring = Keyring(self.keyring_dir, 'k1')
         self.store = FilesystemStore(self.root / 'bucket')
         self.work_root = self.root / 'work'
         self.runner = Runner(self.postgres())
@@ -203,11 +213,17 @@ class PipelineCase(unittest.TestCase):
                 path.rmdir()
         self.root.rmdir()
 
-    def write_passphrase(self, content: str = PASSPHRASE, mode: int = 0o600) -> Path:
-        path = self.root / f'passphrase-{mode:o}'
+    def write_passphrase(self, content: str = PASSPHRASE, mode: int = 0o600, key_id: str = 'k1') -> Path:
+        """One key file of the ring, named by its id."""
+        path = self.keyring_dir / key_id
+        path.unlink(missing_ok=True)
         path.write_text(content + '\n', encoding='utf-8')
         path.chmod(mode)
         return path
+
+    def key_environment(self, key_id: str = 'k1') -> dict[str, str]:
+        """The two variables a command line reads the ring from."""
+        return {KEYRING_ENVIRONMENT_VARIABLE: str(self.keyring_dir), KEY_ID_ENVIRONMENT_VARIABLE: key_id}
 
     def filestore(self, name: str = 'liwan_scratch') -> Path:
         """The tenant's own directory, read as a bucket by the local source."""
@@ -239,7 +255,7 @@ class PipelineCase(unittest.TestCase):
             source=source or self.control_plane_source(),
             kind=kind,
             work_root=self.work_root,
-            passphrase_file=self.passphrase_file,
+            keyring=self.keyring,
             now=datetime.fromisoformat(captured_at),
             runner=runner or Runner(self.postgres()),
         )
@@ -252,7 +268,7 @@ class PipelineCase(unittest.TestCase):
             source=self.source(),
             kind=kind,
             work_root=self.work_root,
-            passphrase_file=self.passphrase_file,
+            keyring=self.keyring,
             now=datetime.fromisoformat(captured_at),
             runner=runner or self.runner,
         )
@@ -279,10 +295,10 @@ class TestEncryption(PipelineCase):
         decrypted = self.root / 'decrypted.bin'
 
         ciphertext_sha256 = artifact.encrypt_file(
-            plaintext, ciphertext, passphrase_file=self.passphrase_file, runner=self.runner,
+            plaintext, ciphertext, key_file=self.passphrase_file, runner=self.runner,
         )
         plaintext_sha256 = artifact.decrypt_file(
-            ciphertext, decrypted, passphrase_file=self.passphrase_file, runner=self.runner,
+            ciphertext, decrypted, key_file=self.passphrase_file, runner=self.runner,
         )
 
         self.assertEqual(ciphertext_sha256, artifact.sha256_file(ciphertext))
@@ -295,7 +311,7 @@ class TestEncryption(PipelineCase):
         plaintext.write_text('payload', encoding='utf-8')
         artifact.encrypt_file(
             plaintext, self.root / 'cipher.bin',
-            passphrase_file=self.passphrase_file, runner=self.runner,
+            key_file=self.passphrase_file, runner=self.runner,
         )
         encrypted = self.runner.calls_to(artifact.OPENSSL_BINARY)
         self.assertEqual(len(encrypted), 1)
@@ -311,7 +327,7 @@ class TestEncryption(PipelineCase):
         ciphertext = self.root / 'cipher.bin'
         ciphertext.write_bytes(b'already here')
         with self.assertRaises(BackupError):
-            artifact.encrypt_file(plaintext, ciphertext, passphrase_file=self.passphrase_file,
+            artifact.encrypt_file(plaintext, ciphertext, key_file=self.passphrase_file,
                             runner=self.runner)
         self.assertEqual(ciphertext.read_bytes(), b'already here')
         self.assertEqual(self.runner.calls_to(artifact.OPENSSL_BINARY), [])
@@ -322,7 +338,7 @@ class TestEncryption(PipelineCase):
         target = self.root / 'target.bin'
         target.write_bytes(b'already here')
         with self.assertRaises(BackupError):
-            artifact.decrypt_file(source, target, passphrase_file=self.passphrase_file,
+            artifact.decrypt_file(source, target, key_file=self.passphrase_file,
                             runner=self.runner)
         self.assertEqual(target.read_bytes(), b'already here')
 
@@ -334,24 +350,50 @@ class TestEncryption(PipelineCase):
                 path = self.write_passphrase(content)
                 with self.assertRaises(BackupError):
                     artifact.encrypt_file(plaintext, self.root / f'cipher-{len(content)}.bin',
-                                    passphrase_file=path, runner=self.runner)
+                                    key_file=path, runner=self.runner)
 
     def test_a_passphrase_must_be_one_line_openssl_will_use(self):
         for content in ('\n' + PASSPHRASE, PASSPHRASE + '\nignored',
                         PASSPHRASE + '\x00ignored', 'x' * 1024):
             with self.subTest(content=repr(content[:20])), self.assertRaises(BackupError):
-                artifact.require_passphrase_file(self.write_passphrase(content))
+                read_passphrase(self.write_passphrase(content))
 
     def test_a_passphrase_file_others_can_read_is_refused(self):
         path = self.write_passphrase(mode=0o644)
         with self.assertRaises(BackupError):
-            artifact.require_passphrase_file(path)
+            read_passphrase(path)
+        with self.assertRaisesRegex(BackupError, "'k1'"):
+            self.keyring.key_file('k1')
 
-    def test_a_relative_or_missing_passphrase_path_is_refused(self):
+    def test_a_key_the_ring_lacks_is_refused_by_its_id(self):
+        with self.assertRaisesRegex(BackupError, "'k9' is not in the keyring"):
+            self.keyring.key_file('k9')
+
+    def test_a_key_id_outside_the_grammar_is_refused(self):
+        for bad in ('', 'K1', '../k1', 'k1/..', 'a' * 33, 'k 1', 'k.1'):
+            with self.subTest(key_id=bad), self.assertRaises(BackupError):
+                self.keyring.key_file(bad)
+            with self.subTest(current=bad), self.assertRaises(BackupError):
+                Keyring(self.keyring_dir, bad)
+
+    def test_a_ring_that_is_not_an_owner_only_directory_is_refused(self):
+        self.keyring_dir.chmod(0o750)
+        with self.assertRaisesRegex(BackupError, '0700'):
+            Keyring(self.keyring_dir, 'k1')
+        self.keyring_dir.chmod(0o700)
         with self.assertRaises(BackupError):
-            artifact.require_passphrase_file(Path('passphrase'))
+            Keyring(Path('keyring'), 'k1')
         with self.assertRaises(BackupError):
-            artifact.require_passphrase_file(self.root / 'absent')
+            Keyring(self.root / 'absent', 'k1')
+        with self.assertRaises(BackupError):
+            Keyring(self.keyring_dir, 'k9')
+
+    def test_the_ring_comes_from_two_variables_and_both_are_required(self):
+        self.assertEqual(keyring_from_environment(self.key_environment()), self.keyring)
+        for missing in (KEYRING_ENVIRONMENT_VARIABLE, KEY_ID_ENVIRONMENT_VARIABLE):
+            environ = {name: value for name, value in self.key_environment().items() if name != missing}
+            with self.subTest(missing=missing), self.assertRaisesRegex(BackupError, missing):
+                keyring_from_environment(environ)
 
     def test_a_failed_openssl_run_raises_and_returns_no_digest(self):
         plaintext = self.root / 'plain.bin'
@@ -359,7 +401,7 @@ class TestEncryption(PipelineCase):
         failing = Runner(lambda argv, **_kwargs: Completed(returncode=1), real_openssl=False)
         with self.assertRaises(BackupError):
             artifact.encrypt_file(plaintext, self.root / 'cipher.bin',
-                            passphrase_file=self.passphrase_file, runner=failing)
+                            key_file=self.passphrase_file, runner=failing)
 
     def test_the_openssl_argv_is_a_list_the_passphrase_never_enters(self):
         plaintext = self.root / 'plain.bin'
@@ -502,6 +544,7 @@ class TestManifest(PipelineCase):
             'contents_sha256': 'd' * 64,
             'contents_object_count': 2,
             'contents_object_bytes': 20,
+            'key_id': 'k1',
         }
         fields.update(overrides)
         return BackupManifest(**fields)
@@ -509,35 +552,36 @@ class TestManifest(PipelineCase):
     def test_json_round_trip_keeps_every_field(self):
         manifest = self.manifest()
         self.assertEqual(
-            BackupManifest.from_json(manifest.to_json(self.passphrase_file), self.passphrase_file),
+            BackupManifest.from_json(manifest.to_json(self.keyring), self.keyring),
             manifest,
         )
         self.assertEqual(manifest.consistency, 'SNAPSHOT')
         self.assertEqual(manifest.cipher, 'aes-256-cbc-pbkdf2')
-        self.assertEqual(manifest.payload()['format'], 'odoo-pg-bucket-v2')
+        self.assertEqual(manifest.payload()['format'], 'odoo-pg-bucket-v3')
+        self.assertEqual(manifest.payload()['key_id'], 'k1')
 
     def test_a_manifest_without_one_half_or_with_a_zeroed_one_is_refused(self):
-        valid = json.loads(self.manifest().to_json(self.passphrase_file))
+        valid = json.loads(self.manifest().to_json(self.keyring))
         for field_name in ('database_sha256', 'contents_sha256', 'contents_object_count',
                            'contents_object_bytes'):
             absent = {key: value for key, value in valid.items() if key != field_name}
             with self.subTest(field_name=field_name), self.assertRaises(BackupError):
-                BackupManifest.from_json(json.dumps(absent), self.passphrase_file)
+                BackupManifest.from_json(json.dumps(absent), self.keyring)
         zeroed = dict(valid, contents_sha256='0' * 64)
         with self.assertRaisesRegex(BackupError, 'zeroed'):
-            BackupManifest.from_json(json.dumps(zeroed), self.passphrase_file)
+            BackupManifest.from_json(json.dumps(zeroed), self.keyring)
         with self.assertRaises(BackupError):
             self.manifest(database_sha256='0' * 64)
 
     def test_another_format_is_refused_rather_than_upgraded(self):
-        payload = json.loads(self.manifest().to_json(self.passphrase_file))
-        for other in ('odoo-pg-bucket', 'odoo-pg-bucket-v3'):
+        payload = json.loads(self.manifest().to_json(self.keyring))
+        for other in ('odoo-pg-bucket', 'odoo-pg-bucket-v4'):
             payload['format'] = other
-            with self.subTest(format=other), self.assertRaisesRegex(BackupError, 'odoo-pg-bucket-v2'):
-                BackupManifest.from_json(json.dumps(payload), self.passphrase_file)
+            with self.subTest(format=other), self.assertRaisesRegex(BackupError, 'odoo-pg-bucket-v3'):
+                BackupManifest.from_json(json.dumps(payload), self.keyring)
         payload.pop('format')
         with self.assertRaises(BackupError):
-            BackupManifest.from_json(json.dumps(payload), self.passphrase_file)
+            BackupManifest.from_json(json.dumps(payload), self.keyring)
 
     def test_a_negative_or_mismatched_contents_half_is_refused(self):
         with self.assertRaises(BackupError):
@@ -552,36 +596,65 @@ class TestManifest(PipelineCase):
             with self.subTest(count=count):
                 manifest = self.manifest(contents_object_count=count, contents_object_bytes=0)
                 round_tripped = BackupManifest.from_json(
-                    manifest.to_json(self.passphrase_file), self.passphrase_file,
+                    manifest.to_json(self.keyring), self.keyring,
                 )
                 self.assertEqual(round_tripped, manifest)
 
     def test_consistency_is_one_value_and_no_other_is_read_back(self):
-        payload = json.loads(self.manifest().to_json(self.passphrase_file))
+        payload = json.loads(self.manifest().to_json(self.keyring))
         for other in ('CONSISTENT', 'QUIESCED', 'snapshot'):
             payload['consistency'] = other
             with self.subTest(consistency=other), self.assertRaises(BackupError):
-                BackupManifest.from_json(json.dumps(payload), self.passphrase_file)
+                BackupManifest.from_json(json.dumps(payload), self.keyring)
 
     def test_an_unsigned_or_ambiguously_encoded_manifest_is_refused(self):
         manifest = self.manifest()
-        valid = manifest.to_json(self.passphrase_file)
+        valid = manifest.to_json(self.keyring)
         with self.assertRaisesRegex(BackupError, 'authentication tag'):
-            BackupManifest.from_json(json.dumps(manifest.payload()), self.passphrase_file)
+            BackupManifest.from_json(json.dumps(manifest.payload()), self.keyring)
         duplicate = valid.replace('"tenant":', '"tenant": "other", "tenant":')
         with self.assertRaisesRegex(BackupError, 'duplicate fields'):
-            BackupManifest.from_json(duplicate, self.passphrase_file)
+            BackupManifest.from_json(duplicate, self.keyring)
 
     def test_a_manifest_signed_with_a_different_passphrase_is_refused(self):
-        valid = self.manifest().to_json(self.passphrase_file)
-        other_key = self.write_passphrase('different test-only passphrase', mode=0o400)
+        valid = self.manifest().to_json(self.keyring)
+        self.write_passphrase('different test-only passphrase', mode=0o400)
         with self.assertRaisesRegex(BackupError, 'manifest authentication failed'):
-            BackupManifest.from_json(valid, other_key)
+            BackupManifest.from_json(valid, self.keyring)
+
+    def test_the_key_id_is_inside_the_authenticated_payload(self):
+        self.write_passphrase('the second key of the test ring', key_id='k2')
+        valid = json.loads(self.manifest().to_json(self.keyring))
+        self.assertEqual(valid['key_id'], 'k1')
+        valid['key_id'] = 'k2'
+        with self.assertRaisesRegex(BackupError, 'manifest authentication failed'):
+            BackupManifest.from_json(json.dumps(valid), self.keyring)
+
+    def test_a_manifest_naming_a_key_the_ring_lacks_is_refused_by_that_id(self):
+        valid = self.manifest(key_id='k7')
+        with self.assertRaisesRegex(BackupError, "'k7'"):
+            valid.to_json(self.keyring)
+        payload = dict(valid.payload(), authentication_tag='a' * 64)
+        with self.assertRaisesRegex(BackupError, "'k7' is not in the keyring"):
+            BackupManifest.from_json(json.dumps(payload), self.keyring)
+
+    def test_an_unlabelled_manifest_is_refused_with_a_clear_message(self):
+        payload = json.loads(self.manifest().to_json(self.keyring))
+        payload.pop('key_id')
+        with self.assertRaisesRegex(BackupError, 'names no valid key_id'):
+            BackupManifest.from_json(json.dumps(payload), self.keyring)
+        payload.update(format='odoo-pg-bucket-v2')
+        with self.assertRaisesRegex(BackupError, 'odoo-pg-bucket-v2 manifest names no backup key.*release that wrote it'):
+            BackupManifest.from_json(json.dumps(payload), self.keyring)
+        for bad in ('K1', '', 3, None, 'a' * 33):
+            payload.update(format='odoo-pg-bucket-v3', key_id=bad)
+            with self.subTest(key_id=bad), self.assertRaises(BackupError):
+                BackupManifest.from_json(json.dumps(payload), self.keyring)
 
     def test_a_malformed_manifest_is_refused(self):
         for text in ('', 'not json', '{}', '[]'):
             with self.subTest(text=text), self.assertRaises(BackupError):
-                BackupManifest.from_json(text, self.passphrase_file)
+                BackupManifest.from_json(text, self.keyring)
 
     def test_a_non_utc_or_naive_capture_time_is_refused(self):
         naive = datetime(2026, 11, 8)
@@ -617,7 +690,7 @@ class TestCapture(PipelineCase):
             f'{TENANT}/hourly/2026-11-08T000000Z/{artifact.MANIFEST_NAME}',
         ])
         self.assertGreater(self.store.head(self.keys()[0]), 0)
-        uploaded = BackupManifest.from_json(self.store.get(self.keys()[2]), self.passphrase_file)
+        uploaded = BackupManifest.from_json(self.store.get(self.keys()[2]), self.keyring)
         self.assertEqual(uploaded, manifest)
         self.assertEqual(uploaded.consistency, 'SNAPSHOT')
 
@@ -701,7 +774,7 @@ class TestCapture(PipelineCase):
                 source=self.source(),
                 kind='hourly',
                 work_root=self.work_root,
-                passphrase_file=self.passphrase_file,
+                keyring=self.keyring,
                 now=datetime.fromisoformat(STAMP),
                 runner=self.runner,
             )
@@ -753,7 +826,7 @@ class TestCapture(PipelineCase):
         with self.assertRaises(StorageError):
             capture(
                 store=BrokenStore(self.root / 'broken'), tenant=TENANT, source=self.source(),
-                kind='hourly', work_root=self.work_root, passphrase_file=self.passphrase_file,
+                kind='hourly', work_root=self.work_root, keyring=self.keyring,
                 now=datetime.fromisoformat(STAMP), runner=self.runner,
             )
         self.assertEqual(list(self.work_root.iterdir()), [])
@@ -772,6 +845,117 @@ class TestCapture(PipelineCase):
         self.assertFalse(any('PGPASSWORD' in argument for argument in argv))
 
 
+class TestKeyRotation(PipelineCase):
+    """A capture names its key; a restore opens the artifact with the key it names."""
+
+    SECOND_PASSPHRASE = 'the second key of the test ring'
+
+    def rotate(self) -> Keyring:
+        """Add ``k2`` beside ``k1`` and make it the current key."""
+        self.write_passphrase(self.SECOND_PASSPHRASE, key_id='k2')
+        return Keyring(self.keyring_dir, 'k2')
+
+    def capture_with(self, keyring: Keyring, captured_at: str) -> BackupManifest:
+        return capture(
+            store=self.store, tenant=TENANT, source=self.source(), kind='hourly', work_root=self.work_root,
+            keyring=keyring, now=datetime.fromisoformat(captured_at), runner=self.runner,
+        )
+
+    def fetch(self, keyring: Keyring, ref) -> Path:
+        destination = Path(tempfile.mkdtemp(prefix='fetched-', dir=self.root)) / 'artifact'
+        return recover.fetch_artifact(self.store, ref, destination, keyring=keyring, runner=self.runner).artifact_dir
+
+    def test_a_capture_writes_its_key_id_inside_the_authenticated_payload(self):
+        manifest = self.capture()
+        self.assertEqual(manifest.key_id, 'k1')
+        stored = json.loads(self.store.get(self.keys_of_store()[-1]))
+        self.assertEqual(stored['key_id'], 'k1')
+        stored['key_id'] = 'k2'
+        self.rotate()
+        with self.assertRaisesRegex(BackupError, 'manifest authentication failed'):
+            BackupManifest.from_json(json.dumps(stored), self.keyring)
+
+    def keys_of_store(self) -> list[str]:
+        return [key for key in self.store.list(f'{TENANT}/') if key.endswith(artifact.MANIFEST_NAME)]
+
+    def test_an_artifact_naming_an_absent_key_fails_by_its_id(self):
+        self.capture()
+        self.keyring_dir.joinpath('k1').unlink()
+        self.write_passphrase(self.SECOND_PASSPHRASE, key_id='k2')
+        ref = recover.latest_artifact(self.store, TENANT)
+        with self.assertRaisesRegex(BackupError, "backup key 'k1' is not in the keyring"):
+            self.fetch(Keyring(self.keyring_dir, 'k2'), ref)
+
+    def test_an_older_artifact_restores_after_rotation_while_both_key_files_stay(self):
+        self.capture(captured_at='2026-11-08T10:00:00+00:00')
+        rotated = self.rotate()
+        newer = self.capture_with(rotated, '2026-11-08T11:00:00+00:00')
+        self.assertEqual(newer.key_id, 'k2')
+        refs = {ref.captured_at: ref for ref in artifact.footprints(self.store, TENANT)['hourly']}
+        for captured_at, ref in refs.items():
+            with self.subTest(captured_at=captured_at.isoformat()):
+                self.assertTrue((self.fetch(rotated, ref) / artifact.DATABASE_MEMBER).is_file())
+
+    def test_the_new_key_alone_cannot_open_an_artifact_of_the_old_one(self):
+        self.capture(captured_at='2026-11-08T10:00:00+00:00')
+        rotated = self.rotate()
+        self.keyring_dir.joinpath('k1').unlink()
+        ref = recover.latest_artifact(self.store, TENANT)
+        with self.assertRaisesRegex(BackupError, "'k1'"):
+            self.fetch(rotated, ref)
+
+    def test_an_unlabelled_artifact_is_refused_before_anything_is_downloaded(self):
+        self.capture()
+        key = self.keys_of_store()[-1]
+        payload = json.loads(self.store.get(key))
+        payload.pop('key_id')
+        self.store.delete(key)
+        self.store.put(key, json.dumps(payload).encode('utf-8'))
+        ref = recover.latest_artifact(self.store, TENANT)
+        with self.assertRaisesRegex(BackupError, 'names no valid key_id'):
+            self.fetch(self.keyring, ref)
+
+    def test_the_keys_command_counts_artifacts_per_key_id_and_marks_the_ring(self):
+        self.capture(captured_at='2026-11-08T10:00:00+00:00')
+        rotated = self.rotate()
+        self.capture_with(rotated, '2026-11-08T11:00:00+00:00')
+        self.capture_with(rotated, '2026-11-08T12:00:00+00:00')
+        self.write_passphrase('a third key that nothing used yet', key_id='k3')
+        stdout = io.StringIO()
+        with _environment(self.key_environment('k2')), contextlib.redirect_stdout(stdout):
+            code = main(['keys', '--store-root', str(self.root / 'bucket')])
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual(json.loads(stdout.getvalue()), {
+            'current': 'k2',
+            'keys': {
+                'k1': {'artifacts': 1, 'in_ring': True},
+                'k2': {'artifacts': 2, 'in_ring': True},
+                'k3': {'artifacts': 0, 'in_ring': True},
+            },
+            'unlabelled_artifacts': 0,
+        })
+
+    def test_the_keys_command_reports_a_label_whose_file_left_the_ring(self):
+        self.capture()
+        self.write_passphrase(self.SECOND_PASSPHRASE, key_id='k2')
+        self.keyring_dir.joinpath('k1').unlink()
+        stdout = io.StringIO()
+        with _environment(self.key_environment('k2')), contextlib.redirect_stdout(stdout):
+            main(['keys', '--store-root', str(self.root / 'bucket')])
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(report['keys']['k1'], {'artifacts': 1, 'in_ring': False})
+
+    def test_retention_never_reads_a_manifest(self):
+        self.capture()
+        key = self.keys_of_store()[-1]
+        self.store.delete(key)
+        self.store.put(key, b'not json at all')
+        report = prune(self.store, TENANT, now=datetime(2026, 11, 8, 12, tzinfo=timezone.utc))
+        self.assertEqual(report.deleted, ())
+        age = newest_age(self.store, TENANT, datetime(2026, 11, 8, 12, tzinfo=timezone.utc))
+        self.assertEqual(age['age_seconds'], 12 * 3600)
+
+
 class TestControlPlaneCapture(PipelineCase):
     """The control plane database is one more source of the same pipeline."""
 
@@ -784,7 +968,7 @@ class TestControlPlaneCapture(PipelineCase):
             self.PREFIX + artifact.CHECKSUMS_NAME,
             self.PREFIX + artifact.MANIFEST_NAME,
         ])
-        uploaded = BackupManifest.from_json(self.store.get(self.PREFIX + artifact.MANIFEST_NAME), self.passphrase_file)
+        uploaded = BackupManifest.from_json(self.store.get(self.PREFIX + artifact.MANIFEST_NAME), self.keyring)
         self.assertEqual((uploaded, uploaded.tenant, uploaded.consistency),
                          (manifest, CONTROL_PLANE_SOURCE, 'SNAPSHOT'))
 
@@ -793,7 +977,7 @@ class TestControlPlaneCapture(PipelineCase):
         ciphertext = self.root / 'artifact.enc'
         ciphertext.write_bytes(self.store.get(self.PREFIX + artifact.ARTIFACT_CIPHERTEXT_NAME))
         plain = self.root / 'artifact.tar'
-        artifact.decrypt_file(ciphertext, plain, passphrase_file=self.passphrase_file)
+        artifact.decrypt_file(ciphertext, plain, key_file=self.passphrase_file)
         with tarfile.open(plain) as archive:
             self.assertEqual(archive.getnames(), [
                 artifact.DATABASE_MEMBER, artifact.MANIFEST_NAME, artifact.OBJECTS_DIRECTORY,
@@ -844,11 +1028,11 @@ class TestControlPlaneCapture(PipelineCase):
     def test_the_database_only_shape_belongs_to_the_control_plane_alone(self):
         with self.assertRaises(BackupError):
             capture(store=self.store, tenant=TENANT, source=self.control_plane_source(),
-                       kind='hourly', work_root=self.work_root, passphrase_file=self.passphrase_file,
+                       kind='hourly', work_root=self.work_root, keyring=self.keyring,
                        now=datetime.fromisoformat(STAMP), runner=Runner(self.postgres()))
         with self.assertRaises(BackupError):
             capture(store=self.store, tenant=CONTROL_PLANE_SOURCE, source=self.source(),
-                       kind='hourly', work_root=self.work_root, passphrase_file=self.passphrase_file,
+                       kind='hourly', work_root=self.work_root, keyring=self.keyring,
                        now=datetime.fromisoformat(STAMP), runner=self.runner)
         self.assertEqual(self.store.list(''), [])
 
@@ -1003,7 +1187,7 @@ class TestCandidateArtifact(PipelineCase):
 
         destination = self.root / 'fetched'
         stdout, stderr = io.StringIO(), io.StringIO()
-        with _environment({PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file)}), \
+        with _environment(self.key_environment()), \
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             code = main(['fetch', '--tenant', TENANT, '--kind', 'candidate',
                          '--store-root', str(self.root / 'bucket'), '--destination', str(destination)],
@@ -1071,7 +1255,7 @@ class TestCandidateArtifact(PipelineCase):
                     source=source,
                     kind='hourly',
                     work_root=self.root / f'work-{case_name}',
-                    passphrase_file=self.passphrase_file,
+                    keyring=self.keyring,
                     now=datetime.fromisoformat(STAMP),
                     runner=Runner(self.postgres(filestore=filestore)),
                 )
@@ -1081,7 +1265,7 @@ class TestCandidateArtifact(PipelineCase):
                 self.assertIsNotNone(ref)
                 fetched = recover.fetch_artifact(
                     store, ref, self.root / f'fetched-{case_name}',
-                    passphrase_file=self.passphrase_file, runner=Runner(),
+                    keyring=self.keyring, runner=Runner(),
                 )
                 restored_bucket = self.root / f'populated-{case_name}'
                 restored_bucket.mkdir()
@@ -1291,7 +1475,7 @@ class TestCommandLine(PipelineCase):
         self.assertIsNotNone(ref)
         destination = Path(tempfile.mkdtemp(prefix='fetched-', dir=self.root)) / 'artifact'
         fetched = recover.fetch_artifact(
-            store, ref, destination, passphrase_file=self.passphrase_file, runner=self.runner,
+            store, ref, destination, keyring=self.keyring, runner=self.runner,
         )
         return fetched.artifact_dir
 
@@ -1300,7 +1484,7 @@ class TestCommandLine(PipelineCase):
         attachment = self.filestore() / 'ab' / 'cdef'
         attachment.parent.mkdir(parents=True)
         attachment.write_bytes(ATTACHMENT_BYTES)
-        environ = {PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file), **self.registry_environment()}
+        environ = {**self.key_environment(), **self.registry_environment()}
         with _environment(environ):
             code, stdout, stderr = self.run_main(self.capture_argv())
         self.assertEqual((code, stderr), (EXIT_OK, ''))
@@ -1318,7 +1502,7 @@ class TestCommandLine(PipelineCase):
         (filestore / 'ab').mkdir(parents=True)
         (filestore / 'ab' / 'cdef').write_bytes(ATTACHMENT_BYTES)
         self.runner = Runner(self.postgres(filestore=filestore))
-        environ = {PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file), **self.registry_environment()}
+        environ = {**self.key_environment(), **self.registry_environment()}
         with _environment(environ):
             code, _stdout, stderr = self.run_main(argv)
         self.assertEqual((code, stderr), (EXIT_OK, ''))
@@ -1330,7 +1514,7 @@ class TestCommandLine(PipelineCase):
         self.assertEqual((fetched / artifact.OBJECTS_DIRECTORY / 'ab' / 'cdef').read_bytes(), ATTACHMENT_BYTES)
 
     def test_capture_skips_a_retired_tenant_without_failing_or_touching_anything(self):
-        environ = {PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file), **self.registry_environment()}
+        environ = {**self.key_environment(), **self.registry_environment()}
         with _environment(environ):
             code, stdout, stderr = self.run_main(self.capture_argv(tenant='gone'))
         # A retired tenant is an outcome, not a failure: exit 0, a named status, no dump, no upload, no work directory.
@@ -1343,7 +1527,7 @@ class TestCommandLine(PipelineCase):
     def test_capture_backs_up_a_suspended_tenant_that_is_explicitly_not_retired(self):
         argv = self.capture_argv(tenant='kept')
         (self.root / 'data' / 'filestore' / 'liwan_kept').mkdir()
-        environ = {PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file), **self.registry_environment()}
+        environ = {**self.key_environment(), **self.registry_environment()}
         with _environment(environ):
             code, stdout, stderr = self.run_main(argv)
         self.assertEqual((code, stderr), (EXIT_OK, ''))
@@ -1362,7 +1546,7 @@ class TestCommandLine(PipelineCase):
             self.assertEqual(code, EXIT_NOT_VERIFIED)
 
     def test_capture_refuses_an_unknown_tenant_or_pending_registry(self):
-        environ = {PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file), **self.registry_environment()}
+        environ = {**self.key_environment(), **self.registry_environment()}
         with _environment(environ):
             code, _stdout, stderr = self.run_main(self.capture_argv(tenant='unknown'))
             self.assertEqual(code, EXIT_REFUSED)
@@ -1380,7 +1564,7 @@ class TestCommandLine(PipelineCase):
         other_store = self.root / 'another' / 'filestore' / 'liwan_scratch'
         other_store.mkdir(parents=True)
         filestore.symlink_to(other_store)
-        environ = {PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file), **self.registry_environment()}
+        environ = {**self.key_environment(), **self.registry_environment()}
         with _environment(environ):
             code, _stdout, stderr = self.run_main(self.capture_argv())
         self.assertEqual(code, EXIT_REFUSED)
@@ -1388,11 +1572,11 @@ class TestCommandLine(PipelineCase):
         self.assertEqual(self.runner.calls, [])
         filestore.unlink()
 
-    def test_capture_without_the_passphrase_variable_is_a_refusal(self):
-        with _environment(self.registry_environment(), clear=(PASSPHRASE_ENVIRONMENT_VARIABLE,)):
+    def test_capture_without_the_keyring_variables_is_a_refusal(self):
+        with _environment(self.registry_environment(), clear=(KEYRING_ENVIRONMENT_VARIABLE, KEY_ID_ENVIRONMENT_VARIABLE)):
             code, _stdout, stderr = self.run_main(self.capture_argv())
         self.assertEqual(code, EXIT_REFUSED)
-        self.assertIn(PASSPHRASE_ENVIRONMENT_VARIABLE, stderr)
+        self.assertIn(KEYRING_ENVIRONMENT_VARIABLE, stderr)
         self.assertEqual(FilesystemStore(self.root / 'cli-bucket').list(f'{TENANT}/'), [])
         self.assertFalse(self.work_root.exists())
 
@@ -1406,7 +1590,7 @@ class TestCommandLine(PipelineCase):
     def test_capture_control_plane_needs_no_registry_and_no_data_dir(self):
         runner = Runner(self.postgres())
         self.runner = runner
-        environ = {PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file)}
+        environ = self.key_environment()
         with _environment(environ, clear=(REGISTRY_ENVIRONMENT_VARIABLE,)):
             code, stdout, stderr = self.run_main(self.control_plane_argv())
         self.assertEqual((code, stderr), (EXIT_OK, ''))
@@ -1414,7 +1598,7 @@ class TestCommandLine(PipelineCase):
         self.assertEqual(len(FilesystemStore(self.root / 'cli-bucket').list(f'{CONTROL_PLANE_SOURCE}/hourly/')), 3)
 
     def test_capture_control_plane_refuses_a_data_dir_or_a_missing_db_name(self):
-        environ = {PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file)}
+        environ = self.key_environment()
         with _environment(environ):
             code, _stdout, stderr = self.run_main(self.control_plane_argv('--data-dir', str(self.root)))
             self.assertEqual(code, EXIT_REFUSED)
@@ -1427,7 +1611,7 @@ class TestCommandLine(PipelineCase):
         self.assertEqual(self.runner.calls, [])
 
     def test_a_tenant_capture_refuses_a_db_name(self):
-        environ = {PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file), **self.registry_environment()}
+        environ = {**self.key_environment(), **self.registry_environment()}
         with _environment(environ):
             code, _stdout, stderr = self.run_main([*self.capture_argv(), '--db-name', 'liwan_scratch'])
         self.assertEqual(code, EXIT_REFUSED)
@@ -1437,7 +1621,7 @@ class TestCommandLine(PipelineCase):
         source = self.source()
         other_store = self.root / 'data' / 'filestore' / 'liwan_other'
         other_store.mkdir(parents=True, exist_ok=True)
-        environ = {PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file), **self.registry_environment()}
+        environ = {**self.key_environment(), **self.registry_environment()}
         for kind in ('hourly', 'daily'):
             for tenant in (TENANT, 'gone'):
                 argv = [
@@ -1464,7 +1648,7 @@ class TestCommandLine(PipelineCase):
             '--pg-dump', str(source.pg_dump), '--store-root', str(self.root / 'cli-bucket'),
             '--now', STAMP,
         ]
-        environ = {PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file)}
+        environ = self.key_environment()
         with _environment(environ, clear=(REGISTRY_ENVIRONMENT_VARIABLE,)):
             code, stdout, stderr = self.run_main(argv)
         self.assertEqual((code, stderr), (EXIT_OK, ''))
@@ -1486,7 +1670,7 @@ class TestCommandLine(PipelineCase):
               '--data-dir', str(self.filestore().parent.parent)], '--data-dir'),
             (['--db-name', source.db_name], '--db-name'),
         )
-        environ = {PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file)}
+        environ = self.key_environment()
         for extra, expected in cases:
             with self.subTest(extra=extra), _environment(environ, clear=(REGISTRY_ENVIRONMENT_VARIABLE,)):
                 code, _stdout, stderr = self.run_main([*base, *extra])
@@ -1501,7 +1685,7 @@ class TestCommandLine(PipelineCase):
             'schemaVersion': 1, 'snapshotRevision': 1, 'targets': [
                 {'host': 'x.example', 'tenantId': CONTROL_PLANE_SOURCE, 'database': 'liwan_scratch',
                  'filestore': 'liwan_scratch', 'enabled': True, 'registryRevision': 1}]}), encoding='utf-8')
-        environ = {PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file),
+        environ = {**self.key_environment(),
                    REGISTRY_ENVIRONMENT_VARIABLE: str(registry)}
         with _environment(environ):
             code, _stdout, stderr = self.run_main(self.capture_argv(tenant=CONTROL_PLANE_SOURCE))
@@ -2299,7 +2483,7 @@ class TestLock(PipelineCase):
         ]
         stderr = io.StringIO()
         with database_lock(source.db_name), mock.patch('sys.stderr', stderr), \
-                _environment({PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file)}):
+                _environment(self.key_environment()):
             code = main(argv, runner=self.runner)
         self.assertEqual(code, EXIT_REFUSED)
         self.assertIn('already running', stderr.getvalue())

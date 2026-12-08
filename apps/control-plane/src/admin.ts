@@ -18,7 +18,7 @@ const config = getConfig()
 const pool = new Pool({ connectionString: config.databaseUrl })
 const [command, ...args] = process.argv.slice(2)
 function adminOrThrow() {
-  if (!config.admin) throw new Error('ADMIN_SECRET_KEY, ADMIN_RP_ID and ADMIN_ORIGIN are required')
+  if (!config.admin) throw new Error('ADMIN_SECRET_KEYS, ADMIN_SECRET_KEY_ID, ADMIN_RP_ID and ADMIN_ORIGIN are required')
   return config.admin
 }
 function reason(text: string | undefined): string {

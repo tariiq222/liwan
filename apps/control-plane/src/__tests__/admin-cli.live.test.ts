@@ -27,7 +27,8 @@ function runCli(args: string[], env: Record<string, string | undefined> = {}): P
         CONTROL_DATABASE_URL: runtimeUrl,
         CONTROL_INSTALLATION_ID: 'cli-test-installation',
         CONTROL_SERVICE_KEY: 'k'.repeat(40),
-        ADMIN_SECRET_KEY: 's'.repeat(40),
+        ADMIN_SECRET_KEYS: `k1:${'s'.repeat(40)}`,
+        ADMIN_SECRET_KEY_ID: 'k1',
         ADMIN_RP_ID: 'localhost',
         ADMIN_ORIGIN: 'http://localhost:3100',
         LIWAN_CLI_INVENTORY: '/tmp/liwan-cli-test/inventory.json',
@@ -59,7 +60,7 @@ else describe('admin CLI', () => {
     expect(audit.rows[0].actor).toBe('operator')
   })
   it('refuses to bootstrap when admin sign-in is not configured', async () => {
-    const result = await runCli(['bootstrap-owner', 'owner@liwanos.com', 'Owner', 'first owner'], { ADMIN_SECRET_KEY: undefined })
+    const result = await runCli(['bootstrap-owner', 'owner@liwanos.com', 'Owner', 'first owner'], { ADMIN_SECRET_KEYS: undefined, ADMIN_SECRET_KEY_ID: undefined })
     expect(result.code).toBe(1); expect(result.stdout).toBe('')
   })
   it('prints a reset link for an existing account and refuses unknown emails', async () => {

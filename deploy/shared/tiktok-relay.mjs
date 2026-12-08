@@ -34,6 +34,8 @@ const MAX_WEBHOOK_BYTES = 1024 * 1024
 const MAX_BINDING_BYTES = 4096
 const MAX_STATE_LENGTH = 2048
 const FORWARD_TIMEOUT_MS = 10_000
+/** Each open connection may hold a 1 MiB body and a ten-second forward; a connection past this count is closed on accept. */
+const MAX_CONNECTIONS = 256
 const SIGNATURE_PATTERN = /^t=(\d{1,12}),s=([0-9a-f]{64})$/
 const HEX_DIGEST_PATTERN = /^[0-9a-f]{64}$/
 const STATE_PAYLOAD_PATTERN = /^[A-Za-z0-9_-]+$/
@@ -137,7 +139,7 @@ function send(res, status, body, contentType = 'text/plain; charset=utf-8') {
  * Builds the relay server. `tenantOrigin(host)` is the only network address it dials; tests
  * point it at a local tenant, production keeps the tenant's HTTPS origin.
  */
-export function createTiktokRelay({ clientSecret, registryPath, bindingsPath, proxyToken, tenantOrigin = host => `https://${host}`, now = () => Math.floor(Date.now() / 1000) }) {
+export function createTiktokRelay({ clientSecret, registryPath, bindingsPath, proxyToken, tenantOrigin = host => `https://${host}`, now = () => Math.floor(Date.now() / 1000), maxConnections = MAX_CONNECTIONS }) {
   if (typeof clientSecret !== 'string' || !clientSecret) throw Error('invalid_client_secret')
   if (typeof proxyToken !== 'string' || Buffer.byteLength(proxyToken) < 32) throw Error('invalid_proxy_token')
   if (!registryPath) throw Error('invalid_registry_path')
@@ -274,7 +276,7 @@ export function createTiktokRelay({ clientSecret, registryPath, bindingsPath, pr
     res.end()
   }
 
-  return http.createServer((req, res) => {
+  const server = http.createServer((req, res) => {
     let path
     try { path = new URL(req.url, 'http://relay.invalid').pathname } catch { return send(res, 400, 'invalid_path') }
     let route = null
@@ -291,6 +293,8 @@ export function createTiktokRelay({ clientSecret, registryPath, bindingsPath, pr
       else res.end()
     })
   })
+  server.maxConnections = maxConnections
+  return server
 }
 
 function start() {

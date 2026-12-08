@@ -49,9 +49,41 @@ def _omit_gateway_log_payloads():
 class AccountEdiFormat(models.Model):
     _inherit = 'account.edi.format'
 
+    def _is_compatible_with_journal(self, journal):
+        """ZATCA e-invoicing is a duty of an establishment registered for VAT only.
+
+        Odoo's EDI format extension point (account_edi/models/account_edi_format.py:79). Stock enables every
+        compatible format on a journal (account_edi/models/account_journal.py:75), so without this a company that is
+        not registered carries the format on its sale journals and ``_check_move_configuration`` refuses each of its
+        invoices and credit notes. ``account.journal`` recomputes the link when the registration changes. A journal
+        that issued ZATCA documents keeps the format after its establishment leaves the registration: a credit note
+        of one of those invoices is still sent (``_liwan_zatca_covers``).
+        """
+        compatible = super()._is_compatible_with_journal(journal)
+        if self.code != ZATCA_FORMAT_CODE or not compatible:
+            return compatible
+        if journal.company_id and journal.company_id._liwan_vat_registered():
+            return True
+        return bool(self.env['account.edi.document'].search_count([
+            ('edi_format_id', '=', self.id), ('move_id.journal_id', 'in', journal._origin.ids),
+        ], limit=1))
+
+    def _liwan_zatca_covers(self, move):
+        """Whether ZATCA handles ``move``: its establishment is registered for VAT, the move already has a ZATCA
+        document (issued while it was registered), which keeps its submission and its content, or it is the credit
+        note of an invoice that has one (``account.move._liwan_credited_invoice``), which stays a VAT document
+        whatever the registration says today."""
+        return move.company_id._liwan_vat_registered() or any(
+            document.edi_format_id == self for document in (move + move._liwan_credited_invoice()).edi_document_ids
+        )
+
     def _get_move_applicability(self, move):
         # Odoo's EDI format extension point (account_edi/models/account_edi_format.py:55).
         # Wrap only Saudi posting. The stock cron and immediate processing use this callback.
+        if self.code == ZATCA_FORMAT_CODE and not self._liwan_zatca_covers(move):
+            # A journal that issued ZATCA documents keeps the format; a new move of an establishment that is no
+            # longer registered is neither checked nor sent.
+            return None
         callbacks = super()._get_move_applicability(move)
         if self.code != ZATCA_FORMAT_CODE or not callbacks or not callbacks.get('post'):
             return callbacks

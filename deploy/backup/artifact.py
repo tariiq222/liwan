@@ -7,14 +7,13 @@ with ``aes-256-cbc-pbkdf2`` and written under ``<tenant>/<kind>/<UTC stamp>/``.
 
 The secret reaches ``openssl`` only as ``-pass file:<path>``, never as an argument or an
 environment variable, so it cannot be read from a process listing or a shell history.
-The passphrase file must be an absolute path with mode 0600 or 0400, must hold one line
-within the OpenSSL size limit, and an existing output file is never overwritten.
+The key file comes from the keyring (:mod:`deploy.backup.keyring`), which checks its mode and
+size, and an existing output file is never overwritten.
 """
 from __future__ import annotations
 
 import hashlib
 import os
-import stat
 import subprocess
 import tarfile
 from dataclasses import dataclass
@@ -23,6 +22,7 @@ from typing import TYPE_CHECKING
 
 from deploy.backup.dump import run_checked
 from deploy.backup.errors import BackupError, require
+from deploy.backup.keyring import read_passphrase
 from deploy.backup.manifest import (
     BACKUP_KINDS,
     CAPTURE_KINDS,
@@ -36,7 +36,7 @@ from deploy.backup.manifest import (
 if TYPE_CHECKING:
     from datetime import datetime
 
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Sequence
 
     from deploy.backup.store import ObjectStore
 
@@ -51,12 +51,6 @@ CONTENTS_MEMBER = 'objects.index'
 OBJECTS_DIRECTORY = 'objects'
 CHECKSUM_LINE_SEPARATOR = '  '
 OPENSSL_BINARY = 'openssl'
-PASSPHRASE_ENVIRONMENT_VARIABLE = 'LIWAN_BACKUP_PASSPHRASE_FILE'
-ALLOWED_PASSPHRASE_MODES = (0o600, 0o400)
-# The shortest passphrase this package accepts. openssl itself would accept an empty
-# passphrase; refusing it here is what keeps "encrypted" from meaning nothing.
-MINIMUM_PASSPHRASE_BYTES = 16
-MAXIMUM_PASSPHRASE_BYTES = 1022
 HASH_BLOCK_BYTES = 1024 * 1024
 
 
@@ -228,7 +222,7 @@ def _extract_all(bundle: tarfile.TarFile, destination: Path) -> None:
 def openssl_argv(
     source: Path,
     destination: Path,
-    passphrase_file: Path,
+    key_file: Path,
     *,
     decrypt: bool,
 ) -> list[str]:
@@ -250,7 +244,7 @@ def openssl_argv(
         '-out',
         str(destination),
         '-pass',
-        f'file:{passphrase_file}',
+        f'file:{key_file}',
     ]
 
 
@@ -258,14 +252,14 @@ def encrypt_file(
     plaintext: Path,
     ciphertext: Path,
     *,
-    passphrase_file: Path,
+    key_file: Path,
     runner: Callable[..., object] = subprocess.run,
 ) -> str:
     """Encrypt one file and return the ciphertext digest; never overwrite an output."""
     _absolute_file(plaintext, 'plaintext')
     _fresh_path(ciphertext, 'ciphertext')
-    require_passphrase_file(passphrase_file)
-    run_checked(runner, openssl_argv(plaintext, ciphertext, passphrase_file, decrypt=False), 'openssl encryption')
+    read_passphrase(key_file)
+    run_checked(runner, openssl_argv(plaintext, ciphertext, key_file, decrypt=False), 'openssl encryption')
     require(ciphertext.is_file(), 'openssl reported success but wrote no ciphertext')
     return sha256_file(ciphertext)
 
@@ -274,58 +268,16 @@ def decrypt_file(
     ciphertext: Path,
     plaintext: Path,
     *,
-    passphrase_file: Path,
+    key_file: Path,
     runner: Callable[..., object] = subprocess.run,
 ) -> str:
     """Decrypt one file and return the plaintext digest; never overwrite an output."""
     _absolute_file(ciphertext, 'ciphertext')
     _fresh_path(plaintext, 'plaintext')
-    require_passphrase_file(passphrase_file)
-    run_checked(runner, openssl_argv(ciphertext, plaintext, passphrase_file, decrypt=True), 'openssl decryption')
+    read_passphrase(key_file)
+    run_checked(runner, openssl_argv(ciphertext, plaintext, key_file, decrypt=True), 'openssl decryption')
     require(plaintext.is_file(), 'openssl reported success but wrote no plaintext')
     return sha256_file(plaintext)
-
-
-def require_passphrase_file(passphrase_file: Path) -> Path:
-    """An absolute, owner-only, non-trivial passphrase file, or a refusal."""
-    read_passphrase(passphrase_file)
-    return passphrase_file
-
-
-def passphrase_from_environment(environ: Mapping[str, str]) -> Path:
-    """The passphrase file the environment names, refused unless it is usable."""
-    raw = environ.get(PASSPHRASE_ENVIRONMENT_VARIABLE, '').strip()
-    require(bool(raw), f'{PASSPHRASE_ENVIRONMENT_VARIABLE} must name the passphrase file')
-    return require_passphrase_file(Path(raw))
-
-
-def read_passphrase(passphrase_file: Path) -> bytes:
-    """Read the exact line OpenSSL receives, excluding its trailing newline.
-
-    The length is measured on the passphrase itself with the trailing newline removed,
-    because that is what ``openssl -pass file:`` uses: measuring the file size would let a
-    short passphrase pass on the strength of its newline.
-    """
-    require(passphrase_file.is_absolute(), 'the passphrase file must be an absolute path')
-    require(passphrase_file.is_file(), 'the passphrase file must be an existing file')
-    mode = stat.S_IMODE(passphrase_file.stat().st_mode)
-    require(
-        mode in ALLOWED_PASSPHRASE_MODES,
-        f'the passphrase file must have mode 0600 or 0400, not {mode:04o}',
-    )
-    with passphrase_file.open('rb') as handle:
-        raw = handle.read(MAXIMUM_PASSPHRASE_BYTES + 2)
-    passphrase = raw[:-1] if raw.endswith(b'\n') else raw
-    require(
-        len(passphrase) <= MAXIMUM_PASSPHRASE_BYTES
-        and not any(marker in passphrase for marker in (b'\n', b'\r', b'\x00')),
-        'the passphrase file must contain exactly one line within the OpenSSL size limit',
-    )
-    require(
-        len(passphrase.strip()) >= MINIMUM_PASSPHRASE_BYTES,
-        f'the passphrase must hold at least {MINIMUM_PASSPHRASE_BYTES} bytes',
-    )
-    return passphrase
 
 
 def _fresh_path(path: Path, what: str) -> Path:

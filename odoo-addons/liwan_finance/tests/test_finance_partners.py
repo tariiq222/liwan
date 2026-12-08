@@ -1,7 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.tests import tagged
 
-from .write_common import PARTNERS, SAUDI_VAT, LiwanFinanceWriteCase
+from .common import SAUDI_VAT
+from .write_common import PARTNERS, LiwanFinanceWriteCase
 
 PARTNER_KEYS = {
     'id', 'name', 'vat', 'company_registry', 'street', 'city', 'state', 'country', 'is_company',

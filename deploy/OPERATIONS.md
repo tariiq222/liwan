@@ -275,7 +275,7 @@ substitution.
 
 A one-off copy of one database, produced by the same package as the scheduled
 backups and encrypted the same way. `capture` stages the dump and the objects
-under `--work-root`, encrypts the archive with the passphrase, uploads it to the
+under `--work-root`, encrypts the archive with the current backup key, uploads it to the
 store, and writes the manifest last; `fetch` brings it back as `database.dump`,
 `objects.index`, `objects/` and `manifest.json`. The snapshot manifest carries
 `consistency: "SNAPSHOT"` and `recovery_ready: false`, or the capture fails
@@ -315,7 +315,8 @@ object written after the snapshot, and it is **not** recovery-ready: only
 `verify` or `drill` proves a copy restores.
 
 ```sh
-export LIWAN_BACKUP_PASSPHRASE_FILE=/absolute/path/to/passphrase   # mode 0600 or 0400
+export LIWAN_BACKUP_KEYRING_DIR=/absolute/path/to/keyring   # mode 0700; one key file per key id, each 0600 or 0400
+export LIWAN_BACKUP_KEY_ID=k1                                # the key this capture is encrypted with
 python3 -B -m deploy.backup capture --tenant <source-name> --kind candidate \
   --db-name customerdb \
   --filestore /absolute/data_dir/filestore/customerdb \
@@ -337,10 +338,39 @@ use the bucket and its `LIWAN_BACKUP_S3_*` credentials. A `candidate` artifact
 is outside the retention windows: `prune` keeps it as an unrecognised object and
 only `purge` deletes it.
 
+### Backup keyring and rotation
+
+Every manifest names the key that sealed its artifact (`key_id`, inside the
+authenticated payload, format `odoo-pg-bucket-v3`). A fetch, drill or restore
+opens the artifact with the key file of that id and fails by id when the file is
+not in `LIWAN_BACKUP_KEYRING_DIR`. A manifest without a key id (format
+`odoo-pg-bucket-v2`, written before keys were labelled) is refused: restore such
+an artifact with the release that wrote it and its one passphrase file. Prune and
+age never read a manifest.
+
+To rotate: add a new key file (`umask 077; openssl rand -hex 32 > "$LIWAN_BACKUP_KEYRING_DIR/k2"`),
+set `LIWAN_BACKUP_KEY_ID=k2` in every env file that carries it
+(`/etc/liwan-release/<env>.env`, `/etc/liwan/tenant-backup.env`,
+`/etc/liwan/effect.env`, the shared worker env) and restart the services that read
+them. New captures use `k2`; older artifacts stay restorable while `k1` stays in
+the directory. Artifacts are never re-encrypted.
+
+```sh
+python3 -B -m deploy.backup keys --store-root /absolute/storage   # or the bucket variables
+```
+
+`keys` prints the current id and, per key id, how many complete artifacts of every
+source and kind name it and whether its file is in the ring. The label is read
+from the manifest's plain JSON (a restore authenticates it), so the count guides
+retirement and is not evidence about one artifact. A key file can be retired when
+its count is zero; keep a copy of every key off the host until then.
+
 ### Operator evidence required
 
-1. `LIWAN_BACKUP_PASSPHRASE_FILE`, mode `0600` or `0400`, holding one line of 16
-   to 1022 bytes. It is the only key: without it the artifact cannot be fetched.
+1. `LIWAN_BACKUP_KEYRING_DIR` (mode `0700`) holding one file per key id, each
+   mode `0600` or `0400` with one line of 16 to 1022 bytes, and
+   `LIWAN_BACKUP_KEY_ID` naming the file captures use. Without the file an
+   artifact names, it cannot be fetched.
 2. A restore test (`verify` or `drill`). The capture will not claim one was done.
 3. Filestore path must be `<data_dir>/filestore/<db_name>`, and `pg_restore`
    must sit beside the `--pg-dump` binary.
@@ -445,8 +475,8 @@ OCA_PATH=$(cd "$WORKTREE" && python3 -B tools/oca_addons.py path --check)
   --data-dir="$WORK/data" --without-demo=all \
   -i liwan_core,liwan_platform,liwan_api,liwan_document_service,liwan_directory,liwan_documents,liwan_approval_service,liwan_notify,liwan_operations,liwan_ai,liwan_chat,liwan_integrations_sa,liwan_meetings,liwan_payments,liwan_tasks,liwan_ai_notify,liwan_integrations_payments,liwan_orders,liwan_customers,liwan_products,liwan_crm,liwan_crm_meetings,liwan_crm_tasks,liwan_payments_customers,liwan_inbox,liwan_crm_inbox,liwan_pmo,liwan_meetings_pmo,liwan_operations_pmo,liwan_tasks_pmo,liwan_hr,liwan_finance,liwan_api_account,liwan_hr_finance,liwan_pmo_finance,liwan_products_account,liwan_appointments,liwan_sales,liwan_sales_crm,liwan_sales_finance,liwan_helpdesk,liwan_helpdesk_crm,liwan_helpdesk_documents,liwan_helpdesk_inbox,liwan_helpdesk_sales,liwan_helpdesk_tasks,liwan_telephony \
   --http-port=8169 --http-interface=127.0.0.1 --workers=0 --max-cron-threads=0 --stop-after-init
-export LIWAN_BACKUP_PASSPHRASE_FILE="$WORK/backup-passphrase"
-(umask 077 && openssl rand -hex 32 > "$LIWAN_BACKUP_PASSPHRASE_FILE")
+export LIWAN_BACKUP_KEYRING_DIR="$WORK/backup-keyring" LIWAN_BACKUP_KEY_ID=k1
+(umask 077 && mkdir "$LIWAN_BACKUP_KEYRING_DIR" && openssl rand -hex 32 > "$LIWAN_BACKUP_KEYRING_DIR/$LIWAN_BACKUP_KEY_ID")
 python3 -B -m deploy.backup capture --tenant liwan_drill_src_scratch --kind candidate \
   --db-name liwan_drill_src_scratch --filestore "$WORK/data/filestore/liwan_drill_src_scratch" \
   --store-root "$WORK/store" --work-root "$WORK/capture" --pg-dump "$PGBIN/pg_dump" \
@@ -528,7 +558,8 @@ LIWAN_BACKUP_S3_ACCESS_KEY # capture key (Customer Secret Key): put, get and lis
 LIWAN_BACKUP_S3_SECRET_KEY # capture key secret
 LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY # prune key: the only key that may delete; read by prune and purge alone
 LIWAN_BACKUP_S3_PRUNE_SECRET_KEY # prune key secret; no fallback between the two key sets
-LIWAN_BACKUP_PASSPHRASE_FILE # mode 0600 or 0400; one strong line (for example 32 random bytes as hex)
+LIWAN_BACKUP_KEYRING_DIR # mode 0700; one file per key id ([a-z0-9_-]{1,32}), each mode 0600 or 0400 with one strong line (for example 32 random bytes as hex)
+LIWAN_BACKUP_KEY_ID # the id of the key new captures use
 LIWAN_TENANT_REGISTRY_PATH # absolute path to the trusted shared tenant registry snapshot
 ```
 
@@ -677,7 +708,7 @@ back, not refunded automatically.
 | Topic | Status |
 | --- | --- |
 | Retention | Decided by the owner (hourly 7 days, daily 30 days) and enforced by `python3 -B -m deploy.backup prune`; not yet exercised against a real bucket. |
-| Encryption at rest / in transit for backup files | Implemented as AES-256-CBC with PBKDF2 through the `openssl` CLI, with SHA-256 of plaintext and ciphertext pinned in the manifest. The manifest's HMAC authenticates its metadata and checksums before the drill reads the archive. The HMAC uses a separate key derived from the passphrase. |
+| Encryption at rest / in transit for backup files | Implemented as AES-256-CBC with PBKDF2 through the `openssl` CLI, with SHA-256 of plaintext and ciphertext pinned in the manifest. The manifest's HMAC authenticates its metadata and checksums before the drill reads the archive. The HMAC uses a separate key derived from the passphrase of the key the manifest names (`key_id`, inside the authenticated payload). |
 | Offsite / object-storage replication | Implemented (`deploy/s3_client.py`); no real bucket has been written yet, so it is unproven live. |
 | RPO | Decided: 1 hour. Proven by a drill only when the drill record exists. |
 | RTO | Decided: 4 hours. Proven by a drill only when the drill record exists. |

@@ -34,14 +34,14 @@ class TestCompanyTaxRoute(CompanyTaxCase):
         self.assertEqual(body['price_mode'], 'included')
 
     def test_the_choice_is_locked_once_any_branch_has_a_journal_item(self):
-        self.invoice(self.branch, self.sale_tax(self.branch))
+        self.invoice(self.branch, self.env['account.tax'])
         body = self.ok(self.get())
         self.assertTrue(body['locked'])
 
     def test_a_journal_item_of_an_archived_branch_locks_the_choice_too(self):
         """``_existing_accounting`` searches ``child_of`` the root, and an archived company is in the table."""
         archived = self.root_archived_branch
-        self.invoice(archived, self.sale_tax(archived))
+        self.invoice(archived, self.env['account.tax'])
         body = self.ok(self.get())
         self.assertTrue(body['locked'])
 
@@ -64,11 +64,11 @@ class TestCompanyTaxRoute(CompanyTaxCase):
 
     def test_a_branch_session_lock_reads_the_establishment_journal_items(self):
         """``root_id._existing_accounting()`` walks the children without reading a field of the root."""
-        self.invoice(self.root, self.sale_tax(self.root, name='Root sale VAT'))
+        self.invoice(self.root, self.env['account.tax'])
         body = self.ok(self.get(login='ct_branch_admin'))
         self.assertTrue(body['locked'])
         self.assertFalse(body['can_change'])
-        self.invoice(self.branch, self.sale_tax(self.branch, name='Branch sale VAT'))
+        self.invoice(self.branch, self.env['account.tax'])
         body = self.ok(self.get(login='ct_branch_admin'))
         self.assertTrue(body['locked'])
 
@@ -245,7 +245,7 @@ class TestCompanyTaxRoute(CompanyTaxCase):
                 self.assertEqual(response.json().get('field'), field)
 
     def test_a_locked_establishment_refuses_the_price_change_and_writes_nothing(self):
-        self.invoice(self.clean_branch, self.sale_tax(self.clean_branch))
+        self.invoice(self.clean_branch, self.env['account.tax'])
         response = self.patch_as_system_admin({'price_mode': 'added'})
         self.assertEqual((response.status_code, response.json().get('code')), (409, 'tax_mode_locked'), response.text)
         self.env.invalidate_all()

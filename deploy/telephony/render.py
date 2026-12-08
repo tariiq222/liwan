@@ -11,7 +11,9 @@ for mode-b devices registering from outside (design 12.3), so it can never be pu
 credentials mode adds the provider's auth object to the static trunk. Two more are typed:
 ``LIWAN_TELEPHONY_TURN_PUBLISHED`` is exactly ``true`` or ``false``, and ``LIWAN_TELEPHONY_INTERNATIONAL_CALLS``
 keeps the international dial patterns in the dialplan only when it is exactly ``true``; absent or empty it is
-``false``, so international calls are never opened by omission (design 11.3). The outbound ceilings (``OUTBOUND_LIMITS``) take their documented default when left out. Blocks do not nest, every block is closed, and every toggle a template uses is known here (``TOGGLES``).
+``false``, so international calls are never opened by omission (design 11.3). Publishing TURN also needs
+``LIWAN_TELEPHONY_ADDRESS_DEDICATED=true`` (absent is ``false``): coturn cannot limit a relay peer to some ports of an
+address, so only an address that belongs to the company alone may carry it. The outbound ceilings (``OUTBOUND_LIMITS``) take their documented default when left out. Blocks do not nest, every block is closed, and every toggle a template uses is known here (``TOGGLES``).
 
 The Asterisk and coturn templates take strict ``{{KEY}}`` placeholders whose key is the env variable without its
 ``LIWAN_TELEPHONY_`` prefix. A placeholder the env file does not fill, an empty one, and a value that cannot be written
@@ -93,6 +95,7 @@ OUTBOUND_LIMITS = {
     'LIWAN_TELEPHONY_OUTBOUND_MAX_SECONDS': (3600, 60, 28800),
 }
 INTERNATIONAL_CALLS = 'LIWAN_TELEPHONY_INTERNATIONAL_CALLS'
+ADDRESS_DEDICATED = 'LIWAN_TELEPHONY_ADDRESS_DEDICATED'
 SECRETS = (
     'LIWAN_TELEPHONY_ARI_PASSWORD',
     'LIWAN_TELEPHONY_PBX_DB_PASSWORD',
@@ -144,14 +147,14 @@ def boolean(env: dict[str, str], name: str) -> bool:
     return BOOLEANS[env[name]]
 
 
-def international_calls(env: dict[str, str]) -> bool:
-    """International destinations are off unless the env file says exactly ``true`` (design 11.3): an absent or empty
-    value keeps them off, and any other value is refused rather than guessed."""
-    value = env.get(INTERNATIONAL_CALLS, '')
+def optional_boolean(env: dict[str, str], name: str) -> bool:
+    """A switch that is off unless the env file says exactly ``true``: an absent or empty value keeps it off, and any
+    other value is refused rather than guessed."""
+    value = env.get(name, '')
     if not value:
         return False
     if value not in BOOLEANS:
-        raise RenderError(f'{INTERNATIONAL_CALLS} must be exactly true or false')
+        raise RenderError(f'{name} must be exactly true or false')
     return BOOLEANS[value]
 
 
@@ -174,7 +177,7 @@ def toggles_of(env: dict[str, str]) -> dict[str, bool]:
         'LIWAN_TELEPHONY_PUBLIC_SIP': method == 'ip' or mode_b,
         'LIWAN_TELEPHONY_TRUNK_CREDENTIALS': method == 'credentials',
         'LIWAN_TELEPHONY_TURN_PUBLISHED': boolean(env, 'LIWAN_TELEPHONY_TURN_PUBLISHED'),
-        INTERNATIONAL_CALLS: international_calls(env),
+        INTERNATIONAL_CALLS: optional_boolean(env, INTERNATIONAL_CALLS),
     }
 
 
@@ -327,6 +330,13 @@ def validate(env: dict[str, str], toggles: dict[str, bool]) -> None:
     if env.get('LIWAN_TELEPHONY_TURN_URL'):
         pattern(env, 'LIWAN_TELEPHONY_TURN_URL', TURN_URL, 'a turn: or turns: URL without whitespace')
     check_ranges(env)
+    if toggles['LIWAN_TELEPHONY_TURN_PUBLISHED'] and not optional_boolean(env, ADDRESS_DEDICATED):
+        # coturn's `allowed-peer-ip` admits every port of one address, and it cannot admit fewer. On an address shared with
+        # other companies (12.3) that is their SIP and RTP ports and coturn itself, so only a dedicated address may carry
+        # this package's TURN; the shared SaaS deployment uses the host's shared coturn instead (D2).
+        raise RenderError(f'{ADDRESS_DEDICATED} must be true when LIWAN_TELEPHONY_TURN_PUBLISHED is true: a TURN relay '
+                          'can reach every port of LIWAN_TELEPHONY_STATIC_ADDRESS, so that address must belong to this '
+                          'company alone')
     secret_length = len(required(env, 'LIWAN_TELEPHONY_TURN_SECRET'))
     if secret_length < 32:
         raise RenderError(f'LIWAN_TELEPHONY_TURN_SECRET must be at least 32 characters, not {secret_length}')

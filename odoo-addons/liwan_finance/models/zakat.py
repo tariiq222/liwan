@@ -3,7 +3,7 @@ import hashlib
 import json
 
 from odoo import api, fields, models
-from odoo.exceptions import AccessError, ValidationError
+from odoo.exceptions import AccessError
 
 ADJUSTMENT_KINDS = [('add', 'Added to the base'), ('deduct', 'Deducted from the base')]
 
@@ -26,10 +26,7 @@ class LiwanFinanceZakatAdjustment(models.Model):
     amount = fields.Float(required=True, digits=(16, 2))
     note = fields.Text()
 
-    @api.constrains('amount')
-    def _check_amount(self):
-        if any(record.amount <= 0 for record in self):
-            raise ValidationError(self.env._('The amount of an adjustment must be above zero.'))
+    _amount_positive = models.Constraint('CHECK(amount > 0)', 'The amount of an adjustment must be above zero.')
 
 
 class LiwanFinanceZakatReview(models.Model):

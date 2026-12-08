@@ -57,21 +57,29 @@ async function fixture(t, { listenHost, ...guardOptions } = {}) {
 }
 const internal = { 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '4' }
 
-test('dedicated edge routes legacy Odoo paths and passes raw session cookie unchanged', async t => {
+test('dedicated edge routes legacy Odoo paths, hands Odoo its own cookie names and the browser the __Host- ones', async t => {
   const f = await fixture(t)
   for (const path of ['/web/login', '/odoo/action', '/website/translations', '/base_setup/x', '/bus/x', '/json/x', '/doc/x', '/base/static/a.js', '/report/x', '/mail/x', '/discuss/x']) {
-    const response = await call(f.url, path, { cookie: 'session_id=existing-raw-cookie; preference=x' })
+    const response = await call(f.url, path, { cookie: '__Host-session_id=existing-raw-cookie; preference=x' })
     assert.equal(response.status, 200); assert.equal(response.body, 'odoo')
     assert.equal(f.observed.at(-1).headers.cookie, 'session_id=existing-raw-cookie; preference=x')
-    assert.equal(response.headers['set-cookie'][0], 'session_id=raw-odoo-session; Path=/; HttpOnly')
+    assert.equal(response.headers['set-cookie'][0], '__Host-session_id=raw-odoo-session; Path=/; HttpOnly; Secure; SameSite=Lax')
   }
   assert.equal((await call(f.url, '/projects')).body, 'web')
-  const cookie = 'session_id=existing-raw-cookie; preference=x'
+  const cookie = '__Host-session_id=existing-raw-cookie; __Host-liwan_device=synthetic-device-token-0123456789; preference=x'
   assert.equal((await call(f.url, '/api/v1/me', { cookie })).body, 'web')
-  assert.equal(f.observed.at(-1).headers.cookie, cookie)
+  assert.equal(f.observed.at(-1).headers.cookie, 'session_id=existing-raw-cookie; liwan_device=synthetic-device-token-0123456789; preference=x')
   assert.equal(f.observed.at(-1).headers['x-liwan-proxy-token'], token)
-  assert.equal((await call(f.url, '/api/v1/me', { ...internal, cookie })).body, 'odoo')
-  assert.equal(f.observed.at(-1).headers.cookie, cookie)
+  // A pair planted without the prefix reaches no hop, alone or beside the real one.
+  await call(f.url, '/api/v1/me', { cookie: 'session_id=planted; liwan_device=planted-device-token-0123456789; __Host-session_id=existing-raw-cookie' })
+  assert.equal(f.observed.at(-1).headers.cookie, 'session_id=existing-raw-cookie')
+  await call(f.url, '/web/login', { cookie: 'session_id=planted' })
+  assert.equal(f.observed.at(-1).headers.cookie, undefined)
+  // The web server's trusted hop keeps Odoo's names both ways.
+  const trusted = await call(f.url, '/api/v1/me', { ...internal, cookie: 'session_id=existing-raw-cookie' })
+  assert.equal(f.observed.at(-1).headers.cookie, 'session_id=existing-raw-cookie')
+  assert.equal(trusted.headers['set-cookie'][0], 'session_id=raw-odoo-session; Path=/; HttpOnly')
+  assert.equal(trusted.body, 'odoo')
   assert.equal(f.observed.at(-1).headers['x-liwan-proxy-token'], undefined)
 })
 
@@ -106,12 +114,12 @@ test('dedicated edge passes the expected user and company ids as plain bounded i
 test('dedicated Nuxt hop preserves browser CSRF while private and Odoo headers stay isolated', async t => {
   const f = await fixture(t)
   const csrf = 'synthetic-browser-csrf-value'
-  const headers = { cookie: `session_id=raw; liwan_csrf=${csrf}`, 'x-liwan-csrf': csrf }
+  const headers = { cookie: `__Host-session_id=raw; __Host-liwan_csrf=${csrf}`, 'x-liwan-csrf': csrf }
   assert.equal((await call(f.url, '/api/commercial/subscription', headers, '{}')).status, 200)
   const forwarded = f.observed.at(-1)
   assert.equal(forwarded.kind, 'web')
   assert.equal(forwarded.headers['x-liwan-csrf'], csrf)
-  assert.equal(forwarded.headers.cookie, headers.cookie)
+  assert.equal(forwarded.headers.cookie, `session_id=raw; __Host-liwan_csrf=${csrf}`)
   assert.equal((await call(f.url, '/api/v1/me', headers)).status, 200)
   assert.equal(f.observed.at(-1).kind, 'web')
   assert.equal(f.observed.at(-1).headers['x-liwan-csrf'], csrf)
@@ -123,10 +131,18 @@ test('dedicated Nuxt hop preserves browser CSRF while private and Odoo headers s
 
 test('other Host, browser selectors and private release headers cannot choose a pool or DB', async t => {
   const f = await fixture(t)
-  for (const [path, headers] of [['/', { host: 'other.test' }], ['/?db=foreign', {}], ['/', { 'x-liwan-release-pool': 'blue' }], ['/', { 'x-forwarded-host': 'other.test' }]]) {
+  for (const [path, headers] of [['/', { host: 'other.test' }], ['/?db=foreign', {}], ['/', { 'x-liwan-release-pool': 'blue' }]]) {
     assert.equal((await call(f.url, path, headers)).status, 403)
   }
   assert.equal(f.observed.length, 0)
+})
+
+test('client forwarding headers are served and never reach upstream', async t => {
+  const f = await fixture(t)
+  const forwarding = { 'x-forwarded-for': '192.0.2.99', 'x-forwarded-host': 'other.test', 'x-forwarded-proto': 'http', forwarded: 'for=192.0.2.99' }
+  assert.equal((await call(f.url, '/', forwarding)).status, 200)
+  assert.equal(f.observed.length, 1)
+  for (const name of Object.keys(forwarding)) assert.notEqual(f.observed.at(-1).headers[name], forwarding[name])
 })
 
 test('token and identity revision guard internal pin and auth DB parameter', async t => {
@@ -167,7 +183,7 @@ test('WebSocket upgrade tunnel holds its lease and carries the raw cookie', asyn
   const f = await fixture(t)
   const target = new URL(f.url)
   await new Promise((resolve, reject) => {
-    const req = http.request({ hostname: target.hostname, port: target.port, path: '/websocket', headers: { host: binding.host, origin: 'https://' + binding.host, connection: 'Upgrade', upgrade: 'websocket', cookie: 'session_id=raw-ws' } })
+    const req = http.request({ hostname: target.hostname, port: target.port, path: '/websocket', headers: { host: binding.host, origin: 'https://' + binding.host, connection: 'Upgrade', upgrade: 'websocket', cookie: '__Host-session_id=raw-ws' } })
     const timeout = setTimeout(() => { req.destroy(); reject(Error('upgrade tunnel timed out')) }, 3000)
     req.on('error', error => { clearTimeout(timeout); reject(error) })
     req.on('upgrade', (res, socket) => {

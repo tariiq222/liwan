@@ -49,13 +49,16 @@ def require_balanced(lines, company=None):
 
 
 def zatca_blocks_posting(move):
-    """True when the sales journal of a Saudi sale document is not ZATCA-onboarded.
+    """True when the sales journal of a Saudi sale document sends it to ZATCA and is not ZATCA-onboarded.
 
-    Odoo lists every configuration problem in one refusal, so other errors may sit next to the
-    onboarding one; the caller keeps the whole text in ``details.detail``.
+    A journal without the format, or whose format does not cover the move (an establishment not registered for VAT),
+    owes ZATCA nothing, so another refusal of the post keeps its own code. Odoo lists every configuration problem in
+    one refusal, so other errors may sit next to the onboarding one; the caller keeps the whole text in
+    ``details.detail``.
     """
     return (
         move.is_sale_document() and move.country_code == 'SA'
+        and move._liwan_sends_zatca()
         and not move.journal_id._l10n_sa_ready_to_submit_einvoices()
     )
 

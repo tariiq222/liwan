@@ -12,7 +12,7 @@ Status: implemented and proven locally against scratch PostgreSQL 16 with a file
 | Source name in the bucket | `control-plane`. Keys are `control-plane/<hourly or daily>/<UTC stamp>/`. A tenant of that name is refused. |
 | Capture | `pg_dump -Fc --serializable-deferrable`, run by `python3 -B -m deploy.backup capture --control-plane`. One transaction-consistent snapshot of this one database, so no quiescence step is needed. The manifest still carries the pipeline's fixed word `UNVERIFIED`; it is never upgraded. |
 | Artifact | `database.dump` alone, in the same reproducible archive as a tenant artifact, encrypted with AES-256-CBC and PBKDF2 through `openssl`. Three objects per capture (ciphertext, `checksums.sha256`, keyed manifest), the manifest last. |
-| Not in the artifact | Secrets held outside the database: `CONTROL_SERVICE_KEY`, `CUSTOMER_COMMERCIAL_SERVICE_KEY`, `ADMIN_SECRET_KEY`, the payment provider keys, the tenant registry file and the shared runtime config. Keep them in the operator's secret store; a restored database is useless to a control plane that cannot read its keys. |
+| Not in the artifact | Secrets held outside the database: `CONTROL_SERVICE_KEY`, `CUSTOMER_COMMERCIAL_SERVICE_KEY`, the `ADMIN_SECRET_KEYS` ring (every key a stored value names), the payment provider keys, the tenant registry file and the shared runtime config. Keep them in the operator's secret store; a restored database is useless to a control plane that cannot read its keys. |
 
 ## Schedule, RPO and retention
 
@@ -33,7 +33,7 @@ RPO. The owner's target is one hour. A dump loses everything written after the n
 
 Is a dump enough? For a one hour RPO, yes, provided the cadence is 30 minutes or less, captures complete, and the alerts are delivered. It gives no point-in-time recovery: the data between the newest dump and the loss is gone. Continuous WAL archiving would be needed for an RPO of seconds or to stop at an exact moment before a bad change. It is not built. It would take `wal_level=replica`, `archive_mode=on` and an `archive_command` that encrypts and uploads each WAL segment to the Riyadh bucket (pgBackRest or WAL-G with an S3-compatible endpoint and client-side encryption, or a small script reusing `openssl` and `deploy/s3_client.py`), periodic base backups with their own retention, a monitored archive lag, a point-in-time restore procedure (`recovery_target_time`) and a drill for it. The bucket, region, encryption and alert rules would stay the same.
 
-Storage rules are the tenant ones: an S3-compatible bucket in Riyadh, nothing leaves Saudi Arabia, encrypted before upload. The passphrase file (`LIWAN_BACKUP_PASSPHRASE_FILE`, mode 0600 or 0400) is the only key. Lose it and every backup, tenant or control plane, is unreadable. Keep one copy outside the backup host and outside the bucket (an owner decision, not made here).
+Storage rules are the tenant ones: an S3-compatible bucket in Riyadh, nothing leaves Saudi Arabia, encrypted before upload. The keyring (`LIWAN_BACKUP_KEYRING_DIR`, mode 0700, one key file per id, each mode 0600 or 0400) holds the keys, and `LIWAN_BACKUP_KEY_ID` names the one new backups use. Every manifest names the key that sealed it: lose that key file and the backups under it, tenant or control plane, are unreadable. Keep one copy outside the backup host and outside the bucket (an owner decision, not made here).
 
 Access. `pg_dump` runs as a role that can read every table (`pg_read_all_data` is enough), with the password in a `PGPASSFILE` of mode 0600. The dump contains customer contact data, vendor account and passkey records and audit history; treat the staging directory (`LIWAN_CONTROL_BACKUP_WORK_ROOT`, removed after each run) accordingly.
 
@@ -61,10 +61,10 @@ Status (2026-12-06): this path carries an open defect in `deploy/control-plane/r
 
 Source of these four points: the script, read on 2026-12-06, and four runs of it that day against a throwaway PostgreSQL 16.14 server (a Homebrew build reached over a socket, a tiny stand-in database carrying the tables the script verifies, real `pg_dump`, `pg_restore` and `openssl`): a separate superuser as the administrator with the plain owner role; an existing target name; the owner role itself as `--pg-user`, after it was given `CREATEDB`; and the separate superuser without `--owner-role`. The PostgreSQL error itself was read with `psql` for the same statement on that server, because the script's line does not show it. Not executed: the pinned `postgres:16` image (so not the empty database its first start creates either), the owner role as a superuser, a real control-plane backup, a bucket, the host-link port, any production host.
 
-Prerequisites: a new PostgreSQL 16 server (the same major version as the `pg_dump` that captured), the role that will own the objects (`liwan_control` on the shipped definitions), reached as that same role, `psql` and `pg_restore` of that version, the repository checkout, the bucket variables and the passphrase file from the operator's secret store, and a private empty scratch directory. Do not start the API, the worker or the shared worker yet.
+Prerequisites: a new PostgreSQL 16 server (the same major version as the `pg_dump` that captured), the role that will own the objects (`liwan_control` on the shipped definitions), reached as that same role, `psql` and `pg_restore` of that version, the repository checkout, the bucket variables and the keyring from the operator's secret store, and a private empty scratch directory. Do not start the API, the worker or the shared worker yet.
 
 ```sh
-export LIWAN_BACKUP_PASSPHRASE_FILE=/path/to/passphrase   # plus the LIWAN_BACKUP_S3_* variables
+export LIWAN_BACKUP_KEYRING_DIR=/path/to/keyring LIWAN_BACKUP_KEY_ID=k1   # plus the LIWAN_BACKUP_S3_* variables
 export PGPASSFILE=/path/to/pgpass
 PYTHONPATH=. python3 -B deploy/control-plane/restore_control_plane.py restore \
   --scratch-root /var/tmp/control-plane-restore-<date> --target-db liwan_control \

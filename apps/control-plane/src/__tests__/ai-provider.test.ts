@@ -1,3 +1,5 @@
+import { testKeyring } from './helpers/keyring.js'
+import { resealAll } from '../reseal.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -306,7 +308,7 @@ describe('testing a connection', () => {
 const url = process.env.CONTROL_TEST_DATABASE_URL
 if (url && new URL(url).pathname !== '/liwan_control_scratch_aiprovider') throw new Error('AI provider tests require their own scratch DB')
 const suite = url ? describe : describe.skip
-const SECRET = Buffer.from('a'.repeat(48))
+const SECRET = { currentId: 'k1', secrets: new Map([['k1', Buffer.from('a'.repeat(48))]]) }
 
 suite('live PostgreSQL platform provider routes', () => {
   const pool = new Pool({ connectionString: url, max: 4 })
@@ -347,7 +349,7 @@ suite('live PostgreSQL platform provider routes', () => {
   afterAll(async () => { await pool.end() })
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'ai-provider-'))
-    config = { admin: { secretKey: SECRET, rpId: 'localhost', origin: 'http://localhost', rpName: 'LiwanOS' }, aiPlatformProviderPath: providerFile() } as unknown as Config
+    config = { admin: { keyring: SECRET, rpId: 'localhost', origin: 'http://localhost', rpName: 'LiwanOS' }, aiPlatformProviderPath: providerFile() } as unknown as Config
     await pool.query('TRUNCATE ai_route, ai_model, ai_provider, ai_provider_config')
     await pool.query("DELETE FROM audit_events WHERE action LIKE 'ai.platform_provider.%'")
   })
@@ -798,10 +800,24 @@ suite('live PostgreSQL platform provider routes', () => {
       expect((await audits()).map(row => row.metadata.outcome)).toEqual(['secret_key_unavailable'])
     })
 
+    it('seals the key under its key id and delivers it after a k1 to k2 re-seal with k1 removed from the ring', async () => {
+      await routedSave()
+      const sealed = async () => (await pool.query('SELECT api_key_sealed FROM ai_provider')).rows[0].api_key_sealed as Buffer
+      expect((await sealed()).subarray(0, 3)).toEqual(Buffer.from([2, 0x6b, 0x31]))
+      const k2 = { currentId: 'k2', secrets: new Map([['k2', Buffer.alloc(32, 6)]]) }
+      expect((await resealAll(pool, { currentId: 'k2', secrets: new Map([...SECRET.secrets, ...k2.secrets]) }, false)).ok).toBe(true)
+      expect((await sealed()).subarray(0, 3)).toEqual(Buffer.from([2, 0x6b, 0x32]))
+      expect((await resealAll(pool, k2, true)).ok).toBe(true)
+      await rm(providerFile())
+      const rotated = { ...config, admin: { ...config.admin!, keyring: k2 } } as Config
+      expect((await redeliver(REASON, { config: rotated })).body.outcome).toBe('written')
+      expect(JSON.stringify(await fileJson())).toContain(KEY)
+    })
+
     it('answers 503 secret_key_unavailable for a sealed key the secret cannot open, and audits it', async () => {
       await routedSave()
       await rm(providerFile())
-      const wrong = { ...config, admin: { ...config.admin!, secretKey: Buffer.alloc(32, 9) } } as Config
+      const wrong = { ...config, admin: { ...config.admin!, keyring: testKeyring(9) } } as Config
       expect(await redeliver(REASON, { config: wrong })).toEqual({ status: 503, body: { code: 'secret_key_unavailable' } })
       await expect(readFile(providerFile(), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
       expect((await audits()).map(row => row.metadata.outcome)).toEqual(['secret_key_unavailable'])

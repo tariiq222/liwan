@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg'
+import type { Keyring } from '../shared/keyring.js'
 import { hashToken, newRecoveryCodes, newToken, open, totpBoxAad } from './crypto.js'
 import { checkTotp } from './totp.js'
 import { hashPassword, passwordAcceptable } from './passwords.js'
@@ -80,11 +81,11 @@ export async function openInvitation(client: PoolClient, token: string, now: Dat
   return { accountId: Number(inv.account_id), purpose: inv.purpose as 'enroll' | 'reset', email: inv.email as string }
 }
 
-export async function completeEnrollment(client: PoolClient, token: string, input: { password: string; totpCode: string; totpSecretBox: Buffer; passkeyRegistered: boolean }, secretKey: Buffer, now: Date) {
+export async function completeEnrollment(client: PoolClient, token: string, input: { password: string; totpCode: string; totpSecretBox: Buffer; passkeyRegistered: boolean }, keyring: Keyring, now: Date) {
   const inv = await openInvitation(client, token, now)
   if (!input.passkeyRegistered || !passwordAcceptable(input.password)) throw new AdminAuthError(422, 'invalid')
   let secret: Buffer
-  try { secret = open(secretKey, input.totpSecretBox, totpBoxAad(inv.accountId)) } catch { throw new AdminAuthError(422, 'invalid') }
+  try { secret = open(keyring, input.totpSecretBox, totpBoxAad(inv.accountId)) } catch { throw new AdminAuthError(422, 'invalid') }
   const step = checkTotp(secret, String(input.totpCode ?? ''), now.getTime(), 0)
   if (step === null) throw new AdminAuthError(422, 'invalid')
   const activated = await client.query("UPDATE vendor_accounts SET status='active', password_hash=$2 WHERE id=$1 AND status='enrolling' RETURNING id", [inv.accountId, await hashPassword(input.password)])
