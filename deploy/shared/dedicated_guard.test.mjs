@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, realpathSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readdirSync, realpathSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
@@ -52,10 +52,21 @@ async function fixture(t, { listenHost, ...guardOptions } = {}) {
   writeFileSync(join(root, 'pools.json'), JSON.stringify({ schemaVersion: 1, pools: { blue: { poolId: 'blue', releaseId: 'release_one', odooUrl, webUrl, wsUrl: odooUrl } } }))
   const guard = createDedicatedGuard({ bindingPath, releaseRoutesDir: root, proxyToken: token, ...guardOptions })
   servers.push(guard); track(guard)
+  // A caller can see a Content-Length response complete before the guard has released its lease and ended that
+  // response. `ended(path)` waits for the guard's own end of that response, which follows the awaited release.
+  const finishes = new Map()
+  guard.on('request', (req, res) => { if (!finishes.has(req.url)) finishes.set(req.url, new Promise(resolve => res.once('finish', resolve))) })
+  const ended = path => {
+    assert.ok(finishes.has(path), `no ${path} response reached the guard`)
+    let timer
+    return Promise.race([finishes.get(path), new Promise((_, reject) => { timer = setTimeout(() => reject(Error(`the guard did not end ${path}`)), LEASE_DEADLINE); timer.unref() })]).finally(() => clearTimeout(timer))
+  }
   const url = await listen(guard, listenHost)
-  return { root, bindingPath, guard, url, observed, control }
+  return { root, bindingPath, guard, url, observed, control, ended }
 }
 const internal = { 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '4' }
+// How long a response may take to end, or a released lease to be gone, before the test reports a leak.
+const LEASE_DEADLINE = 2000
 
 test('dedicated edge routes legacy Odoo paths, hands Odoo its own cookie names and the browser the __Host- ones', async t => {
   const f = await fixture(t)
@@ -216,6 +227,7 @@ test('running HTTP lease remains visible to maintenance status until response co
   assert.deepEqual(status.leases, [{ poolId: 'blue', operation: 'http' }])
   f.control.reply.end('finished-on-old-pool')
   assert.equal((await pending).body, 'finished-on-old-pool')
+  await f.ended('/slow')
   assert.deepEqual(JSON.parse((await call(f.url, '/_liwan/release-status', internal)).body).leases, [])
 })
 
@@ -227,6 +239,16 @@ test('untrusted socket peer cannot supply client authority and symlink binding f
   assert.equal(f.observed.length, 0)
 })
 
+
+// An asset response releases its lease after it ended, off the event loop: the maintenance status is read once none remains.
+async function drained(f) {
+  const directory = join(f.root, 'leases', 'tenant_a')
+  const deadline = Date.now() + LEASE_DEADLINE
+  while (existsSync(directory) && readdirSync(directory).length) {
+    assert.ok(Date.now() < deadline, 'a finished response must release its lease')
+    await new Promise(resolve => setImmediate(resolve))
+  }
+}
 
 test('dedicated retained assets survive pool switch, latest follows active web and maintenance still gates', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'liwan-dedicated-assets-')))
@@ -265,6 +287,7 @@ test('dedicated retained assets survive pool switch, latest follows active web a
   }
   assert.equal((await call(f.url, '/_nuxt/Missing1.js')).status, 404)
   assert.equal((await call(f.url, '/_nuxt/builds/latest.json')).body, '{"id":"green-live"}')
+  await drained(f)
   assert.deepEqual(JSON.parse((await call(f.url, '/_liwan/release-status', internal)).body).leases, [])
   writeFileSync(join(f.root, 'tenant_a.maintenance'), '{}')
   assert.equal((await call(f.url, '/_nuxt/Old12345.js')).status, 503)
@@ -311,6 +334,7 @@ test('authenticated BFF hop preserves original edge authority while an untrusted
     assert.equal((await call(bffUrl, '/api/v1/me', headers)).status, 403)
   }
   assert.equal(f.observed.length, count)
+  await f.ended('/bff-two-hop')
   assert.deepEqual(JSON.parse((await call(f.url, '/_liwan/release-status', internal)).body).leases, [])
 })
 
