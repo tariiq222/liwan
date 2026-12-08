@@ -49,6 +49,10 @@ describe('attentionPresentation', () => {
     expect(attentionMessage(item({ kind: 'tenant_deletion_stuck', detail: 'offsite_not_empty' }), now)).toEqual({ key: 'tenant_deletion_stuck', days: null, operation: 'offsite_not_empty' })
     expect(attentionPresentation(item({ kind: 'tenant_deletion_stuck', customer_id: null })).to).toBeNull()
   })
+  it('opens the workspace of a quarantined onboarding, worded with the stored reason', () => {
+    expect(attentionPresentation(item({ kind: 'onboarding_needs_intervention' }))).toMatchObject({ to: { path: '/customers/c1', query: { tab: 'workspace' } }, tone: 'destructive', actionKey: 'vendor.today.actions.onboarding_needs_intervention' })
+    expect(attentionMessage(item({ kind: 'onboarding_needs_intervention', detail: 'readiness_recheck_failed' }), now)).toEqual({ key: 'onboarding_needs_intervention', days: null, operation: 'readiness_recheck_failed' })
+  })
   it('sends a card payment that needs checking to the customer\'s invoices with the machine reason', () => {
     expect(attentionPresentation(item({ kind: 'form_payment_review' }))).toMatchObject({ to: { path: '/customers/c1', query: { tab: 'invoices' } }, tone: 'destructive', actionKey: 'vendor.today.actions.form_payment_review' })
     expect(attentionMessage(item({ kind: 'form_payment_review', detail: 'amount_mismatch' }), now)).toEqual({ key: 'form_payment_review', days: null, operation: 'amount_mismatch' })

@@ -1,9 +1,11 @@
+import { testKeyring } from '../../__tests__/helpers/keyring.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { adminChallengeResultSchema, adminErrorBodySchema, adminInvitationInfoSchema, adminSessionResultSchema, adminTotpEnrollmentSchema } from '@liwan/commercial-contracts'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { migrate, transaction } from '../../db.js'
 import { createApp } from '../../http.js'
+import { resealAll } from '../../reseal.js'
 import { inviteAccount, issueReset } from '../enrollment.js'
 import { open, totpBoxAad } from '../crypto.js'
 import { createSession, resolveSession } from '../sessions.js'
@@ -16,7 +18,7 @@ if (url) {
   if (!['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname) || !/^liwan_control_scratch_[a-z0-9]+$/.test(parsed.pathname.slice(1))) throw new Error('CONTROL_TEST_DATABASE_URL must select a unique loopback liwan_control_scratch database')
 }
 const key = 'test-key-'.repeat(8)
-const admin = { secretKey: Buffer.alloc(32, 5), rpId: 'localhost', origin: 'http://localhost:3100', rpName: 'LiwanOS' as const }
+const admin = { keyring: testKeyring(5), rpId: 'localhost', origin: 'http://localhost:3100', rpName: 'LiwanOS' as const }
 const baseConfig = { installationId: 'vendor-scratch', key, inventoryPath: '', repositoryRoot: '/nonexistent', python: 'python3', stateDir: '/nonexistent-state' }
 const PASSWORD = 'a long enough password'
 const SESSION = /^\d+\.[A-Za-z0-9_-]{43}$/
@@ -75,7 +77,7 @@ else describe('admin auth routes', () => {
     expect(verified.text).toBe('')
     const totp = await post('/v1/admin/auth/enroll/totp', { token })
     expect(totp.status).toBe(200)
-    const secret = open(admin.secretKey, Buffer.from(totp.body.totp_box, 'base64'), totpBoxAad(Number((await pool.query('SELECT id FROM vendor_accounts WHERE email=$1', [accountEmail])).rows[0].id)))
+    const secret = open(admin.keyring, Buffer.from(totp.body.totp_box, 'base64'), totpBoxAad(Number((await pool.query('SELECT id FROM vendor_accounts WHERE email=$1', [accountEmail])).rows[0].id)))
     const complete = await post('/v1/admin/auth/enroll/complete', { token, password, totp_code: totpAt(secret, totpStep(Date.now())), totp_box: totp.body.totp_box })
     return { id, secret, totp, complete, accountEmail }
   }
@@ -122,7 +124,7 @@ else describe('admin auth routes', () => {
   it('derives the passkey requirement from the database, not the request', async () => {
     const { token } = await transaction(pool, (c) => inviteAccount(c, 'operator', { email: 'nopass@liwanos.com', displayName: 'N', roles: ['support'], reason: 'support' }, new Date()))
     const totp = await post('/v1/admin/auth/enroll/totp', { token })
-    const s = open(admin.secretKey, Buffer.from(totp.body.totp_box, 'base64'), totpBoxAad(Number((await pool.query("SELECT id FROM vendor_accounts WHERE email='nopass@liwanos.com'")).rows[0].id)))
+    const s = open(admin.keyring, Buffer.from(totp.body.totp_box, 'base64'), totpBoxAad(Number((await pool.query("SELECT id FROM vendor_accounts WHERE email='nopass@liwanos.com'")).rows[0].id)))
     const body = { token, password: PASSWORD, totp_code: totpAt(s, totpStep(Date.now())), totp_box: totp.body.totp_box }
     const forged = await post('/v1/admin/auth/enroll/complete', { ...body, passkey_registered: true })
     expect([forged.status, forged.body]).toEqual([422, { code: 'invalid' }])
@@ -139,6 +141,23 @@ else describe('admin auth routes', () => {
     const replay = await post('/v1/admin/auth/fallback', { email: 'owner@liwanos.com', password: PASSWORD, totp_code: code })
     expect(replay.status).toBe(401)
     expect(replay.body).toEqual({ code: 'auth_failed' })
+  })
+  it('seals the authenticator under its key id and signs in after a k1 to k2 re-seal with k1 removed from the ring', async () => {
+    await pool.query('TRUNCATE ai_route, ai_model, ai_provider')  // reseal covers every sealed column; leave no provider key of another suite in its census
+    const box = async () => (await pool.query('SELECT secret_box FROM vendor_totp WHERE account_id=$1', [accountId])).rows[0].secret_box as Buffer
+    expect((await box()).subarray(0, 3)).toEqual(Buffer.from([2, 0x6b, 0x31]))
+    const k2 = { currentId: 'k2', secrets: new Map([['k2', Buffer.alloc(32, 6)]]) }
+    const both = { currentId: 'k2', secrets: new Map([...admin.keyring.secrets, ...k2.secrets]) }
+    expect((await resealAll(pool, both, false)).ok).toBe(true)
+    expect((await box()).subarray(0, 3)).toEqual(Buffer.from([2, 0x6b, 0x32]))
+    expect((await resealAll(pool, k2, true)).ok).toBe(true)
+    const rotated = await listen(createApp(pool, { ...baseConfig, admin: { ...admin, keyring: k2 } }, { webauthn: lib }))
+    try {
+      await pool.query('UPDATE vendor_totp SET last_step=0 WHERE account_id=$1', [accountId])
+      const signedIn = await post('/v1/admin/auth/fallback', { email: 'owner@liwanos.com', password: PASSWORD, totp_code: totpAt(secret, totpStep(Date.now())) }, {}, rotated.origin)
+      expect(signedIn.status).toBe(200)
+      expect(signedIn.body.session).toMatch(SESSION)
+    } finally { await new Promise<void>((resolve) => rotated.s.close(() => resolve())) }
   })
   it('answers identically for unknown email and wrong password', async () => {
     const unknown = await post('/v1/admin/auth/fallback', { email: 'nobody@liwanos.com', password: PASSWORD, totp_code: '123456' })
@@ -369,7 +388,7 @@ else describe('admin auth routes', () => {
     expect((await post('/v1/admin/auth/recovery', { email: 'owner@liwanos.com', password: PASSWORD, recovery_code: codes[0] })).status).toBe(401)
     // The same token keeps working to finish the enrolment: nothing was consumed or wiped by the half step.
     const totp = await post('/v1/admin/auth/enroll/totp', { token })
-    const secretNow = open(admin.secretKey, Buffer.from(totp.body.totp_box, 'base64'), totpBoxAad(accountId))
+    const secretNow = open(admin.keyring, Buffer.from(totp.body.totp_box, 'base64'), totpBoxAad(accountId))
     expect((await post('/v1/admin/auth/enroll/complete', { token, password: 'a brand new password', totp_code: totpAt(secretNow, totpStep(Date.now())), totp_box: totp.body.totp_box })).status).toBe(200)
   })
   it('finishes a reset once and keeps the new credentials when the token is replayed', async () => {

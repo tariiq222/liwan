@@ -143,13 +143,13 @@ class IntegrationConnectionController(http.Controller):
             if provider['auth'] != AUTH_KEYS:
                 reject('this provider is connected by authorization, not by keys', 'secrets')
             connection._liwan_store_secrets(parse_secrets(payload, provider))
-        connection.write(values)
         if state == 'disabled':
-            connection.write({'state': 'disabled'})
+            values['state'] = 'disabled'
         elif state == 'pending' or 'secrets' in payload:
-            if state == 'pending':
-                connection.write({'state': 'pending'})
-            _require_passed(connection, connection._liwan_test())
+            # The probe of an oauth provider may refresh the token on a cursor of its own, which cannot store the
+            # grant while this transaction holds the connection row: the row is written once the test has decided.
+            _require_passed(connection, connection._liwan_test(resume=state == 'pending'))
+        connection.write(values)
         return _dump(connection)
 
     @http.route('/api/v1/integrations/connections/<int:connection_id>/test', type='json2', auth='user',

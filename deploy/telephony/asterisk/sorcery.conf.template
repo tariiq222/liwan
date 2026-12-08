@@ -10,3 +10,11 @@ auth=realtime,ps_auths
 auth=config,pjsip.conf,criteria=type=auth
 aor=realtime,ps_aors
 aor=config,pjsip.conf,criteria=type=aor
+
+[res_pjsip_endpoint_identifier_ip]
+identify=realtime,ps_endpoint_id_ips
+identify=config,pjsip.conf,criteria=type=identify
+
+[res_pjsip_outbound_registration]
+registration=realtime,ps_registrations
+registration=config,pjsip.conf,criteria=type=registration

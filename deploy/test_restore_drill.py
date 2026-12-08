@@ -36,10 +36,11 @@ from deploy.backup.drill import (
     drill_record_path,
     run_drill,
 )
-from deploy.backup.artifact import PASSPHRASE_ENVIRONMENT_VARIABLE
+from deploy.backup.keyring import KEY_ID_ENVIRONMENT_VARIABLE, KEYRING_ENVIRONMENT_VARIABLE, Keyring
 from deploy.backup.errors import BackupError
 from deploy.backup.verify import PostgresConnection, RestoreTools
 from deploy.s3_client import FilesystemStore, StorageError
+from deploy.test_backup import fake_pg_dump
 
 TENANT = 'acme'
 STAMP = '2026-11-08T00:00:00+00:00'
@@ -107,9 +108,14 @@ class DrillCase(unittest.TestCase):
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix='liwan-drill-')).resolve()
-        self.passphrase_file = self.root / 'passphrase'
+        self.keyring_dir = self.root / 'keyring'
+        self.keyring_dir.mkdir(mode=0o700)
+        self.keyring_dir.chmod(0o700)
+        self.passphrase_file = self.keyring_dir / 'k1'
         self.passphrase_file.write_text(PASSPHRASE + '\n', encoding='utf-8')
         self.passphrase_file.chmod(0o600)
+        self.keyring = Keyring(self.keyring_dir, 'k1')
+        self.key_environment = {KEYRING_ENVIRONMENT_VARIABLE: str(self.keyring_dir), KEY_ID_ENVIRONMENT_VARIABLE: 'k1'}
         self.store = FilesystemStore(self.root / 'bucket')
         self.scratch_root = self.root / 'scratch'
         self.pg_dump = self.root / 'pg_dump'
@@ -140,11 +146,20 @@ class DrillCase(unittest.TestCase):
         path.write_text('', encoding='utf-8')
         return path
 
-    def capture(self, *, now: datetime, kind: str = 'hourly') -> object:
-        def fake_pg_dump(argv, **_kwargs) -> Completed:
-            Path(argv[argv.index('-f') + 1]).write_bytes(DUMP_BYTES)
-            return Completed()
+    def capture_clients(self):
+        """The fake ``pg_dump`` and ``pg_restore`` of a capture: this drill's dump, referencing its filestore."""
+        clients = fake_pg_dump(filestore=self.filestore)
 
+        def postgres(argv, **kwargs) -> Completed:
+            if Path(argv[0]).name == 'pg_dump':
+                Path(argv[argv.index('-f') + 1]).write_bytes(DUMP_BYTES)
+                return Completed()
+            return clients(argv, **kwargs)
+
+        self.binary('pg_restore')
+        return postgres
+
+    def capture(self, *, now: datetime, kind: str = 'hourly') -> object:
         return capture(
             store=self.store,
             tenant=TENANT,
@@ -154,9 +169,9 @@ class DrillCase(unittest.TestCase):
             ),
             kind=kind,
             work_root=self.root / 'capture-work' / kind,
-            passphrase_file=self.passphrase_file,
+            keyring=self.keyring,
             now=now,
-            runner=OpensslRunner(fake_pg_dump),
+            runner=OpensslRunner(self.capture_clients()),
         )
 
     def run_drill(self, *, target_db: str = 'liwan_drill_scratch', now: datetime | None = None,
@@ -168,7 +183,7 @@ class DrillCase(unittest.TestCase):
             TENANT,
             scratch_root=scratch_root or self.scratch_root,
             target_db=target_db,
-            passphrase_file=self.passphrase_file,
+            keyring=self.keyring,
             runner=runner or OpensslRunner(),
             now=now or datetime.fromisoformat(STAMP) + timedelta(minutes=5),
             tools=self.tools if postgres is None else replace(self.tools, runner=postgres),
@@ -220,7 +235,7 @@ class TestSuccessfulDrill(DrillCase):
         destination = self.root / 'fetched' / 'artifact'
         fetched = recover.fetch_artifact(
             self.store, recover.latest_artifact(self.store, TENANT), destination,
-            passphrase_file=self.passphrase_file, runner=OpensslRunner(),
+            keyring=self.keyring, runner=OpensslRunner(),
         )
         pinned = json.loads((fetched.artifact_dir / artifact.MANIFEST_NAME).read_text(encoding='utf-8'))
         contents = bucket.tree_manifest(fetched.artifact_dir / artifact.OBJECTS_DIRECTORY)
@@ -231,7 +246,7 @@ class TestSuccessfulDrill(DrillCase):
         )
         self.assertEqual(pinned['contents_object_bytes'], len(ATTACHMENT_BYTES))
         self.assertEqual(pinned['contents_object_count'], 1)
-        self.assertEqual(pinned['consistency'], 'UNVERIFIED')
+        self.assertEqual(pinned['consistency'], 'SNAPSHOT')
         self.assertNotIn('quiesce', pinned)
 
     def test_the_rpo_uses_the_artifact_capture_time(self):
@@ -334,7 +349,7 @@ class TestRefusals(DrillCase):
         # The drill must still decrypt and compare it before restoring.
         wrong = replace(self.manifest, plaintext_sha256='0' * 64)
         self.store.delete(self.manifest_key())
-        self.store.put(self.manifest_key(), wrong.to_json(self.passphrase_file).encode('utf-8'))
+        self.store.put(self.manifest_key(), wrong.to_json(self.keyring).encode('utf-8'))
         with self.assertRaisesRegex(BackupError, 'did not pin'):
             self.run_drill()
         self.assertEqual(self.postgres.calls, [])
@@ -349,12 +364,12 @@ class TestRefusals(DrillCase):
             with self.subTest(field=field_name):
                 wrong = replace(self.manifest, **{field_name: bad_value})
                 self.store.delete(self.manifest_key())
-                self.store.put(self.manifest_key(), wrong.to_json(self.passphrase_file).encode('utf-8'))
+                self.store.put(self.manifest_key(), wrong.to_json(self.keyring).encode('utf-8'))
                 destination = self.root / f'mismatch-{field_name}'
                 with self.assertRaisesRegex(BackupError, 'inner manifest disagrees') as refused:
                     recover.fetch_artifact(
                         self.store, recover.latest_artifact(self.store, TENANT), destination,
-                        passphrase_file=self.passphrase_file, runner=OpensslRunner(),
+                        keyring=self.keyring, runner=OpensslRunner(),
                     )
                 self.assertIn(field_name, str(refused.exception))
                 self.assertEqual(list(destination.iterdir()), [])
@@ -384,7 +399,7 @@ class TestRefusals(DrillCase):
         with self.assertRaisesRegex(BackupError, 'authentication failed'):
             run_drill(
                 store, other_tenant, scratch_root=self.scratch_root,
-                target_db='liwan_drill_scratch', passphrase_file=self.passphrase_file,
+                target_db='liwan_drill_scratch', keyring=self.keyring,
                 runner=OpensslRunner(), now=datetime.fromisoformat(STAMP),
                 tools=self.tools, pg=PostgresConnection(user='scratch_operator'),
             )
@@ -396,7 +411,7 @@ class TestRefusals(DrillCase):
             with self.subTest(change=change):
                 wrong = replace(self.manifest, **change)
                 self.store.delete(self.manifest_key())
-                self.store.put(self.manifest_key(), wrong.to_json(self.passphrase_file).encode('utf-8'))
+                self.store.put(self.manifest_key(), wrong.to_json(self.keyring).encode('utf-8'))
                 with self.assertRaisesRegex(BackupError, 'does not match the artifact key'):
                     self.run_drill(scratch_root=self.root / f'drill-{next(iter(change))}')
                 self.assertEqual(self.postgres.calls, [])
@@ -411,7 +426,7 @@ class TestRefusals(DrillCase):
         with self.assertRaisesRegex(BackupError, 'no artifact to drill'):
             run_drill(
                 self.store, 'empty', scratch_root=self.scratch_root,
-                target_db='liwan_empty_scratch', passphrase_file=self.passphrase_file,
+                target_db='liwan_empty_scratch', keyring=self.keyring,
                 runner=OpensslRunner(), now=datetime.fromisoformat(STAMP),
                 tools=self.tools, pg=PostgresConnection(user='scratch_operator'),
             )
@@ -435,7 +450,7 @@ class TestRefusals(DrillCase):
         with self.assertRaises(BackupError):
             run_drill(
                 self.store, TENANT, scratch_root=Path('scratch'),
-                target_db='liwan_relative_scratch', passphrase_file=self.passphrase_file,
+                target_db='liwan_relative_scratch', keyring=self.keyring,
                 runner=OpensslRunner(), now=datetime.fromisoformat(STAMP),
                 tools=self.tools, pg=PostgresConnection(user='scratch_operator'),
             )
@@ -470,20 +485,16 @@ class TestStatusAfterADrill(DrillCase):
         # The clock is real here: the point is that a drill which just finished
         # reads back as fresh without any caller-supplied `now`.
         started_at = datetime.now(timezone.utc) - timedelta(minutes=10)
-        def fake_pg_dump(argv, **_kwargs) -> Completed:
-            Path(argv[argv.index('-f') + 1]).write_bytes(DUMP_BYTES)
-            return Completed()
-
         capture(store=self.store, tenant='fresh', source=snapshot.CaptureSource(
             db_name='liwan_scratch', bucket=bucket.DirectoryBucket(self.filestore),
             pg_dump=self.pg_dump,
         ), kind='hourly', work_root=self.root / 'fresh-work',
-            passphrase_file=self.passphrase_file, now=started_at,
-            runner=OpensslRunner(fake_pg_dump))
+            keyring=self.keyring, now=started_at,
+            runner=OpensslRunner(self.capture_clients()))
         clock = iter([0.0, 60.0])
         run_drill(
             self.store, 'fresh', scratch_root=self.root / 'fresh-scratch',
-            target_db='liwan_status_scratch', passphrase_file=self.passphrase_file,
+            target_db='liwan_status_scratch', keyring=self.keyring,
             runner=OpensslRunner(), now=started_at, tools=self.tools,
             pg=PostgresConnection(user='scratch_operator'), clock=lambda: next(clock),
         )
@@ -522,21 +533,21 @@ class TestCommandLine(DrillCase):
         self.assertEqual(code, EXIT_REFUSED)
         self.assertIn('backup_pipeline:', stderr)
 
-    def test_a_missing_passphrase_variable_exits_two(self):
-        with _environment({}, clear=(PASSPHRASE_ENVIRONMENT_VARIABLE,)):
+    def test_a_missing_keyring_variable_exits_two(self):
+        with _environment({}, clear=(KEYRING_ENVIRONMENT_VARIABLE, KEY_ID_ENVIRONMENT_VARIABLE)):
             code, _stdout, stderr = self.run_main(self.run_argv())
         self.assertEqual(code, EXIT_REFUSED)
-        self.assertIn(PASSPHRASE_ENVIRONMENT_VARIABLE, stderr)
+        self.assertIn(KEYRING_ENVIRONMENT_VARIABLE, stderr)
 
     def test_a_successful_run_exits_zero_and_prints_the_record(self):
-        with _environment({PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file)}):
+        with _environment(self.key_environment):
             code, stdout, stderr = self.run_main(self.run_argv())
         self.assertEqual((code, stderr), (EXIT_OK, ''))
         self.assertTrue(json.loads(stdout)['restore_verified'])
 
     def test_a_restore_that_misses_the_rpo_exits_three_in_run_and_status(self):
         argv = [*self.run_argv()[:-1], '2026-11-08T06:00:00+00:00']
-        with _environment({PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file)}):
+        with _environment(self.key_environment):
             code, stdout, stderr = self.run_main(argv)
         self.assertEqual((code, stderr), (EXIT_NOT_VERIFIED, ''))
         self.assertFalse(json.loads(stdout)['rpo_ok'])
@@ -549,7 +560,7 @@ class TestCommandLine(DrillCase):
 
     def test_a_restore_that_does_not_verify_exits_three(self):
         self.tools = replace(self.tools, runner=Postgres(attachments='ab/cdef\ncd/missing\n'))
-        with _environment({PASSPHRASE_ENVIRONMENT_VARIABLE: str(self.passphrase_file)}):
+        with _environment(self.key_environment):
             code, stdout, stderr = self.run_main(self.run_argv())
         self.assertEqual((code, stderr), (EXIT_NOT_VERIFIED, ''))
         self.assertFalse(json.loads(stdout)['restore_verified'])

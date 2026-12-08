@@ -133,22 +133,27 @@ def resolve_line_products(parsed, move_type, company, invoice=None):
     rate is the invoice's own 422). Runs before the exchange-rate check, which reads the prices. ``invoice`` is the draft
     being edited: its own products stay usable after they were archived.
 
-    A product line of a company not registered for VAT refuses taxes (422 on ``lines[i].tax_ids``): the establishment's
-    one rule is that such a line has none (``account.move.line._compute_tax_ids`` enforces it on every recompute).
+    A sales line of a company not registered for VAT refuses taxes, with or without a product (422 on
+    ``lines[i].tax_ids``): the establishment's one rule is that such a line has none (``account.move.line`` clears
+    the computed ones and refuses written ones). A credit note being edited keeps the taxes of the invoice it reverses:
+    a typed line is a new line of the draft, so it keeps what the document keeps (``account.move._liwan_credited_taxes``)
+    and nothing of the line it replaces.
     """
     kept = set(invoice.invoice_line_ids.product_id.product_tmpl_id.ids) if invoice else set()
     currency, day = _effective_currency_and_day(invoice, parsed)
-    registered = company._liwan_vat_registered()
+    sale = _tax_use(move_type) == 'sale'
+    untaxed = sale and not company._liwan_vat_registered()
+    kept_taxes = set(invoice._liwan_credited_taxes().ids) if invoice else set()
     for index, line in enumerate(parsed.get('lines', ())):
-        if 'product_id' not in line:
-            continue
-        if _tax_use(move_type) != 'sale':
-            raise ApiError(422, 'invalid', 'a vendor bill line cannot name a product', field=f'lines[{index}].product_id')
-        if line.get('tax_ids') and not registered:
+        if untaxed and set(line.get('tax_ids') or ()) - kept_taxes:
             raise ApiError(
-                422, 'invalid', 'a product line of a company not registered for VAT has no tax',
+                422, 'invalid', 'a sales line of a company not registered for VAT has no tax',
                 field=f'lines[{index}].tax_ids',
             )
+        if 'product_id' not in line:
+            continue
+        if not sale:
+            raise ApiError(422, 'invalid', 'a vendor bill line cannot name a product', field=f'lines[{index}].product_id')
         product = _line_product(line, index, company, kept)
         line['product'] = product
         if 'price_unit' not in line:

@@ -46,6 +46,8 @@ def apply_deltas(golden: dict, deltas: dict) -> dict:
     flat = flatten(golden)
     for path, value in deltas.get('set', {}).items():
         flat[path] = value
+    for path in deltas.get('remove', []):
+        del flat[path]
     return flat
 
 

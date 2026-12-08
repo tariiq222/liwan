@@ -4,8 +4,6 @@ import json
 from odoo import api, fields, models
 from odoo.exceptions import AccessError
 
-PARAM_CREATORS = 'liwan_pmo.project_creators'
-PARAM_STAGES = 'liwan_pmo.default_stages'
 PARAM_REQUIRE_MANAGER = 'liwan_pmo.require_manager_on_create'
 PARAM_REQUIRE_END_DATE = 'liwan_pmo.require_end_date_on_create'
 PARAM_DEFAULT_APPROVAL = 'liwan_pmo.default_completion_approval'
@@ -49,7 +47,6 @@ FALLBACK_STAGES = [
 ]
 PMO_SETTINGS_COMPANY_MARKER = 'liwan_pmo.settings_company_ids'
 PMO_SETTINGS_COMPANY_FIELDS = {
-    'liwan_pmo_settings_initialized',
     'liwan_pmo_project_creators',
     'liwan_pmo_default_stages',
 }
@@ -75,7 +72,6 @@ PSC_DEFAULTS = {
 class ResCompany(models.Model):
     _inherit = 'res.company'
 
-    liwan_pmo_settings_initialized = fields.Boolean(default=False)
     liwan_pmo_project_creators = fields.Selection(
         selection=[('managers', 'Managers'), ('employees', 'Employees')],
         default='managers',
@@ -126,15 +122,11 @@ class ResCompany(models.Model):
 
 
 class LiwanPmoSettings(models.AbstractModel):
-    """Company-scoped project policies, with a read-only legacy fallback.
+    """Company-scoped project policies.
 
-    Until a company saves, ``get()`` reads the global ir.config_parameter keys
-    (the documented configuration ``sudo()``). The first ``set_values`` snapshots
-    the effective creators/stages onto the current company and never mutates those
-    keys, so other companies keep the same fallback until they save.
-
-    PSC requirement/approval/reminder keys are company-suffixed
-    (``<key>.<company_id>``) and are never migrated from the legacy globals.
+    Project creators and default stages live on ``res.company``; a company that
+    never saved them reads the field defaults. PSC requirement/approval/reminder
+    keys are company-suffixed ir.config_parameter keys (``<key>.<company_id>``).
     """
     _name = 'liwan.pmo.settings'
     _description = 'liwan project policies'
@@ -276,24 +268,14 @@ class LiwanPmoSettings(models.AbstractModel):
             writes[name] = value
         return writes
 
-    def _legacy_get(self):
-        creators = self._params().get_param(PARAM_CREATORS, 'managers')
-        return {
-            'project_creators': creators if creators in CREATORS else 'managers',
-            'default_stages': self._coerce_stages(self._params().get_param(PARAM_STAGES)),
-        }
-
     def _core_values(self):
         """The settings without the extensions of installed bridges: what PMO's own rules read."""
         company = self.env.company
-        if not company.liwan_pmo_settings_initialized:
-            values = self._legacy_get()
-        else:
-            creators = company.liwan_pmo_project_creators
-            values = {
-                'project_creators': creators if creators in CREATORS else 'managers',
-                'default_stages': self._coerce_stages(company.liwan_pmo_default_stages),
-            }
+        creators = company.liwan_pmo_project_creators
+        values = {
+            'project_creators': creators if creators in CREATORS else 'managers',
+            'default_stages': self._coerce_stages(company.liwan_pmo_default_stages),
+        }
         values.update(self._company_psc_values())
         return values
 
@@ -419,28 +401,18 @@ class LiwanPmoSettings(models.AbstractModel):
                 raise _invalid(msg_0, 'A required baseline needs planning and governance enabled')
         extension_writes = self._validate_extension_payload(vals)
         company = self.env.company
-        snapshot = not company.liwan_pmo_settings_initialized
         write_vals = {}
-        if snapshot:
-            write_vals = {
-                'liwan_pmo_settings_initialized': True,
-                'liwan_pmo_project_creators': effective['project_creators'],
-                'liwan_pmo_default_stages': json.dumps(
-                    effective['default_stages'], ensure_ascii=False,
-                ),
-            }
-        else:
-            if 'project_creators' in vals:
-                write_vals['liwan_pmo_project_creators'] = effective['project_creators']
-            if 'default_stages' in vals:
-                write_vals['liwan_pmo_default_stages'] = json.dumps(
-                    effective['default_stages'], ensure_ascii=False,
-                )
+        if 'project_creators' in vals:
+            write_vals['liwan_pmo_project_creators'] = effective['project_creators']
+        if 'default_stages' in vals:
+            write_vals['liwan_pmo_default_stages'] = json.dumps(
+                effective['default_stages'], ensure_ascii=False,
+            )
         main_changed = (
             effective['project_creators'] != before['project_creators']
             or effective['default_stages'] != before['default_stages']
         )
-        if write_vals and (snapshot or main_changed):
+        if write_vals and main_changed:
             company._liwan_write_pmo_settings(write_vals)
         if extension_writes:
             company._liwan_write_pmo_settings(extension_writes)

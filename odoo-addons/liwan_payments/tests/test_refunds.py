@@ -267,6 +267,12 @@ class TestRecordedRefunds(LiwanRefundCase):
     def registered(self):
         """Only an establishment registered for VAT charges a tax on what it sells (test_vat_registered covers the other case)."""
         self.env.company.write({'vat': '300000000000003', 'liwan_vat_registered': True})
+        # With finance installed a registered Saudi company's sales journals send ZATCA e-invoices; these documents
+        # are posted through a journal that is not onboarded (the ZATCA tests of finance onboard one).
+        zatca = self.env.ref('l10n_sa_edi.edi_sa_zatca', raise_if_not_found=False)
+        if zatca:
+            journals = self.env['account.journal'].search([('company_id', '=', self.env.company.id)])
+            journals.edi_format_ids = [Command.unlink(zatca.id)]
 
     def test_a_partial_credit_note_with_a_fixed_tax_credits_its_share(self):
         self.registered()

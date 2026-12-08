@@ -1,25 +1,28 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The company's lines and extensions (design sections 5, 8).
 
-Every route needs the feature, the current company and ``telephony.manage`` to write, and ``telephony.use`` to read.
-A write names the field it refuses: an unknown key, a wrong type and an out-of-range value each answer 422
-``invalid``. No provider password is stored or travels: nothing here carries one.
+Every route needs the feature, the current company and ``telephony.manage`` to write, and ``telephony.use`` to read
+(except ``/lines/host-info``, which is a manager setup aid). A write names the field it refuses: an unknown key, a wrong
+type and an out-of-range value each answer 422 ``invalid``. No provider or gateway password is stored in Odoo:
+``authPassword`` is write-only, forwarded straight to ``pbx-agent`` on sync, and never persisted or returned.
 """
+import logging
 import re
 
 from psycopg2 import IntegrityError
 
-from odoo import Command, http
+from odoo import Command, fields, http
 from odoo.exceptions import MissingError
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
-    get_record,
+    get_visible_record,
     requires_capability,
     requires_feature,
 )
+from odoo.addons.liwan_telephony.models.agent_client import AGENT_BAD_ANSWER
 from odoo.addons.liwan_telephony.models.feature_registry import EVENTS_FEATURE
 from odoo.addons.liwan_telephony.models.telephony_extension import EXTENSION_NUMBER
 from odoo.addons.liwan_telephony.models.telephony_line import (
@@ -31,20 +34,32 @@ from odoo.addons.liwan_telephony.models.telephony_line import (
     HOST_MAX_LENGTH,
     KINDS,
     NAME_MAX_LENGTH,
+    PASSWORD_MAX_LENGTH,
     PORT_MAX,
     PORT_MIN,
     PROVIDER_HOST,
+    STATE_DETAIL_MAX_LENGTH,
+    USERNAME_MAX_LENGTH,
 )
 from odoo.addons.liwan_telephony.serializers.telephony_extension import (
     dump_extension,
     dump_extensions,
 )
-from odoo.addons.liwan_telephony.serializers.telephony_line import dump_line, dump_lines
+from odoo.addons.liwan_telephony.serializers.telephony_line import (
+    dump_line,
+    dump_line_write,
+    dump_lines,
+)
+
+_logger = logging.getLogger(__name__)
 
 LINE_KEYS = frozenset({
-    'name', 'kind', 'authMethod', 'providerHost', 'providerPort', 'numbers', 'outboundFormat', 'callerId',
-    'maxConcurrent',
+    'name', 'kind', 'authMethod', 'providerHost', 'providerPort', 'authUsername', 'authPassword',
+    'numbers', 'outboundFormat', 'callerId', 'maxConcurrent', 'isDefaultOutbound',
 })
+LINE_NUMBER_KEYS = frozenset({'number', 'extensionId'})
+TEST_RESULT_STATES = frozenset({'connected', 'unregistered', 'failed'})
+USERNAME_FORBIDDEN = frozenset(';\'"@:/')
 EXTENSION_KEYS = frozenset({'number', 'userId'})
 EXTENSION_PATCH_KEYS = frozenset({'userId', 'active'})
 EXTENSION_NUMBER_PATTERN = re.compile(EXTENSION_NUMBER)
@@ -81,6 +96,23 @@ def _host(value):
     return value
 
 
+def _username(value):
+    if not isinstance(value, str):
+        _refuse('authUsername', f'authUsername must be a string up to {USERNAME_MAX_LENGTH} characters')
+    cleaned = value.strip()
+    if not cleaned:
+        return False
+    if (
+        len(cleaned) > USERNAME_MAX_LENGTH
+        or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or ch in USERNAME_FORBIDDEN for ch in cleaned)
+    ):
+        _refuse(
+            'authUsername',
+            f'authUsername must be at most {USERNAME_MAX_LENGTH} characters without spaces or SIP punctuation',
+        )
+    return cleaned
+
+
 def _dial_prefix(value):
     if (
         not isinstance(value, str) or len(value) > DIAL_PREFIX_MAX_DIGITS
@@ -100,13 +132,35 @@ def _e164(field):
 
 def _numbers(value):
     if not isinstance(value, list):
-        _refuse('numbers', f'numbers must be a list, each in E.164, {E164_EXAMPLE}')
-    for number in value:
+        _refuse('numbers', f'numbers must be a list of number entries, each in E.164, {E164_EXAMPLE}')
+    seen = set()
+    entries = []
+    ext_ids = set()
+    for item in value:
+        if not isinstance(item, dict) or not set(item).issubset(LINE_NUMBER_KEYS):
+            _refuse('numbers', 'every number entry must carry number and optional extensionId')
+        number = item.get('number')
         if not isinstance(number, str) or not E164.fullmatch(number):
             _refuse('numbers', f'every number must be in E.164, {E164_EXAMPLE}')
-    if len(set(value)) != len(value):
-        _refuse('numbers', 'a number appears twice')
-    return value
+        if number in seen:
+            _refuse('numbers', 'a number appears twice')
+        seen.add(number)
+        ext_id = item.get('extensionId')
+        if ext_id is not None:
+            if type(ext_id) is not int or ext_id <= 0:
+                _refuse('numbers', 'extensionId must be a positive extension id or null')
+            ext_ids.add(ext_id)
+        entries.append({'number': number, 'extension_id': ext_id or False})
+    if ext_ids:
+        valid_ids = set(
+            request.env['liwan.telephony.extension'].with_context(active_test=False).search([
+                ('id', 'in', list(ext_ids)),
+                ('company_id', '=', request.env.company.id),
+            ]).ids,
+        )
+        if ext_ids - valid_ids:
+            _refuse('numbers', 'every routed extension must belong to the current company')
+    return entries
 
 
 def _nullable(payload, key, check):
@@ -114,8 +168,25 @@ def _nullable(payload, key, check):
     return False if payload[key] is None else check(payload[key])
 
 
-def parse_line(payload, creating):
-    """The model values of a line write. On a create the name is required; every other field keeps its value."""
+def _parse_host_info(answer):
+    static_address = answer.get('static_address')
+    sip_host = answer.get('sip_host')
+    sip_port = answer.get('sip_port')
+    return {
+        'agentConfigured': True,
+        'staticAddress': static_address.strip() or None if isinstance(static_address, str) else None,
+        'sipHost': sip_host.strip() or None if isinstance(sip_host, str) else None,
+        'sipPort': sip_port if type(sip_port) is int and PORT_MIN <= sip_port <= PORT_MAX else None,
+    }
+
+
+def parse_line(payload, creating, line=None):
+    """Return ``(values, auth_password, set_default)`` for a line create or patch.
+
+    On create the name is required and ``isDefaultOutbound: True`` is refused (a line must pass a connection test first).
+    On patch, changing any connection field resets ``state`` to ``untested`` and clears ``is_default_outbound``.
+    ``authPassword`` is accepted only for SIP trunks using credentials authentication and is never placed in ``values``.
+    """
     _no_extra_keys(payload, LINE_KEYS)
     values = {}
     if creating or 'name' in payload:
@@ -127,21 +198,79 @@ def parse_line(payload, creating):
         values['name'] = name.strip()
     if 'kind' in payload:
         values['kind'] = _choice(payload['kind'], KINDS, 'kind')
+        if not creating:
+            new_mode = 'a' if values['kind'] == 'sip_trunk' else 'b'
+            if new_mode != line.mode:
+                _refuse('kind', 'Create a new line to switch between a SIP trunk and a gateway.')
     if 'authMethod' in payload:
         values['auth_method'] = _choice(payload['authMethod'], AUTH_METHODS, 'authMethod')
     if 'providerHost' in payload:
         values['provider_host'] = _nullable(payload, 'providerHost', _host)
     if 'providerPort' in payload:
         values['provider_port'] = _range(payload['providerPort'], PORT_MIN, PORT_MAX, 'providerPort')
+    if 'authUsername' in payload:
+        values['auth_username'] = _nullable(payload, 'authUsername', _username)
     if 'numbers' in payload:
-        values['number_ids'] = [Command.clear(), *[Command.create({'number': number}) for number in _numbers(payload['numbers'])]]
+        values['number_ids'] = [
+            Command.clear(),
+            *[Command.create(entry) for entry in _numbers(payload['numbers'])],
+        ]
     if 'outboundFormat' in payload:
         values['outbound_format'] = _nullable(payload, 'outboundFormat', _dial_prefix) or False
     if 'callerId' in payload:
         values['caller_id'] = _nullable(payload, 'callerId', _e164('callerId'))
     if 'maxConcurrent' in payload:
         values['max_concurrent'] = _range(payload['maxConcurrent'], CONCURRENT_MIN, CONCURRENT_MAX, 'maxConcurrent')
-    return values
+
+    effective_kind = values.get('kind', 'sip_trunk' if creating else line.kind)
+    effective_auth = values.get('auth_method', 'credentials' if creating else line.auth_method)
+    auth_password = None
+    if 'authPassword' in payload and payload['authPassword'] is not None:
+        if effective_kind != 'sip_trunk' or effective_auth != 'credentials':
+            _refuse('authPassword', 'authPassword is only accepted for SIP trunks with credentials authentication')
+        raw_password = payload['authPassword']
+        if (
+            not isinstance(raw_password, str)
+            or not raw_password.strip()
+            or len(raw_password) > PASSWORD_MAX_LENGTH
+            or '\r' in raw_password
+            or '\n' in raw_password
+        ):
+            _refuse('authPassword', f'authPassword must be 1 to {PASSWORD_MAX_LENGTH} single-line characters')
+        auth_password = raw_password
+
+    if 'isDefaultOutbound' in payload and type(payload['isDefaultOutbound']) is not bool:
+        _refuse('isDefaultOutbound', 'isDefaultOutbound must be a boolean')
+
+    set_default = False
+    if creating:
+        if payload.get('isDefaultOutbound') is True:
+            _refuse('isDefaultOutbound', 'A new line must pass a connection test before becoming the default outbound line.')
+        if 'isDefaultOutbound' in payload:
+            values['is_default_outbound'] = False
+    else:
+        connection_changed = (
+            auth_password is not None
+            or ('kind' in values and values['kind'] != line.kind)
+            or ('auth_method' in values and values['auth_method'] != line.auth_method)
+            or ('provider_host' in values and (values['provider_host'] or False) != (line.provider_host or False))
+            or ('provider_port' in values and values['provider_port'] != line.provider_port)
+            or ('auth_username' in values and (values['auth_username'] or False) != (line.auth_username or False))
+        )
+        effective_state = 'untested' if connection_changed else line.state
+        if 'isDefaultOutbound' in payload:
+            if payload['isDefaultOutbound'] is True:
+                if effective_state != 'connected':
+                    _refuse('isDefaultOutbound', 'A line must be connected before it can be the default outbound line.')
+                set_default = True
+            else:
+                values['is_default_outbound'] = False
+        if connection_changed:
+            values['state'] = 'untested'
+            values['state_detail'] = False
+            values['is_default_outbound'] = False
+
+    return values, auth_password, set_default
 
 
 def _extension_user(user_id):
@@ -167,12 +296,63 @@ class TelephonyLinesController(http.Controller):
         lines = request.env['liwan.telephony.line'].search([])
         return {'items': dump_lines(lines), 'total': len(lines)}
 
+    @http.route('/api/v1/telephony/lines/host-info', type='json2', auth='user', methods=['GET'], readonly=True)
+    @api_handler
+    @requires_feature(EVENTS_FEATURE, operation='read')
+    @requires_capability('telephony.manage')
+    def line_host_info(self, **_):
+        agent = request.env['liwan.telephony.agent']
+        if not agent._liwan_is_configured():
+            return {'agentConfigured': False, 'staticAddress': None, 'sipHost': None, 'sipPort': None}
+        try:
+            answer = agent._liwan_request('GET', '/lines/info')
+        except ApiError as error:
+            _logger.warning(
+                'liwan_telephony: could not fetch line host info for database %s: %s',
+                request.env.cr.dbname, error.message,
+            )
+            return {'agentConfigured': True, 'staticAddress': None, 'sipHost': None, 'sipPort': None}
+        return _parse_host_info(answer)
+
+    @http.route('/api/v1/telephony/lines/<int:line_id>', type='json2', auth='user', methods=['GET'], readonly=True)
+    @api_handler
+    @requires_feature(EVENTS_FEATURE, operation='read')
+    @requires_capability('telephony.use')
+    def get_line(self, line_id, **_):
+        return dump_line(get_visible_record('liwan.telephony.line', line_id))
+
     @http.route('/api/v1/telephony/lines', type='json2', auth='user', methods=['POST'])
     @api_handler
     @requires_feature(EVENTS_FEATURE, operation='write')
     @requires_capability('telephony.manage')
     def create_line(self, **payload):
-        return dump_line(request.env['liwan.telephony.line'].create(parse_line(payload, creating=True)))
+        values, auth_password, _set_default = parse_line(payload, creating=True)
+        line = request.env['liwan.telephony.line'].create(values)
+        line.flush_recordset()
+        provisioning = None
+        agent = request.env['liwan.telephony.agent']
+        if auth_password is not None:
+            agent._liwan_request(
+                'PUT', f'/lines/{line.id}', line._liwan_agent_payload(auth_password=auth_password),
+            )
+        elif agent._liwan_is_configured():
+            if line.mode == 'b':
+                try:
+                    answer = agent._liwan_request(
+                        'PUT', f'/lines/{line.id}', line._liwan_agent_payload(generate_credentials=True),
+                    )
+                except ApiError as error:
+                    _logger.warning(
+                        'liwan_telephony: could not provision gateway line %s of database %s: %s',
+                        line.id, request.env.cr.dbname, error.message,
+                    )
+                else:
+                    provisioning = line._liwan_extract_provisioning(answer)
+                    if provisioning:
+                        line.write({'auth_username': provisioning['deviceUsername']})
+            else:
+                line._liwan_queue_agent_push()
+        return dump_line_write(line, provisioning)
 
     @http.route('/api/v1/telephony/lines/<int:line_id>', type='json2', auth='user', methods=['PATCH'])
     @api_handler
@@ -180,11 +360,91 @@ class TelephonyLinesController(http.Controller):
     @requires_capability('telephony.manage')
     def patch_line(self, line_id, **payload):
         """A line of the current company; another company's line answers like a missing one."""
-        line = get_record('liwan.telephony.line', line_id)
-        values = parse_line(payload, creating=False)
+        line = get_visible_record('liwan.telephony.line', line_id)
+        values, auth_password, set_default = parse_line(payload, creating=False, line=line)
         if values:
             line.write(values)
+        if set_default:
+            line._liwan_set_default_outbound()
+        if values or set_default:
+            line.flush_recordset()
+        agent = request.env['liwan.telephony.agent']
+        if auth_password is not None:
+            agent._liwan_request(
+                'PUT', f'/lines/{line.id}', line._liwan_agent_payload(auth_password=auth_password),
+            )
+        elif agent._liwan_is_configured():
+            line._liwan_queue_agent_push()
+        return dump_line_write(line, None)
+
+    @http.route('/api/v1/telephony/lines/<int:line_id>', type='json2', auth='user', methods=['DELETE'])
+    @api_handler
+    @requires_feature(EVENTS_FEATURE, operation='write')
+    @requires_capability('telephony.manage')
+    def delete_line(self, line_id, **_):
+        line = get_visible_record('liwan.telephony.line', line_id)
+        deleted_id = line.id
+        line._liwan_queue_agent_delete(deleted_id)
+        line.unlink()
+        return {'deleted': True, 'id': deleted_id}
+
+    @http.route('/api/v1/telephony/lines/<int:line_id>/test', type='json2', auth='user', methods=['POST'])
+    @api_handler
+    @requires_feature(EVENTS_FEATURE, operation='write')
+    @requires_capability('telephony.manage')
+    def test_line(self, line_id, **_):
+        """Sync the line to ``pbx-agent``, run a connectivity test, and record its result."""
+        line = get_visible_record('liwan.telephony.line', line_id)
+        agent = request.env['liwan.telephony.agent']
+        agent._liwan_request('PUT', f'/lines/{line.id}', line._liwan_agent_payload())
+        answer = agent._liwan_request('POST', f'/lines/{line.id}/test', {'database': request.env.cr.dbname})
+        state = answer.get('state')
+        if state not in TEST_RESULT_STATES:
+            raise ApiError(502, 'bad_gateway', AGENT_BAD_ANSWER)
+        detail = answer.get('detail')
+        if detail is not None and not isinstance(detail, str):
+            raise ApiError(502, 'bad_gateway', AGENT_BAD_ANSWER)
+        line.write({
+            'state': state,
+            'state_detail': detail[:STATE_DETAIL_MAX_LENGTH] if detail else False,
+            'last_tested_at': fields.Datetime.now(),
+        })
+        default_changed = False
+        if state == 'connected' and line.active:
+            has_default = request.env['liwan.telephony.line'].search_count([
+                ('company_id', '=', request.env.company.id),
+                ('is_default_outbound', '=', True),
+            ])
+            if not has_default:
+                line._liwan_set_default_outbound()
+                default_changed = True
+        elif line.is_default_outbound:
+            line.write({'is_default_outbound': False})
+            default_changed = True
+        if default_changed:
+            agent._liwan_request('PUT', f'/lines/{line.id}', line._liwan_agent_payload())
         return dump_line(line)
+
+    @http.route('/api/v1/telephony/lines/<int:line_id>/rotate-credentials', type='json2', auth='user', methods=['POST'])
+    @api_handler
+    @requires_feature(EVENTS_FEATURE, operation='write')
+    @requires_capability('telephony.manage')
+    def rotate_line_credentials(self, line_id, **_):
+        """Generate fresh gateway credentials on ``pbx-agent`` and return them once."""
+        line = get_visible_record('liwan.telephony.line', line_id)
+        if line.mode != 'b':
+            _refuse('mode', 'Only gateway lines use generated device credentials.')
+        line.write({'state': 'untested', 'state_detail': False, 'is_default_outbound': False})
+        line.flush_recordset()
+        agent = request.env['liwan.telephony.agent']
+        answer = agent._liwan_request(
+            'PUT', f'/lines/{line.id}', line._liwan_agent_payload(generate_credentials=True),
+        )
+        provisioning = line._liwan_extract_provisioning(answer)
+        if not provisioning:
+            raise ApiError(502, 'bad_gateway', AGENT_BAD_ANSWER)
+        line.write({'auth_username': provisioning['deviceUsername']})
+        return dump_line_write(line, provisioning)
 
     @http.route('/api/v1/telephony/extensions', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
@@ -271,4 +531,11 @@ class TelephonyLinesController(http.Controller):
                 })
             elif was_active and next_active and old_user_id and next_user_id != old_user_id:
                 agent._liwan_request('DELETE', f'/registration/{extension.number}')
+            if was_active != next_active:
+                routed_lines = request.env['liwan.telephony.line'].search([
+                    ('company_id', '=', request.env.company.id),
+                    ('number_ids.extension_id', '=', extension.id),
+                ])
+                for line in routed_lines:
+                    line._liwan_queue_agent_push()
         return dump_extension(extension)

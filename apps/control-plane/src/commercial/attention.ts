@@ -5,6 +5,7 @@ import { creditedMinorSql } from './refund-credit.js'
 import { holdsFreeBaseLockSql, owesAtRenewalSql } from './free-base.js'
 import { tenantStatusSql } from './suspension.js'
 import { downComponents } from '../service-health.js'
+import { onboardingStageQuarantineSql, sharedJobQuarantineSql } from '../shared/onboarding.js'
 import { logText } from '../log-text.js'
 
 export const RENEWAL_WINDOW_DAYS = 7
@@ -132,6 +133,14 @@ const subjectsSql = `WITH latest AS (
   WHERE j.state IN ('failed','needs_intervention') AND COALESCE(j.payload->'authority'->>'ai_push','') <> 'true'
     AND NOT EXISTS (SELECT 1 FROM shared_jobs later WHERE later.control_tenant_id=j.control_tenant_id AND later.created_at>j.created_at AND later.state='verified')
   ORDER BY j.control_tenant_id, j.created_at DESC, j.id
+), onboarding_quarantined AS (
+  -- A quarantine the readiness recheck wrote on the onboarding row and its tenant, which the verified job's immutable receipt
+  -- cannot carry: nothing retries it, so the vendor repairs the workspace by hand. The stored reason is all there is to go on.
+  -- A quarantined shared job is already the shared_operation_failed item, so this kind is the onboarding's own quarantine only.
+  SELECT c.id AS customer_id, t.id AS tenant_id, t.name, o.created_at, o.error_code AS reason
+  FROM shared_onboardings o LEFT JOIN shared_jobs j ON j.id=o.job_id JOIN tenants t ON t.id=o.control_tenant_id
+  LEFT JOIN customers c ON c.tenant_id=o.control_tenant_id
+  WHERE ${onboardingStageQuarantineSql('o')} AND NOT ${sharedJobQuarantineSql('j')}
 ), invitation_failures AS (
   -- The latest invitation per tenant and admin login ended as failed (delivery gave up after its retries): nobody holds a
   -- usable link. A later pending or delivered re-issue is the latest row, so it clears the item.
@@ -234,6 +243,7 @@ const subjectsSql = `WITH latest AS (
   UNION ALL SELECT 3,'renewal_failed', customer_id, tenant_id, NULL, NULL, name, ${iso('renewal_failed_at')}, renewal_failure, renewal_failed_at FROM renewal_failures
   UNION ALL SELECT 3,'renewal_failed', customer_id, tenant_id, NULL, NULL, name, ${iso('at')}, detail, at FROM charge_refusals WHERE $3::boolean
   UNION ALL SELECT 4,'stalled_activation', customer_id, tenant_id, NULL, NULL, name, ${iso('order_created_at')}, fulfillment_state, order_created_at FROM stalled
+  UNION ALL SELECT 4,'onboarding_needs_intervention', customer_id, tenant_id, NULL, NULL, name, ${iso('created_at')}, reason, created_at FROM onboarding_quarantined
   UNION ALL SELECT 4,'invitation_failed', customer_id, tenant_id, NULL, NULL, name, ${iso('created_at')}, NULL, created_at FROM invitation_failures
   UNION ALL SELECT 4,'notice_failed', customer_id, tenant_id, NULL, NULL, name, ${iso('processed_at')}, reason, processed_at FROM failed_notices
   UNION ALL SELECT 4,'alert_failed', customer_id, tenant_id, NULL, NULL, name, ${iso('at')}, detail, at FROM failed_alerts

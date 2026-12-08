@@ -28,7 +28,7 @@ describe.skipIf(!url)('shared backup listing (live PostgreSQL)', () => {
   async function backup(f: Fixture, jobState = 'verified', createdBy = 'account:7') {
     const id = randomUUID(), jobId = await job(f, 'backup', jobState)
     await pool.query("INSERT INTO shared_backups(id,control_tenant_id,tenant_id,database_name,filestore,snapshot,database_sha256,filestore_sha256,artifact_path,consistency,created_by) VALUES($1,$2,$3,$4,$4,'{}',$5,$6,'/private/artifact/path','verified',$7)", [id, f.tenant, f.binding.tenantId, f.binding.database, sha('d'), sha('e'), createdBy])
-    await pool.query("INSERT INTO shared_odoo_backups(backup_id,job_id,format,manifest_sha256,source_registry_revision) VALUES($1,$2,'odoo-pg-filestore-v1',$3,1)", [id, jobId, sha('f')])
+    await pool.query("INSERT INTO shared_odoo_backups(backup_id,job_id,manifest_sha256,source_registry_revision) VALUES($1,$2,$3,1)", [id, jobId, sha('f')])
     return { id, jobId }
   }
   async function approval(f: Fixture, backupId: string, options: { interval?: string; consumed?: boolean; approvedBy?: string | null } = {}) {
@@ -69,6 +69,17 @@ describe.skipIf(!url)('shared backup listing (live PostgreSQL)', () => {
     const f = await workspace(); await backup(f, 'running')
     const list = (await listSharedBackups(pool, f.tenant))!
     expect(list.items).toEqual([]); expect(list.total).toBe(0)
+  })
+  it('excludes a backup whose record was retired', async () => {
+    const f = await workspace(), kept = await backup(f), retired = await backup(f)
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN'); await client.query('ALTER TABLE shared_backups DISABLE TRIGGER shared_backups_immutable')
+      await client.query("UPDATE shared_backups SET purged_at=clock_timestamp(),artifact_path=NULL,snapshot='{}'::jsonb WHERE id=$1", [retired.id])
+      await client.query('ALTER TABLE shared_backups ENABLE TRIGGER shared_backups_immutable'); await client.query('COMMIT')
+    } finally { client.release() }
+    const list = (await listSharedBackups(pool, f.tenant))!
+    expect(list.items.map(i => i.backup_id)).toEqual([kept.id]); expect(list.total).toBe(1)
   })
   it('shows an unexpired unused approval as usable, and an expired, consumed or already queued one as not', async () => {
     const f = await workspace()

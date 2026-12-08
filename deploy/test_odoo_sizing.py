@@ -24,6 +24,7 @@ from deploy import odoo_sizing
 from deploy.stack import render as stack_render
 
 ROOT = Path(__file__).resolve().parents[1]
+AI_TENANT_STATE = ROOT / 'apps/ai-service/src/liwan_ai_service/tenant_state.py'
 SIZING_DOC = ROOT / 'docs/operations/odoo-sizing.md'
 LOCAL_ENV = ROOT / 'deploy/environments/local.env.example'
 
@@ -124,7 +125,7 @@ class TestConnectionChain(unittest.TestCase):
 
     def test_every_odoo_process_connection_is_budgeted(self):
         sizing = self.sizing
-        clients = (sizing.workers + sizing.max_cron_threads) * sizing.db_maxconn
+        clients = (sizing.workers + sizing.max_cron_threads) * sizing.db_maxconn + sizing.db_maxconn_gevent
         self.assertEqual(clients, sizing.odoo_client_connections)
         self.assertLessEqual(clients, sizing.pgbouncer_max_client_conn)
 
@@ -149,13 +150,63 @@ class TestConnectionChain(unittest.TestCase):
     def test_the_reported_client_connections_are_what_the_plan_budgeted(self):
         sizing = self.sizing
         self.assertEqual(sizing.odoo_client_connections,
-                         (sizing.workers + sizing.max_cron_threads) * sizing.db_maxconn)
+                         (sizing.workers + sizing.max_cron_threads) * sizing.db_maxconn + sizing.db_maxconn_gevent)
         self.assertLessEqual(sizing.odoo_client_connections, sizing.pgbouncer_max_client_conn)
+
+    def test_the_gevent_pool_is_explicit_and_holds_the_listen_connection_plus_working_ones(self):
+        sizing = self.sizing
+        self.assertEqual(sizing.db_maxconn_gevent, odoo_sizing.ODOO_DB_MAXCONN_GEVENT)
+        self.assertEqual(sizing.db_maxconn_gevent,
+                         odoo_sizing.GEVENT_LISTEN_CONNECTIONS + odoo_sizing.GEVENT_WORKING_CONNECTIONS)
+        self.assertGreater(sizing.db_maxconn_gevent, odoo_sizing.GEVENT_LISTEN_CONNECTIONS)
+        self.assertIn(f'db_maxconn_gevent = {sizing.db_maxconn_gevent}\n', sizing.odoo_fragment())
+        # A pool of one is the LISTEN connection alone: no request could be served.
+        with self.assertRaises(odoo_sizing.SizingError):
+            odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1,
+                                odoo_sizing.Assumptions(db_maxconn_gevent=odoo_sizing.GEVENT_LISTEN_CONNECTIONS))
+
+    def test_the_postgres_total_counts_every_consumer(self):
+        sizing = self.sizing
+        ai = sizing.assumptions.ai_state_processes * odoo_sizing.AI_STATE_CONNECTIONS_PER_PROCESS
+        self.assertEqual(sizing.ai_state_connections, ai)
+        self.assertEqual(sizing.pgbouncer_session_connections,
+                         odoo_sizing.GEVENT_LISTEN_CONNECTIONS + sizing.max_cron_threads)
+        self.assertEqual(
+            sizing.postgres_max_connections,
+            sizing.pgbouncer_max_db_connections + sizing.pgbouncer_session_connections + ai
+            + odoo_sizing.POSTGRES_RESERVED_CONNECTIONS + odoo_sizing.POSTGRES_HEADROOM_CONNECTIONS)
+
+    def test_every_shape_keeps_the_gevent_and_ai_lines_inside_max_connections(self):
+        for box in (odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Box('mid', 4, 22), odoo_sizing.Box('small', 2, 16)):
+            for ai_processes in (0, 1, 2):
+                try:
+                    sizing = odoo_sizing.compute(box, odoo_sizing.Assumptions(ai_state_processes=ai_processes))
+                except odoo_sizing.SizingError:
+                    continue  # a box the plan refuses is not a shape it renders
+                with self.subTest(box=box.name, ai=ai_processes):
+                    self.assertEqual(sizing.ai_state_connections,
+                                     ai_processes * odoo_sizing.AI_STATE_CONNECTIONS_PER_PROCESS)
+                    self.assertLessEqual(sizing.odoo_client_connections, sizing.pgbouncer_max_client_conn)
+                    self.assertGreaterEqual(
+                        sizing.postgres_max_connections,
+                        sizing.pgbouncer_max_db_connections + sizing.pgbouncer_session_connections
+                        + sizing.ai_state_connections + odoo_sizing.POSTGRES_RESERVED_CONNECTIONS)
+                    self.assertLessEqual(sizing.memory_total_mib,
+                                         box.memory_gib * 1024 - odoo_sizing.MEMORY_RESERVE_MIB)
+
+    def test_the_ai_worst_case_mirrors_the_service_constant(self):
+        # `deploy/` imports no app package, so the value is read from the source text: a change there fails here.
+        text = AI_TENANT_STATE.read_text(encoding='utf-8')
+        pools = int(re.search(r'^MAX_OPEN_POOLS = (\d+)', text, re.M).group(1))
+        size = int(re.search(r'^POOL_MAX_SIZE = (\d+)', text, re.M).group(1))
+        self.assertRegex(text, r'(?m)^MAX_STATE_CONNECTIONS = MAX_OPEN_POOLS \* POOL_MAX_SIZE\b')
+        self.assertEqual(odoo_sizing.AI_STATE_CONNECTIONS_PER_PROCESS, pools * size)
 
     def test_report_lists_the_invariants_it_checked(self):
         names = {item['name'] for item in self.sizing.invariants}
         self.assertEqual(names, {'connections_fit_pgbouncer', 'pgbouncer_fits_postgres',
                                  'memory_fits_box', 'workers_within_cpu_formula'})
+        self.assertTrue(all(item['holds'] for item in self.sizing.invariants))
 
 
 class TestMemoryBudget(unittest.TestCase):
@@ -166,6 +217,18 @@ class TestMemoryBudget(unittest.TestCase):
         self.assertLessEqual(total, odoo_sizing.BOX_JEDDAH_A1.memory_gib * 1024)
         self.assertGreaterEqual(odoo_sizing.BOX_JEDDAH_A1.memory_gib * 1024 - total, 1024)
 
+    def test_the_gevent_process_is_budgeted_at_the_hard_limit(self):
+        sizing = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())
+        gevent = [item for item in sizing.memory_plan if 'gevent' in str(item['item'])]
+        self.assertEqual(len(gevent), 1)
+        self.assertEqual(gevent[0]['mib'], odoo_sizing.ODOO_GEVENT_PROCESSES * sizing.limit_memory_hard_mib)
+        # The container ceiling covers workers, cron threads and the gevent process, all at the hard limit.
+        ceiling = (sizing.workers + sizing.max_cron_threads + odoo_sizing.ODOO_GEVENT_PROCESSES) \
+            * sizing.limit_memory_hard_mib
+        variables = odoo_sizing.compose_variables(sizing)
+        self.assertGreaterEqual(_mem_limit_mib(variables['LIWAN_ODOO_MEM_LIMIT']), ceiling)
+        self.assertLess(_mem_limit_mib(variables['LIWAN_ODOO_MEM_LIMIT']), ceiling + 1024)
+
     def test_memory_limits_recycle_a_worker_before_the_box_does(self):
         sizing = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())
         self.assertLess(sizing.limit_memory_soft, sizing.limit_memory_hard)
@@ -175,7 +238,7 @@ class TestMemoryBudget(unittest.TestCase):
                          (640 * 1024 * 1024, 800 * 1024 * 1024))
 
     def test_a_memory_tight_box_shrinks_workers_instead_of_overcommitting(self):
-        cramped = odoo_sizing.Box('cramped', ocpu=4, memory_gib=14)
+        cramped = odoo_sizing.Box('cramped', ocpu=4, memory_gib=18)
         sizing = odoo_sizing.compute(cramped, odoo_sizing.Assumptions())
         self.assertLessEqual(sizing.workers, 2 * cramped.ocpu + 1)
         self.assertLessEqual(sizing.memory_total_mib, cramped.memory_gib * 1024 - 1024)
@@ -189,6 +252,8 @@ class TestRenderedFragment(unittest.TestCase):
         self.assertIn('workers = 9', fragment)
         self.assertIn('max_cron_threads = 2', fragment)
         self.assertIn('db_maxconn = 8', fragment)
+        self.assertIn(f'db_maxconn_gevent = {odoo_sizing.ODOO_DB_MAXCONN_GEVENT}\n', fragment)
+        self.assertNotIn('limit_memory_hard_gevent', fragment)  # unset on purpose: it falls back to limit_memory_hard
         self.assertIn(f'limit_memory_soft = {640 * 1024 * 1024}\n', fragment)
         self.assertIn(f'limit_memory_hard = {800 * 1024 * 1024}\n', fragment)
         for forbidden in ('db_password', 'admin_passwd', 'db_host'):
@@ -201,6 +266,8 @@ class TestRenderedFragment(unittest.TestCase):
         self.assertEqual(postgres['shared_buffers'], '6GB')
         pgbouncer = sizing.pgbouncer_settings()
         self.assertEqual(pgbouncer['pool_mode'], 'transaction')
+        self.assertEqual((pgbouncer['session_database'], pgbouncer['session_pool_mode']), ('postgres', 'session'))
+        self.assertEqual(pgbouncer['session_pool_size'], sizing.pgbouncer_session_connections)
         self.assertEqual(pgbouncer['max_db_connections'], sizing.pgbouncer_max_db_connections)
 
     def test_json_report_round_trips(self):
@@ -256,7 +323,8 @@ class TestValidatorBudgetMatches(unittest.TestCase):
 
     def test_the_gate_refuses_an_incomplete_worker_budget(self):
         full = self.sizing.odoo_fragment()
-        for missing in ('db_maxconn = 8\n', 'limit_memory_soft = 671088640\n',
+        for missing in ('db_maxconn = 8\n', f'db_maxconn_gevent = {odoo_sizing.ODOO_DB_MAXCONN_GEVENT}\n',
+                        'limit_memory_soft = 671088640\n',
                         'limit_memory_hard = 838860800\n'):
             with self.subTest(missing=missing), self.assertRaises(self.validator.ConfigRejected):
                 self.validate_text(self.config(full.replace(missing, '')))
@@ -292,6 +360,20 @@ class TestValidatorBudgetMatches(unittest.TestCase):
         with self.assertRaises(self.validator.ConfigRejected):
             self.validate_text(naive)
 
+    def test_the_gate_bounds_the_gevent_pool(self):
+        gevent = f'db_maxconn_gevent = {odoo_sizing.ODOO_DB_MAXCONN_GEVENT}'
+        for value in ('1', '64'):
+            with self.subTest(value=value), self.assertRaises(self.validator.ConfigRejected):
+                self.validate_text(self.config(self.sizing.odoo_fragment().replace(gevent, f'db_maxconn_gevent = {value}')))
+
+    def test_the_gate_counts_the_gevent_pool_in_the_client_connections(self):
+        # Exactly at the ceiling passes; the gevent pool is what pushes (9 + 2) * 8 past it when it is larger.
+        self.assertEqual((self.sizing.workers + self.sizing.max_cron_threads) * self.sizing.db_maxconn
+                         + self.validator.MAX_DB_MAXCONN_GEVENT, self.validator.MAX_ODOO_CLIENT_CONNECTIONS)
+        over = self.config(self.sizing.odoo_fragment().replace('max_cron_threads = 2', 'max_cron_threads = 3'))
+        with self.assertRaises(self.validator.ConfigRejected):
+            self.validate_text(over)
+
     def test_the_gate_refuses_a_soft_memory_limit_at_or_above_the_hard_one(self):
         inverted = self.config(self.sizing.odoo_fragment().replace(
             'limit_memory_soft = 671088640', 'limit_memory_soft = 838860800'))
@@ -318,6 +400,7 @@ class TestValidatorBudgetMatches(unittest.TestCase):
         self.assertEqual(self.validator.MAX_CLIENT_CONNECTIONS, self.sizing.pgbouncer_max_client_conn)
         self.assertEqual(self.validator.MAX_WORKERS, self.sizing.max_workers_ceiling)
         self.assertEqual(self.validator.MAX_DB_MAXCONN, self.sizing.db_maxconn)
+        self.assertEqual(self.validator.MAX_DB_MAXCONN_GEVENT, self.sizing.db_maxconn_gevent)
         self.assertLessEqual(self.sizing.odoo_client_connections,
                              self.validator.MAX_ODOO_CLIENT_CONNECTIONS)
         self.assertLessEqual(self.sizing.odoo_client_connections,
@@ -407,7 +490,8 @@ class TestStackPinsThePlan(unittest.TestCase):
         # The worker budget lives in the config file (the launcher accepts no flags);
         # the stack carries the container envelope for the same plan.
         sizing = self.sizing
-        ceiling_mib = (sizing.workers + sizing.max_cron_threads) * sizing.limit_memory_hard_mib
+        ceiling_mib = (sizing.workers + sizing.max_cron_threads + odoo_sizing.ODOO_GEVENT_PROCESSES) \
+            * sizing.limit_memory_hard_mib
         block = self.services['odoo']
         self.assertGreaterEqual(_mem_limit_mib(block['mem_limit']), ceiling_mib)
         self.assertEqual(block['cpu_shares'], 1024)
@@ -449,13 +533,36 @@ class TestStackPinsThePlan(unittest.TestCase):
         self.assertIn('tmpfs', block)
 
     def test_pgbouncer_settings_come_from_the_plan(self):
-        env = self.services['pgbouncer']['environment']
         expected = self.sizing.pgbouncer_settings()
-        self.assertEqual(int(env['MAX_CLIENT_CONN']), expected['max_client_conn'])
-        self.assertEqual(int(env['DEFAULT_POOL_SIZE']), expected['default_pool_size'])
-        self.assertEqual(int(env['MAX_DB_CONNECTIONS']), expected['max_db_connections'])
-        self.assertEqual(int(env['RESERVE_POOL_SIZE']), expected['reserve_pool_size'])
-        self.assertEqual(env['POOL_MODE'], expected['pool_mode'])
+        ini = self._pgbouncer_ini()
+        settings = dict(re.findall(r'^(\w+) = (.*)$', ini['[pgbouncer]'], re.M))
+        self.assertEqual(int(settings['max_client_conn']), expected['max_client_conn'])
+        self.assertEqual(int(settings['default_pool_size']), expected['default_pool_size'])
+        self.assertEqual(int(settings['max_db_connections']), expected['max_db_connections'])
+        self.assertEqual(int(settings['reserve_pool_size']), expected['reserve_pool_size'])
+        self.assertEqual(settings['pool_mode'], expected['pool_mode'])
+
+    def _pgbouncer_ini(self):
+        """The rendered pgbouncer.ini, split by section header (the image reads it from the mounted config)."""
+        mount = next(item for item in self.services['pgbouncer']['configs'] if item['target'].endswith('pgbouncer.ini'))
+        text = self.document['configs'][mount['source']]['content']
+        sections = re.split(r'(?m)^(\[\w+\])$', text)
+        return {sections[i]: sections[i + 1] for i in range(1, len(sections), 2)}
+
+    def test_pgbouncer_serves_the_postgres_database_per_session_and_tenants_per_transaction(self):
+        # LISTEN imbus and cron_trigger live in the `postgres` database; a transaction pool would drop the LISTEN when
+        # the server connection is handed to another client.
+        pgbouncer = self.sizing.pgbouncer_settings()
+        databases = self._pgbouncer_ini()['[databases]']
+        lines = {name.strip(): options for name, options in re.findall(r'^(\S+) = (.*)$', databases, re.M)}
+        self.assertEqual(set(lines), {pgbouncer['session_database'], '*'})
+        self.assertIn(f'pool_mode={pgbouncer["session_pool_mode"]}', lines['postgres'])
+        self.assertIn(f'pool_size={pgbouncer["session_pool_size"]}', lines['postgres'])
+        self.assertNotIn('pool_mode', lines['*'])
+        self.assertEqual(pgbouncer['pool_mode'], 'transaction')
+        settings = self._pgbouncer_ini()['[pgbouncer]']
+        self.assertIn('pool_mode = transaction', settings)
+        self.assertIn('auth_type = scram-sha-256', settings)
 
     def test_every_external_image_of_the_stack_is_pinned_by_digest(self):
         text = (stack_render.STACK / 'compose.yml').read_text(encoding='utf-8')

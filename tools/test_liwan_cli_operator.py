@@ -26,13 +26,13 @@ from deploy.backup import snapshot as backup_snapshot
 
 
 def write_candidate_artifact(destination: Path) -> None:
-    """The plaintext tree an operator fetch leaves behind: the dump, the filestore and the snapshot manifest."""
+    """The plaintext tree an operator fetch leaves behind: the dump, the objects and the snapshot manifest."""
     destination.mkdir(parents=True)
     (destination / 'database.dump').write_bytes(b'dump')
-    (destination / 'filestore').mkdir()
+    (destination / 'objects.index').write_bytes(b'')
+    (destination / 'objects').mkdir()
     backup_snapshot.write_manifest(destination / 'manifest.json', {
-        'db_name': 'liwan_scratch_demo', 'database_dump': 'database.dump',
-        'filestore_copy': 'filestore', 'consistency': 'UNVERIFIED', 'recovery_ready': False,
+        'db_name': 'liwan_scratch_demo', 'consistency': 'SNAPSHOT', 'recovery_ready': False,
     })
 
 
@@ -946,7 +946,9 @@ class OperatorCase(unittest.TestCase):
         self.assertEqual(Path(prepared['inventory']).stat().st_mode & 0o777, 0o600)
         databases = {entry['database'] for entry in prepared['targets'].values()}
         self.assertEqual(len(databases), 2)
-        passphrase = Path(prepared['backup_passphrase'])
+        keyring = Path(prepared['backup_keyring'])
+        self.assertEqual(keyring.stat().st_mode & 0o777, 0o700)
+        passphrase = keyring / check_cp2_scratch.BACKUP_KEY_ID
         self.assertTrue(passphrase.is_file())
         self.assertEqual(passphrase.stat().st_mode & 0o777, 0o600)
         self.assertGreaterEqual(len(passphrase.read_text(encoding='utf-8').strip()), 16)

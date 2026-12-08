@@ -6,7 +6,7 @@ expiry. A controller grants every physical stage after fresh authoritative
 claim validation. Interrupted attempts can only be independently observed.
 """
 from __future__ import annotations
-from contextlib import contextmanager, suppress
+from contextlib import suppress
 from datetime import datetime, timezone
 import json
 import os
@@ -119,40 +119,16 @@ def ignore_termination():
 
 def install_termination_handler(runner):
     """The first termination signal cancels the running command and aborts the effect with `authority_lost`, so the
-    cleanup in the `except` blocks runs (the backup restarts the shared odoo service). Every later signal is ignored
-    for the rest of the process, so the cleanup is not interrupted: systemd (KillMode=control-group) and the gate both
-    signal the group, and a second SIGTERM would otherwise kill the restart and leave odoo down for every tenant.
-    A signal that arrives while that restart itself runs (`runner.restarting`) is ignored the same way: it is the only
-    command that brings odoo back, so cancelling or aborting it would turn a signal into `odoo_restart_failed`.
-    The cleanup is bounded (cancel 25 s + restart 30 s, inside the gate's grace of 60 s and the unit's TimeoutStopSec
-    of 90 s)."""
+    cleanup on the way out runs (a backup or restore removes its private plaintext directory). Every later signal is
+    ignored for the rest of the process, so that cleanup is not interrupted: systemd (KillMode=control-group) and the
+    gate both signal the group, and a second SIGTERM would otherwise leave tenant plaintext behind."""
     def terminate(_signum, _frame):
         signal.pthread_sigmask(signal.SIG_BLOCK, TERMINATION_SIGNALS)
         ignore_termination()
-        if runner.restarting:
-            return
         runner.cancel()
         raise EffectError('authority_lost')
     for signum in TERMINATION_SIGNALS:
         signal.signal(signum, terminate)
-
-
-@contextmanager
-def block_termination_signals():
-    """Shield the post-failure odoo restart from a termination signal: the handler would raise `authority_lost` and
-    skip the restart, leaving odoo down for every tenant. From the moment the signals are blocked here, a signal
-    stays pending for the restart's duration. If odoo is started again, it is delivered when the previous mask is
-    restored and still cancels the run with `authority_lost`; if the restart itself fails, `restart_after_failure`
-    ignores the signals and the held one is discarded so that `odoo_restart_failed` stays the outcome. The few
-    instructions between entering the cleanup path and this call stay uncovered: a signal landing there is consumed
-    straight away and can still skip the restart — nothing in Python can block signals before its own cleanup path
-    starts running. A signal that arrives while the restart itself runs is released to the handler again, whose
-    `restarting` guard ignores it without touching the restart."""
-    previous = signal.pthread_sigmask(signal.SIG_BLOCK, TERMINATION_SIGNALS)
-    try:
-        yield
-    finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
 GATE_NAME = 'runtime-gate'
@@ -260,10 +236,6 @@ def permit(stage):
 
 
 class Runner:
-    # Set while the post-failure `start odoo` runs: `install_termination_handler` ignores a signal that arrives then
-    # instead of cancelling the one command that brings the shared odoo back for every tenant.
-    restarting = False
-
     def __init__(self, request):
         self.request = request
         self.config = request['config']
@@ -291,15 +263,12 @@ class Runner:
         self.current_container = None
         self.child = None
 
-    def command(self, args, *, stdin='', timeout=90, stdout_only=False, detached=False):
+    def command(self, args, *, stdin='', timeout=90, stdout_only=False):
         # Continuously drain into a bounded tail; installation logs cannot grow
         # Python memory or a temporary disk spool without limit.
         tail = bytearray()
         stderr = subprocess.DEVNULL if stdout_only else subprocess.STDOUT
-        # `detached`: its own session, and the termination signals ignored (the disposition survives exec), so neither a
-        # group signal from the gate nor a second signal to the effect can cut a command that must finish (the odoo restart).
-        extra = {'start_new_session': True, 'preexec_fn': ignore_termination} if detached else {}
-        self.child = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, **extra)
+        self.child = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr)
         child = self.child
         def drain():
             while True:
@@ -310,11 +279,7 @@ class Runner:
                 if len(tail) > MAX_OUTPUT:
                     del tail[:-MAX_OUTPUT]
         reader = threading.Thread(target=drain, daemon=True)
-        # Both helper threads start with the termination signals blocked (a thread inherits the mask of the thread
-        # that starts it): a process-directed signal accepted by a helper is consumed instead of staying pending for
-        # the main thread, which would defeat the post-failure restart shield no matter when the handler then fires.
-        with block_termination_signals():
-            reader.start()
+        reader.start()
         def feed():
             # A client that never reads must not block the effect on the pipe (only the worker's deadline would
             # rescue it then): the write runs beside `wait(timeout)` and the child's exit status decides the outcome.
@@ -326,8 +291,7 @@ class Runner:
                 with suppress(OSError):
                     child.stdin.close()
         writer = threading.Thread(target=feed, daemon=True)
-        with block_termination_signals():  # see the reader above: the helpers never accept a termination signal
-            writer.start()
+        writer.start()
         try:
             child.wait(timeout=timeout)
             reader.join(timeout=5)
@@ -676,10 +640,9 @@ WRITER_REFUSALS = frozenset({'runtime_writer_present', 'runtime_writer_after_eff
 STREAM_REFUSALS = ('ai_password_missing', 'ai_data_without_role', 'ai_archive_unreadable')
 # Refusals raised before any effect; non-secret and distinct for the operator.
 PRE_EFFECT_REFUSALS = frozenset({'inventory_role_fenced'})
-# Backup outcomes the operator must tell apart: the shared Odoo could not be restarted (down for every tenant),
-# an inventory that cannot fit a valid manifest (refused before any outage when knowable), and a capture or restore
-# that has no usable passphrase file (the artifacts are encrypted per file; without the key nothing is written).
-BACKUP_REFUSALS = frozenset({'odoo_restart_failed', 'inventory_too_large', 'backup_key_unavailable'})
+# A capture or restore that has no usable backup keyring or key: the artifact is encrypted, so without the key nothing
+# is written or read. The operator must tell it apart from an unverified effect.
+BACKUP_REFUSALS = frozenset({'backup_key_unavailable'})
 
 
 def classify_error(error):

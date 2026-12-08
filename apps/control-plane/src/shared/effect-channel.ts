@@ -18,7 +18,7 @@ import { signalGroup, terminateGroup } from '../process-group.js'
 export const EFFECT_NAMES = ['odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect', 'tenant_status_effect', 'tenant_drop_effect', 'tenant_storage_effect'] as const
 export type EffectName = typeof EFFECT_NAMES[number]
 export const EFFECT_GATE_MODULE = 'tools.shared_saas_lifecycle.effect_gate'
-/** The gate itself waits `KILL_GRACE` (60 s) for an effect's cleanup — its `cancel` (25 s) plus the detached odoo restart (30 s) — so SIGKILL comes only after that. */
+/** The gate itself waits `KILL_GRACE` (60 s) for an effect's cleanup — its `cancel` (25 s) plus the detached odoo restart (30 s) that only a restore may need — so SIGKILL comes only after that. */
 export const EFFECT_KILL_GRACE_MS = 75_000
 /** The longest line either side accepts; the gate refuses a larger request. */
 export const EFFECT_MAX_LINE = 65_536
@@ -28,9 +28,9 @@ export type Spawner = typeof spawn
 export type ChannelDeps = { spawnChild?: Spawner; connect?: (path: string) => Socket }
 
 /** Exact names only, no prefixes: a spawned gate sees the settings it needs to find Python and Docker and none of the worker's secrets.
- * `LIWAN_BACKUP_PASSPHRASE_FILE` is the backup key's path (a 0600 file the effect account reads), never the key itself, so the
- * local gate gets the same value the systemd `effect.env` gives the production one. */
-const EFFECT_ENV_NAMES = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'DOCKER_HOST', 'DOCKER_CONFIG', 'LIWAN_SHARED_RUNTIME_CONFIG', 'LIWAN_BACKUP_PASSPHRASE_FILE'] as const
+ * `LIWAN_BACKUP_KEYRING_DIR` is the backup keyring's path (a 0700 directory the effect account reads) and `LIWAN_BACKUP_KEY_ID`
+ * the current key's id, never a key itself, so the local gate gets the same values the systemd `effect.env` gives the production one. */
+const EFFECT_ENV_NAMES = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'DOCKER_HOST', 'DOCKER_CONFIG', 'LIWAN_SHARED_RUNTIME_CONFIG', 'LIWAN_BACKUP_KEYRING_DIR', 'LIWAN_BACKUP_KEY_ID'] as const
 
 export function effectEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const out: Record<string, string> = {}

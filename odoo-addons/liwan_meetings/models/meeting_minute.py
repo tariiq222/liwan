@@ -429,11 +429,15 @@ class LiwanMeetingMinute(models.Model):
 
     @api.constrains('start_datetime', 'end_datetime', 'organizer_id', 'state')
     def _liwan_check_organizer_overlap(self):
-        for meeting in self:
-            if _SCOPE_SCHEDULE_WRITE.get():
-                continue
-            if meeting.state == 'cancelled' or not meeting.start_datetime or not meeting.end_datetime:
-                continue
+        if _SCOPE_SCHEDULE_WRITE.get():
+            return
+        scheduled = self.filtered(
+            lambda meeting: meeting.state != 'cancelled' and meeting.start_datetime and meeting.end_datetime,
+        )
+        # The count below reads this transaction's snapshot: the guard write makes one that is older than another
+        # schedule's commit run again and count that schedule.
+        self.env['liwan.meeting.organizer.guard']._liwan_touch(scheduled.organizer_id)
+        for meeting in scheduled:
             # Scheduling is a company-wide invariant, including meetings the
             # current editor cannot otherwise read.
             clash = self.sudo().search_count([

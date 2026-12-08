@@ -21,8 +21,6 @@ class TestProjectCharterCatalogApi(LiwanPmoCase):
 
     def setUp(self):
         super().setUp()
-        params = self.env['ir.config_parameter'].sudo()
-        params.set_param('liwan_pmo.project_creators', 'managers')
 
     def test_types_seeded_and_owning_units_empty(self):
         self.authenticate('api_emp', 'api_emp_pass_123')

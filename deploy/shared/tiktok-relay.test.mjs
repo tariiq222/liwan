@@ -607,3 +607,29 @@ test('the purge route needs the relay token, only DELETE, and a registry-format 
     assert.deepEqual(storedBindings(f.dir), bindings)
   } finally { await f.close() }
 })
+
+test('a connection past the cap is closed on accept while the held ones keep answering', async t => {
+  const { connect } = await import('node:net')
+  const dir = mkdtempSync(join(tmpdir(), 'tiktok-relay-cap-'))
+  const relay = createTiktokRelay({ clientSecret: SECRET, registryPath: registryFile(dir), bindingsPath: bindingsFile(dir), proxyToken: PROXY_TOKEN, maxConnections: 2 })
+  const port = await listen(relay)
+  t.after(async () => { await close(relay); rmSync(dir, { recursive: true, force: true }) })
+  assert.equal(createTiktokRelay({ clientSecret: SECRET, registryPath: registryFile(dir), bindingsPath: bindingsFile(dir), proxyToken: PROXY_TOKEN }).maxConnections, 256)
+  const open = () => new Promise((resolve, reject) => { const socket = connect(port, '127.0.0.1', () => resolve(socket)); socket.on('error', reject) })
+  const held = [await open(), await open()]
+  t.after(() => { for (const socket of held) socket.destroy() })
+  const extra = await open()
+  extra.on('error', () => {})
+  const outcome = await new Promise(resolve => {
+    let answer = ''
+    extra.on('data', chunk => { answer += chunk })
+    extra.on('close', () => resolve(answer))
+    extra.write('GET /healthz HTTP/1.1\r\nHost: relay\r\nConnection: close\r\n\r\n')
+  })
+  assert.equal(outcome, '')
+  const answer = await new Promise(resolve => {
+    held[0].once('data', chunk => resolve(chunk.toString()))
+    held[0].write('GET /healthz HTTP/1.1\r\nHost: relay\r\n\r\n')
+  })
+  assert.match(answer, /^HTTP\/1\.1 200 /)
+})

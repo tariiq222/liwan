@@ -499,9 +499,9 @@ driver resumes the run at `committed`, writes the permit and starts the worker. 
 `/etc/liwan-release/<environment>.env`, mode `0600`, owned by the running user. Required keys: `LIWAN_RELEASE_PROJECT`,
 `LIWAN_SHARED_ENV_FILE`, `LIWAN_RELEASE_PG_DUMP`, `LIWAN_RELEASE_PG_HOST`,
 `LIWAN_RELEASE_CONTROL_PG_HOST`, `LIWAN_RELEASE_ODOO_DATA_DIR`,
-`LIWAN_RELEASE_DISK_PATH` (a path on the filesystem that holds the database volume and the filestores) and
-`LIWAN_BACKUP_PASSPHRASE_FILE`. A store is also required, in one of two forms: `LIWAN_RELEASE_BACKUP_STORE_ROOT`, or the five
-`LIWAN_BACKUP_S3_*` keys. Once a tenant exists on the host, the absolute `LIWAN_TENANT_REGISTRY_PATH`
+`LIWAN_RELEASE_DISK_PATH` (a path on the filesystem that holds the database volume and the filestores),
+`LIWAN_BACKUP_KEYRING_DIR` and `LIWAN_BACKUP_KEY_ID`. A store is also required, in one of two forms: `LIWAN_RELEASE_BACKUP_STORE_ROOT`, or the five
+`LIWAN_BACKUP_S3_*` keys (the capture key, which cannot delete; the release never prunes the bucket, the prune key belongs to `liwan-tenant-backup.service`). Once a tenant exists on the host, the absolute `LIWAN_TENANT_REGISTRY_PATH`
 (`<LIWAN_TENANT_REGISTRY_DIR>/registry.json`, where `LIWAN_TENANT_REGISTRY_DIR` is the shared env file's key of that name) is
 required too: the tenant capture reads the database and filestore binding from it. Other keys in the file reach the backup
 pipeline through its environment.
@@ -540,7 +540,7 @@ below. Each one ends the run with `RESULT: rolled back backup_failed`; the job l
 
 | Item | Rule | Symptom in the job log |
 | --- | --- | --- |
-| `LIWAN_BACKUP_PASSPHRASE_FILE` | an absolute path to a file of mode `0600` or `0400` holding one line of 16 to 1022 bytes, for example the output of `openssl rand -hex 32`. It is the only key of these backups: keep a copy off the host. The rule is owned by [control-plane-backup-restore.md](../../docs/operations/control-plane-backup-restore.md) | `backup_pipeline: LIWAN_BACKUP_PASSPHRASE_FILE must name the passphrase file` (a wrong mode or length is refused with its own message) |
+| `LIWAN_BACKUP_KEYRING_DIR` and `LIWAN_BACKUP_KEY_ID` | an absolute path to a directory of mode `0700` that holds one file per key id (`[a-z0-9_-]{1,32}`), each of mode `0600` or `0400` with one line of 16 to 1022 bytes (for example the output of `openssl rand -hex 32`), and the id of the file new captures use. Keep a copy of every key off the host; rotation and retirement are in [OPERATIONS.md](../OPERATIONS.md). The rule is owned by [control-plane-backup-restore.md](../../docs/operations/control-plane-backup-restore.md) | `backup_pipeline: LIWAN_BACKUP_KEYRING_DIR must name the backup keyring directory` (a missing id, a wrong mode, a missing key file or a wrong length is refused with its own message) |
 | `LIWAN_TENANT_REGISTRY_PATH` | the absolute path of the tenant registry file, `<LIWAN_TENANT_REGISTRY_DIR>/registry.json`. Required once a tenant exists; without it, or with a relative path, the tenant capture cannot name the database and filestore | `backup_pipeline: LIWAN_TENANT_REGISTRY_PATH must be an absolute tenant registry path` |
 | store | `LIWAN_RELEASE_BACKUP_STORE_ROOT`: a directory path, created if absent; the release passes it as `--store-root` and the encrypted copy stays on the host's filesystem. Without it the pipeline uses a bucket and reads `LIWAN_BACKUP_S3_ENDPOINT`, `LIWAN_BACKUP_S3_REGION`, `LIWAN_BACKUP_S3_BUCKET`, `LIWAN_BACKUP_S3_ACCESS_KEY` and `LIWAN_BACKUP_S3_SECRET_KEY` from this file. The store root is optional only when all five S3 keys are present | `backup_pipeline: LIWAN_BACKUP_S3_ENDPOINT is required` (the first missing S3 key is named) |
 | `LIWAN_RELEASE_PG_DUMP` | the real binary, for example `/usr/lib/postgresql/16/bin/pg_dump`, not `/usr/bin/pg_dump`. On Debian and Ubuntu the latter is a symlink to `/usr/share/postgresql-common/pg_wrapper`; the release resolves the symlink and so runs the wrapper under its own name, which exits 1. Check with `readlink -f` that the configured path is its own target | the captures run `pg_dump` themselves, through `python3 -B -m deploy.backup capture`: a wrong path exits 2, and the job log holds only `backup_pipeline: pg_dump is not an existing file`; a `pg_dump` that fails reports only `backup_pipeline: pg_dump failed with exit code 1`. A capture runs `pg_dump` with captured output and discards it, so neither `pg_dump failed; no success manifest written` nor `pg_dump`'s own stderr reaches the job log |
@@ -602,7 +602,7 @@ served database, which the rehearsal has already proven.
   this build does not know is refused rather than migrated.
 - The rehearsal needs `psql` and `pg_restore` of the same version, in the directory of the configured
   `LIWAN_RELEASE_PG_DUMP` (the release passes them as `--psql` and `--pg-restore`, so no `pg_wrapper` symlink is run under
-  its own name), plus the passphrase and store of the capture: it reads the encrypted artifact this run wrote.
+  its own name), plus the keyring and store of the capture: it reads the encrypted artifact this run wrote.
 - The disk check of `prepare` counts the snapshots, not the restored copy: a control database large enough to exhaust the
   free space during pg_restore fails as `control_migration_rehearsal_failed` rather than filling the volume.
 

@@ -1,7 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """The one command line of the backup package.
 
-``capture``, ``prune``, ``purge``, ``age``, ``status``, ``fetch``, ``verify`` and ``drill``.
+``capture``, ``prune``, ``purge``, ``age``, ``status``, ``fetch``, ``verify``, ``drill`` and ``keys``.
 Exit codes follow the evidence: 0 the command did what it says, 2 refused (nothing was
 written or deleted), 3 not verified (the run finished but did not prove what it reports).
 A refusal is one line on stderr with the ``backup_pipeline:`` prefix the release and the
@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from deploy import s3_client
-from deploy.backup.artifact import passphrase_from_environment
 from deploy.backup.bucket import DirectoryBucket
 from deploy.backup.capture import (
     CONTROL_PLANE_SOURCE,
@@ -36,8 +35,9 @@ from deploy.backup.capture import (
 from deploy.backup.drill import run_drill
 from deploy.backup.dump import validate_db_name
 from deploy.backup.errors import BackupError, PurgeIncompleteError, TenantRetiredError, require
+from deploy.backup.keyring import keyring_from_environment
 from deploy.backup.manifest import CAPTURE_KINDS, KIND_CANDIDATE, require_tenant
-from deploy.backup.recover import fetch_artifact, latest_artifact, newest_of_kind
+from deploy.backup.recover import fetch_artifact, key_census, latest_artifact, newest_of_kind
 from deploy.backup.snapshot import CaptureSource, validate_filestore
 from deploy.backup.store import build_store
 from deploy.backup.verify import PostgresConnection, RestoreTools, restore_verified
@@ -51,6 +51,8 @@ EXIT_OK = 0
 EXIT_REFUSED = 2
 EXIT_NOT_VERIFIED = 3
 REGISTRY_ENVIRONMENT_VARIABLE = 'LIWAN_TENANT_REGISTRY_PATH'
+REGISTRY_RESOLVER = Path(__file__).resolve().parents[1] / 'shared' / 'backup-binding.mjs'
+REGISTRY_TIMEOUT_SECONDS = 10
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -107,7 +109,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     restore = commands.add_parser('verify', help='restore one extracted artifact into a scratch database')
     restore.add_argument('--backup-dir', required=True, type=Path,
-                         help='the artifact directory: database.dump, filestore/ and manifest.json')
+                         help='the artifact directory: database.dump, objects.index, objects/ and manifest.json')
     restore.add_argument('--target-db', required=True)
     restore.add_argument('--target-filestore', required=True, type=Path)
     restore.add_argument('--pg-restore', required=True)
@@ -128,7 +130,11 @@ def build_parser() -> argparse.ArgumentParser:
     restore_drill.add_argument('--now', help='override the drill start time, ISO 8601 (tests only)')
     restore_drill.add_argument('--store-root', type=Path, help='a filesystem store instead of a bucket')
 
-    for subparser in (take, retention, purge, freshness, fetch):
+    key_report = commands.add_parser(
+        'keys', help='count the stored artifacts per key id, to see which key files can be retired',
+    )
+
+    for subparser in (take, retention, purge, freshness, fetch, key_report):
         subparser.add_argument('--store-root', type=Path, help='a filesystem store instead of a bucket')
     return parser
 
@@ -149,6 +155,7 @@ def main(
         'fetch': _run_fetch,
         'verify': _run_verify,
         'drill': _run_drill,
+        'keys': _run_keys,
     }
     try:
         return handlers[args.command](args, runner, tools)
@@ -213,15 +220,38 @@ def _registry_source(args: argparse.Namespace) -> CaptureSource:
     )
 
 
-def registry_binding(tenant: str) -> dict[str, object]:
-    """The published binding of one tenant: database, filestore and whether it is retired."""
+def _registry_path() -> Path:
     registry = Path(os.environ.get(REGISTRY_ENVIRONMENT_VARIABLE, ''))
     require(registry.is_absolute(), f'{REGISTRY_ENVIRONMENT_VARIABLE} must be an absolute tenant registry path')
-    resolver = Path(__file__).resolve().parents[1] / 'shared' / 'backup-binding.mjs'
+    return registry
+
+
+def registry_tenants() -> list[str]:
+    """The ids of every tenant the published registry still binds (retired ones are left out).
+
+    A host whose registry file does not exist yet has no tenant, the same answer the release gives.
+    """
+    registry = _registry_path()
+    if not registry.exists():
+        return []
     try:
         result = subprocess.run(
-            ['node', str(resolver), str(registry), tenant],
-            check=False, capture_output=True, text=True, timeout=10,
+            ['node', str(REGISTRY_RESOLVER), '--list', str(registry)],
+            check=False, capture_output=True, text=True, timeout=REGISTRY_TIMEOUT_SECONDS,
+        )
+        require(result.returncode == 0, 'tenant registry is unavailable')
+        return [require_tenant(str(item['tenantId'])) for item in json.loads(result.stdout)]
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, BackupError) as error:
+        raise BackupError('could not read the list of tenants from the registry') from error
+
+
+def registry_binding(tenant: str) -> dict[str, object]:
+    """The published binding of one tenant: database, filestore and whether it is retired."""
+    registry = _registry_path()
+    try:
+        result = subprocess.run(
+            ['node', str(REGISTRY_RESOLVER), str(registry), tenant],
+            check=False, capture_output=True, text=True, timeout=REGISTRY_TIMEOUT_SECONDS,
         )
         require(result.returncode == 0, 'tenant registry is unavailable or the tenant has no published binding')
         binding = json.loads(result.stdout)
@@ -267,12 +297,12 @@ def _write_json(payload: Mapping[str, object]) -> None:
     sys.stdout.write(json.dumps(payload, indent=2, sort_keys=True) + '\n')
 
 
-def _store(args: argparse.Namespace) -> ObjectStore:
-    return build_store(args.store_root, os.environ)
+def _store(args: argparse.Namespace, *, deleting: bool = False) -> ObjectStore:
+    return build_store(args.store_root, os.environ, deleting=deleting)
 
 
 def _run_capture(args: argparse.Namespace, runner, _tools) -> int:
-    passphrase_file = passphrase_from_environment(os.environ)
+    keyring = keyring_from_environment(os.environ)
     try:
         source = _capture_source(args)
     except TenantRetiredError:
@@ -284,7 +314,7 @@ def _run_capture(args: argparse.Namespace, runner, _tools) -> int:
         source=source,
         kind=args.kind,
         work_root=args.work_root,
-        passphrase_file=passphrase_file,
+        keyring=keyring,
         now=_parse_now(args.now),
         runner=runner,
     )
@@ -293,13 +323,13 @@ def _run_capture(args: argparse.Namespace, runner, _tools) -> int:
 
 
 def _run_prune(args: argparse.Namespace, _runner, _tools) -> int:
-    report = prune(_store(args), _source_name(args), now=_parse_now(args.now))
+    report = prune(_store(args, deleting=True), _source_name(args), now=_parse_now(args.now))
     _write_json(report.as_dict())
     return EXIT_OK
 
 
 def _run_purge(args: argparse.Namespace, _runner, _tools) -> int:
-    report = purge_tenant(_store(args), args.tenant, args.settle_seconds)
+    report = purge_tenant(_store(args, deleting=True), args.tenant, args.settle_seconds)
     _write_json({**report.as_dict(), 'status': 'purged'})
     return EXIT_OK
 
@@ -330,13 +360,29 @@ def _run_fetch(args: argparse.Namespace, runner, _tools) -> int:
     require(ref is not None, f'source {source!r} has no complete artifact to fetch')
     fetched = fetch_artifact(
         store, ref, args.destination,
-        passphrase_file=passphrase_from_environment(os.environ), runner=runner,
+        keyring=keyring_from_environment(os.environ), runner=runner,
     )
     _write_json({
         **fetched.manifest.payload(),
         'status': 'fetched',
         'fetched_to': str(fetched.artifact_dir),
         'source_manifest_sha256': fetched.manifest_sha256,
+    })
+    return EXIT_OK
+
+
+def _run_keys(args: argparse.Namespace, _runner, _tools) -> int:
+    """Per key id: the artifacts that name it and whether its file is in the ring."""
+    keyring = keyring_from_environment(os.environ)
+    census = key_census(_store(args))
+    ring = keyring.key_ids()
+    _write_json({
+        'current': keyring.current_id,
+        'keys': {
+            key_id: {'artifacts': census.get(key_id, 0), 'in_ring': key_id in ring}
+            for key_id in sorted({*ring, *(label for label in census if label is not None)})
+        },
+        'unlabelled_artifacts': census.get(None, 0),
     })
     return EXIT_OK
 
@@ -361,7 +407,7 @@ def _run_drill(args: argparse.Namespace, runner, tools) -> int:
         args.tenant,
         scratch_root=args.scratch_root,
         target_db=args.target_db,
-        passphrase_file=passphrase_from_environment(os.environ),
+        keyring=keyring_from_environment(os.environ),
         runner=runner,
         now=_parse_now(args.now),
         tools=tools or RestoreTools.from_environment(runner=runner),

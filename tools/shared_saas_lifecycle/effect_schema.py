@@ -202,9 +202,9 @@ _COMMERCIAL = shape({'revisionId': UUID, 'digest': DIGEST})
 def odoo_backup(request):
     """The job decides the operation, and the operation decides the authority and the other keys.
 
-    ``reconcile`` is the recovery action, not an operation: it starts the shared Odoo a killed
-    attempt may have left stopped, and it carries the same job and authority so the effect can
-    name the tenant and the intent it is repairing.
+    ``reconcile`` is the recovery action, not an operation: it sweeps the plaintext a killed
+    attempt left behind (a backup leaves Odoo running), and it carries the same job and authority
+    so the effect can name the tenant and the intent it is repairing.
     """
     operation = request.get('job', {}).get('operation') if isinstance(request.get('job'), dict) else None
     if operation == 'backup':

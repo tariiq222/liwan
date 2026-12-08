@@ -1,29 +1,10 @@
--- Audit, operation and payment events are history: rows are appended and never removed.
-CREATE TRIGGER operation_events_guard BEFORE UPDATE OR DELETE ON operation_events
-  FOR EACH ROW EXECUTE FUNCTION commercial_immutable();
-
--- The workspace deletion run strips personal keys from metadata; nothing else in an audit row may change.
-CREATE FUNCTION audit_events_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'audit_events_immutable'; END IF;
-  IF to_jsonb(NEW) - 'metadata' IS DISTINCT FROM to_jsonb(OLD) - 'metadata' THEN
-    RAISE EXCEPTION 'audit_events_immutable';
-  END IF;
-  RETURN NEW;
-END $$;
-CREATE TRIGGER audit_events_guard BEFORE UPDATE OR DELETE ON audit_events
-  FOR EACH ROW EXECUTE FUNCTION audit_events_guard();
-
--- A confirmed provider event is recorded as accepted with no attempt, then judged once in the same transaction:
--- that judgement sets outcome, reason and attempt_id. A rejected event and an event bound to its attempt are final.
-CREATE FUNCTION payment_events_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'payment_events_immutable'; END IF;
-  IF OLD.outcome <> 'accepted' OR OLD.attempt_id IS NOT NULL THEN RAISE EXCEPTION 'payment_events_immutable'; END IF;
-  IF to_jsonb(NEW) - 'outcome' - 'reason' - 'attempt_id' IS DISTINCT FROM to_jsonb(OLD) - 'outcome' - 'reason' - 'attempt_id' THEN
-    RAISE EXCEPTION 'payment_events_immutable';
-  END IF;
-  RETURN NEW;
-END $$;
-CREATE TRIGGER payment_events_guard BEFORE UPDATE OR DELETE ON payment_events
-  FOR EACH ROW EXECUTE FUNCTION payment_events_guard();
+-- One backup format (`odoo-pg-bucket-v2`, deploy/backup/manifest.py): the one-value `format` column goes.
+-- Console artifacts written before it used the removed two-file layout that nothing reads any more, so their
+-- records are retired in the purged shape (schema_066.sql). Their directories under `<stateDir>/backups/` are
+-- removed on the server as a separate operator step. The purge guard only lets a committed tenant deletion purge
+-- a record, so it is disabled for this one statement; the migration runs in one transaction.
+ALTER TABLE shared_backups DISABLE TRIGGER shared_backups_immutable;
+UPDATE shared_backups b SET purged_at = clock_timestamp(), artifact_path = NULL, snapshot = '{}'::jsonb
+  FROM shared_odoo_backups m WHERE m.backup_id = b.id AND b.purged_at IS NULL;
+ALTER TABLE shared_backups ENABLE TRIGGER shared_backups_immutable;
+ALTER TABLE shared_odoo_backups DROP COLUMN format;

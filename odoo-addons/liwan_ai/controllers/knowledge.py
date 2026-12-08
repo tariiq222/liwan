@@ -21,7 +21,10 @@ from odoo.addons.liwan_api.controllers.common import (
 )
 
 _logger = logging.getLogger(__name__)
-MAX_REFS = 40
+# The most candidates one search examines: the AI service sends at most this many, nearest first (its ``SEARCH_LIMIT``).
+# Five pages bound the record lookups of a caller who may read none of them.
+MAX_REFS = 200
+PAGE_SIZE = 40  # candidates read per lookup: a caller who may read the nearest ones never costs more than one page
 MAX_ITEMS = 8
 
 
@@ -70,6 +73,46 @@ def readable_records(env, refs, sources):
     return found
 
 
+def record_text(record, source, key, cache):
+    """``(title, chunks)`` of a readable record, read once, or None when it hides a declared field from the caller."""
+    if key not in cache:
+        try:
+            cache[key] = (record_title(record, source), record_chunks(record, source))
+        except AccessError:
+            _logger.info('liwan_ai: knowledge record %s hides a declared field from the caller', key)
+            cache[key] = None
+    return cache[key]
+
+
+def readable_items(env, refs, sources):
+    """The first ``MAX_ITEMS`` chunks the caller may read, in the candidates' order.
+
+    The candidates are looked up a page at a time: when the rules hide a page's records from the caller, the next page
+    (further from the query) is read, until enough chunks are readable or the candidates end.
+    """
+    arabic = (env.lang or '').startswith('ar')
+    texts_by_record = {}
+    items = []
+    for start in range(0, len(refs), PAGE_SIZE):
+        page = refs[start:start + PAGE_SIZE]
+        records = readable_records(env, page, sources)
+        for ref in page:
+            key = (ref['model'], ref['res_id'])
+            if key not in records:
+                continue
+            source = sources[ref['model']]
+            text = record_text(records[key], source, key, texts_by_record)
+            if text is None or ref['chunk_no'] >= len(text[1]):
+                continue
+            items.append({
+                'model': ref['model'], 'res_id': ref['res_id'], 'chunk_no': ref['chunk_no'], 'title': text[0],
+                'source': source['label_ar'] if arabic else source['label_en'], 'text': text[1][ref['chunk_no']],
+            })
+            if len(items) == MAX_ITEMS:
+                return items
+    return items
+
+
 class AiKnowledgeController(http.Controller):
 
     @http.route('/api/v1/ai/knowledge/resolve', type='json2', auth='user', methods=['POST'], readonly=True)
@@ -83,31 +126,7 @@ class AiKnowledgeController(http.Controller):
         if not env['liwan.ai.settings']._liwan_current().knowledge_enabled:
             raise ApiError(403, 'forbidden', 'the knowledge search is turned off')
         sources = env['liwan.ai.knowledge.registry']._liwan_ai_knowledge_map()
-        records = readable_records(env, refs, sources)
-        arabic = (env.lang or '').startswith('ar')
-        chunks = {}
-        items = []
-        for ref in refs:
-            key = (ref['model'], ref['res_id'])
-            record = records.get(key)
-            if record is None:
-                continue
-            source = sources[ref['model']]
-            try:
-                if key not in chunks:
-                    chunks[key] = (record_title(record, source), record_chunks(record, source))
-                title, texts = chunks[key]
-            except AccessError:
-                _logger.info('liwan_ai: knowledge record %s hides a declared field from the caller', key)
-                records.pop(key)
-                continue
-            if ref['chunk_no'] < len(texts):
-                items.append({
-                    'model': ref['model'], 'res_id': ref['res_id'], 'chunk_no': ref['chunk_no'], 'title': title,
-                    'source': source['label_ar'] if arabic else source['label_en'], 'text': texts[ref['chunk_no']],
-                })
-            if len(items) == MAX_ITEMS:
-                break
+        items = readable_items(env, refs, sources)
         return {'items': items, 'total': len(items)}
 
     @http.route('/api/v1/ai/knowledge/rebuild', type='json2', auth='user', methods=['POST'], readonly=False)

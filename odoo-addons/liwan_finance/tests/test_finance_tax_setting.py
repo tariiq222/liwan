@@ -8,7 +8,8 @@ tax list would report tax enabled while no product line could carry a tax, so th
 from odoo import Command
 from odoo.tests import new_test_user, tagged
 
-from .write_common import PASSWORD, SAUDI_VAT, LiwanFinanceWriteCase
+from .common import SAUDI_VAT
+from .write_common import PASSWORD, LiwanFinanceWriteCase
 
 TAX_ROUTE = '/api/v1/admin/company/tax'
 TAX_ADMIN_LOGIN = 'finance_tax_admin'

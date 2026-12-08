@@ -40,7 +40,7 @@ service key and forwards each call to the control plane (`apps/control-plane`) a
 | `NUXT_TRUST_PROXY` | `trustProxy` | `true` when a trusted reverse proxy sets `X-Forwarded-For`. |
 | `NUXT_PUBLIC_DEV_LOGIN` | `public.devLogin` | Local development only (the one public setting): `true` turns on the developer sign-in (see "Developer sign-in (local only)"). Never set it in production. |
 
-The control plane additionally needs `ADMIN_SECRET_KEY`, `ADMIN_RP_ID` and `ADMIN_ORIGIN` (see
+The control plane additionally needs `ADMIN_SECRET_KEYS`, `ADMIN_SECRET_KEY_ID`, `ADMIN_RP_ID` and `ADMIN_ORIGIN` (see
 `deploy/control-plane/env.example`); `ADMIN_ORIGIN` must equal `NUXT_ADMIN_ORIGIN`. `deploy/vendor-admin/env.example` is
 the template for this app.
 
@@ -123,9 +123,8 @@ describes the bring-up and its scratch boundaries).
    `owner` for the publish step) with a passkey. Create two workspaces on the stack, A and B, with operations enabled.
 2. Open A, Operations tab. Expect the Backups section, empty, with the reason field. Check that the page response of
    `GET /v1/shared/tenants/<A>/backups` holds only ids, times, display names and states (no path, digest or database name).
-3. Start a backup. Expect the inline confirmation to name the outage; confirm, pass the passkey check, and land on the
-   operation page. While it runs, open B's login: it must be unreachable until the job is `verified`, then recover (this
-   proves the stated outage and the restart). The list then shows the backup with who started it.
+3. Start a backup. Expect the inline confirmation to say the backup is taken while the service keeps running; confirm, pass the passkey check, and land on the
+   operation page. While it runs, open B's login: it must stay reachable throughout (this proves the stated no-outage). The list then shows the backup with who started it.
 4. With a job left in `needs_intervention` for A (stop the worker mid-capture on a disposable stack), expect the start to be
    refused with the blocking operation linked, and a direct POST to answer 409 `shared_reconciliation_required`.
 5. Restore the backup with a reason. Both `POST .../restore-approvals` and `POST .../jobs` require a fresh passkey step-up

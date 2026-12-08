@@ -76,7 +76,7 @@ SESSIONS_SQL = ("SELECT count(*) FROM pg_stat_activity WHERE datname = current_d
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 # One backup package, called as a module of this checkout; ``PYTHONPATH`` carries the repository to the child.
 BACKUP_COMMAND = ['-B', '-m', 'deploy.backup']
-BACKUP_PASSPHRASE_VARIABLE = 'LIWAN_BACKUP_PASSPHRASE_FILE'
+BACKUP_KEY_VARIABLES = ('LIWAN_BACKUP_KEYRING_DIR', 'LIWAN_BACKUP_KEY_ID')
 RELEASE_POSTGRES = REPOSITORY_ROOT / 'deploy' / 'release' / 'tenant_postgres.py'
 
 # The row lock and revision check are in the same Odoo transaction as the ORM
@@ -635,10 +635,11 @@ def _backup_argv(entry, *arguments):
 
 
 def _backup_env():
-    """The package's child environment: this checkout on the path, and the one key when the operator holds it."""
+    """The package's child environment: this checkout on the path, and the keyring when the operator holds one."""
     env = {'PYTHONPATH': str(REPOSITORY_ROOT)}
-    if os.environ.get(BACKUP_PASSPHRASE_VARIABLE):
-        env[BACKUP_PASSPHRASE_VARIABLE] = os.environ[BACKUP_PASSPHRASE_VARIABLE]
+    for variable in BACKUP_KEY_VARIABLES:
+        if os.environ.get(variable):
+            env[variable] = os.environ[variable]
     return env
 
 
@@ -663,9 +664,7 @@ def _candidate_manifest_ok(candidate, database):
     except (OSError, ValueError):
         return False
     return (isinstance(value, dict) and value.get('db_name') == database
-            and value.get('database_dump') == 'database.dump'
-            and value.get('filestore_copy') == 'filestore'
-            and value.get('consistency') == 'UNVERIFIED'
+            and value.get('consistency') == 'SNAPSHOT'
             and value.get('recovery_ready') is False)
 
 

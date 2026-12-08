@@ -1,6 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from psycopg2 import IntegrityError
+
 from odoo.exceptions import AccessError
 from odoo.tests import tagged
+from odoo.tools import mute_logger
 
 from .oca_common import REPORTS, LiwanFinanceOcaCase
 from .write_common import PASSWORD
@@ -27,6 +30,13 @@ class TestFinanceZakatWorkpaper(LiwanFinanceOcaCase):
 
     def review(self, **overrides):
         return self.api('POST', f'{ZAKAT}/reviews', json={'date_to': '2026-12-31', 'credential': 'SOCPA 12345', **overrides})
+
+    def test_the_database_refuses_an_adjustment_that_is_not_above_zero(self):
+        for amount in (0, -5):
+            with self.subTest(amount=amount), self.assertRaises(IntegrityError), mute_logger('odoo.sql_db'), self.env.cr.savepoint():
+                self.env['liwan.finance.zakat.adjustment'].create({
+                    'company_id': self.company.id, 'date_to': '2026-12-31', 'kind': 'add', 'label': 'x', 'amount': amount,
+                })
 
     def test_without_adjustments_the_base_is_the_templates_and_nothing_is_reviewed(self):
         report = self.report()

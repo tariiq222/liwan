@@ -3,12 +3,16 @@
 
 TikTok holds the items of one account: at most three suggested questions and six chat prompts, each
 reviewed by TikTok. LiwanOS keeps the record the administrator edits and creates, updates or deletes
-the matching TikTok item, keeping its `provider_id` and audit status.
+the matching TikTok item, keeping its `provider_id` and audit status. A create or an edit only queues
+the item (`audit` draft, no `sync_error`); the cron calls TikTok, outside the request's transaction.
 """
 from odoo import api, fields, models
 from odoo.exceptions import UserError, ValidationError
+from odoo.tools import SQL
 
+from .batch import process_each
 from .channel import INVALID
+from .constants import INBOX_FEATURE, TIKTOK_SHORTCUT_BATCH, TIKTOK_SHORTCUT_CRON
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inbox.adapters import errors, tiktok
 
@@ -66,6 +70,14 @@ class LiwanInboxTikTokShortcut(models.Model):
 
     @api.constrains('kind', 'channel_id')
     def _check_kind_limit(self):
+        # The count reads this transaction's snapshot. Writing the channel row first makes a transaction that is
+        # older than another item's commit fail serialization, so Odoo runs it again and it counts that item.
+        for channel in self.channel_id.sorted('id'):
+            self.env.cr.execute(SQL(
+                "UPDATE %s SET write_date = CURRENT_TIMESTAMP AT TIME ZONE 'UTC' WHERE id = %s",
+                SQL.identifier(channel._table), channel.id,
+            ))
+        self.channel_id.invalidate_recordset(['write_date'])
         for shortcut in self:
             limit = LIMITS[shortcut.kind]
             if self.search_count([('channel_id', '=', shortcut.channel_id.id), ('kind', '=', shortcut.kind)]) > limit:
@@ -99,6 +111,26 @@ class LiwanInboxTikTokShortcut(models.Model):
             return {'suggested_question': {'question': self.question, 'answer': self.answer}}
         return {'chat_prompt': {'title': self.title, 'content': self.content}}
 
+    def _liwan_queue_push(self):
+        """Queue the items for the cron that calls TikTok, and wake it: the request answers with the draft."""
+        self.write({'audit': 'draft', 'sync_error': False})
+        self.env['ir.cron'].browse(self.env['ir.model.data']._xmlid_to_res_id(TIKTOK_SHORTCUT_CRON))._trigger()
+
+    @api.model
+    def _liwan_run_pushes(self):
+        """Cron: push every queued item to TikTok, committing after each."""
+        if not self.env['liwan.entitlement.service']._liwan_feature_write(INBOX_FEATURE):
+            return
+        process_each(
+            self.search([('audit', '=', 'draft'), ('sync_error', '=', False)], order='id', limit=TIKTOK_SHORTCUT_BATCH),
+            lambda shortcut: shortcut._liwan_push(), self._liwan_record_failure,
+        )
+
+    @api.model
+    def _liwan_record_failure(self, shortcut, error):
+        """An unexpected failure of one push leaves the queue like a refusal does: its type is kept on the row."""
+        shortcut.sync_error = type(error).__name__
+
     def _liwan_push(self):
         """Create or update the item at TikTok; a refusal is kept on the row so the administrator can retry."""
         self.ensure_one()
@@ -112,6 +144,5 @@ class LiwanInboxTikTokShortcut(models.Model):
                 self.provider_id = tiktok.create_auto_message(credentials, auto_type, content)
         except errors.ProviderError as error:
             self.sync_error = str(error)[:ERROR_TEXT_LENGTH]
-            return False
+            return
         self.write({'audit': 'reviewing', 'sync_error': False})
-        return True

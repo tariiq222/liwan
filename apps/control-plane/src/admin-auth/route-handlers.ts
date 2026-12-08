@@ -92,12 +92,12 @@ export const handlers = {
   async enrollTotp(ctx: AuthContext, body: { token: string }): Promise<Result> {
     const inv = await tx(ctx, (c) => openInvitation(c, body.token, ctx.now))
     const secret = newTotpSecret()
-    return { status: 200, data: adminTotpEnrollmentSchema.parse({ totp_uri: totpUri(secret, inv.email), totp_box: seal(ctx.admin.secretKey, secret, totpBoxAad(inv.accountId)).toString('base64') }) }
+    return { status: 200, data: adminTotpEnrollmentSchema.parse({ totp_uri: totpUri(secret, inv.email), totp_box: seal(ctx.admin.keyring, secret, totpBoxAad(inv.accountId)).toString('base64') }) }
   },
   async enrollComplete(ctx: AuthContext, body: { token: string; password: string; totp_code: string; totp_box: string }): Promise<Result> {
     return tx(ctx, async (c) => {
       const inv = await openInvitation(c, body.token, ctx.now)
-      const done = await completeEnrollment(c, body.token, { password: body.password, totpCode: body.totp_code, totpSecretBox: Buffer.from(body.totp_box, 'base64'), passkeyRegistered: await passkeyRegisteredDuring(c, inv.accountId, body.token) }, ctx.admin.secretKey, ctx.now)
+      const done = await completeEnrollment(c, body.token, { password: body.password, totpCode: body.totp_code, totpSecretBox: Buffer.from(body.totp_box, 'base64'), passkeyRegistered: await passkeyRegisteredDuring(c, inv.accountId, body.token) }, ctx.admin.keyring, ctx.now)
       const session = await createSession(c, done.accountId, ctx.now, true)
       return { status: 200, data: sessionBody(session, done.recoveryCodes) }
     })
@@ -129,7 +129,7 @@ export const handlers = {
       const { id } = await passwordLogin(ctx, c, scopes, body.email, body.password, 'fallback')
       // Row lock: two concurrent uses of one code cannot both pass the last_step check.
       const totp = (await c.query('SELECT secret_box, last_step FROM vendor_totp WHERE account_id=$1 FOR UPDATE', [id])).rows[0]
-      const step = totp ? checkTotp(open(ctx.admin.secretKey, totp.secret_box, totpBoxAad(id)), body.totp_code, ctx.now.getTime(), Number(totp.last_step)) : null
+      const step = totp ? checkTotp(open(ctx.admin.keyring, totp.secret_box, totpBoxAad(id)), body.totp_code, ctx.now.getTime(), Number(totp.last_step)) : null
       if (step === null) throw counted(scopes, 'fallback')
       await c.query('UPDATE vendor_totp SET last_step=$2 WHERE account_id=$1', [id, step])
       return finishSignIn(ctx, c, id, scopes, 'fallback')

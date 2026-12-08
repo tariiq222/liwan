@@ -3,6 +3,8 @@
 import json
 import urllib.error
 
+from odoo import SUPERUSER_ID, api
+from odoo.exceptions import ValidationError
 from odoo.fields import Command
 from odoo.tests import mute_logger, new_test_user, tagged
 
@@ -11,6 +13,7 @@ from .common import (
     AGENT_URL,
     LINE_NUMBERS,
     LINE_SHAPE,
+    LINE_WRITE_SHAPE,
     MANAGER_PASSWORD,
     PHONE_USER_PASSWORD,
     LiwanTelephonyCase,
@@ -29,8 +32,12 @@ from odoo.addons.liwan_telephony.models.feature_registry import (
 )
 
 LINES = '/api/v1/telephony/lines'
+HOST_INFO = '/api/v1/telephony/lines/host-info'
 EXTENSIONS = '/api/v1/telephony/extensions'
 NEW_LINE = {'name': 'GSM gateway', 'kind': 'mobile_gateway'}
+NEW_TRUNK = {'name': 'STC trunk', 'kind': 'sip_trunk', 'authMethod': 'credentials', 'providerHost': 'sip.stc.test'}
+LINE_CONTROLLER_LOGGER = 'odoo.addons.liwan_telephony.controllers.telephony_lines'
+LINE_MODEL_LOGGER = 'odoo.addons.liwan_telephony.models.telephony_line'
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -41,45 +48,111 @@ class TestTelephonyLines(LiwanTelephonyCase):
         set_feature(self, EVENTS_FEATURE)
         self.sign_in(self.manager, MANAGER_PASSWORD)
 
-    def test_the_list_is_the_target_shape(self):
+    def test_the_list_and_detail_are_the_target_shape(self):
         listed = self.api('GET', LINES).json()
         self.assertEqual(set(listed), {'items', 'total'})
         self.assertEqual(listed['total'], 1)
-        self.assertEqual(listed['items'][0], {
-            'id': self.line.id, 'name': 'Main trunk', 'kind': 'sip_trunk', 'mode': 'a',
-            'authMethod': 'credentials', 'providerHost': 'sip.provider.test', 'providerPort': 5060,
-            'numbers': list(LINE_NUMBERS), 'outboundFormat': None, 'callerId': None, 'maxConcurrent': 1,
-        })
+        expected = {
+            'id': self.line.id,
+            'name': 'Main trunk',
+            'kind': 'sip_trunk',
+            'mode': 'a',
+            'authMethod': 'credentials',
+            'providerHost': 'sip.provider.test',
+            'providerPort': 5060,
+            'authUsername': None,
+            'numbers': [
+                {
+                    'number': LINE_NUMBERS[0],
+                    'extension': {
+                        'id': self.extension.id,
+                        'number': '1001',
+                        'userName': self.manager.name,
+                    },
+                },
+                {
+                    'number': LINE_NUMBERS[1],
+                    'extension': None,
+                },
+            ],
+            'outboundFormat': None,
+            'callerId': None,
+            'maxConcurrent': 1,
+            'state': 'untested',
+            'stateDetail': None,
+            'lastTestedAt': None,
+            'isDefaultOutbound': False,
+        }
+        self.assertEqual(listed['items'][0], expected)
         self.assertEqual(set(listed['items'][0]), LINE_SHAPE)
+        detail = self.api('GET', f'{LINES}/{self.line.id}')
+        self.assertEqual((detail.status_code, detail.json()), (200, expected))
+        assert_refused(self, self.api('GET', f'{LINES}/999999999'), 404, 'not_found')
 
-    def test_a_line_is_created_with_its_numbers_and_patched(self):
+    def test_a_line_is_created_with_routed_numbers_and_patched(self):
         created = self.api('POST', LINES, json={
-            **NEW_LINE, 'providerHost': '10.0.0.8', 'providerPort': 5061, 'numbers': ['+966500000003', '+966500000004'],
-            'outboundFormat': '9665', 'callerId': LINE_NUMBERS[0], 'maxConcurrent': 5,
+            **NEW_LINE,
+            'providerHost': '10.0.0.8',
+            'providerPort': 5061,
+            'authUsername': '  gw_office  ',
+            'numbers': [
+                {'number': '+966500000003', 'extensionId': self.extension.id},
+                {'number': '+966500000004'},
+            ],
+            'outboundFormat': '9665',
+            'callerId': LINE_NUMBERS[0],
+            'maxConcurrent': 5,
+            'isDefaultOutbound': False,
         })
         self.assertEqual(created.status_code, 200, created.text)
         line = created.json()
-        self.assertEqual(set(line), LINE_SHAPE)
+        self.assertEqual(set(line), LINE_WRITE_SHAPE)
+        self.assertIsNone(line['provisioning'])
         self.assertEqual(
-            (line['kind'], line['mode'], line['providerPort'], line['numbers']),
-            ('mobile_gateway', 'b', 5061, ['+966500000003', '+966500000004']),
+            (line['kind'], line['mode'], line['providerPort'], line['authUsername']),
+            ('mobile_gateway', 'b', 5061, 'gw_office'),
+        )
+        self.assertEqual(line['numbers'], [
+            {'number': '+966500000003', 'extension': {'id': self.extension.id, 'number': '1001', 'userName': self.manager.name}},
+            {'number': '+966500000004', 'extension': None},
+        ])
+        self.assertEqual(
+            (line['outboundFormat'], line['callerId'], line['maxConcurrent']),
+            ('9665', LINE_NUMBERS[0], 5),
         )
         self.assertEqual(
-            (line['outboundFormat'], line['callerId'], line['maxConcurrent']), ('9665', LINE_NUMBERS[0], 5),
+            (line['state'], line['stateDetail'], line['lastTestedAt'], line['isDefaultOutbound']),
+            ('untested', None, None, False),
         )
         self.assertEqual(self.api('GET', LINES).json()['total'], 2)
+
         patched = self.api('PATCH', f"{LINES}/{line['id']}", json={
-            'name': 'Site gateway', 'numbers': ['+966500000009'], 'providerHost': None, 'outboundFormat': '',
+            'name': 'Site gateway',
+            'numbers': [{'number': '+966500000009', 'extensionId': self.spare_extension.id}],
+            'providerHost': None,
+            'authUsername': '',
+            'outboundFormat': '',
         })
-        self.assertEqual((patched.status_code, patched.json()['name'], patched.json()['numbers']), (200, 'Site gateway', ['+966500000009']))
-        self.assertEqual((patched.json()['providerHost'], patched.json()['outboundFormat']), (None, None))
+        self.assertEqual(patched.status_code, 200, patched.text)
+        body = patched.json()
+        self.assertEqual(set(body), LINE_WRITE_SHAPE)
+        self.assertIsNone(body['provisioning'])
+        self.assertEqual(body['name'], 'Site gateway')
+        self.assertEqual(body['numbers'], [
+            {'number': '+966500000009', 'extension': {'id': self.spare_extension.id, 'number': '1002', 'userName': None}},
+        ])
+        self.assertEqual((body['providerHost'], body['authUsername'], body['outboundFormat']), (None, None, None))
+
         unchanged = self.api('PATCH', f"{LINES}/{line['id']}", json={})
         self.assertEqual((unchanged.status_code, unchanged.json()['kind']), (200, 'mobile_gateway'))
 
     def test_an_unknown_key_a_wrong_type_and_an_out_of_range_value_answer_422(self):
+        branch = self.env['res.company'].create({'name': 'Foreign ext branch', 'parent_id': self.company.id})
+        foreign_ext = self.env['liwan.telephony.extension'].create({'number': '2999', 'company_id': branch.id})
         for payload, field in (
             ({'password': 'x'}, 'password'),
             ({'mode': 'b'}, 'mode'),
+            ({'state': 'connected'}, 'state'),
             ({'kind': 'existing_pbx'}, 'kind'),
             ({'kind': None}, 'kind'),
             ({'authMethod': 'token'}, 'authMethod'),
@@ -93,15 +166,35 @@ class TestTelephonyLines(LiwanTelephonyCase):
             ({'providerPort': 65536}, 'providerPort'),
             ({'providerPort': '5060'}, 'providerPort'),
             ({'providerPort': True}, 'providerPort'),
+            ({'authUsername': 'has space'}, 'authUsername'),
+            ({'authUsername': 'bad\nuser'}, 'authUsername'),
+            ({'authUsername': 'user;semi'}, 'authUsername'),
+            ({'authUsername': "user'quote"}, 'authUsername'),
+            ({'authUsername': 'user"dquote'}, 'authUsername'),
+            ({'authUsername': 'user@host'}, 'authUsername'),
+            ({'authUsername': 'user:port'}, 'authUsername'),
+            ({'authUsername': 'user/slash'}, 'authUsername'),
+            ({'authUsername': 'x' * 81}, 'authUsername'),
+            ({'authUsername': 123}, 'authUsername'),
             ({'numbers': '+966500000001'}, 'numbers'),
             ({'numbers': None}, 'numbers'),
-            ({'numbers': ['966500000001']}, 'numbers'),
-            ({'numbers': [LINE_NUMBERS[0], LINE_NUMBERS[0]]}, 'numbers'),
+            ({'numbers': ['+966500000001']}, 'numbers'),
+            ({'numbers': [{'number': '966500000001'}]}, 'numbers'),
+            ({'numbers': [{'number': LINE_NUMBERS[0], 'extra': 1}]}, 'numbers'),
+            ({'numbers': [{'number': LINE_NUMBERS[0]}, {'number': LINE_NUMBERS[0]}]}, 'numbers'),
+            ({'numbers': [{'number': LINE_NUMBERS[0], 'extensionId': 0}]}, 'numbers'),
+            ({'numbers': [{'number': LINE_NUMBERS[0], 'extensionId': True}]}, 'numbers'),
+            ({'numbers': [{'number': LINE_NUMBERS[0], 'extensionId': '1001'}]}, 'numbers'),
+            ({'numbers': [{'number': LINE_NUMBERS[0], 'extensionId': 999999999}]}, 'numbers'),
+            ({'numbers': [{'number': LINE_NUMBERS[0], 'extensionId': foreign_ext.id}]}, 'numbers'),
             ({'outboundFormat': '966x'}, 'outboundFormat'),
             ({'outboundFormat': '1' * 11}, 'outboundFormat'),
             ({'callerId': '0500000000'}, 'callerId'),
             ({'maxConcurrent': 0}, 'maxConcurrent'),
             ({'maxConcurrent': 1001}, 'maxConcurrent'),
+            ({'isDefaultOutbound': 'yes'}, 'isDefaultOutbound'),
+            ({'isDefaultOutbound': 1}, 'isDefaultOutbound'),
+            ({'isDefaultOutbound': True}, 'isDefaultOutbound'),
         ):
             assert_refused(self, self.api('POST', LINES, json={**NEW_LINE, **payload}), 422, 'invalid', field)
             assert_refused(self, self.api('PATCH', f'{LINES}/{self.line.id}', json=payload), 422, 'invalid', field)
@@ -110,17 +203,492 @@ class TestTelephonyLines(LiwanTelephonyCase):
         self.assertEqual(self.api('GET', LINES).json()['total'], 1)
         self.assertEqual(self.line.number_ids.mapped('number'), list(LINE_NUMBERS))
 
+    def test_cross_company_extension_constraint_on_line_number_model(self):
+        branch = self.env['res.company'].create({'name': 'Constraint branch', 'parent_id': self.company.id})
+        foreign_ext = self.env['liwan.telephony.extension'].create({'number': '2888', 'company_id': branch.id})
+        with self.assertRaises(ValidationError):
+            self.env['liwan.telephony.line.number'].create({
+                'line_id': self.line.id,
+                'number': '+966500000099',
+                'extension_id': foreign_ext.id,
+            })
+
+    def test_auth_password_validation_and_never_stored_or_returned(self):
+        # The model itself has no password column at all.
+        self.assertFalse(any('password' in name for name in self.env['liwan.telephony.line']._fields))
+
+        # Refused on mode b (gateway) and on IP-auth SIP trunk.
+        assert_refused(
+            self, self.api('POST', LINES, json={**NEW_LINE, 'authPassword': 'secret'}), 422, 'invalid', 'authPassword',
+        )
+        assert_refused(
+            self,
+            self.api('POST', LINES, json={**NEW_TRUNK, 'authMethod': 'ip', 'authPassword': 'secret'}),
+            422, 'invalid', 'authPassword',
+        )
+        assert_refused(
+            self,
+            self.api('PATCH', f'{LINES}/{self.line.id}', json={'authMethod': 'ip', 'authPassword': 'secret'}),
+            422, 'invalid', 'authPassword',
+        )
+        # Empty, whitespace-only, multiline, too long, or non-string refused.
+        for bad in ('', '   ', 'line1\nline2', 'line1\rline2', 'x' * 129, 123, True):
+            assert_refused(
+                self, self.api('POST', LINES, json={**NEW_TRUNK, 'authPassword': bad}), 422, 'invalid', 'authPassword',
+            )
+            assert_refused(
+                self, self.api('PATCH', f'{LINES}/{self.line.id}', json={'authPassword': bad}),
+                422, 'invalid', 'authPassword',
+            )
+
+        # Unconfigured agent refuses authPassword with 503 and rolls back so a password is never silently dropped.
+        unconfigured_create = self.api('POST', LINES, json={
+            **NEW_TRUNK, 'name': 'No agent trunk', 'authPassword': 'never-dropped',
+        })
+        assert_refused(self, unconfigured_create, 503, 'unavailable')
+        self.assertFalse(self.env['liwan.telephony.line'].search([('name', '=', 'No agent trunk')]))
+
+        unconfigured_patch = self.api('PATCH', f'{LINES}/{self.line.id}', json={
+            'name': 'Should roll back', 'authPassword': 'never-dropped',
+        })
+        assert_refused(self, unconfigured_patch, 503, 'unavailable')
+        self.assertEqual(self.line.name, 'Main trunk')
+
+        # Accepted on SIP trunk with credentials; forwarded to agent synchronously and never returned.
+        self.set_agent()
+        sent = []
+
+        def record(method, url, payload, headers):
+            sent.append((method, url, json.loads(payload) if payload else None, headers, payload))
+            return {'ok': True}
+
+        self.patch_agent(record)
+        created = self.api('POST', LINES, json={
+            **NEW_TRUNK,
+            'authUsername': 'stc_user',
+            'authPassword': 'stc-secret-value',
+            'numbers': [
+                {'number': '+966500000010', 'extensionId': self.extension.id},
+                {'number': '+966500000011', 'extensionId': None},
+            ],
+        })
+        self.assertEqual(created.status_code, 200, created.text)
+        body = created.json()
+        self.assertNotIn('authPassword', body)
+        self.assertNotIn('password', body)
+        self.assertEqual(len(sent), 1)
+        method, url, payload, headers, raw_payload = sent[0]
+        self.assertEqual((method, url), ('PUT', f"{AGENT_URL}/lines/{body['id']}"))
+        self.assertEqual(payload, {
+            'database': self.env.cr.dbname,
+            'kind': 'sip_trunk',
+            'mode': 'a',
+            'auth_method': 'credentials',
+            'provider_host': 'sip.stc.test',
+            'provider_port': 5060,
+            'auth_username': 'stc_user',
+            'auth_password': 'stc-secret-value',
+            'outbound_format': None,
+            'caller_id': None,
+            'max_concurrent': 1,
+            'active': True,
+            'is_default_outbound': False,
+            'generate_credentials': False,
+            'routes': [{'did': '+966500000010', 'extension': '1001'}],
+        })
+        self.assertEqual(headers[DATABASE_HEADER], self.env.cr.dbname)
+        self.assertEqual(
+            headers[SIGNATURE_HEADER],
+            _liwan_sign_reverse(AGENT_KEY, headers[TIMESTAMP_HEADER], 'PUT', f"/lines/{body['id']}", raw_payload),
+        )
+
+        # Agent failure during password create or patch rolls back so the password is never silently dropped.
+        def fail(method, url, payload, headers):
+            reason = 'agent down'
+            raise urllib.error.URLError(reason)
+
+        self.patch_agent(fail)
+        failed_create = self.api('POST', LINES, json={
+            **NEW_TRUNK, 'name': 'Unreachable trunk', 'authPassword': 'lost-if-committed',
+        })
+        assert_refused(self, failed_create, 503, 'unavailable')
+        self.assertFalse(self.env['liwan.telephony.line'].search([('name', '=', 'Unreachable trunk')]))
+
+        failed_patch = self.api('PATCH', f"{LINES}/{body['id']}", json={
+            'name': 'Renamed before fail', 'authPassword': 'new-secret',
+        })
+        assert_refused(self, failed_patch, 503, 'unavailable')
+        self.assertEqual(self.env['liwan.telephony.line'].browse(body['id']).name, 'STC trunk')
+
+    def test_inactive_extension_is_accepted_on_save_and_omitted_from_agent_routes(self):
+        self.spare_extension.active = False
+        patched = self.api('PATCH', f'{LINES}/{self.line.id}', json={
+            'numbers': [
+                {'number': LINE_NUMBERS[0], 'extensionId': self.extension.id},
+                {'number': LINE_NUMBERS[1], 'extensionId': self.spare_extension.id},
+            ],
+        })
+        self.assertEqual(patched.status_code, 200, patched.text)
+        payload = self.line._liwan_agent_payload()
+        self.assertEqual(payload['routes'], [{'did': LINE_NUMBERS[0], 'extension': '1001'}])
+
+    def test_mode_b_create_provisions_credentials_once_and_falls_back_when_agent_offline(self):
+        self.set_agent()
+        sent = []
+
+        def provision(method, url, payload, headers):
+            sent.append((method, url, json.loads(payload)))
+            return {
+                'ok': True,
+                'device_username': 'gw_abc123',
+                'device_password': 'one-time-password-999',
+                'sip_host': 'pbx.liwan.test',
+                'sip_port': 5060,
+            }
+
+        self.patch_agent(provision)
+        created = self.api('POST', LINES, json=NEW_LINE)
+        self.assertEqual(created.status_code, 200, created.text)
+        body = created.json()
+        self.assertEqual(set(body), LINE_WRITE_SHAPE)
+        self.assertEqual(body['authUsername'], 'gw_abc123')
+        self.assertEqual(body['provisioning'], {
+            'deviceUsername': 'gw_abc123',
+            'devicePassword': 'one-time-password-999',
+            'sipHost': 'pbx.liwan.test',
+            'sipPort': 5060,
+        })
+        self.assertEqual(len(sent), 1)
+        self.assertIs(sent[0][2]['generate_credentials'], True)
+        # Re-reading the line returns authUsername but never the one-time password.
+        detail = self.api('GET', f"{LINES}/{body['id']}").json()
+        self.assertEqual(detail['authUsername'], 'gw_abc123')
+        self.assertNotIn('provisioning', detail)
+
+        # When agent is offline during mode b create, the line still saves with provisioning=None and logs a warning.
+        def fail(method, url, payload, headers):
+            reason = 'agent down'
+            raise urllib.error.URLError(reason)
+
+        self.patch_agent(fail)
+        with self.assertLogs(LINE_CONTROLLER_LOGGER, level='WARNING') as logs:
+            offline = self.api('POST', LINES, json={'name': 'Offline gateway', 'kind': 'analog_gateway'})
+        self.assertEqual(offline.status_code, 200, offline.text)
+        self.assertIsNone(offline.json()['provisioning'])
+        self.assertIn(self.env.cr.dbname, logs.output[0])
+
+        # Incomplete provisioning answer (e.g. missing sip_host) never emits sipHost='' or stores authUsername.
+        self.patch_agent(lambda method, url, payload, headers: {
+            'device_username': 'gw_incomplete', 'device_password': 'secret', 'sip_host': '', 'sip_port': 5060,
+        })
+        incomplete = self.api('POST', LINES, json={'name': 'Incomplete gateway', 'kind': 'mobile_gateway'})
+        self.assertEqual(incomplete.status_code, 200, incomplete.text)
+        self.assertIsNone(incomplete.json()['provisioning'])
+        self.assertIsNone(incomplete.json()['authUsername'])
+
+    def test_postcommit_push_and_delete_hooks(self):
+        self.set_agent()
+        sent = []
+
+        def record(method, url, payload, headers):
+            sent.append((method, url, json.loads(payload) if payload else None))
+            return {'ok': True}
+
+        self.patch_agent(record)
+        # Mode a save without password queues postcommit push; inside HttpCase no immediate call leaves.
+        saved = self.api('PATCH', f'{LINES}/{self.line.id}', json={'name': 'Main trunk updated'})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(sent, [])
+
+        self.line._liwan_queue_agent_push()
+        self.assertEqual(sent, [])
+        self.env.cr.postcommit.run()
+        self.assertEqual(len(sent), 1)
+        self.assertEqual((sent[0][0], sent[0][1]), ('PUT', f'{AGENT_URL}/lines/{self.line.id}'))
+        self.assertIsNone(sent[0][2]['auth_password'])
+        self.assertIs(sent[0][2]['generate_credentials'], False)
+
+        # Rolled-back write never reaches the agent.
+        sent.clear()
+        cursor = self.registry.cursor()
+        try:
+            env = api.Environment(cursor, SUPERUSER_ID, {'allowed_company_ids': [self.company.id]})
+            row = env['liwan.telephony.line'].browse(self.line.id)
+            row.write({'name': 'Rolled back'})
+            row._liwan_queue_agent_push()
+            cursor.rollback()
+        finally:
+            cursor.close()
+        self.env.cr.postcommit.run()
+        self.assertEqual(sent, [])
+
+        # Delete hook sends DELETE /lines/{id} after commit.
+        self.line._liwan_queue_agent_delete(self.line.id)
+        self.assertEqual(sent, [])
+        self.env.cr.postcommit.run()
+        self.assertEqual(sent, [('DELETE', f'{AGENT_URL}/lines/{self.line.id}', None)])
+
+        # Failed postcommit hook logs warning instead of raising.
+        def fail(method, url, payload, headers):
+            reason = 'agent down'
+            raise urllib.error.URLError(reason)
+
+        self.patch_agent(fail)
+        self.line._liwan_queue_agent_push()
+        with self.assertLogs(LINE_MODEL_LOGGER, level='WARNING') as logs:
+            self.env.cr.postcommit.run()
+        self.assertIn(self.env.cr.dbname, logs.output[0])
+
+    def test_delete_line_removes_record_and_numbers(self):
+        created = self.api('POST', LINES, json={
+            **NEW_LINE, 'numbers': [{'number': '+966500000055'}],
+        }).json()
+        line_id = created['id']
+        deleted = self.api('DELETE', f'{LINES}/{line_id}')
+        self.assertEqual((deleted.status_code, deleted.json()), (200, {'deleted': True, 'id': line_id}))
+        self.assertFalse(self.env['liwan.telephony.line'].browse(line_id).exists())
+        self.assertFalse(self.env['liwan.telephony.line.number'].search([('number', '=', '+966500000055')]))
+        assert_refused(self, self.api('DELETE', f'{LINES}/{line_id}'), 404, 'not_found')
+
+    def test_line_test_updates_state_and_manages_default_outbound(self):
+        # Unconfigured agent -> 503.
+        assert_refused(self, self.api('POST', f'{LINES}/{self.line.id}/test'), 503, 'unavailable')
+
+        self.set_agent()
+        calls = []
+        response_plan = {'state': 'connected', 'detail': 'Registered with provider'}
+
+        def handle(method, url, payload, headers):
+            calls.append((method, url, json.loads(payload) if payload else None))
+            if url.endswith('/test'):
+                return dict(response_plan)
+            return {'ok': True}
+
+        self.patch_agent(handle)
+
+        # First connected line automatically becomes the default outbound and re-syncs PUT.
+        tested = self.api('POST', f'{LINES}/{self.line.id}/test')
+        self.assertEqual(tested.status_code, 200, tested.text)
+        body = tested.json()
+        self.assertEqual(set(body), LINE_SHAPE)
+        self.assertEqual((body['state'], body['stateDetail'], body['isDefaultOutbound']), ('connected', 'Registered with provider', True))
+        self.assertIsNotNone(body['lastTestedAt'])
+        self.assertTrue(body['lastTestedAt'].endswith('Z'))
+        self.assertEqual([c[:2] for c in calls], [
+            ('PUT', f'{AGENT_URL}/lines/{self.line.id}'),
+            ('POST', f'{AGENT_URL}/lines/{self.line.id}/test'),
+            ('PUT', f'{AGENT_URL}/lines/{self.line.id}'),
+        ])
+        self.assertIs(calls[0][2]['is_default_outbound'], False)
+        self.assertEqual(calls[1][2], {'database': self.env.cr.dbname})
+        self.assertIs(calls[2][2]['is_default_outbound'], True)
+
+        # Second line passing test does NOT steal default outbound (no second PUT).
+        second = self.env['liwan.telephony.line'].create({'name': 'Backup trunk', 'kind': 'sip_trunk'})
+        calls.clear()
+        second_test = self.api('POST', f'{LINES}/{second.id}/test')
+        self.assertEqual(second_test.status_code, 200, second_test.text)
+        self.assertEqual((second_test.json()['state'], second_test.json()['isDefaultOutbound']), ('connected', False))
+        self.assertEqual([c[:2] for c in calls], [
+            ('PUT', f'{AGENT_URL}/lines/{second.id}'),
+            ('POST', f'{AGENT_URL}/lines/{second.id}/test'),
+        ])
+
+        # Default outbound can be explicitly switched between connected lines via PATCH.
+        switched = self.api('PATCH', f'{LINES}/{second.id}', json={'isDefaultOutbound': True})
+        self.assertEqual((switched.status_code, switched.json()['isDefaultOutbound']), (200, True))
+        self.assertFalse(self.line.is_default_outbound)
+        self.assertTrue(second.is_default_outbound)
+
+        # Failing test on the default outbound line clears isDefaultOutbound, truncates long detail, and re-syncs.
+        calls.clear()
+        response_plan.update({'state': 'failed', 'detail': 'E' * 300})
+        failed = self.api('POST', f'{LINES}/{second.id}/test')
+        self.assertEqual(failed.status_code, 200, failed.text)
+        self.assertEqual((failed.json()['state'], failed.json()['isDefaultOutbound']), ('failed', False))
+        self.assertEqual(len(failed.json()['stateDetail']), 255)
+        self.assertEqual([c[:2] for c in calls], [
+            ('PUT', f'{AGENT_URL}/lines/{second.id}'),
+            ('POST', f'{AGENT_URL}/lines/{second.id}/test'),
+            ('PUT', f'{AGENT_URL}/lines/{second.id}'),
+        ])
+        self.assertIs(calls[2][2]['is_default_outbound'], False)
+
+        # Unregistered state also works.
+        response_plan.update({'state': 'unregistered', 'detail': None})
+        unreg = self.api('POST', f'{LINES}/{second.id}/test')
+        self.assertEqual((unreg.status_code, unreg.json()['state'], unreg.json()['stateDetail']), (200, 'unregistered', None))
+
+        # Invalid agent answers return 502.
+        for bad in ({'state': 'bogus'}, {'state': 'connected', 'detail': 42}):
+            response_plan.clear()
+            response_plan.update(bad)
+            assert_refused(self, self.api('POST', f'{LINES}/{second.id}/test'), 502, 'bad_gateway')
+
+    def test_connection_field_changes_reset_state_and_default_outbound(self):
+        self.line.write({'state': 'connected', 'state_detail': 'OK', 'is_default_outbound': True})
+
+        # Saving identical connection fields does NOT reset connected state.
+        same = self.api('PATCH', f'{LINES}/{self.line.id}', json={
+            'name': 'Still connected',
+            'providerHost': 'sip.provider.test',
+            'providerPort': 5060,
+        })
+        self.assertEqual(
+            (same.status_code, same.json()['state'], same.json()['isDefaultOutbound']),
+            (200, 'connected', True),
+        )
+
+        # Changing a connection field while also asking isDefaultOutbound=True is refused.
+        assert_refused(
+            self,
+            self.api('PATCH', f'{LINES}/{self.line.id}', json={'providerPort': 5062, 'isDefaultOutbound': True}),
+            422, 'invalid', 'isDefaultOutbound',
+        )
+        self.assertEqual((self.line.state, self.line.is_default_outbound), ('connected', True))
+
+        # Changing a connection field resets state to untested and clears default outbound.
+        changed = self.api('PATCH', f'{LINES}/{self.line.id}', json={'providerPort': 5062})
+        self.assertEqual(
+            (changed.status_code, changed.json()['state'], changed.json()['stateDetail'], changed.json()['isDefaultOutbound']),
+            (200, 'untested', None, False),
+        )
+
+    def test_patch_refuses_mode_flip_but_allows_gateway_kind_switch(self):
+        assert_refused(
+            self, self.api('PATCH', f'{LINES}/{self.line.id}', json={'kind': 'mobile_gateway'}),
+            422, 'invalid', 'kind',
+        )
+        assert_refused(
+            self, self.api('PATCH', f'{LINES}/{self.line.id}', json={'kind': 'analog_gateway'}),
+            422, 'invalid', 'kind',
+        )
+        gateway = self.env['liwan.telephony.line'].create({'name': 'Site gateway', 'kind': 'mobile_gateway'})
+        assert_refused(
+            self, self.api('PATCH', f'{LINES}/{gateway.id}', json={'kind': 'sip_trunk'}),
+            422, 'invalid', 'kind',
+        )
+        switched = self.api('PATCH', f'{LINES}/{gateway.id}', json={'kind': 'analog_gateway'})
+        self.assertEqual((switched.status_code, switched.json()['kind'], switched.json()['mode']), (200, 'analog_gateway', 'b'))
+
+    def test_rotate_credentials_for_gateway_lines(self):
+        # Mode a (SIP trunk) is refused 422 with field='mode'.
+        assert_refused(self, self.api('POST', f'{LINES}/{self.line.id}/rotate-credentials'), 422, 'invalid', 'mode')
+
+        gateway = self.env['liwan.telephony.line'].create({
+            'name': 'FXO gateway',
+            'kind': 'analog_gateway',
+            'auth_username': 'old_user',
+            'state': 'connected',
+            'state_detail': 'Registered',
+            'is_default_outbound': True,
+        })
+        # Unconfigured agent -> 503 and state rolled back.
+        assert_refused(self, self.api('POST', f'{LINES}/{gateway.id}/rotate-credentials'), 503, 'unavailable')
+        self.assertEqual((gateway.auth_username, gateway.state, gateway.is_default_outbound), ('old_user', 'connected', True))
+
+        self.set_agent()
+        # Bad or incomplete agent provisioning answers return 502 and roll back state.
+        for bad_answer in (
+            {'ok': True},
+            {'device_username': 'gw_1', 'device_password': 'secret', 'sip_port': 5060},
+            {'device_username': 'gw_1', 'device_password': 'secret', 'sip_host': '   ', 'sip_port': 5060},
+            {'device_username': 'gw_1', 'device_password': 'secret', 'sip_host': 'pbx.liwan.test', 'sip_port': 0},
+            {'device_username': 'gw_1', 'device_password': 'secret', 'sip_host': 'pbx.liwan.test', 'sip_port': True},
+            {'device_username': 'u' * 81, 'device_password': 'secret', 'sip_host': 'pbx.liwan.test', 'sip_port': 5060},
+            {'device_username': 'gw_1', 'device_password': 'p' * 129, 'sip_host': 'pbx.liwan.test', 'sip_port': 5060},
+        ):
+            self.patch_agent(lambda method, url, payload, headers, ans=bad_answer: ans)
+            assert_refused(self, self.api('POST', f'{LINES}/{gateway.id}/rotate-credentials'), 502, 'bad_gateway')
+            self.assertEqual((gateway.auth_username, gateway.state, gateway.is_default_outbound), ('old_user', 'connected', True))
+
+        # Valid rotation updates username, resets state/default, and returns one-time provisioning.
+        sent = []
+
+        def rotate(method, url, payload, headers):
+            sent.append((method, url, json.loads(payload)))
+            return {
+                'device_username': 'gw_rotated',
+                'device_password': 'fresh-secret-password',
+                'sip_host': 'pbx.liwan.test',
+                'sip_port': 5061,
+            }
+
+        self.patch_agent(rotate)
+        rotated = self.api('POST', f'{LINES}/{gateway.id}/rotate-credentials')
+        self.assertEqual(rotated.status_code, 200, rotated.text)
+        body = rotated.json()
+        self.assertEqual(set(body), LINE_WRITE_SHAPE)
+        self.assertEqual(
+            (body['authUsername'], body['state'], body['stateDetail'], body['isDefaultOutbound']),
+            ('gw_rotated', 'untested', None, False),
+        )
+        self.assertEqual(body['provisioning'], {
+            'deviceUsername': 'gw_rotated',
+            'devicePassword': 'fresh-secret-password',
+            'sipHost': 'pbx.liwan.test',
+            'sipPort': 5061,
+        })
+        self.assertEqual(len(sent), 1)
+        self.assertEqual((sent[0][0], sent[0][1]), ('PUT', f'{AGENT_URL}/lines/{gateway.id}'))
+        self.assertIs(sent[0][2]['generate_credentials'], True)
+        self.assertIs(sent[0][2]['is_default_outbound'], False)
+
+    def test_host_info_reports_agent_status_and_handles_offline_agent(self):
+        # Unconfigured agent returns agentConfigured=False without calling agent.
+        unconfigured = self.api('GET', HOST_INFO)
+        self.assertEqual((unconfigured.status_code, unconfigured.json()), (200, {
+            'agentConfigured': False, 'staticAddress': None, 'sipHost': None, 'sipPort': None,
+        }))
+
+        # Configured and reachable agent returns validated host info.
+        self.set_agent()
+        self.patch_agent(lambda method, url, payload, headers: {
+            'static_address': '203.0.113.10', 'sip_host': 'sip.liwan.test', 'sip_port': 5060,
+        })
+        reachable = self.api('GET', HOST_INFO)
+        self.assertEqual((reachable.status_code, reachable.json()), (200, {
+            'agentConfigured': True, 'staticAddress': '203.0.113.10', 'sipHost': 'sip.liwan.test', 'sipPort': 5060,
+        }))
+
+        # Configured but unreachable agent degrades cleanly with a warning.
+        def fail(method, url, payload, headers):
+            reason = 'agent down'
+            raise urllib.error.URLError(reason)
+
+        self.patch_agent(fail)
+        with self.assertLogs(LINE_CONTROLLER_LOGGER, level='WARNING') as logs:
+            degraded = self.api('GET', HOST_INFO)
+        self.assertEqual((degraded.status_code, degraded.json()), (200, {
+            'agentConfigured': True, 'staticAddress': None, 'sipHost': None, 'sipPort': None,
+        }))
+        self.assertIn(self.env.cr.dbname, logs.output[0])
+
     def test_another_companys_line_answers_not_found(self):
         branch = self.env['res.company'].create({'name': 'Lines branch', 'parent_id': self.company.id})
-        line = self.env['liwan.telephony.line'].create({'name': 'Branch line', 'company_id': branch.id})
-        result = self.api('PATCH', f'{LINES}/{line.id}', json={'name': 'Taken'})
-        self.assertEqual((result.status_code, result.content), (404, self.api('PATCH', f'{LINES}/999999999', json={}).content))
+        line = self.env['liwan.telephony.line'].create({'name': 'Branch line', 'kind': 'mobile_gateway', 'company_id': branch.id})
+        for method, path, body in (
+            ('GET', f'{LINES}/{line.id}', None),
+            ('PATCH', f'{LINES}/{line.id}', {'name': 'Taken'}),
+            ('DELETE', f'{LINES}/{line.id}', None),
+            ('POST', f'{LINES}/{line.id}/test', {}),
+            ('POST', f'{LINES}/{line.id}/rotate-credentials', {}),
+        ):
+            missing_path = path.replace(f'/{line.id}', '/999999999')
+            result = self.api(method, path, json=body)
+            reference = self.api(method, missing_path, json=body)
+            self.assertEqual((result.status_code, result.content), (404, reference.content), f'{method} {path}')
 
-    def test_only_managers_write_lines(self):
+    def test_only_managers_write_and_operate_lines(self):
         self.sign_in(self.phone_user, PHONE_USER_PASSWORD)
         self.assertEqual(self.api('GET', LINES).status_code, 200)
+        self.assertEqual(self.api('GET', f'{LINES}/{self.line.id}').status_code, 200)
+        assert_refused(self, self.api('GET', HOST_INFO), 403, 'forbidden')
         assert_refused(self, self.api('POST', LINES, json=NEW_LINE), 403, 'forbidden')
         assert_refused(self, self.api('PATCH', f'{LINES}/{self.line.id}', json={'name': 'Taken'}), 403, 'forbidden')
+        assert_refused(self, self.api('DELETE', f'{LINES}/{self.line.id}'), 403, 'forbidden')
+        assert_refused(self, self.api('POST', f'{LINES}/{self.line.id}/test'), 403, 'forbidden')
+        assert_refused(self, self.api('POST', f'{LINES}/{self.line.id}/rotate-credentials'), 403, 'forbidden')
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -256,3 +824,33 @@ class TestTelephonyExtensions(LiwanTelephonyCase):
         refused = self.create(number='1008')
         assert_refused(self, refused, 503, 'unavailable')
         self.assertFalse(self.env['liwan.telephony.extension'].search([('number', '=', '1008')]))
+
+    def test_toggling_extension_active_re_syncs_routed_lines(self):
+        self.set_agent()
+        self.patch_agent(lambda method, url, payload, headers: {'ok': True})
+        unrouted = self.env['liwan.telephony.line'].create({'name': 'Unrouted trunk', 'kind': 'sip_trunk'})
+        queued_lines = []
+        self.patch(
+            type(self.env['liwan.telephony.line']),
+            '_liwan_queue_agent_push',
+            lambda line: queued_lines.append(line.id),
+        )
+
+        # Changing userId without toggling active does not re-sync lines.
+        user_change = self.api('PATCH', f'{EXTENSIONS}/{self.extension.id}', json={'userId': self.phone_user.id})
+        self.assertEqual(user_change.status_code, 200, user_change.text)
+        self.assertEqual(queued_lines, [])
+
+        # Disabling the extension queues a push for the line routing to it, omitting it from routes.
+        disabled = self.api('PATCH', f'{EXTENSIONS}/{self.extension.id}', json={'active': False})
+        self.assertEqual(disabled.status_code, 200, disabled.text)
+        self.assertEqual(queued_lines, [self.line.id])
+        self.assertNotIn(unrouted.id, queued_lines)
+        self.assertEqual(self.line._liwan_agent_payload()['routes'], [])
+
+        # Re-enabling queues a push again and restores the route.
+        queued_lines.clear()
+        enabled = self.api('PATCH', f'{EXTENSIONS}/{self.extension.id}', json={'active': True})
+        self.assertEqual(enabled.status_code, 200, enabled.text)
+        self.assertEqual(queued_lines, [self.line.id])
+        self.assertEqual(self.line._liwan_agent_payload()['routes'], [{'did': LINE_NUMBERS[0], 'extension': '1001'}])

@@ -23,7 +23,7 @@ const me = (capabilities: string[]) => ({ id: 7, name: 'U', login: 'u', email: '
 
 function setup(opts: { method?: string; url?: string; body?: string; headers?: Record<string, string>; cookies?: Record<string, string>; caps?: string[]; cfg?: Record<string, unknown> } = {}) {
   const headers: Record<string, string> = { cookie: 'session_id=s', origin: 'https://acme.example', 'content-type': 'application/json', 'x-liwan-csrf': CSRF, ...opts.headers }
-  const cookies: Record<string, string> = { liwan_csrf: CSRF, ...opts.cookies }
+  const cookies: Record<string, string> = { '__Host-liwan_csrf': CSRF, ...opts.cookies }
   vi.stubGlobal('useRuntimeConfig', () => ({ ...config, ...opts.cfg }))
   vi.stubGlobal('getMethod', () => opts.method ?? 'GET')
   vi.stubGlobal('getHeader', (_e: unknown, n: string) => headers[n])
@@ -408,6 +408,22 @@ describe('payment return relay', () => {
     await relayPaymentReturn({} as never)
     expect((raw.mock.calls[0]![1].headers as Record<string, string>)['x-liwan-tenant']).toBe('registry-tenant')
   })
+  it('budgets each client address apart on one tenant, so one visitor cannot spend another\'s returns', async () => {
+    const attempt = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+    const send = async (address: string, n: number) => {
+      const raw = setup({ method: 'GET', url: `https://acme.example/api/commercial/payment-callback?attempt=${attempt(n)}`, cookies: {}, headers: { cookie: '', 'x-liwan-client-ip': address } })
+      raw.mockResolvedValue({ status: 200, _data: { order_id: ORDER, payment_state: 'paid' } })
+      vi.stubGlobal('setResponseStatus', vi.fn()); vi.stubGlobal('setResponseHeader', vi.fn())
+      await relayPaymentReturn({} as never)
+      // The address keys this server's own budget only: the control plane call does not carry it.
+      for (const [, init] of raw.mock.calls) expect(init.headers).not.toHaveProperty('x-liwan-client-ip')
+      return raw.mock.calls.length
+    }
+    resetRateLimitForTests()
+    for (let n = 0; n < PAYMENT_RETURN_LIMITS.perClient; n++) expect(await send('203.0.113.9', n)).toBe(1)
+    expect(await send('203.0.113.9', 900)).toBe(0)
+    expect(await send('198.51.100.7', 901)).toBe(1)
+  })
   it('limits a client that sends a fresh attempt id every time, without touching the signed-in buckets', async () => {
     const { raw } = returnSetup({ attempt: '00000000-0000-4000-8000-000000000000' })
     for (let i = 0; i < 10; i++) rateLimitMutation('signed-in-user') // an unrelated signed-in session
@@ -445,10 +461,10 @@ describe('payment return relay', () => {
 
 describe('issueCsrfCookie', () => {
   it('sets the double-submit cookie on a browser-side GET when none exists and answers the same token', () => {
-    setup({ cookies: { liwan_csrf: '' } })
+    setup({ cookies: { '__Host-liwan_csrf': '' } })
     const { token } = issueCsrfCookie({} as never)
     expect(token).toMatch(/^[0-9a-f]{48}$/)
-    expect(setCookie).toHaveBeenCalledWith(expect.anything(), 'liwan_csrf', token, expect.objectContaining({ httpOnly: false, sameSite: 'strict' }))
+    expect(setCookie).toHaveBeenCalledWith(expect.anything(), '__Host-liwan_csrf', token, { httpOnly: false, sameSite: 'strict', secure: true, path: '/' })
     expect(setResponseHeader).toHaveBeenCalledWith(expect.anything(), 'Cache-Control', 'no-store')
   })
   it('keeps an existing cookie, answering its token, and answers 404 when subscriptions are off', () => {

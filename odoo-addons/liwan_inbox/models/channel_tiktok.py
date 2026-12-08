@@ -239,7 +239,7 @@ class LiwanInboxChannel(models.Model):
         """Switch one kind of automatic message on or off; enabling recreates every stored item.
 
         TikTok disables every existing item of the kind when the kind is enabled, so the stored items are
-        created again (a new provider id) instead of being updated.
+        created again (a new provider id) instead of being updated: they are queued and the cron pushes them.
         """
         self.ensure_one()
         credentials = self._liwan_credentials()
@@ -253,9 +253,9 @@ class LiwanInboxChannel(models.Model):
         self.write({ENABLED_FIELDS[kind]: enabled})
         if not enabled:
             return
-        for shortcut in self.tiktok_shortcut_ids.filtered(lambda shortcut: shortcut.kind == kind):
-            shortcut.write({'provider_id': False, 'audit': 'draft', 'sync_error': False})
-            shortcut._liwan_push()
+        shortcuts = self.tiktok_shortcut_ids.filtered(lambda shortcut: shortcut.kind == kind)
+        shortcuts.write({'provider_id': False})
+        shortcuts._liwan_queue_push()
 
     def _liwan_tiktok_refresh_audit(self):
         """Read TikTok's audit answer and enabled status back for the welcome, the questions and the prompts."""

@@ -39,8 +39,8 @@ MAX_HEAD_LINE = 1024
 MAX_CONFIG = 65536
 HEAD_TIMEOUT = 30
 # KILL_GRACE covers the longest cleanup of an effect that gets SIGTERM: odoo_effect's `cancel` (docker kill 15 s +
-# child wait 10 s) and the restart of the shared odoo service (RESTART_TIMEOUT 30 s) = 55 s, so 60 s here; the unit's
-# TimeoutStopSec (90 s) must stay above it.
+# child wait 10 s) and the restart of the shared odoo service a restore may have stopped (RESTART_TIMEOUT 30 s) = 55 s,
+# so 60 s here; the unit's TimeoutStopSec (90 s) must stay above it. A backup stops no service and needs no restart.
 KILL_GRACE = 60
 REFUSED_EXIT = 2
 CONFIG_ENV = 'LIWAN_SHARED_RUNTIME_CONFIG'
@@ -49,9 +49,11 @@ DROP_EFFECT = 'tenant_drop_effect'
 STORAGE_EFFECT = 'tenant_storage_effect'
 TELEPHONY_EFFECT = 'tenant_telephony_effect'
 # The effects need exactly these; the gate's other variables (the runtime config path, the deletion flag, secrets) stay behind.
-# LIWAN_BACKUP_PASSPHRASE_FILE is the operator's backup key path (a 0600 file the effect account owns): odoo_backup
-# encrypts and decrypts every artifact file with it, and it is a path, never the secret itself.
-CHILD_ENV = ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'DOCKER_HOST', 'DOCKER_CONFIG', 'LIWAN_BACKUP_PASSPHRASE_FILE')
+# LIWAN_BACKUP_KEYRING_DIR is the operator's backup keyring (a 0700 directory the effect account owns, one 0600 key
+# file per key id) and LIWAN_BACKUP_KEY_ID names the key captures use: odoo_backup encrypts and decrypts every
+# artifact file with them, and they are a path and an id, never the secret itself.
+CHILD_ENV = ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'DOCKER_HOST', 'DOCKER_CONFIG',
+             'LIWAN_BACKUP_KEYRING_DIR', 'LIWAN_BACKUP_KEY_ID')
 DEFAULT_PATH = '/usr/bin:/bin'
 EFFECT_STATE_DIRS = ('reservations', 'credentials', 'classifications', 'restore-effects', 'reconfigure',
                      'runtime-gate-history', 'tenant-storage', 'backups', 'tenant-telephony')

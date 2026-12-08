@@ -4,6 +4,7 @@ import re
 from odoo import api, fields, models
 from odoo.exceptions import UserError, ValidationError
 
+from .access_service import MANAGE_CHANNELS
 from .constants import CHANNEL_FEATURES, CHANNEL_USES
 from .integration_registry import USE_PROVIDERS
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
@@ -13,9 +14,24 @@ from odoo.addons.liwan_integrations_sa.providers import errors as integration_er
 
 PROVIDER_ID = re.compile(r'^\d{5,32}$')
 INVALID = 'invalid'
+FORBIDDEN = 'forbidden'
+# The destination itself: the number the webhook resolves a delivery by (unique in the database), the provider
+# account it is connected through (a TikTok channel is its account, and a delivery that names an account reaches
+# every channel of it) and the company whose inbox the row routes the conversations into. Everything else on a
+# channel (its name, its state, its own automation and health) is the row's own business and follows the capability
+# of the route that writes it.
+DESTINATION_FIELDS = frozenset({'phone_number_id', 'connection_id', 'owner_company_id'})
 
 
 class LiwanInboxChannel(models.Model):
+    """The tenant's webhook routing record: the provider number, and the account, whose deliveries it owns.
+
+    Writing the destination (`DESTINATION_FIELDS`) is authorized by `_liwan_require_destination_writer`: from the
+    company that owns the row, by a caller holding the channel settings capability in that company's tenant root,
+    so a branch grant never takes the tenant's number or account over and no session writes another company's
+    destination. Every row names a destination, so a deletion takes the same check; the rest of the row keeps the
+    ordinary checks of its routes.
+    """
     _name = 'liwan.inbox.channel'
     _description = 'Customer Messages channel'
     _order = 'name, id'
@@ -94,9 +110,44 @@ class LiwanInboxChannel(models.Model):
             if channel.department_id.company_id != channel.owner_company_id:
                 raise ValidationError(self.env._('The department of a channel belongs to its own company.'))
 
+    @api.model
+    def _liwan_require_destination_writer(self, companies):
+        """Refuse a destination write this session may not make; COMPANIES are the rows' owning companies.
+
+        The number routes the tenant's inbound traffic, so it is written from the owning company's own session only,
+        by a caller holding the channel settings capability in that company's tenant root. A grant held in a branch
+        alone therefore never authorizes a destination, and no session writes another company's destination.
+        """
+        if self.env.su:
+            return
+        service = self.env['liwan.access.service']
+        for company in companies:
+            if company != self.env.company:
+                raise LiwanAccessRule(
+                    FORBIDDEN, self.env._('The inbound destination of another company cannot be written here.'),
+                    status=403,
+                )
+            root = service._liwan_policy_company(company)
+            # The tenant root is pinned only when the caller belongs to it: env.company refuses a company the
+            # caller is not a member of, and a caller outside the root holds no capability there anyway.
+            if root.id not in self.env.user._get_company_ids() or not service.with_company(root)._liwan_has_capability(
+                self.env.user, MANAGE_CHANNELS, company=root,
+            ):
+                raise LiwanAccessRule(
+                    FORBIDDEN,
+                    self.env._('Writing the inbound destination needs the channel settings capability in the tenant root.'),
+                    status=403,
+                )
+
     @api.model_create_multi
     def create(self, vals_list):
-        """Gate each new channel by its own kind's sub-feature, then by the tenant's channel limit."""
+        """Gate a new destination by who may own one, then each channel by its kind's sub-feature and the limit."""
+        destinations = [values for values in vals_list if DESTINATION_FIELDS & set(values)]
+        if destinations:
+            self._liwan_require_destination_writer(
+                self.env['res.company'].browse(values.get('owner_company_id') or self.env.company.id)
+                for values in destinations
+            )
         entitlement = self.env['liwan.entitlement.service']
         for feature in sorted({
             CHANNEL_FEATURES[kind] for kind in (vals.get('kind') or 'whatsapp' for vals in vals_list)
@@ -106,7 +157,18 @@ class LiwanInboxChannel(models.Model):
         entitlement._liwan_claim_channels(len(vals_list))
         return super().create(vals_list)
 
+    def write(self, vals):
+        """Refuse a write that moves the destination or re-points it at another number or account."""
+        if DESTINATION_FIELDS & set(vals):
+            owners = self.owner_company_id
+            if vals.get('owner_company_id'):
+                owners |= self.env['res.company'].browse(vals['owner_company_id'])
+            self._liwan_require_destination_writer(owners)
+        return super().write(vals)
+
     def unlink(self):
+        # Every row names a destination: its number, and the provider account it is served through.
+        self._liwan_require_destination_writer(self.owner_company_id)
         if self.conversation_ids:
             raise LiwanAccessRule(
                 INVALID, self.env._('A channel with conversations cannot be deleted; disable it instead.'),

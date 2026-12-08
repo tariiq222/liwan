@@ -25,6 +25,7 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 Scope = Literal["user", "company"]
 Status = Literal["active", "proposed", "approved"]
 OUTBOX_KINDS = ("user_deactivated", "user_reactivated")
+OUTBOX_BATCH = 500  # events one drain transaction deletes and applies: a long backlog never holds one long transaction
 
 
 MAX_PROPOSALS = 20  # pending company notes: an agent cannot flood the manager's review list
@@ -324,11 +325,24 @@ class PostgresMemoryStore:
         return PromptMemory(user=[row[0] for row in user], company=[row[0] for row in approved])
 
     async def drain_outbox(self) -> int:
+        """Apply and delete every outbox event, oldest first, ``OUTBOX_BATCH`` per transaction."""
+        drained = 0
+        while True:
+            batch = await self._drain_outbox_batch()
+            drained += batch
+            if batch < OUTBOX_BATCH:
+                return drained
+
+    async def _drain_outbox_batch(self) -> int:
         async with self.pool.connection() as conn, conn.transaction():
             # One drain at a time per tenant: events are applied strictly in the order Odoo wrote them, so a reactivation
             # never lands before the deactivation it answers (a run start and the sweep may drain concurrently).
             await conn.execute("SELECT pg_advisory_xact_lock(hashtext('ai_outbox'))")
-            events = await (await conn.execute("DELETE FROM ai_outbox RETURNING id, kind, user_ref, created_at")).fetchall()
+            events = await (await conn.execute(
+                "DELETE FROM ai_outbox WHERE id IN (SELECT id FROM ai_outbox ORDER BY id LIMIT %s)"
+                " RETURNING id, kind, user_ref, created_at",
+                (OUTBOX_BATCH,),
+            )).fetchall()
             for _id, kind, user_ref, at in sorted(events):
                 # The employee's own lock, as ``remember`` takes it: a save already under way either lands before the
                 # deletion (and is deleted) or sees the leaver mark (and is refused); it can never slip in between.

@@ -1,10 +1,13 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The bucket half of one backup: every object, indexed, copied out and written back.
+"""The bucket half of one backup: every referenced object, indexed, copied out and written back.
 
-A tenant's files live in an OCI bucket, not in a directory on the host, so the half a
-capture copies is a listing plus the bytes behind it. :class:`BucketSource` is that
-boundary and nothing more: the three operations a capture and a restore need, injected, so
-the rule about what a complete copy is can be proven without a network or a credential.
+A capture copies a store Odoo is still writing to, so the half it copies is never a
+listing: it is exactly the objects the database dump references, each one checked against
+the size and the SHA-1 the dump itself holds for it. An object nothing references is not
+part of the backup, and a file written after the dump's snapshot is never read.
+:class:`BucketSource` is that boundary and nothing more: the operations a capture and a
+restore need, injected, so the rule about what a complete copy is can be proven without a
+network or a credential.
 
 The index is the digest of the copy: one ``<sha256>  <key>`` line per object, sorted by
 key, which is the ``snapshot`` tree-digest convention applied to object keys. In the sorted
@@ -12,18 +15,22 @@ archive it travels after ``database.dump``, ``manifest.json`` and the ``objects`
 entry, and before every object under ``objects/``, so a streaming reader knows every object
 it must find before it reads one byte of them.
 
-A shortfall is a refusal, never a warning: a key the listing names but the bucket no longer
-holds, a size that differs from the listing, a key named twice, or a key that could leave
-the root raises :class:`deploy.backup.errors.BackupError`. :func:`populate` reads every
-object back after writing it, because a write that returned is not proof the object arrived.
+A shortfall is a refusal, never a warning: a referenced object the source no longer holds,
+or one whose size or SHA-1 differs from the dump, raises :class:`ReferencedObjectsError`,
+which carries counts and never a key; a key that could leave the root raises
+:class:`deploy.backup.errors.BackupError`. :func:`populate` reads every object back after
+writing it, because a write that returned is not proof the object arrived.
 
 No credential lives in this module or in anything it returns: a source holds the key and
 the bucket name, while only object keys, counts and digests come out of it.
 """
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 import shutil
+import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +39,7 @@ from typing import TYPE_CHECKING, Protocol
 from deploy import s3_client
 from deploy.backup.artifact import (
     CONTENTS_MEMBER,
+    HASH_BLOCK_BYTES,
     OBJECTS_DIRECTORY,
     sha256_bytes,
     sha256_file,
@@ -47,20 +55,61 @@ INDEX_LINE_SEPARATOR = '  '
 # file at a key, and a link at either place would write outside the root.
 NO_FOLLOW = getattr(os, 'O_NOFOLLOW', 0)
 DIRECTORY_FLAGS = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | NO_FOLLOW
+# How an attachment row names its object. In a filestore `store_fname` is the key itself;
+# in a bucket it is `<storage code>://<key>`. One source holds one shape, never both.
+BUCKET_REFERENCE_SEPARATOR = '://'
+SHA1_RE = re.compile(r'^[0-9a-f]{40}$')
 
 
 @dataclass(frozen=True)
 class ObjectMeta:
-    """One object of a bucket listing: its key and the size the source reported."""
+    """One object of a tree: its key and its size."""
 
     key: str
     size: int
 
 
-class BucketSource(Protocol):
-    """The object operations a capture and a restore need, and nothing else."""
+@dataclass(frozen=True)
+class ObjectReference:
+    """What the dump says one referenced object is: the attachment's SHA-1 and its size."""
 
-    def list(self, prefix: str) -> list[ObjectMeta]: ...
+    sha1: str
+    size: int
+
+    def __post_init__(self) -> None:
+        require(isinstance(self.sha1, str) and bool(SHA1_RE.fullmatch(self.sha1)),
+                'an object reference needs the lowercase SHA-1 the attachment row holds')
+        require(is_non_negative_int(self.size), 'an object reference needs a non-negative size')
+
+
+class ReferencedObjectsError(BackupError):
+    """The source did not hold every object the dump references, byte for byte.
+
+    The message carries counts only: an attachment key is tenant data and never reaches a
+    log line or an alert.
+    """
+
+    def __init__(self, missing: int, altered: int) -> None:
+        super().__init__(
+            f'{missing} referenced object(s) missing and {altered} altered: '
+            'the source does not hold what the dump references',
+        )
+        self.missing = missing
+        self.altered = altered
+
+
+class BucketSource(Protocol):
+    """The object operations a capture and a restore need, and nothing else.
+
+    A capture uses :meth:`reference_key` and :meth:`get_files`; a restore uses
+    :meth:`put_file` and :meth:`get_file`.
+    """
+
+    def reference_key(self, store_fname: str) -> str:
+        """The object key an attachment's ``store_fname`` names here, or a refusal."""
+
+    def get_files(self, keys: Sequence[str], root: Path) -> None:
+        """Copy each named object that exists to ``root/<key>``; an absent one is left absent."""
 
     def get_file(self, key: str, target: Path) -> None: ...
 
@@ -72,7 +121,7 @@ class BucketManifest:
     """What one copied bucket half is: its index, the index digest, the objects and their bytes.
 
     ``index`` is the exact ``objects.index`` content, built from the bytes on disk after the
-    copy, so the digest describes what was copied rather than what the listing promised. It
+    copy, so the digest describes what was copied rather than what the dump promised. It
     carries every object key, because a restore needs them; it carries no bucket name,
     credential or access key, and :meth:`payload` never grows one.
     """
@@ -93,17 +142,28 @@ class BucketManifest:
 class DirectoryBucket:
     """A directory as a bucket: the same object keys, on the host.
 
-    A tenant whose files still live in ``<data_dir>/filestore/<db>`` already has the
-    bucket's key layout on disk, so the operator's one-off copy reads the same three
-    operations without a network. A symlink or a special file is refused for the same
-    reason the archive refuses one: a restore cannot reproduce it.
+    A tenant whose files live in ``<data_dir>/filestore/<db>`` already has the bucket's
+    key layout on disk, so a capture reads the same operations without a network. A read
+    never follows a link, at the object or at any parent: a link is an object this source
+    does not hold, for the same reason the archive refuses one.
     """
 
     def __init__(self, root: str | Path) -> None:
         self._root = Path(root)
 
-    def list(self, prefix: str) -> list[ObjectMeta]:
-        return [meta for meta in list_tree(self._root) if meta.key.startswith(prefix)]
+    def reference_key(self, store_fname: str) -> str:
+        return filestore_reference_key(store_fname)
+
+    def get_files(self, keys: Sequence[str], root: Path) -> None:
+        for key in keys:
+            parts = object_key_parts(key)
+            descriptor = _open_object(self._root, parts)
+            if descriptor is None:
+                continue
+            target = root.joinpath(*parts)
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with os.fdopen(descriptor, 'rb') as incoming, target.open('xb') as outgoing:
+                shutil.copyfileobj(incoming, outgoing)
 
     def get_file(self, key: str, target: Path) -> None:
         shutil.copyfile(self._path(key), target)
@@ -142,10 +202,19 @@ class S3BucketSource:
     ) -> S3BucketSource:
         return cls(s3_client.S3Store(credentials, transport=transport))
 
-    def list(self, prefix: str) -> list[ObjectMeta]:
-        return require_objects([
-            ObjectMeta(key=key, size=size) for key, size in self._store.list_objects(prefix)
-        ])
+    def reference_key(self, store_fname: str) -> str:
+        return bucket_reference_key(store_fname)
+
+    def get_files(self, keys: Sequence[str], root: Path) -> None:
+        for key in keys:
+            target = root.joinpath(*object_key_parts(key))
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            try:
+                self.get_file(key, target)
+            except s3_client.StorageError:
+                # Left absent on purpose: the capture counts it as a missing reference,
+                # retries with a new dump and refuses when it is still not there.
+                target.unlink(missing_ok=True)
 
     def get_file(self, key: str, target: Path) -> None:
         object_key_parts(key)
@@ -192,6 +261,49 @@ def object_key_parts(key: str) -> tuple[str, ...]:
 
 def _has_control_character(key: str) -> bool:
     return any(character < ' ' or character == '\x7f' for character in key)
+
+
+def filestore_reference_key(store_fname: str) -> str:
+    """The key of an attachment stored in a filestore: its ``store_fname`` as it is."""
+    require(isinstance(store_fname, str) and BUCKET_REFERENCE_SEPARATOR not in store_fname,
+            'an attachment of this filestore names a bucket object: one source holds one shape')
+    return require_object_key(store_fname)
+
+
+def bucket_reference_key(store_fname: str) -> str:
+    """The key of an attachment stored in a bucket: the part after ``<storage code>://``."""
+    require(isinstance(store_fname, str), 'an attachment reference must be text')
+    code, separator, key = store_fname.partition(BUCKET_REFERENCE_SEPARATOR)
+    require(bool(code) and bool(separator),
+            'an attachment of this bucket names a filestore path: one source holds one shape')
+    return require_object_key(key)
+
+
+def _open_object(root: Path, parts: Sequence[str]) -> int | None:
+    """Open one object for reading without following a link, or ``None`` when it is not there.
+
+    Not there covers an absent name, a link at the object or at a parent, and anything
+    that is not a regular file: none of them is an object this source holds.
+    """
+    try:
+        descriptor = os.open(root, DIRECTORY_FLAGS)
+    except OSError:
+        raise BackupError('the object root is not a directory this run may read') from None
+    try:
+        for part in parts[:-1]:
+            child = os.open(part, DIRECTORY_FLAGS, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        # Non-blocking, so a FIFO planted at the key is seen as not-a-file instead of waiting for a writer.
+        opened = os.open(parts[-1], os.O_RDONLY | os.O_NONBLOCK | NO_FOLLOW, dir_fd=descriptor)
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+    if not stat.S_ISREG(os.fstat(opened).st_mode):
+        os.close(opened)
+        return None
+    return opened
 
 
 def _open_parent(root: Path, parts: Sequence[str]) -> int:
@@ -243,17 +355,17 @@ def _write_new_object(name: str, parent: int, source: Path, key: str) -> None:
 
 
 def require_objects(objects: Sequence[ObjectMeta]) -> list[ObjectMeta]:
-    """The listing as a key-sorted list, or a refusal for a duplicate, colliding or malformed entry."""
+    """The objects as a key-sorted list, or a refusal for a duplicate, colliding or malformed entry."""
     seen: set[str] = set()
     ordered: list[ObjectMeta] = []
     for meta in objects:
-        require(isinstance(meta, ObjectMeta), 'a bucket listing yields ObjectMeta only')
+        require(isinstance(meta, ObjectMeta), 'an object list holds ObjectMeta only')
         require_object_key(meta.key)
         require(
             is_non_negative_int(meta.size),
             f'object size must be a non-negative integer: {meta.key}',
         )
-        require(meta.key not in seen, f'bucket listing names the same object twice: {meta.key}')
+        require(meta.key not in seen, f'the object list names the same object twice: {meta.key}')
         seen.add(meta.key)
         ordered.append(meta)
     ordered.sort(key=lambda meta: meta.key)
@@ -263,7 +375,7 @@ def require_objects(objects: Sequence[ObjectMeta]) -> list[ObjectMeta]:
             ancestor = '/'.join(parts[:depth])
             require(
                 ancestor not in seen,
-                f'bucket listing has both an object and a path under it: {ancestor} and {meta.key}',
+                f'the object list has both an object and a path under it: {ancestor} and {meta.key}',
             )
     return ordered
 
@@ -325,16 +437,22 @@ def tree_manifest(root: Path) -> BucketManifest:
     )
 
 
-def copy_out(source: BucketSource | None, destination: Path) -> BucketManifest:
-    """Read every object of the bucket into ``destination`` and write its index.
+def copy_out(
+    source: BucketSource | None,
+    references: Mapping[str, ObjectReference],
+    destination: Path,
+) -> BucketManifest:
+    """Read exactly the referenced objects into ``destination`` and write their index.
 
-    ``source=None`` is the control plane's database-only source: it has no bucket, so its
-    contents half is the empty index, written the same way so every artifact has one shape.
+    ``references`` is what the dump holds: every object key an attachment names, with that
+    attachment's SHA-1 and size. ``source=None`` is the control plane's database-only
+    source: it has no bucket and references nothing, so its contents half is the empty
+    index, written the same way so every artifact has one shape.
 
-    ``destination`` must be an existing directory this run owns. Every object the listing
-    names is read, its size checked against the listing, and the index built from the bytes
-    that landed: an object that shrank, moved or disappeared between listing and read is a
-    refusal, and no index is written for a copy that is short.
+    ``destination`` must be an existing directory this run owns. An object the source does
+    not hold, or holds with another size or SHA-1, raises :class:`ReferencedObjectsError`
+    and no index is written. An object the source returned that nothing references is a
+    refusal too: the copy is the referenced set, exactly.
     """
     require(destination.is_absolute(), 'the object directory must be an absolute path')
     require(destination.is_dir(), 'the object directory must be an existing directory')
@@ -343,28 +461,38 @@ def copy_out(source: BucketSource | None, destination: Path) -> BucketManifest:
         and not (destination / OBJECTS_DIRECTORY).exists(),
         'the object directory already holds a copy; refusing to overwrite',
     )
-    listing = [] if source is None else require_objects(_list(source, ''))
+    require(source is not None or not references, 'a database-only source references no object')
+    expected = require_objects([ObjectMeta(key=key, size=reference.size) for key, reference in references.items()])
     objects_root = destination / OBJECTS_DIRECTORY
     objects_root.mkdir(mode=0o700)
-    for meta in listing:
+    if expected:
+        _get_files(source, [meta.key for meta in expected], objects_root)
+    missing = altered = 0
+    for meta in expected:
         target = objects_root.joinpath(*meta.key.split('/'))
-        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _get(source, meta.key, target)
-        require(
-            target.is_file() and not target.is_symlink(),
-            f'the bucket returned no regular file for {meta.key}',
-        )
-        require(
-            target.stat().st_size == meta.size,
-            f'bucket object size differs from the listing: {meta.key}',
-        )
+        if target.is_symlink() or not target.is_file():
+            missing += 1
+        elif target.stat().st_size != meta.size or sha1_file(target) != references[meta.key].sha1:
+            altered += 1
+    if missing or altered:
+        raise ReferencedObjectsError(missing, altered)
     copied = tree_manifest(objects_root)
     require(
-        (copied.object_count, copied.object_bytes) == totals(listing),
-        'the copied objects are not the ones the bucket listed',
+        (copied.object_count, copied.object_bytes) == totals(expected),
+        'the copied objects are not the ones the dump references',
     )
     (destination / CONTENTS_MEMBER).write_bytes(copied.index)
     return copied
+
+
+def sha1_file(path: Path) -> str:
+    """The SHA-1 Odoo stores as an attachment's ``checksum``, streamed."""
+    # Odoo's own attachment checksum, compared with the dump's value: an identity, not a security digest.
+    digest = hashlib.sha1()
+    with path.open('rb') as handle:
+        while block := handle.read(HASH_BLOCK_BYTES):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def compare(index: bytes, root: Path) -> list[str]:
@@ -462,11 +590,11 @@ def populate(source_root: Path, target: BucketSource, expected_sha256: str) -> N
             readback.unlink()
 
 
-def _list(source: BucketSource, prefix: str) -> list[ObjectMeta]:
+def _get_files(source: BucketSource, keys: Sequence[str], root: Path) -> None:
     try:
-        return source.list(prefix)
-    except s3_client.StorageError as error:
-        raise BackupError(f'the bucket listing failed: {error}') from None
+        source.get_files(keys, root)
+    except (s3_client.StorageError, OSError) as error:
+        raise BackupError(f'the referenced objects could not be read: {type(error).__name__}') from None
 
 
 def _get(source: BucketSource, key: str, target: Path) -> None:

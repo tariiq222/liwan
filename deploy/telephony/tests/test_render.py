@@ -79,6 +79,9 @@ SERVICE_ENVIRONMENT = (
     'PBX_SESSION_OVERLAP_SECONDS',
     'PBX_PJSIP_TRANSPORT',
     'PBX_PJSIP_CONTEXT',
+    'PBX_SIP_HOST',
+    'PBX_SIP_PORT',
+    'PBX_STATIC_ADDRESS',
 )
 SECRETS = (
     'ari-secret-value',
@@ -117,6 +120,7 @@ FIXED = {
     'LIWAN_TELEPHONY_EXTENSION_102_PASSWORD': 'secret-102-value',
     'LIWAN_TELEPHONY_EXTENSION_103_PASSWORD': 'secret-103-value',
     'LIWAN_TELEPHONY_TURN_PUBLISHED': 'true',
+    'LIWAN_TELEPHONY_ADDRESS_DEDICATED': 'true',
     'LIWAN_TELEPHONY_TURN_PORT': '3478',
     'LIWAN_TELEPHONY_TURN_MIN_PORT': '40201',
     'LIWAN_TELEPHONY_TURN_MAX_PORT': '40250',
@@ -526,6 +530,9 @@ class ComposeShape(unittest.TestCase):
             service['depends_on'],
         )
         self.assertEqual('${LIWAN_TELEPHONY_HOST_NAME:?}', environment['PBX_PUBLIC_HOST'])
+        self.assertEqual('${LIWAN_TELEPHONY_SIP_DNS_NAME:?}', environment['PBX_SIP_HOST'])
+        self.assertEqual('${LIWAN_TELEPHONY_SIP_PORT:?}', environment['PBX_SIP_PORT'])
+        self.assertEqual('${LIWAN_TELEPHONY_STATIC_ADDRESS:?}', environment['PBX_STATIC_ADDRESS'])
         self.assertEqual('${LIWAN_TELEPHONY_DATABASE:?}', environment['PBX_DATABASE'])
         self.assertEqual('wss://${LIWAN_TELEPHONY_HOST_NAME:?}/ws', environment['PBX_PUBLIC_WS_URL'])
         self.assertEqual('${LIWAN_TELEPHONY_STUN_URL:-}', environment['PBX_STUN_URL'])
@@ -635,9 +642,10 @@ class ComposeShape(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             compose = self.compose(directory)
         networks = compose['services']['coturn']['networks']
-        self.assertIn('telephony_uplink', networks)
         # A container only on an internal network has no path back to the internet, so its published relay cannot work.
-        self.assertFalse(all(compose['networks'][name].get('internal') for name in networks))
+        # The uplink alone is enough: coturn relays to Asterisk's published RTP block and has no use for the private network.
+        self.assertEqual(['telephony_uplink'], networks)
+        self.assertFalse(compose['networks']['telephony_uplink'].get('internal'))
 
     def test_the_runtime_services_share_the_company_networks(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -647,8 +655,10 @@ class ComposeShape(unittest.TestCase):
         self.assertTrue(compose['networks']['telephony_internal']['internal'])
         self.assertNotIn('ports', compose['services']['pbx-agent'])
         self.assertNotIn('ports', compose['services']['pbx-db'])
-        for name in ('asterisk', 'coturn', 'pbx-agent', 'pbx-db'):
+        for name in ('asterisk', 'pbx-agent', 'pbx-db'):
             self.assertIn('telephony_internal', compose['services'][name]['networks'])
+        # coturn reaches Asterisk through the published RTP block, so it never joins the network that holds ARI and pbx-db.
+        self.assertNotIn('telephony_internal', compose['services']['coturn']['networks'])
         self.assertNotIn('telephony_uplink', compose['services']['pbx-db']['networks'])
         self.assertNotIn('networks', compose['services']['volumes-init'])
 
@@ -772,7 +782,7 @@ class AsteriskShape(unittest.TestCase):
             'GotoIf($["${DEVICE_STATE(PJSIP/${EXTEN})}"!="INVALID"]?internal,${EXTEN},1:outbound,${EXTEN},1)',
             extensions,
         )
-        self.assertIn('Dial(PJSIP/${DIAL_NUMBER}@trunk,60,${limit}${RECORDING_ANNOUNCE_OPTION})', extensions)
+        self.assertIn('Dial(PJSIP/${DIAL_NUMBER}@${ep},60,${limit}${RECORDING_ANNOUNCE_OPTION})', extensions)
 
     def test_the_recording_policy_is_one_row_read_and_the_announcement_reaches_the_party_that_answers(self):
         """The policy is the company's one row in pbx-db, read once per call. REALTIME_HASH() is one
@@ -852,11 +862,56 @@ class AsteriskShape(unittest.TestCase):
         dial_outbound = extensions.split('\n[dial-outbound]\n', 1)[1].split('\n[outbound-limits]\n', 1)[0]
         self.assertIn('Set(__TRANSFER_CONTEXT=from-extension)', dial_outbound)
         self.assertLess(dial_outbound.index('__TRANSFER_CONTEXT=from-extension'),
-                        dial_outbound.index('Dial(PJSIP/${DIAL_NUMBER}@trunk,60,${limit}${RECORDING_ANNOUNCE_OPTION})'))
+                        dial_outbound.index('Dial(PJSIP/${DIAL_NUMBER}@${ep},60,${limit}${RECORDING_ANNOUNCE_OPTION})'))
         inbound = extensions.split('\n[inbound-call]\n', 1)[1].split('\n[record-call]\n', 1)[0]
         self.assertIn('Set(__TRANSFER_CONTEXT=from-extension)', inbound)
         self.assertLess(inbound.index('__TRANSFER_CONTEXT=from-extension'),
-                        inbound.index('Dial(PJSIP/101,30,${RECORDING_ANNOUNCE_OPTION})'))
+                        inbound.index('Dial(PJSIP/${target},30,${RECORDING_ANNOUNCE_OPTION})'))
+
+    def test_inbound_routes_lookup_is_fail_closed_with_phase1_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            extensions = (self.rendered(directory) / 'asterisk/extensions.conf').read_text()
+        inbound = extensions.split('\n[inbound-call]\n', 1)[1].split('\n[record-call]\n', 1)[0]
+        # Raw ARG1 is sanitized before any $[...] expression quote or REALTIME_HASH lookup.
+        self.assertNotIn('"${ARG1}"', inbound)
+        self.assertNotIn('REALTIME_HASH(liwan_inbound_routes,did,${ARG1})', inbound)
+        self.assertNotIn('REALTIME_HASH(liwan_inbound_routes,did,+${ARG1})', inbound)
+        self.assertIn('Set(LOCAL(clean_did)=${FILTER(+0-9,${ARG1})})', inbound)
+        self.assertIn(
+            'GotoIf($[${LEN(${clean_did})}=${LEN(${ARG1})} & ${LEN(${clean_did})}>=1 & ${LEN(${clean_did})}<=16]?did_check:fallback)',
+            inbound,
+        )
+        self.assertIn('Set(LOCAL(did_digits)=${IF($["${clean_did:0:1}"="+"]?${clean_did:1}:${clean_did})})', inbound)
+        self.assertIn('GotoIf($["${FILTER(0-9,${did_digits})}"="${did_digits}" & ${LEN(${did_digits})}>=1]?lookup:fallback)', inbound)
+        self.assertIn('ClearHash(INBOUND_ROUTE)', inbound)
+        self.assertIn('Set(HASH(INBOUND_ROUTE)=${REALTIME_HASH(liwan_inbound_routes,did,${clean_did})})', inbound)
+        self.assertIn('Set(HASH(INBOUND_ROUTE)=${REALTIME_HASH(liwan_inbound_routes,did,+${clean_did})})', inbound)
+        self.assertIn('GotoIf($["${FILTER(0-9,${target})}"="${target}"]?checklen:unavail)', inbound)
+        self.assertIn('GotoIf($[${LEN(${target})}>=2 & ${LEN(${target})}<=10]?checkdev:unavail)', inbound)
+        self.assertIn('GotoIf($["${DEVICE_STATE(PJSIP/${target})}"!="INVALID"]?ring:unavail)', inbound)
+        self.assertIn('same => n(fallback),Set(LOCAL(target)=101)', inbound)
+        self.assertIn('Dial(PJSIP/${target},30,${RECORDING_ANNOUNCE_OPTION})', inbound)
+        self.assertLess(inbound.index('Set(LOCAL(clean_did)='), inbound.index('ClearHash(INBOUND_ROUTE)'))
+        self.assertLess(inbound.index('ClearHash(INBOUND_ROUTE)'), inbound.index('REALTIME_HASH(liwan_inbound_routes'))
+
+    def test_outbound_config_lookup_validates_endpoint_and_falls_back_to_trunk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            extensions = (self.rendered(directory) / 'asterisk/extensions.conf').read_text()
+        dial = extensions.split('\n[dial-outbound]\n', 1)[1].split('\n[outbound-limits]\n', 1)[0]
+        self.assertIn('Set(LOCAL(ep)=trunk)', dial)
+        self.assertIn('Set(LOCAL(prefix)=${TRUNK_DIAL_PREFIX})', dial)
+        self.assertIn('Set(LOCAL(cid)=${TRUNK_CALLER_ID})', dial)
+        self.assertIn('Set(LOCAL(line_cap)=${OUTBOUND_MAX_CALLS})', dial)
+        self.assertIn('ClearHash(OUTBOUND_CFG)', dial)
+        self.assertIn('Set(HASH(OUTBOUND_CFG)=${REALTIME_HASH(liwan_outbound_config,id,1)})', dial)
+        self.assertIn('FILTER(0-9A-Za-z_-,${cfg_ep})', dial)
+        self.assertIn('${LEN(${cfg_ep})}<=64', dial)
+        self.assertIn('Set(LOCAL(prefix)=${HASH(OUTBOUND_CFG,dial_prefix)})', dial)
+        self.assertIn('Set(LOCAL(cfg_cap)=${HASH(OUTBOUND_CFG,max_concurrent)})', dial)
+        self.assertIn('ExecIf($[${cfg_cap}>=1 & ${cfg_cap}<${OUTBOUND_MAX_CALLS}]?Set(LOCAL(line_cap)=${cfg_cap}))', dial)
+        self.assertIn('Set(CALLERID(num)=${cid})', dial)
+        self.assertIn('Dial(PJSIP/${DIAL_NUMBER}@${ep},60,${limit}${RECORDING_ANNOUNCE_OPTION})', dial)
+        self.assertLess(dial.index('ClearHash(OUTBOUND_CFG)'), dial.index('REALTIME_HASH(liwan_outbound_config'))
 
     def test_the_dialling_context_checks_the_digits_and_the_e164_length_again_before_any_dial(self):
         """[outbound] patterns ending in `.` match any character, so [dial-outbound] repeats the fail-closed digit guard
@@ -866,7 +921,7 @@ class AsteriskShape(unittest.TestCase):
         block = extensions.split('\n[dial-outbound]\n', 1)[1].split('\n[outbound-limits]\n', 1)[0]
         guard = block.index('GotoIf($["${FILTER(0-9,${digits})}"="${digits}"]?allow:reject)')
         length = block.index('${LEN(${digits})}<=15 | ("${EXTEN:0:2}"="00" & ${LEN(${digits})}<=17)]?checked:long)')
-        dial = block.index('Dial(PJSIP/${DIAL_NUMBER}@trunk')
+        dial = block.index('Dial(PJSIP/${DIAL_NUMBER}@${ep}')
         self.assertLess(guard, length)
         self.assertLess(length, dial)
         self.assertIn('same => n(reject),Return()', block)
@@ -1016,8 +1071,16 @@ class PjsipRealtime(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             sorcery = (self.rendered(directory) / 'asterisk/sorcery.conf').read_text()
         self.assertIn('[res_pjsip]', sorcery)
+        self.assertIn('[res_pjsip_endpoint_identifier_ip]', sorcery)
+        self.assertIn('[res_pjsip_outbound_registration]', sorcery)
         lines = [line.strip() for line in sorcery.splitlines() if line.strip() and not line.strip().startswith(';')]
-        for kind, table in (('endpoint', 'ps_endpoints'), ('auth', 'ps_auths'), ('aor', 'ps_aors')):
+        for kind, table in (
+            ('endpoint', 'ps_endpoints'),
+            ('auth', 'ps_auths'),
+            ('aor', 'ps_aors'),
+            ('identify', 'ps_endpoint_id_ips'),
+            ('registration', 'ps_registrations'),
+        ):
             with self.subTest(kind=kind):
                 rt = lines.index(f'{kind}=realtime,{table}')
                 static = lines.index(f'{kind}=config,pjsip.conf,criteria=type={kind}')
@@ -1029,7 +1092,16 @@ class PjsipRealtime(unittest.TestCase):
             extconfig = (out / 'asterisk/extconfig.conf').read_text()
             res_pgsql = (out / 'asterisk/res_pgsql.conf').read_text()
         self.assertIn('[settings]', extconfig)
-        for table in ('ps_endpoints', 'ps_auths', 'ps_aors', 'liwan_recording_config'):
+        for table in (
+            'ps_endpoints',
+            'ps_auths',
+            'ps_aors',
+            'ps_endpoint_id_ips',
+            'ps_registrations',
+            'liwan_recording_config',
+            'liwan_inbound_routes',
+            'liwan_outbound_config',
+        ):
             self.assertIn(f'{table} => pgsql,telephony_pbx,{table}', extconfig)
         self.assertIn('[general]', res_pgsql)
         self.assertNotIn('[telephony_pbx]', res_pgsql)
@@ -1049,12 +1121,20 @@ class PjsipRealtime(unittest.TestCase):
     def test_postgres_schema_declares_realtime_tables_and_columns(self):
         with tempfile.TemporaryDirectory() as directory:
             schema = (self.rendered(directory) / 'postgres/01-schema.sql').read_text()
-        for table in ('CREATE TABLE IF NOT EXISTS ps_aors',
-                      'CREATE TABLE IF NOT EXISTS ps_auths',
-                      'CREATE TABLE IF NOT EXISTS ps_endpoints'):
+        for table in (
+            'CREATE TABLE IF NOT EXISTS ps_aors',
+            'CREATE TABLE IF NOT EXISTS ps_auths',
+            'CREATE TABLE IF NOT EXISTS ps_endpoints',
+            'CREATE TABLE IF NOT EXISTS ps_endpoint_id_ips',
+            'CREATE TABLE IF NOT EXISTS ps_registrations',
+            'CREATE TABLE IF NOT EXISTS liwan_inbound_routes',
+            'CREATE TABLE IF NOT EXISTS liwan_outbound_config',
+        ):
             self.assertIn(table, schema)
         for column in (
             'auth VARCHAR(200)',
+            'outbound_auth VARCHAR(200)',
+            'contact_user VARCHAR(80)',
             'from_domain VARCHAR(255)',
             'dtmf_mode VARCHAR(40)',
             'device_state_busy_at INTEGER',
@@ -1084,7 +1164,9 @@ class PjsipRealtime(unittest.TestCase):
             'default_expiration INTEGER',
             'maximum_expiration INTEGER',
             'minimum_expiration INTEGER',
-            'contact VARCHAR(255)',
+            'contact VARCHAR(512)',
+            'server_uri VARCHAR(512)',
+            'client_uri VARCHAR(512)',
             'qualify_frequency INTEGER',
             'auth_type VARCHAR(40)',
             'username VARCHAR(80)',
@@ -1159,24 +1241,62 @@ class CoturnShape(unittest.TestCase):
                 if turn_port != '3478':
                     self.assertNotIn(f'listening-port={turn_port}', text)
 
-    def test_the_relay_denies_the_private_ranges_and_carries_only_udp_media(self):
-        """The relay is for browser media only. A peer in a private range would be a path from the browser leg onto the
-        company's internal network or its link-local metadata, so every private range is denied and no TCP relay is
-        allowed."""
+    def test_the_relay_peer_is_the_pbx_address_alone_and_carries_only_udp_media(self):
+        """The relay is for browser media only and its one peer is the company's Asterisk at the static address. A peer
+        anywhere else (a private, CGNAT, benchmarking or reserved IPv4 range, any IPv6 address, the metadata address)
+        would be a path from the browser leg onto the company's network, so everything is denied and only that address
+        is allowed; no TCP relay is allowed."""
         with tempfile.TemporaryDirectory() as directory:
             text = self.rendered(directory)
         lines = text.splitlines()
-        for peer in ('denied-peer-ip=10.0.0.0-10.255.255.255',
-                     'denied-peer-ip=172.16.0.0-172.31.255.255',
-                     'denied-peer-ip=192.168.0.0-192.168.255.255',
-                     'denied-peer-ip=169.254.0.0-169.254.255.255',
-                     'no-tcp-relay'):
-            with self.subTest(line=peer):
-                self.assertIn(peer, lines)
+        self.assertEqual(['denied-peer-ip=0.0.0.0-255.255.255.255',
+                          'denied-peer-ip=::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'],
+                         [line for line in lines if line.startswith('denied-peer-ip=')])
+        self.assertEqual(['allowed-peer-ip=192.0.2.10'], [line for line in lines if line.startswith('allowed-peer-ip=')])
+        self.assertIn('no-tcp-relay', lines)
         # The restrictions sit with the other peer limits, all after the credentials and the relay range.
         self.assertLess(text.index('static-auth-secret='), text.index('denied-peer-ip='))
-        self.assertIn('no-loopback-peers', lines)
         self.assertIn('no-multicast-peers', lines)
+        # coturn 4.19.2 rejects `no-loopback-peers`, `no-dtls` and `no-cli`; each is off by default, so none is written
+        # and none of the opt-ins that would turn it on is either.
+        for directive in ('no-loopback-peers', 'no-dtls', 'no-cli', 'allow-loopback-peers', 'dtls', 'cli'):
+            self.assertNotIn(directive, lines)
+
+    def test_publishing_turn_needs_an_address_that_belongs_to_the_company_alone(self):
+        """`allowed-peer-ip` admits every port of the address, and the address is shared with other companies' SIP and RTP
+        ports and with coturn itself unless it is dedicated (12.3), so a relay on a shared address is refused by name."""
+        for overrides in ({'LIWAN_TELEPHONY_ADDRESS_DEDICATED': 'false'}, {'LIWAN_TELEPHONY_ADDRESS_DEDICATED': ''},
+                          {'LIWAN_TELEPHONY_ADDRESS_DEDICATED': 'yes'}):
+            with self.subTest(overrides=overrides), tempfile.TemporaryDirectory() as directory:
+                out = Path(directory) / 'package'
+                code, _, error = run('--env', write_env(directory, {**FIXED, **overrides}), '--out', out)
+                self.assertEqual(1, code)
+                self.assertIn('LIWAN_TELEPHONY_ADDRESS_DEDICATED', error)
+                self.assertFalse(out.exists())
+        lacking = {name: value for name, value in FIXED.items() if name != 'LIWAN_TELEPHONY_ADDRESS_DEDICATED'}
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(1, run('--env', write_env(directory, lacking), '--out', Path(directory) / 'package')[0])
+
+    def test_a_package_that_publishes_no_turn_needs_no_dedicated_address(self):
+        lacking = {name: value for name, value in FIXED.items() if name != 'LIWAN_TELEPHONY_ADDRESS_DEDICATED'}
+        with tempfile.TemporaryDirectory() as directory:
+            code, _, error = run('--env', write_env(directory, {**lacking, 'LIWAN_TELEPHONY_TURN_PUBLISHED': 'false'}),
+                                 '--out', Path(directory) / 'package')
+            self.assertEqual((0, ''), (code, error))
+
+    def test_the_allowed_peer_follows_the_static_address(self):
+        with tempfile.TemporaryDirectory() as directory:
+            text = self.rendered(directory, LIWAN_TELEPHONY_STATIC_ADDRESS='198.51.100.7')
+        self.assertIn('allowed-peer-ip=198.51.100.7', text.splitlines())
+        self.assertNotIn('192.0.2.10', text)
+
+    def test_turn_over_tls_stays_off_while_no_certificate_reaches_coturn(self):
+        """compose.yml mounts no certificate into coturn, so `turns:` cannot be served; TLS stays explicitly off until a
+        TURN host certificate is wired, rather than leaving a listener that starts without one."""
+        with tempfile.TemporaryDirectory() as directory:
+            lines = self.rendered(directory).splitlines()
+        self.assertIn('no-tls', lines)
+        self.assertEqual([], [line for line in lines if line.startswith(('cert=', 'pkey=', 'tls-listening-port='))])
 
 
 class LocalOverride(unittest.TestCase):
@@ -1351,7 +1471,7 @@ class OutboundPolicy(unittest.TestCase):
         self.assertLess(dial.index('GotoIf($["${ARG1}"="emergency"]?dial)'), dial.index('Gosub(outbound-limits,s,1)'))
         self.assertLess(dial.index('Gosub(outbound-limits,s,1)'), dial.index('Dial(PJSIP/'))
         self.assertIn('GotoIf($["${GOSUB_RETVAL}"="ok"]?limited)', dial)
-        self.assertIn('same => n(limited),Set(LOCAL(limit)=b(outbound-leg^s^1(${OUTBOUND_CALLER})))', dial)
+        self.assertIn('same => n(limited),Set(LOCAL(limit)=b(outbound-leg^s^1(${OUTBOUND_CALLER}^${line_cap})))', dial)
         limits = extensions.split('\n[outbound-limits]\n', 1)[1].split('\n\n', 1)[0]
         # The rate key is read and written under the lock; a lock that cannot be taken refuses the call.
         lock = limits.index('GotoIf($["${LOCK(liwan-outbound)}"="1"]?locked:fast)')
@@ -1371,10 +1491,12 @@ class OutboundPolicy(unittest.TestCase):
         extensions = self.extensions()
         leg = extensions.split('\n[outbound-leg]\n', 1)[1].split('\n\n', 1)[0]
         order = [leg.index(text) for text in (
-            'exten => s,1,GotoIf($["${LOCK(liwan-outbound)}"="1"]?locked:refuse)',
+            'exten => s,1,GotoIf($["${ARG2}"!="" & "${FILTER(0-9,${ARG2})}"="${ARG2}" & ${LEN(${ARG2})}<=9]?capok:refuse)',
+            'same => n(capok),GotoIf($[${ARG2}>=1 & ${ARG2}<=${OUTBOUND_MAX_CALLS}]?lock:refuse)',
+            'same => n(lock),GotoIf($["${LOCK(liwan-outbound)}"="1"]?locked:refuse)',
             'same => n(locked),Set(GROUP(liwan-outbound-line)=line)',
             'Set(GROUP(liwan-outbound-extension)=${ARG1})',
-            'GotoIf($[${GROUP_COUNT(line@liwan-outbound-line)}<=${OUTBOUND_MAX_CALLS}]?extension:full)',
+            'GotoIf($[${GROUP_COUNT(line@liwan-outbound-line)}<=${ARG2}]?extension:full)',
             'GotoIf($[${GROUP_COUNT(${ARG1}@liwan-outbound-extension)}<=${OUTBOUND_MAX_CALLS_PER_EXTENSION}]?admit:full)',
             'same => n(admit),Set(LOCAL(unlocked)=${UNLOCK(liwan-outbound)})',
             'Set(TIMEOUT(absolute)=${OUTBOUND_MAX_SECONDS})',

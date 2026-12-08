@@ -7,7 +7,7 @@ import { url } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 
-suite('schema_086 index hygiene and invoice number width', () => {
+suite('schema_088 index hygiene and invoice number width', () => {
   const dbName = `liwan_control_scratch_idxhyg${randomUUID().slice(0, 8).replace(/-/g, '')}`
   const withDb = (name: string) => { const u = new URL(url!); u.pathname = `/${name}`; return u.toString() }
   let pool: Pool
