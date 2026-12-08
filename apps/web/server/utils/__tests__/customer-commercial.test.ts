@@ -408,20 +408,6 @@ describe('payment return relay', () => {
     await relayPaymentReturn({} as never)
     expect((raw.mock.calls[0]![1].headers as Record<string, string>)['x-liwan-tenant']).toBe('registry-tenant')
   })
-  it('forwards the edge-supplied client address to the control plane, and nothing when the edge supplied none or a non-address', async () => {
-    const forwarded = async (address?: string) => {
-      const raw = setup({ method: 'GET', url: `https://acme.example/api/commercial/payment-callback?attempt=${ATTEMPT}`, cookies: {}, headers: { cookie: '', ...(address === undefined ? {} : { 'x-liwan-client-ip': address }) } })
-      raw.mockResolvedValue({ status: 200, _data: { order_id: ORDER, payment_state: 'paid' } })
-      vi.stubGlobal('setResponseStatus', vi.fn()); vi.stubGlobal('setResponseHeader', vi.fn())
-      resetRateLimitForTests()
-      await relayPaymentReturn({} as never)
-      return (raw.mock.calls[0]![1].headers as Record<string, string>)['x-liwan-client-ip']
-    }
-    expect(await forwarded('203.0.113.9')).toBe('203.0.113.9')
-    expect(await forwarded('2001:db8::7')).toBe('2001:db8::7')
-    expect(await forwarded()).toBeUndefined()
-    expect(await forwarded('203.0.113.9, 198.51.100.7')).toBeUndefined()
-  })
   it('budgets each client address apart on one tenant, so one visitor cannot spend another\'s returns', async () => {
     const attempt = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
     const send = async (address: string, n: number) => {
@@ -429,6 +415,8 @@ describe('payment return relay', () => {
       raw.mockResolvedValue({ status: 200, _data: { order_id: ORDER, payment_state: 'paid' } })
       vi.stubGlobal('setResponseStatus', vi.fn()); vi.stubGlobal('setResponseHeader', vi.fn())
       await relayPaymentReturn({} as never)
+      // The address keys this server's own budget only: the control plane call does not carry it.
+      for (const [, init] of raw.mock.calls) expect(init.headers).not.toHaveProperty('x-liwan-client-ip')
       return raw.mock.calls.length
     }
     resetRateLimitForTests()

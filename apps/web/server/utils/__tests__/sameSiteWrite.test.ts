@@ -67,22 +67,15 @@ describe('assertSameSiteJson', () => {
     ['no Sec-Fetch-Site and a null Origin', { origin: 'null' }],
     ['no Sec-Fetch-Site and an empty Origin', { origin: '' }],
     ['no Sec-Fetch-Site and the right host with a port', { origin: 'https://alpha.example.test:8443' }],
-    ['no Sec-Fetch-Site and the right host over plain HTTP on an HTTPS request', { origin: 'http://alpha.example.test', 'x-forwarded-proto': 'https' }],
+    ['no Sec-Fetch-Site and the right host over plain HTTP', { origin: 'http://alpha.example.test' }],
   ])('refuses a JSON POST with %s', (_label, headers) => {
     expect(thrown(() => assertSameSiteJson(event('POST', { ...json, ...headers })))).toMatchObject(refused)
-  })
-
-  it('refuses the right host over plain HTTP in shared mode, where every request crossed the HTTPS edge', () => {
-    vi.stubEnv('LIWAN_TENANCY_MODE', 'shared')
-    expect(thrown(() => assertSameSiteJson(event('POST', { ...json, origin: 'http://alpha.example.test' })))).toMatchObject(refused)
-    expect(() => assertSameSiteJson(event('POST', { ...json, origin: 'https://alpha.example.test' }))).not.toThrow()
   })
 
   it('accepts a same-origin fetch, this host as Origin when the header is missing, and a client that sends neither', () => {
     expect(() => assertSameSiteJson(event('POST', { ...json, 'sec-fetch-site': 'same-origin' }))).not.toThrow()
     expect(() => assertSameSiteJson(event('POST', { ...json, origin: 'https://alpha.example.test' }))).not.toThrow()
     expect(() => assertSameSiteJson(event('POST', { ...json, origin: 'https://ALPHA.example.test' }))).not.toThrow()
-    expect(() => assertSameSiteJson(event('POST', { ...json, origin: 'http://alpha.example.test' }))).not.toThrow()
     expect(() => assertSameSiteJson(event('POST', json))).not.toThrow()
   })
 

@@ -903,7 +903,7 @@ class TestEdgeRoutingHeaders(unittest.TestCase):
               {'X-Liwan-Proxy-Token': 'forged'}, {'X-Liwan-Tenant-Revision': '1'})
     ADDRESSED = ('/api/invitations/check', '/api/invitations/accept', '/api/invitations/find-workspace',
                  '/api/commercial/payment-callback', '/api/commercial/payment-callback?attempt=x',
-                 '/api/commercial/public/contact', '/api/commercial/v1/deletion/request',
+                 '/api/commercial/v1/deletion/request',
                  '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw')
 
     def _probe(self, cases: list[tuple[dict[str, str], str]], *, host: str = HOST,
@@ -939,11 +939,37 @@ class TestEdgeRoutingHeaders(unittest.TestCase):
 
     def test_the_client_address_reaches_the_invitation_check_and_the_payment_return(self) -> None:
         """Behavioral: the edge writes the socket peer on the addressed routes and on no other."""
-        others = ('/', '/api/v1/me', '/api/invitations/checks', '/api/commercial/payment-callbacks', '/api/commercial/v1/subscription')
+        # The probes are GETs: the contact form's address belongs to its POST alone (asserted below).
+        others = ('/', '/api/v1/me', '/api/invitations/checks', '/api/commercial/payment-callbacks', '/api/commercial/v1/subscription',
+                  '/api/commercial/public/contact')
         results = self._probe([({}, path) for path in (*self.ADDRESSED, *others)])
         self.assertEqual([status for status, _ in results], [200] * len(results))
         seen = [headers.get(SEEN_CLIENT_HEADER, '') for _, headers in results]
         self.assertEqual(seen, ['127.0.0.1'] * len(self.ADDRESSED) + [''] * len(others))
+
+    def test_the_contact_form_address_is_written_for_its_post_only(self) -> None:
+        """The form's CORS preflight must reach the guard without the address header, or the guard refuses it."""
+        adapted = _adapt_shared_caddyfile(SHARED_CADDYFILE.read_text(encoding='utf-8'))
+        matchers: list[dict] = []
+
+        def walk(obj: object) -> None:
+            if isinstance(obj, dict):
+                sets_address = any(
+                    'X-Liwan-Client-Ip' in handler.get('request', {}).get('set', {})
+                    for handler in obj.get('handle', []) if isinstance(handler, dict) and handler.get('handler') == 'headers')
+                if sets_address:
+                    matchers.extend(match for match in obj.get('match', [])
+                                    if '/api/commercial/public/contact' in match.get('path', []))
+                for value in obj.values():
+                    walk(value)
+            elif isinstance(obj, list):
+                for item in obj:
+                    walk(item)
+
+        walk(adapted['apps']['http']['servers'])
+        self.assertTrue(matchers, 'the contact route must still receive the client address')
+        for match in matchers:
+            self.assertEqual(match.get('method'), ['POST'])
 
     def test_the_websocket_upgrade_is_rate_limited_per_client(self) -> None:
         """Behavioral: the bus has its own budget, so a reconnect storm is refused without spending the UI's."""

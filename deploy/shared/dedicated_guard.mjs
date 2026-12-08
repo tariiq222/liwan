@@ -1,4 +1,4 @@
-/** Dedicated local release edge. No shared cookie envelope or vendor lookup. */
+/** Dedicated local release edge. No shared cookie envelope or vendor lookup; the browser cookie names are the shared edge's. */
 import http from 'node:http'
 import { createBodyAdmission, destroyUpstreamWhenCallerCloses, readBodyBytes } from '../../apps/web/server/utils/bufferAdmission.mjs'
 import { timingSafeEqual } from 'node:crypto'
@@ -7,6 +7,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from '
 import { join, resolve } from 'node:path'
 import { orderedReleaseLeases, readReleaseRoute, readReleasePools } from '../../apps/web/server/utils/releaseRouting.ts'
 import { isReleaseAssetRequest, readAsset, validateAssetStore } from '../../apps/web/server/utils/releaseAssets.ts'
+import { hopCookies, hostPrefixedCookie } from './guard.mjs'
 
 const privateHeader = /^(x-odoo-|x-openerp-|x-liwan-|forwarded$|x-forwarded-)/i
 const selectors = /^(db|database|session_id|sid)$/i
@@ -52,6 +53,11 @@ function cleanHeaders(headers) {
   for (const name of Object.keys(result)) if (privateHeader.test(name)) delete result[name]
   return result
 }
+/** A reply's headers for its caller: a browser gets the guarded cookies under their `__Host-` names, a trusted hop gets them as Odoo set them. */
+function browserReplyHeaders(headers, internal) {
+  const cookies = headers['set-cookie']
+  return internal || !cookies ? headers : { ...headers, 'set-cookie': cookies.map(hostPrefixedCookie) }
+}
 function inspectBody(value, binding, internal, auth, path = '') {
   if (!value || typeof value !== 'object') return
   for (const [key, item] of Object.entries(value)) {
@@ -93,8 +99,8 @@ function statusEvidence(root, binding) {
     maintenance: route.state === 'maintenance' || existsSync(join(root, `${binding.tenantId}.maintenance`)), leases }
 }
 
-export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken, trustedEdgeAddresses = ['127.0.0.1', '::1', '::ffff:127.0.0.1'], publicProto = 'https', releaseAssetsDir }) {
-  if (typeof proxyToken !== 'string' || Buffer.byteLength(proxyToken) < 32 || !['https', 'http'].includes(publicProto)) throw fail()
+export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken, trustedEdgeAddresses = ['127.0.0.1', '::1', '::ffff:127.0.0.1'], releaseAssetsDir }) {
+  if (typeof proxyToken !== 'string' || Buffer.byteLength(proxyToken) < 32) throw fail()
   if (!Array.isArray(trustedEdgeAddresses) || !trustedEdgeAddresses.length || trustedEdgeAddresses.some(ip => !isIP(ip))) throw fail()
   if (releaseAssetsDir !== undefined) validateAssetStore(releaseAssetsDir)
   const binding = readLocalBinding(bindingPath)
@@ -128,18 +134,21 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     const path = url.pathname + url.search
     if (status) return { status: true }
     const websocket = url.pathname.startsWith('/websocket')
-    if (websocket && !internal && req.headers.origin !== `${publicProto}://${binding.host}`) throw fail()
+    if (websocket && !internal && req.headers.origin !== `https://${binding.host}`) throw fail()
     const lease = await createReleaseLease(releaseRoutesDir, tenant, pin, websocket ? 'ws' : 'http', internal ? req.headers['x-liwan-release-admission'] : undefined)
     // API admission wins even over legacy paths containing /static/.
     const odoo = url.pathname.startsWith('/api/v1/') ? internal : websocket || odooPath(url.pathname)
     const headers = cleanHeaders(req.headers)
+    // A browser holds the session and device cookies under `__Host-`; the hops behind this edge keep Odoo's names.
+    headers.cookie = hopCookies(req.headers.cookie, internal).join('; ')
+    if (!headers.cookie) delete headers.cookie
     if (internal && uiLocale(req.headers[UI_LOCALE_HEADER])) headers[UI_LOCALE_HEADER] = req.headers[UI_LOCALE_HEADER]
     // Validated above; Odoo gets them only on the trusted API hop, the Nuxt hop gets them from the browser.
     if (!odoo || (internal && url.pathname.startsWith('/api/v1/'))) for (const name of EXPECTED_ID_HEADERS) if (req.headers[name] !== undefined) headers[name] = req.headers[name]
     headers.host = binding.host
     headers['x-forwarded-for'] = suppliedEdge.length ? req.headers['x-liwan-client-ip'] : req.socket.remoteAddress
     headers['x-forwarded-host'] = binding.host
-    headers['x-forwarded-proto'] = suppliedEdge.length ? req.headers['x-liwan-client-proto'] : publicProto
+    headers['x-forwarded-proto'] = suppliedEdge.length ? req.headers['x-liwan-client-proto'] : 'https'
     if (!odoo) {
       // CSRF is a browser double-submit header, not a private routing selector.
       if (req.headers['x-liwan-csrf'] !== undefined) headers['x-liwan-csrf'] = req.headers['x-liwan-csrf']
@@ -198,7 +207,7 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     const target = new URL(p.odoo ? p.lease.context.odooUrl : p.lease.context.webUrl)
     if (body !== null) p.headers['content-length'] = String(body.length)
     const upstream = http.request({ hostname: target.hostname, port: target.port, method: req.method, path: p.path, headers: p.headers }, reply => {
-      res.writeHead(reply.statusCode, reply.headers); reply.pipe(res)
+      res.writeHead(reply.statusCode, browserReplyHeaders(reply.headers, p.internal)); reply.pipe(res)
     })
     upstream.once('close', releaseBody)
     upstream.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end('dedicated_upstream_unavailable') })
@@ -215,7 +224,7 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     const upstream = http.request({ hostname: target.hostname, port: target.port, method: 'GET', path: p.path,
       headers: { ...p.headers, connection: 'Upgrade', upgrade: 'websocket' } })
     upstream.on('upgrade', (reply, remote, remoteHead) => {
-      socket.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(reply.headers).flatMap(([key, values]) => (Array.isArray(values) ? values : [values]).map(value => `${key}: ${value}\r\n`)).join('')}\r\n`)
+      socket.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(browserReplyHeaders(reply.headers, p.internal)).flatMap(([key, values]) => (Array.isArray(values) ? values : [values]).map(value => `${key}: ${value}\r\n`)).join('')}\r\n`)
       if (remoteHead.length) socket.write(remoteHead)
       if (head.length) remote.write(head)
       remote.pipe(socket); socket.pipe(remote)

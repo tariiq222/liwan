@@ -19,9 +19,11 @@ export function loadDedicatedConfig(env = process.env) {
   }
   if (typeof proxyToken !== 'string' || Buffer.byteLength(proxyToken) < 32) throw Error('dedicated_release_config_rejected')
   const trustedEdgeAddresses = env.LIWAN_DEDICATED_TRUSTED_EDGE_IPS?.split(',').map(value => value.trim())
+  // The browser's cookies are `__Host-` ones, which exist over HTTPS only: a plain-HTTP public edge cannot sign anyone in.
+  if ((env.LIWAN_DEDICATED_PUBLIC_PROTO ?? 'https') !== 'https') throw Error('dedicated_release_config_rejected')
   const releaseAssetsDir = env.LIWAN_RELEASE_ASSETS_DIR
   if (releaseAssetsDir !== undefined) validateAssetStore(releaseAssetsDir)
-  return { bindingPath, releaseRoutesDir, proxyToken, ...(trustedEdgeAddresses ? { trustedEdgeAddresses } : {}), publicProto: env.LIWAN_DEDICATED_PUBLIC_PROTO ?? 'https', ...(releaseAssetsDir !== undefined ? { releaseAssetsDir } : {}) }
+  return { bindingPath, releaseRoutesDir, proxyToken, ...(trustedEdgeAddresses ? { trustedEdgeAddresses } : {}), ...(releaseAssetsDir !== undefined ? { releaseAssetsDir } : {}) }
 }
 export function startDedicated(env = process.env) {
   const config = loadDedicatedConfig(env)

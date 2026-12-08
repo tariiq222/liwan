@@ -436,7 +436,7 @@ it.each((['shared', 'dedicated'] as const).flatMap(mode => ['', '/'].map(suffix 
     expect(first.status).toBe(200)
     expect(first.body).toEqual({ ok: false, mfa: 'code' })
     const cookie = first.headers['set-cookie']![0]!.split(';')[0]!
-    const cookieName = mode === 'shared' ? '__Host-session_id=' : 'session_id='
+    const cookieName = '__Host-session_id='
     expect(cookie.startsWith(cookieName)).toBe(true)
     expect(wire.openCookie(cookie.slice(cookieName.length))).toBe('pending-wire')
     const code = Buffer.from('{"code":"123456"}')

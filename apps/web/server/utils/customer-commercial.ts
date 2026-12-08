@@ -192,10 +192,10 @@ export function allowPaymentReturn(client: string, attempt: string, now = Date.n
   while (returnHits.size > limits.maxKeys) returnHits.delete(returnHits.keys().next().value!)
   return true
 }
-/** The edge-supplied client address; a value that is not an IP is never used as a key or forwarded. */
-function paymentReturnClient(event: H3Event): string | undefined {
+/** The edge-supplied client address, or 'unknown'; a value that is not an IP is never used as a key. */
+function paymentReturnClient(event: H3Event): string {
   const ip = getHeader(event, 'x-liwan-client-ip')
-  return ip && isIP(ip) ? ip : undefined
+  return ip && isIP(ip) ? ip : 'unknown'
 }
 
 export const encodePrincipal = (p: CustomerPrincipal) => Buffer.from(JSON.stringify(p), 'utf8').toString('base64')
@@ -618,13 +618,12 @@ async function verifyPaymentReturn(event: H3Event, config: CustomerConfig, attem
     if (!config.customerCommercialServiceKey || !config.customerCommercialIssuer) return null
     const tenantId = prospect ? PROSPECT_TENANT : boundTenantId(tenantRequest(event), config)
     if (!tenantId) return null
-    const client = paymentReturnClient(event)
-    if (!allowPaymentReturn(`${tenantId}|${client ?? 'unknown'}`, `${tenantId}|${attempt}`)) { console.warn('[payment-return] rate limited'); return null }
+    if (!allowPaymentReturn(`${tenantId}|${paymentReturnClient(event)}`, `${tenantId}|${attempt}`)) { console.warn('[payment-return] rate limited'); return null }
     const target = new URL(`/v1/customer/payment-returns/${attempt}`, customerControlBase(config))
     if (payment) target.searchParams.set('payment', payment)
     // Anonymous signature: the return carries no user, so it proves only that this web server asked.
     const signed = signServiceRequest({ method: 'POST', path: `${target.pathname}${target.search}`, body: PAYMENT_RETURN_BODY(tenantId), actor: 'anonymous', anonymous: true, issuer: config.customerCommercialIssuer, key: config.customerCommercialServiceKey })
-    const response = await $fetch.raw(target.toString(), { method: 'POST', headers: { ...signed, 'x-liwan-tenant': tenantId, ...(client ? { 'x-liwan-client-ip': client } : {}), accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(8000) })
+    const response = await $fetch.raw(target.toString(), { method: 'POST', headers: { ...signed, 'x-liwan-tenant': tenantId, accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(8000) })
     const data = response._data as { order_id?: unknown; payment_state?: unknown; attempt_status?: unknown } | null
     return typeof data?.order_id === 'string' && UUID.test(data.order_id)
       ? {

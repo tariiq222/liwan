@@ -28,13 +28,10 @@ export function assertSameSiteJson(event: H3Event): void {
   if (origin !== undefined && !originNamesThisHost(event, origin)) throw crossSiteRefusal()
 }
 
-/** Whether an Origin is this host's own: the same host, over HTTPS wherever this request is known to have arrived over it. */
+/** Whether an Origin is this host's own. The session and CSRF cookies are `__Host-` ones, so a browser holds them over HTTPS only. */
 function originNamesThisHost(event: H3Event, origin: string): boolean {
   const host = getHeader(event, 'host')
-  if (!host) return false
-  const secure = authCookiesAreSecure(event, {}) || getRequestProtocol(event, { xForwardedProto: true }) === 'https'
-  const value = origin.toLowerCase()
-  return value === `https://${host.toLowerCase()}` || (!secure && value === `http://${host.toLowerCase()}`)
+  return Boolean(host) && origin.toLowerCase() === `https://${host!.toLowerCase()}`
 }
 
 // The /api/v1 paths a write may reach without being same-origin; nothing else is exempt.

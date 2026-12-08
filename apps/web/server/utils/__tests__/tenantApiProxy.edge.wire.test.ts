@@ -86,7 +86,7 @@ async function fixture(mode: 'shared' | 'dedicated') {
   guardUrl = await listen(guard)
   const issuedCookies = new Map<string, string>()
   const cookie = (sid: string) => {
-    if (!issuedCookies.has(sid)) issuedCookies.set(sid, mode === 'shared' ? `__Host-session_id=${codec.seal(sid, tenant)}` : `session_id=${sid}`)
+    if (!issuedCookies.has(sid)) issuedCookies.set(sid, `__Host-session_id=${mode === 'shared' ? codec.seal(sid, tenant) : sid}`)
     return issuedCookies.get(sid)!
   }
   function call(path: string, sid?: string, body?: Buffer, extra: Record<string, string> = {}) {
@@ -135,7 +135,7 @@ it.each(['shared', 'dedicated'] as const)('%s public API reaches actual Nuxt adm
     }
     const hop = wire.webHops[1]!.headers
     expect(hop.host).toBe(tenant.host)
-    // The guard hands the web hop Odoo's own cookie name; only the browser holds the `__Host-` one.
+    // Either guard hands the web hop Odoo's own cookie name; only the browser holds the `__Host-` one.
     expect(hop.cookie).toBe(wire.cookie('verified').replace(/^__Host-/, ''))
     expect(hop['x-liwan-release-pool']).toBe('blue')
     expect(hop['x-liwan-release-admission']).toMatch(/^[a-f0-9-]{36}$/)
@@ -151,7 +151,7 @@ it.each(['shared', 'dedicated'] as const)('%s public API reaches actual Nuxt adm
     expect(JSON.parse(result.body.toString())).toEqual({ hex: jsonBytes.toString('hex') })
     expect(result.headers.etag).toBe('"edge-bytes"')
     const [issuedName, issued] = result.headers['set-cookie']![0]!.split(';')[0]!.split('=') as [string, string]
-    expect(issuedName).toBe(mode === 'shared' ? '__Host-session_id' : 'session_id')
+    expect(issuedName).toBe('__Host-session_id')
     expect(mode === 'shared' ? wire.codec.open(issued, tenant) : issued).toBe('verified')
     expect((await wire.call('/api/v1/branding')).status).toBe(200)
     // The second step is a public API route: a visitor with only a pre-login session reaches it.

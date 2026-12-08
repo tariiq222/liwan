@@ -14,8 +14,8 @@ import { applyDocumentHeaders } from './securityHeaders.mjs'
 // The visitor's address as the edge derived it from the socket peer (deploy/stack/Caddyfile), never as the client sent it:
 // read only on the routes below and in the prospect plan, so the control plane can budget each real visitor.
 const CLIENT_ADDRESS_HEADER = 'x-liwan-client-ip'
-// The routes whose visitor address the edge sets and the guard passes to Nuxt: checking and accepting an invitation, the payment return
-// and the workspace-deletion steps (the web server keys its budgets on the address and signs it where the control plane reads it).
+// The routes whose visitor address the edge sets and the guard passes to Nuxt: checking and accepting an invitation and the
+// workspace-deletion steps (the web server signs the address for the control plane), and the payment return (the web server keys its own budget on it).
 const paymentCallbackApi = '/api/commercial/payment-callback'
 const clientAddressPaths = new Set(['/api/invitations/check', '/api/invitations/accept', paymentCallbackApi, '/api/commercial/v1/deletion/request', '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw'])
 const clientAddressRoute = url => clientAddressPaths.has(url?.split('?')[0])
@@ -36,11 +36,20 @@ const HOST_PREFIX = '__Host-'
 const sessionCookieName = 'session_id='
 const deviceCookieName = 'liwan_device='
 const guardedCookie = value => value.startsWith(sessionCookieName) || value.startsWith(deviceCookieName)
-function hopCookies(header, internal) {
+/** The cookies one hop receives: a trusted hop's as they are, a browser's with the prefixed pairs under Odoo's names and no unprefixed one. */
+export function hopCookies(header, internal) {
   const cookies = (header ?? '').split(';').map(value => value.trim()).filter(Boolean)
   if (internal) return cookies
   return cookies.filter(value => !guardedCookie(value))
     .map(value => value.startsWith(HOST_PREFIX) && guardedCookie(value.slice(HOST_PREFIX.length)) ? value.slice(HOST_PREFIX.length) : value)
+}
+/** One Set-Cookie of a guarded name as a browser must hold it: the `__Host-` name with the attributes that prefix
+ * requires and the lifetime the cookie came with. Any other cookie passes unchanged. */
+export function hostPrefixedCookie(cookie) {
+  const [first, ...attributes] = cookie.split(';').map(part => part.trim())
+  if (!guardedCookie(first)) return cookie
+  const lifetime = attributes.filter(part => /^(?:max-age|expires)=/i.test(part))
+  return [`${HOST_PREFIX}${first}`, 'Path=/', 'HttpOnly', 'Secure', 'SameSite=Lax', ...lifetime].join('; ')
 }
 const sessionCookie = (prefix, value) => `${prefix}${sessionCookieName}${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${value ? 3600 : 0}`
 const deviceToken = /^[A-Za-z0-9_-]{20,256}$/
@@ -125,12 +134,14 @@ export function prospectPlan(req, prospectHost, token) {
   if (url.pathname.includes('..') || !prospectRoutes.some(([pattern, methods]) => pattern.test(url.pathname) && methods.includes(method))) throw Error('forbidden_route')
   for (const key of url.searchParams.keys()) if (selectors.test(key)) throw Error('forbidden_selector')
   const signup = signupApi.test(url.pathname)
-  const addressed = url.pathname === findWorkspaceApi || url.pathname === paymentCallbackApi || (url.pathname === publicContactApi && method === 'POST')
+  const contact = url.pathname === publicContactApi
+  const addressed = url.pathname === findWorkspaceApi || url.pathname === paymentCallbackApi || (contact && method === 'POST')
   const headers = { ...req.headers }
   for (const key of Object.keys(headers)) {
     if (!forbidden.test(key)) continue
     // A routing header the edge did not set for this route is a forgery: refused, never silently dropped.
-    if (!browserHeaders.has(key) && !(signup && key === SIGNUP_CLIENT_HEADER) && !(addressed && key === CLIENT_ADDRESS_HEADER)) throw Error('forbidden_header')
+    // The contact form's preflight needs no address: one that arrives with it is dropped with the rest.
+    if (!browserHeaders.has(key) && !(signup && key === SIGNUP_CLIENT_HEADER) && !((addressed || contact) && key === CLIENT_ADDRESS_HEADER)) throw Error('forbidden_header')
     delete headers[key]
   }
   if (signup) {
@@ -236,12 +247,13 @@ export function requestPlan(req, registry, token, codec) {
   if (!odoo || (internal && url.pathname.startsWith('/api/v1/'))) for (const name of EXPECTED_ID_HEADERS) if (req.headers[name] !== undefined) headers[name] = req.headers[name]
   const cookies = hopCookies(headers.cookie, internal)
   const sessions = cookies.filter(v => v.startsWith(sessionCookieName))
-  if (sessions.length > 1) throw Error('ambiguous_session')
   let rawSid = null
   let clearSession = false
   if (sessions.length) {
-    try { rawSid = codec.open(sessions[0].slice(sessionCookieName.length), tenant) }
-    catch (error) {
+    try {
+      if (sessions.length > 1) throw Error('ambiguous_session')
+      rawSid = codec.open(sessions[0].slice(sessionCookieName.length), tenant)
+    } catch (error) {
       // Recovery never authenticates the rejected identity or bypasses the tenant boundary.
       const method = req.method ?? 'GET'
       const recovery = !internal && !odoo && req.url.split('?')[0] === url.pathname && !req.url.includes('#') && (
@@ -487,20 +499,24 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
     const target = p.release ? new URL(p.release.wsUrl) : (p.restore ? restoreUpstreams : upstreams)[2]
     const upstream = http.request({ hostname: target.hostname, port: target.port, path: p.path, headers: p.headers })
     upstream.on('upgrade', (reply, remote, remoteHead) => {
+      // The browser left during the Odoo handshake: there is no peer to pair this socket with.
+      if (socket.destroyed || socket.readableEnded) { remote.destroy(); return }
       const headers = { ...reply.headers }; headers['set-cookie'] = cookiesForBrowser(headers['set-cookie'], codec, p.tenant)
       socket.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(headers).flatMap(([k,v]) => (Array.isArray(v) ? v : [v]).map(x => `${k}: ${x}\r\n`)).join('')}\r\n`)
       if (remoteHead.length) socket.write(remoteHead)
       if (head.length) remote.write(head)
       remote.pipe(socket); socket.pipe(remote)
-      const teardown = () => { remote.destroy(); socket.destroy() }
       // Bounded revocation latency without cutting a healthy socket: it ends only when its admission no longer holds.
       const timer = setInterval(() => { if (!socketStillAllowed(req, p)) teardown() }, socketRecheckMs)
-      // A websocket has no half-open state: when either side finishes, both go, so no pair or lease outlives its peer.
-      socket.on('end', teardown); remote.on('end', teardown)
-      socket.on('close', () => { clearInterval(timer); remote.destroy() })
-      remote.on('error', () => socket.destroy()); socket.on('error', () => remote.destroy())
+      const teardown = () => { clearInterval(timer); remote.destroy(); socket.destroy() }
+      // A websocket has no half-open state: when either side finishes, fails or closes, both go with the recheck, so no pair, timer or lease outlives its peer.
+      for (const side of [socket, remote]) for (const event of ['end', 'close', 'error']) side.on(event, teardown)
     })
     upstream.on('response', reply => { socket.end(`HTTP/1.1 ${reply.statusCode} Rejected\r\nConnection: close\r\n\r\n`); reply.resume() })
+    // A browser that leaves before Odoo answers takes the pending handshake with it. The socket is read from now on,
+    // because a paused one never reports that its peer finished; a client has nothing to send before the 101.
+    const abort = () => { upstream.destroy(); socket.destroy() }
+    socket.once('end', abort); socket.once('close', abort); socket.resume()
     upstream.on('error', () => socket.destroy()); upstream.end()
   })
   return server

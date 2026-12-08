@@ -29,6 +29,7 @@ test('10 tenants positive plus 90 foreign session pairs reject before dispatch',
 })
 test('raw/tampered/expired/revoked sessions, selectors, header and route bypass deny', () => {
   const signed = codec.seal('sid_a', targets[0])
+  assert.throws(() => requestPlan(req(0, { cookie: `__Host-session_id=${signed}; __Host-session_id=${signed}` }), registry, token, codec), /ambiguous_session/)
   for (const cookie of ['__Host-session_id=raw', `__Host-session_id=${signed}x`, `__Host-session_id=${signed}; __Host-session_id=${signed}`]) assert.throws(() => requestPlan(req(0, { cookie }), registry, token, codec))
   for (const header of ['x-odoo-database', 'x-openerp-session-id', 'x-forwarded-host', 'forwarded', 'x-liwan-proxy-token']) assert.throws(() => requestPlan(req(0, { [header]: 'forged' }), registry, token, codec))
   for (const path of ['/web/database/list', '/web/session/authenticate', '/jsonrpc', '/xmlrpc/2/object', '/api/v1/me?%64b=db_1', '/websocket?session_id=raw']) assert.throws(() => requestPlan(req(0, {}, path), registry, token, codec))
@@ -66,7 +67,9 @@ test('a session or device cookie planted without the __Host- prefix never reache
 })
 test('rejected sessions recover only on exact public auth routes without forwarding identity', () => {
   const current = { ...registry, targets: [{ ...targets[0], registryRevision: 2 }] }
-  const invalid = [codec.seal('old_sid', targets[0]), codec.seal('foreign_sid', targets[1]), 'raw', `${codec.seal('sid', targets[0])}x`, sessionCodec(keys, 'test', () => 0).seal('expired', targets[0])]
+  const live = codec.seal('live_sid', { ...targets[0], registryRevision: 2 })
+  // A repeated session pair is recovered like a rejected envelope, even when each copy would open on its own.
+  const invalid = [codec.seal('old_sid', targets[0]), codec.seal('foreign_sid', targets[1]), 'raw', `${codec.seal('sid', targets[0])}x`, sessionCodec(keys, 'test', () => 0).seal('expired', targets[0]), `${live}; __Host-session_id=${live}`, `raw; __Host-session_id=${live}`]
   for (const value of invalid) {
     const cookie = `__Host-session_id=${value}; locale=ar`
     for (const [url, method] of [['/login', 'GET'], ['/login?next=%2Fdashboard', 'HEAD'], ['/api/auth/login', 'POST'], ['/api/auth/logout', 'POST']]) {
@@ -284,6 +287,50 @@ test('an open socket outlives the recheck while its admission holds and ends whe
     assert.ok(Date.now() < deadline, 'the guard must drop a socket whose peer finished')
     await new Promise(resolve => setTimeout(resolve, 10))
   }
+})
+test('a browser that leaves during the Odoo handshake leaves no upstream socket and no recheck timer', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'liwan-guard-handshake-'))
+  const path = join(root, 'registry.json'); writeFileSync(path, JSON.stringify(registry))
+  const pending = []
+  let reached
+  const backend = http.createServer((_req, res) => res.end('ok'))
+  // Odoo is slow to answer: the upgrade stays pending until the test lets it go.
+  backend.on('upgrade', (_req, socket) => { socket.on('error', () => {}); socket.on('end', () => socket.destroy()); pending.push(socket); reached?.() })
+  const backendUrl = await listen(backend)
+  const recheck = 12345
+  const intervals = mock.method(globalThis, 'setInterval')
+  const cleared = mock.method(globalThis, 'clearInterval')
+  t.after(() => { intervals.mock.restore(); cleared.mock.restore() })
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, socketRecheckMs: recheck })
+  const url = await listen(guard)
+  t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
+  const { connect } = await import('node:net')
+  const handshake = `GET /websocket HTTP/1.1\r\nHost: ${targets[0].host}\r\nCookie: __Host-session_id=${codec.seal('sid_a', targets[0])}\r\nOrigin: https://${targets[0].host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`
+  const open = () => new Promise(resolve => guard.getConnections((_error, count) => resolve(count)))
+  for (const leave of [browser => browser.destroy(), browser => browser.end()]) {
+    const arrived = new Promise(resolve => { reached = resolve })
+    const browser = connect(Number(new URL(url).port), '127.0.0.1')
+    browser.on('error', () => {})
+    browser.write(handshake)
+    await arrived
+    const upstream = pending.pop()
+    const closed = new Promise(resolve => upstream.once('close', resolve))
+    leave(browser)
+    // Odoo answers after the browser has gone: the guard must not pair, time or keep that socket.
+    await new Promise(resolve => setTimeout(resolve, 20))
+    if (!upstream.destroyed) upstream.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n')
+    await closed
+    const deadline = Date.now() + 2000
+    while (await open()) {
+      assert.ok(Date.now() < deadline, 'the guard must drop the browser socket that left')
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+  }
+  // A reset leaves before any pairing, so it never starts a recheck; a half-close that Odoo answers anyway starts one and stops it with the pair.
+  const started = intervals.mock.calls.filter(call => call.arguments[1] === recheck).map(call => call.result)
+  assert.ok(started.length <= 1)
+  const stopped = new Set(cleared.mock.calls.map(call => call.arguments[0]))
+  for (const timer of started) assert.ok(stopped.has(timer), 'a recheck timer outlived its socket pair')
 })
 test('public auth bodies other than login stop at one kibibyte', async t => {
   const root = mkdtempSync(join(tmpdir(), 'liwan-guard-auth-body-'))
@@ -756,8 +803,12 @@ test('the common host serves the marketing site pricing read and contact form, t
   const form = prospectPlan(prospect(contact, { 'x-liwan-client-ip': '192.0.2.9', cookie: 'session_id=forged' }, 'POST'), 'app.liwan.test', token)
   assert.equal(form.headers['x-liwan-client-ip'], '192.0.2.9')
   assert.equal(form.headers.cookie, undefined)
-  // The browser's preflight carries no body and needs no address.
-  assert.equal(prospectPlan(prospect(contact, { origin: 'https://site.example' }, 'OPTIONS'), 'app.liwan.test', token).path, contact)
+  // The browser's preflight carries no body and needs no address: the edge sets none, and one that arrives anyway is dropped, not refused.
+  for (const edge of [{}, { 'x-liwan-client-ip': '192.0.2.9' }]) {
+    const preflight = prospectPlan(prospect(contact, { origin: 'https://site.example', ...edge }, 'OPTIONS'), 'app.liwan.test', token)
+    assert.equal(preflight.path, contact)
+    assert.equal(preflight.headers['x-liwan-client-ip'], undefined)
+  }
   for (const [target, headers, method] of [[contact, {}, 'POST'], [contact, { 'x-liwan-client-ip': 'nope' }, 'POST'], [`${contact}?a=1`, { 'x-liwan-client-ip': '192.0.2.9' }, 'POST'],
     [contact, { 'x-liwan-client-ip': '192.0.2.9' }, 'GET'], [pricing, {}, 'POST'], [`${pricing}/x`, {}, 'GET'], ['/api/commercial/public/other', {}, 'GET']]) {
     assert.throws(() => prospectPlan(prospect(target, headers, method), 'app.liwan.test', token))

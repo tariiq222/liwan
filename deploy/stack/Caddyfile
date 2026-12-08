@@ -97,7 +97,11 @@
 	@invitationAccept path /api/invitations/accept
 	@paymentReturn path /api/commercial/payment-callback
 	@workspaceLookup path /api/invitations/find-workspace
-	@publicContact path /api/commercial/public/contact
+	# The form's POST alone carries the address; its CORS preflight carries none.
+	@publicContact {
+		path /api/commercial/public/contact
+		method POST
+	}
 	@tenantDeletion path /api/commercial/v1/deletion/request /api/commercial/v1/deletion/confirm /api/commercial/v1/deletion/withdraw
 	route {
 		import refuse_forged_routing
