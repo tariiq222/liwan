@@ -1,0 +1,41 @@
+<!-- Rendered by deploy/telephony/render.py for FreeSWITCH cell {{CELL_ID}}. -->
+<!-- Multi-tenant browser (WebRTC) SIP profile. Reached on :{{WS_PORT}} over telephony_internal via the shared Caddy
+     edge (`wss://<tenant>.<deployment domain>/ws`). Deliberately omits force-register-domain so every tenant
+     authenticates strictly inside its own SIP domain (design D2, 11.2, 14 #12). -->
+<profile name="internal">
+  <aliases/>
+  <gateways/>
+  <domains>
+    <domain name="all" alias="false" parse="false"/>
+  </domains>
+  <settings>
+    <param name="user-agent-string" value="LiwanOS"/>
+    <param name="dialplan" value="XML"/>
+    <param name="context" value="default"/>
+    <param name="sip-ip" value="$${local_ip_v4}"/>
+    <param name="rtp-ip" value="$${local_ip_v4}"/>
+    <param name="ext-rtp-ip" value="$${external_rtp_ip}"/>
+    <param name="ext-sip-ip" value="$${external_sip_ip}"/>
+    <!-- Internal-only SIP port (never published) so this profile never collides with external's {{SIP_PORT}}. -->
+    <param name="sip-port" value="5080"/>
+    <param name="ws-binding" value=":{{WS_PORT}}"/>
+    <param name="accept-blind-reg" value="false"/>
+    <param name="accept-blind-auth" value="false"/>
+    <param name="auth-calls" value="true"/>
+    <!-- useSoftphone.ts sets uri=sip:<ext>@<host> with authorization_user=<ext>-<slot>; pbx-agent enforces
+         sip_to_user/sip_from_user == session.extension in mod_xml_curl directory to prevent intra-tenant hijacking. -->
+    <param name="inbound-reg-force-matching-username" value="false"/>
+    <param name="multiple-registrations" value="false"/>
+    <param name="aggressive-nat-detection" value="true"/>
+    <param name="NDLB-received-in-nat-reg-contact" value="true"/>
+    <param name="rtp-timeout-sec" value="300"/>
+    <param name="rtp-hold-timeout-sec" value="1800"/>
+    <param name="inbound-codec-prefs" value="OPUS,PCMU,PCMA"/>
+    <param name="outbound-codec-prefs" value="OPUS,PCMU,PCMA"/>
+    <param name="inbound-codec-negotiation" value="generous"/>
+    <param name="dtmf-type" value="rfc2833"/>
+    <param name="challenge-realm" value="auto_to"/>
+    <param name="nonce-ttl" value="60"/>
+    <param name="manage-presence" value="false"/>
+  </settings>
+</profile>

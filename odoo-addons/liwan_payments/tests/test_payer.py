@@ -86,6 +86,8 @@ class TestPayer(LiwanPayerCase):
             self.api('GET', self.summary_url(bill)),
             self.api('GET', self.summary_url(token='x' * 200)),
             self.start(access_token='wrong-token'),
+            self.api('GET', self.summary_url(token='أ')),
+            self.start(access_token='أ'),
         ]
         for response in responses:
             self.assertEqual((response.status_code, response.json()['code']), (404, 'not_found'))
@@ -153,6 +155,17 @@ class TestPayer(LiwanPayerCase):
         )
         refused = self.start(payment_method_id=other_method.id)
         self.assertEqual((refused.status_code, refused.json()['code']), (422, 'payment_unavailable'))
+        self.assertFalse(self.invoice.transaction_ids)
+
+    def test_malformed_start_fields_are_refused_as_invalid(self):
+        token = self.invoice.access_token
+        responses = [
+            self.api('POST', self.start_url(), json={'access_token': token, 'self': 1}),
+            self.api('POST', self.start_url(), json={'access_token': token, '\ud800': 1}),
+            self.start(provider_id='9' * 5000),
+            self.start(payment_method_id='9' * 5000),
+        ]
+        self.assertEqual([response.status_code for response in responses], [422] * len(responses))
         self.assertFalse(self.invoice.transaction_ids)
 
     def test_a_gateway_that_refuses_to_start_answers_payment_unavailable(self):

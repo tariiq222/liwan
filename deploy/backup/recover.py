@@ -18,11 +18,12 @@ from typing import TYPE_CHECKING
 
 from deploy.backup import artifact
 from deploy.backup.errors import BackupError, require
-from deploy.backup.manifest import HALF_FIELDS, BackupManifest
+from deploy.backup.manifest import CAPTURE_KINDS, HALF_FIELDS, TENANT_RE, BackupManifest, declared_key_id
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from deploy.backup.keyring import Keyring
     from deploy.backup.store import ObjectStore
 
 
@@ -59,12 +60,38 @@ def newest_of_kind(store: ObjectStore, tenant: str, kind: str) -> artifact.Artif
     return refs[0] if refs else None
 
 
+def key_census(store: ObjectStore) -> dict[str | None, int]:
+    """How many complete artifacts of every source and kind name each key id; ``None`` is unlabelled.
+
+    This is the operator's answer to "can this key file be retired": a key whose count is zero
+    opens nothing in the store. The label is read from the manifest's plain JSON and is not
+    authenticated here (that needs the key, and a restore does it), so the count is a guide to
+    retirement and never evidence about an artifact. Retention and age never call this.
+    """
+    sources = sorted({key.split('/', 1)[0] for key in store.list('')})
+    census: dict[str | None, int] = {}
+    for source in filter(TENANT_RE.fullmatch, sources):
+        for refs in artifact.footprints(store, source, kinds=CAPTURE_KINDS).values():
+            for ref in refs:
+                label = _declared_label(store.get(ref.manifest_key))
+                census[label] = census.get(label, 0) + 1
+    return census
+
+
+def _declared_label(manifest_bytes: bytes) -> str | None:
+    try:
+        payload = json.loads(manifest_bytes)
+    except ValueError:
+        return None
+    return declared_key_id(payload) if isinstance(payload, dict) else None
+
+
 def fetch_artifact(
     store: ObjectStore,
     ref: artifact.ArtifactRef,
     destination: Path,
     *,
-    passphrase_file: Path,
+    keyring: Keyring,
     runner: Callable[..., object] = subprocess.run,
 ) -> FetchedArtifact:
     """Fetch, verify, decrypt and extract one artifact into the new ``destination``.
@@ -75,9 +102,8 @@ def fetch_artifact(
     """
     require(destination.is_absolute(), 'the fetch destination must be an absolute path')
     require(not destination.exists(), f'the fetch destination already exists: {destination}')
-    artifact.require_passphrase_file(passphrase_file)
     manifest_bytes = store.get(ref.manifest_key)
-    manifest = BackupManifest.from_json(manifest_bytes, passphrase_file)
+    manifest = BackupManifest.from_json(manifest_bytes, keyring)
     require((manifest.tenant, manifest.kind, manifest.captured_at) == (ref.tenant, ref.kind, ref.captured_at),
             f'manifest identity does not match the artifact key: {ref.artifact_key}')
     destination.mkdir(mode=0o700)
@@ -88,7 +114,7 @@ def fetch_artifact(
                 f'artifact {ref.artifact_key} does not match its manifest: ciphertext digest differs')
         archive = Path(private) / artifact.ARTIFACT_NAME
         plaintext_sha256 = artifact.decrypt_file(
-            ciphertext, archive, passphrase_file=passphrase_file, runner=runner,
+            ciphertext, archive, key_file=keyring.key_file(manifest.key_id), runner=runner,
         )
         require(
             plaintext_sha256 == manifest.plaintext_sha256 and archive.stat().st_size == manifest.plaintext_bytes,

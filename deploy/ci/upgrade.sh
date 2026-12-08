@@ -40,6 +40,24 @@ LIWAN_COMMERCIAL_CONFIG="$SCRATCH_ROOT/baseline-classification.json" "$ODOO_PYTH
   --addons-path="$BASE_ODOO_ROOT/odoo/addons,$BASE_ODOO_ROOT/addons,$SCRATCH_ROOT/baseline/odoo-addons,$OCA_PATH" \
   --data-dir="$SCRATCH_ROOT/data" --logfile="$SCRATCH_ROOT/logs/odoo.log" \
   -d "$SCRATCH_DB" -i "$MODULES" --without-demo=all --http-port="$ODOO_PORT" --workers=0 --max-cron-threads=0 --stop-after-init
+# Use the baseline's real writers to create pre-upgrade secrets. These random keys exist only for this scratch run.
+box_fixture="$SCRATCH_ROOT/secret-box.json"
+legacy_master="$(python3 -B -c 'import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')"
+current_master="$(python3 -B -c 'import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')"
+baseline_id=k1
+current_id=k2
+ring="$baseline_id:$legacy_master,$current_id:$current_master"
+export LIWAN_SECRET_KEYS="$ring"
+LIWAN_INBOX_SECRET_KEY="$legacy_master" LIWAN_SECRET_KEY_ID="$baseline_id" \
+  LIWAN_UPGRADE_BOX_STAGE=seed LIWAN_UPGRADE_BOX_FIXTURE="$box_fixture" \
+  LIWAN_COMMERCIAL_CONFIG="$SCRATCH_ROOT/baseline-classification.json" \
+  "$ODOO_PYTHON" "$BASE_ODOO_ROOT/odoo-bin" shell "${ODOO_DB_ARGS[@]}" \
+  --addons-path="$BASE_ODOO_ROOT/odoo/addons,$BASE_ODOO_ROOT/addons,$SCRATCH_ROOT/baseline/odoo-addons,$OCA_PATH" \
+  --data-dir="$SCRATCH_ROOT/data" --logfile="$SCRATCH_ROOT/logs/seed-secret-box.log" \
+  -d "$SCRATCH_DB" --no-http < deploy/ci/upgrade_secret_box_fixture.py | tee "$SCRATCH_ROOT/secret-box-seed.log"
+grep -qxE 'SECRET_UPGRADE_(BARE_FERNET|BASELINE)_OK' "$SCRATCH_ROOT/secret-box-seed.log"
+export LIWAN_SECRET_KEY_ID="$current_id"
+unset legacy_master current_master baseline_id current_id ring LIWAN_INBOX_SECRET_KEY
 fixture="$SCRATCH_ROOT/document-approval.json"
 if [ -f "$SCRATCH_ROOT/baseline/odoo-addons/liwan_documents_hr/__manifest__.py" ] \
   && [ -f "$SCRATCH_ROOT/baseline/odoo-addons/liwan_hr_operations/__manifest__.py" ]; then
@@ -65,6 +83,12 @@ python3 -B tools/upgrade_log_guard.py "$SCRATCH_ROOT/logs/upgrade.log"
   --data-dir="$SCRATCH_ROOT/data" -d "$SCRATCH_DB" --http-port="$ODOO_PORT" --no-http \
   < deploy/odoo/upgrade_smoke.py | tee "$SCRATCH_ROOT/smoke.log"
 grep -q UPGRADE_SMOKE_OK "$SCRATCH_ROOT/smoke.log"
+LIWAN_UPGRADE_BOX_STAGE=check LIWAN_UPGRADE_BOX_FIXTURE="$box_fixture" \
+  "$ODOO_PYTHON" "$ODOO_ROOT/odoo-bin" shell "${ODOO_DB_ARGS[@]}" \
+  --addons-path="$ODOO_ROOT/odoo/addons,$ODOO_ROOT/addons,$PWD/odoo-addons,$OCA_PATH" \
+  --data-dir="$SCRATCH_ROOT/data" --logfile="$SCRATCH_ROOT/logs/check-secret-box.log" \
+  -d "$SCRATCH_DB" --no-http < deploy/ci/upgrade_secret_box_fixture.py | tee "$SCRATCH_ROOT/secret-box-check.log"
+grep -qx SECRET_UPGRADE_FIXTURE_OK "$SCRATCH_ROOT/secret-box-check.log"
 if [ -s "$fixture" ]; then
   LIWAN_DOC_FIXTURE="$fixture" "$ODOO_PYTHON" "$ODOO_ROOT/odoo-bin" shell "${ODOO_DB_ARGS[@]}" \
     --addons-path="$ODOO_ROOT/odoo/addons,$ODOO_ROOT/addons,$PWD/odoo-addons,$OCA_PATH" \

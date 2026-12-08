@@ -1,24 +1,9 @@
-"""The private routes Odoo calls on the agent, authenticated with reverse-direction HMAC-SHA256 (design 12.6).
+"""The 14 private routes Odoo calls on the FreeSWITCH cell agent, authenticated with per-tenant reverse HMAC-SHA256.
 
-Every route verifies ``X-Liwan-Telephony-Timestamp``, ``X-Liwan-Telephony-Signature`` and
-``X-Liwan-Telephony-Database`` over ``<timestamp>\\n<METHOD>\\n<path>\\n<raw_body>`` using the company's derived
-reverse key before inspecting or validating any request payload:
-
-* ``POST /registration`` mints a session password with a unique auth slot and writes the PJSIP objects atomically.
-* ``DELETE /registration/{extension}`` revokes all active sessions and removes the extension's PJSIP objects.
-* ``PUT /extensions/{extension}`` enables (validation only; no password until ``/registration``) or disables an extension.
-* ``DELETE /extensions/{extension}`` disables an extension and removes its PJSIP objects.
-* ``POST /recordings/link`` returns a short-lived signed recording URL with bounded clock tolerance.
-* ``PUT /recording/config`` writes the company's recording policy row the dialplan reads through Asterisk realtime.
-* ``POST /recordings/stop`` stops the recorder of every live channel of the tenant and removes what each live call
-  wrote, for a policy that is now off.
-* ``POST /recordings/delete`` deletes the recordings of the calls Odoo is retaining no longer, leaving a live call's file.
-* ``POST /recordings/sweep`` deletes the recordings written before Odoo's retention cutoff, whether or not it knows them.
-* ``GET /recordings/usage`` reports the bytes and the number of files the company's recordings hold.
-* ``GET /lines/info`` returns the package's SIP host, SIP port and static address.
-* ``PUT /lines/{line_id}`` syncs a line's PJSIP realtime objects, inbound DID routes and default outbound config.
-* ``DELETE /lines/{line_id}`` removes a line's PJSIP realtime objects, inbound DID routes and outbound config.
-* ``POST /lines/{line_id}/test`` checks ARI reachability and the line endpoint's live registration state.
+Every request verifies ``X-Liwan-Telephony-Timestamp``, ``X-Liwan-Telephony-Signature`` and
+``X-Liwan-Telephony-Database`` over ``<timestamp>\\n<METHOD>\\n<path>\\n<raw_body>`` by resolving
+``database`` in ``TenantRegistry`` and checking the signature strictly against THAT tenant's derived
+``reverse_key``. Unknown databases and cross-tenant key/database mismatches are rejected immediately.
 """
 
 from __future__ import annotations
@@ -34,11 +19,12 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
 
-from pbx_agent.ari import AriError
-from pbx_agent.pbx_db import PbxStoreError
+from pbx_agent.cell_db import CellStoreError
+from pbx_agent.esl import EslError
+from pbx_agent.object_storage import ObjectStorageError, RecordingObjectStore, S3RecordingStore
 from pbx_agent.recordings import (
-    delete_recording,
-    recording_path,
+    delete_tenant_recording,
+    recording_available,
     recording_usage,
     stop_recordings,
     sweep_recordings,
@@ -48,6 +34,8 @@ from pbx_agent.signing import (
     DATABASE_HEADER,
     EVENT_SIGNATURE_HEADER,
     EVENT_TIMESTAMP_HEADER,
+    HEX_SIGNATURE,
+    TIMESTAMP_VALUE,
     recording_token,
     verify_reverse_request,
 )
@@ -56,17 +44,18 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
-    from pbx_agent.ari import AriClient
-    from pbx_agent.pbx_db import PbxStore
+    from pbx_agent.cell_db import CellStore
+    from pbx_agent.esl import EslClient
+    from pbx_agent.queue import EventQueue
     from pbx_agent.sessions import SessionManager
     from pbx_agent.settings import Settings
+    from pbx_agent.tenants import TenantConfig
 
 log = logging.getLogger(__name__)
 
 EXTENSION_NUMBER = re.compile(r"[0-9]{2,10}")
 LINK_SECONDS = 60
 LINK_CLOCK_TOLERANCE_SECONDS = 300
-# One request deletes the recordings of one retention pass; a larger list is refused rather than held in memory.
 MAX_RECORDING_DELETIONS = 500
 # Odoo's shortest retention is one day: a sweep cutoff younger than that, clock drift aside, is refused.
 MIN_SWEEP_AGE_SECONDS = 86400 - 300
@@ -147,7 +136,9 @@ class LineSyncRequest(BaseModel):
     kind: Literal["sip_trunk", "analog_gateway", "mobile_gateway"]
     mode: Literal["a", "b"]
     auth_method: Literal["ip", "credentials"]
-    provider_host: str | None = Field(default=None, max_length=255, pattern=r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$")
+    provider_host: str | None = Field(
+        default=None, max_length=255, pattern=r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$"
+    )
     provider_port: StrictInt = Field(default=5060, ge=1, le=65535)
     auth_username: str | None = Field(default=None, max_length=80, pattern=r"^[^\s;'\"@:/]+$")
     auth_password: str | None = Field(default=None, max_length=128, pattern=r"^[^\r\n]+$")
@@ -177,8 +168,8 @@ def _request_path(request: Request) -> str | None:
     return request.url.path
 
 
-async def _verify_reverse(request: Request, settings: Settings, *, now: float) -> tuple[bytes, str]:
-    """Authenticate an Odoo -> pbx-agent request. Returns ``(raw_body, header_database)``."""
+async def _verify_reverse(request: Request, settings: Settings, *, now: float) -> tuple[bytes, TenantConfig]:
+    """Authenticate an Odoo -> pbx-agent request strictly against the database's own ``reverse_key``."""
     raw_body = await request.body()
     path = _request_path(request)
     timestamp = request.headers.get(EVENT_TIMESTAMP_HEADER)
@@ -187,24 +178,30 @@ async def _verify_reverse(request: Request, settings: Settings, *, now: float) -
     if (
         path is None
         or not database
-        or not verify_reverse_request(
-            settings.reverse_key,
-            timestamp=timestamp,
-            signature=signature,
-            method=request.method,
-            path=path,
-            body=raw_body,
-            now=now,
-        )
+        or not isinstance(timestamp, str)
+        or not TIMESTAMP_VALUE.fullmatch(timestamp)
+        or not isinstance(signature, str)
+        or not HEX_SIGNATURE.fullmatch(signature)
     ):
         raise HTTPException(status_code=401)
-    if database != settings.database:
+    tenant = settings.tenants.by_database(database)
+    if tenant is None:
         raise HTTPException(status_code=403)
-    return raw_body, database
+    if not verify_reverse_request(
+        tenant.reverse_key,
+        timestamp=timestamp,
+        signature=signature,
+        method=request.method,
+        path=path,
+        body=raw_body,
+        now=now,
+    ):
+        raise HTTPException(status_code=401)
+    return raw_body, tenant
 
 
-def _parse_body(raw_body: bytes, model_cls: type[_ModelT], settings: Settings, header_database: str) -> _ModelT:
-    """Parse and validate a JSON body, enforcing that ``database`` matches both ``settings.database`` and header."""
+def _parse_body(raw_body: bytes, model_cls: type[_ModelT], tenant: TenantConfig) -> _ModelT:
+    """Parse and validate a JSON body, enforcing that ``database`` matches the authenticated tenant."""
     try:
         data = json.loads(raw_body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
@@ -212,7 +209,7 @@ def _parse_body(raw_body: bytes, model_cls: type[_ModelT], settings: Settings, h
     if not isinstance(data, dict):
         raise HTTPException(status_code=422)
     body_db = data.get("database")
-    if isinstance(body_db, str) and (body_db != settings.database or body_db != header_database):
+    if isinstance(body_db, str) and body_db != tenant.database:
         raise HTTPException(status_code=403)
     try:
         return model_cls.model_validate(data)
@@ -236,49 +233,53 @@ def _require_line_id(raw: str) -> int:
 
 
 def _require_call_ids(linkedids: list[str]) -> list[str]:
-    """The distinct call ids of a delete request, in request order; any name outside the call-id rule answers 422."""
     if any(CALL_ID.fullmatch(linkedid) is None for linkedid in linkedids):
         raise HTTPException(status_code=422)
     return list(dict.fromkeys(linkedids))
 
 
-def _stop_recordings(ari: AriClient, root: Path) -> list[str]:
-    """Stop every live call's recorder, remove what it wrote, and report the calls it stopped.
-
-    A failed ARI call raises, so the route answers 502: Odoo is never told the recordings stopped when they may still
-    run.
-    """
-    stopped = stop_recordings(ari, root)
+def _stop_recordings(
+    esl: EslClient,
+    root: Path,
+    tenant: TenantConfig,
+    queue: EventQueue | None,
+) -> list[str]:
+    stopped = stop_recordings(esl, root, tenant, queue=queue)
     for call_id in stopped:
-        log.info("recording stopped: call %s", call_id)
+        log.info("recording stopped: tenant %s call %s", tenant.tenant_id, call_id)
     return stopped
 
 
 def _delete_recordings(
-    root: Path, linkedids: Sequence[str], live_call: Callable[[str], bool]
+    root: Path,
+    tenant: TenantConfig,
+    linkedids: Sequence[str],
+    live_call: Callable[[str, str], bool],
+    object_store: RecordingObjectStore,
+    queue: EventQueue | None,
 ) -> tuple[list[str], list[str], list[str]]:
     """Delete the recordings of the calls Odoo no longer keeps and report what happened to each.
 
-    A call the stream still has a leg of is left alone and reported in neither list: its recording is still being
-    written, and Odoo must keep it available. A call without a file is ``missing``, which a repeat of the same
-    request reports again instead of failing. A file the system refuses to delete is ``failed``, and the rest of the
-    request goes on.
+    A call the stream still has a leg of is left alone and reported in none of the lists: its recording is still being
+    written, and Odoo must keep it available. A call without a recording is ``missing``, which a repeat of the same
+    request reports again instead of failing. A local file the system refuses to delete is ``failed`` and the rest of
+    the request goes on; an object-storage failure propagates so the route answers 502 fail-closed.
     """
     deleted: list[str] = []
     missing: list[str] = []
     failed: list[str] = []
     for linkedid in linkedids:
-        if live_call(linkedid):
-            log.info("recording kept: call %s is live", linkedid)
+        if live_call(tenant.tenant_id, linkedid):
+            log.info("recording kept: tenant %s call %s is live", tenant.tenant_id, linkedid)
             continue
         try:
-            removed = delete_recording(root, linkedid)
+            removed = delete_tenant_recording(root, tenant, linkedid, object_store=object_store, queue=queue)
         except OSError:
-            log.warning("recording not deleted: call %s cannot be removed", linkedid)
+            log.warning("recording not deleted: tenant %s call %s cannot be removed", tenant.tenant_id, linkedid)
             failed.append(linkedid)
             continue
         if removed:
-            log.info("recording deleted: call %s", linkedid)
+            log.info("recording deleted: tenant %s call %s", tenant.tenant_id, linkedid)
             deleted.append(linkedid)
         else:
             missing.append(linkedid)
@@ -289,25 +290,26 @@ def register_odoo_routes(
     app: FastAPI,
     settings: Settings,
     sessions: SessionManager,
-    store: PbxStore,
+    store: CellStore,
     *,
-    live_call: Callable[[str], bool],
-    ari: AriClient,
+    live_call: Callable[[str, str], bool],
+    esl: EslClient,
+    object_store: RecordingObjectStore | None = None,
+    queue: EventQueue | None = None,
     clock: Callable[[], float] = time.time,
 ) -> None:
-    """Mount all private Odoo -> pbx-agent routes on ``app``."""
+    """Mount all 14 private Odoo -> pbx-agent routes on ``app``."""
+    rec_store = object_store if object_store is not None else S3RecordingStore(clock=clock)
 
     @app.post("/registration", response_model=RegistrationAnswer)
     async def registration(request: Request) -> RegistrationAnswer:
         now = clock()
-        raw_body, header_db = await _verify_reverse(request, settings, now=now)
-        body = _parse_body(raw_body, RegistrationRequest, settings, header_db)
+        raw_body, tenant = await _verify_reverse(request, settings, now=now)
+        body = _parse_body(raw_body, RegistrationRequest, tenant)
         extension = _require_extension(body.extension)
         try:
-            issued = await run_in_threadpool(sessions.issue, extension, now=now)
-        except PbxStoreError as error:
-            # The browser gets no password when the endpoint could not be written: a registration that cannot work
-            # must not look like one that can.
+            issued = await run_in_threadpool(sessions.issue, tenant, extension, now=now)
+        except CellStoreError as error:
             raise HTTPException(status_code=502) from error
         return RegistrationAnswer(
             ws_url=issued.ws_url,
@@ -321,137 +323,164 @@ def register_odoo_routes(
     @app.delete("/registration/{extension}")
     async def revoke_registration(extension: str, request: Request) -> dict:
         now = clock()
-        await _verify_reverse(request, settings, now=now)
+        _raw, tenant = await _verify_reverse(request, settings, now=now)
         ext = _require_extension(extension)
         try:
-            await run_in_threadpool(sessions.revoke, ext)
-        except PbxStoreError as error:
+            await run_in_threadpool(sessions.revoke, tenant, ext)
+        except CellStoreError as error:
             raise HTTPException(status_code=502) from error
         return {"revoked": True, "extension": ext}
 
     @app.put("/extensions/{extension}")
     async def update_extension(extension: str, request: Request) -> dict:
         now = clock()
-        raw_body, header_db = await _verify_reverse(request, settings, now=now)
-        body = _parse_body(raw_body, ExtensionUpdateRequest, settings, header_db)
+        raw_body, tenant = await _verify_reverse(request, settings, now=now)
+        body = _parse_body(raw_body, ExtensionUpdateRequest, tenant)
         ext = _require_extension(extension)
-        if not body.active:
-            try:
-                await run_in_threadpool(sessions.revoke, ext)
-            except PbxStoreError as error:
-                raise HTTPException(status_code=502) from error
-            return {"extension": ext, "active": False}
-        return {"extension": ext, "active": True}
+        try:
+            await run_in_threadpool(store.set_extension_active, tenant.tenant_id, extension=ext, active=body.active)
+            if not body.active:
+                await run_in_threadpool(sessions.revoke, tenant, ext)
+        except CellStoreError as error:
+            raise HTTPException(status_code=502) from error
+        return {"extension": ext, "active": body.active}
 
     @app.delete("/extensions/{extension}")
     async def delete_extension(extension: str, request: Request) -> dict:
         now = clock()
-        await _verify_reverse(request, settings, now=now)
+        _raw, tenant = await _verify_reverse(request, settings, now=now)
         ext = _require_extension(extension)
         try:
-            await run_in_threadpool(sessions.revoke, ext)
-        except PbxStoreError as error:
+            await run_in_threadpool(store.set_extension_active, tenant.tenant_id, extension=ext, active=False)
+            await run_in_threadpool(sessions.revoke, tenant, ext)
+        except CellStoreError as error:
             raise HTTPException(status_code=502) from error
         return {"disabled": True, "extension": ext}
 
     @app.post("/recordings/link")
     async def link(request: Request) -> dict:
         now = clock()
-        raw_body, header_db = await _verify_reverse(request, settings, now=now)
-        body = _parse_body(raw_body, LinkRequest, settings, header_db)
+        raw_body, tenant = await _verify_reverse(request, settings, now=now)
+        body = _parse_body(raw_body, LinkRequest, tenant)
         now_int = int(now)
         if body.expires_at <= now_int:
             raise HTTPException(status_code=410)
         if body.expires_at > now_int + LINK_SECONDS + LINK_CLOCK_TOLERANCE_SECONDS:
             raise HTTPException(status_code=422)
-        if recording_path(settings.recordings_dir, body.linkedid) is None:
+        try:
+            available = await run_in_threadpool(
+                recording_available,
+                settings.recordings_dir,
+                tenant,
+                body.linkedid,
+                rec_store,
+            )
+        except ObjectStorageError as error:
+            raise HTTPException(status_code=502) from error
+        if not available:
             raise HTTPException(status_code=404)
         token_exp = min(body.expires_at, now_int + LINK_SECONDS)
         token = recording_token(
-            settings.reverse_key,
+            tenant.reverse_key,
+            tenant_id=tenant.tenant_id,
             call_id=body.linkedid,
-            host=settings.public_host,
+            host=tenant.public_host,
             expires_at=token_exp,
         )
         return {
-            "url": f"https://{settings.public_host}/pbx/recordings/{token}",
+            "url": f"https://{tenant.public_host}/pbx/recordings/{token}",
             "expiresInSeconds": token_exp - now_int,
         }
 
     @app.put("/recording/config")
     async def set_recording_config(request: Request) -> dict:
         now = clock()
-        raw_body, header_db = await _verify_reverse(request, settings, now=now)
-        body = _parse_body(raw_body, RecordingConfigRequest, settings, header_db)
+        raw_body, tenant = await _verify_reverse(request, settings, now=now)
+        body = _parse_body(raw_body, RecordingConfigRequest, tenant)
         try:
-            await run_in_threadpool(store.upsert_recording_config, policy=body.policy, announce=body.announce)
-        except PbxStoreError as error:
-            # Odoo is told the policy did not reach the dialplan instead of being told it did.
+            await run_in_threadpool(
+                store.upsert_recording_config,
+                tenant.tenant_id,
+                policy=body.policy,
+                announce=body.announce,
+            )
+        except CellStoreError as error:
             raise HTTPException(status_code=502) from error
         return {"applied": True}
 
     @app.post("/recordings/stop")
     async def stop_calls(request: Request) -> dict:
         now = clock()
-        raw_body, header_db = await _verify_reverse(request, settings, now=now)
-        _parse_body(raw_body, RecordingStopRequest, settings, header_db)
+        raw_body, tenant = await _verify_reverse(request, settings, now=now)
+        _parse_body(raw_body, RecordingStopRequest, tenant)
         try:
-            stopped = await run_in_threadpool(_stop_recordings, ari, settings.recordings_dir)
-        except AriError as error:
-            # The channel list or a stop failed: Odoo is told the recordings may still be running instead of that
-            # they stopped.
+            stopped = await run_in_threadpool(_stop_recordings, esl, settings.recordings_dir, tenant, queue)
+        except EslError as error:
             raise HTTPException(status_code=502) from error
         return {"stopped": stopped}
 
     @app.post("/recordings/delete")
     async def delete_recordings(request: Request) -> dict:
         now = clock()
-        raw_body, header_db = await _verify_reverse(request, settings, now=now)
-        body = _parse_body(raw_body, RecordingDeleteRequest, settings, header_db)
+        raw_body, tenant = await _verify_reverse(request, settings, now=now)
+        body = _parse_body(raw_body, RecordingDeleteRequest, tenant)
         linkedids = _require_call_ids(body.linkedids)
-        deleted, missing, failed = await run_in_threadpool(_delete_recordings, settings.recordings_dir, linkedids, live_call)
+        try:
+            deleted, missing, failed = await run_in_threadpool(
+                _delete_recordings,
+                settings.recordings_dir,
+                tenant,
+                linkedids,
+                live_call,
+                rec_store,
+                queue,
+            )
+        except ObjectStorageError as error:
+            raise HTTPException(status_code=502) from error
         return {"deleted": deleted, "missing": missing, "failed": failed}
 
     @app.post("/recordings/sweep")
     async def sweep(request: Request) -> dict:
         now = clock()
-        raw_body, header_db = await _verify_reverse(request, settings, now=now)
-        body = _parse_body(raw_body, RecordingSweepRequest, settings, header_db)
+        raw_body, tenant = await _verify_reverse(request, settings, now=now)
+        body = _parse_body(raw_body, RecordingSweepRequest, tenant)
         if body.older_than > int(now) - MIN_SWEEP_AGE_SECONDS:
             raise HTTPException(status_code=422)
         deleted, failed = await run_in_threadpool(
             sweep_recordings,
             settings.recordings_dir,
+            tenant.tenant_id,
             older_than=body.older_than,
             live_call=live_call,
             limit=MAX_RECORDING_DELETIONS,
+            queue=queue,
         )
         for linkedid in deleted:
-            log.info("recording swept: call %s", linkedid)
+            log.info("recording swept: tenant %s call %s", tenant.tenant_id, linkedid)
         for linkedid in failed:
-            log.warning("recording not swept: call %s cannot be deleted", linkedid)
+            log.warning("recording not swept: tenant %s call %s cannot be deleted", tenant.tenant_id, linkedid)
         return {"deleted": deleted, "failed": failed}
 
     @app.get("/recordings/usage")
     async def usage(request: Request) -> dict:
-        await _verify_reverse(request, settings, now=clock())
-        total, files = await run_in_threadpool(recording_usage, settings.recordings_dir)
+        _raw, tenant = await _verify_reverse(request, settings, now=clock())
+        total, files = await run_in_threadpool(recording_usage, settings.recordings_dir, tenant.tenant_id)
         return {"bytes": total, "files": files}
 
     @app.get("/lines/info")
     async def lines_info(request: Request) -> dict:
-        await _verify_reverse(request, settings, now=clock())
+        _raw, tenant = await _verify_reverse(request, settings, now=clock())
         return {
-            "sip_host": settings.sip_host,
-            "sip_port": settings.sip_port,
-            "static_address": settings.static_address,
+            "sip_host": tenant.sip_host,
+            "sip_port": tenant.sip_port,
+            "static_address": tenant.static_address,
         }
 
     @app.put("/lines/{line_id}")
     async def sync_line(line_id: str, request: Request) -> dict:
         now = clock()
-        raw_body, header_db = await _verify_reverse(request, settings, now=now)
-        body = _parse_body(raw_body, LineSyncRequest, settings, header_db)
+        raw_body, tenant = await _verify_reverse(request, settings, now=now)
+        body = _parse_body(raw_body, LineSyncRequest, tenant)
         parsed_id = _require_line_id(line_id)
         device_username: str | None = None
         device_password: str | None = None
@@ -465,6 +494,7 @@ def register_odoo_routes(
         try:
             await run_in_threadpool(
                 store.upsert_line,
+                tenant.tenant_id,
                 line_id=parsed_id,
                 kind=body.kind,
                 mode=body.mode,
@@ -478,45 +508,59 @@ def register_odoo_routes(
                 max_concurrent=body.max_concurrent,
                 active=body.active,
                 is_default_outbound=body.is_default_outbound,
-                sip_host=settings.sip_host,
                 routes=[(item.did, item.extension) for item in body.routes],
             )
-        except PbxStoreError as error:
+        except CellStoreError as error:
             raise HTTPException(status_code=502) from error
-        await run_in_threadpool(ari.reload_module, "res_pjsip_outbound_registration.so")
+        if body.mode == "a":
+            await run_in_threadpool(esl.kill_gateway, tenant.tenant_id, parsed_id)
+            await run_in_threadpool(esl.reload_acl)
+            await run_in_threadpool(esl.rescan_external)
         return {
             "synced": True,
-            "endpoint": f"line_{parsed_id}",
+            "endpoint": tenant.gateway_name(parsed_id) if body.mode == "a" else f"line_{parsed_id}",
             "device_username": device_username,
             "device_password": device_password,
-            "sip_host": settings.sip_host,
-            "sip_port": settings.sip_port,
+            "sip_host": tenant.sip_host,
+            "sip_port": tenant.sip_port,
         }
 
     @app.delete("/lines/{line_id}")
     async def delete_line(line_id: str, request: Request) -> dict:
-        await _verify_reverse(request, settings, now=clock())
+        _raw, tenant = await _verify_reverse(request, settings, now=clock())
         parsed_id = _require_line_id(line_id)
         try:
-            await run_in_threadpool(store.delete_line, line_id=parsed_id)
-        except PbxStoreError as error:
+            await run_in_threadpool(store.delete_line, tenant.tenant_id, line_id=parsed_id)
+        except CellStoreError as error:
             raise HTTPException(status_code=502) from error
-        await run_in_threadpool(ari.reload_module, "res_pjsip_outbound_registration.so")
+        await run_in_threadpool(esl.kill_gateway, tenant.tenant_id, parsed_id)
+        await run_in_threadpool(esl.reload_acl)
+        await run_in_threadpool(esl.rescan_external)
         return {"deleted": True, "line_id": parsed_id}
 
     @app.post("/lines/{line_id}/test")
     async def test_line(line_id: str, request: Request) -> dict:
         now = clock()
-        raw_body, header_db = await _verify_reverse(request, settings, now=now)
-        _parse_body(raw_body, LineTestRequest, settings, header_db)
+        raw_body, tenant = await _verify_reverse(request, settings, now=now)
+        _parse_body(raw_body, LineTestRequest, tenant)
         parsed_id = _require_line_id(line_id)
-        if not await run_in_threadpool(ari.reachable):
-            return {"state": "failed", "detail": "Asterisk ARI is unreachable."}
-        state = await run_in_threadpool(ari.endpoint_state, f"line_{parsed_id}")
+        if not await run_in_threadpool(esl.reachable):
+            return {"state": "failed", "detail": "FreeSWITCH ESL is unreachable."}
+        try:
+            line = await run_in_threadpool(store.get_line, tenant.tenant_id, line_id=parsed_id)
+        except CellStoreError as error:
+            raise HTTPException(status_code=502) from error
+        if line is not None and line.mode == "b":
+            username = line.auth_username or f"line_{parsed_id}"
+            if await run_in_threadpool(esl.user_registered, tenant.domain, username, profile="external"):
+                return {"state": "connected", "detail": None}
+            return {"state": "unregistered", "detail": "Gateway device is not registered yet."}
+        auth_method = line.auth_method if line is not None else "credentials"
+        state = await run_in_threadpool(esl.gateway_state, tenant.tenant_id, parsed_id, auth_method=auth_method)
         if state == "online":
             return {"state": "connected", "detail": None}
         if state == "offline":
-            return {"state": "unregistered", "detail": "Endpoint is offline or not registered yet."}
+            return {"state": "unregistered", "detail": "Gateway is offline or not registered yet."}
         if state == "unknown":
-            return {"state": "unregistered", "detail": "Endpoint state is unknown."}
-        return {"state": "failed", "detail": "Line endpoint was not found on Asterisk."}
+            return {"state": "unregistered", "detail": "Gateway state is unknown."}
+        return {"state": "failed", "detail": "Line gateway was not found on FreeSWITCH."}

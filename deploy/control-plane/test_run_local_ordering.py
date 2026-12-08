@@ -20,7 +20,7 @@ class RunLocalOrderingTests(unittest.TestCase):
     def test_actual_caller_exports_derived_root_before_begin_generation(self):
         with tempfile.TemporaryDirectory(prefix='liwan-run-order-') as tmp:
             home = Path(tmp); state = home / 'processes'; state.mkdir(mode=0o700)
-            for name in ('control-db-password', 'control-service-key', 'control-database-url', 'inventory-v2.json', 'runtime.env'):
+            for name in ('control-db-password', 'control-db-owner-password', 'control-db-app-password', 'control-service-key', 'control-database-url', 'control-migration-database-url', 'inventory-v2.json', 'runtime.env'):
                 (home / name).write_text('{}' if name.endswith('.json') else 'fake')
             (state / 'generation').write_text('1234567890abcdef1234567890abcdef\n')
             bin_dir = home / 'fake-bin'; bin_dir.mkdir()

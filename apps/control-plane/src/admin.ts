@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Pool } from 'pg'
 import { getConfig } from './config.js'
-import { migrate, transaction } from './db.js'
+import { requireServingDatabase, transaction } from './db.js'
 import { readKnownSource } from './shared/catalog-source.js'
 import { runCatalogCheck } from './shared/catalog-check.js'
 import { assertCatalogCompatible, CatalogGateError } from './commercial/catalog-gate.js'
@@ -18,7 +18,7 @@ const config = getConfig()
 const pool = new Pool({ connectionString: config.databaseUrl })
 const [command, ...args] = process.argv.slice(2)
 function adminOrThrow() {
-  if (!config.admin) throw new Error('ADMIN_SECRET_KEY, ADMIN_RP_ID and ADMIN_ORIGIN are required')
+  if (!config.admin) throw new Error('ADMIN_SECRET_KEYS, ADMIN_SECRET_KEY_ID, ADMIN_RP_ID and ADMIN_ORIGIN are required')
   return config.admin
 }
 function reason(text: string | undefined): string {
@@ -47,7 +47,7 @@ async function recordCatalogSyncFailed(version: string, error: unknown): Promise
   )
 }
 try {
-  await migrate(pool)
+  await requireServingDatabase(pool)
   if (command === 'bootstrap-owner') {
     const [email, displayName, why] = args
     const admin = adminOrThrow()

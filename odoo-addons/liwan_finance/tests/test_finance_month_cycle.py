@@ -1,14 +1,14 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """A whole month of a small company, run through the LiwanOS routes, against figures worked out by hand.
 
-The expected numbers are in the docstring of the test; an accountant can check them without running anything. The only
-shortcut is ZATCA: the sales journals of the fresh company are taken off the e-invoicing format (as the fixtures of this
-addon do), because a Saudi sales invoice cannot be posted before a journal is onboarded to the ZATCA sandbox.
+The expected numbers are in the docstring of the test; an accountant can check them without running anything. The
+company charges VAT, so it is registered for it first. The only shortcut is ZATCA: the sales journals of the registered
+company are taken off the e-invoicing format (as the fixtures of this addon do), because a registered Saudi company
+cannot post a sales invoice before a journal is onboarded to the ZATCA sandbox.
 """
-from odoo import Command
 from odoo.tests import tagged
 
-from .common import LiwanFinanceCase
+from .common import SAUDI_VAT, LiwanFinanceCase
 
 LOGIN = 'finance_month_cycle_manager'
 PASSWORD = 'finance_month_cycle_pass_123'
@@ -42,8 +42,8 @@ class TestFinanceMonthCycle(LiwanFinanceCase):
         VAT return: box 1 base 9000 tax 1350, box 7 base 4000 tax 600, net VAT 750; cash: opening 50000, closing 50975.
         """
         self.authenticate(LOGIN, PASSWORD)
-        zatca = self.env.ref('l10n_sa_edi.edi_sa_zatca')
-        self.env['account.journal'].search([('company_id', '=', self.fresh.id)]).edi_format_ids = [Command.unlink(zatca.id)]
+        self.fresh.write({'vat': SAUDI_VAT, 'liwan_vat_registered': True})
+        self._unlink_zatca(self.fresh)
         Account = self.env['account.account'].with_company(self.fresh)
         journals = self.env['account.journal'].search([('company_id', '=', self.fresh.id)])
         bank = journals.filtered(lambda journal: journal.type == 'bank')[:1]

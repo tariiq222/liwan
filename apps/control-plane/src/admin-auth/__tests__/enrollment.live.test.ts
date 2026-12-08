@@ -1,4 +1,5 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { testKeyring } from '../../__tests__/helpers/keyring.js'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import { migrate, transaction } from '../../db.js'
 import { totpAt, totpStep, newTotpSecret } from '../totp.js'
@@ -8,7 +9,7 @@ import { accountCapabilities } from '../grants.js'
 import { completeEnrollment, inviteAccount, issueReset, openInvitation } from '../enrollment.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
-const secretKey = Buffer.alloc(32, 3)
+const secretKey = testKeyring(3)
 const now = new Date('2026-11-01T10:00:00Z')
 if (!url) describe.skip('enrollment (requires CONTROL_TEST_DATABASE_URL)', () => {})
 else describe('enrollment', () => {
@@ -70,6 +71,16 @@ else describe('enrollment', () => {
     const secret = newTotpSecret()
     const foreign = seal(secretKey, secret, totpBoxAad(accountId + 1))
     await expect(transaction(pool, (c) => completeEnrollment(c, token, { password: 'a long enough password', totpCode: totpAt(secret, totpStep(now.getTime())), totpSecretBox: foreign, passkeyRegistered: true }, secretKey, now))).rejects.toMatchObject({ code: 'invalid' })
+    expect((await pool.query('SELECT status FROM vendor_accounts WHERE id=$1', [accountId])).rows[0].status).toBe('enrolling')
+  })
+  it('refuses a TOTP box naming a key id outside the ring with the same error, logging only the id', async () => {
+    const { token, accountId } = await transaction(pool, (c) => inviteAccount(c, 'operator', { email: 'ring@liwanos.com', displayName: 'R', roles: ['support'], reason: 'support' }, now))
+    const secret = newTotpSecret()
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const unknownKey = seal(testKeyring(3, 'k7'), secret, totpBoxAad(accountId))
+    await expect(transaction(pool, (c) => completeEnrollment(c, token, { password: 'a long enough password', totpCode: totpAt(secret, totpStep(now.getTime())), totpSecretBox: unknownKey, passkeyRegistered: true }, secretKey, now))).rejects.toMatchObject({ code: 'invalid' })
+    expect(logged.mock.calls).toEqual([[expect.stringContaining('key id %s'), 'k7']])
+    logged.mockRestore()
     expect((await pool.query('SELECT status FROM vendor_accounts WHERE id=$1', [accountId])).rows[0].status).toBe('enrolling')
   })
   it('rejects a consumed token on reuse', async () => {

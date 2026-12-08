@@ -32,7 +32,7 @@ for (const [url, outcome] of variants) {
   test(`browser rate-limit variant ${url}: ${outcome === 'nuxt' ? 'Nuxt only' : `403 ${outcome}`}`, () => {
     // Keep the raw URL: constructing a URL here would pre-normalize traversals.
     // Neither anonymous nor signed browser sessions may gain internal authority.
-    for (const cookie of ['', `session_id=${codec.seal('browser_sid', tenant)}`]) {
+    for (const cookie of ['', `__Host-session_id=${codec.seal('browser_sid', tenant)}`]) {
       for (const method of ['GET', 'POST']) {
         let plan
         let error

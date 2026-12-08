@@ -7,7 +7,7 @@ import { requireApiSession } from '../../../utils/apiSessionAdmission'
 import { canonicalApiPath } from '../../../utils/apiPath'
 import { heavyRouteKind } from '../../../utils/heavyRoutes'
 import { HEAVY_TIMEOUT } from '../../../utils/upstreamDeadlines'
-import { forwardPublicApi, isBookingApiPath, isPublicApiPath, PUBLIC_API_METHODS, PUBLIC_API_NAMESPACE_METHODS, publicBodyLimit } from '../../../utils/publicApi'
+import { forwardPublicApi, isBookingApiPath, isCookielessApiPath, isPublicApiPath, PUBLIC_API_METHODS, PUBLIC_API_NAMESPACE_METHODS, publicBodyLimit } from '../../../utils/publicApi'
 
 // Routes only this server may call (Nuxt writes them to Odoo directly, never through this proxy): a browser must not forge them.
 // The provider usage report is one: its rows come from the AI service's own stream and carry a credential only this server holds. The audit is the other: every row
@@ -66,7 +66,7 @@ export default defineEventHandler(async (event) => {
   const scope = heavy ? (publicMethods ? 'pdf' : 'heavy') : publicMethods ? (isBookingApiPath(apiPath) ? 'booking' : 'public') : 'session'
   return withTenantBody(event, scope, async () => {
     const body = await boundedTenantBody(event, publicBodyLimit(apiPath))
-    if (publicNamespace) return withTenantResponse(event, scope, async () => sendWebResponse(event, await forwardPublicApi(event, odooUrl, path, { method: event.method, body, heavy })))
+    if (isCookielessApiPath(apiPath)) return withTenantResponse(event, scope, async () => sendWebResponse(event, await forwardPublicApi(event, odooUrl, path, { method: event.method, body, heavy })))
     return withTenantResponse(event, scope, async () => Object.keys(headers).length
       ? sendWebResponse(event, await tenantTransport(event, odooUrl, path, { method: event.method, body, heavy }))
       : sendWebResponse(event, await legacyTenantResponse(event, odooUrl, path, { method: event.method, body, headers: withUiLocale(event, getProxyRequestHeaders(event, { host: false })), heavy })))

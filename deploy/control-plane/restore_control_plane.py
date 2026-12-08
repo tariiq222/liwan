@@ -35,6 +35,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -50,11 +51,11 @@ from deploy.backup.artifact import (
     DATABASE_MEMBER,
     MANIFEST_NAME,
     OBJECTS_DIRECTORY,
-    passphrase_from_environment,
 )
 from deploy.backup.capture import CONTROL_PLANE_SOURCE, RetentionPolicy, recovery_objectives
 from deploy.backup.dump import validate_db_name
 from deploy.backup.errors import BackupError
+from deploy.backup.keyring import keyring_from_environment
 from deploy.backup.manifest import as_utc
 from deploy.backup.store import build_store
 
@@ -111,6 +112,13 @@ def _target(name: str) -> str:
         return validate_db_name(name)
     except BackupError as error:
         raise RestoreError(str(error)) from error
+
+
+def _role(name: str) -> str:
+    """A role name that is safe to quote into the CREATE DATABASE statement."""
+    if not re.fullmatch(r'[a-z][a-z0-9_]*', name):
+        raise RestoreError('--owner-role must match [a-z][a-z0-9_]*')
+    return name
 
 
 def require_database_only(artifact_dir: Path) -> None:
@@ -188,18 +196,21 @@ def restore(args: argparse.Namespace, runner: Callable[..., object]) -> int:
     _require(scratch.is_absolute() and not scratch.exists(), '--scratch-root must be a new absolute directory')
     scratch.mkdir(mode=0o700, parents=True)
     store = build_store(args.store_root, os.environ)
-    passphrase_file = passphrase_from_environment(os.environ)
+    keyring = keyring_from_environment(os.environ)
     ref = recover.latest_artifact(store, CONTROL_PLANE_SOURCE)
     _require(ref is not None, f'the store holds no complete {CONTROL_PLANE_SOURCE} artifact to restore')
     fetched = recover.fetch_artifact(
-        store, ref, scratch / 'fetched', passphrase_file=passphrase_file, runner=runner,
+        store, ref, scratch / 'fetched', keyring=keyring, runner=runner,
     )
     require_database_only(fetched.artifact_dir)
     manifest = fetched.manifest
     dump = fetched.artifact_dir / DATABASE_MEMBER
     connection = _connection(args)
+    # The database belongs to the restoring role, as a served one does: the restore session creates every object in `public`,
+    # and the migration that follows runs as that role (control-roles.sql).
+    owner_clause = f' OWNER "{_role(args.owner_role)}"' if args.owner_role else ''
     _run(runner, [args.psql, '-X', '-v', 'ON_ERROR_STOP=1', *connection, '-d', 'postgres',
-                  '-c', f'CREATE DATABASE "{target}"'], f'creating {target}')
+                  '-c', f'CREATE DATABASE "{target}"{owner_clause}'], f'creating {target}')
     restore_argv = [args.pg_restore, '--no-owner', '--no-acl', '--exit-on-error', *connection, '-d', target, str(dump)]
     if args.owner_role:
         restore_argv += ['--role', args.owner_role]

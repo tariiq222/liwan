@@ -140,6 +140,18 @@ describe('public API namespace', () => {
     expect(send.mock.calls[0]![1].headers.get('set-cookie')).toBeNull()
   })
 
+  it.each([['/api/v1/inbox/hooks/whatsapp', 'POST'], ['/api/v1/inbox/hooks/tiktok', 'POST'], ['/api/v1/branding', 'GET']])('forwards %s without the browser cookie and drops any cookie Odoo sets', async (path, method) => {
+    transport.mockClear()
+    transport.mockResolvedValueOnce(new Response('{}', { headers: { 'set-cookie': 'session_id=fresh; Path=/' } }))
+    const { sendWebResponse } = await import('h3')
+    const send = vi.mocked(sendWebResponse); send.mockClear()
+    const event = sharedEvent(path, method, 'session_id=staff')
+    const { handler } = await setup()
+    await handler(event as never)
+    expect(transport).toHaveBeenCalledExactlyOnceWith(event, 'http://guard:8080', path, { method, body: undefined, headers: { cookie: '' } })
+    expect(send.mock.calls[0]![1].headers.get('set-cookie')).toBeNull()
+  })
+
   it('accepts only GET, HEAD and POST', async () => {
     transport.mockClear()
     const { handler } = await setup()

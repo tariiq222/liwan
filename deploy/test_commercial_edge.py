@@ -251,7 +251,7 @@ def _caddy_step(script_body: str, env: dict[str, str], *, snippet: bool, ca: str
 
     setup = 'set -eu\nmkdir -p /tmp/commercial /tmp/telephony /tmp/maintenance /tmp/proof\n'
     if telephony:
-        phone = render_edge.snippet({'tenant.example.test': {'asterisk': 'asterisk:8080', 'agent': 'pbx-agent:8080'}})
+        phone = render_edge.snippet({'tenant.example.test': {'freeswitch': 'freeswitch:5066', 'agent': 'pbx-agent:8080'}})
         setup += _heredoc('/tmp/telephony/routes.caddy', phone, 'LIWAN_PHONE')
     setup += f"cat > /tmp/Caddyfile <<'LIWAN_SRC'\n{relocate(SHARED_CADDYFILE.read_text(encoding='utf-8'))}\nLIWAN_SRC\n"
     if snippet:

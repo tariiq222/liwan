@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 import { dispatchRestorePublication } from './shared/restore-publication.js'
 import { Pool } from 'pg'
 import { getConfig } from './config.js'
-import { attachPoolErrorHandler, migrate } from './db.js'
+import { attachPoolErrorHandler, requireServingDatabase } from './db.js'
 import { createOdooAdapter, reconcileOdooOnboardings } from './shared/odoo-adapter.js'
 import { sharedOnboardingEnabled } from './shared/onboarding.js'
 import { createCommercialScheduler } from './commercial/scheduler.js'
@@ -42,7 +42,7 @@ export async function runSharedWorkerMain(): Promise<void> {
   let scheduler: ReturnType<typeof createCommercialScheduler> | undefined
   let storageLoop: Promise<void> | undefined
   try {
-    await admission.dispatch(() => migrate(pool))
+    await admission.dispatch(() => requireServingDatabase(pool))
     if (!admission.check() || signal.aborted) return
     const startedAt = new Date()
     // The worker's own beat runs on a timer, not in the job loop: a long backup or restore holds the loop, not the timer.

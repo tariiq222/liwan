@@ -7,8 +7,8 @@ Notes: chat has no capability of its own. Any active internal user of the curren
 (employee group or any role) may use it; the UI gate is the feature `chat.enabled`. There is no
 bell kind for chat: new messages arrive through the live bus (`liwan/chat` events), the unread
 badge and a 5-second poll fallback when the socket is down. A non-member of an existing
-conversation gets 403 «You are not a member of this conversation.»; a missing id or a
-conversation of another type gets 404. A read-only tenant keeps reading; every write answers 403
+conversation, a missing id and a conversation of another type all get the same 404
+`not_found`. A read-only tenant keeps reading; every write answers 403
 `tenant_read_only` and the composer is replaced by «الاشتراك للقراءة فقط».
 
 ## Core flow
@@ -24,7 +24,7 @@ conversation of another type gets 404. A read-only tenant keeps reading; every w
 | CHT-17 | Paging, 50 a page | staff1 | Pager under the list; offset in the URL; a filter change returns to page 1; `limit` 0 returns an empty page with the real `total` | `page /chat`, `GET /api/v1/chat/conversations` | decision | #160; Found 2026-10-28: `limit=0` yields no items (other lists treat 0 as the default) |
 | CHT-18 | Direct conversation row | staff1 | Named after the other person; online dot when `im_status` is online | `page /chat`, `GET /api/v1/chat/conversations` | planned | R3: online dot not checked; im_status may not update on scratch; Round 2 partial: direct row shows other person's name; online dot not tested |
 | CHT-19 | Group and channel rows | staff1 | Group badge icon; muted conversation shows «· مكتومة» | `page /chat`, `GET /api/v1/chat/conversations` | planned | R3: muted needs a muted conversation, not built; Round 2 partial: group/channel rows show type label; muted «· مكتومة» not tested |
-| CHT-22 | Conversations of another company | api | Never listed; opening one answers 404 or 403 | `GET /api/v1/chat/conversations`, `GET /api/v1/chat/conversations/<id>` | planned | R3: unknown id 404; other-company list not compared |
+| CHT-22 | Conversations of another company | api | Never listed; opening one answers 404 | `GET /api/v1/chat/conversations`, `GET /api/v1/chat/conversations/<id>` | planned | R3: unknown id 404; other-company list not compared |
 
 ## Create a conversation
 
@@ -46,7 +46,7 @@ conversation of another type gets 404. A read-only tenant keeps reading; every w
 | CHT-64 | Delete own message | staff1 | «حذف» asks inline «حذف هذه الرسالة؟» then «تأكيد الحذف» and calls `DELETE .../messages/<id>`; an edit can no longer empty a message (422 `invalid`, field `body`) | `PATCH /api/v1/chat/conversations/<id>/messages/<id>` `DELETE /api/v1/chat/conversations/<id>/messages/<id>` | planned | #160; Owner decision 2026-10-29: the company chooses what a delete does (CHT-119). Implemented on the branch `codex/chat-inbox-launch-fixes`; the proposed default is «تبقى عبارة حُذفت هذه الرسالة». Before: the delete was an edit to an empty body and answered 403 for the author (#184) |
 | CHT-69 | Search inside a conversation | staff1 | Search button in the header filters the thread by text; closing it restores the thread | `GET /api/v1/chat/conversations/<id>/messages` | planned | R3b: /chat/new and chat pages exceeded compile time on the loaded stack, not reached; R3: not reached |
 | CHT-70 | Older messages | staff1 | «تحميل الرسائل الأقدم» prepends one page keeping the scroll position; `before` and `after` together 422 «pass before or after, not both»; non-positive id 422 | `GET /api/v1/chat/conversations/<id>/messages` | planned | R3: API both 422 and non-positive 422 seen; older-messages button not run |
-| CHT-72 | Non-member acts in a conversation | staff2 | 403 «You are not a member of this conversation.» on every conversation route | `GET /api/v1/chat/conversations/<id>/messages`, `POST /api/v1/chat/conversations/<id>/messages` | planned | #197; Fixed on the branch `codex/chat-inbox-launch-fixes` (the access check runs before any field of the channel is read; `test_chat_security.py`), to be run again. Before: non-member hr_manager gets 403 with raw Odoo text «Uh-oh! Looks like you have stumbled upon some top-secret records… (discuss.channel)» instead of «You are not a member of this conversation.» |
+| CHT-72 | Non-member acts in a conversation | staff2 | The same 404 `not_found` as a missing id on every conversation route | `GET /api/v1/chat/conversations/<id>/messages`, `POST /api/v1/chat/conversations/<id>/messages` | planned | #197; covered by `test_chat_security.py`, to be run again |
 
 ## Realtime, unread and read receipts
 

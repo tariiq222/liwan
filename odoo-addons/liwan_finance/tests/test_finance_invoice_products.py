@@ -2,10 +2,11 @@
 import inspect
 
 from odoo import Command
+from odoo.exceptions import ValidationError
 from odoo.tests import tagged
 
-from .common import TAX_INCLUDED
-from .write_common import INVOICES, SAUDI_VAT, LiwanFinanceWriteCase
+from .common import SAUDI_VAT, TAX_INCLUDED
+from .write_common import INVOICES, LiwanFinanceWriteCase
 
 PICK = '/api/v1/products/pick'
 MODES = {'saas': 'control_plane', 'non_saas': 'local_policy'}
@@ -21,7 +22,6 @@ class TestFinanceInvoiceProducts(LiwanFinanceWriteCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.company.write({'vat': SAUDI_VAT, 'liwan_vat_registered': True})
         cls.catalog = cls.user_with('finance_catalog', PRODUCT_CAPABILITIES)
         cls.product = cls.make_product(cls.company, 'Audit service', 200.0, cls.sale_vat)
 
@@ -69,6 +69,8 @@ class TestFinanceInvoiceProducts(LiwanFinanceWriteCase):
 
     def registered(self, registered):
         self.company.liwan_vat_registered = registered
+        if registered:
+            self._unlink_zatca(self.company)
 
     def usd_rate(self, rate=0.25):
         """USD is 0.25 per SAR: a 200 SAR product costs 50 USD."""
@@ -184,10 +186,12 @@ class TestFinanceInvoiceProducts(LiwanFinanceWriteCase):
             self.assertEqual((invoice['amount_untaxed'], invoice['amount_tax'], invoice['amount_total']), (400, 0, 400))
             price = self.price_of(self.product, 2)
             self.assertEqual((price['amount_untaxed'], price['amount_tax'], price['amount_total']), (400, 0, 400))
-            # A line with no product follows stock, whatever the registration says.
-            plain = self.post_product_invoice({'name': 'Plain', 'price_unit': 100, 'tax_ids': self.sale_vat.ids})
+            # A line with no product follows the same rule.
+            taxed = self.product_body({'name': 'Plain', 'price_unit': 100, 'tax_ids': self.sale_vat.ids})
+            self.assertRefused(self.api('POST', INVOICES, json=taxed), 422, 'invalid', 'lines[0].tax_ids')
+            plain = self.post_product_invoice({'name': 'Plain', 'price_unit': 100})
             self.assertIsNone(plain['lines'][0]['product'])
-            self.assertEqual(plain['amount_tax'], 15)
+            self.assertEqual(plain['amount_tax'], 0)
             self.registered(True)
 
     def test_a_product_line_of_an_unregistered_establishment_refuses_taxes_on_create_and_edit(self):
@@ -241,12 +245,12 @@ class TestFinanceInvoiceProducts(LiwanFinanceWriteCase):
         invoice.invoice_line_ids.product_id = variant
         self.assertEqual(invoice.invoice_line_ids.tax_ids, self.sale_vat)
 
-    def test_a_plain_line_and_a_vendor_document_are_untouched_by_the_override(self):
+    def test_a_plain_line_refuses_a_written_tax_and_a_vendor_document_is_untouched(self):
         self.registered(False)
-        plain = self.orm_invoice(self.company, [{
-            'name': 'Plain', 'quantity': 1, 'price_unit': 100, 'tax_ids': [Command.set(self.sale_vat.ids)],
-        }])
-        self.assertEqual(plain.invoice_line_ids.tax_ids, self.sale_vat)
+        with self.assertRaises(ValidationError):
+            self.orm_invoice(self.company, [{
+                'name': 'Plain', 'quantity': 1, 'price_unit': 100, 'tax_ids': [Command.set(self.sale_vat.ids)],
+            }])
         product = self.make_product(self.company, 'Bought service', 50.0, self.sale_vat)
         product.supplier_taxes_id = [Command.set(self.purchase_vat.ids)]
         bill = self.orm_invoice(

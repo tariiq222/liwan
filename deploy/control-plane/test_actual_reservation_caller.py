@@ -40,7 +40,7 @@ class ActualReservationCaller(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix='liwan-actual-reservation-')
         self.home = Path(self.tmp.name)
         self.state = self.home / 'processes'; self.state.mkdir(mode=0o700)
-        for name in ('control-db-password', 'control-service-key', 'control-database-url', 'inventory-v2.json', 'runtime.env'):
+        for name in ('control-db-password', 'control-db-owner-password', 'control-db-app-password', 'control-service-key', 'control-database-url', 'control-migration-database-url', 'inventory-v2.json', 'runtime.env'):
             (self.home / name).write_text('{}' if name.endswith('.json') else 'fake')
         (self.home / 'processes.lock').touch()
         self.bin = self.home / 'fake-bin'; self.bin.mkdir()

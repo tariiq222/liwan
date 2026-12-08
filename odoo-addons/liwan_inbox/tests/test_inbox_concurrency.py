@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Two transactions on one snapshot: a keyword stays in one kind, and a TikTok channel stays within its item limit."""
+"""Two transactions on one snapshot: keywords, TikTok item limits and a relay removal racing a new channel."""
+import os
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -11,6 +12,7 @@ from odoo.tools import mute_logger
 
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_inbox.adapters import tiktok
+from odoo.addons.liwan_inbox.models import channel_tiktok
 
 QUESTION = {'kind': 'question', 'question': 'Do you deliver?', 'answer': 'Yes, city-wide.'}
 
@@ -48,6 +50,43 @@ class TestInboxConcurrency(TransactionCase):
                 rows = self._env(cleanup)['liwan.inbox.opt.keyword'].search([('normalized', '=', word)])
                 self.assertEqual(rows.mapped('kind'), ['stop'])
                 rows.unlink()
+                cleanup.commit()
+
+    def test_a_relay_removal_waits_for_a_channel_being_created_for_its_account(self):
+        open_id = 'race-' + uuid4().hex
+        with self.registry.cursor() as setup:
+            env = self._env(setup)
+            connection_id = env['liwan.integration.connection'].create({
+                'company_id': self.company_id, 'provider': 'tiktok', 'external_id': open_id,
+            }).id
+            row_id = env['liwan.inbox.tiktok.unbind'].create({'open_id': open_id}).id
+            setup.commit()
+        relay = {'LIWAN_TIKTOK_RELAY_URL': 'http://tiktok-relay:8090', 'LIWAN_TIKTOK_RELAY_TOKEN': 'test-only-relay-token'}
+        try:
+            with patch.dict(os.environ, relay), patch.object(channel_tiktok.requests, 'request') as request:
+                with self.registry.cursor() as creating:
+                    env = self._env(creating)
+                    with patch.object(type(env['liwan.entitlement.service']), 'require'):
+                        env['liwan.inbox.channel'].create({
+                            'name': 'TikTok race', 'kind': 'tiktok', 'state': 'connected', 'connection_id': connection_id,
+                        })
+                    with self.registry.cursor() as cron:
+                        row = self._env(cron)['liwan.inbox.tiktok.unbind'].browse(row_id)
+                        row._liwan_unbind([])
+                        self.assertTrue(row.exists())
+                    creating.commit()
+                with self.registry.cursor() as cron:
+                    row = self._env(cron)['liwan.inbox.tiktok.unbind'].browse(row_id)
+                    row._liwan_unbind([])
+                    self.assertFalse(row.exists())
+                    cron.commit()
+            request.assert_not_called()
+        finally:
+            with self.registry.cursor() as cleanup:
+                env = self._env(cleanup)
+                env['liwan.inbox.tiktok.unbind'].search([('open_id', '=', open_id)]).unlink()
+                env['liwan.inbox.channel'].search([('connection_id', '=', connection_id)]).unlink()
+                env['liwan.integration.connection'].browse(connection_id).unlink()
                 cleanup.commit()
 
     def _channel(self):

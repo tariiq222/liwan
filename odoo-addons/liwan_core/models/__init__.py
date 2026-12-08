@@ -21,6 +21,7 @@ from . import (
     res_groups,
     res_partner,
     res_users,
+    sealed_mixin,
     setup_step,
     sms_gateway,
 )

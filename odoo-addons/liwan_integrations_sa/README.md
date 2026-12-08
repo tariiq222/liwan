@@ -26,8 +26,23 @@ connection._liwan_test()                   # provider probe; writes state, statu
 connection._liwan_secret(name)             # one decrypted secret
 ```
 
-An oauth connection refreshes its access token inside `_liwan_access` under a blocking row lock (`SELECT ... FOR UPDATE`; a concurrent caller waits and reads the stored token); a
-refresh refused by the provider marks the connection `error` and raises `ReconnectRequired` (a `UserError`).
+An oauth connection refreshes its access token inside `_liwan_access`. A token still valid is returned as it is.
+Otherwise the refresh runs on a cursor of its own: READ COMMITTED, it takes the advisory lock
+(`pg_advisory_xact_lock`; a concurrent caller waits, then reads the committed token and does not call the provider),
+calls the provider with no row lock held, and stores the new grant on that same cursor under a waiting
+`FOR NO KEY UPDATE` row lock (a row that references the connection does not block it). The advisory lock and the row
+lock each wait at most `ROW_LOCK_TIMEOUT` (30 s, longer than the provider's 10 s timeout), then raise
+`LockNotAvailable`, which the request retry answers. The OAuth callback takes the same advisory lock before it stores a
+grant. A refresh refused by the provider commits the state `error` the same way (unless the grant changed meanwhile or
+another writer holds the row: the marker never waits), so it stays when the caller rolls back, and raises
+`ReconnectRequired` (a `UserError`). The mark is the state `error`: an automatic caller (a send, a cron, a webhook)
+does not send a marked connection to the provider again, while the administrator's test (`_liwan_test`, the test
+route, a patch to `pending`) asks the provider again and heals the connection when it answers.
+The caller's snapshot does not see either commit: `_liwan_access` returns the token to use, and a transaction that
+writes the connection row after a refresh gets a serialization failure (a request is retried; a cron run is not).
+A row that another transaction holds locked (the caller's own flushed writes, savepoint writes included) gets a retryable
+`ConcurrencyError` just before the provider would be called: a `FOR NO KEY UPDATE NOWAIT` probe on the refresh's cursor,
+rolled back to its savepoint, so a request that has to probe writes the row after the probe (the patch route does).
 The refresh token never leaves the service.
 
 ## Routes

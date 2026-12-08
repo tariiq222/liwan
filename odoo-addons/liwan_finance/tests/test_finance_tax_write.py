@@ -6,7 +6,7 @@ from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests import tagged
 
-from .common import TAX_EXCLUDED, TAX_INCLUDED, LiwanFinanceCase
+from .common import SAUDI_VAT, TAX_EXCLUDED, TAX_INCLUDED, LiwanFinanceCase
 from .write_common import PASSWORD, LiwanFinanceWriteCase
 
 API = '/api/v1/finance'
@@ -250,6 +250,8 @@ class TestFinanceTaxCompanyMode(LiwanFinanceCase):
         super().setUpClass()
         cls.included = cls._fresh_company_manager('Finance Included Company', *cls.INCLUDED, price_mode=TAX_INCLUDED)
         cls.excluded = cls._fresh_company_manager('Finance Excluded Company', *cls.EXCLUDED, price_mode=TAX_EXCLUDED)
+        # The documents below carry a sale tax: both establishments are registered for VAT.
+        (cls.included + cls.excluded).write({'vat': SAUDI_VAT, 'liwan_vat_registered': True})
 
     def call(self, session, method, path, body=None, status=200):
         """One call as the finance manager of ``session``: a ``(login, password)`` pair of a company here."""

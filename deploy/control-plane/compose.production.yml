@@ -11,7 +11,8 @@
 #
 # Processes in this file:
 #   control-db      PostgreSQL 16, own volume, internal network only (no published port in this file).
-#   control-migrate one-shot schema migration (profile `migrate`): run it first on every deployment and upgrade.
+#   control-migrate one-shot schema migration (profile `migrate`) as the database owner role: run it first on every deployment and
+#                   upgrade. No other service migrates; each refuses to start on a schema older than its build.
 #   control-api     HTTPS API of the control plane, one instance.
 #   control-worker  ordinary operator-job worker (profile `operator-jobs`); idle when LIWAN_TENANCY_MODE=shared, so it is off by default.
 #   control-admin   admin CLI (profile `admin`): bootstrap-owner, reset-account, catalog-import, approve-restore.
@@ -44,7 +45,8 @@ x-control-process: &control-process
   build:
     context: ../..
     dockerfile: deploy/control-plane/Dockerfile
-  # Secrets live only in this private file (mode 0600, outside the repository); see env.production.example.
+  # Secrets live only in this private file (mode 0600, outside the repository); see env.production.example. It carries the
+  # runtime role's database URL and never the owner's: that is control-migrate's alone (env.migrate.example).
   env_file: ${LIWAN_CONTROL_ENV_FILE:?set LIWAN_CONTROL_ENV_FILE}
   environment:
     LIWAN_TENANCY_MODE: shared
@@ -97,12 +99,20 @@ services:
       start_period: 30s
     networks: [control_data]
 
+  # The one process that changes the schema. It connects as liwan_control_owner with its own env file and mounts nothing else of
+  # the control plane: no TLS key, no service key, no state directory, and only the control database network.
   control-migrate:
-    <<: *control-process
+    <<: [*hardening, *control-user]
+    image: liwan-control-plane:${LIWAN_IMAGE_TAG:?set LIWAN_IMAGE_TAG}
+    build:
+      context: ../..
+      dockerfile: deploy/control-plane/Dockerfile
     profiles: [migrate]
     restart: "no"
+    env_file: ${LIWAN_CONTROL_MIGRATE_ENV_FILE:?set LIWAN_CONTROL_MIGRATE_ENV_FILE}
     command: ["node", "--import", "tsx", "src/migrate.ts"]
     mem_limit: 512m
+    networks: [control_data]
     depends_on:
       control-db: { condition: service_healthy }
 

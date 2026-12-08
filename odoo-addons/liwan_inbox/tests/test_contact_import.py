@@ -1,11 +1,13 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import base64
+import json
 from datetime import timedelta
 
 from odoo import fields
 from odoo.tests import tagged
 
 from .campaign_common import BASE, CampaignCase
+from odoo.addons.liwan_inbox.controllers.contact_marketing import MAX_IMPORT_BODY_BYTES
 
 IMPORT = f'{BASE}/contacts/import'
 BOM = '﻿'
@@ -112,6 +114,15 @@ class TestContactImport(CampaignCase):
         big = 'phone\n' + '+966501110013\n' * 200_000
         self.assertGreater(len(big), 2 * 1024 * 1024)
         self.assertError(self.upload(big), 413, 'payload_too_large')
+
+    def test_an_import_body_exactly_at_the_limit_is_accepted(self):
+        body = json.dumps({
+            'name': 'list.csv', 'data': base64.b64encode(b'phone\n+966501110015\n').decode(), 'tag_ids': [], 'consent': 'unknown',
+        })
+        response = self.url_open(
+            IMPORT, data=body.ljust(MAX_IMPORT_BODY_BYTES).encode(), headers={'Content-Type': 'application/json'}, method='POST',
+        )
+        self.assertEqual((response.status_code, response.json().get('created')), (200, 1), response.text)
 
     def test_imported_contacts_survive_the_retention_purge_while_they_are_recent(self):
         self.upload('phone\n+966501110014\n')

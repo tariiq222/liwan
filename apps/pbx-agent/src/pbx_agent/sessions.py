@@ -1,9 +1,9 @@
-"""WebRTC SIP session lifecycle: password rotation with overlap, atomic pbx-db writes, revocation, and expiry reaping.
+"""Multi-tenant WebRTC SIP session lifecycle: password rotation with overlap, atomic cell-db writes, revocation and reaping.
 
-Asterisk 22 matches PJSIP digest authentication by ``(realm, username)`` and stops at the first matching ``auth``
-object listed on the endpoint. Each session therefore allocates its own ``slot = secrets.token_hex(4)`` with
-``auth_id = f"{ext}_{slot}"`` and ``auth_username = f"{ext}-{slot}"``, allowing the newest session and at most one
-immediately preceding live session to coexist during the overlap window without colliding.
+Every session is strictly scoped by ``(tenant_id, extension)`` so two tenants sharing a FreeSWITCH cell can both
+assign extension ``1001`` with completely independent locks, auth slots, passwords and expiry timers. Each session
+allocates ``slot = secrets.token_hex(4)`` with ``auth_id = f"{ext}_{slot}"`` and ``auth_username = f"{ext}-{slot}"``,
+keeping at most the immediately preceding live session during the overlap window.
 """
 
 from __future__ import annotations
@@ -16,13 +16,14 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from pbx_agent.pbx_db import PbxStore, PbxStoreError
+from pbx_agent.cell_db import CellStore, CellStoreError
 from pbx_agent.signing import turn_rest_credentials
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from pbx_agent.settings import Settings
+    from pbx_agent.tenants import TenantConfig
 
 log = logging.getLogger(__name__)
 
@@ -33,13 +34,15 @@ REAP_STALE_SECONDS = 60
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
-    auth_id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    auth_id TEXT NOT NULL,
     extension TEXT NOT NULL,
     auth_username TEXT NOT NULL,
     created_at REAL NOT NULL,
-    expires_at REAL NOT NULL
+    expires_at REAL NOT NULL,
+    PRIMARY KEY (tenant_id, auth_id)
 );
-CREATE INDEX IF NOT EXISTS sessions_ext_created ON sessions (extension, created_at);
+CREATE INDEX IF NOT EXISTS sessions_tenant_ext_created ON sessions (tenant_id, extension, created_at);
 """
 
 
@@ -80,12 +83,12 @@ def ice_servers_for_session(
 
 
 class SessionManager:
-    """Tracks active WebRTC SIP sessions in SQLite and writes Asterisk's PJSIP realtime rows to pbx-db."""
+    """Tracks active WebRTC SIP sessions per ``(tenant_id, extension)`` in SQLite and writes ``cell-db`` rows."""
 
     def __init__(
         self,
         settings: Settings,
-        store: PbxStore,
+        store: CellStore,
         *,
         clock: Callable[[], float] = time.time,
     ) -> None:
@@ -94,7 +97,7 @@ class SessionManager:
         self._clock = clock
         self._db_lock = threading.Lock()
         self._locks_guard = threading.Lock()
-        self._ext_locks: dict[str, threading.Lock] = {}
+        self._ext_locks: dict[tuple[str, str], threading.Lock] = {}
         self._connection = sqlite3.connect(str(settings.queue_path), timeout=10, check_same_thread=False)
         self._connection.row_factory = sqlite3.Row
         with self._db_lock:
@@ -103,36 +106,38 @@ class SessionManager:
             self._connection.executescript(SCHEMA)
             self._connection.commit()
 
-    def _lock_for(self, extension: str) -> threading.Lock:
+    def _lock_for(self, tenant_id: str, extension: str) -> threading.Lock:
+        key = (tenant_id, extension)
         with self._locks_guard:
-            lock = self._ext_locks.get(extension)
+            lock = self._ext_locks.get(key)
             if lock is None:
                 lock = threading.Lock()
-                self._ext_locks[extension] = lock
+                self._ext_locks[key] = lock
             return lock
 
-    def _load_extension_rows(self, extension: str) -> list[sqlite3.Row]:
+    def _load_extension_rows(self, tenant_id: str, extension: str) -> list[sqlite3.Row]:
         with self._db_lock:
             return self._connection.execute(
-                "SELECT auth_id, extension, auth_username, created_at, expires_at "
-                "FROM sessions WHERE extension = ? ORDER BY created_at DESC, rowid DESC",
-                (extension,),
+                "SELECT tenant_id, auth_id, extension, auth_username, created_at, expires_at "
+                "FROM sessions WHERE tenant_id = ? AND extension = ? ORDER BY created_at DESC, rowid DESC",
+                (tenant_id, extension),
             ).fetchall()
 
-    def _next_slot(self, extension: str, existing_ids: set[str]) -> tuple[str, str]:
+    def _next_slot(self, tenant_id: str, extension: str, existing_ids: set[str]) -> tuple[str, str]:
         while True:
             slot = secrets.token_hex(SLOT_BYTES)
-            auth_id = f"{extension}_{slot}"
+            auth_id = f"{tenant_id}_{extension}_{slot}"
             if auth_id not in existing_ids:
                 return auth_id, f"{extension}-{slot}"
 
-    def issue(self, extension: str, *, now: float | None = None) -> IssuedSession:
-        """Mint a new session for ``extension``, keeping at most one immediately preceding live auth for overlap."""
-        with self._lock_for(extension):
+    def issue(self, tenant: TenantConfig, extension: str, *, now: float | None = None) -> IssuedSession:
+        """Mint a new session for ``(tenant, extension)``, keeping at most one preceding live session for overlap."""
+        tenant_id = tenant.tenant_id
+        with self._lock_for(tenant_id, extension):
             moment = self._clock() if now is None else now
-            rows = self._load_extension_rows(extension)
+            rows = self._load_extension_rows(tenant_id, extension)
             existing_ids = {str(row["auth_id"]) for row in rows}
-            auth_id, auth_username = self._next_slot(extension, existing_ids)
+            auth_id, auth_username = self._next_slot(tenant_id, extension, existing_ids)
             password = secrets.token_urlsafe(SESSION_PASSWORD_BYTES)
 
             live = [row for row in rows if float(row["expires_at"]) > moment]
@@ -150,45 +155,47 @@ class SessionManager:
                 stale_ids.extend(str(row["auth_id"]) for row in live)
                 stale_ids.extend(str(row["auth_id"]) for row in expired)
 
-            # The session is recorded before its password reaches pbx-db, so the reaper knows of every password the
-            # PBX may hold: a failure or a crash between the two writes never leaves one without an expiry.
+            # The session is recorded before its password reaches cell-db, so the reaper knows of every password the
+            # cell may hold: a failure or a crash between the two writes never leaves one without an expiry.
             expires_at = moment + self._settings.session_seconds
             with self._db_lock, self._connection:
                 self._connection.execute(
-                    "INSERT INTO sessions (auth_id, extension, auth_username, created_at, expires_at) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (auth_id, extension, auth_username, moment, expires_at),
+                    "INSERT INTO sessions (tenant_id, auth_id, extension, auth_username, created_at, expires_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (tenant_id, auth_id, extension, auth_username, moment, expires_at),
                 )
 
-            active_auth_ids = [auth_id] + [kept_id for kept_id, _ in kept]
             try:
                 self._store.upsert_extension_session(
+                    tenant_id,
                     extension=extension,
                     auth_id=auth_id,
                     auth_username=auth_username,
                     password=password,
-                    auth_ids=active_auth_ids,
-                    session_seconds=self._settings.session_seconds,
-                    transport=self._settings.pjsip_transport,
-                    context=self._settings.pjsip_context,
-                    from_domain=self._settings.public_host,
+                    expires_at=expires_at,
                     drop_auth_ids=stale_ids,
                 )
-            except PbxStoreError:
-                # The commit may have reached the PBX all the same. Nobody was given this password, so its row stays
-                # and is due at once: the reaper removes it from pbx-db.
+            except CellStoreError:
+                # The commit may have reached cell-db all the same. Nobody was given this password, so its row stays
+                # and is due at once: the reaper removes it from cell-db.
                 with self._db_lock, self._connection:
-                    self._connection.execute("UPDATE sessions SET expires_at = ? WHERE auth_id = ?", (moment, auth_id))
+                    self._connection.execute(
+                        "UPDATE sessions SET expires_at = ? WHERE tenant_id = ? AND auth_id = ?",
+                        (moment, tenant_id, auth_id),
+                    )
                 raise
 
             with self._db_lock, self._connection:
                 for kept_id, overlap_until in kept:
                     self._connection.execute(
-                        "UPDATE sessions SET expires_at = ? WHERE auth_id = ?",
-                        (overlap_until, kept_id),
+                        "UPDATE sessions SET expires_at = ? WHERE tenant_id = ? AND auth_id = ?",
+                        (overlap_until, tenant_id, kept_id),
                     )
                 for stale_id in stale_ids:
-                    self._connection.execute("DELETE FROM sessions WHERE auth_id = ?", (stale_id,))
+                    self._connection.execute(
+                        "DELETE FROM sessions WHERE tenant_id = ? AND auth_id = ?",
+                        (tenant_id, stale_id),
+                    )
 
             ice_servers = ice_servers_for_session(
                 extension=extension,
@@ -199,7 +206,7 @@ class SessionManager:
                 now=moment,
             )
             return IssuedSession(
-                ws_url=self._settings.public_ws_url,
+                ws_url=tenant.public_ws_url,
                 extension=extension,
                 auth_username=auth_username,
                 password=password,
@@ -207,59 +214,60 @@ class SessionManager:
                 expires_in_seconds=self._settings.session_seconds,
             )
 
-    def revoke(self, extension: str) -> None:
-        """Delete the extension's endpoint, aor, and all auth rows from pbx-db and SQLite."""
-        with self._lock_for(extension):
-            rows = self._load_extension_rows(extension)
-            auth_ids = [str(row["auth_id"]) for row in rows]
-            self._store.delete_extension(extension=extension, auth_ids=auth_ids)
-            if auth_ids:
-                with self._db_lock, self._connection:
-                    self._connection.execute("DELETE FROM sessions WHERE extension = ?", (extension,))
+    def revoke(self, tenant: TenantConfig, extension: str) -> None:
+        """Delete all active sessions of ``(tenant, extension)`` from ``cell-db`` and SQLite."""
+        tenant_id = tenant.tenant_id
+        with self._lock_for(tenant_id, extension):
+            self._store.revoke_extension_sessions(tenant_id, extension=extension, auth_ids=())
+            with self._db_lock, self._connection:
+                self._connection.execute(
+                    "DELETE FROM sessions WHERE tenant_id = ? AND extension = ?",
+                    (tenant_id, extension),
+                )
 
     def reap(self, *, now: float | None = None) -> int:
-        """Delete expired or past-overlap auths; when an extension has zero live sessions left, delete endpoint and aor too."""
+        """Delete expired or past-overlap sessions from ``cell-db`` and SQLite across all tenants."""
         moment = self._clock() if now is None else now
         with self._db_lock:
-            extensions = [
-                str(row["extension"])
+            pairs = [
+                (str(row["tenant_id"]), str(row["extension"]))
                 for row in self._connection.execute(
-                    "SELECT DISTINCT extension FROM sessions WHERE expires_at <= ?",
+                    "SELECT DISTINCT tenant_id, extension FROM sessions WHERE expires_at <= ?",
                     (moment,),
                 ).fetchall()
             ]
 
         cleaned = 0
-        for extension in extensions:
-            with self._lock_for(extension):
-                rows = self._load_extension_rows(extension)
+        for tenant_id, extension in pairs:
+            with self._lock_for(tenant_id, extension):
+                rows = self._load_extension_rows(tenant_id, extension)
                 live = [row for row in rows if float(row["expires_at"]) > moment]
                 expired = [row for row in rows if float(row["expires_at"]) <= moment]
                 if not expired:
                     continue
                 expired_ids = [str(row["auth_id"]) for row in expired]
                 try:
-                    if live:
-                        self._store.update_endpoint_auths(
-                            extension=extension,
-                            auth_ids=[str(row["auth_id"]) for row in live],
-                            drop_auth_ids=expired_ids,
-                        )
-                    else:
-                        self._store.delete_extension(extension=extension, auth_ids=expired_ids)
-                except PbxStoreError as exc:
-                    log.warning("session reap for %s deferred: %s", extension, type(exc).__name__)
+                    self._store.revoke_extension_sessions(
+                        tenant_id,
+                        extension=extension,
+                        auth_ids=expired_ids if live else (),
+                    )
+                except CellStoreError as exc:
+                    log.warning("session reap for %s/%s deferred: %s", tenant_id, extension, type(exc).__name__)
                     continue
 
                 with self._db_lock, self._connection:
                     for auth_id in expired_ids:
-                        self._connection.execute("DELETE FROM sessions WHERE auth_id = ?", (auth_id,))
+                        self._connection.execute(
+                            "DELETE FROM sessions WHERE tenant_id = ? AND auth_id = ?",
+                            (tenant_id, auth_id),
+                        )
                 cleaned += len(expired_ids)
         return cleaned
 
-    def active_sessions(self, extension: str) -> list[dict]:
-        """Snapshot of stored session rows for ``extension`` (newest first)."""
-        return [dict(row) for row in self._load_extension_rows(extension)]
+    def active_sessions(self, tenant_id: str, extension: str) -> list[dict]:
+        """Snapshot of stored session rows for ``(tenant_id, extension)`` (newest first)."""
+        return [dict(row) for row in self._load_extension_rows(tenant_id, extension)]
 
     def close(self) -> None:
         with self._db_lock:

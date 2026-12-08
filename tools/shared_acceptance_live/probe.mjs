@@ -217,13 +217,13 @@ async function run() {
   // ---- Proof 5: session cookie flags
   try {
     const all = [...(authA.setCookie || []), ...(authB.setCookie || [])]
-    const session = all.filter(c => c.startsWith('session_id='))
+    const session = all.filter(c => c.startsWith('__Host-session_id='))
     const checks = session.map(c => ({
       secure: /;\s*Secure/i.test(c),
       httpOnly: /;\s*HttpOnly/i.test(c),
       sameSiteLax: /;\s*SameSite=Lax/i.test(c),
       noDomain: !/;\s*Domain=/i.test(c),
-      line: redact(c.split(';').filter(p => !/^session_id=/.test(p.trim())).join(';')),
+      line: redact(c.split(';').filter(p => !/^__Host-session_id=/.test(p.trim())).join(';')),
     }))
     const ok = checks.length >= 1 && checks.every(c => c.secure && c.httpOnly && c.sameSiteLax && c.noDomain)
     record('session-cookie-flags', ok,

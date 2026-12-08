@@ -8,7 +8,7 @@ PASSWORD = 'twelve-chars-ok'
 
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')
 class TestSecondStepReset(TransactionCase):
-    """An administrator resets a user's second step: the codes and remembered devices both go."""
+    """An administrator resets a user's second step: the codes, remembered devices and live sessions all go."""
 
     @classmethod
     def setUpClass(cls):
@@ -47,6 +47,15 @@ class TestSecondStepReset(TransactionCase):
         entry = self.env['liwan.access.audit'].search([('action', '=', 'user.second_step_reset')], limit=1)
         self.assertEqual(entry.target_id, self.employee.id)
         self.assertEqual(entry.actor_id.id, self.admin.id)
+
+    def test_the_reset_changes_the_session_token_of_that_user_only(self):
+        # Stock caches a token by session id alone, so each user has their own.
+        target_sid, other_sid = 'a' * 84, 'b' * 84
+        target = self.employee._compute_session_token(target_sid)
+        other = self.admin._compute_session_token(other_sid)
+        self.service._liwan_reset_second_step(self.employee, self.service._liwan_user_version(self.employee))
+        self.assertNotEqual(self.employee._compute_session_token(target_sid), target)
+        self.assertEqual(self.admin._compute_session_token(other_sid), other)
 
     def test_a_caller_without_the_capability_is_refused(self):
         colleague = new_test_user(

@@ -22,6 +22,7 @@ from odoo.tests import new_test_user
 TODAY = date(2026, 10, 19)
 PERIOD_START = date(2025, 11, 1)
 COMPANY_NAME = 'Perf Co'
+COMPANY_VAT = '300000000000003'
 SCRATCH_DB = re.compile(r'liwan_scratch_[a-z0-9_]{1,42}')
 INVOICE_BATCH = 500
 PAYMENT_RATE = 0.7
@@ -58,7 +59,12 @@ def seed(env, scale):
     # --- company, chart, users --------------------------------------------------------------------
     begin = time.monotonic()
     sa = env.ref('base.sa')
-    company = env['res.company'].create({'name': COMPANY_NAME, 'country_id': sa.id, 'currency_id': env.ref('base.SAR').id})
+    # The seeded sales carry VAT, so the company is registered for it; its journals then carry the ZATCA format,
+    # which refuses to post before onboarding, so the format is taken off below.
+    company = env['res.company'].create({
+        'name': COMPANY_NAME, 'country_id': sa.id, 'currency_id': env.ref('base.SAR').id,
+        'vat': COMPANY_VAT, 'liwan_vat_registered': True,
+    })
     env['account.chart.template'].try_loading('sa', company)
     zatca = env.ref('l10n_sa_edi.edi_sa_zatca')
     env['account.journal'].search([('company_id', '=', company.id)]).edi_format_ids = [Command.unlink(zatca.id)]

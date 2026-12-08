@@ -6,6 +6,7 @@ import {
 } from '@liwan/commercial-contracts'
 import { actorName } from '../admin-auth/accounts.js'
 import type { Config } from '../config.js'
+import type { Keyring } from '../shared/keyring.js'
 import { listModels, ProviderCallError, testCompletion, type Fetcher, type ProbeTarget } from './client.js'
 import { checkEndpoint, EndpointError, type Resolver } from './endpoint.js'
 import { guardedFetcher } from './guarded-fetch.js'
@@ -57,15 +58,15 @@ async function endpointFor(preset: Preset | undefined, given: string | undefined
 }
 
 /** The key a provider may use: the one the request carries, or the stored one of the same provider id when the same preset and endpoint are still chosen. */
-function keyFor(preset: Preset, baseUrl: string, given: string | undefined, stored: StoredProvider | undefined, secret: Buffer | undefined, fail: Input['fail']): string | null {
+function keyFor(preset: Preset, baseUrl: string, given: string | undefined, stored: StoredProvider | undefined, ring: Keyring | undefined, fail: Input['fail']): string | null {
   if (!preset.needs_api_key) {
     if (given !== undefined) throw fail(422, 'api_key_not_allowed')
     return null
   }
   if (given !== undefined) return given
   if (stored?.sealed && stored.preset === preset.id && (stored.baseUrl ?? preset.base_url) === baseUrl) {
-    if (!secret) throw fail(503, 'secret_key_unavailable')
-    return openKey(secret, stored.sealed)
+    if (!ring) throw fail(503, 'secret_key_unavailable')
+    return openKey(ring, stored.sealed)
   }
   return null
 }
@@ -82,9 +83,9 @@ function usageFor(preset: Preset, requested: boolean | undefined, stored: Stored
   return requested ?? (stored?.preset === preset.id ? stored.streamUsage : preset.stream_usage)
 }
 
-const needSecret = (config: Config, fail: Input['fail']): Buffer => {
+const needKeyring = (config: Config, fail: Input['fail']): Keyring => {
   if (!config.admin) throw fail(503, 'secret_key_unavailable')
-  return config.admin.secretKey
+  return config.admin.keyring
 }
 
 /** One audit entry of a call that sends a key to a provider or lists its models: which provider, preset and host, the model tested, and the outcome. Never the key. */
@@ -138,7 +139,7 @@ export async function aiProviderHttp(pool: Pool, config: Config, input: Input, d
   }
   const { preset, baseUrl } = endpoint
   const audited = <T>(outcome: string, result: T): Promise<T> => auditProbe(pool, auth.actor, action, reason, { ...meta, baseUrl }, outcome).then(() => result)
-  const apiKey = keyFor(preset, baseUrl, undefined, stored, config.admin?.secretKey, fail)
+  const apiKey = keyFor(preset, baseUrl, undefined, stored, config.admin?.keyring, fail)
   const target: ProbeTarget = { preset, baseUrl, apiKey, streamUsage: stored.streamUsage }
   if (preset.needs_api_key && !apiKey) {
     if (route === 'models') { await audited('api_key_required', null); throw fail(422, 'api_key_required') }
@@ -195,7 +196,7 @@ async function redeliver(pool: Pool, config: Config, input: Input): Promise<unkn
 }
 
 /** The rules a configuration must meet before any row is written; each failure is a stable 422 code. */
-async function validated(request: z.infer<typeof aiProviderSaveSchema>, stored: StoredConfig | null, secret: Buffer | undefined, input: Input, deps: AiProviderDeps): Promise<{
+async function validated(request: z.infer<typeof aiProviderSaveSchema>, stored: StoredConfig | null, ring: Keyring | undefined, input: Input, deps: AiProviderDeps): Promise<{
   providers: StoredProvider[]; keys: Map<string, string | null>; models: NewConfig['models']; keyChanges: number
 }> {
   const { fail } = input
@@ -206,13 +207,13 @@ async function validated(request: z.infer<typeof aiProviderSaveSchema>, stored: 
   for (const [id, entry] of Object.entries(request.providers)) {
     const { preset, baseUrl } = await endpointFor(findPreset(entry.preset), entry.base_url, fail, deps.resolve)
     const previous = storedProviders.get(id)
-    const apiKey = keyFor(preset, baseUrl, entry.api_key, previous, secret, fail)
+    const apiKey = keyFor(preset, baseUrl, entry.api_key, previous, ring, fail)
     if (preset.needs_api_key && !apiKey) throw fail(422, 'api_key_required')
     const streamUsage = usageFor(preset, entry.stream_usage, previous, fail)
     let sealed: Buffer | null = null
     let last4: string | null = null
     if (apiKey) {
-      if (entry.api_key !== undefined) { sealed = sealKey(secret!, apiKey); last4 = apiKey.slice(-LAST_CHARS); keyChanges += 1 } else { sealed = previous!.sealed; last4 = previous!.last4 }
+      if (entry.api_key !== undefined) { sealed = sealKey(ring!, apiKey); last4 = apiKey.slice(-LAST_CHARS); keyChanges += 1 } else { sealed = previous!.sealed; last4 = previous!.last4 }
     }
     keys.set(id, apiKey)
     providers.push({ id, preset: preset.id, provider: preset.provider, baseUrl: preset.named ? null : (preset.base_url ?? baseUrl), streamUsage, sealed, last4 })
@@ -267,7 +268,7 @@ async function save(pool: Pool, config: Config, input: Input, deps: AiProviderDe
   const { auth, fail } = input
   const request = body(aiProviderSaveSchema, input.raw, fail)
   const hasKey = Object.values(request.providers).some(provider => provider.api_key !== undefined)
-  const secret = hasKey ? needSecret(config, fail) : config.admin?.secretKey
+  const ring = hasKey ? needKeyring(config, fail) : config.admin?.keyring
   const client: PoolClient = await pool.connect()
   let broken = false
   let locked = false
@@ -280,7 +281,7 @@ async function save(pool: Pool, config: Config, input: Input, deps: AiProviderDe
     locked = true
     await client.query('BEGIN')
     const stored = await readConfig(client, true)
-    const checked = await validated(request, stored, secret, input, deps)
+    const checked = await validated(request, stored, ring, input, deps)
     const next: NewConfig = {
       revision: (stored?.revision ?? 0) + 1, marginBps: request.margin_bps, updatedBy: actorName({ id: auth.actor }),
       providers: checked.providers, models: checked.models, routes: request.routes,

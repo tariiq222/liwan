@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, realpathSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readdirSync, realpathSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
@@ -52,26 +52,45 @@ async function fixture(t, { listenHost, ...guardOptions } = {}) {
   writeFileSync(join(root, 'pools.json'), JSON.stringify({ schemaVersion: 1, pools: { blue: { poolId: 'blue', releaseId: 'release_one', odooUrl, webUrl, wsUrl: odooUrl } } }))
   const guard = createDedicatedGuard({ bindingPath, releaseRoutesDir: root, proxyToken: token, ...guardOptions })
   servers.push(guard); track(guard)
+  // A caller can see a Content-Length response complete before the guard has released its lease and ended that
+  // response. `ended(path)` waits for the guard's own end of that response, which follows the awaited release.
+  const finishes = new Map()
+  guard.on('request', (req, res) => { if (!finishes.has(req.url)) finishes.set(req.url, new Promise(resolve => res.once('finish', resolve))) })
+  const ended = path => {
+    assert.ok(finishes.has(path), `no ${path} response reached the guard`)
+    let timer
+    return Promise.race([finishes.get(path), new Promise((_, reject) => { timer = setTimeout(() => reject(Error(`the guard did not end ${path}`)), LEASE_DEADLINE); timer.unref() })]).finally(() => clearTimeout(timer))
+  }
   const url = await listen(guard, listenHost)
-  return { root, bindingPath, guard, url, observed, control }
+  return { root, bindingPath, guard, url, observed, control, ended }
 }
 const internal = { 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '4' }
+// How long a response may take to end, or a released lease to be gone, before the test reports a leak.
+const LEASE_DEADLINE = 2000
 
-test('dedicated edge routes legacy Odoo paths and passes raw session cookie unchanged', async t => {
+test('dedicated edge routes legacy Odoo paths, hands Odoo its own cookie names and the browser the __Host- ones', async t => {
   const f = await fixture(t)
   for (const path of ['/web/login', '/odoo/action', '/website/translations', '/base_setup/x', '/bus/x', '/json/x', '/doc/x', '/base/static/a.js', '/report/x', '/mail/x', '/discuss/x']) {
-    const response = await call(f.url, path, { cookie: 'session_id=existing-raw-cookie; preference=x' })
+    const response = await call(f.url, path, { cookie: '__Host-session_id=existing-raw-cookie; preference=x' })
     assert.equal(response.status, 200); assert.equal(response.body, 'odoo')
     assert.equal(f.observed.at(-1).headers.cookie, 'session_id=existing-raw-cookie; preference=x')
-    assert.equal(response.headers['set-cookie'][0], 'session_id=raw-odoo-session; Path=/; HttpOnly')
+    assert.equal(response.headers['set-cookie'][0], '__Host-session_id=raw-odoo-session; Path=/; HttpOnly; Secure; SameSite=Lax')
   }
   assert.equal((await call(f.url, '/projects')).body, 'web')
-  const cookie = 'session_id=existing-raw-cookie; preference=x'
+  const cookie = '__Host-session_id=existing-raw-cookie; __Host-liwan_device=synthetic-device-token-0123456789; preference=x'
   assert.equal((await call(f.url, '/api/v1/me', { cookie })).body, 'web')
-  assert.equal(f.observed.at(-1).headers.cookie, cookie)
+  assert.equal(f.observed.at(-1).headers.cookie, 'session_id=existing-raw-cookie; liwan_device=synthetic-device-token-0123456789; preference=x')
   assert.equal(f.observed.at(-1).headers['x-liwan-proxy-token'], token)
-  assert.equal((await call(f.url, '/api/v1/me', { ...internal, cookie })).body, 'odoo')
-  assert.equal(f.observed.at(-1).headers.cookie, cookie)
+  // A pair planted without the prefix reaches no hop, alone or beside the real one.
+  await call(f.url, '/api/v1/me', { cookie: 'session_id=planted; liwan_device=planted-device-token-0123456789; __Host-session_id=existing-raw-cookie' })
+  assert.equal(f.observed.at(-1).headers.cookie, 'session_id=existing-raw-cookie')
+  await call(f.url, '/web/login', { cookie: 'session_id=planted' })
+  assert.equal(f.observed.at(-1).headers.cookie, undefined)
+  // The web server's trusted hop keeps Odoo's names both ways.
+  const trusted = await call(f.url, '/api/v1/me', { ...internal, cookie: 'session_id=existing-raw-cookie' })
+  assert.equal(f.observed.at(-1).headers.cookie, 'session_id=existing-raw-cookie')
+  assert.equal(trusted.headers['set-cookie'][0], 'session_id=raw-odoo-session; Path=/; HttpOnly')
+  assert.equal(trusted.body, 'odoo')
   assert.equal(f.observed.at(-1).headers['x-liwan-proxy-token'], undefined)
 })
 
@@ -106,12 +125,12 @@ test('dedicated edge passes the expected user and company ids as plain bounded i
 test('dedicated Nuxt hop preserves browser CSRF while private and Odoo headers stay isolated', async t => {
   const f = await fixture(t)
   const csrf = 'synthetic-browser-csrf-value'
-  const headers = { cookie: `session_id=raw; liwan_csrf=${csrf}`, 'x-liwan-csrf': csrf }
+  const headers = { cookie: `__Host-session_id=raw; __Host-liwan_csrf=${csrf}`, 'x-liwan-csrf': csrf }
   assert.equal((await call(f.url, '/api/commercial/subscription', headers, '{}')).status, 200)
   const forwarded = f.observed.at(-1)
   assert.equal(forwarded.kind, 'web')
   assert.equal(forwarded.headers['x-liwan-csrf'], csrf)
-  assert.equal(forwarded.headers.cookie, headers.cookie)
+  assert.equal(forwarded.headers.cookie, `session_id=raw; __Host-liwan_csrf=${csrf}`)
   assert.equal((await call(f.url, '/api/v1/me', headers)).status, 200)
   assert.equal(f.observed.at(-1).kind, 'web')
   assert.equal(f.observed.at(-1).headers['x-liwan-csrf'], csrf)
@@ -123,10 +142,18 @@ test('dedicated Nuxt hop preserves browser CSRF while private and Odoo headers s
 
 test('other Host, browser selectors and private release headers cannot choose a pool or DB', async t => {
   const f = await fixture(t)
-  for (const [path, headers] of [['/', { host: 'other.test' }], ['/?db=foreign', {}], ['/', { 'x-liwan-release-pool': 'blue' }], ['/', { 'x-forwarded-host': 'other.test' }]]) {
+  for (const [path, headers] of [['/', { host: 'other.test' }], ['/?db=foreign', {}], ['/', { 'x-liwan-release-pool': 'blue' }]]) {
     assert.equal((await call(f.url, path, headers)).status, 403)
   }
   assert.equal(f.observed.length, 0)
+})
+
+test('client forwarding headers are served and never reach upstream', async t => {
+  const f = await fixture(t)
+  const forwarding = { 'x-forwarded-for': '192.0.2.99', 'x-forwarded-host': 'other.test', 'x-forwarded-proto': 'http', forwarded: 'for=192.0.2.99' }
+  assert.equal((await call(f.url, '/', forwarding)).status, 200)
+  assert.equal(f.observed.length, 1)
+  for (const name of Object.keys(forwarding)) assert.notEqual(f.observed.at(-1).headers[name], forwarding[name])
 })
 
 test('token and identity revision guard internal pin and auth DB parameter', async t => {
@@ -167,7 +194,7 @@ test('WebSocket upgrade tunnel holds its lease and carries the raw cookie', asyn
   const f = await fixture(t)
   const target = new URL(f.url)
   await new Promise((resolve, reject) => {
-    const req = http.request({ hostname: target.hostname, port: target.port, path: '/websocket', headers: { host: binding.host, origin: 'https://' + binding.host, connection: 'Upgrade', upgrade: 'websocket', cookie: 'session_id=raw-ws' } })
+    const req = http.request({ hostname: target.hostname, port: target.port, path: '/websocket', headers: { host: binding.host, origin: 'https://' + binding.host, connection: 'Upgrade', upgrade: 'websocket', cookie: '__Host-session_id=raw-ws' } })
     const timeout = setTimeout(() => { req.destroy(); reject(Error('upgrade tunnel timed out')) }, 3000)
     req.on('error', error => { clearTimeout(timeout); reject(error) })
     req.on('upgrade', (res, socket) => {
@@ -200,6 +227,7 @@ test('running HTTP lease remains visible to maintenance status until response co
   assert.deepEqual(status.leases, [{ poolId: 'blue', operation: 'http' }])
   f.control.reply.end('finished-on-old-pool')
   assert.equal((await pending).body, 'finished-on-old-pool')
+  await f.ended('/slow')
   assert.deepEqual(JSON.parse((await call(f.url, '/_liwan/release-status', internal)).body).leases, [])
 })
 
@@ -211,6 +239,16 @@ test('untrusted socket peer cannot supply client authority and symlink binding f
   assert.equal(f.observed.length, 0)
 })
 
+
+// An asset response releases its lease after it ended, off the event loop: the maintenance status is read once none remains.
+async function drained(f) {
+  const directory = join(f.root, 'leases', 'tenant_a')
+  const deadline = Date.now() + LEASE_DEADLINE
+  while (existsSync(directory) && readdirSync(directory).length) {
+    assert.ok(Date.now() < deadline, 'a finished response must release its lease')
+    await new Promise(resolve => setImmediate(resolve))
+  }
+}
 
 test('dedicated retained assets survive pool switch, latest follows active web and maintenance still gates', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'liwan-dedicated-assets-')))
@@ -249,6 +287,7 @@ test('dedicated retained assets survive pool switch, latest follows active web a
   }
   assert.equal((await call(f.url, '/_nuxt/Missing1.js')).status, 404)
   assert.equal((await call(f.url, '/_nuxt/builds/latest.json')).body, '{"id":"green-live"}')
+  await drained(f)
   assert.deepEqual(JSON.parse((await call(f.url, '/_liwan/release-status', internal)).body).leases, [])
   writeFileSync(join(f.root, 'tenant_a.maintenance'), '{}')
   assert.equal((await call(f.url, '/_nuxt/Old12345.js')).status, 503)
@@ -295,6 +334,7 @@ test('authenticated BFF hop preserves original edge authority while an untrusted
     assert.equal((await call(bffUrl, '/api/v1/me', headers)).status, 403)
   }
   assert.equal(f.observed.length, count)
+  await f.ended('/bff-two-hop')
   assert.deepEqual(JSON.parse((await call(f.url, '/_liwan/release-status', internal)).body).leases, [])
 })
 

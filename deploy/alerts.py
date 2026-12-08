@@ -1,11 +1,16 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Owner alerts for the nine operational events, by email and Telegram, nothing else.
+"""Owner alerts for the fifteen operational events, by email and Telegram, nothing else.
 
-One fact lives here: which nine things are worth telling the owner about, what the
+One fact lives here: which fifteen things are worth telling the owner about, what the
 owner is told about each, and over which two channels the message travels. The
 events are fixed, so no module can send an arbitrary text through this file: it
 names one of :class:`AlertEvent` or it does not send. The channels are fixed for
 the same reason (owner decision: email and Telegram, never WhatsApp).
+
+The certificate, inode, connection, queue and cron checks measure their own value
+(standard library, plus ``psql`` for the three database checks, connected through the
+usual ``PG*`` variables). A check that cannot measure sends ``check_failed`` and exits
+non-zero: it is never read as a pass.
 
 Three rules shape the code, each with a test that fails when the rule is removed:
 
@@ -18,8 +23,8 @@ Three rules shape the code, each with a test that fails when the rule is removed
   before it is reported, and a message that would render one is withheld from every
   channel and reported as an undelivered alert — loud, never a quiet drop.
 * A threshold is an argument with a named default, never a literal inside a
-  comparison: RPO one hour (owner decision 2026-11-06) and a disk threshold the
-  operator sets.
+  comparison: RPO one hour (owner decision 2026-11-06), a disk threshold the
+  operator sets, and the certificate, inode, connection and stuck-work limits.
 
 ``deploy/ci/main-alert.sh`` is this repository's earlier alert and keeps its own
 CI job; this module is the operations channel of
@@ -32,7 +37,9 @@ import json
 import os
 import re
 import smtplib
+import socket
 import ssl
+import subprocess
 import sys
 import urllib.parse
 import urllib.request
@@ -49,6 +56,40 @@ if TYPE_CHECKING:
 DEFAULT_BACKUP_RPO_SECONDS = 3600
 # Operator-set value until a capacity measurement replaces it; the runbook says so.
 DEFAULT_DISK_USAGE_PERCENT = 85
+# A certificate with less than this left is alerted while there is still time to renew it.
+DEFAULT_TLS_MIN_DAYS = 14
+DEFAULT_TLS_PORT = 443
+DEFAULT_INODE_USAGE_PERCENT = 80
+DEFAULT_DB_CONNECTIONS_PERCENT = 80
+# The knowledge queue drains every 30 seconds and the export cron runs every 2 minutes, so an hour is stuck, not busy.
+DEFAULT_STUCK_SECONDS = 3600
+DEFAULT_PSQL = 'psql'
+MAINTENANCE_DATABASE = 'postgres'
+PROBE_TIMEOUT_SECONDS = 30
+SECONDS_PER_DAY = 86400
+# Without pg_read_all_stats the backend_type of another role's session is NULL, so the count would miss it.
+SQL_CONNECTIONS = (
+    "SELECT count(*), current_setting('max_connections')::int"
+    " - current_setting('superuser_reserved_connections')::int,"
+    " pg_has_role(current_user, 'pg_read_all_stats', 'USAGE')::int"
+    " FROM pg_stat_activity WHERE backend_type = 'client backend'"
+)
+# A database without the AI service has no knowledge queue; that is the one absence that is not a failure.
+SQL_HAS_KNOWLEDGE_QUEUE = "SELECT (to_regclass('liwan_ai.ai_knowledge_queue') IS NOT NULL)::int"
+SQL_STUCK_KNOWLEDGE = (
+    'SELECT count(*) FROM liwan_ai.ai_knowledge_queue'
+    ' WHERE created_at < now() - make_interval(secs => {seconds})'
+)
+# Odoo stores naive UTC. An export writes its row at every step, so an old write_date means no progress.
+SQL_STUCK_EXPORTS = (
+    "SELECT count(*) FROM liwan_tenant_export WHERE state IN ('requested', 'running')"
+    " AND write_date < (now() AT TIME ZONE 'utc') - make_interval(secs => {seconds})"
+)
+# Overdue is a cron nobody ran; a first failure this old is a cron that keeps failing and being rescheduled.
+SQL_STUCK_CRONS = (
+    'SELECT count(*) FROM ir_cron WHERE active AND LEAST(nextcall, first_failure_date)'
+    " < (now() AT TIME ZONE 'utc') - make_interval(secs => {seconds})"
+)
 # Docker's own health states; only UNHEALTHY is an alert, STARTING settles by itself.
 DOCKER_HEALTHY = 'healthy'
 DOCKER_STARTING = 'starting'
@@ -70,6 +111,8 @@ TELEGRAM_API_BASE = 'https://api.telegram.org'
 EXIT_OK = 0
 EXIT_DELIVERY_FAILED = 1
 EXIT_REFUSED = 2
+# The check could not measure; the owner was told, and the run still must not look like a pass.
+EXIT_CHECK_FAILED = 3
 REDACTED = '[redacted]'
 WITHHELD_CREDENTIAL = 'refused to send an alert carrying a configured credential'
 
@@ -111,6 +154,10 @@ class AlertDeliveryError(AlertError):
     """A delivery was attempted and at least one channel failed; the text names them."""
 
 
+class CheckError(Exception):
+    """A check could not measure its value; the text is closed and never carries a tool's output."""
+
+
 class Severity(Enum):
     """How urgent the owner-facing message is; the label is what the owner reads."""
 
@@ -124,7 +171,7 @@ class Severity(Enum):
 
 @dataclass(frozen=True)
 class EventSpec:
-    """One of the nine events: its stable machine name and its owner-facing text."""
+    """One of the fifteen events: its stable machine name and its owner-facing text."""
 
     name: str
     title: str
@@ -133,7 +180,7 @@ class EventSpec:
 
 
 class AlertEvent(Enum):
-    """The nine events an alert may name. Nothing else can be sent (owner decision)."""
+    """The fifteen events an alert may name. Nothing else can be sent (owner decision)."""
 
     BACKUP_FAILED = EventSpec(
         name='backup_failed',
@@ -193,6 +240,42 @@ class AlertEvent(Enum):
         title='عادت خدمة في لوحة المورّد إلى العمل',
         severity=Severity.WARNING,
         first_action='لا إجراء مطلوب؛ اقرأ سجل الخدمة لتعرف سبب التوقف قبل أن يتكرر.',
+    )
+    TLS_EXPIRING = EventSpec(
+        name='tls_expiring',
+        title='شهادة TLS تقترب من الانتهاء',
+        severity=Severity.CRITICAL,
+        first_action='جدّد الشهادة أو افحص تجديدها الآلي في Caddy، ثم أعد الفحص قبل انتهائها.',
+    )
+    INODES_HIGH = EventSpec(
+        name='inodes_high',
+        title='نفاد inodes على المضيف',
+        severity=Severity.WARNING,
+        first_action='افحص df -i واحذف لقطات الإصدارات والملفات الصغيرة القديمة قبل أن تنفد.',
+    )
+    DB_CONNECTIONS_HIGH = EventSpec(
+        name='db_connections_high',
+        title='تشبّع اتصالات PostgreSQL',
+        severity=Severity.CRITICAL,
+        first_action='اقرأ pg_stat_activity لتعرف الخدمة التي تستهلك الاتصالات قبل أن تُرفض الجديدة.',
+    )
+    QUEUE_STUCK = EventSpec(
+        name='queue_stuck',
+        title='طابور عمل متعثر',
+        severity=Severity.CRITICAL,
+        first_action='افحص سجل خدمة الذكاء الاصطناعي وسجل Odoo لمهمة تصدير البيانات، ثم أصلح سبب التوقف.',
+    )
+    CRON_STUCK = EventSpec(
+        name='cron_stuck',
+        title='مهام مجدولة متعثرة',
+        severity=Severity.CRITICAL,
+        first_action='تأكد أن عامل cron في Odoo يعمل، واقرأ في سجله المهمة المتأخرة أو الفاشلة.',
+    )
+    CHECK_FAILED = EventSpec(
+        name='check_failed',
+        title='تعذّر تنفيذ فحص مراقبة',
+        severity=Severity.CRITICAL,
+        first_action='لا تعتبر الهدف سليمًا؛ شغّل الفحص يدويًا وأصلح سبب تعذّره.',
     )
 
     @classmethod
@@ -370,6 +453,52 @@ class ChannelState:
     @property
     def enabled(self) -> bool:
         return self.reason is None
+
+
+def _read_tls_expiry(host: str, port: int, server_name: str, ca_file: str | None) -> datetime:
+    """``notAfter`` of the served certificate, over a verified handshake."""
+    try:
+        context = ssl.create_default_context(cafile=ca_file)
+        with socket.create_connection((host, port), timeout=PROBE_TIMEOUT_SECONDS) as raw, \
+                context.wrap_socket(raw, server_hostname=server_name) as connection:
+            not_after = connection.getpeercert()['notAfter']
+    except ssl.SSLCertVerificationError as error:
+        # OpenSSL's own closed text, such as "certificate has expired".
+        raise CheckError(f'the certificate did not verify: {error.verify_message}') from error
+    except OSError as error:
+        raise CheckError(f'no TLS handshake ({type(error).__name__})') from error
+    return datetime.fromtimestamp(ssl.cert_time_to_seconds(not_after), timezone.utc)
+
+
+def _read_inodes(path: str) -> tuple[int, int]:
+    """``(total, free)`` inodes of the filesystem holding ``path``."""
+    try:
+        stats = os.statvfs(path)
+    except OSError as error:
+        raise CheckError(f'the filesystem could not be read ({type(error).__name__})') from error
+    return stats.f_files, stats.f_ffree
+
+
+def _run_query(psql: str, database: str, sql: str) -> str:
+    command = [psql, '--no-psqlrc', '--no-password', '--tuples-only', '--no-align',
+               '--set', 'ON_ERROR_STOP=1', '--dbname', database, '--command', sql]
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS,
+                              check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise CheckError(f'psql did not run ({type(error).__name__})') from error
+    if done.returncode != 0:
+        raise CheckError(f'psql exited {done.returncode}')
+    return done.stdout.strip()
+
+
+@dataclass(frozen=True)
+class Probes:
+    """The measurements a test replaces; the defaults read the real host and database."""
+
+    tls_expiry: Callable[[str, int, str, str | None], datetime] = _read_tls_expiry
+    inodes: Callable[[str], tuple[int, int]] = _read_inodes
+    query: Callable[[str, str, str], str] = _run_query
 
 
 @dataclass(frozen=True)
@@ -684,7 +813,129 @@ def evaluate_container_health(*, container: str, health: str, timestamp: datetim
     )
 
 
-def _message_for(args: argparse.Namespace, timestamp: datetime) -> AlertMessage | None:
+def evaluate_tls_expiry(*, endpoint: str, not_after: datetime, timestamp: datetime,
+                        min_days: int = DEFAULT_TLS_MIN_DAYS) -> AlertMessage | None:
+    """Alert when less than ``min_days`` of the certificate remain."""
+    _require(min_days > 0, 'the certificate limit must be a positive number of days')
+    days_left = (not_after - timestamp).total_seconds() / SECONDS_PER_DAY
+    if days_left >= min_days:
+        return None
+    return AlertMessage(
+        event=AlertEvent.TLS_EXPIRING,
+        target=endpoint,
+        observed=f'تنتهي خلال {days_left:.1f} يومًا ({not_after.isoformat()})',
+        threshold=f'{min_days} يومًا',
+        timestamp=timestamp,
+    )
+
+
+def _evaluate_percent(event: AlertEvent, *, target: str, used_percent: float, threshold_percent: float,
+                      timestamp: datetime) -> AlertMessage | None:
+    _require(0 < threshold_percent <= 100, 'a usage threshold is a percentage between 0 and 100')
+    if used_percent < threshold_percent:
+        return None
+    return AlertMessage(event=event, target=target, observed=f'{used_percent:.1f}% مستخدمة',
+                        threshold=f'{threshold_percent:.1f}%', timestamp=timestamp)
+
+
+def check_inodes(probes: Probes, *, host: str, path: str, timestamp: datetime,
+                 threshold_percent: float = DEFAULT_INODE_USAGE_PERCENT) -> AlertMessage | None:
+    total, free = probes.inodes(path)
+    if total <= 0:
+        raise CheckError('the filesystem reports no inode count')
+    return _evaluate_percent(AlertEvent.INODES_HIGH, target=host, used_percent=100 * (total - free) / total,
+                             threshold_percent=threshold_percent, timestamp=timestamp)
+
+
+def _query_numbers(probes: Probes, psql: str, database: str, sql: str, columns: int = 1) -> list[int]:
+    """One row of ``columns`` non-negative integers; any other answer is a failed check, never zero."""
+    fields = probes.query(psql, database, sql).split('|')
+    if len(fields) != columns or not all(value.isdigit() for value in fields):
+        raise CheckError('psql answered something that is not the expected numbers')
+    return [int(value) for value in fields]
+
+
+def check_db_connections(probes: Probes, *, host: str, psql: str, database: str, timestamp: datetime,
+                         threshold_percent: float = DEFAULT_DB_CONNECTIONS_PERCENT) -> AlertMessage | None:
+    used, available, sees_all = _query_numbers(probes, psql, database, SQL_CONNECTIONS, columns=3)
+    if not sees_all:
+        raise CheckError('the role lacks pg_read_all_stats, so other sessions are not counted')
+    if available <= 0:
+        raise CheckError('PostgreSQL reports no available connections')
+    return _evaluate_percent(AlertEvent.DB_CONNECTIONS_HIGH, target=host, used_percent=100 * used / available,
+                             threshold_percent=threshold_percent, timestamp=timestamp)
+
+
+def _stuck_message(event: AlertEvent, *, database: str, counts: dict[str, int], max_age_seconds: int,
+                   timestamp: datetime) -> AlertMessage | None:
+    stuck = '، '.join(f'{name}: {count}' for name, count in counts.items() if count)
+    if not stuck:
+        return None
+    return AlertMessage(event=event, target=database, observed=stuck,
+                        threshold=f'{max_age_seconds} ثانية', timestamp=timestamp)
+
+
+def check_queues(probes: Probes, *, psql: str, database: str, timestamp: datetime,
+                 max_age_seconds: int = DEFAULT_STUCK_SECONDS) -> AlertMessage | None:
+    _require(max_age_seconds > 0, 'the stuck age must be a positive number of seconds')
+    def stuck(sql: str) -> int:
+        return _query_numbers(probes, psql, database, sql.format(seconds=max_age_seconds))[0]
+
+    counts = {'tenant_export': stuck(SQL_STUCK_EXPORTS)}
+    try:
+        if _query_numbers(probes, psql, database, SQL_HAS_KNOWLEDGE_QUEUE)[0]:
+            counts['ai_knowledge_queue'] = stuck(SQL_STUCK_KNOWLEDGE)
+    except CheckError as error:
+        # The failure still carries what was measured, so a stuck export is not lost with it.
+        raise CheckError(f'ai_knowledge_queue: {error}; tenant_export: {counts["tenant_export"]}') from error
+    return _stuck_message(AlertEvent.QUEUE_STUCK, database=database, counts=counts,
+                          max_age_seconds=max_age_seconds, timestamp=timestamp)
+
+
+def check_crons(probes: Probes, *, psql: str, database: str, timestamp: datetime,
+                max_age_seconds: int = DEFAULT_STUCK_SECONDS) -> AlertMessage | None:
+    _require(max_age_seconds > 0, 'the stuck age must be a positive number of seconds')
+    count = _query_numbers(probes, psql, database, SQL_STUCK_CRONS.format(seconds=max_age_seconds))[0]
+    return _stuck_message(AlertEvent.CRON_STUCK, database=database, counts={'ir_cron': count},
+                          max_age_seconds=max_age_seconds, timestamp=timestamp)
+
+
+def check_failed_message(*, check: str, target: str, reason: str, timestamp: datetime) -> AlertMessage:
+    """A check could not measure its target, which is therefore not known to be healthy."""
+    return AlertMessage(event=AlertEvent.CHECK_FAILED, target=target, observed=f'{check}: {reason}',
+                        timestamp=timestamp)
+
+
+def _check_target(args: argparse.Namespace) -> str:
+    """What a self-measuring check was looking at, as its alerts name it."""
+    if args.command == AlertEvent.TLS_EXPIRING.value.name:
+        return f'{args.server_name or args.host}:{args.port}'
+    if args.command in (AlertEvent.QUEUE_STUCK.value.name, AlertEvent.CRON_STUCK.value.name):
+        return args.database
+    return args.host
+
+
+def _checked_message(event: AlertEvent, args: argparse.Namespace, probes: Probes,
+                     timestamp: datetime) -> AlertMessage | None:
+    """Measure and evaluate one of the self-measuring events."""
+    if event is AlertEvent.TLS_EXPIRING:
+        not_after = probes.tls_expiry(args.host, args.port, args.server_name or args.host, args.ca_file)
+        return evaluate_tls_expiry(endpoint=_check_target(args), not_after=not_after,
+                                   min_days=args.min_days, timestamp=timestamp)
+    if event is AlertEvent.INODES_HIGH:
+        return check_inodes(probes, host=args.host, path=args.path,
+                            threshold_percent=args.threshold_percent, timestamp=timestamp)
+    # A database name only: anything else would be read by psql as a connection string.
+    _require(bool(DEPLOY_FIELD_PATTERN.fullmatch(args.database)), 'the database is not a short identifier')
+    if event is AlertEvent.DB_CONNECTIONS_HIGH:
+        return check_db_connections(probes, host=args.host, psql=args.psql, database=args.database,
+                                    threshold_percent=args.threshold_percent, timestamp=timestamp)
+    check = check_queues if event is AlertEvent.QUEUE_STUCK else check_crons
+    return check(probes, psql=args.psql, database=args.database,
+                 max_age_seconds=args.max_age_seconds, timestamp=timestamp)
+
+
+def _message_for(args: argparse.Namespace, probes: Probes, timestamp: datetime) -> AlertMessage | None:
     """Build the message the subcommand asked for, or ``None`` when its threshold is not met."""
     event = AlertEvent.by_name(args.command)
     if event is AlertEvent.BACKUP_FAILED:
@@ -708,6 +959,12 @@ def _message_for(args: argparse.Namespace, timestamp: datetime) -> AlertMessage 
         return service_message(event, component=args.component, state=args.state, timestamp=timestamp)
     if event is AlertEvent.SERVICE_RECOVERED:
         return service_message(event, component=args.component, timestamp=timestamp)
+    if event is AlertEvent.CHECK_FAILED:
+        return check_failed_message(check=args.check, target=args.target, reason=args.reason,
+                                    timestamp=timestamp)
+    if event in (AlertEvent.TLS_EXPIRING, AlertEvent.INODES_HIGH, AlertEvent.DB_CONNECTIONS_HIGH,
+                 AlertEvent.QUEUE_STUCK, AlertEvent.CRON_STUCK):
+        return _checked_message(event, args, probes, timestamp)
     raise AlertError(f'no message is defined for the event {event.value.name!r}')
 
 
@@ -738,7 +995,7 @@ def _write_json(payload: dict[str, object]) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='alerts.py',
-        description='Send one owner alert for one of the nine operational events.',
+        description='Send one owner alert for one of the fifteen operational events.',
     )
     commands = parser.add_subparsers(dest='command', required=True)
     failed = commands.add_parser(AlertEvent.BACKUP_FAILED.value.name,
@@ -784,6 +1041,38 @@ def build_parser() -> argparse.ArgumentParser:
     recovered = commands.add_parser(AlertEvent.SERVICE_RECOVERED.value.name,
                                     help=AlertEvent.SERVICE_RECOVERED.value.title)
     recovered.add_argument('--component', required=True, help='component code, such as shared_worker')
+    tls = commands.add_parser(AlertEvent.TLS_EXPIRING.value.name, help=AlertEvent.TLS_EXPIRING.value.title)
+    tls.add_argument('--host', required=True, help='address to connect to')
+    tls.add_argument('--port', type=int, default=DEFAULT_TLS_PORT, help=f'TLS port (default {DEFAULT_TLS_PORT})')
+    tls.add_argument('--server-name', help='name the certificate is verified for (default: --host)')
+    tls.add_argument('--ca-file', help='CA bundle of a private certificate (default: the system store)')
+    tls.add_argument('--min-days', type=int, default=DEFAULT_TLS_MIN_DAYS,
+                     help=f'alert under this many days (default {DEFAULT_TLS_MIN_DAYS})')
+    inodes = commands.add_parser(AlertEvent.INODES_HIGH.value.name, help=AlertEvent.INODES_HIGH.value.title)
+    inodes.add_argument('--host', required=True, help='host whose filesystem is measured')
+    inodes.add_argument('--path', required=True, help='a path on the filesystem to measure')
+    inodes.add_argument('--threshold-percent', type=float, default=DEFAULT_INODE_USAGE_PERCENT,
+                        help=f'the alert threshold (default {DEFAULT_INODE_USAGE_PERCENT})')
+    connections = commands.add_parser(AlertEvent.DB_CONNECTIONS_HIGH.value.name,
+                                      help=AlertEvent.DB_CONNECTIONS_HIGH.value.title)
+    connections.add_argument('--host', required=True, help='name of the database server in the alert')
+    connections.add_argument('--database', default=MAINTENANCE_DATABASE,
+                             help=f'database to connect to (default {MAINTENANCE_DATABASE})')
+    connections.add_argument('--threshold-percent', type=float, default=DEFAULT_DB_CONNECTIONS_PERCENT,
+                             help=f'the alert threshold (default {DEFAULT_DB_CONNECTIONS_PERCENT})')
+    stuck_parsers = []
+    for event in (AlertEvent.QUEUE_STUCK, AlertEvent.CRON_STUCK):
+        stuck = commands.add_parser(event.value.name, help=event.value.title)
+        stuck.add_argument('--database', required=True, help='tenant database to inspect')
+        stuck.add_argument('--max-age-seconds', type=int, default=DEFAULT_STUCK_SECONDS,
+                           help=f'age at which work is stuck (default {DEFAULT_STUCK_SECONDS})')
+        stuck_parsers.append(stuck)
+    for database_check in (connections, *stuck_parsers):
+        database_check.add_argument('--psql', default=DEFAULT_PSQL, help='psql executable; PG* variables connect it')
+    broken = commands.add_parser(AlertEvent.CHECK_FAILED.value.name, help=AlertEvent.CHECK_FAILED.value.title)
+    broken.add_argument('--check', required=True, help='code of the check that could not run')
+    broken.add_argument('--target', required=True, help='what it was checking')
+    broken.add_argument('--reason', required=True, help='short failure reason, never a path or a secret')
     return parser
 
 
@@ -800,7 +1089,8 @@ class Outcome:
 
 
 def dispatch(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
-             transports: Transports | None = None, now: datetime | None = None) -> Outcome:
+             transports: Transports | None = None, now: datetime | None = None,
+             probes: Probes | None = None) -> Outcome:
     """Fire one event from the command line; JSON on stdout, never a credential."""
     args = build_parser().parse_args(argv)
     timestamp = now if now is not None else datetime.now(timezone.utc)
@@ -810,7 +1100,14 @@ def dispatch(argv: list[str] | None = None, *, env: Mapping[str, str] | None = N
         # day the alert was needed.
         config = AlertConfig.from_environment(env if env is not None else os.environ)
         notifiers = config.build_notifier_set(transports)
-        message = _message_for(args, timestamp)
+        code = EXIT_OK
+        try:
+            message = _message_for(args, probes if probes is not None else Probes(), timestamp)
+        except CheckError as error:
+            sys.stderr.write(f'alerts: {args.command} could not run: {error}\n')
+            message = check_failed_message(check=args.command, target=_check_target(args),
+                                           reason=str(error), timestamp=timestamp)
+            code = EXIT_CHECK_FAILED
         if message is None:
             _write_json({'event': args.command, 'alerted': False})
             return Outcome(EXIT_OK)
@@ -826,13 +1123,14 @@ def dispatch(argv: list[str] | None = None, *, env: Mapping[str, str] | None = N
     except AlertDeliveryError as error:
         sys.stderr.write(f'alerts: {error}\n')
         return Outcome(EXIT_DELIVERY_FAILED, delivered)
-    return Outcome(EXIT_OK, delivered)
+    return Outcome(code, delivered)
 
 
 def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
-         transports: Transports | None = None, now: datetime | None = None) -> int:
-    """The exit code of :func:`dispatch`: 0 done, 1 a channel failed, 2 refused."""
-    return dispatch(argv, env=env, transports=transports, now=now).code
+         transports: Transports | None = None, now: datetime | None = None,
+         probes: Probes | None = None) -> int:
+    """The exit code of :func:`dispatch`: 0 done, 1 a channel failed, 2 refused, 3 a check could not run."""
+    return dispatch(argv, env=env, transports=transports, now=now, probes=probes).code
 
 
 if __name__ == '__main__':

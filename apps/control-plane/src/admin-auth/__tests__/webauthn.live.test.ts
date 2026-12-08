@@ -1,10 +1,11 @@
+import { testKeyring } from '../../__tests__/helpers/keyring.js'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { migrate, transaction } from '../../db.js'
 import { authenticationOptions, consumeChallenge, finishAuthentication, finishRegistration, registrationOptions, type WebAuthnLib } from '../webauthn.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
-const admin = { secretKey: Buffer.alloc(32), rpId: 'localhost', origin: 'http://localhost:3100', rpName: 'LiwanOS' as const }
+const admin = { keyring: testKeyring(0), rpId: 'localhost', origin: 'http://localhost:3100', rpName: 'LiwanOS' as const }
 const now = new Date('2026-11-01T10:00:00Z')
 // Same shapes as @simplewebauthn/server v14.0.3 returns.
 function lib(overrides: Partial<WebAuthnLib> = {}): WebAuthnLib {
