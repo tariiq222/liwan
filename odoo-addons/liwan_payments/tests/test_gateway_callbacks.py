@@ -263,6 +263,43 @@ class TestGatewayCallbacks(LiwanPayerCase):
         self.env.invalidate_all()
         self.assertEqual(self.tx.state, 'draft')
 
+    def assert_invalid(self, response):
+        self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'))
+
+    def test_a_notification_stock_cannot_dump_sign_or_query_is_refused(self):
+        deep = 'leaf'
+        for _level in range(2000):
+            deep = [deep]
+        mutations = [('order', 'merchant_order_id', value) for value in (
+            [self.tx.reference], [], {'a': 1}, 5, True, 'a\x00b', '\ud800')]
+        mutations += [('source_data', 'pan', '\ud800'), ('source_data', 'pan', 'a\x00b'), ('data', 'message', '\ud800')]
+        mutations += [(None, key, value) for key, value in (('currency', '\ud800'), ('owner', '\ud800'), ('extra', deep))]
+        for part, key, value in mutations:
+            payload = self.payload()
+            (payload['obj'][part] if part else payload['obj'])[key] = value
+            with self.subTest(part=part, key=key, value=str(value)[:20]):
+                self.assert_invalid(self.post_webhook(payload, 'x'))
+        for body in ('[' * 100000 + ']' * 100000, '{"obj":' * 100000 + '1' + '}' * 100000):
+            self.assert_invalid(self.url_open(
+                f'{HOOK % "webhook"}?hmac=x', data=body, headers={'Content-Type': 'application/json'},
+            ))
+        self.env.invalidate_all()
+        self.assertEqual(self.tx.state, 'draft')
+
+    def test_parameters_stock_cannot_read_are_refused(self):
+        reference = self.tx.reference
+        for query in (
+            {'merchant_order_id': reference}, {'merchant_order_id': reference, 'hmac': 'x'},
+            {'merchant_order_id': 'a\x00b', 'order': '1'}, {'self': '1'},
+        ):
+            with self.subTest(query=query):
+                self.assert_invalid(self.url_open(f'{HOOK % "return"}?{urlencode(query)}'))
+        self.assert_invalid(self.url_open(
+            f'{HOOK % "webhook"}?self=1', data=json.dumps(self.payload()), headers={'Content-Type': 'application/json'},
+        ))
+        self.env.invalidate_all()
+        self.assertEqual(self.tx.state, 'draft')
+
     @mute_logger(STOCK_PAYMOB_LOGGER, 'odoo.http')
     def test_the_refusals_of_the_relay_are_json(self):
         payload = self.payload()

@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
+import functools
 import logging
 
 from werkzeug.exceptions import HTTPException
@@ -16,6 +17,8 @@ from odoo.addons.liwan_platform.models.read_only_guard import (
 KINDS = ('webhook', 'return')
 # How long post-processing waits for a row another transaction holds before it is left to the retry cron.
 POST_PROCESS_LOCK_TIMEOUT_MS = 3000
+# Deeper than any notification Paymob sends, and far below where the stock controller's payload dump overflows.
+MAX_NOTIFICATION_DEPTH = 32
 
 _logger = logging.getLogger(__name__)
 
@@ -45,8 +48,32 @@ if not any(isinstance(existing, StockPayloadDumpFilter) for existing in _stock_l
     _stock_logger.addFilter(StockPayloadDumpFilter())
 
 
+def refusing_self(route):
+    """Answer 422 to a request naming ``self``, which would collide with the controller before any handler runs."""
+    @functools.wraps(route)
+    def wrapper(controller, /, **params):
+        if 'self' in params:
+            return request.make_json_response({'code': 'invalid', 'message': "'self' is not accepted"}, status=422)
+        return route(controller, **params)
+    return wrapper
+
+
+def _is_storable(value, depth=0):
+    """Whether ``value`` is shallow enough to dump and holds only texts that can be signed and queried.
+
+    A NUL is refused by the database and a lone surrogate by the UTF-8 encoding.
+    """
+    if isinstance(value, str):
+        return '\x00' not in value and value == value.encode(errors='replace').decode()
+    if isinstance(value, dict):
+        value = value.values()
+    elif not isinstance(value, list):
+        return True
+    return depth < MAX_NOTIFICATION_DEPTH and all(_is_storable(item, depth + 1) for item in value)
+
+
 def _is_paymob_notification(body):
-    """Whether ``body`` has the objects and card texts the stock Paymob webhook reads without checking."""
+    """Whether ``body`` has the objects and texts the stock Paymob webhook reads without checking."""
     notification = body.get('obj')
     if not isinstance(notification, dict):
         return False
@@ -54,7 +81,16 @@ def _is_paymob_notification(body):
     return (
         all(isinstance(part, dict) for part in (data, order, source))
         and all(isinstance(source.get(key), str) for key in ('pan', 'sub_type', 'type'))
+        and isinstance(order.get('merchant_order_id'), str | None)
+        and _is_storable(notification)
     )
+
+
+def _readable_params(code, kind, params):
+    """Whether stock can query the parameters: no NUL, and a Paymob return naming a reference names its order."""
+    if any('\x00' in value for value in params.values()):
+        return False
+    return (code, kind) != ('paymob', 'return') or 'order' in params or not params.get('merchant_order_id')
 
 
 class GatewayCallbackController(http.Controller):
@@ -69,6 +105,7 @@ class GatewayCallbackController(http.Controller):
     this request only).
     """
 
+    @refusing_self
     @http.route(
         '/api/v1/public/payments/hooks/<string:code>/<string:kind>', type='http', auth='public',
         methods=['GET', 'POST'], csrf=False, save_session=False,
@@ -80,8 +117,8 @@ class GatewayCallbackController(http.Controller):
         # A signature is ASCII, and stock's constant-time comparison raises on any other string.
         if not stock_path or not params.get('hmac', '').isascii():
             return self._refusal(404, 'not_found', 'unknown gateway callback')
-        if not self._readable_body(code, kind):
-            return self._refusal(422, 'invalid', 'the notification body is malformed')
+        if not (_readable_params(code, kind, params) and self._readable_body(code, kind)):
+            return self._refusal(422, 'invalid', 'the notification is malformed')
         rule, args = request.env['ir.http']._match(stock_path)
         processed = Collector()
         request.update_context(**{PROCESSED: processed, INBOUND_EVENT_CONTEXT: INBOUND_EVENT_TOKEN})
@@ -118,7 +155,7 @@ class GatewayCallbackController(http.Controller):
             return True
         try:
             body = request.get_json_data()
-        except ValueError:
+        except (ValueError, RecursionError):
             return False
         return isinstance(body, dict) and (not paymob_notification or _is_paymob_notification(body))
 
