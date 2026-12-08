@@ -278,7 +278,7 @@
 # (design 12.8 decision 2: the browser opens `wss://<company host>/ws`, the same name liwan is served from), so the routes
 # are imported INSIDE the tenant site and above the guard, never into a site of their own: a second site naming that host
 # would shadow this one and take liwan down on it. The snippet forwards exactly two paths of the hosts the control plane's
-# `telephony-registry.json` names — `/ws` to that company's Asterisk and `GET /pbx/recordings/<token>` to its pbx-agent —
+# `telephony-registry.json` names — `/ws` to that company's FreeSWITCH cell and `GET /pbx/recordings/<token>` to its pbx-agent —
 # and the route below answers every other spelling of those paths with 404 on every tenant host, `/ari` among them. An
 # unknown host and a snapshot with no route for it therefore answer the same 404: nothing here reaches the guard, so the
 # answer does not depend on the tenant registry. The glob imports nothing while no snippet is published, so a stack

@@ -126,13 +126,13 @@ class TestTelephonyEvents(LiwanTelephonyEventsCase):
         call = self.call_of('1764050000.1')
         self.assertEqual((call.direction, call.remote_number, call.extension_number), ('out', '+966500000000', '1001'))
         self.assertEqual(call.extension_id, self.extension)
-        # CEL / unanswered outgoing call: connected_number is null, so remote_number falls back to dialed_exten.
+        # CDR / unanswered outgoing call: connected_number is null, so remote_number falls back to dialed_exten.
         self.post_event(self.make_envelope(
-            'out-cel', direction='out', state='missed', linkedid='1764050000.10',
+            'out-cdr', direction='out', state='missed', linkedid='1764050000.10',
             caller_number='1001', connected_number=None, dialed_exten='0500000000', answered_at=None,
         ))
-        cel_out = self.call_of('1764050000.10')
-        self.assertEqual((cel_out.remote_number, cel_out.partner_id, cel_out.extension_id), (
+        cdr_out = self.call_of('1764050000.10')
+        self.assertEqual((cdr_out.remote_number, cdr_out.partner_id, cdr_out.extension_id), (
             '+966500000000', self.partner, self.extension,
         ))
         # Internal: no remote party, the dialled extension.

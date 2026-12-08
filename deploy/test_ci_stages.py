@@ -53,7 +53,8 @@ class TestPipelineExecution(unittest.TestCase):
         for script in (ROOT / 'deploy/ci').glob('*.sh'):
             shutil.copy(script, self.root / 'deploy/ci' / script.name)
         shutil.copytree(ROOT / 'deploy/ci/lib', self.root / 'deploy/ci/lib')
-        shutil.copy(ROOT / 'deploy/ci/odoo_route_probe.py', self.root / 'deploy/ci/odoo_route_probe.py')
+        for helper in (ROOT / 'deploy/ci').glob('*.py'):
+            shutil.copy(helper, self.root / 'deploy/ci' / helper.name)
         shutil.copy(ROOT / 'deploy/image_pins.py', self.root / 'deploy/image_pins.py')
         shutil.copy(ROOT / 'deploy/production-images.json', self.root / 'deploy/production-images.json')
         (self.root / 'deploy/odoo').mkdir()
