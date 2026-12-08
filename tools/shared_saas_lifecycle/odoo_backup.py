@@ -1,8 +1,13 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Opt-in real Odoo capture and isolated restore. No generic target commands."""
+"""Opt-in real Odoo capture and isolated restore. No generic target commands.
+
+A capture is the backup package's one ``capture()`` run against the tenant while the shared Odoo keeps
+serving: this module only supplies the two compose transports (the dump and its table listings through
+``db``, the referenced files through ``odoo``) and the per-backup store the artifact lands in.
+"""
 from __future__ import annotations
 import hashlib
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager
 import inspect
 import json
 import os
@@ -10,49 +15,69 @@ from pathlib import Path, PurePosixPath
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
-from datetime import datetime, timezone
+from deploy import s3_client
 from deploy.backup import artifact as backup_artifact
-from deploy.backup import quiet as backup_quiet
-from deploy.backup.dump import build_pg_dump_argv as build_dump_argv
+from deploy.backup import bucket as backup_bucket
+from deploy.backup import capture as capture_artifact, fetch_artifact
+from deploy.backup.dump import build_pg_dump_argv as build_dump_argv, build_pg_restore_table_argv
 from deploy.backup.errors import BackupError
-from deploy.backup.manifest import CIPHER as ARTIFACT_CIPHER
+from deploy.backup.manifest import KIND_CANDIDATE, BackupManifest
+from deploy.backup.snapshot import CaptureSource
 from tools.shared_saas_lifecycle.odoo_effect import (
     Runner, EffectError, no_symlink, reserve, permit, emit, validate_database,
-    require_new_target, verified_observation, MAX_OUTPUT, OBSERVE_CONTAINER, classify_error, gate_owner,
-    install_termination_handler, ignore_termination, block_termination_signals, TERMINATION_SIGNALS, STREAM_REFUSALS, TENANT_DB_ROLE, AI_TENANT_SCHEMA, GATE_NAME,
+    require_new_target, verified_observation, MAX_OUTPUT, classify_error, gate_owner,
+    install_termination_handler, STREAM_REFUSALS, TENANT_DB_ROLE, AI_TENANT_SCHEMA, GATE_NAME,
 )
 from deploy.release.tenant_postgres import POSTGRES_ADMIN_ROLE, identifier, tenant_bootstrap_sql, tenant_create_database_sql, tenant_isolation_sql
 AI_ROLE = 'liwan_ai'
-RESTART_TIMEOUT = 30  # the restart after a failure or a termination; with the 25 s cancel it fits the gate's 60 s grace
 MAX_ARCHIVE = 2 * 1024 * 1024 * 1024
 MAX_MEMBERS = 100000
-MAX_MANIFEST = 16 * 1024 * 1024  # what read_artifact accepts; the inventory is written whole into the manifest
-MANIFEST_OVERHEAD = 64 * 1024  # the manifest's other fields (hashes, ids, binding, business key)
-MAX_INVENTORY = MAX_MANIFEST - MANIFEST_OVERHEAD
+MAX_MANIFEST = 64 * 1024  # the package manifest is a few hundred bytes of digests and sizes
+MAX_INVENTORY = 16 * 1024 * 1024  # the restored target's inventory, kept whole in the completion record
 RESTORE_HOST = '-h restore-db'
-# The artifact's files: the plaintext a capture streams, and the ciphertext the store keeps.
-PLAINTEXT_DUMP = 'database.dump'
-PLAINTEXT_ARCHIVE = 'filestore.tar'
-CIPHERTEXT_DUMP = PLAINTEXT_DUMP + '.enc'
-CIPHERTEXT_ARCHIVE = PLAINTEXT_ARCHIVE + '.enc'
+# One console backup under `<stateDir>/backups/<backupId>/`: the reservation, a filesystem store of its own
+# holding the one encrypted `candidate` artifact, and the private plaintext directory of a running attempt.
+RESERVATION_NAME = 'reservation.json'
+STORE_DIRECTORY = 'store'
 PLAINTEXT_DIRECTORY = '.plaintext-'
-# (plaintext digest field, ciphertext name, ciphertext digest field, ciphertext size field, plaintext name)
-ARTIFACT_FILES = (
-    ('databaseSha256', CIPHERTEXT_DUMP, 'databaseCiphertextSha256', 'databaseCiphertextBytes', PLAINTEXT_DUMP),
-    ('filestoreSha256', CIPHERTEXT_ARCHIVE, 'filestoreCiphertextSha256', 'filestoreCiphertextBytes', PLAINTEXT_ARCHIVE),
-)
-# The restart safety of the shared Odoo service: one intent file per state directory, and the
-# compose calls that stop and start it. `deploy.backup.quiet` owns the states and the reconcile.
-INTENT_NAME = 'backup-intent.json'
-INTENT_SERVICE = 'odoo'
+FILESTORE_ARCHIVE = 'filestore.tar'
+# How a filestore names an attachment's file: `<first two hex of the SHA-1>/<SHA-1>`.
+FILESTORE_KEY = re.compile(r'[a-f0-9]{2}/[a-f0-9]{40}')
 DB_SERVICE = 'db'
-DUMP_SCRIPT = 'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"'
+# The PostgreSQL client a `db` container runs for the capture: the password reaches libpq through the
+# service environment only, and the argv is the package's own.
+DB_CLIENT_SCRIPT = 'set -eu; export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"'
+# Run inside the `odoo` container: the named filestore objects of one database as a tar on stdout. The keys
+# arrive on stdin as JSON. An object that is absent, a link or not a regular file is left out, never followed:
+# the package counts it as a missing reference.
+PACK_OBJECTS = '''import json,os,stat,sys,tarfile
+flags=os.O_RDONLY|os.O_NOFOLLOW
+def open_object(key):
+ head,name=key.split('/')
+ try:
+  parent=os.open(os.path.join(root,head),flags|os.O_DIRECTORY)
+ except OSError: return None
+ try:
+  descriptor=os.open(name,flags,dir_fd=parent)
+ except OSError: return None
+ finally: os.close(parent)
+ if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+  os.close(descriptor);return None
+ return descriptor
+if os.path.realpath(root)!=root: raise Exception('filestore_link')
+with tarfile.open(fileobj=sys.stdout.buffer,mode='w|') as out:
+ for key in json.load(sys.stdin):
+  descriptor=open_object(key)
+  if descriptor is None: continue
+  with os.fdopen(descriptor,'rb') as content:
+   member=tarfile.TarInfo(key);member.size=os.fstat(content.fileno()).st_size
+   out.addfile(member,content)
+'''
 
 
 
@@ -132,20 +157,6 @@ def sha256_file(path):
 def require_hash(path, expected):
     if not isinstance(expected, str) or not re.fullmatch('[a-f0-9]{64}', expected) or sha256_file(path) != expected:
         raise EffectError('artifact_hash_mismatch')
-
-
-def _require_encrypted_manifest(manifest):
-    """Refuse any manifest that lacks the required per-file encryption metadata."""
-    if not isinstance(manifest, dict) or manifest.get('cipher') != ARTIFACT_CIPHER:
-        raise EffectError('manifest_invalid')
-    for digest_field, _ciphertext, ciphertext_field, size_field, _plaintext in ARTIFACT_FILES:
-        for field in (digest_field, ciphertext_field):
-            value = manifest.get(field)
-            if not isinstance(value, str) or not re.fullmatch('[a-f0-9]{64}', value):
-                raise EffectError('manifest_invalid')
-        size = manifest.get(size_field)
-        if type(size) is not int or size <= 0:
-            raise EffectError('manifest_invalid')
 
 
 def safe_members(archive):
@@ -287,22 +298,59 @@ def restore_inventory_matches(original, current, commercial=None):
                for key in ('modules', 'attachments', 'databaseAttachments'))
 
 
-class ComposeOdoo(backup_quiet.ServiceControl):
-    """The shared Odoo service as the package's ``ServiceControl``: the compose project's stop and start.
-
-    ``start`` is the ordinary start a :func:`deploy.backup.reconcile` runs. The in-process
-    restart after a failure keeps its own detached command in ``restart_after_failure``: it is
-    the immediate guarantee that Odoo comes back even when the authority is already gone.
-    """
+class ComposeDatabase:
+    """The package's ``DatabaseTransport`` through the compose ``db`` service."""
 
     def __init__(self, runner):
         self.runner = runner
 
-    def stop(self):
-        self.runner.command(self.runner.base + ['stop', '--timeout', '30', 'odoo'], timeout=45)
+    def dump(self, db_name, target):
+        if db_name != self.runner.database:
+            raise EffectError('database_invalid')
+        self.runner.dump_database_to(target)
 
-    def start(self):
-        self.runner.command(self.runner.base + ['start', 'odoo'], timeout=60)
+    def table_data(self, dump, table, target):
+        self.runner.table_data_to(dump, table, target)
+
+
+class ComposeFilestore:
+    """The capture half of the package's ``BucketSource``: the tenant filestore inside the ``odoo`` service."""
+
+    def __init__(self, runner):
+        self.runner = runner
+
+    def reference_key(self, store_fname):
+        key = backup_bucket.filestore_reference_key(store_fname)
+        if not FILESTORE_KEY.fullmatch(key):
+            raise EffectError('attachment_path')
+        return key
+
+    def get_files(self, keys, root):
+        self.runner.copy_filestore_objects(keys, root)
+
+
+def unpack_objects(archive, keys, root):
+    """Write the members of the ``odoo`` container's tar under ``root``: regular files at requested keys only."""
+    wanted, seen = set(keys), set()
+    try:
+        with tarfile.open(archive, 'r:') as bundle:
+            for member in bundle:
+                if not member.isfile() or member.name not in wanted or member.name in seen:
+                    raise EffectError('archive_invalid')
+                seen.add(member.name)
+                target = Path(root).joinpath(*member.name.split('/'))
+                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                with bundle.extractfile(member) as content, target.open('xb') as output:
+                    shutil.copyfileobj(content, output)
+    except (tarfile.TarError, OSError):
+        raise EffectError('archive_invalid') from None
+
+
+def pack_objects(objects, keys, archive):
+    """The restored objects as the plain tar the restore container unpacks into the target filestore."""
+    with tarfile.open(archive, 'x:') as bundle:
+        for key in sorted(keys):
+            bundle.add(Path(objects).joinpath(*key.split('/')), arcname=key, recursive=False)
 
 
 class BackupRunner(Runner):
@@ -314,6 +362,10 @@ class BackupRunner(Runner):
         if not re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', self.backup_id):
             raise EffectError('artifact_identity_invalid')
         self.artifact = self.root / 'backups' / self.backup_id
+        self.store_root = self.artifact / STORE_DIRECTORY
+        self.tenant = request['job']['binding']['tenantId']
+        # The private plaintext directory of the running capture or restore; set while one is open.
+        self.work_root = None
         self.operation = request['job']['operation']
         self.target = validate_database(self.authority['targetDatabase']) if self.operation == 'restore' else None
         if self.target == self.database:
@@ -376,19 +428,38 @@ class BackupRunner(Runner):
             '--entrypoint', '/bin/sh', service, '-c', script, 'liwan-backup', database]
         self.stream(args, destination=destination, source=source)
 
+    def db_client(self, stage, argv, *, destination, source=None):
+        """Run one of the package's PostgreSQL client lines inside a ``db`` container, through ``exec``."""
+        self.current_container = self.attempt_name(stage)
+        self.stream(self.base + ['run', '--rm', '--no-deps', '-T', '--name', self.current_container,
+                                 '--entrypoint', '/bin/sh', DB_SERVICE, '-c', DB_CLIENT_SCRIPT, 'sh', *argv],
+                    destination=destination, source=source)
+
     def dump_database_to(self, destination):
         """Stream a custom-format archive of the tenant database out of the ``db`` container.
 
-        The argv is the package's one ``pg_dump`` line in its container form, so the flags
-        stay a single fact; the command runs inside the container through ``exec``, and the
-        password reaches libpq through the service environment only.
+        The argv is the package's one ``pg_dump`` line in its container form, so the flags stay a single fact.
         """
-        argv = build_dump_argv(db_name=self.database, pg_host=DB_SERVICE,
-                               pg_user=POSTGRES_ADMIN_ROLE, container=True)
-        self.current_container = self.attempt_name('dump')
-        self.stream(self.base + ['run', '--rm', '--no-deps', '-T', '--name', self.current_container,
-                                 '--entrypoint', '/bin/sh', DB_SERVICE, '-c', DUMP_SCRIPT, 'sh', *argv],
-                    destination=destination)
+        self.db_client('dump', build_dump_argv(db_name=self.database, pg_host=DB_SERVICE,
+                                               pg_user=POSTGRES_ADMIN_ROLE, container=True), destination=destination)
+
+    def table_data_to(self, dump, table, destination):
+        """One table's ``COPY`` script read back out of the dump: archive on stdin, script on stdout, no database."""
+        self.db_client('table-data', build_pg_restore_table_argv(table=table, container=True),
+                       destination=destination, source=dump)
+
+    def copy_filestore_objects(self, keys, root):
+        """Copy the named filestore objects that exist to ``root/<key>``: one tar through the ``odoo`` service.
+
+        The key list and the tar stay in this attempt's private directory, outside the snapshot the package
+        archives, and are removed before the call returns.
+        """
+        with tempfile.TemporaryDirectory(dir=self.work_root, prefix='objects-') as scratch:
+            wanted, archive = Path(scratch) / 'keys.json', Path(scratch) / FILESTORE_ARCHIVE
+            wanted.write_text(json.dumps(list(keys), separators=(',', ':')))
+            script = 'root=' + repr('/var/lib/odoo/filestore/' + self.database) + '\n' + PACK_OBJECTS
+            self.stream(self.helper_args('odoo', 'pack', script), destination=archive, source=wanted)
+            unpack_objects(archive, keys, root)
 
     def inspect_service(self, service):
         ids = self.command(self.base + ['ps', '-a', '-q', service]).strip().splitlines()
@@ -407,13 +478,7 @@ class BackupRunner(Runner):
         # through the 64 KiB command buffer. A runaway ends in the stream's artifact_limit or archive_limit error.
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / 'inventory.json'
-            try:
-                self.stream(self.helper_args(service, 'inventory', script), destination=destination, limit=MAX_INVENTORY)
-            except EffectError as error:
-                # A stream stopped at the limit is an inventory that cannot fit a valid manifest.
-                if str(error) in ('artifact_limit', 'archive_limit') and destination.exists() and destination.stat().st_size > MAX_INVENTORY:
-                    raise EffectError('inventory_too_large') from None
-                raise
+            self.stream(self.helper_args(service, 'inventory', script), destination=destination, limit=MAX_INVENTORY)
             return json.loads(destination.read_text())
 
     def files_exist(self, service, database):
@@ -461,73 +526,88 @@ print('{}')
         if json.loads(response) != {'database': database}:
             raise EffectError('restore_readback_mismatch')
 
-    def wait_healthy(self, service):
-        for _ in range(60):
-            state = self.inspect_service(service)['State']
-            if state.get('Running') and state.get('Health',{}).get('Status') == 'healthy':
-                return
-            time.sleep(1)
-        raise EffectError('service_unhealthy')
-
-    def verify_originals(self):
-        registry = self.root / 'registry' / 'registry.json'
-        no_symlink(registry)
-        for target in json.loads(registry.read_text())['targets']:
-            if target['enabled']:
-                self.verify_odoo_readiness('odoo', target['database'])
+    def store(self):
+        return s3_client.FilesystemStore(self.store_root)
 
     def read_artifact(self):
-        """The manifest, after the identity, encryption metadata and ciphertext digest checks.
+        """The one artifact of this backup, after the manifest, identity and ciphertext checks.
 
-        Every artifact is encrypted per file: a manifest without its cipher, ciphertext digests
-        or ciphertext sizes is refused. The plaintext digests are the contract a restore compares
-        with the authority before decrypting.
+        The manifest must be the bytes the control plane recorded, carry a valid authentication tag for the
+        operator's key, name this tenant as a ``candidate``, and pin the ciphertext the store holds. A backup
+        is checked against the job that reserved it; a restore against the two digests its approval pinned.
+        Nothing is decrypted here.
         """
-        no_symlink(self.artifact / 'manifest.json')
-        if (self.artifact/'manifest.json').stat().st_size > MAX_MANIFEST:
+        no_symlink(self.store_root)
+        if not self.store_root.is_dir():  # checked first: opening a filesystem store creates its root
+            raise EffectError('artifact_invalid')
+        reservation = self.read_reservation()
+        refs = backup_artifact.footprints(self.store(), self.tenant, kinds=(KIND_CANDIDATE,))[KIND_CANDIDATE]
+        if len(refs) != 1:
+            raise EffectError('artifact_invalid')
+        ref = refs[0]
+        manifest_path = self.store_root.joinpath(*ref.manifest_key.split('/'))
+        no_symlink(manifest_path)
+        if manifest_path.stat().st_size > MAX_MANIFEST:
             raise EffectError('manifest_invalid')
         if self.authority.get('manifestSha256'):
-            require_hash(self.artifact/'manifest.json',self.authority['manifestSha256'])
-        manifest = json.loads((self.artifact/'manifest.json').read_text())
-        if (manifest.get('schemaVersion')!=1 or manifest.get('format')!='odoo-pg-filestore-v1'
-                or manifest.get('backupId')!=self.backup_id
-                or manifest.get('controlTenantId')!=self.authority['controlTenantId']
-                or manifest.get('binding')!=self.request['job']['binding']):
+            require_hash(manifest_path, self.authority['manifestSha256'])
+        try:
+            manifest = BackupManifest.from_json(manifest_path.read_bytes(), self.passphrase_file())
+        except BackupError:
+            raise EffectError('manifest_invalid') from None
+        if (manifest.tenant, manifest.kind, manifest.captured_at) != (ref.tenant, ref.kind, ref.captured_at):
             raise EffectError('artifact_identity_invalid')
-        _require_encrypted_manifest(manifest)
-        for digest_field, ciphertext, ciphertext_field, size_field, _plaintext in ARTIFACT_FILES:
-            if self.operation=='restore' and manifest[digest_field]!=self.authority[digest_field]:
-                raise EffectError('artifact_hash_mismatch')
-            path = self.artifact / ciphertext
-            require_hash(path, manifest[ciphertext_field])
-            if path.stat().st_size != manifest[size_field]:
-                raise EffectError('artifact_hash_mismatch')
-        return manifest
+        if self.operation == 'backup' and reservation['digest'] != self.request['payloadDigest']:
+            raise EffectError('artifact_identity_invalid')
+        if self.operation == 'restore' and (manifest.database_sha256 != self.authority['databaseSha256']
+                                            or manifest.contents_sha256 != self.authority['filestoreSha256']):
+            raise EffectError('artifact_hash_mismatch')
+        ciphertext = self.store_root.joinpath(*ref.artifact_key.split('/'))
+        require_hash(ciphertext, manifest.ciphertext_sha256)
+        if ciphertext.stat().st_size != manifest.ciphertext_bytes:
+            raise EffectError('artifact_hash_mismatch')
+        return ref, manifest, reservation
+
+    def read_reservation(self):
+        """What the capture reserved: the job it ran for and the two images it captured from."""
+        path = self.artifact / RESERVATION_NAME
+        no_symlink(path)
+        if not path.is_file() or path.stat().st_size > MAX_MANIFEST:
+            raise EffectError('artifact_invalid')
+        reservation = json.loads(path.read_text())
+        if not isinstance(reservation, dict) or set(reservation) != {'digest', 'attemptId', 'sourceImageId', 'postgresImageId'}:
+            raise EffectError('artifact_invalid')
+        return reservation
 
     @contextmanager
-    def artifact_plaintext(self, manifest):
-        """The plaintext dump and archive, as owner-only files removed when the block ends.
+    def private_directory(self):
+        """An owner-only directory inside the artifact directory, removed when the block ends.
 
-        Nothing here outlives the restore: both ciphertext files are decrypted into a private
-        directory inside the artifact directory, every decrypted file is compared with the
-        plaintext digest the manifest pinned before the caller streams it, and the archive is
-        checked for a safe member list.
+        Every plaintext byte of a capture or a restore lives under it. A killed attempt leaves it behind;
+        ``remove_plaintext_orphans`` sweeps it.
         """
-        _require_encrypted_manifest(manifest)
-        passphrase = self.passphrase_file()
         with tempfile.TemporaryDirectory(dir=self.artifact, prefix=PLAINTEXT_DIRECTORY) as private:
-            plaintext = {}
-            for digest_field, ciphertext, _ciphertext_field, _size_field, plaintext_name in ARTIFACT_FILES:
-                destination = Path(private) / plaintext_name
-                digest = backup_artifact.decrypt_file(
-                    self.artifact / ciphertext, destination, passphrase_file=passphrase)
-                destination.chmod(0o600)
-                if digest != manifest[digest_field]:
-                    raise EffectError('artifact_hash_mismatch')
-                plaintext[plaintext_name] = destination
-            archive = plaintext[PLAINTEXT_ARCHIVE]
-            validate_archive(archive)
-            yield plaintext[PLAINTEXT_DUMP], archive
+            self.work_root = Path(private)
+            try:
+                yield self.work_root
+            finally:
+                self.work_root = None
+
+    def fetch_plaintext(self, ref, manifest, private):
+        """The artifact's verified plaintext tree: the dump, and the objects exactly as its index pins them."""
+        try:
+            fetched = fetch_artifact(self.store(), ref, private / 'artifact', passphrase_file=self.passphrase_file())
+            index = (fetched.artifact_dir / backup_artifact.CONTENTS_MEMBER).read_bytes()
+            objects = fetched.artifact_dir / backup_artifact.OBJECTS_DIRECTORY
+            differing = backup_bucket.compare(index, objects)
+            keys = backup_bucket.parse_index(index)
+        except (BackupError, OSError):
+            raise EffectError('artifact_hash_mismatch') from None
+        dump = fetched.artifact_dir / backup_artifact.DATABASE_MEMBER
+        if (fetched.manifest != manifest or differing or hashlib.sha256(index).hexdigest() != manifest.contents_sha256
+                or dump.is_symlink() or sha256_file(dump) != manifest.database_sha256):
+            raise EffectError('artifact_hash_mismatch')
+        return dump, objects, sorted(keys)
 
     def passphrase_file(self):
         """The operator's backup key file, from the one variable the release path already sets."""
@@ -536,40 +616,11 @@ print('{}')
         except BackupError:
             raise EffectError('backup_key_unavailable') from None
 
-    def drain_observers(self, wait=35, sleep=None, clock=None):
-        # A usage observation that started before odoo stopped is a one-off container that
-        # `compose stop` does not touch. Give it longer than the collector's 30 s per-tenant
-        # deadline, then kill it: these are transactional reads.
-        sleep = sleep or time.sleep
-        clock = clock or time.monotonic
-        def running():
-            rows = self.command(['docker', 'ps', '--filter', 'label=com.docker.compose.project=' + self.config['projectName'], '--format', '{{.Names}}']).splitlines()
-            return [name for name in rows if '-effect-' in name and OBSERVE_CONTAINER.search(name)]
-        deadline = clock() + wait
-        while running() and clock() < deadline:
-            sleep(1)
-        for name in running():
-            # The observer may exit between the listing and the kill; the writer check decides.
-            subprocess.run(['docker', 'kill', name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
-
-    def intent(self):
-        """The one intent file this state directory keeps: what a stopped Odoo may need started."""
-        no_symlink(self.root)
-        path = self.root / INTENT_NAME
-        # A planted symlink would make the effect write, as its own account, a file the worker chose.
-        no_symlink(path)
-        return backup_quiet.Intent(path, self.database, INTENT_SERVICE, self.request.get('attemptId') or '')
-
-    def service_control(self):
-        return ComposeOdoo(self)
-
     def reconcile(self):
-        """Start the shared Odoo this attempt's own intent stopped, and only when nothing else is live.
+        """Sweep the plaintext a killed attempt left, and only when nothing else is live.
 
-        The intent file is shared by every tenant of this state directory, so an intent written by another
-        attempt (or a live effect container, or a gate another attempt left) means somebody else may be
-        effecting right now: starting Odoo then would resume writers mid-dump. Both refusals leave the
-        artifact and the intent untouched for the run that owns them.
+        A gate another attempt left, or a live effect container, means somebody else may be capturing or
+        restoring right now: its private directory is not an orphan. The refusal leaves everything untouched.
         """
         attempt = self.request.get('attemptId') or ''
         owner = gate_owner(self.root)
@@ -577,13 +628,13 @@ print('{}')
             raise EffectError('runtime_requires_intervention')
         self.assert_no_effect_containers(ignore_attempt=attempt, code='runtime_requires_intervention')
         self.remove_plaintext_orphans()
-        return backup_quiet.reconcile(self.intent(), self.service_control(), attempt=attempt)
+        return 'done'
 
     def remove_plaintext_orphans(self):
         """Delete the plaintext a killed attempt left behind.
 
-        A SIGKILL inside the artifact block leaves ``.plaintext-*`` under ``backups/<id>/`` with a dump and
-        an archive in it, and its TemporaryDirectory never runs. Only a caller that holds the runtime gate,
+        A SIGKILL inside the private block leaves ``.plaintext-*`` under ``backups/<id>/`` with a dump and
+        the tenant's files in it, and its TemporaryDirectory never runs. Only a caller that holds the runtime gate,
         or a reconcile that proved nothing else is live, sweeps: those directories hold tenant data.
         """
         backups = self.root / 'backups'
@@ -599,141 +650,59 @@ print('{}')
                     shutil.rmtree(orphan)
                 except OSError:
                     # A removal that fails leaves tenant data in plaintext. Name the path, never what it
-                    # holds, and keep going: one stuck directory must not block the capture or the restart.
+                    # holds, and keep going: one stuck directory must not block the capture or the other removals.
                     sys.stderr.write(f'liwan backup: plaintext directory left in place: {orphan}\n')
 
     def capture(self):
-        # Refuse a busy project before anything is reserved or stopped (a usage observation opens
-        # DB sessions); the check after the stop below still closes the race with a late starter.
+        """One encrypted ``candidate`` artifact of the tenant, captured while the shared Odoo keeps serving.
+
+        The package takes one dump, reads the attachment rows back out of that dump, fetches exactly the
+        files they name and checks each against the row's size and SHA-1; a shortfall restarts from a new
+        dump and a lasting one leaves no manifest. Nothing is stopped and no session is drained.
+        """
         self.assert_no_effect_containers()
         self.remove_plaintext_orphans()
-        # Without the key no artifact can be written, and that is knowable before the stop: a
-        # missing or unusable passphrase must not cost the shared Odoo an outage for nothing.
-        self.passphrase_file()
+        # Without the key no artifact can be written, and that is knowable before anything is reserved.
+        passphrase = self.passphrase_file()
+        source_image=self.inspect_service('odoo')['Image'];postgres_image=self.inspect_service(DB_SERVICE)['Image']
         permit('reserve')
         backups=self.root/'backups';backups.mkdir(mode=0o700,exist_ok=True);no_symlink(backups)
-        self.artifact.mkdir(mode=0o700);self.artifact.chmod(0o750)  # explicit: UMask=0077 masks mkdir's mode; the worker's group reads the manifest, the ciphertext stays 0600
-        reserve(self.artifact/'reservation.json',{'digest':self.request['payloadDigest'],'attemptId':self.request['attemptId']})
-        source_image=self.inspect_service('odoo')['Image'];postgres_image=self.inspect_service('db')['Image']
-        permit('drain')
-        intent = self.intent()
-        started = False
-        try:
-            backup_quiet.quiesce(intent, self.service_control())
-            with tempfile.TemporaryDirectory(dir=self.artifact, prefix=PLAINTEXT_DIRECTORY) as private:
-                prepared = self.capture_while_stopped(source_image, postgres_image, Path(private))
-                backup_quiet.record_state(intent, backup_quiet.STATE_CAPTURED)
-                permit('resume')
-                # Odoo serves its tenants again before the archive is encrypted: the shared outage covers the
-                # dump and the archive only, and both digests were taken from the plaintext above.
-                self.command(self.base+['start','odoo'],timeout=60)
-                started = True
-                backup_quiet.record_state(intent, backup_quiet.STATE_RESUMED)
-                manifest = self.encrypt_artifact(prepared)
-        except BaseException:
-            # Odoo is shared by every tenant: whatever failed before it was started, never leave it stopped.
-            # No permit here; the authority may be gone and the restart must not wait for it. A termination
-            # signal landing in this cleanup path is held pending until the restart is done, then aborts the run.
-            if not started:
-                with block_termination_signals():
-                    self.restart_after_failure()
-            raise
-        self.wait_healthy('odoo');self.verify_originals()
-        permit('complete')
-        reserve(self.artifact/'manifest.json',manifest);(self.artifact/'manifest.json').chmod(0o640)
-        backup_quiet.record_state(intent, backup_quiet.STATE_DONE)
-        self.read_artifact()
-
-
-    def restart_after_failure(self):
-        # Runs under the caller's `block_termination_signals`: a signal that landed between entering the cleanup and
-        # this call is pending now and must not abort the restart. Release the other termination signals so a signal
-        # that arrives while the restart itself runs still reaches the handler's `restarting` guard, which ignores it;
-        # that handler ignores every termination signal for the rest of the process, so a held signal is then
-        # discarded when the caller restores the mask and the original error stands. On a failed restart this code
-        # ignores the signals itself (`odoo_restart_failed` must stay the outcome: the control plane keys on it to
-        # learn that odoo is down). Otherwise the held signal is delivered on restore and aborts the run with
-        # `authority_lost` only after odoo is back up.
-        pending = signal.sigpending()
-        self.restarting = True
-        signal.pthread_sigmask(signal.SIG_UNBLOCK, set(TERMINATION_SIGNALS) - pending)
-        try:
-            self.command(self.base+['start','odoo'],timeout=RESTART_TIMEOUT,detached=True)
-        except Exception as restart_error:
-            # A held termination signal would otherwise be delivered on the caller's mask restore while this failure
-            # unwinds and its handler would replace it with `authority_lost` — `shared_effect_unverified` for the
-            # operator, hiding that odoo is down. Ignoring the signals discards the held one and keeps the refusal.
-            ignore_termination()
-            raise EffectError('odoo_restart_failed') from restart_error
-        finally:
-            self.restarting = False
-        # Odoo is back, so the intent must say so: a later reconcile would otherwise start it a second time (the
-        # capture's exception is about to leave `quiescing` behind). Bookkeeping only — a write that fails leaves the
-        # stopped state, and the reconcile's `start` on a running service is a no-op, so that second start is harmless
-        # and must never replace the restart that succeeded.
-        with suppress(EffectError, BackupError, OSError):
-            backup_quiet.record_state(self.intent(), backup_quiet.STATE_RESUMED)
-
-    def capture_while_stopped(self,source_image,postgres_image,private):
-        if self.inspect_service('odoo')['State']['Running']:
-            raise EffectError('writers_not_stopped')
-        self.drain_observers()
-        self.assert_no_effect_containers(code='runtime_writer_after_effect')
-        # No ordinary application session may remain in any source tenant DB.
-        # Run as the admin role: a non-superuser sees no backend_type for other roles' sessions.
-        sessions=self.command(self.base+['exec','-T','db','psql','-U',POSTGRES_ADMIN_ROLE,'-d','postgres','-At','-c',
-            "SELECT count(*) FROM pg_stat_activity WHERE datname LIKE 'liwan_scratch_%' AND backend_type='client backend'"]).strip()
-        if sessions!='0':raise EffectError('writers_not_stopped')
+        self.artifact.mkdir(mode=0o700);self.artifact.chmod(0o750)  # explicit: UMask=0077 masks mkdir's mode; the worker's group reads the reservation and the manifest
+        reservation=self.artifact/RESERVATION_NAME
+        reserve(reservation,{'digest':self.request['payloadDigest'],'attemptId':self.request['attemptId'],
+            'sourceImageId':source_image,'postgresImageId':postgres_image})
+        reservation.chmod(0o640)
         permit('capture')
-        # The plaintext lives only here, inside the artifact directory and under 0600, and the
-        # capture's block removes the directory however it ends.
-        dump, archive = Path(private) / PLAINTEXT_DUMP, Path(private) / PLAINTEXT_ARCHIVE
-        self.dump_database_to(dump)
-        pack='''import os,sys,tarfile
-from pathlib import Path
-root=Path('/var/lib/odoo/filestore') / database
-if root.is_symlink() or not root.is_dir(): raise Exception('filestore_missing')
-with tarfile.open(fileobj=sys.stdout.buffer,mode='w|') as out:
- for p in sorted(root.rglob('*')):
-  if p.is_symlink() or not(p.is_file() or p.is_dir()) or p.resolve()!=p: raise Exception('filestore_link')
-  out.add(p,arcname=p.relative_to(root).as_posix(),recursive=False)
-'''
-        self.stream(self.helper_args('odoo','pack','database='+repr(self.database)+'\n'+pack),destination=archive)
-        inventory=self.inventory('odoo',self.database)
-        self.check_files('odoo',self.database,inventory)
-        validate_archive(archive)
-        # The plaintext digests are the contract a restore compares with its authority. They are taken here,
-        # before the restart, so the encryption can run while Odoo already serves its tenants again.
-        return {'dump':dump,'archive':archive,'inventory':inventory,
-            'databaseSha256':sha256_file(dump),'filestoreSha256':sha256_file(archive),
-            'sourceImageId':source_image,'postgresImageId':postgres_image}
+        source = CaptureSource(db_name=self.database, bucket=ComposeFilestore(self), transport=ComposeDatabase(self))
+        with self.private_directory() as private:
+            try:
+                capture_artifact(store=self.store(), tenant=self.tenant, source=source, kind=KIND_CANDIDATE,
+                                 work_root=private, passphrase_file=passphrase)
+            except BackupError:
+                # The package's message can name a path or a count; only the fact crosses the boundary.
+                raise EffectError('capture_refused') from None
+        ref, _manifest, _reservation = self.read_artifact()
+        permit('complete')
+        self.publish_artifact(ref)
 
-    def encrypt_artifact(self,prepared):
-        """Encrypt the staged plaintext and return the manifest the artifact is published with."""
-        passphrase=self.passphrase_file()
-        database_ciphertext_sha256=backup_artifact.encrypt_file(prepared['dump'],self.artifact/CIPHERTEXT_DUMP,passphrase_file=passphrase)
-        filestore_ciphertext_sha256=backup_artifact.encrypt_file(prepared['archive'],self.artifact/CIPHERTEXT_ARCHIVE,passphrase_file=passphrase)
-        for name in (CIPHERTEXT_DUMP,CIPHERTEXT_ARCHIVE):
-            (self.artifact/name).chmod(0o600)
-        manifest={'schemaVersion':1,'format':'odoo-pg-filestore-v1','backupId':self.backup_id,'controlTenantId':self.authority['controlTenantId'],
-            'binding':self.request['job']['binding'],'businessKey':self.request['businessKey'],'payloadDigest':self.request['payloadDigest'],
-            'databaseSha256':prepared['databaseSha256'],'filestoreSha256':prepared['filestoreSha256'],
-            'databaseCiphertextSha256':database_ciphertext_sha256,'filestoreCiphertextSha256':filestore_ciphertext_sha256,
-            'databaseCiphertextBytes':(self.artifact/CIPHERTEXT_DUMP).stat().st_size,'filestoreCiphertextBytes':(self.artifact/CIPHERTEXT_ARCHIVE).stat().st_size,
-            'cipher':ARTIFACT_CIPHER,
-            'sourceImageId':prepared['sourceImageId'],'postgresImageId':prepared['postgresImageId'],'capturedAt':datetime.now(timezone.utc).isoformat().replace('+00:00','Z'),'inventory':prepared['inventory']}
-        # reserve() writes json.dump (ASCII escapes can outgrow the raw inventory): refuse here, not after the manifest is unverifiable.
-        if len(json.dumps(manifest).encode()) > MAX_MANIFEST:
-            raise EffectError('inventory_too_large')
-        return manifest
+    def publish_artifact(self, ref):
+        """Open the finished artifact to the worker's group: the manifest to read, the ciphertext never."""
+        directory = self.store_root.joinpath(*ref.manifest_key.split('/')).parent
+        for name in (backup_artifact.ARTIFACT_CIPHERTEXT_NAME, backup_artifact.CHECKSUMS_NAME):
+            (directory / name).chmod(0o600)
+        (directory / backup_artifact.MANIFEST_NAME).chmod(0o640)
+        for entry in (directory, *directory.parents):
+            entry.chmod(0o750)
+            if entry == self.store_root:
+                break
 
     def restore(self):
-        manifest=self.read_artifact()  # ALL archive/hash checks precede mutations.
-        if self.inspect_service('restore-odoo')['Image']!=manifest['sourceImageId'] or self.inspect_service('restore-db')['Image']!=manifest['postgresImageId']:
+        ref, manifest, reservation = self.read_artifact()  # the manifest, identity and ciphertext checks precede mutations
+        if self.inspect_service('restore-odoo')['Image']!=reservation['sourceImageId'] or self.inspect_service('restore-db')['Image']!=reservation['postgresImageId']:
             raise EffectError('restore_image_mismatch')
         for service in ('odoo','restore-odoo'):
             require_new_target(self.database_exists(service,self.target),self.files_exist(service,self.target))
-        # A new restore may follow a capture that a signal killed inside its artifact block: the plaintext it
+        # A new restore may follow a capture that a signal killed inside its private block: the plaintext it
         # left is this attempt's to remove, because the runtime gate is held from here on.
         self.remove_plaintext_orphans()
         permit('reserve')
@@ -744,7 +713,8 @@ with tarfile.open(fileobj=sys.stdout.buffer,mode='w|') as out:
         reserve(classification,{'schema_version':1,'database':self.target,'commercial_mode':'saas','entitlement_source':'control_plane','expected_valid_until':None,'valid_until_action':'preserve'})
         classification.chmod(0o644)
         permit('restore-database')
-        with self.artifact_plaintext(manifest) as (dump, archive):
+        with self.private_directory() as private:
+            dump, objects, keys = self.fetch_plaintext(ref, manifest, private)
             self.pg_stream('restore-db','restore-create',create_database_script(self.target),self.target)
             try:
                 self.pg_stream('restore-db','restore-db',restore_database_script(self.target),self.target,source=dump)
@@ -754,6 +724,9 @@ with tarfile.open(fileobj=sys.stdout.buffer,mode='w|') as out:
                 self.pg_stream('restore-db','restore-drop',drop_target_script(self.target),self.target)
                 raise
             permit('restore-filestore')
+            archive = private / FILESTORE_ARCHIVE
+            pack_objects(objects, keys, archive)
+            validate_archive(archive)
             # Validation is repeated INSIDE the destination before writing its first file.
             unpack='import os,sys,tarfile,tempfile,shutil\nfrom pathlib import Path,PurePosixPath\nclass EffectError(Exception): pass\nMAX_ARCHIVE='+str(MAX_ARCHIVE)+'\nMAX_MEMBERS='+str(MAX_MEMBERS)+'\n'+inspect.getsource(safe_members)+'''
 root=Path('/var/lib/odoo/filestore') / database
@@ -777,16 +750,20 @@ with tempfile.TemporaryFile() as source:
 '''
             self.stream(self.helper_args('restore-odoo','unpack','database='+repr(self.target)+'\n'+unpack),source=archive)
         permit('verify')
-        self.verify_restore(manifest)
-        permit('complete')
-        reserve(self.complete_path,{'approvalId':self.authority['approvalId'],'backupId':self.backup_id,'targetDatabase':self.target,'digest':self.request['payloadDigest'],'attemptId':self.request['attemptId'],'fence':self.request['fence'],'manifestSha256':self.authority['manifestSha256']})
-
-    def verify_restore(self,manifest,commercial=None):
-        inventory=self.inventory('restore-odoo',self.target)
-        if not restore_inventory_matches(manifest['inventory'],inventory,commercial):
+        inventory=self.restored_inventory()
+        # The restored rows must name exactly the objects the artifact carried: none missing, none unreferenced.
+        if {row[1] for row in inventory['attachments'] if row[1] is not None}!=set(keys):
             raise EffectError('restore_readback_mismatch')
+        permit('complete')
+        # The inventory read from the fresh target is what a later observation compares the target with.
+        reserve(self.complete_path,{'approvalId':self.authority['approvalId'],'backupId':self.backup_id,'targetDatabase':self.target,'digest':self.request['payloadDigest'],'attemptId':self.request['attemptId'],'fence':self.request['fence'],'manifestSha256':self.authority['manifestSha256'],'inventory':inventory})
+
+    def restored_inventory(self):
+        """The target's inventory, after every file it references and its Odoo route were checked."""
+        inventory=self.inventory('restore-odoo',self.target)
         self.check_files('restore-odoo',self.target,inventory)
         self.verify_odoo_readiness('restore-odoo', self.target)
+        return inventory
 
     def apply(self):
         self.preflight()
@@ -813,7 +790,10 @@ with tempfile.TemporaryFile() as source:
         if any(completion.get(k)!=v for k,v in expected.items()):return {'state':'partial'}
         # Effects ran by now: a writer here is not a retryable pre-gate refusal.
         self.assert_no_effect_containers(code='runtime_writer_after_effect')
-        manifest=self.read_artifact();self.verify_restore(manifest,self.request.get('commercial'))
+        self.read_artifact()
+        if not isinstance(completion.get('inventory'),dict):return {'state':'partial'}
+        if not restore_inventory_matches(completion['inventory'],self.restored_inventory(),self.request.get('commercial')):
+            raise EffectError('restore_readback_mismatch')
         return verified_observation(self.request,True)
 
 

@@ -36,7 +36,9 @@ class OperationRequest(models.Model):
     name = fields.Char(required=True)
     description = fields.Text(default='')
     company_id = fields.Many2one('res.company', required=True, default=lambda self: self.env.company, index=True)
-    process_id = fields.Many2one('liwan.operation.process', required=True, ondelete='restrict', check_company=True)
+    process_id = fields.Many2one(
+        'liwan.operation.process', required=True, ondelete='restrict', check_company=True, index=True,
+    )
     process_name = fields.Char(readonly=True)
     process_revision = fields.Integer(readonly=True, default=0)
     purpose = fields.Selection(
@@ -46,7 +48,9 @@ class OperationRequest(models.Model):
     state = fields.Selection([(v, v.title()) for v in ('draft', 'pending', 'returned', 'rejected', 'withdrawn', 'done')], default='draft', required=True)
     revision = fields.Integer(default=0, readonly=True)
     cycle = fields.Integer(default=0, readonly=True)
-    requester_id = fields.Many2one('res.users', required=True, default=lambda self: self.env.user, readonly=True)
+    requester_id = fields.Many2one(
+        'res.users', required=True, default=lambda self: self.env.user, readonly=True, index=True,
+    )
     participant_ids = fields.Many2many('res.users', readonly=True)
     stage_snapshot = fields.Json(default=list, readonly=True)
     # Snapshotted with the stages at each submission, so a pending request keeps the mode it was submitted under.
@@ -414,11 +418,13 @@ class OperationEvent(models.Model):
     _check_company_auto = True
     _order = 'id'
 
-    request_id = fields.Many2one('liwan.operation.request', required=True, ondelete='restrict', check_company=True)
-    company_id = fields.Many2one('res.company', required=True)
+    request_id = fields.Many2one(
+        'liwan.operation.request', required=True, ondelete='restrict', check_company=True, index=True,
+    )
+    company_id = fields.Many2one('res.company', required=True, index=True)
     kind = fields.Char(required=True)
     comment = fields.Text(default='')
-    actor_id = fields.Many2one('res.users', required=True)
+    actor_id = fields.Many2one('res.users', required=True, index=True)
     cycle = fields.Integer(required=True)
     evidence = fields.Json(readonly=True)
 

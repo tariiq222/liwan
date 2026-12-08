@@ -237,7 +237,9 @@ class OperationProcessStep(models.Model):
     _check_company_auto = True
     _order = 'sequence, id'
 
-    process_id = fields.Many2one('liwan.operation.process', required=True, ondelete='cascade', check_company=True)
+    process_id = fields.Many2one(
+        'liwan.operation.process', required=True, ondelete='cascade', check_company=True, index=True,
+    )
     company_id = fields.Many2one('res.company', required=True)
     name = fields.Char(required=True)
     sequence = fields.Integer(required=True)

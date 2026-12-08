@@ -418,6 +418,110 @@ class TestCampaignCompanies(CampaignCase):
             ('contact_id', '=', tenant.id), ('source', '=', 'whatsapp'),
         ]))
 
+    def branch_session_user(self, login):
+        """A user homed in the branch and a member of the tenant too, so the session works in the branch.
+
+        The branch is where that session works and where these audiences live; the assignments `grant_campaigns_to`
+        writes are elsewhere, so a route that answers in the session company admits it without the grant.
+        """
+        return new_test_user(
+            self.env, login=login, password=PASSWORD, name=login, groups='liwan_core.group_employee',
+            company_id=self.branch.id, company_ids=[Command.set((self.branch | self.env.company).ids)],
+        )
+
+    def grant_campaigns_to(self, user, *companies):
+        """`inbox.campaigns.manage` for `user` in exactly `companies`, through one built-in role.
+
+        A built-in role belongs to no company, so it is assignable outside the home company; the service replaces the
+        home company's assignments only, so another company's row is created directly.
+        """
+        role = self.env['liwan.access.role'].create({
+            'key': f'inbox_audiences_{user.login}_' + '_'.join(str(company.id) for company in companies),
+            'name_ar': 'x', 'name_en': 'x', 'type': 'built_in',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                ('key', '=', 'inbox.campaigns.manage'),
+            ]).ids)],
+        })
+        home = user.company_id
+        self.env['liwan.access.service']._liwan_replace_assignments(
+            user, [{'role_id': role.id, 'company_id': home.id}] if home in companies else [],
+        )
+        for company in companies:
+            if company != home:
+                self.env['liwan.access.assignment'].create({
+                    'user_id': user.id, 'role_id': role.id, 'company_id': company.id,
+                })
+        return role
+
+    def test_a_campaign_grant_in_the_tenant_never_acts_on_a_branch_audience(self):
+        """Every action on an existing audience is decided in the audience's own company, not the session's.
+
+        The session works in the branch and the caller holds `inbox.campaigns.manage` in the tenant company only. The
+        current code already answers 403 `forbidden` on read, patch, delete and the members list, because a branch
+        session reaches no grant at all; the route now states the same refusal in the audience's own company, before
+        a record rule is reached, and the audience keeps its row and its name.
+        """
+        user = self.branch_session_user('inbox_audience_tenant_grant')
+        self.grant_campaigns_to(user, self.env.company)
+        self.authenticate(user.login, PASSWORD)
+        path = f'{BASE}/audiences/{self.foreign_audience.id}'
+        for method, target, body in (
+            ('GET', path, None),
+            ('PATCH', path, {'name': 'Renamed'}),
+            ('GET', f'{path}/members', None),
+        ):
+            with self.subTest(request=f'{method} {target}'):
+                self.assertError(self.api(method, target, body), 403, 'forbidden')
+        self.assertError(self.api('DELETE', path), 403, 'forbidden')
+        self.assertTrue(self.foreign_audience.exists())
+        self.assertEqual(self.reload(self.foreign_audience).name, 'Foreign')
+
+    def test_a_branch_audience_is_acted_on_in_its_own_company_from_a_tenant_session(self):
+        """The caller who manages the audience's company acts on it while the session works in the tenant.
+
+        The branch audience and its tag are the branch's, the caller manages campaigns in the branch only and the
+        session works in the tenant company. On the current code the patch resolves its tags in the session company,
+        so it answers 422 `invalid` that the tag of the audience's own company does not exist; resolving them in the
+        audience's company answers 200 with the tag written. The members list reads the branch contacts (200) and
+        delete answers 204.
+        """
+        self.grant_campaigns_to(self.branch_user, self.branch)
+        contact = self.env['liwan.inbox.contact'].create({
+            'name': 'Branch Customer', 'company_id': self.branch.id, 'tag_ids': [Command.set(self.foreign_tag.ids)],
+        })
+        self.authenticate(self.branch_user.login, PASSWORD)
+        path = f'{BASE}/audiences/{self.foreign_audience.id}'
+        response = self.api('PATCH', path, {'name': 'Branch VIP', 'tag_ids': [self.foreign_tag.id]})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((response.json()['name'], [tag['id'] for tag in response.json()['tags']]), ('Branch VIP', [self.foreign_tag.id]))
+        members = self.get(f'{path}/members')
+        self.assertEqual(members.status_code, 200, members.text)
+        self.assertEqual([item['id'] for item in members.json()['items']], [contact.id])
+        # The list is decided per record, in the company of each audience, so it shows the branch's and not the tenant's.
+        self.assertEqual([item['id'] for item in self.get(f'{BASE}/audiences').json()['items']], [self.foreign_audience.id])
+        self.assertEqual(self.api('DELETE', path).status_code, 204)
+        self.assertFalse(self.foreign_audience.exists())
+
+    def test_a_create_is_judged_in_the_working_company(self):
+        """An audience is created in the working company, so that is where the capability is decided.
+
+        The session works in the branch and the caller holds `inbox.campaigns.manage` in the tenant company only, so
+        the current code refuses the create with 403 `forbidden` (a branch session reaches no grant) and the route now
+        decides it in the working company before the payload is parsed; nothing is created. The caller granted in the
+        working company creates (201) and the row is the branch's.
+        """
+        user = self.branch_session_user('inbox_audience_working_company')
+        self.grant_campaigns_to(user, self.env.company)
+        self.authenticate(user.login, PASSWORD)
+        body = {'name': 'Branch picks', 'tag_ids': [], 'tag_match': 'any', 'exclude_tag_ids': [], 'active_within_days': 0}
+        self.assertError(self.api('POST', f'{BASE}/audiences', body), 403, 'forbidden')
+        self.assertFalse(self.env['liwan.inbox.audience'].search([('name', '=', 'Branch picks')]))
+        self.grant_campaigns_to(user, self.env.company, self.branch)
+        created = self.api('POST', f'{BASE}/audiences', body)
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertEqual(created.json()['name'], 'Branch picks')
+        self.assertEqual(self.env['liwan.inbox.audience'].browse(created.json()['id']).company_id, self.branch)
+
 
 @tagged('post_install', '-at_install', 'liwan')
 class TestCampaignMedia(CampaignCase):

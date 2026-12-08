@@ -1,0 +1,32 @@
+# systemd unit that backs up every active tenant once per start (python3 -B -m deploy.backup.schedule): an hourly capture of each tenant
+# the published registry still binds (and a daily one in the 02:00 UTC hour), then the retention prune, then a freshness check against
+# the one hour RPO. A failure raises backup_failed or backup_stale through deploy/alerts.py and the run exits 1. liwan-tenant-backup.timer
+# starts it every hour. There is no point-in-time recovery: the stated target is one hour of data loss.
+#
+# Example, not an installer. Adjust the /opt/liwan/current prefix to the host; keep the shape. Install:
+#   install -m 0644 deploy/control-plane/liwan-tenant-backup.service deploy/control-plane/liwan-tenant-backup.timer /etc/systemd/system/
+#   install -m 0600 deploy/control-plane/tenant-backup.env.example /etc/liwan/tenant-backup.env   # then fill it in
+#   systemctl daemon-reload
+#   systemctl enable --now liwan-tenant-backup.timer
+#
+# Prerequisites this unit does not create:
+#   * /etc/liwan/tenant-backup.env, operator-owned, mode 0600, plain KEY=value lines (see the example file): the bucket, the capture key
+#     and the separate prune key, the passphrase file, the registry path, the capture paths and the LIWAN_ALERT_* channels. Values never
+#     go in this unit file.
+#   * `node` and `pg_dump` on the host, and read access to the Odoo data directory and the tenant registry. The capture needs the
+#     privileges the release's own backup has, so this unit runs as root and sandboxes only what that does not need.
+[Unit]
+Description=Liwan tenant backups (capture, prune, freshness check)
+Documentation=file:///opt/liwan/current/deploy/OPERATIONS.md
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/liwan/current
+EnvironmentFile=/etc/liwan/tenant-backup.env
+ExecStart=/usr/bin/python3 -B -m deploy.backup.schedule
+StateDirectory=liwan-tenant-backup
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+# A full run backs up every tenant in turn; this ceiling is far above the hour the next run starts in, so a hung capture is killed.
+TimeoutStartSec=3300

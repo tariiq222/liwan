@@ -137,6 +137,7 @@ def odoo_conf_values(env: dict[str, str]) -> dict[str, str]:
         'ODOO_WORKERS': str(sizing.workers),
         'ODOO_MAX_CRON_THREADS': str(sizing.max_cron_threads),
         'ODOO_DB_MAXCONN': str(sizing.db_maxconn),
+        'ODOO_DB_MAXCONN_GEVENT': str(sizing.db_maxconn_gevent),
         'ODOO_LIMIT_MEMORY_SOFT': str(sizing.limit_memory_soft),
         'ODOO_LIMIT_MEMORY_HARD': str(sizing.limit_memory_hard),
     }

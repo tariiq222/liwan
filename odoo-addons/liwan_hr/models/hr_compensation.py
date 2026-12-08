@@ -47,7 +47,7 @@ class LiwanHrCompensation(models.Model):
     _liwan_scope = 'company'
 
     employee_id = fields.Many2one(
-        'hr.employee', required=True, ondelete='cascade', index=True,
+        'hr.employee', required=True, ondelete='restrict', index=True,
     )
     company_id = fields.Many2one(
         related='employee_id.company_id', store=True, index=True,

@@ -3,8 +3,9 @@
 
 Every rule here is checked by a test that fails when the rule is removed: the index is one
 ``<sha256>  <key>`` line per object in key order and the same bytes for the same input, a
-missing object or a size the listing did not report is a refusal, a key that could leave
-the root is a refusal, and ``populate`` fails when the object read back is not the one it
+copy holds exactly the objects the dump references, a referenced object that is missing or
+whose size or SHA-1 differs is a refusal that names no key, a key that could leave the
+root is a refusal, and ``populate`` fails when the object read back is not the one it
 wrote. Nothing here opens a socket, starts a database, or holds a credential.
 """
 from __future__ import annotations
@@ -21,25 +22,49 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from deploy import s3_client
 from deploy.backup import bucket, verify
 from deploy.backup.artifact import CONTENTS_MEMBER, DATABASE_MEMBER, MANIFEST_NAME, OBJECTS_DIRECTORY
-from deploy.backup.bucket import BucketManifest, ObjectMeta, S3BucketSource
+from deploy.backup.bucket import (
+    BucketManifest,
+    ObjectMeta,
+    ObjectReference,
+    ReferencedObjectsError,
+    S3BucketSource,
+)
 from deploy.backup.errors import BackupError
 from deploy.s3_client import StorageError
 
 SECRET = 'LIWAN-test-secret-that-must-never-appear'
 
 
+def references(objects: dict[str, bytes]) -> dict[str, ObjectReference]:
+    """What a dump holds for these objects: each key with its SHA-1 and its size."""
+    return {
+        key: ObjectReference(sha1=hashlib.sha1(value).hexdigest(), size=len(value))
+        for key, value in objects.items()
+    }
+
+
 class MemoryBucket:
-    """A bucket in memory: the three operations, holding the key like a real source."""
+    """A bucket in memory: the four operations, holding the key like a real source."""
 
     def __init__(self, objects: dict[str, bytes] | None = None) -> None:
         self.objects = dict(objects or {})
         self.secret = SECRET
+        self.fetched: list[list[str]] = []
 
-    def list(self, prefix: str) -> list[ObjectMeta]:
-        return [
-            ObjectMeta(key=key, size=len(value))
-            for key, value in sorted(self.objects.items()) if key.startswith(prefix)
-        ]
+    def reference_key(self, store_fname: str) -> str:
+        return bucket.filestore_reference_key(store_fname)
+
+    def get_files(self, keys, root: Path) -> None:
+        self.fetched.append(list(keys))
+        for key in keys:
+            if key in self.objects:
+                target = Path(root, *key.split('/'))
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(self.objects[key])
+
+    def copy_out(self, destination: Path) -> BucketManifest:
+        """Copy every object this bucket holds, as a dump that references all of them would."""
+        return bucket.copy_out(self, references(self.objects), destination)
 
     def get_file(self, key: str, target: Path) -> None:
         if key not in self.objects:
@@ -49,20 +74,6 @@ class MemoryBucket:
 
     def put_file(self, key: str, source: Path) -> None:
         self.objects[key] = Path(source).read_bytes()
-
-
-class FixedListing(MemoryBucket):
-    """A source whose listing reports sizes its objects do not have."""
-
-    def __init__(self, objects: dict[str, bytes], sizes: dict[str, int]) -> None:
-        super().__init__(objects)
-        self.sizes = sizes
-
-    def list(self, prefix: str) -> list[ObjectMeta]:
-        return [
-            ObjectMeta(key=key, size=self.sizes[key])
-            for key in sorted(self.objects) if key.startswith(prefix)
-        ]
 
 
 class DriftingRead(MemoryBucket):
@@ -166,10 +177,10 @@ class TestIndex(BucketCase):
 
 
 class TestCopyOut(BucketCase):
-    def test_it_writes_the_index_and_every_object(self):
+    def test_it_writes_the_index_and_every_referenced_object(self):
         source = MemoryBucket({'ab/cdef': b'attachment', 'aa/bb': b'second'})
         destination = self.destination()
-        manifest = bucket.copy_out(source, destination)
+        manifest = source.copy_out(destination)
         self.assertEqual(sorted(path.name for path in destination.iterdir()),
                          sorted([CONTENTS_MEMBER, OBJECTS_DIRECTORY]))
         self.assertEqual((destination / OBJECTS_DIRECTORY / 'ab' / 'cdef').read_bytes(), b'attachment')
@@ -177,12 +188,21 @@ class TestCopyOut(BucketCase):
         self.assertEqual((destination / CONTENTS_MEMBER).read_bytes(), manifest.index)
         self.assertEqual(manifest.index_sha256, hashlib.sha256(manifest.index).hexdigest())
         self.assertEqual((manifest.object_count, manifest.object_bytes), (2, 16))
+        self.assertEqual(source.fetched, [['aa/bb', 'ab/cdef']])
+
+    def test_an_object_nothing_references_is_never_read(self):
+        source = MemoryBucket({'ab/cdef': b'attachment', 'zz/orphan': b'half written'})
+        destination = self.destination()
+        manifest = bucket.copy_out(source, references({'ab/cdef': b'attachment'}), destination)
+        self.assertEqual(source.fetched, [['ab/cdef']])
+        self.assertEqual(manifest.object_count, 1)
+        self.assertFalse((destination / OBJECTS_DIRECTORY / 'zz').exists())
 
     def test_two_copies_of_the_same_bucket_are_byte_identical(self):
         source = MemoryBucket({'ab/cdef': b'attachment', 'aa/bb': b'second'})
         first, second = self.destination('first'), self.destination('second')
-        bucket.copy_out(source, first)
-        bucket.copy_out(source, second)
+        source.copy_out(first)
+        source.copy_out(second)
         self.assertEqual((first / CONTENTS_MEMBER).read_bytes(), (second / CONTENTS_MEMBER).read_bytes())
         for key in ('ab/cdef', 'aa/bb'):
             self.assertEqual((first / OBJECTS_DIRECTORY / key).read_bytes(),
@@ -190,69 +210,150 @@ class TestCopyOut(BucketCase):
 
     def test_the_empty_source_writes_the_empty_index(self):
         destination = self.destination()
-        manifest = bucket.copy_out(None, destination)
+        manifest = bucket.copy_out(None, {}, destination)
         self.assertEqual((destination / CONTENTS_MEMBER).read_bytes(), b'')
         self.assertEqual(manifest, BucketManifest(index=b'', index_sha256=hashlib.sha256(b'').hexdigest(),
                                                  object_count=0, object_bytes=0))
 
+    def test_a_database_only_source_cannot_reference_an_object(self):
+        with self.assertRaises(BackupError):
+            bucket.copy_out(None, references({'ab/cdef': b'attachment'}), self.destination())
+
     def test_an_existing_copy_is_not_overwritten(self):
         source = MemoryBucket({'ab/cdef': b'attachment'})
         destination = self.destination()
-        bucket.copy_out(source, destination)
+        source.copy_out(destination)
         with self.assertRaises(BackupError):
-            bucket.copy_out(source, destination)
+            source.copy_out(destination)
 
-    def test_a_missing_object_is_refused_and_no_index_is_written(self):
-        class Short(MemoryBucket):
-            def list(self, prefix):
-                return [ObjectMeta('ab/cdef', 10), ObjectMeta('cd/missing', 7)]
-
+    def test_a_missing_referenced_object_is_refused_and_no_index_is_written(self):
+        wanted = references({'ab/cdef': b'attachment', 'cd/missing': b'deleted'})
         destination = self.destination()
-        with self.assertRaises(BackupError):
-            bucket.copy_out(Short({'ab/cdef': b'attachment'}), destination)
+        with self.assertRaises(ReferencedObjectsError) as refused:
+            bucket.copy_out(MemoryBucket({'ab/cdef': b'attachment'}), wanted, destination)
+        self.assertEqual((refused.exception.missing, refused.exception.altered), (1, 0))
+        self.assertNotIn('cd/missing', str(refused.exception))
         self.assertFalse((destination / CONTENTS_MEMBER).exists())
 
-    def test_a_size_the_listing_did_not_report_is_refused(self):
-        source = FixedListing({'ab/cdef': b'attachment'}, {'ab/cdef': 99})
-        with self.assertRaises(BackupError):
-            bucket.copy_out(source, self.destination())
+    def test_a_size_the_dump_did_not_record_is_refused(self):
+        wanted = {'ab/cdef': ObjectReference(sha1=hashlib.sha1(b'attachment').hexdigest(), size=99)}
+        with self.assertRaises(ReferencedObjectsError) as refused:
+            bucket.copy_out(MemoryBucket({'ab/cdef': b'attachment'}), wanted, self.destination())
+        self.assertEqual((refused.exception.missing, refused.exception.altered), (0, 1))
 
-    def test_a_duplicate_key_from_the_listing_is_refused_before_any_read(self):
-        class Twice(MemoryBucket):
-            def list(self, prefix):
-                return [ObjectMeta('ab/cdef', 3), ObjectMeta('ab/cdef', 3)]
-
+    def test_bytes_the_dump_did_not_record_are_refused_even_at_the_same_size(self):
+        wanted = references({'ab/cdef': b'attachment'})
         destination = self.destination()
-        with self.assertRaises(BackupError):
-            bucket.copy_out(Twice({'ab/cdef': b'x'}), destination)
-        self.assertEqual(list(destination.iterdir()), [])
+        with self.assertRaises(ReferencedObjectsError) as refused:
+            bucket.copy_out(MemoryBucket({'ab/cdef': b'ATTACHMENT'}), wanted, destination)
+        self.assertEqual((refused.exception.missing, refused.exception.altered), (0, 1))
+        self.assertFalse((destination / CONTENTS_MEMBER).exists())
+
+    def test_an_object_the_source_returned_unasked_is_refused(self):
+        class Generous(MemoryBucket):
+            def get_files(self, keys, root):
+                super().get_files([*keys, 'zz/extra'], root)
+
+        source = Generous({'ab/cdef': b'attachment', 'zz/extra': b'unreferenced'})
+        destination = self.destination()
+        with self.assertRaisesRegex(BackupError, 'not the ones the dump references'):
+            bucket.copy_out(source, references({'ab/cdef': b'attachment'}), destination)
+        self.assertFalse((destination / CONTENTS_MEMBER).exists())
+
+    def test_a_reference_needs_a_real_sha1_and_size(self):
+        for sha1, size in (('', 1), ('A' * 40, 1), ('a' * 64, 1), ('a' * 40, -1), ('a' * 40, True)):
+            with self.subTest(sha1=sha1, size=size), self.assertRaises(BackupError):
+                ObjectReference(sha1=sha1, size=size)
 
     def test_a_key_that_could_leave_the_root_is_refused_before_any_read(self):
         for key in ('../escape', '/absolute'):
+            source = MemoryBucket({key: b'x'})
             with self.subTest(key=key), self.assertRaises(BackupError):
-                bucket.copy_out(MemoryBucket({key: b'x'}), self.destination(key.replace('/', '-')))
+                source.copy_out(self.destination(key.replace('/', '-')))
+            self.assertEqual(source.fetched, [])
 
     def test_colliding_ancestor_and_child_keys_raise_backup_error_before_any_read(self):
         destination = self.destination('collide')
+        source = MemoryBucket({'a': b'x', 'a/b': b'y'})
         with self.assertRaises(BackupError) as refused:
-            bucket.copy_out(MemoryBucket({'a': b'x', 'a/b': b'y'}), destination)
+            source.copy_out(destination)
         self.assertIn('a', str(refused.exception))
         self.assertIn('a/b', str(refused.exception))
         self.assertEqual(list(destination.iterdir()), [])
+        self.assertEqual(source.fetched, [])
 
     def test_zero_byte_objects_copy_out_with_positive_count_and_zero_bytes(self):
         source = MemoryBucket({'ab/empty': b'', 'cd/marker': b''})
         destination = self.destination('zeros')
-        manifest = bucket.copy_out(source, destination)
+        manifest = source.copy_out(destination)
         self.assertEqual((manifest.object_count, manifest.object_bytes), (2, 0))
         self.assertEqual((destination / OBJECTS_DIRECTORY / 'ab' / 'empty').read_bytes(), b'')
         self.assertEqual((destination / OBJECTS_DIRECTORY / 'cd' / 'marker').read_bytes(), b'')
 
 
+class TestReferenceKeys(BucketCase):
+    def test_a_filestore_names_its_object_by_the_store_fname_itself(self):
+        self.assertEqual(bucket.filestore_reference_key('ab/cdef'), 'ab/cdef')
+        self.assertEqual(bucket.DirectoryBucket(self.root).reference_key('ab/cdef'), 'ab/cdef')
+
+    def test_a_bucket_names_its_object_by_the_part_after_the_storage_code(self):
+        self.assertEqual(bucket.bucket_reference_key('tenant_s3://ab/cdef'), 'ab/cdef')
+
+    def test_a_reference_of_the_other_shape_is_refused(self):
+        with self.assertRaises(BackupError):
+            bucket.filestore_reference_key('tenant_s3://ab/cdef')
+        for store_fname in ('ab/cdef', '://ab/cdef'):
+            with self.subTest(store_fname=store_fname), self.assertRaises(BackupError):
+                bucket.bucket_reference_key(store_fname)
+
+    def test_a_reference_that_could_leave_the_root_is_refused(self):
+        for store_fname in ('../escape', '/absolute', 'ab/bad\nkey', ''):
+            with self.subTest(store_fname=store_fname), self.assertRaises(BackupError):
+                bucket.filestore_reference_key(store_fname)
+        with self.assertRaises(BackupError):
+            bucket.bucket_reference_key('tenant_s3://../escape')
+
+
+class TestDirectoryBucketRead(BucketCase):
+    def store(self, objects: dict[str, bytes]) -> Path:
+        root = self.root / 'filestore'
+        for key, value in objects.items():
+            path = root.joinpath(*key.split('/'))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(value)
+        return root
+
+    def test_it_copies_the_named_objects_and_leaves_an_absent_one_absent(self):
+        root = self.store({'ab/cdef': b'attachment', 'zz/orphan': b'unreferenced'})
+        target = self.destination('objects')
+        bucket.DirectoryBucket(root).get_files(['ab/cdef', 'cd/absent'], target)
+        self.assertEqual(sorted(path.relative_to(target).as_posix() for path in target.rglob('*') if path.is_file()),
+                         ['ab/cdef'])
+        self.assertEqual((target / 'ab' / 'cdef').read_bytes(), b'attachment')
+
+    def test_a_link_at_the_object_or_at_a_parent_is_not_an_object_it_holds(self):
+        root = self.store({'ab/cdef': b'attachment'})
+        outside = self.root / 'outside'
+        outside.mkdir()
+        (outside / 'secret').write_bytes(b'not the tenant\'s bytes')
+        (root / 'ab' / 'link').symlink_to(outside / 'secret')
+        (root / 'cd').symlink_to(outside)
+        target = self.destination('objects')
+        bucket.DirectoryBucket(root).get_files(['ab/link', 'cd/secret', 'ab'], target)
+        self.assertEqual([path for path in target.rglob('*') if path.is_file()], [])
+
+    def test_a_linked_object_is_counted_missing_by_the_copy(self):
+        root = self.store({'ab/cdef': b'attachment'})
+        (root / 'ab' / 'link').symlink_to(root / 'ab' / 'cdef')
+        with self.assertRaises(ReferencedObjectsError) as refused:
+            bucket.copy_out(bucket.DirectoryBucket(root), references({'ab/link': b'attachment'}), self.destination())
+        self.assertEqual(refused.exception.missing, 1)
+
+
 class TestCompare(BucketCase):
     def copied(self) -> tuple[Path, bytes]:
         destination = self.destination()
-        manifest = bucket.copy_out(MemoryBucket({'ab/cdef': b'attachment', 'aa/bb': b'second'}), destination)
+        manifest = MemoryBucket({'ab/cdef': b'attachment', 'aa/bb': b'second'}).copy_out(destination)
         return destination / OBJECTS_DIRECTORY, manifest.index
 
     def test_the_tree_the_index_describes_has_no_difference(self):
@@ -301,7 +402,7 @@ class TestPopulate(BucketCase):
     def artifact(self, objects: dict[str, bytes] | None = None) -> tuple[Path, str]:
         destination = self.destination()
         payload = objects if objects is not None else {'ab/cdef': b'attachment', 'aa/bb': b'second'}
-        manifest = bucket.copy_out(MemoryBucket(payload), destination)
+        manifest = MemoryBucket(payload).copy_out(destination)
         return destination, manifest.index_sha256
 
     def test_it_writes_every_object_and_reads_it_back(self):
@@ -418,7 +519,7 @@ class TestNoSecret(BucketCase):
     def test_no_secret_reaches_a_manifest_or_a_message(self):
         source = MemoryBucket({'ab/cdef': b'attachment'})
         destination = self.destination()
-        manifest = bucket.copy_out(source, destination)
+        manifest = source.copy_out(destination)
         self.assertNotIn(SECRET, repr(manifest))
         self.assertNotIn(SECRET, repr(ObjectMeta('ab/cdef', 3)))
         self.assertEqual(set(manifest.payload()), {
@@ -426,12 +527,9 @@ class TestNoSecret(BucketCase):
         })
         self.assertNotIn(SECRET, (destination / CONTENTS_MEMBER).read_text(encoding='ascii'))
 
-        class Missing(MemoryBucket):
-            def list(self, prefix):
-                return [ObjectMeta('ab/cdef', 3), ObjectMeta('cd/absent', 1)]
-
+        wanted = references({'ab/cdef': b'attachment', 'cd/absent': b'x'})
         with self.assertRaises(BackupError) as refused:
-            bucket.copy_out(Missing({'ab/cdef': b'attachment'}), self.destination('second'))
+            bucket.copy_out(MemoryBucket({'ab/cdef': b'attachment'}), wanted, self.destination('second'))
         self.assertNotIn(SECRET, str(refused.exception))
 
 
@@ -529,9 +627,15 @@ class TestS3BucketSourceAndVerify(BucketCase):
         dst = S3BucketSource.from_credentials(self._credentials('tenant-dst'), transport=dst_transport)
 
         copied_dir = self.destination('artifact')
-        manifest = bucket.copy_out(src, copied_dir)
+        manifest = bucket.copy_out(src, references(initial), copied_dir)
         self.assertEqual(manifest.object_count, 2)
         self.assertEqual(manifest.object_bytes, len(b'invoice-pdf-bytes'))
+
+        # An object the dump references and the bucket no longer holds is counted, not copied.
+        with self.assertRaises(ReferencedObjectsError) as short:
+            bucket.copy_out(src, references({**initial, 'zz/collected': b'gone'}), self.destination('short'))
+        self.assertEqual((short.exception.missing, short.exception.altered), (1, 0))
+        self.assertEqual(src.reference_key('tenant_s3://ab/cdef'), 'ab/cdef')
 
         bucket.populate(copied_dir, dst, manifest.index_sha256)
         self.assertEqual(dst_transport.objects, initial)
@@ -576,11 +680,10 @@ class TestS3BucketSourceAndVerify(BucketCase):
         artifact_dir = self.destination('verified-artifact')
         dump_path = artifact_dir / DATABASE_MEMBER
         dump_path.write_bytes(b'PGDMP-fake')
-        copied = bucket.copy_out(src, artifact_dir)
+        copied = bucket.copy_out(src, references(initial), artifact_dir)
         (artifact_dir / MANIFEST_NAME).write_text(_json.dumps({
             'db_name': 'liwan_tenant_a',
-            'format': 'odoo-pg-bucket-v1',
-            'consistency': 'UNVERIFIED',
+            'consistency': 'SNAPSHOT',
             'database_sha256': hashlib.sha256(b'PGDMP-fake').hexdigest(),
             **copied.payload(),
         }), encoding='utf-8')
@@ -596,7 +699,7 @@ class TestS3BucketSourceAndVerify(BucketCase):
             if 'ir_module_module' in cmd:
                 return SimpleNamespace(returncode=0, stdout='0\n', stderr='')
             if 'ir_attachment' in cmd:
-                return SimpleNamespace(returncode=0, stdout='ab/cdef\n', stderr='')
+                return SimpleNamespace(returncode=0, stdout='tenant_s3://ab/cdef\n', stderr='')
             return SimpleNamespace(returncode=0, stdout='', stderr='')
 
         tools = verify.RestoreTools(pg_restore=fake_bin, psql=fake_bin, runner=fake_runner)
@@ -631,7 +734,7 @@ class TestS3BucketSourceAndVerify(BucketCase):
 
         def missing_runner(argv, **kwargs):
             if 'ir_attachment' in ' '.join(argv):
-                return SimpleNamespace(returncode=0, stdout='ab/cdef\nzz/missing\n', stderr='')
+                return SimpleNamespace(returncode=0, stdout='tenant_s3://ab/cdef\ntenant_s3://zz/missing\n', stderr='')
             return fake_runner(argv, **kwargs)
 
         tools_missing = verify.RestoreTools(pg_restore=fake_bin, psql=fake_bin, runner=missing_runner)
@@ -644,7 +747,7 @@ class TestS3BucketSourceAndVerify(BucketCase):
                 pg=pg,
             )
         self.assertFalse(bad_result['restore_verified'])
-        self.assertEqual(bad_result['checks']['missing_attachment_files'], ['zz/missing'])
+        self.assertEqual(bad_result['checks']['missing_attachment_files'], ['tenant_s3://zz/missing'])
 
 
 if __name__ == '__main__':

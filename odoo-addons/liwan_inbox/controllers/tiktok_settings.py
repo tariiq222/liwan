@@ -53,14 +53,6 @@ def find_shortcut(channel, shortcut_id):
     return shortcut
 
 
-def check_limit(channel, kind):
-    if len(channel.tiktok_shortcut_ids.filtered(lambda shortcut: shortcut.kind == kind)) >= LIMITS[kind]:
-        reject(
-            f'TikTok allows at most {LIMITS[kind]} items of this kind per account',
-            reason='inbox_tiktok_auto_message_limit',
-        )
-
-
 def parse_shortcut(payload, kind, creating):
     """The values of a create (`kind` too) or patch body; 422 on any field the kind does not carry."""
     check_fields(payload, CREATE_FIELDS if creating else PATCH_FIELDS, required=('kind',) if creating else ())
@@ -101,9 +93,8 @@ class TikTokSettingsController(http.Controller):
     def create_shortcut(self, channel_id, **payload):
         channel = tiktok_channel(channel_id)
         values = parse_shortcut(payload, payload.get('kind'), creating=True)
-        check_limit(channel, values['kind'])
         shortcut = request.env['liwan.inbox.tiktok.shortcut'].create({'channel_id': channel.id, **values})
-        shortcut._liwan_push()
+        shortcut._liwan_queue_push()
         return request.make_json_response(dump_shortcut(shortcut), status=201)
 
     @http.route(f'{SHORTCUTS_PATH}/<int:shortcut_id>', type='json2', auth='user', methods=['PATCH'], readonly=False)
@@ -113,7 +104,7 @@ class TikTokSettingsController(http.Controller):
     def patch_shortcut(self, channel_id, shortcut_id, **payload):
         shortcut = find_shortcut(tiktok_channel(channel_id), shortcut_id)
         shortcut.write(parse_shortcut(payload, shortcut.kind, creating=False))
-        shortcut._liwan_push()
+        shortcut._liwan_queue_push()
         return dump_shortcut(shortcut)
 
     @http.route(f'{SHORTCUTS_PATH}/<int:shortcut_id>', type='json2', auth='user', methods=['DELETE'], readonly=False)

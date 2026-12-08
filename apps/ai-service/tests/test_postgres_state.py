@@ -12,12 +12,15 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import AsyncConnectionPool
 
+from liwan_ai_service import store as store_module
 from liwan_ai_service.contracts import RunRequest, ToolResult
 from liwan_ai_service.control import open_control
 from liwan_ai_service.graph import initial_state, run_config
 from liwan_ai_service.store import PostgresRunStore, StateCompatibilityError, initialize_tenant, validate_tenant
 from tests.fakes import PLATFORM_POLICY, BoundGraph, ScriptedChatModel, ai_text, ai_tool_call, new_id
+from tests.tenant_schema_v1 import create_version_1_tenant
 from tests.test_contracts import PMO_AGENT, READ_TOOL
+from tests.test_state_compatibility import _cli
 
 pytestmark = pytest.mark.skipif(not os.environ.get("AI_TEST_DATABASE_URL"), reason="needs AI_TEST_DATABASE_URL")
 
@@ -154,14 +157,15 @@ async def test_initialize_tenant_is_idempotent():
         await initialize_tenant(conninfo)
         await initialize_tenant(conninfo)
         async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as conn:
-            rows = await (await conn.execute("SELECT state_version, checkpoint_version FROM ai_tenant_schema")).fetchall()
+            rows = await (await conn.execute("SELECT state_version, checkpoint_version, schema_version FROM ai_tenant_schema")).fetchall()
             migrations = await (await conn.execute("SELECT max(v) FROM checkpoint_migrations")).fetchone()
-        assert rows == [("1", checkpoint_version)]
+        assert rows == [("1", checkpoint_version, store_module.schema_version())]
         assert migrations == (checkpoint_version,)
     finally:
         await drop_schema(schema)
 
 
+VERSIONS = r"ai_state_incompatible: the tenant schema is at version (\d+) and this release expects version \1"
 SCHEMA_CATALOG = (
     "SELECT c.oid, c.xmin::text, array(SELECT a.attname FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 ORDER BY a.attnum),"
     " array(SELECT k.oid FROM pg_constraint k WHERE k.conrelid = c.oid ORDER BY k.oid)"
@@ -187,7 +191,7 @@ async def test_initialize_tenant_runs_no_ddl_on_a_finished_schema():
 
 
 async def test_a_schema_missing_a_defined_column_is_refused():
-    """An older bootstrap (no key_base_url) is refused by the bootstrap and the runtime check, never at the first query."""
+    """A hand-edited schema (no key_base_url) is refused by the bootstrap and the runtime check, naming both versions."""
     schema = f"tenant_{uuid4().hex[:12]}"
     await create_schema(schema)
     conninfo = schema_conninfo(schema)
@@ -195,9 +199,9 @@ async def test_a_schema_missing_a_defined_column_is_refused():
         await initialize_tenant(conninfo)
         async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as conn:
             await conn.execute("ALTER TABLE ai_tenant_config DROP COLUMN key_base_url")
-            with pytest.raises(StateCompatibilityError, match=r"ai_state_incompatible: ai_tenant_config .*key_base_url"):
+            with pytest.raises(StateCompatibilityError, match=VERSIONS + r": ai_tenant_config columns differ \(key_base_url\)"):
                 await validate_tenant(conn, len(AsyncPostgresSaver.MIGRATIONS) - 1)
-        with pytest.raises(StateCompatibilityError, match="key_base_url"):
+        with pytest.raises(StateCompatibilityError, match=VERSIONS + r": ai_tenant_config columns differ \(key_base_url\)"):
             await initialize_tenant(conninfo)
     finally:
         await drop_schema(schema)
@@ -215,8 +219,149 @@ async def test_a_column_of_another_type_or_nullability_is_refused():
                 await validate_tenant(conn, len(AsyncPostgresSaver.MIGRATIONS) - 1)
             await conn.execute("ALTER TABLE ai_runs ALTER COLUMN title_locked SET NOT NULL")
             await conn.execute("ALTER TABLE ai_leavers ADD COLUMN note TEXT")  # a remnant column is refused too
-            with pytest.raises(StateCompatibilityError, match="note"):
+            with pytest.raises(StateCompatibilityError, match=VERSIONS + r": ai_leavers columns differ \(note\)"):
                 await validate_tenant(conn, len(AsyncPostgresSaver.MIGRATIONS) - 1)
+        with pytest.raises(StateCompatibilityError, match=VERSIONS + r": ai_leavers columns differ \(note\)"):
+            await initialize_tenant(conninfo)
+    finally:
+        await drop_schema(schema)
+
+
+def test_the_cli_prints_why_it_refuses_a_hand_edited_schema(tmp_path):
+    """The operator command names the version found, the version expected and the differing column."""
+    database = f"tenant_{uuid4().hex[:12]}"
+    tenant_url = make_conninfo(base_url(), dbname=database)
+    with psycopg.connect(base_url(), autocommit=True) as admin:
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))
+    try:
+        with psycopg.connect(tenant_url, autocommit=True) as conn:
+            conn.execute("CREATE EXTENSION vector SCHEMA pg_catalog")
+            conn.execute("CREATE SCHEMA liwan_ai")
+        assert _cli(tmp_path, "--initialize-tenant", database, database_url=base_url()).returncode == 0
+        with psycopg.connect(tenant_url, autocommit=True) as conn:
+            conn.execute("ALTER TABLE liwan_ai.ai_tenant_config DROP COLUMN key_base_url")
+        result = _cli(tmp_path, "--initialize-tenant", database, database_url=base_url())
+        version = store_module.schema_version()
+        assert result.returncode == 1
+        assert result.stderr == (
+            f"AI initialization failed: ai_state_incompatible: the tenant schema is at version {version}"
+            f" and this release expects version {version}: ai_tenant_config columns differ (key_base_url)\n"
+        )
+    finally:
+        with psycopg.connect(base_url(), autocommit=True) as admin:
+            admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(database)))
+
+
+async def stored_versions(conninfo: str):
+    async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as conn:
+        return await (await conn.execute("SELECT * FROM ai_tenant_schema")).fetchall()
+
+
+async def test_initialize_tenant_labels_the_previous_release_schema_as_version_1():
+    """What the last release created has no version marker: the bootstrap labels it and the runtime check accepts it."""
+    schema = f"tenant_{uuid4().hex[:12]}"
+    await create_schema(schema)
+    conninfo = schema_conninfo(schema)
+    checkpoint_version = len(AsyncPostgresSaver.MIGRATIONS) - 1
+    try:
+        await create_version_1_tenant(conninfo)
+        async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as conn:
+            with pytest.raises(StateCompatibilityError, match=r"is unversioned and this release expects version \d+: run --initialize-tenant"):
+                await validate_tenant(conn, checkpoint_version)
+        await initialize_tenant(conninfo)
+        async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as conn:
+            await validate_tenant(conn, checkpoint_version)
+        assert await stored_versions(conninfo) == [(True, "1", checkpoint_version, store_module.schema_version())]
+    finally:
+        await drop_schema(schema)
+
+
+FAKE_STEP = ("ALTER TABLE ai_leavers ADD COLUMN note TEXT",)
+
+
+def register_step(monkeypatch, step: tuple[str, ...]) -> int:
+    """Pretend the release after this one added ``ai_leavers.note``; the version that release would require."""
+    columns = {**store_module.TENANT_COLUMNS, "ai_leavers": store_module.TENANT_COLUMNS["ai_leavers"] | {("note", "text", False)}}
+    monkeypatch.setattr(store_module, "SCHEMA_STEPS", (*store_module.SCHEMA_STEPS, step))
+    monkeypatch.setattr(store_module, "TENANT_COLUMNS", columns)
+    return store_module.schema_version()
+
+
+async def test_initialize_tenant_brings_an_older_schema_forward_one_step_and_a_rerun_changes_nothing(monkeypatch):
+    schema = f"tenant_{uuid4().hex[:12]}"
+    await create_schema(schema)
+    conninfo = schema_conninfo(schema)
+    checkpoint_version = len(AsyncPostgresSaver.MIGRATIONS) - 1
+    try:
+        await create_version_1_tenant(conninfo)
+        await initialize_tenant(conninfo)
+        current = store_module.schema_version()
+        target = register_step(monkeypatch, FAKE_STEP)
+        assert target == current + 1
+        async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as conn:
+            expected = rf"is at version {current} and this release expects version {target}: run --initialize-tenant"
+            with pytest.raises(StateCompatibilityError, match=expected):
+                await validate_tenant(conn, checkpoint_version)  # the runtime never upgrades
+        await initialize_tenant(conninfo)
+        async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as conn:
+            await validate_tenant(conn, checkpoint_version)
+        assert await stored_versions(conninfo) == [(True, "1", checkpoint_version, target)]
+        async with await psycopg.AsyncConnection.connect(base_url(), autocommit=True) as conn:
+            before = await (await conn.execute(SCHEMA_CATALOG, (schema,))).fetchall()
+        await initialize_tenant(conninfo)
+        async with await psycopg.AsyncConnection.connect(base_url(), autocommit=True) as conn:
+            assert await (await conn.execute(SCHEMA_CATALOG, (schema,))).fetchall() == before
+        assert await stored_versions(conninfo) == [(True, "1", checkpoint_version, target)]
+    finally:
+        await drop_schema(schema)
+
+
+async def test_a_failing_step_leaves_the_schema_at_its_version(monkeypatch):
+    schema = f"tenant_{uuid4().hex[:12]}"
+    await create_schema(schema)
+    conninfo = schema_conninfo(schema)
+    try:
+        await initialize_tenant(conninfo)
+        current = store_module.schema_version()
+        register_step(monkeypatch, (*FAKE_STEP, "SELECT 1 / 0"))
+        with pytest.raises(psycopg.errors.DivisionByZero):
+            await initialize_tenant(conninfo)
+        async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as conn:
+            assert await (await conn.execute("SELECT schema_version FROM ai_tenant_schema")).fetchone() == (current,)
+            assert await (await conn.execute(
+                "SELECT count(*) FROM pg_attribute WHERE attrelid = 'ai_leavers'::regclass AND attname = 'note'",
+            )).fetchone() == (0,)
+    finally:
+        await drop_schema(schema)
+
+
+@pytest.mark.parametrize("edit", ["ALTER TABLE ai_leavers ADD COLUMN note TEXT", "ALTER TABLE ai_runs DROP COLUMN title"])
+async def test_an_unversioned_schema_that_is_not_version_1_is_refused_and_left_unlabelled(edit):
+    schema = f"tenant_{uuid4().hex[:12]}"
+    await create_schema(schema)
+    conninfo = schema_conninfo(schema)
+    try:
+        await create_version_1_tenant(conninfo)
+        async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as conn:
+            await conn.execute(edit)
+        with pytest.raises(StateCompatibilityError, match=r"is unversioned and this release expects version \d+: its columns are not those of version 1"):
+            await initialize_tenant(conninfo)
+        assert len((await stored_versions(conninfo))[0]) == 3  # still no schema_version column
+    finally:
+        await drop_schema(schema)
+
+
+async def test_a_schema_newer_than_this_release_is_refused():
+    schema = f"tenant_{uuid4().hex[:12]}"
+    await create_schema(schema)
+    conninfo = schema_conninfo(schema)
+    try:
+        await initialize_tenant(conninfo)
+        newer = store_module.schema_version() + 1
+        async with await psycopg.AsyncConnection.connect(conninfo, autocommit=True) as conn:
+            await conn.execute("UPDATE ai_tenant_schema SET schema_version = %s", (newer,))
+        with pytest.raises(StateCompatibilityError, match=f"is at version {newer} and this release expects version {newer - 1}"):
+            await initialize_tenant(conninfo)
     finally:
         await drop_schema(schema)
 

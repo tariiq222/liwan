@@ -26,8 +26,8 @@ After=docker.service
 User=liwan-effect
 Group=liwan-worker
 SupplementaryGroups=docker
-# Closed by default: what the worker's group must read is given its mode explicitly (backups/<id> 0750, manifest.json 0640,
-# classifications 0755 and its files 0644).
+# Closed by default: what the worker's group must read is given its mode explicitly (backups/<id> and the store
+# directories down to the artifact 0750, reservation.json and manifest.json 0640, classifications 0755 and its files 0644).
 UMask=0077
 StandardInput=socket
 StandardOutput=socket
@@ -40,7 +40,7 @@ Environment=DOCKER_CONFIG=/etc/liwan/docker
 Environment=LIWAN_SHARED_RUNTIME_CONFIG=/srv/liwan/control/config/shared-runtime.json
 EnvironmentFile=-/etc/liwan/effect.env
 KillMode=control-group
-# Above the gate's KILL_GRACE (60 s: effect cancel 25 s + odoo restart 30 s), so the unit is not killed mid-cleanup.
+# Above the gate's KILL_GRACE (60 s), so the unit is not killed mid-cleanup. A backup stops no service, so no restart is part of it.
 TimeoutStopSec=90
 RuntimeMaxSec=7500
 NoNewPrivileges=true

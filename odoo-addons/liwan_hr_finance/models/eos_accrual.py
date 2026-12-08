@@ -17,7 +17,7 @@ class LiwanHrPayrollEosAccrual(models.Model):
     _description = 'LiwanOS HR end-of-service accrual'
     _liwan_scope = 'company'
 
-    employee_id = fields.Many2one('hr.employee', required=True, ondelete='cascade', index=True)
+    employee_id = fields.Many2one('hr.employee', required=True, ondelete='restrict', index=True)
     company_id = fields.Many2one(related='employee_id.company_id', store=True, index=True)
     currency_id = fields.Many2one(related='company_id.currency_id')
     amount = fields.Monetary()

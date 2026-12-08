@@ -109,7 +109,7 @@ export async function enqueueSharedJob(pool: Pool, controlTenantId: string, acto
           (a.consumed_at IS NULL AND a.expires_at>clock_timestamp()) AS approval_available,
           b.control_tenant_id AS backup_tenant_id,b.tenant_id,b.database_name,b.filestore,b.database_sha256,b.filestore_sha256
         FROM shared_restore_approvals a JOIN shared_backups b ON b.id=a.backup_id
-        WHERE a.id=$1 AND b.consistency='verified' FOR UPDATE OF a`, [request.approvalId])
+        WHERE a.id=$1 AND b.consistency='verified' AND b.purged_at IS NULL FOR UPDATE OF a`, [request.approvalId])
       if (!approval.rowCount) throw new Error('shared_restore_approval_unavailable')
       const row = approval.rows[0]
       if (row.approval_tenant_id !== controlTenantId || row.backup_tenant_id !== controlTenantId) throw new Error('shared_restore_approval_unavailable')

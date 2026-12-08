@@ -70,6 +70,12 @@ dedicated customer is an environment (one pool, one tenant) behind the same guar
 - `LIWAN_RELEASE_TAG_POLICY` is `highest` (the environment follows the highest release tag) or `explicit` (it applies only the tag
   `release.py run --tag` gives); an environment is any `/etc/liwan-release/<name>.env`, there is no fixed list of names.
 - Sizing is not typed: the renderer exports the container ceilings and PostgreSQL settings from `deploy/odoo_sizing.py`.
+- The plan counts Odoo's gevent (websocket) process: its memory at `limit_memory_hard` (`limit_memory_hard_gevent` stays unset) in the
+  Odoo container ceiling, and its own pool `db_maxconn_gevent` (one connection is the permanent `LISTEN imbus`) in the client and
+  PostgreSQL totals. The AI service's worst case (`AI_STATE_CONNECTIONS_PER_PROCESS`, mirrored from `apps/ai-service`) is added to
+  PostgreSQL `max_connections`; the scheduled `liwan_ai_service.cleanup` sweep builds its own pools and is not counted by default.
+- With `--profile pgbouncer` the mounted `pgbouncer.ini` (compose config `pgbouncer_ini`) serves tenant databases per transaction and the
+  `postgres` database per session, where Odoo's `LISTEN imbus` and `cron_trigger` live. The profile stays opt-in.
 - The Odoo config is rendered, not hand-written: `release.py` fills `deploy/stack/odoo.conf.template` from `DB_PASSWORD`,
   `LIWAN_ODOO_ADMIN_PASSWD` (the `$pbkdf2-sha512$...` hash of Odoo's master password, never the plain one) and the sizing plan into
   `<LIWAN_SHARED_ODOO_CONFIG>.next`, validates it with the candidate's `deploy/shared/validate_odoo_config.py`, and renames it into
@@ -201,7 +207,7 @@ docker compose run --rm -T ai python -m liwan_ai_service.store --initialize-tena
 (`docker compose exec` forwards the host shell's `AI_DB_PASSWORD` through the `-v` argument, so export it first; the value never appears in SQL text.)
 
 - Retention cleanup of old runs: `docker compose exec ai python -m liwan_ai_service.cleanup`, scheduled by the host cron; it visits every tenant database in the directory. The same sweep applies the offboarding events and deletes a leaver's conversations once the tenant's leaver retention (default 30 days) has passed.
-- Memory and offboarding: employee and company notes live in `liwan_ai.ai_memory`. Odoo reports a user's deactivation and reactivation through `liwan_ai.ai_outbox`, the only table of the AI schema its database role may write (`INSERT`), granted by `--initialize-tenant`; the service drains it before every run, so a leaver's notes are gone before any later request. After upgrading the AI service, run `--initialize-tenant` again for every tenant: it is idempotent and adds the tables a newer release needs; until then the service refuses that tenant with `ai_state_incompatible`.
+- Memory and offboarding: employee and company notes live in `liwan_ai.ai_memory`. Odoo reports a user's deactivation and reactivation through `liwan_ai.ai_outbox`, the only table of the AI schema its database role may write (`INSERT`), granted by `--initialize-tenant`; the service drains it before every run, so a leaver's notes are gone before any later request. After upgrading the AI service, run `--initialize-tenant` again for every tenant, with the AI role that owns schema `liwan_ai` (the `ai` container's own credentials). On an empty schema it creates the tables at the release's schema version. On a schema an older release created it applies the missing schema steps in order, each in one transaction together with its version number in `ai_tenant_schema.schema_version`, so an interrupted run continues from the last finished step. On a schema already at the release's version it only validates and changes nothing, so it is safe to repeat. It never repairs a schema edited by hand: that one is refused, by the command and by the service, with `ai_state_incompatible` naming the version found and the version expected. Until the command has run, the service refuses that tenant the same way.
 - Stopping `ai`, or never enabling the profile, changes nothing else: `web`, `odoo` and `proxy` do not depend on it (works in `saas` and `non_saas`).
 - Threat model: the service holds no LiwanOS credential (no Odoo session or token, no `odoo` database password), only its own database role and the shared service token; all LiwanOS data reaches it per request through `web`, under the caller's own permissions.
 
@@ -268,19 +274,45 @@ substitution.
 ## Manual candidate copy (`capture --kind candidate`)
 
 A one-off copy of one database, produced by the same package as the scheduled
-backups and encrypted the same way. `capture` stages the dump and the filestore
+backups and encrypted the same way. `capture` stages the dump and the objects
 under `--work-root`, encrypts the archive with the passphrase, uploads it to the
 store, and writes the manifest last; `fetch` brings it back as `database.dump`,
-`filestore/` and `manifest.json`. The snapshot manifest carries
-`consistency: "UNVERIFIED"` and `recovery_ready: false`, or the capture fails
-without a success manifest. `--serializable-deferrable` makes the dump one
-snapshot of the database; the filestore is still copied separately and the
-result stays `UNVERIFIED`.
+`objects.index`, `objects/` and `manifest.json`. The snapshot manifest carries
+`consistency: "SNAPSHOT"` and `recovery_ready: false`, or the capture fails
+without a success manifest.
 
-This is **not** a consistent backup and **not** recovery-ready. A closed HTTP
-port (`connect_ex != 0`) is not proof that Odoo, cron, remote writers, or
-PostgreSQL sessions have stopped. This tool does not inspect processes or
-database sessions and does not stop anything.
+### How a capture copies a running tenant
+
+Odoo keeps running during a capture; nothing is stopped. The sequence is the
+same for the release, the CLI, the timer and the vendor console:
+
+1. `pg_dump -Fc --serializable-deferrable` writes `database.dump` as one
+   snapshot of the database.
+2. The package reads `ir_module_module` and `ir_attachment` back out of that
+   dump with the `pg_restore` beside the configured `pg_dump`
+   (`--data-only --schema=public --table=<table>`), so the list of files comes
+   from the dump's own snapshot and never from the live database. A dump that
+   holds a module in `to install`, `to upgrade` or `to remove` is refused at
+   once: run the capture again when the module change is done.
+3. Exactly the objects those attachment rows name (`store_fname`) are read
+   from the filestore, each opened by key without following a link, and each
+   compared with the `file_size` and the SHA-1 `checksum` the dump holds for it.
+   A file nothing references is not read and is not part of the backup.
+4. If a referenced object is missing or differs, the dump and the objects are
+   discarded and the sequence starts again from a new dump, three times in all.
+   A referenced file disappears only when its row was deleted after the snapshot
+   and Odoo's garbage collection then ran, and a new dump no longer references
+   it. If the third attempt still falls short the capture is refused with
+   `the capture was refused after 3 attempts: N referenced object(s) missing and
+   M altered` and no manifest is written. The message carries counts, never a
+   file name. A tenant in this state has lost an attachment: its captures stay
+   refused until the attachment is repaired.
+
+`SNAPSHOT` is the only value `consistency` takes. It means one database snapshot
+plus every object that snapshot references, each verified against the checksum
+inside the dump. It does **not** mean the tenant was quiet, it does not cover an
+object written after the snapshot, and it is **not** recovery-ready: only
+`verify` or `drill` proves a copy restores.
 
 ```sh
 export LIWAN_BACKUP_PASSPHRASE_FILE=/absolute/path/to/passphrase   # mode 0600 or 0400
@@ -309,9 +341,9 @@ only `purge` deletes it.
 
 1. `LIWAN_BACKUP_PASSPHRASE_FILE`, mode `0600` or `0400`, holding one line of 16
    to 1022 bytes. It is the only key: without it the artifact cannot be fetched.
-2. Independently verified maintenance window and a restore test, outside this
-   tool. The package will not claim those were done.
-3. Filestore path must be `<data_dir>/filestore/<db_name>`.
+2. A restore test (`verify` or `drill`). The capture will not claim one was done.
+3. Filestore path must be `<data_dir>/filestore/<db_name>`, and `pg_restore`
+   must sit beside the `--pg-dump` binary.
 4. `--work-root` and `--store-root` must be absolute, and the fetch destination
    must not already exist (no overwrite/delete).
 5. No password flag. Do not put secrets on the argv list: libpq reads
@@ -324,29 +356,27 @@ directory:
 
 | Field | Meaning |
 | --- | --- |
-| `database_dump_sha256` | SHA-256 of `database.dump` |
-| `filestore_sha256` | tree digest of `filestore/` |
-| `filestore_file_count` | number of regular files under `filestore/` |
+| `database_sha256` | SHA-256 of `database.dump` |
+| `contents_sha256` | SHA-256 of `objects.index` |
+| `contents_object_count` | number of objects under `objects/` |
+| `contents_object_bytes` | sum of their sizes |
 
-The tree digest is the SHA-256 of one `sha256sum` line per regular file,
-`<file sha256>  <relative path>`, in sorted path order. It changes when a
-file's bytes or name change, or a file is added or removed. Empty directories
-and file metadata are not part of it. To reproduce it by hand, from inside the
-filestore directory:
+`objects.index` is one `<object sha256>  <key>` line per object in sorted key
+order. Its digest changes when an object's bytes or key change, or an object is
+added or removed. To reproduce it by hand, from inside `objects/`:
 
 ```sh
 find . -type f | sed 's|^\./||' | LC_ALL=C sort | while read -r f; do echo "$(shasum -a 256 "$f" | cut -d' ' -f1)  $f"; done | shasum -a 256
 ```
 
-A manifest without these three fields is not a backup manifest and is refused
-by `verify`.
+A manifest without these four fields, or with another `consistency` than
+`SNAPSHOT`, is not a backup manifest and is refused by `verify`.
 
-The filestore must hold only regular files and directories. A symlink (to a
-file, to a directory, or dangling), a special file (fifo, socket, device) or a
-filestore path that is itself a symlink is refused before anything is copied:
-a restore cannot reproduce it, and a link can point outside the copy. The copy
-never carries links. `verify` refuses the same entries in a backup
-directory and refuses a symlinked `database.dump`.
+The filestore path itself must not be a symlink. Under it, a symlink (at the
+file or at a parent directory) or a special file (fifo, socket, device) where
+an attachment should be is not an object: the capture counts it as missing and
+is refused as above. The copy never carries links. `verify` refuses a link or a
+special file in a backup directory and refuses a symlinked `database.dump`.
 
 ### One backup per database
 
@@ -368,15 +398,15 @@ opened for writing.
 
 ### Verifying the copy
 
-`verify` compares `database.dump` and `filestore/` with the
+`verify` compares `database.dump`, `objects.index` and `objects/` with the
 manifest before it can report `restore_verified: true`. A mismatch is listed
-in `checks.backup_integrity_mismatches` (`database_dump_sha256`,
-`filestore_sha256`, `filestore_file_count`), the file counts are in
-`checks.filestore_files_expected` and `checks.filestore_files_actual`, and
+in `checks.backup_integrity_mismatches` (`database_sha256`, `contents_sha256`,
+`contents_object_count`, `contents_object_bytes`), the object counts are in
+`checks.objects_expected` and `checks.objects_actual`, the objects the index
+names that the directory lacks are in `checks.missing_objects`, and
 `restore_verified` is `false`.
 
-The manifest never sets `writer_stop_verified`, `consistency_verified`, or
-`live_consistent`. `recovery_ready` is always false.
+`recovery_ready` is always false in the manifest.
 
 ### What this tool will not do
 
@@ -385,9 +415,9 @@ The manifest never sets `writer_stop_verified`, `consistency_verified`, or
 - delete artifacts except beyond the retention windows (`prune`) or for a
   retired tenant (`purge`)
 - stop or start Odoo, PostgreSQL, Nuxt, Caddy, or Compose
-- drain sessions or certify quiescence
+- drain sessions or certify that the tenant was quiet
 - backup `odoo19` / `production` / `postgres`
-- claim quiescence, RPO, or RTO; a verified restore is `verify`'s separate record
+- claim RPO or RTO; a verified restore is `verify`'s separate record
 
 ## Restore and verification (`verify`)
 
@@ -433,7 +463,7 @@ Success writes `restore-verification.json` beside the backup with
 `"restore_verified": true` and no missing attachment files, and exits `0`; a
 copy that cannot be verified exits `3`. This is a separate verification record;
 the tool never changes `manifest.json`, so its capture-time
-`consistency: "UNVERIFIED"` claim remains unchanged.
+`consistency: "SNAPSHOT"` claim remains unchanged.
 
 Start Odoo against the restored scratch database without `-i`, `-u`, or
 `--stop-after-init`, then check its health endpoint:
@@ -494,17 +524,33 @@ Every credential is an environment variable, never a repository file:
 LIWAN_BACKUP_S3_ENDPOINT   # the Object Storage endpoint, for example the Riyadh namespace host
 LIWAN_BACKUP_S3_REGION     # the Object Storage region
 LIWAN_BACKUP_S3_BUCKET     # the backup bucket
-LIWAN_BACKUP_S3_ACCESS_KEY # Customer Secret Key access key
-LIWAN_BACKUP_S3_SECRET_KEY # Customer Secret Key secret
+LIWAN_BACKUP_S3_ACCESS_KEY # capture key (Customer Secret Key): put, get and list; it cannot delete
+LIWAN_BACKUP_S3_SECRET_KEY # capture key secret
+LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY # prune key: the only key that may delete; read by prune and purge alone
+LIWAN_BACKUP_S3_PRUNE_SECRET_KEY # prune key secret; no fallback between the two key sets
 LIWAN_BACKUP_PASSPHRASE_FILE # mode 0600 or 0400; one strong line (for example 32 random bytes as hex)
 LIWAN_TENANT_REGISTRY_PATH # absolute path to the trusted shared tenant registry snapshot
 ```
+
+### Scheduled tenant backups
+
+`liwan-tenant-backup.timer` (`deploy/control-plane/`) starts `liwan-tenant-backup.service` at minute 15 of every hour. One run is
+`python3 -B -m deploy.backup.schedule`: it lists the tenants the published registry still binds (the list `deploy/shared/backup-binding.mjs --list`
+gives the release; retired tenants are left out, suspended ones are kept), then for each tenant in turn captures an `hourly` artifact (and a
+`daily` one in the 02:00 UTC hour), prunes, and checks that the newest complete artifact is within the RPO. The check runs after the capture,
+so it reports a tenant whose capture produced nothing new, not the normal gap between two runs. A failed capture or prune raises `backup_failed`
+and a stale or missing newest artifact raises `backup_stale`, both through `deploy/alerts.py` with the tenant id as the target; one tenant's
+failure does not stop the others, and the run exits 1. The stated target is **one hour of data loss (RPO)** from hourly captures; there is no
+point-in-time recovery. Retention stays 7 days hourly and 30 days daily. Configuration is `/etc/liwan/tenant-backup.env`, made from
+`deploy/control-plane/tenant-backup.env.example`; install is step A6.4 of `docs/operations/environment-bringup.md`. A daily artifact is missed
+if the 02:15 run itself fails; the newest of each kind is never pruned.
 
 Run capture from this checkout with the repository's Node version on PATH. The CLI
 uses the tenant's published registry binding to derive the database and filestore.
 Suspension does not stop backups for a tenant that still has a binding. Point `--data-dir` and the PostgreSQL connection options at the same trusted
 deployment; keep that scheduler configuration and the registry outside tenant control.
 The CLI refuses a missing or pending registry, a missing tenant, and a linked filestore.
+The tenant keeps running during the capture (see "How a capture copies a running tenant").
 For example:
 
 ```sh
@@ -526,7 +572,7 @@ no-overwrite condition against the selected provider before scheduling captures.
 tenant before downloading its artifact, then restores it
 into a **new scratch database** (same checks: Liwan
 modules installed, none stuck mid-transition, every referenced attachment present, and
-the dump and filestore matching the digests in the artifact's own `manifest.json`),
+the dump and the objects matching the digests in the artifact's own `manifest.json`),
 measures the backup's age at drill start against the 1-hour RPO and the elapsed
 restore time against the 4-hour RTO, and writes an atomic record. Both budgets must
 pass for a verified result. `status --record` also requires a record that finished

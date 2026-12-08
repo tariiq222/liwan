@@ -35,8 +35,13 @@ class ObjectStore(Protocol):
     def delete(self, key: str) -> None: ...
 
 
-def build_store(store_root: Path | None, environ: Mapping[str, str]) -> ObjectStore:
-    """A filesystem store when asked for one, otherwise the S3 bucket from the environment."""
+def build_store(store_root: Path | None, environ: Mapping[str, str], *, deleting: bool = False) -> ObjectStore:
+    """A filesystem store when asked for one, otherwise the S3 bucket from the environment.
+
+    ``deleting`` is for `prune` and `purge_tenant` only: it loads the separate prune key, the
+    one credential allowed to delete. Every other command gets the capture key, which cannot.
+    """
     if store_root is not None:
         return s3_client.FilesystemStore(store_root)
-    return s3_client.S3Store(s3_client.Credentials.from_environment(environ))
+    credentials = s3_client.Credentials.from_environment(environ, prune=deleting)
+    return s3_client.S3Store(credentials, allow_delete=deleting)

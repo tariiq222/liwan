@@ -3,3 +3,4 @@ access_liwan_sales_settings_user,liwan.sales.settings user,model_liwan_sales_set
 access_liwan_sales_settings_manage,liwan.sales.settings manager,model_liwan_sales_settings,group_cap_sales_settings_manage,1,1,0,0
 access_sale_order_template_sales_settings,sale.order.template sales settings,sale_management.model_sale_order_template,group_cap_sales_settings_manage,1,1,1,0
 access_sale_order_template_line_sales_settings,sale.order.template.line sales settings,sale_management.model_sale_order_template_line,group_cap_sales_settings_manage,1,1,1,1
+access_liwan_sales_billing_guard_confirm,liwan.sales.billing.guard confirm,model_liwan_sales_billing_guard,group_cap_sales_orders_confirm,1,1,1,0

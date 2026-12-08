@@ -501,7 +501,7 @@ driver resumes the run at `committed`, writes the permit and starts the worker. 
 `LIWAN_RELEASE_CONTROL_PG_HOST`, `LIWAN_RELEASE_ODOO_DATA_DIR`,
 `LIWAN_RELEASE_DISK_PATH` (a path on the filesystem that holds the database volume and the filestores) and
 `LIWAN_BACKUP_PASSPHRASE_FILE`. A store is also required, in one of two forms: `LIWAN_RELEASE_BACKUP_STORE_ROOT`, or the five
-`LIWAN_BACKUP_S3_*` keys. Once a tenant exists on the host, the absolute `LIWAN_TENANT_REGISTRY_PATH`
+`LIWAN_BACKUP_S3_*` keys (the capture key, which cannot delete; the release never prunes the bucket, the prune key belongs to `liwan-tenant-backup.service`). Once a tenant exists on the host, the absolute `LIWAN_TENANT_REGISTRY_PATH`
 (`<LIWAN_TENANT_REGISTRY_DIR>/registry.json`, where `LIWAN_TENANT_REGISTRY_DIR` is the shared env file's key of that name) is
 required too: the tenant capture reads the database and filestore binding from it. Other keys in the file reach the backup
 pipeline through its environment.

@@ -2,6 +2,7 @@
 from . import (
     access_service,
     ai_agent,
+    billing_guard,
     customer_answer,
     customers_service,
     feature_registry,

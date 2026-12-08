@@ -25,9 +25,6 @@ class TestProjects(LiwanPmoCase):
 
     def setUp(self):
         super().setUp()
-        params = self.env['ir.config_parameter'].sudo()
-        params.set_param('liwan_pmo.project_creators', 'managers')
-        params.set_param('liwan_pmo.default_stages', False)
 
     def test_minimal_unchanged(self):
         self.authenticate('api_emp', 'api_emp_pass_123')

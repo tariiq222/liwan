@@ -2,7 +2,7 @@
 {
     'name': 'liwan PMO',
     'summary': 'liwan platform: the project pillar — /api/v1 tasks, timeline, projects (status, stages)',
-    'version': '19.0.1.15.0',
+    'version': '19.0.1.16.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
@@ -35,7 +35,6 @@
         'security/project_objective_rules.xml',
         'security/liwan_pmo_rules.xml',
         'security/project_charter_rules.xml',
-        'data/liwan_pmo_data.xml',
         'data/liwan_project_sequence.xml',
         'data/project_charter_reference_data.xml',
         'data/liwan_notification_cron.xml',
