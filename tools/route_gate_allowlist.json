@@ -114,12 +114,6 @@
       ]
     },
     {
-      "reason": "Project policy write: liwan.pmo.settings.set_values raises AccessError unless the caller is a customer administrator; set_values is a stock name the analysis never credits.",
-      "routes": [
-        "liwan_pmo/controllers/settings.py:patch_project_settings"
-      ]
-    },
-    {
       "reason": "Task restore: task._liwan_can_archive() answers 404 (MissingError, not 403) unless the caller may archive the task, then write access is checked; the analysis only credits a 403 or AccessError refusal.",
       "routes": [
         "liwan_pmo/controllers/task_archive.py:unarchive_task"

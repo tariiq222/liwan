@@ -6,6 +6,7 @@ from odoo.http import request
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
+    requires_capability,
     requires_feature,
 )
 
@@ -51,6 +52,7 @@ class SettingsController(http.Controller):
     @http.route('/api/v1/settings/projects', type='json2', auth='user', methods=['PATCH'], readonly=False)
     @api_handler
     @requires_feature('pmo.enabled', operation='write')
+    @requires_capability('pmo.settings.manage')
     def patch_project_settings(self, **payload):
         settings = request.env['liwan.pmo.settings']
         unknown = set(payload) - ALLOWED - settings._liwan_settings_extension_fields()
