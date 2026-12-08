@@ -82,7 +82,8 @@ INIT_HOST_FILES = {
     'LIWAN_CONTROL_CONFIG_DIR': (SHARED_RUNTIME_FILE, 'inventory-v2.json'),
     'LIWAN_TENANT_REGISTRY_DIR': ('registry.json',),
     'LIWAN_CONTROL_PRIVATE_DIR': ('control-ca.key', 'control-ca.pem', 'control-tls.key', 'control-tls.crt',
-                                  'effect-tls.key', 'effect-tls.crt', 'control-db-password'),
+                                  'effect-tls.key', 'effect-tls.crt', 'control-db-password', 'control-db-owner-password',
+                                  'control-db-app-password'),
 }
 INIT_HOST_DIRS = ('LIWAN_AI_PLATFORM_DIR',)
 # A3.2b: the two files the `tenant-storage` service mounts as secrets (never environment variables). Mode 0400 and owned by the

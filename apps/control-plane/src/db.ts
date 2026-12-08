@@ -99,7 +99,8 @@ function requireMigratable(before: number | null, migrations: Map<number, string
 
 /**
  * Applies every migration this build has and the database lacks, and returns the versions it moved between. Only the
- * migration command reports them: the API, the workers and the admin CLI migrate silently, on stdout and stderr both.
+ * migration command (`migrate.ts`, which connects as the owner role) calls it: the API, the workers and the admin CLI
+ * never migrate, they refuse a database this build does not fit (`requireServingDatabase`).
  */
 export async function migrate(pool: Pool, options: MigrateOptions = {}): Promise<MigrateResult> {
   const migrations = await loadMigrations()
@@ -119,6 +120,62 @@ export async function migrate(pool: Pool, options: MigrateOptions = {}): Promise
     }
     return { before, after }
   })
+}
+
+/**
+ * The migration command's own gate: it connects as the role that owns the database, never as a superuser. Objects that a
+ * superuser creates belong to it, and the grants, default privileges and SECURITY DEFINER function of the schema would then
+ * attach to the wrong role.
+ */
+export async function requireOwnerRole(pool: Pool): Promise<void> {
+  const { rows } = await pool.query<{ role: string; database: string; superuser: boolean; owner: boolean }>(
+    `SELECT r.rolname AS role, d.datname AS database, r.rolsuper AS superuser, d.datdba = r.oid AS owner
+       FROM pg_roles r, pg_database d WHERE r.rolname = current_user AND d.datname = current_database()`)
+  const session = rows[0]
+  if (!session) throw new Error('the migration cannot identify its database role')
+  if (session.superuser) throw new Error(`refusing to migrate as superuser role "${session.role}": the migration runs as the role that owns database "${session.database}"`)
+  if (!session.owner) throw new Error(`refusing to migrate as role "${session.role}": it does not own database "${session.database}"`)
+}
+
+/**
+ * The services run as the runtime role: not a superuser and not able to create databases, roles or replication, not
+ * bypassing row security, owning no table of `public` and holding no `CREATE` on it. A session that can change the schema
+ * or step around the row triggers (a superuser or owner URL) is refused at start, so there is no fallback to one.
+ */
+export async function requireRuntimeRole(pool: Pool): Promise<void> {
+  const { rows } = await pool.query<{ role: string; superuser: boolean; createdb: boolean; createrole: boolean; replication: boolean; bypassrls: boolean; owns: boolean; creates: boolean }>(
+    `SELECT r.rolname AS role, r.rolsuper AS superuser, r.rolcreatedb AS createdb, r.rolcreaterole AS createrole,
+            r.rolreplication AS replication, r.rolbypassrls AS bypassrls,
+            EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relowner = r.oid) AS owns,
+            has_schema_privilege(r.oid, 'public', 'CREATE') AS creates
+       FROM pg_roles r WHERE r.rolname = current_user`)
+  const session = rows[0]
+  if (!session) throw new Error('control database session role is unknown')
+  const reasons = [
+    session.superuser && 'superuser', session.createdb && 'createdb', session.createrole && 'createrole',
+    session.replication && 'replication', session.bypassrls && 'bypassrls',
+    session.owns && 'owns tables in public', session.creates && 'can create in public',
+  ].filter(Boolean)
+  if (reasons.length) throw new Error(`control database role "${session.role}" is not a runtime role (${reasons.join(', ')}): set CONTROL_DATABASE_URL to the runtime role, never the owner or a superuser`)
+}
+
+/**
+ * The services never migrate. The database must hold every migration this build has (a newer one belongs to a release that
+ * already ran forward, and the build still fits it), otherwise the one line below tells the operator what to run.
+ */
+export async function requireMigrated(pool: Pool): Promise<void> {
+  const migrations = await loadMigrations()
+  const present = (await pool.query<{ present: boolean }>(MIGRATIONS_TABLE_PRESENT)).rows[0]?.present
+  const recorded = present ? (await pool.query<{ version: number }>('SELECT version FROM schema_migrations')).rows.map((row) => Number(row.version)) : []
+  if ([...migrations.keys()].every((version) => recorded.includes(version))) return
+  const at = recorded.length ? Math.max(...recorded) : 'empty'
+  throw new Error(`control database is at ${at}, this build needs ${Math.max(...migrations.keys())}: run control-migrate`)
+}
+
+/** What every service entry point checks before it serves: the right role first, then a schema that fits this build. */
+export async function requireServingDatabase(pool: Pool): Promise<void> {
+  await requireRuntimeRole(pool)
+  await requireMigrated(pool)
 }
 
 export function isScratchDeploymentExemption(result: Record<string, unknown>): boolean {

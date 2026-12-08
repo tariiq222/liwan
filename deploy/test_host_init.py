@@ -25,7 +25,7 @@ BRIDGE = 'liwan-dbhost'  # the interface name the host firewall rule in the runb
 PROJECT = 'liwan-shared-staging'
 RESTORE_DOMAIN = 'staging.example.test'
 PRIVATE_FILES = ('control-ca.key', 'control-ca.pem', 'control-tls.key', 'control-tls.crt', 'effect-tls.key',
-                 'effect-tls.crt', 'control-db-password')
+                 'effect-tls.crt', 'control-db-password', 'control-db-owner-password', 'control-db-app-password')
 
 
 def _render(workdir: Path, host_link: bool) -> dict:
@@ -206,9 +206,12 @@ class InitHost(unittest.TestCase):
         modes = {name: stat.S_IMODE((self.private / name).stat().st_mode) for name in PRIVATE_FILES}
         self.assertEqual({'control-ca.key': 0o600, 'control-ca.pem': 0o644, 'control-tls.key': 0o600,
                           'control-tls.crt': 0o644, 'effect-tls.key': 0o600, 'effect-tls.crt': 0o644,
-                          'control-db-password': 0o444}, modes)
+                          'control-db-password': 0o444, 'control-db-owner-password': 0o400, 'control-db-app-password': 0o400}, modes)
         self.assertEqual(0o750, stat.S_IMODE(self.private.stat().st_mode))
-        self.assertRegex((self.private / 'control-db-password').read_text(), r'^[0-9a-f]{64}\n$')
+        passwords = [(self.private / name).read_text() for name in ('control-db-password', 'control-db-owner-password', 'control-db-app-password')]
+        for text in passwords:
+            self.assertRegex(text, r'^[0-9a-f]{64}\n$')
+        self.assertEqual(len(set(passwords)), 3)  # three roles, three different passwords
 
     def test_second_run_changes_nothing_and_prints_no_secret(self):
         first = self.run_script()

@@ -33,6 +33,8 @@ export type Config = {
 
 export function getConfig(): Config & { databaseUrl: string; host: string; port: number; tls?: { key: Buffer; cert: Buffer } } {
   const required = (name: string) => { const value = process.env[name]; if (!value) throw new Error(`${name} is required`); return value }
+  // The owner's URL belongs to control-migrate alone; a service that sees it could migrate or reshape the schema.
+  if (process.env.CONTROL_MIGRATION_DATABASE_URL) throw new Error('CONTROL_MIGRATION_DATABASE_URL belongs to control-migrate and must not be set for a service')
   const installationId = required('CONTROL_INSTALLATION_ID')
   const key = required('CONTROL_SERVICE_KEY')
   if (Buffer.byteLength(key) < 32) throw new Error('CONTROL_SERVICE_KEY must contain at least 32 bytes')

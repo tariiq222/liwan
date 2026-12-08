@@ -135,6 +135,7 @@ proof URL are release config keys (`/etc/liwan-release/<env>.env`), and
 | `LIWAN_CONTROL_PRIVATE_DIR` | Directory with the database password, TLS key, certificate and CA files | same | same | host | yes |
 | `LIWAN_AI_PLATFORM_DIR` | Directory the control plane writes the AI platform provider file into and the `ai` service reads; `<LIWAN_CONTROL_STATE_DIR>/ai-platform`, created by `init-host.sh`. The control env file's `LIWAN_AI_PLATFORM_PROVIDER_PATH` is `<this>/platform-provider.json`. Unset, compose uses `./data/ai` in the per-commit checkout and the file is lost at the next release | under that environment's state directory | under the production state directory | host | yes |
 | `LIWAN_CONTROL_ENV_FILE` | Path of the control-plane env file | same | same | host | yes |
+| `LIWAN_CONTROL_MIGRATE_ENV_FILE` | Path of the env file of `control-migrate` alone, which holds the database owner role's URL (`deploy/control-plane/env.migrate.example`); no service reads it | same | same | host | yes |
 | `LIWAN_VENDOR_ADMIN_ENV_FILE` | Path of the vendor console env file | same | same | host | yes |
 | `LIWAN_STACK_COMMERCIAL_EDGE` | Stack toggle, exactly `true` or `false`: the public commercial host, the customer BFF and the vendor console host (the three control networks, the control CA mount and the two Caddy snippets) | `true` | `true` | fixed | no |
 | `LIWAN_STACK_DB_HOST_LINK` | Stack toggle, exactly `true` or `false`: the tenant database's loopback port and `db_host` network for the release path's `pg_dump` | `true` | `true` | fixed | no |
