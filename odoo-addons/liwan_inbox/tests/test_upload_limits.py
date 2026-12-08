@@ -23,7 +23,9 @@ class TestUploadLimits(LiwanInboxCase):
     def test_an_oversized_upload_body_is_413_before_it_is_parsed(self):
         # The body is not JSON: reading it would answer 400, so 413 proves it was refused unread.
         body = b'x' * (LIMIT + 1)
+        conversation = self.make_conversation()
         for method, path in (
+            ('POST', f'/api/v1/inbox/conversations/{conversation.id}/uploads'),
             ('POST', f'/api/v1/inbox/channels/{self.channel.id}/templates/uploads'),
             ('POST', '/api/v1/inbox/campaigns/uploads'),
             ('PUT', f'/api/v1/inbox/channels/{self.channel.id}/profile/picture'),
