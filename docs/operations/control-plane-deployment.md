@@ -150,7 +150,7 @@ The authenticator secrets (`vendor_totp.secret_box`) and the platform AI provide
 2. Run `npm -w apps/control-plane run reseal`. It opens each value under the id it names, writes it under the current id and prints `{by_key_id, opened, failed}` separately for `admin` and `paymentTokens` (no secret); it exits non-zero unless every value opens and ends under the current id. A rerun changes nothing.
 3. Take a fresh backup, remove the retired key from the ring, restart, and run `npm -w apps/control-plane run reseal -- --check`. It fences writes to all sealed columns while checking. It fails if any value cannot be verified under its ring or names a non-current key. A pass is the proof that the retired key is no longer needed by the live database; a database dump taken earlier still needs it.
 
-## Sealing and rotating saved payment tokens
+## Sealing and rotating payment tokens
 
 Before the release rehearsal, supply `PAYMENT_TOKEN_KEYS` (`id:secret,id:secret`, each secret at least 32 bytes) and
 `PAYMENT_TOKEN_KEY_ID` through the private control and shared-worker env files. Use the same dedicated ring and current ID
@@ -158,14 +158,13 @@ in the API, workers, migrator and reseal command. The local harness writes its s
 for an older local runtime add a new ring to its private `runtime.env` once without replacing the file or its other keys.
 
 Only the one-shot Node migrator (`control-migrate`, or `npm -w apps/control-plane run migrate`) can apply the
-payment-token schema. Do not apply its SQL file directly. The migration replaces `payment_methods.provider_token` in place.
-Run it on the served database only while the old API
-and workers are stopped, after draining writes and taking the backup. The release command rehearses on a restored copy
-first and runs the actual migration in its maintenance window. If the migration rolls back, no rows are converted.
-After it commits, an image-only rollback is not safe: the previous application cannot read or write the new column type.
-Restore and reconcile the pre-migration backup instead. Old backups and retained WAL may still contain plaintext; protect
-and expire them under the existing retention policy. The pending token-deletion outbox is a separate store and this change
-does not seal its payload.
+payment-token migrations. Do not apply their SQL files directly. They replace `payment_methods.provider_token` in place
+and seal `payload.token` on pending `payment_token.delete` jobs in `commercial_outbox`.
+Run them on the served database only while the old API and workers are stopped, after draining writes and taking the backup.
+The release command rehearses on a restored copy first and runs the actual migration in its maintenance window. If a migration
+rolls back, no rows are converted. After it commits, an image-only rollback is not safe: the previous application cannot read
+or write the sealed format. Restore and reconcile the pre-migration backup instead. Old backups and retained WAL may still
+contain plaintext; protect and expire them under the existing retention policy.
 
 To rotate, add a new secret under a **new** ID in both env files. Stop and drain every writer before changing
 `PAYMENT_TOKEN_KEY_ID`. Restart them with the same new current ID and both old and new keys still configured. The
@@ -189,16 +188,26 @@ one-shot process only. Do not override the reader's payment ring and never copy 
 Require success for each effective reader configuration. If there are no payment boxes, a successful empty census does not
 prove the key bytes match; provision the same ring from the same secret store. The release driver does not pause for
 this verification. The operator must keep ingress and workers fenced and run it between migration and reopening.
-If erasure reports `payment_token_key_unavailable`, restore the named key before retrying; the saved box is preserved.
-For `payment_token_operator_required`, the remaining workspace erasure continues but the card stays inactive and sealed.
-Restore the correct key and retry vendor card removal for the named method. If recovery is impossible, an authorized
-operator must explicitly accept that the provider token cannot be deleted and arrange audited manual clearing of both
-the box and its fingerprint. Never clear either automatically on an authentication failure.
+If erasure reports `payment_token_key_unavailable`, or the token-deletion worker logs `payment_token_delete_deferred`
+with that code, restore the named key before retrying; the box is preserved. For `payment_token_operator_required`, the
+remaining workspace erasure continues but the card stays inactive and sealed. Restore the correct key and retry vendor
+card removal for the named method. If recovery is impossible, an authorized operator must explicitly accept that the
+provider token cannot be deleted and arrange audited manual clearing of the inactive card's box and fingerprint. Never
+clear either automatically on an authentication failure in the workspace erasure step.
 
-To reseal, use the same Compose or host command without `-- --check` and with the same two rings. It updates each box and fingerprint atomically.
-Run `npm -w apps/control-plane run reseal -- --check` and require success before removing a retired key; it checks the
-box and the fingerprint as well as the current ID. Take a fresh backup, remove the retired key from the live rings,
-restart, and repeat the check. Retain the old key in the operator's secret store for backups made before resealing.
+A token-deletion job whose box cannot authenticate under a configured key fails with `payment_token_unreadable`: it strips
+the outbox box and clears the removed card's token and fingerprint. A job the provider keeps refusing is given up the same
+way after twelve tries or a day. A job no worker here has an adapter for is never stripped, because another deployment may
+still delete its token: after 24 hours the scheduler audits it once (`payment_token.delete_adapter_unavailable`) and leaves
+it pending and sealed. A pending job that carries no token fails with `token_absent` and leaves the removed card sealed.
+The vendor attention item lists each unresolved job with its id, provider and reason, never the token; follow up at the
+provider from that item.
+
+To reseal, use the same Compose or host command without `-- --check` and with the same two rings. It updates each saved
+card's box and fingerprint atomically and reseals pending deletion boxes. Run `npm -w apps/control-plane run reseal -- --check`
+and require success before removing a retired key: all saved and pending deletion boxes must open under the current ID, and
+saved fingerprints must match. Take a fresh backup, remove the retired key from the live rings, restart, and repeat the
+check. Retain the old key in the operator's secret store for backups made before resealing.
 
 ## Upgrade
 

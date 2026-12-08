@@ -14,8 +14,8 @@ import { removePaymentMethod } from './payment-method-removal.js'
 import { audited, DELETION_SYSTEM_ACTOR, lockCustomerDeletion, TENANT_DELETION_NOTICE_KIND, type DeletionNoticePayload } from './tenant-deletion.js'
 import type { AssertOwned, DeletionEffects, DropStage } from './tenant-deletion-effects.js'
 import { buildDeletionPlan, deletionPrechecks, IMMEDIATE_ALERT_CHECKS, noticeKey, noticeKeySql, planDigestOf, type DeletionPlan, type EffectPlan } from './tenant-deletion-plan.js'
-import { TOKEN_DELETE_KIND } from './form-payments.js'
-import { lockPaymentTokenWrites, openPaymentToken, PaymentTokenKeyUnavailable, PaymentTokenUnreadable } from './payment-token.js'
+import { enqueueTokenDeletion } from './payment-token-deletion.js'
+import { lockPaymentTokenWrites, openPaymentToken, PaymentTokenKeyUnavailable, PaymentTokenUnreadable, TOKEN_DELETE_KIND } from './payment-token.js'
 
 /** A runner owns one request for this long, renewed at every permit and heartbeat; a crashed runner's lease runs out and another takes over with a higher fence. */
 export const DELETION_LEASE_SECONDS = 120
@@ -474,7 +474,7 @@ async function deleteCards(ctx: Ctx, info: StepInfo): Promise<Outcome> {
   const row = await currentRow(ctx)
   const failed: string[] = []
   const missingKey = (error: PaymentTokenKeyUnavailable): Outcome => ({ defer: error.code, alert: true,
-    evidence: { payment_method_id: error.methodId, key_id: error.keyId } })
+    evidence: { payment_method_id: error.rowId, key_id: error.keyId } })
   for (const id of planOf(row).cardIds) {
     const card = (await ctx.pool.query('SELECT status FROM payment_methods WHERE id=$1', [id])).rows[0]
     if (!card || card.status === 'removed') continue
@@ -504,9 +504,8 @@ async function deleteCards(ctx: Ctx, info: StepInfo): Promise<Outcome> {
           continue
         }
         await client.query("UPDATE payment_methods SET status='removed',is_default=false,removed_at=now(),removed_by='vendor' WHERE id=$1", [card.id])
-        await enqueueOutbox(client, { kind: TOKEN_DELETE_KIND, aggregate_id: card.id, dedupe_key: 'tenant-deletion', payload: {
-          provider: card.provider, mode: card.mode, token, customer_id: ctx.customerId, payment_method_id: card.id,
-          card: { brand: card.brand, last_four: card.last_four } } })
+        await enqueueTokenDeletion(client, card, token, card.id, 'tenant-deletion',
+          { customer_id: ctx.customerId, payment_method_id: card.id, card: { brand: card.brand, last_four: card.last_four } })
         await audited(client, SYSTEM, 'tenant_deletion.card_not_deleted', locked.customer_id, '', { request_id: ctx.id, brand: card.brand, last_four: card.last_four })
       }
       if (operatorCards.length !== failed.length) await markStuck(client, locked, 'delete_cards', 'card_not_deleted')

@@ -14,7 +14,7 @@ import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { defaultPaymentMethod, paymentMethodView, type PaymentMethodRow } from '../commercial/payment-methods.js'
 
-import { openPaymentToken } from '../commercial/payment-token.js'
+import { openPaymentToken, openTokenDeletion } from '../commercial/payment-token.js'
 
 const row: PaymentMethodRow = { id: 'pm', customer_id: 'c', provider: 'moyasar', mode: 'live', provider_token: Buffer.from('token_secret_value'), brand: 'visa', last_four: '4242', exp_month: 12, exp_year: 2030, status: 'active', is_default: true }
 
@@ -193,9 +193,11 @@ suite('live PostgreSQL default payment method', () => {
     expect(del).not.toHaveBeenCalled()
     expect((await pool.query('SELECT status,is_default FROM payment_methods WHERE id=$1', [foreign])).rows[0]).toEqual({ status: 'removed', is_default: false })
     expect(await audits('payment_method.removed')).toEqual([expect.objectContaining({ metadata: expect.objectContaining({ provider_deleted: false }) })])
-    const queued = (await pool.query("SELECT payload FROM commercial_outbox WHERE kind='payment_token.delete' AND aggregate_id=$1", [foreign])).rows
+    const queued = (await pool.query("SELECT id,payload FROM commercial_outbox WHERE kind='payment_token.delete' AND aggregate_id=$1", [foreign])).rows
     expect(queued).toHaveLength(1)
-    expect(queued[0].payload).toMatchObject({ provider: 'moyasar', mode: 'live', token: 'tok_foreign' })
+    expect(queued[0].payload).toMatchObject({ provider: 'moyasar', mode: 'live', customer_id: customer, payment_method_id: foreign })
+    expect(JSON.stringify(queued[0].payload)).not.toContain('tok_foreign')
+    expect(openTokenDeletion(queued[0].id, queued[0].payload.token)).toBe('tok_foreign')
     expect(JSON.stringify(await audits('payment_method.removed'))).not.toContain('tok_foreign')
   })
 

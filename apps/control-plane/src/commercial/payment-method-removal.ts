@@ -3,8 +3,7 @@ import type { Pool } from 'pg'
 import { transaction } from '../db.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { disableAutoRenew } from './auto-renew.js'
-import { enqueueOutbox } from './outbox.js'
-import { TOKEN_DELETE_KIND } from './form-payments.js'
+import { enqueueTokenDeletion } from './payment-token-deletion.js'
 import type { PaymentAdapter } from './payment-adapter.js'
 import { lockPaymentTokenWrites, openPaymentToken } from './payment-token.js'
 
@@ -27,8 +26,8 @@ export async function removePaymentMethod(pool: Pool, adapter: PaymentAdapter, i
     const foreign = method.provider !== adapter.provider || method.mode !== adapter.mode
     const token = openPaymentToken(method.id, method.provider_token)
     if (foreign) {
-      await enqueueOutbox(client, { kind: TOKEN_DELETE_KIND, aggregate_id: method.id, dedupe_key: 'removed-foreign', payload: { provider: method.provider, mode: method.mode, token,
-        customer_id: input.customer_id, payment_method_id: method.id, card: { brand: method.brand, last_four: method.last_four } } })
+      await enqueueTokenDeletion(client, method, token, method.id, 'removed-foreign',
+        { customer_id: input.customer_id, payment_method_id: method.id, card: { brand: method.brand, last_four: method.last_four } })
       await client.query("UPDATE payment_methods SET status='removed',is_default=false,removed_at=now(),removed_by=$2 WHERE id=$1", [method.id, input.by])
     } else {
       try { await adapter.deleteToken(token) }
