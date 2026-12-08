@@ -28,6 +28,7 @@ from odoo.addons.liwan_inbox.adapters import media_rules
 from odoo.addons.liwan_inbox.controllers.conversations import conversation_domain
 from odoo.addons.liwan_inbox.controllers.helpers import (
     check_fields,
+    media_upload_body_limit,
     reject,
     visible_conversation,
     visible_message,
@@ -142,7 +143,7 @@ class ConversationFilesController(http.Controller):
 
     @http.route(
         '/api/v1/inbox/conversations/<int:conversation_id>/uploads',
-        type='json2', auth='user', methods=['POST'], readonly=False,
+        type='json2', auth='user', methods=['POST'], readonly=False, max_content_length=media_upload_body_limit,
     )
     @api_handler
     @requires_feature('inbox.enabled', operation='write')
