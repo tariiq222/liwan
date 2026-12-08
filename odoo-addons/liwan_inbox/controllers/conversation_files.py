@@ -22,6 +22,7 @@ from odoo.addons.liwan_api.serializers.common import iso
 from odoo.addons.liwan_api.serializers.csv_export import (
     phone_cell,
     refuse_oversized_export,
+    safe_cell,
 )
 from odoo.addons.liwan_inbox.adapters import media_rules
 from odoo.addons.liwan_inbox.controllers.conversations import conversation_domain
@@ -37,15 +38,9 @@ from odoo.addons.liwan_inbox.serializers.conversation import dump_attachment
 EXPORT_HEADER = (
     'id', 'contact', 'phone', 'channel', 'department', 'assignee', 'state', 'priority', 'tags', 'last_message_at',
 )
-FORMULA_PREFIXES = ('=', '+', '-', '@', '\t', '\r')
 UPLOAD_FIELDS = {'name', 'mimetype', 'data'}
 MAX_FILENAME = 255
 MAX_MIMETYPE = 128
-
-
-def safe_cell(value):
-    """Neutralise spreadsheet formulas in customer-controlled text."""
-    return f"'{value}" if value.startswith(FORMULA_PREFIXES) else value
 
 
 def export_row(conversation):

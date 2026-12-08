@@ -11,7 +11,7 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_capability,
     requires_feature,
 )
-from odoo.addons.liwan_inbox.controllers.conversation_files import safe_cell
+from odoo.addons.liwan_api.serializers.csv_export import safe_cell
 from odoo.addons.liwan_inbox.controllers.helpers import not_found, reject
 from odoo.addons.liwan_inbox.controllers.report_parsing import (
     MAX_TEMPLATE_DAYS,

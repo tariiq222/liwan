@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import threading
 
+from odoo.exceptions import AccessError
 from odoo.tests import TransactionCase, new_test_user, tagged
 from odoo.tools import config
 
@@ -254,6 +255,25 @@ class TestStorageLimitNotification(TransactionCase):
                 self.assertEqual(sum(threshold in title for title in titles), 1)
         self.assertEqual(len(self._bell(self.admin)), 2)
         self.assertEqual(len(self._emails()), 2)
+
+    def test_a_branch_upload_warns_an_administrator_who_is_not_in_that_branch(self):
+        branch = self.env['res.company'].create({'name': 'Storage upload branch', 'parent_id': self.company.id})
+        self.employee.write({'company_ids': [(4, branch.id)]})
+        # A rule on mail.message, like hr_recruitment's, makes the lookup evaluate the environment's companies.
+        self.env['ir.rule'].create({
+            'name': 'Storage test chatter rule',
+            'model_id': self.env.ref('mail.model_mail_message').id,
+            'domain_force': "[(1, '=', 1)]",
+            'groups': [(4, self.env.ref('liwan_core.group_cap_settings_branding_manage').id)],
+        })
+        in_branch = {'allowed_company_ids': [branch.id]}
+        with self.assertRaises(AccessError):
+            self.env['liwan.notify.service'].with_user(self.admin).with_context(**in_branch)._liwan_key_taken(KIND)
+        self.used = LIMIT_MB * 1048576 * 79 // 100
+        self.assertTrue(
+            self.service.with_user(self.employee).with_context(**in_branch)._liwan_claim_storage(2 * 1048576),
+        )
+        self.assertEqual(len(self._bell(self.admin)), 1)
 
     def test_vendor_support_accounts_are_not_warned(self):
         support = new_test_user(
