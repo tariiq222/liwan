@@ -67,7 +67,8 @@ class LiwanIntegrationsCase(LiwanApiCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        key_patch = patch.dict(os.environ, {secret_box.KEY_ENV: base64.urlsafe_b64encode(os.urandom(32)).decode()})
+        key = base64.urlsafe_b64encode(os.urandom(32)).decode()
+        key_patch = patch.dict(os.environ, {secret_box.KEYS_ENV: f'k1:{key}', secret_box.KEY_ID_ENV: 'k1'})
         key_patch.start()
         cls.addClassCleanup(key_patch.stop)
         cls.admin = new_test_user(

@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import fields, models
 
+from .constants import SECRET_PURPOSE
+
 
 class LiwanIntegrationSecret(models.Model):
     """One encrypted secret of a connection (a token, an app secret, a webhook handshake token).
@@ -10,7 +12,9 @@ class LiwanIntegrationSecret(models.Model):
     read access with its own ACL rows. A value never leaves the server in an answer.
     """
     _name = 'liwan.integration.secret'
+    _inherit = 'liwan.sealed.mixin'
     _description = 'LiwanOS integration secret'
+    _liwan_sealed_fields = {'value_enc': SECRET_PURPOSE}
     _liwan_scope = 'company'
     _order = 'connection_id, name'
 

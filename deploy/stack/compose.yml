@@ -262,9 +262,10 @@ services:
       USER: odoo
       PASSWORD: "${DB_PASSWORD}"
       LIWAN_TENANCY_MODE: shared
-      # Secret storage master key (liwan_core/models/secret_box.py): empty refuses every stored channel token and gateway key.
-      # Never change it after first use: the secrets already stored become undecryptable.
-      LIWAN_INBOX_SECRET_KEY: "${LIWAN_INBOX_SECRET_KEY:-}"
+      # The Odoo secret ring (liwan_core/models/secret_box.py) serves every tenant in this stack.
+      # Retain the old key entries until the secrets sealed under them have been re-sealed.
+      LIWAN_SECRET_KEYS: "${LIWAN_SECRET_KEYS:?set LIWAN_SECRET_KEYS in the shared env file}"
+      LIWAN_SECRET_KEY_ID: "${LIWAN_SECRET_KEY_ID:?set LIWAN_SECRET_KEY_ID in the shared env file}"
       # The AI usage root secret, the same value as web's: Odoo recomputes the recorder bearer of the database it serves.
       LIWAN_AI_USAGE_KEY: ${LIWAN_AI_USAGE_KEY:-}
       # Sign-in SMS through Authentica (operator configuration, never per tenant). Both unset means the sign-in
