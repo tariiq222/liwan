@@ -20,11 +20,11 @@ const hash=z.string().regex(/^[a-f0-9]{64}$/)
  * ciphertext. A console artifact is a `candidate` of one database snapshot plus every object that snapshot
  * references. The control plane holds no key, so it cannot check `authentication_tag`; the effect does in `observe`. */
 export const manifestSchema=z.strictObject({
- format:z.literal('odoo-pg-bucket-v2'),tenant:tenantBindingSchema.shape.tenantId,kind:z.literal('candidate'),
+ format:z.literal('odoo-pg-bucket-v3'),tenant:tenantBindingSchema.shape.tenantId,kind:z.literal('candidate'),
  captured_at:z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{6}Z$/),
  plaintext_sha256:hash,ciphertext_sha256:hash,plaintext_bytes:z.number().int().positive(),ciphertext_bytes:z.number().int().positive(),
  database_sha256:hash,contents_sha256:hash,contents_object_count:z.number().int().nonnegative(),contents_object_bytes:z.number().int().nonnegative(),
- cipher:z.literal('aes-256-cbc-pbkdf2'),consistency:z.literal('SNAPSHOT'),authentication_tag:hash,
+ key_id:z.string().regex(/^[a-z0-9_-]{1,32}$/),cipher:z.literal('aes-256-cbc-pbkdf2'),consistency:z.literal('SNAPSHOT'),authentication_tag:hash,
 })
 /** What the effect reserved before the capture: the job it ran for and the images it captured from. */
 const reservationSchema=z.strictObject({digest:hash,attemptId:z.uuid(),

@@ -50,11 +50,11 @@ from deploy.backup.artifact import (
     DATABASE_MEMBER,
     MANIFEST_NAME,
     OBJECTS_DIRECTORY,
-    passphrase_from_environment,
 )
 from deploy.backup.capture import CONTROL_PLANE_SOURCE, RetentionPolicy, recovery_objectives
 from deploy.backup.dump import validate_db_name
 from deploy.backup.errors import BackupError
+from deploy.backup.keyring import keyring_from_environment
 from deploy.backup.manifest import as_utc
 from deploy.backup.store import build_store
 
@@ -188,11 +188,11 @@ def restore(args: argparse.Namespace, runner: Callable[..., object]) -> int:
     _require(scratch.is_absolute() and not scratch.exists(), '--scratch-root must be a new absolute directory')
     scratch.mkdir(mode=0o700, parents=True)
     store = build_store(args.store_root, os.environ)
-    passphrase_file = passphrase_from_environment(os.environ)
+    keyring = keyring_from_environment(os.environ)
     ref = recover.latest_artifact(store, CONTROL_PLANE_SOURCE)
     _require(ref is not None, f'the store holds no complete {CONTROL_PLANE_SOURCE} artifact to restore')
     fetched = recover.fetch_artifact(
-        store, ref, scratch / 'fetched', passphrase_file=passphrase_file, runner=runner,
+        store, ref, scratch / 'fetched', keyring=keyring, runner=runner,
     )
     require_database_only(fetched.artifact_dir)
     manifest = fetched.manifest

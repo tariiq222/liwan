@@ -15,10 +15,12 @@ from deploy import rpo_rto_drill as drill
 
 
 class TestDrillDatabaseGuard(unittest.TestCase):
-    def test_the_drill_writes_its_own_encrypted_capture_key(self) -> None:
-        """The capture is encrypted, so the drill owns a mode-0600 key of the package's minimum length."""
-        target = drill.Path(tempfile.mkdtemp()) / 'passphrase'
-        drill.write_passphrase(target)
+    def test_the_drill_writes_its_own_encrypted_capture_keyring(self) -> None:
+        """The capture is encrypted, so the drill owns a mode-0700 ring with one mode-0600 key of the minimum length."""
+        ring = drill.Path(tempfile.mkdtemp()) / 'keyring'
+        drill.write_keyring(ring)
+        self.assertEqual(stat.S_IMODE(ring.stat().st_mode), 0o700)
+        target = ring / drill.DRILL_KEY_ID
         self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
         lines = target.read_text(encoding='utf-8').splitlines()
         self.assertEqual(len(lines), 1)

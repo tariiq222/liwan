@@ -640,7 +640,7 @@ WRITER_REFUSALS = frozenset({'runtime_writer_present', 'runtime_writer_after_eff
 STREAM_REFUSALS = ('ai_password_missing', 'ai_data_without_role', 'ai_archive_unreadable')
 # Refusals raised before any effect; non-secret and distinct for the operator.
 PRE_EFFECT_REFUSALS = frozenset({'inventory_role_fenced'})
-# A capture or restore that has no usable passphrase file: the artifact is encrypted, so without the key nothing
+# A capture or restore that has no usable backup keyring or key: the artifact is encrypted, so without the key nothing
 # is written or read. The operator must tell it apart from an unverified effect.
 BACKUP_REFUSALS = frozenset({'backup_key_unavailable'})
 

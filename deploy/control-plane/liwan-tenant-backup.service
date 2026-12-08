@@ -11,7 +11,7 @@
 #
 # Prerequisites this unit does not create:
 #   * /etc/liwan/tenant-backup.env, operator-owned, mode 0600, plain KEY=value lines (see the example file): the bucket, the capture key
-#     and the separate prune key, the passphrase file, the registry path, the capture paths and the LIWAN_ALERT_* channels. Values never
+#     and the separate prune key, the backup keyring and current key id, the registry path, the capture paths and the LIWAN_ALERT_* channels. Values never
 #     go in this unit file.
 #   * `node` and `pg_dump` on the host, and read access to the Odoo data directory and the tenant registry. The capture needs the
 #     privileges the release's own backup has, so this unit runs as root and sandboxes only what that does not need.

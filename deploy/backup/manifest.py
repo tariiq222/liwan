@@ -3,9 +3,9 @@
 
 :class:`BackupManifest` is the outer, HMAC-authenticated manifest a store holds beside
 the ciphertext. It authenticates the tenant, the capture kind, the capture time, both
-halves' digests and both lengths with a key derived from the passphrase, so a ciphertext
-moved to another tenant's prefix, another kind, another timestamp or another capture is
-refused before it is decrypted.
+halves' digests, both lengths and the id of the key that sealed it, with a key derived from
+that key's passphrase, so a ciphertext moved to another tenant's prefix, another kind,
+another timestamp or another capture is refused before it is decrypted.
 
 One backup is both halves: the database dump and the tenant's bucket. A manifest that names
 one and not the other, or names a half with a zeroed digest, is refused — there is no second
@@ -30,11 +30,14 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from deploy.backup.errors import BackupError, require
+from deploy.backup.keyring import is_key_id, read_passphrase, require_key_id
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from collections.abc import Mapping
+
+    from deploy.backup.keyring import Keyring
 
 KIND_HOURLY = 'hourly'
 KIND_DAILY = 'daily'
@@ -45,10 +48,13 @@ BACKUP_KINDS = (KIND_HOURLY, KIND_DAILY)
 CAPTURE_KINDS = (*BACKUP_KINDS, KIND_CANDIDATE)
 
 CIPHER = 'aes-256-cbc-pbkdf2'
-# The one format of one backup: a database dump beside the objects that dump references.
-# Any other value in a manifest is not a backup this package wrote, and is refused rather
-# than upgraded.
-FORMAT = 'odoo-pg-bucket-v2'
+# The one format of one backup: a database dump beside the objects that dump references,
+# sealed under a named key. Any other value in a manifest is not a backup this package wrote,
+# and is refused rather than upgraded.
+FORMAT = 'odoo-pg-bucket-v3'
+# The format written before manifests named their key. Such an artifact is refused, not read;
+# it stays restorable with the release that wrote it and the one passphrase file of that time.
+UNLABELLED_FORMAT = 'odoo-pg-bucket-v2'
 CONSISTENCY_SNAPSHOT = 'SNAPSHOT'
 ZEROED_DIGEST = '0' * 64
 STAMP_FORMAT = '%Y-%m-%dT%H%M%SZ'
@@ -148,12 +154,14 @@ class BackupManifest:
     contents_sha256: str
     contents_object_count: int
     contents_object_bytes: int
+    key_id: str
     cipher: str = CIPHER
     consistency: str = CONSISTENCY_SNAPSHOT
 
     def __post_init__(self) -> None:
         require_tenant(self.tenant)
         require_kind(self.kind)
+        require_key_id(self.key_id)
         require(self.captured_at.utcoffset() is not None, 'captured_at must be timezone aware')
         require(self.captured_at.utcoffset() == timedelta(0), 'captured_at must be UTC')
         # The stamp format has whole seconds, so the object is normalized to it: a
@@ -192,17 +200,24 @@ class BackupManifest:
             'contents_sha256': self.contents_sha256,
             'contents_object_count': self.contents_object_count,
             'contents_object_bytes': self.contents_object_bytes,
+            'key_id': self.key_id,
             'cipher': self.cipher,
             'consistency': self.consistency,
         }
 
-    def to_json(self, passphrase_file: Path) -> str:
+    def to_json(self, keyring: Keyring) -> str:
         payload = self.payload()
-        payload[MANIFEST_TAG_FIELD] = self.authentication_tag(passphrase_file)
+        payload[MANIFEST_TAG_FIELD] = self.authentication_tag(keyring.key_file(self.key_id))
         return json.dumps(payload, indent=2, sort_keys=True) + '\n'
 
     @classmethod
-    def from_json(cls, text: str | bytes, passphrase_file: Path) -> BackupManifest:
+    def from_json(cls, text: str | bytes, keyring: Keyring) -> BackupManifest:
+        """The manifest the text holds, authenticated under the key it names in the ring.
+
+        The label is read before the tag can be checked, because the tag needs that key; it is
+        inside the authenticated payload, so a changed label fails the check instead of
+        selecting another key.
+        """
         try:
             if isinstance(text, bytes):
                 text = text.decode('utf-8')
@@ -213,7 +228,12 @@ class BackupManifest:
                 isinstance(tag, str) and bool(SHA256_RE.fullmatch(tag)),
                 'manifest authentication tag is missing or malformed',
             )
+            require(payload.get('format') != UNLABELLED_FORMAT,
+                    f'a {UNLABELLED_FORMAT} manifest names no backup key and is refused: it was written before '
+                    'keys were labelled, so restore it with the release that wrote it')
             require(payload.get('format') == FORMAT, f'a backup manifest must be {FORMAT}')
+            require(declared_key_id(payload) is not None,
+                    'the manifest names no valid key_id: an unlabelled backup is refused')
             for field_name, default in MANIFEST_DEFAULTS.items():
                 payload.setdefault(field_name, default)
             for field_name in HALF_FIELDS:
@@ -230,6 +250,7 @@ class BackupManifest:
                 contents_sha256=payload['contents_sha256'],
                 contents_object_count=payload['contents_object_count'],
                 contents_object_bytes=payload['contents_object_bytes'],
+                key_id=payload['key_id'],
                 cipher=payload['cipher'],
                 consistency=payload['consistency'],
             )
@@ -238,23 +259,22 @@ class BackupManifest:
             raise BackupError(message) from error
         require(_manifest_canonical(payload) == _manifest_canonical(manifest.payload()),
                 'backup manifest fields are not canonical')
-        require(hmac.compare_digest(manifest.authentication_tag(passphrase_file), tag),
+        require(hmac.compare_digest(manifest.authentication_tag(keyring.key_file(manifest.key_id)), tag),
                 'manifest authentication failed')
         return manifest
 
-    def authentication_tag(self, passphrase_file: Path) -> str:
+    def authentication_tag(self, key_file: Path) -> str:
         # Ciphertext already incorporates OpenSSL's random salt. Its digest gives
         # each manifest a distinct KDF salt, separate from the encryption key.
         salt = MANIFEST_KEY_DOMAIN + bytes.fromhex(self.ciphertext_sha256)
-        key = hashlib.pbkdf2_hmac('sha256', _passphrase_bytes(passphrase_file), salt, MANIFEST_KEY_ITERATIONS)
+        key = hashlib.pbkdf2_hmac('sha256', read_passphrase(key_file), salt, MANIFEST_KEY_ITERATIONS)
         return hmac.new(key, _manifest_canonical(self.payload()), hashlib.sha256).hexdigest()
 
 
-def _passphrase_bytes(passphrase_file: Path) -> bytes:
-    """The exact passphrase bytes OpenSSL uses; the reader lives with the encryption."""
-    from deploy.backup.artifact import read_passphrase  # local: artifact imports this module
-
-    return read_passphrase(passphrase_file)
+def declared_key_id(payload: Mapping[str, object]) -> str | None:
+    """The key id a manifest payload names, or ``None`` when it names none a file can carry."""
+    key_id = payload.get('key_id')
+    return key_id if is_key_id(key_id) else None
 
 
 def _manifest_canonical(payload: Mapping[str, object]) -> bytes:
