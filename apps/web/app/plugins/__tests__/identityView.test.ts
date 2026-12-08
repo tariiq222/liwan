@@ -17,6 +17,7 @@ import * as ssr from '../../lib/vueQuerySsr'
 import * as sessionQueries from '../../lib/sessionQueryScope'
 import SessionQueryProvider from '../../components/shell/SessionQueryProvider'
 import { beginAccessRefreshInFlight, drainAccessRefreshInFlight } from '../../composables/useAdminUsers'
+import * as sessionDrafts from '../../utils/sessionDrafts'
 
 const active: Array<() => void> = []
 afterEach(() => { companySwitching.value = false; active.splice(0).forEach(stop => stop()); vi.restoreAllMocks(); vi.unstubAllGlobals(); tenantSuspension.clearTenantSuspension(); tenantSuspension.onTenantSuspension(() => {}) })
@@ -115,7 +116,7 @@ function fixture(options: { access?: string; server?: boolean; hydrating?: boole
   const app: Vue.App<HostNode | Element> = options.server ? Vue.createSSRApp(Root) : hostRenderer.createApp(Root)
   for (const [name, component] of Object.entries({ ...DEFAULT_STUBS, UApp: Pass, NuxtLayout: Layout, NuxtPage: Page })) app.component(name, component)
   const nuxt = { $i18n: { t: (key: string) => key }, isHydrating: !!options.hydrating, vueApp: app, runWithContext: (fn: () => unknown) => app.runWithContext(fn), hook: (name: string, fn: () => unknown) => hooks.set(name, fn), hooks: { hook: (name: string, fn: () => unknown) => hooks.set(name, fn) } }
-  const bindings = { ...Vue, ...Query, ...hydrationIds, ...ssr, ...sessionExpiry, ...sessionQueries, companySwitching, defineNuxtPlugin: (value: unknown) => value, useState: () => state, useRouter: () => ({ currentRoute: Vue.ref(route) }), useMe, onTenantSuspension: tenantSuspension.onTenantSuspension, dropToastsWhileSuspended: tenantSuspension.dropToastsWhileSuspended, useToast: () => ({ toasts, add: (toast: unknown) => { toasts.value.push(toast) }, clear: () => { toasts.value = [] } }), clearTenantSuspension: () => { suspensionClears++; tenantSuspension.clearTenantSuspension() }, beginAccessRefreshInFlight, drainAccessRefreshInFlight, useEventListener: (_target: unknown, event: string, listener: () => void) => { if (event === 'focus') focusListeners.push(listener) }, window: {}, navigateTo, clearSessionDrafts: () => { draftClears++ }, isTenantSuspended: tenantSuspension.isTenantSuspended, useBus: () => ({ connect: () => {}, disconnect: () => {} }), setBusQueryClient: (client: Query.QueryClient) => { busClients.push(client) } }
+  const bindings = { ...Vue, ...Query, ...hydrationIds, ...ssr, ...sessionExpiry, ...sessionQueries, companySwitching, defineNuxtPlugin: (value: unknown) => value, useState: () => state, useRouter: () => ({ currentRoute: Vue.ref(route) }), useMe, onTenantSuspension: tenantSuspension.onTenantSuspension, dropToastsWhileSuspended: tenantSuspension.dropToastsWhileSuspended, useToast: () => ({ toasts, add: (toast: unknown) => { toasts.value.push(toast) }, clear: () => { toasts.value = [] } }), clearTenantSuspension: () => { suspensionClears++; tenantSuspension.clearTenantSuspension() }, beginAccessRefreshInFlight, drainAccessRefreshInFlight, useEventListener: (_target: unknown, event: string, listener: () => void) => { if (event === 'focus') focusListeners.push(listener) }, window: {}, navigateTo, clearSessionDrafts: () => { draftClears++ }, claimSessionDrafts: sessionDrafts.claimSessionDrafts, isTenantSuspended: tenantSuspension.isTenantSuspended, useBus: () => ({ connect: () => {}, disconnect: () => {} }), setBusQueryClient: (client: Query.QueryClient) => { busClients.push(client) } }
   const scope = Vue.effectScope()
   let access: { provide: { waitForAccessRefresh: () => Promise<void> } } | undefined
   scope.run(() => {
@@ -318,6 +319,44 @@ it('drops drafts left by a session that was already gone when the tab loaded', a
   const view = fixture({ initialIdentity: null })
   await settle()
   expect(view.draftClears()).toBe(1)
+})
+function tabStorage() {
+  const map = new Map<string, string>()
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => { map.set(key, value) },
+    removeItem: (key: string) => { map.delete(key) },
+    key: (index: number) => [...map.keys()][index] ?? null,
+    get length() { return map.size },
+  })
+  return map
+}
+const AI_DRAFT = 'liwan:ai-draft:run:call'
+it.each([
+  { change: 'another user', next: { ...identity(1), id: 8 }, kept: false },
+  { change: 'another company of the same user', next: identity(2), kept: true },
+])('keeps the assistant draft only for its user: a live change to $change', async ({ next, kept }) => {
+  const storage = tabStorage()
+  const view = fixture()
+  await settle()
+  storage.set(AI_DRAFT, '{}')
+  view.identityStatus.value = 'pending'
+  view.me.value = next
+  view.identityStatus.value = 'success'
+  await view.wait(); await settle()
+  expect(storage.has(AI_DRAFT)).toBe(kept)
+})
+it.each([
+  { user: 'another user', id: 8, kept: false },
+  { user: 'the same user', id: 7, kept: true },
+])('keeps the assistant draft only for its user: a reload as $user', async ({ id, kept }) => {
+  const storage = tabStorage()
+  fixture()
+  await settle()
+  storage.set(AI_DRAFT, '{}')
+  fixture({ initialIdentity: { ...identity(1), id } })
+  await settle()
+  expect(storage.has(AI_DRAFT)).toBe(kept)
 })
 it('still redirects a legitimate current-owner 401 when refresh ends that session', async () => {
   const view = fixture({ mutate: async () => { throw new (await import('../../composables/useApi')).ApiError(401, 'session_required', 'expired') }, expireOnRefresh: true })

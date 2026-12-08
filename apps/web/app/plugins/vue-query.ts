@@ -1,6 +1,6 @@
 import { QueryCache, QueryClient, MutationCache, hydrate, dehydrate } from '@tanstack/vue-query'
 import { createSessionQueryScope, sessionQueryScopeKey, type SessionQueryOwner } from '@/lib/sessionQueryScope'
-import { clearSessionDrafts } from '@/utils/sessionDrafts'
+import { claimSessionDrafts, clearSessionDrafts } from '@/utils/sessionDrafts'
 import { companySwitching } from '@/utils/companySwitch'
 import { sessionIdentityKey, isPossibleSessionExpiry, isRequestContextChanged } from '@/utils/sessionExpiry'
 import { clearTenantSuspension, dropToastsWhileSuspended, isTenantSuspended, onTenantSuspension, SUSPENDED_LOGIN } from '@/utils/tenantSuspension'
@@ -115,9 +115,12 @@ export default defineNuxtPlugin({
       // Mutations still in flight are not cancelled: one that fails after the redirect toasts from its own
       // onError, over the suspended login page that already states the reason.
       dropToastsWhileSuspended(useToast().toasts)
-      // A session confirmed gone takes its drafts with it, however that was learned: a refused request, a navigation
-      // or a reload. An unresolved or failed identity read (`undefined`) keeps them.
-      watch(identity.ownershipIdentity, me => { if (me === null) clearSessionDrafts() }, { immediate: true, flush: 'sync' })
+      // A session confirmed gone, or replaced by another user, takes its drafts with it, however that was learned: a
+      // refused request, a navigation or a reload. An unresolved or failed identity read (`undefined`) keeps them.
+      watch(identity.ownershipIdentity, me => {
+        if (me === null) clearSessionDrafts()
+        else if (me) claimSessionDrafts(me.id)
+      }, { immediate: true, flush: 'sync' })
       // Signing in again starts a session the old suspension no longer describes. Only a signed-out to
       // signed-in change clears it: a late success of a request sent before the suspension does not.
       let lastResolvedOwner = identity.ownershipIdentity.value === undefined ? undefined : sessionIdentityKey(identity.ownershipIdentity.value)
