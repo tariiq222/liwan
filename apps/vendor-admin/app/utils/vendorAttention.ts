@@ -56,6 +56,8 @@ export function attentionPresentation(item: AttentionItem): AttentionPresentatio
       return { to: customerTab(item, 'subscription'), tone: 'warning', icon: 'i-lucide-gauge', actionKey: action(item.kind) }
     case 'stalled_activation':
       return { to: customerTab(item, 'workspace'), tone: 'destructive', icon: 'i-lucide-hourglass', actionKey: action(item.kind) }
+    case 'onboarding_needs_intervention':
+      return { to: customerTab(item, 'workspace'), tone: 'destructive', icon: 'i-lucide-shield-alert', actionKey: action(item.kind) }
     case 'invitation_failed':
       return { to: customerTab(item, 'workspace'), tone: 'destructive', icon: 'i-lucide-mail-x', actionKey: action(item.kind) }
     case 'notice_failed':
@@ -117,6 +119,7 @@ export function attentionMessage(item: AttentionItem, now: Date): { key: string,
       return FAILED_FULFILLMENT.includes(item.detail ?? '')
         ? { key: 'stalled_failed', days: null, operation: null }
         : { key: 'stalled_waiting', days: Math.max(0, daysBetween(item.since, now)), operation: null }
+    case 'onboarding_needs_intervention': return { key: 'onboarding_needs_intervention', days: null, operation: item.detail }
     case 'invitation_failed': return { key: 'invitation_failed', days: null, operation: null }
     case 'notice_failed': return { key: 'notice_failed', days: null, operation: item.detail }
     case 'alert_failed': return { key: 'alert_failed', days: null, operation: item.detail }

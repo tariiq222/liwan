@@ -12,7 +12,7 @@ import { recoverableTrialPredecessors } from '../shared/commercial-recovery.js'
 import { enqueueReconfigureJob } from '../shared/job-store.js'
 import type { Config } from '../config.js'
 import type { RegistryActor } from '../shared/registry-store.js'
-import { onboardSharedTenant } from '../shared/onboarding.js'
+import { onboardSharedTenant, quarantinedOnboardingSql } from '../shared/onboarding.js'
 import { commercialEnrollmentActor } from '../shared/commercial-enrollment-authority.js'
 import { enqueueOutbox } from './outbox.js'
 import type { SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
@@ -287,8 +287,9 @@ export async function processFulfillmentOutbox(pool: Pool, options: { limit?: nu
           await releaseOutbox(client,row.id)
           return {order_id:order.id as string,reason}
         }
-        // A provision job that needs an operator never becomes ready by itself: stop waiting.
-        const stuck=await client.query("SELECT 1 FROM shared_onboardings o JOIN shared_jobs j ON j.id=o.job_id WHERE o.control_tenant_id=$1 AND j.state='needs_intervention'",[order.tenant_id])
+        // A quarantined onboarding never becomes ready by itself: the job's state or the onboarding's own stage parks it.
+        const stuck=await client.query(`SELECT 1 FROM shared_onboardings o LEFT JOIN shared_jobs j ON j.id=o.job_id
+          WHERE o.control_tenant_id=$1 AND ${quarantinedOnboardingSql('o','j')}`,[order.tenant_id])
         if(stuck.rowCount)throw Error('provision_needs_intervention')
         const readiness=await client.query(`SELECT 1 FROM shared_onboardings o JOIN tenants t ON t.id=o.control_tenant_id
           LEFT JOIN shared_jobs j ON j.id=o.job_id WHERE o.control_tenant_id=$1
