@@ -13,6 +13,7 @@ import requests
 
 from odoo import api, fields, models
 
+from .batch import process_each
 from .channel import INVALID
 from .tiktok_shortcut import AUDIT_STATUSES, AUTO_TYPES, ENABLED_FIELDS
 from .tiktok_sync import ACTIVE_STATES
@@ -135,6 +136,11 @@ class LiwanInboxChannel(models.Model):
         return result
 
     @api.model
+    def _liwan_tiktok_channels_of(self, open_ids):
+        """The TikTok channels of these business accounts, whatever their state."""
+        return self.search([('kind', '=', 'tiktok'), ('connection_id.external_id', 'in', open_ids)])
+
+    @api.model
     def _liwan_retry_tiktok_bindings(self):
         """The cron step: remove the queued bindings, then register every active account the relay does not hold yet."""
         self.env['liwan.inbox.tiktok.unbind']._liwan_run_unbinds()
@@ -143,8 +149,8 @@ class LiwanInboxChannel(models.Model):
         channels = self.search([
             ('kind', '=', 'tiktok'), ('state', 'in', ('connected', 'error')), ('tiktok_bound', '=', False),
         ])
-        for channel in channels:
-            channel._liwan_tiktok_bind()
+        # The same cron deadline as the removals above; `process_each` itself logs a bind that raises.
+        process_each(channels, lambda channel: channel._liwan_tiktok_bind(), lambda channel, error: None)
 
     # history import (D11)
 
