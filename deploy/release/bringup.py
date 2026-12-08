@@ -122,7 +122,7 @@ MEMORY_KEY, SWAP_KEY = 'LIWAN_BRINGUP_MIN_MEMORY_MIB', 'LIWAN_BRINGUP_MIN_SWAP_M
 BYTES_PER_MIB = 1024 * 1024
 # A4.16 to A4.23: the operator values a served stack uses, which an env template carries as a REPLACE_WITH placeholder.
 # Empty is not a neutral default: secret storage raises at the first stored secret, the mail relay refuses every message,
-# sign-in offers email only, AI tokens restore only until the web server restarts, and the restore registry mounts a
+# sign-in offers email only, web refuses every AI conversation request (503), and the restore registry mounts a
 # directory inside the per-commit checkout. A value that still carries the placeholder counts as empty.
 PLACEHOLDER_PREFIX = 'REPLACE_WITH'
 ODOO_SECRET_KEYS, ODOO_SECRET_KEY_ID = 'LIWAN_SECRET_KEYS', 'LIWAN_SECRET_KEY_ID'

@@ -4,6 +4,7 @@ import { audit, auditFailedEvent, doneEvent, executeTool, needsApproval, relay, 
 import { logFailure, serviceFetch } from '../../../../utils/ai/upstream'
 import { assertRunnable, runPolicy } from '../../../../utils/ai/policy'
 import { protectValue, restoreValue } from '../../../../utils/ai/outbound'
+import { runIdParam } from '../../../../utils/ai/runId'
 import { modeForAgent, ownerFor, runSession } from '../../../../utils/ai/session'
 import type { ToolResult } from '../../../../utils/ai/executor'
 import { boundedTenantJson } from '../../../../utils/tenantTransport'
@@ -40,9 +41,9 @@ function approvedData(data: Record<string, unknown> | undefined): { id: number }
 
 export default defineEventHandler(async (event) => {
   assertSameSiteJson(event)
-  const id = getRouterParam(event, 'id') ?? event.context.params?.id
+  const id = runIdParam(getRouterParam(event, 'id') ?? event.context.params?.id)
   const body = await boundedTenantJson<ResumeBody>(event, MAX_BODY)
-  if (!id || !body?.call_id || (body.decision !== 'approved' && body.decision !== 'rejected')) throw createError({ statusCode: 422, data: { code: 'invalid', message: 'call_id and decision are required' } })
+  if (!body?.call_id || (body.decision !== 'approved' && body.decision !== 'rejected')) throw createError({ statusCode: 422, data: { code: 'invalid', message: 'call_id and decision are required' } })
   // A decision carries data only when it approves a draft, and Odoo refuses an audit row it cannot verify (issue #556).
   if (body.data !== undefined && (body.decision !== 'approved' || body.data === null || typeof body.data !== 'object' || Array.isArray(body.data))) throw createError({ statusCode: 422, data: { code: 'invalid', message: 'data must be an object, sent with an approval', field: 'data' } })
   const path = `/v1/runs/${encodeURIComponent(id)}`

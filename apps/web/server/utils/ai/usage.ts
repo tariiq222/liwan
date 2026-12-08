@@ -28,6 +28,8 @@ class UsageOwnerInvalid extends Error {}
 class UsageRefusedRow extends Error {}
 /** Logged by count only: Odoo already holds this row (409), so it leaves the spool without being lost. */
 class UsageSettled extends Error {}
+/** Logged by count only: the process is stopping and these rows were not accepted at the last attempt. */
+class UsageSpoolUnsent extends Error {}
 
 /**
  * Rows kept for a retry: at most 2048 in the process, oldest dropped first, none older than an hour. A busy tenant must not
@@ -43,6 +45,8 @@ export const SPOOL_MAX_AGE_MS = 60 * 60 * 1000
  * age bound.
  */
 const SPOOL_RETRY_AFTER_MS = 60 * 1000
+/** How often the timer looks for due rows while any wait. */
+const SPOOL_SWEEP_MS = 15 * 1000
 
 /** What the ledger needs of the run's session: the caller's id and the company the run started in, as `runSession` knew them at its start. */
 export type ReportingRun = { owner: { user: string }; company: string }
@@ -51,18 +55,28 @@ export type ReportingRun = { owner: { user: string }; company: string }
  * A row this process observed and Odoo has not accepted yet. `tenant` is the database it is recorded into (the recorder's
  * tenant), so a retry is sent only on that tenant's event with that tenant's credential: user and company ids repeat across the
  * databases of a shared process. `user` and `company` are the run's, named once per batch, never per row. The spool is memory
- * only: rows not yet accepted by Odoo are lost when this process restarts (residual window, `deploy/OPERATIONS.md`).
+ * only: a stopping process sends it once more (`drainUsageSpool`), and rows Odoo did not accept by then are lost with it.
  */
 type SpooledRow = { row: AiUsageRecord; tenant: string; user: number; company: number; observedAt: number; dueAt: number }
 const spool: SpooledRow[] = []
+
+/**
+ * The latest request of each tenant with rows waiting: the timer and the shutdown drain report through it, because a report
+ * needs a request's tenant and release binding. The transport verifies that binding again at every send, so a binding that has
+ * changed since refuses the report and the rows wait for the tenant's next request.
+ */
+type Reporter = { event: H3Event; recorder: UsageRecorder }
+const reporters = new Map<string, Reporter>()
+let sweepTimer: ReturnType<typeof setInterval> | undefined
+let drainsOnShutdown = false
 
 const positiveId = (value: string): number => /^[1-9][0-9]{0,9}$/.test(value) ? Number(value) : 0
 
 /**
  * Drops rows that waited past the age bound, naming the count only: no row payload ever reaches a log line. This is the only way
  * a row Odoo refused (or could not be asked about) is given up, and it is the last resort on purpose: this process keeps no
- * durable store, so rows wait in memory for an hour. There is no timer: a waiting row is retried when the next AI run ends on
- * this process, and at most once a minute per row. A server refusal alone never discards real usage. The two size bounds
+ * durable store, so rows wait in memory for an hour. A waiting row is retried by the timer and when an AI run of its tenant
+ * ends, at most once a minute per row. A server refusal alone never discards real usage. The two size bounds
  * (`SPOOL_MAX_ROWS`, `SPOOL_TENANT_MAX_ROWS`) still evict the oldest rows when they are exceeded, each with its own counted log line.
  */
 function expireSpooled(now: number): void {
@@ -88,6 +102,7 @@ function spoolRows(rows: readonly AiUsageRecord[], tenant: string, user: number,
   const now = Date.now()
   expireSpooled(now)
   for (const row of rows) spool.push({ row, tenant, user, company, observedAt: now, dueAt: now })
+  drainOnShutdown()
   enforceTenantBound(tenant)
   const excess = spool.length - SPOOL_MAX_ROWS
   if (excess <= 0) return
@@ -130,8 +145,8 @@ function refusalOf(body: unknown): { field: string; retryAfterMs: number } {
  * were observed, sized the way Odoo admits them (`chunkRows`). A row leaves the spool in exactly two ways: Odoo has it, or the
  * spool age bound expires it (`expireSpooled`, which logs the count, and is the last resort for a row Odoo will not take: this
  * process keeps no other store, and a refusal is never a licence to discard real usage; the 2048-row process bound and the 1024-row
- * per-tenant bound still evict the oldest rows, each with a counted log line). Retries happen when the next AI run ends on this
- * process, at most once a minute per row; there is no timer. Every server answer:
+ * per-tenant bound still evict the oldest rows, each with a counted log line). Retries happen on the timer and when a run of the
+ * tenant ends, at most once a minute per row. Every server answer:
  *  - 200: recorded; the rows leave the spool.
  *  - 409 naming `items.<i>.<field>`: that row is already held (under another company); Odoo has it, so it leaves the spool.
  *  - 422 naming `items.<i>.<field>` (size, `called_at`, ...): the server will not take that row now. It is KEPT, deferred for
@@ -217,15 +232,32 @@ function chain(name: string, send: () => Promise<void>): Promise<void> {
     .catch(error => logFailure('usage spool retry failed', error))
   reporting.set(name, report)
   void report.finally(() => { if (reporting.get(name) === report) reporting.delete(name) })
-  return report
+  return report.then(schedule)
+}
+
+/** Keeps the timer running, and a tenant's request held, only while rows wait. */
+function schedule(): void {
+  const waiting = new Set(spool.map(entry => entry.tenant))
+  for (const tenant of reporters.keys()) if (!waiting.has(tenant)) reporters.delete(tenant)
+  if (waiting.size) sweepTimer ??= setInterval(sweep, SPOOL_SWEEP_MS).unref()
+  else {
+    clearInterval(sweepTimer)
+    sweepTimer = undefined
+  }
+}
+
+function sweep(): void {
+  for (const { event, recorder } of reporters.values()) void retryPending(event, recorder)
 }
 
 /**
- * Reports now what this tenant's spool still holds and is due. Every `flush` calls it, so the next flush of any ledger is the
- * retry trigger for rows an earlier refused report left behind once their retry window passed. Serialized per tenant, and it
- * never throws: a failure stays spooled for the next attempt.
+ * Reports now what this tenant's spool still holds and is due. Every `flush` and every tick of the timer calls it. Serialized
+ * per tenant, and it never throws: a failure stays spooled for the next attempt.
  */
-const retryPending = (event: H3Event, recorder: UsageRecorder): Promise<void> => chain(recorder.tenant, () => sendSpooled(event, recorder))
+function retryPending(event: H3Event, recorder: UsageRecorder): Promise<void> {
+  reporters.set(recorder.tenant, { event, recorder })
+  return chain(recorder.tenant, () => sendSpooled(event, recorder))
+}
 
 /** Retries the rows of this request's tenant that waited, used when the run gate finds the recorder healthy again. Never throws. */
 export function retryUsage(event: H3Event): Promise<void> {
@@ -233,6 +265,30 @@ export function retryUsage(event: H3Event): Promise<void> {
     logFailure('usage spool retry could not be attempted', error)
     return Promise.resolve()
   }
+}
+
+/**
+ * The last attempt of a stopping process: every waiting row is due at once. It queues behind the report already in flight and
+ * reads the spool only then, so a row Odoo has just accepted is not sent again. Never throws.
+ */
+export async function drainUsageSpool(): Promise<void> {
+  await Promise.all([...reporters.values()].map(({ event, recorder }) => chain(recorder.tenant, () => {
+    for (const entry of spool) if (entry.tenant === recorder.tenant) entry.dueAt = 0
+    return sendSpooled(event, recorder)
+  })))
+  if (spool.length) logFailure(`stopping with ${spool.length} usage rows Odoo has not accepted`, new UsageSpoolUnsent())
+}
+
+/**
+ * Nitro awaits its `close` hook before it exits, but calls it only once every open connection has ended, and the container may
+ * be killed first: the rows already waiting are also sent at the signal itself. That listener is added only beside Nitro's own,
+ * so it never replaces Node's default of stopping.
+ */
+function drainOnShutdown(): void {
+  if (drainsOnShutdown) return
+  drainsOnShutdown = true
+  useNitroApp().hooks.hook('close', drainUsageSpool)
+  if (process.listenerCount('SIGTERM')) process.once('SIGTERM', () => { void drainUsageSpool() })
 }
 
 /**
@@ -287,9 +343,8 @@ export function createUsageLedger() {
    * failure to record is logged by class and count, never silently dropped. The call is shielded from the browser and runs after
    * the browser stream closed, so a slow or failing report never holds the UI busy.
    *
-   * Residual limits, stated rather than hidden: the spool is in memory, so rows Odoo has not yet accepted are lost if this process
-   * restarts, and a spooled row is retried only when some later run ends (no timer, because a retry needs a live request for the
-   * release and tenant binding) and is given up after the age bound.
+   * Residual limits, stated rather than hidden: the spool is in memory, so rows Odoo has not accepted when this process is
+   * killed are lost, as are the attempts of a run still streaming at that moment; a spooled row is given up after the age bound.
    */
   async function flush(event: H3Event, conversationId: string, run: ReportingRun): Promise<void> {
     if (flushed) return

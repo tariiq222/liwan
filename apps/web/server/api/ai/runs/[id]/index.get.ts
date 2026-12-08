@@ -4,10 +4,10 @@ import { serviceFetch } from '../../../../utils/ai/upstream'
 import { conversationMode, runSession } from '../../../../utils/ai/session'
 import { needsApproval } from '../../../../utils/ai/pump'
 import { restoreValue } from '../../../../utils/ai/outbound'
+import { runIdParam } from '../../../../utils/ai/runId'
 
 export default defineEventHandler(async (event) => {
-  const id = getRouterParam(event, 'id') ?? event.context.params?.id
-  if (!id) throw createError({ statusCode: 404, data: { code: 'not_found', message: 'run not found' } })
+  const id = runIdParam(getRouterParam(event, 'id') ?? event.context.params?.id)
   // The mode is the conversation's own (its first message's audit row), never the browser's.
   const mode = (await conversationMode(event, id)) ?? 'assistant'
   const session = await runSession(event, mode)
