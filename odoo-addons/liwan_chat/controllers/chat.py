@@ -32,6 +32,8 @@ from odoo.addons.liwan_chat.serializers.chat import (
 )
 
 MUTE_UNTIL = datetime(9999, 12, 31, 23, 59, 59)
+# PostgreSQL refuses an offset beyond a bigint, and nobody pages this far: a larger one reads an empty page.
+MAX_OFFSET = 2**31 - 1
 
 CREATE_FIELDS = frozenset({'user_ids', 'name', 'type'})
 PATCH_FIELDS = frozenset({'name', 'muted', 'notifications'})
@@ -59,7 +61,14 @@ class ChatController(http.Controller):
     def _page(self, args):
         limit = min(parse_nonneg_int(args.get('limit', 50), 'limit') or 50, MAX_LIMIT)
         offset = parse_nonneg_int(args.get('offset', 0), 'offset')
-        return limit, offset
+        return limit, min(offset, MAX_OFFSET)
+
+    def _query(self, args):
+        query = args.get('q') or None
+        # PostgreSQL stores no NUL character in text: it would answer 500.
+        if query and '\x00' in query:
+            raise ApiError(422, 'invalid', 'q must be text', field='q')
+        return query
 
     @http.route('/api/v1/chat/conversations', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
@@ -67,7 +76,7 @@ class ChatController(http.Controller):
     def list_conversations(self, **_):
         args = request.httprequest.args
         list_filter = args.get('filter', 'all') or 'all'
-        q = args.get('q') or None
+        q = self._query(args)
         limit, offset = self._page(args)
         channels = self._service()._liwan_list_channels(q=q, list_filter=list_filter)
         total = len(channels)
@@ -85,7 +94,7 @@ class ChatController(http.Controller):
         args = request.httprequest.args
         limit, offset = self._page(args)
         users, total = self._service()._liwan_search_recipients(
-            q=args.get('q') or None, limit=limit, offset=offset,
+            q=self._query(args), limit=limit, offset=offset,
         )
         return {
             'items': [dump_user_ref(user) for user in users],
@@ -161,7 +170,7 @@ class ChatController(http.Controller):
             before=args.get('before'),
             after=args.get('after'),
             limit=limit,
-            q=args.get('q') or None,
+            q=self._query(args),
             starred=args.get('starred') == '1',
         )
         return {

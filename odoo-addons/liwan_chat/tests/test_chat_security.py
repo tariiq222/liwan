@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import base64
 
+from odoo.fields import Command
 from odoo.tests import tagged
 from odoo.tests.common import new_test_user
 
@@ -72,20 +73,40 @@ class TestChatSecurity(LiwanApiCase):
                 self.assertEqual((hidden.status_code, hidden.json()['code']), (404, 'not_found'), f'{login} {method} {suffix}')
                 self.assertEqual(hidden.json(), missing.json(), f'{login} {method} {suffix}')
 
-    def test_recipient_search_is_paged_and_matches_chat_eligibility(self):
-        legacy_manager = new_test_user(
-            self.env, login='sec_legacy', name='Paged legacy', groups='base.group_user,liwan_core.group_access_admin',
+    def test_recipient_domain_matches_the_chat_eligibility_predicate(self):
+        """The SQL domain and ``_liwan_is_internal_chat_user`` state one rule: they must pick the same users."""
+        current = self.env.company
+        other = self.env['res.company'].create({'name': 'Chat other company'})
+        both = [Command.set([current.id, other.id])]
+        legacy = new_test_user(self.env, login='eq_legacy', groups='base.group_user,liwan_core.group_access_admin')
+        no_access = new_test_user(self.env, login='eq_nothing', groups='base.group_user')
+        portal = new_test_user(self.env, login='eq_portal', groups='base.group_portal')
+        outside = new_test_user(
+            self.env, login='eq_outside', groups='liwan_core.group_employee',
+            company_id=other.id, company_ids=[Command.set([other.id])],
         )
-        no_access = new_test_user(self.env, login='sec_nothing', name='Paged nothing', groups='base.group_user')
-        portal = new_test_user(self.env, login='sec_portal', name='Paged portal', groups='base.group_portal')
-        service = self.env['liwan.chat.service'].with_user(self.employee)
-        users = self.env['res.users'].search(service._liwan_eligible_user_domain(), order='name, id')
-        expected = users.filtered(service._liwan_is_internal_chat_user).ids
-        self.assertIn(legacy_manager.id, expected)
-        self.assertIn(self.managed_empty.id, expected)
-        self.assertNotIn(no_access.id, expected)
-        self.assertNotIn(portal.id, expected)
+        legacy_elsewhere = new_test_user(
+            self.env, login='eq_legacy_elsewhere', groups='base.group_user,liwan_core.group_access_admin',
+            company_id=other.id, company_ids=both,
+        )
+        managed_elsewhere = new_test_user(
+            self.env, login='eq_managed_elsewhere', groups='base.group_user', company_id=other.id, company_ids=both,
+        )
+        self.env['liwan.access.service'].with_company(other)._liwan_replace_assignments(
+            managed_elsewhere, [{'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': other.id}],
+        )
 
+        service = self.env['liwan.chat.service'].with_user(self.employee)
+        visible = service.env['res.users'].with_context(active_test=False).search([('id', '!=', self.employee.id)])
+        by_predicate = set(visible.filtered(service._liwan_is_internal_chat_user).ids)
+        by_domain = set(service.env['res.users'].search(service._liwan_recipient_domain()).ids)
+        self.assertEqual(by_domain, by_predicate)
+        self.assertLessEqual({self.peer.id, self.managed_empty.id, legacy.id}, by_domain)
+        self.assertFalse(by_domain & {no_access.id, portal.id, outside.id, legacy_elsewhere.id, managed_elsewhere.id})
+
+    def test_recipient_search_is_paged(self):
+        service = self.env['liwan.chat.service'].with_user(self.employee)
+        expected = service.env['res.users'].search(service._liwan_recipient_domain(), order='name, id').ids
         self.authenticate('api_emp', 'api_emp_pass_123')
         paged = []
         for offset in range(0, len(expected) + 2, 2):
@@ -93,8 +114,16 @@ class TestChatSecurity(LiwanApiCase):
             self.assertEqual((set(body), body['total']), ({'items', 'total'}, len(expected)))
             paged += [item['id'] for item in body['items']]
         self.assertEqual(paged, expected)
-        searched = self.api('GET', '/api/v1/chat/recipients?q=Paged&limit=1').json()
-        self.assertEqual(([item['id'] for item in searched['items']], searched['total']), ([legacy_manager.id], 1))
+        searched = self.api('GET', '/api/v1/chat/recipients?q=SecPeer&limit=1').json()
+        self.assertEqual(([item['id'] for item in searched['items']], searched['total']), ([self.peer.id], 1))
+        beyond = self.api('GET', '/api/v1/chat/recipients?offset=99999999999999999999')
+        self.assertEqual((beyond.status_code, beyond.json()), (200, {'items': [], 'total': len(expected)}))
+
+    def test_nul_search_text_is_invalid(self):
+        conversation = self._direct()
+        for path in ('recipients', 'conversations', f"conversations/{conversation['id']}/messages"):
+            refused = self.api('GET', f'/api/v1/chat/{path}?q=%00')
+            self.assertEqual((refused.status_code, refused.json()['code']), (422, 'invalid'), path)
 
     def test_read_rejects_foreign_message(self):
         first = self._direct()
