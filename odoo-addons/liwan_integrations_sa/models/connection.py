@@ -226,15 +226,17 @@ class LiwanIntegrationConnection(models.Model):
         self._liwan_store_secrets({name: value})
         return value
 
-    def _liwan_test(self):
+    def _liwan_test(self, resume=False):
         """Probe the provider with the stored credentials and record the outcome.
 
         A passing probe connects the account; a failing one marks it ``error`` with a short message. A disabled
-        connection stays disabled whatever the probe says (the label and the check time still update): only a
-        patch to ``pending`` or an OAuth reconnect re-enables it. Returns whether the probe passed.
+        connection stays disabled whatever the probe says (the label and the check time still update) unless
+        ``resume`` is set, which is the patch to ``pending``; an OAuth reconnect re-enables it too. The probe is an
+        administrator's explicit test, so it asks the provider again even for a connection marked as needing a new
+        authorization. Returns whether the probe passed.
         """
         self.ensure_one()
-        disabled = self.state == 'disabled'
+        disabled = self.state == 'disabled' and not resume
         try:
             with self.env.cr.savepoint():
                 label = self._liwan_probe()
@@ -246,15 +248,18 @@ class LiwanIntegrationConnection(models.Model):
 
     def _liwan_probe(self):
         """The account's display name as the provider's probe reads it with the current credentials."""
-        return providers.MODULES[self.provider].probe(self.external_id, self._liwan_provider_credentials())
+        return providers.MODULES[self.provider].probe(self.external_id, self._liwan_provider_credentials(recheck_marked=True))
 
-    def _liwan_provider_credentials(self):
+    def _liwan_provider_credentials(self, recheck_marked=False):
         """``{name: value}`` a provider function is called with: the decrypted declared secrets of a keys provider,
         ``{'access_token'}`` (refreshed first) of an OAuth one. A missing secret is refused before any call.
+
+        An automatic caller leaves ``recheck_marked`` unset: an OAuth connection marked as needing a new
+        authorization is not sent to the provider again. The administrator's test sets it.
         """
         self.ensure_one()
         if self._liwan_definition()['auth'] == AUTH_OAUTH:
-            credentials = {'access_token': self._liwan_oauth_fresh()}
+            credentials = {'access_token': self._liwan_oauth_fresh(recheck_marked)}
         else:
             credentials = {name: self._liwan_secret(name) for name in self._liwan_definition()['secrets']}
         missing = [name for name, value in credentials.items() if not value]

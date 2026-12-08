@@ -370,3 +370,41 @@ class TestIntegrationOAuth(LiwanIntegrationsCase):
         connection.write({'token_expires_at': fields.Datetime.now() - timedelta(hours=1), 'refresh_expires_at': fields.Datetime.now() - timedelta(hours=1)})
         connection._liwan_test()
         self.assertEqual(connection.state, 'error')
+
+    def test_an_automatic_caller_skips_a_marked_connection_and_a_test_asks_the_provider_again(self):
+        connection = self.make_tiktok(grant(expires_in=timedelta(minutes=1)))
+        # Whatever the language of the stored message: the mark is the state, not its text.
+        connection.write({'state': 'error', 'status_message': 'رسالة بلغة أخرى'})
+        with patch.object(tiktok, 'refresh_tokens', return_value=grant()) as refresh:
+            with self.assertRaises(ReconnectRequired):
+                connection._liwan_access('test.tiktok')
+            refresh.assert_not_called()
+            with patch.object(tiktok, 'business_profile', return_value=tiktok.Profile('shop_name', 'Shop')):
+                self.assertTrue(connection._liwan_test())
+        refresh.assert_called_once()
+        self.assertEqual((connection.state, connection.label), ('connected', 'shop_name'))
+
+    def test_patch_pending_probes_before_the_row_is_written_and_connects_a_disabled_connection(self):
+        connection = self.make_tiktok()
+        connection.state = 'disabled'
+        seen = []
+
+        def profile(credentials):
+            # The probe runs inside a savepoint that flushes: this is what the database holds at that moment.
+            self.env.cr.execute('SELECT state FROM liwan_integration_connection WHERE id = %s', [connection.id])
+            seen.append(self.env.cr.fetchone()[0])
+            return tiktok.Profile('shop_name', 'Shop')
+
+        with patch.object(tiktok, 'business_profile', side_effect=profile):
+            response = self.api('PATCH', f'/api/v1/integrations/connections/{connection.id}', {'state': 'pending'})
+        self.assertEqual((response.status_code, response.json()['state']), (200, 'connected'), response.text)
+        self.assertEqual(seen, ['disabled'], 'the connection row was written before the probe could refresh the token')
+
+    def test_patch_pending_of_a_dead_grant_answers_connect_again_without_calling_the_provider(self):
+        connection = self.make_tiktok(grant(expires_in=timedelta(minutes=1), refresh_in=timedelta(seconds=-1)))
+        connection.state = 'disabled'
+        with patch.object(tiktok, 'refresh_tokens') as refresh:
+            response = self.api('PATCH', f'/api/v1/integrations/connections/{connection.id}', {'state': 'pending'})
+        self.assertError(response, 422, 'integration_rejected')
+        self.assertIn('again', response.text)
+        refresh.assert_not_called()

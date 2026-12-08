@@ -12,8 +12,9 @@ TOKEN_MARGIN = timedelta(minutes=5)
 # The first key of the advisory lock that serializes the token refreshes of one connection (the second key is
 # the connection id); an arbitrary number no other two-key advisory lock of the product uses.
 OAUTH_REFRESH_LOCK = 1279873874
-# How long the refresh's own transaction waits for a row another writer holds before it gives up.
-ROW_LOCK_TIMEOUT = timedelta(seconds=5)
+# How long a transaction waits for the refresh advisory lock or for a row another writer holds before it gives up:
+# longer than the provider's own timeout (10 s), because the holder of the advisory lock is waiting for the provider.
+ROW_LOCK_TIMEOUT = timedelta(seconds=30)
 # The signed state of an OAuth attempt lives this long.
 STATE_TTL = timedelta(minutes=10)
 AUTH_KEYS = 'keys'

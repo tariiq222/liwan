@@ -19,6 +19,11 @@ from odoo.addons.liwan_integrations_sa.providers import errors
 GRANT_SECRETS = frozenset({'access_token', 'refresh_token'})
 
 
+def _isolated(cursor):
+    """Whether ``cursor`` is a real cursor of its own; the test harness hands out a savepoint of the test's transaction."""
+    return isinstance(cursor, sql_db.Cursor)
+
+
 class LiwanIntegrationConnectionOAuth(models.Model):
     _inherit = 'liwan.integration.connection'
 
@@ -56,10 +61,15 @@ class LiwanIntegrationConnectionOAuth(models.Model):
         self._liwan_record_state('connected', False, label)
 
     def _liwan_oauth_lock(self, cursor):
-        """Hold the advisory lock that serializes the refreshes and reconnects of this connection until ``cursor`` ends."""
+        """Hold the advisory lock that serializes the refreshes and reconnects of this connection until ``cursor`` ends.
+
+        The wait is bounded by ``ROW_LOCK_TIMEOUT`` (``LockNotAvailable``, which the request retry answers), and the same
+        timeout stays on the transaction for the row locks it takes afterwards.
+        """
+        cursor.execute(SQL('SET LOCAL lock_timeout = %s', int(ROW_LOCK_TIMEOUT.total_seconds() * 1000)))
         cursor.execute(SQL('SELECT pg_advisory_xact_lock(%s, %s)', OAUTH_REFRESH_LOCK, self.id))
 
-    def _liwan_oauth_fresh(self):
+    def _liwan_oauth_fresh(self, recheck_marked=False):
         """The access token, valid for a while: it is refreshed once when it is near its deadline.
 
         A token still valid in the caller's snapshot is returned as it is. Otherwise the refresh runs on a cursor of
@@ -70,6 +80,9 @@ class LiwanIntegrationConnectionOAuth(models.Model):
         that writes the connection row afterwards in the same transaction gets a serialization failure, which the
         request retry answers (the retry finds the token valid). A transaction that has already written the
         row is refused before the provider is called: the refresh could not store the grant it was issued.
+
+        A connection marked as needing a new authorization is not sent to the provider again by an automatic caller
+        (a cron, a webhook, a send). The administrator's test passes ``recheck_marked`` to ask the provider again.
         """
         self.ensure_one()
         token = self._liwan_oauth_valid_token()
@@ -77,21 +90,16 @@ class LiwanIntegrationConnectionOAuth(models.Model):
             return token
         try:
             with closing(self.env.registry.cursor()) as cursor:
-                # A cursor of the test harness is a savepoint of the test's own transaction: nothing to switch.
-                isolated = isinstance(cursor, sql_db.Cursor)
-                if isolated:
-                    self._liwan_require_unwritten()
+                # The caller's pending writes are made first: the check for a written row and the harness's shared
+                # cursor read what the caller has flushed.
+                self.flush_recordset()
+                if _isolated(cursor):
                     cursor.execute(SQL('SET TRANSACTION ISOLATION LEVEL READ COMMITTED'))
                 else:
-                    # It shares the caller's transaction, so it reads what the caller has flushed.
-                    self.flush_recordset()
                     self.secret_ids.flush_recordset()
                 self._liwan_oauth_lock(cursor)
-                if isolated:
-                    # After the advisory lock, which may be waited for as long as the holder's provider call.
-                    cursor.execute(SQL('SET LOCAL lock_timeout = %s', int(ROW_LOCK_TIMEOUT.total_seconds() * 1000)))
                 try:
-                    return self._liwan_oauth_refresh(cursor)
+                    return self._liwan_oauth_refresh(cursor, recheck_marked)
                 finally:
                     # This transaction holds the lock and what the refresh wrote, so it ends by a commit whatever
                     # the refresh raised: on the test harness's shared cursor a rollback would also undo what the
@@ -116,18 +124,19 @@ class LiwanIntegrationConnectionOAuth(models.Model):
         if self.env.cr.fetchone():
             raise ConcurrencyError(f'The {self.provider} connection was written in this transaction before its token refresh.')
 
-    def _liwan_lock_waiting(self):
-        """Lock this row ``FOR NO KEY UPDATE`` and wait for another writer; false when the row no longer exists.
+    def _liwan_lock_row(self, nowait=False):
+        """Lock this row ``FOR NO KEY UPDATE``; false when the row no longer exists.
 
         Odoo 19's ``lock_for_update`` skips a locked row and raises (``SKIP LOCKED``), which would drop a grant the
         provider has already issued; it has no waiting variant, so the same query is built with the ORM's ``Query``
         and the lock clause is appended here. ``NO KEY UPDATE`` conflicts with another writer but not with the
-        ``FOR KEY SHARE`` lock of a row that references the connection. The wait ends with ``LockNotAvailable`` after
-        ``ROW_LOCK_TIMEOUT`` (set on the cursor by ``_liwan_oauth_fresh``).
+        ``FOR KEY SHARE`` lock of a row that references the connection. It waits for another writer until
+        ``ROW_LOCK_TIMEOUT`` (set by ``_liwan_oauth_lock``) and then raises ``LockNotAvailable``; with ``nowait`` it
+        raises at once instead of waiting.
         """
         query = Query(self.env, self._table, self._table_sql)
         query.add_where(SQL('%s = %s', SQL.identifier(self._table, 'id'), self.id))
-        return bool(self.env.execute_query(SQL('%s FOR NO KEY UPDATE', query.select())))
+        return bool(self.env.execute_query(SQL('%s FOR NO KEY UPDATE%s', query.select(), SQL(' NOWAIT') if nowait else SQL(''))))
 
     def _liwan_oauth_valid_token(self):
         """The stored access token when both tokens are stored and its deadline is not near, else None."""
@@ -140,26 +149,29 @@ class LiwanIntegrationConnectionOAuth(models.Model):
     def _liwan_reconnect_message(self):
         return self.env._('Connect the %(provider)s account again: its authorization is no longer valid.', provider=self.provider)
 
-    def _liwan_oauth_refresh(self, cursor):
+    def _liwan_oauth_refresh(self, cursor, recheck_marked):
         """Refresh under the advisory lock, on the cursor that holds it, and return the access token.
 
         The committed row is read again first: a caller that waited for the lock finds the token the holder
         stored and never presents the refresh token the provider has already replaced. A connection already
-        marked as needing a new authorization is not sent to the provider again with the dead token.
+        marked as needing a new authorization (state ``error`` with no valid token) is not sent to the provider
+        again, unless ``recheck_marked`` is set. A caller that has itself written the row is refused only when
+        the provider would have to be called.
         """
         committed = self.with_env(self.env(cr=cursor))
         token = committed._liwan_oauth_valid_token()
         if token:
             return token
         seen_deadline = committed.token_expires_at
-        message = committed._liwan_reconnect_message()
-        if (committed.state, committed.status_message) == ('error', message):
-            raise ReconnectRequired(message)
+        if committed.state == 'error' and not recheck_marked:
+            raise ReconnectRequired(committed._liwan_reconnect_message())
         refresh_token = committed._liwan_secret('refresh_token')
         expired = bool(committed.refresh_expires_at and committed.refresh_expires_at <= fields.Datetime.now())
         if expired or not GRANT_SECRETS.issubset(committed.secret_ids.mapped('name')):
             committed._liwan_reconnect_required(seen_deadline)
         config = self._liwan_oauth_config()
+        if _isolated(cursor):
+            self._liwan_require_unwritten()
         try:
             grant = providers.MODULES[self.provider].refresh_tokens(config, refresh_token)
         except errors.ProviderError as error:
@@ -179,7 +191,7 @@ class LiwanIntegrationConnectionOAuth(models.Model):
         # The caller is an application user with read access only, so the stored grant (the two token
         # secrets and the two deadlines) is written elevated.
         stored = self.sudo()
-        if not stored._liwan_lock_waiting():
+        if not stored._liwan_lock_row():
             return grant.access_token
         stored.env.invalidate_all()
         if stored.token_expires_at != seen_deadline:
@@ -193,25 +205,25 @@ class LiwanIntegrationConnectionOAuth(models.Model):
         """Mark the connection so the administrator sees it must be connected again; the caller gets a clear error.
 
         The marker is written on the refresh's cursor, so it stays when the caller's request fails and rolls back.
-        A disabled connection stays disabled, a marker that is already there is not written again, and a connection
-        whose grant changed since ``seen_deadline`` (it was connected again) is left as it is. A row that stays
-        locked by another writer is left unmarked: the caller still gets the error.
+        A disabled connection stays disabled, one already in ``error`` is not written again, and a connection
+        whose grant changed since ``seen_deadline`` (it was connected again) is left as it is. The marker never
+        waits: a row another writer holds (the caller itself, when it has written the row) is left unmarked and the
+        caller still gets the error.
         """
-        message = self._liwan_reconnect_message()
         # Elevated for the same reason as the refresh: the caller only reads the connection.
         marked = self.sudo()
-        if marked._liwan_unmarked(message):
+        if marked._liwan_markable():
             try:
                 with marked.env.cr.savepoint(flush=False):
-                    locked = marked._liwan_lock_waiting()
+                    locked = marked._liwan_lock_row(nowait=True)
             except LockNotAvailable:
                 locked = False
             if locked:
                 marked.env.invalidate_all()
-                if marked.token_expires_at == seen_deadline and marked._liwan_unmarked(message):
-                    marked._liwan_record_state('error', message)
-        raise ReconnectRequired(message)
+                if marked.token_expires_at == seen_deadline and marked._liwan_markable():
+                    marked._liwan_record_state('error', self._liwan_reconnect_message())
+        raise ReconnectRequired(self._liwan_reconnect_message())
 
-    def _liwan_unmarked(self, message):
-        """Whether this connection is neither disabled nor already marked with ``message``."""
-        return self.state != 'disabled' and (self.state, self.status_message) != ('error', message)
+    def _liwan_markable(self):
+        """Whether this connection is neither disabled nor already marked as needing a new authorization."""
+        return self.state not in ('disabled', 'error')

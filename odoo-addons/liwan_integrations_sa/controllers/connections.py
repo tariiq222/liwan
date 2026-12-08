@@ -1,5 +1,4 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-import contextlib
 import re
 
 from odoo import http
@@ -26,13 +25,10 @@ from odoo.addons.liwan_integrations_sa.controllers.helpers import (
 from odoo.addons.liwan_integrations_sa.models.constants import (
     AUTH_EXTERNAL,
     AUTH_KEYS,
-    AUTH_OAUTH,
     FEATURE,
     MANAGE,
     READ,
 )
-from odoo.addons.liwan_integrations_sa.models.errors import ReconnectRequired
-from odoo.addons.liwan_integrations_sa.providers import errors
 from odoo.addons.liwan_integrations_sa.serializers.connection import (
     dump_connection,
     dump_external,
@@ -147,20 +143,13 @@ class IntegrationConnectionController(http.Controller):
             if provider['auth'] != AUTH_KEYS:
                 reject('this provider is connected by authorization, not by keys', 'secrets')
             connection._liwan_store_secrets(parse_secrets(payload, provider))
-        if state == 'pending' and provider['auth'] == AUTH_OAUTH:
-            # The refresh commits on a cursor of its own and is refused when this request has already written the
-            # row, so it runs before the first write. A write after it fails with a serialization failure (this
-            # request's snapshot predates the commit) and the request retry runs again with the token valid.
-            # The test below reports a failure itself.
-            with contextlib.suppress(errors.ProviderError, ReconnectRequired):
-                connection._liwan_oauth_fresh()
-        connection.write(values)
         if state == 'disabled':
-            connection.write({'state': 'disabled'})
+            values['state'] = 'disabled'
         elif state == 'pending' or 'secrets' in payload:
-            if state == 'pending':
-                connection.write({'state': 'pending'})
-            _require_passed(connection, connection._liwan_test())
+            # The probe of an oauth provider may refresh the token on a cursor of its own, which cannot store the
+            # grant while this transaction holds the connection row: the row is written once the test has decided.
+            _require_passed(connection, connection._liwan_test(resume=state == 'pending'))
+        connection.write(values)
         return _dump(connection)
 
     @http.route('/api/v1/integrations/connections/<int:connection_id>/test', type='json2', auth='user',
