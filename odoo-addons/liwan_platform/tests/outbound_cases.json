@@ -50,10 +50,10 @@
   {"name": "card after a plus", "text": "+4111111111111111", "withheld": "+[card withheld]"},
   {"name": "card after a year", "text": "2026 4111 1111 1111 1111", "withheld": "2026 [card withheld]"},
   {"name": "reference failing the card check", "text": "TRX4111111111111112", "withheld": "TRX4111111111111112"},
-  {"name": "timestamp", "text": "2026-11-08 05:12:33", "withheld": "2026-11-08 05:12:33"},
-  {"name": "hourly timestamps", "text": "2026-11-01 02, 2026-11-01 10:00, 2026-11-02 01h, 2026-11-02 19", "withheld": "2026-11-01 02, 2026-11-01 10:00, 2026-11-02 01h, 2026-11-02 19"},
+  {"name": "known false positive: a timestamp read as an identity number", "text": "2026-11-08 05:12:33", "withheld": "[national_id withheld]:12:33"},
+  {"name": "known false positive: hourly timestamps", "text": "2026-11-01 02, 2026-11-01 10:00, 2026-11-02 01h, 2026-11-02 19", "withheld": "[national_id withheld], [national_id withheld]:00, [national_id withheld]h, [national_id withheld]"},
   {"name": "date range", "text": "2026-11-08 2026-11-09 | 08/11/2026 - 09/11/2026", "withheld": "2026-11-08 2026-11-09 | 08/11/2026 - 09/11/2026"},
-  {"name": "compact date and a time", "text": "20261108 05:12 and 05-12-2026 10:30", "withheld": "20261108 05:12 and 05-12-2026 10:30"},
+  {"name": "known false positive: a date and a time", "text": "20261108 05:12 and 05-12-2026 10:30", "withheld": "[national_id withheld]:12 and [phone withheld]:30"},
   {"name": "words after sa", "text": "usa 20 26 revenue forecast for the next five years", "withheld": "usa 20 26 revenue forecast for the next five years"},
   {"name": "words after SA in capitals", "text": "USA 20 26 REVENUE FORECAST FOR THE NEXT FIVE YEARS", "withheld": "USA 20 26 REVENUE FORECAST FOR THE NEXT FIVE YEARS"},
   {"name": "decimals before a number", "text": "المبلغ 1,500.00 12345678", "withheld": "المبلغ 1,500.00 12345678"},
@@ -69,7 +69,8 @@
   {"name": "mobile before a date", "text": "050 123 4567 on 15/10/2023", "withheld": "[phone withheld] on 15/10/2023"},
   {"name": "an identity number with a spaced tail after a date-like head", "text": "15-10-2019 30", "withheld": "[national_id withheld]"},
   {"name": "a mobile with a spaced tail after a date-like head", "text": "05-12-2019 34", "withheld": "[phone withheld]"},
-  {"name": "a date range with a space", "text": "15-10-2019 30-10-2019", "withheld": "15-10-2019 30-10-2019"},
+  {"name": "an identity number whose tail reads as an hour", "text": "2019-10-15 14", "withheld": "[national_id withheld]"},
+  {"name": "known false positive: a date range with a space", "text": "15-10-2019 30-10-2019", "withheld": "[national_id withheld]-10-2019"},
   {"name": "a date before a long number", "text": "2023-10-15 1012345678", "withheld": "2023-10-15 1012345678"},
   {"name": "Saudi IBAN with letters at the end", "text": "SA03 8000 0000 6080 1016 75AB", "withheld": "[iban withheld]"}
 ]

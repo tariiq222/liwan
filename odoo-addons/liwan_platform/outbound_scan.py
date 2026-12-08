@@ -117,7 +117,7 @@ def _saudi_id_length(written):
 
 # Order matters: an IBAN contains digit runs and an email may contain one, so the longer shapes are withheld first. A
 # pattern with a capture is a lookahead, tried at every start, so a candidate that fails its check hides no value inside it.
-# A kind of None is set aside, not withheld. The third item answers how much of a candidate is a value.
+# The third item answers how much of a candidate is a value.
 _PATTERNS = (
     # Every part is bounded (RFC 5321 sizes), so a long run without a match costs linear time, not quadratic.
     ('email', re.compile(
@@ -136,14 +136,6 @@ _PATTERNS = (
     ('iban', re.compile(
         rf'(?<![0-9A-Za-z])(?=([A-Z]{{2}}{_DIGIT}{{2}}(?:{_BREAK}?[0-9A-Z]){{11,30}}(?![0-9A-Za-z])))',
     ), _unlisted_iban_length),
-    # Dates and times are set aside: their digits would otherwise read as an identity or a phone number. A date that goes on
-    # into more digits, or after a space into two that are no hour, is the head of a longer number, not a date.
-    (None, re.compile(
-        r'(?<![0-9])(?:(?:19|20)[0-9]{2}[\-/.](?:0[1-9]|1[0-2])[\-/.](?:0[1-9]|[12][0-9]|3[01])'
-        r'|(?:0[1-9]|[12][0-9]|3[01])[\-/.](?:0[1-9]|1[0-2])[\-/.](?:19|20)[0-9]{2})(?![\-/.]?[0-9])'
-        rf'(?![{_SPACE}](?!(?:[01][0-9]|2[0-3])(?![0-9]))[0-9]{_SEP}[0-9](?![\-/.]?[0-9]))'
-        r'|(?<![0-9])(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?(?![0-9])',
-    ), None),
     # A card in groups of four digits or more (the last may be shorter), or without breaks. After a plus, only a number too
     # long to be a phone.
     ('card', re.compile(
@@ -203,6 +195,5 @@ def withhold_text(text):
             continue
         # A taken span is masked by a filler of its length, so indices stay aligned and no later pattern matches inside it.
         scanned = _replace_spans(scanned, [(start, end, '\0' * (end - start)) for start, end in spans])
-        if kind:
-            withheld += [(start, end, MARKERS[kind]) for start, end in spans]
+        withheld += [(start, end, MARKERS[kind]) for start, end in spans]
     return _replace_spans(text, sorted(withheld))
