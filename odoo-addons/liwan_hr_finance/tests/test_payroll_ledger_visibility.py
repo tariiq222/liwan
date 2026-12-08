@@ -11,9 +11,12 @@ from odoo.addons.liwan_finance.tests.write_common import PASSWORD
 
 MONTH = '2026-11'
 PERIOD = '?date_from=2026-11-01&date_to=2026-11-30'
+# The aged payable balance at the payroll entry's date, when the net pay of the run is still owed.
+AGED_QUERY = '?date_to=2026-11-30&kind=payable'
 ENTRIES = '/api/v1/finance/entries'
 LEDGER = '/api/v1/finance/reports/general-ledger'
 ANALYTIC_LINES = '/api/v1/finance/reports/analytic/lines'
+AGED = '/api/v1/finance/reports/aged-partner-balance'
 BANK_LINES = '/api/v1/finance/bank-statement-lines'
 PAYMENT_DAY = date(2026, 12, 5)
 # What a payroll entry names besides the run: the employee label of every line and their work contact.
@@ -24,9 +27,9 @@ EMPLOYEE_NAMES = ('Visibility Employee One', 'Visibility Employee Two')
 class TestPayrollLedgerVisibility(PayrollFinanceCase):
     """A payroll entry reads to a caller without ``hr.payroll.read`` as the run and the account role.
 
-    The four surfaces that emit its journal items (the entry detail, the general ledger, the analytic lines and
-    the bank reconcile proposals) name no employee and no work contact, and the totals they report stay those of
-    the books. A caller holding ``hr.payroll.read`` reads exactly what they read before.
+    The surfaces that emit its journal items (the entry detail, the general ledger, the analytic lines, the aged
+    payable balance and the bank reconcile proposals) name no employee and no work contact, and the totals they
+    report stay those of the books. A caller holding ``hr.payroll.read`` reads exactly what they read before.
     """
 
     @classmethod
@@ -90,6 +93,14 @@ class TestPayrollLedgerVisibility(PayrollFinanceCase):
     def _account_lines(self, account_id, login, password):
         report = self._get(f'{LEDGER}{PERIOD}&account_id={account_id}&limit=100', login, password)
         return next(row for row in report['accounts'] if row['account']['id'] == account_id)
+
+    def _aged(self, login, password):
+        return self._get(f'{AGED}{AGED_QUERY}', login, password)
+
+    def _payable_ages(self, report):
+        """The aged payable row of the salaries payable account, which holds the run's net pay."""
+        payable = self.accounts['salaries_payable'].id
+        return next(row for row in report['accounts'] if row['account']['id'] == payable)
 
     def _employees_named(self, payload):
         return [name for name in EMPLOYEE_NAMES if name in json.dumps(payload)]
@@ -174,6 +185,38 @@ class TestPayrollLedgerVisibility(PayrollFinanceCase):
         self.assertAlmostEqual(
             sum(item['amount'] for item in hidden['items']), sum(item['amount'] for item in intact['items']),
         )
+
+    # --- the aged payable balance ----------------------------------------------------------------------
+
+    def test_the_aged_payable_balance_names_no_employee_and_keeps_the_balance(self):
+        self._posted_run()
+        hidden = self._aged(MANAGER_LOGIN, MANAGER_PASSWORD)
+        intact = self._aged(self.reader.login, PASSWORD)
+        # the books owe the same at the report's date whatever the caller may read
+        for key, value in intact['totals'].items():
+            self.assertAlmostEqual(hidden['totals'][key], value, places=2, msg=key)
+        hidden_account, intact_account = self._payable_ages(hidden), self._payable_ages(intact)
+        for key, value in intact_account.items():
+            if key != 'partners':
+                self.assertAlmostEqual(hidden_account[key], value, places=2, msg=key)
+        # the split by employee is one row of the account without a partner, and no name reaches the payload
+        self.assertEqual([row['partner'] for row in hidden_account['partners']], [None])
+        self.assertEqual(self._employees_named(hidden), [])
+        self.assertTrue(self._employees_named(intact))
+
+    def test_a_payroll_reader_sees_the_aged_payable_split(self):
+        self._posted_run()
+        account = self._payable_ages(self._aged(self.reader.login, PASSWORD))
+        owed = self.env['account.move'].browse(self._entry_id).line_ids.filtered(
+            lambda line: line.account_id == self.accounts['salaries_payable'],
+        )
+        expected = {}
+        for line in owed:
+            expected[line.partner_id.id] = expected.get(line.partner_id.id, 0.0) + line.amount_residual
+        found = {row['partner']['id']: row['total'] for row in account['partners'] if row['partner']}
+        self.assertEqual(set(found), {self.e1.work_contact_id.id, self.e2.work_contact_id.id})
+        for partner_id, total in expected.items():
+            self.assertAlmostEqual(found[partner_id], total, places=2)
 
     # --- the bank reconcile proposals ------------------------------------------------------------------
 
