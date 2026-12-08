@@ -6,6 +6,7 @@ import { CommercialHttpError } from '../commercial/lifecycle.js'
 import { onRenewalPaid } from '../commercial/renewals.js'
 import { resumeSubscription, suspendSubscription, syncTenantStatus } from '../commercial/suspension.js'
 import { attention } from '../commercial/attention.js'
+import { sharedRuntimeBusy } from '../commercial/scheduler.js'
 import { setup, url } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
@@ -290,6 +291,55 @@ suite('subscription suspension reaches the tenant', () => {
       expect(await syncTenantStatus(pool, { runner, busy: async () => true })).toEqual({ pushed: [], failed: [] })
       expect(await syncTenantStatus(pool, { runner, budgetMs: 0 })).toEqual({ pushed: [], failed: [] })
       expect(runner).not.toHaveBeenCalled()
+    })
+    it('pushes a vendor suspension before the other pending pushes', async () => {
+      await subscription('suspended'); await subscription('suspended'); await subscription('suspended')
+      const urgent = await subscription('active')
+      await suspendSubscription(pool, { subscription_id: urgent.id, reason, actor: '7' })
+      // Never attempted rows sort first by default: the vendor suspension still wins while its own retry is due.
+      await pool.query("UPDATE subscriptions SET tenant_status_next_at=now()-interval '1 second' WHERE id=$1", [urgent.id])
+      expect(await syncTenantStatus(pool, { runner: async () => ({}), limit: 1 })).toEqual({ pushed: [urgent.id], failed: [] })
+    })
+    describe('beside shared jobs', () => {
+      beforeEach(async () => { await pool.query('TRUNCATE shared_jobs CASCADE') })
+      afterAll(async () => { await pool.query('TRUNCATE shared_jobs CASCADE') })
+      const running = async (tenantId: string, operation: string) => {
+        const job = randomUUID()
+        await pool.query(`INSERT INTO shared_jobs(id,control_tenant_id,business_key,payload,payload_digest,issuer,actor_uid,reason)
+          VALUES($1::uuid,$2,$1::text,$3,$4,'suspension-test',7,'fixture')`, [job, tenantId, { operation }, 'a'.repeat(64)])
+        await pool.query("UPDATE shared_jobs SET state='running',attempt_id=gen_random_uuid(),lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1", [job])
+        return job
+      }
+      const suspended = async () => {
+        const s = await subscription('active')
+        await suspendSubscription(pool, { subscription_id: s.id, reason, actor: '7' })
+        return s
+      }
+      const sync = (runner: () => Promise<unknown>) => syncTenantStatus(pool, { runner, busy: sharedRuntimeBusy(pool, {} as never) })
+
+      it('pushes a vendor suspension while another tenant is being reconfigured, and retries a failed push', async () => {
+        const target = await suspended(), other = await subscription('active')
+        await pool.query("UPDATE subscriptions SET tenant_status_pushed='active' WHERE id=$1", [other.id])
+        await running(other.tenantId, 'reconfigure')
+        expect(await sync(async () => { throw Error('script_failed') })).toEqual({ pushed: [], failed: [target.id] })
+        await pool.query('UPDATE subscriptions SET tenant_status_next_at=NULL WHERE id=$1', [target.id])
+        expect(await sync(async () => ({}))).toEqual({ pushed: [target.id], failed: [] })
+      })
+      it('holds back only the tenant being reconfigured', async () => {
+        const reconfiguring = await suspended(), free = await suspended()
+        await running(reconfiguring.tenantId, 'reconfigure')
+        expect(await sync(async () => ({}))).toEqual({ pushed: [free.id], failed: [] })
+      })
+      it.each(['provision', 'backup', 'restore'])('waits for a running %s of any tenant, then pushes', async operation => {
+        const target = await suspended(), other = await subscription('active')
+        await pool.query("UPDATE subscriptions SET tenant_status_pushed='active' WHERE id=$1", [other.id])
+        const job = await running(other.tenantId, operation)
+        const runner = vi.fn(async () => ({}))
+        expect(await sync(runner)).toEqual({ pushed: [], failed: [] })
+        expect(runner).not.toHaveBeenCalled()
+        await pool.query("UPDATE shared_jobs SET state='verified' WHERE id=$1", [job])
+        expect(await sync(runner)).toEqual({ pushed: [target.id], failed: [] })
+      })
     })
     it('never runs the effect for one tenant in two workers at once: the second skips, and the final state is consistent', async () => {
       const s = await subscription('suspended')
