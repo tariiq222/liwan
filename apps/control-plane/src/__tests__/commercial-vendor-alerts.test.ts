@@ -7,7 +7,7 @@ import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { allAttentionItems } from '../commercial/attention.js'
 import { beat, recordAvailability } from '../service-health.js'
 import { backdateBeat } from './service-health-helpers.js'
-import { ALERT_BURST_LIMIT, sendVendorAlerts, VENDOR_ALERT_KIND } from '../commercial/vendor-alerts.js'
+import { ALERT_BURST_LIMIT, ALERT_MAX_ATTEMPTS, ALERT_REOPEN_HOURS, sendVendorAlerts, VENDOR_ALERT_KIND } from '../commercial/vendor-alerts.js'
 
 const suite = url ? describe : describe.skip
 suite('live PostgreSQL owner alerts', () => {
@@ -196,6 +196,50 @@ suite('live PostgreSQL owner alerts', () => {
     const u = await lite('Switch Two'); await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [u.customer, 'u@example.test', '+966500000779'])
     await run(ch, { env: { ...env, LIWAN_VENDOR_ALERT_EMAIL: 'off' } })
     expect(ch.texts.filter(x => x.includes('Switch Two'))).toHaveLength(1); expect(sentOf(ch, 'Switch Two')).toHaveLength(0)
+  })
+
+  it('reopens an alert that gave up once the reopen interval has passed, and sends only what was never delivered', async () => {
+    const s = await lite('Given up Co'); await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [s.customer, 'g@example.test', '+966500000666'])
+    // The mail channel is down and telegram is not: the row spends its budget, then gives up.
+    const down = channels({ mailFails: true }); await run(down)
+    const row = (await alerts('signup'))[0]
+    expect(row.status).toBe('pending'); expect(row.payload.sent_telegram).toBe(true); expect(row.attempts).toBe(1)
+    await pool.query('UPDATE commercial_outbox SET attempts=$2,next_attempt_at=now() WHERE id=$1', [row.id, ALERT_MAX_ATTEMPTS - 1])
+    await run(down)
+    const givenUp = (await alerts('signup'))[0]
+    expect(givenUp.status).toBe('failed'); expect(givenUp.payload.error).toContain('smtp down')
+    expect(down.texts.filter(t => t.includes('Given up Co'))).toHaveLength(1)
+    // Before the interval nothing is retried: the row stays failed.
+    const up = channels(); await run(up)
+    expect(sentOf(up, 'Given up Co')).toHaveLength(0); expect((await alerts('signup'))[0].status).toBe('failed')
+    // A day after the give-up the row reopens with a fresh budget and sends only the mail that never went out.
+    await pool.query('UPDATE commercial_outbox SET processed_at=now()-make_interval(hours=>$2) WHERE id=$1', [row.id, ALERT_REOPEN_HOURS])
+    await run(up)
+    expect(sentOf(up, 'Given up Co')).toHaveLength(1)
+    expect(up.texts.filter(t => t.includes('Given up Co'))).toHaveLength(0)
+    const done = (await alerts('signup'))[0]
+    expect(done.status).toBe('done'); expect(done.attempts).toBe(0); expect(done.payload.error).toBeUndefined(); expect(done.payload.sent_telegram).toBe(true)
+    await run(up); await run(up)
+    expect(sentOf(up, 'Given up Co')).toHaveLength(1)
+  })
+
+  it('lists a given-up alert in the attention list with its kind and stored error, and never alerts about it', async () => {
+    const s = await lite('Feed Co'); await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [s.customer, 'f@example.test', '+966500000667'])
+    const down = channels({ mailFails: true, telegramFails: true }); await run(down)
+    const row = (await alerts('signup'))[0]
+    await pool.query('UPDATE commercial_outbox SET attempts=$2,next_attempt_at=now() WHERE id=$1', [row.id, ALERT_MAX_ATTEMPTS - 1])
+    await run(down)
+    expect((await alerts('signup'))[0].status).toBe('failed')
+    const items = (await allAttentionItems(pool)).filter(i => i.kind === 'alert_failed' && i.name === 'Feed Co')
+    expect(items).toHaveLength(1)
+    expect(items[0].customer_id).toBe(s.customer); expect(items[0].detail).toContain('signup'); expect(items[0].detail).toContain('telegram')
+    // The alert job never announces its own failure, or a channel that is down would grow a new failed row every run. Other suites leave
+    // attention items in the shared database, so only alerts about this fact are judged.
+    const ch = channels(); await run(ch)
+    const aboutGave = (await alerts()).filter(r => r.payload.event === 'attention' && `${r.dedupe_key} ${JSON.stringify(r.payload)}`.includes('Feed Co'))
+    expect(aboutGave).toEqual([])
+    expect(await alerts('signup')).toHaveLength(1)
+    expect(sentOf(ch, 'Feed Co')).toHaveLength(0)
   })
 
   it('leaves out the link when the vendor console origin is unknown and ignores facts older than the lookback', async () => {

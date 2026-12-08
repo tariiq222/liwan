@@ -6,4 +6,8 @@
 ps_endpoints => pgsql,telephony_pbx,ps_endpoints
 ps_auths => pgsql,telephony_pbx,ps_auths
 ps_aors => pgsql,telephony_pbx,ps_aors
+ps_endpoint_id_ips => pgsql,telephony_pbx,ps_endpoint_id_ips
+ps_registrations => pgsql,telephony_pbx,ps_registrations
 liwan_recording_config => pgsql,telephony_pbx,liwan_recording_config
+liwan_inbound_routes => pgsql,telephony_pbx,liwan_inbound_routes
+liwan_outbound_config => pgsql,telephony_pbx,liwan_outbound_config

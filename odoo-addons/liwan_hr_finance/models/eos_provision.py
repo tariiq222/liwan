@@ -2,16 +2,14 @@
 from collections import defaultdict
 from decimal import Decimal
 
-from odoo import Command, api, fields, models
+from odoo import api, fields, models
 
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_finance.controllers.write_support import (
-    attempt,
     is_period_locked,
     period_locked,
     require_balanced,
 )
-from odoo.addons.liwan_hr.models.payroll_math import money
 
 
 class LiwanHrPayrollEosProvision(models.Model):
@@ -50,13 +48,7 @@ class LiwanHrPayrollEosProvision(models.Model):
             booked = employee if per_employee else self.env['hr.employee']
             balances['eos_expense', analytic.id, booked] += delta
             balances['eos_provision', False, booked] -= delta
-        missing = sorted({role for role, _analytic, _employee in balances if not settings[f'{role}_account_id']})
-        if missing:
-            raise ApiError(
-                422, 'settings_incomplete', 'the payroll accounts are not all set', field='accounts',
-                details={'accounts': missing},
-            )
-        return [posting._liwan_line(run, settings, key, balance) for key, balance in balances.items() if money(balance)]
+        return posting._liwan_lines(run, settings, balances)
 
     @api.model
     def _liwan_last_slips(self, run, employees):
@@ -79,21 +71,14 @@ class LiwanHrPayrollEosProvision(models.Model):
     def _liwan_post_provision(self, company, month_start):
         """Book the end-of-service provision of ``month_start`` and return its posted entry."""
         run = self.env['hr.payslip.run'].search([
-            ('company_id', '=', company.id), ('date_start', '=', month_start),
-            ('liwan_state', 'in', ('posted', 'paid')),
+            ('company_id', '=', company.id), ('date_start', '=', month_start), ('liwan_state', 'in', ('posted', 'paid')),
         ], limit=1)
         if not run:
             raise ApiError(403, 'transition_forbidden', 'the payroll run of the month must be posted first', field='month')
         if self.search_count([('company_id', '=', company.id), ('month', '>=', month_start)]):
             raise ApiError(422, 'duplicate', 'the provision of this month or a later one is already posted', field='month')
-        unposted = self.env['hr.payslip.run'].search_count([
-            ('company_id', '=', company.id), ('date_start', '<', month_start),
-            ('liwan_state', 'in', ('draft', 'computed', 'approved')),
-        ])
-        if unposted:
-            raise ApiError(
-                422, 'earlier_run_unposted', 'post every earlier payroll run before this provision', field='month',
-            )
+        if self.env['hr.payslip.run'].search_count([('company_id', '=', company.id), ('date_start', '<', month_start), ('liwan_state', 'in', ('draft', 'computed', 'approved'))]):
+            raise ApiError(422, 'earlier_run_unposted', 'post every earlier payroll run before this provision', field='month')
         settings = self.env['liwan.hr.payroll.finance.settings']._liwan_for_company(company)
         journal = self.env['liwan.hr.payroll.posting']._liwan_journal(settings)
         if is_period_locked(run.date_end, journal, company=company):  # the provision's company owns the lock
@@ -103,16 +88,8 @@ class LiwanHrPayrollEosProvision(models.Model):
         if not lines:
             raise ApiError(422, 'invalid', 'there is no end-of-service provision to post for this month', field='month')
         require_balanced(lines, company=company)
-        move = self.env['account.move'].create({
-            'move_type': 'entry',
-            'date': run.date_end,
-            'journal_id': journal.id,
-            'ref': f'{run.name} EOS',
-            'liwan_payroll_origin': 'eos_provision',
-            'line_ids': [
-                Command.create({key: value for key, value in line.items() if key != 'employee_id'}) for line in lines
-            ],
-        })
-        attempt(move.action_post, day=run.date_end, journal=journal, company=company)
+        move = self.env['liwan.hr.payroll.posting']._liwan_create_entry(
+            run, journal, f'{run.name} EOS', 'eos_provision', lines,
+        )
         self.env['liwan.hr.payroll.eos.accrual']._liwan_remember(rows, month_start)
         return self.create({'company_id': company.id, 'month': month_start, 'move_id': move.id})

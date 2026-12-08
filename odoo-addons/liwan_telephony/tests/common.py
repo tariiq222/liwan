@@ -28,9 +28,11 @@ CALL_SHAPE = frozenset({
     'answeredAt', 'endedAt', 'durationSeconds', 'recordingState', 'companyId',
 })
 LINE_SHAPE = frozenset({
-    'id', 'name', 'kind', 'mode', 'authMethod', 'providerHost', 'providerPort', 'numbers', 'outboundFormat',
-    'callerId', 'maxConcurrent',
+    'id', 'name', 'kind', 'mode', 'authMethod', 'providerHost', 'providerPort',
+    'authUsername', 'numbers', 'outboundFormat', 'callerId', 'maxConcurrent',
+    'state', 'stateDetail', 'lastTestedAt', 'isDefaultOutbound',
 })
+LINE_WRITE_SHAPE = LINE_SHAPE | frozenset({'provisioning'})
 
 
 def set_feature(case, key, enabled=True):
@@ -113,17 +115,20 @@ class LiwanTelephonyCase(LiwanApiCase):
         cls.partner = cls.env['res.partner'].create({
             'name': 'Alia Customer', 'is_company': True, 'phone': PARTNER_NUMBER,
         })
+        cls.extension = cls.env['liwan.telephony.extension'].create({
+            'number': '1001', 'user_id': cls.manager.id,
+        })
+        cls.spare_extension = cls.env['liwan.telephony.extension'].create({'number': '1002'})
         cls.line = cls.env['liwan.telephony.line'].create({
             'name': 'Main trunk',
             'kind': 'sip_trunk',
             'auth_method': 'credentials',
             'provider_host': 'sip.provider.test',
-            'number_ids': [(0, 0, {'number': number}) for number in LINE_NUMBERS],
+            'number_ids': [
+                (0, 0, {'number': LINE_NUMBERS[0], 'extension_id': cls.extension.id}),
+                (0, 0, {'number': LINE_NUMBERS[1]}),
+            ],
         })
-        cls.extension = cls.env['liwan.telephony.extension'].create({
-            'number': '1001', 'user_id': cls.manager.id,
-        })
-        cls.spare_extension = cls.env['liwan.telephony.extension'].create({'number': '1002'})
         cls.call = cls.env['liwan.telephony.call'].create({
             'linkedid': '1764049999.1',
             'direction': 'in',

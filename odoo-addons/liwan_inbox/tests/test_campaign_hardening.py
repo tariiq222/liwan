@@ -119,22 +119,162 @@ class TestCampaignCompanies(CampaignCase):
             'permission_ids': [Command.set(cls.env['liwan.access.permission'].search([('key', '=', 'inbox.campaigns.manage')]).ids)],
         })
         cls.env['liwan.access.service']._liwan_replace_assignments(cls.branch_user, [{'role_id': role.id, 'company_id': cls.env.company.id}])
+        cls.branch_session = new_test_user(
+            cls.env, login='inbox_branch_session', password=PASSWORD, name='branch session', groups='liwan_core.group_employee',
+            company_id=cls.branch.id, company_ids=[Command.set((cls.env.company | cls.branch).ids)],
+        )
 
-    def grant_campaigns_in_tenant_and_branch(self):
-        """`inbox.campaigns.manage` for `branch_user` in the tenant and in the branch, so a branch campaign is reachable
-        from a session working in the parent company (the routes' capability gate answers in the session company)."""
+    def grant_campaigns(self, user, *companies):
+        """`inbox.campaigns.manage` for `user` in exactly `companies`, through one built-in role.
+
+        A built-in role belongs to no company, so it is assignable in the branch; the service replaces the home
+        company's assignments only, so another company's row is created directly. The route gate pins every company
+        holding the key, so a grant the session company lacks still admits the route.
+        """
         role = self.env['liwan.access.role'].create({
-            'key': 'inbox_tenant_and_branch_campaigns', 'name_ar': 'x', 'name_en': 'x', 'type': 'built_in',
+            'key': 'inbox_campaigns_' + '_'.join(str(company.id) for company in companies),
+            'name_ar': 'x', 'name_en': 'x', 'type': 'built_in',
             'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
                 ('key', '=', 'inbox.campaigns.manage'),
             ]).ids)],
         })
-        self.env['liwan.access.service']._liwan_replace_assignments(self.branch_user, [
-            {'role_id': role.id, 'company_id': self.env.company.id},
-        ])
-        self.env['liwan.access.assignment'].create({
-            'user_id': self.branch_user.id, 'role_id': role.id, 'company_id': self.branch.id,
+        home = user.company_id
+        self.env['liwan.access.service']._liwan_replace_assignments(
+            user, [{'role_id': role.id, 'company_id': home.id}] if home in companies else [],
+        )
+        for company in companies:
+            if company != home:
+                self.env['liwan.access.assignment'].create({
+                    'user_id': user.id, 'role_id': role.id, 'company_id': company.id,
+                })
+        return role
+
+    def test_a_campaign_grant_in_a_branch_never_acts_on_the_tenant_s_campaign(self):
+        """Every campaign action is decided in the campaign's own company, not the session's.
+
+        The session works in the tenant company and the caller holds `inbox.campaigns.manage` in the branch only, so
+        the route gate pins the branch and admits the route. The action is decided in the campaign's own company, where
+        the caller holds nothing: 403 `forbidden` on read, patch, launch, cancel, retry, the recipients list and
+        delete, and the campaign is untouched. The record rule already answers 403 for the tenant campaign here,
+        because the ACL projection carries the pinned scope; the route's own check states the same refusal before any
+        record rule is reached.
+        """
+        self.grant_campaigns(self.branch_user, self.branch)
+        campaign = self.make_campaign()
+        path = f'{BASE}/campaigns/{campaign.id}'
+        self.authenticate(self.branch_user.login, PASSWORD)
+        for method, target, body in (
+            ('GET', path, None),
+            ('PATCH', path, {'name': 'Renamed'}),
+            ('POST', f'{path}/launch', {}),
+            ('POST', f'{path}/cancel', {}),
+            ('POST', f'{path}/retry', {}),
+            ('GET', f'{path}/recipients', None),
+        ):
+            with self.subTest(request=f'{method} {target}'):
+                self.assertError(self.api(method, target, body), 403, 'forbidden')
+        self.assertError(self.api('DELETE', path), 403, 'forbidden')
+        self.assertTrue(campaign.exists())
+        self.assertEqual((self.reload(campaign).state, campaign.name), ('draft', 'Spring offer'))
+
+    def test_a_branch_campaign_is_acted_on_in_its_own_company_from_a_tenant_session(self):
+        """The same caller, working in the tenant, acts on a branch campaign they manage there.
+
+        The campaign, its channel and its audience are the branch's and the session works in the tenant company.
+        Before the fix the patch still resolved its channel and audience in the session company, so it answered 422
+        `invalid` for records the caller may use; resolving in the campaign's own company answers 200.
+        """
+        self.grant_campaigns(self.branch_user, self.branch)
+        branch_channel = self.make_channel(phone_id='100000000095', owner_company_id=self.branch.id)
+        campaign = self.make_campaign(
+            audience=self.env['liwan.inbox.audience'].create({'name': 'Branch', 'company_id': self.branch.id}),
+            template=self.make_template(channel=branch_channel, category='marketing', body='Hi {{1}}', company_id=self.branch.id),
+            channel=branch_channel, company_id=self.branch.id,
+        )
+        audience = self.env['liwan.inbox.audience'].create({'name': 'Branch VIP', 'company_id': self.branch.id})
+        self.authenticate(self.branch_user.login, PASSWORD)
+        path = f'{BASE}/campaigns/{campaign.id}'
+        response = self.api('PATCH', path, {'channel_id': branch_channel.id, 'audience_id': audience.id})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['audience']['id'], audience.id)
+        self.assertEqual(self.get(f'{path}/recipients').status_code, 200)
+
+    def test_a_tenant_campaign_grant_never_acts_on_a_branch_campaign(self):
+        """The mirror: a grant in the tenant company only, with the session working in the branch.
+
+        The branch is the session company, so the branch campaign is reachable and the route gate admits it; the
+        caller holds `inbox.campaigns.manage` in the tenant company only. The action is decided in the campaign's own
+        company, where the caller holds nothing: 403 `forbidden`, and the caller granted in the campaign's company
+        reads it (200).
+        """
+        self.grant_campaigns(self.branch_session, self.env.company)
+        branch_channel = self.make_channel(phone_id='100000000094', owner_company_id=self.branch.id)
+        campaign = self.make_campaign(
+            audience=self.env['liwan.inbox.audience'].create({'name': 'Branch', 'company_id': self.branch.id}),
+            template=self.make_template(channel=branch_channel, category='marketing', body='Hi {{1}}', company_id=self.branch.id),
+            channel=branch_channel, company_id=self.branch.id,
+        )
+        self.authenticate(self.branch_session.login, PASSWORD)
+        path = f'{BASE}/campaigns/{campaign.id}'
+        self.assertError(self.get(path), 403, 'forbidden')
+        self.assertError(self.api('PATCH', path, {'name': 'Renamed'}), 403, 'forbidden')
+        self.assertError(self.api('POST', f'{path}/launch', {}), 403, 'forbidden')
+        self.assertEqual(self.reload(campaign).name, 'Spring offer')
+        self.grant_campaigns(self.branch_session, self.branch, self.env.company)
+        self.assertEqual(self.get(path).status_code, 200)
+
+    def test_create_and_preview_are_judged_in_the_working_company(self):
+        """A campaign is created in the working company, so that is where the capability is decided.
+
+        The caller holds `inbox.campaigns.manage` in the branch only while the session works in the tenant company, so
+        the gate admits the route and a create would make a tenant campaign the caller does not manage. Before the fix
+        the create answered 422 `invalid` on the tenant channel, a payload refusal for a route that was never authorized
+        there. Both routes answer 403 `forbidden` now, and the caller who holds the capability in the working company
+        still creates (201) and previews (200).
+        """
+        self.grant_campaigns(self.branch_user, self.branch)
+        self.authenticate(self.branch_user.login, PASSWORD)
+        body = {
+            'name': 'Spring offer', 'channel_id': self.channel.id, 'template_id': self.template.id,
+            'audience_id': self.audience.id, 'params': [FIRST_NAME], 'header_attachment_id': None,
+            'scheduled_at': None, 'send_within_hours': False, 'daily_cap': 0,
+        }
+        preview = {'template_id': self.template.id, 'params': [FIRST_NAME]}
+        self.assertError(self.api('POST', f'{BASE}/campaigns', body), 403, 'forbidden')
+        self.assertError(self.api('POST', f'{BASE}/campaigns/preview', preview), 403, 'forbidden')
+        self.assertFalse(self.env['liwan.inbox.campaign'].search([('company_id', '=', self.env.company.id)]))
+        self.grant_campaigns(self.branch_user, self.env.company, self.branch)
+        self.assertEqual(self.api('POST', f'{BASE}/campaigns', body).status_code, 201)
+        self.assertEqual(self.api('POST', f'{BASE}/campaigns/preview', preview).status_code, 200)
+
+    def test_the_import_is_judged_in_the_importing_company(self):
+        """The import creates and tags contacts of the importing company, where the capability is decided.
+
+        The caller holds `inbox.campaigns.manage` in the branch only while the session works in the tenant company, so
+        before the fix the gate admitted the route and the import ran in the tenant company, where it answered 422
+        `invalid` from the settings row it looked up through the pinned scope, instead of refusing a caller who manages
+        nothing there. It answers 403 `forbidden` now and changes nothing. The caller who holds the capability in both
+        imports into the tenant, and the branch contact holding the same number is left alone: the import resolves its
+        contacts in the importing company (created 1, updated 0).
+        """
+        number = '966501117777'
+        branch_contact = self.env['liwan.inbox.contact'].create({
+            'name': 'Branch Customer', 'phone': f'+{number}', 'company_id': self.branch.id,
         })
+        self.env['liwan.inbox.contact.identity'].create({
+            'contact_id': branch_contact.id, 'company_id': self.branch.id, 'channel_kind': 'whatsapp', 'address': number,
+        })
+        body = {'name': 'a.csv', 'data': base64.b64encode(f'phone\n+{number}\n'.encode()).decode(), 'tag_ids': [], 'consent': 'unknown'}
+        self.grant_campaigns(self.branch_user, self.branch)
+        self.authenticate(self.branch_user.login, PASSWORD)
+        self.assertError(self.api('POST', f'{BASE}/contacts/import', body), 403, 'forbidden')
+        self.assertFalse(self.env['liwan.inbox.contact.identity'].search([
+            ('company_id', '=', self.env.company.id), ('address', '=', number),
+        ]))
+        self.grant_campaigns(self.branch_user, self.env.company, self.branch)
+        result = self.api('POST', f'{BASE}/contacts/import', body).json()
+        self.assertEqual((result['created'], result['updated']), (1, 0))
+        self.assertFalse(self.reload(branch_contact).tag_ids)
 
     def test_the_models_refuse_records_of_another_company(self):
         branch_channel = self.make_channel(phone_id='100000000099', owner_company_id=self.branch.id)
@@ -195,7 +335,7 @@ class TestCampaignCompanies(CampaignCase):
         refusal is the existing 422 `invalid` shape, and it leaves the contact, its identities and the branch queue
         untouched.
         """
-        self.grant_campaigns_in_tenant_and_branch()
+        self.grant_campaigns(self.branch_user, self.env.company, self.branch)
         branch_channel = self.make_channel(phone_id='100000000098', owner_company_id=self.branch.id)
         campaign = self.make_campaign(
             audience=self.env['liwan.inbox.audience'].create({'name': 'Branch', 'company_id': self.branch.id}),
@@ -224,7 +364,7 @@ class TestCampaignCompanies(CampaignCase):
         200, queues exactly one message in a branch conversation and leaves the tenant contact that holds the same
         number with its own consent and no branch identity or message.
         """
-        self.grant_campaigns_in_tenant_and_branch()
+        self.grant_campaigns(self.branch_user, self.env.company, self.branch)
         branch_channel = self.make_channel(phone_id='100000000097', owner_company_id=self.branch.id)
         campaign = self.make_campaign(
             audience=self.env['liwan.inbox.audience'].create({'name': 'Branch', 'company_id': self.branch.id}),

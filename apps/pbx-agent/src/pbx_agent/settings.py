@@ -68,6 +68,14 @@ class Settings:
     # lands in. They come from the package's own templates, so the route writes an endpoint that matches them.
     pjsip_transport: str
     pjsip_context: str
+    # SIP connection details returned by GET /lines/info and PUT /lines/{line_id} (mode-b gateways and IP auth).
+    sip_host: str = ""
+    sip_port: int = 5060
+    static_address: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.sip_host:
+            object.__setattr__(self, "sip_host", self.public_host)
 
     def __repr__(self) -> str:
         """Never show a password or a key, including from an unexpected traceback."""
@@ -130,6 +138,9 @@ class Settings:
 
         stun_url = _stun_url(environ, "PBX_STUN_URL")
         turn_url, turn_secret = _turn_config(environ)
+        sip_host = _optional_host(environ, "PBX_SIP_HOST") or public_host
+        sip_port = _integer(environ, "PBX_SIP_PORT", 5060, 1, 65535)
+        static_address = _optional_host(environ, "PBX_STATIC_ADDRESS")
 
         return cls(
             ari_url=ari_url,
@@ -158,7 +169,20 @@ class Settings:
             session_overlap_seconds=session_overlap_seconds,
             pjsip_transport=_pjsip_name(environ, "PBX_PJSIP_TRANSPORT", "transport-ws"),
             pjsip_context=_pjsip_name(environ, "PBX_PJSIP_CONTEXT", "from-extension"),
+            sip_host=sip_host,
+            sip_port=sip_port,
+            static_address=static_address,
         )
+
+
+def _optional_host(environ: Mapping[str, str], name: str) -> str | None:
+    value = environ.get(name, "").strip().lower()
+    if not value:
+        return None
+    if not PUBLIC_HOST.fullmatch(value):
+        msg = f"{name} must be a bare IPv4 address or hostname: no scheme, port or path"
+        raise SettingsError(name, msg)
+    return value
 
 
 def _stun_url(environ: Mapping[str, str], name: str) -> str | None:

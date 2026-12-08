@@ -10,7 +10,13 @@ reverse key before inspecting or validating any request payload:
 * ``DELETE /extensions/{extension}`` disables an extension and removes its PJSIP objects.
 * ``POST /recordings/link`` returns a short-lived signed recording URL with bounded clock tolerance.
 * ``PUT /recording/config`` writes the company's recording policy row the dialplan reads through Asterisk realtime.
+* ``POST /recordings/stop`` stops the recorder of every live channel of the tenant and removes what each live call
+  wrote, for a policy that is now off.
 * ``POST /recordings/delete`` deletes the recordings of the calls Odoo is retaining no longer, leaving a live call's file.
+* ``GET /lines/info`` returns the package's SIP host, SIP port and static address.
+* ``PUT /lines/{line_id}`` syncs a line's PJSIP realtime objects, inbound DID routes and default outbound config.
+* ``DELETE /lines/{line_id}`` removes a line's PJSIP realtime objects, inbound DID routes and outbound config.
+* ``POST /lines/{line_id}/test`` checks ARI reachability and the line endpoint's live registration state.
 """
 
 from __future__ import annotations
@@ -18,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import secrets
 import time
 from typing import TYPE_CHECKING, Literal, TypeVar
 
@@ -25,8 +32,9 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
 
+from pbx_agent.ari import AriError
 from pbx_agent.pbx_db import PbxStoreError
-from pbx_agent.recordings import delete_recording, recording_path
+from pbx_agent.recordings import delete_recording, recording_path, stop_recordings
 from pbx_agent.signing import (
     CALL_ID,
     DATABASE_HEADER,
@@ -40,6 +48,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
+    from pbx_agent.ari import AriClient
     from pbx_agent.pbx_db import PbxStore
     from pbx_agent.sessions import SessionManager
     from pbx_agent.settings import Settings
@@ -94,11 +103,50 @@ class RecordingConfigRequest(BaseModel):
     announce: StrictBool
 
 
+class RecordingStopRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    database: str = Field(min_length=1, max_length=64)
+
+
 class RecordingDeleteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     database: str = Field(min_length=1, max_length=64)
     linkedids: list[str] = Field(min_length=1, max_length=MAX_RECORDING_DELETIONS)
+
+
+class LineRouteItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    did: str = Field(pattern=r"^\+[1-9][0-9]{1,14}$")
+    extension: str = Field(pattern=r"^[0-9]{2,10}$")
+
+
+class LineSyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    database: str = Field(min_length=1, max_length=64)
+    kind: Literal["sip_trunk", "analog_gateway", "mobile_gateway"]
+    mode: Literal["a", "b"]
+    auth_method: Literal["ip", "credentials"]
+    provider_host: str | None = Field(default=None, max_length=255, pattern=r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$")
+    provider_port: StrictInt = Field(default=5060, ge=1, le=65535)
+    auth_username: str | None = Field(default=None, max_length=80, pattern=r"^[^\s;'\"@:/]+$")
+    auth_password: str | None = Field(default=None, max_length=128, pattern=r"^[^\r\n]+$")
+    outbound_format: str | None = Field(default=None, max_length=16, pattern=r"^[0-9+]*$")
+    caller_id: str | None = Field(default=None, max_length=32, pattern=r"^\+?[0-9]{1,31}$")
+    max_concurrent: StrictInt = Field(default=10, ge=1, le=1000)
+    active: StrictBool
+    is_default_outbound: StrictBool
+    generate_credentials: StrictBool = False
+    routes: list[LineRouteItem] = Field(default_factory=list, max_length=500)
+
+
+class LineTestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    database: str = Field(min_length=1, max_length=64)
 
 
 def _request_path(request: Request) -> str | None:
@@ -161,11 +209,32 @@ def _require_extension(extension: str) -> str:
     return extension
 
 
+def _require_line_id(raw: str) -> int:
+    if not raw.isascii() or not raw.isdigit():
+        raise HTTPException(status_code=422)
+    value = int(raw)
+    if value < 1:
+        raise HTTPException(status_code=422)
+    return value
+
+
 def _require_call_ids(linkedids: list[str]) -> list[str]:
     """The distinct call ids of a delete request, in request order; any name outside the call-id rule answers 422."""
     if any(CALL_ID.fullmatch(linkedid) is None for linkedid in linkedids):
         raise HTTPException(status_code=422)
     return list(dict.fromkeys(linkedids))
+
+
+def _stop_recordings(ari: AriClient, root: Path) -> list[str]:
+    """Stop every live call's recorder, remove what it wrote, and report the calls it stopped.
+
+    A failed ARI call raises, so the route answers 502: Odoo is never told the recordings stopped when they may still
+    run.
+    """
+    stopped = stop_recordings(ari, root)
+    for call_id in stopped:
+        log.info("recording stopped: call %s", call_id)
+    return stopped
 
 
 def _delete_recordings(root: Path, linkedids: Sequence[str], live_call: Callable[[str], bool]) -> tuple[list[str], list[str]]:
@@ -195,6 +264,7 @@ def register_odoo_routes(
     store: PbxStore,
     *,
     live_call: Callable[[str], bool],
+    ari: AriClient,
     clock: Callable[[], float] = time.time,
 ) -> None:
     """Mount all private Odoo -> pbx-agent routes on ``app``."""
@@ -292,6 +362,19 @@ def register_odoo_routes(
             raise HTTPException(status_code=502) from error
         return {"applied": True}
 
+    @app.post("/recordings/stop")
+    async def stop_calls(request: Request) -> dict:
+        now = clock()
+        raw_body, header_db = await _verify_reverse(request, settings, now=now)
+        _parse_body(raw_body, RecordingStopRequest, settings, header_db)
+        try:
+            stopped = await run_in_threadpool(_stop_recordings, ari, settings.recordings_dir)
+        except AriError as error:
+            # The channel list or a stop failed: Odoo is told the recordings may still be running instead of that
+            # they stopped.
+            raise HTTPException(status_code=502) from error
+        return {"stopped": stopped}
+
     @app.post("/recordings/delete")
     async def delete_recordings(request: Request) -> dict:
         now = clock()
@@ -300,3 +383,86 @@ def register_odoo_routes(
         linkedids = _require_call_ids(body.linkedids)
         deleted, missing = await run_in_threadpool(_delete_recordings, settings.recordings_dir, linkedids, live_call)
         return {"deleted": deleted, "missing": missing}
+
+    @app.get("/lines/info")
+    async def lines_info(request: Request) -> dict:
+        await _verify_reverse(request, settings, now=clock())
+        return {
+            "sip_host": settings.sip_host,
+            "sip_port": settings.sip_port,
+            "static_address": settings.static_address,
+        }
+
+    @app.put("/lines/{line_id}")
+    async def sync_line(line_id: str, request: Request) -> dict:
+        now = clock()
+        raw_body, header_db = await _verify_reverse(request, settings, now=now)
+        body = _parse_body(raw_body, LineSyncRequest, settings, header_db)
+        parsed_id = _require_line_id(line_id)
+        device_username: str | None = None
+        device_password: str | None = None
+        effective_username = body.auth_username
+        effective_password = body.auth_password
+        if body.mode == "b" and body.generate_credentials:
+            device_username = f"line_{parsed_id}"
+            device_password = secrets.token_urlsafe(24)
+            effective_username = device_username
+            effective_password = device_password
+        try:
+            await run_in_threadpool(
+                store.upsert_line,
+                line_id=parsed_id,
+                kind=body.kind,
+                mode=body.mode,
+                auth_method=body.auth_method,
+                provider_host=body.provider_host,
+                provider_port=body.provider_port,
+                auth_username=effective_username,
+                auth_password=effective_password,
+                outbound_format=body.outbound_format or None,
+                caller_id=body.caller_id,
+                max_concurrent=body.max_concurrent,
+                active=body.active,
+                is_default_outbound=body.is_default_outbound,
+                sip_host=settings.sip_host,
+                routes=[(item.did, item.extension) for item in body.routes],
+            )
+        except PbxStoreError as error:
+            raise HTTPException(status_code=502) from error
+        await run_in_threadpool(ari.reload_module, "res_pjsip_outbound_registration.so")
+        return {
+            "synced": True,
+            "endpoint": f"line_{parsed_id}",
+            "device_username": device_username,
+            "device_password": device_password,
+            "sip_host": settings.sip_host,
+            "sip_port": settings.sip_port,
+        }
+
+    @app.delete("/lines/{line_id}")
+    async def delete_line(line_id: str, request: Request) -> dict:
+        await _verify_reverse(request, settings, now=clock())
+        parsed_id = _require_line_id(line_id)
+        try:
+            await run_in_threadpool(store.delete_line, line_id=parsed_id)
+        except PbxStoreError as error:
+            raise HTTPException(status_code=502) from error
+        await run_in_threadpool(ari.reload_module, "res_pjsip_outbound_registration.so")
+        return {"deleted": True, "line_id": parsed_id}
+
+    @app.post("/lines/{line_id}/test")
+    async def test_line(line_id: str, request: Request) -> dict:
+        now = clock()
+        raw_body, header_db = await _verify_reverse(request, settings, now=now)
+        _parse_body(raw_body, LineTestRequest, settings, header_db)
+        parsed_id = _require_line_id(line_id)
+        if not await run_in_threadpool(ari.reachable):
+            return {"state": "failed", "detail": "Asterisk ARI is unreachable."}
+        state = await run_in_threadpool(ari.endpoint_state, f"line_{parsed_id}")
+        if state == "online":
+            return {"state": "connected", "detail": None}
+        if state == "offline":
+            return {"state": "unregistered", "detail": "Endpoint is offline or not registered yet."}
+        if state == "unknown":
+            return {"state": "unregistered", "detail": "Endpoint state is unknown."}
+        return {"state": "failed", "detail": "Line endpoint was not found on Asterisk."}

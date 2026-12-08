@@ -90,14 +90,19 @@ async function insertInvitation(c: PoolClient, i: InvitationRequest) {
     [id, i.customer_id, i.tenant_id, i.admin_login, token_hash, expires, delivery === 'handoff' ? 'handoff' : 'queued'])
   // An emailed invitation sends its token through the outbox; a handoff invitation never queues one and the caller
   // returns the raw token once. Only the hash is stored either way.
-  if (delivery === 'email') {
-    await enqueueOutbox(c, { kind: INVITATION_KIND, aggregate_id: id, dedupe_key: id, payload: { invitation_id: id, token } })
-  }
+  const queued = delivery === 'email'
+    ? await enqueueOutbox(c, { kind: INVITATION_KIND, aggregate_id: id, dedupe_key: id, payload: { invitation_id: id, token } })
+    : true
   if (i.audit) {
     await c.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
       [randomUUID(), i.audit.actor, 'invitation.reissued', id, i.audit.reason,
         JSON.stringify({ ...i.audit.metadata, tenant_id: i.tenant_id, customer_id: i.customer_id, expires_at: expires.toISOString() })])
   }
+  // Same transaction, so this is what the commit will leave: the row itself and, for an emailed invitation, the delivery
+  // it queued. A caller never answers for an invitation it cannot read back, whatever the write looked like.
+  const recorded = (await c.query(`SELECT EXISTS(SELECT 1 FROM admin_invitations WHERE id=$1::uuid) AS recorded,
+    EXISTS(SELECT 1 FROM commercial_outbox WHERE kind=$2 AND aggregate_id=$1::text) AS queued`, [id, INVITATION_KIND])).rows[0] as { recorded: boolean; queued: boolean }
+  if (!recorded.recorded || (delivery === 'email' && !(queued && recorded.queued))) throw new InvitationError('not_recorded')
   return { id, expires_at: expires, token: delivery === 'handoff' ? token : undefined }
 }
 
@@ -119,15 +124,21 @@ export async function issueHandoffInvitation(pool: Pool, customer_id: string): P
   })
 }
 
-/** Readiness rule: call only once the subscription's first fulfillment is applied. */
-export async function onSubscriptionActivated(pool: Pool, subscription_id: string, opts: { ttl_seconds?: number } = {}) {
+/** Readiness rule: call only once the subscription's first fulfillment is applied.
+ *  Answers with the id of the invitation row that is now in the database. A subscription that cannot yet name its
+ *  workspace, its applied revision or its manager refuses `not_ready`, so the caller reports it and retries instead of
+ *  closing the work as done with no invitation behind it; an invitation that is already there is answered as it is,
+ *  because a resend is the vendor's explicit action. Both answers are read under the tenant's issue lock. */
+export async function onSubscriptionActivated(pool: Pool, subscription_id: string, opts: { ttl_seconds?: number } = {}): Promise<string> {
   const r = await pool.query(
     `SELECT s.customer_id, s.tenant_id, s.applied_revision_id, c.admin_login FROM subscriptions s JOIN customers c ON c.id=s.customer_id WHERE s.id=$1`, [subscription_id])
   const s = r.rows[0]
-  if (!s || !s.tenant_id || !s.applied_revision_id || !s.admin_login) return null
-  const existing = await pool.query(`SELECT 1 FROM admin_invitations WHERE tenant_id=$1 AND admin_login=$2`, [s.tenant_id, s.admin_login])
-  if (existing.rowCount) return null // already invited; resend is an explicit vendor action
-  return issueInvitation(pool, { customer_id: s.customer_id, tenant_id: s.tenant_id, admin_login: s.admin_login, ttl_seconds: opts.ttl_seconds ?? DEFAULT_INVITATION_TTL_SECONDS })
+  if (!s || !s.tenant_id || !s.applied_revision_id || !s.admin_login) throw new InvitationError('not_ready')
+  return withTenantInvitationLock(pool, s.tenant_id, async c => {
+    const existing = await c.query(`SELECT id FROM admin_invitations WHERE tenant_id=$1 AND admin_login=$2 ORDER BY created_at DESC LIMIT 1`, [s.tenant_id, s.admin_login])
+    if (existing.rowCount) return existing.rows[0].id as string
+    return (await insertInvitation(c, { customer_id: s.customer_id, tenant_id: s.tenant_id, admin_login: s.admin_login, ttl_seconds: opts.ttl_seconds ?? DEFAULT_INVITATION_TTL_SECONDS })).id
+  })
 }
 
 /** `signal` is the worker shutdown: the message in flight finishes, every other claimed row gives its lease back untouched.

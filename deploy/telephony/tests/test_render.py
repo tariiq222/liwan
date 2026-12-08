@@ -79,6 +79,9 @@ SERVICE_ENVIRONMENT = (
     'PBX_SESSION_OVERLAP_SECONDS',
     'PBX_PJSIP_TRANSPORT',
     'PBX_PJSIP_CONTEXT',
+    'PBX_SIP_HOST',
+    'PBX_SIP_PORT',
+    'PBX_STATIC_ADDRESS',
 )
 SECRETS = (
     'ari-secret-value',
@@ -526,6 +529,9 @@ class ComposeShape(unittest.TestCase):
             service['depends_on'],
         )
         self.assertEqual('${LIWAN_TELEPHONY_HOST_NAME:?}', environment['PBX_PUBLIC_HOST'])
+        self.assertEqual('${LIWAN_TELEPHONY_SIP_DNS_NAME:?}', environment['PBX_SIP_HOST'])
+        self.assertEqual('${LIWAN_TELEPHONY_SIP_PORT:?}', environment['PBX_SIP_PORT'])
+        self.assertEqual('${LIWAN_TELEPHONY_STATIC_ADDRESS:?}', environment['PBX_STATIC_ADDRESS'])
         self.assertEqual('${LIWAN_TELEPHONY_DATABASE:?}', environment['PBX_DATABASE'])
         self.assertEqual('wss://${LIWAN_TELEPHONY_HOST_NAME:?}/ws', environment['PBX_PUBLIC_WS_URL'])
         self.assertEqual('${LIWAN_TELEPHONY_STUN_URL:-}', environment['PBX_STUN_URL'])
@@ -714,12 +720,49 @@ class AsteriskShape(unittest.TestCase):
             credentials = (self.rendered(directory, LIWAN_TELEPHONY_TRUNK_AUTH='credentials') / 'asterisk/pjsip.conf').read_text()
             self.assertIn('[trunk-registration]', credentials)
             self.assertIn('[trunk-auth]', credentials)
-            self.assertNotIn('[trunk-identify]', credentials)
         with tempfile.TemporaryDirectory() as directory:
             address = (self.rendered(directory, LIWAN_TELEPHONY_TRUNK_AUTH='ip') / 'asterisk/pjsip.conf').read_text()
-            self.assertIn('[trunk-identify]', address)
             self.assertNotIn('[trunk-registration]', address)
+            self.assertNotIn('[trunk-auth]', address)
             self.assertIn('external_signaling_address=192.0.2.10', address)
+
+    def test_the_trunk_is_identified_by_the_provider_address_and_never_by_the_from_user(self):
+        """The provider-only trunk of design D4/12.3: the only way into ``[trunk]`` is an identify section matching the
+        provider's address. Without an explicit ``identify_by`` PJSIP keeps its default ``username,ip``, so any host can
+        put the endpoint name ``trunk`` in the From user and be taken for the provider, and the address match the package
+        writes is never reached. Both authentication modes promise the same fence for the address, so both write it."""
+        for method in ('ip', 'credentials'):
+            with self.subTest(method=method), tempfile.TemporaryDirectory() as directory:
+                text = (self.rendered(directory, LIWAN_TELEPHONY_TRUNK_AUTH=method) / 'asterisk/pjsip.conf').read_text()
+                objects = pjsip_objects(text)
+                endpoint = objects['trunk'][0]
+                self.assertEqual('endpoint', endpoint['type'])
+                self.assertEqual('ip', endpoint['identify_by'])
+                identify = objects['trunk-identify'][0]
+                self.assertEqual('identify', identify['type'])
+                self.assertEqual('trunk', identify['endpoint'])
+                self.assertEqual('sip.provider.example', identify['match'])
+
+    def test_the_credentials_trunk_requires_the_provider_credential_on_an_inbound_call(self):
+        """The credentials mode names the provider by its username and password, not only by address: an inbound call
+        to the trunk is challenged with ``[trunk-auth]``. ``auth`` is the inbound object and ``outbound_auth`` the
+        registration's, so the same credential is required in both directions."""
+        with tempfile.TemporaryDirectory() as directory:
+            text = (self.rendered(directory, LIWAN_TELEPHONY_TRUNK_AUTH='credentials') / 'asterisk/pjsip.conf').read_text()
+        endpoint = pjsip_objects(text)['trunk'][0]
+        self.assertEqual('trunk-auth', endpoint['auth'])
+        self.assertEqual('trunk-auth', endpoint['outbound_auth'])
+        self.assertEqual('userpass', pjsip_objects(text)['trunk-auth'][0]['auth_type'])
+
+    def test_a_registered_device_keeps_an_open_inbound_leg_and_no_identify_section(self):
+        """The fence is the trunk's alone: a mode-b device registers from any address with its own password, so its
+        endpoint must stay usable by username and must never be pinned to the provider's address."""
+        with tempfile.TemporaryDirectory() as directory:
+            text = (self.rendered(directory, LIWAN_TELEPHONY_TRUNK_AUTH='credentials') / 'asterisk/pjsip.conf').read_text()
+        endpoint = pjsip_objects(text)['103'][0]
+        self.assertEqual('auth103', endpoint['auth'])
+        self.assertNotIn('identify_by', endpoint)
+        self.assertEqual([], [name for name in pjsip_objects(text) if name == '103-identify'])
 
     def test_the_dialplan_records_by_linkedid_under_the_company_policy_and_answers_a_moving_line(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -735,7 +778,7 @@ class AsteriskShape(unittest.TestCase):
             'GotoIf($["${DEVICE_STATE(PJSIP/${EXTEN})}"!="INVALID"]?internal,${EXTEN},1:outbound,${EXTEN},1)',
             extensions,
         )
-        self.assertIn('Dial(PJSIP/${DIAL_NUMBER}@trunk,60,${limit}${RECORDING_ANNOUNCE_OPTION})', extensions)
+        self.assertIn('Dial(PJSIP/${DIAL_NUMBER}@${ep},60,${limit}${RECORDING_ANNOUNCE_OPTION})', extensions)
 
     def test_the_recording_policy_is_one_row_read_and_the_announcement_reaches_the_party_that_answers(self):
         """The policy is the company's one row in pbx-db, read once per call. REALTIME_HASH() is one
@@ -815,11 +858,56 @@ class AsteriskShape(unittest.TestCase):
         dial_outbound = extensions.split('\n[dial-outbound]\n', 1)[1].split('\n[outbound-limits]\n', 1)[0]
         self.assertIn('Set(__TRANSFER_CONTEXT=from-extension)', dial_outbound)
         self.assertLess(dial_outbound.index('__TRANSFER_CONTEXT=from-extension'),
-                        dial_outbound.index('Dial(PJSIP/${DIAL_NUMBER}@trunk,60,${limit}${RECORDING_ANNOUNCE_OPTION})'))
+                        dial_outbound.index('Dial(PJSIP/${DIAL_NUMBER}@${ep},60,${limit}${RECORDING_ANNOUNCE_OPTION})'))
         inbound = extensions.split('\n[inbound-call]\n', 1)[1].split('\n[record-call]\n', 1)[0]
         self.assertIn('Set(__TRANSFER_CONTEXT=from-extension)', inbound)
         self.assertLess(inbound.index('__TRANSFER_CONTEXT=from-extension'),
-                        inbound.index('Dial(PJSIP/101,30,${RECORDING_ANNOUNCE_OPTION})'))
+                        inbound.index('Dial(PJSIP/${target},30,${RECORDING_ANNOUNCE_OPTION})'))
+
+    def test_inbound_routes_lookup_is_fail_closed_with_phase1_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            extensions = (self.rendered(directory) / 'asterisk/extensions.conf').read_text()
+        inbound = extensions.split('\n[inbound-call]\n', 1)[1].split('\n[record-call]\n', 1)[0]
+        # Raw ARG1 is sanitized before any $[...] expression quote or REALTIME_HASH lookup.
+        self.assertNotIn('"${ARG1}"', inbound)
+        self.assertNotIn('REALTIME_HASH(liwan_inbound_routes,did,${ARG1})', inbound)
+        self.assertNotIn('REALTIME_HASH(liwan_inbound_routes,did,+${ARG1})', inbound)
+        self.assertIn('Set(LOCAL(clean_did)=${FILTER(+0-9,${ARG1})})', inbound)
+        self.assertIn(
+            'GotoIf($[${LEN(${clean_did})}=${LEN(${ARG1})} & ${LEN(${clean_did})}>=1 & ${LEN(${clean_did})}<=16]?did_check:fallback)',
+            inbound,
+        )
+        self.assertIn('Set(LOCAL(did_digits)=${IF($["${clean_did:0:1}"="+"]?${clean_did:1}:${clean_did})})', inbound)
+        self.assertIn('GotoIf($["${FILTER(0-9,${did_digits})}"="${did_digits}" & ${LEN(${did_digits})}>=1]?lookup:fallback)', inbound)
+        self.assertIn('ClearHash(INBOUND_ROUTE)', inbound)
+        self.assertIn('Set(HASH(INBOUND_ROUTE)=${REALTIME_HASH(liwan_inbound_routes,did,${clean_did})})', inbound)
+        self.assertIn('Set(HASH(INBOUND_ROUTE)=${REALTIME_HASH(liwan_inbound_routes,did,+${clean_did})})', inbound)
+        self.assertIn('GotoIf($["${FILTER(0-9,${target})}"="${target}"]?checklen:unavail)', inbound)
+        self.assertIn('GotoIf($[${LEN(${target})}>=2 & ${LEN(${target})}<=10]?checkdev:unavail)', inbound)
+        self.assertIn('GotoIf($["${DEVICE_STATE(PJSIP/${target})}"!="INVALID"]?ring:unavail)', inbound)
+        self.assertIn('same => n(fallback),Set(LOCAL(target)=101)', inbound)
+        self.assertIn('Dial(PJSIP/${target},30,${RECORDING_ANNOUNCE_OPTION})', inbound)
+        self.assertLess(inbound.index('Set(LOCAL(clean_did)='), inbound.index('ClearHash(INBOUND_ROUTE)'))
+        self.assertLess(inbound.index('ClearHash(INBOUND_ROUTE)'), inbound.index('REALTIME_HASH(liwan_inbound_routes'))
+
+    def test_outbound_config_lookup_validates_endpoint_and_falls_back_to_trunk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            extensions = (self.rendered(directory) / 'asterisk/extensions.conf').read_text()
+        dial = extensions.split('\n[dial-outbound]\n', 1)[1].split('\n[outbound-limits]\n', 1)[0]
+        self.assertIn('Set(LOCAL(ep)=trunk)', dial)
+        self.assertIn('Set(LOCAL(prefix)=${TRUNK_DIAL_PREFIX})', dial)
+        self.assertIn('Set(LOCAL(cid)=${TRUNK_CALLER_ID})', dial)
+        self.assertIn('Set(LOCAL(line_cap)=${OUTBOUND_MAX_CALLS})', dial)
+        self.assertIn('ClearHash(OUTBOUND_CFG)', dial)
+        self.assertIn('Set(HASH(OUTBOUND_CFG)=${REALTIME_HASH(liwan_outbound_config,id,1)})', dial)
+        self.assertIn('FILTER(0-9A-Za-z_-,${cfg_ep})', dial)
+        self.assertIn('${LEN(${cfg_ep})}<=64', dial)
+        self.assertIn('Set(LOCAL(prefix)=${HASH(OUTBOUND_CFG,dial_prefix)})', dial)
+        self.assertIn('Set(LOCAL(cfg_cap)=${HASH(OUTBOUND_CFG,max_concurrent)})', dial)
+        self.assertIn('ExecIf($[${cfg_cap}>=1 & ${cfg_cap}<${OUTBOUND_MAX_CALLS}]?Set(LOCAL(line_cap)=${cfg_cap}))', dial)
+        self.assertIn('Set(CALLERID(num)=${cid})', dial)
+        self.assertIn('Dial(PJSIP/${DIAL_NUMBER}@${ep},60,${limit}${RECORDING_ANNOUNCE_OPTION})', dial)
+        self.assertLess(dial.index('ClearHash(OUTBOUND_CFG)'), dial.index('REALTIME_HASH(liwan_outbound_config'))
 
     def test_the_dialling_context_checks_the_digits_and_the_e164_length_again_before_any_dial(self):
         """[outbound] patterns ending in `.` match any character, so [dial-outbound] repeats the fail-closed digit guard
@@ -829,7 +917,7 @@ class AsteriskShape(unittest.TestCase):
         block = extensions.split('\n[dial-outbound]\n', 1)[1].split('\n[outbound-limits]\n', 1)[0]
         guard = block.index('GotoIf($["${FILTER(0-9,${digits})}"="${digits}"]?allow:reject)')
         length = block.index('${LEN(${digits})}<=15 | ("${EXTEN:0:2}"="00" & ${LEN(${digits})}<=17)]?checked:long)')
-        dial = block.index('Dial(PJSIP/${DIAL_NUMBER}@trunk')
+        dial = block.index('Dial(PJSIP/${DIAL_NUMBER}@${ep}')
         self.assertLess(guard, length)
         self.assertLess(length, dial)
         self.assertIn('same => n(reject),Return()', block)
@@ -979,8 +1067,16 @@ class PjsipRealtime(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             sorcery = (self.rendered(directory) / 'asterisk/sorcery.conf').read_text()
         self.assertIn('[res_pjsip]', sorcery)
+        self.assertIn('[res_pjsip_endpoint_identifier_ip]', sorcery)
+        self.assertIn('[res_pjsip_outbound_registration]', sorcery)
         lines = [line.strip() for line in sorcery.splitlines() if line.strip() and not line.strip().startswith(';')]
-        for kind, table in (('endpoint', 'ps_endpoints'), ('auth', 'ps_auths'), ('aor', 'ps_aors')):
+        for kind, table in (
+            ('endpoint', 'ps_endpoints'),
+            ('auth', 'ps_auths'),
+            ('aor', 'ps_aors'),
+            ('identify', 'ps_endpoint_id_ips'),
+            ('registration', 'ps_registrations'),
+        ):
             with self.subTest(kind=kind):
                 rt = lines.index(f'{kind}=realtime,{table}')
                 static = lines.index(f'{kind}=config,pjsip.conf,criteria=type={kind}')
@@ -992,7 +1088,16 @@ class PjsipRealtime(unittest.TestCase):
             extconfig = (out / 'asterisk/extconfig.conf').read_text()
             res_pgsql = (out / 'asterisk/res_pgsql.conf').read_text()
         self.assertIn('[settings]', extconfig)
-        for table in ('ps_endpoints', 'ps_auths', 'ps_aors', 'liwan_recording_config'):
+        for table in (
+            'ps_endpoints',
+            'ps_auths',
+            'ps_aors',
+            'ps_endpoint_id_ips',
+            'ps_registrations',
+            'liwan_recording_config',
+            'liwan_inbound_routes',
+            'liwan_outbound_config',
+        ):
             self.assertIn(f'{table} => pgsql,telephony_pbx,{table}', extconfig)
         self.assertIn('[general]', res_pgsql)
         self.assertNotIn('[telephony_pbx]', res_pgsql)
@@ -1012,12 +1117,20 @@ class PjsipRealtime(unittest.TestCase):
     def test_postgres_schema_declares_realtime_tables_and_columns(self):
         with tempfile.TemporaryDirectory() as directory:
             schema = (self.rendered(directory) / 'postgres/01-schema.sql').read_text()
-        for table in ('CREATE TABLE IF NOT EXISTS ps_aors',
-                      'CREATE TABLE IF NOT EXISTS ps_auths',
-                      'CREATE TABLE IF NOT EXISTS ps_endpoints'):
+        for table in (
+            'CREATE TABLE IF NOT EXISTS ps_aors',
+            'CREATE TABLE IF NOT EXISTS ps_auths',
+            'CREATE TABLE IF NOT EXISTS ps_endpoints',
+            'CREATE TABLE IF NOT EXISTS ps_endpoint_id_ips',
+            'CREATE TABLE IF NOT EXISTS ps_registrations',
+            'CREATE TABLE IF NOT EXISTS liwan_inbound_routes',
+            'CREATE TABLE IF NOT EXISTS liwan_outbound_config',
+        ):
             self.assertIn(table, schema)
         for column in (
             'auth VARCHAR(200)',
+            'outbound_auth VARCHAR(200)',
+            'contact_user VARCHAR(80)',
             'from_domain VARCHAR(255)',
             'dtmf_mode VARCHAR(40)',
             'device_state_busy_at INTEGER',
@@ -1047,7 +1160,9 @@ class PjsipRealtime(unittest.TestCase):
             'default_expiration INTEGER',
             'maximum_expiration INTEGER',
             'minimum_expiration INTEGER',
-            'contact VARCHAR(255)',
+            'contact VARCHAR(512)',
+            'server_uri VARCHAR(512)',
+            'client_uri VARCHAR(512)',
             'qualify_frequency INTEGER',
             'auth_type VARCHAR(40)',
             'username VARCHAR(80)',
@@ -1188,13 +1303,13 @@ class Templates(unittest.TestCase):
 
     def test_the_toggles_are_derived_from_the_line_and_the_devices(self):
         self.assertEqual(
-            {'LIWAN_TELEPHONY_PUBLIC_SIP': False, 'LIWAN_TELEPHONY_TRUNK_IP_AUTH': False,
-             'LIWAN_TELEPHONY_TRUNK_CREDENTIALS': True, 'LIWAN_TELEPHONY_TURN_PUBLISHED': True,
-             'LIWAN_TELEPHONY_INTERNATIONAL_CALLS': False}, render.toggles_of(FIXED))
+            {'LIWAN_TELEPHONY_PUBLIC_SIP': False, 'LIWAN_TELEPHONY_TRUNK_CREDENTIALS': True,
+             'LIWAN_TELEPHONY_TURN_PUBLISHED': True, 'LIWAN_TELEPHONY_INTERNATIONAL_CALLS': False},
+            render.toggles_of(FIXED))
         self.assertEqual(True, render.toggles_of({**FIXED, 'LIWAN_TELEPHONY_INTERNATIONAL_CALLS': 'true'})[
             'LIWAN_TELEPHONY_INTERNATIONAL_CALLS'])
         self.assertEqual(True, render.toggles_of({**FIXED, 'LIWAN_TELEPHONY_MODE_B_DEVICES': 'true'})['LIWAN_TELEPHONY_PUBLIC_SIP'])
-        self.assertEqual(True, render.toggles_of({**FIXED, 'LIWAN_TELEPHONY_TRUNK_AUTH': 'ip'})['LIWAN_TELEPHONY_TRUNK_IP_AUTH'])
+        self.assertEqual(True, render.toggles_of({**FIXED, 'LIWAN_TELEPHONY_TRUNK_AUTH': 'ip'})['LIWAN_TELEPHONY_PUBLIC_SIP'])
 
     def test_the_env_reader_matches_the_release_reader(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1314,7 +1429,7 @@ class OutboundPolicy(unittest.TestCase):
         self.assertLess(dial.index('GotoIf($["${ARG1}"="emergency"]?dial)'), dial.index('Gosub(outbound-limits,s,1)'))
         self.assertLess(dial.index('Gosub(outbound-limits,s,1)'), dial.index('Dial(PJSIP/'))
         self.assertIn('GotoIf($["${GOSUB_RETVAL}"="ok"]?limited)', dial)
-        self.assertIn('same => n(limited),Set(LOCAL(limit)=b(outbound-leg^s^1(${OUTBOUND_CALLER})))', dial)
+        self.assertIn('same => n(limited),Set(LOCAL(limit)=b(outbound-leg^s^1(${OUTBOUND_CALLER}^${line_cap})))', dial)
         limits = extensions.split('\n[outbound-limits]\n', 1)[1].split('\n\n', 1)[0]
         # The rate key is read and written under the lock; a lock that cannot be taken refuses the call.
         lock = limits.index('GotoIf($["${LOCK(liwan-outbound)}"="1"]?locked:fast)')
@@ -1334,10 +1449,12 @@ class OutboundPolicy(unittest.TestCase):
         extensions = self.extensions()
         leg = extensions.split('\n[outbound-leg]\n', 1)[1].split('\n\n', 1)[0]
         order = [leg.index(text) for text in (
-            'exten => s,1,GotoIf($["${LOCK(liwan-outbound)}"="1"]?locked:refuse)',
+            'exten => s,1,GotoIf($["${ARG2}"!="" & "${FILTER(0-9,${ARG2})}"="${ARG2}" & ${LEN(${ARG2})}<=9]?capok:refuse)',
+            'same => n(capok),GotoIf($[${ARG2}>=1 & ${ARG2}<=${OUTBOUND_MAX_CALLS}]?lock:refuse)',
+            'same => n(lock),GotoIf($["${LOCK(liwan-outbound)}"="1"]?locked:refuse)',
             'same => n(locked),Set(GROUP(liwan-outbound-line)=line)',
             'Set(GROUP(liwan-outbound-extension)=${ARG1})',
-            'GotoIf($[${GROUP_COUNT(line@liwan-outbound-line)}<=${OUTBOUND_MAX_CALLS}]?extension:full)',
+            'GotoIf($[${GROUP_COUNT(line@liwan-outbound-line)}<=${ARG2}]?extension:full)',
             'GotoIf($[${GROUP_COUNT(${ARG1}@liwan-outbound-extension)}<=${OUTBOUND_MAX_CALLS_PER_EXTENSION}]?admit:full)',
             'same => n(admit),Set(LOCAL(unlocked)=${UNLOCK(liwan-outbound)})',
             'Set(TIMEOUT(absolute)=${OUTBOUND_MAX_SECONDS})',

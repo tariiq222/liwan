@@ -70,4 +70,13 @@ suite('real shared onboarding SQL identity and fail-closed publication',()=>{
     expect(progress.stage).toBe('queued');expect(progress.status).toBe('provisioning')
     expect(Object.keys(progress).sort()).toEqual(['tenant_id','job_id','status','host','admin_login','stage','error_code'].sort())
   })
+  it('reports the quarantined onboarding to the operator console, not the tenant it used to wait on',async()=>{
+    // The readiness quarantine writes the onboarding row and the tenant status; the verified job cannot be rewritten.
+    await pool.query("UPDATE shared_jobs SET state='verified',receipt=jsonb_build_object('status','verified') WHERE control_tenant_id=$1",[input.request_id])
+    const readiness=await pool.query(`UPDATE shared_onboardings SET stage='needs_intervention',error_code='readiness_recheck_failed' WHERE request_id=$1`,[input.request_id])
+    expect(readiness.rowCount).toBe(1)
+    await pool.query("UPDATE tenants SET status='needs_intervention' WHERE id=$1",[input.request_id])
+    const progress=await sharedProvisioningProgress(pool,input.request_id)
+    expect(progress).toMatchObject({status:'needs_intervention',stage:'needs_intervention',error_code:'readiness_recheck_failed'})
+  })
 })

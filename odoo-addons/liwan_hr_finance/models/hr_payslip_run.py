@@ -31,9 +31,7 @@ class HrPayslipRun(models.Model):
 
     def _liwan_linkable(self, model, value):
         """The record of ``model`` the written value names among the records the caller may read, else empty."""
-        if not isinstance(value, int):
-            return self.env[model]
-        return self.env[model].search([('id', '=', value)], limit=1)
+        return self.env[model].search([('id', '=', value)], limit=1) if isinstance(value, int) else self.env[model]
 
     def _liwan_same_company(self, record):
         """True when ``record`` exists and every run written belongs to its company."""

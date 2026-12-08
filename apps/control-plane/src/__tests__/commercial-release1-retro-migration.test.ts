@@ -71,7 +71,9 @@ suite('schema_033 carries a database that ran origin/main\'s schema_001..032', (
     const before = await buildOldThenMigrate()
     // The blocker: this used to be a foreign-key violation on plan_revisions.policy_revision_id, rolling the whole
     // migration back so the control plane never booted on the database it was written for.
-    await expect(migrate(pool)).resolves.toBeUndefined()
+    const migrated = await migrate(pool)
+    expect(migrated.before).toBe(32)  // the versions above, and nothing of this branch
+    expect(migrated.after).toBeGreaterThan(32)
     const live = (await pool.query("SELECT * FROM plan_revisions WHERE plan_id='00000000-0000-4000-8000-0000000000b1' AND status='published' AND available")).rows
     expect(live).toHaveLength(1)
     expect(live[0].included_storage_mb).toBe(20480)

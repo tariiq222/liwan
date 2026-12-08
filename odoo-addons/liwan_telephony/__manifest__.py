@@ -2,7 +2,7 @@
 {
     'name': 'liwan Telephony',
     'summary': 'liwan platform: the Telephony application — calls, extensions, lines and the machine event route',
-    'version': '19.0.1.3.0',
+    'version': '19.0.1.4.0',
     'category': 'Hidden',
     'author': 'Tariq Alwalidi',
     'license': 'LGPL-3',
@@ -22,6 +22,8 @@
         'data/telephony_events_user.xml',
         'data/telephony_cron.xml',
     ],
+    # Recording is off on the pbx before the addon's policy and sweep go: an uninstalled addon cannot stop a channel.
+    'uninstall_hook': 'uninstall_hook',
     'installable': True,
     'application': False,
 }

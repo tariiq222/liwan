@@ -73,6 +73,9 @@ def make_settings(tmp: Path) -> Settings:
         session_overlap_seconds=30,
         pjsip_transport="transport-ws",
         pjsip_context="from-extension",
+        sip_host="sip.acme.example.test",
+        sip_port=5062,
+        static_address="192.0.2.10",
     )
 
 
@@ -419,7 +422,8 @@ class RecordingRoutesTest(unittest.TestCase):
         )
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
-        app = create_app(self.settings, AriClient(FakeAri()), pbx_store=self.store, ingest=self.ingest, clock=lambda: self.now)
+        self.ari = FakeAri()
+        app = create_app(self.settings, AriClient(self.ari), pbx_store=self.store, ingest=self.ingest, clock=lambda: self.now)
         self.client = stack.enter_context(TestClient(app))
 
     def recording(self, linkedid: str) -> Path:
@@ -434,6 +438,17 @@ class RecordingRoutesTest(unittest.TestCase):
     def delete(self, linkedids, **kwargs):
         payload = {"database": "liwan_acme", "linkedids": list(linkedids)}
         return signed_request(self.client, "POST", "/recordings/delete", payload=payload, **kwargs)
+
+    def stop(self, **kwargs):
+        payload = {"database": "liwan_acme"}
+        return signed_request(self.client, "POST", "/recordings/stop", payload=payload, **kwargs)
+
+    def live_channels(self, *channels):
+        """The channel list ARI answers with: ``(channel id, call id)`` pairs of the calls that are up."""
+        self.ari.answers[("GET", "/channels")] = (
+            200,
+            [{"id": channel, "linkedid": linkedid, "name": channel} for channel, linkedid in channels],
+        )
 
     def raw_request(self, method: str, path: str, payload: dict, *, signed_method: str | None = None, signed_path: str | None = None):
         """Send a body signed as if it were another method or path, keeping the sent method and path."""
@@ -562,6 +577,85 @@ class RecordingRoutesTest(unittest.TestCase):
         self.assertEqual(answer.json(), {"deleted": ["1764049999.1"], "missing": []})
         self.assertFalse(file.exists())
 
+    def test_stop_route_requires_a_reverse_signed_request_and_the_company_database(self) -> None:
+        payload = {"database": "liwan_acme"}
+        self.assertEqual(self.client.post("/recordings/stop", json=payload).status_code, 401)
+        self.assertEqual(signed_request(self.client, "POST", "/recordings/stop", payload=payload, key=OTHER).status_code, 401)
+        self.assertEqual(signed_request(self.client, "POST", "/recordings/stop", payload=payload, timestamp=NOW - 301).status_code, 401)
+        # Signed as the other recordings route: the path is inside the signature.
+        self.assertEqual(self.raw_request("POST", "/recordings/stop", payload, signed_path="/recordings/delete").status_code, 401)
+        self.assertEqual(signed_request(self.client, "POST", "/recordings/stop", payload=payload, database="liwan_other").status_code, 403)
+        self.assertEqual(
+            signed_request(self.client, "POST", "/recordings/stop", payload={**payload, "database": "liwan_other"}).status_code,
+            403,
+        )
+        self.assertEqual(self.ari.requests, [])
+
+    def test_stop_body_is_strict(self) -> None:
+        self.assertEqual(
+            self.raw_request("POST", "/recordings/stop", {"database": "liwan_acme", "linkedids": ["1764049999.1"]}).status_code,
+            422,
+        )
+        capped = {"database": "liwan_acme", "linkedids": ["1764049999.1"] * 501}
+        self.assertEqual(signed_request(self.client, "POST", "/recordings/stop", payload=capped).status_code, 422)
+        self.assertEqual(signed_request(self.client, "POST", "/recordings/stop", payload={"database": ""}).status_code, 403)
+        self.assertEqual(signed_request(self.client, "POST", "/recordings/stop", payload={"database": None}).status_code, 422)
+        self.assertEqual(self.ari.requests, [])
+
+    def test_stop_ends_every_live_channel_and_removes_what_each_live_call_wrote(self) -> None:
+        """The policy is the database's, so the request names no call: every channel the stream sees stops, the file of
+        its call goes with it, and the end event that follows can announce no recording Odoo would keep."""
+        first = self.recording("1764049999.1")
+        second = self.recording("1764049999.2")
+        self.live_channels(
+            ("1764049999.1.1", "1764049999.1"),
+            ("1764049999.1.2", "1764049999.1"),
+            ("1764049999.2.1", "1764049999.2"),
+        )
+        with self.assertLogs("pbx_agent.odoo_routes", level=logging.INFO):
+            answer = self.stop()
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertEqual(answer.json(), {"stopped": ["1764049999.1", "1764049999.2"]})
+        self.assertFalse(first.exists())
+        self.assertFalse(second.exists())
+        monitor_stops = [(method, path) for method, path, _params, _body in self.ari.requests if method == "DELETE"]
+        self.assertEqual(sorted(monitor_stops), [
+            ("DELETE", "/channels/1764049999.1.1/mixmonitor"),
+            ("DELETE", "/channels/1764049999.1.2/mixmonitor"),
+            ("DELETE", "/channels/1764049999.2.1/mixmonitor"),
+        ])
+        # One channel list for the whole request.
+        self.assertEqual([path for method, path, _params, _body in self.ari.requests if method == "GET"], ["/channels"])
+
+    def test_nothing_is_live_is_an_empty_stop(self) -> None:
+        leftover = self.recording("1764049999.1")
+        self.live_channels()
+        answer = self.stop()
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertEqual(answer.json(), {"stopped": []})
+        # A file with no live channel is retention's, not this request's: nothing was recording it.
+        self.assertTrue(leftover.exists())
+        self.assertEqual([request for request in self.ari.requests if request.method == "DELETE"], [])
+
+    def test_an_ari_failure_answers_502_and_removes_nothing(self) -> None:
+        """The channel list is how a stop is proven: without it the route claims nothing and deletes no file."""
+        file = self.recording("1764049999.1")
+        self.ari.answers[("GET", "/channels")] = (500, None)
+        answer = self.stop()
+        self.assertEqual(answer.status_code, 502)
+        self.assertTrue(file.exists())
+        self.assertEqual([request for request in self.ari.requests if request.method == "DELETE"], [])
+
+    def test_a_channel_with_no_recorder_left_is_nothing_to_stop(self) -> None:
+        """A channel that hung up between the list and the stop answers 404: the caller asked for no recorder."""
+        file = self.recording("1764049999.1")
+        self.live_channels(("1764049999.1.1", "1764049999.1"))
+        self.ari.answers[("DELETE", "/channels/1764049999.1.1/mixmonitor")] = (404, None)
+        answer = self.stop()
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertEqual(answer.json(), {"stopped": ["1764049999.1"]})
+        self.assertFalse(file.exists())
+
     def test_delete_refuses_a_name_outside_the_call_id_rule(self) -> None:
         outside = self.settings.recordings_dir.parent / "secret.wav"
         outside.write_bytes(b"secret")
@@ -574,6 +668,225 @@ class RecordingRoutesTest(unittest.TestCase):
         answer = self.delete(["1764049999.1"])
         self.assertEqual(answer.status_code, 200, answer.text)
         self.assertEqual(answer.json(), {"deleted": [], "missing": ["1764049999.1"]})
+
+
+class LineRoutesTest(unittest.TestCase):
+    """Dynamic line sync, credential generation, deletion, info and test routes."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch("pbx_agent.app.AriListener.run_forever", side_effect=lambda stop: stop.wait())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.root = Path(self.tmp.name)
+        self.now = float(NOW)
+        self.settings = make_settings(self.root)
+        self.ari = FakeAri()
+        self.store = FakePbxStore()
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        app = create_app(self.settings, AriClient(self.ari), pbx_store=self.store, clock=lambda: self.now)
+        self.client = stack.enter_context(TestClient(app))
+
+    def base_line_payload(self, **overrides) -> dict:
+        payload = {
+            "database": "liwan_acme",
+            "kind": "sip_trunk",
+            "mode": "a",
+            "auth_method": "credentials",
+            "provider_host": "sip.provider.example",
+            "provider_port": 5060,
+            "auth_username": "acme-trunk",
+            "auth_password": "secret-trunk-password",
+            "outbound_format": "9",
+            "caller_id": "+966112345678",
+            "max_concurrent": 10,
+            "active": True,
+            "is_default_outbound": True,
+            "generate_credentials": False,
+            "routes": [{"did": "+966112345678", "extension": "101"}],
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_lines_info_requires_reverse_auth_and_returns_sip_details(self) -> None:
+        self.assertEqual(self.client.get("/lines/info").status_code, 401)
+        self.assertEqual(signed_request(self.client, "GET", "/lines/info", database="liwan_other").status_code, 403)
+        answer = signed_request(self.client, "GET", "/lines/info")
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertEqual(
+            answer.json(),
+            {
+                "sip_host": "sip.acme.example.test",
+                "sip_port": 5062,
+                "static_address": "192.0.2.10",
+            },
+        )
+
+    def test_put_line_mode_a_credentials_syncs_and_reloads_outbound_registration(self) -> None:
+        payload = self.base_line_payload()
+        self.assertEqual(self.client.put("/lines/7", json=payload).status_code, 401)
+        self.assertEqual(signed_request(self.client, "PUT", "/lines/7", payload=payload, database="liwan_other").status_code, 403)
+        self.assertEqual(
+            signed_request(self.client, "PUT", "/lines/7", payload={**payload, "database": "liwan_other"}).status_code,
+            403,
+        )
+
+        answer = signed_request(self.client, "PUT", "/lines/7", payload=payload)
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertEqual(
+            answer.json(),
+            {
+                "synced": True,
+                "endpoint": "line_7",
+                "device_username": None,
+                "device_password": None,
+                "sip_host": "sip.acme.example.test",
+                "sip_port": 5062,
+            },
+        )
+        self.assertIn("line_7", self.store.endpoints)
+        self.assertEqual(self.store.endpoints["line_7"]["identify_by"], "ip")
+        self.assertEqual(self.store.identifies["line_7_id"], {"endpoint": "line_7", "match": "sip.provider.example"})
+        self.assertIn("line_7_reg", self.store.registrations)
+        self.assertEqual(self.store.inbound_routes["+966112345678"], {"line_id": 7, "target_extension": "101"})
+        self.assertEqual(self.store.outbound_config[1]["endpoint"], "line_7")
+        self.assertEqual(
+            self.ari.requests,
+            [AriRequest("PUT", "/asterisk/modules/res_pjsip_outbound_registration.so", None, None)],
+        )
+
+    def test_put_line_mode_b_generates_credentials_and_reloads_outbound_registration(self) -> None:
+        payload = self.base_line_payload(
+            kind="analog_gateway",
+            mode="b",
+            auth_method="credentials",
+            provider_host=None,
+            auth_username=None,
+            auth_password=None,
+            generate_credentials=True,
+            is_default_outbound=False,
+            routes=[],
+        )
+        answer = signed_request(self.client, "PUT", "/lines/12", payload=payload)
+        self.assertEqual(answer.status_code, 200, answer.text)
+        data = answer.json()
+        self.assertTrue(data["synced"])
+        self.assertEqual(data["endpoint"], "line_12")
+        self.assertEqual(data["device_username"], "line_12")
+        self.assertIsInstance(data["device_password"], str)
+        self.assertGreaterEqual(len(data["device_password"]), 24)
+        self.assertEqual(data["sip_host"], "sip.acme.example.test")
+        self.assertEqual(data["sip_port"], 5062)
+        self.assertEqual(self.store.auths["line_12_auth"]["username"], "line_12")
+        self.assertEqual(self.store.auths["line_12_auth"]["password"], data["device_password"])
+        self.assertEqual(
+            self.ari.requests,
+            [AriRequest("PUT", "/asterisk/modules/res_pjsip_outbound_registration.so", None, None)],
+        )
+
+    def test_put_line_inactive_or_mode_switch_reloads_outbound_registration(self) -> None:
+        self.assertEqual(
+            signed_request(self.client, "PUT", "/lines/7", payload=self.base_line_payload(active=False)).status_code,
+            200,
+        )
+        self.assertEqual(
+            signed_request(self.client, "PUT", "/lines/7", payload=self.base_line_payload(auth_method="ip")).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.ari.requests,
+            [
+                AriRequest("PUT", "/asterisk/modules/res_pjsip_outbound_registration.so", None, None),
+                AriRequest("PUT", "/asterisk/modules/res_pjsip_outbound_registration.so", None, None),
+            ],
+        )
+
+    def test_put_line_validates_line_id_and_payload_strictly(self) -> None:
+        valid = self.base_line_payload()
+        for bad_id in ("0", "-1", "abc", "١"):
+            encoded = quote(bad_id, safe="")
+            self.assertEqual(signed_request(self.client, "PUT", f"/lines/{encoded}", payload=valid).status_code, 422)
+            self.assertEqual(signed_request(self.client, "DELETE", f"/lines/{encoded}").status_code, 422)
+            self.assertEqual(
+                signed_request(self.client, "POST", f"/lines/{encoded}/test", payload={"database": "liwan_acme"}).status_code,
+                422,
+            )
+        for bad_overrides in (
+            {"kind": "unknown"},
+            {"mode": "c"},
+            {"auth_method": "token"},
+            {"provider_port": 0},
+            {"provider_port": 70000},
+            {"max_concurrent": 0},
+            {"max_concurrent": 1001},
+            {"active": "true"},
+            {"is_default_outbound": 1},
+            {"generate_credentials": "yes"},
+            {"routes": [{"did": "0501234567", "extension": "101"}]},
+            {"routes": [{"did": "+966501234567", "extension": "1"}]},
+            {"extra": "forbidden"},
+        ):
+            self.assertEqual(
+                signed_request(self.client, "PUT", "/lines/4", payload=self.base_line_payload(**bad_overrides)).status_code,
+                422,
+                bad_overrides,
+            )
+        self.assertEqual(self.store.calls, [])
+
+    def test_delete_line_removes_rows_and_propagates_store_failure_as_502(self) -> None:
+        self.assertEqual(self.client.delete("/lines/7").status_code, 401)
+        self.assertEqual(signed_request(self.client, "DELETE", "/lines/7", database="liwan_other").status_code, 403)
+        signed_request(self.client, "PUT", "/lines/7", payload=self.base_line_payload())
+        self.ari.requests.clear()
+        answer = signed_request(self.client, "DELETE", "/lines/7")
+        self.assertEqual(answer.status_code, 200, answer.text)
+        self.assertEqual(answer.json(), {"deleted": True, "line_id": 7})
+        self.assertNotIn("line_7", self.store.endpoints)
+        self.assertEqual(self.store.inbound_routes, {})
+        self.assertEqual(self.store.outbound_config, {})
+        self.assertEqual(
+            self.ari.requests,
+            [AriRequest("PUT", "/asterisk/modules/res_pjsip_outbound_registration.so", None, None)],
+        )
+
+        failing = FakePbxStore(fail_on={"upsert_line", "delete_line"})
+        app = create_app(self.settings, AriClient(self.ari), pbx_store=failing, clock=lambda: self.now)
+        with TestClient(app) as client:
+            self.assertEqual(signed_request(client, "PUT", "/lines/7", payload=self.base_line_payload()).status_code, 502)
+            self.assertEqual(signed_request(client, "DELETE", "/lines/7").status_code, 502)
+
+    def test_post_line_test_maps_ari_reachability_and_endpoint_states(self) -> None:
+        payload = {"database": "liwan_acme"}
+        self.assertEqual(self.client.post("/lines/7/test", json=payload).status_code, 401)
+        self.assertEqual(signed_request(self.client, "POST", "/lines/7/test", payload=payload, database="liwan_other").status_code, 403)
+
+        # ARI unreachable (default FakeAri returns 204 for /asterisk/info, so reachable() is False)
+        unreachable = signed_request(self.client, "POST", "/lines/7/test", payload=payload)
+        self.assertEqual(unreachable.status_code, 200)
+        self.assertEqual(unreachable.json(), {"state": "failed", "detail": "Asterisk ARI is unreachable."})
+
+        self.ari.answers[("GET", "/asterisk/info")] = (200, {"status": "fully booted"})
+
+        # Missing endpoint
+        missing = signed_request(self.client, "POST", "/lines/7/test", payload=payload)
+        self.assertEqual(missing.json(), {"state": "failed", "detail": "Line endpoint was not found on Asterisk."})
+
+        # Online -> connected
+        self.ari.answers[("GET", "/endpoints/PJSIP/line_7")] = (200, {"state": "online"})
+        online = signed_request(self.client, "POST", "/lines/7/test", payload=payload)
+        self.assertEqual(online.json(), {"state": "connected", "detail": None})
+
+        # Offline -> unregistered
+        self.ari.answers[("GET", "/endpoints/PJSIP/line_7")] = (200, {"state": "offline"})
+        offline = signed_request(self.client, "POST", "/lines/7/test", payload=payload)
+        self.assertEqual(offline.json(), {"state": "unregistered", "detail": "Endpoint is offline or not registered yet."})
+
+        # Unknown -> unregistered
+        self.ari.answers[("GET", "/endpoints/PJSIP/line_7")] = (200, {"state": "unknown"})
+        unknown = signed_request(self.client, "POST", "/lines/7/test", payload=payload)
+        self.assertEqual(unknown.json(), {"state": "unregistered", "detail": "Endpoint state is unknown."})
 
 
 if __name__ == "__main__":

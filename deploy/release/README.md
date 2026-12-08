@@ -141,7 +141,9 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    `<LIWAN_CONTROL_STATE_DIR>/runtime-gate`, all within 310 seconds (the unit
    allows 300 for its stop). `worker_drain_timed_out` or `worker_drain_uncertain` refuses the release before anything else is
    stopped ("Refusals of the fence"). Then read the tenant list with `deploy/shared/backup-binding.mjs --list`.
-4. Capture: first the database role check (below), then an encrypted `python3 -B -m deploy.backup capture` of every tenant and the control plane.
+4. Capture: first the database role check (below), then an encrypted `python3 -B -m deploy.backup capture` of every tenant and the control plane. The
+   control copy is then restored into the scratch database `liwan_control_rehearsal` and the candidate's own `control-migrate` is run on it (below,
+   "Rehearsal of the control migration"): a migration that refuses that database, fails or waits too long stops the release here, before maintenance.
 5. Stopping: persist `<pool state>/maintenance/active` (while it exists the pool's Caddy answers every site with the
    maintenance 503; the release passes `LIWAN_MAINTENANCE_DIR=<pool state>/maintenance` to every compose invocation, so no
    other pool's edge shows it), then stop `proxy` first, which ends every WebSocket, SSE, upload and telephony connection
@@ -155,7 +157,9 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    From the next release on the running proxy carries the gate and answers the 503 from the moment the marker is persisted.
 6. Snapshot every database (`CREATE DATABASE ... TEMPLATE`) and hard-link every filestore.
 7. Upgrade every tenant database (`tools/upgrade_log_guard.py` on its log, then `deploy/odoo/upgrade_smoke.py`), then
-   migrate the control plane, then create the AI service's control tables
+   migrate the control plane (a populated database must sit on a version this build knows: one that is unknown, or newer
+   than the build's newest migration, is refused and rolls the release back; only a host's first deploy passes
+   `-e CONTROL_ALLOW_EMPTY_DATABASE=1`, because that host has no control database yet), then create the AI service's control tables
    (`compose run --rm ai python -m liwan_ai_service.store --initialize-control`, idempotent; skipped when `AI_DATABASE_URL`
    is empty in every place compose reads it: the process environment and release config, then the shared env file; the `ai`
    service validates them when it starts and refuses to start without them, and the per-tenant provisioning creates them only
@@ -577,6 +581,31 @@ with one line per database user (`host:port:*:user:password`: the `postgres` adm
 on port 15432). The pgpass file necessarily repeats the two ports, so change them there too. The key reaches the backup
 pipeline like every other key of the config.
 
+## Rehearsal of the control migration
+
+The migration of the control database normally runs inside the maintenance window, after the stop and the snapshots, so a
+night would be spent on a database the new build turns out to refuse. Before anything stops, the release therefore restores
+the control copy it just captured into a scratch database, `liwan_control_rehearsal`, with
+`deploy/control-plane/restore_control_plane.py restore` (the disaster-drill tool and its verification, so there is one restore
+path), and runs `control-migrate` of the candidate's own image on that copy. `upgrade` then runs the same migration on the
+served database, which the rehearsal has already proven.
+
+- The scratch database is dropped before the restore and again after the rehearsal, whatever its outcome, so no plaintext
+  copy of the billing database outlives the attempt. A run killed inside the rehearsal leaves it behind; the next run drops it first.
+- The candidate's control database URL is derived inside the container from `CONTROL_DATABASE_URL`; the password never
+  reaches a command line, and a URL that cannot be pointed at another database refuses instead of migrating the served one.
+- A restore or migration that exits non-zero ends the run with `RESULT: rolled back control_migration_rehearsal_failed`, in
+  the `captured` phase: the served release never moved, nothing entered maintenance and the production database was not
+  touched. `rollback` clears the record and the next run tries again.
+- The log names the version the migration found and the one it left, for the rehearsal and again for the served database:
+  `[control-plane] schema_migrations 83 -> 84`. A database with no applied migration reads `empty`, and one whose version
+  this build does not know is refused rather than migrated.
+- The rehearsal needs `psql` and `pg_restore` of the same version, in the directory of the configured
+  `LIWAN_RELEASE_PG_DUMP` (the release passes them as `--psql` and `--pg-restore`, so no `pg_wrapper` symlink is run under
+  its own name), plus the passphrase and store of the capture: it reads the encrypted artifact this run wrote.
+- The disk check of `prepare` counts the snapshots, not the restored copy: a control database large enough to exhaust the
+  free space during pg_restore fails as `control_migration_rehearsal_failed` rather than filling the volume.
+
 ## Database roles
 
 The tenant database has two roles. `postgres` is the superuser the `db` image bootstraps with (password `DB_ADMIN_PASSWORD`); only tooling
@@ -647,3 +676,33 @@ then run `rollback`: it clears the halt and failed-candidate records and finishe
 already committed, and inspects the loaded unit first like `run` (`worker_unit_unfenced`). A rollback that halted after `rolled_back` has its swap behind it: `rollback` repeats only the ending, the old services and `proxy`, the ingress check and the permit, never a second swap. The one halt `rollback` cannot finish is `run_journal_unsupported`: the journal itself is what it cannot read, so it answers the same refusal and clears nothing; the way back is the served checkout's own driver, named in the refusal table. A run that stopped before the stop (phases `verified`, `quiescing`, `captured`) holds no snapshot and may have no
 tenant inventory, so `rollback` only cancels it: no maintenance, no stop; when the worker had been fenced the permit is written back for the served release and its worker restarted; `run.json` is cleared. After a rolled-back failure there is no halt: the next job run tries the then-current candidate again.
 Never delete `run.json` by hand.
+
+### What a halted release leaves behind
+
+A halt a rollback writes (`rollback_halt` for a failed rollback ending) leaves this state on purpose, and nothing
+restores it on a timer:
+
+| What | State after the halt |
+| --- | --- |
+| maintenance marker (`<pool state>/maintenance/active`) | present: `enter_maintenance` is not undone |
+| worker permit (`/var/lib/liwan-release/worker-permit`) | absent: `fence_worker` revoked it and `permit_worker` was never reached |
+| `proxy` | stopped (`stop_proxy`), so the site answers no maintenance `503`, only the missing listener |
+| `guard`, `web`, `ai`, `odoo`, `control-api`, `vendor-console` | stopped, or already started again by the previous release's private start, depending on where the rollback stopped; the databases stay up |
+| `run.json` | kept, at the phase it failed in, so `rollback` can finish that run |
+
+The first deploy halts the same way (`halt` in `roll_back`, with `stop_bootstrap` stopping the failed stack) but clears
+`run.json`, because there is nothing to roll back to: there `rollback` only clears the halt record, and the way out is a
+new `run` that reaches `opening` and removes the marker itself.
+
+The ways back are the endings of `release.py rollback`: `finish_cancel` for a run that stopped before the stop (no
+snapshots, no marker: it only writes the served release's permit back and starts its worker), and `finish_rollback` for a
+rollback, which starts the previous release in private, starts its `proxy`, removes the marker through `leave_maintenance`,
+requires the `200`, then writes the permit and starts the worker. A run that already reached `rolled_back` repeats only
+that ending. `rollback` deletes the halt record first; until it runs, `run` answers `RESULT: halted <reason>` (exit 3) and
+changes nothing (`run_journal_unsupported` is the one halt no `rollback` can finish, as the refusal table says).
+
+While both fences stay closed the shared worker has no permit and does not run, so provisioning, backups and restores,
+tenant deletion and every billing effect (renewals, dunning, notices, refunds) wait for it for every tenant, not just for
+the one being changed. Nothing is lost and nothing is charged: the queued work runs in order once an operator writes a
+permit. A halt is therefore an operational stop of the whole environment's lifecycle and billing, not a defect of the
+release.

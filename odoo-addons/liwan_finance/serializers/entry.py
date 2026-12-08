@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from .analytic import distribution_shares, parse_distribution
-from .common import dump_day, dump_number, dump_ref
+from .common import collapse_guarded_lines, dump_day, dump_number, dump_ref
 from .parsing import (
     parse_day,
     parse_id,
@@ -44,7 +44,9 @@ def dump_entry_detail(move):
     shares = distribution_shares(move.line_ids)
     return {
         **dump_entry(move),
-        'lines': [dump_entry_line(line, shares) for line in move.line_ids],
+        'lines': collapse_guarded_lines(
+            move.line_ids, lambda line: dump_entry_line(line, shares), ('debit', 'credit'), 'name',
+        ),
         **move.env['liwan.finance.actions']._liwan_entry_actions(move),
     }
 

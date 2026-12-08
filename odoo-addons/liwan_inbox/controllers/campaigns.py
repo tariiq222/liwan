@@ -17,6 +17,7 @@ from odoo.addons.liwan_inbox.controllers.audiences import search_term
 from odoo.addons.liwan_inbox.controllers.campaign_parsing import (
     parse_campaign,
     parse_preview,
+    require_campaigns,
 )
 from odoo.addons.liwan_inbox.controllers.helpers import (
     check_fields,
@@ -48,7 +49,9 @@ def dump_one(campaign):
 
 
 def campaign_of(campaign_id):
+    """The campaign of a WhatsApp channel, which the caller must manage in the campaign's own company."""
     campaign = get_record('liwan.inbox.campaign', campaign_id)
+    require_campaigns(campaign.company_id)
     require_kind(campaign.channel_id, 'whatsapp')
     return campaign
 
@@ -113,6 +116,7 @@ class CampaignController(http.Controller):
     @requires_feature('inbox.enabled', CAMPAIGNS_FEATURE, operation='write')
     @requires_capability(CAMPAIGNS)
     def create_campaign(self, **payload):
+        require_campaigns(request.env.company)
         values = parse_campaign(payload)
         campaign = request.env['liwan.inbox.campaign'].create(values)
         self._own_header(campaign)
@@ -170,6 +174,7 @@ class CampaignController(http.Controller):
     @requires_feature('inbox.enabled', CAMPAIGNS_FEATURE, operation='write')
     @requires_capability(CAMPAIGNS)
     def preview(self, **payload):
+        require_campaigns(request.env.company)
         template, params, contact = parse_preview(payload)
         require_kind(template.channel_id, 'whatsapp')
         return render_preview(template, params, contact)

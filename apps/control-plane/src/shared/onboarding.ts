@@ -87,6 +87,16 @@ export async function onboardSharedTenant(pool:Pool,config:Config,actor:Registry
     return {tenant_id:progress.tenant_id,job_id:progress.job_id,status:progress.status,host:progress.host,replay}
   }
 }
+/** The onboarding row's own quarantine, over the onboarding alias: the readiness recheck writes it with the tenant status
+ * because the verified job's receipt is immutable, so it is the only record of that refusal. */
+export const onboardingStageQuarantineSql = (onboarding: string) => `${onboarding}.stage='needs_intervention'`
+/** The quarantined shared job an onboarding points at, over the job alias: it never verifies by itself either. */
+export const sharedJobQuarantineSql = (job: string) => `${job}.state='needs_intervention'`
+/** One definition of a quarantined onboarding for every reader: the onboarding row's quarantine or its job's, over the
+ * onboarding alias and the job alias of its left join (a reserved onboarding has no job yet). Either side parks the
+ * workspace, so no reader may treat it as still in progress. */
+export const quarantinedOnboardingSql = (onboarding: string, job: string) =>
+  `(${onboardingStageQuarantineSql(onboarding)} OR ${sharedJobQuarantineSql(job)})`
 export async function sharedProvisioningProgress(pool:Pool,id:string){
   const result=await pool.query(`SELECT o.control_tenant_id AS tenant_id,o.job_id,CASE WHEN j.state='needs_intervention' THEN 'needs_intervention' ELSE t.status END AS status,o.host,o.admin_login,
     CASE WHEN j.state='needs_intervention' THEN 'needs_intervention' ELSE o.stage END AS stage,

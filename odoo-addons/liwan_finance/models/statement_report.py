@@ -157,6 +157,8 @@ class LiwanFinanceStatementReport(models.AbstractModel):
         for an item without one; ``buckets`` maps each name of ``AGED_BUCKET_NAMES`` to its sum. Items are
         grouped in SQL, one read per bucket on ``amount_residual``. A reconciliation made after
         ``date_at`` still counts the amount as open, so the few items it touched are aged one by one.
+        The items this caller must not read item by item are aged with the same buckets under their account
+        alone, with no partner: their total stays in the report and the split by person does not.
         """
         accounts = self.env['account.account'].search([
             ('account_type', '=', account_type), ('company_ids', 'parent_of', company.ids),
@@ -165,17 +167,26 @@ class LiwanFinanceStatementReport(models.AbstractModel):
             ('account_id', 'in', accounts.ids), ('date', '<=', date_at),
         ]
         lines = self.env['account.move.line']
+        hidden = self.env['liwan.finance.line.payload']._liwan_line_hidden_items(base)
+        readable = base + [('id', 'not in', hidden.ids)] if hidden else base
         figures = defaultdict(lambda: dict.fromkeys(AGED_BUCKET_NAMES, 0.0))
         # items a reconciliation dated after ``date_at`` touched are aged below with their amount added back
         untouched = [('matched_debit_ids', 'not any', [('max_date', '>', date_at)]),
                      ('matched_credit_ids', 'not any', [('max_date', '>', date_at)])]
         for name, due in self._liwan_bucket_domains(date_at):
+            open_items = untouched + [('amount_residual', '!=', 0)] + due
             groups = lines._read_group(
-                base + untouched + [('amount_residual', '!=', 0)] + due,
+                readable + open_items,
                 groupby=['account_id', 'partner_id'], aggregates=['amount_residual:sum'],
             )
             for found, found_partner, residual in groups:
                 figures[found, found_partner][name] += residual
+            if hidden:
+                for found, residual in lines._read_group(
+                    base + [('id', 'in', hidden.ids)] + open_items,
+                    groupby=['account_id'], aggregates=['amount_residual:sum'],
+                ):
+                    figures[found, self.env['res.partner']][name] += residual
         later = self._liwan_later_reconciled(date_at, base)
         for line in lines.search_fetch(
             base + ['|', ('matched_debit_ids', 'any', [('max_date', '>', date_at)]),
@@ -184,7 +195,8 @@ class LiwanFinanceStatementReport(models.AbstractModel):
         ):
             residual = line.amount_residual + later.get(line.id, 0.0)
             if not company.currency_id.is_zero(residual):
-                figures[line.account_id, line.partner_id][self._liwan_bucket(line.date_maturity, date_at)] += residual
+                found_partner = self.env['res.partner'] if line in hidden else line.partner_id
+                figures[line.account_id, found_partner][self._liwan_bucket(line.date_maturity, date_at)] += residual
         return [(found, found_partner, buckets) for (found, found_partner), buckets in figures.items()]
 
     @api.model

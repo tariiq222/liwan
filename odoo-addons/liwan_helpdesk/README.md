@@ -244,12 +244,15 @@ closing was kept, and a run with nothing to do writes nothing.
 
 ## Reports
 
-`GET /api/v1/helpdesk/reports?period=7|30|90|365` (default 30) reads the tickets the caller sees created in
-the period, in one pass: total, open and closed counts, the average first response (`create_date` to
-`liwan_first_response_at`) and resolution (`create_date` to `closed_date`, else `write_date`), the SLA met and
-late counts with the compliance percentage (a row is late when its policy is active and the row is expired or
-its deadline has passed), the open percentage, per-agent open/closed/overdue counts and average first response
-(capped at 20 agents), and the count per stage. A zero target reports `null` instead of a zero.
+`GET /api/v1/helpdesk/reports?period=7|30|90|365` (default 30) reads the working company's own tickets the
+caller sees created in the period, in one pass: total, open and closed counts, the average first response
+(`create_date` to `liwan_first_response_at`) and resolution (`create_date` to `closed_date`, else
+`write_date`), the SLA met and late counts with the compliance percentage (a row is late when its policy is
+active and the row is expired or its deadline has passed), the open percentage, per-agent
+open/closed/overdue counts and average first response (capped at 20 agents), and the count per stage. A zero
+target reports `null` instead of a zero. A caller who administers several companies, such as a parent and its
+delegated branch, reads each company's report in that company, because the targets are that company's; a
+branch ticket is never measured against the parent's targets.
 
 ## AI assistant
 

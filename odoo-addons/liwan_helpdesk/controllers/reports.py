@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""``/api/v1/helpdesk/reports``: the numbers of the desk for one period."""
+"""``/api/v1/helpdesk/reports``: the numbers of the working company's desk for one period."""
 from odoo import http
 from odoo.http import request
 

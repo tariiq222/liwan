@@ -5,13 +5,13 @@
 command turns them into the directory Compose runs, with the static schema and test page beside them. Its only
 structural variation is a block between
 ``# @if LIWAN_TELEPHONY_<NAME>`` and ``# @endif`` lines: the block stays when that toggle is on and goes when it is
-off. Three toggles are derived here from facts the operator types (``LIWAN_TELEPHONY_TRUNK_AUTH`` and
+off. Two toggles are derived here from facts the operator types (``LIWAN_TELEPHONY_TRUNK_AUTH`` and
 ``LIWAN_TELEPHONY_MODE_B_DEVICES``): the public SIP port exists only for a provider that authenticates by address or
-for mode-b devices registering from outside (design 12.3), so it can never be published by omission. The RTP block is
-published in every mode and needs no toggle. The fourth, ``LIWAN_TELEPHONY_TURN_PUBLISHED``, is typed exactly ``true``
-or ``false``. The fifth, ``LIWAN_TELEPHONY_INTERNATIONAL_CALLS``, keeps the international dial patterns in the
-dialplan only when it is exactly ``true``; absent or empty it is ``false``, so international calls are never opened by
-omission (design 11.3). The outbound ceilings (``OUTBOUND_LIMITS``) take their documented default when left out. Blocks do not nest, every block is closed, and every toggle a template uses is known here (``TOGGLES``).
+for mode-b devices registering from outside (design 12.3), so it can never be published by omission; and the
+credentials mode adds the provider's auth object to the static trunk. Two more are typed:
+``LIWAN_TELEPHONY_TURN_PUBLISHED`` is exactly ``true`` or ``false``, and ``LIWAN_TELEPHONY_INTERNATIONAL_CALLS``
+keeps the international dial patterns in the dialplan only when it is exactly ``true``; absent or empty it is
+``false``, so international calls are never opened by omission (design 11.3). The outbound ceilings (``OUTBOUND_LIMITS``) take their documented default when left out. Blocks do not nest, every block is closed, and every toggle a template uses is known here (``TOGGLES``).
 
 The Asterisk and coturn templates take strict ``{{KEY}}`` placeholders whose key is the env variable without its
 ``LIWAN_TELEPHONY_`` prefix. A placeholder the env file does not fill, an empty one, and a value that cannot be written
@@ -34,7 +34,6 @@ PACKAGE = Path(__file__).resolve().parent
 PREFIX = 'LIWAN_TELEPHONY_'
 TOGGLES = frozenset({
     'LIWAN_TELEPHONY_PUBLIC_SIP',
-    'LIWAN_TELEPHONY_TRUNK_IP_AUTH',
     'LIWAN_TELEPHONY_TRUNK_CREDENTIALS',
     'LIWAN_TELEPHONY_TURN_PUBLISHED',
     'LIWAN_TELEPHONY_INTERNATIONAL_CALLS',
@@ -166,14 +165,13 @@ def with_outbound_limits(env: dict[str, str]) -> dict[str, str]:
 
 
 def toggles_of(env: dict[str, str]) -> dict[str, bool]:
-    """The template's toggles: two derived from the line and the devices, two typed, one a complement."""
+    """The template's toggles: two derived from the line and the devices, two typed."""
     method = required(env, 'LIWAN_TELEPHONY_TRUNK_AUTH')
     if method not in AUTH_METHODS:
         raise RenderError(f'LIWAN_TELEPHONY_TRUNK_AUTH must be one of {", ".join(AUTH_METHODS)}')
     mode_b = boolean(env, 'LIWAN_TELEPHONY_MODE_B_DEVICES')
     return {
         'LIWAN_TELEPHONY_PUBLIC_SIP': method == 'ip' or mode_b,
-        'LIWAN_TELEPHONY_TRUNK_IP_AUTH': method == 'ip',
         'LIWAN_TELEPHONY_TRUNK_CREDENTIALS': method == 'credentials',
         'LIWAN_TELEPHONY_TURN_PUBLISHED': boolean(env, 'LIWAN_TELEPHONY_TURN_PUBLISHED'),
         INTERNATIONAL_CALLS: international_calls(env),

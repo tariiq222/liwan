@@ -9,6 +9,7 @@ import { issueHandoffInvitation } from '../commercial/invitations.js'
 import { buildInvitationUrl } from '../commercial/invitation-tokens.js'
 import type { ReturnOrigin } from '../commercial/return-origin.js'
 import { WORKSPACE_DELAY_MS } from '../commercial/workspace-delay-notice.js'
+import { quarantinedOnboardingSql } from '../shared/onboarding.js'
 import { companyDomain } from './company-domain.js'
 import { isFreeMailAddress } from './free-mail.js'
 import { loadSignupOffer, signupCadence } from './offer.js'
@@ -175,6 +176,11 @@ export class SignupService {
     return row ?? refuse('signup_expired', 409)
   }
 
+  /**
+   * A resend spends its budget and sends before it touches the stored code: an unsent message must never replace the
+   * code the visitor already holds. Only a message the transport accepted rotates the code, in one statement that
+   * replaces the digest and its lifetime and clears the attempts; a refused send answers 503 with the old code valid.
+   */
   async resend(id: string, channel: Channel, ip: string) {
     const code = codeValue()
     const now = this.now()
@@ -184,11 +190,12 @@ export class SignupService {
       if (row.completed) refuse('invalid_code', 422)
       const to = channel === 'sms' ? row.mobile : row.email
       await this.reserveDelivery(client, channel, to, ip, now)
-      await client.query(`UPDATE public_signups SET ${channel}_digest=$2,${channel}_expires_at=$3,${channel}_attempts=0 WHERE id=$1`,
-        [id, this.digest(id, channel, code), new Date(+now + CODE_TTL_MS)])
       return to
     })
     await this.deliver(channel, destination, code)
+    // The lifetime counts from acceptance, so the code the visitor just received is the one that stays valid.
+    await this.pool.query(`UPDATE public_signups SET ${channel}_digest=$2,${channel}_expires_at=$3,${channel}_attempts=0 WHERE id=$1`,
+      [id, this.digest(id, channel, code), new Date(+this.now() + CODE_TTL_MS)])
     return ok
   }
 
@@ -284,14 +291,16 @@ export class SignupService {
     if (given.length !== row.handoff_digest.length || !timingSafeEqual(given, row.handoff_digest)) refuse('not_found', 404)
     const w = (await this.pool.query(`SELECT w.customer_id,w.state,w.created_at,c.tenant_id,c.admin_login,s.applied_revision_id,
         EXISTS(SELECT 1 FROM orders o WHERE o.subscription_id=s.id AND o.fulfillment_state IN ('failed','needs_intervention')) AS failed,
-        EXISTS(SELECT 1 FROM shared_onboardings so JOIN shared_jobs j ON j.id=so.job_id WHERE so.control_tenant_id=c.tenant_id AND j.state='needs_intervention') AS stuck,
+        -- Parked: the onboarding or the shared job it points at was quarantined, and neither ever completes by itself.
+        EXISTS(SELECT 1 FROM shared_onboardings so LEFT JOIN shared_jobs j ON j.id=so.job_id
+          WHERE so.control_tenant_id=c.tenant_id AND ${quarantinedOnboardingSql('so','j')}) AS parked,
         EXISTS(SELECT 1 FROM shared_onboardings so LEFT JOIN shared_jobs j ON j.id=so.job_id
           WHERE so.control_tenant_id=c.tenant_id AND (so.stage IN ('activating','active') OR j.state='verified')) AS database_verified,
         EXISTS(SELECT 1 FROM orders o WHERE o.subscription_id=s.id AND o.fulfillment_state IN ('applying','applied')) AS applying
       FROM workspace_slugs w JOIN customers c ON c.id=w.customer_id LEFT JOIN subscriptions s ON s.customer_id=c.id
       WHERE w.slug=$1`, [row.slug])).rows[0]
     if (!w) refuse('not_found', 404)
-    if (w.failed || w.stuck) return { state: 'failed' }
+    if (w.failed || w.parked) return { state: 'failed' }
     // Storage never gates readiness: only the applied first fulfillment on an active host does.
     if (w.state !== 'active' || !w.tenant_id || !w.applied_revision_id) {
       const stage = w.applied_revision_id ? 'access' : w.applying ? 'subscription' : w.database_verified ? 'company' : 'database'

@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg'
 import { nextOrderState } from '@liwan/commercial-contracts'
 import { sharedReconfigureJobSchema, type SharedReconfigureJob } from '@liwan/commercial-contracts/shared'
 import { transaction } from '../db.js'
+import { quarantinedOnboardingSql } from '../shared/onboarding.js'
 import { PRE_WRITE_REFUSALS } from '../shared/commercial-recovery.js'
 import { enqueueReconfigureJob } from '../shared/job-store.js'
 import { enqueueOutbox } from './outbox.js'
@@ -165,10 +166,10 @@ export async function recoverPaidFulfillment(pool: Pool, now = new Date()) {
         const delivery = matchingJob(order, subscription, effect, job)
         const currentTarget = subscription.target_revision_id === order.target_revision_id
           || order.kind === 'renewal' && subscription.applied_revision_id === order.target_revision_id
-        // The operator repaired the provision job: a first trial blocked on it rejoins the retries instead of waiting for a re-queue by hand.
+        // The operator repaired the quarantine: a first trial blocked on it rejoins the retries instead of waiting for a re-queue by hand.
         const repaired = currentTarget && isFirstTrial(order) && order.fulfillment_failure_code === PROVISION_STUCK && withinFirstTrialWindow(order, now)
-          && (await client.query(`SELECT 1 FROM shared_onboardings o JOIN shared_jobs j ON j.id=o.job_id
-            WHERE o.control_tenant_id=$1 AND j.state='needs_intervention'`, [subscription.tenant_id])).rowCount === 0
+          && (await client.query(`SELECT 1 FROM shared_onboardings o LEFT JOIN shared_jobs j ON j.id=o.job_id
+            WHERE o.control_tenant_id=$1 AND ${quarantinedOnboardingSql('o','j')}`, [subscription.tenant_id])).rowCount === 0
         if (currentTarget && (repaired || !permanentFailure(order.fulfillment_failure_code, order)) && (order.fulfillment_retries < RETRY_MINUTES.length || (isFirstTrial(order) && withinFirstTrialWindow(order, now)))) {
           const next = nextOrderState(order, { type: 'fulfillment_retry' })
           await client.query(`UPDATE orders SET fulfillment_state=$2,fulfillment_retries=fulfillment_retries+1,fulfillment_retry_at=NULL WHERE id=$1`, [order.id, next.fulfillment_state])
