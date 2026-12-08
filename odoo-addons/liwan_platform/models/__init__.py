@@ -9,6 +9,7 @@ from . import (
     ir_attachment,
     ir_binary,
     ir_http,
+    ir_websocket,
     maintenance,
     maintenance_access,
     maintenance_authority,

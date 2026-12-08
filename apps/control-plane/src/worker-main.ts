@@ -1,6 +1,6 @@
 import { Pool } from 'pg'
 import { getConfig } from './config.js'
-import { attachPoolErrorHandler, isTransientDatabaseError, migrate } from './db.js'
+import { attachPoolErrorHandler, isTransientDatabaseError, requireServingDatabase } from './db.js'
 import { claimNext, executeClaimed, expireLeases } from './worker.js'
 import { runWorkerLoop } from './worker-loop.js'
 import { onShutdownSignal } from './shutdown.js'
@@ -8,7 +8,7 @@ import { onShutdownSignal } from './shutdown.js'
 const config = getConfig()
 const pool = new Pool({ connectionString: config.databaseUrl, max: 5 })
 attachPoolErrorHandler(pool)
-await migrate(pool)
+await requireServingDatabase(pool)
 let stopping = false
 // A running operation is never interrupted: the loop claims nothing more and exits when it ends.
 onShutdownSignal(() => { stopping = true })

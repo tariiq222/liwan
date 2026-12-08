@@ -9,6 +9,10 @@ vi.mock('../upstream', async importOriginal => ({ ...await importOriginal<typeof
 // A request names its tenant by `db` (a shared deployment); one without it is a dedicated deployment's, whose database is NUXT_ODOO_DB.
 vi.mock('../../tenantRequest', () => ({ tenantRequest: (event: { db?: string }) => event.db ? { database: event.db } : null }))
 
+/** The server's shutdown hooks, where the spool registers its drain. */
+const closeHooks: (() => Promise<void>)[] = []
+const nitroApp = { hooks: { hook: (name: string, run: () => Promise<void>) => { if (name === 'close') closeHooks.push(run) } } }
+
 const ROOT = 'c3'.repeat(32)
 /** The spool lives as long as the process, so each test reports in a database of its own and never retries another test's rows. */
 let tests = 0
@@ -43,6 +47,7 @@ beforeEach(() => {
   // Only the clock is faked: the module reads `Date.now()` and nothing else, and promise scheduling stays real.
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW)
+  vi.stubGlobal('useNitroApp', () => nitroApp)
   odooServiceUsageJson.mockReset()
   odooServiceUsageJson.mockResolvedValue({ status: 200, body: { items: [], total: 0 } })
   vi.stubEnv('LIWAN_AI_USAGE_KEY', ROOT)
@@ -457,5 +462,81 @@ describe('usage spool per tenant', () => {
 
   it('keeps the spool age bound across tenants', () => {
     expect(SPOOL_MAX_AGE_MS).toBeLessThan(AI_USAGE_SERVICE_LIMITS.max_age_hours * 3600 * 1000)
+  })
+})
+
+describe('usage spool without a next run', () => {
+  const TICK_MS = 15 * 1000
+  const WHO = { owner: { user: '7' }, company: '1' }
+  const items = () => odooServiceUsageJson.mock.calls.map(([, , body]) => (body as { items: { call_id: string }[] }).items.map(item => item.call_id))
+  /** A spool of its own: an empty one, with its timer and shutdown listeners armed under this test's clock. */
+  async function freshSpool() {
+    vi.resetModules()
+    closeHooks.length = 0
+    const usage = await import('../usage')
+    const ledger = (id: string) => {
+      const made = usage.createUsageLedger()
+      made.observe('model_call', callEvent(id))
+      made.observe('model_usage', usageEvent(id))
+      return made
+    }
+    return { ...usage, ledger }
+  }
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.setSystemTime(NOW)
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  })
+
+  it('retries a waiting row on the timer, once, and stops the timer when the spool is empty', async () => {
+    const { ledger } = await freshSpool()
+    odooServiceUsageJson.mockRejectedValueOnce(new TypeError('connection refused'))
+    await ledger('a1').flush(noSession, 'r_1', WHO)
+    await vi.advanceTimersByTimeAsync(RETRY_AFTER_MS - TICK_MS)
+    expect(items()).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(2 * TICK_MS)
+    expect(items()).toEqual([['00000000000000a1'], ['00000000000000a1']])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('sends every waiting row when the server closes, even before its retry is due', async () => {
+    const { ledger } = await freshSpool()
+    odooServiceUsageJson.mockRejectedValueOnce(new TypeError('connection refused'))
+    await ledger('b1').flush(noSession, 'r_1', WHO)
+    expect(closeHooks).toHaveLength(1)
+    await closeHooks[0]!()
+    expect(items()).toEqual([['00000000000000b1'], ['00000000000000b1']])
+    await closeHooks[0]!()
+    expect(items()).toHaveLength(2)
+  })
+
+  it('sends at SIGTERM beside the server\'s own handler, behind the report in flight, never a row twice', async () => {
+    const server = () => undefined
+    process.on('SIGTERM', server)
+    const before = process.listeners('SIGTERM')
+    try {
+      const { ledger } = await freshSpool()
+      let release!: () => void
+      odooServiceUsageJson.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({ status: 200, body: {} }) }))
+      const first = ledger('c1').flush(noSession, 'r_1', WHO)
+      const added = process.listeners('SIGTERM').filter(listener => !before.includes(listener))
+      expect(added).toHaveLength(1)
+      added[0]!('SIGTERM')
+      await Promise.resolve()
+      release()
+      await first
+      await closeHooks[0]!()
+      expect(items()).toEqual([['00000000000000c1']])
+    } finally {
+      process.removeListener('SIGTERM', server)
+    }
+  })
+
+  it('names the rows it could not hand over before the process stops', async () => {
+    const { ledger, drainUsageSpool } = await freshSpool()
+    odooServiceUsageJson.mockResolvedValue({ status: 500, body: {} })
+    await ledger('d1').flush(noSession, 'r_1', WHO)
+    await drainUsageSpool()
+    expect(logged(console.error as unknown as { mock: { calls: unknown[][] } })).toContain('[liwan-ai] stopping with 1 usage rows Odoo has not accepted: UsageSpoolUnsent')
   })
 })

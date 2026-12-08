@@ -118,6 +118,23 @@ class TestPayrollEos(PayrollCase):
         self.assertEqual(eos_award(Decimal(10000), almost, 'resignation'), Decimal('0.00'))
         self.assertEqual(service_years(date(2021, 11, 1), date(2026, 10, 31)), Decimal(5))
 
+    def test_service_year_completes_only_on_its_anniversary_around_leap_days(self):
+        for start, end, full, days, year_days in (
+            (date(2022, 3, 2), date(2024, 2, 29), 1, 365, 366),
+            (date(2022, 3, 2), date(2024, 3, 1), 2, 0, 365),
+            (date(2023, 3, 1), date(2024, 2, 29), 1, 0, 365),
+            (date(2023, 2, 28), date(2024, 2, 28), 1, 1, 366),
+            (date(2023, 1, 31), date(2024, 1, 30), 1, 0, 365),
+            (date(2024, 2, 29), date(2025, 2, 26), 0, 364, 365),
+            (date(2024, 2, 29), date(2025, 2, 27), 1, 0, 365),
+            (date(2024, 2, 29), date(2028, 2, 27), 3, 365, 366),
+            (date(2024, 2, 29), date(2028, 2, 28), 4, 0, 365),
+        ):
+            with self.subTest(start=start, end=end):
+                self.assertEqual(service_years(start, end), full + Decimal(days) / Decimal(year_days))
+        short = service_years(date(2022, 3, 2), date(2024, 2, 29))
+        self.assertEqual(eos_award(Decimal(10000), short, 'resignation'), Decimal('0.00'))
+
     def test_final_settlement_amounts(self):
         res = self._estimate(self.reader, self.leaver, f'?date={DEPARTURE}&case=resignation')
         self.assertEqual(res.status_code, 200, res.text)

@@ -17,7 +17,7 @@ import {
   type CrmSaleSchema,
   type CustomerLink,
 } from '@liwan/contracts'
-import type { z } from 'zod'
+import { z } from 'zod'
 import { crmKeys } from './crmKeys'
 
 type CallBody = z.input<typeof CrmCallCreateSchema>
@@ -62,7 +62,7 @@ export function useCrmOpportunity(id: MaybeRefOrGetter<number>) {
 function useCrmOpportunitySeen(id: MaybeRefOrGetter<number>) {
   const { $api } = useApi()
   return useMutation({
-    mutationFn: () => $api(`/api/v1/crm/opportunities/${toValue(id)}/seen`, { method: 'POST', body: {} }),
+    mutationFn: () => $api(`/api/v1/crm/opportunities/${toValue(id)}/seen`, { method: 'POST', body: {}, schema: z.void() }),
   })
 }
 

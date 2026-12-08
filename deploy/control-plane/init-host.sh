@@ -24,7 +24,9 @@
 #                it exists so the tests can run as an ordinary account whose own gid stands in for it. Never set it on a host.
 #   config dir:  shared-runtime.json, inventory-v2.json
 #   private dir: control-ca.key/.pem (private CA), control-tls.key/.crt (SAN control-api), effect-tls.key/.crt (SAN
-#                control-host.internal), control-db-password
+#                control-host.internal), control-db-password (the bootstrap superuser's), control-db-owner-password and
+#                control-db-app-password (the roles of control-roles.sql: the release reads them as root, the operator puts them in the
+#                two database URLs of the env files; no container mounts them), each 0400
 # Keys and certificates are made in a work directory inside the private directory and moved into place only when complete.
 # Run it as root (ownership goes to the worker account) or as the worker account itself. Prints paths only, no secret values.
 # As root it also applies the effect boundary of liwan-effect.socket (docs/operations/environment-bringup.md), idempotently:
@@ -344,6 +346,12 @@ if ! exists_all "$PRIVATE/control-db-password"; then
     openssl rand -hex 32 | write_file "$PRIVATE/control-db-password" 0444
   fi
 else printf 'kept    %s\n' "$PRIVATE/control-db-password"; fi
+# The passwords of the owner and runtime roles. Not for the postgres container, so no uid 999: root's own as root, 0400 either way.
+for role_password in control-db-owner-password control-db-app-password; do
+  if ! exists_all "$PRIVATE/$role_password"; then
+    openssl rand -hex 32 | write_file "$PRIVATE/$role_password" 0400 "$([[ "$(id -u)" == 0 ]] && echo root)"
+  else printf 'kept    %s\n' "$PRIVATE/$role_password"; fi
+done
 
 # The effect boundary (root only): what the effect gate trusts and what the effect account owns. Applied on every run, so a host
 # initialised before the boundary converges; the effect subdirectories are created when absent and otherwise only checked.

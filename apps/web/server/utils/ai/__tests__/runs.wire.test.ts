@@ -14,6 +14,9 @@ let odooToolsStatus = 200
 let deadServiceUrl = ''
 let serviceDown = false
 let serviceToken = ''
+const TOKEN_KEY = 'test-secret-of-at-least-32-characters'
+let tokenKey = TOKEN_KEY
+let companyNoteList: unknown = { items: [], total: 0 }
 let claimMode: 'atomic' | 'conflict' = 'atomic'
 let claimed = false
 let doneSentAt = 0
@@ -143,7 +146,7 @@ beforeAll(async () => {
     serviceCalls.push({ method: req.method!, url: req.url!, headers: req.headers, body, at: Date.now() })
     if (req.url?.startsWith('/v1/memory') || req.url?.startsWith('/v1/company-memory/')) {
       res.setHeader('content-type', 'application/json')
-      return res.end(JSON.stringify({ items: [], total: 0 }))
+      return res.end(JSON.stringify(req.url.startsWith('/v1/company-memory/') ? companyNoteList : { items: [], total: 0 }))
     }
     if (req.url === '/v1/tenant/config') {
       res.setHeader('content-type', 'application/json')
@@ -234,7 +237,9 @@ beforeAll(async () => {
   deadService = http.createServer(req => req.socket.destroy())
   await new Promise<void>(r => deadService.listen(0, '127.0.0.1', r))
   deadServiceUrl = `http://127.0.0.1:${(deadService.address() as any).port}`
-  vi.stubGlobal('useRuntimeConfig', () => ({ odooUrl, aiServiceUrl: serviceDown ? deadServiceUrl : serviceUrl, aiServiceToken: serviceToken, aiTokenKey: 'test-secret-of-at-least-32-characters', odooDb: 'x', authProxyClientIpHeader: '' }))
+  vi.stubGlobal('useRuntimeConfig', () => ({ odooUrl, aiServiceUrl: serviceDown ? deadServiceUrl : serviceUrl, aiServiceToken: serviceToken, aiTokenKey: tokenKey, odooDb: 'x', authProxyClientIpHeader: '' }))
+  // The usage spool registers its drain on the server's close hook.
+  vi.stubGlobal('useNitroApp', () => ({ hooks: { hook: () => undefined } }))
   const { assertSameSiteJson } = await import('../../same-site')
   vi.stubGlobal('assertSameSiteJson', assertSameSiteJson)
   const start = (await import('../../../api/ai/runs/index.post')).default
@@ -276,7 +281,7 @@ beforeAll(async () => {
 afterAll(() => { odoo.close(); service.close(); deadService.close(); app.close() })
 const DRAFT_PENDING = { call_id: 'c_2', tool: 'pmo.draft_project', kind: 'draft', agent: 'pmo', requires_approval: true, input: { name: 'بوابة' } }
 const WRITE_PENDING = { call_id: 'c_3', tool: 'pmo.update_task_state', kind: 'write_light', agent: 'pmo', requires_approval: true, input: { task_id: 7, state: 'done' } }
-beforeEach(() => { vi.stubEnv('LIWAN_AI_USAGE_KEY', ROOT); vi.stubEnv('LIWAN_TENANCY_MODE', 'dedicated'); vi.stubEnv('NUXT_ODOO_DB', DATABASE); odooCalls = []; serviceCalls = []; scenario = 'read'; serviceDown = false; odooToolsStatus = 200; pending = DRAFT_PENDING; serviceToken = ''; claimMode = 'atomic'; claimed = false; doneSentAt = 0; odooMode = 'normal'; auditFailKind = null; runStatus = 'waiting_user'; runCompany = '1'; runBilling = 'platform'; sessionCompany = 1; switchCompanyOn = null; policyReadOnly = null; policyProviderMode = 'platform'; settingsProviderMode = 'platform'; resumeMode = 'ok'; resumeStreamFinished = false; resumeStreamCancelled = false; runList = RUN_LIST; patchStatus = 200; runId = 'r_1'; usageStatus = 200; usageDelayMs = 0; usageAnsweredAt = 0; usageBatches = []; usageInvalid = []; companyAuthorizeStatus = 200; conversationModes = {}; taskName = 'تقرير'; ME.platform.state = 'active' })
+beforeEach(() => { vi.stubEnv('LIWAN_AI_USAGE_KEY', ROOT); vi.stubEnv('LIWAN_TENANCY_MODE', 'dedicated'); vi.stubEnv('NUXT_ODOO_DB', DATABASE); odooCalls = []; serviceCalls = []; scenario = 'read'; serviceDown = false; odooToolsStatus = 200; pending = DRAFT_PENDING; serviceToken = ''; tokenKey = TOKEN_KEY; companyNoteList = { items: [], total: 0 }; claimMode = 'atomic'; claimed = false; doneSentAt = 0; odooMode = 'normal'; auditFailKind = null; runStatus = 'waiting_user'; runCompany = '1'; runBilling = 'platform'; sessionCompany = 1; switchCompanyOn = null; policyReadOnly = null; policyProviderMode = 'platform'; settingsProviderMode = 'platform'; resumeMode = 'ok'; resumeStreamFinished = false; resumeStreamCancelled = false; runList = RUN_LIST; patchStatus = 200; runId = 'r_1'; usageStatus = 200; usageDelayMs = 0; usageAnsweredAt = 0; usageBatches = []; usageInvalid = []; companyAuthorizeStatus = 200; conversationModes = {}; taskName = 'تقرير'; ME.platform.state = 'active' })
 
 const post = (path: string, body: unknown, cookie = 'session_id=s1') => fetch(`${url}${path}`, {
   method: 'POST', headers: { 'content-type': 'application/json', cookie, origin: url, 'sec-fetch-site': 'same-origin' }, body: JSON.stringify(body),
@@ -1337,9 +1342,47 @@ describe('memory', () => {
     expect(serviceCalls.some(c => c.url.startsWith('/v1/company-memory'))).toBe(false)
     companyAuthorizeStatus = 200
     expect((await call('POST', '/api/ai/company-memory/7/approve')).status).toBe(200)
-    expect(serviceCalls.filter(c => c.url.startsWith('/v1/company-memory')).map(c => c.url)).toEqual(['/v1/company-memory/1/7/approve'])
+    // The note is read first, so one that cannot be shared is never approved.
+    expect(serviceCalls.filter(c => c.url.startsWith('/v1/company-memory')).map(c => c.url)).toEqual(['/v1/company-memory/1', '/v1/company-memory/1/7/approve'])
     // Reading asks Odoo with a GET (a read-only tenant keeps it); a change asks with the POST Odoo gates as a write.
     expect((await call('GET', '/api/ai/company-memory')).status).toBe(200)
-    expect(odooCalls.filter(c => c.url === '/api/v1/ai/company-memory/authorize').map(c => c.method)).toEqual(['GET', 'POST', 'GET'])
+    expect(odooCalls.filter(c => c.url === '/api/v1/ai/company-memory/authorize').map(c => c.method)).toEqual(['GET', 'GET', 'POST', 'GET'])
+  })
+
+  it('never approves a company note that carries the proposer\'s token', async () => {
+    companyNoteList = { items: [{ id: 7, content: 'راسلنا على [email:AAAAAAAAAAAAAAAAAAAAAAAA]', status: 'proposed', proposed_by: '9', created_at: '2026-11-05T10:00:00Z' }], total: 1 }
+    const response = await call('POST', '/api/ai/company-memory/7/approve')
+    expect(response.status).toBe(422)
+    expect((await response.json()).data).toMatchObject({ code: 'company_note_personal_value' })
+    expect(serviceCalls.filter(c => c.method !== 'GET')).toEqual([])
+  })
+
+  it('refuses without the token key before anything is counted or deleted', async () => {
+    tokenKey = ''
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    for (const response of [await post('/api/ai/runs', { message: 'هلا' }), await call('DELETE', '/api/ai/memory')]) {
+      expect(response.status).toBe(503)
+      expect((await response.json()).data).toMatchObject({ code: 'ai_unavailable' })
+    }
+    expect(odooCalls.some(c => c.url === '/api/v1/ai/audit')).toBe(false)
+    expect(serviceCalls).toEqual([])
+    vi.restoreAllMocks()
+  })
+
+  it('answers a dot-segment run id without reaching another route', async () => {
+    // `fetch` would resolve the dots itself, so the path is sent as written.
+    const raw = (method: string, path: string) => new Promise<number>((resolve, reject) => {
+      const request = http.request(url, { method, path, headers: { cookie: 'session_id=s1', 'content-type': 'application/json', origin: url, 'sec-fetch-site': 'same-origin' } }, (response) => { response.resume(); resolve(response.statusCode!) })
+      request.on('error', reject)
+      request.end(method === 'GET' ? undefined : JSON.stringify({ title: 'x', call_id: 'c_1', decision: 'approved' }))
+    })
+    for (const id of ['.', '..']) {
+      expect(await raw('GET', `/api/ai/runs/${id}`), id).toBe(404)
+      expect(await raw('PATCH', `/api/ai/runs/${id}`), id).toBe(404)
+      expect(await raw('POST', `/api/ai/runs/${id}/resume`), id).toBe(404)
+    }
+    expect((await post('/api/ai/runs', { message: 'هلا', run_id: '..' })).status).toBe(422)
+    expect(odooCalls).toEqual([])
+    expect(serviceCalls).toEqual([])
   })
 })

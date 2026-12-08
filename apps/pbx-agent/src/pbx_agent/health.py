@@ -1,4 +1,4 @@
-"""``GET /health`` as a pure payload (design 4.6): the operator's monitor reads it for every company package."""
+"""``GET /health`` as a pure payload (design D2, 4.6): the operator's monitor reads it for every FreeSWITCH cell."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import time
 
 from pbx_agent.events import iso_utc
 
-# A backlog with no successful send for this long means Odoo is not taking events; the backoff cap is 300 s.
 DELIVERY_STALE_SECONDS = 900
 
 
@@ -27,10 +26,11 @@ class Liveness:
 
 def snapshot(
     *,
-    ari_reachable: bool,
-    ari_connected: bool,
-    line_endpoint: str | None,
-    line_state: str | None,
+    cell_id: str,
+    esl_reachable: bool,
+    esl_connected: bool,
+    cell_db_reachable: bool,
+    tenant_count: int,
     recordings_free_bytes: int | None,
     recordings_min_free_bytes: int,
     queue_depth: int | None,
@@ -44,11 +44,13 @@ def snapshot(
     sent_recently = delivery_last_success_at is not None and now - delivery_last_success_at <= DELIVERY_STALE_SECONDS
     delivery_ok = queue_depth is not None and not (backlog and not sent_recently)
     workers_ok = all(not report["stale"] for report in workers.values())
-    healthy = ari_reachable and ari_connected and storage_ok and delivery_ok and workers_ok
+    healthy = esl_reachable and esl_connected and cell_db_reachable and storage_ok and delivery_ok and workers_ok
     return {
         "status": "ok" if healthy else "degraded",
-        "ari": {"reachable": ari_reachable, "connected": ari_connected},
-        "line": None if line_endpoint is None else {"endpoint": line_endpoint, "state": line_state},
+        "cell_id": cell_id,
+        "esl": {"reachable": esl_reachable, "connected": esl_connected},
+        "cell_db": {"reachable": cell_db_reachable},
+        "tenants": {"count": tenant_count},
         "recordings": {
             "free_bytes": recordings_free_bytes,
             "min_free_bytes": recordings_min_free_bytes,

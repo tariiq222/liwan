@@ -9,7 +9,7 @@ import { url } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
 
-suite('schema_088 index hygiene and invoice number width', () => {
+suite('schema_089 index hygiene and invoice number width', () => {
   const dbName = `liwan_control_scratch_idxhyg${randomUUID().slice(0, 8).replace(/-/g, '')}`
   const withDb = (name: string) => { const u = new URL(url!); u.pathname = `/${name}`; return u.toString() }
   let pool: Pool
@@ -60,8 +60,9 @@ suite('schema_088 index hygiene and invoice number width', () => {
     expect(plan, plan).not.toContain('Seq Scan on shared_jobs')
   })
   it('serves the real pending tenant-status scan from its partial index', async () => {
-    const plan = await explain(pool, PENDING_TENANT_STATUS_SQL, [5])
+    const plan = await explain(pool, PENDING_TENANT_STATUS_SQL)
     expect(plan, plan).toContain('subscriptions_tenant_status_pending')
+    expect(plan, plan).not.toContain('Seq Scan on subscriptions')
   })
   it('provides indexes for state counts, effect job lookups, and nonce expiry', async () => {
     // These index eligibility probes have no production selectivity requirement.

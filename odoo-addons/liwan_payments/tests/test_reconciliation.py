@@ -17,7 +17,7 @@ from odoo.tests import TransactionCase, tagged
 from odoo.tools import mute_logger
 
 from .common import PAYMOB_CREDENTIALS, LiwanOrderCase, company_values
-from odoo.addons.liwan_core.models.secret_box import KEY_ENV
+from odoo.addons.liwan_core.models.secret_box import KEY_ID_ENV, KEYS_ENV
 from odoo.addons.liwan_payments.controllers.hooks import GatewayCallbackController
 from odoo.addons.liwan_payments.models.payer_service import (
     AWAIT_GATEWAY,
@@ -463,8 +463,9 @@ class TestPaymobCommittedCursors(TransactionCase):
     def committed_checkout(self):
         """Commit a Paymob checkout the reconciliation cron finds, and return what another cursor needs."""
         self.assertTrue(self.env.cr.dbname.startswith('liwan_scratch_'), 'committed fixtures require a scratch database')
-        if not os.environ.get(KEY_ENV):
-            self.enterContext(patch.dict(os.environ, {KEY_ENV: base64.urlsafe_b64encode(os.urandom(32)).decode()}))
+        if not os.environ.get(KEYS_ENV):
+            key = base64.urlsafe_b64encode(os.urandom(32)).decode()
+            self.enterContext(patch.dict(os.environ, {KEYS_ENV: f'k1:{key}', KEY_ID_ENV: 'k1'}))
         company_id = self.env.ref('base.main_company').id
         context = {'allowed_company_ids': [company_id]}
         label = f'Paymob committed {uuid4().hex}'

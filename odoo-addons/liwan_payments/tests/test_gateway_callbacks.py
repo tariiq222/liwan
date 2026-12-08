@@ -236,7 +236,67 @@ class TestGatewayCallbacks(LiwanPayerCase):
                 response = self.url_open(
                     f'{HOOK % "webhook"}?hmac=x', data=body, headers={'Content-Type': 'application/json'},
                 )
-                self.assertEqual((response.status_code, response.json()['code']), (400, 'invalid'))
+                self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'))
+        self.env.invalidate_all()
+        self.assertEqual(self.tx.state, 'draft')
+
+    def test_an_incomplete_notification_is_refused_as_invalid(self):
+        complete = self.payload()['obj']
+        bodies = [{}, {'obj': None}, {'obj': 'text'}]
+        bodies += [{'obj': {**complete, key: value}} for key in ('data', 'order', 'source_data') for value in (None, 'text')]
+        bodies.append({'obj': {**complete, 'source_data': {'sub_type': 'MasterCard', 'type': 'card'}}})
+        for body in bodies:
+            with self.subTest(body=body):
+                response = self.post_webhook(body, 'x')
+                self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'))
+        form = self.url_open(f'{HOOK % "webhook"}?hmac=x', data={'obj': 'text'})
+        self.assertEqual((form.status_code, form.json()['code']), (422, 'invalid'))
+        self.env.invalidate_all()
+        self.assertEqual(self.tx.state, 'draft')
+
+    def test_a_non_ascii_signature_is_the_same_404_as_an_unknown_callback(self):
+        unknown = self.url_open(HOOK % 'refund')
+        payload = self.payload()
+        query = {**PaymobController._normalize_response(payload['obj'], None), 'hmac': 'أ'}
+        for response in (self.post_webhook(payload, quote('أ')), self.url_open(f'{HOOK % "return"}?{urlencode(query)}')):
+            self.assertEqual((response.status_code, response.json()), (404, unknown.json()))
+        self.env.invalidate_all()
+        self.assertEqual(self.tx.state, 'draft')
+
+    def assert_invalid(self, response):
+        self.assertEqual((response.status_code, response.json()['code']), (422, 'invalid'))
+
+    def test_a_notification_stock_cannot_dump_sign_or_query_is_refused(self):
+        deep = 'leaf'
+        for _level in range(2000):
+            deep = [deep]
+        mutations = [('order', 'merchant_order_id', value) for value in (
+            [self.tx.reference], [], {'a': 1}, 5, True, 'a\x00b', '\ud800')]
+        mutations += [('source_data', 'pan', '\ud800'), ('source_data', 'pan', 'a\x00b'), ('data', 'message', '\ud800')]
+        mutations += [(None, key, value) for key, value in (('currency', '\ud800'), ('owner', '\ud800'), ('extra', deep))]
+        for part, key, value in mutations:
+            payload = self.payload()
+            (payload['obj'][part] if part else payload['obj'])[key] = value
+            with self.subTest(part=part, key=key, value=str(value)[:20]):
+                self.assert_invalid(self.post_webhook(payload, 'x'))
+        for body in ('[' * 100000 + ']' * 100000, '{"obj":' * 100000 + '1' + '}' * 100000):
+            self.assert_invalid(self.url_open(
+                f'{HOOK % "webhook"}?hmac=x', data=body, headers={'Content-Type': 'application/json'},
+            ))
+        self.env.invalidate_all()
+        self.assertEqual(self.tx.state, 'draft')
+
+    def test_parameters_stock_cannot_read_are_refused(self):
+        reference = self.tx.reference
+        for query in (
+            {'merchant_order_id': reference}, {'merchant_order_id': reference, 'hmac': 'x'},
+            {'merchant_order_id': 'a\x00b', 'order': '1'}, {'self': '1'},
+        ):
+            with self.subTest(query=query):
+                self.assert_invalid(self.url_open(f'{HOOK % "return"}?{urlencode(query)}'))
+        self.assert_invalid(self.url_open(
+            f'{HOOK % "webhook"}?self=1', data=json.dumps(self.payload()), headers={'Content-Type': 'application/json'},
+        ))
         self.env.invalidate_all()
         self.assertEqual(self.tx.state, 'draft')
 

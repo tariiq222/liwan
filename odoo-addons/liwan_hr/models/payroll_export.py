@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import csv
 import io
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -8,6 +9,7 @@ from odoo import api, models
 
 from .hr_payslip import DEDUCTION_CODES, OTHER_ALLOWANCE_CODES
 from .payroll_math import money
+from odoo.addons.liwan_api.serializers.csv_export import safe_cell
 from odoo.addons.liwan_hr.rules import LiwanHrRule
 
 # The figures of a salary and a WPS line are the payslip line codes ``hr_payslip`` owns.
@@ -20,7 +22,8 @@ GOSI_CODES = {
 }
 GOSI_WAGE_CODE = 'GOSI_WAGE'
 TOTALS_MISMATCH = 'wps_totals_mismatch'
-FORMULA_STARTS = ('=', '+', '-', '@', '\t', '\r')
+# What would split the line or a pipe-delimited cell of a salary file: control characters, line separators, the pipe.
+FILE_BREAKING = re.compile(r'[\x00-\x1f\x7f-\x9f\u2028\u2029|]+')
 NUMERIC_SOURCES = ('basic', 'housing', 'other_allowances', 'deductions', 'net')
 
 
@@ -46,8 +49,8 @@ def _amount(value):
 
 
 def _safe_text(value):
-    """A text cell that a spreadsheet cannot read as a formula: a leading apostrophe defuses it."""
-    return f"'{value}" if value.startswith(FORMULA_STARTS) else value
+    """A one-line text cell, free of pipes and outer spaces, that a spreadsheet cannot read as a formula."""
+    return safe_cell(FILE_BREAKING.sub(' ', value).strip())
 
 
 class LiwanHrPayrollExport(models.AbstractModel):

@@ -256,7 +256,8 @@ mkdir -p "$SBOM_DIR"
 sbom_failed=0
 for image in "${ALL_IMAGES[@]}"; do write_sbom "$image" || sbom_failed=1; done
 
-# CRITICAL findings with a fix fail the stage; HIGH ones are reported only. Scan every image before failing.
+# CRITICAL findings with a fix fail the stage. HIGH ones fail it too with LIWAN_IMAGE_BLOCK_HIGH=1 (set by the publish
+# and image-scan workflows) and are only reported without it. Scan every image before failing.
 scan_failed=0
 scan_rows=""
 for image in "${ALL_IMAGES[@]}"; do
@@ -268,6 +269,10 @@ for image in "${ALL_IMAGES[@]}"; do
     scan_rows+="$(printf '| %s | %s | %s |\n' "$image" "$critical" "$high")"$'\n'
     if [ "$critical" -gt 0 ]; then
       echo "$image has $critical CRITICAL vulnerabilities with a fix available" >&2
+      scan_failed=1
+    fi
+    if [ "${LIWAN_IMAGE_BLOCK_HIGH:-0}" = 1 ] && [ "$high" -gt 0 ]; then
+      echo "$image has $high HIGH vulnerabilities with a fix available" >&2
       scan_failed=1
     fi
   else
@@ -288,4 +293,4 @@ summary() {
 }
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then summary >> "$GITHUB_STEP_SUMMARY"; else summary; fi
 [ "$sbom_failed" -eq 0 ] || { echo "image sbom failed: see above" >&2; exit 1; }
-[ "$scan_failed" -eq 0 ] || { echo "image scan failed: a CRITICAL fixable vulnerability or a scanner error (see above)" >&2; exit 1; }
+[ "$scan_failed" -eq 0 ] || { echo "image scan failed: a blocking fixable vulnerability or a scanner error (see above)" >&2; exit 1; }

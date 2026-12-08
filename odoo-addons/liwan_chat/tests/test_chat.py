@@ -154,7 +154,7 @@ class TestChat(LiwanApiCase):
         self.assertEqual(edit.status_code, 422)
 
         self.authenticate('api_fourth', 'api_fourth_pass_123')
-        self.assertIn(self.api('GET', path).status_code, (403, 404))
+        self.assertEqual(self.api('GET', path).status_code, 404)
 
         self.authenticate('api_emp', 'api_emp_pass_123')
         self.assertEqual(self.api('DELETE', f"{path}/members/{self.third.id}").status_code, 200)
@@ -334,6 +334,8 @@ class TestChat(LiwanApiCase):
         self.assertEqual(reacted.json()['reactions'], [{'content': '👍', 'count': 1, 'me': True}])
         starred = self.api('POST', f"{path}/messages/{reply.json()['id']}/star", {})
         self.assertTrue(starred.json()['starred'])
+        listed = self.api('GET', '/api/v1/chat/conversations?filter=starred').json()
+        self.assertEqual([item['id'] for item in listed['items']], [conversation['id']])
         pinned = self.api('POST', f"{path}/messages/{reply.json()['id']}/pin", {'pinned': True})
         self.assertTrue(pinned.json()['pinned'])
         edited = self.api('PATCH', f"{path}/messages/{reply.json()['id']}", {'body': 'edited'})

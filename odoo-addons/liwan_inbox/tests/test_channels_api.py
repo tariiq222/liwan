@@ -16,6 +16,7 @@ from .common import (
     LiwanInboxCase,
 )
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_core.models.secret_box import KEY_ID_ENV, KEYS_ENV
 from odoo.addons.liwan_inbox.adapters import errors, whatsapp
 from odoo.addons.liwan_inbox.models.constants import WHATSAPP_FEATURE
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
@@ -253,7 +254,7 @@ class TestChannelsApi(LiwanInboxCase):
         self.assertEqual(self.api('POST', CHANNELS, self.body()).status_code, 403)
 
     def test_a_secret_stored_under_another_key_cannot_be_read(self):
-        with patch.dict('os.environ', {'LIWAN_INBOX_SECRET_KEY': 'A' * 43 + '='}):
+        with patch.dict('os.environ', {KEYS_ENV: 'k1:' + 'A' * 43 + '=', KEY_ID_ENV: 'k1'}):
             with self.assertRaisesRegex(UserError, 'cannot be decrypted'):
                 self.channel._liwan_credentials()
 

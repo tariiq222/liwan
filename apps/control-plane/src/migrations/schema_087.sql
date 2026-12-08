@@ -1,30 +1,28 @@
--- Renumber at integration if PR #1060 (schema_087.sql) lands first.
--- Audit, operation and payment events are history: rows are appended and never removed.
-CREATE TRIGGER operation_events_guard BEFORE UPDATE OR DELETE ON operation_events
-  FOR EACH ROW EXECUTE FUNCTION commercial_immutable();
+-- Runtime grants (database audit 01). The API, the workers and the admin CLI connect as `liwan_control_app`, a role that owns
+-- nothing: it reads and writes rows and cannot create, alter or drop a table, disable a trigger, replace a guard function or
+-- write `schema_migrations`. The roles are cluster objects created beforehand (deploy/control-plane/control-roles.sql, run by
+-- ensure-roles.sh); this file runs as the role that owns the database (control-migrate) and records the same ACL in every
+-- database the migrations build, test, rehearsed and served alike.
+--
+-- Not granted on purpose: TRUNCATE (it skips row triggers), REFERENCES and TRIGGER. `schema_migrations` is read-only for the
+-- app: a service that could write it could forge the version a start-up gate trusts.
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO liwan_control_app, liwan_control_health;
 
--- The workspace deletion run strips personal keys from metadata; nothing else in an audit row may change.
-CREATE FUNCTION audit_events_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'audit_events_immutable'; END IF;
-  IF to_jsonb(NEW) - 'metadata' IS DISTINCT FROM to_jsonb(OLD) - 'metadata' THEN
-    RAISE EXCEPTION 'audit_events_immutable';
-  END IF;
-  RETURN NEW;
-END $$;
-CREATE TRIGGER audit_events_guard BEFORE UPDATE OR DELETE ON audit_events
-  FOR EACH ROW EXECUTE FUNCTION audit_events_guard();
+-- Tables and sequences that exist now ...
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO liwan_control_app;
+REVOKE INSERT, UPDATE, DELETE ON schema_migrations FROM liwan_control_app;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO liwan_control_app;
 
--- A confirmed provider event is recorded as accepted with no attempt, then judged once in the same transaction:
--- that judgement sets outcome, reason and attempt_id. A rejected event and an event bound to its attempt are final.
-CREATE FUNCTION payment_events_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'payment_events_immutable'; END IF;
-  IF OLD.outcome <> 'accepted' OR OLD.attempt_id IS NOT NULL THEN RAISE EXCEPTION 'payment_events_immutable'; END IF;
-  IF to_jsonb(NEW) - 'outcome' - 'reason' - 'attempt_id' IS DISTINCT FROM to_jsonb(OLD) - 'outcome' - 'reason' - 'attempt_id' THEN
-    RAISE EXCEPTION 'payment_events_immutable';
-  END IF;
-  RETURN NEW;
-END $$;
-CREATE TRIGGER payment_events_guard BEFORE UPDATE OR DELETE ON payment_events
-  FOR EACH ROW EXECUTE FUNCTION payment_events_guard();
+-- ... and the functions: PostgreSQL grants EXECUTE to PUBLIC on every new function, so that is revoked here and, globally, for
+-- the functions this role creates later (a default privilege confined to one schema cannot remove a PUBLIC default). The app
+-- gets EXECUTE explicitly; the host alert timer's role gets the one function it reads (docs/operations/environment-bringup.md A6.3).
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO liwan_control_app;
+GRANT EXECUTE ON FUNCTION service_health_states(timestamptz) TO liwan_control_health;
+
+-- Objects that later migrations create get the same grants, without each migration repeating them.
+ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO liwan_control_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE ON SEQUENCES TO liwan_control_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO liwan_control_app;

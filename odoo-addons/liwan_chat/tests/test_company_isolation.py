@@ -2,9 +2,9 @@
 """Request-scoped company isolation for the liwan_chat /api/v1 record routes.
 
 discuss.channel carries company_id and the strict current-company record rule
-hides every other company's conversation, so the chat service answers its
-"not a member" forbidden (403) on every vector — never a 404 and, once the
-request company is pinned, never a 200. On main the forged cids cookie, query
+hides every other company's conversation, so the chat service answers not
+found (404) on every vector and, once the request company is pinned, never a
+200. On main the forged cids cookie, query
 or body context leaks the conversation, so the hidden cases here must fail
 there and pass once the pin runs on every route.
 """
@@ -79,7 +79,7 @@ class ChatCompanyIsolationCase(CompanyIsolationCase):
 
         Conversation membership cannot replace an explicit company operation grant;
         every branch, parent, sibling and unrelated company's conversation outside the
-        set is reported by the service as a missing membership (403).
+        set is reported by the service as a missing conversation (404).
         """
         for current in (self.company_p, self.company_p1):
             self.env_in(current)
@@ -87,7 +87,7 @@ class ChatCompanyIsolationCase(CompanyIsolationCase):
             for company in self.all_companies:
                 if company == current:
                     continue
-                self.assert_status_every_way(route(company), company.id, 403)
+                self.assert_status_every_way(route(company), company.id, 404)
 
     def test_conversation_record_is_company_scoped(self):
         self.assert_conversation_matrix(

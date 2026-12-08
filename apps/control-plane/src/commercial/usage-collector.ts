@@ -136,7 +136,7 @@ async function recordLifecycle(pool: Pool, target: { tenant_id: string; database
  * Nothing is recorded unless the observation names the bound database, is fresh, complete, and the
  * binding is unchanged after the observation. A manually suspended trial missing capabilities is only probed to seed its
  * fallback and records no usage. A rejected sample leaves the previous snapshot untouched. */
-export async function collectUsage(pool: Pool, input: { runner: UsageObserveRunner; now?: () => Date; clock?: () => number; log?: (message: string) => void; limit?: number; timeout_ms?: number; budget_ms?: number; signal?: AbortSignal; busy?: () => Promise<boolean> }) {
+export async function collectUsage(pool: Pool, input: { runner: UsageObserveRunner; now?: () => Date; clock?: () => number; log?: (message: string) => void; limit?: number; timeout_ms?: number; budget_ms?: number; signal?: AbortSignal; busy?: (tenantId: string) => Promise<boolean> }) {
   const now = input.now ?? (() => new Date())
   const clock = input.clock ?? Date.now
   const log = input.log ?? ((message: string) => console.error('[usage-collector] %s', logText(message)))
@@ -161,10 +161,10 @@ export async function collectUsage(pool: Pool, input: { runner: UsageObserveRunn
       const deadline = clock() + (input.budget_ms ?? BUDGET_MS)
       for (const target of targets) {
         if (clock() >= deadline || input.signal?.aborted) break
-        // A provision, backup or restore owns the shared runtime: an observation container would
-        // collide with its writer check, so stop before this tenant (and retry soon). A check
-        // that cannot be answered counts as busy.
-        if (input.busy && await input.busy().catch(() => true)) { result.busy = true; break }
+        // A provision, backup or restore owns the shared runtime (an observation container would collide with its
+        // writer check), or this tenant is being reconfigured: skip this tenant (and retry soon). A check that cannot
+        // be answered counts as busy.
+        if (input.busy && await input.busy(target.tenant_id).catch(() => true)) { result.busy = true; continue }
         try {
           // The attempt is recorded before observing, so a hang or failure still moves the tenant to the back.
           await pool.query('INSERT INTO usage_collection_attempts(tenant_id,attempted_at) VALUES($1,clock_timestamp()) ON CONFLICT (tenant_id) DO UPDATE SET attempted_at=excluded.attempted_at', [target.tenant_id])

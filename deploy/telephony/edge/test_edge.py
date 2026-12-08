@@ -39,8 +39,8 @@ DOMAIN = f'http://{APEX_HOST}, http://*.{APEX_HOST}'
 
 SNAPSHOT = {
     'companies': {
-        COMPANY_HOST: {'asterisk': '10.0.3.11:8088', 'agent': '10.0.3.11:8601'},
-        OTHER_HOST: {'asterisk': '10.0.3.12:8088', 'agent': '10.0.3.12:8601'},
+        COMPANY_HOST: {'freeswitch': '10.0.3.11:5066', 'agent': '10.0.3.11:8601'},
+        OTHER_HOST: {'freeswitch': '10.0.3.12:5066', 'agent': '10.0.3.12:8601'},
     },
 }
 
@@ -199,7 +199,8 @@ def _private_header_names() -> set[str]:
     listing = subprocess.run(['git', 'ls-files', '-z', 'apps', 'packages', 'odoo-addons', 'deploy', 'tools'], cwd=ROOT,
                              capture_output=True, check=False)
     if listing.returncode:
-        raise unittest.SkipTest('git cannot list the tracked sources')
+        msg = 'git cannot list the tracked sources'
+        raise unittest.SkipTest(msg)
     names: set[str] = set()
     for name in listing.stdout.decode().split('\0'):
         if not name or name.startswith('deploy/telephony/edge/') or TEST_PATH.search(name) or not SOURCE_FILE.search(name):
@@ -228,18 +229,18 @@ def _rules(text: str) -> str:
 class TestRender(unittest.TestCase):
     """A valid snapshot renders both routes, one host at a time."""
 
-    def test_a_company_host_gets_its_own_asterisk_and_agent(self):
+    def test_a_company_host_gets_its_own_freeswitch_and_agent(self):
         rules = _rules(_rendered())
         self.assertIn('\t\thost acme.example.test\n\t\tpath /ws', rules)
-        self.assertIn('reverse_proxy @telephony_websocket_0 10.0.3.11:8088', rules)
+        self.assertIn('reverse_proxy @telephony_websocket_0 10.0.3.11:5066', rules)
         self.assertIn('\t\thost acme.example.test\n\t\tmethod GET\n'
                       '\t\tpath_regexp telephony_recording_token_0 ^/pbx/recordings/[A-Za-z0-9_.-]+$', rules)
         self.assertIn('reverse_proxy @telephony_recording_0 10.0.3.11:8601', rules)
-        # The other company's host is routed to its own package, never to acme's.
-        self.assertIn('reverse_proxy @telephony_websocket_1 10.0.3.12:8088', rules)
+        # The other company's host is routed to its own cell, never to acme's.
+        self.assertIn('reverse_proxy @telephony_websocket_1 10.0.3.12:5066', rules)
 
     def test_the_web_socket_carries_the_real_client_address(self):
-        # Asterisk keys failed SIP registrations by impersonation and address together (design 11.3).
+        # FreeSWITCH keys failed SIP registrations by (domain, extension, real client IP) (design 11.3).
         self.assertIn('header_up X-Forwarded-For {client_ip}', _rules(_rendered()))
 
     def test_the_private_edge_headers_never_cross_to_a_pbx_host(self):
@@ -300,9 +301,10 @@ class TestRender(unittest.TestCase):
         self.assertNotIn('nobody.example.test', text)
         self.assertNotIn('unknown.example.test', text)
 
-    def test_the_ari_path_is_never_forwarded(self):
+    def test_control_paths_are_never_forwarded(self):
         text = _rules(_rendered())
         self.assertNotIn('/ari', text)
+        self.assertNotIn('/fs/xml-curl', text)
         self.assertEqual(sorted(re.findall(r'^\t\tpath (/\S+)$', text, re.MULTILINE)),
                          ['/ws'] * 2 * len(SNAPSHOT['companies']))  # the 403 matcher and the forwarding one
 
@@ -328,7 +330,7 @@ class TestRender(unittest.TestCase):
         buffer = io.StringIO()
         with tempfile.TemporaryDirectory() as tmp:
             path = _write(Path(tmp) / render_edge.SNAPSHOT_NAME,
-                          {'companies': {COMPANY_HOST: {'asterisk': '10.0.3.11:99999', 'agent': '10.0.3.11:8601'}}})
+                          {'companies': {COMPANY_HOST: {'freeswitch': '10.0.3.11:99999', 'agent': '10.0.3.11:8601'}}})
             out = Path(tmp) / 'telephony.caddy'
             with redirect_stderr(buffer):
                 self.assertEqual(render_edge.main(['--snapshot', str(path), '--out', str(out)]), 1)
@@ -346,29 +348,30 @@ class TestRefusals(unittest.TestCase):
 
     def test_a_malformed_snapshot_is_refused(self):
         for snapshot in ({'companies': 'nope'}, {'companies': []}, {}, {'sites': {}},
-                         {'companies': {COMPANY_HOST: {'asterisk': '10.0.3.11:8088'}}},
-                         {'companies': {COMPANY_HOST: {'asterisk': '10.0.3.11:8088', 'agent': 'x', 'extra': 1}}}):
+                         {'companies': {COMPANY_HOST: {'freeswitch': '10.0.3.11:5066'}}},
+                         {'companies': {COMPANY_HOST: {'asterisk': '10.0.3.11:8088', 'agent': '10.0.3.11:8601'}}},
+                         {'companies': {COMPANY_HOST: {'freeswitch': '10.0.3.11:5066', 'agent': 'x', 'extra': 1}}}):
             with self.subTest(snapshot=snapshot):
                 self._refused(snapshot)
 
     def test_an_upstream_that_is_not_host_and_port_is_refused(self):
-        for upstream in ('10.0.3.11', '10.0.3.11:', 'acme:0', 'acme:65536', 'acme:80/../x', 'ACME.test:8088',
-                         'acme test:8088', 'acme.test:8o88', ' acme.test:8088'):
+        for upstream in ('10.0.3.11', '10.0.3.11:', 'acme:0', 'acme:65536', 'acme:80/../x', 'ACME.test:5066',
+                         'acme test:5066', 'acme.test:5o66', ' acme.test:5066'):
             with self.subTest(upstream=upstream):
-                self._refused({'companies': {COMPANY_HOST: {'asterisk': upstream, 'agent': '10.0.3.11:8601'}}})
+                self._refused({'companies': {COMPANY_HOST: {'freeswitch': upstream, 'agent': '10.0.3.11:8601'}}})
 
     def test_a_host_that_is_not_a_lowercase_name_is_refused(self):
         for host in ('Acme.example.test', 'acme', '-acme.example.test', 'acme..example.test', ''):
             with self.subTest(host=host):
                 self._refused({'companies': {
-                    host: {'asterisk': '10.0.3.11:8088', 'agent': '10.0.3.11:8601'}}})
+                    host: {'freeswitch': '10.0.3.11:5066', 'agent': '10.0.3.11:8601'}}})
 
     def test_a_repeated_key_is_refused(self):
         # json keeps the last silently, which would drop a company's route without a word.
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / render_edge.SNAPSHOT_NAME
-            path.write_text('{"companies": {"a.example.test": {"asterisk": "1.1.1.1:1", "agent": "1.1.1.1:2"},'
-                            ' "a.example.test": {"asterisk": "1.1.1.1:3", "agent": "1.1.1.1:4"}}}', encoding='utf-8')
+            path.write_text('{"companies": {"a.example.test": {"freeswitch": "1.1.1.1:1", "agent": "1.1.1.1:2"},'
+                            ' "a.example.test": {"freeswitch": "1.1.1.1:3", "agent": "1.1.1.1:4"}}}', encoding='utf-8')
             with self.assertRaises(render_edge.SnapshotError):
                 render_edge.render(path)
 
@@ -479,11 +482,11 @@ class TestCaddy(unittest.TestCase):
             with self.subTest(case=f'{method} {path} {headers}'):
                 self.assertEqual(status, expected)
 
-    def test_the_upstream_never_sees_a_forged_header_and_asterisk_sees_the_real_client(self):
+    def test_the_upstream_never_sees_a_forged_header_and_freeswitch_sees_the_real_client(self):
         """An echoing upstream shows what each forward hands over. The client claims every forwarding and private header
         (none of the private ones listed, so the 403 does not decide it: only the prefix rules do) and the upstream gets
         none of them. /ws gets X-Forwarded-For equal to the client address; the recording forward gets no address."""
-        snapshot = {'companies': {COMPANY_HOST: {'asterisk': f'127.0.0.1:{BACKEND_PORT}',
+        snapshot = {'companies': {COMPANY_HOST: {'freeswitch': f'127.0.0.1:{BACKEND_PORT}',
                                                  'agent': f'127.0.0.1:{BACKEND_PORT}'}}}
         claims = ('X-Forwarded-For: 6.6.6.6', 'X-Forwarded-Host: evil.test', 'X-Forwarded-Proto: gopher',
                   'X-Forwarded-Unlisted: 1', 'Forwarded: for=6.6.6.6', 'X-Liwan-Unlisted: 1', 'X-Odoo-Unlisted: 1',
@@ -497,7 +500,7 @@ class TestCaddy(unittest.TestCase):
     def test_a_listed_private_header_never_reaches_the_upstream(self):
         """The 403 answers before the proxy, so the upstream sees nothing; the pbx-agent's own trust headers are among
         the names refused (a client must not be able to present a signature to the agent through the edge)."""
-        snapshot = {'companies': {COMPANY_HOST: {'asterisk': f'127.0.0.1:{BACKEND_PORT}',
+        snapshot = {'companies': {COMPANY_HOST: {'freeswitch': f'127.0.0.1:{BACKEND_PORT}',
                                                  'agent': f'127.0.0.1:{BACKEND_PORT}'}}}
         cases = [(COMPANY_HOST, 'GET', path, 403, (f'{name}: forged',))
                  for path in ('/ws', '/pbx/recordings/token.abc')
