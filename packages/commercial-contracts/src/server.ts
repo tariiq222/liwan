@@ -44,6 +44,8 @@ export function signServiceRequest(input: ServiceSignInput): Record<string, stri
   }
 }
 
+export const SERVICE_ASSERTION_SKEW_SECONDS = 30
+
 export function verifyServiceRequest(input: Omit<ServiceSignInput, 'actor' | 'issuer' | 'timestamp' | 'nonce'> & { headers: Headers; actor?: number | string; issuer?: string; timestamp?: number; nonce?: string; now?: number }): { actor: number | 'anonymous'; issuer: string; nonce: string; timestamp: number } | null {
   if (Buffer.byteLength(input.key) < 32) return null
   const issuer = input.issuer ?? value(input.headers, 'x-liwan-issuer')
@@ -56,7 +58,7 @@ export function verifyServiceRequest(input: Omit<ServiceSignInput, 'actor' | 'is
   if (!issuer || !/^[a-zA-Z0-9._-]{1,128}$/.test(issuer) || (anonymous ? actorText !== 'anonymous' : !/^[1-9][0-9]*$/.test(actorText)) || !/^\d{10,}$/.test(timestampText) || !nonce || !/^[a-zA-Z0-9._-]{1,128}$/.test(nonce) || !received || !/^[a-f0-9]{64}$/.test(received)) return null
   const actor = anonymous ? 'anonymous' : Number(actorText)
   const timestamp = Number(timestampText)
-  if ((!anonymous && !Number.isSafeInteger(actor)) || !Number.isSafeInteger(timestamp) || Math.abs(now - timestamp) > 30) return null
+  if ((!anonymous && !Number.isSafeInteger(actor)) || !Number.isSafeInteger(timestamp) || Math.abs(now - timestamp) > SERVICE_ASSERTION_SKEW_SECONDS) return null
   const expected = signature({ method: input.method, path: input.path, body: input.body ?? '', actor, issuer, key: input.key, timestamp, nonce })
   if (!timingSafeEqual(Buffer.from(received, 'hex'), Buffer.from(expected, 'hex'))) return null
   return { actor, issuer, nonce, timestamp }
