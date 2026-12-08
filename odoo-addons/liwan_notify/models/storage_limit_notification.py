@@ -127,8 +127,9 @@ class LiwanNotifyStorageLimit(models.AbstractModel):
         mail = self.env['liwan.notify.mail']
         for user in self._liwan_administrators():
             # Only the recipient reads their own bell rows; the uploader's lookup would find nothing. The uploader's
-            # companies are replaced too: a record rule refuses a recipient who is not a member of one of them.
-            recipient = notify.with_user(user).with_context(allowed_company_ids=list(user._get_company_ids()))
+            # companies are dropped too (Odoo then takes the recipient's): a record rule refuses a recipient who is not a
+            # member of one of them.
+            recipient = notify.with_user(user).with_context(allowed_company_ids=[])
             if any(recipient._liwan_key_taken(self._liwan_key(step, limit_mb, user)) for step in told_by):
                 continue
             delivered = notify._liwan_deliver(

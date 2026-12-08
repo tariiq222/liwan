@@ -270,9 +270,12 @@ class TestStorageLimitNotification(TransactionCase):
         with self.assertRaises(AccessError):
             self.env['liwan.notify.service'].with_user(self.admin).with_context(**in_branch)._liwan_key_taken(KIND)
         self.used = LIMIT_MB * 1048576 * 79 // 100
+        # A cold cache: the claim must not store the uploader's view of the administrator's companies.
+        self.env.registry.clear_cache()
         self.assertTrue(
             self.service.with_user(self.employee).with_context(**in_branch)._liwan_claim_storage(2 * 1048576),
         )
+        self.assertIn(self.company.id, self.admin._get_company_ids())
         self.assertEqual(len(self._bell(self.admin)), 1)
 
     def test_vendor_support_accounts_are_not_warned(self):
