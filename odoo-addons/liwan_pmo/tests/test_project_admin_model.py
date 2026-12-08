@@ -27,9 +27,6 @@ class TestProjectAdminModel(LiwanPmoCase):
         super().setUp()
         # Plain PMO settings: the extensions of an installed bridge are left out, as in LiwanPmoCase.
         self.patch(type(self.Settings), '_liwan_settings_extensions', lambda _model: [])
-        params = self.env['ir.config_parameter'].sudo()
-        params.set_param('liwan_pmo.project_creators', 'managers')
-        params.set_param('liwan_pmo.default_stages', False)
 
     # --- rules -------------------------------------------------------------
     def test_can_manage_assigned_user_outside_group(self):
@@ -57,11 +54,6 @@ class TestProjectAdminModel(LiwanPmoCase):
         self.assertTrue(p.with_user(self.other)._liwan_can_manage())
 
     def test_settings_validation_and_access(self):
-        params = self.env['ir.config_parameter'].sudo()
-        legacy_before = (
-            params.get_param('liwan_pmo.project_creators'),
-            params.get_param('liwan_pmo.default_stages'),
-        )
         self.assertEqual(
             self.Settings.with_user(self.manager).set_values({
                 'project_creators': 'employees',
@@ -78,10 +70,8 @@ class TestProjectAdminModel(LiwanPmoCase):
         self.assertEqual(out['default_stages'], [{'name': 'A', 'fold': True}])
         company = self.env.company
         company.invalidate_recordset([
-            'liwan_pmo_settings_initialized', 'liwan_pmo_project_creators',
-            'liwan_pmo_default_stages',
+            'liwan_pmo_project_creators', 'liwan_pmo_default_stages',
         ])
-        self.assertTrue(company.liwan_pmo_settings_initialized)
         self.assertEqual(company.liwan_pmo_project_creators, 'employees')
         self.assertEqual(
             json.loads(company.liwan_pmo_default_stages),
@@ -109,19 +99,15 @@ class TestProjectAdminModel(LiwanPmoCase):
                 'extensions': [],
             },
         )
-        self.assertEqual(
-            (params.get_param('liwan_pmo.project_creators'), params.get_param('liwan_pmo.default_stages')),
-            legacy_before,
-        )
 
     def test_settings_get_falls_back_on_malformed_stored_stages(self):
-        params = self.env['ir.config_parameter'].sudo()
-        params.set_param('liwan_pmo.default_stages', '{"x": 1}')
+        company = self.env.company
+        company._liwan_write_pmo_settings({'liwan_pmo_default_stages': '{"x": 1}'})
         stages = self.Settings.get()['default_stages']
         self.assertEqual(len(stages), 4)
         self.assertEqual([s['name'] for s in stages], ['جديد', 'قيد التنفيذ', 'مراجعة', 'منجز'])
 
-        params.set_param('liwan_pmo.default_stages', '[{"fold": true}]')
+        company._liwan_write_pmo_settings({'liwan_pmo_default_stages': '[{"fold": true}]'})
         stages = self.Settings.get()['default_stages']
         self.assertEqual(len(stages), 4)
         self.assertEqual([s['name'] for s in stages], ['جديد', 'قيد التنفيذ', 'مراجعة', 'منجز'])
