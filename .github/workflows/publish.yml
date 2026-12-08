@@ -5,7 +5,7 @@ name: publish
 #
 # It runs for a release/19.0.X.Y.Z tag only; a push to main starts no publish run. For a tag whose commit is in main it builds
 # the nine images for linux/arm64 on an arm64 runner (staging and production are arm64; nothing is emulated), scans them
-# with deploy/ci/image.sh, pushes them, writes liwan-release:<commit> covering linux/arm64 and tells staging. A tag whose
+# with deploy/ci/image.sh (a fixable CRITICAL or HIGH finding stops the run), pushes them, writes liwan-release:<commit> covering linux/arm64 and tells staging. A tag whose
 # document already covers linux/arm64 rebuilds nothing and only tells staging again. Nothing here targets a live customer
 # environment.
 #
@@ -100,6 +100,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and scan the images
         run: deploy/ci/publish.sh build
+        env:
+          LIWAN_IMAGE_BLOCK_HIGH: '1'
       - name: Push the images
         run: deploy/ci/publish.sh push
         env:

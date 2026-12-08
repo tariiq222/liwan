@@ -409,14 +409,15 @@ and guard without external services (web answers `/login`, vendor-admin serves a
 denies an unknown host with 403 and passes its healthcheck) and asserts none runs as root, validates both
 Caddyfiles with the proxy image and checks its rate-limit module (the official Caddy base keeps root), and
 writes each image's tag, content digest and registry digest to the job summary (the CI images are built, never pushed, so the
-registry digest reads `not published`). After the smoke checks it scans all six
-images with Trivy 0.75.0 (the official `aquasec/trivy` container, pinned by tag and digest, run against the
-Docker socket) for vulnerabilities that have a fix available: any CRITICAL finding fails the stage, HIGH findings
-are listed in the job log and counted in the summary without failing, and a scanner error (for example the
-vulnerability database download) fails the stage with a message instead of passing. All images are scanned before
-the stage fails. The scan covers OS and language packages known to the Trivy database at run time, not the
-application code, and it does not allowlist anything. The daily `image-scan` workflow runs the same stage on `main`,
-so an advisory published against an unchanged base image fails there first instead of in every pull request. The stage also
+registry digest reads `not published`). After the smoke checks it scans all nine
+images with Trivy 0.75.0 (the official `aquasec/trivy` container, pinned by tag and digest, reading a `docker save`
+tarball) for vulnerabilities that have a fix available: any CRITICAL finding fails the stage. HIGH findings also fail
+it with `LIWAN_IMAGE_BLOCK_HIGH=1`, which the `publish` workflow (so nothing is pushed) and the daily `image-scan`
+workflow set; without it, as in the `ci` image job, they are listed in the job log and counted in the summary without
+failing. A scanner error (for example the vulnerability database download) fails the stage with a message instead of
+passing. All images are scanned before the stage fails. The scan covers OS and language packages known to the Trivy
+database at run time, not the application code, and it does not allowlist anything. The daily `image-scan` workflow
+runs the same stage on `main`, so an advisory published against an unchanged base image fails there before a release. The stage also
 writes a CycloneDX SBOM (packages and licenses, from the pinned Trivy) for each image into `LIWAN_SBOM_DIR`; both the `ci` image
 job and the `image-scan` workflow upload them as the `image-sbom` artifact (30 days), and a generator error fails the stage.
 This stage publishes nothing. The `publish` workflow (`.github/workflows/publish.yml`, `deploy/ci/publish.sh`) runs on `release/**` tags only, never on pull requests or pushes to `main`. It builds and gates the images for linux/arm64 on an arm64 runner (staging and production are arm64; no amd64 image is built or published), and pushes the
