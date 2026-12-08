@@ -122,13 +122,20 @@ class LiwanSalesBilling(models.AbstractModel):
 
     @api.model
     def _liwan_lock(self, order):
-        """``order`` locked and read again (a ``NO KEY UPDATE`` lock, as Sales takes when a payment confirms an order: the
-        invoice only adds lines that point at the row), else 409 ``conflict`` when another transaction holds it."""
+        """``order`` locked, guarded and read again (a ``NO KEY UPDATE`` lock, as Sales takes when a payment confirms an
+        order: the invoice only adds lines that point at the row), else 409 ``conflict`` when another transaction holds it.
+
+        A lock alone does not refresh a REPEATABLE READ snapshot, so every transaction that takes it also writes the
+        order's guard row (``liwan.sales.billing.guard``), in the environment the order came in. One that started
+        before another billing decision committed then fails serialization here, and Odoo runs it again on what that
+        decision left.
+        """
         try:
             order.lock_for_update(allow_referencing=True)
         except LockError as error:
             code = 'conflict'
             raise LiwanAccessRule(code, 'this order is being invoiced right now; try again', status=409) from error
+        order.env['liwan.sales.billing.guard']._liwan_touch(order)
         order.invalidate_recordset()
         return order
 

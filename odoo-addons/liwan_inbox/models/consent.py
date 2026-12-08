@@ -45,10 +45,14 @@ class LiwanInboxOptKeyword(models.Model):
                                  default=lambda self: self.env.company)
     kind = fields.Selection(KEYWORD_KINDS, required=True)
     value = fields.Char(required=True, size=KEYWORD_LENGTH)
-    normalized = fields.Char(compute='_compute_normalized', store=True, index=True)
+    # Computed before the insert, so the row meets the unique constraint when it is created, not at a later flush.
+    normalized = fields.Char(compute='_compute_normalized', store=True, precompute=True, index=True)
 
-    _kind_normalized_unique = models.Constraint(
-        'UNIQUE(company_id, kind, normalized)', 'A keyword is unique per company and kind.',
+    # The whole rule of a keyword: one row per company, whatever its kind, so a word never both stops and resumes.
+    # The database holds it because a search in a constraint reads its own snapshot and misses a concurrent insert.
+    _normalized_unique = models.Constraint(
+        'UNIQUE(company_id, normalized)',
+        'A keyword is listed once per company: it cannot both stop and resume marketing messages.',
     )
 
     @api.depends('value')
@@ -56,16 +60,11 @@ class LiwanInboxOptKeyword(models.Model):
         for keyword in self:
             keyword.normalized = normalize_text(keyword.value)
 
-    @api.constrains('normalized', 'kind')
+    @api.constrains('normalized')
     def _check_keyword(self):
         for keyword in self:
             if not keyword.normalized:
                 raise ValidationError(self.env._('A keyword needs at least one letter.'))
-            clash = self.search_count([
-                ('company_id', '=', keyword.company_id.id), ('normalized', '=', keyword.normalized), ('kind', '!=', keyword.kind),
-            ])
-            if clash:
-                raise ValidationError(self.env._('A keyword cannot both stop and resume marketing messages.'))
 
     @api.model
     def _liwan_match(self, company, text):
