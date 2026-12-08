@@ -4,6 +4,7 @@ to the agent that never leaves for another host."""
 import json
 import threading
 import urllib.error
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from odoo import fields
@@ -29,6 +30,7 @@ from odoo.addons.liwan_telephony.models.feature_registry import (
 from odoo.addons.liwan_telephony.models.telephony_call import RETENTION_CRON
 from odoo.addons.liwan_telephony.models.telephony_cron import (
     DELETE_RECORDINGS_PATH,
+    LOST_END_GRACE,
     SWEEP_RECORDINGS_PATH,
 )
 
@@ -117,6 +119,34 @@ class TestRecordingLifecycle(LiwanTelephonyCase):
         self.assertEqual(
             (self.call.recording_state, ringing.recording_state, unrecorded.recording_state),
             ('expired', 'available', 'none'),
+        )
+
+    def test_an_anonymised_call_whose_end_was_lost_is_asked_about_after_the_grace_period(self):
+        calls = self.env['liwan.telephony.call']
+        recorded = calls.create({'linkedid': '1764300001.1', 'direction': 'in', 'state': 'answered'})
+        unrecorded = calls.create({'linkedid': '1764300001.2', 'direction': 'in', 'state': 'ringing'})
+        ringing = calls.create({'linkedid': '1764300001.3', 'direction': 'in', 'state': 'ringing'})
+        (recorded | unrecorded | ringing)._liwan_anonymise()
+        # Odoo strips the log-access columns from create and write values: the rows are aged in SQL.
+        self.env.cr.execute(
+            'UPDATE liwan_telephony_call SET create_date = %s WHERE id IN %s',
+            (fields.Datetime.now() - LOST_END_GRACE - timedelta(hours=1), (recorded.id, unrecorded.id)),
+        )
+        calls.invalidate_model()
+
+        def answer(method, url, payload, headers, timeout):
+            body = json.loads(payload)
+            if url.endswith(SWEEP_RECORDINGS_PATH):
+                return {'deleted': []}
+            self.sent.append(sorted(body['linkedids']))
+            return {'deleted': [recorded.linkedid], 'missing': [unrecorded.linkedid]}
+
+        self.answer = answer
+        self.assertEqual(self.env['liwan.telephony.cron']._liwan_expire_recordings(), 1)
+        self.assertEqual(self.sent, [[recorded.linkedid, unrecorded.linkedid]])
+        self.assertEqual(
+            (recorded.recording_state, unrecorded.recording_state, ringing.recording_state),
+            ('expired', 'none', 'none'),
         )
 
     def test_the_agent_request_follows_no_redirect(self):

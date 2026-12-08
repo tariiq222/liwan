@@ -254,24 +254,35 @@ def _stop_recordings(ari: AriClient, root: Path) -> list[str]:
     return stopped
 
 
-def _delete_recordings(root: Path, linkedids: Sequence[str], live_call: Callable[[str], bool]) -> tuple[list[str], list[str]]:
+def _delete_recordings(
+    root: Path, linkedids: Sequence[str], live_call: Callable[[str], bool]
+) -> tuple[list[str], list[str], list[str]]:
     """Delete the recordings of the calls Odoo no longer keeps and report what happened to each.
 
     A call the stream still has a leg of is left alone and reported in neither list: its recording is still being
     written, and Odoo must keep it available. A call without a file is ``missing``, which a repeat of the same
-    request reports again instead of failing.
+    request reports again instead of failing. A file the system refuses to delete is ``failed``, and the rest of the
+    request goes on.
     """
     deleted: list[str] = []
     missing: list[str] = []
+    failed: list[str] = []
     for linkedid in linkedids:
         if live_call(linkedid):
             log.info("recording kept: call %s is live", linkedid)
-        elif delete_recording(root, linkedid):
+            continue
+        try:
+            removed = delete_recording(root, linkedid)
+        except OSError:
+            log.warning("recording not deleted: call %s cannot be removed", linkedid)
+            failed.append(linkedid)
+            continue
+        if removed:
             log.info("recording deleted: call %s", linkedid)
             deleted.append(linkedid)
         else:
             missing.append(linkedid)
-    return deleted, missing
+    return deleted, missing, failed
 
 
 def register_odoo_routes(
@@ -398,8 +409,8 @@ def register_odoo_routes(
         raw_body, header_db = await _verify_reverse(request, settings, now=now)
         body = _parse_body(raw_body, RecordingDeleteRequest, settings, header_db)
         linkedids = _require_call_ids(body.linkedids)
-        deleted, missing = await run_in_threadpool(_delete_recordings, settings.recordings_dir, linkedids, live_call)
-        return {"deleted": deleted, "missing": missing}
+        deleted, missing, failed = await run_in_threadpool(_delete_recordings, settings.recordings_dir, linkedids, live_call)
+        return {"deleted": deleted, "missing": missing, "failed": failed}
 
     @app.post("/recordings/sweep")
     async def sweep(request: Request) -> dict:

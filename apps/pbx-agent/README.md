@@ -38,7 +38,7 @@ company keys; the shared side derives them (12.6) and they reach this host as va
 | `/recordings/link` | POST | private (Odoo) | Mints a short-lived signed recording URL with bounded clock tolerance |
 | `/recording/config` | PUT | private (Odoo) | Writes the company's recording policy row (`always`/`off` plus the announcement flag) that the dialplan reads through Asterisk realtime; answers `{"applied": true}` |
 | `/recordings/stop` | POST | private (Odoo) | Stops the recorder of every live channel of the tenant and removes what each live call wrote, for a policy that is now `off`; answers `{"stopped": [...]}` |
-| `/recordings/delete` | POST | private (Odoo) | Deletes the recordings of up to 500 calls by `linkedid`, skipping a call the stream observed within the last 12 hours, and answers `{"deleted": [...], "missing": [...]}`; one id purges one call |
+| `/recordings/delete` | POST | private (Odoo) | Deletes the recordings of up to 500 calls by `linkedid`, skipping a call the stream observed within the last 12 hours, and answers `{"deleted": [...], "missing": [...], "failed": [...]}`; one id purges one call |
 | `/recordings/sweep` | POST | private (Odoo) | Deletes up to 500 recordings last written before `older_than`, whether or not Odoo knows them, and answers `{"deleted": [...], "failed": [...]}` |
 | `/recordings/usage` | GET | private (Odoo) | Answers `{"bytes": n, "files": n}` for the company's recordings |
 
@@ -190,8 +190,8 @@ The siblings of the link share its signature and its contract with Odoo (design 
   therefore costs retention one window, logged once per call (`live leg expired: call ...` on `pbx_agent.ingest`),
   instead of pinning the oldest retention batch and stopping retention for the company. Each other id is `deleted`, or
   `missing` when there is no file — which a repeat of the same request reports again instead of failing. A list over
-  the cap (500) or a name outside the call-id rule answers `422`, and any other OS error propagates so Odoo retries
-  instead of being told a kept file is gone.
+  the cap (500) or a name outside the call-id rule answers `422`. A file the system refuses to delete is in `failed`,
+  never reported gone, and does not stop the rest.
 - **`POST /recordings/sweep`** (`{"database", "older_than"}`) is the collector of the files no list names: a call whose
   events never reached Odoo leaves a recording Odoo cannot ask for. Odoo sends its retention cutoff in Unix seconds on
   every daily run, and the agent deletes the oldest `<call id>.wav` files last written before it, at most 500, leaving

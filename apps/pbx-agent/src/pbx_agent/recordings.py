@@ -53,7 +53,7 @@ def delete_recording(root: Path, call_id: str) -> bool:
 
     ``recording_path`` owns both the name rule and the containment check, so a traversal, a symlink out of the
     directory and a directory named like a recording delete nothing. A file that vanishes between the check and the
-    unlink is ``False``; any other OS error propagates, so Odoo retries instead of being told a kept file is gone.
+    unlink is ``False``; any other OS error propagates, so the caller never reports a kept file as gone.
     """
     path = recording_path(root, call_id)
     if path is None:

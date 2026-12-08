@@ -199,6 +199,17 @@ class TestRecordingRetention(LiwanTelephonyCase):
             self.assertEqual(self.expire(), 0)
         self.assertIn('1764200011.1', logs.output[0])
 
+    def test_a_file_the_batch_could_not_delete_stays_available_and_the_rest_expire(self):
+        stuck = self.recorded_call('1764200012.1', days_ago=RETENTION_DAYS + 20)
+        expired = self.recorded_call('1764200012.2')
+        self.patch_batch(lambda method, url, payload, headers: {
+            'deleted': [expired.linkedid], 'missing': [], 'failed': [stuck.linkedid],
+        })
+        with self.assertLogs(CRON_LOGGER, level='WARNING') as logs:
+            self.assertEqual(self.expire(), 1)
+        self.assertEqual((stuck.recording_state, expired.recording_state), ('available', 'expired'))
+        self.assertIn(stuck.linkedid, logs.output[0])
+
     def test_no_agent_leaves_every_recording_available(self):
         self.env['ir.config_parameter'].sudo().set_param('liwan.telephony.agent_url', '')
         call = self.recorded_call('1764200006.1')

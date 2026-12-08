@@ -542,7 +542,7 @@ class RecordingRoutesTest(unittest.TestCase):
         with self.assertLogs("pbx_agent.odoo_routes", level=logging.INFO) as logs:
             answer = self.delete(["1764049999.1", "1764049999.2", "1764049999.3", "1764049999.1"])
         self.assertEqual(answer.status_code, 200, answer.text)
-        self.assertEqual(answer.json(), {"deleted": ["1764049999.1", "1764049999.2"], "missing": ["1764049999.3"]})
+        self.assertEqual(answer.json(), {"deleted": ["1764049999.1", "1764049999.2"], "missing": ["1764049999.3"], "failed": []})
         self.assertFalse(first.exists())
         self.assertFalse(second.exists())
         # One line per deletion, carrying the call id.
@@ -550,7 +550,7 @@ class RecordingRoutesTest(unittest.TestCase):
         self.assertEqual(len(deleted_lines), 2, logs.output)
         repeat = self.delete(["1764049999.1", "1764049999.2", "1764049999.3"])
         self.assertEqual(repeat.status_code, 200)
-        self.assertEqual(repeat.json(), {"deleted": [], "missing": ["1764049999.1", "1764049999.2", "1764049999.3"]})
+        self.assertEqual(repeat.json(), {"deleted": [], "missing": ["1764049999.1", "1764049999.2", "1764049999.3"], "failed": []})
 
     def test_delete_skips_a_live_call_and_keeps_its_file(self) -> None:
         file = self.recording("1764049999.1")
@@ -559,23 +559,23 @@ class RecordingRoutesTest(unittest.TestCase):
             answer = self.delete(["1764049999.1"])
         self.assertEqual(answer.status_code, 200, answer.text)
         # Neither deleted nor missing: Odoo must leave the recording available.
-        self.assertEqual(answer.json(), {"deleted": [], "missing": []})
+        self.assertEqual(answer.json(), {"deleted": [], "missing": [], "failed": []})
         self.assertTrue(file.exists())
         self.assertEqual(len([line for line in logs.output if "1764049999.1" in line]), 1, logs.output)
         # Once the call has no leg left, the next request deletes the file.
         self.ingest.handle(channel_event("ChannelDestroyed", "1764049999.1"), now=self.now)
-        self.assertEqual(self.delete(["1764049999.1"]).json(), {"deleted": ["1764049999.1"], "missing": []})
+        self.assertEqual(self.delete(["1764049999.1"]).json(), {"deleted": ["1764049999.1"], "missing": [], "failed": []})
         self.assertFalse(file.exists())
 
     def test_delete_removes_the_recording_of_a_call_whose_leg_went_stale(self) -> None:
         """A leg whose end event was lost must not pin the recording forever; past the window the call is dead."""
         file = self.recording("1764049999.1")
         self.ingest.handle(channel_event("ChannelCreated", "1764049999.1"), now=self.now)
-        self.assertEqual(self.delete(["1764049999.1"]).json(), {"deleted": [], "missing": []})
+        self.assertEqual(self.delete(["1764049999.1"]).json(), {"deleted": [], "missing": [], "failed": []})
         self.now += LIVE_LEG_WINDOW_SECONDS
         answer = self.delete(["1764049999.1"], timestamp=int(self.now))
         self.assertEqual(answer.status_code, 200, answer.text)
-        self.assertEqual(answer.json(), {"deleted": ["1764049999.1"], "missing": []})
+        self.assertEqual(answer.json(), {"deleted": ["1764049999.1"], "missing": [], "failed": []})
         self.assertFalse(file.exists())
 
     def test_stop_route_requires_a_reverse_signed_request_and_the_company_database(self) -> None:
@@ -668,7 +668,7 @@ class RecordingRoutesTest(unittest.TestCase):
     def test_delete_reports_a_missing_file_without_an_error(self) -> None:
         answer = self.delete(["1764049999.1"])
         self.assertEqual(answer.status_code, 200, answer.text)
-        self.assertEqual(answer.json(), {"deleted": [], "missing": ["1764049999.1"]})
+        self.assertEqual(answer.json(), {"deleted": [], "missing": ["1764049999.1"], "failed": []})
 
 
 class RecordingStorageRoutesTest(unittest.TestCase):
@@ -750,6 +750,24 @@ class RecordingStorageRoutesTest(unittest.TestCase):
         self.assertTrue(stuck.exists())
         self.assertFalse(old.exists())
 
+    def test_delete_reports_a_file_it_cannot_delete_and_goes_on(self) -> None:
+        stuck = self.record("1700000000.1.wav")
+        other = self.record("1700000000.2.wav")
+        unlink = Path.unlink
+
+        def refuse_one(path: Path, *args, **kwargs) -> None:
+            if path.name == stuck.name:
+                raise PermissionError
+            unlink(path, *args, **kwargs)
+
+        payload = {"database": "liwan_acme", "linkedids": ["1700000000.1", "1700000000.2"]}
+        with mock.patch.object(Path, "unlink", refuse_one), self.assertLogs("pbx_agent.odoo_routes", level=logging.WARNING):
+            answer = signed_request(self.client, "POST", "/recordings/delete", payload=payload)
+        self.assertEqual(answer.status_code, 200)
+        self.assertEqual(answer.json(), {"deleted": ["1700000000.2"], "missing": [], "failed": ["1700000000.1"]})
+        self.assertTrue(stuck.exists())
+        self.assertFalse(other.exists())
+
     def test_sweep_refuses_a_cutoff_younger_than_a_day(self) -> None:
         recent = self.record("1700000000.1.wav", age=1000)
         self.assertEqual(self.sweep(NOW).status_code, 422)
@@ -761,7 +779,7 @@ class RecordingStorageRoutesTest(unittest.TestCase):
         answer = signed_request(
             self.client, "POST", "/recordings/delete", payload={"database": "liwan_acme", "linkedids": ["1700000000.1"]}
         )
-        self.assertEqual(answer.json(), {"deleted": ["1700000000.1"], "missing": []})
+        self.assertEqual(answer.json(), {"deleted": ["1700000000.1"], "missing": [], "failed": []})
         self.assertFalse(purged.exists())
         self.assertTrue(kept.exists())
 

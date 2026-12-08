@@ -144,8 +144,9 @@ leaves a file — steps 1–6 under "Test with Linphone" settle those.
   while the policy is `always` (step 6 under "Test with Linphone").
 - **Retention.** The database's `recording_retention_days` (1 to 3650 days) is enforced by Odoo, not by a timer here:
   a daily `liwan.telephony.cron` run asks `pbx-agent` to delete the recordings of every company's calls past their
-  window, one bounded batch per request, and marks `recording_state = expired` exactly the calls the agent reported
-  `deleted` or `missing`. The recording's timestamp is the call's end; a finished call with no end time falls back to
+  window, one bounded batch per request, and marks `recording_state = expired` the calls the agent reported
+  `deleted`, or `missing` when the row said a recording existed. A file in `failed` could not be removed: its row stays
+  due and Odoo logs it. The recording's timestamp is the call's end; a finished call with no end time falls back to
   the row's creation, never to a guess. The agent skips a call its ARI stream observed within the last 12 hours. That
   set is the stream's memory of what it saw, never a fact about Asterisk, and every reconnect empties it: the skip
   protects an *observed* live call, not any live call, so a call the stream has lost sight of can be deleted and the
@@ -155,6 +156,8 @@ leaves a file — steps 1–6 under "Test with Linphone" settle those.
   behind them to the next run. A recording the agent still holds stays `available` and is logged, and a batch asked
   without a configured agent (or with the settings row missing) stays untouched and is never reported expired. The
   recording of a finished call that was anonymised is asked for in the same batch, whatever its age, ahead of the rest.
+  An anonymised call whose hang-up event was lost is asked about in a request of its own, 24 hours after its first
+  event.
 - **The sweep.** A file whose call never reached Odoo is named by no batch, so each daily run also sends
   `POST /recordings/sweep` with the retention cutoff: the agent deletes up to 500 recordings last written before it,
   leaving a call its stream observes, and answers `{"deleted": [...], "failed": [...]}`; a file it cannot delete is
