@@ -327,8 +327,10 @@ def status(*, record: Path, now: datetime | None = None) -> dict[str, object]:
         rpo_ok = rpo_ok and drill_record.get('rpo_ok') is not False
         rto_ok = rto_ok and drill_record.get('rto_ok') is not False
     freshness = None if finished_at is None else (current - finished_at).total_seconds()
+    checks = drill_record.get('checks', {}) if drill_record else {}
     verified = (
         drill_record is not None and drill_record.get('restore_verified') is True
+        and isinstance(checks, dict) and all(check is not False for check in checks.values())
         and rpo_ok and rto_ok and freshness is not None
         and 0 <= freshness <= active.rpo_seconds
     )
