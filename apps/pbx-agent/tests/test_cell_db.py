@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import sys
 import unittest
 from pathlib import Path
@@ -13,6 +14,7 @@ from fakes import make_tenant
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pbx_agent.cell_db import (  # noqa: E402
+    UPSERT_RECORDING_CONFIG_SQL,
     UPSERT_SESSION_SQL,
     CellStoreError,
     PostgresCellStore,
@@ -32,21 +34,34 @@ class _FakeResult:
 
 
 class _FakeConn:
-    def __init__(self, executed: list[tuple[str, tuple[Any, ...]]], replies: dict[str, list[tuple[Any, ...]]] | None = None) -> None:
+    def __init__(
+        self,
+        executed: list[tuple[str, tuple[Any, ...]]],
+        replies: dict[str, list[tuple[Any, ...]]] | None = None,
+        *,
+        db_up: list[bool] | None = None,
+    ) -> None:
         self._executed = executed
         self._replies = replies or {}
+        self._db_up = db_up
+        self.closed = False
+        self.fail_on_execute: Exception | None = None
+        self.fail_on_close: Exception | None = None
 
-    def __enter__(self) -> _FakeConn:
-        return self
-
-    def __exit__(self, *_args: object) -> None:
-        return None
+    def close(self) -> None:
+        self.closed = True
+        if self.fail_on_close is not None:
+            raise self.fail_on_close
 
     @contextlib.contextmanager
     def transaction(self):
         yield
 
     def execute(self, sql: str, params: tuple[Any, ...] = ()) -> _FakeResult:
+        if self.fail_on_execute is not None:
+            raise self.fail_on_execute
+        if self._db_up is not None and not self._db_up[0]:
+            raise OSError("cell-db transiently down")
         self._executed.append((sql, params))
         for key, rows in self._replies.items():
             if key in sql:
@@ -118,7 +133,7 @@ class PostgresCellStoreTest(unittest.TestCase):
         def connect(_dsn: str, **_kw: object):
             if not db_up[0]:
                 raise OSError("cell-db transiently down")
-            return _FakeConn(executed)
+            return _FakeConn(executed, db_up=db_up)
 
         now = [1000.0]
         store = PostgresCellStore("postgresql://u:p@host/db", connect=connect, clock=lambda: now[0])
@@ -177,7 +192,7 @@ class PostgresCellStoreTest(unittest.TestCase):
         def connect(_dsn: str, **_kw: object):
             if not db_up[0]:
                 raise OSError("db down")
-            return _FakeConn(executed)
+            return _FakeConn(executed, db_up=db_up)
 
         store = PostgresCellStore("postgresql://u:p@host/db", connect=connect)
         store.upsert_recording_config("acme", policy="always", announce=True)
@@ -227,6 +242,66 @@ class PostgresCellStoreTest(unittest.TestCase):
         self.assertIsNone(store.get_default_outbound_line("acme"))
         self.assertIsNone(store.find_mode_b_line_by_username("acme", "line_2"))
         self.assertIsNone(store.find_inbound_route("acme", "+966112223333"))
+
+    def test_a_connection_is_reused_replaced_when_dropped_and_closed_with_the_store(self) -> None:
+        opened: list[_FakeConn] = []
+        executed: list[tuple[str, tuple[Any, ...]]] = []
+
+        def fake_connect(_dsn: str, **_kw: object) -> _FakeConn:
+            conn = _FakeConn(executed)
+            opened.append(conn)
+            return conn
+
+        store = PostgresCellStore("postgresql://u:p@host/db", connect=fake_connect)
+        store.upsert_recording_config("acme", policy="always", announce=True)
+        store.upsert_recording_config("acme", policy="off", announce=False)
+        self.assertEqual(len(opened), 1)
+        self.assertFalse(opened[0].closed)
+
+        # The server dropped the idle connection: the write is repeated once on a fresh one.
+        opened[0].fail_on_execute = OSError("server closed the connection")
+        executed.clear()
+        store.upsert_recording_config("acme", policy="always", announce=False)
+        self.assertEqual(len(opened), 2)
+        self.assertTrue(opened[0].closed)
+        self.assertEqual(executed, [(UPSERT_RECORDING_CONFIG_SQL, ("acme", "always", False))])
+
+        store.close()
+        self.assertTrue(opened[1].closed)
+
+    def test_close_prevents_late_return_to_idle_pool_and_isolates_close_errors(self) -> None:
+        executed: list[tuple[str, tuple[Any, ...]]] = []
+        opened: list[_FakeConn] = []
+
+        def fake_connect(_dsn: str, **_kw: object) -> _FakeConn:
+            conn = _FakeConn(executed)
+            opened.append(conn)
+            return conn
+
+        # 1. An in-flight operation finishing after close() closes its connection instead of repopulating _idle.
+        store = PostgresCellStore("postgresql://u:p@host/db", connect=fake_connect)
+
+        def close_mid_flight(conn: Any) -> None:
+            conn.execute("SELECT 1")
+            store.close()
+
+        store._run(close_mid_flight, write=False)
+        self.assertEqual(len(opened), 1)
+        self.assertTrue(opened[0].closed)
+        self.assertEqual(store._idle, [])
+
+        # 2. One failing conn.close() must not raise or skip closing the remaining pooled connections.
+        store2 = PostgresCellStore("postgresql://u:p@host/db", connect=fake_connect)
+        bad_conn = _FakeConn(executed)
+        bad_conn.fail_on_close = OSError("socket already reset")
+        good_conn = _FakeConn(executed)
+        store2._idle.extend([bad_conn, good_conn])
+
+        with self.assertLogs("pbx_agent.cell_db", level=logging.WARNING):
+            store2.close()
+        self.assertTrue(bad_conn.closed)
+        self.assertTrue(good_conn.closed)
+        self.assertEqual(store2._idle, [])
 
     def test_parse_gateway_name(self) -> None:
         self.assertEqual(parse_gateway_name("t_acme_line_12"), ("acme", 12))

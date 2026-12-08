@@ -61,11 +61,71 @@ class SessionManagerTest(unittest.TestCase):
         self.assertEqual(usernames, [third.auth_username, second.auth_username])
         self.assertNotIn(first.auth_username, usernames)
 
-    def test_db_failure_leaves_sqlite_untouched(self) -> None:
+    def test_db_failure_leaves_the_existing_session_and_a_row_the_reaper_removes(self) -> None:
+        first = self.sessions.issue(self.tenant_a, "1001", now=self.now)
+        first_id = self.sessions.active_sessions("acme", "1001")[0]["auth_id"]
+
         self.store.fail_on.add("upsert_extension_session")
         with self.assertRaises(CellStoreError):
-            self.sessions.issue(self.tenant_a, "1001", now=self.now)
-        self.assertEqual(self.sessions.active_sessions("acme", "1001"), [])
+            self.sessions.issue(self.tenant_a, "1001", now=self.now + 20)
+
+        self.assertEqual(
+            [s.auth_username for s in self.store.list_active_sessions("acme", extension="1001", now=self.now + 20)],
+            [first.auth_username],
+        )
+        self.assertEqual(
+            [r["expires_at"] for r in self.sessions.active_sessions("acme", "1001")],
+            [self.now + 20, self.now + 120],
+        )
+
+        self.store.fail_on.clear()
+        self.assertEqual(self.sessions.reap(now=self.now + 20), 1)
+        self.assertEqual([r["auth_id"] for r in self.sessions.active_sessions("acme", "1001")], [first_id])
+        self.assertEqual(
+            [s.auth_username for s in self.store.list_active_sessions("acme", extension="1001", now=self.now + 20)],
+            [first.auth_username],
+        )
+
+    def test_a_password_in_cell_db_is_already_known_to_the_reaper(self) -> None:
+        """A crash right after the cell-db write leaves a session with an expiry, so the reaper still removes it."""
+
+        class Crash(RuntimeError):
+            pass
+
+        class CrashingStore(FakeCellStore):
+            def upsert_extension_session(self, tenant_id: str, **kwargs) -> None:
+                super().upsert_extension_session(tenant_id, **kwargs)
+                raise Crash
+
+        store = CrashingStore(clock=lambda: self.now)
+        manager = SessionManager(self.settings, store, clock=lambda: self.now)
+        self.addCleanup(manager.close)
+
+        with self.assertRaises(Crash):
+            manager.issue(self.tenant_a, "1001", now=self.now)
+
+        self.assertEqual(len(store.sessions), 1)
+        self.assertEqual(manager.reap(now=self.now + 200), 1)
+        self.assertEqual(store.sessions, {})
+        self.assertEqual(manager.active_sessions("acme", "1001"), [])
+
+    def test_a_write_that_committed_and_then_reported_failure_is_reaped(self) -> None:
+        class LostAnswerStore(FakeCellStore):
+            def upsert_extension_session(self, tenant_id: str, **kwargs) -> None:
+                super().upsert_extension_session(tenant_id, **kwargs)
+                raise CellStoreError("cell database operation failed")
+
+        store = LostAnswerStore(clock=lambda: self.now)
+        manager = SessionManager(self.settings, store, clock=lambda: self.now)
+        self.addCleanup(manager.close)
+
+        with self.assertRaises(CellStoreError):
+            manager.issue(self.tenant_a, "1001", now=self.now)
+
+        self.assertEqual(len(store.sessions), 1)
+        self.assertEqual(manager.reap(now=self.now), 1)
+        self.assertEqual(store.sessions, {})
+        self.assertEqual(manager.active_sessions("acme", "1001"), [])
 
     def test_reap_drops_expired_sessions_and_defers_on_db_error(self) -> None:
         self.sessions.issue(self.tenant_a, "1001", now=self.now)

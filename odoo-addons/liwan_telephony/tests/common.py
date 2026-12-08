@@ -162,7 +162,7 @@ class LiwanTelephonyCase(LiwanApiCase):
         self.patch(
             agent,
             '_liwan_send',
-            lambda _model, method, url, payload, headers: handler(method, url, payload, headers),
+            lambda _model, method, url, payload, headers, _timeout: handler(method, url, payload, headers),
         )
 
 

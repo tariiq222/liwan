@@ -20,11 +20,12 @@ from pbx_agent.cell_db import (  # noqa: E402
     _select_ip_did_match,
     parse_gateway_name,
 )
+from pbx_agent.object_storage import ObjectStorageError  # noqa: E402
 from pbx_agent.settings import Settings  # noqa: E402
-from pbx_agent.tenants import TenantConfig, TenantRegistry  # noqa: E402
+from pbx_agent.tenants import RecordingBucketConfig, TenantConfig, TenantRegistry  # noqa: E402
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
 
 class FakeEsl:
@@ -275,6 +276,9 @@ class FakeCellStore:
             for did, ext in routes:
                 self.inbound_routes[(tenant_id, did)] = (line_id, ext)
 
+    def close(self) -> None:
+        self.calls.append(("close", {}))
+
     def delete_line(self, tenant_id: str, *, line_id: int) -> None:
         self.calls.append(("delete_line", {"tenant_id": tenant_id, "line_id": line_id}))
         self._check_failure("delete_line")
@@ -351,6 +355,91 @@ class FakeCellStore:
         return self.recording_config.get(tenant_id)
 
 
+class FakeObjectStore:
+    """In-memory multi-bucket S3/OCI Object Storage stand-in keyed strictly by ``(endpoint, bucket, call_id)``."""
+
+    def __init__(self, *, fail_on: set[str] | None = None, chunk_size: int = 8) -> None:
+        self.fail_on: set[str] = set(fail_on or ())
+        self._chunk_size = chunk_size
+        self.objects: dict[tuple[str, str, str], bytes] = {}
+        self.calls: list[dict[str, str]] = []
+
+    def _record(self, op: str, cfg: RecordingBucketConfig, call_id: str) -> None:
+        self.calls.append(
+            {
+                "op": op,
+                "endpoint": cfg.endpoint,
+                "region": cfg.region,
+                "bucket": cfg.bucket,
+                "prefix": cfg.prefix,
+                "call_id": call_id,
+                "access_key": cfg.access_key,
+                "secret_key": cfg.secret_key,
+            }
+        )
+
+    def _check_fail(self, op: str, cfg: RecordingBucketConfig) -> None:
+        if op in self.fail_on or f"{op}:{cfg.bucket}" in self.fail_on:
+            raise ObjectStorageError(f"simulated object storage {op} failure")
+
+    def _key(self, cfg: RecordingBucketConfig, call_id: str) -> tuple[str, str, str]:
+        return (cfg.endpoint.lower(), cfg.bucket.lower(), call_id)
+
+    def put_file(self, bucket_cfg: RecordingBucketConfig, call_id: str, local_path: Path) -> None:
+        self._record("put_file", bucket_cfg, call_id)
+        self._check_fail("put_file", bucket_cfg)
+        self.objects[self._key(bucket_cfg, call_id)] = local_path.read_bytes()
+
+    def exists(self, bucket_cfg: RecordingBucketConfig, call_id: str) -> bool:
+        self._record("exists", bucket_cfg, call_id)
+        self._check_fail("exists", bucket_cfg)
+        return self._key(bucket_cfg, call_id) in self.objects
+
+    def open_stream(
+        self,
+        bucket_cfg: RecordingBucketConfig,
+        call_id: str,
+    ) -> tuple[Iterator[bytes], int | None] | None:
+        self._record("open_stream", bucket_cfg, call_id)
+        self._check_fail("open_stream", bucket_cfg)
+        data = self.objects.get(self._key(bucket_cfg, call_id))
+        if data is None:
+            return None
+        size = len(data)
+        chunk_size = self._chunk_size
+
+        def _gen() -> Iterator[bytes]:
+            for idx in range(0, size, chunk_size):
+                yield data[idx : idx + chunk_size]
+
+        return _gen(), size
+
+    def delete(self, bucket_cfg: RecordingBucketConfig, call_id: str) -> bool:
+        self._record("delete", bucket_cfg, call_id)
+        self._check_fail("delete", bucket_cfg)
+        return self.objects.pop(self._key(bucket_cfg, call_id), None) is not None
+
+
+def make_bucket(
+    tenant_id: str = "acme",
+    *,
+    endpoint: str = "https://ns.compat.objectstorage.me-riyadh-1.oraclecloud.com",
+    region: str = "me-riyadh-1",
+    bucket: str | None = None,
+    access_key: str | None = None,
+    secret_key: str | None = None,
+    prefix: str = "telephony/recordings",
+) -> RecordingBucketConfig:
+    return RecordingBucketConfig(
+        endpoint=endpoint,
+        region=region,
+        bucket=bucket or f"liwan-{tenant_id}-recordings",
+        access_key=access_key or f"ak-{tenant_id}-key",
+        secret_key=secret_key or f"sk-{tenant_id}-secret-value",
+        prefix=prefix,
+    )
+
+
 def make_tenant(
     tenant_id: str = "acme",
     *,
@@ -366,6 +455,7 @@ def make_tenant(
     max_outbound_per_minute: int = 30,
     max_recording_bytes: int = 5 * 1024 * 1024 * 1024,
     international_calls: bool = False,
+    recording_storage: RecordingBucketConfig | None = None,
 ) -> TenantConfig:
     host = public_host or f"{tenant_id}.example.test"
     dom = domain or host
@@ -386,6 +476,7 @@ def make_tenant(
         max_outbound_per_minute=max_outbound_per_minute,
         max_recording_bytes=max_recording_bytes,
         international_calls=international_calls,
+        recording_storage=recording_storage,
     )
 
 
@@ -399,6 +490,8 @@ def make_settings(
     stun_url: str | None = "stun:stun.example.test:3478",
     turn_url: str | None = "turns:turn.example.test:5349",
     turn_secret: str | None = "t" * 32,
+    sip_tls: bool = False,
+    sip_tls_cert_dir: str = "/etc/freeswitch-tls",
 ) -> Settings:
     recordings = tmp / "recordings"
     recordings.mkdir(exist_ok=True)
@@ -423,4 +516,6 @@ def make_settings(
         turn_secret=turn_secret,
         session_seconds=session_seconds,
         session_overlap_seconds=session_overlap_seconds,
+        sip_tls=sip_tls,
+        sip_tls_cert_dir=sip_tls_cert_dir,
     )

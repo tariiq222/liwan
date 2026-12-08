@@ -7,11 +7,12 @@ derived ``events_key``, and leg/recording deduplication never collides across te
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from pbx_agent.signing import canonical_json
 
@@ -48,7 +49,26 @@ CREATE TABLE IF NOT EXISTS recordings (
     announced_at INTEGER NOT NULL,
     PRIMARY KEY (tenant_id, linkedid)
 );
+CREATE TABLE IF NOT EXISTS pending_uploads (
+    tenant_id       TEXT NOT NULL,
+    linkedid        TEXT NOT NULL,
+    ended_payload   TEXT NOT NULL,
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at INTEGER NOT NULL,
+    created_at      INTEGER NOT NULL,
+    PRIMARY KEY (tenant_id, linkedid)
+);
+CREATE INDEX IF NOT EXISTS pending_uploads_due ON pending_uploads (next_attempt_at);
 """
+
+
+class PendingUpload(NamedTuple):
+    """One finished call recording queued for upload to its tenant's object storage bucket."""
+
+    tenant_id: str
+    linkedid: str
+    ended_payload: dict
+    attempts: int
 
 
 @dataclass(frozen=True)
@@ -136,6 +156,85 @@ class EventQueue:
     def depth(self) -> int:
         with self._lock:
             row = self._connection.execute("SELECT COUNT(*) FROM events WHERE acknowledged_at IS NULL").fetchone()
+        return int(row[0])
+
+    def enqueue_upload(self, tenant_id: str, linkedid: str, ended_payload: dict, *, now: int) -> bool:
+        """Persist a pending recording upload for ``(tenant_id, linkedid)``; returns ``False`` if already queued."""
+        serialized = canonical_json(ended_payload).decode("utf-8")
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                "INSERT OR IGNORE INTO pending_uploads "
+                "(tenant_id, linkedid, ended_payload, attempts, next_attempt_at, created_at) "
+                "VALUES (?, ?, ?, 0, ?, ?)",
+                (tenant_id, linkedid, serialized, now, now),
+            )
+            return cursor.rowcount == 1
+
+    def due_uploads(self, *, now: int, limit: int = 20) -> list[PendingUpload]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT tenant_id, linkedid, ended_payload, attempts FROM pending_uploads "
+                "WHERE next_attempt_at <= ? ORDER BY created_at, tenant_id, linkedid LIMIT ?",
+                (now, limit),
+            ).fetchall()
+        return [
+            PendingUpload(
+                row["tenant_id"],
+                row["linkedid"],
+                json.loads(row["ended_payload"]),
+                int(row["attempts"]),
+            )
+            for row in rows
+        ]
+
+    def mark_upload_done(self, tenant_id: str, linkedid: str) -> None:
+        with self._lock, self._connection:
+            self._connection.execute(
+                "DELETE FROM pending_uploads WHERE tenant_id = ? AND linkedid = ?",
+                (tenant_id, linkedid),
+            )
+
+    def complete_upload(self, tenant_id: str, linkedid: str, payload: dict, *, now: int) -> bool:
+        """Atomically consume the pending upload and queue the ``ready`` event; ``False`` if cancelled in flight."""
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                "DELETE FROM pending_uploads WHERE tenant_id = ? AND linkedid = ?",
+                (tenant_id, linkedid),
+            )
+            if cursor.rowcount == 0:
+                return False
+            if self._claim(_CLAIM_RECORDING, tenant_id, linkedid, now=now):
+                self._store(tenant_id, payload, now=now)
+            return True
+
+    def retry_upload(self, tenant_id: str, linkedid: str, *, now: int, delay: int) -> None:
+        with self._lock, self._connection:
+            self._connection.execute(
+                "UPDATE pending_uploads SET attempts = attempts + 1, next_attempt_at = ? "
+                "WHERE tenant_id = ? AND linkedid = ?",
+                (int(now) + int(delay), tenant_id, linkedid),
+            )
+
+    def cancel_upload(self, tenant_id: str, linkedid: str) -> bool:
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                "DELETE FROM pending_uploads WHERE tenant_id = ? AND linkedid = ?",
+                (tenant_id, linkedid),
+            )
+            return cursor.rowcount > 0
+
+    def has_pending_upload(self, tenant_id: str, linkedid: str) -> bool:
+        """Return ``True`` when ``(tenant_id, linkedid)`` is queued or in flight for object storage upload."""
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT 1 FROM pending_uploads WHERE tenant_id = ? AND linkedid = ?",
+                (tenant_id, linkedid),
+            ).fetchone()
+        return row is not None
+
+    def pending_upload_count(self) -> int:
+        with self._lock:
+            row = self._connection.execute("SELECT COUNT(*) FROM pending_uploads").fetchone()
         return int(row[0])
 
     def prune(self, *, now: int) -> tuple[int, int, int]:

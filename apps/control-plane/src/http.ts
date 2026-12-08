@@ -49,6 +49,7 @@ import { abandonJobRequestSchema, auditListQuerySchema, operationListStatusSchem
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import type { Config } from './config.js'
 import { hasUnresolvedMutation, transaction } from './db.js'
+import { claimServiceNonce } from './service-nonces.js'
 import { publishRegistryMutation, recoverRegistry, RegistryError, registryMutationSchema } from './shared/registry-store.js'
 import { logText } from './log-text.js'
 
@@ -201,9 +202,7 @@ async function authorize(pool: Pool, req: IncomingMessage, raw: string, config: 
   if (!signed || typeof signed.actor !== 'number' || signed.issuer !== config.installationId) throw new ApiError(401, 'unauthorized', 'Invalid service assertion')
   const actor = signed.actor
   return transaction(pool, async (client) => {
-    await client.query('DELETE FROM service_nonces WHERE expires_at < now()')
-    const nonce = await client.query('INSERT INTO service_nonces(issuer,nonce,expires_at) VALUES($1,$2,now()+interval \'60 seconds\') ON CONFLICT DO NOTHING RETURNING nonce', [signed.issuer, signed.nonce])
-    if (!nonce.rowCount) throw new ApiError(401, 'unauthorized', 'Replayed service assertion')
+    if (!await claimServiceNonce(client, signed)) throw new ApiError(401, 'unauthorized', 'Replayed service assertion')
     let session
     try { session = await resolveSession(client, req.headers['x-liwan-session'], new Date()) } catch (error) { if (error instanceof AdminAuthError) throw new ApiError(401, 'unauthorized', 'Session is not valid'); throw error }
     if (session.accountId !== actor) throw new ApiError(401, 'unauthorized', 'Session is not valid')

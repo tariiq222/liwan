@@ -1,42 +1,29 @@
--- Only the Node migrator can fill the sealed boxes during this transaction.
-DO $$ BEGIN
-  IF current_setting('liwan.seal_payment_tokens', true) IS DISTINCT FROM 'on' THEN
-    RAISE EXCEPTION 'payment token sealing requires the control-plane Node migrator';
+-- Audit, operation and payment events are history: rows are appended and never removed.
+CREATE TRIGGER operation_events_guard BEFORE UPDATE OR DELETE ON operation_events
+  FOR EACH ROW EXECUTE FUNCTION commercial_immutable();
+
+-- The workspace deletion run strips personal keys from metadata; nothing else in an audit row may change.
+CREATE FUNCTION audit_events_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'audit_events_immutable'; END IF;
+  IF to_jsonb(NEW) - 'metadata' IS DISTINCT FROM to_jsonb(OLD) - 'metadata' THEN
+    RAISE EXCEPTION 'audit_events_immutable';
   END IF;
-
-  -- Take the table lock before the token fence, the same order as the retirement check.
-  LOCK TABLE payment_methods IN ACCESS EXCLUSIVE MODE;
-  PERFORM pg_advisory_xact_lock_shared(1414482756, 1);
-  ALTER TABLE payment_methods
-    DROP CONSTRAINT payment_methods_token_present_check,
-    DROP CONSTRAINT payment_methods_token_unique,
-    ADD COLUMN token_fingerprint bytea;
+  RETURN NEW;
 END $$;
+CREATE TRIGGER audit_events_guard BEFORE UPDATE OR DELETE ON audit_events
+  FOR EACH ROW EXECUTE FUNCTION audit_events_guard();
 
--- data-step: seal-payment-tokens
-DO $$ BEGIN
-  IF current_setting('liwan.seal_payment_tokens', true) IS DISTINCT FROM 'on' THEN
-    RAISE EXCEPTION 'payment token sealing requires the control-plane Node migrator';
+-- A confirmed provider event is recorded as accepted with no attempt, then judged once in the same transaction:
+-- that judgement sets outcome, reason and attempt_id. A rejected event and an event bound to its attempt are final.
+CREATE FUNCTION payment_events_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'payment_events_immutable'; END IF;
+  IF OLD.outcome <> 'accepted' OR OLD.attempt_id IS NOT NULL THEN RAISE EXCEPTION 'payment_events_immutable'; END IF;
+  IF to_jsonb(NEW) - 'outcome' - 'reason' - 'attempt_id' IS DISTINCT FROM to_jsonb(OLD) - 'outcome' - 'reason' - 'attempt_id' THEN
+    RAISE EXCEPTION 'payment_events_immutable';
   END IF;
-
-  -- The migrator has replaced each non-null text token with the hex of its sealed box and filled its fingerprint.
-  ALTER TABLE payment_methods
-    ALTER COLUMN provider_token TYPE bytea USING decode(provider_token, 'hex'),
-    ADD CONSTRAINT payment_methods_token_present_check CHECK (
-      (provider_token IS NULL AND status = 'removed' AND token_fingerprint IS NULL)
-      OR (provider_token IS NOT NULL AND octet_length(provider_token) >= 31
-          AND token_fingerprint IS NOT NULL AND octet_length(token_fingerprint) = 32)
-    ),
-    ADD CONSTRAINT payment_methods_token_unique UNIQUE (provider, mode, token_fingerprint);
-
-  -- Every token writer, including direct SQL, shares the checker's advisory fence until commit.
-  CREATE FUNCTION payment_methods_token_write_fence() RETURNS trigger LANGUAGE plpgsql AS $fence$
-  BEGIN
-    PERFORM pg_advisory_xact_lock_shared(1414482756, 1);
-    RETURN NULL;
-  END;
-  $fence$;
-  CREATE TRIGGER payment_methods_token_write_fence
-    BEFORE INSERT OR UPDATE OF provider_token, token_fingerprint OR DELETE OR TRUNCATE ON payment_methods
-    FOR EACH STATEMENT EXECUTE FUNCTION payment_methods_token_write_fence();
+  RETURN NEW;
 END $$;
+CREATE TRIGGER payment_events_guard BEFORE UPDATE OR DELETE ON payment_events
+  FOR EACH ROW EXECUTE FUNCTION payment_events_guard();

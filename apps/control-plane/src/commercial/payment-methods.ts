@@ -15,7 +15,7 @@ export type PaymentMethodRow = {
 export type ActivePaymentMethodRow = PaymentMethodRow & { provider_token: Buffer }
 
 /** The rows that count as the customer's default method: the one default row that is active. */
-const DEFAULT_PAYMENT_METHOD_WHERE = "is_default AND status = 'active'"
+export const DEFAULT_PAYMENT_METHOD_WHERE = "is_default AND status = 'active'"
 
 /** The customer's default active saved card, or null: what auto-renew needs to be enabled and what a renewal charges. */
 export async function defaultPaymentMethod(db: Queryable, customerId: string): Promise<ActivePaymentMethodRow | null> {

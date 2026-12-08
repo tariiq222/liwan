@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { CURRENT_CONSENT_TEXT_VERSION, paymentAttemptRequestSchema, riyadhDate, type FormPaymentSession, type PaymentAttemptRequest } from '@liwan/commercial-contracts'
 import { client, money, monthly, seedPaymentMethod, setup, url } from './commercial-helpers.js'
+import { redateAuditEvents, removeAuditEvents } from './helpers/audit-events.js'
 import { acceptQuote } from '../commercial/orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { PaymentError } from '../commercial/payment-adapter.js'
@@ -47,7 +48,7 @@ suite('card form payments on PostgreSQL', () => {
   beforeEach(async () => {
     vi.restoreAllMocks(); await pool.query('TRUNCATE customers CASCADE'); await pool.query('TRUNCATE commercial_outbox')
     // Rejections naming no order belong to no customer, so nothing above removes them: each test starts without the earlier ones'.
-    await pool.query("DELETE FROM audit_events WHERE action LIKE 'payment.form%'")
+    await removeAuditEvents(pool, "action LIKE 'payment.form%'")
   })
   afterAll(async () => { await pool.end() })
 
@@ -333,7 +334,7 @@ suite('card form payments on PostgreSQL', () => {
       // Once the victim's own attempt consumed the intent, only the missing secret stands in the way.
       consume(f, s)
       await pool.query("UPDATE payment_attempts SET updated_at=now()-interval '10 seconds' WHERE id=$1", [s.attempt_id])
-      await pool.query("DELETE FROM audit_events WHERE action='payment.form_hint_rejected'") // the same payment id is remembered for a few minutes; the intent has changed since
+      await removeAuditEvents(pool, "action='payment.form_hint_rejected'") // the same payment id is remembered for a few minutes; the intent has changed since
       await hint(f, s.attempt_id, attack.payment_id)
       expect((await audits('payment.form_hint_rejected', f.order_id)).map(r => r.metadata.reason)).toEqual(['callback_mismatch'])
       expect(await attemptRow(s.attempt_id)).toMatchObject({ provider_ref: null, status: 'pending' })
@@ -984,7 +985,7 @@ suite('card form payments on PostgreSQL', () => {
         expect(await attemptRow(s.attempt_id)).toMatchObject({ provider_ref: null, status: 'pending' })
         expect(await orderRow(f)).toMatchObject({ payment_state: 'awaiting_payment' })
         // The payment is still free to settle the way it should (once the short memory of its rejection has passed).
-        await pool.query("DELETE FROM audit_events WHERE action LIKE 'payment.form%'")
+        await removeAuditEvents(pool, "action LIKE 'payment.form%'")
         expect(await webhook(f, p.payment_id)).toEqual({ status: 200, outcome: 'accepted' })
         expect(await attemptRow(s.attempt_id)).toMatchObject({ provider_ref: p.payment_id, status: 'succeeded' })
       })
@@ -1070,7 +1071,7 @@ suite('card form payments on PostgreSQL', () => {
     })
 
     describe('what the operator is shown', () => {
-      const backdate = () => pool.query("UPDATE audit_events SET created_at=created_at-interval '30 days' WHERE action LIKE 'payment.form%'")
+      const backdate = () => redateAuditEvents(pool, "created_at-interval '30 days'", "action LIKE 'payment.form%'")
       it('keeps a paid payment of this customer\'s own attempt until it is settled or refunded, however old', async () => {
         const f = await order()
         const s = await form(f)
@@ -1276,7 +1277,7 @@ suite('card form payments on PostgreSQL', () => {
       await reconcile(f)
       expect(f.adapter.searches).toBe(1)
       // After the gap it may; at most four searches in all, the one at the end of the lifetime ignoring the gap.
-      const spaced = () => pool.query("UPDATE audit_events SET created_at=now()-interval '20 minutes' WHERE action='payment.form_payment_searched' AND subject=$1", [s.attempt_id])
+      const spaced = () => redateAuditEvents(pool, "now()-interval '20 minutes'", "action='payment.form_payment_searched' AND subject=$1", [s.attempt_id])
       for (let run = 0; run < 2; run++) { await spaced(); await age(s.attempt_id, AGED); await reconcile(f) }
       expect(f.adapter.searches).toBe(3)
       await age(s.attempt_id, OLD)

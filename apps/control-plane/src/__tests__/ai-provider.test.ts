@@ -10,6 +10,7 @@ import { Pool, type PoolClient } from 'pg'
 import type { VendorCapability } from '@liwan/commercial-contracts'
 import { migrate } from '../db.js'
 import { paymentTokenKeyring, type Config } from '../config.js'
+import { removeAuditEvents } from './helpers/audit-events.js'
 import { aiProviderHttp } from '../ai-provider/http.js'
 import { AI_PROVIDER_SAVE_LOCK } from '../ai-provider/store.js'
 import { syncProviderFile } from '../ai-provider/sync.js'
@@ -305,6 +306,24 @@ describe('testing a connection', () => {
   })
 })
 
+it('finishes provider DNS validation before checking out a connection', async () => {
+  const unavailable = new Error('fixture checkout')
+  const connect = vi.fn().mockRejectedValue(unavailable)
+  let queried!: () => void, resume!: () => void
+  const resolving = new Promise<void>(resolve => { queried = resolve })
+  const pending = new Promise<void>(resolve => { resume = resolve })
+  const saved = aiProviderHttp({ connect } as unknown as Pool, {} as Config, {
+    method: 'PATCH', pathname: '/v1/platform/ai-provider', auth: { actor: 7, capabilities: ['vendor.ai.manage'], stepUpFresh: true, method: 'PATCH' },
+    requireCapability: () => {}, fail: (status, code) => Object.assign(new Error(code), { status, code }),
+    raw: JSON.stringify({ margin_bps: 2000, providers: { llm: { preset: 'custom', base_url: 'https://llm.example.test' } }, models: {}, routes: {}, reason: 'Save provider' }),
+  }, { resolve: async () => { queried(); await pending; return ['8.8.8.8'] } })
+  const rejected = expect(saved).rejects.toBe(unavailable)
+  await resolving
+  try { expect(connect).not.toHaveBeenCalled() }
+  finally { resume(); await rejected }
+  expect(connect).toHaveBeenCalledOnce()
+})
+
 const url = process.env.CONTROL_TEST_DATABASE_URL
 if (url && new URL(url).pathname !== '/liwan_control_scratch_aiprovider') throw new Error('AI provider tests require their own scratch DB')
 const suite = url ? describe : describe.skip
@@ -351,7 +370,7 @@ suite('live PostgreSQL platform provider routes', () => {
     dir = await mkdtemp(join(tmpdir(), 'ai-provider-'))
     config = { admin: { keyring: SECRET, rpId: 'localhost', origin: 'http://localhost', rpName: 'LiwanOS' }, aiPlatformProviderPath: providerFile() } as unknown as Config
     await pool.query('TRUNCATE ai_route, ai_model, ai_provider, ai_provider_config')
-    await pool.query("DELETE FROM audit_events WHERE action LIKE 'ai.platform_provider.%'")
+    await removeAuditEvents(pool, "action LIKE 'ai.platform_provider.%'")
   })
 
   it('answers nothing outside its resource, needs the operations capability for every route and refuses unknown methods', async () => {
@@ -650,6 +669,40 @@ suite('live PostgreSQL platform provider routes', () => {
     expect(won.body.setting).toMatchObject({ margin_bps: 2222, revision: 3 })
     expect(await fileJson()).toMatchObject({ margin_bps: 2222, revision: 3 })  // not the loser's restored content
     expect((await call('GET', '')).body.setting).toMatchObject({ margin_bps: 2222, revision: 3, delivery: 'delivered' })
+  })
+
+  it('fences save and redelivery while a disconnected writer still owns file rollback', async () => {
+    await routedSave()
+    const first = await readFile(providerFile(), 'utf8')
+    const again = (margin_bps: number) => config1({ default: 'mid' }, { providers: { oai: { preset: 'openai' } }, margin_bps })
+    let disconnected!: () => void, resume!: () => void
+    const lostDbLock = new Promise<void>(resolve => { disconnected = resolve })
+    const continueRollback = new Promise<void>(resolve => { resume = resolve })
+    const failing = { query: pool.query.bind(pool), connect: async () => {
+      const client = await pool.connect()
+      client.on('error', () => {}) // The test terminates this raw PostgreSQL checkout on purpose.
+      const ended = new Promise<void>(resolve => { client.once('end', resolve) })
+      const pid = (await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid
+      return withQueryHook(client, async (sql, run) => {
+        if (sql !== 'COMMIT') return run()
+        await pool.query('SELECT pg_terminate_backend($1)', [pid])
+        await ended
+        disconnected()
+        await continueRollback
+        throw new Error('commit connection lost')
+      })
+    } } as unknown as Pool
+    const loser = call('PATCH', '', again(1111), { pool: failing }).catch((error: Error) => error)
+    await lostDbLock
+    try {
+      expect(await readFile(providerFile(), 'utf8')).not.toBe(first)
+      expect(await call('PATCH', '', again(2222))).toEqual({ status: 503, body: { code: 'provider_file_unavailable' } })
+      expect(await call('POST', '/redeliver', { reason: 'Repair file' })).toEqual({ status: 503, body: { code: 'provider_file_unavailable' } })
+    } finally { resume(); await loser }
+    expect(await loser).toMatchObject({ message: 'commit connection lost' })
+    expect(await readFile(providerFile(), 'utf8')).toBe(first)
+    expect((await call('PATCH', '', again(2222))).body.setting).toMatchObject({ margin_bps: 2222, revision: 3, delivery: 'delivered' })
+    expect(await fileJson()).toMatchObject({ margin_bps: 2222, revision: 3 })
   })
 
   it('needs the control plane secret to take a key', async () => {

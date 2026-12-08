@@ -3,11 +3,11 @@
 Routes served:
 * ``GET /pbx/recordings/<token>`` (public via Caddy edge): resolves tenant by ``Host`` header, verifies the
   ``(tenant, call, host, exp)`` token against that tenant's ``reverse_key``, and streams ``audio/wav`` from
-  ``<recordings_dir>/<tenant_id>/<linkedid>.wav``.
+  that tenant's object storage bucket (when configured) or ``<recordings_dir>/<tenant_id>/<linkedid>.wav``.
 * ``GET /health`` (private operator surface): cell ESL reachability/stream, ``cell-db`` reachability, tenant
-  count, recordings disk free space, queue depth, delivery freshness and background worker liveness.
+  count, recordings disk free space, queue depth, pending uploads, delivery freshness and background worker liveness.
 * ``POST /fs/xml-curl`` (cell-internal FreeSWITCH ``mod_xml_curl``): authenticated with ``X-Liwan-FS-Secret``.
-* 12 private Odoo -> cell-agent routes authenticated per tenant with reverse-direction HMAC-SHA256.
+* 14 private Odoo -> cell-agent routes authenticated per tenant with reverse-direction HMAC-SHA256.
 """
 
 from __future__ import annotations
@@ -21,19 +21,21 @@ import time
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from starlette.background import BackgroundTask
 
 from pbx_agent.cell_db import CellStore, CellStoreError, PostgresCellStore
 from pbx_agent.delivery import WORKER_STALE_SECONDS, Delivery
 from pbx_agent.esl import ConnectionState, EslClient, EslListener, EslTransport
 from pbx_agent.health import Liveness, snapshot
 from pbx_agent.ingest import EslIngest
+from pbx_agent.object_storage import ObjectStorageError, RecordingObjectStore, S3RecordingStore
 from pbx_agent.odoo_routes import register_odoo_routes
 from pbx_agent.queue import EventQueue
 from pbx_agent.reconcile import Reconciler
-from pbx_agent.recordings import recording_path
+from pbx_agent.recordings import UPLOAD_STALE_SECONDS, UPLOAD_TICK_SECONDS, RecordingUploader, recording_path
 from pbx_agent.sessions import REAP_STALE_SECONDS, REAP_TICK_SECONDS, SessionManager
 from pbx_agent.signing import verify_recording_token
 from pbx_agent.xml_curl import register_xml_curl_route
@@ -60,12 +62,13 @@ def create_app(
     *,
     cell_store: CellStore | None = None,
     ingest: EslIngest | None = None,
+    object_store: RecordingObjectStore | None = None,
     clock: Callable[[], float] = time.time,
 ) -> FastAPI:
     """Build the FastAPI application for one FreeSWITCH cell.
 
-    ``esl_client``, ``cell_store`` and ``ingest`` replace the live ESL TCP client, PostgreSQL ``cell-db`` store
-    and live-stream writer so tests can drive all routes and isolation checks without FreeSWITCH or PostgreSQL.
+    ``esl_client``, ``cell_store``, ``ingest`` and ``object_store`` replace live external dependencies so
+    tests can drive all routes and isolation checks without FreeSWITCH, PostgreSQL or OCI Object Storage.
     """
     queue = EventQueue(settings.queue_path)
     esl = (
@@ -74,6 +77,7 @@ def create_app(
         else EslClient(EslTransport(settings.esl_host, settings.esl_port, settings.esl_password))
     )
     store = cell_store if cell_store is not None else PostgresCellStore(settings.cell_db_url, clock=clock)
+    rec_store = object_store if object_store is not None else S3RecordingStore(clock=clock)
     sessions = SessionManager(settings, store, clock=clock)
     state = ConnectionState()
     stream = (
@@ -93,10 +97,18 @@ def create_app(
         recordings_dir=settings.recordings_dir,
         clock=clock,
     )
+    uploader = RecordingUploader(
+        queue,
+        tenants=settings.tenants,
+        recordings_dir=settings.recordings_dir,
+        object_store=rec_store,
+        clock=clock,
+    )
     delivery = Delivery(queue, tenants=settings.tenants)
     delivery_liveness = Liveness(stale_after=WORKER_STALE_SECONDS)
     reconcile_liveness = Liveness(stale_after=settings.reconcile_seconds + 60)
     reaper_liveness = Liveness(stale_after=REAP_STALE_SECONDS)
+    upload_liveness = Liveness(stale_after=UPLOAD_STALE_SECONDS)
 
     stop_event = threading.Event()
 
@@ -158,6 +170,12 @@ def create_app(
                 name="session-reaper",
                 daemon=True,
             ),
+            threading.Thread(
+                target=_upload_loop,
+                args=(uploader, stop_event, upload_liveness),
+                name="recording-upload",
+                daemon=True,
+            ),
         ]
         for worker in workers:
             worker.start()
@@ -168,11 +186,22 @@ def create_app(
             for worker in workers:
                 worker.join(timeout=WORKER_JOIN_SECONDS)
             sessions.close()
+            store.close()
             queue.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
-    register_odoo_routes(app, settings, sessions, store, live_call=stream.live_call, esl=esl, clock=clock)
+    register_odoo_routes(
+        app,
+        settings,
+        sessions,
+        store,
+        live_call=stream.live_call,
+        esl=esl,
+        object_store=rec_store,
+        queue=queue,
+        clock=clock,
+    )
     register_xml_curl_route(app, settings, store, clock=clock)
 
     @app.get("/health")
@@ -181,6 +210,7 @@ def create_app(
         db_reachable = await run_in_threadpool(store.reachable)
         free_bytes = await run_in_threadpool(_free_bytes, settings.recordings_dir)
         depth = await run_in_threadpool(_queue_depth, queue)
+        pending_uploads = await run_in_threadpool(_pending_upload_count, queue)
         now = clock()
         return snapshot(
             cell_id=settings.cell_id,
@@ -196,12 +226,14 @@ def create_app(
                 "delivery": delivery_liveness.report(now),
                 "reconcile": reconcile_liveness.report(now),
                 "sessions": reaper_liveness.report(now),
+                "uploads": upload_liveness.report(now),
             },
             now=now,
+            pending_uploads=pending_uploads,
         )
 
     @app.get("/pbx/recordings/{token}")
-    async def recording(token: str, request: Request) -> FileResponse:
+    async def recording(token: str, request: Request) -> Response:
         host = request.headers.get("host", "")
         tenant = settings.tenants.by_public_host(host)
         if tenant is None:
@@ -213,10 +245,31 @@ def create_app(
             tenant_id=tenant.tenant_id,
             now=int(clock()),
         )
-        path = None if payload is None else recording_path(settings.recordings_dir, tenant.tenant_id, payload["call"])
+        if payload is None:
+            raise HTTPException(status_code=404)
+        call_id = payload["call"]
+        if tenant.recording_storage is not None:
+            try:
+                remote = await run_in_threadpool(rec_store.open_stream, tenant.recording_storage, call_id)
+            except ObjectStorageError as error:
+                raise HTTPException(status_code=502) from error
+            if remote is not None:
+                chunks, content_length = remote
+                headers = {"Cache-Control": "no-store"}
+                if content_length is not None:
+                    headers["Content-Length"] = str(content_length)
+                closer = getattr(chunks, "close", None)
+                background = BackgroundTask(closer) if callable(closer) else None
+                return StreamingResponse(
+                    chunks,
+                    media_type=RECORDING_MEDIA_TYPE,
+                    headers=headers,
+                    background=background,
+                )
+        path = recording_path(settings.recordings_dir, tenant.tenant_id, call_id)
         if path is None:
             raise HTTPException(status_code=404)
-        return FileResponse(path, media_type=RECORDING_MEDIA_TYPE)
+        return FileResponse(path, media_type=RECORDING_MEDIA_TYPE, headers={"Cache-Control": "no-store"})
 
     return app
 
@@ -259,6 +312,17 @@ def _reap_loop(sessions: SessionManager, stop: threading.Event, liveness: Livene
         finally:
             liveness.beat(time.time())
         stop.wait(REAP_TICK_SECONDS)
+
+
+def _upload_loop(uploader: RecordingUploader, stop: threading.Event, liveness: Liveness) -> None:
+    while not stop.is_set():
+        try:
+            uploader.run_once()
+        except Exception as exc:  # noqa: BLE001 — one bad pass must not end the worker
+            log.warning("recording upload pass skipped: %s", type(exc).__name__)
+        finally:
+            liveness.beat(time.time())
+        stop.wait(UPLOAD_TICK_SECONDS)
 
 
 def _wait_http_ready(
@@ -322,5 +386,12 @@ def _free_bytes(path: Path) -> int | None:
 def _queue_depth(queue: EventQueue) -> int | None:
     try:
         return queue.depth()
+    except sqlite3.Error:
+        return None
+
+
+def _pending_upload_count(queue: EventQueue) -> int | None:
+    try:
+        return queue.pending_upload_count()
     except sqlite3.Error:
         return None

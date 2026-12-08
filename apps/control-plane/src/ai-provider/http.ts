@@ -14,7 +14,7 @@ import { DeliveryError, deliverProviderFile, type Delivered } from './sync.js'
 import { logText } from '../log-text.js'
 import { findPreset, PRESETS, publicPreset, type Preset } from './presets.js'
 import {
-  AI_PROVIDER_SAVE_LOCK, isComplete, openKey, providerFileContent, readConfig, recordUsageReported, replaceProviderFile, routeRows, sealKey, settingOf, writeConfig,
+  AI_PROVIDER_SAVE_LOCK, isComplete, openKey, providerFileContent, ProviderFileLockError, readConfig, recordUsageReported, replaceProviderFile, routeRows, sealKey, settingOf, withProviderFileLock, writeConfig,
   type NewConfig, type StoredConfig, type StoredProvider,
 } from './store.js'
 
@@ -196,16 +196,17 @@ async function redeliver(pool: Pool, config: Config, input: Input): Promise<unkn
 }
 
 /** The rules a configuration must meet before any row is written; each failure is a stable 422 code. */
-async function validated(request: z.infer<typeof aiProviderSaveSchema>, stored: StoredConfig | null, ring: Keyring | undefined, input: Input, deps: AiProviderDeps): Promise<{
+type ProviderEndpoints = ReadonlyMap<string, Awaited<ReturnType<typeof endpointFor>>>
+function validated(request: z.infer<typeof aiProviderSaveSchema>, endpoints: ProviderEndpoints, stored: StoredConfig | null, ring: Keyring | undefined, input: Input): {
   providers: StoredProvider[]; keys: Map<string, string | null>; models: NewConfig['models']; keyChanges: number
-}> {
+} {
   const { fail } = input
   const storedProviders = new Map((stored?.providers ?? []).map(provider => [provider.id, provider]))
   const providers: StoredProvider[] = []
   const keys = new Map<string, string | null>()
   let keyChanges = 0
   for (const [id, entry] of Object.entries(request.providers)) {
-    const { preset, baseUrl } = await endpointFor(findPreset(entry.preset), entry.base_url, fail, deps.resolve)
+    const { preset, baseUrl } = endpoints.get(id)!
     const previous = storedProviders.get(id)
     const apiKey = keyFor(preset, baseUrl, entry.api_key, previous, ring, fail)
     if (preset.needs_api_key && !apiKey) throw fail(422, 'api_key_required')
@@ -261,48 +262,61 @@ async function validated(request: z.infer<typeof aiProviderSaveSchema>, stored: 
 /**
  * The save: rows, audit entry and file change in one transaction under the session-level save lock. The audit entry is written before the
  * file, and the file is the last step before COMMIT; if the commit (or anything after the rename) fails, the previous file
- * content is put back, so a failed save leaves the rows, the audit trail and the file as they were. The file is written only for a
- * configuration that routes a default model; without one the answer says `incomplete` and the service keeps the file it has.
+ * content is put back, so a failed save leaves the rows, the audit trail and the file as they were. A file lock protects the
+ * rename and rollback even when that DB connection dies. Without a default model the answer says `incomplete` and the service keeps its file.
  */
 async function save(pool: Pool, config: Config, input: Input, deps: AiProviderDeps): Promise<unknown> {
   const { auth, fail } = input
   const request = body(aiProviderSaveSchema, input.raw, fail)
   const hasKey = Object.values(request.providers).some(provider => provider.api_key !== undefined)
   const ring = hasKey ? needKeyring(config, fail) : config.admin?.keyring
+  // DNS checks depend only on the request. Do not hold a checkout or save lock during resolver waits.
+  const endpoints = new Map<string, Awaited<ReturnType<typeof endpointFor>>>()
+  for (const [id, entry] of Object.entries(request.providers)) {
+    endpoints.set(id, await endpointFor(findPreset(entry.preset), entry.base_url, fail, deps.resolve))
+  }
   const client: PoolClient = await pool.connect()
   let broken = false
   let locked = false
-  const file: { restore: (() => Promise<void>) | null } = { restore: null }
+  const filePath = isComplete(request) ? config.aiPlatformProviderPath : undefined
+  const write = async (): Promise<StoredConfig> => {
+    let restoreFile: (() => Promise<void>) | undefined
+    try {
+      await client.query('BEGIN')
+      const stored = await readConfig(client, true)
+      const checked = validated(request, endpoints, stored, ring, input)
+      const next: NewConfig = {
+        revision: (stored?.revision ?? 0) + 1, marginBps: request.margin_bps, updatedBy: actorName({ id: auth.actor }),
+        providers: checked.providers, models: checked.models, routes: request.routes,
+      }
+      await writeConfig(client, next)
+      const complete = isComplete(next)
+      await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES(gen_random_uuid(),$1,$2,$3,$4,$5)', [
+        actorName({ id: auth.actor }), 'ai.platform_provider.saved', SUBJECT, request.reason,
+        {
+          revision: next.revision, margin_bps: next.marginBps, providers: next.providers.length, models: next.models.length, routes: routeRows(next.routes).length,
+          key_changed: checked.keyChanges > 0, keys_changed: checked.keyChanges, delivered: Boolean(config.aiPlatformProviderPath) && complete, complete,
+        },
+      ])
+      const nextStored = (await readConfig(client))!
+      if (filePath) {
+        try { restoreFile = await replaceProviderFile(filePath, providerFileContent(nextStored, checked.keys)) } catch { throw fail(503, 'provider_file_unavailable') }
+      }
+      await client.query('COMMIT')
+      return nextStored
+    } catch (error) {
+      try { await client.query('ROLLBACK') } catch { broken = true /* The connection is gone and PostgreSQL rolls back. */ }
+      if (restoreFile) await restoreFile().catch(() => console.error('[control-plane] AI provider file rollback failed'))
+      throw error
+    }
+  }
   let saved: StoredConfig
   try {
-    // A session-level lock, taken before the transaction and released only after the file is restored: a transaction-level one would be
-    // released by ROLLBACK while the restore is still to come, and a waiting save could commit and then be overwritten by the late restore.
     await client.query('SELECT pg_advisory_lock($1)', [AI_PROVIDER_SAVE_LOCK])
     locked = true
-    await client.query('BEGIN')
-    const stored = await readConfig(client, true)
-    const checked = await validated(request, stored, ring, input, deps)
-    const next: NewConfig = {
-      revision: (stored?.revision ?? 0) + 1, marginBps: request.margin_bps, updatedBy: actorName({ id: auth.actor }),
-      providers: checked.providers, models: checked.models, routes: request.routes,
-    }
-    await writeConfig(client, next)
-    const complete = isComplete(next)
-    await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES(gen_random_uuid(),$1,$2,$3,$4,$5)', [
-      actorName({ id: auth.actor }), 'ai.platform_provider.saved', SUBJECT, request.reason,
-      {
-        revision: next.revision, margin_bps: next.marginBps, providers: next.providers.length, models: next.models.length, routes: routeRows(next.routes).length,
-        key_changed: checked.keyChanges > 0, keys_changed: checked.keyChanges, delivered: Boolean(config.aiPlatformProviderPath) && complete, complete,
-      },
-    ])
-    saved = (await readConfig(client))!
-    if (config.aiPlatformProviderPath && complete) {
-      try { file.restore = await replaceProviderFile(config.aiPlatformProviderPath, providerFileContent(saved, checked.keys)) } catch { throw fail(503, 'provider_file_unavailable') }
-    }
-    await client.query('COMMIT')
+    saved = await (filePath ? withProviderFileLock(filePath, write) : write())
   } catch (error) {
-    try { await client.query('ROLLBACK') } catch { /* the connection is gone; the server rolls the transaction back */ }
-    if (file.restore) await file.restore().catch(() => undefined)
+    if (error instanceof ProviderFileLockError) throw fail(503, 'provider_file_unavailable')
     throw error
   } finally {
     if (locked) { try { await client.query('SELECT pg_advisory_unlock($1)', [AI_PROVIDER_SAVE_LOCK]) } catch { broken = true } }  // a connection that cannot unlock is discarded: ending the session frees the lock

@@ -37,7 +37,7 @@ volumes to `10002:10002`, then exits 0. `cell-db` runs as `postgres` with `read_
 
 ## Multi-tenant isolation & dynamic configuration (`mod_xml_curl` + `cell-db`)
 
-1. **No static users or stock dialplans:** `./freeswitch` is mounted over `/usr/local/freeswitch/conf:ro` as a whole
+1. **No static users or stock dialplans:** `./freeswitch` is mounted over `/etc/freeswitch:ro` as a whole
    directory, replacing the image's stock configuration so default users (`1000..1019`) and stock dialplans never exist
    in the container.
 2. **Strict per-tenant SIP domain isolation:** `sip_profiles/internal.xml` omits `force-register-domain` and sets
@@ -54,11 +54,35 @@ volumes to `10002:10002`, then exits 0. `cell-db` runs as `postgres` with `read_
    `fs_extensions`, `fs_extension_sessions` (composite PK `(tenant_id, auth_id)`), `fs_lines`, `fs_inbound_routes`, and
    `fs_recording_config` — every row keyed by `tenant_id` with `ON DELETE CASCADE`. Ongoing and new calls continue from
    `cell-db` if Odoo is momentarily unreachable. FreeSWITCH writes completed A-leg JSON CDRs via `mod_json_cdr` to
-   `/usr/local/freeswitch/log/json_cdr`, mounted read-only into `pbx-agent` (`PBX_CDR_DIR`) for periodic reconciliation.
+   `/var/log/freeswitch/json_cdr`, mounted read-only into `pbx-agent` (`PBX_CDR_DIR`) for periodic reconciliation.
 5. **Fail-closed recording policy:** `fs_recording_config` stores `(tenant_id, policy, announce)` with `policy IN
    ('always', 'off')`. Missing rows or an unreachable `cell-db` fail closed and record nothing.
 6. **Root key exclusion:** `LIWAN_TELEPHONY_KEY` never exists on a cell host; `render.py` refuses any env file that
    contains it.
+
+## Recording retention, sweep, and anonymisation
+
+- **Retention.** The database's `recording_retention_days` (1 to 3650 days) is enforced by Odoo: a daily
+  `liwan.telephony.cron` run asks `pbx-agent` (`POST /recordings/delete`) to delete bounded batches of calls past their
+  window and marks `recording_state = expired` for calls reported `deleted`, or `missing` when the row said a recording
+  existed. A local file in `failed` could not be removed: its row stays due and Odoo logs it; an OCI Object Storage
+  delete error fails closed with `502` without cancelling the pending upload or deleting the local copy. The agent skips
+  calls its ESL stream observed within the last 12 hours (`LIVE_LEG_WINDOW_SECONDS`), and empties that live set on ESL
+  reconnect so a lost hang-up event never pins retention indefinitely. Recorded calls stuck in a non-terminal state
+  past both retention and the 24-hour grace window (`LOST_END_GRACE`) are also asked about via `POST /recordings/delete`,
+  so OCI-stored recordings never leak after their local staging file is unlinked. Finished anonymised calls are asked
+  for ahead of the retention backlog regardless of age; an anonymised call whose hang-up event was lost is asked about
+  in a request of its own 24 hours after its first event.
+- **The sweep.** A local recording file whose call never reached Odoo is named by no batch, so each daily run also sends
+  `POST /recordings/sweep` with the retention cutoff (`older_than`): the agent deletes up to 500 local `<call_id>.wav`
+  files in that tenant's directory last written before it (deleting any OCI bucket object first when configured, and
+  failing closed into `failed` on `ObjectStorageError` without unlinking the local copy), skipping calls its ESL stream
+  observes AND files still queued or in-flight for OCI upload (`pending_uploads`), and answers
+  `{"deleted": [...], "failed": [...]}`. A cutoff younger than one day is refused (`422`).
+- **What anonymisation does not reach.** Anonymising a call in Odoo clears its remote number and linked partner there
+  and triggers deletion of its audio (local and OCI). FreeSWITCH `mod_json_cdr` files retain call metadata until rotated
+  or pruned on the cell host, and `pbx-agent`'s SQLite queue retains acknowledged event bodies for 24 hours after Odoo
+  accepts them.
 
 ## Ports
 
@@ -68,7 +92,7 @@ Every published port binds `LIWAN_TELEPHONY_STATIC_ADDRESS` and nothing else:
 | --- | --- | --- | --- |
 | `RTP_START`–`RTP_END` | UDP | Cell shared RTP media range | Always |
 | `LIWAN_TELEPHONY_SIP_PORT` (default `5060`) | UDP and TCP | Standard SIP trunks and mode-b gateways | `LIWAN_TELEPHONY_PUBLIC_SIP=true` |
-| `LIWAN_TELEPHONY_TLS_PORT` (default `5061`) | TCP | SIP TLS | `LIWAN_TELEPHONY_PUBLIC_SIP=true` |
+| `LIWAN_TELEPHONY_TLS_PORT` (default `5061`) | TCP | SIP TLS (mounts `LIWAN_TELEPHONY_SIP_TLS_CERT_DIR` read-only at `/etc/freeswitch-tls`) | `LIWAN_TELEPHONY_SIP_TLS=true` (requires `LIWAN_TELEPHONY_PUBLIC_SIP=true`) |
 | `LIWAN_TELEPHONY_TURN_PORT` → `3478` | UDP and TCP | TURN listener (standalone / `non_saas`) | `LIWAN_TELEPHONY_TURN_PUBLISHED=true` and `LIWAN_TELEPHONY_ADDRESS_DEDICATED=true` |
 | `TURN_MIN_PORT`–`TURN_MAX_PORT` | UDP | TURN relay range | `LIWAN_TELEPHONY_TURN_PUBLISHED=true` and `LIWAN_TELEPHONY_ADDRESS_DEDICATED=true` |
 
@@ -84,8 +108,29 @@ python3 -B deploy/telephony/render.py --env /etc/liwan/telephony/cell-1.env --ou
 docker compose --project-directory /var/lib/liwan-telephony --env-file /etc/liwan/telephony/cell-1.env up -d
 ```
 
-The rendered directory is mode `0700` and files inside are `0644` so non-root uid `10002` reads its config while no
-other host user can traverse into the rendered secrets (`event_socket.conf.xml`, `xml_curl.conf.xml`, `turnserver.conf`).
+The rendered root directory is mode `0700`, rendered subdirectories are `0755`, and files inside are `0644` so non-root
+uid `10002` inside the container can traverse `./freeswitch:/etc/freeswitch:ro` while no other host user can traverse
+into the rendered secrets (`event_socket.conf.xml`, `xml_curl.conf.xml`, `turnserver.conf`).
+
+### Optional SIP TLS (`5061/tcp`)
+
+SIP TLS is disabled by default (`LIWAN_TELEPHONY_SIP_TLS=false`), so `5061/tcp` is never published as a dead port and
+`external.xml` renders `<param name="tls" value="false"/>`. To enable SIP TLS:
+
+1. Keep `LIWAN_TELEPHONY_PUBLIC_SIP=true`.
+2. Set `LIWAN_TELEPHONY_SIP_TLS=true` and `LIWAN_TELEPHONY_SIP_TLS_CERT_DIR` to an absolute host directory (no `..`
+   segments) readable by uid `10002` containing the FreeSWITCH TLS certificate bundle (`agent.pem`, `cafile.pem`).
+3. Re-render: `compose.yml` publishes `LIWAN_TELEPHONY_TLS_PORT` (default `5061/tcp`) and bind-mounts the certificate
+   directory read-only at `/etc/freeswitch-tls`, while `external.xml` enables `tls=true` with
+   `tls-version=tlsv1.2,tlsv1.3`.
+
+### Optional OCI Object Storage (S3-compatible) call recordings
+
+- **Multi-tenant SaaS cells (`LIWAN_TELEPHONY_TENANTS_FILE` set):** configure `recording_storage` per tenant inside
+  `tenants.json`. Single-tenant `LIWAN_TELEPHONY_RECORDING_S3_*` env vars are refused by `render.py`.
+- **Single-company cells (`LIWAN_TELEPHONY_TENANTS_FILE` empty):** leave all six `LIWAN_TELEPHONY_RECORDING_S3_*` vars
+  empty for local-volume storage, or set `ENDPOINT`, `REGION`, `BUCKET`, `ACCESS_KEY`, and `SECRET_KEY` (plus optional
+  `PREFIX`) together to forward OCI S3 credentials to `pbx-agent` as `PBX_RECORDING_S3_*`.
 
 ## Shared edge route (`deploy/telephony/edge/render_edge.py`)
 

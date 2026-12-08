@@ -1,9 +1,8 @@
 import { randomUUID, createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { Pool } from 'pg'
 import { getConfig } from './config.js'
-import { requireServingDatabase, transaction } from './db.js'
+import { createPool, requireServingDatabase, transaction } from './db.js'
 import { readKnownSource } from './shared/catalog-source.js'
 import { runCatalogCheck } from './shared/catalog-check.js'
 import { assertCatalogCompatible, CatalogGateError } from './commercial/catalog-gate.js'
@@ -15,7 +14,7 @@ import { assertLoopbackDatabase, ensureDevOwner } from './admin-auth/dev-owner.j
 import { inviteAccount, issueReset } from './admin-auth/enrollment.js'
 
 const config = getConfig()
-const pool = new Pool({ connectionString: config.databaseUrl })
+const pool = createPool(config.databaseUrl)
 const [command, ...args] = process.argv.slice(2)
 function adminOrThrow() {
   if (!config.admin) throw new Error('ADMIN_SECRET_KEYS, ADMIN_SECRET_KEY_ID, ADMIN_RP_ID and ADMIN_ORIGIN are required')

@@ -1,6 +1,7 @@
 import { activateSignupTrial, signupTrialActivation } from './trial-first-login.js'
 import { z } from 'zod'
 import type { Pool, PoolClient } from 'pg'
+import { claimServiceNonce, type SignedNonce } from '../service-nonces.js'
 import { isIP } from 'node:net'
 import { randomUUID } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
@@ -78,10 +79,8 @@ async function customerForAttempt(client: PoolClient, attemptId: string) {
   if (!customer.rowCount) throw new CommercialHttpError('not_found',404)
   return {customerId:customer.rows[0].customer_id as string}
 }
-export async function consumeNonce(client: PoolClient, signed: {issuer: string; nonce: string}) {
-  await client.query('DELETE FROM service_nonces WHERE expires_at<now()')
-  const nonce=await client.query("INSERT INTO service_nonces(issuer,nonce,expires_at) VALUES($1,$2,now()+interval '60 seconds') ON CONFLICT DO NOTHING RETURNING nonce",[signed.issuer,signed.nonce])
-  if (!nonce.rowCount) throw new CommercialHttpError('unauthorized',401)
+export async function consumeNonce(client: PoolClient, signed: SignedNonce) {
+  if (!await claimServiceNonce(client, signed)) throw new CommercialHttpError('unauthorized',401)
 }
 /**
  * The web server relays a browser or provider payment return. It signs anonymously (no actor, no principal):

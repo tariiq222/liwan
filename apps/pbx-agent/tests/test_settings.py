@@ -8,8 +8,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from pbx_agent.settings import Settings, SettingsError  # noqa: E402
-from pbx_agent.tenants import TenantConfig, TenantRegistry  # noqa: E402
+from pbx_agent.settings import DEFAULT_SIP_TLS_CERT_DIR, Settings, SettingsError  # noqa: E402
+from pbx_agent.tenants import RecordingBucketConfig, TenantConfig, TenantRegistry  # noqa: E402
 
 KEY_A = "ab" * 32
 KEY_B = "cd" * 32
@@ -203,6 +203,169 @@ class SettingsTest(unittest.TestCase):
         with self.assertRaises(SettingsError) as ctx3:
             Settings.from_env(env3)
         self.assertEqual(ctx3.exception.variable, "PBX_TURN_SECRET")
+
+    def test_recording_s3_env_vars_are_all_or_nothing_and_cannot_combine_with_tenants_file(self) -> None:
+        base_env = valid_single_env(self.root)
+        default_settings = Settings.from_env(base_env)
+        self.assertIsNone(default_settings.tenants.all()[0].recording_storage)
+
+        # Partial S3 config raises SettingsError naming the missing variable
+        partial = dict(base_env)
+        partial["PBX_RECORDING_S3_ENDPOINT"] = "https://ns.compat.objectstorage.me-riyadh-1.oraclecloud.com"
+        partial["PBX_RECORDING_S3_REGION"] = "me-riyadh-1"
+        with self.assertRaises(SettingsError) as ctx_partial:
+            Settings.from_env(partial)
+        self.assertEqual(ctx_partial.exception.variable, "PBX_RECORDING_S3_BUCKET")
+
+        # Setting ONLY PBX_RECORDING_S3_PREFIX without the 5 required vars raises SettingsError
+        prefix_only = dict(base_env)
+        prefix_only["PBX_RECORDING_S3_PREFIX"] = "custom/recordings"
+        with self.assertRaises(SettingsError) as ctx_prefix_only:
+            Settings.from_env(prefix_only)
+        self.assertEqual(ctx_prefix_only.exception.variable, "PBX_RECORDING_S3_ENDPOINT")
+
+        # Complete S3 config loads RecordingBucketConfig (normalizing default :443 port) and hides credentials in repr()
+        full = dict(base_env)
+        full.update(
+            {
+                "PBX_RECORDING_S3_ENDPOINT": "https://ns.compat.objectstorage.me-riyadh-1.oraclecloud.com:443/",
+                "PBX_RECORDING_S3_REGION": "me-riyadh-1",
+                "PBX_RECORDING_S3_BUCKET": "liwan-acme-rec",
+                "PBX_RECORDING_S3_ACCESS_KEY": "ak-single-secret-id",
+                "PBX_RECORDING_S3_SECRET_KEY": "sk-single-secret-key",
+                "PBX_RECORDING_S3_PREFIX": "calls/wav",
+            }
+        )
+        loaded = Settings.from_env(full)
+        cfg = loaded.tenants.all()[0].recording_storage
+        self.assertIsNotNone(cfg)
+        assert cfg is not None
+        self.assertEqual(cfg.endpoint, "https://ns.compat.objectstorage.me-riyadh-1.oraclecloud.com")
+        self.assertEqual(cfg.region, "me-riyadh-1")
+        self.assertEqual(cfg.bucket, "liwan-acme-rec")
+        self.assertEqual(cfg.prefix, "calls/wav")
+        self.assertNotIn("ak-single-secret-id", repr(cfg))
+        self.assertNotIn("sk-single-secret-key", repr(cfg))
+
+        # Combining PBX_TENANTS_FILE with PBX_RECORDING_S3_* is refused
+        combo = dict(base_env)
+        for key in ("PBX_DATABASE", "PBX_PUBLIC_HOST", "PBX_EVENTS_KEY", "PBX_REVERSE_KEY", "PBX_ODOO_EVENTS_URL"):
+            combo.pop(key)
+        combo["PBX_TENANTS_FILE"] = str(self.root / "tenants.json")
+        combo["PBX_RECORDING_S3_BUCKET"] = "liwan-acme-rec"
+        with self.assertRaises(SettingsError) as ctx_combo:
+            Settings.from_env(combo)
+        self.assertEqual(ctx_combo.exception.variable, "PBX_TENANTS_FILE")
+
+    def test_tenants_json_recording_storage_and_duplicate_bucket_rejection(self) -> None:
+        tenants_path = self.root / "tenants_s3.json"
+        tenants_path.write_text(
+            json.dumps(
+                {
+                    "tenants": [
+                        {
+                            "tenant_id": "acme",
+                            "domain": "acme.example.com",
+                            "database": "liwan_acme",
+                            "public_host": "acme.example.com",
+                            "odoo_events_url": "http://odoo:8069/api/v1/telephony/events",
+                            "events_key": KEY_A,
+                            "reverse_key": KEY_B,
+                            "recording_storage": {
+                                "endpoint": "https://ns.compat.objectstorage.me-riyadh-1.oraclecloud.com",
+                                "region": "me-riyadh-1",
+                                "bucket": "liwan-acme-recordings",
+                                "access_key": "ak-acme",
+                                "secret_key": "sk-acme",
+                            },
+                        },
+                        {
+                            "tenant_id": "beta",
+                            "domain": "beta.example.com",
+                            "database": "liwan_beta",
+                            "public_host": "beta.example.com",
+                            "odoo_events_url": "http://odoo:8069/api/v1/telephony/events",
+                            "events_key": KEY_C,
+                            "reverse_key": KEY_D,
+                            "recording_storage": {
+                                "endpoint": "https://ns.compat.objectstorage.me-riyadh-1.oraclecloud.com",
+                                "region": "me-riyadh-1",
+                                "bucket": "liwan-beta-recordings",
+                                "access_key": "ak-beta",
+                                "secret_key": "sk-beta",
+                                "prefix": "",
+                            },
+                        },
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        env = valid_single_env(self.root)
+        for key in ("PBX_DATABASE", "PBX_PUBLIC_HOST", "PBX_EVENTS_KEY", "PBX_REVERSE_KEY", "PBX_ODOO_EVENTS_URL"):
+            env.pop(key)
+        env["PBX_TENANTS_FILE"] = str(tenants_path)
+        settings = Settings.from_env(env)
+        acme = settings.tenants.by_tenant_id("acme")
+        beta = settings.tenants.by_tenant_id("beta")
+        assert acme is not None and beta is not None
+        assert acme.recording_storage is not None and beta.recording_storage is not None
+        self.assertEqual(acme.recording_storage.prefix, "telephony/recordings")
+        self.assertEqual(beta.recording_storage.prefix, "")
+
+        # Duplicate bucket across tenants in TenantRegistry is refused
+        dup_bucket = RecordingBucketConfig(
+            endpoint="https://ns.compat.objectstorage.me-riyadh-1.oraclecloud.com",
+            region="me-riyadh-1",
+            bucket="liwan-acme-recordings",
+            access_key="ak-other",
+            secret_key="sk-other",
+        )
+        with self.assertRaises(SettingsError) as ctx_dup:
+            TenantRegistry(
+                [
+                    acme,
+                    TenantConfig(
+                        tenant_id="gamma",
+                        domain="gamma.example.com",
+                        database="liwan_gamma",
+                        public_host="gamma.example.com",
+                        public_ws_url="wss://gamma.example.com/ws",
+                        odoo_events_url="http://odoo/events",
+                        events_key=bytes.fromhex(KEY_C),
+                        reverse_key=bytes.fromhex(KEY_D),
+                        recording_storage=dup_bucket,
+                    ),
+                ]
+            )
+        self.assertEqual(ctx_dup.exception.variable, "PBX_TENANTS_FILE")
+
+    def test_sip_tls_and_cert_dir_env_vars(self) -> None:
+        env = valid_single_env(self.root)
+        default_s = Settings.from_env(env)
+        self.assertFalse(default_s.sip_tls)
+        self.assertEqual(default_s.sip_tls_cert_dir, DEFAULT_SIP_TLS_CERT_DIR)
+        self.assertEqual(default_s.sip_tls_cert_dir, "/etc/freeswitch-tls")
+        self.assertEqual(default_s.recording_announce_sound, "/usr/share/freeswitch/sounds/liwan/call-recorded.wav")
+
+        tls_env = dict(env)
+        tls_env["PBX_SIP_TLS"] = "true"
+        tls_env["PBX_SIP_TLS_CERT_DIR"] = "/etc/freeswitch/certs"
+        tls_s = Settings.from_env(tls_env)
+        self.assertTrue(tls_s.sip_tls)
+        self.assertEqual(tls_s.sip_tls_cert_dir, "/etc/freeswitch/certs")
+
+        bad_bool = dict(env)
+        bad_bool["PBX_SIP_TLS"] = "maybe"
+        with self.assertRaises(SettingsError) as ctx_bool:
+            Settings.from_env(bad_bool)
+        self.assertEqual(ctx_bool.exception.variable, "PBX_SIP_TLS")
+
+        bad_dir = dict(env)
+        bad_dir["PBX_SIP_TLS_CERT_DIR"] = "relative/certs"
+        with self.assertRaises(SettingsError) as ctx_dir:
+            Settings.from_env(bad_dir)
+        self.assertEqual(ctx_dir.exception.variable, "PBX_SIP_TLS_CERT_DIR")
 
 
 if __name__ == "__main__":

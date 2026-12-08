@@ -726,7 +726,10 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
         expect(await card()).toEqual({ status: 'removed', provider_token: null, token_fingerprint: null })
         expect((await attention(pool, true)).items.some(item => item.detail?.includes(f.card!))).toBe(false)
       }
-    } finally { vi.unstubAllEnvs() }
+    } finally {
+      vi.unstubAllEnvs()
+      if (problem === 'corrupt ciphertext') await pool.query('DELETE FROM payment_methods WHERE id=$1', [f.card])
+    }
   })
 
   // ---- the review of the runner ----

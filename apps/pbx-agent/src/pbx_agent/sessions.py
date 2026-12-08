@@ -155,23 +155,37 @@ class SessionManager:
                 stale_ids.extend(str(row["auth_id"]) for row in live)
                 stale_ids.extend(str(row["auth_id"]) for row in expired)
 
+            # The session is recorded before its password reaches cell-db, so the reaper knows of every password the
+            # cell may hold: a failure or a crash between the two writes never leaves one without an expiry.
             expires_at = moment + self._settings.session_seconds
-            self._store.upsert_extension_session(
-                tenant_id,
-                extension=extension,
-                auth_id=auth_id,
-                auth_username=auth_username,
-                password=password,
-                expires_at=expires_at,
-                drop_auth_ids=stale_ids,
-            )
-
             with self._db_lock, self._connection:
                 self._connection.execute(
                     "INSERT INTO sessions (tenant_id, auth_id, extension, auth_username, created_at, expires_at) "
                     "VALUES (?, ?, ?, ?, ?, ?)",
                     (tenant_id, auth_id, extension, auth_username, moment, expires_at),
                 )
+
+            try:
+                self._store.upsert_extension_session(
+                    tenant_id,
+                    extension=extension,
+                    auth_id=auth_id,
+                    auth_username=auth_username,
+                    password=password,
+                    expires_at=expires_at,
+                    drop_auth_ids=stale_ids,
+                )
+            except CellStoreError:
+                # The commit may have reached cell-db all the same. Nobody was given this password, so its row stays
+                # and is due at once: the reaper removes it from cell-db.
+                with self._db_lock, self._connection:
+                    self._connection.execute(
+                        "UPDATE sessions SET expires_at = ? WHERE tenant_id = ? AND auth_id = ?",
+                        (moment, tenant_id, auth_id),
+                    )
+                raise
+
+            with self._db_lock, self._connection:
                 for kept_id, overlap_until in kept:
                     self._connection.execute(
                         "UPDATE sessions SET expires_at = ? WHERE tenant_id = ? AND auth_id = ?",

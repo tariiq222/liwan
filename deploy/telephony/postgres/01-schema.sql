@@ -1,7 +1,7 @@
 -- Multi-tenant FreeSWITCH cell configuration schema (cell-db / telephony_cell).
 -- Loaded once by PostgreSQL on fresh volume initialization (/docker-entrypoint-initdb.d/01-schema.sql).
 -- Design D2 (2026-12-08): every row is strictly scoped to tenant_id (isolated SIP domain <-> Odoo database).
--- Call reconciliation uses mod_json_cdr files under /usr/local/freeswitch/log/json_cdr, not a cell-db table.
+-- Call reconciliation uses mod_json_cdr files under /var/log/freeswitch/json_cdr, not a cell-db table.
 
 CREATE TABLE IF NOT EXISTS cell_tenants (
     tenant_id VARCHAR(64) PRIMARY KEY,

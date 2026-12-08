@@ -297,6 +297,23 @@ affect a tenant host:
 With release routing on (`LIWAN_RELEASE_ROUTES_DIR`) a restore host is refused (`restore_release_routes_unsupported`):
 a restore target has no release route.
 
+Publication barrier. `publishOdooRestore` creates `registry.json.pending` before it renames the route into the registry
+file and inserts its `shared_odoo_restore.route_published` audit row. Only a verified COMMIT removes it: the COMMIT's own
+acknowledgement, or its audit row when the outcome was unknown. Every other ending keeps the barrier, so every restore
+host stays refused whatever the file holds: a rejected COMMIT, a connection lost at COMMIT, a failed audit insert or route
+rename, a failed restore of the previous route file, or an outcome that could not be verified. The worker puts the
+previous registry back when it knows the attempt did not commit, and marks the publication `needs_intervention`.
+
+Reconciliation. `reconcileRestorePublication` (`apps/control-plane/src/shared/odoo-backup.ts`) runs under the publication
+lock and reads the barrier's audit id against the database. A committed route file is kept and its publication row
+becomes `published`; otherwise the previous registry bytes are restored, or the registry file removed when the attempt
+created it, and the row is queued again. The barrier is removed last. The shared worker runs it for a publication that
+failed behind its own barrier, once per publication and worker process; a publication that fails again stays
+`needs_intervention`. The host operator may run the same function after stopping every restore publisher. A barrier that
+cannot be read fails the worker's pass and changes no row. A `.publisher-lock` a crashed publisher left stops the repair:
+the worker marks the publication `needs_intervention` again on every pass, and nothing changes until an operator removes
+that lock once the publisher is confirmed gone.
+
 Compose (`deploy/stack/compose.yml`). `LIWAN_RESTORE_REGISTRY_DIR` must be the control plane's
 `<stateDir>/restore-registry` (mounted read-only into guard and web at `/etc/liwan-restore`; the default
 `./data/restore-registry` is an empty directory, so a stack that does not set it serves no restore host). The

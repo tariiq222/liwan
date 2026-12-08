@@ -25,7 +25,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
 
-from fakes import FakeCellStore, FakeEsl, Recorder, make_settings, make_tenant
+from fakes import FakeCellStore, FakeEsl, FakeObjectStore, Recorder, make_bucket, make_settings, make_tenant
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -37,13 +37,15 @@ from pbx_agent.esl import EslClient  # noqa: E402
 from pbx_agent.ingest import EslIngest  # noqa: E402
 from pbx_agent.queue import EventQueue  # noqa: E402
 from pbx_agent.reconcile import Reconciler  # noqa: E402
-from pbx_agent.settings import Settings  # noqa: E402
+from pbx_agent.recordings import RecordingUploader  # noqa: E402
+from pbx_agent.settings import Settings, SettingsError  # noqa: E402
 from pbx_agent.signing import (  # noqa: E402
     EVENT_SIGNATURE_HEADER,
     event_signature,
     recording_token,
     reverse_headers,
 )
+from pbx_agent.tenants import TenantRegistry  # noqa: E402
 from pbx_agent.xml_curl import render_xml_curl  # noqa: E402
 
 EVENTS_KEY_A = bytes.fromhex("11" * 32)
@@ -344,8 +346,32 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
             payload={"database": "liwan_acme", "linkedids": ["call-b"]},
         )
         self.assertEqual(del_from_a.status_code, 200)
-        self.assertEqual(del_from_a.json(), {"deleted": [], "missing": ["call-b"]})
+        self.assertEqual(del_from_a.json(), {"deleted": [], "missing": ["call-b"], "failed": []})
         self.assertTrue((self.settings.recordings_dir / "beta" / "call-b.wav").exists())
+
+        # Tenant A's /recordings/usage and /recordings/sweep only see and touch Tenant A's directory!
+        usage_a = signed_request(self.client, "GET", "/recordings/usage", key=REVERSE_KEY_A, database="liwan_acme")
+        self.assertEqual(usage_a.status_code, 200)
+        self.assertEqual(usage_a.json(), {"bytes": len(b"SECRET-AUDIO-ACME"), "files": 1})
+
+        old_a = self.settings.recordings_dir / "acme" / "old-a.wav"
+        old_b = self.settings.recordings_dir / "beta" / "old-b.wav"
+        old_a.write_bytes(b"old-acme")
+        old_b.write_bytes(b"old-beta")
+        os.utime(old_a, (NOW - 300000, NOW - 300000))
+        os.utime(old_b, (NOW - 300000, NOW - 300000))
+        sweep_a = signed_request(
+            self.client,
+            "POST",
+            "/recordings/sweep",
+            key=REVERSE_KEY_A,
+            database="liwan_acme",
+            payload={"database": "liwan_acme", "older_than": NOW - 200000},
+        )
+        self.assertEqual(sweep_a.status_code, 200)
+        self.assertEqual(sweep_a.json(), {"deleted": ["old-a"], "failed": []})
+        self.assertFalse(old_a.exists())
+        self.assertTrue(old_b.exists())
 
         # Realistic FreeSWITCH show channels as json inbound rows (context=public, accountcode=<tenant_id>, no domain col)
         self.esl.answers["show channels as json"] = json.dumps(
@@ -575,11 +601,16 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
             def __exit__(self, *_a):
                 return None
 
+            def close(self):
+                return None
+
             @contextlib.contextmanager
             def transaction(self):
                 yield
 
             def execute(self, _sql, _params=()):
+                if not db_up[0]:
+                    raise OSError("cell-db unreachable")
                 return _NoopResult()
 
         def connect(_dsn, **_kw):
@@ -598,13 +629,13 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
         # cell-db goes down transiently: both tenants keep authenticating strictly in their own domains
         db_up[0] = False
         dir_a = render_xml_curl(
-            {"section": "directory", "domain": "acme.example.test", "user": "1001-a"},
+            {"section": "directory", "domain": "acme.example.test", "user": "1001-a", "action": "sip_auth"},
             settings=self.settings,
             store=pg_store,
             clock=lambda: self.now,
         )
         dir_b_cross = render_xml_curl(
-            {"section": "directory", "domain": "beta.example.test", "user": "1001-a"},
+            {"section": "directory", "domain": "beta.example.test", "user": "1001-a", "action": "sip_auth"},
             settings=self.settings,
             store=pg_store,
             clock=lambda: self.now,
@@ -717,6 +748,279 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
             clock=lambda: self.now,
         )
         self.assertIn('status="not found"', xml_ambig)
+
+    # Guarantee 9: Per-tenant OCI Object Storage bucket isolation
+    def test_9_oci_bucket_isolation_upload_retry_stream_stop_and_delete(self) -> None:
+        bucket_a = make_bucket("acme", bucket="liwan-acme-rec", access_key="ak-acme", secret_key="sk-acme-secret")
+        bucket_b = make_bucket("beta", bucket="liwan-beta-rec", access_key="ak-beta", secret_key="sk-beta-secret")
+
+        # Duplicate (endpoint, bucket) across two tenants MUST be rejected at startup (including :443 default port)!
+        for dup_endpoint in (bucket_a.endpoint.upper(), f"{bucket_a.endpoint}:443", f"{bucket_a.endpoint}:443/"):
+            dup_bucket_b = make_bucket(
+                "beta",
+                endpoint=dup_endpoint,
+                bucket=bucket_a.bucket.upper(),
+                access_key="ak-beta",
+                secret_key="sk-beta-secret",
+            )
+            with self.assertRaises(SettingsError) as dup_ctx:
+                TenantRegistry(
+                    [
+                        make_tenant("acme", events_key=EVENTS_KEY_A, reverse_key=REVERSE_KEY_A, recording_storage=bucket_a),
+                        make_tenant("beta", events_key=EVENTS_KEY_B, reverse_key=REVERSE_KEY_B, recording_storage=dup_bucket_b),
+                    ]
+                )
+            self.assertEqual(dup_ctx.exception.variable, "PBX_TENANTS_FILE")
+
+        # HTTP :80 default port normalization also detects duplicates
+        http_a = make_bucket("acme", endpoint="http://s3.internal", bucket="shared-rec")
+        http_b = make_bucket("beta", endpoint="http://s3.internal:80/", bucket="shared-rec")
+        with self.assertRaises(SettingsError) as http_dup_ctx:
+            TenantRegistry(
+                [
+                    make_tenant("acme", events_key=EVENTS_KEY_A, reverse_key=REVERSE_KEY_A, recording_storage=http_a),
+                    make_tenant("beta", events_key=EVENTS_KEY_B, reverse_key=REVERSE_KEY_B, recording_storage=http_b),
+                ]
+            )
+        self.assertEqual(http_dup_ctx.exception.variable, "PBX_TENANTS_FILE")
+
+        # Build isolated multi-tenant app backed by per-tenant OCI buckets
+        oci_root = self.root / "oci_cell"
+        oci_root.mkdir()
+        tenant_a = make_tenant("acme", events_key=EVENTS_KEY_A, reverse_key=REVERSE_KEY_A, recording_storage=bucket_a)
+        tenant_b = make_tenant("beta", events_key=EVENTS_KEY_B, reverse_key=REVERSE_KEY_B, recording_storage=bucket_b)
+        oci_settings = make_settings(oci_root, tenants=[tenant_a, tenant_b])
+        (oci_settings.recordings_dir / "acme").mkdir(parents=True, exist_ok=True)
+        (oci_settings.recordings_dir / "beta").mkdir(parents=True, exist_ok=True)
+
+        fake_oci = FakeObjectStore()
+        oci_esl = FakeEsl()
+        oci_store = FakeCellStore(clock=lambda: self.now)
+        oci_queue = EventQueue(oci_settings.queue_path)
+        self.addCleanup(oci_queue.close)
+        oci_ingest = EslIngest(
+            oci_queue,
+            tenants=oci_settings.tenants,
+            recordings_dir=oci_settings.recordings_dir,
+            clock=lambda: self.now,
+        )
+        uploader = RecordingUploader(
+            oci_queue,
+            tenants=oci_settings.tenants,
+            recordings_dir=oci_settings.recordings_dir,
+            object_store=fake_oci,
+            clock=lambda: self.now,
+        )
+
+        # 1. Failed OCI upload keeps local temp file on disk, schedules retry, and does NOT announce ready!
+        fake_oci.fail_on.add("put_file")
+        rec_a = oci_settings.recordings_dir / "acme" / "call-a1.wav"
+        rec_a.write_bytes(b"RIFF-ACME-OCI-AUDIO")
+        oci_ingest.handle(
+            {
+                "Event-Name": "CHANNEL_HANGUP_COMPLETE",
+                "Unique-ID": "u-a1",
+                "Channel-Call-UUID": "call-a1",
+                "variable_domain_name": "acme.example.test",
+                "Caller-Context": "tenant_acme",
+            },
+            now=self.now,
+        )
+        self.assertEqual(oci_queue.pending_upload_count(), 1)
+        due_before = [json.loads(e.body) for e in oci_queue.due(now=int(self.now))]
+        self.assertFalse(any(b["call"].get("recording") == "ready" for b in due_before))
+
+        self.assertEqual(uploader.run_once(), 0)
+        self.assertTrue(rec_a.exists())
+        self.assertEqual(oci_queue.pending_upload_count(), 1)
+        due_after_fail = [json.loads(e.body) for e in oci_queue.due(now=int(self.now + 10))]
+        self.assertFalse(any(b["call"].get("recording") == "ready" for b in due_after_fail))
+
+        # 2. Retry succeeds: uploads strictly to Tenant A's bucket with Tenant A's creds, unlinks local, announces ready!
+        fake_oci.fail_on.clear()
+        self.now += 10
+        self.assertEqual(uploader.run_once(), 1)
+        self.assertFalse(rec_a.exists())
+        self.assertEqual(oci_queue.pending_upload_count(), 0)
+        self.assertEqual(fake_oci.objects[(bucket_a.endpoint.lower(), bucket_a.bucket.lower(), "call-a1")], b"RIFF-ACME-OCI-AUDIO")
+        self.assertNotIn((bucket_b.endpoint.lower(), bucket_b.bucket.lower(), "call-a1"), fake_oci.objects)
+        put_calls = [c for c in fake_oci.calls if c["op"] == "put_file" and c["call_id"] == "call-a1"]
+        self.assertTrue(
+            all(
+                c["bucket"] == "liwan-acme-rec" and c["access_key"] == "ak-acme" and c["secret_key"] == "sk-acme-secret"
+                for c in put_calls
+            )
+        )
+        due_after_ok = [json.loads(e.body) for e in oci_queue.due(now=int(self.now))]
+        self.assertTrue(any(b["database"] == "liwan_acme" and b["call"].get("recording") == "ready" for b in due_after_ok))
+
+        # Seed Tenant B's own recording in Tenant B's bucket
+        fake_oci.objects[(bucket_b.endpoint.lower(), bucket_b.bucket.lower(), "call-b1")] = b"RIFF-BETA-OCI-AUDIO"
+
+        # Mount app with background upload and delivery loops paused so we control them deterministically
+        with (
+            mock.patch("pbx_agent.app._upload_loop", side_effect=lambda _u, stop, _l: stop.wait()),
+            mock.patch("pbx_agent.app._delivery_loop", side_effect=lambda _d, _q, stop, _l: stop.wait()),
+            contextlib.ExitStack() as stack,
+        ):
+            oci_app = create_app(
+                oci_settings,
+                EslClient(oci_esl),
+                cell_store=oci_store,
+                ingest=oci_ingest,
+                object_store=fake_oci,
+                clock=lambda: self.now,
+            )
+            oci_client = stack.enter_context(TestClient(oci_app))
+
+            # 3. Tenant A streams from its own OCI bucket; Tenant B cannot link, stream, or delete Tenant A's OCI recording!
+            link_a = signed_request(
+                oci_client,
+                "POST",
+                "/recordings/link",
+                key=REVERSE_KEY_A,
+                database="liwan_acme",
+                payload={"database": "liwan_acme", "linkedid": "call-a1", "expires_at": int(self.now) + 60},
+                timestamp=int(self.now),
+            )
+            self.assertEqual(link_a.status_code, 200)
+            token_a = link_a.json()["url"].rsplit("/", 1)[1]
+
+            stream_a = oci_client.get(f"/pbx/recordings/{token_a}", headers={"Host": "acme.example.test"})
+            self.assertEqual(stream_a.status_code, 200)
+            self.assertEqual(stream_a.content, b"RIFF-ACME-OCI-AUDIO")
+            self.assertEqual(stream_a.headers.get("cache-control"), "no-store")
+            self.assertEqual(stream_a.headers.get("content-length"), str(len(b"RIFF-ACME-OCI-AUDIO")))
+
+            # Tenant B token or Host cannot stream Tenant A's recording
+            self.assertEqual(oci_client.get(f"/pbx/recordings/{token_a}", headers={"Host": "beta.example.test"}).status_code, 404)
+            forged_b_token = recording_token(
+                REVERSE_KEY_B, tenant_id="beta", call_id="call-a1", host="beta.example.test", expires_at=int(self.now) + 60
+            )
+            self.assertEqual(oci_client.get(f"/pbx/recordings/{forged_b_token}", headers={"Host": "beta.example.test"}).status_code, 404)
+
+            # Tenant B cannot mint a link or delete Tenant A's OCI recording
+            link_a_by_b = signed_request(
+                oci_client,
+                "POST",
+                "/recordings/link",
+                key=REVERSE_KEY_B,
+                database="liwan_beta",
+                payload={"database": "liwan_beta", "linkedid": "call-a1", "expires_at": int(self.now) + 60},
+                timestamp=int(self.now),
+            )
+            self.assertEqual(link_a_by_b.status_code, 404)
+
+            del_a_by_b = signed_request(
+                oci_client,
+                "POST",
+                "/recordings/delete",
+                key=REVERSE_KEY_B,
+                database="liwan_beta",
+                payload={"database": "liwan_beta", "linkedids": ["call-a1"]},
+                timestamp=int(self.now),
+            )
+            self.assertEqual(del_a_by_b.status_code, 200)
+            self.assertEqual(del_a_by_b.json(), {"deleted": [], "missing": ["call-a1"], "failed": []})
+            self.assertIn((bucket_a.endpoint.lower(), bucket_a.bucket.lower(), "call-a1"), fake_oci.objects)
+
+            # 4. POST /recordings/stop cancels pending upload & deletes partial local file so nothing uploads to OCI!
+            partial_a = oci_settings.recordings_dir / "acme" / "call-stop-a.wav"
+            partial_a.write_bytes(b"PARTIAL-AUDIO")
+            oci_queue.enqueue_upload(
+                "acme",
+                "call-stop-a",
+                {"database": "liwan_acme", "source": "esl", "reconciled": False, "call": {"linkedid": "call-stop-a", "state": "ended"}},
+                now=int(self.now),
+            )
+            oci_esl.answers["show channels as json"] = json.dumps(
+                {
+                    "row_count": 1,
+                    "rows": [{"uuid": "ch-stop-a", "call_uuid": "call-stop-a", "context": "tenant_acme", "accountcode": "acme"}],
+                }
+            )
+            stop_resp = signed_request(
+                oci_client,
+                "POST",
+                "/recordings/stop",
+                key=REVERSE_KEY_A,
+                database="liwan_acme",
+                payload={"database": "liwan_acme"},
+                timestamp=int(self.now),
+            )
+            self.assertEqual(stop_resp.status_code, 200)
+            self.assertEqual(stop_resp.json(), {"stopped": ["call-stop-a"]})
+            self.assertFalse(partial_a.exists())
+            self.assertEqual(oci_queue.pending_upload_count(), 0)
+            self.assertEqual(uploader.run_once(), 0)
+            self.assertNotIn((bucket_a.endpoint.lower(), bucket_a.bucket.lower(), "call-stop-a"), fake_oci.objects)
+
+            # 5. POST /recordings/delete fails closed with 502 on OCI error (preserving pending upload & local file),
+            # and removes strictly from A's bucket when healthy
+            pending_local = oci_settings.recordings_dir / "acme" / "call-pending-del.wav"
+            pending_local.write_bytes(b"RIFF-PENDING")
+            oci_queue.enqueue_upload(
+                "acme",
+                "call-pending-del",
+                {"database": "liwan_acme", "source": "esl", "reconciled": False, "call": {"linkedid": "call-pending-del", "state": "ended"}},
+                now=int(self.now),
+            )
+            fake_oci.fail_on.add("delete")
+            del_err = signed_request(
+                oci_client,
+                "POST",
+                "/recordings/delete",
+                key=REVERSE_KEY_A,
+                database="liwan_acme",
+                payload={"database": "liwan_acme", "linkedids": ["call-pending-del"]},
+                timestamp=int(self.now),
+            )
+            self.assertEqual(del_err.status_code, 502)
+            self.assertEqual(oci_queue.pending_upload_count(), 1)
+            self.assertTrue(pending_local.exists())
+            self.assertIn((bucket_a.endpoint.lower(), bucket_a.bucket.lower(), "call-a1"), fake_oci.objects)
+
+            fake_oci.fail_on.clear()
+            del_ok = signed_request(
+                oci_client,
+                "POST",
+                "/recordings/delete",
+                key=REVERSE_KEY_A,
+                database="liwan_acme",
+                payload={"database": "liwan_acme", "linkedids": ["call-a1", "call-pending-del"]},
+                timestamp=int(self.now),
+            )
+            self.assertEqual(del_ok.status_code, 200)
+            self.assertEqual(del_ok.json(), {"deleted": ["call-a1", "call-pending-del"], "missing": [], "failed": []})
+            self.assertEqual(oci_queue.pending_upload_count(), 0)
+            self.assertFalse(pending_local.exists())
+            self.assertNotIn((bucket_a.endpoint.lower(), bucket_a.bucket.lower(), "call-a1"), fake_oci.objects)
+            self.assertIn((bucket_b.endpoint.lower(), bucket_b.bucket.lower(), "call-b1"), fake_oci.objects)
+
+        # 6. Concurrent cancel during in-flight put_file emits NO ready event and removes the uploaded object from OCI
+        race_rec = oci_settings.recordings_dir / "acme" / "call-race-a.wav"
+        race_rec.write_bytes(b"RIFF-RACE-A")
+        oci_queue.enqueue_upload(
+            "acme",
+            "call-race-a",
+            {"database": "liwan_acme", "source": "esl", "reconciled": False, "call": {"linkedid": "call-race-a", "state": "ended"}},
+            now=int(self.now),
+        )
+        orig_put = fake_oci.put_file
+
+        def _put_with_concurrent_cancel(bucket_cfg, call_id, local_path) -> None:
+            orig_put(bucket_cfg, call_id, local_path)
+            oci_queue.cancel_upload("acme", call_id)
+
+        fake_oci.put_file = _put_with_concurrent_cancel  # type: ignore[method-assign]
+        try:
+            self.assertEqual(uploader.run_once(), 0)
+        finally:
+            fake_oci.put_file = orig_put  # type: ignore[method-assign]
+        self.assertFalse(race_rec.exists())
+        self.assertNotIn((bucket_a.endpoint.lower(), bucket_a.bucket.lower(), "call-race-a"), fake_oci.objects)
+        due_after_race = [json.loads(e.body) for e in oci_queue.due(now=int(self.now + 100))]
+        self.assertFalse(any(b["call"].get("linkedid") == "call-race-a" for b in due_after_race))
 
 
 if __name__ == "__main__":
