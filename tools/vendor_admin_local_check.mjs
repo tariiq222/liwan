@@ -114,7 +114,7 @@ try {
     PATH: process.env.PATH, HOME: process.env.HOME, USER: process.env.USER,
     CONTROL_DATABASE_URL: databaseUrl, CONTROL_INSTALLATION_ID: INSTALLATION_ID, CONTROL_SERVICE_KEY: serviceKey,
     CONTROL_HOST: '127.0.0.1', CONTROL_PORT: String(CONTROL_PORT),
-    ADMIN_SECRET_KEY: adminSecret, ADMIN_RP_ID: 'localhost', ADMIN_ORIGIN: ADMIN_ORIGIN,
+    ADMIN_SECRET_KEYS: `k1:${adminSecret}`, ADMIN_SECRET_KEY_ID: 'k1', ADMIN_RP_ID: 'localhost', ADMIN_ORIGIN: ADMIN_ORIGIN,
     LIWAN_CLI_INVENTORY: join(workDir, 'inventory.json'), LIWAN_CLI_STATE_DIR: join(workDir, 'state'), LIWAN_REPOSITORY_ROOT: join(workDir, 'repo'),
   }
   const control = start('control plane', 'npm', ['-w', 'apps/control-plane', 'run', 'dev'], { cwd: ROOT, env: controlEnv })

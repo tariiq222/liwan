@@ -341,8 +341,10 @@ it('registers version eighty-four once and supersedes the trial-less seed revisi
   const sql = f.query.mock.calls.map(([s]) => String(s))
   expect(sql.filter((s) => s === 'INSERT INTO schema_migrations(version) VALUES(84)')).toHaveLength(1)
   const mark84 = sql.indexOf('INSERT INTO schema_migrations(version) VALUES(84)')
-  // The file is sent as one batch, and the run commits right after its ledger row: it has no transaction control of its own.
-  expect(sql.slice(mark84, mark84 + 2)).toEqual(['INSERT INTO schema_migrations(version) VALUES(84)', 'COMMIT'])
+  // Each file is sent as one batch with no transaction control of its own: the run commits right after the last ledger row.
+  const mark85 = sql.indexOf('INSERT INTO schema_migrations(version) VALUES(85)')
+  expect(mark85).toBeGreaterThan(mark84)
+  expect(sql.slice(mark85, mark85 + 2)).toEqual(['INSERT INTO schema_migrations(version) VALUES(85)', 'COMMIT'])
   const body84 = sql[mark84 - 1]!
   expect(body84).not.toMatch(/\b(COMMIT|ROLLBACK)\b/i)
   // The lock is a separate statement before reading revision state, so the reads see the publisher's commit.

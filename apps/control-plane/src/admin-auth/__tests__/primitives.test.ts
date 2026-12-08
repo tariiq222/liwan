@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ipScopeKey } from '../attempts.js'
-import { hashToken, newRecoveryCodes, newToken, open, seal, totpBoxAad } from '../crypto.js'
+import { boxKeyId, hashToken, newRecoveryCodes, newToken, open, seal, totpBoxAad } from '../crypto.js'
+import { testKeyring } from '../../__tests__/helpers/keyring.js'
 import { checkTotp, totpAt, totpStep } from '../totp.js'
 import { hashPassword, passwordAcceptable, verifyPassword } from '../passwords.js'
 
@@ -11,30 +12,54 @@ describe('tokens and boxes', () => {
     expect(hashToken(a)).toBe(hashToken(a)); expect(hashToken(a)).toMatch(/^[a-f0-9]{64}$/)
   })
   it('seals and refuses tampering', () => {
-    const key = Buffer.alloc(32, 7)
+    const key = testKeyring(7)
     const box = seal(key, Buffer.from('secret'), totpBoxAad(1))
     expect(open(key, box, totpBoxAad(1)).toString()).toBe('secret')
     box[box.length - 1] ^= 1
     expect(() => open(key, box, totpBoxAad(1))).toThrow()
-    expect(() => open(Buffer.alloc(32, 8), seal(key, Buffer.from('x'), totpBoxAad(1)), totpBoxAad(1))).toThrow()
+    expect(() => open(testKeyring(8), seal(key, Buffer.from('x'), totpBoxAad(1)), totpBoxAad(1))).toThrow()
   })
   it('binds a box to its account: replay across accounts fails', () => {
-    const key = Buffer.alloc(32, 7)
+    const key = testKeyring(7)
     const box = seal(key, Buffer.from('secret'), totpBoxAad(1))
     expect(() => open(key, box, totpBoxAad(2))).toThrow()
     expect(() => open(key, box, Buffer.from('totp|account:1 '))).toThrow()
     expect(totpBoxAad(7).toString()).toBe('totp|account:7')
   })
   it('refuses truncated, tag-flipped and iv-flipped boxes', () => {
-    const key = Buffer.alloc(32, 7)
+    const key = testKeyring(7)
     const box = seal(key, Buffer.from('secret'), totpBoxAad(1))
-    expect(() => open(key, box.subarray(0, 27), totpBoxAad(1))).toThrow('too short')
+    expect(() => open(key, box.subarray(0, 29), totpBoxAad(1))).toThrow('malformed')
     expect(() => open(key, Buffer.alloc(0), totpBoxAad(1))).toThrow()
-    for (const index of [0, 12, 27]) {
+    for (const index of [3, 14, 29]) {
       const flipped = Buffer.from(box); flipped[index] ^= 1
       expect(() => open(key, flipped, totpBoxAad(1))).toThrow()
     }
     expect(open(key, box, totpBoxAad(1)).toString()).toBe('secret')
+  })
+  it('names its key id in the box and opens under the key the box names', () => {
+    const k1 = testKeyring(7, 'k1')
+    const both = { currentId: 'k2', secrets: new Map([...k1.secrets, ['k2', Buffer.alloc(32, 8)]]) }
+    const old = seal(k1, Buffer.from('secret'), totpBoxAad(1))
+    expect(old.subarray(0, 3)).toEqual(Buffer.from([2, 0x6b, 0x31]))
+    expect(boxKeyId(old)).toBe('k1')
+    expect(boxKeyId(seal(both, Buffer.from('x'), totpBoxAad(1)))).toBe('k2')
+    expect(open(both, old, totpBoxAad(1)).toString()).toBe('secret')
+  })
+  it('lets the label select a key but not vouch for a box: a swapped label fails authentication', () => {
+    const both = { currentId: 'k2', secrets: new Map([['k1', Buffer.alloc(32, 7)], ['k2', Buffer.alloc(32, 8)]]) }
+    const box = seal(both, Buffer.from('secret'), totpBoxAad(1))
+    box[2] = 0x31
+    expect(boxKeyId(box)).toBe('k1')
+    expect(() => open(both, box, totpBoxAad(1))).toThrow()
+  })
+  it('logs only the id of an unknown key, and refuses a malformed header', () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const box = seal(testKeyring(7, 'k1'), Buffer.from('secret'), totpBoxAad(1))
+    expect(() => open(testKeyring(7, 'k2'), box, totpBoxAad(1))).toThrow('outside the ring')
+    expect(logged.mock.calls).toEqual([[expect.stringContaining('key id %s'), 'k1']])
+    logged.mockRestore()
+    for (const bad of [Buffer.alloc(0), Buffer.from([0]), Buffer.from([40, ...Buffer.alloc(80, 0x61)]), Buffer.concat([Buffer.from([2]), Buffer.from('K1'), Buffer.alloc(28)])]) expect(() => boxKeyId(bad)).toThrow('malformed')
   })
   it('makes ten distinct recovery codes', () => {
     const codes = newRecoveryCodes()
