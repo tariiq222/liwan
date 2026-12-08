@@ -40,7 +40,9 @@ test('pure registry, forged headers/selectors, session expiry/key rotation and r
     const bad = snapshot(); bad.targets[1][field] = bad.targets[0][field]; assert.throws(() => validateRegistry(bad))
   }
   for (const host of ['unknown.test', `${a.host}:443`, `${a.host}.`, `${a.host},evil.test`, 'acceptance_0']) assert.throws(() => requestPlan(req(a, '/api/v1/me', { host }), r, token, codec))
-  for (const name of ['x-forwarded-host', 'x-forwarded-proto', 'forwarded', 'x-odoo-database', 'x-openerp-session-id', 'x-liwan-tenant-revision']) assert.throws(() => requestPlan(req(a, '/api/v1/me', { [name]: 'forged' }), r, token, codec))
+  for (const name of ['x-odoo-database', 'x-openerp-session-id', 'x-liwan-tenant-revision']) assert.throws(() => requestPlan(req(a, '/api/v1/me', { [name]: 'forged' }), r, token, codec))
+  // Client forwarding headers are stripped silently, never trusted and never refused (owner decision 2026-12-08).
+  for (const name of ['x-forwarded-host', 'x-forwarded-proto', 'forwarded']) assert.doesNotThrow(() => requestPlan(req(a, '/api/v1/me', { [name]: 'forged' }), r, token, codec))
   for (const path of ['/api/v1/me?db=x', '/api/v1/me?%64atabase=x', '/web/database/list', '/jsonrpc', '/web/session/authenticate', '/report/pdf/x']) assert.throws(() => requestPlan(req(a, path), r, token, codec))
   for (const value of ['raw_sid', sealed(a) + 'x']) assert.throws(() => requestPlan(req(a, '/api/v1/me', { cookie: `__Host-session_id=${value}` }), r, token, codec))
   assert.throws(() => requestPlan(req(a, '/api/v1/me', { cookie: `${cookie(a)}; ${cookie(a)}` }), r, token, codec))

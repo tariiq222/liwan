@@ -200,6 +200,13 @@ export function readRegistries({ registryPath, restoreRegistryPath }, host) {
     restoreTenantIds: new Set(restoreTargets.map(t => t.tenantId)),
   }
 }
+/** Pipe an upstream reply to the caller, releasing the lease before the last byte: a caller that saw the response
+ * complete never finds its request still running in the maintenance status. `release` is absent without release routing. */
+export function pipeReplyReleasingLease(reply, res, release) {
+  if (!release) { reply.pipe(res); return }
+  reply.pipe(res, { end: false })
+  reply.once('end', async () => { try { await release() } finally { res.end() } })
+}
 export function requestPlan(req, registry, token, codec) {
   const host = req.headers.host
   const tenant = resolveTenantHost(host, registry.targets)
@@ -487,7 +494,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
           headers['set-cookie'] = [...(headers['set-cookie'] ?? []), sessionCookie(HOST_PREFIX, '')]
         }
       }
-      res.writeHead(reply.statusCode, headers); reply.pipe(res)
+      res.writeHead(reply.statusCode, headers); pipeReplyReleasingLease(reply, res, p.closeLease)
     })
     // Keep credit through actual continuation settlement, even when an internal caller closes.
     upstream.once('close', releaseBody)

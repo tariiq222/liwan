@@ -127,3 +127,26 @@ test('an open socket holds its lease while its route generation serves and gives
     await new Promise(resolve => setImmediate(resolve))
   }
 })
+
+test('a finished response leaves no lease in the maintenance status, a running one does', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'liwan-release-status-')))
+  const tenant = { tenantId: 'tenant_a', host: 'a.example.test', database: 'db_a', filestore: 'db_a', enabled: true, registryRevision: 1 }
+  writeFileSync(join(root, 'registry.json'), JSON.stringify({ schemaVersion: 1, snapshotRevision: 1, targets: [tenant] }))
+  let hold, admitted
+  const reached = new Promise(resolve => { admitted = resolve })
+  const blue = http.createServer((req, res) => { hold = res; admitted() })
+  const blueUrl = await listen(blue)
+  writeFileSync(join(root, 'pools.json'), JSON.stringify({ schemaVersion: 1, pools: { blue: { poolId: 'blue', releaseId: 'r1', odooUrl: blueUrl, webUrl: blueUrl, wsUrl: blueUrl } } }))
+  writeFileSync(join(root, 'tenant_a.json'), JSON.stringify({ schemaVersion: 1, tenantId: 'tenant_a', identityRevision: 1, routeRevision: 1, releaseId: 'r1', poolId: 'blue', fence: 1, state: 'serving' }))
+  const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'first', odooUrl: blueUrl, webUrl: blueUrl, releaseRoutesDir: root })
+  const base = await listen(guard)
+  t.after(() => { for (const server of [guard, blue]) { server.closeAllConnections(); server.close() } })
+  const cookie = `__Host-session_id=${sessionCodec(keys, 'first').seal('same_session', tenant)}`
+  const status = async () => JSON.parse((await call(base, '/_liwan/release-status', { host: tenant.host, 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' })).body).leases
+  const pending = call(base, '/api/v1/me', { host: tenant.host, cookie })
+  await reached
+  assert.deepEqual(await status(), [{ poolId: 'blue', operation: 'http' }])
+  hold.end('done')
+  assert.equal((await pending).body, 'done')
+  assert.deepEqual(await status(), [])
+})

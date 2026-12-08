@@ -216,7 +216,12 @@ test('ten-tenant guard+Nuxt isolation matrix rejects all 90 directional pairs pe
       // Phase 6 — unknown host, forged headers, direct-to-Nuxt bypass, stale internal binding.
       assert.equal((await call('GET', '/api/v1/me', { host: 'unknown.isolation-matrix.invalid', cookie: cookies.get(tenants[0]) })).status, 403)
       assert.equal((await call('GET', '/search', { host: 'unknown.isolation-matrix.invalid' })).status, 403)
-      for (const header of ['x-odoo-database', 'x-openerp-session-id', 'x-forwarded-host', 'forwarded', 'x-liwan-proxy-token']) {
+      // Client forwarding headers are stripped silently, so the request is served (owner decision 2026-12-08).
+      for (const header of ['x-forwarded-host', 'forwarded']) {
+        const result = await call('GET', '/api/v1/me', { host: tenants[0].host, cookie: cookies.get(tenants[0]), [header]: 'forged' })
+        assert.notEqual(result.status, 403, `forwarding header ${header} was refused`)
+      }
+      for (const header of ['x-odoo-database', 'x-openerp-session-id', 'x-liwan-proxy-token']) {
         const result = await call('GET', '/api/v1/me', { host: tenants[0].host, cookie: cookies.get(tenants[0]), [header]: 'forged' })
         assert.equal(result.status, 403, `forged ${header} accepted`)
         assert.equal(result.text, 'tenant_boundary_rejected')
