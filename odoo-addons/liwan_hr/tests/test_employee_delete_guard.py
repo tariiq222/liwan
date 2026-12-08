@@ -109,3 +109,19 @@ class TestEmployeeDeleteGuard(TransactionCase):
         entry.employee_id = other
         employee.unlink()
         self.assertFalse(employee.exists())
+
+
+@tagged('liwan', '-at_install', 'post_install')
+class TestEmployeeHistoryRestrict(TransactionCase):
+
+    def test_history_links_restrict_deletion_in_the_database(self):
+        self.env.cr.execute("""
+            SELECT conrelid::regclass::text FROM pg_constraint
+             WHERE contype = 'f' AND confrelid = 'hr_employee'::regclass AND confdeltype = 'r'
+               AND conrelid::regclass::text IN (
+                   'liwan_hr_payroll_eos_settlement', 'liwan_hr_compensation')
+        """)
+        self.assertEqual(
+            {row[0] for row in self.env.cr.fetchall()},
+            {'liwan_hr_payroll_eos_settlement', 'liwan_hr_compensation'},
+        )

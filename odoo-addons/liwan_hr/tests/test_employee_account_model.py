@@ -234,6 +234,24 @@ class TestEmployeeAccountModel(TransactionCase):
         self.admin_service._liwan_link_employee(employee.id, self.employee_user.id)
         self.assertEqual(employee.user_id, self.employee_user)
 
+    def test_link_wins_over_a_pending_orm_write_and_refreshes_both_models(self):
+        employee = self._employee('Pending Link', 'pending.link@example.com')
+        stale = new_test_user(
+            self.env, login='account_pending_stale', password='account_pending_stale_pass',
+            groups='liwan_core.group_employee', company_id=self.company.id, company_ids=[self.company.id],
+        )
+        employee.resource_id.user_id = stale
+        employee.user_id = stale
+        self.admin_service._liwan_link_employee(employee.id, self.employee_user.id)
+        self.assertEqual(employee.user_id, self.employee_user)
+        self.assertEqual(employee.resource_id.user_id, self.employee_user)
+        self.env.flush_all()
+        self.env.cr.execute(
+            'SELECT e.user_id, r.user_id FROM hr_employee e JOIN resource_resource r ON r.id = e.resource_id '
+            'WHERE e.id = %s', [employee.id],
+        )
+        self.assertEqual(self.env.cr.fetchone(), (self.employee_user.id, self.employee_user.id))
+
     def test_hr_manager_cannot_link_account_through_generic_orm(self):
         with self.assertRaises(LiwanHrRule):
             self.env['hr.employee'].with_user(self.hr_manager).create({
