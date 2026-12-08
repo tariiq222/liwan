@@ -39,14 +39,12 @@ x-hardening: &hardening
 x-control-user: &control-user
   user: "${LIWAN_CONTROL_UID:?set LIWAN_CONTROL_UID to the uid of the liwan-worker account}:${LIWAN_CONTROL_GID:?set LIWAN_CONTROL_GID to its gid}"
 
-x-control-image: &control-image
+x-control-process: &control-process
+  <<: [*hardening, *control-user]
   image: liwan-control-plane:${LIWAN_IMAGE_TAG:?set LIWAN_IMAGE_TAG}
   build:
     context: ../..
     dockerfile: deploy/control-plane/Dockerfile
-
-x-control-process: &control-process
-  <<: [*hardening, *control-user, *control-image]
   # Secrets live only in this private file (mode 0600, outside the repository); see env.production.example. It carries the
   # runtime role's database URL and never the owner's: that is control-migrate's alone (env.migrate.example).
   env_file: ${LIWAN_CONTROL_ENV_FILE:?set LIWAN_CONTROL_ENV_FILE}
@@ -104,7 +102,11 @@ services:
   # The one process that changes the schema. It connects as liwan_control_owner with its own env file and mounts nothing else of
   # the control plane: no TLS key, no service key, no state directory, and only the control database network.
   control-migrate:
-    <<: [*hardening, *control-user, *control-image]
+    <<: [*hardening, *control-user]
+    image: liwan-control-plane:${LIWAN_IMAGE_TAG:?set LIWAN_IMAGE_TAG}
+    build:
+      context: ../..
+      dockerfile: deploy/control-plane/Dockerfile
     profiles: [migrate]
     restart: "no"
     env_file: ${LIWAN_CONTROL_MIGRATE_ENV_FILE:?set LIWAN_CONTROL_MIGRATE_ENV_FILE}
