@@ -161,7 +161,7 @@ class SessionManagerTest(unittest.TestCase):
         self.assertNotIn(first_id, store.auths)
         self.assertEqual([r["auth_id"] for r in manager.active_sessions("101")], [second_id])
 
-    def test_db_failure_leaves_sqlite_and_existing_pbx_rows_untouched(self) -> None:
+    def test_db_failure_leaves_the_existing_session_and_a_row_the_reaper_removes(self) -> None:
         store = FakePbxStore()
         manager = SessionManager(make_settings(self.root), store)
         self.addCleanup(manager.close)
@@ -176,10 +176,12 @@ class SessionManagerTest(unittest.TestCase):
 
         self.assertEqual(list(store.auths), [first_id])
         self.assertEqual(store.endpoints["101"]["auth"], first_id)
-        self.assertEqual(
-            [(r["auth_id"], r["expires_at"]) for r in manager.active_sessions("101")],
-            [(first_id, 1120.0)],
-        )
+        self.assertEqual([r["expires_at"] for r in manager.active_sessions("101")], [1020.0, 1120.0])
+
+        store.fail_on.clear()
+        self.assertEqual(manager.reap(now=1020.0), 1)
+        self.assertEqual(store.endpoints["101"]["auth"], first_id)
+        self.assertEqual([r["auth_id"] for r in manager.active_sessions("101")], [first_id])
 
     def test_a_password_in_pbx_db_is_already_known_to_the_reaper(self) -> None:
         """A crash right after the PBX write leaves a session with an expiry, so the reaper still removes it."""
@@ -204,14 +206,21 @@ class SessionManagerTest(unittest.TestCase):
         self.assertEqual(store.auths, {})
         self.assertEqual(store.endpoints, {})
 
-    def test_new_extension_db_failure_leaves_sqlite_empty(self) -> None:
-        store = FakePbxStore(fail_on={"upsert_extension_session"})
+    def test_a_write_that_committed_and_then_reported_failure_is_reaped(self) -> None:
+        class LostAnswerStore(FakePbxStore):
+            def upsert_extension_session(self, **kwargs) -> None:
+                super().upsert_extension_session(**kwargs)
+                raise PbxStoreError("pbx database write failed")
+
+        store = LostAnswerStore()
         manager = SessionManager(make_settings(self.root), store)
         self.addCleanup(manager.close)
 
         with self.assertRaises(PbxStoreError):
             manager.issue("101", now=1000.0)
 
+        self.assertEqual(len(store.auths), 1)
+        self.assertEqual(manager.reap(now=1000.0), 1)
         self.assertEqual(store.auths, {})
         self.assertEqual(store.endpoints, {})
         self.assertEqual(manager.active_sessions("101"), [])

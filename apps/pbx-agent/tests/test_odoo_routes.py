@@ -730,9 +730,25 @@ class RecordingStorageRoutesTest(unittest.TestCase):
 
         answer = self.sweep(NOW - 200000)
         self.assertEqual(answer.status_code, 200)
-        self.assertEqual(answer.json(), {"deleted": ["1700000000.1"]})
+        self.assertEqual(answer.json(), {"deleted": ["1700000000.1"], "failed": []})
         self.assertFalse(old.exists())
         self.assertTrue(live.exists() and recent.exists() and other.exists())
+
+    def test_sweep_reports_a_file_it_cannot_delete_and_goes_on(self) -> None:
+        stuck = self.record("1700000000.1.wav", age=400000)
+        old = self.record("1700000000.2.wav", age=300000)
+        unlink = Path.unlink
+
+        def refuse_one(path: Path, *args, **kwargs) -> None:
+            if path.name == stuck.name:
+                raise PermissionError
+            unlink(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "unlink", refuse_one), self.assertLogs("pbx_agent.odoo_routes", level=logging.WARNING):
+            answer = self.sweep(NOW - 200000)
+        self.assertEqual(answer.json(), {"deleted": ["1700000000.2"], "failed": ["1700000000.1"]})
+        self.assertTrue(stuck.exists())
+        self.assertFalse(old.exists())
 
     def test_sweep_refuses_a_cutoff_younger_than_a_day(self) -> None:
         recent = self.record("1700000000.1.wav", age=1000)

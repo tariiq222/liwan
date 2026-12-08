@@ -193,6 +193,12 @@ class TestRecordingRetention(LiwanTelephonyCase):
         expected = int(before.replace(tzinfo=timezone.utc).timestamp())
         self.assertAlmostEqual(self.sweeps[0]['older_than'], expected, delta=60)
 
+    def test_a_file_the_sweep_could_not_delete_is_reported(self):
+        self.patch_agent(lambda method, url, payload, headers: {'deleted': [], 'failed': ['1764200011.1']})
+        with self.assertLogs(CRON_LOGGER, level='WARNING') as logs:
+            self.assertEqual(self.expire(), 0)
+        self.assertIn('1764200011.1', logs.output[0])
+
     def test_no_agent_leaves_every_recording_available(self):
         self.env['ir.config_parameter'].sudo().set_param('liwan.telephony.agent_url', '')
         call = self.recorded_call('1764200006.1')

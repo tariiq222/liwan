@@ -85,18 +85,31 @@ def recording_usage(root: Path) -> tuple[int, int]:
     return sum(sizes), len(sizes)
 
 
-def sweep_recordings(root: Path, *, older_than: int, live_call: Callable[[str], bool], limit: int) -> list[str]:
-    """Delete the oldest recordings last written before ``older_than``, at most ``limit``, and return their call ids.
+def sweep_recordings(
+    root: Path, *, older_than: int, live_call: Callable[[str], bool], limit: int
+) -> tuple[list[str], list[str]]:
+    """Delete the oldest recordings last written before ``older_than``, at most ``limit``; ``(deleted, failed)`` ids.
 
     It reads the directory instead of a list of calls, so it also reaches the file of a call Odoo never learned of. A
-    call the stream still has a leg of is left alone.
+    call the stream still has a leg of is left alone. A file the system refuses to delete is reported in ``failed``
+    and takes none of the ``limit``, so it never holds back the files behind it.
     """
     expired = sorted(
         (stat.st_mtime, call_id)
         for call_id, stat in _recording_files(root)
         if stat.st_mtime < older_than and not live_call(call_id)
     )
-    return [call_id for _mtime, call_id in expired[:limit] if delete_recording(root, call_id)]
+    deleted: list[str] = []
+    failed: list[str] = []
+    for _mtime, call_id in expired:
+        if len(deleted) == limit:
+            break
+        try:
+            if delete_recording(root, call_id):
+                deleted.append(call_id)
+        except OSError:
+            failed.append(call_id)
+    return deleted, failed[:limit]
 
 
 def stop_recordings(ari: AriClient, root: Path) -> list[str]:

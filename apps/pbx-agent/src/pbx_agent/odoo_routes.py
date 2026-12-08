@@ -408,7 +408,7 @@ def register_odoo_routes(
         body = _parse_body(raw_body, RecordingSweepRequest, settings, header_db)
         if body.older_than > int(now) - MIN_SWEEP_AGE_SECONDS:
             raise HTTPException(status_code=422)
-        deleted = await run_in_threadpool(
+        deleted, failed = await run_in_threadpool(
             sweep_recordings,
             settings.recordings_dir,
             older_than=body.older_than,
@@ -417,7 +417,9 @@ def register_odoo_routes(
         )
         for linkedid in deleted:
             log.info("recording swept: call %s", linkedid)
-        return {"deleted": deleted}
+        for linkedid in failed:
+            log.warning("recording not swept: call %s cannot be deleted", linkedid)
+        return {"deleted": deleted, "failed": failed}
 
     @app.get("/recordings/usage")
     async def usage(request: Request) -> dict:

@@ -153,7 +153,15 @@ leaves a file — steps 1–6 under "Test with Linphone" settle those.
   agent's own call-id rule refuses is logged and skipped, and the batch it was selected in still runs — but the batch
   is selected before that filter, so refused rows occupy its slots: enough of them can fill a batch and delay the rows
   behind them to the next run. A recording the agent still holds stays `available` and is logged, and a batch asked
-  without a configured agent (or with the settings row missing) stays untouched and is never reported expired.
+  without a configured agent (or with the settings row missing) stays untouched and is never reported expired. The
+  recording of a finished call that was anonymised is asked for in the same batch, whatever its age, ahead of the rest.
+- **The sweep.** A file whose call never reached Odoo is named by no batch, so each daily run also sends
+  `POST /recordings/sweep` with the retention cutoff: the agent deletes up to 500 recordings last written before it,
+  leaving a call its stream observes, and answers `{"deleted": [...], "failed": [...]}`; a file it cannot delete is
+  in `failed`, which Odoo logs. A cutoff younger than one day is refused (422).
+- **What anonymisation does not reach.** Anonymising a call in Odoo clears its number there and deletes its audio.
+  The CEL CSV keeps the caller's number (`cidnum`) and the dialled number (`exten`) until logrotate drops the rotated
+  copy ("Reconciliation and the CEL file"), and the agent's queue keeps an event body for 24 hours after Odoo takes it.
 - **No CDR copy.** `asterisk/modules.conf` (rendered from `asterisk/modules.conf.template`) replaces the one the image
   ships, so it keeps `autoload=yes` and adds a `noload` line per module this package must not load: `cdr_csv.so` (CEL
   and the agent's event queue are this package's call-record source, and the CSV CDR backend would only write a

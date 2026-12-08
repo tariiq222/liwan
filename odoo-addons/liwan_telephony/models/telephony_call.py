@@ -185,12 +185,11 @@ class LiwanTelephonyCall(models.Model):
         The state and the recording state only move one way, and their last values are final: a late, retried or
         reconciled event leaves a finished call finished and an expired recording expired. The direction and the
         company were decided by the first event, the start and the remote number by the first event that carried them,
-        and the extension number stays once an extension is linked. An anonymised call takes neither a number nor a
-        recording again.
+        and the extension number stays once an extension is linked. An anonymised call takes no number again; a
+        recording that arrives late is noted, so the retention run deletes it.
         """
         if self.anonymised_at:
             values.pop('remote_number', None)
-            values.pop('recording_state', None)
         for name, ladder in ORDERED_LADDERS.items():
             if name in values and not moves_forward(self[name], values[name], ladder):
                 del values[name]
@@ -207,7 +206,8 @@ class LiwanTelephonyCall(models.Model):
         """Forget the other party of these calls, keeping the rows and the trail of who listened to them.
 
         It writes as the caller, so only someone who may change a call may anonymise it. The audio is the same
-        person's data: the retention run deletes it from the agent, asked for now and again until it is confirmed.
+        person's data: the retention run deletes it from the agent once the call is finished, asked for now and again
+        until it is confirmed.
         """
         if not self:
             return

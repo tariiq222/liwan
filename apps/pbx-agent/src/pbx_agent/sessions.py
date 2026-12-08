@@ -175,8 +175,10 @@ class SessionManager:
                     drop_auth_ids=stale_ids,
                 )
             except PbxStoreError:
+                # The commit may have reached the PBX all the same. Nobody was given this password, so its row stays
+                # and is due at once: the reaper removes it from pbx-db.
                 with self._db_lock, self._connection:
-                    self._connection.execute("DELETE FROM sessions WHERE auth_id = ?", (auth_id,))
+                    self._connection.execute("UPDATE sessions SET expires_at = ? WHERE auth_id = ?", (moment, auth_id))
                 raise
 
             with self._db_lock, self._connection:

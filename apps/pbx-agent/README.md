@@ -39,7 +39,7 @@ company keys; the shared side derives them (12.6) and they reach this host as va
 | `/recording/config` | PUT | private (Odoo) | Writes the company's recording policy row (`always`/`off` plus the announcement flag) that the dialplan reads through Asterisk realtime; answers `{"applied": true}` |
 | `/recordings/stop` | POST | private (Odoo) | Stops the recorder of every live channel of the tenant and removes what each live call wrote, for a policy that is now `off`; answers `{"stopped": [...]}` |
 | `/recordings/delete` | POST | private (Odoo) | Deletes the recordings of up to 500 calls by `linkedid`, skipping a call the stream observed within the last 12 hours, and answers `{"deleted": [...], "missing": [...]}`; one id purges one call |
-| `/recordings/sweep` | POST | private (Odoo) | Deletes up to 500 recordings last written before `older_than`, whether or not Odoo knows them, and answers `{"deleted": [...]}` |
+| `/recordings/sweep` | POST | private (Odoo) | Deletes up to 500 recordings last written before `older_than`, whether or not Odoo knows them, and answers `{"deleted": [...], "failed": [...]}` |
 | `/recordings/usage` | GET | private (Odoo) | Answers `{"bytes": n, "files": n}` for the company's recordings |
 
 Caddy exposes only `/pbx/recordings/<token>` (GET) and the Asterisk WebSocket path to the internet; `/health` and the
@@ -130,12 +130,12 @@ endpoint. Each `POST /registration` therefore generates a unique 8-hex-character
 - PJSIP realtime rows are written directly to `pbx-db` (`PBX_DB_URL`) inside **one atomic PostgreSQL transaction**:
   upserting `ps_auths` (`<ext>_<slot>`), `ps_aors` (`<ext>`), and `ps_endpoints` (`<ext>`, with
   `auth=<comma-joined active auth ids>` and the Asterisk 22 WebRTC attributes) and deleting any stale auth rows.
-  The session is stored in SQLite before that transaction and removed when it fails, so no password can exist in
-  `pbx-db` without an expiry the reaper knows. Up to four idle `pbx-db` connections are reused.
+  The session is stored in SQLite before that transaction, so no password can exist in `pbx-db` without an expiry the
+  reaper knows; when the write reports a failure the row is due at once, because the commit may have succeeded. Up to four idle `pbx-db` connections are reused.
   Asterisk 22's `res_config_pgsql.so` reads `ps_auths`, `ps_aors`, and `ps_endpoints` live from `pbx-db`, whereas
   Asterisk 22's ARI dynamic config `INSERT INTO ps_endpoints` omits identifier quotes around `100rel` and fails in
   PostgreSQL. Making `pbx-agent` the sole transactional writer avoids that bug and eliminates partial-write rollbacks:
-  if the transaction fails, PostgreSQL rolls back cleanly, no session stays in SQLite, and `/registration` answers `502` with
+  if the transaction fails, PostgreSQL rolls back cleanly, the reaper drops the due row, and `/registration` answers `502` with
   no password.
 - A background reaper loop (`workers.sessions`) atomically updates `ps_endpoints.auth` and deletes expired/past-overlap
   `ps_auths` rows; when an extension has zero live sessions remaining, it deletes `ps_endpoints`, `ps_aors`, known
@@ -196,7 +196,8 @@ The siblings of the link share its signature and its contract with Odoo (design 
   events never reached Odoo leaves a recording Odoo cannot ask for. Odoo sends its retention cutoff in Unix seconds on
   every daily run, and the agent deletes the oldest `<call id>.wav` files last written before it, at most 500, leaving
   a call the stream observes and anything in the directory that is not a recording. A cutoff younger than one day,
-  the shortest retention Odoo accepts, answers `422`. The answer is `{"deleted": [...]}`.
+  the shortest retention Odoo accepts, answers `422`. The answer is `{"deleted": [...], "failed": [...]}`: a file the
+  system refuses to delete is in `failed`, takes none of the 500 and does not stop the rest.
 - **`GET /recordings/usage`** answers `{"bytes", "files"}` over the same files. One agent serves one company
   database, so these are that tenant's recording bytes. An unreadable directory is an error, never zero.
 

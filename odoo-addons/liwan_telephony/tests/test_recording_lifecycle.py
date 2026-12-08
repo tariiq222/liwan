@@ -6,6 +6,7 @@ import threading
 import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+from odoo import fields
 from odoo.exceptions import AccessError
 from odoo.tests import tagged
 
@@ -100,16 +101,23 @@ class TestRecordingLifecycle(LiwanTelephonyCase):
         with self.assertRaises(AccessError):
             self.call.with_user(self.phone_user)._liwan_anonymise()
 
-    def test_the_run_deletes_the_recording_of_an_anonymised_call_whatever_its_age_or_state(self):
-        ringing = self.env['liwan.telephony.call'].create({
-            'linkedid': '1764300000.1', 'direction': 'in', 'state': 'ringing',
+    def test_the_run_deletes_the_recording_of_a_finished_anonymised_call_inside_retention(self):
+        self.call.write({'state': 'ended', 'ended_at': fields.Datetime.now()})
+        calls = self.env['liwan.telephony.call']
+        ringing = calls.create({
+            'linkedid': '1764300000.1', 'direction': 'in', 'state': 'ringing', 'recording_state': 'available',
         })
-        (self.call | ringing)._liwan_anonymise()
-        self.assertEqual(self.env['liwan.telephony.cron']._liwan_expire_recordings(), 2)
+        unrecorded = calls.create({'linkedid': '1764300000.2', 'direction': 'in', 'state': 'missed'})
+        (self.call | ringing | unrecorded)._liwan_anonymise()
+        self.assertEqual(self.env['liwan.telephony.cron']._liwan_expire_recordings(), 1)
         path, body, timeout = self.sent[0]
         self.assertEqual((path, timeout), (DELETE_RECORDINGS_PATH, AGENT_TIMEOUT_SECONDS))
-        self.assertEqual(sorted(body['linkedids']), sorted([self.call.linkedid, ringing.linkedid]))
-        self.assertEqual((self.call.recording_state, ringing.recording_state), ('expired', 'expired'))
+        self.assertEqual(body['linkedids'], [self.call.linkedid])
+        # A call still up waits for its end, and a call that was never recorded is never called expired.
+        self.assertEqual(
+            (self.call.recording_state, ringing.recording_state, unrecorded.recording_state),
+            ('expired', 'available', 'none'),
+        )
 
     def test_the_agent_request_follows_no_redirect(self):
         seen = []
@@ -142,7 +150,7 @@ class TestRecordingLifecycle(LiwanTelephonyCase):
 @tagged('post_install', '-at_install', 'liwan')
 class TestAnonymisedCallEvents(LiwanTelephonyEventsCase):
 
-    def test_a_late_event_gives_an_anonymised_call_neither_number_nor_recording(self):
+    def test_a_late_event_gives_an_anonymised_call_no_number_and_notes_its_recording_for_deletion(self):
         self.call._liwan_anonymise()
         response = self.post_event(self.make_envelope(
             'late-1', linkedid=self.call.linkedid, state='ended', recording='ready',
@@ -150,5 +158,5 @@ class TestAnonymisedCallEvents(LiwanTelephonyEventsCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.call.invalidate_recordset()
         self.assertEqual(
-            (self.call.remote_number, self.call.partner_id.id, self.call.recording_state), (False, False, 'none'),
+            (self.call.remote_number, self.call.partner_id.id, self.call.recording_state), (False, False, 'available'),
         )
