@@ -4,20 +4,38 @@ import re
 from contextlib import contextmanager
 
 from psycopg2.errors import UniqueViolation
+from werkzeug.exceptions import abort
 
 from odoo.exceptions import LockError, MissingError
 from odoo.http import request
 
-from odoo.addons.liwan_api.controllers.common import ApiError, parse_positive_int
+from odoo.addons.liwan_api.controllers.common import (
+    ApiError,
+    error_response,
+    parse_positive_int,
+)
+from odoo.addons.liwan_api.serializers.attachment import MAX_ENCODED_CHARS
 from odoo.addons.liwan_inbox.models.access_service import REPLY
 
 PROVIDER_ID = re.compile(r'^\d{5,32}$')
 CONVERSATION_STATES = ('open', 'pending', 'resolved', 'closed')
+# A media upload is one base64 file (`media_rules` allows no larger one) beside its name and type.
+MAX_UPLOAD_BODY_BYTES = MAX_ENCODED_CHARS + 64 * 1024
 
 
 def reject(message, field=None, reason=None):
     """Answer 422 `invalid` naming `field`; `reason` is the locale key the UI shows instead of the English text."""
     raise ApiError(422, 'invalid', message, field=field, details={'reason': reason} if reason else None)
+
+
+def media_upload_body_limit(_controller):
+    """The `max_content_length` of a media upload route.
+
+    Odoo reads a JSON body before any handler runs, so a larger declared body is refused here, unread.
+    """
+    if (request.httprequest.content_length or 0) > MAX_UPLOAD_BODY_BYTES:
+        abort(error_response(413, 'payload_too_large', 'the file is too large for WhatsApp'))
+    return MAX_UPLOAD_BODY_BYTES
 
 
 def check_fields(payload, allowed, required=()):

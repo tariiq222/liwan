@@ -44,13 +44,13 @@ def _liwan_tiktok_relay_config():
     return url, token
 
 
-def _liwan_tiktok_relay_answer(dbname, channel_id, method, open_id):
+def _liwan_tiktok_relay_answer(dbname, subject, method, open_id):
     """The shared relay's answer to one binding call, or None when this deployment runs no relay.
 
     Both the bind and the unbind name this tenant, because the relay token alone proves no
     tenant: the relay removes a binding only for the tenant that owns it. A binding never makes a
-    connect or a delete fail: the failure is logged without the token, and the cron retries an
-    unbound channel.
+    connect or a delete fail: the failure is logged against `subject` without the token, and the
+    cron retries it.
     """
     config = _liwan_tiktok_relay_config()
     if config is None:
@@ -66,15 +66,8 @@ def _liwan_tiktok_relay_answer(dbname, channel_id, method, open_id):
             timeout=RELAY_TIMEOUT_SECONDS,
         )
     except requests.RequestException as error:
-        _logger.warning('tiktok relay %s failed for channel %s: %s', method, channel_id, type(error).__name__)
+        _logger.warning('tiktok relay %s failed for %s: %s', method, subject, type(error).__name__)
         return None
-
-
-def _liwan_tiktok_relay_delete(dbname, channel_id, open_id):
-    """Remove one account's relay binding for this tenant; a failure leaves a stale binding that routes no event."""
-    answer = _liwan_tiktok_relay_answer(dbname, channel_id, 'DELETE', open_id)
-    if answer is not None and not answer.ok:
-        _logger.warning('tiktok relay refused the unbinding of channel %s: HTTP %s', channel_id, answer.status_code)
 
 
 class LiwanInboxChannel(models.Model):
@@ -122,7 +115,10 @@ class LiwanInboxChannel(models.Model):
     def _liwan_tiktok_bind(self):
         """Register the account with the shared relay; `tiktok_bound` records whether it succeeded."""
         self.ensure_one()
-        answer = _liwan_tiktok_relay_answer(self.env.cr.dbname, self.id, 'PUT', self.connection_id.external_id)
+        open_id = self.connection_id.external_id
+        # A queued removal of this account is obsolete. Dropping it before the call keeps the cron from undoing the bind.
+        self.env['liwan.inbox.tiktok.unbind'].search([('open_id', '=', open_id)]).unlink()
+        answer = _liwan_tiktok_relay_answer(self.env.cr.dbname, f'channel {self.id}', 'PUT', open_id)
         if answer is None:
             return False
         if not answer.ok:
@@ -132,18 +128,16 @@ class LiwanInboxChannel(models.Model):
         return True
 
     def unlink(self):
-        """Deleting a channel removes its relay routing with it; a refused deletion keeps the binding."""
-        bindings = [
-            (channel.id, channel.connection_id.external_id) for channel in self.filtered(lambda channel: channel.kind == 'tiktok')
-        ]
+        """Deleting a channel queues the removal of its relay routing; a refused deletion queues nothing."""
+        open_ids = self.filtered(lambda channel: channel.kind == 'tiktok').mapped('connection_id.external_id')
         result = super().unlink()
-        for channel_id, open_id in bindings:
-            _liwan_tiktok_relay_delete(self.env.cr.dbname, channel_id, open_id)
+        self.env['liwan.inbox.tiktok.unbind']._liwan_queue(open_ids)
         return result
 
     @api.model
     def _liwan_retry_tiktok_bindings(self):
-        """The cron step: register every active TikTok account the shared relay does not hold yet."""
+        """The cron step: remove the queued bindings, then register every active account the relay does not hold yet."""
+        self.env['liwan.inbox.tiktok.unbind']._liwan_run_unbinds()
         if not self.env['liwan.entitlement.service']._liwan_may_act_outward():
             return
         channels = self.search([

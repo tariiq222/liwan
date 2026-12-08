@@ -70,5 +70,6 @@ from . import (
     tenant_export,
     tiktok_shortcut,
     tiktok_sync,
+    tiktok_unbind,
     working_hours,
 )

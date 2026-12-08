@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The shared relay binding of a TikTok account (D13): connect binds, delete unbinds, the cron retries."""
+"""The shared relay binding of a TikTok account (D13): connect binds, delete queues the unbinding, the cron retries."""
 import os
 from unittest.mock import patch
 
@@ -92,16 +92,71 @@ class TestTikTokRelay(LiwanInboxCase):
         request.assert_not_called()
         self.assertFalse(channel.tiktok_bound)
 
-    def test_deleting_a_channel_unbinds_it(self):
+    def unbinds(self):
+        return self.env['liwan.inbox.tiktok.unbind'].search([])
+
+    def delete_bound_channel(self):
+        """Delete a bound channel with the relay configured; the deletion itself must not call it."""
         channel = self.make_tiktok(bound=True)
-        with self.relay(), patch.object(channel_tiktok.requests, 'request', return_value=Answer()) as request:
+        with self.relay(), patch.object(channel_tiktok.requests, 'request') as request:
             channel.unlink()
+        request.assert_not_called()
         self.assertFalse(self.channels())
+        return self.unbinds()
+
+    def run_cron(self, answer=None, error=None):
+        with self.relay(), patch.object(
+            channel_tiktok.requests, 'request', return_value=answer, side_effect=error,
+        ) as request:
+            self.env['liwan.inbox.channel']._liwan_retry_tiktok_bindings()
+        return request
+
+    def test_deleting_a_channel_queues_the_unbinding_and_the_cron_removes_it(self):
+        self.assertEqual(self.delete_bound_channel().mapped('open_id'), [tt.BUSINESS_ID])
+        request = self.run_cron(Answer())
         args, kwargs = request.call_args
         self.assertEqual(args, ('DELETE', f'{RELAY_URL}/internal/tiktok/bindings/{tt.BUSINESS_ID}'))
         # The relay token proves no tenant, so the unbind names this one, as the bind does.
         self.assertEqual(kwargs['json'], {'tenant_id': self.env.cr.dbname})
         self.assertNotIn(PROXY_TOKEN, str(kwargs['json']))
+        self.assertFalse(self.unbinds())
+
+    def test_a_failed_unbinding_stays_with_its_reason_and_is_retried(self):
+        row = self.delete_bound_channel()
+        self.run_cron(Answer(503))
+        self.assertEqual((self.reload(row).attempts, row.error), (1, 'HTTP 503'))
+        self.run_cron(error=requests.ConnectionError('down'))
+        self.assertEqual((self.reload(row).attempts, row.error), (2, 'unreachable'))
+        self.run_cron(Answer())
+        self.assertFalse(self.unbinds())
+
+    def test_a_binding_held_by_another_tenant_leaves_nothing_to_remove(self):
+        self.delete_bound_channel()
+        self.run_cron(Answer(409))
+        self.assertFalse(self.unbinds())
+
+    def test_reconnecting_the_account_drops_its_queued_unbinding(self):
+        """Through the API, so the channel manager's own rights queue the row and drop it."""
+        channel = self.make_tiktok(bound=True)
+        connection = channel.connection_id
+        self.login(self.manager)
+        with self.relay(), patch.object(channel_tiktok.requests, 'request', return_value=Answer()) as request:
+            deleted = self.api('DELETE', f'/api/v1/inbox/channels/{channel.id}')
+            self.assertEqual(deleted.status_code, 204, deleted.text)
+            request.assert_not_called()
+            self.assertEqual(len(self.unbinds()), 1)
+            created = self.api('POST', '/api/v1/inbox/channels', {
+                'name': 'TikTok shop', 'kind': 'tiktok', 'connection_id': connection.id,
+            })
+        self.assertEqual(created.status_code, 200, created.text)
+        self.assertEqual([call.args[0] for call in request.call_args_list], ['PUT'])
+        self.assertFalse(self.unbinds())
+
+    def test_deleting_a_channel_without_a_relay_queues_nothing(self):
+        channel = self.make_tiktok()
+        with self.relay(url=''):
+            channel.unlink()
+        self.assertFalse(self.unbinds())
 
     def test_a_bound_channel_is_not_registered_again(self):
         self.make_tiktok(bound=True)
@@ -142,4 +197,5 @@ class TestTikTokRelay(LiwanInboxCase):
             with self.assertRaises(LiwanAccessRule):
                 channel.unlink()
         request.assert_not_called()
+        self.assertFalse(self.unbinds())
         self.assertTrue(self.reload(channel).tiktok_bound)
