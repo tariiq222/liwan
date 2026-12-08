@@ -92,15 +92,25 @@ export async function expireLeases(pool: Pool): Promise<number> {
   })
 }
 
+async function unlockTarget(client: PoolClient, lockKey: string): Promise<void> {
+  const { rows } = await client.query<{ unlocked: boolean }>('SELECT pg_advisory_unlock(hashtext($1)) AS unlocked', [lockKey])
+  if (rows[0]?.unlocked !== true) throw new Error('advisory_unlock_failed')
+}
+
 export async function claimNext(pool: Pool): Promise<Claimed | null> {
   if (!dedicatedExecutionEnabled()) return null
   const client = await pool.connect()
+  let destroy = false
   try {
     const candidates = await client.query("SELECT o.*,t.inventory_target,t.commercial_mode,t.catalog_version,t.catalog_tier,t.status AS tenant_status,t.operations_enabled FROM operations o JOIN tenants t ON t.id=o.tenant_id WHERE o.status='queued' ORDER BY o.created_at,o.id LIMIT 20")
     for (const candidate of candidates.rows) {
       const lockKey = candidate.inventory_target as string
-      const locked = await client.query('SELECT pg_try_advisory_lock(hashtext($1)) AS locked', [lockKey])
-      if (!locked.rows[0].locked) continue
+      // Until PostgreSQL confirms the result, cancellation may have happened after it took the session lock.
+      destroy = true
+      const { rows: [result] } = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_lock(hashtext($1)) AS locked', [lockKey])
+      if (typeof result?.locked !== 'boolean') throw new Error('advisory_lock_unconfirmed')
+      destroy = false
+      if (!result.locked) continue
       let claimed = false
       try {
         await client.query('BEGIN')
@@ -120,11 +130,16 @@ export async function claimNext(pool: Pool): Promise<Claimed | null> {
         claimed = true
         return { client, operation: updated.rows[0], tenant: row.rows[0], lockKey }
       } catch (error) { await client.query('ROLLBACK'); throw error }
-      finally { if (!claimed) await client.query('SELECT pg_advisory_unlock(hashtext($1))', [lockKey]) }
+      finally {
+        if (!claimed) {
+          try { await unlockTarget(client, lockKey) }
+          catch (error) { destroy = true; throw error }
+        }
+      }
     }
     client.release()
     return null
-  } catch (error) { client.release(); throw error }
+  } catch (error) { client.release(destroy); throw error }
 }
 
 async function grantStillActive(pool: Pool, operation: Record<string, unknown>): Promise<boolean> {
@@ -369,8 +384,11 @@ export async function executeClaimed(pool: Pool, claimed: Claimed, config: Confi
     await finishClaim(pool, claimed, MUTATIONS.has(String(op.type)) ? 'needs_intervention' : 'failed', 'worker_error', { code:'worker_error' })
   } finally {
     clearInterval(heartbeat)
-    if (temporary) await rm(temporary, { recursive:true, force:true })
-    await claimed.client.query('SELECT pg_advisory_unlock(hashtext($1))', [claimed.lockKey]).catch(() => {})
-    claimed.client.release()
+    try {
+      if (temporary) await rm(temporary, { recursive:true, force:true })
+    } finally {
+      const unlocked = await unlockTarget(claimed.client, claimed.lockKey).then(() => true, () => false)
+      claimed.client.release(!unlocked)
+    }
   }
 }

@@ -157,6 +157,26 @@ export function providerFileContent(config: Pick<StoredConfig, 'revision' | 'mar
   })
 }
 
+export class ProviderFileLockError extends Error {
+  constructor(cause: unknown) { super('provider_file_lock_unavailable', { cause }) }
+}
+
+/** Writers take this after the DB save lock. Keep it through compensation even if PostgreSQL closes the session.
+ * A crash marker must be removed offline with the control plane stopped, which runs every writer; a paused writer cannot be
+ * reclaimed safely. The action's own outcome stands: a lock that cannot be released stays as that marker and is logged,
+ * never reported as a failed save. */
+export async function withProviderFileLock<T>(path: string, action: () => Promise<T>): Promise<T> {
+  if (!isAbsolute(path)) throw new ProviderFileLockError(new Error('ai_platform_provider_path_invalid'))
+  const lockPath = `${path}.writer-lock`
+  const lock = await open(lockPath, 'wx', 0o600).catch(error => { throw new ProviderFileLockError(error) })
+  try { return await action() }
+  finally {
+    try { await lock.close() } catch { /* the descriptor is discarded with this failure; nothing is left to close */ }
+    try { await unlink(lockPath) }
+    catch { console.error('[control-plane] ai_platform_provider_lock_stale: %s could not be removed; with the control plane stopped, remove it by hand', lockPath) }
+  }
+}
+
 const STALE_TEMPORARY = /^\.platform-provider\..+\.tmp$/
 
 async function putAtomically(path: string, content: string): Promise<void> {

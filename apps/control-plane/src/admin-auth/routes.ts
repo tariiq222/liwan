@@ -5,6 +5,7 @@ import { adminAuthBodies, adminErrorBodySchema, type AdminErrorBody } from '@liw
 import { verifyServiceRequest } from '@liwan/commercial-contracts/server'
 import type { Config } from '../config.js'
 import { transaction } from '../db.js'
+import { claimServiceNonce } from '../service-nonces.js'
 import { AdminAuthError, audit } from './accounts.js'
 import { ipScopeKey } from './attempts.js'
 import { CountedFailure, handlers, type AuthContext } from './route-handlers.js'
@@ -68,11 +69,7 @@ export async function adminAuthHttp(pool: Pool, config: Config, deps: { webauthn
   try {
     const signed = verifyServiceRequest({ method: req.method, path: req.path, body: req.raw, key: config.key, headers: req.headers, anonymous: true })
     if (!signed || signed.issuer !== config.installationId) throw new AdminAuthError(401, 'auth_failed')
-    await transaction(pool, async (client) => {
-      await client.query('DELETE FROM service_nonces WHERE expires_at < now()')
-      const nonce = await client.query("INSERT INTO service_nonces(issuer,nonce,expires_at) VALUES($1,$2,now()+interval '60 seconds') ON CONFLICT DO NOTHING RETURNING nonce", [signed.issuer, signed.nonce])
-      if (!nonce.rowCount) throw new AdminAuthError(401, 'auth_failed')
-    })
+    if (!await claimServiceNonce(pool, signed)) throw new AdminAuthError(401, 'auth_failed')
     const route = ROUTES[req.pathname]
     // The developer routes do not exist unless ADMIN_DEV_LOGIN_EMAIL is configured.
     if (!route || (route.devOnly && !admin.devLoginEmail)) return { status: 404, data: errorBody('not_found') }

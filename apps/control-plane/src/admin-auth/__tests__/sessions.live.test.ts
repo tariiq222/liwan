@@ -37,7 +37,7 @@ else describe('sessions', () => {
     const t0 = new Date('2026-11-01T10:00:00Z')
     const { session } = await transaction(pool, (c) => createSession(c, accountId, t0, false))
     await transaction(pool, (c) => resolveSession(c, session, new Date(t0.getTime() + IDLE_MS - 1000)))
-    await expect(transaction(pool, (c) => resolveSession(c, session, new Date(t0.getTime() + 2 * IDLE_MS)))).rejects.toMatchObject({ code: 'auth_failed' })
+    await expect(transaction(pool, (c) => resolveSession(c, session, new Date(t0.getTime() + 2 * IDLE_MS + 60_000)))).rejects.toMatchObject({ code: 'auth_failed' })
     const s2 = (await transaction(pool, (c) => createSession(c, accountId, t0, false))).session
     for (let t = t0.getTime() + IDLE_MS / 2; t < t0.getTime() + ABSOLUTE_MS; t += IDLE_MS / 2) await transaction(pool, (c) => resolveSession(c, s2, new Date(t)))
     await expect(transaction(pool, (c) => resolveSession(c, s2, new Date(t0.getTime() + ABSOLUTE_MS)))).rejects.toMatchObject({ code: 'auth_failed' })

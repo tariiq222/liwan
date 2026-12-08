@@ -1,14 +1,123 @@
 import { readdir, readFile } from 'node:fs/promises'
-import type { Pool, PoolClient } from 'pg'
+import { Pool, type PoolClient } from 'pg'
+
+const CONNECTION_TIMEOUT_MS = 5_000
+const POOL_SETUP_TIMEOUT_MS = 5_000
+const STATEMENT_TIMEOUT_MS = 30_000
+const MIGRATION_STATEMENT_TIMEOUT_MS = 10 * 60_000
+// Backstop, not an effect limit: invitations hold a transaction during the 215 s API wait for a 200 s worker effect.
+const IDLE_IN_TRANSACTION_TIMEOUT_MS = 300_000
+const STATEMENT_CANCELED = '57014'
+const DRIVER_READ_TIMEOUT = 'Query read timeout'
+
+/** The driver can abandon a read without stopping the statement. Only the bounded setup query opts into this timeout. */
+function withoutDriverQueryTimeout(dsn: string): string {
+  const queryStart = dsn.indexOf('?')
+  const fragmentStart = dsn.indexOf('#')
+  const queryEnd = fragmentStart === -1 ? dsn.length : fragmentStart
+  if (queryStart === -1 || queryStart >= queryEnd) return dsn
+  const params = new URLSearchParams(dsn.slice(queryStart + 1, queryEnd))
+  if (!params.has('query_timeout')) return dsn
+  params.delete('query_timeout')
+  return `${dsn.slice(0, queryStart)}${params.size ? `?${params}` : ''}${dsn.slice(queryEnd)}`
+}
+
+type Checkout = { failure: Promise<never>; error?: Error; discard?: boolean }
+const checkouts = new WeakMap<PoolClient, Checkout>()
+
+/** pg-pool's idle error listener is removed during checkout. A fatal event must reject work and poison the checkout, not crash Node. */
+function guardCheckout(client: PoolClient): Checkout | undefined {
+  if (!client.on) return // Minimal query fakes do not emit events.
+  const active = checkouts.get(client)
+  if (active) return active
+  let reject!: (error: Error) => void
+  const checkout: Checkout = { failure: new Promise((_, rejectError) => { reject = rejectError }) }
+  void checkout.failure.catch(() => {}) // Direct checkouts rely on pg to reject their current/next query.
+  const failed = (error: Error) => { checkout.error ??= error; reject(error) }
+  const release = client.release.bind(client)
+  const query = client.query
+  const cancelled = (error: unknown) => {
+    // A client-side read timeout leaves the statement running. Tell transaction() not to queue a rollback on this socket.
+    if (error instanceof Error && error.message === DRIVER_READ_TIMEOUT) failed(error)
+    // A server cancellation may have taken a session lock. Allow cleanup, but never reuse this session.
+    if ((error as { code?: unknown } | null)?.code === STATEMENT_CANCELED) checkout.discard = true
+  }
+  client.query = ((...args: unknown[]) => {
+    const last = args.length - 1
+    const callback = args[last]
+    // Never queue another statement behind a read the caller has abandoned.
+    const failure = checkout.error
+    if (failure) {
+      if (typeof callback !== 'function') return Promise.reject(failure)
+      queueMicrotask(() => callback(failure))
+      return
+    }
+    if (typeof callback === 'function') args[last] = (error: unknown, ...values: unknown[]) => {
+      cancelled(error)
+      return callback(error, ...values)
+    }
+    const result = Reflect.apply(query, client, args)
+    return result instanceof Promise ? result.catch(error => { cancelled(error); throw error }) : result
+  }) as PoolClient['query']
+  client.on('error', failed)
+  client.release = (error) => {
+    client.removeListener('error', failed)
+    checkouts.delete(client)
+    client.query = query
+    release(checkout.error || checkout.discard ? true : error)
+  }
+  checkouts.set(client, checkout)
+  return checkout
+}
+
+export function createPool(connectionString: string, { max, migration = false }: { max?: number; migration?: boolean } = {}): Pool {
+  const statementTimeout = migration ? MIGRATION_STATEMENT_TIMEOUT_MS : STATEMENT_TIMEOUT_MS
+  const pool = new Pool({
+    connectionString: withoutDriverQueryTimeout(connectionString), max,
+    connectionTimeoutMillis: CONNECTION_TIMEOUT_MS,
+    // pg lets the DSN override startup options. Await the SETs before releasing a new connection to any caller.
+    onConnect: async (client) => {
+      // The SET has no server-side deadline yet. A failed hook makes pg-pool remove and close the client.
+      const setup = {
+        text: `SET statement_timeout = ${statementTimeout}; SET idle_in_transaction_session_timeout = ${IDLE_IN_TRANSACTION_TIMEOUT_MS}`,
+        query_timeout: POOL_SETUP_TIMEOUT_MS,
+      }
+      try { await client.query(setup) }
+      catch (error) {
+        if (error instanceof Error && error.message === DRIVER_READ_TIMEOUT) {
+          throw Object.assign(new Error('database session setup timed out', { cause: error }), { code: 'ETIMEDOUT' })
+        }
+        throw error
+      }
+    },
+  })
+  attachPoolErrorHandler(pool)
+  const connect = pool.connect.bind(pool)
+  const checkedConnect = (callback: Parameters<Pool['connect']>[0]) => connect((error, client, done) => {
+    if (client) guardCheckout(client)
+    callback(error, client, client?.release ?? done)
+  })
+  // Install the listener synchronously in pg-pool's callback, before the protocol can emit another event.
+  pool.connect = ((callback?: Parameters<Pool['connect']>[0]) => callback ? checkedConnect(callback)
+    : new Promise<PoolClient>((resolve, reject) => checkedConnect((error, client) => {
+      if (client) resolve(client)
+      else reject(error)
+    }))) as Pool['connect']
+  return pool
+}
 
 export function isTransientDatabaseError(error: unknown): boolean {
   if (!(error instanceof Error)) return false
   const candidate = error as Error & { code?: unknown }
   const stack = error.stack ?? ''
-  if (candidate.code === undefined && error.constructor === Error && !('cause' in error) && error.message === 'Connection terminated unexpectedly' && stack.split('\n').some((line) => line.includes('at Connection.<anonymous>') && (line.includes('/pg/lib/client.js:') || line.includes('\\pg\\lib\\client.js:')))) return true
+  if (candidate.code === undefined && error.constructor === Error) {
+    // pg-pool replaces the original stack for promise callers; match its exact timeout errors.
+    if (error.message === DRIVER_READ_TIMEOUT || error.message === 'timeout exceeded when trying to connect' || (error.message === 'Connection terminated due to connection timeout' && error.cause instanceof Error)) return true
+    if (!('cause' in error) && error.message === 'Connection terminated unexpectedly' && stack.split('\n').some((line) => line.includes('at Connection.<anonymous>') && (line.includes('/pg/lib/client.js:') || line.includes('\\pg\\lib\\client.js:')))) return true
+  }
   return typeof candidate.code === 'string' && (
     /^08[0-9A-Z]{3}$/.test(candidate.code) ||
-    ['57P01', '57P02', '57P03', 'ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT'].includes(candidate.code)
+    ['57P01', '57P02', '57P03', STATEMENT_CANCELED, '25P03', 'ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT'].includes(candidate.code)
   )
 }
 
@@ -200,13 +309,21 @@ export async function hasUnresolvedMutation(client: Pool | PoolClient, tenantId:
 
 export async function transaction<T>(pool: Pool, action: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect()
-  try {
+  const checkout = guardCheckout(client)
+  let destroy = false
+  const work = async () => {
     await client.query('BEGIN')
     const result = await action(client)
     await client.query('COMMIT')
     return result
+  }
+  try {
+    return await (checkout ? Promise.race([work(), checkout.failure]) : work())
   } catch (error) {
-    try { await client.query('ROLLBACK') } catch { /* retain the operation's original failure */ }
+    if (!checkout?.error) {
+      try { await client.query('ROLLBACK') }
+      catch { destroy = true /* Retain the operation's original failure, discard the unsafe transaction. */ }
+    }
     throw error
-  } finally { client.release() }
+  } finally { client.release(destroy) }
 }

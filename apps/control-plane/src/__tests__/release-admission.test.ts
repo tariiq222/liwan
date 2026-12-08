@@ -12,11 +12,12 @@ import { EFFECT_ACTOR, EFFECT_ISSUER, EFFECT_PATH } from '../shared/internal-eff
 const f = vi.hoisted(() => ({
   pool: vi.fn(), requireServing: vi.fn(), query: vi.fn(), end: vi.fn(), charge: vi.fn(), send: vi.fn(),
   storage: vi.fn(), usage: vi.fn(), effect: vi.fn(), effectServer: vi.fn(), shutdown: vi.fn(),
+  startPrune: vi.fn(), stopPrune: vi.fn(),
 }))
 vi.mock('pg', () => ({ Pool: f.pool }))
 vi.mock('../db.js', async importOriginal => ({ ...await importOriginal<typeof import('../db.js')>(), requireServingDatabase: f.requireServing }))
 vi.mock('../config.js', () => ({ getConfig: () => ({
-  key: 'k'.repeat(40), sharedRuntimeConfigPath: '/scratch/runtime.json', tenantRegistryPath: '/scratch/registry.json',
+  databaseUrl: 'postgres://runtime@127.0.0.1/fixture', key: 'k'.repeat(40), sharedRuntimeConfigPath: '/scratch/runtime.json', tenantRegistryPath: '/scratch/registry.json',
   tenantStorageEnabled: true, contactNotifyEmail: 'operator@example.test',
   internalEffect: { host: '127.0.0.1', port: 1, key: 'k'.repeat(40), tls: {} },
 }) }))
@@ -38,6 +39,7 @@ vi.mock('../shared/tenant-deletion-effects-runner.js', () => ({ createDeletionEf
 vi.mock('../shared/admin-password-runner.js', () => ({ createAdminPasswordRunner: () => f.effect }))
 vi.mock('../shared/internal-effect-server.js', async importOriginal => ({ ...await importOriginal<typeof import('../shared/internal-effect-server.js')>(), startInternalEffectServer: f.effectServer }))
 vi.mock('../shutdown.js', () => ({ onShutdownSignal: f.shutdown }))
+vi.mock('../service-nonces.js', async original => ({ ...await original<typeof import('../service-nonces.js')>(), startServiceNoncePruning: f.startPrune }))
 
 const ID = '11111111-1111-4111-8111-111111111111'
 const VALID = { commit: 'a'.repeat(40), state: 'committed', at: '2026-12-05T11:00:00.123456+00:00' }
@@ -55,9 +57,13 @@ beforeEach(() => {
   vi.stubEnv('LIWAN_COMMERCIAL_RECONCILE_EVERY', '1')
   vi.spyOn(console, 'debug').mockImplementation(() => {})
   f.pool.mockImplementation(function () {
-    return { on: vi.fn(), query: f.query, connect: async () => ({ query: f.query, release: vi.fn() }), end: f.end }
+    return { on: vi.fn(), query: f.query, connect: (accept: (error: undefined, client: unknown, release: () => void) => void) => {
+      const release = vi.fn()
+      accept(undefined, { query: f.query, release }, release)
+    }, end: f.end }
   })
   f.requireServing.mockResolvedValue(undefined)
+  f.startPrune.mockReturnValue(f.stopPrune)
   f.charge.mockResolvedValue({ outcome: 'unknown' })
   f.send.mockResolvedValue({ accepted: true })
   f.query.mockImplementation(async (sql: string, params?: unknown[]) => {
@@ -143,6 +149,8 @@ describe('shared worker release admission', () => {
       expect(writes().some(sql => sql.includes('UPDATE tenant_storage s SET request_id'))).toBe(true)
     } finally { unlinkSync(permit); await running }
     expect(f.end).toHaveBeenCalledTimes(1)
+    expect(f.startPrune).toHaveBeenCalledOnce()
+    expect(f.stopPrune).toHaveBeenCalledBefore(f.end)
   })
 
   it('drains an admitted charge, refuses signed effects before nonce writes, then exits without another job', async () => {
