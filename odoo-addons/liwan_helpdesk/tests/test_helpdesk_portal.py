@@ -141,6 +141,21 @@ class PortalApiTest(HttpCase):
         extra = self.page(ticket, suffix='/messages', method='POST', json={'body': 'x', 'author_id': 1})
         self.assertEqual((extra.status_code, extra.json()['code']), (422, 'invalid'))
 
+    def test_each_ticket_link_has_its_own_budget_that_a_wrong_token_cannot_spend(self):
+        ticket, other = self.ticket(), self.ticket()
+        with patch('odoo.addons.liwan_helpdesk.controllers.portal.TICKET_LIMIT', 2):
+            for _ in range(3):
+                self.assertEqual(self.page(ticket, token='wrong').status_code, 404)
+            self.assertEqual(self.page(ticket).status_code, 200)
+            self.assertEqual(self.page(ticket).status_code, 200)
+            spent = self.page(ticket)
+            self.assertEqual(spent.status_code, 429, spent.text)
+            self.assertEqual(spent.json()['code'], 'rate_limited')
+            self.assertEqual(
+                self.page(ticket, suffix='/messages', method='POST', json={'body': 'hi'}).status_code, 429,
+            )
+            self.assertEqual(self.page(other).status_code, 200)
+
     def test_the_token_is_created_once(self):
         ticket = self.ticket()
         token = ticket[TOKEN_FIELD]

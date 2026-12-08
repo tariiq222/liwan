@@ -170271,7 +170271,7 @@
           ],
           "feature_operation": "read",
           "handler": "get_ticket",
-          "readonly": true,
+          "readonly": false,
           "route_type": "json2"
         }
       }
