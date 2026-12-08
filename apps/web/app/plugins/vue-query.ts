@@ -1,6 +1,6 @@
 import { QueryCache, QueryClient, MutationCache, hydrate, dehydrate } from '@tanstack/vue-query'
 import { createSessionQueryScope, sessionQueryScopeKey, type SessionQueryOwner } from '@/lib/sessionQueryScope'
-import { clearChatDrafts } from '@/utils/chatDrafts'
+import { clearSessionDrafts } from '@/utils/sessionDrafts'
 import { companySwitching } from '@/utils/companySwitch'
 import { sessionIdentityKey, isPossibleSessionExpiry, isRequestContextChanged } from '@/utils/sessionExpiry'
 import { clearTenantSuspension, dropToastsWhileSuspended, isTenantSuspended, onTenantSuspension, SUSPENDED_LOGIN } from '@/utils/tenantSuspension'
@@ -38,7 +38,6 @@ export default defineNuxtPlugin({
       Promise.resolve(nuxt.runWithContext(async () => {
         await identity.refresh()
         if (identity.ownershipIdentity.value !== null || !mayFinishSignOut(owner)) return // still signed in, or another owner replaced it
-        clearChatDrafts()
         // The next sign-in may be another user: nothing cached for this one survives the session.
         queryScope.current.value.client.clear()
         const current = router.currentRoute.value
@@ -105,7 +104,7 @@ export default defineNuxtPlugin({
       onTenantSuspension(() => {
         const owner = queryScope.current.value
         void nuxt.runWithContext(async () => {
-          clearChatDrafts()
+          clearSessionDrafts()
           await owner.client.cancelQueries()
           if (!mayFinishSignOut(owner)) return
           queryScope.current.value.client.clear()
@@ -116,6 +115,9 @@ export default defineNuxtPlugin({
       // Mutations still in flight are not cancelled: one that fails after the redirect toasts from its own
       // onError, over the suspended login page that already states the reason.
       dropToastsWhileSuspended(useToast().toasts)
+      // A session confirmed gone takes its drafts with it, however that was learned: a refused request, a navigation
+      // or a reload. An unresolved or failed identity read (`undefined`) keeps them.
+      watch(identity.ownershipIdentity, me => { if (me === null) clearSessionDrafts() }, { immediate: true, flush: 'sync' })
       // Signing in again starts a session the old suspension no longer describes. Only a signed-out to
       // signed-in change clears it: a late success of a request sent before the suspension does not.
       let lastResolvedOwner = identity.ownershipIdentity.value === undefined ? undefined : sessionIdentityKey(identity.ownershipIdentity.value)

@@ -31,7 +31,7 @@ class ApiError extends Error {
 function mountComposer(endsAt: string | null, store = new Map<string, string>(), template: Record<string, unknown> = TEMPLATE, kind: 'whatsapp' | 'tiktok' = 'whatsapp', capabilities: string[] = []) {
   const script = compileScript(parse(readFileSync(filename, 'utf8'), { filename }).descriptor, { id: 'inbox-composer' }).content
     .replace(/^import\s[\s\S]*?from\s*['"][^'"]+['"];?\s*$/gm, '').replace('export default', 'return')
-  const inboxDrafts = createInboxDrafts(() => ({ getItem: k => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: k => void store.delete(k), key: i => [...store.keys()][i] ?? null, length: store.size }))
+  const inboxDrafts = createInboxDrafts(() => ({ getItem: k => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: k => void store.delete(k) }))
   const sendReply = vi.fn(async (_body: Record<string, unknown>) => ({}))
   const sendNote = vi.fn(async (_body: Record<string, unknown>) => ({}))
   const mounted: Array<() => void> = []

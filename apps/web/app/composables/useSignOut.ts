@@ -1,13 +1,13 @@
 import { useQueryClient } from '@tanstack/vue-query'
 import type { Me } from '@liwan/contracts'
-import { clearAiSessionState } from '../utils/aiDraft'
-import { clearChatDrafts } from '../utils/chatDrafts'
+import { clearSessionDrafts } from '../utils/sessionDrafts'
 import { hasSessionTeardown, restoreSessionTeardown, runSessionTeardown } from '../utils/sessionTeardown'
+import { forgetRecentRecords } from './nav/recentRecords'
 import { useAiConversation } from './useAiConversation'
 
 /**
- * Ends the session on the server, forgets what this browser kept for the user (cached queries, chat drafts, the
- * assistant's state, the sidebar preference) and goes to the sign-in page. Resolves `false`, leaving everything
+ * Ends the session on the server, forgets what this browser kept for the user (cached queries, unsent drafts, the
+ * assistant's state, recent records, the sidebar preference) and goes to the sign-in page. Resolves `false`, leaving everything
  * local in place, when the server could not end the session.
  */
 export function useSignOut() {
@@ -26,8 +26,8 @@ export function useSignOut() {
       await $fetch('/api/auth/logout', { method: 'POST', body: {} })
       toreDown = false
       sessionStorage.removeItem(navPreferenceKey)
-      clearAiSessionState()
-      clearChatDrafts()
+      clearSessionDrafts()
+      forgetRecentRecords(document)
       clearAiConversation()
       trialActivationChecked.value = null
       await queryClient.cancelQueries()

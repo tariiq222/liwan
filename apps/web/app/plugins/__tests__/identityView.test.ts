@@ -48,6 +48,7 @@ function fixture(options: { access?: string; server?: boolean; hydrating?: boole
   const focusListeners: Array<() => void> = []
   const toasts = Vue.ref<unknown[]>([])
   let suspensionClears = 0
+  let draftClears = 0
   let recoveryRefreshes = 0
   const privateDrafts: Vue.Ref<string>[] = []
   let publicReads = 0
@@ -114,7 +115,7 @@ function fixture(options: { access?: string; server?: boolean; hydrating?: boole
   const app: Vue.App<HostNode | Element> = options.server ? Vue.createSSRApp(Root) : hostRenderer.createApp(Root)
   for (const [name, component] of Object.entries({ ...DEFAULT_STUBS, UApp: Pass, NuxtLayout: Layout, NuxtPage: Page })) app.component(name, component)
   const nuxt = { $i18n: { t: (key: string) => key }, isHydrating: !!options.hydrating, vueApp: app, runWithContext: (fn: () => unknown) => app.runWithContext(fn), hook: (name: string, fn: () => unknown) => hooks.set(name, fn), hooks: { hook: (name: string, fn: () => unknown) => hooks.set(name, fn) } }
-  const bindings = { ...Vue, ...Query, ...hydrationIds, ...ssr, ...sessionExpiry, ...sessionQueries, companySwitching, defineNuxtPlugin: (value: unknown) => value, useState: () => state, useRouter: () => ({ currentRoute: Vue.ref(route) }), useMe, onTenantSuspension: tenantSuspension.onTenantSuspension, dropToastsWhileSuspended: tenantSuspension.dropToastsWhileSuspended, useToast: () => ({ toasts, add: (toast: unknown) => { toasts.value.push(toast) }, clear: () => { toasts.value = [] } }), clearTenantSuspension: () => { suspensionClears++; tenantSuspension.clearTenantSuspension() }, beginAccessRefreshInFlight, drainAccessRefreshInFlight, useEventListener: (_target: unknown, event: string, listener: () => void) => { if (event === 'focus') focusListeners.push(listener) }, window: {}, navigateTo, clearChatDrafts: () => {}, isTenantSuspended: tenantSuspension.isTenantSuspended, useBus: () => ({ connect: () => {}, disconnect: () => {} }), setBusQueryClient: (client: Query.QueryClient) => { busClients.push(client) } }
+  const bindings = { ...Vue, ...Query, ...hydrationIds, ...ssr, ...sessionExpiry, ...sessionQueries, companySwitching, defineNuxtPlugin: (value: unknown) => value, useState: () => state, useRouter: () => ({ currentRoute: Vue.ref(route) }), useMe, onTenantSuspension: tenantSuspension.onTenantSuspension, dropToastsWhileSuspended: tenantSuspension.dropToastsWhileSuspended, useToast: () => ({ toasts, add: (toast: unknown) => { toasts.value.push(toast) }, clear: () => { toasts.value = [] } }), clearTenantSuspension: () => { suspensionClears++; tenantSuspension.clearTenantSuspension() }, beginAccessRefreshInFlight, drainAccessRefreshInFlight, useEventListener: (_target: unknown, event: string, listener: () => void) => { if (event === 'focus') focusListeners.push(listener) }, window: {}, navigateTo, clearSessionDrafts: () => { draftClears++ }, isTenantSuspended: tenantSuspension.isTenantSuspended, useBus: () => ({ connect: () => {}, disconnect: () => {} }), setBusQueryClient: (client: Query.QueryClient) => { busClients.push(client) } }
   const scope = Vue.effectScope()
   let access: { provide: { waitForAccessRefresh: () => Promise<void> } } | undefined
   scope.run(() => {
@@ -128,7 +129,7 @@ function fixture(options: { access?: string; server?: boolean; hydrating?: boole
   const root = createHostNode()
   if (!options.server) app.mount(root)
   active.push(() => { if (!options.server) app.unmount(); scope.stop(); queryScope.current.value.client.clear() })
-  return { me, route, locale, app, get client() { return queryScope.current.value.client }, queryScope, root, reads, identityError, identityStatus, refreshIdentity: identityRequest.refresh, toasts, suspensionClears: () => suspensionClears, focus: () => focusListeners.forEach(listener => listener()), mutate, mutationClients, busClients, mutationCallbacks, privateDrafts, layoutKeys, state, hooks, wait: () => access!.provide.waitForAccessRefresh(), counts: () => ({ layouts, privateMounts, publicMounts, identityRequests }), publicReads: () => publicReads, recoveryRefreshes: () => recoveryRefreshes, navigateTo }
+  return { me, route, locale, app, get client() { return queryScope.current.value.client }, queryScope, root, reads, identityError, identityStatus, refreshIdentity: identityRequest.refresh, toasts, suspensionClears: () => suspensionClears, draftClears: () => draftClears, focus: () => focusListeners.forEach(listener => listener()), mutate, mutationClients, busClients, mutationCallbacks, privateDrafts, layoutKeys, state, hooks, wait: () => access!.provide.waitForAccessRefresh(), counts: () => ({ layouts, privateMounts, publicMounts, identityRequests }), publicReads: () => publicReads, recoveryRefreshes: () => recoveryRefreshes, navigateTo }
 }
 
 it('replaces mounted private observers on a same-user company boundary with exactly one new read', async () => {
@@ -299,6 +300,25 @@ it('does not let an old mutation session refusal recover or log out the new owne
   expect(text(view.root)).toContain('company-2')
 })
 
+it.each([
+  { learned: 'an identity read ends the session', status: 'error' as const, statusCode: 401, clears: 1 },
+  { learned: 'an identity read fails without ending it', status: 'error' as const, statusCode: 500, clears: 0 },
+])('drops unsent drafts only for a confirmed session end: $learned', async ({ status, statusCode, clears }) => {
+  const view = fixture()
+  await settle()
+  expect(view.draftClears()).toBe(0)
+  view.identityStatus.value = 'pending'
+  view.identityError.value = { statusCode }
+  view.me.value = null
+  view.identityStatus.value = status
+  await settle()
+  expect(view.draftClears()).toBe(clears)
+})
+it('drops drafts left by a session that was already gone when the tab loaded', async () => {
+  const view = fixture({ initialIdentity: null })
+  await settle()
+  expect(view.draftClears()).toBe(1)
+})
 it('still redirects a legitimate current-owner 401 when refresh ends that session', async () => {
   const view = fixture({ mutate: async () => { throw new (await import('../../composables/useApi')).ApiError(401, 'session_required', 'expired') }, expireOnRefresh: true })
   await settle()

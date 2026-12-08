@@ -6,14 +6,17 @@ import { useSignOut } from '../useSignOut'
 
 const cancelQueries = vi.fn()
 const clear = vi.fn()
-const clearAiSessionState = vi.fn()
-const clearChatDrafts = vi.fn()
+const clearSessionDrafts = vi.fn()
 vi.mock('@tanstack/vue-query', () => ({ useQueryClient: () => ({ cancelQueries, clear }) }))
-vi.mock('../../utils/aiDraft', () => ({ clearAiSessionState: () => clearAiSessionState() }))
-vi.mock('../../utils/chatDrafts', () => ({ clearChatDrafts: () => clearChatDrafts() }))
+vi.mock('../../utils/sessionDrafts', () => ({ clearSessionDrafts: () => clearSessionDrafts() }))
 
 const navigate = vi.fn()
 const removeItem = vi.fn()
+const cookieWrites: string[] = []
+const jar = {
+  get cookie() { return 'liwan-recent-projects=x; session_id=keep' },
+  set cookie(value: string) { cookieWrites.push(value) },
+}
 const refresh = vi.fn()
 /** The `me` entry Nuxt's data cache resolves for a manual refresh: the same identity a signed-in person is leaving. */
 const nuxtMe = Vue.ref<{ id: number } | null>({ id: 7 })
@@ -43,6 +46,7 @@ function setup(fetch: ReturnType<typeof vi.fn>) {
     }
   })
   vi.stubGlobal('sessionStorage', { removeItem })
+  vi.stubGlobal('document', jar)
   vi.stubGlobal('$fetch', fetch)
   vi.stubGlobal('refreshNuxtData', refresh)
   vi.stubGlobal('navigateTo', navigate)
@@ -53,8 +57,8 @@ function setup(fetch: ReturnType<typeof vi.fn>) {
 beforeEach(() => {
   cancelQueries.mockReset()
   clear.mockReset()
-  clearAiSessionState.mockReset()
-  clearChatDrafts.mockReset()
+  clearSessionDrafts.mockReset()
+  cookieWrites.length = 0
   navigate.mockReset()
   removeItem.mockReset()
   refresh.mockReset()
@@ -72,8 +76,8 @@ it('ends the session, forgets the local state of the user and goes to sign-in', 
   await expect(signOut()).resolves.toBe(true)
   expect(fetch).toHaveBeenCalledWith('/api/auth/logout', { method: 'POST', body: {} })
   expect(removeItem).toHaveBeenCalledWith('liwan-nav:7')
-  expect(clearAiSessionState).toHaveBeenCalledTimes(1)
-  expect(clearChatDrafts).toHaveBeenCalledTimes(1)
+  expect(clearSessionDrafts).toHaveBeenCalledTimes(1)
+  expect(cookieWrites).toEqual(['liwan-recent-projects=; Max-Age=0; Path=/'])
   expect(cancelQueries).toHaveBeenCalledTimes(1)
   expect(clear).toHaveBeenCalledTimes(1)
   expect(navigate).toHaveBeenCalledWith('/login')
@@ -96,8 +100,8 @@ it('keeps the local state and resolves false when the server cannot end the sess
   const { signOut } = setup(vi.fn().mockRejectedValue(new Error('logout_failed')))
   await expect(signOut()).resolves.toBe(false)
   expect(removeItem).not.toHaveBeenCalled()
-  expect(clearAiSessionState).not.toHaveBeenCalled()
-  expect(clearChatDrafts).not.toHaveBeenCalled()
+  expect(clearSessionDrafts).not.toHaveBeenCalled()
+  expect(cookieWrites).toEqual([])
   expect(clear).not.toHaveBeenCalled()
   expect(navigate).not.toHaveBeenCalled()
   // A session that still exists keeps its identity: the failure path never claims the user is gone.
