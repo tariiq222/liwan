@@ -71,23 +71,25 @@ class LiwanApiResUsers(models.Model):
         throttle = self.env['liwan.login.throttle']
         login = throttle._liwan_login_of(user)
         key = throttle._liwan_key(login)
-        origin = throttle._liwan_origin(key, request.httprequest)
-        account = throttle._liwan_account_origin()
-        state = throttle._liwan_state(key, origin)
-        account_state = throttle._liwan_state(key, account)
-        if throttle._liwan_delayed(state) or throttle._liwan_capped(account_state):
+        origin, trusted = throttle._liwan_origin(key, request.httprequest)
+        if throttle._liwan_delayed(throttle._liwan_state(key, origin)):
+            raise AccessDenied
+        # After the delay, so that a delayed origin takes none of the account's attempts.
+        if not trusted and not throttle._liwan_reserve(key):
             raise AccessDenied
         try:
             yield
         except AccessDenied:
             try:
-                throttle._liwan_record_failure(key, origin, login)
+                throttle._liwan_record_failure(key, origin, login, trusted)
             except Exception as error:  # noqa: BLE001 - a counter fault must not turn the refusal into a server error
                 _logger.warning('sign-in failure not counted: %s', type(error).__name__)
             raise
         else:
-            if state or account_state:
-                throttle._liwan_clear(key, (origin, account))
+            try:
+                throttle._liwan_clear(key, (origin, *throttle._liwan_account_origins()))
+            except Exception as error:  # noqa: BLE001 - a counter fault must not turn a sign-in into a server error
+                _logger.warning('sign-in counter not cleared: %s', type(error).__name__)
 
     def _login(self, credential, user_agent_env):
         interactive_password = request and (user_agent_env or {}).get('interactive') and credential.get('type') == 'password'

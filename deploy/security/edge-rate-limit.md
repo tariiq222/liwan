@@ -58,10 +58,12 @@ every forwarding header a client sends (`X-Forwarded-*`, `Forwarded`, `X-Liwan-C
 only the routes that need it (`X-Liwan-Client-Ip`, `X-Liwan-Signup-Client`, set by the edge). Nothing in Odoo keys a
 limit that tells clients apart by that address. Guessing of one account is limited in the tenant database
 (`liwan.login.throttle`, `odoo-addons/liwan_api/models/login_throttle.py`): a growing delay per account and origin (the
-remembered device, else the address Odoo sees), and a cap of 50 failures per account per clock hour across all origins,
-which closes the account until the hour ends. Known limit: behind the guard the address is the guard's and sign-in
-forwards no `liwan_device` cookie, so today there is one origin per account and anyone's wrong guesses can delay the
-holder. The per-address budget lives only at this edge, which sees the real client. Only Caddy may publish ports; do not
+remembered device, else the address Odoo sees), which a burst of parallel attempts can outrun, and a cap of 50 failed
+attempts per account per clock hour across all origins, taken before the password is checked, which closes the account
+until the hour ends. A remembered device of the account is exempt from that cap, not from the delay. Known limit: behind
+the guard the address is the guard's and sign-in forwards no `liwan_device` cookie, so today there is one origin per
+account, anyone's wrong guesses can delay the holder, and the device exemption has no effect. The per-address budget
+lives only at this edge, which sees the real client. Only Caddy may publish ports; do not
 trust a browser-supplied private header. Clients behind the same NAT legitimately share one IP budget. An additional
 proxy in front of the edge requires the trust configuration below; otherwise its socket address becomes the common budget
 key.
