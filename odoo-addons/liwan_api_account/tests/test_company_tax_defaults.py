@@ -80,7 +80,7 @@ class TestCompanyTaxDefaults(CompanyTaxCase):
         started = self.saudi_root('Started root')
         started.write({'account_price_include': 'tax_excluded'})
         started_branch = self.saudi_branch(started, 'Started branch')
-        self.invoice(started_branch, self.sale_tax(started_branch))
+        self.invoice(started_branch, self.env['account.tax'])
         post_init_hook(self.env)
         # Stock refuses a change once the root or any branch has a journal item: the hook leaves it as it is.
         self.assertEqual(started.account_price_include, 'tax_excluded')
@@ -110,7 +110,7 @@ class TestCompanyTaxDefaults(CompanyTaxCase):
     def test_the_install_hook_aligns_a_differing_branch_without_a_journal_item_of_a_started_root(self):
         started = self.saudi_root('Started aligned root')
         started.write({'account_price_include': 'tax_excluded'})
-        self.invoice(started, self.sale_tax(started))
+        self.invoice(started, self.env['account.tax'])
         branch = self.differing_branch(started, 'Started aligned branch')
         sub_branch = self.differing_branch(branch, 'Started aligned sub-branch')
         post_init_hook(self.env)
@@ -122,7 +122,7 @@ class TestCompanyTaxDefaults(CompanyTaxCase):
         started = self.saudi_root('Started warned root')
         started.write({'account_price_include': 'tax_excluded'})
         branch = self.differing_branch(started, 'Started warned branch')
-        self.invoice(branch, self.sale_tax(branch))
+        self.invoice(branch, self.env['account.tax'])
         with self.assertRaises(UserError) as refused:
             post_init_hook(self.env)
         message = str(refused.exception)
@@ -135,7 +135,7 @@ class TestCompanyTaxDefaults(CompanyTaxCase):
         started.write({'account_price_include': 'tax_excluded'})
         branch = self.differing_branch(started, 'Started chain branch')
         sub_branch = self.saudi_branch(branch, 'Started chain sub-branch')
-        self.invoice(sub_branch, self.sale_tax(sub_branch))
+        self.invoice(sub_branch, self.env['account.tax'])
         with self.assertRaises(UserError) as refused:
             post_init_hook(self.env)
         self.assertIn(started.display_name, str(refused.exception))

@@ -94,15 +94,23 @@ class LiwanPayerCase(LiwanPaymentsCase):
             'state': 'enabled',
             'is_published': True,
         })
-        # A tenant's company carries the Saudi chart, whose sales journals send ZATCA e-invoices; these
-        # invoices are posted through a journal that is not onboarded (the ZATCA tests of finance onboard one).
-        zatca = cls.env.ref('l10n_sa_edi.edi_sa_zatca', raise_if_not_found=False)
-        if zatca:
-            cls.env['account.journal'].search([('company_id', '=', cls.env.company.id)]).edi_format_ids = [Command.unlink(zatca.id)]
+        cls._unlink_zatca_when_registered(cls.env.company)
         cls.customer = cls.env['res.partner'].create({'name': 'Payer customer', 'email': 'payer@example.test'})
         cls.invoice = cls.customer_invoice()
         cls.invoice._portal_ensure_token()
         cls.card = cls.env.ref('payment.payment_method_card')
+
+    @classmethod
+    def _unlink_zatca_when_registered(cls, company):
+        """Take the ZATCA format off the journals of ``company`` when it is registered for VAT.
+
+        Only a registered company's sale journals send ZATCA e-invoices, which refuse to post through a journal that
+        is not onboarded; an unregistered one carries no such link. liwan_sales and liwan_sales_crm register the
+        company in the shared database, so the fixture settles it here instead of assuming either state.
+        """
+        zatca = cls.env.ref('l10n_sa_edi.edi_sa_zatca', raise_if_not_found=False)
+        if zatca and company.liwan_establishment_vat_registered:
+            cls.env['account.journal'].search([('company_id', '=', company.id)]).edi_format_ids = [Command.unlink(zatca.id)]
 
     @classmethod
     def customer_invoice(cls, amount=115.0, move_type='out_invoice', post=True):

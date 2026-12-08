@@ -120,9 +120,7 @@ class TestFinanceSetup(LiwanFinanceCase):
         self.assertTrue(body['taxes']['vat_15_present'])
         self.assertGreaterEqual(body['journals']['sale'], 1)
         self.assertEqual(set(body['journals']), {'sale', 'purchase', 'bank', 'cash'})
-        self.assertEqual(body['blockers'], [
-            'company_vat_missing', 'company_registry_missing', 'company_address_incomplete', 'zatca_not_onboarded',
-        ])
+        self.assertEqual(body['blockers'], ['company_registry_missing', 'company_address_incomplete', 'zatca_not_onboarded'])
         self.assertFalse(body['ready'])
 
     def test_a_company_without_a_chart_is_blocked_on_its_vat(self):

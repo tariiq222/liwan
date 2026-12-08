@@ -8,7 +8,6 @@ INVOICES = '/api/v1/finance/invoices'
 PAYMENTS = '/api/v1/finance/payments'
 PARTNERS = '/api/v1/finance/partners'
 PASSWORD = 'finance_write_pass_123'
-SAUDI_VAT = '300000000000003'
 
 
 class LiwanFinanceWriteCase(LiwanFinanceCase):
