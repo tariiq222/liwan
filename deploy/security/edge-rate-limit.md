@@ -56,13 +56,15 @@ release, and the document that names them stays `no-store`. Everything else the 
 Odoo behind the guard keeps `proxy_mode=False` and sees the guard's address: the edge, the guard and the web tier remove
 every forwarding header a client sends (`X-Forwarded-*`, `Forwarded`, `X-Liwan-Client-*`), and the client address reaches
 only the routes that need it (`X-Liwan-Client-Ip`, `X-Liwan-Signup-Client`, set by the edge). Nothing in Odoo keys a
-limit that tells clients apart by that address. Slow guessing of one account is throttled in the tenant database
-(`liwan.login.throttle`, `odoo-addons/liwan_api/models/login_throttle.py`). Known limit: that counter is keyed by account
-and origin (the remembered device, else the address Odoo sees), but behind the guard the address is the guard's and
-sign-in forwards no `liwan_device` cookie, so today it is one counter per account and anyone's wrong guesses can delay
-the holder. The per-address budget lives only at this edge, which sees the real client. Only Caddy may publish ports; do not trust a browser-supplied
-private header. Clients behind the same NAT legitimately share one IP budget. An additional proxy in
-front of the edge requires the trust configuration below; otherwise its socket address becomes the common budget key.
+limit that tells clients apart by that address. Guessing of one account is limited in the tenant database
+(`liwan.login.throttle`, `odoo-addons/liwan_api/models/login_throttle.py`): a growing delay per account and origin (the
+remembered device, else the address Odoo sees), and a cap of 50 failures per account per clock hour across all origins,
+which closes the account until the hour ends. Known limit: behind the guard the address is the guard's and sign-in
+forwards no `liwan_device` cookie, so today there is one origin per account and anyone's wrong guesses can delay the
+holder. The per-address budget lives only at this edge, which sees the real client. Only Caddy may publish ports; do not
+trust a browser-supplied private header. Clients behind the same NAT legitimately share one IP budget. An additional
+proxy in front of the edge requires the trust configuration below; otherwise its socket address becomes the common budget
+key.
 
 ## Shared edge behind an outer edge
 

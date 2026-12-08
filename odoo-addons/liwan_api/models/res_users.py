@@ -59,11 +59,11 @@ class LiwanApiResUsers(models.Model):
 
     @contextlib.contextmanager
     def _assert_can_auth(self, user=None):
-        """Slow guessing of one account by its login and where the guesses come from (see ``liwan.login.throttle``).
+        """Limit guessing of one account, per origin and across all origins (see ``liwan.login.throttle``).
 
         Replaces Odoo's per-address cooldown, which behind the proxy is one address for the whole tenant; the
-        per-address limit stays at the edge, which sees the real client. A delayed attempt gets the plain
-        ``AccessDenied`` of a wrong password, so the answer never says that the account is slowed.
+        per-address limit stays at the edge, which sees the real client. A delayed or capped attempt gets the plain
+        ``AccessDenied`` of a wrong password, so the answer never says that the account is limited.
         """
         if not request:
             yield
@@ -72,8 +72,10 @@ class LiwanApiResUsers(models.Model):
         login = throttle._liwan_login_of(user)
         key = throttle._liwan_key(login)
         origin = throttle._liwan_origin(key, request.httprequest)
+        account = throttle._liwan_account_origin()
         state = throttle._liwan_state(key, origin)
-        if throttle._liwan_delayed(state):
+        account_state = throttle._liwan_state(key, account)
+        if throttle._liwan_delayed(state) or throttle._liwan_capped(account_state):
             raise AccessDenied
         try:
             yield
@@ -84,8 +86,8 @@ class LiwanApiResUsers(models.Model):
                 _logger.warning('sign-in failure not counted: %s', type(error).__name__)
             raise
         else:
-            if state:
-                throttle._liwan_clear(key, origin)
+            if state or account_state:
+                throttle._liwan_clear(key, (origin, account))
 
     def _login(self, credential, user_agent_env):
         interactive_password = request and (user_agent_env or {}).get('interactive') and credential.get('type') == 'password'
