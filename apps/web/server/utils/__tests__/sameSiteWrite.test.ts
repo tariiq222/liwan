@@ -67,7 +67,8 @@ describe('assertSameSiteJson', () => {
     ['no Sec-Fetch-Site and a null Origin', { origin: 'null' }],
     ['no Sec-Fetch-Site and an empty Origin', { origin: '' }],
     ['no Sec-Fetch-Site and the right host with a port', { origin: 'https://alpha.example.test:8443' }],
-    ['no Sec-Fetch-Site and the right host over plain HTTP', { origin: 'http://alpha.example.test' }],
+    ['no Sec-Fetch-Site and the right host over plain HTTP behind the edge', { origin: 'http://alpha.example.test', 'x-forwarded-proto': 'https' }],
+    ['no Sec-Fetch-Site and the right host over plain HTTP behind the edge client-proto', { origin: 'http://alpha.example.test', 'x-liwan-client-proto': 'https' }],
   ])('refuses a JSON POST with %s', (_label, headers) => {
     expect(thrown(() => assertSameSiteJson(event('POST', { ...json, ...headers })))).toMatchObject(refused)
   })
@@ -77,6 +78,12 @@ describe('assertSameSiteJson', () => {
     expect(() => assertSameSiteJson(event('POST', { ...json, origin: 'https://alpha.example.test' }))).not.toThrow()
     expect(() => assertSameSiteJson(event('POST', { ...json, origin: 'https://ALPHA.example.test' }))).not.toThrow()
     expect(() => assertSameSiteJson(event('POST', json))).not.toThrow()
+  })
+
+  it('accepts the http Origin of a local run with no edge in front, and the https one behind the edge', () => {
+    expect(() => assertSameSiteJson(event('POST', { ...json, origin: 'http://alpha.example.test' }))).not.toThrow()
+    expect(() => assertSameSiteJson(event('POST', { ...json, origin: 'https://alpha.example.test', 'x-liwan-client-proto': 'https' }))).not.toThrow()
+    expect(() => assertSameSiteJson(event('POST', { ...json, origin: 'https://alpha.example.test', 'x-forwarded-proto': 'https' }))).not.toThrow()
   })
 
   it('still requires a JSON body before anything else', () => {

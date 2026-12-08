@@ -25,13 +25,20 @@ export function assertSameSiteJson(event: H3Event): void {
     throw crossSiteRefusal()
   }
   const origin = getHeader(event, 'origin')
-  if (origin !== undefined && !originNamesThisHost(event, origin)) throw crossSiteRefusal()
+  // The edge overwrites this field on every hop, so it says which scheme the browser used when X-Forwarded-Proto is absent.
+  const clientProto = getHeader(event, 'x-liwan-client-proto')
+  if (origin !== undefined && !originNamesThisHost(event, origin, true, clientProto ? { 'x-liwan-client-proto': clientProto } : {})) throw crossSiteRefusal()
 }
 
-/** Whether an Origin is this host's own. The session and CSRF cookies are `__Host-` ones, so a browser holds them over HTTPS only. */
-function originNamesThisHost(event: H3Event, origin: string): boolean {
-  const host = getHeader(event, 'host')
-  return Boolean(host) && origin.toLowerCase() === `https://${host!.toLowerCase()}`
+/** Whether an Origin is this host's own. Behind the edge it is https (the session and CSRF cookies are `__Host-` ones, held
+ * over HTTPS only); a local run with no edge in front is plain http. `httpsAnywhere` also takes the https form of this host
+ * when no edge announced one, so the edge never has to tell these endpoints its scheme. */
+function originNamesThisHost(event: H3Event, origin: string, httpsAnywhere: boolean, upstreamHeaders: Record<string, string> = {}): boolean {
+  const host = getHeader(event, 'host')?.toLowerCase()
+  if (!host) return false
+  const secure = authCookiesAreSecure(event, upstreamHeaders) || getRequestProtocol(event, { xForwardedProto: true }) === 'https'
+  const own = origin.toLowerCase()
+  return own === `https://${host}` ? secure || httpsAnywhere : !secure && own === `http://${host}`
 }
 
 // The /api/v1 paths a write may reach without being same-origin; nothing else is exempt.
@@ -55,10 +62,6 @@ export function assertSameOriginWrite(event: H3Event, apiPath: string, upstreamH
     throw crossSiteRefusal()
   }
   const origin = getHeader(event, 'origin')
-  const host = getHeader(event, 'host')
-  if (origin && host) {
-    const secure = authCookiesAreSecure(event, upstreamHeaders) || getRequestProtocol(event, { xForwardedProto: true }) === 'https'
-    if (origin.toLowerCase() === `${secure ? 'https' : 'http'}://${host.toLowerCase()}`) return
-  }
+  if (origin && originNamesThisHost(event, origin, false, upstreamHeaders)) return
   throw crossSiteRefusal()
 }
