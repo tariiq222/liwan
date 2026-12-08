@@ -8,9 +8,12 @@ serve a multi-tenant SaaS cell (``LIWAN_TELEPHONY_TENANTS_FILE``) and a single-c
 
 Its only structural variation is a block between ``@if LIWAN_TELEPHONY_<NAME>`` and ``@endif`` lines (using ``#`` in
 Compose, ``;`` in INI files, or ``<!-- ... -->`` in XML): the block stays when that toggle is on and goes when it is
-off. Two toggles are typed in the env file and two are derived here from optional file paths:
+off. Three toggles are typed in the env file and two are derived here from optional file paths:
 
-- ``LIWAN_TELEPHONY_PUBLIC_SIP`` (``true`` or ``false``): publishes standard SIP (5060/5061) on the static address.
+- ``LIWAN_TELEPHONY_PUBLIC_SIP`` (``true`` or ``false``): publishes standard SIP (5060 UDP/TCP) on the static address.
+- ``LIWAN_TELEPHONY_SIP_TLS`` (optional ``true`` or ``false``, default ``false``): publishes SIP TLS (5061 TCP),
+  mounts ``LIWAN_TELEPHONY_SIP_TLS_CERT_DIR`` read-only into FreeSWITCH, and enables TLS on the external SIP profile
+  (requires ``LIWAN_TELEPHONY_PUBLIC_SIP=true``).
 - ``LIWAN_TELEPHONY_TURN_PUBLISHED`` (``true`` or ``false``): publishes coturn when this cell runs its own TURN server
   (requires ``LIWAN_TELEPHONY_ADDRESS_DEDICATED=true``).
 - ``LIWAN_TELEPHONY_TENANTS_FILE_MOUNT`` (derived): bind-mounts ``LIWAN_TELEPHONY_TENANTS_FILE`` read-only into
@@ -33,12 +36,14 @@ import os
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 from xml.sax.saxutils import escape as xml_escape
 
 PACKAGE = Path(__file__).resolve().parent
 PREFIX = 'LIWAN_TELEPHONY_'
 TOGGLES = frozenset({
     'LIWAN_TELEPHONY_PUBLIC_SIP',
+    'LIWAN_TELEPHONY_SIP_TLS',
     'LIWAN_TELEPHONY_TURN_PUBLISHED',
     'LIWAN_TELEPHONY_TENANTS_FILE_MOUNT',
     'LIWAN_TELEPHONY_KEYS_FILE_MOUNT',
@@ -63,6 +68,9 @@ STUN_URL = re.compile(r'^stuns?:[^\s]+$')
 TURN_URL = re.compile(r'^turns?:[^\s]+$')
 ABS_PATH = re.compile(r'^/[^\s]+$')
 CELL_DB_PASSWORD = re.compile(r'^[A-Za-z0-9._~-]+$')
+S3_BUCKET = re.compile(r'^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$')
+S3_REGION = re.compile(r'^[a-z0-9-]+$')
+S3_PREFIX_SEGMENT = re.compile(r'^[A-Za-z0-9_.-]+$')
 
 # Every target file, in write order: the rendered FreeSWITCH and coturn configs, then Compose.
 TEMPLATES = (
@@ -99,6 +107,8 @@ OUTBOUND_LIMITS = {
     'LIWAN_TELEPHONY_OUTBOUND_MAX_SECONDS': (3600, 60, 28800),
 }
 INTERNATIONAL_CALLS = 'LIWAN_TELEPHONY_INTERNATIONAL_CALLS'
+SIP_TLS = 'LIWAN_TELEPHONY_SIP_TLS'
+SIP_TLS_CERT_DIR = 'LIWAN_TELEPHONY_SIP_TLS_CERT_DIR'
 ADDRESS_DEDICATED = 'LIWAN_TELEPHONY_ADDRESS_DEDICATED'
 TENANTS_FILE = 'LIWAN_TELEPHONY_TENANTS_FILE'
 KEYS_FILE = 'LIWAN_TELEPHONY_KEYS_FILE'
@@ -115,11 +125,23 @@ SINGLE_TENANT_DIRECT_KEYS = (
     'LIWAN_TELEPHONY_EVENTS_KEY',
     'LIWAN_TELEPHONY_REVERSE_KEY',
 )
+RECORDING_S3_REQUIRED = (
+    'LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT',
+    'LIWAN_TELEPHONY_RECORDING_S3_REGION',
+    'LIWAN_TELEPHONY_RECORDING_S3_BUCKET',
+    'LIWAN_TELEPHONY_RECORDING_S3_ACCESS_KEY',
+    'LIWAN_TELEPHONY_RECORDING_S3_SECRET_KEY',
+)
+RECORDING_S3_OPTIONAL = (
+    'LIWAN_TELEPHONY_RECORDING_S3_PREFIX',
+)
+RECORDING_S3_ALL = (*RECORDING_S3_REQUIRED, *RECORDING_S3_OPTIONAL)
 # Single-tenant variables that cannot be combined with a multi-tenant LIWAN_TELEPHONY_TENANTS_FILE.
 SINGLE_TENANT_EXCLUSIVE = (
     KEYS_FILE,
     'LIWAN_TELEPHONY_DATABASE',
     *SINGLE_TENANT_DIRECT_KEYS,
+    *RECORDING_S3_ALL,
 )
 SECRETS = (
     'LIWAN_TELEPHONY_ESL_PASSWORD',
@@ -128,9 +150,11 @@ SECRETS = (
     'LIWAN_TELEPHONY_TURN_SECRET',
     'LIWAN_TELEPHONY_EVENTS_KEY',
     'LIWAN_TELEPHONY_REVERSE_KEY',
+    'LIWAN_TELEPHONY_RECORDING_S3_SECRET_KEY',
 )
 RESERVED_INTERNAL_PORTS = frozenset({5080, 8021, 8601})
 DIRECTORY_MODE = 0o700
+SUBDIRECTORY_MODE = 0o755
 FILE_MODE = 0o644
 EXIT_USAGE = 2
 USAGE = 'usage: render.py --env <env file> --out <directory> [--force]\n'
@@ -181,11 +205,13 @@ def optional_boolean(env: dict[str, str], name: str) -> bool:
 
 
 def with_defaults(env: dict[str, str]) -> dict[str, str]:
-    """Fill optional cell defaults (ports, max sessions, outbound ceilings) when absent or empty."""
+    """Fill optional cell defaults (ports, SIP TLS, max sessions, outbound ceilings) when absent or empty."""
     filled = dict(env)
     for name, (default, _low, _high) in PORT_DEFAULTS.items():
         if not filled.get(name):
             filled[name] = str(default)
+    if not filled.get(SIP_TLS):
+        filled[SIP_TLS] = 'false'
     sessions_name, sessions_default, _low, _high = MAX_SESSIONS
     if not filled.get(sessions_name):
         filled[sessions_name] = str(sessions_default)
@@ -196,9 +222,10 @@ def with_defaults(env: dict[str, str]) -> dict[str, str]:
 
 
 def toggles_of(env: dict[str, str]) -> dict[str, bool]:
-    """The template's toggles: two typed in the env file, two derived from optional mount paths."""
+    """The template's toggles: three typed in the env file, two derived from optional mount paths."""
     return {
         'LIWAN_TELEPHONY_PUBLIC_SIP': boolean(env, 'LIWAN_TELEPHONY_PUBLIC_SIP'),
+        SIP_TLS: optional_boolean(env, SIP_TLS),
         'LIWAN_TELEPHONY_TURN_PUBLISHED': boolean(env, 'LIWAN_TELEPHONY_TURN_PUBLISHED'),
         'LIWAN_TELEPHONY_TENANTS_FILE_MOUNT': bool(env.get(TENANTS_FILE)),
         'LIWAN_TELEPHONY_KEYS_FILE_MOUNT': bool(env.get(KEYS_FILE)),
@@ -337,10 +364,91 @@ def check_ranges(env: dict[str, str]) -> None:
         if port in seen:
             raise RenderError(f'{seen[port]} and {name} ({port}) must differ')
         seen[port] = name
-    if ws_port in (sip_port, tls_port) or ws_port in RESERVED_INTERNAL_PORTS:
+    for name, port in (('LIWAN_TELEPHONY_SIP_PORT', sip_port), ('LIWAN_TELEPHONY_TLS_PORT', tls_port)):
+        if port in RESERVED_INTERNAL_PORTS:
+            raise RenderError(f'{name} ({port}) must not collide with reserved internal ports')
+    if ws_port == sip_port:
+        raise RenderError(f'LIWAN_TELEPHONY_WS_PORT and LIWAN_TELEPHONY_SIP_PORT ({ws_port}) must differ')
+    if ws_port == tls_port:
+        raise RenderError(f'LIWAN_TELEPHONY_WS_PORT and LIWAN_TELEPHONY_TLS_PORT ({ws_port}) must differ')
+    if ws_port in RESERVED_INTERNAL_PORTS:
+        raise RenderError(f'LIWAN_TELEPHONY_WS_PORT ({ws_port}) must not collide with reserved internal ports')
+
+
+def validate_sip_tls(env: dict[str, str], toggles: dict[str, bool]) -> None:
+    """Validate optional SIP TLS wiring and its read-only certificate directory."""
+    cert_dir = env.get(SIP_TLS_CERT_DIR, '')
+    if toggles[SIP_TLS]:
+        if not toggles['LIWAN_TELEPHONY_PUBLIC_SIP']:
+            raise RenderError(
+                f'{SIP_TLS} requires LIWAN_TELEPHONY_PUBLIC_SIP=true: '
+                'SIP TLS cannot be enabled without public SIP',
+            )
+        if not cert_dir or not ABS_PATH.match(cert_dir) or '..' in cert_dir.split('/') or ':' in cert_dir:
+            raise RenderError(
+                f'{SIP_TLS_CERT_DIR} must be an absolute path without whitespace, ":" or ".." segments '
+                f'when {SIP_TLS}=true',
+            )
+    elif cert_dir:
+        raise RenderError(f'{SIP_TLS_CERT_DIR} must be empty when {SIP_TLS} is false')
+
+
+def validate_recording_s3(env: dict[str, str]) -> None:
+    """Validate optional single-tenant OCI S3 recording storage settings (all-or-nothing)."""
+    if not any(env.get(name) for name in RECORDING_S3_ALL):
+        return
+    missing = [name for name in RECORDING_S3_REQUIRED if not env.get(name)]
+    if missing:
         raise RenderError(
-            f'LIWAN_TELEPHONY_WS_PORT ({ws_port}) must not collide with SIP/TLS or reserved internal ports',
+            f'single-tenant S3 recording storage requires all of {", ".join(RECORDING_S3_REQUIRED)} '
+            f'(missing {", ".join(missing)})',
         )
+    endpoint = env['LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT']
+    endpoint_msg = (
+        'LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT must be an http:// or https:// URL '
+        'without whitespace, credentials, query or fragment'
+    )
+    if re.search(r'[\s\x00-\x1f\x7f]', endpoint) or '?' in endpoint or '#' in endpoint:
+        raise RenderError(endpoint_msg)
+    try:
+        parts = urlsplit(endpoint)
+        _ = parts.port
+    except ValueError:
+        raise RenderError(endpoint_msg) from None
+    if (
+        parts.scheme not in ('http', 'https')
+        or not parts.netloc
+        or not parts.hostname
+        or parts.query
+        or parts.fragment
+        or parts.username is not None
+        or parts.password is not None
+        or '@' in parts.netloc
+    ):
+        raise RenderError(endpoint_msg)
+    region = env['LIWAN_TELEPHONY_RECORDING_S3_REGION']
+    if len(region) > 64 or not S3_REGION.fullmatch(region):
+        msg = 'LIWAN_TELEPHONY_RECORDING_S3_REGION must be 1 to 64 lowercase letters, digits or hyphens'
+        raise RenderError(msg)
+    bucket = env['LIWAN_TELEPHONY_RECORDING_S3_BUCKET']
+    if '..' in bucket or not S3_BUCKET.fullmatch(bucket):
+        msg = 'LIWAN_TELEPHONY_RECORDING_S3_BUCKET must be a valid S3 bucket name without ".."'
+        raise RenderError(msg)
+    if re.search(r'[\s\x00-\x1f\x7f]', env['LIWAN_TELEPHONY_RECORDING_S3_ACCESS_KEY']):
+        msg = 'LIWAN_TELEPHONY_RECORDING_S3_ACCESS_KEY must not contain whitespace or control characters'
+        raise RenderError(msg)
+    prefix = env.get('LIWAN_TELEPHONY_RECORDING_S3_PREFIX', '')
+    if prefix:
+        if prefix.startswith('/') or prefix.endswith('/'):
+            msg = 'LIWAN_TELEPHONY_RECORDING_S3_PREFIX must not have a leading or trailing slash'
+            raise RenderError(msg)
+        for segment in prefix.split('/'):
+            if not segment or segment in ('.', '..') or not S3_PREFIX_SEGMENT.fullmatch(segment):
+                msg = (
+                    'LIWAN_TELEPHONY_RECORDING_S3_PREFIX must be slash-separated [A-Za-z0-9_.-]+ segments '
+                    'without empty, "." or ".." segments'
+                )
+                raise RenderError(msg)
 
 
 def validate_tenant_mode(env: dict[str, str]) -> None:
@@ -410,6 +518,7 @@ def validate(env: dict[str, str], toggles: dict[str, bool]) -> None:
     if env.get('LIWAN_TELEPHONY_TURN_URL'):
         pattern(env, 'LIWAN_TELEPHONY_TURN_URL', TURN_URL, 'a turn: or turns: URL without whitespace')
     check_ranges(env)
+    validate_sip_tls(env, toggles)
     if toggles['LIWAN_TELEPHONY_TURN_PUBLISHED'] and not optional_boolean(env, ADDRESS_DEDICATED):
         raise RenderError(
             f'{ADDRESS_DEDICATED} must be true when LIWAN_TELEPHONY_TURN_PUBLISHED is true: a TURN relay '
@@ -425,9 +534,10 @@ def validate(env: dict[str, str], toggles: dict[str, bool]) -> None:
         )
         raise RenderError(msg)
     validate_tenant_mode(env)
+    validate_recording_s3(env)
     for name in SECRETS:
-        if name in env and re.search(r'\s', env[name]):
-            raise RenderError(f'{name} must not contain whitespace')
+        if env.get(name) and re.search(r'[\s\x00-\x1f\x7f]', env[name]):
+            raise RenderError(f'{name} must not contain whitespace or control characters')
 
 
 def package_files(env: dict[str, str]) -> dict[str, str]:
@@ -470,9 +580,12 @@ def write_package(out: Path, files: dict[str, str], force: bool) -> list[Path]:
     written = []
     for target, text in files.items():
         path = out / target
-        if not path.parent.is_dir():
-            path.parent.mkdir(parents=True)
-            path.parent.chmod(DIRECTORY_MODE)
+        if path.parent != out:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            current = path.parent
+            while current != out:
+                current.chmod(SUBDIRECTORY_MODE)
+                current = current.parent
         write_file(path, text)
         written.append(path)
     return written

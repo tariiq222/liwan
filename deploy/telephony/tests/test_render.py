@@ -62,11 +62,19 @@ REQUIRED_AGENT_ENVIRONMENT = (
     'PBX_TENANTS_FILE',
     'PBX_SIP_HOST',
     'PBX_SIP_PORT',
+    'PBX_SIP_TLS',
+    'PBX_SIP_TLS_CERT_DIR',
     'PBX_TLS_PORT',
     'PBX_WS_PORT',
     'PBX_STATIC_ADDRESS',
     'PBX_RECORDINGS_DIR',
     'PBX_RECORDINGS_MIN_FREE_BYTES',
+    'PBX_RECORDING_S3_ENDPOINT',
+    'PBX_RECORDING_S3_REGION',
+    'PBX_RECORDING_S3_BUCKET',
+    'PBX_RECORDING_S3_ACCESS_KEY',
+    'PBX_RECORDING_S3_SECRET_KEY',
+    'PBX_RECORDING_S3_PREFIX',
     'PBX_QUEUE_PATH',
     'PBX_CDR_DIR',
     'PBX_LISTEN_HOST',
@@ -134,7 +142,7 @@ FIXED = {
     'LIWAN_TELEPHONY_TURN_USER_QUOTA': '4',
     'LIWAN_TELEPHONY_TURN_TOTAL_QUOTA': '100',
     'LIWAN_TELEPHONY_TURN_MAX_BPS': '800000',
-    'LIWAN_TELEPHONY_RECORDING_ANNOUNCE_SOUND': '/usr/local/freeswitch/sounds/liwan/call-recorded.wav',
+    'LIWAN_TELEPHONY_RECORDING_ANNOUNCE_SOUND': '/usr/share/freeswitch/sounds/liwan/call-recorded.wav',
     'LIWAN_TELEPHONY_UNAVAILABLE_SOUND': 'tone_stream://%(400,200,400,450);loops=3',
     'LIWAN_TELEPHONY_RECORDINGS_MIN_FREE_BYTES': '536870912',
     'LIWAN_TELEPHONY_RECONCILE_SECONDS': '300',
@@ -198,7 +206,21 @@ class RenderedCell(unittest.TestCase):
             for path in out.rglob('*'):
                 if path.is_file():
                     self.assertEqual(0o644, stat.S_IMODE(path.stat().st_mode), path)
+                elif path.is_dir():
+                    self.assertEqual(0o755, stat.S_IMODE(path.stat().st_mode), path)
             self.assertEqual(0o700, stat.S_IMODE(out.stat().st_mode))
+            rendered_dirs = sorted(path.relative_to(out).as_posix() for path in out.rglob('*') if path.is_dir())
+            self.assertEqual(
+                [
+                    'coturn',
+                    'freeswitch',
+                    'freeswitch/autoload_configs',
+                    'freeswitch/sip_profiles',
+                    'postgres',
+                    'test-page',
+                ],
+                rendered_dirs,
+            )
             self.assertTrue(stdout.splitlines()[-1].startswith(f'render: {len(EXPECTED)} files written to '), stdout)
             self.assertIn('esl-secret-value', (out / 'freeswitch/autoload_configs/event_socket.conf.xml').read_text())
             self.assertIn('xml-curl-secret-value', (out / 'freeswitch/autoload_configs/xml_curl.conf.xml').read_text())
@@ -228,9 +250,14 @@ class RenderedCell(unittest.TestCase):
         combos = (
             {**FIXED, 'LIWAN_TELEPHONY_PUBLIC_SIP': 'true', 'LIWAN_TELEPHONY_TURN_PUBLISHED': 'true',
              'LIWAN_TELEPHONY_INTERNATIONAL_CALLS': 'true'},
+            {**FIXED, 'LIWAN_TELEPHONY_PUBLIC_SIP': 'true', 'LIWAN_TELEPHONY_SIP_TLS': 'true',
+             'LIWAN_TELEPHONY_SIP_TLS_CERT_DIR': '/etc/liwan/telephony/certs',
+             'LIWAN_TELEPHONY_TURN_PUBLISHED': 'true'},
             {**FIXED, 'LIWAN_TELEPHONY_PUBLIC_SIP': 'false', 'LIWAN_TELEPHONY_TURN_PUBLISHED': 'false',
              'LIWAN_TELEPHONY_INTERNATIONAL_CALLS': 'false'},
             {**MULTI_TENANT, 'LIWAN_TELEPHONY_PUBLIC_SIP': 'true'},
+            {**MULTI_TENANT, 'LIWAN_TELEPHONY_PUBLIC_SIP': 'true', 'LIWAN_TELEPHONY_SIP_TLS': 'true',
+             'LIWAN_TELEPHONY_SIP_TLS_CERT_DIR': '/etc/liwan/telephony/certs'},
         )
         for env_values in combos:
             with self.subTest(cell_mode=bool(env_values.get('LIWAN_TELEPHONY_TENANTS_FILE'))), \
@@ -354,7 +381,7 @@ class RefusalsAndValidation(unittest.TestCase):
 
     def test_sound_validation_accepts_wav_and_tone_stream_and_refuses_unsafe_values(self):
         for good in (
-            '/usr/local/freeswitch/sounds/liwan/call-recorded.wav',
+            '/usr/share/freeswitch/sounds/liwan/call-recorded.wav',
             '/var/lib/sounds/prompt_01-ar.wav',
             'tone_stream://%(400,200,400,450);loops=3',
             'tone_stream://%(2000,4000,440,480);loops=-1',
@@ -369,10 +396,10 @@ class RefusalsAndValidation(unittest.TestCase):
                 self.assertEqual((0, ''), (code, error))
         for bad in (
             'relative/prompt.wav',
-            '/usr/local/freeswitch/sounds/../etc/passwd.wav',
-            '/usr/local/freeswitch/sounds/prompt.mp3',
-            '/usr/local/freeswitch/sounds/prompt with space.wav',
-            '/usr/local/freeswitch/sounds/prompt.wav;rm',
+            '/usr/share/freeswitch/sounds/../etc/passwd.wav',
+            '/usr/share/freeswitch/sounds/prompt.mp3',
+            '/usr/share/freeswitch/sounds/prompt with space.wav',
+            '/usr/share/freeswitch/sounds/prompt.wav;rm',
             'liwan-unavailable',
             'tone_stream://%(400,200)<script>',
             'tone_stream://%(400,200)${var}',
@@ -410,7 +437,14 @@ class RefusalsAndValidation(unittest.TestCase):
         cases = (
             ({'LIWAN_TELEPHONY_TURN_MIN_PORT': '40150'}, 'LIWAN_TELEPHONY_TURN_MIN_PORT'),
             ({'LIWAN_TELEPHONY_TLS_PORT': '5060'}, 'LIWAN_TELEPHONY_TLS_PORT'),
+            ({'LIWAN_TELEPHONY_TLS_PORT': '5066'}, 'LIWAN_TELEPHONY_TLS_PORT'),
+            ({'LIWAN_TELEPHONY_TLS_PORT': '40150'}, 'LIWAN_TELEPHONY_TLS_PORT'),
+            ({'LIWAN_TELEPHONY_TLS_PORT': '40210'}, 'LIWAN_TELEPHONY_TLS_PORT'),
+            ({'LIWAN_TELEPHONY_TLS_PORT': '5080'}, 'LIWAN_TELEPHONY_TLS_PORT'),
+            ({'LIWAN_TELEPHONY_TLS_PORT': '8021'}, 'LIWAN_TELEPHONY_TLS_PORT'),
+            ({'LIWAN_TELEPHONY_TLS_PORT': '8601'}, 'LIWAN_TELEPHONY_TLS_PORT'),
             ({'LIWAN_TELEPHONY_SIP_PORT': '40150'}, 'LIWAN_TELEPHONY_SIP_PORT'),
+            ({'LIWAN_TELEPHONY_SIP_PORT': '5080'}, 'LIWAN_TELEPHONY_SIP_PORT'),
             ({'LIWAN_TELEPHONY_WS_PORT': '8021'}, 'LIWAN_TELEPHONY_WS_PORT'),
             ({'LIWAN_TELEPHONY_WS_PORT': '5060'}, 'LIWAN_TELEPHONY_WS_PORT'),
             ({'LIWAN_TELEPHONY_RTP_START': '40300', 'LIWAN_TELEPHONY_RTP_END': '40200'}, 'LIWAN_TELEPHONY_RTP_START'),
@@ -437,6 +471,7 @@ class RefusalsAndValidation(unittest.TestCase):
             ({'LIWAN_TELEPHONY_TURN_URL': 'stun:bad.example:3478'}, 'LIWAN_TELEPHONY_TURN_URL'),
             ({'LIWAN_TELEPHONY_RECONCILE_SECONDS': '10'}, 'LIWAN_TELEPHONY_RECONCILE_SECONDS'),
             ({'LIWAN_TELEPHONY_RECORDING_ANNOUNCE_SOUND': 'bad sound'}, 'LIWAN_TELEPHONY_RECORDING_ANNOUNCE_SOUND'),
+            ({'LIWAN_TELEPHONY_SIP_TLS': 'yes'}, 'LIWAN_TELEPHONY_SIP_TLS'),
         )
         for overrides, expected_name in cases:
             with self.subTest(overrides=overrides), tempfile.TemporaryDirectory() as directory:
@@ -444,6 +479,158 @@ class RefusalsAndValidation(unittest.TestCase):
                                      Path(directory) / 'cell')
                 self.assertEqual(1, code)
                 self.assertIn(expected_name, error)
+
+    def test_sip_tls_refusals(self):
+        cases = (
+            (
+                {
+                    'LIWAN_TELEPHONY_PUBLIC_SIP': 'false',
+                    'LIWAN_TELEPHONY_SIP_TLS': 'true',
+                    'LIWAN_TELEPHONY_SIP_TLS_CERT_DIR': '/etc/liwan/telephony/certs',
+                },
+                'LIWAN_TELEPHONY_PUBLIC_SIP',
+            ),
+            (
+                {'LIWAN_TELEPHONY_SIP_TLS': 'true'},
+                'LIWAN_TELEPHONY_SIP_TLS_CERT_DIR',
+            ),
+            (
+                {'LIWAN_TELEPHONY_SIP_TLS': 'true', 'LIWAN_TELEPHONY_SIP_TLS_CERT_DIR': ''},
+                'LIWAN_TELEPHONY_SIP_TLS_CERT_DIR',
+            ),
+            (
+                {'LIWAN_TELEPHONY_SIP_TLS': 'true', 'LIWAN_TELEPHONY_SIP_TLS_CERT_DIR': 'relative/certs'},
+                'LIWAN_TELEPHONY_SIP_TLS_CERT_DIR',
+            ),
+            (
+                {'LIWAN_TELEPHONY_SIP_TLS': 'true', 'LIWAN_TELEPHONY_SIP_TLS_CERT_DIR': '/etc/liwan/../certs'},
+                'LIWAN_TELEPHONY_SIP_TLS_CERT_DIR',
+            ),
+            (
+                {'LIWAN_TELEPHONY_SIP_TLS': 'true', 'LIWAN_TELEPHONY_SIP_TLS_CERT_DIR': '/etc/liwan:ro'},
+                'LIWAN_TELEPHONY_SIP_TLS_CERT_DIR',
+            ),
+            (
+                {'LIWAN_TELEPHONY_SIP_TLS': 'false', 'LIWAN_TELEPHONY_SIP_TLS_CERT_DIR': '/etc/liwan/certs'},
+                'LIWAN_TELEPHONY_SIP_TLS_CERT_DIR',
+            ),
+            (
+                {'LIWAN_TELEPHONY_SIP_TLS_CERT_DIR': '/etc/liwan/certs'},
+                'LIWAN_TELEPHONY_SIP_TLS_CERT_DIR',
+            ),
+        )
+        for overrides, expected_name in cases:
+            with self.subTest(overrides=overrides), tempfile.TemporaryDirectory() as directory:
+                out = Path(directory) / 'cell'
+                code, _, error = run('--env', write_env(directory, {**FIXED, **overrides}), '--out', out)
+                self.assertEqual(1, code)
+                self.assertIn(expected_name, error)
+                self.assertFalse(out.exists())
+
+    def test_recording_s3_validation_all_or_nothing_and_secret_safety(self):
+        valid_s3 = {
+            'LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT': 'https://ns123.compat.objectstorage.me-riyadh-1.oraclecloud.com',
+            'LIWAN_TELEPHONY_RECORDING_S3_REGION': 'me-riyadh-1',
+            'LIWAN_TELEPHONY_RECORDING_S3_BUCKET': 'liwan-recordings-cell-1',
+            'LIWAN_TELEPHONY_RECORDING_S3_ACCESS_KEY': 'oci-access-key-id',
+            'LIWAN_TELEPHONY_RECORDING_S3_SECRET_KEY': 'oci-secret-key-not-leaked',
+        }
+        for prefix in ('', 'recordings/acme'):
+            with self.subTest(prefix=prefix), tempfile.TemporaryDirectory() as directory:
+                out = Path(directory) / 'cell'
+                env = {**FIXED, **valid_s3, 'LIWAN_TELEPHONY_RECORDING_S3_PREFIX': prefix}
+                code, stdout, error = run('--env', write_env(directory, env), '--out', out)
+                self.assertEqual((0, ''), (code, error))
+                self.assertNotIn('oci-secret-key-not-leaked', stdout)
+
+        for omitted in render.RECORDING_S3_REQUIRED:
+            with self.subTest(omitted=omitted), tempfile.TemporaryDirectory() as directory:
+                partial = {k: v for k, v in valid_s3.items() if k != omitted}
+                code, _, error = run('--env', write_env(directory, {**FIXED, **partial}), '--out',
+                                     Path(directory) / 'cell')
+                self.assertEqual(1, code)
+                self.assertIn(omitted, error)
+                self.assertNotIn('oci-secret-key-not-leaked', error)
+
+        with tempfile.TemporaryDirectory() as directory:
+            code, _, error = run(
+                '--env',
+                write_env(directory, {**FIXED, 'LIWAN_TELEPHONY_RECORDING_S3_PREFIX': 'recordings/acme'}),
+                '--out',
+                Path(directory) / 'cell',
+            )
+            self.assertEqual(1, code)
+            self.assertIn('LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT', error)
+
+        bad_cases = (
+            ({'LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT': 'ftp://bad.example'}, 'LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT'),
+            (
+                {'LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT': 'https://user:pass@ns123.example'},
+                'LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT',
+            ),
+            (
+                {'LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT': 'https://user@ns123.example'},
+                'LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT',
+            ),
+            (
+                {'LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT': 'https://ns123.example?foo=bar'},
+                'LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT',
+            ),
+            (
+                {'LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT': 'https://ns123.example#frag'},
+                'LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT',
+            ),
+            (
+                {'LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT': 'https://ns123.example:badport'},
+                'LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT',
+            ),
+            ({'LIWAN_TELEPHONY_RECORDING_S3_REGION': 'ME_RIYADH_1'}, 'LIWAN_TELEPHONY_RECORDING_S3_REGION'),
+            ({'LIWAN_TELEPHONY_RECORDING_S3_REGION': 'a' * 65}, 'LIWAN_TELEPHONY_RECORDING_S3_REGION'),
+            ({'LIWAN_TELEPHONY_RECORDING_S3_BUCKET': 'Bad_Bucket'}, 'LIWAN_TELEPHONY_RECORDING_S3_BUCKET'),
+            ({'LIWAN_TELEPHONY_RECORDING_S3_BUCKET': 'ab'}, 'LIWAN_TELEPHONY_RECORDING_S3_BUCKET'),
+            ({'LIWAN_TELEPHONY_RECORDING_S3_BUCKET': 'liwan..recordings'}, 'LIWAN_TELEPHONY_RECORDING_S3_BUCKET'),
+            ({'LIWAN_TELEPHONY_RECORDING_S3_ACCESS_KEY': 'bad key'}, 'LIWAN_TELEPHONY_RECORDING_S3_ACCESS_KEY'),
+            (
+                {'LIWAN_TELEPHONY_RECORDING_S3_SECRET_KEY': 'secret with space not-leaked'},
+                'LIWAN_TELEPHONY_RECORDING_S3_SECRET_KEY',
+            ),
+            (
+                {'LIWAN_TELEPHONY_RECORDING_S3_SECRET_KEY': 'secret\x07bell-not-leaked'},
+                'LIWAN_TELEPHONY_RECORDING_S3_SECRET_KEY',
+            ),
+            ({'LIWAN_TELEPHONY_RECORDING_S3_PREFIX': '/leading'}, 'LIWAN_TELEPHONY_RECORDING_S3_PREFIX'),
+            ({'LIWAN_TELEPHONY_RECORDING_S3_PREFIX': 'trailing/'}, 'LIWAN_TELEPHONY_RECORDING_S3_PREFIX'),
+            ({'LIWAN_TELEPHONY_RECORDING_S3_PREFIX': 'a//b'}, 'LIWAN_TELEPHONY_RECORDING_S3_PREFIX'),
+            ({'LIWAN_TELEPHONY_RECORDING_S3_PREFIX': 'a/./b'}, 'LIWAN_TELEPHONY_RECORDING_S3_PREFIX'),
+            ({'LIWAN_TELEPHONY_RECORDING_S3_PREFIX': 'a/../b'}, 'LIWAN_TELEPHONY_RECORDING_S3_PREFIX'),
+            ({'LIWAN_TELEPHONY_RECORDING_S3_PREFIX': 'a/bad segment'}, 'LIWAN_TELEPHONY_RECORDING_S3_PREFIX'),
+            ({'LIWAN_TELEPHONY_RECORDING_S3_PREFIX': 'a/bad@seg'}, 'LIWAN_TELEPHONY_RECORDING_S3_PREFIX'),
+        )
+        for override, expected_name in bad_cases:
+            with self.subTest(override=override), tempfile.TemporaryDirectory() as directory:
+                code, _, error = run(
+                    '--env',
+                    write_env(directory, {**FIXED, **valid_s3, **override}),
+                    '--out',
+                    Path(directory) / 'cell',
+                )
+                self.assertEqual(1, code)
+                self.assertIn(expected_name, error)
+                self.assertNotIn('not-leaked', error)
+
+        for key in render.RECORDING_S3_ALL:
+            with self.subTest(multi_tenant_key=key), tempfile.TemporaryDirectory() as directory:
+                value = valid_s3.get(key, 'recordings/acme')
+                code, _, error = run(
+                    '--env',
+                    write_env(directory, {**MULTI_TENANT, key: value}),
+                    '--out',
+                    Path(directory) / 'cell',
+                )
+                self.assertEqual(1, code)
+                self.assertIn('LIWAN_TELEPHONY_TENANTS_FILE', error)
+                self.assertIn(key, error)
+                self.assertNotIn('oci-secret-key-not-leaked', error)
 
 
 class TenantModes(unittest.TestCase):
@@ -545,6 +732,8 @@ class FreeSwitchTemplates(unittest.TestCase):
             'rtp_start=40100',
             'rtp_end=40200',
             'global_codec_prefs=OPUS,PCMU,PCMA',
+            'sounds_dir=/usr/share/freeswitch/sounds',
+            'sound_prefix=/usr/share/freeswitch/sounds',
         ):
             self.assertIn(expected, settings)
         setting_names = {entry.split('=', 1)[0] for entry in settings}
@@ -589,8 +778,8 @@ class FreeSwitchTemplates(unittest.TestCase):
         self.assertEqual([], trunks_list.findall('node'))
 
         cdr_params = {p.attrib['name']: p.attrib['value'] for p in json_cdr.findall('.//param')}
-        self.assertEqual('/usr/local/freeswitch/log/json_cdr', cdr_params['log-dir'])
-        self.assertEqual('/usr/local/freeswitch/log/json_cdr_err', cdr_params['err-log-dir'])
+        self.assertEqual('/var/log/freeswitch/json_cdr', cdr_params['log-dir'])
+        self.assertEqual('/var/log/freeswitch/json_cdr_err', cdr_params['err-log-dir'])
         self.assertEqual('false', cdr_params['log-b-leg'])
         self.assertEqual('true', cdr_params['prefix-a-leg'])
         self.assertEqual('false', cdr_params['encode'])
@@ -635,13 +824,36 @@ class FreeSwitchTemplates(unittest.TestCase):
         self.assertNotIn('force-register-db-domain', internal)
 
         self.assertEqual('5060', external['sip-port'])
-        self.assertEqual('5061', external['tls-sip-port'])
+        self.assertEqual('false', external['tls'])
+        self.assertNotIn('tls-sip-port', external)
+        self.assertNotIn('tls-cert-dir', external)
+        self.assertNotIn('tls-version', external)
+        self.assertNotIn('tls-only', external)
+        self.assertNotIn('tls-verify-policy', external)
         self.assertEqual('192.0.2.10', external['ext-sip-ip'])
         self.assertEqual('192.0.2.10', external['ext-rtp-ip'])
         self.assertEqual('public', external['context'])
         self.assertEqual('true', external['auth-calls'])
         self.assertEqual('liwan_ip_trunks', external['apply-inbound-acl'])
         self.assertEqual('PCMU,PCMA,OPUS', external['inbound-codec-prefs'])
+
+    def test_external_sip_profile_enables_tls_params_when_sip_tls_is_true(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = self.render_cell(
+                directory,
+                LIWAN_TELEPHONY_PUBLIC_SIP='true',
+                LIWAN_TELEPHONY_SIP_TLS='true',
+                LIWAN_TELEPHONY_SIP_TLS_CERT_DIR='/etc/liwan/telephony/certs',
+                LIWAN_TELEPHONY_TLS_PORT='5062',
+            )
+            external_text = (out / 'freeswitch/sip_profiles/external.xml').read_text()
+        external = {p.attrib['name']: p.attrib['value'] for p in ET.fromstring(external_text).findall('.//param')}
+        self.assertEqual('true', external['tls'])
+        self.assertEqual('false', external['tls-only'])
+        self.assertEqual('5062', external['tls-sip-port'])
+        self.assertEqual('/etc/freeswitch-tls', external['tls-cert-dir'])
+        self.assertEqual('tlsv1.2,tlsv1.3', external['tls-version'])
+        self.assertEqual('none', external['tls-verify-policy'])
 
 
 class CellSchemaAndComposeHardening(unittest.TestCase):
@@ -678,21 +890,61 @@ class CellSchemaAndComposeHardening(unittest.TestCase):
                     LIWAN_TELEPHONY_PUBLIC_SIP=public_sip,
                     LIWAN_TELEPHONY_TURN_PUBLISHED=turn_pub,
                 )
-                fs_ports = ' '.join(compose['services']['freeswitch']['ports'])
+                fs = compose['services']['freeswitch']
+                fs_ports = ' '.join(fs['ports'])
                 self.assertIn('${LIWAN_TELEPHONY_RTP_START}', fs_ports)
                 self.assertEqual(public_sip == 'true', '${LIWAN_TELEPHONY_SIP_PORT:-5060}' in fs_ports)
-                self.assertEqual(public_sip == 'true', '${LIWAN_TELEPHONY_TLS_PORT:-5061}' in fs_ports)
+                # SIP TLS (5061) and cert dir mount stay absent when LIWAN_TELEPHONY_SIP_TLS is false/omitted.
+                self.assertNotIn('${LIWAN_TELEPHONY_TLS_PORT:-5061}', fs_ports)
+                self.assertNotIn('${LIWAN_TELEPHONY_SIP_TLS_CERT_DIR}:/etc/freeswitch-tls:ro', fs['volumes'])
                 # ESL (8021) and WebRTC WS (5066) are NEVER published on the host in compose.yml.
                 self.assertNotIn('8021', fs_ports)
                 self.assertNotIn('5066', fs_ports)
                 self.assertEqual(turn_pub == 'true', 'ports' in compose['services']['coturn'])
 
+    def test_sip_tls_toggle_publishes_tls_port_and_mounts_cert_dir_read_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, compose = self.render_compose(
+                directory,
+                LIWAN_TELEPHONY_PUBLIC_SIP='true',
+                LIWAN_TELEPHONY_SIP_TLS='true',
+                LIWAN_TELEPHONY_SIP_TLS_CERT_DIR='/etc/liwan/telephony/certs',
+            )
+        fs = compose['services']['freeswitch']
+        self.assertIn(
+            '${LIWAN_TELEPHONY_STATIC_ADDRESS}:${LIWAN_TELEPHONY_TLS_PORT:-5061}:${LIWAN_TELEPHONY_TLS_PORT:-5061}/tcp',
+            fs['ports'],
+        )
+        self.assertIn('${LIWAN_TELEPHONY_SIP_TLS_CERT_DIR}:/etc/freeswitch-tls:ro', fs['volumes'])
+
     def test_pbx_agent_and_volumes_init_wire_json_cdr_and_cell_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             _, compose = self.render_compose(directory)
-        init_cmd = compose['services']['volumes-init']['command'][0]
-        self.assertIn('/usr/local/freeswitch/log/json_cdr', init_cmd)
-        self.assertIn('/usr/local/freeswitch/log/json_cdr_err', init_cmd)
+        expected_fs_image = (
+            'safarov/freeswitch:1.10.12@sha256:b31c743f4c911a19687c61e3214968f2a24f93f9d3d667cc26284192e158ffc6'
+        )
+        volumes_init = compose['services']['volumes-init']
+        self.assertEqual(expected_fs_image, volumes_init['image'])
+        init_cmd = volumes_init['command'][0]
+        self.assertIn('/var/log/freeswitch/json_cdr', init_cmd)
+        self.assertIn('/var/log/freeswitch/json_cdr_err', init_cmd)
+        self.assertIn('/var/lib/freeswitch/db', init_cmd)
+        self.assertIn('telephony_logs:/var/log/freeswitch', volumes_init['volumes'])
+        self.assertIn('telephony_freeswitch_state:/var/lib/freeswitch/db', volumes_init['volumes'])
+
+        fs = compose['services']['freeswitch']
+        self.assertEqual(expected_fs_image, fs['image'])
+        self.assertEqual(['/usr/bin/freeswitch'], fs['entrypoint'])
+        self.assertEqual(
+            ['-nf', '-nc', '-nonat', '-conf', '/etc/freeswitch', '-log', '/var/log/freeswitch',
+             '-db', '/var/lib/freeswitch/db', '-run', '/var/run/freeswitch'],
+            fs['command'],
+        )
+        self.assertIn('./freeswitch:/etc/freeswitch:ro', fs['volumes'])
+        self.assertIn('telephony_logs:/var/log/freeswitch', fs['volumes'])
+        self.assertIn('telephony_freeswitch_state:/var/lib/freeswitch/db', fs['volumes'])
+        self.assertIn('/var/run/freeswitch:uid=10002,gid=10002,mode=0755', fs['tmpfs'])
+        self.assertEqual(['CMD-SHELL', 'nc -w 2 127.0.0.1 8021 </dev/null'], fs['healthcheck']['test'])
 
         agent = compose['services']['pbx-agent']
         env = agent['environment']
@@ -707,11 +959,19 @@ class CellSchemaAndComposeHardening(unittest.TestCase):
             'postgresql://telephony_cell:${LIWAN_TELEPHONY_CELL_DB_PASSWORD}@cell-db:5432/telephony_cell',
             env['PBX_CELL_DB_URL'],
         )
+        self.assertEqual('${LIWAN_TELEPHONY_SIP_TLS:-false}', env['PBX_SIP_TLS'])
+        self.assertEqual('/etc/freeswitch-tls', env['PBX_SIP_TLS_CERT_DIR'])
         self.assertEqual('${LIWAN_TELEPHONY_TLS_PORT:-5061}', env['PBX_TLS_PORT'])
         self.assertEqual('${LIWAN_TELEPHONY_WS_PORT:-5066}', env['PBX_WS_PORT'])
         self.assertEqual('/recordings', env['PBX_RECORDINGS_DIR'])
-        self.assertEqual('/usr/local/freeswitch/log/json_cdr', env['PBX_CDR_DIR'])
-        self.assertIn('telephony_logs:/usr/local/freeswitch/log:ro', agent['volumes'])
+        self.assertEqual('${LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT:-}', env['PBX_RECORDING_S3_ENDPOINT'])
+        self.assertEqual('${LIWAN_TELEPHONY_RECORDING_S3_REGION:-}', env['PBX_RECORDING_S3_REGION'])
+        self.assertEqual('${LIWAN_TELEPHONY_RECORDING_S3_BUCKET:-}', env['PBX_RECORDING_S3_BUCKET'])
+        self.assertEqual('${LIWAN_TELEPHONY_RECORDING_S3_ACCESS_KEY:-}', env['PBX_RECORDING_S3_ACCESS_KEY'])
+        self.assertEqual('${LIWAN_TELEPHONY_RECORDING_S3_SECRET_KEY:-}', env['PBX_RECORDING_S3_SECRET_KEY'])
+        self.assertEqual('${LIWAN_TELEPHONY_RECORDING_S3_PREFIX:-}', env['PBX_RECORDING_S3_PREFIX'])
+        self.assertEqual('/var/log/freeswitch/json_cdr', env['PBX_CDR_DIR'])
+        self.assertIn('telephony_logs:/var/log/freeswitch:ro', agent['volumes'])
         for legacy_var in ('PBX_ARI_URL', 'PBX_ARI_USERNAME', 'PBX_ARI_PASSWORD', 'PBX_CEL_PATH',
                            'PBX_PJSIP_TRANSPORT', 'PBX_PJSIP_CONTEXT'):
             self.assertNotIn(legacy_var, env)

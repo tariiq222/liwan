@@ -13,7 +13,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from pbx_agent.events import cdr_call_event
-from pbx_agent.recordings import announce_recording
+from pbx_agent.recordings import handle_call_recording
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -150,7 +150,7 @@ class Reconciler:
             uniqueid = payload["call"]["uniqueid"]
             if self._queue.enqueue_for_leg(tenant.tenant_id, uniqueid, payload, now=moment) is not None:
                 recovered += 1
-                announce_recording(self._queue, self._recordings_dir, tenant.tenant_id, payload, now=now)
+                handle_call_recording(self._queue, self._recordings_dir, tenant, payload, now=now)
         return recovered
 
     def _iter_cdr_files(self) -> list[tuple[Path, str | None]]:

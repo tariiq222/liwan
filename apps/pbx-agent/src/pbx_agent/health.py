@@ -37,6 +37,7 @@ def snapshot(
     delivery_last_success_at: float | None,
     workers: dict[str, dict],
     now: float,
+    pending_uploads: int | None = 0,
 ) -> dict:
     """A report, not a verdict: the process answers 200 while it serves, and the fields say what is wrong."""
     storage_ok = recordings_free_bytes is None or recordings_free_bytes >= recordings_min_free_bytes
@@ -44,7 +45,15 @@ def snapshot(
     sent_recently = delivery_last_success_at is not None and now - delivery_last_success_at <= DELIVERY_STALE_SECONDS
     delivery_ok = queue_depth is not None and not (backlog and not sent_recently)
     workers_ok = all(not report["stale"] for report in workers.values())
-    healthy = esl_reachable and esl_connected and cell_db_reachable and storage_ok and delivery_ok and workers_ok
+    healthy = (
+        esl_reachable
+        and esl_connected
+        and cell_db_reachable
+        and storage_ok
+        and delivery_ok
+        and workers_ok
+        and pending_uploads is not None
+    )
     return {
         "status": "ok" if healthy else "degraded",
         "cell_id": cell_id,
@@ -54,6 +63,7 @@ def snapshot(
         "recordings": {
             "free_bytes": recordings_free_bytes,
             "min_free_bytes": recordings_min_free_bytes,
+            "pending_uploads": pending_uploads,
         },
         "queue": {"pending": queue_depth},
         "delivery": {

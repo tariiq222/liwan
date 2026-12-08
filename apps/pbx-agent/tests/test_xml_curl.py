@@ -183,6 +183,73 @@ class XmlCurlTest(unittest.TestCase):
         )
         self.assertIn('status="not found"', unknown)
 
+    def test_directory_passwordless_lookup_without_action_returns_metadata_without_password(self) -> None:
+        self.store.upsert_extension_session(
+            "acme",
+            extension="1001",
+            auth_id="1001_aaaa",
+            auth_username="1001-aaaa",
+            password="super-secret-sip-password",
+            expires_at=self.now + 120,
+        )
+
+        # FreeSWITCH user_data / user_exists sends empty action and no sip_auth_method/sip_auth_username
+        lookup_xml = render_xml_curl(
+            {"section": "directory", "domain": "acme.example.test", "user": "1001"},
+            settings=self.settings,
+            store=self.store,
+            clock=lambda: self.now,
+        )
+        tree = ET.fromstring(lookup_xml)
+        params = {p.attrib["name"]: p.attrib["value"] for p in tree.findall(".//param")}
+        variables = {v.attrib["name"]: v.attrib["value"] for v in tree.findall(".//variable")}
+        self.assertNotIn("password", params)
+        self.assertNotIn("super-secret-sip-password", lookup_xml)
+        self.assertEqual(variables["accountcode"], "acme")
+        self.assertEqual(variables["user_context"], "tenant_acme")
+
+        # Explicit sip_auth with stable extension user=1001 (not auth_username) MUST still return not found
+        bad_auth_xml = render_xml_curl(
+            {"section": "directory", "domain": "acme.example.test", "user": "1001", "action": "sip_auth"},
+            settings=self.settings,
+            store=self.store,
+            clock=lambda: self.now,
+        )
+        self.assertIn('status="not found"', bad_auth_xml)
+        self.assertNotIn("super-secret-sip-password", bad_auth_xml)
+
+        # Empty action WITH sip_auth_method still routes to strict sip_auth
+        auth_by_method_xml = render_xml_curl(
+            {
+                "section": "directory",
+                "domain": "acme.example.test",
+                "user": "1001-aaaa",
+                "sip_auth_method": "REGISTER",
+                "sip_to_user": "1001",
+            },
+            settings=self.settings,
+            store=self.store,
+            clock=lambda: self.now,
+        )
+        self.assertIn("super-secret-sip-password", auth_by_method_xml)
+
+        # Unknown action paired with sip_auth_username/sip_auth_method MUST fail closed (never leak password)
+        unknown_action_xml = render_xml_curl(
+            {
+                "section": "directory",
+                "domain": "acme.example.test",
+                "user": "1001-aaaa",
+                "action": "reverse-auth-lookup",
+                "sip_auth_username": "1001-aaaa",
+                "sip_auth_method": "REGISTER",
+            },
+            settings=self.settings,
+            store=self.store,
+            clock=lambda: self.now,
+        )
+        self.assertIn('status="not found"', unknown_action_xml)
+        self.assertNotIn("super-secret-sip-password", unknown_action_xml)
+
     def test_outbound_allowlist_and_premium_blocking(self) -> None:
         # Domestic Saudi + emergency allowed
         for num in ("911", "997", "999", "0501234567", "+966501234567", "0112345678", "920012345", "8001234567"):
@@ -546,9 +613,40 @@ class XmlCurlTest(unittest.TestCase):
         self.assertEqual(internal["ext-rtp-ip"], "192.0.2.10")
         self.assertEqual(internal["ext-sip-ip"], "192.0.2.10")
         self.assertEqual(external["sip-port"], "5070")
+        self.assertEqual(external["tls"], "false")
         self.assertEqual(external["tls-sip-port"], "5071")
+        self.assertNotIn("tls-only", external)
+        self.assertNotIn("tls-cert-dir", external)
+        self.assertNotIn("tls-version", external)
+        self.assertNotIn("tls-verify-policy", external)
         self.assertEqual(external["ext-sip-ip"], "192.0.2.10")
         self.assertEqual(external["ext-rtp-ip"], "192.0.2.10")
+
+    def test_sofia_conf_renders_sip_tls_params_when_enabled(self) -> None:
+        from dataclasses import replace
+
+        tls_settings = replace(
+            self.settings,
+            sip_tls=True,
+            tls_port=5061,
+            sip_tls_cert_dir="/etc/freeswitch/tls-certs",
+        )
+        xml_str = render_xml_curl(
+            {"section": "configuration", "key_value": "sofia.conf"},
+            settings=tls_settings,
+            store=self.store,
+            clock=lambda: self.now,
+        )
+        self.assertNotIn("$${", xml_str)
+        tree = ET.fromstring(xml_str)
+        profiles = {p.attrib["name"]: p for p in tree.findall(".//profile")}
+        external = {p.attrib["name"]: p.attrib["value"] for p in profiles["external"].findall("./settings/param")}
+        self.assertEqual(external["tls"], "true")
+        self.assertEqual(external["tls-only"], "false")
+        self.assertEqual(external["tls-sip-port"], "5061")
+        self.assertEqual(external["tls-cert-dir"], "/etc/freeswitch/tls-certs")
+        self.assertEqual(external["tls-version"], "tlsv1.2,tlsv1.3")
+        self.assertEqual(external["tls-verify-policy"], "none")
 
 
 if __name__ == "__main__":

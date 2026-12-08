@@ -18,6 +18,7 @@ FRESH_WORKERS = {
     "delivery": {"last_beat_seconds": 0.5, "stale": False},
     "reconcile": {"last_beat_seconds": 10.0, "stale": False},
     "sessions": {"last_beat_seconds": 1.0, "stale": False},
+    "uploads": {"last_beat_seconds": 1.0, "stale": False},
 }
 
 
@@ -46,6 +47,8 @@ class HealthTest(unittest.TestCase):
         self.assertEqual(report["esl"], {"reachable": True, "connected": True})
         self.assertEqual(report["cell_db"], {"reachable": True})
         self.assertEqual(report["tenants"], {"count": 2})
+        self.assertEqual(report["recordings"]["pending_uploads"], 0)
+        self.assertIn("uploads", report["workers"])
 
     def test_unreachable_esl_disconnected_stream_or_down_cell_db_degrades(self) -> None:
         self.assertEqual(self._report(esl_reachable=False)["status"], "degraded")
@@ -63,6 +66,12 @@ class HealthTest(unittest.TestCase):
             self._report(workers={**FRESH_WORKERS, "sessions": {"last_beat_seconds": 99.0, "stale": True}})["status"],
             "degraded",
         )
+        self.assertEqual(
+            self._report(workers={**FRESH_WORKERS, "uploads": {"last_beat_seconds": 150.0, "stale": True}})["status"],
+            "degraded",
+        )
+        self.assertEqual(self._report(pending_uploads=None)["status"], "degraded")
+        self.assertEqual(self._report(pending_uploads=3)["recordings"]["pending_uploads"], 3)
 
 
 class LivenessTest(unittest.TestCase):

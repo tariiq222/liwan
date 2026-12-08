@@ -21,7 +21,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Valida
 
 from pbx_agent.cell_db import CellStoreError
 from pbx_agent.esl import EslError
-from pbx_agent.recordings import delete_recording, recording_path, stop_recordings
+from pbx_agent.object_storage import ObjectStorageError, RecordingObjectStore, S3RecordingStore
+from pbx_agent.recordings import delete_tenant_recording, recording_available, stop_recordings
 from pbx_agent.signing import (
     CALL_ID,
     DATABASE_HEADER,
@@ -39,6 +40,7 @@ if TYPE_CHECKING:
 
     from pbx_agent.cell_db import CellStore
     from pbx_agent.esl import EslClient
+    from pbx_agent.queue import EventQueue
     from pbx_agent.sessions import SessionManager
     from pbx_agent.settings import Settings
     from pbx_agent.tenants import TenantConfig
@@ -221,8 +223,13 @@ def _require_call_ids(linkedids: list[str]) -> list[str]:
     return list(dict.fromkeys(linkedids))
 
 
-def _stop_recordings(esl: EslClient, root: Path, tenant: TenantConfig) -> list[str]:
-    stopped = stop_recordings(esl, root, tenant)
+def _stop_recordings(
+    esl: EslClient,
+    root: Path,
+    tenant: TenantConfig,
+    queue: EventQueue | None,
+) -> list[str]:
+    stopped = stop_recordings(esl, root, tenant, queue=queue)
     for call_id in stopped:
         log.info("recording stopped: tenant %s call %s", tenant.tenant_id, call_id)
     return stopped
@@ -230,17 +237,19 @@ def _stop_recordings(esl: EslClient, root: Path, tenant: TenantConfig) -> list[s
 
 def _delete_recordings(
     root: Path,
-    tenant_id: str,
+    tenant: TenantConfig,
     linkedids: Sequence[str],
     live_call: Callable[[str, str], bool],
+    object_store: RecordingObjectStore,
+    queue: EventQueue | None,
 ) -> tuple[list[str], list[str]]:
     deleted: list[str] = []
     missing: list[str] = []
     for linkedid in linkedids:
-        if live_call(tenant_id, linkedid):
-            log.info("recording kept: tenant %s call %s is live", tenant_id, linkedid)
-        elif delete_recording(root, tenant_id, linkedid):
-            log.info("recording deleted: tenant %s call %s", tenant_id, linkedid)
+        if live_call(tenant.tenant_id, linkedid):
+            log.info("recording kept: tenant %s call %s is live", tenant.tenant_id, linkedid)
+        elif delete_tenant_recording(root, tenant, linkedid, object_store=object_store, queue=queue):
+            log.info("recording deleted: tenant %s call %s", tenant.tenant_id, linkedid)
             deleted.append(linkedid)
         else:
             missing.append(linkedid)
@@ -255,9 +264,12 @@ def register_odoo_routes(
     *,
     live_call: Callable[[str, str], bool],
     esl: EslClient,
+    object_store: RecordingObjectStore | None = None,
+    queue: EventQueue | None = None,
     clock: Callable[[], float] = time.time,
 ) -> None:
     """Mount all 12 private Odoo -> pbx-agent routes on ``app``."""
+    rec_store = object_store if object_store is not None else S3RecordingStore(clock=clock)
 
     @app.post("/registration", response_model=RegistrationAnswer)
     async def registration(request: Request) -> RegistrationAnswer:
@@ -325,7 +337,17 @@ def register_odoo_routes(
             raise HTTPException(status_code=410)
         if body.expires_at > now_int + LINK_SECONDS + LINK_CLOCK_TOLERANCE_SECONDS:
             raise HTTPException(status_code=422)
-        if recording_path(settings.recordings_dir, tenant.tenant_id, body.linkedid) is None:
+        try:
+            available = await run_in_threadpool(
+                recording_available,
+                settings.recordings_dir,
+                tenant,
+                body.linkedid,
+                rec_store,
+            )
+        except ObjectStorageError as error:
+            raise HTTPException(status_code=502) from error
+        if not available:
             raise HTTPException(status_code=404)
         token_exp = min(body.expires_at, now_int + LINK_SECONDS)
         token = recording_token(
@@ -362,7 +384,7 @@ def register_odoo_routes(
         raw_body, tenant = await _verify_reverse(request, settings, now=now)
         _parse_body(raw_body, RecordingStopRequest, tenant)
         try:
-            stopped = await run_in_threadpool(_stop_recordings, esl, settings.recordings_dir, tenant)
+            stopped = await run_in_threadpool(_stop_recordings, esl, settings.recordings_dir, tenant, queue)
         except EslError as error:
             raise HTTPException(status_code=502) from error
         return {"stopped": stopped}
@@ -373,9 +395,18 @@ def register_odoo_routes(
         raw_body, tenant = await _verify_reverse(request, settings, now=now)
         body = _parse_body(raw_body, RecordingDeleteRequest, tenant)
         linkedids = _require_call_ids(body.linkedids)
-        deleted, missing = await run_in_threadpool(
-            _delete_recordings, settings.recordings_dir, tenant.tenant_id, linkedids, live_call
-        )
+        try:
+            deleted, missing = await run_in_threadpool(
+                _delete_recordings,
+                settings.recordings_dir,
+                tenant,
+                linkedids,
+                live_call,
+                rec_store,
+                queue,
+            )
+        except ObjectStorageError as error:
+            raise HTTPException(status_code=502) from error
         return {"deleted": deleted, "missing": missing}
 
     @app.get("/lines/info")

@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakes import FakeCellStore, FakeEsl, make_settings, make_tenant
+from fakes import FakeCellStore, FakeEsl, FakeObjectStore, make_bucket, make_settings, make_tenant
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -289,6 +289,9 @@ class OdooRoutesTest(unittest.TestCase):
         self.assertTrue(body["esl"]["reachable"])
         self.assertTrue(body["cell_db"]["reachable"])
         self.assertEqual(body["tenants"]["count"], 1)
+        self.assertEqual(body["recordings"]["pending_uploads"], 0)
+        self.assertIn("uploads", body["workers"])
+        self.assertFalse(body["workers"]["uploads"]["stale"])
 
         unauth = self.client.post("/fs/xml-curl", content=b"section=directory&domain=acme.example.test&user=x")
         self.assertEqual(unauth.status_code, 401)
@@ -299,6 +302,93 @@ class OdooRoutesTest(unittest.TestCase):
         )
         self.assertEqual(authed.status_code, 200)
         self.assertIn('status="not found"', authed.text)
+
+    def test_oci_recording_routes_link_stream_fallback_and_502_fail_closed(self) -> None:
+        oci_root = self.root / "oci"
+        oci_root.mkdir()
+        bucket = make_bucket("acme")
+        tenant = make_tenant("acme", reverse_key=KEY, recording_storage=bucket)
+        oci_settings = make_settings(oci_root, tenants=[tenant])
+        (oci_settings.recordings_dir / "acme").mkdir(parents=True, exist_ok=True)
+        fake_oci = FakeObjectStore()
+        fake_oci.objects[(bucket.endpoint.lower(), bucket.bucket.lower(), "call-oci")] = b"RIFF-REMOTE-WAV"
+        (oci_settings.recordings_dir / "acme" / "call-local-buf.wav").write_bytes(b"RIFF-LOCAL-BUF")
+
+        with (
+            mock.patch("pbx_agent.app._upload_loop", side_effect=lambda _u, stop, _l: stop.wait()),
+            contextlib.ExitStack() as stack,
+        ):
+            app = create_app(
+                oci_settings,
+                EslClient(FakeEsl()),
+                cell_store=FakeCellStore(clock=lambda: self.now),
+                object_store=fake_oci,
+                clock=lambda: self.now,
+            )
+            client = stack.enter_context(TestClient(app))
+
+            # Link + stream remote OCI object
+            link_remote = signed_request(
+                client,
+                "POST",
+                "/recordings/link",
+                payload={"database": "liwan_acme", "linkedid": "call-oci", "expires_at": NOW + 60},
+            )
+            self.assertEqual(link_remote.status_code, 200)
+            tok_remote = link_remote.json()["url"].rsplit("/", 1)[1]
+            res_remote = client.get(f"/pbx/recordings/{tok_remote}", headers={"Host": "acme.example.test"})
+            self.assertEqual(res_remote.status_code, 200)
+            self.assertEqual(res_remote.content, b"RIFF-REMOTE-WAV")
+            self.assertEqual(res_remote.headers.get("cache-control"), "no-store")
+            self.assertEqual(res_remote.headers.get("content-length"), str(len(b"RIFF-REMOTE-WAV")))
+
+            # Link + stream falls back to local file when not yet uploaded to OCI
+            link_buf = signed_request(
+                client,
+                "POST",
+                "/recordings/link",
+                payload={"database": "liwan_acme", "linkedid": "call-local-buf", "expires_at": NOW + 60},
+            )
+            self.assertEqual(link_buf.status_code, 200)
+            tok_buf = link_buf.json()["url"].rsplit("/", 1)[1]
+            res_buf = client.get(f"/pbx/recordings/{tok_buf}", headers={"Host": "acme.example.test"})
+            self.assertEqual(res_buf.status_code, 200)
+            self.assertEqual(res_buf.content, b"RIFF-LOCAL-BUF")
+            self.assertEqual(res_buf.headers.get("cache-control"), "no-store")
+
+            # Missing in both returns 404
+            link_missing = signed_request(
+                client,
+                "POST",
+                "/recordings/link",
+                payload={"database": "liwan_acme", "linkedid": "call-none", "expires_at": NOW + 60},
+            )
+            self.assertEqual(link_missing.status_code, 404)
+
+            # OCI errors on exists / open_stream / delete answer 502
+            fake_oci.fail_on.update({"exists", "open_stream", "delete"})
+            self.assertEqual(
+                signed_request(
+                    client,
+                    "POST",
+                    "/recordings/link",
+                    payload={"database": "liwan_acme", "linkedid": "call-oci", "expires_at": NOW + 60},
+                ).status_code,
+                502,
+            )
+            self.assertEqual(
+                client.get(f"/pbx/recordings/{tok_remote}", headers={"Host": "acme.example.test"}).status_code,
+                502,
+            )
+            self.assertEqual(
+                signed_request(
+                    client,
+                    "POST",
+                    "/recordings/delete",
+                    payload={"database": "liwan_acme", "linkedids": ["call-oci"]},
+                ).status_code,
+                502,
+            )
 
 
 if __name__ == "__main__":
