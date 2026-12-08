@@ -1,11 +1,11 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The nine owner alerts: which events exist, who receives them, and what a failure must show.
+"""The fifteen owner alerts: which events exist, who receives them, and what a failure must show.
 
 Every assertion here fails when the rule it defends is removed from
 ``deploy/alerts.py``: dropping an event from the enum, letting an unknown name
 through, skipping the second channel after the first one failed, hiding a disabled
-channel, or flipping the RPO comparison. The transports are always injected, so no
-test opens a socket and no test needs a credential.
+channel, or flipping the RPO comparison. The transports and probes are always injected,
+so no test opens a socket, reaches a database or needs a credential.
 """
 from __future__ import annotations
 
@@ -13,11 +13,13 @@ import contextlib
 import io
 import json
 import ssl
+import subprocess
 import unittest
 import urllib.error
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
+from unittest import mock
 
 from deploy import alerts
 from deploy.alerts import (
@@ -25,6 +27,7 @@ from deploy.alerts import (
     AlertEvent,
     AlertMessage,
     EmailSender,
+    Probes,
     TelegramSender,
     Transports,
 )
@@ -90,6 +93,33 @@ def without_channel(env: dict[str, str], names: tuple[str, ...]) -> dict[str, st
     return {name: value for name, value in env.items() if name not in names}
 
 
+def fake_probes(*, days_left: float = 90, inodes: tuple[int, int] = (1000, 900),
+                answers: dict[str, str] | None = None, error: str | None = None) -> Probes:
+    """Healthy by default; ``answers`` maps a fragment of the SQL to what psql prints."""
+    replies = {'pg_stat_activity': '10|100', 'to_regclass': '1', 'ai_knowledge_queue WHERE': '0',
+               'liwan_tenant_export': '0', 'ir_cron': '0', **(answers or {})}
+
+    def probe(value):
+        if error is not None:
+            raise alerts.CheckError(error)
+        return value
+
+    return Probes(
+        tls_expiry=lambda *args: probe(NOW + timedelta(days=days_left)),
+        inodes=lambda path: probe(inodes),
+        query=lambda psql, database, sql: probe(next(reply for key, reply in replies.items() if key in sql)),
+    )
+
+
+CHECK_COMMANDS = (
+    ['tls_expiring', '--host', 'app.example.test'],
+    ['inodes_high', '--host', 'app-1', '--path', '/'],
+    ['db_connections_high', '--host', 'db-1'],
+    ['queue_stuck', '--database', TENANT_DATABASE],
+    ['cron_stuck', '--database', TENANT_DATABASE],
+)
+
+
 def one_message(event: AlertEvent) -> AlertMessage:
     """A message of the named event, built the way the module builds it for real."""
     if event is AlertEvent.BACKUP_FAILED:
@@ -113,6 +143,23 @@ def one_message(event: AlertEvent) -> AlertMessage:
         return alerts.service_message(event, component='shared_worker', state='stale', timestamp=NOW)
     if event is AlertEvent.SERVICE_RECOVERED:
         return alerts.service_message(event, component='shared_worker', timestamp=NOW)
+    if event is AlertEvent.TLS_EXPIRING:
+        return alerts.evaluate_tls_expiry(endpoint='app.example.test:443',
+                                          not_after=NOW + timedelta(days=3), timestamp=NOW)
+    if event is AlertEvent.INODES_HIGH:
+        return alerts.check_inodes(fake_probes(inodes=(100, 5)), host='app-1', path='/', timestamp=NOW)
+    if event is AlertEvent.DB_CONNECTIONS_HIGH:
+        return alerts.check_db_connections(fake_probes(answers={'pg_stat_activity': '95|100'}),
+                                           host='db-1', psql='psql', database='postgres', timestamp=NOW)
+    if event is AlertEvent.QUEUE_STUCK:
+        return alerts.check_queues(fake_probes(answers={'liwan_tenant_export': '1'}), psql='psql',
+                                   database=TENANT_DATABASE, timestamp=NOW)
+    if event is AlertEvent.CRON_STUCK:
+        return alerts.check_crons(fake_probes(answers={'ir_cron': '2'}), psql='psql',
+                                  database=TENANT_DATABASE, timestamp=NOW)
+    if event is AlertEvent.CHECK_FAILED:
+        return alerts.check_failed_message(check='cron_stuck', target=TENANT_DATABASE,
+                                           reason='psql exited 2', timestamp=NOW)
     return alerts.restore_drill_failed_message(database=TENANT_DATABASE, reason='verify exited 1',
                                                timestamp=NOW)
 
@@ -121,13 +168,14 @@ def has_arabic(text: str) -> bool:
     return any(letter in text for letter in ARABIC_LETTERS)
 
 
-class TestTheNineEvents(unittest.TestCase):
-    def test_exactly_the_nine_decided_events_exist_and_no_other(self):
+class TestTheFifteenEvents(unittest.TestCase):
+    def test_exactly_the_fifteen_decided_events_exist_and_no_other(self):
         self.assertEqual(
             sorted(event.value.name for event in AlertEvent),
-            ['backup_failed', 'backup_stale', 'container_unhealthy', 'deploy_failed',
-             'deploy_rollback_failed', 'disk_high', 'restore_drill_failed', 'service_down',
-             'service_recovered'],
+            ['backup_failed', 'backup_stale', 'check_failed', 'container_unhealthy', 'cron_stuck',
+             'db_connections_high', 'deploy_failed', 'deploy_rollback_failed', 'disk_high',
+             'inodes_high', 'queue_stuck', 'restore_drill_failed', 'service_down',
+             'service_recovered', 'tls_expiring'],
         )
 
     def test_each_event_has_a_stable_name_an_arabic_title_and_a_severity(self):
@@ -166,7 +214,9 @@ class TestTheNineEvents(unittest.TestCase):
             with self.subTest(event=event.value.name):
                 self.assertIn(message.observed, message.body)
                 if event in (AlertEvent.BACKUP_STALE, AlertEvent.DISK_HIGH,
-                             AlertEvent.CONTAINER_UNHEALTHY):
+                             AlertEvent.CONTAINER_UNHEALTHY, AlertEvent.TLS_EXPIRING,
+                             AlertEvent.INODES_HIGH, AlertEvent.DB_CONNECTIONS_HIGH,
+                             AlertEvent.QUEUE_STUCK, AlertEvent.CRON_STUCK):
                     self.assertIsNotNone(message.threshold)
                     self.assertIn(message.threshold, message.body)
                 else:
@@ -518,6 +568,110 @@ class TestContainerEvaluator(unittest.TestCase):
                                                    timestamp=NOW)
         self.assertIn('liwan-odoo', message.subject)
         self.assertIn('liwan-odoo', message.body)
+
+
+class TestSelfMeasuringChecks(unittest.TestCase):
+    def run_check(self, argv, probes, telegram_error=None):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        telegram = FakeTransport(telegram_error)
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = alerts.main(argv, env=without_channel(full_environment(), alerts.EMAIL_VARIABLES),
+                               transports=Transports(telegram=telegram), now=NOW, probes=probes)
+        return code, stdout.getvalue(), stderr.getvalue(), telegram.calls
+
+    def assert_alerts(self, argv, probes, expected):
+        code, stdout, _, calls = self.run_check(argv, probes)
+        payload = json.loads(stdout)
+        self.assertEqual((code, payload['alerted'], len(calls)), (alerts.EXIT_OK, expected, int(expected)))
+        if expected:
+            self.assertEqual(payload['event'], argv[0])
+
+    def test_a_healthy_target_sends_nothing(self):
+        for argv in CHECK_COMMANDS:
+            with self.subTest(command=argv[0]):
+                self.assert_alerts(argv, fake_probes(), False)
+
+    def test_a_certificate_alerts_only_under_fourteen_days(self):
+        for days, expected in ((15, False), (14, False), (13.9, True), (0, True), (-1, True)):
+            with self.subTest(days=days):
+                self.assert_alerts(CHECK_COMMANDS[0], fake_probes(days_left=days), expected)
+
+    def test_inodes_alert_at_eighty_percent(self):
+        for free, expected in ((21, False), (20, True), (0, True)):
+            with self.subTest(free=free):
+                self.assert_alerts(CHECK_COMMANDS[1], fake_probes(inodes=(100, free)), expected)
+
+    def test_connections_alert_at_eighty_percent_of_the_available_ones(self):
+        for used, expected in (('79', False), ('80', True), ('100', True)):
+            with self.subTest(used=used):
+                probes = fake_probes(answers={'pg_stat_activity': f'{used}|100'})
+                self.assert_alerts(CHECK_COMMANDS[2], probes, expected)
+
+    def test_either_stuck_queue_alerts_and_is_named(self):
+        for key, name in (('ai_knowledge_queue WHERE', 'ai_knowledge_queue'),
+                          ('liwan_tenant_export', 'tenant_export')):
+            with self.subTest(queue=name):
+                _, stdout, _, _ = self.run_check(CHECK_COMMANDS[3], fake_probes(answers={key: '4'}))
+                self.assertIn(f'{name}: 4', json.loads(stdout)['body'])
+
+    def test_a_database_without_the_ai_schema_still_checks_its_exports(self):
+        probes = fake_probes(answers={'to_regclass': '0', 'ai_knowledge_queue WHERE': 'not queried'})
+        self.assert_alerts(CHECK_COMMANDS[3], probes, False)
+
+    def test_a_stuck_cron_alerts(self):
+        self.assert_alerts(CHECK_COMMANDS[4], fake_probes(answers={'ir_cron': '1'}), True)
+
+    def test_a_check_that_cannot_run_alerts_and_does_not_exit_zero(self):
+        for argv in CHECK_COMMANDS:
+            with self.subTest(command=argv[0]):
+                code, stdout, stderr, calls = self.run_check(argv, fake_probes(error='probe broke'))
+                payload = json.loads(stdout)
+                self.assertEqual((code, payload['event'], len(calls)),
+                                 (alerts.EXIT_CHECK_FAILED, 'check_failed', 1))
+                self.assertIn(f'{argv[0]}: probe broke', payload['body'])
+                self.assertIn('could not run', stderr)
+
+    def test_an_unusable_measurement_is_a_failed_check_not_a_pass(self):
+        for argv, probes in (
+                (CHECK_COMMANDS[1], fake_probes(inodes=(0, 0))),
+                (CHECK_COMMANDS[2], fake_probes(answers={'pg_stat_activity': '5|0'})),
+                (CHECK_COMMANDS[3], fake_probes(answers={'to_regclass': ''})),
+                (CHECK_COMMANDS[4], fake_probes(answers={'ir_cron': 'ERROR'}))):
+            with self.subTest(command=argv[0]):
+                code, stdout, _, _ = self.run_check(argv, probes)
+                self.assertEqual((code, json.loads(stdout)['event']), (alerts.EXIT_CHECK_FAILED, 'check_failed'))
+
+    def test_an_undelivered_check_failure_reports_the_delivery(self):
+        code, _, _, _ = self.run_check(CHECK_COMMANDS[4], fake_probes(error='probe broke'), OSError('down'))
+        self.assertEqual(code, alerts.EXIT_DELIVERY_FAILED)
+
+    def test_a_connection_string_is_refused_as_a_database_name(self):
+        code, _, _, calls = self.run_check(['cron_stuck', '--database', 'host=other dbname=x'], fake_probes())
+        self.assertEqual((code, calls), (alerts.EXIT_REFUSED, []))
+
+
+class TestRealProbesFailLoudly(unittest.TestCase):
+    def test_psql_failures_raise_without_repeating_its_output(self):
+        failed = subprocess.CompletedProcess([], 2, '', 'password=hunter2')
+        for effect in ({'return_value': failed}, {'side_effect': FileNotFoundError('psql')},
+                       {'side_effect': subprocess.TimeoutExpired('psql', 30)}):
+            with self.subTest(effect=effect), mock.patch.object(alerts.subprocess, 'run', **effect), \
+                    self.assertRaises(alerts.CheckError) as raised:
+                Probes().query('psql', TENANT_DATABASE, 'SELECT 1')
+            self.assertNotIn('hunter2', str(raised.exception))
+
+    def test_an_unreachable_or_unverified_certificate_raises(self):
+        unverified = ssl.SSLCertVerificationError()
+        unverified.verify_message = 'certificate has expired'
+        for error, words in ((ConnectionRefusedError(), 'no TLS handshake'), (unverified, 'has expired')):
+            with self.subTest(words=words), \
+                    mock.patch.object(alerts.socket, 'create_connection', side_effect=error), \
+                    self.assertRaisesRegex(alerts.CheckError, words):
+                Probes().tls_expiry('app.example.test', 443, 'app.example.test', None)
+
+    def test_a_missing_path_raises(self):
+        with self.assertRaises(alerts.CheckError):
+            Probes().inodes('/no/such/liwan/path')
 
 
 class TestNoSecretIsEverRendered(unittest.TestCase):
