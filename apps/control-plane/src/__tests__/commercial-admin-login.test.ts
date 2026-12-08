@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { url } from './commercial-helpers.js'
+import { removeAuditEvents } from './helpers/audit-events.js'
 import { migrate } from '../db.js'
 import { routesB } from '../commercial/routes-b.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
@@ -182,13 +183,13 @@ suite('the vendor changes the address on record of a workspace', () => {
     expect(mails.filter(m => m.text.includes(code))).toHaveLength(0)
     expect((await pool.query("SELECT payload FROM commercial_outbox WHERE kind='tenant_deletion.notice'")).rows.every(r => r.payload.code === undefined)).toBe(true)
     // Asking again reaches the new address; a request with no live code changes nothing the second time.
-    await pool.query("DELETE FROM audit_events WHERE action='tenant_deletion.code_sent'")
+    await removeAuditEvents(pool, "action='tenant_deletion.code_sent'")
     await requestDeletion(pool, { ...who, customer_id: f.customer, secret })
     await sendTenantDeletionNotices(pool, { mail, returnOrigin: origin })
     const fresh = mailsTo('new@example.test').find(m => /\b\d{6}\b/.test(m.text))!
     expect(fresh.text).toContain('https://liwan.test/')
     expect(mailsTo(f.old).filter(m => /\b\d{6}\b/.test(m.text))).toHaveLength(0)
-    await pool.query("DELETE FROM audit_events WHERE action='tenant_deletion.code_sent'")
+    await removeAuditEvents(pool, "action='tenant_deletion.code_sent'")
     const again = await change(f.customer, 'third@example.test')
     expect(again.body.change.deletion_code_invalidated).toBe(true)
   })

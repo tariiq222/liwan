@@ -3,6 +3,7 @@ import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { auditListQuerySchema, auditListSchema } from '@liwan/commercial-contracts'
 import { vendorSession } from './helpers/vendor-session.js'
+import { removeAuditEvents } from './helpers/audit-events.js'
 import { createApp } from '../http.js'
 import { listAudit } from '../audit-feed.js'
 import { migrate } from '../db.js'
@@ -81,7 +82,7 @@ describe.skipIf(!url)('audit filters on PostgreSQL', () => {
       expect((await ids({ customer_id: customer, from: '2026-10-11', to: '2026-10-11' })).sort()).toEqual(Object.keys(subjects).map(action => `customer ${action}`).sort())
       expect(await ids({ customer_id: otherCustomer, from: '2026-10-11', to: '2026-10-11' })).toEqual([])
     } finally {
-      await pool.query("DELETE FROM audit_events WHERE created_at='2026-10-11T08:00:00Z'")
+      await removeAuditEvents(pool, "created_at='2026-10-11T08:00:00Z'")
       await pool.query('TRUNCATE shared_jobs, shared_restore_approvals, shared_backups, invoice_adjustments, invoices, orders, shared_registry_bindings CASCADE')
     }
   })
@@ -103,7 +104,7 @@ describe.skipIf(!url)('audit filters on PostgreSQL', () => {
       expect(auditListSchema.parse(await listAudit(pool, { from: '2026-10-12', to: '2026-10-12' })).items).toHaveLength(3)
       expect((await ids({ customer_id: customer, from: '2026-10-12', to: '2026-10-12' })).sort()).toEqual(['named invoice.credit_refunded', 'named invoice.voided', 'named shared_job.abandoned'])
     } finally {
-      await pool.query("DELETE FROM audit_events WHERE created_at='2026-10-12T08:00:00Z'")
+      await removeAuditEvents(pool, "created_at='2026-10-12T08:00:00Z'")
       await pool.query('TRUNCATE shared_jobs, invoice_adjustments, invoices, orders, shared_registry_bindings CASCADE')
     }
   })

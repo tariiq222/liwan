@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { Pool, type PoolClient } from 'pg'
 import type { VendorCapability } from '@liwan/commercial-contracts'
 import { migrate } from '../db.js'
+import { removeAuditEvents } from './helpers/audit-events.js'
 import type { Config } from '../config.js'
 import { aiProviderHttp } from '../ai-provider/http.js'
 import { AI_PROVIDER_SAVE_LOCK } from '../ai-provider/store.js'
@@ -369,7 +370,7 @@ suite('live PostgreSQL platform provider routes', () => {
     dir = await mkdtemp(join(tmpdir(), 'ai-provider-'))
     config = { admin: { keyring: SECRET, rpId: 'localhost', origin: 'http://localhost', rpName: 'LiwanOS' }, aiPlatformProviderPath: providerFile() } as unknown as Config
     await pool.query('TRUNCATE ai_route, ai_model, ai_provider, ai_provider_config')
-    await pool.query("DELETE FROM audit_events WHERE action LIKE 'ai.platform_provider.%'")
+    await removeAuditEvents(pool, "action LIKE 'ai.platform_provider.%'")
   })
 
   it('answers nothing outside its resource, needs the operations capability for every route and refuses unknown methods', async () => {
