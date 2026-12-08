@@ -237,7 +237,38 @@ note is `odoo-addons/liwan_hr_finance/migrations/19.0.1.1.0/README.md`.
    `ok shared-required-values`. Compose's quiet preflight refuses missing inputs; bring-up also validates the ring.
    Never print key values. Keep `LIWAN_INBOX_SECRET_KEY` unchanged until commit and verification. Rollback uses the
    same shared env file, and only the old image needs that assignment to open its restored database.
-3. **Before starting the release driver**, hold automatic release triggers, drain writes, and stop shared Odoo and
+3. Before downtime, verify the SQL logging prerequisite for the candidate's re-seal and upgrade smoke. Fresh
+   PostgreSQL 16 volumes grant it at bootstrap. On an existing volume, follow the [rotation prerequisite](../OPERATIONS.md#rotate-odoo-stored-secret-keys)
+   if the privilege is missing. Run the following over the same connection path as Odoo for each target database, as
+   the real login role `odoo` (not a superuser using `SET ROLE`). Use the normal protected password source, not a
+   password on the command line. Replace `tenant_pg_host`, `tenant_pg_port`, and `db` with the target connection values:
+
+   ```sh
+   psql -X -w -v ON_ERROR_STOP=1 -h "$tenant_pg_host" -p "$tenant_pg_port" -U odoo -d "$db" <<'SQL'
+   SET log_transaction_sample_rate = 0;
+   BEGIN;
+   SET LOCAL log_min_error_statement = 'panic';
+   SET LOCAL log_min_duration_statement = -1;
+   SET LOCAL log_statement_sample_rate = 0;
+   SELECT session_user = 'odoo' AND current_user = 'odoo'
+      AND current_setting('log_statement') NOT IN ('mod', 'all')
+      AND current_setting('log_min_error_statement') = 'panic'
+      AND current_setting('log_min_duration_statement') = '-1'
+      AND current_setting('log_statement_sample_rate')::numeric = 0
+      AND current_setting('log_transaction_sample_rate')::numeric = 0 AS logging_protected \gset
+   \if :logging_protected
+   \echo Odoo statement logging preflight OK
+   \else
+   DO $$ BEGIN RAISE EXCEPTION 'Odoo statement logging preflight failed'; END; $$;
+   \endif
+   ROLLBACK;
+   SQL
+   ```
+
+   Require `Odoo statement logging preflight OK` and a zero exit before downtime. The preflight disables transaction
+   sampling before `BEGIN`, verifies that it stayed at zero and checks the three transaction-local settings. It refuses
+   an effective `log_statement` of `mod` or `all` and does not change ordinary Odoo logging.
+4. **Before starting the release driver**, hold automatic release triggers, drain writes, and stop shared Odoo and
    all old writers, including cron, OAuth refresh, one-off Odoo jobs, and external workers. Prevent them from
    restarting or reconnecting independently. Drain any pooler sessions. From the `postgres` maintenance database,
    run this as the cluster administrator for every target tenant database and record **zero rows**:
@@ -248,7 +279,7 @@ note is `odoo-addons/liwan_hr_finance/migrations/19.0.1.1.0/README.md`.
    WHERE datname = '<target tenant database>' AND pid <> pg_backend_pid();
    ```
 
-4. Start `release.py run --environment <env>` only after that proof. Keep the old writers fenced for the whole run.
+5. Start `release.py run --environment <env>` only after that proof. Keep the old writers fenced for the whole run.
    Before service startup, allow only release-owned connections: backup readers, snapshot administration from
    `postgres`, and the candidate upgrade and smoke sessions. Leave service start to the driver, including a restored
    old image on rollback.

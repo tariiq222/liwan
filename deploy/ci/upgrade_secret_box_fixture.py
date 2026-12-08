@@ -41,6 +41,10 @@ def paymob(env):
     ]).ensure_one()
 
 
+def connection_secret(connection):
+    return connection.secret_ids.filtered(lambda row: row.name == 'access_token').ensure_one()
+
+
 def stored_values(env):
     """Read the stored ciphertext fields, not the computed key views."""
     env.invalidate_all()
@@ -49,7 +53,7 @@ def stored_values(env):
     values = {}
     for connection, (external_id, state, expected) in zip(rows, CONNECTIONS, strict=True):
         assert connection.state == state, 'connection state changed'
-        secret = connection.secret_ids.filtered(lambda row: row.name == 'access_token').ensure_one()
+        secret = connection_secret(connection)
         values[external_id] = (INTEGRATION_PURPOSE, secret.value_enc, expected)
     provider = paymob(env)
     assert provider.state == 'enabled', 'Paymob provider must stay enabled'
@@ -109,7 +113,23 @@ def refuse(env, purpose, token):
     raise AssertionError(message)
 
 
+def check_sealed_declarations(env):
+    expected = {
+        ('liwan.integration.secret', 'value_enc'),
+        ('payment.provider', 'liwan_paymob_secret_key_enc'),
+        ('payment.provider', 'liwan_paymob_hmac_key_enc'),
+        ('payment.provider', 'liwan_paymob_api_key_enc'),
+    }
+    declared = {
+        (name, field)
+        for name in env
+        for field in getattr(env[name], '_liwan_sealed_fields', ())
+    }
+    assert declared == expected, f'sealed registry mismatch: missing={sorted(expected - declared)} extra={sorted(declared - expected)}'
+
+
 def check(env, fixture):
+    check_sealed_declarations(env)
     digests = json.loads(fixture.read_text(encoding='utf-8'))
     values = stored_values(env)
     assert values.keys() == digests.keys(), 'stored fixture inventory changed'
@@ -121,10 +141,7 @@ def check(env, fixture):
         assert secret_box.decrypt(env, purpose, token) == expected, 'k1 failed to open with k2 current'
         refuse(env, purpose, f'unknown.{body}')
 
-    for connection, (_, _, expected) in zip(connections(env), CONNECTIONS, strict=True):
-        assert connection._liwan_secret('access_token') == expected, 'connection reader did not open the migrated secret'
-    provider = paymob(env)
-    assert {field: provider[field] for field in PAYMOB_VALUES} == PAYMOB_VALUES, 'Paymob reader did not open all keys'
+    check_application_reads(env)
 
     current_only, = [entry for entry in os.environ[secret_box.KEYS_ENV].split(',') if entry.startswith('k2:')]
     with patch.dict(os.environ, {secret_box.KEYS_ENV: current_only}):
@@ -134,9 +151,78 @@ def check(env, fixture):
     sys.stdout.write('SECRET_UPGRADE_FIXTURE_OK\n')
 
 
+def check_application_reads(env):
+    for connection, (_, _, expected) in zip(connections(env), CONNECTIONS, strict=True):
+        assert connection._liwan_secret('access_token') == expected, 'connection reader did not open the stored secret'
+    provider = paymob(env)
+    assert {field: provider[field] for field in PAYMOB_VALUES} == PAYMOB_VALUES, 'Paymob reader did not open all keys'
+
+
+def token_digests(values):
+    return {name: digest(value) for name, (_, value, _) in values.items()}
+
+
+def check_resealed(env):
+    values = stored_values(env)
+    assert all(token.startswith('k2.') for _, token, _ in values.values()), 'a stored value did not move to k2'
+    for purpose, token, expected in values.values():
+        assert secret_box.decrypt(env, purpose, token) == expected, 're-sealed value did not open to the original value'
+    check_application_reads(env)
+    return token_digests(values)
+
+
+def record_reseal(env, fixture):
+    fixture.write_text(json.dumps(check_resealed(env)), encoding='utf-8')
+    sys.stdout.write('SECRET_RESEAL_OK\n')
+
+
+def verify_rerun(env, fixture):
+    assert check_resealed(env) == json.loads(fixture.read_text(encoding='utf-8')), 're-seal rerun changed stored values'
+    sys.stdout.write('SECRET_RESEAL_RERUN_OK\n')
+
+
+def seed_rollback(env, fixture):
+    first, last = [connection_secret(row) for row in connections(env)]
+    assert first.id < last.id, 'the readable row must be scanned before the unreadable row'
+    # The command flushes the k1 row first. The next row names an absent key and prevents the commit.
+    with patch.dict(os.environ, {secret_box.KEY_ID_ENV: 'k1'}):
+        first.write({'value_enc': secret_box.encrypt(env, INTEGRATION_PURPOSE, CONNECTIONS[0][2])})
+    last.write({'value_enc': 'absent.' + last.value_enc.partition('.')[2]})
+    fixture.write_text(json.dumps(token_digests(stored_values(env))), encoding='utf-8')
+    env.cr.commit()
+    sys.stdout.write('SECRET_RESEAL_ROLLBACK_SEED_OK\n')
+
+
+def verify_rollback(env, fixture):
+    values = stored_values(env)
+    assert token_digests(values) == json.loads(fixture.read_text(encoding='utf-8')), 'failed re-seal persisted a write'
+    first, last = [connection_secret(row) for row in connections(env)]
+    assert first.value_enc.startswith('k1.') and last.value_enc.startswith('absent.'), 'rollback fixture labels changed'
+    # Restore the disposable fixture without writing ciphertext into an evidence file.
+    first.write({'value_enc': secret_box.encrypt(env, INTEGRATION_PURPOSE, CONNECTIONS[0][2])})
+    last.write({'value_enc': 'k2.' + last.value_enc.partition('.')[2]})
+    env.cr.commit()
+    sys.stdout.write('SECRET_RESEAL_ROLLBACK_OK\n')
+
+
+def verify_retired(env, _fixture):
+    current, masters = secret_box._keyring(env)
+    assert current == 'k2' and set(masters) == {'k2'}, 'retirement proof requires k2 alone'
+    check_resealed(env)
+    sys.stdout.write('SECRET_RESEAL_RETIRED_OK\n')
+
+
 env = globals()['env']  # Odoo shell injects the operator environment.
 if not env.su or env.cr.dbname != 'liwan_ci_upgrade_scratch':
     message = 'Secret upgrade fixtures require the isolated CI upgrade database'
     raise RuntimeError(message)
 fixture = Path(os.environ['LIWAN_UPGRADE_BOX_FIXTURE'])
-{'seed': seed, 'check': check}[os.environ['LIWAN_UPGRADE_BOX_STAGE']](env, fixture)
+{
+    'seed': seed,
+    'check': check,
+    'record-reseal': record_reseal,
+    'verify-rerun': verify_rerun,
+    'seed-rollback': seed_rollback,
+    'verify-rollback': verify_rollback,
+    'verify-retired': verify_retired,
+}[os.environ['LIWAN_UPGRADE_BOX_STAGE']](env, fixture)

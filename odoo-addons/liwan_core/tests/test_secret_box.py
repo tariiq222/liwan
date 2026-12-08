@@ -62,6 +62,17 @@ class SecretBoxCase(TransactionCase):
         self.assertIn('missing', logs.output[0])
         self.assertNotIn(fernet, logs.output[0])
 
+    def test_stored_key_id_requires_a_fernet_envelope_before_reporting_a_label(self):
+        token = secret_box.encrypt(self.env, PURPOSE, 'fixture value')
+        _, _, body = token.partition('.')
+        raw = base64.urlsafe_b64decode(body)
+        wrong_version = base64.urlsafe_b64encode(b'\x81' + raw[1:]).decode()
+        short_block = base64.urlsafe_b64encode(raw[:-1]).decode()
+        self.assertEqual(secret_box.stored_key_id(token), 'k1')
+        self.assertEqual(secret_box.stored_key_id(f'absent.{body}'), 'absent')
+        for invalid in ('fixture-prefix.plaintext', f'k1.{wrong_version}', f'k1.{short_block}', body):
+            self.assertIsNone(secret_box.stored_key_id(invalid))
+
     def test_unlabelled_token_is_not_read(self):
         fernet = derived_fernet(PURPOSE, self.uuid).encrypt(b'secret-value').decode()
         with self.assertRaises(UserError):

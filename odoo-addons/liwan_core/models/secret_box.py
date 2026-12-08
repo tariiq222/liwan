@@ -25,6 +25,9 @@ FERNET_KEY_BYTES = 32
 DATABASE_UUID_PARAM = 'database.uuid'
 KEY_ID = re.compile(r'[a-z0-9_-]{1,32}')
 FERNET_TOKEN = re.compile(r'[A-Za-z0-9_-]+={0,2}')
+FERNET_VERSION = 0x80
+FERNET_OVERHEAD = 1 + 8 + 16 + 32  # Version, timestamp, IV, and HMAC.
+FERNET_BLOCK_BYTES = 16
 
 
 def _keyring(env):
@@ -64,14 +67,30 @@ def encrypt(env, purpose, plain):
     return f'{current}.{token}'
 
 
-def _opening_key(masters, token):
-    key_id, _, body = token.partition('.')
+def stored_key_id(value):
+    """Return a label only from a structurally valid envelope; this does not authenticate it."""
+    key_id, _, body = value.partition('.')
     if not KEY_ID.fullmatch(key_id) or not FERNET_TOKEN.fullmatch(body):
+        return None
+    try:
+        raw = base64.b64decode(body, altchars=b'-_', validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    payload_size = len(raw) - FERNET_OVERHEAD
+    if (payload_size <= 0 or payload_size % FERNET_BLOCK_BYTES or raw[0] != FERNET_VERSION
+            or base64.urlsafe_b64encode(raw).decode() != body):
+        return None
+    return key_id
+
+
+def _opening_key(masters, token):
+    key_id = stored_key_id(token)
+    if key_id is None:
         raise InvalidToken
     if key_id not in masters:
         _logger.warning('Stored secret names key id %s, which is not in the ring.', key_id)
         raise InvalidToken
-    return masters[key_id], body
+    return masters[key_id], token.partition('.')[2]
 
 
 def decrypt(env, purpose, token):
