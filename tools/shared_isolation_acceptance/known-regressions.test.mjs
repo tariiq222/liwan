@@ -22,7 +22,7 @@ test('T6-F02 repaired: actual serializer output including missing date reaches t
   assert.equal(logos[1], null, 'a company without its own logo exposes no logo URL')
   for (const logo of logos.filter(item => item !== null)) {
     assert.match(logo, /^\/web\/binary\/company_logo\?company=1&v=[a-f0-9]{12}$/)
-    for (const method of ['GET', 'HEAD']) for (const cookie of ['', `session_id=${codec.seal('synthetic_sid', tenant)}`]) {
+    for (const method of ['GET', 'HEAD']) for (const cookie of ['', `__Host-session_id=${codec.seal('synthetic_sid', tenant)}`]) {
       const result = plan(logo, method, cookie); assert.equal(result.odoo, true); assert.equal(result.headers.host, tenant.database)
     }
     assert.throws(() => plan(logo, 'POST'))
@@ -41,5 +41,5 @@ test('T13-F01: legacy employee avatar route stays tenant-bound; identity card us
   const consumer = readFileSync(new URL('../../apps/web/app/components/hr/EmployeeCard.vue', import.meta.url), 'utf8')
   assert.ok(consumer.includes('<SharedIdentityCard'))
   assert.ok(!consumer.includes('/web/image/hr.employee/'))
-  assert.equal(plan('/web/image/hr.employee/1/avatar_128', 'GET', `session_id=${codec.seal('synthetic_sid', tenant)}`).odoo, true)
+  assert.equal(plan('/web/image/hr.employee/1/avatar_128', 'GET', `__Host-session_id=${codec.seal('synthetic_sid', tenant)}`).odoo, true)
 })

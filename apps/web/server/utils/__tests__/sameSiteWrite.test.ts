@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { H3Event } from 'h3'
-import { assertSameOriginWrite } from '../same-site'
+import { assertSameOriginWrite, assertSameSiteJson } from '../same-site'
 import { forwardAuthCookies } from '../authCookies'
 
 afterEach(() => vi.unstubAllEnvs())
@@ -51,6 +51,43 @@ describe('assertSameOriginWrite', () => {
 
   it.each(['/api/v1/inbox/hooks/other', '/api/v1/inbox/hooks/whatsapp/x', '/api/v1/auth/verify', '/api/v1/publicity', '/api/v1/inbox/messages'])('does not exempt %s', path => {
     expect(thrown(() => assertSameOriginWrite(event('POST', { 'sec-fetch-site': 'cross-site' }), path, {}))).toMatchObject(refused)
+  })
+})
+
+describe('assertSameSiteJson', () => {
+  const json = { 'content-type': 'application/json' }
+
+  it.each([
+    ['Sec-Fetch-Site: none (a typed address is never a write)', { 'sec-fetch-site': 'none' }],
+    ['Sec-Fetch-Site: cross-site', { 'sec-fetch-site': 'cross-site' }],
+    ['Sec-Fetch-Site: same-site (a sibling subdomain)', { 'sec-fetch-site': 'same-site' }],
+    ['Sec-Fetch-Site: none beside a same-origin Origin', { 'sec-fetch-site': 'none', origin: 'https://alpha.example.test' }],
+    ['no Sec-Fetch-Site and a foreign Origin', { origin: 'https://evil.example.test' }],
+    ['no Sec-Fetch-Site and a sibling-subdomain Origin', { origin: 'https://beta.example.test' }],
+    ['no Sec-Fetch-Site and a null Origin', { origin: 'null' }],
+    ['no Sec-Fetch-Site and an empty Origin', { origin: '' }],
+    ['no Sec-Fetch-Site and the right host with a port', { origin: 'https://alpha.example.test:8443' }],
+    ['no Sec-Fetch-Site and the right host over plain HTTP on an HTTPS request', { origin: 'http://alpha.example.test', 'x-forwarded-proto': 'https' }],
+  ])('refuses a JSON POST with %s', (_label, headers) => {
+    expect(thrown(() => assertSameSiteJson(event('POST', { ...json, ...headers })))).toMatchObject(refused)
+  })
+
+  it('refuses the right host over plain HTTP in shared mode, where every request crossed the HTTPS edge', () => {
+    vi.stubEnv('LIWAN_TENANCY_MODE', 'shared')
+    expect(thrown(() => assertSameSiteJson(event('POST', { ...json, origin: 'http://alpha.example.test' })))).toMatchObject(refused)
+    expect(() => assertSameSiteJson(event('POST', { ...json, origin: 'https://alpha.example.test' }))).not.toThrow()
+  })
+
+  it('accepts a same-origin fetch, this host as Origin when the header is missing, and a client that sends neither', () => {
+    expect(() => assertSameSiteJson(event('POST', { ...json, 'sec-fetch-site': 'same-origin' }))).not.toThrow()
+    expect(() => assertSameSiteJson(event('POST', { ...json, origin: 'https://alpha.example.test' }))).not.toThrow()
+    expect(() => assertSameSiteJson(event('POST', { ...json, origin: 'https://ALPHA.example.test' }))).not.toThrow()
+    expect(() => assertSameSiteJson(event('POST', { ...json, origin: 'http://alpha.example.test' }))).not.toThrow()
+    expect(() => assertSameSiteJson(event('POST', json))).not.toThrow()
+  })
+
+  it('still requires a JSON body before anything else', () => {
+    expect(thrown(() => assertSameSiteJson(event('POST', { 'sec-fetch-site': 'same-origin' })))).toMatchObject({ statusCode: 415 })
   })
 })
 

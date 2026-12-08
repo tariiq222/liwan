@@ -27,12 +27,14 @@ test('rate module is present in actual proxy build recipe and exactly the declar
   assert.match(recipe, /github.com\/mholt\/caddy-ratelimit@v0\.1\.0/)
   assert.match(recipe, /http.handlers.rate_limit/)
   const config = read('../stack/Caddyfile')
-  const zones = ['liwan_auth', 'liwan_provider_hook', 'liwan_account', 'liwan_api', 'liwan_public_appointments_ip', 'liwan_odoo_image', 'liwan_odoo', 'liwan_signup', 'liwan_public_site', 'liwan_web', 'liwan_tiktok']
+  const zones = ['liwan_auth', 'liwan_provider_hook', 'liwan_account', 'liwan_api', 'liwan_public_appointments_ip', 'liwan_odoo_image', 'liwan_odoo', 'liwan_signup', 'liwan_public_site', 'liwan_websocket', 'liwan_web', 'liwan_tiktok']
   const declared = [...config.matchAll(/^\s*zone\s+(\S+)\s*\{/gm)].map(match => match[1])
   assert.equal(declared.length, zones.length)
   for (const name of zones) assert.equal(declared.filter(zone => zone === name).length, 1, name)
   assert.match(config, /respond @privateToken 403/)
   assert.match(config, /respond @privateRevision 403/)
+  for (const forged of ['forgedClientAddress', 'forgedSignupClient', 'forgedForwarding']) assert.match(config, new RegExp(`respond @${forged} 403`))
+  assert.doesNotMatch(config, /request_header -X-Liwan-/)
   assert.match(config, /reverse_proxy guard:8080/)
   assert.match(config, /reverse_proxy tiktok-relay:8090/)
   assert.match(config, /handle \/tiktok\/\*/)

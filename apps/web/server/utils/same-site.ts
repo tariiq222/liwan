@@ -10,15 +10,31 @@ function crossSiteRefusal() {
 
 // These endpoints mint or drop the Odoo session cookie, so a cross-site form POST
 // must never reach them. Requiring a JSON body defeats the plain <form> attack
-// (a form can only send urlencoded/multipart/text), and Sec-Fetch-Site rejects
-// anything a browser labels as coming from another origin. Requests without the
-// header (curl, older browsers) still pass — the JSON check carries those.
+// (a form can only send urlencoded/multipart/text). A browser that sends
+// Sec-Fetch-Site must say `same-origin` (`none` is a user-typed navigation, never
+// a write); one that does not (an older browser) sends Origin on every write, and
+// it must name this host. A request with neither is not a browser's, so no cookie
+// rides it unseen and the JSON check carries it.
 export function assertSameSiteJson(event: H3Event): void {
   if (!getHeader(event, 'content-type')?.startsWith('application/json')) {
     throw createError({ statusCode: 415, data: { code: 'unsupported_media_type', message: 'JSON only' } })
   }
   const site = getHeader(event, 'sec-fetch-site')
-  if (site && site !== 'same-origin' && site !== 'none') throw crossSiteRefusal()
+  if (site) {
+    if (site === 'same-origin') return
+    throw crossSiteRefusal()
+  }
+  const origin = getHeader(event, 'origin')
+  if (origin !== undefined && !originNamesThisHost(event, origin)) throw crossSiteRefusal()
+}
+
+/** Whether an Origin is this host's own: the same host, over HTTPS wherever this request is known to have arrived over it. */
+function originNamesThisHost(event: H3Event, origin: string): boolean {
+  const host = getHeader(event, 'host')
+  if (!host) return false
+  const secure = authCookiesAreSecure(event, {}) || getRequestProtocol(event, { xForwardedProto: true }) === 'https'
+  const value = origin.toLowerCase()
+  return value === `https://${host.toLowerCase()}` || (!secure && value === `http://${host.toLowerCase()}`)
 }
 
 // The /api/v1 paths a write may reach without being same-origin; nothing else is exempt.

@@ -14,12 +14,13 @@ const codec = sessionCodec(keys, 'test')
 const req = (i = 0, headers = {}, url = '/api/v1/me') => ({ headers: { host: targets[i].host, ...headers }, url })
 test('10 tenants positive plus 90 foreign session pairs reject before dispatch', () => {
   for (let i = 0; i < 10; i++) {
-    const cookie = `session_id=${codec.seal(`sid_${i}`, targets[i])}`
+    const sealed = `session_id=${codec.seal(`sid_${i}`, targets[i])}`
+    const cookie = `__Host-${sealed}`
     const browser = requestPlan(req(i, { cookie }), registry, token, codec)
     assert.equal(browser.odoo, false)
-    assert.equal(browser.headers.cookie, cookie)
+    assert.equal(browser.headers.cookie, sealed)
     assert.equal(browser.headers.host, targets[i].host)
-    const internal = requestPlan(req(i, { cookie, 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }), registry, token, codec)
+    const internal = requestPlan(req(i, { cookie: sealed, 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }), registry, token, codec)
     assert.equal(internal.odoo, true)
     assert.equal(internal.headers.cookie, `session_id=sid_${i}`)
     assert.equal(internal.headers.host, targets[i].database)
@@ -28,7 +29,7 @@ test('10 tenants positive plus 90 foreign session pairs reject before dispatch',
 })
 test('raw/tampered/expired/revoked sessions, selectors, header and route bypass deny', () => {
   const signed = codec.seal('sid_a', targets[0])
-  for (const cookie of ['session_id=raw', `session_id=${signed}x`, `session_id=${signed}; session_id=${signed}`]) assert.throws(() => requestPlan(req(0, { cookie }), registry, token, codec))
+  for (const cookie of ['__Host-session_id=raw', `__Host-session_id=${signed}x`, `__Host-session_id=${signed}; __Host-session_id=${signed}`]) assert.throws(() => requestPlan(req(0, { cookie }), registry, token, codec))
   for (const header of ['x-odoo-database', 'x-openerp-session-id', 'x-forwarded-host', 'forwarded', 'x-liwan-proxy-token']) assert.throws(() => requestPlan(req(0, { [header]: 'forged' }), registry, token, codec))
   for (const path of ['/web/database/list', '/web/session/authenticate', '/jsonrpc', '/xmlrpc/2/object', '/api/v1/me?%64b=db_1', '/websocket?session_id=raw']) assert.throws(() => requestPlan(req(0, {}, path), registry, token, codec))
   // Reports embed their QR inline, so the stock barcode route is closed in every shape (AUDIT-098).
@@ -43,11 +44,31 @@ test('raw/tampered/expired/revoked sessions, selectors, header and route bypass 
   assert.equal(rotated.open(signed, targets[0]), 'sid_a')
   assert.throws(() => sessionCodec({ next: 'next-test-key-'.repeat(4) }, 'next').open(signed, targets[0]))
 })
+test('a session or device cookie planted without the __Host- prefix never reaches a hop and never locks a valid session', () => {
+  const sealed = `session_id=${codec.seal('sid_a', targets[0])}`
+  const planted = 'session_id=planted-on-the-parent-domain; liwan_device=planted-device-token-0123456789'
+  for (const cookie of [`${planted}; __Host-${sealed}`, `__Host-${sealed}; ${planted}`]) {
+    const web = requestPlan(req(0, { cookie: `${cookie}; locale=ar` }, '/dashboard'), registry, token, codec)
+    assert.equal(web.headers.cookie, `${sealed}; locale=ar`)
+    const image = requestPlan({ ...req(0, { cookie }, '/web/image/hr.employee/9/avatar_128'), method: 'GET' }, registry, token, codec)
+    assert.equal(image.headers.cookie, 'session_id=sid_a')
+  }
+  // Alone, the planted pair is no session at all: the page loads signed out and sign-in stays reachable.
+  for (const [url, method] of [['/login', 'GET'], ['/api/auth/login', 'POST'], ['/dashboard', 'GET']]) {
+    const plan = requestPlan({ ...req(0, { cookie: planted }, url), method }, registry, token, codec)
+    assert.equal(plan.headers.cookie, undefined)
+    assert.equal(plan.clearSession, false)
+  }
+  // The web server's trusted hop speaks Odoo's own name; a prefixed pair there is not a session.
+  const trusted = { 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }
+  assert.equal(requestPlan(req(0, { ...trusted, cookie: sealed }), registry, token, codec).headers.cookie, 'session_id=sid_a')
+  assert.equal(requestPlan(req(0, { ...trusted, cookie: `__Host-${sealed}` }), registry, token, codec).headers.cookie, '')
+})
 test('rejected sessions recover only on exact public auth routes without forwarding identity', () => {
   const current = { ...registry, targets: [{ ...targets[0], registryRevision: 2 }] }
   const invalid = [codec.seal('old_sid', targets[0]), codec.seal('foreign_sid', targets[1]), 'raw', `${codec.seal('sid', targets[0])}x`, sessionCodec(keys, 'test', () => 0).seal('expired', targets[0])]
   for (const value of invalid) {
-    const cookie = `session_id=${value}; locale=ar`
+    const cookie = `__Host-session_id=${value}; locale=ar`
     for (const [url, method] of [['/login', 'GET'], ['/login?next=%2Fdashboard', 'HEAD'], ['/api/auth/login', 'POST'], ['/api/auth/logout', 'POST']]) {
       const plan = requestPlan({ ...req(0, { cookie }, url), method }, current, token, codec)
       assert.equal(plan.clearSession, true)
@@ -95,8 +116,8 @@ test('remembered device cookies are scoped on both shared HTTP hops', async t =>
   const url = await listen(guard)
   t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
   const signed = 'session_id=' + codec.seal('sid', targets[0])
-  const external = { host: targets[0].host, 'content-type': 'application/json', cookie: signed + '; ' + device + '; other=value' }
-  const internal = { ...external, 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }
+  const internal = { host: targets[0].host, 'content-type': 'application/json', cookie: signed + '; ' + device + '; other=value', 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }
+  const external = { host: targets[0].host, 'content-type': 'application/json', cookie: '__Host-' + signed + '; __Host-' + device + '; other=value' }
 
   for (const [headers, verify, remember, forget, sid] of [
     [external, '/api/auth/verify', '/api/auth/device', '/api/auth/device', signed],
@@ -104,21 +125,22 @@ test('remembered device cookies are scoped on both shared HTTP hops', async t =>
   ]) {
     let response = await call(url, verify, headers, '{}')
     assert.equal(response.status, 200)
-    assert.ok(response.headers['set-cookie'].includes(device + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000'))
+    const prefix = headers === external ? '__Host-' : ''
+    assert.ok(response.headers['set-cookie'].includes(prefix + device + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000'))
     assert.ok(!calls.at(-1).includes(device))
     response = await call(url, remember, headers, '{}')
     assert.equal(response.status, 200)
-    assert.ok(response.headers['set-cookie'].includes('liwan_device=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0'))
+    assert.ok(response.headers['set-cookie'].includes(prefix + 'liwan_device=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0'))
     assert.equal(calls.at(-1), sid + '; ' + device + (headers === external ? '; other=value' : ''))
     response = await call(url, forget, headers, undefined, 'DELETE')
     assert.equal(response.status, 200)
     assert.ok(calls.at(-1).includes(device))
     response = await call(url, remember + '/', headers, '{}')
     assert.ok(!calls.at(-1).includes(device))
-    assert.ok(!(response.headers['set-cookie'] ?? []).some(cookie => cookie.startsWith('liwan_device=')))
+    assert.ok(!(response.headers['set-cookie'] ?? []).some(cookie => cookie.includes('liwan_device=')))
     response = await call(url, '/api/v1/me', headers)
     assert.ok(!calls.at(-1).includes(device))
-    assert.ok(!(response.headers['set-cookie'] ?? []).some(cookie => cookie.startsWith('liwan_device=')))
+    assert.ok(!(response.headers['set-cookie'] ?? []).some(cookie => cookie.includes('liwan_device=')))
   }
 })
 
@@ -143,31 +165,34 @@ test('actual HTTP guard login/MFA/content/BFF, cookie propagation and fresh disa
   const cookie = result.headers['set-cookie'][0].split(';')[0]
   assert.match(result.headers['set-cookie'][0], /HttpOnly; Secure; SameSite=Lax/)
   assert.equal(codec.open(cookie.slice(11), targets[0]), 'odoo_sid')
-  result = await call(url, '/api/v1/me', { host: targets[0].host, cookie })
+  const browserCookie = `__Host-${cookie}`
+  result = await call(url, '/api/v1/me', { host: targets[0].host, cookie: browserCookie })
   assert.equal(result.status, 200); assert.equal(calls.at(-1).headers.cookie, cookie)
   assert.equal(calls.at(-1).headers.host, targets[0].host)
   result = await call(url, '/api/v1/me', { ...trusted, cookie })
   assert.equal(result.status, 200); assert.equal(calls.at(-1).headers.cookie, 'session_id=odoo_sid')
   // Attachments are served only by the owning /api/v1 routes: stock /web/content never reaches Odoo.
   const beforeContent = calls.length
-  result = await call(url, '/web/content/1', { host: targets[0].host, cookie })
+  result = await call(url, '/web/content/1', { host: targets[0].host, cookie: browserCookie })
   assert.equal(result.status, 403); assert.equal(calls.length, beforeContent)
   for (const image of ['/web/image/res.company/7/logo/32x32?v=abcdef123456', '/web/image/hr.employee/9/avatar_128']) {
-    result = await call(url, image, { host: targets[0].host, cookie })
+    result = await call(url, image, { host: targets[0].host, cookie: browserCookie })
+    assert.deepEqual(result.headers['set-cookie'].map(value => value.split('=')[0]), ['__Host-session_id'])
+    assert.match(result.headers['set-cookie'][0], /; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=3600$/)
     assert.equal(result.status, 200)
     assert.equal(result.text, `MOCK_IMAGE_BYTES:db_0:${image}`)
     assert.equal(calls.at(-1).headers.cookie, 'session_id=odoo_sid')
     const count = calls.length
-    result = await call(url, image, { host: targets[1].host, cookie })
+    result = await call(url, image, { host: targets[1].host, cookie: browserCookie })
     assert.equal(result.status, 403); assert.equal(calls.length, count)
     await new Promise((resolve, reject) => {
-      const request = http.request(new URL(image, url), { method: 'HEAD', headers: { host: targets[0].host, cookie } }, response => {
+      const request = http.request(new URL(image, url), { method: 'HEAD', headers: { host: targets[0].host, cookie: browserCookie } }, response => {
         let body = ''; response.on('data', chunk => { body += chunk }); response.on('end', () => { assert.equal(response.statusCode, 200); assert.equal(response.headers['content-type'], 'application/octet-stream'); assert.equal(body, ''); resolve() })
       }); request.setTimeout(2000, () => request.destroy(Error('test_timeout'))); request.on('error', reject); request.end()
     })
   }
   await new Promise((resolve, reject) => {
-    const ws = http.request(new URL('/websocket', url), { headers: { host: targets[0].host, cookie, origin: `https://${targets[0].host}`, connection: 'Upgrade', upgrade: 'websocket' } })
+    const ws = http.request(new URL('/websocket', url), { headers: { host: targets[0].host, cookie: browserCookie, origin: `https://${targets[0].host}`, connection: 'Upgrade', upgrade: 'websocket' } })
     ws.on('upgrade', (reply, socket) => {
       assert.equal(reply.statusCode, 101)
       assert.equal(calls.at(-1).headers.host, 'db_0')
@@ -183,11 +208,103 @@ test('actual HTTP guard login/MFA/content/BFF, cookie propagation and fresh disa
   assert.equal(result.status, 400); assert.equal(calls.length, before)
   result = await call(url, '/api/auth/login', { host: targets[0].host, 'content-type': 'application/json' }, JSON.stringify({ db: 'db_1' }))
   assert.equal(result.status, 400)
-  result = await call(url, '/dashboard', { host: targets[0].host, cookie })
+  result = await call(url, '/dashboard', { host: targets[0].host, cookie: browserCookie })
   assert.equal(result.status, 200); assert.equal(calls.at(-1).headers.cookie, cookie); assert.equal(calls.at(-1).headers['x-liwan-proxy-token'], token)
   writeFileSync(path, JSON.stringify({ ...registry, targets: targets.map((x, i) => i ? x : { ...x, enabled: false, registryRevision: 2 }) }))
-  result = await call(url, '/api/v1/me', { host: targets[0].host, cookie })
+  result = await call(url, '/api/v1/me', { host: targets[0].host, cookie: browserCookie })
   assert.equal(result.status, 403)
+})
+test('the bus admits only a signed-in session\'s GET upgrade', () => {
+  const cookie = `__Host-session_id=${codec.seal('sid_a', targets[0])}`
+  const upgrade = { cookie, origin: `https://${targets[0].host}`, connection: 'Upgrade', upgrade: 'websocket' }
+  const plan = requestPlan({ ...req(0, upgrade, '/websocket'), method: 'GET' }, registry, token, codec)
+  assert.equal(plan.websocket, true); assert.equal(plan.odoo, true); assert.equal(plan.headers.cookie, 'session_id=sid_a')
+  assert.equal(requestPlan({ ...req(0, { ...upgrade, upgrade: 'WebSocket' }, '/websocket'), method: 'GET' }, registry, token, codec).websocket, true)
+  const { upgrade: _upgrade, ...plain } = upgrade
+  const { cookie: _cookie, ...anonymous } = upgrade
+  for (const [headers, method] of [[upgrade, 'POST'], [upgrade, 'HEAD'], [plain, 'GET'], [{ ...upgrade, upgrade: 'h2c' }, 'GET'], [anonymous, 'GET'], [{ ...anonymous, cookie: 'session_id=sid_a' }, 'GET']]) {
+    assert.throws(() => requestPlan({ ...req(0, headers, '/websocket'), method }, registry, token, codec), /forbidden_websocket/)
+  }
+  assert.throws(() => requestPlan({ ...req(0, { ...upgrade, cookie: `__Host-session_id=${codec.seal('sid_b', targets[1])}` }, '/websocket'), method: 'GET' }, registry, token, codec), /invalid_session/)
+  assert.equal(requestPlan(req(0, { cookie }, '/api/v1/me'), registry, token, codec).websocket, false)
+})
+test('an open socket outlives the recheck while its admission holds and ends when the tenant is disabled', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'liwan-guard-socket-'))
+  const path = join(root, 'registry.json'); writeFileSync(path, JSON.stringify(registry))
+  let requests = 0
+  const backend = http.createServer((_req, res) => { requests++; res.end('ok') })
+  backend.on('upgrade', (_req, socket) => {
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n')
+    socket.on('data', chunk => socket.write(chunk))
+    socket.on('error', () => {})
+  })
+  const backendUrl = await listen(backend)
+  const recheck = 40
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl, socketRecheckMs: recheck })
+  const url = await listen(guard)
+  t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
+  const cookie = `__Host-session_id=${codec.seal('sid_a', targets[0])}`
+  const headers = { host: targets[0].host, cookie, origin: `https://${targets[0].host}` }
+  // A request that did not upgrade, another method and an anonymous upgrade never reach Odoo.
+  assert.equal((await call(url, '/websocket', headers)).status, 403)
+  assert.equal((await call(url, '/websocket', { ...headers, upgrade: 'websocket' })).status, 403)
+  assert.equal((await call(url, '/websocket', { ...headers, 'content-type': 'application/json' }, '{}')).status, 403)
+  const refused = await new Promise((resolve, reject) => {
+    const ws = http.request(new URL('/websocket', url), { headers: { host: targets[0].host, origin: headers.origin, connection: 'Upgrade', upgrade: 'websocket' } })
+    ws.on('response', reply => { reply.resume(); resolve(reply.statusCode) })
+    ws.on('upgrade', () => reject(Error('anonymous_upgrade_admitted'))); ws.on('error', reject); ws.end()
+  })
+  assert.equal(refused, 403)
+  assert.equal(requests, 0)
+  const socket = await new Promise((resolve, reject) => {
+    const ws = http.request(new URL('/websocket', url), { headers: { ...headers, connection: 'Upgrade', upgrade: 'websocket' } })
+    ws.on('upgrade', (_reply, upgraded) => resolve(upgraded)); ws.on('error', reject); ws.end()
+  })
+  socket.on('error', () => {})
+  const closed = new Promise(resolve => socket.once('close', resolve))
+  const echo = text => new Promise(resolve => { socket.once('data', chunk => resolve(chunk.toString())); socket.write(text) })
+  await new Promise(resolve => setTimeout(resolve, recheck * 4))
+  assert.equal(socket.destroyed, false)
+  assert.equal(await echo('still-open'), 'still-open')
+  writeFileSync(path, JSON.stringify({ ...registry, targets: targets.map((x, i) => i ? x : { ...x, enabled: false, registryRevision: 2 }) }))
+  await closed
+  // A peer that only half-closes (FIN) while the upstream keeps its side open (this backend never ends one) must not leave the pair behind.
+  writeFileSync(path, JSON.stringify(registry))
+  const { connect } = await import('node:net')
+  const open = () => new Promise(resolve => guard.getConnections((_error, count) => resolve(count)))
+  const before = await open()
+  const half = connect(Number(new URL(url).port), '127.0.0.1')
+  half.on('error', () => {})
+  await new Promise(resolve => {
+    half.once('data', () => { half.end(); resolve() })
+    half.write(`GET /websocket HTTP/1.1\r\nHost: ${targets[0].host}\r\nCookie: ${cookie}\r\nOrigin: ${headers.origin}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`)
+  })
+  const deadline = Date.now() + 2000
+  while (await open() > before) {
+    assert.ok(Date.now() < deadline, 'the guard must drop a socket whose peer finished')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+})
+test('public auth bodies other than login stop at one kibibyte', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'liwan-guard-auth-body-'))
+  const path = join(root, 'registry.json'); writeFileSync(path, JSON.stringify(registry))
+  const seen = []
+  const backend = http.createServer((req, res) => { seen.push(req.url); req.resume(); res.end('ok') })
+  const backendUrl = await listen(backend)
+  const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl })
+  const url = await listen(guard)
+  t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
+  const headers = { host: targets[0].host, 'content-type': 'application/json' }
+  const body = bytes => JSON.stringify({ code: 'x'.repeat(bytes - 11) })
+  for (const route of ['/api/auth/verify', '/api/auth/code', '/api/auth/device', '/api/auth/logout', '/api/auth/verify/']) {
+    assert.equal((await call(url, route, headers, body(1024))).status, 200, route)
+    const refused = await call(url, route, headers, body(1025))
+    assert.equal(refused.status, 413, route)
+    assert.equal(JSON.parse(refused.text).code, 'payload_too_large')
+  }
+  assert.equal(seen.length, 5)
+  assert.equal((await call(url, '/api/auth/login', headers, body(64 * 1024))).status, 200)
+  assert.equal((await call(url, '/api/auth/login', headers, body(64 * 1024 + 1))).status, 413)
 })
 test('HTTP recovery clears rejected cookies and preserves a newly issued session', async t => {
   const root = mkdtempSync(join(tmpdir(), 'liwan-guard-recovery-'))
@@ -205,22 +322,22 @@ test('HTTP recovery clears rejected cookies and preserves a newly issued session
   const guard = createGuard({ registryPath: path, proxyToken: token, keys, activeKid: 'test', odooUrl: backendUrl, webUrl: backendUrl })
   const url = await listen(guard)
   t.after(() => { guard.closeAllConnections(); guard.close(); backend.closeAllConnections(); backend.close() })
-  const headers = { host: current.host, cookie: `session_id=${codec.seal('old_sid', targets[0])}; locale=ar`, 'content-type': 'application/json' }
+  const headers = { host: current.host, cookie: `__Host-session_id=${codec.seal('old_sid', targets[0])}; locale=ar`, 'content-type': 'application/json' }
   for (const route of ['/login', '/api/auth/logout']) {
     const reply = await call(url, route, headers, route.startsWith('/api/') ? '{}' : undefined)
     assert.equal(reply.status, 200)
     assert.equal(calls.at(-1).cookie, 'locale=ar')
-    assert.match(reply.headers['set-cookie'].join(';'), /session_id=; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=0/)
+    assert.match(reply.headers['set-cookie'].join(';'), /__Host-session_id=; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=0/)
     assert.equal(reply.headers['cache-control'], 'no-store')
   }
   const login = await call(url, '/api/auth/login', headers, '{}')
   assert.equal(login.status, 200)
-  const issued = login.headers['set-cookie'].filter(value => value.startsWith('session_id='))
-  assert.deepEqual(issued, [freshCookie])
+  const issued = login.headers['set-cookie'].filter(value => value.includes('session_id='))
+  assert.deepEqual(issued, [`__Host-${freshCookie}; Max-Age=3600`])
   const me = await call(url, '/api/v1/me', { host: current.host, cookie: issued[0].split(';')[0] })
   assert.equal(me.status, 200)
-  assert.equal(calls.at(-1).cookie, issued[0].split(';')[0])
-  await call(url, '/api/v1/me', { host: current.host, cookie: issued[0].split(';')[0], 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '2' })
+  assert.equal(calls.at(-1).cookie, freshCookie.split(';')[0])
+  await call(url, '/api/v1/me', { host: current.host, cookie: freshCookie.split(';')[0], 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '2' })
   assert.equal(calls.at(-1).cookie, 'session_id=fresh_sid')
   const before = calls.length
   assert.equal((await call(url, '/api/v1/me', headers)).status, 403)
@@ -243,14 +360,15 @@ test('the UI language header passes only on the trusted hop with ar or en and re
   for (const value of ['fr', 'ar_001', '', 'AR']) assert.throws(() => requestPlan(req(0, { ...trusted, 'x-liwan-ui-locale': value }, '/api/v1/me'), registry, token, codec), /forbidden_header/)
   assert.throws(() => requestPlan(req(0, { 'x-liwan-ui-locale': 'ar' }, '/api/v1/me'), registry, token, codec), /forbidden_header/)
 })
-test('the visitor address header passes on the invitation accept route, and on no sibling invitation route, and only as an IP address', () => {
-  const path = '/api/invitations/accept'
-  const plan = requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, path), registry, token, codec)
-  assert.equal(plan.odoo, false)
-  assert.equal(plan.headers['x-liwan-client-ip'], '203.0.113.7')
-  assert.equal(requestPlan(req(0, {}, path), registry, token, codec).headers['x-liwan-client-ip'], undefined)
-  assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': 'not-an-ip' }, path), registry, token, codec), /forbidden_header/)
-  for (const sibling of ['/api/invitations/check', '/api/invitations/find-workspace'])
+test('the visitor address header passes on the invitation check and accept routes and the payment return, on no sibling route, and only as an IP address', () => {
+  for (const path of ['/api/invitations/accept', '/api/invitations/check', '/api/commercial/payment-callback', '/api/commercial/payment-callback?attempt=x']) {
+    const plan = requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, path), registry, token, codec)
+    assert.equal(plan.odoo, false)
+    assert.equal(plan.headers['x-liwan-client-ip'], '203.0.113.7')
+    assert.equal(requestPlan(req(0, {}, path), registry, token, codec).headers['x-liwan-client-ip'], undefined)
+    assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': 'not-an-ip' }, path), registry, token, codec), /forbidden_header/)
+  }
+  for (const sibling of ['/api/invitations/find-workspace', '/api/invitations/check/x', '/api/commercial/payment-callbacks'])
     assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, sibling), registry, token, codec), /forbidden_header/)
   assert.throws(() => requestPlan(req(0, { 'x-liwan-client-ip': '203.0.113.7' }, '/api/v1/me'), registry, token, codec), /forbidden_header/)
 })
@@ -413,13 +531,31 @@ test('a write whose caller stays connected is not cancelled', async t => {
 const prospect = (url, headers = {}, method = 'GET', host = 'app.liwan.test') => ({ headers: { host, ...headers }, url, method })
 test('the LiwanOS public host serves only the payment-done page, the payment relay and assets, with the token injected', () => {
   for (const [url, method] of [['/payment-done', 'GET'], ['/payment-done?result=paid', 'HEAD'], ['/api/commercial/payment-callback?attempt=x', 'GET'], ['/api/commercial/payment-callback?attempt=x', 'POST'], ['/_nuxt/entry.abc.js', 'GET'], ['/email/mark.png', 'GET'], ['/email/sadu-tile.png', 'HEAD']]) {
-    const plan = prospectPlan(prospect(url, { cookie: 'session_id=raw', authorization: 'Bearer x', 'x-liwan-proxy-token': 'forged', 'x-forwarded-host': 'evil', 'x-liwan-csrf': 'c' }, method), 'app.liwan.test', token)
+    const relay = url.startsWith('/api/commercial/payment-callback')
+    const plan = prospectPlan(prospect(url, { cookie: 'session_id=raw', authorization: 'Bearer x', 'x-liwan-csrf': 'c', ...(relay ? { 'x-liwan-client-ip': '192.0.2.9' } : {}) }, method), 'app.liwan.test', token)
     assert.equal(plan.prospect, true); assert.equal(plan.tenant, null); assert.equal(plan.odoo, false); assert.equal(plan.internal, false)
     assert.equal(plan.headers['x-liwan-proxy-token'], token)
-    for (const name of ['cookie', 'authorization', 'x-forwarded-host', 'x-liwan-csrf']) assert.equal(plan.headers[name], undefined)
+    for (const name of ['cookie', 'authorization', 'x-liwan-csrf']) assert.equal(plan.headers[name], undefined)
+    // The payment return carries the visitor address the edge set, and no other route does.
+    assert.equal(plan.headers['x-liwan-client-ip'], relay ? '192.0.2.9' : undefined)
     assert.equal(plan.headers.host, 'app.liwan.test'); assert.equal(plan.path, url)
   }
+  for (const headers of [{}, { 'x-liwan-client-ip': 'nope' }]) assert.throws(() => prospectPlan(prospect('/api/commercial/payment-callback?attempt=x', headers), 'app.liwan.test', token), /forbidden_route/)
   assert.equal(prospectPlan(prospect('/payment-done', {}, 'GET', 'APP.liwan.test'), 'app.liwan.test', token).prospect, true)
+})
+test('the public host answers a forged routing header with a refusal instead of dropping it', () => {
+  const routes = [['/payment-done', {}, 'GET'], ['/api/commercial/signup/start', { 'x-liwan-signup-client': '192.0.2.9' }, 'POST'], ['/api/invitations/find-workspace', { 'x-liwan-client-ip': '192.0.2.9' }, 'POST']]
+  for (const [url, edge, method] of routes) {
+    assert.equal(prospectPlan(prospect(url, edge, method), 'app.liwan.test', token).path, url)
+    for (const forged of [{ 'x-forwarded-for': '192.0.2.99' }, { 'x-forwarded-host': 'evil' }, { 'x-forwarded-proto': 'https' }, { forwarded: 'for=192.0.2.99' }, { 'x-odoo-dbfilter': 'x' }, { 'x-openerp-session-id': 'x' }, { 'x-liwan-proxy-token': 'forged' }, { 'x-liwan-tenant-revision': '1' }]) {
+      assert.throws(() => prospectPlan(prospect(url, { ...edge, ...forged }, method), 'app.liwan.test', token), /forbidden_header/, `${url} ${Object.keys(forged)}`)
+    }
+  }
+  // Each edge address header belongs to its own routes: on any other it is forged.
+  assert.throws(() => prospectPlan(prospect('/payment-done', { 'x-liwan-client-ip': '192.0.2.9' }), 'app.liwan.test', token), /forbidden_header/)
+  assert.throws(() => prospectPlan(prospect('/api/commercial/public/pricing', { 'x-liwan-client-ip': '192.0.2.9' }), 'app.liwan.test', token), /forbidden_header/)
+  assert.throws(() => prospectPlan(prospect('/api/invitations/find-workspace', { 'x-liwan-client-ip': '192.0.2.9', 'x-liwan-signup-client': '192.0.2.77' }, 'POST'), 'app.liwan.test', token), /forbidden_header/)
+  assert.throws(() => prospectPlan(prospect('/api/commercial/signup/start', { 'x-liwan-signup-client': '192.0.2.9', 'x-liwan-client-ip': '192.0.2.9' }, 'POST'), 'app.liwan.test', token), /forbidden_header/)
 })
 test('the public host refuses everything else, and other hosts never take the prospect route', () => {
   for (const [url, method] of [['/api/v1/me', 'GET'], ['/logout', 'GET'], ['/api/commercial/v1/subscription', 'GET'], ['/payment-done', 'POST'], ['/api/commercial/payment-callback', 'PUT'], ['/_nuxt/', 'GET'], ['/_nuxt/../api/v1/me', 'GET'], ['/email/other.png', 'GET'], ['/email/mark.png', 'POST'], ['/payment-done/../logout', 'GET'], ['/payment-done?db=x', 'GET'], ['//evil.test/payment-done', 'GET'], ['/websocket', 'GET']]) {
@@ -519,7 +655,7 @@ test('a restore host gets no route that a tenant host does not get', () => {
   // The proxy token is still required for the Odoo hop and a stale revision is still refused.
   assert.equal(requestPlan(restoreReq(restore.host), combined, token, codec).odoo, false)
   assert.throws(() => requestPlan(restoreReq(restore.host, { ...internal, 'x-liwan-tenant-revision': '2' }), combined, token, codec))
-  assert.throws(() => requestPlan(restoreReq(restore.host, { cookie: `session_id=${codec.seal('sid', targets[0])}` }), combined, token, codec))
+  assert.throws(() => requestPlan(restoreReq(restore.host, { cookie: `__Host-session_id=${codec.seal('sid', targets[0])}` }), combined, token, codec))
 })
 
 test('an absent restore registry means no restore targets and never touches the tenant registry', () => {
@@ -613,14 +749,12 @@ test('a guard with a restore registry needs a restore Odoo upstream over private
 test('the common host serves the marketing site pricing read and contact form, the form with the address the edge supplied', () => {
   const pricing = '/api/commercial/public/pricing'
   const contact = '/api/commercial/public/contact'
-  const read = prospectPlan(prospect(pricing, { origin: 'https://site.example', cookie: 'session_id=forged', 'x-liwan-client-ip': '192.0.2.9' }, 'GET'), 'app.liwan.test', token)
+  const read = prospectPlan(prospect(pricing, { origin: 'https://site.example', cookie: 'session_id=forged' }, 'GET'), 'app.liwan.test', token)
   assert.equal(read.path, pricing)
   assert.equal(read.headers.cookie, undefined)
-  assert.equal(read.headers['x-liwan-client-ip'], undefined)
   assert.equal(read.headers.origin, 'https://site.example')
-  const form = prospectPlan(prospect(contact, { 'x-liwan-client-ip': '192.0.2.9', 'x-forwarded-for': '192.0.2.99', cookie: 'session_id=forged' }, 'POST'), 'app.liwan.test', token)
+  const form = prospectPlan(prospect(contact, { 'x-liwan-client-ip': '192.0.2.9', cookie: 'session_id=forged' }, 'POST'), 'app.liwan.test', token)
   assert.equal(form.headers['x-liwan-client-ip'], '192.0.2.9')
-  assert.equal(form.headers['x-forwarded-for'], undefined)
   assert.equal(form.headers.cookie, undefined)
   // The browser's preflight carries no body and needs no address.
   assert.equal(prospectPlan(prospect(contact, { origin: 'https://site.example' }, 'OPTIONS'), 'app.liwan.test', token).path, contact)
@@ -635,10 +769,8 @@ test('the common host serves the find-workspace page, its /login redirect source
   assert.throws(() => prospectPlan(prospect('/find-workspace', {}, 'POST'), 'app.liwan.test', token))
   assert.throws(() => prospectPlan(prospect('/login', {}, 'POST'), 'app.liwan.test', token))
   const path = '/api/invitations/find-workspace'
-  const plan = prospectPlan(prospect(path, { 'x-liwan-client-ip': '192.0.2.9', 'x-forwarded-for': '192.0.2.99', 'x-liwan-signup-client': '192.0.2.77', cookie: 'session_id=forged' }, 'POST'), 'app.liwan.test', token)
+  const plan = prospectPlan(prospect(path, { 'x-liwan-client-ip': '192.0.2.9', cookie: 'session_id=forged' }, 'POST'), 'app.liwan.test', token)
   assert.equal(plan.headers['x-liwan-client-ip'], '192.0.2.9')
-  assert.equal(plan.headers['x-liwan-signup-client'], undefined)
-  assert.equal(plan.headers['x-forwarded-for'], undefined)
   assert.equal(plan.headers.cookie, undefined)
   // No address from the edge, a malformed one, a query string or another method: refused, never passed on without an address.
   for (const [target, headers, method] of [[path, {}, 'POST'], [path, { 'x-liwan-client-ip': 'nope' }, 'POST'], [`${path}?a=1`, { 'x-liwan-client-ip': '192.0.2.9' }, 'POST'], [path, { 'x-liwan-client-ip': '192.0.2.9' }, 'GET']]) {
@@ -669,10 +801,9 @@ test('public signup allows only its exact routes and relays the address supplied
   assert.equal(prospectPlan(prospect('/api/commercial/signup/terms', { 'x-liwan-signup-client': '192.0.2.9' }, 'POST'), 'app.liwan.test', token).headers['x-liwan-signup-client'], '192.0.2.9')
   const path = '/api/commercial/signup/start'
   const plan = prospectPlan(prospect(path, {
-    'x-liwan-signup-client': '192.0.2.9', 'x-forwarded-for': '192.0.2.99', cookie: 'session_id=forged',
+    'x-liwan-signup-client': '192.0.2.9', cookie: 'session_id=forged',
   }, 'POST'), 'app.liwan.test', token)
   assert.equal(plan.headers['x-liwan-signup-client'], '192.0.2.9')
-  assert.equal(plan.headers['x-forwarded-for'], undefined)
   assert.equal(plan.headers.cookie, undefined)
   for (const [target, method] of [[path, 'GET'], [`${path}?id=1`, 'POST'], ['/api/commercial/signup/unknown', 'POST']]) {
     assert.throws(() => prospectPlan(prospect(target, {}, method), 'app.liwan.test', token))

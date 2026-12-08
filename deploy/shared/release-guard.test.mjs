@@ -23,12 +23,13 @@ test('actual release routing keeps an old BFF request pinned across online cutov
   const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'first', odooUrl: blueUrl, webUrl: blueUrl, releaseRoutesDir: root })
   const base = await listen(guard)
   t.after(() => { for (const server of [guard, blue, green]) { server.closeAllConnections(); server.close() } })
-  const cookie = `session_id=${sessionCodec(keys, 'first').seal('same_session', tenant)}`
+  const sealed = `session_id=${sessionCodec(keys, 'first').seal('same_session', tenant)}`
+  const cookie = `__Host-${sealed}`
   assert.equal((await call(base, '/api/v1/me', { host: tenant.host, cookie })).body, 'blue')
   const next = { ...initial, routeRevision: 2, releaseId: 'r2', poolId: 'green', fence: 2, draining: [{ releaseId: 'r1', poolId: 'blue', routeRevision: 1, fence: 1 }] }
   writeFileSync(join(root, 'tenant_a.json'), JSON.stringify(next))
   assert.equal((await call(base, '/api/v1/me', { host: tenant.host, cookie })).body, 'green')
-  const pinned = { host: tenant.host, cookie, 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1', 'x-liwan-release-pool': 'blue', 'x-liwan-release-revision': '1', 'x-liwan-release-fence': '1' }
+  const pinned = { host: tenant.host, cookie: sealed, 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1', 'x-liwan-release-pool': 'blue', 'x-liwan-release-revision': '1', 'x-liwan-release-fence': '1' }
   assert.equal((await call(base, '/api/v1/me', pinned)).body, 'blue')
   writeFileSync(join(root, 'tenant_a.json'), JSON.stringify({ ...next, draining: [] }))
   assert.equal((await call(base, '/api/v1/me', pinned)).status, 503)
@@ -75,7 +76,7 @@ test('a shielded old write finishes through its child lease after the browser di
   await ready
   writeFileSync(join(root,'tenant_a.json'),JSON.stringify({...old,poolId:'green',releaseId:'r2',routeRevision:2,fence:2,draining:[{poolId:'blue',releaseId:'r1',routeRevision:1,fence:1}]}))
   writeFileSync(join(root,'tenant_a.blue.1.retired'),'{}')
-  assert.throws(()=>createReleaseLease(root,tenant,{poolId:'blue',routeRevision:1,fence:1}))
+  await assert.rejects(createReleaseLease(root,tenant,{poolId:'blue',routeRevision:1,fence:1}))
   continueOld();await childReady
   browser.destroy()
   const deadline=Date.now()+2000
@@ -87,4 +88,42 @@ test('a shielded old write finishes through its child lease after the browser di
   const error=await done
   if(error)throw error
   assert.equal(commits,1)
+})
+test('an open socket holds its lease while its route generation serves and gives it back at cutover', async t => {
+  const { existsSync, readdirSync } = await import('node:fs')
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'liwan-release-socket-')))
+  const tenant = { tenantId: 'tenant_a', host: 'a.example.test', database: 'db_a', filestore: 'db_a', enabled: true, registryRevision: 1 }
+  writeFileSync(join(root, 'registry.json'), JSON.stringify({ schemaVersion: 1, snapshotRevision: 1, targets: [tenant] }))
+  const blue = http.createServer((req, res) => res.end('blue'))
+  blue.on('upgrade', (_req, socket) => {
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n')
+    socket.on('error', () => {})
+  })
+  const blueUrl = await listen(blue)
+  const pools = { blue: { poolId: 'blue', releaseId: 'r1', odooUrl: blueUrl, webUrl: blueUrl, wsUrl: blueUrl }, green: { poolId: 'green', releaseId: 'r2', odooUrl: blueUrl, webUrl: blueUrl, wsUrl: blueUrl } }
+  writeFileSync(join(root, 'pools.json'), JSON.stringify({ schemaVersion: 1, pools }))
+  const initial = { schemaVersion: 1, tenantId: 'tenant_a', identityRevision: 1, routeRevision: 1, releaseId: 'r1', poolId: 'blue', fence: 1, state: 'serving' }
+  writeFileSync(join(root, 'tenant_a.json'), JSON.stringify(initial))
+  const recheck = 40
+  const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'first', odooUrl: blueUrl, webUrl: blueUrl, releaseRoutesDir: root, socketRecheckMs: recheck })
+  const base = await listen(guard)
+  t.after(() => { for (const server of [guard, blue]) { server.closeAllConnections(); server.close() } })
+  const cookie = `__Host-session_id=${sessionCodec(keys, 'first').seal('same_session', tenant)}`
+  const socket = await new Promise((resolve, reject) => {
+    const ws = http.request(new URL('/websocket', base), { headers: { host: tenant.host, cookie, origin: `https://${tenant.host}`, connection: 'Upgrade', upgrade: 'websocket' } })
+    ws.on('upgrade', (_reply, upgraded) => resolve(upgraded)); ws.on('error', reject); ws.end()
+  })
+  socket.on('error', () => {})
+  const closed = new Promise(resolve => socket.once('close', resolve))
+  const leases = () => existsSync(join(root, 'leases/tenant_a')) ? readdirSync(join(root, 'leases/tenant_a')) : []
+  await new Promise(resolve => setTimeout(resolve, recheck * 4))
+  assert.equal(socket.destroyed, false)
+  assert.equal(leases().length, 1)
+  writeFileSync(join(root, 'tenant_a.json'), JSON.stringify({ ...initial, routeRevision: 2, releaseId: 'r2', poolId: 'green', fence: 2, draining: [{ releaseId: 'r1', poolId: 'blue', routeRevision: 1, fence: 1 }] }))
+  await closed
+  const deadline = Date.now() + 2000
+  while (leases().length) {
+    assert.ok(Date.now() < deadline, 'the socket lease must close with the socket')
+    await new Promise(resolve => setImmediate(resolve))
+  }
 })

@@ -6,6 +6,7 @@ publishing ports, starting compose stacks, or contacting application services.
 """
 from __future__ import annotations
 
+import copy
 import functools
 import hashlib
 import json
@@ -26,7 +27,7 @@ STACK_COMPOSE = ROOT / 'deploy' / 'stack' / 'compose.yml'
 LOCAL_ENV = ROOT / 'deploy' / 'environments' / 'local.env.example'
 
 ZONES = ('liwan_auth', 'liwan_provider_hook', 'liwan_account', 'liwan_api', 'liwan_public_appointments_ip', 'liwan_odoo_image',
-         'liwan_odoo', 'liwan_signup', 'liwan_public_site', 'liwan_web', 'liwan_tiktok')
+         'liwan_odoo', 'liwan_signup', 'liwan_public_site', 'liwan_websocket', 'liwan_web', 'liwan_tiktok')
 SHARED_CADDYFILE = ROOT / 'deploy' / 'stack' / 'Caddyfile'
 RESERVED_PROXY = '192.0.2.1/32'  # TEST-NET-1: the default trusted list trusts no real peer
 CADDY_IMAGE_REPOSITORY = 'liwan-caddy-test'
@@ -60,6 +61,9 @@ SHARED_ZONE_CASES = (
     ('/api/v1/inbox/hooks/tiktok', {'liwan_provider_hook'}),
     ('/api/v1/public/account/password/forgot', {'liwan_account'}),
     ('/api/v1/public/appointments/bookings/7/slots', {'liwan_public_appointments_ip'}),
+    ('/websocket', {'liwan_websocket'}),
+    ('/WebSocket', {'liwan_websocket'}),
+    ('/websocket?version=1', {'liwan_websocket'}),
     ('/', {'liwan_web'}),
 )
 
@@ -213,6 +217,34 @@ def _probe_requests(config: dict, requests: list[tuple[str, dict[str, str]]]) ->
     if len(results) != len(requests):
         raise AssertionError(f'expected {len(requests)} probe responses, got {len(results)}')
     return results
+
+
+SEEN_CLIENT_HEADER = 'x-seen-client-ip'
+
+
+def _echo_upstreams(config: dict) -> dict:
+    """A copy of a probe config whose every `reverse_proxy` answers 200 and echoes the client address header it would forward.
+
+    The matchers, the refusals, the rate limits and the header writes before the hop stay the adapted ones; only the hop
+    itself (an upstream the probe container does not have) is replaced.
+    """
+    echoed = copy.deepcopy(config)
+
+    def walk(obj: object) -> None:
+        if isinstance(obj, dict):
+            if obj.get('handler') == 'reverse_proxy':
+                obj.clear()
+                obj.update({'handler': 'static_response', 'status_code': 200,
+                            'headers': {SEEN_CLIENT_HEADER: ['{http.request.header.X-Liwan-Client-Ip}']}})
+                return
+            for value in obj.values():
+                walk(value)
+        elif isinstance(obj, list):
+            for item in obj:
+                walk(item)
+
+    walk(echoed)
+    return echoed
 
 
 # The release proof route (`deploy/release/proof.py`): the root the Caddyfile serves and one commit whose file exists.
@@ -860,6 +892,70 @@ class TestEdgeRateLimitTemplate(unittest.TestCase):
         api = text.split('zone liwan_api {', 1)[1].split('zone liwan_public_appointments_ip {', 1)[0]
         self.assertIn('path /api/v1/inbox/hooks/*', hook)
         self.assertIn('/api/v1/inbox/hooks/*', api.split('not path', 1)[1].split('}', 1)[0])
+
+
+class TestEdgeRoutingHeaders(unittest.TestCase):
+    """A routing header is the edge's to write: a client's copy is refused, and the client address reaches its routes only."""
+
+    HOST = 'a.example.test'
+    FORGED = ({'X-Forwarded-For': '203.0.113.9'}, {'X-Forwarded-Host': 'evil.example.test'}, {'X-Forwarded-Proto': 'https'},
+              {'Forwarded': 'for=203.0.113.9'}, {'X-Liwan-Client-Ip': '203.0.113.9'}, {'X-Liwan-Signup-Client': '203.0.113.9'},
+              {'X-Liwan-Proxy-Token': 'forged'}, {'X-Liwan-Tenant-Revision': '1'})
+    ADDRESSED = ('/api/invitations/check', '/api/invitations/accept', '/api/invitations/find-workspace',
+                 '/api/commercial/payment-callback', '/api/commercial/payment-callback?attempt=x',
+                 '/api/commercial/public/contact', '/api/commercial/v1/deletion/request',
+                 '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw')
+
+    def _probe(self, cases: list[tuple[dict[str, str], str]], *, host: str = HOST,
+               env: dict[str, str] | None = None) -> list[tuple[int, dict[str, str]]]:
+        adapted = _adapt_shared_caddyfile(SHARED_CADDYFILE.read_text(encoding='utf-8'), env=env)
+        config = _echo_upstreams(_probe_config(adapted, host))
+        return _probe_downloads(config, [(host, headers, path) for headers, path in cases])
+
+    def test_a_forged_routing_header_is_answered_403(self) -> None:
+        """Behavioral: with no trusted proxy, every routing header a client sends is refused before the hop."""
+        paths = ('/', '/api/v1/me', '/api/invitations/check', '/api/commercial/signup/start', '/websocket')
+        cases = [(headers, path) for headers in self.FORGED for path in paths]
+        self.assertEqual([status for status, _ in self._probe(cases)], [403] * len(cases))
+        self.assertEqual([status for status, _ in self._probe([({}, path) for path in paths])], [200] * len(paths))
+
+    def test_the_relay_site_refuses_forged_routing_headers_too(self) -> None:
+        cases = [(headers, '/tiktok/webhook') for headers in ({}, *self.FORGED)]
+        statuses = [status for status, _ in self._probe(cases, host='hooks.example.test')]
+        self.assertEqual(statuses, [200] + [403] * len(self.FORGED))
+
+    def test_a_trusted_edge_forwards_but_never_names_the_client_address(self) -> None:
+        """Behavioral: the outer edge's own `X-Forwarded-*` pass; the headers only this edge writes stay refused."""
+        trusted = {'LIWAN_TRUSTED_PROXIES': '127.0.0.1/32'}
+        forwarded = {'X-Forwarded-For': '203.0.113.9', 'X-Forwarded-Host': self.HOST, 'X-Forwarded-Proto': 'https'}
+        results = self._probe([(forwarded, '/api/invitations/check'), (forwarded, '/'),
+                               ({**forwarded, 'X-Liwan-Client-Ip': '198.51.100.7'}, '/api/invitations/check'),
+                               ({**forwarded, 'X-Liwan-Signup-Client': '198.51.100.7'}, '/api/commercial/signup/start'),
+                               ({**forwarded, 'X-Liwan-Proxy-Token': 'forged'}, '/')], env=trusted)
+        self.assertEqual([status for status, _ in results], [200, 200, 403, 403, 403])
+        # The address the route receives is the one the trusted edge appended, not a header of the client's.
+        self.assertEqual(results[0][1].get(SEEN_CLIENT_HEADER), '203.0.113.9')
+        self.assertEqual(results[1][1].get(SEEN_CLIENT_HEADER, ''), '')
+
+    def test_the_client_address_reaches_the_invitation_check_and_the_payment_return(self) -> None:
+        """Behavioral: the edge writes the socket peer on the addressed routes and on no other."""
+        others = ('/', '/api/v1/me', '/api/invitations/checks', '/api/commercial/payment-callbacks', '/api/commercial/v1/subscription')
+        results = self._probe([({}, path) for path in (*self.ADDRESSED, *others)])
+        self.assertEqual([status for status, _ in results], [200] * len(results))
+        seen = [headers.get(SEEN_CLIENT_HEADER, '') for _, headers in results]
+        self.assertEqual(seen, ['127.0.0.1'] * len(self.ADDRESSED) + [''] * len(others))
+
+    def test_the_websocket_upgrade_is_rate_limited_per_client(self) -> None:
+        """Behavioral: the bus has its own budget, so a reconnect storm is refused without spending the UI's."""
+        adapted = _adapt_shared_caddyfile(SHARED_CADDYFILE.read_text(encoding='utf-8'))
+        zone = _tenant_rate_limits(adapted)['liwan_websocket']
+        self.assertEqual(zone['match'], [{'path': ['/websocket']}])
+        self.assertEqual(zone['key'], '{http.vars.client_ip}')
+        self.assertEqual(zone['window'], 60000000000)
+        budget = zone['max_events']
+        self.assertEqual(budget, 120)
+        results = self._probe([({}, '/websocket')] * (budget + 1) + [({}, '/')])
+        self.assertEqual([status for status, _ in results], [200] * budget + [429, 200])
 
 
 class TestAccessLog(unittest.TestCase):

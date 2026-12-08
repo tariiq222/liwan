@@ -253,7 +253,7 @@ test('real-Odoo ten-tenant isolation matrix: dbfilter-selected live Odoo behind 
     assert.equal(result.status, 200, `login failed for ${tenant.tenantId}: ${result.text.slice(0, 500)}`)
     const body = JSON.parse(result.text)
     assert.ok(body.result?.uid, `no uid in authenticate response for ${tenant.tenantId}: ${result.text.slice(0, 300)}`)
-    const cookie = (result.headers['set-cookie'] ?? []).map(c => c.split(';')[0]).find(c => c.startsWith('session_id='))
+    const cookie = (result.headers['set-cookie'] ?? []).map(c => c.split(';')[0]).find(c => c.startsWith('__Host-session_id='))
     assert.ok(cookie, `sealed session cookie missing for ${tenant.tenantId}: ${result.text.slice(0, 300)}`)
     assert.match(result.headers['set-cookie'][0], /HttpOnly; Secure; SameSite=Lax/, 'cookie not sealed with the real guard envelope')
     cookies.set(tenant.tenantId, cookie)

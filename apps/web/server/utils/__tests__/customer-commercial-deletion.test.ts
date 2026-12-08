@@ -21,7 +21,7 @@ function setup(opts: { method: string; rest: string; body?: string; caps: string
   vi.stubGlobal('useRuntimeConfig', () => config)
   vi.stubGlobal('getMethod', () => opts.method)
   vi.stubGlobal('getHeader', (_e: unknown, n: string) => headers[n])
-  vi.stubGlobal('getCookie', (_e: unknown, n: string) => ({ liwan_csrf: CSRF })[n])
+  vi.stubGlobal('getCookie', (_e: unknown, n: string) => ({ '__Host-liwan_csrf': CSRF })[n])
   vi.stubGlobal('setCookie', vi.fn())
   vi.stubGlobal('getRequestURL', () => new URL(`https://acme.example/api/commercial/v1/${opts.rest}`))
   vi.mocked(boundedTenantBody).mockResolvedValue(opts.body === undefined ? undefined : Buffer.from(opts.body))

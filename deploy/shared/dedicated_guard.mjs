@@ -5,7 +5,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { isIP } from 'node:net'
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { createReleaseLease, readReleaseRoute, readReleasePools } from '../../apps/web/server/utils/releaseRouting.ts'
+import { orderedReleaseLeases, readReleaseRoute, readReleasePools } from '../../apps/web/server/utils/releaseRouting.ts'
 import { isReleaseAssetRequest, readAsset, validateAssetStore } from '../../apps/web/server/utils/releaseAssets.ts'
 
 const privateHeader = /^(x-odoo-|x-openerp-|x-liwan-|forwarded$|x-forwarded-)/i
@@ -103,7 +103,8 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
   if (initial.identityRevision !== binding.identityRevision) throw fail(503)
   readReleasePools(releaseRoutesDir)
   const tenant = { tenantId: binding.tenantId, registryRevision: binding.identityRevision }
-  const plan = req => {
+  const createReleaseLease = orderedReleaseLeases()
+  const plan = async req => {
     const hostFields = (req.rawHeaders ?? []).filter((_, index) => index % 2 === 0 && req.rawHeaders[index].toLowerCase() === 'host')
     if (hostFields.length !== 1 || req.headers.host !== binding.host) throw fail()
     const internal = equal(req.headers['x-liwan-proxy-token'], proxyToken)
@@ -128,7 +129,7 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     if (status) return { status: true }
     const websocket = url.pathname.startsWith('/websocket')
     if (websocket && !internal && req.headers.origin !== `${publicProto}://${binding.host}`) throw fail()
-    const lease = createReleaseLease(releaseRoutesDir, tenant, pin, websocket ? 'ws' : 'http', internal ? req.headers['x-liwan-release-admission'] : undefined)
+    const lease = await createReleaseLease(releaseRoutesDir, tenant, pin, websocket ? 'ws' : 'http', internal ? req.headers['x-liwan-release-admission'] : undefined)
     // API admission wins even over legacy paths containing /static/.
     const odoo = url.pathname.startsWith('/api/v1/') ? internal : websocket || odooPath(url.pathname)
     const headers = cleanHeaders(req.headers)
@@ -156,13 +157,15 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
   }
   const server = http.createServer(async (req, res) => {
     let p
-    try { p = plan(req) } catch (error) { res.writeHead(error.statusCode === 503 ? 503 : 403); res.end('dedicated_boundary_rejected'); return }
+    try { p = await plan(req) } catch (error) { res.writeHead(error.statusCode === 503 ? 503 : 403); res.end('dedicated_boundary_rejected'); return }
     if (p.status) {
       try { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(statusEvidence(releaseRoutesDir, binding))) }
       catch { res.writeHead(503); res.end('release_status_unavailable') }
       return
     }
     res.once('finish', p.lease.release); res.once('close', p.lease.release)
+    // The lease was written off the event loop: a caller that left meanwhile has already had its `close`.
+    if (res.closed || req.socket.destroyed) { p.lease.release(); return }
     if (releaseAssetsDir !== undefined && (isReleaseAssetRequest(req.url) || isReleaseAssetRequest(p.path))) {
       if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(405, { allow: 'GET, HEAD' }); res.end(); return }
       const asset = readAsset(releaseAssetsDir, req.url)
@@ -202,11 +205,12 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     destroyUpstreamWhenCallerCloses(res, upstream, p.internal)
     if (body !== null) upstream.end(body); else req.pipe(upstream)
   })
-  server.on('upgrade', (req, socket, head) => {
+  server.on('upgrade', async (req, socket, head) => {
     let p
-    try { p = plan(req); if (!p.websocket || String(req.headers.upgrade).toLowerCase() !== 'websocket') throw fail() }
+    try { p = await plan(req); if (!p.websocket || String(req.headers.upgrade).toLowerCase() !== 'websocket') throw fail() }
     catch (error) { p?.lease?.release(); socket.end(`HTTP/1.1 ${error.statusCode === 503 ? '503 Service Unavailable' : '403 Forbidden'}\r\nConnection: close\r\n\r\n`); return }
     socket.once('close', p.lease.release)
+    if (socket.destroyed) { p.lease.release(); return }
     const target = new URL(p.lease.context.wsUrl)
     const upstream = http.request({ hostname: target.hostname, port: target.port, method: 'GET', path: p.path,
       headers: { ...p.headers, connection: 'Upgrade', upgrade: 'websocket' } })

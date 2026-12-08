@@ -16,7 +16,8 @@ const keys = { test: 'synthetic-signing-key-not-secret-123456789' }
 const codec = sessionCodec(keys, 'test')
 const binding = ({ host, enabled, ...value }) => value
 const job = t => ({ schemaVersion: 1, operation: 'backup', requestId: 'c9e0ac18-0869-4e28-8b69-231d7a4bd982', binding: binding(t) })
-const cookie = t => `session_id=${codec.seal(`sid_${t.tenantId}`, t)}`
+const sealed = t => codec.seal(`sid_${t.tenantId}`, t)
+const cookie = t => `__Host-session_id=${sealed(t)}`
 const req = (t, path, extra = {}) => ({ url: path, headers: { host: t.host, cookie: cookie(t), ...extra } })
 
 test('pure jobs: 10 positive controls, 90 foreign bindings, stale and disabled jobs', () => {
@@ -41,11 +42,11 @@ test('pure registry, forged headers/selectors, session expiry/key rotation and r
   for (const host of ['unknown.test', `${a.host}:443`, `${a.host}.`, `${a.host},evil.test`, 'acceptance_0']) assert.throws(() => requestPlan(req(a, '/api/v1/me', { host }), r, token, codec))
   for (const name of ['x-forwarded-host', 'x-forwarded-proto', 'forwarded', 'x-odoo-database', 'x-openerp-session-id', 'x-liwan-tenant-revision']) assert.throws(() => requestPlan(req(a, '/api/v1/me', { [name]: 'forged' }), r, token, codec))
   for (const path of ['/api/v1/me?db=x', '/api/v1/me?%64atabase=x', '/web/database/list', '/jsonrpc', '/web/session/authenticate', '/report/pdf/x']) assert.throws(() => requestPlan(req(a, path), r, token, codec))
-  for (const value of ['raw_sid', cookie(a).slice(11) + 'x']) assert.throws(() => requestPlan(req(a, '/api/v1/me', { cookie: `session_id=${value}` }), r, token, codec))
+  for (const value of ['raw_sid', sealed(a) + 'x']) assert.throws(() => requestPlan(req(a, '/api/v1/me', { cookie: `__Host-session_id=${value}` }), r, token, codec))
   assert.throws(() => requestPlan(req(a, '/api/v1/me', { cookie: `${cookie(a)}; ${cookie(a)}` }), r, token, codec))
   const signed = sessionCodec(keys, 'test', () => 1).seal('sid', a)
   assert.throws(() => sessionCodec(keys, 'test', () => 3601).open(signed, a))
-  assert.throws(() => sessionCodec({ new: 'n'.repeat(40) }, 'new').open(cookie(a).slice(11), a))
+  assert.throws(() => sessionCodec({ new: 'n'.repeat(40) }, 'new').open(sealed(a), a))
   for (const path of ['/api/v1/branding', '/api/v1/reports/projects/summary', '/api/v1/auth/totp']) {
     assert.equal(requestPlan(req(a, path), r, token, codec).odoo, false, 'external API goes through Nuxt')
     assert.equal(requestPlan(req(a, path, { 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' }), r, token, codec).odoo, true, 'internal API reaches Odoo')

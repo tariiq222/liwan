@@ -436,13 +436,15 @@ it.each((['shared', 'dedicated'] as const).flatMap(mode => ['', '/'].map(suffix 
     expect(first.status).toBe(200)
     expect(first.body).toEqual({ ok: false, mfa: 'code' })
     const cookie = first.headers['set-cookie']![0]!.split(';')[0]!
-    expect(wire.openCookie(cookie.slice(11))).toBe('pending-wire')
+    const cookieName = mode === 'shared' ? '__Host-session_id=' : 'session_id='
+    expect(cookie.startsWith(cookieName)).toBe(true)
+    expect(wire.openCookie(cookie.slice(cookieName.length))).toBe('pending-wire')
     const code = Buffer.from('{"code":"123456"}')
     const second = await wire.call('/api/auth/verify' + suffix + '?step=confirm', Buffer.concat([code, Buffer.alloc(1024 - code.length, 32)]), { 'content-type': 'application/json', cookie })
     expect(second.status).toBe(200)
     // The second step answers the signed-in identity plus whether this browser was remembered, never `{ok:true}`.
     expect(second.body).toMatchObject({ login: 'user', company: { id: 1, name: 'Company' }, remembered: false })
-    expect(wire.openCookie(second.headers['set-cookie']![0]!.split(';')[0]!.slice(11))).toBe('verified-wire')
+    expect(wire.openCookie(second.headers['set-cookie']![0]!.split(';')[0]!.slice(cookieName.length))).toBe('verified-wire')
     expect(wire.authCalls[0]!.body).toEqual({ jsonrpc: '2.0', method: 'call', params: { db: 'db_a', login: 'mfa', password: 'synthetic' } })
     expect(wire.authCalls[1]!.headers.cookie).toBe('session_id=pending-wire')
     expect(wire.authCalls[1]!.body).toEqual({ code: '123456' })
@@ -607,7 +609,8 @@ it.each((['shared', 'dedicated'] as const).flatMap(mode => ['nuxt', 'guard-exter
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     for (let i = 0; i < 68; i++) uploads.push(startBody(wire, prefix + i, Buffer.from('{'), headers, false))
     await vi.waitFor(() => expect(requests.filter(req => req.url?.startsWith(prefix))).toHaveLength(68), { timeout: 4000 })
-    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(68))
+    // Each request's lease is flushed off the event loop before its body admission, so the 68 timers arrive over several turns.
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(68), { timeout: 4000 })
     const queued = requests.filter(req => req.url?.startsWith(prefix)).slice(4, 68)
     for (const req of queued) expect(wire.readBytes(req)).toBe(0)
     const overflow = startBody(wire, prefix + 'overflow', Buffer.from('{'), headers, false)

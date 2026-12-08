@@ -149,7 +149,7 @@ test('ten-tenant guard+Nuxt isolation matrix rejects all 90 directional pairs pe
         const result = await call('POST', '/api/auth/login', { host: tenant.host, 'content-type': 'application/json' }, JSON.stringify({ login: 'fixture', password: 'fixture-not-secret' }))
         assert.equal(result.status, 200, `login failed for ${tenant.tenantId}: ${result.text.slice(0, 300)}`)
         assert.equal(JSON.parse(result.text).ok, true)
-        const cookie = (result.headers['set-cookie'] ?? []).map(c => c.split(';')[0]).find(c => c.startsWith('session_id='))
+        const cookie = (result.headers['set-cookie'] ?? []).map(c => c.split(';')[0]).find(c => c.startsWith('__Host-session_id='))
         assert.ok(cookie, `sealed session cookie missing for ${tenant.tenantId}`)
         assert.match(result.headers['set-cookie'][0], /HttpOnly; Secure; SameSite=Lax/)
         cookies.set(tenant, cookie)

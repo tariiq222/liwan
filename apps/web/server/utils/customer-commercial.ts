@@ -24,7 +24,8 @@ type CustomerConfig = {
 
 export type CustomerPrincipal = { actor_id: string; kind: 'customer'; tenant_id: string; capabilities: CustomerCommercialCapability[] }
 
-export const CSRF_COOKIE = 'liwan_csrf'
+/** `__Host-`: Secure, Path=/ and no Domain, so a sibling or parent domain cannot plant the token this browser double-submits. */
+export const CSRF_COOKIE = '__Host-liwan_csrf'
 export const CSRF_HEADER = 'x-liwan-csrf'
 /** Keys that carry identity or authority. They are only ever derived server-side, so a client sending one is rejected. */
 export const FORBIDDEN_KEYS = new Set(['tenant_id', 'customer_id', 'capabilities', 'capability', 'principal', 'actor_id', 'issuer', 'kind_principal', 'tenantid', 'customerid'])
@@ -144,7 +145,7 @@ export function ensureCsrfCookie(event: H3Event): string {
   const held = getCookie(event, CSRF_COOKIE)
   if (held) return held
   const token = randomBytes(24).toString('hex')
-  setCookie(event, CSRF_COOKIE, token, { sameSite: 'strict', secure: getRequestURL(event).protocol === 'https:', httpOnly: false, path: '/' })
+  setCookie(event, CSRF_COOKIE, token, { sameSite: 'strict', secure: true, httpOnly: false, path: '/' })
   return token
 }
 
@@ -191,10 +192,10 @@ export function allowPaymentReturn(client: string, attempt: string, now = Date.n
   while (returnHits.size > limits.maxKeys) returnHits.delete(returnHits.keys().next().value!)
   return true
 }
-/** The edge-supplied client address, or 'unknown'; a value that is not an IP is never used as a key. */
-function paymentReturnClient(event: H3Event): string {
+/** The edge-supplied client address; a value that is not an IP is never used as a key or forwarded. */
+function paymentReturnClient(event: H3Event): string | undefined {
   const ip = getHeader(event, 'x-liwan-client-ip')
-  return ip && isIP(ip) ? ip : 'unknown'
+  return ip && isIP(ip) ? ip : undefined
 }
 
 export const encodePrincipal = (p: CustomerPrincipal) => Buffer.from(JSON.stringify(p), 'utf8').toString('base64')
@@ -573,7 +574,7 @@ export async function forwardWorkspaceLookup(event: H3Event): Promise<unknown> {
 }
 
 /** The edge (deploy/stack/Caddyfile) sets this from the client address on the invitation routes; the
- * guard strips it everywhere else. The control plane reads the same name, with the signature, to key its invitation rate limit. */
+ * guard refuses it everywhere else. The control plane reads the same name, with the signature, to key its invitation rate limit. */
 export const INVITATION_CLIENT_HEADER = 'x-liwan-client-ip'
 const MIN_SERVICE_KEY_LENGTH = 32
 
@@ -617,12 +618,13 @@ async function verifyPaymentReturn(event: H3Event, config: CustomerConfig, attem
     if (!config.customerCommercialServiceKey || !config.customerCommercialIssuer) return null
     const tenantId = prospect ? PROSPECT_TENANT : boundTenantId(tenantRequest(event), config)
     if (!tenantId) return null
-    if (!allowPaymentReturn(`${tenantId}|${paymentReturnClient(event)}`, `${tenantId}|${attempt}`)) { console.warn('[payment-return] rate limited'); return null }
+    const client = paymentReturnClient(event)
+    if (!allowPaymentReturn(`${tenantId}|${client ?? 'unknown'}`, `${tenantId}|${attempt}`)) { console.warn('[payment-return] rate limited'); return null }
     const target = new URL(`/v1/customer/payment-returns/${attempt}`, customerControlBase(config))
     if (payment) target.searchParams.set('payment', payment)
     // Anonymous signature: the return carries no user, so it proves only that this web server asked.
     const signed = signServiceRequest({ method: 'POST', path: `${target.pathname}${target.search}`, body: PAYMENT_RETURN_BODY(tenantId), actor: 'anonymous', anonymous: true, issuer: config.customerCommercialIssuer, key: config.customerCommercialServiceKey })
-    const response = await $fetch.raw(target.toString(), { method: 'POST', headers: { ...signed, 'x-liwan-tenant': tenantId, accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(8000) })
+    const response = await $fetch.raw(target.toString(), { method: 'POST', headers: { ...signed, 'x-liwan-tenant': tenantId, ...(client ? { 'x-liwan-client-ip': client } : {}), accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(8000) })
     const data = response._data as { order_id?: unknown; payment_state?: unknown; attempt_status?: unknown } | null
     return typeof data?.order_id === 'string' && UUID.test(data.order_id)
       ? {

@@ -142,7 +142,7 @@ async function fixture(mode: 'shared' | 'dedicated' | 'legacy') {
     ? shared.createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'test', odooUrl: upstreamUrl, webUrl, releaseRoutesDir: root, releaseAssetsDir: undefined })
     : dedicated.createDedicatedGuard({ bindingPath: join(root, 'binding.json'), releaseRoutesDir: root, proxyToken: token, releaseAssetsDir: undefined }))
   guardUrl = guard ? await listen(guard) : webUrl
-  const cookie = 'session_id=' + (mode === 'shared' ? shared.sessionCodec(keys, 'test').seal('verified', tenant) : 'verified')
+  const cookie = mode === 'shared' ? '__Host-session_id=' + shared.sessionCodec(keys, 'test').seal('verified', tenant) : 'session_id=verified'
   const clients: http.ClientRequest[] = []
   const incoming: http.IncomingMessage[] = []
   function begin(path: string, paused = false, options: { method?: string; body?: Buffer; headers?: Record<string, string> } = {}) {

@@ -6,7 +6,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { readTenantRegistry } from '../../apps/web/server/utils/tenantRegistry.ts'
 import { BEARER_KEY, isServiceAuthorizedRequest } from '../../apps/web/server/utils/serviceAuthorization.ts'
 import { isRestoreHost, resolveTenantHost } from '../../apps/web/server/utils/tenantHostResolver.ts'
-import { createReleaseLease, readReleaseRoute } from '../../apps/web/server/utils/releaseRouting.ts'
+import { orderedReleaseLeases, readReleaseRoute } from '../../apps/web/server/utils/releaseRouting.ts'
 import { readdirSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { applyDocumentHeaders } from './securityHeaders.mjs'
@@ -14,8 +14,10 @@ import { applyDocumentHeaders } from './securityHeaders.mjs'
 // The visitor's address as the edge derived it from the socket peer (deploy/stack/Caddyfile), never as the client sent it:
 // read only on the routes below and in the prospect plan, so the control plane can budget each real visitor.
 const CLIENT_ADDRESS_HEADER = 'x-liwan-client-ip'
-// The routes whose visitor address the edge sets and the guard passes to Nuxt: accepting an invitation and the workspace-deletion steps (the web server signs the address with the request).
-const clientAddressPaths = new Set(['/api/invitations/accept', '/api/commercial/v1/deletion/request', '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw'])
+// The routes whose visitor address the edge sets and the guard passes to Nuxt: checking and accepting an invitation, the payment return
+// and the workspace-deletion steps (the web server keys its budgets on the address and signs it where the control plane reads it).
+const paymentCallbackApi = '/api/commercial/payment-callback'
+const clientAddressPaths = new Set(['/api/invitations/check', '/api/invitations/accept', paymentCallbackApi, '/api/commercial/v1/deletion/request', '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw'])
 const clientAddressRoute = url => clientAddressPaths.has(url?.split('?')[0])
 const forbidden = /^(x-odoo-|x-openerp-|x-liwan-|forwarded$|x-forwarded-)/i
 // The web's double-submit CSRF token (compared with its cookie, never trusted as identity); Nuxt hop only.
@@ -27,7 +29,20 @@ const uiLocale = value => value === 'ar' || value === 'en'
 // A plain positive decimal no wider than an exact JavaScript integer, as odoo-addons/liwan_finance/controllers/finance_setup.py requires.
 const EXPECTED_ID_HEADERS = new Set(['x-liwan-expected-user-id', 'x-liwan-expected-company-id'])
 const expectedId = value => typeof value === 'string' && /^[1-9][0-9]{0,15}$/.test(value) && Number(value) <= Number.MAX_SAFE_INTEGER
+// The browser holds the session and device cookies under the `__Host-` prefix (Secure, Path=/, no Domain), which no
+// sibling or parent domain can set. The hops behind the guard keep Odoo's own names, so the guard is the one place
+// that translates. An unprefixed pair sent by a browser is planted or stale: it is dropped, never read.
+const HOST_PREFIX = '__Host-'
+const sessionCookieName = 'session_id='
 const deviceCookieName = 'liwan_device='
+const guardedCookie = value => value.startsWith(sessionCookieName) || value.startsWith(deviceCookieName)
+function hopCookies(header, internal) {
+  const cookies = (header ?? '').split(';').map(value => value.trim()).filter(Boolean)
+  if (internal) return cookies
+  return cookies.filter(value => !guardedCookie(value))
+    .map(value => value.startsWith(HOST_PREFIX) && guardedCookie(value.slice(HOST_PREFIX.length)) ? value.slice(HOST_PREFIX.length) : value)
+}
+const sessionCookie = (prefix, value) => `${prefix}${sessionCookieName}${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${value ? 3600 : 0}`
 const deviceToken = /^[A-Za-z0-9_-]{20,256}$/
 const deviceMaxAge = 30 * 24 * 60 * 60
 const selectors = /^(db|database|session_id|sid)$/i
@@ -37,6 +52,10 @@ const integrationHookPath = /^\/api\/v1\/public\/integrations\/hooks\/[a-z][a-z0
 const acquireExternalBody = createBodyAdmission('session')
 const acquireInternalBody = createBodyAdmission('session')
 const publicAuthBodyLimits = { '/api/auth/login': 64 * 1024 }
+// Every other public auth body is a code, a channel or a device name (MAX_PUBLIC_MFA_BODY in the BFF).
+const PUBLIC_AUTH_BODY_LIMIT = 1024
+// How often an open websocket's tenant, session and release route are checked again.
+const SOCKET_RECHECK_MS = 30_000
 const equal = (a, b) => typeof a === 'string' && typeof b === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b))
 /** The keyring from LIWAN_SESSION_KEYS. A parse error is replaced by a fixed message: Node's SyntaxError text quotes a
  * fragment of the input, which is a secret. The strength of each secret is checked by sessionCodec. */
@@ -72,6 +91,7 @@ const signupApi = /^\/api\/commercial\/signup\/(?:terms|offer|check-slug|start|r
 // The waiting page's "start a new signup": drops the handoff cookie on the common host; no control-plane route.
 const signupResetApi = /^\/api\/commercial\/signup-reset$/
 const signupStatusPath = '/api/commercial/signup/status'
+const SIGNUP_CLIENT_HEADER = 'x-liwan-signup-client'
 // The waiting page names its signup only through the HttpOnly cookie the `complete` answer set. The common host keeps no
 // session, so on the status call alone that one pair is passed on and every other cookie is dropped.
 const signupCookiePair = /^__Host-liwan_signup=[A-Za-z0-9_.-]{1,300}$/
@@ -104,16 +124,24 @@ export function prospectPlan(req, prospectHost, token) {
   const method = req.method ?? 'GET'
   if (url.pathname.includes('..') || !prospectRoutes.some(([pattern, methods]) => pattern.test(url.pathname) && methods.includes(method))) throw Error('forbidden_route')
   for (const key of url.searchParams.keys()) if (selectors.test(key)) throw Error('forbidden_selector')
+  const signup = signupApi.test(url.pathname)
+  const addressed = url.pathname === findWorkspaceApi || url.pathname === paymentCallbackApi || (url.pathname === publicContactApi && method === 'POST')
   const headers = { ...req.headers }
-  for (const key of Object.keys(headers)) if (forbidden.test(key)) delete headers[key]
-  if (signupApi.test(url.pathname)) {
-    const ip = req.headers['x-liwan-signup-client']
-    if (url.search || typeof ip !== 'string' || !isIP(ip)) throw Error('forbidden_route')
-    headers['x-liwan-signup-client'] = ip
+  for (const key of Object.keys(headers)) {
+    if (!forbidden.test(key)) continue
+    // A routing header the edge did not set for this route is a forgery: refused, never silently dropped.
+    if (!browserHeaders.has(key) && !(signup && key === SIGNUP_CLIENT_HEADER) && !(addressed && key === CLIENT_ADDRESS_HEADER)) throw Error('forbidden_header')
+    delete headers[key]
   }
-  if (url.pathname === findWorkspaceApi || (url.pathname === publicContactApi && method === 'POST')) {
-    const ip = req.headers[CLIENT_ADDRESS_HEADER]
+  if (signup) {
+    const ip = req.headers[SIGNUP_CLIENT_HEADER]
     if (url.search || typeof ip !== 'string' || !isIP(ip)) throw Error('forbidden_route')
+    headers[SIGNUP_CLIENT_HEADER] = ip
+  }
+  if (addressed) {
+    const ip = req.headers[CLIENT_ADDRESS_HEADER]
+    // The payment return names its attempt in the query; the other addressed routes take none.
+    if ((url.search && url.pathname !== paymentCallbackApi) || typeof ip !== 'string' || !isIP(ip)) throw Error('forbidden_route')
     headers[CLIENT_ADDRESS_HEADER] = ip
   }
   delete headers.authorization
@@ -206,13 +234,13 @@ export function requestPlan(req, registry, token, codec) {
   if (internal && uiLocale(req.headers[UI_LOCALE_HEADER])) headers[UI_LOCALE_HEADER] = req.headers[UI_LOCALE_HEADER]
   // Validated above; Odoo gets them only on the trusted API hop, the Nuxt hop gets them from the browser.
   if (!odoo || (internal && url.pathname.startsWith('/api/v1/'))) for (const name of EXPECTED_ID_HEADERS) if (req.headers[name] !== undefined) headers[name] = req.headers[name]
-  const cookies = (headers.cookie ?? '').split(';').map(v => v.trim()).filter(Boolean)
-  const sessions = cookies.filter(v => v.startsWith('session_id='))
+  const cookies = hopCookies(headers.cookie, internal)
+  const sessions = cookies.filter(v => v.startsWith(sessionCookieName))
   if (sessions.length > 1) throw Error('ambiguous_session')
   let rawSid = null
   let clearSession = false
   if (sessions.length) {
-    try { rawSid = codec.open(sessions[0].slice(11), tenant) }
+    try { rawSid = codec.open(sessions[0].slice(sessionCookieName.length), tenant) }
     catch (error) {
       // Recovery never authenticates the rejected identity or bypasses the tenant boundary.
       const method = req.method ?? 'GET'
@@ -225,6 +253,9 @@ export function requestPlan(req, registry, token, codec) {
     }
   }
   const method = req.method ?? 'GET'
+  const websocket = url.pathname === '/websocket'
+  // The bus is a browser's upgrade of a signed-in session and nothing else: no other method, no plain request, no anonymous socket.
+  if (websocket && (method !== 'GET' || String(req.headers.upgrade).toLowerCase() !== 'websocket' || !rawSid)) throw Error('forbidden_websocket')
   const exact = req.url.split('?')[0] === url.pathname && !req.url.includes('#')
   const devicePath = internal ? '/api/v1/auth/device' : '/api/auth/device'
   const forgetPath = internal ? '/api/v1/me/devices' : devicePath
@@ -237,10 +268,11 @@ export function requestPlan(req, registry, token, codec) {
     ? devices[0] : null
   // Keep the signed envelope on the Nuxt hop; unwrap ONLY at the Odoo hop.
   if (odoo) {
-    headers.cookie = [rawSid && `session_id=${rawSid}`, device].filter(Boolean).join('; ')
-  } else if (clearSession || (devices.length && !device)) {
+    headers.cookie = [rawSid && `${sessionCookieName}${rawSid}`, device].filter(Boolean).join('; ')
+  } else {
     headers.cookie = cookies.filter(value =>
-      !(clearSession && value.startsWith('session_id=')) && (device || !value.startsWith(deviceCookieName))).join('; ')
+      !(clearSession && value.startsWith(sessionCookieName)) && (device || !value.startsWith(deviceCookieName))).join('; ')
+    if (!headers.cookie) delete headers.cookie
   }
   headers.host = odoo ? tenant.database : host
   if (!odoo && clientAddressRoute(req.url) && isIP(req.headers[CLIENT_ADDRESS_HEADER])) headers[CLIENT_ADDRESS_HEADER] = req.headers[CLIENT_ADDRESS_HEADER]
@@ -248,9 +280,11 @@ export function requestPlan(req, registry, token, codec) {
     headers['x-liwan-proxy-token'] = token
     headers['x-liwan-tenant-revision'] = String(tenant.registryRevision)
   }
-  return { tenant, internal, odoo, headers, path: url.pathname + url.search, clearSession, writeDevice }
+  return { tenant, internal, odoo, websocket, headers, path: url.pathname + url.search, clearSession, writeDevice }
 }
-function cookiesForBrowser(cookies, codec, tenant, { odoo = true, writeDevice = false } = {}) {
+/** The Set-Cookie list of one reply: prefixed for a browser, Odoo's own names for the web server's trusted hop. */
+function cookiesForBrowser(cookies, codec, tenant, { odoo = true, writeDevice = false, internal = false } = {}) {
+  const prefix = internal ? '' : HOST_PREFIX
   const deviceCount = (cookies ?? []).filter(cookie => cookie.startsWith(deviceCookieName)).length
   return (cookies ?? []).map(cookie => {
     const first = cookie.split(';')[0]
@@ -259,13 +293,17 @@ function cookiesForBrowser(cookies, codec, tenant, { odoo = true, writeDevice = 
       const token = first.slice(deviceCookieName.length)
       const deletion = !token && /;\s*max-age=0(?:;|$)/i.test(cookie)
       if (!deletion && !deviceToken.test(token)) return null
-      return `${first}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${deletion ? 0 : deviceMaxAge}`
+      return `${prefix}${first}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${deletion ? 0 : deviceMaxAge}`
     }
-    if (!odoo) return cookie
-    if (!first.startsWith('session_id=')) return null // no unreviewed Odoo cookie scope
-    const sid = first.slice(11)
-    const deletion = !sid || /max-age=0(?:;|$)/i.test(cookie)
-    return `session_id=${deletion ? '' : codec.seal(sid, tenant)}; Path=/; HttpOnly; Secure; SameSite=Lax${deletion ? '; Max-Age=0' : '; Max-Age=3600'}`
+    const session = first.startsWith(sessionCookieName)
+    if (!odoo && !session) return cookie
+    if (!session) return null // no unreviewed Odoo cookie scope
+    const value = first.slice(sessionCookieName.length)
+    if (!value || /max-age=0(?:;|$)/i.test(cookie)) return sessionCookie(prefix, '')
+    if (odoo) return sessionCookie(prefix, codec.seal(value, tenant))
+    // The web server relays the envelope this guard sealed on its Odoo hop; anything else it sets under that name is not a session.
+    try { codec.open(value, tenant) } catch { return null }
+    return sessionCookie(prefix, value)
   }).filter(Boolean)
 }
 // One audit line per refused request: reason code, method, path and tenant host only.
@@ -297,7 +335,7 @@ export function refusalResponse(error) {
   }
   return { statusCode: 403, contentType: 'text/plain; charset=utf-8', body: 'tenant_boundary_rejected' }
 }
-export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken, prospectHost = '', keys, activeKid, odooUrl, webUrl, wsUrl = odooUrl, restoreOdooUrl = '', restoreWsUrl = restoreOdooUrl, releaseRoutesDir, releaseAssetsDir }) {
+export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken, prospectHost = '', keys, activeKid, odooUrl, webUrl, wsUrl = odooUrl, restoreOdooUrl = '', restoreWsUrl = restoreOdooUrl, releaseRoutesDir, releaseAssetsDir, socketRecheckMs = SOCKET_RECHECK_MS }) {
   if (releaseAssetsDir !== undefined) {
     if (!releaseRoutesDir) throw Error('release_assets_require_routes')
     validateAssetStore(releaseAssetsDir)
@@ -308,7 +346,8 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
   if (restoreRegistryPath && !restoreOdooUrl) throw Error('restore_upstream_required')
   const restoreUpstreams = restoreRegistryPath ? [restoreOdooUrl, webUrl, restoreWsUrl].map(v => new URL(v)) : upstreams
   if ([...upstreams, ...restoreUpstreams].some(u => u.protocol !== 'http:' || u.username || u.password)) throw Error('private_http_upstreams_required')
-  const plan = req => {
+  const createReleaseLease = orderedReleaseLeases()
+  const plan = async req => {
     const prospect = prospectPlan(req, prospectHost, proxyToken)
     if (prospect) return prospect
     const { registry, restoreTenantIds } = readRegistries({ registryPath, restoreRegistryPath }, req.headers.host)
@@ -321,7 +360,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
     const pinHeaders = ['x-liwan-release-pool', 'x-liwan-release-revision', 'x-liwan-release-fence']
     const hasPin = pinHeaders.some(key => req.headers[key] !== undefined)
     const pin = p.internal && hasPin ? { poolId: req.headers[pinHeaders[0]], routeRevision: Number(req.headers[pinHeaders[1]]), fence: Number(req.headers[pinHeaders[2]]) } : undefined
-    const lease = createReleaseLease(releaseRoutesDir, p.tenant, pin, 'http', p.internal ? req.headers['x-liwan-release-admission'] : undefined)
+    const lease = await createReleaseLease(releaseRoutesDir, p.tenant, pin, 'http', p.internal ? req.headers['x-liwan-release-admission'] : undefined)
     if (!p.odoo) {
       p.headers['x-liwan-release-pool'] = lease.context.poolId
       p.headers['x-liwan-release-revision'] = String(lease.context.routeRevision)
@@ -330,15 +369,29 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
     }
     return { ...p, release: lease.context, closeLease: lease.release }
   }
+  const refuse = (req, res, error) => {
+    auditRefusal(req, error)
+    const refusal = refusalResponse(error)
+    res.writeHead(refusal.statusCode, { 'content-type': refusal.contentType })
+    res.end(refusal.body)
+  }
+  // An open socket keeps what admitted it: the same tenant binding, a session envelope that still opens and, with
+  // release routing, the route generation its lease names (a barrier or a new generation ends it, so a migration never waits on a socket).
+  const socketStillAllowed = (req, p) => {
+    try {
+      const { registry } = readRegistries({ registryPath, restoreRegistryPath }, req.headers.host)
+      const current = requestPlan(req, registry, proxyToken, codec).tenant
+      if (current.tenantId !== p.tenant.tenantId || current.registryRevision !== p.tenant.registryRevision) return false
+      if (!p.release) return true
+      const route = readReleaseRoute(releaseRoutesDir, p.tenant.tenantId)
+      return route.poolId === p.release.poolId && route.routeRevision === p.release.routeRevision && route.fence === p.release.fence
+    } catch { return false }
+  }
   const server = http.createServer(async (req, res) => {
     let p
-    try { p = plan(req) } catch (error) {
-      auditRefusal(req, error)
-      const refusal = refusalResponse(error)
-      res.writeHead(refusal.statusCode, { 'content-type': refusal.contentType })
-      res.end(refusal.body)
-      return
-    }
+    try { p = await plan(req) } catch (error) { refuse(req, res, error); return }
+    // The bus is served by the upgrade handler only; a request that did not upgrade never reaches Odoo.
+    if (p.websocket) { p.closeLease?.(); refuse(req, res, Error('forbidden_websocket')); return }
     if (p.status) {
       try {
         const route = readReleaseRoute(releaseRoutesDir, p.tenant.tenantId, true)
@@ -349,7 +402,11 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
       } catch { res.writeHead(503); res.end('release_status_unavailable') }
       return
     }
-    if (p.closeLease) { res.once('finish', p.closeLease); res.once('close', p.closeLease) }
+    if (p.closeLease) {
+      res.once('finish', p.closeLease); res.once('close', p.closeLease)
+      // The lease was written off the event loop: a caller that left meanwhile has already had its `close`.
+      if (res.closed || req.socket.destroyed) { p.closeLease(); return }
+    }
     if (releaseAssetsDir !== undefined && (isReleaseAssetRequest(req.url) || isReleaseAssetRequest(p.path))) {
       if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(405, { allow: 'GET, HEAD' }); res.end(); return }
       const asset = readAsset(releaseAssetsDir, req.url)
@@ -362,7 +419,8 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
     let releaseBody = () => {}
     // H3/radix accepts one trailing slash on these BFF routes. Bound the same aliases.
     const publicPath = p.path.split('?')[0].replace(/\/$/, '')
-    const publicBodyLimit = p.prospect && signupApi.test(publicPath) ? 4096 : !p.internal ? publicAuthBodyLimits[publicPath] : undefined
+    const publicBodyLimit = p.prospect && signupApi.test(publicPath) ? 4096 : p.internal ? undefined
+      : publicAuthBodyLimits[publicPath] ?? (publicPath.startsWith('/api/auth/') ? PUBLIC_AUTH_BODY_LIMIT : undefined)
     if ((p.odoo || publicBodyLimit !== undefined || p.path.startsWith('/api/auth/')) && !['GET', 'HEAD'].includes(req.method)) {
       try {
         releaseBody = await (p.internal ? acquireInternalBody : acquireExternalBody)(req, res)
@@ -408,8 +466,8 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
       if (p.clearSession) {
         headers['cache-control'] = 'no-store'
         // A successful login may already replace the rejected cookie; never delete its replacement.
-        if (!(headers['set-cookie'] ?? []).some(cookie => cookie.startsWith('session_id='))) {
-          headers['set-cookie'] = [...(headers['set-cookie'] ?? []), 'session_id=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0']
+        if (!(headers['set-cookie'] ?? []).some(cookie => cookie.startsWith(HOST_PREFIX + sessionCookieName))) {
+          headers['set-cookie'] = [...(headers['set-cookie'] ?? []), sessionCookie(HOST_PREFIX, '')]
         }
       }
       res.writeHead(reply.statusCode, headers); reply.pipe(res)
@@ -421,10 +479,11 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
     destroyUpstreamWhenCallerCloses(res, upstream, p.internal)
     if (body) upstream.end(body); else req.pipe(upstream)
   })
-  server.on('upgrade', (req, socket, head) => {
+  server.on('upgrade', async (req, socket, head) => {
     let p
-    try { p = plan(req); if (!p.odoo || new URL(req.url, 'http://local').pathname !== '/websocket') throw Error() } catch (error) { auditRefusal(req, error); p?.closeLease?.(); socket.end(`HTTP/1.1 ${error.statusCode === 503 ? '503 Service Unavailable' : '403 Forbidden'}\r\nConnection: close\r\n\r\n`); return }
+    try { p = await plan(req); if (!p.websocket) throw Error('forbidden_route') } catch (error) { auditRefusal(req, error); p?.closeLease?.(); socket.end(`HTTP/1.1 ${error.statusCode === 503 ? '503 Service Unavailable' : '403 Forbidden'}\r\nConnection: close\r\n\r\n`); return }
     if (p.closeLease) socket.once('close', p.closeLease)
+    if (socket.destroyed) { p.closeLease?.(); return }
     const target = p.release ? new URL(p.release.wsUrl) : (p.restore ? restoreUpstreams : upstreams)[2]
     const upstream = http.request({ hostname: target.hostname, port: target.port, path: p.path, headers: p.headers })
     upstream.on('upgrade', (reply, remote, remoteHead) => {
@@ -433,9 +492,12 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
       if (remoteHead.length) socket.write(remoteHead)
       if (head.length) remote.write(head)
       remote.pipe(socket); socket.pipe(remote)
-      // Bounded open-connection revocation latency: terminate within 30s. Client reconnect rechecks registry.
-      const timer = setTimeout(() => { remote.destroy(); socket.destroy() }, 30000)
-      socket.on('close', () => { clearTimeout(timer); remote.destroy() })
+      const teardown = () => { remote.destroy(); socket.destroy() }
+      // Bounded revocation latency without cutting a healthy socket: it ends only when its admission no longer holds.
+      const timer = setInterval(() => { if (!socketStillAllowed(req, p)) teardown() }, socketRecheckMs)
+      // A websocket has no half-open state: when either side finishes, both go, so no pair or lease outlives its peer.
+      socket.on('end', teardown); remote.on('end', teardown)
+      socket.on('close', () => { clearInterval(timer); remote.destroy() })
       remote.on('error', () => socket.destroy()); socket.on('error', () => remote.destroy())
     })
     upstream.on('response', reply => { socket.end(`HTTP/1.1 ${reply.statusCode} Rejected\r\nConnection: close\r\n\r\n`); reply.resume() })
