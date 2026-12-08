@@ -12,7 +12,8 @@ from tools.shared_saas_lifecycle import tenant_telephony_effect as effect
 from tools.shared_saas_lifecycle.odoo_effect import EffectError
 
 REQUEST_ID = '687674dc-5789-4a99-b151-12d69f010cc3'
-ALLOCATION = {'host': 'acme.example.test', 'sipPort': 5060, 'rtpStart': 40100, 'rtpEnd': 40200}
+ALLOCATION = {'cellId': 'cell-1', 'cellHost': 'cell-1.pbx.example.test', 'domain': 'sip.acme.example.test'}
+STATIC_IP = '198.51.100.24'
 
 
 def allocation(**over):
@@ -52,6 +53,9 @@ class Case(unittest.TestCase):
     def path(self, tenant_id='acme', suffix='.json'):
         return os.path.join(self.state_dir, effect.STATE_DIRECTORY, tenant_id + suffix)
 
+    def quarantine_path(self, static_ip=STATIC_IP):
+        return os.path.join(self.state_dir, effect.STATE_DIRECTORY, effect.QUARANTINED_IPS_DIRECTORY, static_ip + '.json')
+
     def body(self, tenant_id='acme', suffix='.json'):
         with open(self.path(tenant_id, suffix), 'rb') as handle:
             return handle.read()
@@ -63,16 +67,22 @@ class Case(unittest.TestCase):
 
 
 class EnsureAndVerifyTest(Case):
-    def test_ensure_records_the_allocation_and_answers_active(self):
+    def test_ensure_records_the_cell_assignment_and_answers_active(self):
         answer = self.run_op('ensure')
         self.assertEqual({'operation': 'ensure', 'tenantId': 'acme', 'requestId': REQUEST_ID,
                           'state': 'active', 'stage': 'verified'}, answer)
         record = json.loads(self.body())
         self.assertEqual('acme', record['tenantId'])
-        self.assertEqual(ALLOCATION, {key: record[key] for key in effect.ALLOCATION_KEYS})
+        self.assertEqual({**ALLOCATION, 'staticIp': None}, {key: record[key] for key in effect.ALLOCATION_KEYS})
         self.assertTrue(record['enabled'])
         self.assertEqual(0o600, os.stat(self.path()).st_mode & 0o777)
         self.assertEqual(0o700, os.stat(os.path.dirname(self.path())).st_mode & 0o777)
+
+    def test_ensure_with_static_ip_records_it(self):
+        answer = self.run_op('ensure', allocation=allocation(staticIp=STATIC_IP))
+        self.assertEqual('active', answer['state'])
+        record = json.loads(self.body())
+        self.assertEqual(STATIC_IP, record['staticIp'])
 
     def test_verify_answers_the_record_it_provisioned_without_changing_it(self):
         self.run_op('ensure')
@@ -83,33 +93,44 @@ class EnsureAndVerifyTest(Case):
     def test_ensure_again_is_idempotent_and_leaves_the_record_alone(self):
         self.run_op('ensure')
         before = self.body()
-        for _ in range(2):
-            self.assertEqual('active', self.run_op('ensure')['state'])
+        self.assertEqual('active', self.run_op('ensure')['state'])
+        self.assertEqual('active', self.run_op('ensure', allocation=allocation(staticIp=None))['state'])
         self.assertEqual(before, self.body())
 
     def test_verify_before_any_ensure_is_state_missing(self):
         self.assertEqual('state_missing', self.code_of('verify'))
 
-    def test_another_allocation_for_a_recorded_company_is_never_a_silent_rewrite(self):
+    def test_another_assignment_for_a_recorded_company_is_never_a_silent_rewrite(self):
         self.run_op('ensure')
         before = self.body()
-        self.assertEqual('existing_target_refused', self.code_of('ensure', allocation=allocation(sipPort=5061)))
+        for changed in (allocation(cellId='cell-2'), allocation(cellHost='cell-2.pbx.example.test'),
+                        allocation(domain='sip.other.example.test'), allocation(staticIp=STATIC_IP)):
+            self.assertEqual('existing_target_refused', self.code_of('ensure', allocation=changed))
         self.assertEqual(before, self.body())
 
 
 class ExistingTargetTest(Case):
-    def test_another_company_holding_the_same_host_and_sip_port_is_refused(self):
-        self.run_op('ensure', tenant_id='globex', allocation=allocation(host='acme.example.test', rtpStart=41000, rtpEnd=41099))
+    def test_two_companies_share_one_cell_when_domains_and_static_ips_are_distinct(self):
+        self.run_op('ensure', tenant_id='acme', allocation=allocation(domain='sip.acme.example.test', staticIp=None))
+        self.assertEqual('active', self.run_op(
+            'ensure', tenant_id='globex', allocation=allocation(domain='sip.globex.example.test', staticIp=None))['state'])
+        self.assertEqual('active', self.run_op(
+            'ensure', tenant_id='initech', allocation=allocation(domain='sip.initech.example.test', staticIp=STATIC_IP))['state'])
+
+    def test_another_company_holding_the_same_domain_is_refused(self):
+        self.run_op('ensure', tenant_id='globex', allocation=allocation(cellId='cell-2', cellHost='cell-2.pbx.example.test'))
         self.assertEqual('existing_target_refused', self.code_of('ensure'))
         self.assertFalse(os.path.exists(self.path('acme')))  # never adopts another company's target
 
-    def test_an_overlapping_rtp_block_on_the_same_host_is_refused(self):
-        self.run_op('ensure', tenant_id='globex', allocation=allocation(rtpStart=40150, rtpEnd=40250))
-        self.assertEqual('existing_target_refused', self.code_of('ensure'))
+    def test_another_company_holding_the_same_static_ip_is_refused(self):
+        self.run_op('ensure', tenant_id='globex',
+                    allocation=allocation(cellId='cell-2', cellHost='cell-2.pbx.example.test',
+                                          domain='sip.globex.example.test', staticIp=STATIC_IP))
+        self.assertEqual('existing_target_refused', self.code_of('ensure', allocation=allocation(staticIp=STATIC_IP)))
         self.assertFalse(os.path.exists(self.path('acme')))
 
     def test_a_record_naming_another_company_is_refused_and_left_as_it_was(self):
-        self.run_op('ensure', tenant_id='globex')
+        self.run_op('ensure', tenant_id='globex', allocation=allocation(domain='sip.globex.example.test'))
         self.write_body('acme', json.loads(self.body('globex')))
         before = self.body('acme')
         self.assertEqual('existing_target_refused', self.code_of('ensure'))
@@ -121,9 +142,50 @@ class ExistingTargetTest(Case):
         self.assertIn('existing_target_refused', effect.ERROR_CODES)
 
 
+class StaticIpQuarantineTest(Case):
+    def test_drop_quarantines_static_ip_and_blocks_reassignment_until_cleared(self):
+        self.run_op('ensure', tenant_id='acme', allocation=allocation(staticIp=STATIC_IP))
+        self.assertEqual('removed', self.run_op('drop', tenant_id='acme')['state'])
+        qpath = self.quarantine_path(STATIC_IP)
+        self.assertTrue(os.path.isfile(qpath))
+        self.assertEqual(0o600, os.stat(qpath).st_mode & 0o777)
+        self.assertEqual(0o700, os.stat(os.path.dirname(qpath)).st_mode & 0o777)
+        with open(qpath, 'rb') as handle:
+            record = json.loads(handle.read())
+        self.assertEqual({'schemaVersion': 1, 'staticIp': STATIC_IP, 'tenantId': 'acme',
+                          'requestId': REQUEST_ID, 'quarantinedAt': record['quarantinedAt']}, record)
+        # Another company cannot claim the quarantined IP.
+        self.assertEqual('existing_target_refused', self.code_of(
+            'ensure', tenant_id='globex', allocation=allocation(domain='sip.globex.example.test', staticIp=STATIC_IP)))
+        self.assertFalse(os.path.exists(self.path('globex')))
+        # Even clearing acme.dropped does not bypass the IP quarantine.
+        os.unlink(self.path('acme', suffix='.dropped'))
+        self.assertEqual('existing_target_refused', self.code_of('ensure', tenant_id='acme', allocation=allocation(staticIp=STATIC_IP)))
+        # Repeated drop does not erase the quarantine record.
+        self.assertEqual('removed', self.run_op('drop', tenant_id='acme')['state'])
+        self.assertTrue(os.path.isfile(qpath))
+        # Once the operator verifies carrier allowlist removal and clears the quarantine, another company may use it.
+        os.unlink(qpath)
+        self.assertEqual('active', self.run_op(
+            'ensure', tenant_id='globex', allocation=allocation(domain='sip.globex.example.test', staticIp=STATIC_IP))['state'])
+
+    def test_drop_without_static_ip_writes_no_quarantine(self):
+        self.run_op('ensure', tenant_id='acme')
+        self.run_op('drop', tenant_id='acme')
+        self.assertFalse(os.path.exists(os.path.dirname(self.quarantine_path())))
+
+    def test_a_symlink_in_quarantined_ips_is_refused(self):
+        qdir = os.path.dirname(self.quarantine_path())
+        os.makedirs(os.path.dirname(qdir), mode=0o700, exist_ok=True)
+        target = os.path.join(self.state_dir, 'elsewhere')
+        os.mkdir(target, mode=0o700)
+        os.symlink(target, qdir)
+        self.assertEqual('runtime_path_invalid', self.code_of('ensure', allocation=allocation(staticIp=STATIC_IP)))
+
+
 class SuspendAndResumeTest(Case):
     def test_suspend_then_resume_keeps_every_recorded_value(self):
-        self.run_op('ensure')
+        self.run_op('ensure', allocation=allocation(staticIp=STATIC_IP))
         recorded = {key: json.loads(self.body())[key] for key in effect.ALLOCATION_KEYS}
         answer = self.run_op('suspend')
         self.assertEqual(('suspended', 'suspended'), (answer['state'], answer['stage']))
@@ -180,7 +242,7 @@ class OtherCompanyTest(Case):
         self.run_op('ensure')
         self.run_op('suspend')
         acme = self.body('acme')
-        self.run_op('ensure', tenant_id='globex', allocation=allocation(host='globex.example.test', sipPort=5080))
+        self.run_op('ensure', tenant_id='globex', allocation=allocation(domain='sip.globex.example.test'))
         self.assertEqual(acme, self.body('acme'))
         self.assertEqual('active', self.run_op('verify', tenant_id='globex')['state'])
         self.assertEqual('suspended', self.run_op('verify')['state'])
@@ -196,7 +258,7 @@ class OtherCompanyTest(Case):
 
 class AllocationLockTest(Case):
     def test_a_second_company_ensure_waits_while_the_allocation_lock_is_held(self):
-        """Two companies share one host's SIP port and RTP space: their `ensure` never scans and writes at once."""
+        """Domains and dedicated static IPs are unique across companies: `ensure` never scans and writes at once."""
         started, finished = threading.Event(), threading.Event()
         outcome = {}
 
@@ -204,7 +266,7 @@ class AllocationLockTest(Case):
             started.set()
             try:
                 outcome['answer'] = self.run_op('ensure', tenant_id='globex',
-                                                allocation=allocation(host='globex.example.test', sipPort=5080))
+                                                allocation=allocation(domain='sip.globex.example.test'))
             finally:
                 finished.set()
 
@@ -225,8 +287,8 @@ class AllocationLockTest(Case):
         self.assertTrue(os.path.isfile(os.path.join(self.state_dir, effect.STATE_DIRECTORY, effect.ALLOCATION_LOCK)))
 
     def test_another_company_ensure_is_not_refused_by_the_allocation_lock(self):
-        """It waits for the lock, so the answer is the allocation's, never `operation_in_progress`."""
-        self.run_op('ensure', tenant_id='globex', allocation=allocation(host='globex.example.test', sipPort=5080))
+        """It waits for the lock, so the answer is the assignment's, never `operation_in_progress`."""
+        self.run_op('ensure', tenant_id='globex', allocation=allocation(domain='sip.globex.example.test'))
         self.assertEqual('active', self.run_op('ensure')['state'])
 
 
@@ -270,10 +332,11 @@ class LockAndRequestTest(Case):
     def test_a_second_operation_on_the_same_company_is_refused_while_one_runs(self):
         with effect.tenant_lock(self.state_dir, 'acme'):
             self.assertEqual('operation_in_progress', self.code_of('ensure'))
-            self.assertEqual('active', self.run_op('ensure', tenant_id='globex')['state'])
+            self.assertEqual('active', self.run_op(
+                'ensure', tenant_id='globex', allocation=allocation(domain='sip.globex.example.test'))['state'])
 
     def test_a_link_in_place_of_the_record_is_refused(self):
-        self.run_op('ensure', tenant_id='globex')
+        self.run_op('ensure', tenant_id='globex', allocation=allocation(domain='sip.globex.example.test'))
         os.symlink(self.path('globex'), self.path('acme'))
         self.assertEqual('runtime_path_invalid', self.code_of('ensure'))
         self.assertFalse(os.path.exists(self.path('globex') + '.tmp'))
@@ -282,12 +345,42 @@ class LockAndRequestTest(Case):
         for operation in effect.OPERATIONS:
             body = request(operation, stateDir=self.state_dir)
             self.assertEqual(operation, effect.validate_request(body)['operation'])
-        bad = [request('destroy', stateDir=self.state_dir), request(schemaVersion=2, stateDir=self.state_dir),
-               request(tenantId='../x', stateDir=self.state_dir), request(requestId='nope', stateDir=self.state_dir),
-               {k: v for k, v in request(stateDir=self.state_dir).items() if k != 'allocation'},
-               request(allocation=allocation(sipPort=0), stateDir=self.state_dir),
-               request(allocation=allocation(rtpStart=40200, rtpEnd=40100), stateDir=self.state_dir),
-               request('verify', allocation=ALLOCATION, stateDir=self.state_dir), [], 'x']
+        for valid_alloc in (allocation(staticIp=None), allocation(staticIp=STATIC_IP), allocation(cellId='a')):
+            self.assertEqual('ensure', effect.validate_request(request(allocation=valid_alloc, stateDir=self.state_dir))['operation'])
+        bad = [
+            request('destroy', stateDir=self.state_dir),
+            request(schemaVersion=2, stateDir=self.state_dir),
+            request(tenantId='../x', stateDir=self.state_dir),
+            request(requestId='nope', stateDir=self.state_dir),
+            {k: v for k, v in request(stateDir=self.state_dir).items() if k != 'allocation'},
+            # Legacy host/SIP-port/RTP-block fields are rejected.
+            request(allocation={'host': 'acme.example.test', 'sipPort': 5060, 'rtpStart': 40100, 'rtpEnd': 40200},
+                    stateDir=self.state_dir),
+            request(allocation={**ALLOCATION, 'sipPort': 5060}, stateDir=self.state_dir),
+            request(allocation={**ALLOCATION, 'rtpStart': 40100, 'rtpEnd': 40200}, stateDir=self.state_dir),
+            # Invalid cellId / cellHost / domain.
+            request(allocation=allocation(cellId='Cell-1'), stateDir=self.state_dir),
+            request(allocation=allocation(cellId='1cell'), stateDir=self.state_dir),
+            request(allocation=allocation(cellId='cell_1'), stateDir=self.state_dir),
+            request(allocation=allocation(cellId='a' * 33), stateDir=self.state_dir),
+            request(allocation=allocation(cellId=''), stateDir=self.state_dir),
+            request(allocation=allocation(cellHost='singlelabel'), stateDir=self.state_dir),
+            request(allocation=allocation(domain='SIP.ACME.TEST'), stateDir=self.state_dir),
+            # Invalid staticIp: loopback, unspecified, IPv6, CIDR, malformed, non-string.
+            request(allocation=allocation(staticIp='127.0.0.1'), stateDir=self.state_dir),
+            request(allocation=allocation(staticIp='127.10.0.1'), stateDir=self.state_dir),
+            request(allocation=allocation(staticIp='0.0.0.0'), stateDir=self.state_dir),
+            request(allocation=allocation(staticIp='::1'), stateDir=self.state_dir),
+            request(allocation=allocation(staticIp='2001:db8::1'), stateDir=self.state_dir),
+            request(allocation=allocation(staticIp='256.1.1.1'), stateDir=self.state_dir),
+            request(allocation=allocation(staticIp='198.51.100.24/32'), stateDir=self.state_dir),
+            request(allocation=allocation(staticIp='198.51.100.024'), stateDir=self.state_dir),
+            request(allocation=allocation(staticIp=''), stateDir=self.state_dir),
+            request(allocation=allocation(staticIp=123), stateDir=self.state_dir),
+            request('verify', allocation=ALLOCATION, stateDir=self.state_dir),
+            [],
+            'x',
+        ]
         for body in bad:
             with self.assertRaises(EffectError) as caught:
                 effect.validate_request(body)

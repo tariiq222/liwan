@@ -3,16 +3,16 @@ import { z } from 'zod'
 /**
  * The body `pbx-agent` posts to `POST /api/v1/telephony/events` (design 4.5).
  *
- * The agent builds one envelope for both the live stream and the reconciliation pass, so a recovered call and a live
- * one are described the same way. `event_id` is assigned when the event enters the agent's durable queue and never
- * changes on a retry: the route is idempotent on it. Numbers travel raw; E164 normalisation belongs to Odoo, which
- * owns the contact matching.
+ * The agent builds one envelope for both the live FreeSWITCH ESL stream (`esl`) and the CDR reconciliation pass
+ * (`cdr`), so a recovered call and a live one are described the same way. `event_id` is assigned when the event enters
+ * the agent's durable queue and never changes on a retry: the route is idempotent on it. Numbers travel raw; E164
+ * normalisation belongs to Odoo, which owns the contact matching.
  *
  * `call.recording` is present on one event per recorded call only: when a leg of the call has ended and the agent
  * finds the call's recording file, it repeats that leg's end event with `recording: 'ready'` and nothing else
  * changed, so the call moves nowhere and only its recording state does.
  */
-export const TelephonyEventSourceSchema = z.enum(['ari', 'cel'])
+export const TelephonyEventSourceSchema = z.enum(['esl', 'cdr'])
 
 export const TelephonyEventCallStateSchema = z.enum([
   'ringing',

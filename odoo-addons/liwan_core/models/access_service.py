@@ -1017,7 +1017,7 @@ class LiwanAccessService(models.AbstractModel):
 
     @api.model
     def _liwan_reset_second_step(self, user, expected_version=None):
-        """Administrator reset: drop USER's sign-in codes and every remembered device, and audit it.
+        """Administrator reset: drop USER's sign-in codes, remembered devices and live sessions, and audit it.
 
         The user then signs in again with their password and a fresh code on a new device.
         """
@@ -1026,9 +1026,11 @@ class LiwanAccessService(models.AbstractModel):
         self._liwan_codes()._liwan_revoke_user(user)
         self._liwan_devices()._liwan_revoke_user(user)
         self.env['liwan.access.audit']._liwan_log(
-            'user.second_step_reset', user, before=None, after={'devices_revoked': True},
+            'user.second_step_reset', user, before=None, after={'devices_revoked': True, 'sessions_revoked': True},
         )
-        user._liwan_bump_record_versions()
+        user._liwan_access_write({'liwan_session_version': user.liwan_session_version + 1}, 'access.users.disable')
+        user.flush_recordset(['liwan_session_version'])  # the session token is read by raw SQL
+        self.env.cr.postcommit.add(self.env.registry.clear_cache)
         return user
 
     @api.model

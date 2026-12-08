@@ -1,42 +1,28 @@
--- Only the Node migrator can fill the sealed boxes during this transaction.
-DO $$ BEGIN
-  IF current_setting('liwan.seal_payment_tokens', true) IS DISTINCT FROM 'on' THEN
-    RAISE EXCEPTION 'payment token sealing requires the control-plane Node migrator';
-  END IF;
+-- Runtime grants (database audit 01). The API, the workers and the admin CLI connect as `liwan_control_app`, a role that owns
+-- nothing: it reads and writes rows and cannot create, alter or drop a table, disable a trigger, replace a guard function or
+-- write `schema_migrations`. The roles are cluster objects created beforehand (deploy/control-plane/control-roles.sql, run by
+-- ensure-roles.sh); this file runs as the role that owns the database (control-migrate) and records the same ACL in every
+-- database the migrations build, test, rehearsed and served alike.
+--
+-- Not granted on purpose: TRUNCATE (it skips row triggers), REFERENCES and TRIGGER. `schema_migrations` is read-only for the
+-- app: a service that could write it could forge the version a start-up gate trusts.
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO liwan_control_app, liwan_control_health;
 
-  -- Take the table lock before the token fence, the same order as the retirement check.
-  LOCK TABLE payment_methods IN ACCESS EXCLUSIVE MODE;
-  PERFORM pg_advisory_xact_lock_shared(1414482756, 1);
-  ALTER TABLE payment_methods
-    DROP CONSTRAINT payment_methods_token_present_check,
-    DROP CONSTRAINT payment_methods_token_unique,
-    ADD COLUMN token_fingerprint bytea;
-END $$;
+-- Tables and sequences that exist now ...
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO liwan_control_app;
+REVOKE INSERT, UPDATE, DELETE ON schema_migrations FROM liwan_control_app;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO liwan_control_app;
 
--- data-step: seal-payment-tokens
-DO $$ BEGIN
-  IF current_setting('liwan.seal_payment_tokens', true) IS DISTINCT FROM 'on' THEN
-    RAISE EXCEPTION 'payment token sealing requires the control-plane Node migrator';
-  END IF;
+-- ... and the functions: PostgreSQL grants EXECUTE to PUBLIC on every new function, so that is revoked here and, globally, for
+-- the functions this role creates later (a default privilege confined to one schema cannot remove a PUBLIC default). The app
+-- gets EXECUTE explicitly; the host alert timer's role gets the one function it reads (docs/operations/environment-bringup.md A6.3).
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO liwan_control_app;
+GRANT EXECUTE ON FUNCTION service_health_states(timestamptz) TO liwan_control_health;
 
-  -- The migrator has replaced each non-null text token with the hex of its sealed box and filled its fingerprint.
-  ALTER TABLE payment_methods
-    ALTER COLUMN provider_token TYPE bytea USING decode(provider_token, 'hex'),
-    ADD CONSTRAINT payment_methods_token_present_check CHECK (
-      (provider_token IS NULL AND status = 'removed' AND token_fingerprint IS NULL)
-      OR (provider_token IS NOT NULL AND octet_length(provider_token) >= 31
-          AND token_fingerprint IS NOT NULL AND octet_length(token_fingerprint) = 32)
-    ),
-    ADD CONSTRAINT payment_methods_token_unique UNIQUE (provider, mode, token_fingerprint);
-
-  -- Every token writer, including direct SQL, shares the checker's advisory fence until commit.
-  CREATE FUNCTION payment_methods_token_write_fence() RETURNS trigger LANGUAGE plpgsql AS $fence$
-  BEGIN
-    PERFORM pg_advisory_xact_lock_shared(1414482756, 1);
-    RETURN NULL;
-  END;
-  $fence$;
-  CREATE TRIGGER payment_methods_token_write_fence
-    BEFORE INSERT OR UPDATE OF provider_token, token_fingerprint OR DELETE OR TRUNCATE ON payment_methods
-    FOR EACH STATEMENT EXECUTE FUNCTION payment_methods_token_write_fence();
-END $$;
+-- Objects that later migrations create get the same grants, without each migration repeating them.
+ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO liwan_control_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE ON SEQUENCES TO liwan_control_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO liwan_control_app;

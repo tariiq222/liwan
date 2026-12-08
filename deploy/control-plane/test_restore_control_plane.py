@@ -156,6 +156,22 @@ class TestRestore(RestoreCase):
         self.assertEqual(argv[argv.index('--role') + 1], 'liwan_control')
         self.assertFalse({'--password', '-W'} & set(argv))
 
+    def test_the_new_database_is_created_for_the_owner_role_and_a_bad_role_name_is_refused(self):
+        tools = ScriptedTools()
+        self.run_restore(tools, '--owner-role', 'liwan_control_owner')
+        creates = [call[call.index('-c') + 1] for call in tools.calls_to('psql') if '-c' in call and call[call.index('-c') + 1].startswith('CREATE DATABASE')]
+        self.assertEqual(creates, ['CREATE DATABASE "liwan_control_scratch_x" OWNER "liwan_control_owner"'])
+        tools = ScriptedTools()
+        code, _, _ = self.run_restore(tools, '--owner-role', 'x"; DROP DATABASE y; --')
+        self.assertEqual(code, EXIT_REFUSED)
+        self.assertEqual(tools.calls_to('pg_restore'), [])
+
+    def test_without_an_owner_role_the_database_is_created_for_the_restoring_role(self):
+        tools = ScriptedTools()
+        self.run_restore(tools)
+        creates = [call[call.index('-c') + 1] for call in tools.calls_to('psql') if '-c' in call and call[call.index('-c') + 1].startswith('CREATE DATABASE')]
+        self.assertEqual(creates, ['CREATE DATABASE "liwan_control_scratch_x"'])
+
     def test_the_verification_reads_the_restored_database_and_not_a_guess(self):
         tools = ScriptedTools()
         self.run_restore(tools)

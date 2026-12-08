@@ -12,11 +12,11 @@ import { handleInternalEffect, type InternalEffectDeps } from '../shared/interna
 import { EFFECT_ACTOR, EFFECT_ISSUER, EFFECT_PATH } from '../shared/internal-effect-protocol.js'
 
 const f = vi.hoisted(() => ({
-  pool: vi.fn(), migrate: vi.fn(), query: vi.fn(), end: vi.fn(), charge: vi.fn(), send: vi.fn(),
+  pool: vi.fn(), requireServing: vi.fn(), query: vi.fn(), end: vi.fn(), charge: vi.fn(), send: vi.fn(),
   storage: vi.fn(), usage: vi.fn(), effect: vi.fn(), effectServer: vi.fn(), shutdown: vi.fn(),
 }))
 vi.mock('pg', () => ({ Pool: f.pool }))
-vi.mock('../db.js', async importOriginal => ({ ...await importOriginal<typeof import('../db.js')>(), migrate: f.migrate }))
+vi.mock('../db.js', async importOriginal => ({ ...await importOriginal<typeof import('../db.js')>(), requireServingDatabase: f.requireServing }))
 vi.mock('../config.js', () => ({ paymentTokenKeyring: () => paymentTokens, getConfig: () => ({
   key: 'k'.repeat(40), sharedRuntimeConfigPath: '/scratch/runtime.json', tenantRegistryPath: '/scratch/registry.json',
   tenantStorageEnabled: true, contactNotifyEmail: 'operator@example.test',
@@ -60,7 +60,7 @@ beforeEach(() => {
   f.pool.mockImplementation(function () {
     return { on: vi.fn(), query: f.query, connect: async () => ({ query: f.query, release: vi.fn() }), end: f.end }
   })
-  f.migrate.mockResolvedValue(undefined)
+  f.requireServing.mockResolvedValue(undefined)
   f.charge.mockResolvedValue({ outcome: 'unknown' })
   f.send.mockResolvedValue({ accepted: true })
   f.query.mockImplementation(async (sql: string, params?: unknown[]) => {
@@ -92,7 +92,7 @@ const allow = (state = VALID.state) => writeFileSync(permit, JSON.stringify({ ..
 const writes = () => f.query.mock.calls.map(([sql]) => String(sql))
 const noWork = () => {
   expect(f.pool).not.toHaveBeenCalled()
-  expect(f.migrate).not.toHaveBeenCalled()
+  expect(f.requireServing).not.toHaveBeenCalled()
   expect(f.query).not.toHaveBeenCalled() // Includes shared/storage claims, health writes and commercial jobs.
   expect(f.charge).not.toHaveBeenCalled()
   expect(f.send).not.toHaveBeenCalled()
@@ -139,7 +139,7 @@ describe('shared worker release admission', () => {
       const attempt = f.query.mock.calls.find(([sql]) => sql.startsWith('INSERT INTO payment_attempts'))?.[1]?.[0]
       expect(attempt).toMatch(/^[0-9a-f-]{36}$/)
       expect(f.charge.mock.calls[0][0]).toMatchObject({ given_id: attempt, token: 'synthetic-card' })
-      expect(f.migrate).toHaveBeenCalledTimes(1)
+      expect(f.requireServing).toHaveBeenCalledTimes(1)
       expect(f.send).toHaveBeenCalledTimes(1)
       expect(writes().some(sql => sql.includes('SELECT queued.id FROM shared_jobs'))).toBe(true)
       expect(writes().some(sql => sql.includes('INSERT INTO service_heartbeats'))).toBe(true)

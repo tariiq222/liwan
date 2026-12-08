@@ -1,7 +1,7 @@
 import { getRouterParam } from 'h3'
-import { companyNotes, noteId } from '../../../../utils/ai/memory'
+import { approveCompanyNote, noteId } from '../../../../utils/ai/memory'
 
 export default defineEventHandler((event) => {
   assertSameSiteJson(event)
-  return companyNotes(event, 'POST', `/${noteId(getRouterParam(event, 'id'))}/approve`)
+  return approveCompanyNote(event, noteId(getRouterParam(event, 'id')))
 })

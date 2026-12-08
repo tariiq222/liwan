@@ -8,7 +8,9 @@ import re
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.serializers.properties import dump_values
 
-FORMULA_PREFIXES = ('=', '+', '-', '@', '\t', '\r')
+FORMULA_PREFIXES = ('=', '+', '-', '@', '|', '\t', '\r')
+# What some spreadsheets skip before reading a formula.
+IGNORED_LEADING = ' \n'
 E164 = re.compile(r'\+[0-9]{6,15}')
 # What separates the option keys of a multi-valued property in one cell.
 OPTION_SEPARATOR = ', '
@@ -30,7 +32,7 @@ def refuse_oversized_export(row_count):
 
 def safe_cell(value):
     """A text cell a spreadsheet will not run as a formula."""
-    return f"'{value}" if value.startswith(FORMULA_PREFIXES) else value
+    return f"'{value}" if value.lstrip(IGNORED_LEADING).startswith(FORMULA_PREFIXES) else value
 
 
 def phone_cell(value):

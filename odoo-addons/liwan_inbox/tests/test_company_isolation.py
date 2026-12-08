@@ -19,7 +19,7 @@ from odoo.addons.liwan_api.tests.common import (
     cover_isolation_routes,
     set_probe_feature,
 )
-from odoo.addons.liwan_core.models.secret_box import KEY_ENV
+from odoo.addons.liwan_core.models.secret_box import KEY_ID_ENV, KEYS_ENV
 from odoo.addons.liwan_inbox.adapters import whatsapp
 from odoo.addons.liwan_inbox.models.constants import INBOX_FEATURE
 from odoo.addons.liwan_inbox.tests.common import ACCESS_TOKEN, APP_SECRET, store_event
@@ -45,7 +45,8 @@ class TestInboxCompanyIsolation(CompanyIsolationCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        env_patch = patch.dict(os.environ, {KEY_ENV: base64.urlsafe_b64encode(os.urandom(32)).decode()})
+        key = base64.urlsafe_b64encode(os.urandom(32)).decode()
+        env_patch = patch.dict(os.environ, {KEYS_ENV: f'k1:{key}', KEY_ID_ENV: 'k1'})
         env_patch.start()
         cls.addClassCleanup(env_patch.stop)
         # The two routes that read Meta live answer from these stubs; a hidden record must never reach them.

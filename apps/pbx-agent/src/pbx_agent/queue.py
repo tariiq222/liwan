@@ -1,9 +1,8 @@
-"""The durable local event queue (design 4.5, 4.6): one SQLite file, one row per event.
+"""The durable local multi-tenant event queue (design D2, 4.5, 4.6): one SQLite file, one row per event.
 
-The queue is the only place an ``event_id`` is assigned, and it is written into the stored bytes, so every retry
-posts exactly the same body and Odoo's idempotency key never moves. A row is acknowledged only after a 2xx and is
-otherwise retried forever; the file stays bounded because acknowledged rows, finished call legs and announced
-recordings are pruned (``ACKED_RETENTION_SECONDS``, ``LEG_RETENTION_SECONDS``).
+Every queued row, claimed call leg, and announced recording is explicitly scoped by ``tenant_id`` so the
+delivery worker signs and posts each event strictly to that tenant's ``odoo_events_url`` with that tenant's
+derived ``events_key``, and leg/recording deduplication never collides across tenants.
 """
 
 from __future__ import annotations
@@ -20,17 +19,16 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 ACKED_RETENTION_SECONDS = 24 * 60 * 60
-# Legs and announced recordings are kept for as long as CEL can replay a call, so a replayed row is never sent twice.
 LEG_RETENTION_SECONDS = 3 * 24 * 60 * 60
 
-# The two keys the queue takes once only: a call leg the live stream delivered, and a call whose recording was announced.
-_CLAIM_LEG = "INSERT OR IGNORE INTO legs (leg_key, first_seen_at) VALUES (?, ?)"
-_CLAIM_RECORDING = "INSERT OR IGNORE INTO recordings (linkedid, announced_at) VALUES (?, ?)"
+_CLAIM_LEG = "INSERT OR IGNORE INTO legs (tenant_id, leg_key, first_seen_at) VALUES (?, ?, ?)"
+_CLAIM_RECORDING = "INSERT OR IGNORE INTO recordings (tenant_id, linkedid, announced_at) VALUES (?, ?, ?)"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     event_id TEXT NOT NULL UNIQUE,
+    tenant_id TEXT NOT NULL,
     body BLOB NOT NULL,
     created_at INTEGER NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
@@ -39,31 +37,32 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS events_due ON events (acknowledged_at, next_attempt_at);
 CREATE TABLE IF NOT EXISTS legs (
-    leg_key TEXT PRIMARY KEY,
-    first_seen_at INTEGER NOT NULL
+    tenant_id TEXT NOT NULL,
+    leg_key TEXT NOT NULL,
+    first_seen_at INTEGER NOT NULL,
+    PRIMARY KEY (tenant_id, leg_key)
 );
 CREATE TABLE IF NOT EXISTS recordings (
-    linkedid TEXT PRIMARY KEY,
-    announced_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS meta (
-    name TEXT PRIMARY KEY,
-    value TEXT NOT NULL
+    tenant_id TEXT NOT NULL,
+    linkedid TEXT NOT NULL,
+    announced_at INTEGER NOT NULL,
+    PRIMARY KEY (tenant_id, linkedid)
 );
 """
 
 
 @dataclass(frozen=True)
 class QueuedEvent:
-    """One stored event, exactly as it will be posted."""
+    """One stored event, scoped to its tenant, exactly as it will be posted."""
 
     event_id: str
+    tenant_id: str
     body: bytes
     attempts: int
 
 
 class EventQueue:
-    """Thread-safe access to the SQLite queue; the database calls are short and local."""
+    """Thread-safe access to the SQLite queue; every operation is local and scoped by ``tenant_id``."""
 
     def __init__(self, path: Path) -> None:
         self._lock = threading.Lock()
@@ -75,48 +74,50 @@ class EventQueue:
             self._connection.executescript(SCHEMA)
             self._connection.commit()
 
-    def enqueue(self, payload: dict, *, now: int) -> str:
-        """Store one event under a new ``event_id``; every later attempt posts these same bytes."""
+    def enqueue(self, tenant_id: str, payload: dict, *, now: int) -> str:
+        """Store one event for ``tenant_id`` under a new ``event_id``; every retry posts these same bytes."""
         with self._lock, self._connection:
-            return self._store(payload, now=now)
+            return self._store(tenant_id, payload, now=now)
 
-    def enqueue_for_leg(self, leg_key: str, payload: dict, *, now: int) -> str | None:
-        """Store one event and claim its call leg in one transaction; ``None`` when the leg was already seen."""
+    def enqueue_for_leg(self, tenant_id: str, leg_key: str, payload: dict, *, now: int) -> str | None:
+        """Store one event and claim ``(tenant_id, leg_key)`` atomically; ``None`` when already seen."""
         with self._lock, self._connection:
-            return self._store(payload, now=now) if self._claim(_CLAIM_LEG, leg_key, now=now) else None
+            if not self._claim(_CLAIM_LEG, tenant_id, leg_key, now=now):
+                return None
+            return self._store(tenant_id, payload, now=now)
 
-    def enqueue_for_recording(self, linkedid: str, payload: dict, *, now: int) -> str | None:
-        """Store one event and claim the call's recording in one transaction; ``None`` when it was already announced."""
+    def enqueue_for_recording(self, tenant_id: str, linkedid: str, payload: dict, *, now: int) -> str | None:
+        """Store one event and claim ``(tenant_id, linkedid)`` atomically; ``None`` when already announced."""
         with self._lock, self._connection:
-            return self._store(payload, now=now) if self._claim(_CLAIM_RECORDING, linkedid, now=now) else None
+            if not self._claim(_CLAIM_RECORDING, tenant_id, linkedid, now=now):
+                return None
+            return self._store(tenant_id, payload, now=now)
 
-    def mark_leg(self, leg_key: str, *, now: int) -> None:
-        """Remember a call leg the live stream already delivered, so reconciliation leaves it alone."""
+    def mark_leg(self, tenant_id: str, leg_key: str, *, now: int) -> None:
+        """Remember a call leg the live stream already delivered, so CDR reconciliation leaves it alone."""
         with self._lock, self._connection:
-            self._claim(_CLAIM_LEG, leg_key, now=now)
+            self._claim(_CLAIM_LEG, tenant_id, leg_key, now=now)
 
-    def _claim(self, claim: str, key: str, *, now: int) -> bool:
-        """Take a once-only key; ``False`` when it was taken before. The caller holds the lock and the transaction."""
-        return self._connection.execute(claim, (key, now)).rowcount == 1
+    def _claim(self, claim: str, tenant_id: str, key: str, *, now: int) -> bool:
+        return self._connection.execute(claim, (tenant_id, key, now)).rowcount == 1
 
-    def _store(self, payload: dict, *, now: int) -> str:
-        """Write one row; the caller holds the lock and the transaction."""
+    def _store(self, tenant_id: str, payload: dict, *, now: int) -> str:
         event_id = str(uuid.uuid4())
         body = canonical_json({**payload, "event_id": event_id})
         self._connection.execute(
-            "INSERT INTO events (event_id, body, created_at, next_attempt_at) VALUES (?, ?, ?, ?)",
-            (event_id, body, now, now),
+            "INSERT INTO events (event_id, tenant_id, body, created_at, next_attempt_at) VALUES (?, ?, ?, ?, ?)",
+            (event_id, tenant_id, body, now, now),
         )
         return event_id
 
     def due(self, *, now: int, limit: int = 20) -> list[QueuedEvent]:
         with self._lock:
             rows = self._connection.execute(
-                "SELECT event_id, body, attempts FROM events "
+                "SELECT event_id, tenant_id, body, attempts FROM events "
                 "WHERE acknowledged_at IS NULL AND next_attempt_at <= ? ORDER BY seq LIMIT ?",
                 (now, limit),
             ).fetchall()
-        return [QueuedEvent(row["event_id"], row["body"], row["attempts"]) for row in rows]
+        return [QueuedEvent(row["event_id"], row["tenant_id"], row["body"], row["attempts"]) for row in rows]
 
     def acknowledge(self, event_id: str, *, now: int) -> None:
         with self._lock, self._connection:
@@ -136,18 +137,6 @@ class EventQueue:
         with self._lock:
             row = self._connection.execute("SELECT COUNT(*) FROM events WHERE acknowledged_at IS NULL").fetchone()
         return int(row[0])
-
-    def meta_get(self, name: str, default: str | None = None) -> str | None:
-        with self._lock:
-            row = self._connection.execute("SELECT value FROM meta WHERE name = ?", (name,)).fetchone()
-        return default if row is None else str(row["value"])
-
-    def meta_set(self, name: str, value: str) -> None:
-        with self._lock, self._connection:
-            self._connection.execute(
-                "INSERT INTO meta (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
-                (name, value),
-            )
 
     def prune(self, *, now: int) -> tuple[int, int, int]:
         """Delete acknowledged events past their window, and call legs and announced recordings past the replay horizon."""

@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { migrate } from '../db.js'
+import { RUNTIME_ROLE, roleUrl } from './helpers/control-roles.js'
 import { createApp } from '../http.js'
 import { assertCatalogCompatible, CatalogGateError } from '../commercial/catalog-gate.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
@@ -16,6 +17,8 @@ import { url, client, money, monthly } from './commercial-helpers.js'
 import { vendorSession } from './helpers/vendor-session.js'
 
 const suite = url ? describe.sequential : describe.skip
+// The CLI refuses a superuser URL, so it connects as the runtime role the migrated scratch database grants.
+let runtimeUrl = ''
 const controlPlaneRoot = fileURLToPath(new URL('../..', import.meta.url))
 const repositoryRoot = fileURLToPath(new URL('../../../..', import.meta.url))
 const REASON = 'Catalog compatibility gate test'
@@ -55,7 +58,7 @@ function runCli(args: string[], env: Record<string, string | undefined> = {}): P
         PATH: process.env.PATH,
         HOME: process.env.HOME,
         USER: process.env.USER,
-        CONTROL_DATABASE_URL: url,
+        CONTROL_DATABASE_URL: runtimeUrl,
         CONTROL_INSTALLATION_ID: 'catalog-gate-cli-test',
         CONTROL_SERVICE_KEY: 'k'.repeat(40),
         ADMIN_SECRET_KEYS: `k1:${'s'.repeat(40)}`,
@@ -281,6 +284,7 @@ suite('commercial catalog compatibility gate & catalog-sync', () => {
 
   beforeAll(async () => {
     await migrate(pool)
+    runtimeUrl = await roleUrl(url!, RUNTIME_ROLE)
     platformV5Bytes = await readFile(join(repositoryRoot, 'deploy/catalog/solutions/platform_v5.json'))
     platformV5Sha256 = createHash('sha256').update(platformV5Bytes).digest('hex')
     baseSolution = JSON.parse(platformV5Bytes.toString('utf8')) as SolutionJson

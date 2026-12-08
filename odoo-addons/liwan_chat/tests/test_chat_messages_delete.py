@@ -104,7 +104,7 @@ class TestChatSettingsAndMessageDelete(LiwanApiCase):
         self.authenticate('del_peer', 'del_peer_pass_123')
         self.assertEqual(self.api('DELETE', f"{path}/messages/{mine['id']}").status_code, 403)
         self.authenticate('del_manager', 'del_manager_pass_123')
-        self.assertEqual(self.api('DELETE', f"{path}/messages/{mine['id']}").status_code, 403)
+        self.assertEqual(self.api('DELETE', f"{path}/messages/{mine['id']}").status_code, 404)
         self.authenticate('api_emp', 'api_emp_pass_123')
         self.assertEqual(self.api('DELETE', f"{path}/messages/999999999").status_code, 404)
 

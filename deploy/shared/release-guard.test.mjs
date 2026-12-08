@@ -141,6 +141,10 @@ test('a finished response leaves no lease in the maintenance status, a running o
   const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'first', odooUrl: blueUrl, webUrl: blueUrl, releaseRoutesDir: root })
   const base = await listen(guard)
   t.after(() => { for (const server of [guard, blue]) { server.closeAllConnections(); server.close() } })
+  // A caller can see a Content-Length response complete before the guard has released its lease and ended that
+  // response, so a finished response is the guard's own end of it.
+  let responseEnded = false
+  guard.on('request', (req, res) => { if (req.url === '/api/v1/me') res.once('finish', () => { responseEnded = true }) })
   const cookie = `__Host-session_id=${sessionCodec(keys, 'first').seal('same_session', tenant)}`
   const status = async () => JSON.parse((await call(base, '/_liwan/release-status', { host: tenant.host, 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1' })).body).leases
   const pending = call(base, '/api/v1/me', { host: tenant.host, cookie })
@@ -148,5 +152,10 @@ test('a finished response leaves no lease in the maintenance status, a running o
   assert.deepEqual(await status(), [{ poolId: 'blue', operation: 'http' }])
   hold.end('done')
   assert.equal((await pending).body, 'done')
+  const deadline = Date.now() + 2000
+  while (!responseEnded) {
+    assert.ok(Date.now() < deadline, 'the guard must end its response once it released the lease')
+    await new Promise(resolve => setImmediate(resolve))
+  }
   assert.deepEqual(await status(), [])
 })

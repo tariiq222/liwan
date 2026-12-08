@@ -221,7 +221,7 @@ messages from `summary_covers` on. There are no provider cache markers yet.
   2,000 characters, at most 24,000 characters in all, never ending between a tool call and its results; the result is cut to 3,000);
   `summary_covers` moves over exactly the messages the call read, so a window too long for one call is summarised over several, and what
   is not covered yet stays verbatim. It is one attempt with a 15 second timeout
-  (also bounded by the run deadline), outside `max_steps` and the per-run token caps like `route`, reported as a `summary` call: `model_call`
+  (also bounded by the run deadline), outside `max_steps`, counted against the per-run token caps and skipped once one is spent like `route`, reported as a `summary` call: `model_call`
   and `model_usage` with outcome `ok`, `failed` or `aborted`. An error, a timeout or an empty reply keeps the previous summary, logs the
   exception class only, and the run goes on: messages no summary covers stay verbatim, so history is never dropped without a summary.
   The state then records `summary_failed_users` (the user-message count at the attempt) and no new attempt is made until 3 more user
@@ -244,7 +244,8 @@ without a key is refused with 409 `ai_tenant_key_missing`; there is no fallback 
 signed AI acknowledgement (`consent_signed` false) is refused with 403 `ai_consent_required` before any provider call,
 whatever the provider (spec 2026-11-04 §6.8); what may reach a provider is limited by the Nuxt server's outbound data
 policy (§6.12), never by a provider's location. `max_output_tokens` stops a platform run with `limit_reached`
-(`output_tokens`) once its plan calls reached the cap. Every `model_call` event names its `billing` and its `turn_id`. The routes
+(`output_tokens`) once its calls reached the cap. The `route`, `summary` and plan calls of a request count against both per-run caps, and a
+spent cap also skips the `title` call. Every `model_call` event names its `billing` and its `turn_id`. The routes
 `GET /v1/tenant/config`, `PUT /v1/tenant/config/retention`, `PUT|DELETE /v1/tenant/config/key` never return the key, only
 `configured`, the provider, the model, the base URL and its last four characters.
 
@@ -275,8 +276,9 @@ beside the key (required for it, refused for every other provider, which keep th
 without echoing the key: `invalid` for a URL that is not `https` on port 443 without credentials, query or fragment, or whose host is a raw
 IP address, a single-label name or not lowercase ASCII; `ai_base_url_not_public` when any address the host resolves to is not globally
 routable unicast (private, loopback, link-local, CGNAT, multicast, reserved, IPv6 ULA). The `ai` container sits on internal networks, where
-a public name does not resolve, so a host this process cannot resolve is accepted and left to `ai-egress`, which refuses a private
-destination every time it connects (`deploy/ai-egress/render.sh`). The host files (`tenant_egress.py`) are one hostname per line, written
+a public name does not resolve, so behind `ai-egress` (`AI_TENANT_EGRESS_DIR` set) a host this process cannot resolve is accepted and left to
+the proxy, which refuses an unresolved or private destination every time it connects (`deploy/ai-egress/render.sh`); without a proxy an
+empty or failed answer is `ai_base_url_not_public`. The host files (`tenant_egress.py`) are one hostname per line, written
 atomically; a failed write answers 503 `ai_egress_unavailable` after the key was saved, and the same save may be repeated.
 
 The tenant schema has one definition, the CREATE TABLE statements, and a version in `ai_tenant_schema.schema_version` (`store.schema_version()`). `--initialize-tenant <db>` creates it whole at that version, or brings a schema an older release created forward through `store.SCHEMA_STEPS`, one step and its version number per transaction; on a schema already at that version it only validates and runs no DDL. Version 1 is the schema of the last release before versioning, which has no `schema_version` column: the command labels it version 1 only when its columns are exactly that release's (`BASELINE_COLUMNS_SHA256`). A schema change edits the CREATE statements and appends the step that makes the same change to an existing schema. Bootstrap and runtime compare every column (name, type, nullability) of the service's own tables with the CREATE TABLE statements, so a schema at another version or edited by hand is refused with `ai_state_incompatible` naming the version found, the version expected and the columns.

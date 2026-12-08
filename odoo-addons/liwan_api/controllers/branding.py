@@ -12,7 +12,7 @@ from odoo.addons.liwan_api.serializers.company import (
 
 class BrandingController(http.Controller):
 
-    @http.route('/api/v1/branding', type='json2', auth='public', methods=['GET'], readonly=True)
+    @http.route('/api/v1/branding', type='json2', auth='public', methods=['GET'], readonly=True, save_session=False)
     @api_handler
     def branding(self):
         # `auth='public'`: no session, so the tenant singleton and its root company are

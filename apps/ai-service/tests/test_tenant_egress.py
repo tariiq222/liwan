@@ -1,5 +1,6 @@
 """A tenant's own endpoint: which base URLs are accepted, and how the egress proxy learns the host of a saved key."""
 import asyncio
+import socket
 from dataclasses import replace
 
 import httpx
@@ -74,19 +75,33 @@ def test_global_unicast_addresses_are_public(address):
 
 
 async def test_every_resolved_address_must_be_public(resolving):
-    assert await check_base_url("https://llm.tenant.example/v1") == "llm.tenant.example"
+    assert await check_base_url("https://llm.tenant.example/v1", behind_proxy=False) == "llm.tenant.example"
     resolving["llm.tenant.example"] = ["93.184.216.34", "10.0.0.7"]  # one private address is enough to refuse
     with pytest.raises(BaseUrlRefusedError) as refused:
-        await check_base_url("https://llm.tenant.example/v1")
+        await check_base_url("https://llm.tenant.example/v1", behind_proxy=False)
     assert refused.value.code == "ai_base_url_not_public"
     resolving["llm.tenant.example"] = ["::1"]
     with pytest.raises(BaseUrlRefusedError):
-        await check_base_url("https://llm.tenant.example/v1")
+        await check_base_url("https://llm.tenant.example/v1", behind_proxy=False)
 
 
 async def test_a_host_this_process_cannot_resolve_is_left_to_the_proxy(resolving):
-    # Inside an internal Docker network no public name resolves; ai-egress refuses a private destination when it connects.
-    assert await check_base_url("https://elsewhere.example/v1") == "elsewhere.example"
+    # Inside an internal Docker network no public name resolves; ai-egress resolves and refuses when it connects.
+    assert await check_base_url("https://elsewhere.example/v1", behind_proxy=True) == "elsewhere.example"
+
+
+async def test_without_a_proxy_a_host_that_does_not_resolve_is_refused(resolving):
+    with pytest.raises(BaseUrlRefusedError) as refused:
+        await check_base_url("https://elsewhere.example/v1", behind_proxy=False)
+    assert refused.value.code == "ai_base_url_not_public"
+
+
+async def test_a_failed_lookup_is_an_empty_answer(monkeypatch):
+    async def failing(*args, **kwargs):
+        raise socket.gaierror("no such host")
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", failing)
+    assert await tenant_egress.resolve("llm.tenant.example") == []
 
 
 def test_a_key_needs_its_providers_own_host_or_the_tenants():

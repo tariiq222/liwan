@@ -14,6 +14,7 @@ from odoo.addons.liwan_api.models.login_throttle import (
     MAX_DELAY,
     delay_after,
 )
+from odoo.addons.liwan_api.models.res_users import DEVICE_COOKIE
 from odoo.addons.liwan_api.tests.common import LiwanApiCase
 
 PASSWORD = 'throttle-pass-123'
@@ -39,8 +40,9 @@ class TestLoginThrottle(LiwanApiCase):
         self.now = START
         self.patch(login_throttle, '_now', lambda: self.now)
         # Odoo's own cooldown reads the request; the throttle runs only when there is one, so the tests supply it.
-        request = MagicMock()
+        request = self.request = MagicMock()
         request.cookies.get.return_value = None
+        request.httprequest.cookies = {}
         request.httprequest.environ = {'REMOTE_ADDR': '10.0.0.1'}
         for module in ('odoo.addons.base.models.res_users', 'odoo.addons.liwan_api.models.res_users'):
             patcher = patch(f'{module}.request', request)
@@ -77,6 +79,13 @@ class TestLoginThrottle(LiwanApiCase):
         self.env.invalidate_all()
         key = self.env['liwan.login.throttle']._liwan_key(login)
         return self.env['liwan.login.throttle'].search([('key', '=', key)])
+
+    def _from(self, address, device_token=None):
+        self.request.httprequest.environ = {'REMOTE_ADDR': address}
+        self.request.httprequest.cookies = {DEVICE_COOKIE: device_token} if device_token else {}
+
+    def _device(self, user):
+        return self.env['liwan.login.device']._liwan_issue(user, 'laptop')[1]
 
     def test_the_delay_doubles_from_the_first_free_limit_up_to_the_cap(self):
         self.assertEqual(delay_after(FREE_FAILURES - 1), timedelta(0))
@@ -198,7 +207,7 @@ class TestLoginThrottle(LiwanApiCase):
         self.assertFalse(self.mails)
 
     def test_a_counter_fault_still_surfaces_the_plain_refusal(self):
-        def broken(model, key, login):
+        def broken(model, key, origin, login):
             raise ValueError(login)
 
         with patch.object(type(self.env['liwan.login.throttle']), '_liwan_record_failure', broken):
@@ -225,6 +234,58 @@ class TestLoginThrottle(LiwanApiCase):
             self.fail('the password was not refused')
         self.assertEqual(self._row(self.alice.login).failures, FREE_FAILURES)
         self._refused(self.alice.login, PASSWORD)
+
+    def test_a_password_set_from_a_reset_link_signs_in_at_once(self):
+        self._fail(self.alice.login, FREE_FAILURES, step=timedelta(seconds=1))
+        self._refused(self.alice.login, PASSWORD)
+        _link, token = self.env['liwan.account.token']._liwan_issue(self.alice, 'reset')
+        self.env['liwan.access.service']._liwan_reset_password_with_token(token, 'a-brand-new-pass-456')
+        self.assertFalse(self._row(self.alice.login))
+        self.assertEqual(self._login(self.alice.login, 'a-brand-new-pass-456')['uid'], self.alice.id)
+
+    def test_failures_from_one_address_do_not_close_the_account_to_another(self):
+        self._fail(self.alice.login, FREE_FAILURES, step=timedelta(seconds=1))
+        self._refused(self.alice.login, PASSWORD)
+        self._from('10.0.0.2')
+        self.assertEqual(self._login(self.alice.login, PASSWORD)['uid'], self.alice.id)
+        self._from('10.0.0.1')
+        self._refused(self.alice.login, PASSWORD)
+
+    def test_a_remembered_device_of_the_account_is_not_closed_by_the_failures_of_others(self):
+        token = self._device(self.alice)
+        self._fail(self.alice.login, FREE_FAILURES, step=timedelta(seconds=1))
+        self._from('10.0.0.1', token)
+        self.assertEqual(self._login(self.alice.login, PASSWORD)['uid'], self.alice.id)
+
+    def test_a_remembered_device_is_slowed_by_its_own_failures_whatever_its_address(self):
+        token = self._device(self.alice)
+        self._from('10.0.0.1', token)
+        self._fail(self.alice.login, FREE_FAILURES, step=timedelta(seconds=1))
+        self._from('10.0.0.2', token)
+        self._refused(self.alice.login, PASSWORD)
+
+    def test_the_device_of_another_account_or_a_revoked_one_opens_nothing(self):
+        stranger, revoked = self._device(self.bob), self._device(self.alice)
+        self.env['liwan.login.device']._liwan_revoke_user(self.alice)
+        self._fail(self.alice.login, FREE_FAILURES, step=timedelta(seconds=1))
+        for token in (stranger, revoked):
+            self._from('10.0.0.1', token)
+            self._refused(self.alice.login, PASSWORD)
+
+    def test_one_notice_a_day_however_many_addresses_reach_the_cap(self):
+        self._fail(self.alice.login, CAP_FAILURES)
+        self._from('10.0.0.2')
+        self._fail(self.alice.login, CAP_FAILURES)
+        self.assertEqual(len(self.mails), 1)
+
+    def test_a_password_link_drops_the_counters_of_every_address(self):
+        for address in ('10.0.0.1', '10.0.0.2'):
+            self._from(address)
+            self._fail(self.alice.login, FREE_FAILURES, step=timedelta(seconds=1))
+        self.assertEqual(len(self._row(self.alice.login)), 2)
+        _link, token = self.env['liwan.account.token']._liwan_issue(self.alice, 'reset')
+        self.env['liwan.access.service']._liwan_reset_password_with_token(token, 'a-brand-new-pass-456')
+        self.assertFalse(self._row(self.alice.login))
 
     def test_no_request_means_no_throttle(self):
         with patch('odoo.addons.liwan_api.models.res_users.request', None):

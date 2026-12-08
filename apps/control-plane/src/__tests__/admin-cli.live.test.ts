@@ -6,11 +6,14 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Pool } from 'pg'
 import { migrate } from '../db.js'
+import { RUNTIME_ROLE, roleUrl } from './helpers/control-roles.js'
 
 const url = process.env.CONTROL_TEST_DATABASE_URL
 const root = fileURLToPath(new URL('../..', import.meta.url))
 // The import reads the catalog from the repository and runs the repository check against it.
 const repositoryRoot = fileURLToPath(new URL('../../../..', import.meta.url))
+// The CLI refuses a superuser URL, so it connects as the runtime role the migrated scratch database grants.
+let runtimeUrl = ''
 const linkPattern = /^http:\/\/localhost:3100\/enroll#[A-Za-z0-9_-]{43}\n$/
 
 function runCli(args: string[], env: Record<string, string | undefined> = {}): Promise<{ code: number | null; stdout: string; stderr: string }> {
@@ -21,7 +24,7 @@ function runCli(args: string[], env: Record<string, string | undefined> = {}): P
         PATH: process.env.PATH,
         HOME: process.env.HOME,
         USER: process.env.USER,
-        CONTROL_DATABASE_URL: url,
+        CONTROL_DATABASE_URL: runtimeUrl,
         CONTROL_INSTALLATION_ID: 'cli-test-installation',
         CONTROL_SERVICE_KEY: 'k'.repeat(40),
         ADMIN_SECRET_KEYS: `k1:${'s'.repeat(40)}`,
@@ -46,7 +49,7 @@ function runCli(args: string[], env: Record<string, string | undefined> = {}): P
 if (!url) describe.skip('admin CLI (requires CONTROL_TEST_DATABASE_URL)', () => {})
 else describe('admin CLI', () => {
   const pool = new Pool({ connectionString: url })
-  beforeAll(async () => { await migrate(pool) })
+  beforeAll(async () => { await migrate(pool); runtimeUrl = await roleUrl(url, RUNTIME_ROLE) })
   beforeEach(async () => { await pool.query('TRUNCATE vendor_accounts CASCADE') })
   afterAll(async () => { await pool.end() })
 

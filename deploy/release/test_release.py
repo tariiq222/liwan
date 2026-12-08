@@ -277,6 +277,8 @@ class FakeRunner:
         elif 'up' in argv:
             first = argv.index('never') + 1
             requested = [word for word in argv[first:] if not word.startswith('-')]
+            if requested == ['control-db']:  # the database alone: the role convergence's own start, not a start of the stack
+                return 0, ''
             expanded = set(requested)
             dependencies = {'proxy': ('web', 'odoo', 'guard'), 'guard': ('web', 'odoo'), 'web': ('odoo',),
                             'odoo': ('db', 'odoo-egress', 'odoo-mail'), 'ai': ('db', 'ai-egress'),
@@ -424,6 +426,9 @@ class FakeRunner:
             return 0, json.dumps([{'tenantId': f't{index}', 'database': name, 'enabled': True, 'filestore': name}
                                   for index, name in enumerate(case.tenant_names, 1)]
                                  if case.tenant_entry is None else [case.tenant_entry])
+        if argv[0].endswith(release.ENSURE_ROLES_SCRIPT):  # the checkout's own role script: it reaches psql through compose exec
+            case.role_calls.append((argv, self.last_env, case.phase_record().get('phase')))
+            return (1, 'ensure-roles: the control database refused') if case.fail_control_roles else (0, '')
         if 'psql' in argv:
             if case.db_restarting:
                 return 1, 'Error response from daemon: Container abc is restarting, wait until the container is running'
@@ -542,8 +547,12 @@ class ReleaseTest(unittest.TestCase):
         self.odoo_config.write_text(RENDERED + '[options]\n')  # a config this command rendered earlier
         self.vendor_env = root / 'vendor-admin.env'
         self.vendor_env.write_text(f'NUXT_SERVICE_KEY={SECRET}\n')
+        self.migrate_env = root / 'control-migrate.env'
+        self.migrate_env.write_text(f'CONTROL_MIGRATION_DATABASE_URL=postgresql://owner:{SECRET}@control-db/liwan_control\n')
+        self.control_private = root / 'control-private'
         shared_text = (f'LIWAN_TENANT_REGISTRY_DIR={root}/registry\nLIWAN_SHARED_COMPOSE_FILE={root}/shared.compose.json\n'
                        f'LIWAN_SHARED_ODOO_CONFIG={self.odoo_config}\nLIWAN_VENDOR_ADMIN_ENV_FILE={self.vendor_env}\n'
+                       f'LIWAN_CONTROL_MIGRATE_ENV_FILE={self.migrate_env}\nLIWAN_CONTROL_PRIVATE_DIR={self.control_private}\n'
                        f'DB_PASSWORD={SECRET}\nLIWAN_ODOO_ADMIN_PASSWD=$pbkdf2-sha512$1$c2FsdA$aGFzaA\n'
                        f'LIWAN_CONTROL_STATE_DIR={root}/control-state\n'
                        'LIWAN_STACK_COMMERCIAL_EDGE=true\nLIWAN_STACK_DB_HOST_LINK=true\n'
@@ -573,6 +582,8 @@ class ReleaseTest(unittest.TestCase):
         self.fail_npm = False
         self.fail_ai_initialization = False
         self.fail_catalog_sync = False
+        self.fail_control_roles = False
+        self.role_calls = []
         self.pull_failures = {}
         self.alert_result = (0, '')
         self.worker_ready = True
@@ -1745,11 +1756,12 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(restore[restore.index('--target-db') + 1], 'liwan_control_rehearsal')
         self.assertEqual(restore[restore.index('--pg-host') + 1], '127.0.0.1')
         self.assertEqual(restore[restore.index('--pg-port') + 1], '15432')
+        self.assertEqual(restore[restore.index('--owner-role') + 1], 'liwan_control_owner')  # the copy is the owner's, as a served database is
         self.assertEqual(self.runner.envs[self.runner.calls.index(restore)]['PYTHONPATH'], str(self.paths.releases / NEW))
         rehearsal = next(call for call in self.runner.calls if call[-1] == release.REHEARSAL_MIGRATE_SCRIPT)
         self.assertEqual(rehearsal[-3:], ['control-migrate', '-c', release.REHEARSAL_MIGRATE_SCRIPT])
-        # The scratch database is derived from the served URL inside the container, so the served database is never migrated.
-        self.assertIn(f'CONTROL_DATABASE_URL%/*}}/{release.CONTROL_REHEARSAL_DB}', release.REHEARSAL_MIGRATE_SCRIPT)
+        # The scratch database is derived from the owner's URL inside the container, so the served database is never migrated.
+        self.assertIn(f'CONTROL_MIGRATION_DATABASE_URL%/*}}/{release.CONTROL_REHEARSAL_DB}', release.REHEARSAL_MIGRATE_SCRIPT)
         candidate = str(self.state / f'runs/{NEW}/rehearsal.env')
         self.assertIn(candidate, rehearsal)  # the candidate's image tag, not the served release.env
         self.assertNotIn(str(self.state / 'release.env'), rehearsal)
@@ -1760,6 +1772,36 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(len(drops), 2)  # before the restore, and again after the rehearsal
         self.assertEqual(self.served(), NEW)
         self.assertFalse(self.pool.marker.exists())  # the rehearsal ran before maintenance, not inside it
+
+    def test_the_control_roles_are_converged_before_the_rehearsal_and_again_before_the_production_migration(self):
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(len(self.role_calls), 2)
+        capture_call, upgrade_call = self.role_calls
+        (restore,) = [call for call in self.runner.calls if any('restore_control_plane.py' in word for word in call)]
+        (migration,) = self.control_migrations()
+        calls = self.runner.calls
+        self.assertLess(calls.index(capture_call[0]), calls.index(restore))
+        self.assertLess(calls.index(upgrade_call[0]), calls.index(migration))
+        self.assertIn(upgrade_call[2], ('upgrading', 'starting'))  # the second one runs inside the window, the first before it
+        self.assertNotIn(capture_call[2], release.MAINTENANCE_PHASES)
+        checkout = self.paths.releases / NEW
+        for argv, environment, _ in self.role_calls:
+            self.assertEqual(argv[:4], [str(checkout / release.ENSURE_ROLES_SCRIPT), '--database', 'liwan_control', '--'])
+            self.assertEqual(argv[-6:], ['exec', '-T', 'control-db', 'psql', '-U', 'liwan_control'])  # the bootstrap superuser, inside the database container
+            self.assertEqual(environment['LIWAN_CONTROL_OWNER_PASSWORD_FILE'], f'{self.control_private}/control-db-owner-password')
+            self.assertEqual(environment['LIWAN_CONTROL_APP_PASSWORD_FILE'], f'{self.control_private}/control-db-app-password')
+            self.assertNotIn(SECRET, ' '.join(argv))
+            up = [call for call in calls[:calls.index(argv)] if 'up' in call and call[-1] == 'control-db']
+            self.assertTrue(up)  # the database is up before psql is reached: a first deploy has none yet
+
+    def test_a_failed_role_convergence_stops_the_release_before_maintenance(self):
+        self.fail_control_roles = True
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back control_roles_failed')
+        self.assertEqual(self.served(), OLD)
+        self.assertFalse(self.compose_stops() or self.pool.marker.exists())
+        self.assertEqual(self.control_migrations(), [])
+        self.assertFalse([call for call in self.runner.calls if any('restore_control_plane.py' in word for word in call)])
 
     def test_the_control_schema_version_is_logged_before_and_after_both_migrations(self):
         original = self.runner.answer
@@ -2224,16 +2266,17 @@ class ReleaseTest(unittest.TestCase):
 
     # --- first release on a fresh host -------------------------------------------------------------------
     def up_projects(self):
-        return [call[call.index('-p') + 1] for call in self.runner.calls if 'up' in call and '--wait' in call]
+        # The control database comes up on its own before each role convergence (`ensure_control_roles`); that is not a start of the stack.
+        return [call[call.index('-p') + 1] for call in self.runner.calls if 'up' in call and '--wait' in call and call[-1] != 'control-db']
 
     def test_the_control_api_starts_before_the_shared_stack_that_joins_its_network(self):
         self.assertEqual(self.main(), release.EXIT_OK)
         self.assertEqual(self.up_projects(), ['liwan', 'liwan-control', 'liwan', 'liwan', 'liwan'])
-        self.assertEqual([requested for _, requested, _, _ in self.runner.up_events],
+        self.assertEqual([requested for _, requested, _, _ in self.runner.up_events if requested != ['control-db']],
                          [['db'], ['control-api', 'vendor-console'], ['odoo', 'web', 'ai'], ['guard'], ['proxy']])
 
     def control_calls(self, verb):
-        return [call for call in self.runner.calls if 'compose' in call and 'liwan-control' in call and verb in call]
+        return [call for call in self.runner.calls if 'compose' in call and 'liwan-control' in call and verb in call and call[-1] != 'control-db']
 
     def test_the_vendor_console_starts_with_the_control_api_and_stops_with_it(self):
         self.assertEqual(self.main(), release.EXIT_OK)
@@ -2359,7 +2402,7 @@ class ReleaseTest(unittest.TestCase):
         migrate = calls.index(self.control_migrations()[0])
         initialize = next(i for i, call in enumerate(calls) if '--initialize-control' in call)
         sync_index = next(i for i, call in enumerate(calls) if 'catalog-sync' in call)
-        up = next(i for i, call in enumerate(calls) if 'up' in call and '--wait' in call)
+        up = next(i for i, call in enumerate(calls) if 'up' in call and '--wait' in call and call[-1] != 'control-db')
         self.assertEqual(sync_index, initialize + 1)
         self.assertLess(migrate, initialize)
         self.assertLess(sync_index, up)
@@ -2417,7 +2460,7 @@ class ReleaseTest(unittest.TestCase):
             'run', '--rm', '--pull', 'never', '-T', 'ai', 'python', '-m', 'liwan_ai_service.store', '--initialize-control'])
         migrate = calls.index(self.control_migrations()[0])
         sync = next(i for i, call in enumerate(calls) if 'catalog-sync' in call)
-        up = next(i for i, call in enumerate(calls) if 'up' in call and '--wait' in call)
+        up = next(i for i, call in enumerate(calls) if 'up' in call and '--wait' in call and call[-1] != 'control-db')
         self.assertLess(migrate, calls.index(initialize))
         self.assertLess(calls.index(initialize), sync)
         self.assertLess(sync, up)
@@ -2479,6 +2522,21 @@ class ReleaseTest(unittest.TestCase):
         self.assert_refused_before_anything_stops('absolute path')
         shared.write_text(text.replace(str(self.odoo_config), f'{self.root}/absent/odoo.conf'))
         self.assert_refused_before_anything_stops('does not exist or is not writable')
+
+    def test_a_missing_migration_env_file_is_refused_before_anything_stops(self):
+        shared = self.root / 'shared.env'
+        text = shared.read_text()
+        self.migrate_env.unlink()
+        self.assert_refused_before_anything_stops(str(self.migrate_env))
+        shared.write_text(text.replace(f'LIWAN_CONTROL_MIGRATE_ENV_FILE={self.migrate_env}\n', ''))
+        self.assert_refused_before_anything_stops('LIWAN_CONTROL_MIGRATE_ENV_FILE')
+        self.assertNotIn(SECRET, self.log_stream.getvalue())
+
+    def test_a_missing_control_private_directory_setting_is_refused_in_prepare(self):
+        shared = self.root / 'shared.env'
+        shared.write_text(shared.read_text().replace(f'LIWAN_CONTROL_PRIVATE_DIR={self.control_private}\n', ''))
+        self.assert_refused_before_anything_stops('LIWAN_CONTROL_PRIVATE_DIR')
+        self.assertEqual(self.role_calls, [])
 
     def test_a_missing_vendor_console_env_file_is_refused_before_anything_stops(self):
         shared = self.root / 'shared.env'
@@ -2870,7 +2928,7 @@ class ReleaseTest(unittest.TestCase):
         ups = [call for call in self.runner.calls if call[:2] == ['docker', 'compose'] and 'up' in call]
         self.assertTrue(ups)
         for call in ups:
-            self.assertIn(call[-1], ('db', 'guard') + release.APP_SERVICES + (release.PROXY_SERVICE,) + release.CONTROL_SERVICES)
+            self.assertIn(call[-1], ('db', 'guard', 'control-db') + release.APP_SERVICES + (release.PROXY_SERVICE,) + release.CONTROL_SERVICES)
             self.assertNotIn('tenant-storage', ' '.join(call))
             self.assertNotIn('--profile', call)
         self.assertNotIn('tenant-storage', release.APP_SERVICES + release.CONTROL_SERVICES + (release.PROXY_SERVICE, release.EDGE_SERVICE))
@@ -2982,7 +3040,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(), release.EXIT_FAILED)
         self.assertTrue(any('GRANT CONNECT ON DATABASE "tenant_one" TO "odoo"' in sql for sql in self.sql))
         self.assertFalse(any('ON SCHEMA' in sql for sql in self.sql))  # the snapshot copy already carries the schema ACL
-        psql_calls = [call for call in self.runner.calls if 'psql' in call]
+        psql_calls = [call for call in self.runner.calls if 'psql' in call and not call[0].endswith(release.ENSURE_ROLES_SCRIPT)]
         self.assertTrue(psql_calls)
         self.assertEqual({call[call.index('-d') + 1] for call in psql_calls}, {'postgres'})
 
@@ -3103,6 +3161,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("RAISE EXCEPTION 'privileged_or_missing_role'", self.sql[0])
         (migration,) = self.control_migrations()
         self.assertEqual(migration[-3:], ['-e', 'CONTROL_ALLOW_EMPTY_DATABASE=1', 'control-migrate'])
+        (roles,) = self.role_calls  # no capture on a first deploy, so the roles are made once, before the migration that needs them
+        self.assertLess(self.runner.calls.index(roles[0]), self.runner.calls.index(migration))
 
     def test_first_deploy_failure_stops_halts_and_stays_in_maintenance(self):
         self.first_deploy()

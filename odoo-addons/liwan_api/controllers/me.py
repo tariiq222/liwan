@@ -5,7 +5,6 @@ from odoo import http
 from odoo.exceptions import AccessDenied
 from odoo.http import request
 
-from odoo.addons.liwan_api.controllers.auth import DEVICE_COOKIE
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
@@ -17,6 +16,7 @@ from odoo.addons.liwan_api.controllers.common import (
 )
 from odoo.addons.liwan_api.models.res_users import (
     APPEARANCE_MODES,
+    DEVICE_COOKIE,
     FONT_SIZES,
     fresh_session_token,
 )

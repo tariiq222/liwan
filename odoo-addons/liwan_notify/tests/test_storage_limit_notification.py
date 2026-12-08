@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import threading
 
+from odoo.exceptions import AccessError
 from odoo.tests import TransactionCase, new_test_user, tagged
 from odoo.tools import config
 
@@ -239,6 +240,43 @@ class TestStorageLimitNotification(TransactionCase):
         portal = new_test_user(self.env, login='storage_portal@example.com', groups='base.group_portal')
         self.assertTrue(self._claim(80, user=portal))
         self.assertEqual(self._bell(self.admin), [])
+
+    def test_the_next_internal_upload_after_a_portal_crossing_warns_once(self):
+        portal = new_test_user(self.env, login='storage_portal2@example.com', groups='base.group_portal')
+        other = new_test_user(
+            self.env, login='storage_other3@example.com', name='Other uploader', groups='liwan_core.group_employee',
+        )
+        for crossing, after, threshold in ((80, 81, '80%'), (95, 96, '95%')):
+            with self.subTest(threshold=threshold):
+                self._claim(crossing, user=portal)
+                self._claim(after, from_percent=crossing)
+                self._claim(after + 1, from_percent=after, user=other)
+                titles = [item['title'] for item in self._bell(self.admin)]
+                self.assertEqual(sum(threshold in title for title in titles), 1)
+        self.assertEqual(len(self._bell(self.admin)), 2)
+        self.assertEqual(len(self._emails()), 2)
+
+    def test_a_branch_upload_warns_an_administrator_who_is_not_in_that_branch(self):
+        branch = self.env['res.company'].create({'name': 'Storage upload branch', 'parent_id': self.company.id})
+        self.employee.write({'company_ids': [(4, branch.id)]})
+        # A rule on mail.message, like hr_recruitment's, makes the lookup evaluate the environment's companies.
+        self.env['ir.rule'].create({
+            'name': 'Storage test chatter rule',
+            'model_id': self.env.ref('mail.model_mail_message').id,
+            'domain_force': "[(1, '=', 1)]",
+            'groups': [(4, self.env.ref('liwan_core.group_cap_settings_branding_manage').id)],
+        })
+        in_branch = {'allowed_company_ids': [branch.id]}
+        with self.assertRaises(AccessError):
+            self.env['liwan.notify.service'].with_user(self.admin).with_context(**in_branch)._liwan_key_taken(KIND)
+        self.used = LIMIT_MB * 1048576 * 79 // 100
+        # A cold cache: the claim must not store the uploader's view of the administrator's companies.
+        self.env.registry.clear_cache()
+        self.assertTrue(
+            self.service.with_user(self.employee).with_context(**in_branch)._liwan_claim_storage(2 * 1048576),
+        )
+        self.assertIn(self.company.id, self.admin._get_company_ids())
+        self.assertEqual(len(self._bell(self.admin)), 1)
 
     def test_vendor_support_accounts_are_not_warned(self):
         support = new_test_user(

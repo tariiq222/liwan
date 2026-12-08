@@ -17,6 +17,7 @@ const CONFIG_KEYS: readonly string[] = [
   'CONTROL_INSTALLATION_ID',
   'CONTROL_SERVICE_KEY',
   'CONTROL_DATABASE_URL',
+  'CONTROL_MIGRATION_DATABASE_URL',
   'PAYMENT_TOKEN_KEYS',
   'PAYMENT_TOKEN_KEY_ID',
   'ADMIN_SECRET_KEYS',
@@ -118,6 +119,11 @@ describe('required configuration', () => {
       expect(() => getConfig()).toThrowError(`${name} is required`)
     })
   }
+
+  it('refuses to start a service that holds the migration command\'s database URL', () => {
+    applyEnv({ CONTROL_MIGRATION_DATABASE_URL: 'postgres://owner:placeholder@127.0.0.1:5432/liwan_control' })
+    expect(() => getConfig()).toThrowError('CONTROL_MIGRATION_DATABASE_URL belongs to control-migrate')
+  })
 
   it('treats an empty required value as missing', () => {
     applyEnv({ CONTROL_INSTALLATION_ID: '' })
