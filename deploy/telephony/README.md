@@ -19,7 +19,7 @@ policy and retention").
 ```
 provider trunk ── SIP/RTP ──▶ published RTP block (every mode) + SIP port (when public) ──┐
 browser ── wss /ws (shared edge, separate part) ──▶ asterisk :8088 (ws transport)         ─┤
-browser ── TURN (udp/tcp) ──▶ coturn ── RTP on the private network ──▶ asterisk           ├─▶ company volumes
+browser ── TURN (udp/tcp) ──▶ coturn ── UDP to the published RTP block ──▶ asterisk       ├─▶ company volumes
 asterisk ── res_config_pgsql ([general]) ──▶ pbx-db :5432 (PostgreSQL 16, internal)       ├─▶ recordings & pbx-db
 pbx-agent ── SQL (PBX_DB_URL) ──▶ pbx-db :5432 (ps_auths, ps_aors, ps_endpoints,          ─┤
                                      liwan_recording_config)                               │
@@ -27,9 +27,9 @@ pbx-agent ── ARI events & health probes ──▶ asterisk :8088/ari        
 pbx-agent ── signed events ──▶ Odoo /api/v1/telephony/events                              ─┘
 ```
 
-Two networks, both named for the company: `telephony_internal` (internal, no route off the host) carries ARI, `pbx-db`,
-the browser leg and coturn's path to Asterisk; `telephony_uplink` carries the trunk, the event path to Odoo and the
-relayed TURN traffic back to the browser. ARI, PostgreSQL (`pbx-db`), the HTTP server and the agent's health port are
+Two networks, both named for the company: `telephony_internal` (internal, no route off the host) carries ARI, `pbx-db`
+and the browser leg; `telephony_uplink` carries the trunk, the event path to Odoo and coturn, which relays to Asterisk's
+published RTP block on the static address and back to the browser, and so never joins `telephony_internal`. ARI, PostgreSQL (`pbx-db`), the HTTP server and the agent's health port are
 never published (design 11.2); TURN is published only when this package is the TURN server (see "Ports").
 
 Asterisk and `pbx-agent` run as uid/gid `10002` (the agent image's own user) with every capability dropped, so the
@@ -212,8 +212,14 @@ Every published port binds `LIWAN_TELEPHONY_STATIC_ADDRESS` and nothing else. Th
 | --- | --- | --- | --- |
 | `LIWAN_TELEPHONY_SIP_PORT` → 5060 | UDP and TCP | the company's SIP signalling (trunk and mode-b devices) | `LIWAN_TELEPHONY_TRUNK_AUTH=ip`, or `LIWAN_TELEPHONY_MODE_B_DEVICES=true` |
 | `RTP_START`–`RTP_END` → the same range | UDP | the company's fixed RTP block, for the provider's and devices' media | every mode |
-| `LIWAN_TELEPHONY_TURN_PORT` → 3478 | UDP and TCP | TURN listener for the browser leg | `LIWAN_TELEPHONY_TURN_PUBLISHED=true` only |
+| `LIWAN_TELEPHONY_TURN_PORT` → 3478 | UDP and TCP | TURN listener for the browser leg | `LIWAN_TELEPHONY_TURN_PUBLISHED=true` and `LIWAN_TELEPHONY_ADDRESS_DEDICATED=true` only |
 | `TURN_MIN_PORT`–`TURN_MAX_PORT` | UDP | TURN relay block, one-to-one with coturn's `min-port`/`max-port` | `LIWAN_TELEPHONY_TURN_PUBLISHED=true` only |
+
+coturn can relay to every port of the static address, SIP, RTP and its own listener included, and it cannot be limited
+to some ports. A user with valid TURN credentials of one company would reach another company's Asterisk on an address the
+two share, so `render.py` refuses `LIWAN_TELEPHONY_TURN_PUBLISHED=true` unless `LIWAN_TELEPHONY_ADDRESS_DEDICATED=true`
+declares the address to be this company's alone (a dedicated address of design 12.4, or a host of its own). On a shared
+host address the shared coturn serves the browser leg (D2) and no TURN port is published here.
 
 Never published: 5060 inside the container, 5432 (`pbx-db`), 8088 (`/ws` and `/ari`), 8601 (`pbx-agent` `/health`), and
 3478 inside. The browser reaches `/ws` as `wss://<company host>/ws` through the shared edge, not through this Compose
@@ -426,9 +432,13 @@ python3 -B deploy/telephony/edge/render_edge.py --snapshot <telephony-registry.j
   recording path, and every other spelling of the two prefixes are answered 404 by the shared Caddyfile, which also
   gives a company host absent from the snapshot the same 404. Both paths sit above the guard, so the snippet repeats its
   header rules (owner decision 2026-12-08): a request carrying `X-Liwan-*`, `X-Odoo-*` or `X-Openerp-*` is answered 403
-  before anything is forwarded, and the client's own `X-Forwarded-*` and `Forwarded` are removed silently. Caddy matches a
-  header by name, so `render_edge.py` spells the names out (`REFUSED_HEADERS`, `STRIPPED_HEADERS`); a new private header
-  is added there.
+  before anything is forwarded, and the client's own `X-Forwarded-*` and `Forwarded` are removed silently. Caddy cannot
+  match a request header by name prefix, so the 403 is spelled out by name in `REFUSED_HEADERS`, which holds every
+  `X-Liwan-*`, `X-Odoo-*` and `X-Openerp-*` name the source reads or writes (the pbx-agent's own trust headers among
+  them); `test_edge.py` scans the tracked source and fails on a name that is missing, so a new private header is added
+  there. What is not listed is still never forwarded: `header_up -X-Liwan-*`, `-X-Odoo-*` and `-X-Openerp-*` delete by
+  prefix, `request_header -X-Forwarded-*` removes the client's forwarding claims and `-Forwarded` the rest, and `/ws`
+  then sets `X-Forwarded-For` to the address Caddy derived.
 
 ## Not in this package yet
 
@@ -439,8 +449,8 @@ python3 -B deploy/telephony/edge/render_edge.py --snapshot <telephony-registry.j
   shared Caddyfile imports it, but the step that mounts the generated file into the proxy container belongs to the
   stack, not this package. The shared coturn's per-company accounting (D2) is also still open.
 - TURN over TLS (5349): no certificate and key of a TURN host reach coturn (the edge's certificates live in the proxy's
-  volume and nothing mounts one into this package), so `turnserver.conf` keeps `no-tls` and `no-dtls`. It needs a TURN
-  host name with its certificate and key mounted into the container.
+  volume and nothing mounts one into this package), so `turnserver.conf` keeps `no-tls` (DTLS stays at coturn's default,
+  off). It needs a TURN host name with its certificate and key mounted into the container.
 - Trunk TLS (5061) and the AMI fallback for events ARI does not deliver (section 13).
 - Recording encryption: the volume holds plain WAV files. The agent already serves the signed route
   (`GET /pbx/recordings/<token>`); publishing it on the company host is the separate edge part.
@@ -462,7 +472,7 @@ python3 -B deploy/telephony/edge/render_edge.py --snapshot <telephony-registry.j
 | `asterisk/cel.conf.template`, `asterisk/cel_custom.conf.template` | CEL on, the lifecycle events, the CSV path and the agent's 19 columns |
 | `postgres/01-schema.sql` | `ps_aors`, `ps_auths` and `ps_endpoints` for Asterisk PJSIP realtime, and `liwan_recording_config`, the one recording-policy row seeded `off` |
 | `postgres/02-seed.sql.template` | idempotent seed rows for WebRTC test extensions `101` and `102` |
-| `coturn/turnserver.conf.template` | TURN REST secret and realm, listener and relay range, native quotas, the PBX address as the only relay peer |
+| `coturn/turnserver.conf.template` | TURN REST secret and realm, listener and relay range, native quotas, the static address as the only relay peer |
 | `logrotate/telephony-cel.template` | the size cap and rotation of the CEL CSV (installed on the host) |
 | `test-page/index.html` | the JsSIP test tool, pinned CDN version with SRI |
 | `tests/test_render.py` | the render results, the refusals, SQL escaping, Compose env forwarding and the no-secret-in-output rule |

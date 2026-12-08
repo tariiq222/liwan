@@ -1,8 +1,8 @@
 # Rendered by deploy/telephony/render.py from the company's env file. Never commit the rendered file: it holds the
 # TURN REST secret. Company {{COMPANY_ID}}.
 #
-# TURN for the browser leg only (design 3, 12.3): coturn relays the browser's media to Asterisk on the company's
-# private network, and never carries the provider's leg. Credentials are temporary, issued per session by pbx-agent as
+# TURN for the browser leg only (design 3, 12.3): coturn relays the browser's media to Asterisk's RTP block on the
+# company's static address, and never carries the provider's leg. Credentials are temporary, issued per session by pbx-agent as
 # TURN REST (an expiry as the username, its HMAC under the secret below as the password), so there is no static user
 # and no user database here.
 
@@ -35,12 +35,14 @@ stale-nonce=600
 # CLI and DTLS off unless `allow-loopback-peers`, `cli` and `dtls` are set, so none of them is written here.
 no-multicast-peers
 #
-# The relay exists for browser media only, and its only peer is the company's Asterisk, which advertises
-# LIWAN_TELEPHONY_STATIC_ADDRESS: coturn forwards a browser's media there and must never become a way onto the company's
-# internal network, its cloud metadata or any other host. So every address is denied and the PBX address alone is
-# allowed (`allowed-peer-ip` is checked before `denied-peer-ip`). Nothing is enumerated by range, so shared, CGNAT,
-# benchmarking, reserved and every IPv6 range are closed with the private and link-local ones. TCP relaying is off, so an
-# allocation carries only UDP media. The listener itself stays on 3478/tcp; `no-tcp-relay` does not close it.
+# The relay exists for browser media only, and the only address it may reach is LIWAN_TELEPHONY_STATIC_ADDRESS, where
+# the company's Asterisk advertises its RTP block: coturn must never become a way onto the company's internal network,
+# its cloud metadata or any other host. So every address is denied and that one is allowed (`allowed-peer-ip` is checked
+# before `denied-peer-ip`). Nothing is enumerated by range, so shared, CGNAT, benchmarking, reserved and every IPv6
+# range are closed with the private and link-local ones. coturn cannot narrow an allowed peer to some ports: the
+# address admits every port of it, SIP and coturn's own listener among them. That is why render.py refuses to publish
+# this TURN unless LIWAN_TELEPHONY_ADDRESS_DEDICATED=true says the address belongs to this company alone. TCP relaying
+# is off, so an allocation carries only UDP media. The listener itself stays on 3478/tcp; `no-tcp-relay` does not close it.
 denied-peer-ip=0.0.0.0-255.255.255.255
 denied-peer-ip=::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
 allowed-peer-ip={{STATIC_ADDRESS}}

@@ -11,7 +11,8 @@ guard, and the snippet forwards exactly two paths of the hosts the snapshot name
 
 Both paths sit above the guard, so the header rules of the guarded site are repeated here (owner decision 2026-12-08):
 a request that carries a private routing header (``X-Liwan-*``, ``X-Odoo-*``, ``X-Openerp-*``) is answered 403 before
-anything is forwarded, and the client's own ``X-Forwarded-*`` and ``Forwarded`` are removed silently.
+anything is forwarded, and the client's own ``X-Forwarded-*`` and ``Forwarded`` are removed silently. Nothing under
+those three private prefixes is ever forwarded, listed or not: Caddy deletes them by prefix.
 
 Nothing else is forwarded here, ``/ari`` among it. The 404 lives in ``deploy/stack/Caddyfile`` for every tenant host,
 so a company host that is absent from the snapshot and a snapshot file that is missing answer the same 404.
@@ -48,18 +49,35 @@ COMPANY_FIELDS = ('agent', 'asterisk')
 HOST = re.compile(r'(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+')
 # The token form of design 4.4: the agent's own route takes one path segment, so the edge takes exactly that one.
 RECORDING_TOKEN = '[A-Za-z0-9_.-]+'
-# Caddy matches a header by name, never by prefix, so the families the guard refuses (`forbidden` in
-# deploy/shared/guard.mjs: x-odoo-, x-openerp-, x-liwan-, forwarded, x-forwarded-) are spelled out by the names the
-# stack reads or writes. A client that sends one of REFUSED_HEADERS is answered 403; STRIPPED_HEADERS are client claims
-# about the route and are removed silently. Every name here is also removed from the forwarded request.
+# The families the guard refuses (`forbidden` in deploy/shared/guard.mjs: x-odoo-, x-openerp-, x-liwan-, forwarded,
+# x-forwarded-) are removed from the forwarded request by prefix (`header_up -X-Liwan-*`, below). A Caddy matcher cannot
+# match a request header by name prefix, so the 403 for a client that *sends* one is spelled out by name instead:
+# REFUSED_HEADERS is every `X-Liwan-*`, `X-Odoo-*` and `X-Openerp-*` header name that the repository's source reads or
+# writes, and test_edge.py greps the source so a new private header cannot be forgotten. A name outside the list is
+# still removed by prefix and never reaches Asterisk or pbx-agent. The client's own `Forwarded` and `X-Forwarded-*`
+# are claims about the route and are removed silently.
 REFUSED_HEADERS = (
-    'X-Liwan-Proxy-Token', 'X-Liwan-Tenant-Revision', 'X-Liwan-Client-Ip', 'X-Liwan-Signup-Client',
-    'X-Odoo-Database', 'X-Odoo-Dbfilter', 'X-Openerp-Dbfilter', 'X-Openerp-Session-Id',
+    'X-Liwan-Actor', 'X-Liwan-Ai-State-Version', 'X-Liwan-Client-Host', 'X-Liwan-Client-Ip', 'X-Liwan-Client-Proto',
+    'X-Liwan-Csrf', 'X-Liwan-Expected-Company-Id', 'X-Liwan-Expected-Tenant-Id', 'X-Liwan-Expected-User-Id',
+    'X-Liwan-Issuer', 'X-Liwan-Nonce', 'X-Liwan-Principal', 'X-Liwan-Proxy-Token', 'X-Liwan-Release-Admission',
+    'X-Liwan-Release-Fence', 'X-Liwan-Release-Pool', 'X-Liwan-Release-Probe', 'X-Liwan-Release-Proof',
+    'X-Liwan-Release-Revision', 'X-Liwan-Service-Token', 'X-Liwan-Session', 'X-Liwan-Signature',
+    'X-Liwan-Signup-Client', 'X-Liwan-Signup-Handoff', 'X-Liwan-Telephony-Database', 'X-Liwan-Telephony-Signature',
+    'X-Liwan-Telephony-Timestamp', 'X-Liwan-Tenant', 'X-Liwan-Tenant-Revision', 'X-Liwan-Timestamp',
+    'X-Liwan-Ui-Locale', 'X-Liwan-User',
+    'X-Odoo-Database', 'X-Odoo-Dbfilter', 'X-Odoo-Uid',
+    'X-Openerp-Dbfilter', 'X-Openerp-Session-Id',
 )
+# `header_up` deletes by prefix, so these cover every name under them, listed or not.
+PRIVATE_PREFIXES = ('X-Liwan-', 'X-Odoo-', 'X-Openerp-')
+# Removed from the forwarded request by name: `Forwarded` and the `X-Forwarded-*` headers `reverse_proxy` itself sets
+# from the connection. `header_up -X-Forwarded-*` would also remove the X-Forwarded-For that /ws sets, because Caddy
+# applies deletions after sets, so the client's other `X-Forwarded-*` names go earlier, by prefix, with `request_header`.
 STRIPPED_HEADERS = (
     'Forwarded', 'X-Forwarded-Host', 'X-Forwarded-Proto', 'X-Forwarded-Port', 'X-Forwarded-Server',
     'X-Forwarded-Prefix', 'X-Forwarded-Ssl',
 )
+FORWARDING_PREFIX = 'X-Forwarded-'
 MAX_PORT = 65535
 FILE_MODE = 0o644
 EXIT_USAGE = 2
@@ -174,10 +192,15 @@ def _refused_headers_expression() -> str:
     return ' || '.join(f'{{http.request.header.{name}}} != ""' for name in REFUSED_HEADERS)
 
 
+def _strip_client_forwarding(matcher: str) -> str:
+    """The client's own ``X-Forwarded-*``, whatever their names, removed before the proxy sets what it knows."""
+    return f'request_header {matcher} -{FORWARDING_PREFIX}*'
+
+
 def _strip_headers(*extra: str) -> list[str]:
-    """``header_up`` lines that remove every private and client-claimed routing header, beyond the ``extra`` names."""
-    names = (*extra, *REFUSED_HEADERS, *STRIPPED_HEADERS)
-    return [f'\theader_up -{name}' for name in names]
+    """``header_up`` lines that remove the private families by prefix and the named forwarding headers, plus ``extra``."""
+    return [*(f'\theader_up -{prefix}*' for prefix in PRIVATE_PREFIXES),
+            *(f'\theader_up -{name}' for name in (*extra, *STRIPPED_HEADERS))]
 
 
 def _websocket(index: int, host: str, asterisk: str) -> list[str]:
@@ -193,6 +216,7 @@ def _websocket(index: int, host: str, asterisk: str) -> list[str]:
         f'\thost {host}',
         '\tpath /ws',
         '}',
+        _strip_client_forwarding(f'@telephony_websocket_{index}'),
         f'reverse_proxy @telephony_websocket_{index} {asterisk} {{',
         # Asterisk keys failed SIP registrations by impersonation and address together (11.3), so it needs the real
         # client; `client_ip` is the peer, or the address an outer edge appended, never a header the browser wrote.
@@ -218,6 +242,7 @@ def _recording(index: int, host: str, agent: str) -> list[str]:
         '\tmethod GET',
         f'\t{path}',
         '}',
+        _strip_client_forwarding(f'@telephony_recording_{index}'),
         f'reverse_proxy @telephony_recording_{index} {agent} {{',
         # The agent serves a signed link and needs no client address: a client's own X-Forwarded-For is a claim too.
         *_strip_headers('X-Forwarded-For'),

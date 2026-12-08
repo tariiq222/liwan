@@ -120,6 +120,7 @@ FIXED = {
     'LIWAN_TELEPHONY_EXTENSION_102_PASSWORD': 'secret-102-value',
     'LIWAN_TELEPHONY_EXTENSION_103_PASSWORD': 'secret-103-value',
     'LIWAN_TELEPHONY_TURN_PUBLISHED': 'true',
+    'LIWAN_TELEPHONY_ADDRESS_DEDICATED': 'true',
     'LIWAN_TELEPHONY_TURN_PORT': '3478',
     'LIWAN_TELEPHONY_TURN_MIN_PORT': '40201',
     'LIWAN_TELEPHONY_TURN_MAX_PORT': '40250',
@@ -641,9 +642,10 @@ class ComposeShape(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             compose = self.compose(directory)
         networks = compose['services']['coturn']['networks']
-        self.assertIn('telephony_uplink', networks)
         # A container only on an internal network has no path back to the internet, so its published relay cannot work.
-        self.assertFalse(all(compose['networks'][name].get('internal') for name in networks))
+        # The uplink alone is enough: coturn relays to Asterisk's published RTP block and has no use for the private network.
+        self.assertEqual(['telephony_uplink'], networks)
+        self.assertFalse(compose['networks']['telephony_uplink'].get('internal'))
 
     def test_the_runtime_services_share_the_company_networks(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -653,8 +655,10 @@ class ComposeShape(unittest.TestCase):
         self.assertTrue(compose['networks']['telephony_internal']['internal'])
         self.assertNotIn('ports', compose['services']['pbx-agent'])
         self.assertNotIn('ports', compose['services']['pbx-db'])
-        for name in ('asterisk', 'coturn', 'pbx-agent', 'pbx-db'):
+        for name in ('asterisk', 'pbx-agent', 'pbx-db'):
             self.assertIn('telephony_internal', compose['services'][name]['networks'])
+        # coturn reaches Asterisk through the published RTP block, so it never joins the network that holds ARI and pbx-db.
+        self.assertNotIn('telephony_internal', compose['services']['coturn']['networks'])
         self.assertNotIn('telephony_uplink', compose['services']['pbx-db']['networks'])
         self.assertNotIn('networks', compose['services']['volumes-init'])
 
@@ -1257,6 +1261,28 @@ class CoturnShape(unittest.TestCase):
         # and none of the opt-ins that would turn it on is either.
         for directive in ('no-loopback-peers', 'no-dtls', 'no-cli', 'allow-loopback-peers', 'dtls', 'cli'):
             self.assertNotIn(directive, lines)
+
+    def test_publishing_turn_needs_an_address_that_belongs_to_the_company_alone(self):
+        """`allowed-peer-ip` admits every port of the address, and the address is shared with other companies' SIP and RTP
+        ports and with coturn itself unless it is dedicated (12.3), so a relay on a shared address is refused by name."""
+        for overrides in ({'LIWAN_TELEPHONY_ADDRESS_DEDICATED': 'false'}, {'LIWAN_TELEPHONY_ADDRESS_DEDICATED': ''},
+                          {'LIWAN_TELEPHONY_ADDRESS_DEDICATED': 'yes'}):
+            with self.subTest(overrides=overrides), tempfile.TemporaryDirectory() as directory:
+                out = Path(directory) / 'package'
+                code, _, error = run('--env', write_env(directory, {**FIXED, **overrides}), '--out', out)
+                self.assertEqual(1, code)
+                self.assertIn('LIWAN_TELEPHONY_ADDRESS_DEDICATED', error)
+                self.assertFalse(out.exists())
+        lacking = {name: value for name, value in FIXED.items() if name != 'LIWAN_TELEPHONY_ADDRESS_DEDICATED'}
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(1, run('--env', write_env(directory, lacking), '--out', Path(directory) / 'package')[0])
+
+    def test_a_package_that_publishes_no_turn_needs_no_dedicated_address(self):
+        lacking = {name: value for name, value in FIXED.items() if name != 'LIWAN_TELEPHONY_ADDRESS_DEDICATED'}
+        with tempfile.TemporaryDirectory() as directory:
+            code, _, error = run('--env', write_env(directory, {**lacking, 'LIWAN_TELEPHONY_TURN_PUBLISHED': 'false'}),
+                                 '--out', Path(directory) / 'package')
+            self.assertEqual((0, ''), (code, error))
 
     def test_the_allowed_peer_follows_the_static_address(self):
         with tempfile.TemporaryDirectory() as directory:
