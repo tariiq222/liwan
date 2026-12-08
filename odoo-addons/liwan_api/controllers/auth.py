@@ -14,14 +14,16 @@ from odoo.addons.liwan_api.controllers.common import (
     api_handler,
     refusal_response,
 )
-from odoo.addons.liwan_api.models.res_users import LOGIN_CHALLENGE, fresh_session_token
+from odoo.addons.liwan_api.models.res_users import (
+    DEVICE_COOKIE,
+    LOGIN_CHALLENGE,
+    fresh_session_token,
+)
 from odoo.addons.liwan_api.serializers.user import dump_me
 from odoo.addons.liwan_core.models.login_code import CHANNELS
 from odoo.addons.liwan_platform.models.entitlement_service import LiwanTenantSuspended
 
 NO_PENDING = (401, 'no_pending_login', 'No sign-in is pending a second step')
-# The remembered-device token of one browser: an opaque secret, never the session cookie.
-DEVICE_COOKIE = 'liwan_device'
 DEVICE_COOKIE_PATH = '/'
 DEVICE_COOKIE_MAX_AGE = 30 * 24 * 60 * 60
 DEVICE_TOKEN_PATTERN = re.compile(r'^[A-Za-z0-9_-]{20,256}$')

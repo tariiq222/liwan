@@ -33,14 +33,17 @@ SESSION_PREFIXES = (
 RPC_PREFIXES = ('/xmlrpc', '/jsonrpc')
 # LiwanOS's own Odoo routes: /api/v1 and the customer-commercial stub (R5 exception).
 API_PREFIXES = ('/api/v1/', '/api/commercial/v1/')
-# Odoo routes the Nuxt app calls itself (login state, bus version probe, logo).
+# Odoo routes the Nuxt app calls itself (login state, bus version probe, logo, the websocket handshake). The other
+# /websocket/... routes of stock bus serve notifications over HTTP and are not among them.
 OPEN_ROUTES = frozenset({
     *SESSION_ALLOWLIST,
     '/web/session/get_session_info',
     '/web/binary/company_logo',
+    '/websocket',
 })
-# Open prefixes: LiwanOS's own routes, the websocket and Odoo's static assets.
-OPEN_PREFIXES = (*API_PREFIXES, '/websocket', '/web/assets/', '/web/static/')
+# Open prefixes: LiwanOS's own routes and Odoo's static assets, never their unminified debug build.
+OPEN_PREFIXES = (*API_PREFIXES, '/web/assets/', '/web/static/')
+DEBUG_ASSETS_PREFIX = '/web/assets/debug/'
 # The exact image URLs the app builds: employee avatar (no query) and company
 # favicon (a version key only), as in the shared edge.
 AVATAR_PATH = re.compile(r'^/web/image/hr\.employee/[1-9][0-9]{0,9}/avatar_128$')
@@ -77,6 +80,8 @@ def _may_reach(httprequest):
         return keys == {'v'} and len(values) == 1 and bool(VERSION_VALUE.match(values[0]))
     if path == '/web/binary/company_logo':
         return keys <= LOGO_QUERY_KEYS
+    if path.startswith(DEBUG_ASSETS_PREFIX):
+        return False
     return path in OPEN_ROUTES or path.startswith(OPEN_PREFIXES)
 
 
