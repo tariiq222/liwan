@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { H3Event } from 'h3'
 import { isSaudiId } from '../../../../shared/utils/sensitiveValues'
-import { boundProtected, protectText, protectValue, restoreText, restoreValue, streamRestorer, tokenKeyFrom } from '../outbound'
+import { aiTokenKey, boundProtected, carriesToken, protectText, protectValue, restoreText, restoreValue, streamRestorer, tokenKeyFrom } from '../outbound'
 
 const SECRET = 'test-secret-of-at-least-32-characters'
 const KEY = tokenKeyFrom(SECRET, { tenant: 'acme', user: '42' })
@@ -140,11 +141,40 @@ describe('outbound data policy content scan', () => {
     expect(protectText('[phone:xxSA0380000000608010167519]', KEY)).toBe('[phone:xx[iban withheld]]')
   })
 
+  it('tokenizes a landline and an international number, and withholds a card and a foreign IBAN for good', () => {
+    const sent = protectText('هاتف 011 234 5678 و +971501234567، بطاقة 4111 1111 1111 1111 وآيبان DE89370400440532013000', KEY)
+    expect(sent.replace(/\[(phone|email):[A-Za-z0-9_-]+\]/g, '[$1 token]')).toBe('هاتف [phone token] و [phone token]، بطاقة [card withheld] وآيبان [iban withheld]')
+    expect(restoreText(sent, KEY)).toBe('هاتف 011 234 5678 و +971501234567، بطاقة [card withheld] وآيبان [iban withheld]')
+  })
+
+  it('recognises a token, whole or cut, and never a withheld marker', () => {
+    const token = protectText('a@b.sa', KEY)
+    expect(carriesToken(`راسل ${token}`)).toBe(true)
+    expect(carriesToken(token.slice(0, 12))).toBe(true)
+    expect(carriesToken('راسل [email withheld] أو [ملاحظة]')).toBe(false)
+  })
+
   it('bounds a protected text without cutting through a token', () => {
     const text = `${'x'.repeat(1990)} ${protectText('0551234567', KEY)}`
     const bounded = boundProtected(text, 2000)
     expect(bounded.length).toBeLessThanOrEqual(2000)
     expect(bounded).not.toContain('[phone')
     expect(boundProtected('short', 2000)).toBe('short')
+  })
+})
+
+describe('the token key of a production server', () => {
+  const owner = { tenant: 'acme', user: '42' }
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+  it('refuses with 503 when NUXT_AI_TOKEN_KEY is not set', () => {
+    vi.stubGlobal('useRuntimeConfig', () => ({ aiTokenKey: '' }))
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    expect(() => aiTokenKey({} as H3Event, owner)).toThrowError(expect.objectContaining({ statusCode: 503, data: expect.objectContaining({ code: 'ai_unavailable' }) }))
+  })
+
+  it('derives the keys from the configured secret', () => {
+    vi.stubGlobal('useRuntimeConfig', () => ({ aiTokenKey: SECRET }))
+    expect(aiTokenKey({} as H3Event, owner)).toEqual(KEY)
   })
 })

@@ -1,17 +1,17 @@
 /**
  * The outbound data policy's content scan (spec 2026-11-04 §6.12, layer 2). Before a user message, a tool result or a
  * submitted draft leaves this server for the AI service, every value with a fixed shape that the policy covers is replaced:
- * identity and iqama numbers and IBANs by a marker naming their kind (they never come back), mobile numbers and emails by a
- * token that carries the value encrypted under a key only this server holds. On the way back (the streamed answer, a tool
- * call's input, a run's history) every token this server issued is replaced by its value again, so the user and the tools see
- * the real number while the provider and the AI service never do. Layer 1 (the tool registry in Odoo) already refuses tools
- * that expose blocked fields; this scan catches the same values inside free text, whatever the provider or key.
+ * identity and iqama numbers, IBANs and card numbers by a marker naming their kind (they never come back), phone numbers and
+ * emails by a token that carries the value encrypted under a key only this server holds. On the way back (the streamed
+ * answer, a tool call's input, a run's history) every token this server issued is replaced by its value again, so the user and
+ * the tools see the real number while the provider and the AI service never do. Layer 1 (the tool registry in Odoo) already
+ * refuses tools that expose blocked fields; this scan catches the same values inside free text, whatever the provider or key.
  *
  * The patterns live in `shared/utils/sensitiveValues.ts`, which `odoo-addons/liwan_platform/outbound_scan.py` ports for the
  * knowledge text Odoo indexes; it has no token key, so there every kind is withheld with its marker.
  */
 import { createCipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import type { H3Event } from 'h3'
+import { createError, type H3Event } from 'h3'
 import type { Owner } from './upstream'
 import { findSensitiveSpans, mapStrings, WITHHELD, type ScannedKind, type ScannedSpan } from '../../../shared/utils/sensitiveValues'
 
@@ -52,12 +52,18 @@ export function tokenKeyFrom(secret: string, owner: Owner): TokenKey {
 let processSecret: string | null = null
 
 /**
- * The token keys of one owner, from the deployment's `NUXT_AI_TOKEN_KEY`. Without one (development), a random secret lives
- * as long as this process: tokens then restore until the server restarts, and a warning says so once.
+ * The token keys of one owner, from the deployment's `NUXT_AI_TOKEN_KEY`. Without one a production server refuses the request
+ * (503 `ai_unavailable`): a secret of its own would turn every stored token unreadable at the next restart or on another
+ * replica, and a tool would write the token itself into a record. In development a random secret lives as long as this
+ * process, and a warning says so once.
  */
 export function aiTokenKey(event: H3Event, owner: Owner): TokenKey {
   const configured = useRuntimeConfig(event).aiTokenKey
   if (configured) return tokenKeyFrom(configured, owner)
+  if (!import.meta.dev) {
+    console.error('[liwan-ai] NUXT_AI_TOKEN_KEY is not set: AI requests are refused')
+    throw createError({ statusCode: 503, data: { code: 'ai_unavailable', message: 'the AI token key is not configured' } })
+  }
   if (!processSecret) {
     console.warn('NUXT_AI_TOKEN_KEY is not set: AI tokens restore only until this server restarts')
     processSecret = randomBytes(32).toString('hex')
@@ -94,7 +100,7 @@ function valueOf(key: TokenKey, kind: TokenKind, payload: string): string | null
 
 // --- Outbound and back --------------------------------------------------------------------------------------------------
 
-/** One text as it may leave: identity numbers and IBANs withheld for good, mobile numbers and emails as tokens. */
+/** One text as it may leave: identity numbers, IBANs and card numbers withheld for good, phone numbers and emails as tokens. */
 export function protectText(text: string, key: TokenKey): string {
   const spans = findSpans(text, key)
   if (spans.length === 0) return text
@@ -108,6 +114,9 @@ export function protectText(text: string, key: TokenKey): string {
   parts.push(text.slice(cursor))
   return parts.join('')
 }
+
+/** Whether `text` holds a token, whole or cut: it reads as its value for the one user it was issued to, and for nobody else. */
+export const carriesToken = (text: string): boolean => /\[(?:phone|email):/.test(text)
 
 /** One text with every token this server issued replaced by its value. */
 export function restoreText(text: string, key: TokenKey): string {

@@ -6,6 +6,7 @@ import { serviceFetch } from '../../../utils/ai/upstream'
 import { runLocale } from '../../../utils/ai/runLocale'
 import { assertRunnable, runPolicy } from '../../../utils/ai/policy'
 import { protectText } from '../../../utils/ai/outbound'
+import { isRunId } from '../../../utils/ai/runId'
 import { conversationMode, runSession } from '../../../utils/ai/session'
 import { boundedTenantJson } from '../../../utils/tenantTransport'
 
@@ -18,12 +19,13 @@ export default defineEventHandler(async (event) => {
   const parsed = AiStartRequestSchema.safeParse(await boundedTenantJson<Record<string, unknown>>(event, MAX_BODY))
   if (!parsed.success) throw createError({ statusCode: 422, data: { code: 'invalid', message: 'invalid request', field: String(parsed.error.issues[0]?.path[0] ?? 'body') } })
   const { message, run_id: continued, context, mode } = parsed.data
+  if (continued && !isRunId(continued)) throw createError({ statusCode: 422, data: { code: 'invalid', message: 'invalid request', field: 'run_id' } })
   // A continued conversation keeps the mode it started in, whatever the browser sends (Odoo refuses a mismatch anyway).
   const started = continued ? await conversationMode(event, continued) : null
   const session = await runSession(event, started ?? mode ?? 'assistant')
   await assertRunnable(event, session)
-  // The outbound data policy (spec 2026-11-04 §6.12): identity numbers and IBANs leave withheld, mobile numbers and emails
-  // as tokens. Both can be longer than the value they replace, so the message is measured again before anything is counted.
+  // The outbound data policy (spec 2026-11-04 §6.12): identity numbers, IBANs and card numbers leave withheld, phone numbers
+  // and emails as tokens. Both can be longer than the value they replace, so the message is measured again before anything is counted.
   const outbound = protectText(message, session.tokenKey)
   if (outbound.length > AI_MESSAGE_MAX) throw createError({ statusCode: 422, data: { code: 'invalid', message: 'the message is too long once sensitive values are protected', field: 'message' } })
   // This server names a new run, so its first `message` audit already carries the run id and the message is still counted before the service is reached.

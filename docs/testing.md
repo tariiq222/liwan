@@ -541,7 +541,8 @@ create their project with `tool_preferences` and assert the tool answered as ena
 `e2e/ai-mocked.spec.ts` is in `ci-mock-specs.txt`. Besides the audit mock it needs `e2e/ai-service-mock.mjs`, a
 scripted stand-in for the AI service (no model; port `AI_MOCK_PORT`, 4499 in CI) that Nuxt reaches through
 `NUXT_AI_SERVICE_URL`. Export that variable when starting the server (`nuxt dev` or `node .output/server/index.mjs`): it also switches on
-`/ai` and is read at runtime, so the build needs none (CI builds without it on purpose). The audit mock serves `GET /api/v1/ai/tools` (the catalog: the draft tool is omitted for a
+`/ai` and is read at runtime, so the build needs none (CI builds without it on purpose). A built server also needs
+`NUXT_AI_TOKEN_KEY` (any random value), or every conversation request answers 503. The audit mock serves `GET /api/v1/ai/tools` (the catalog: the draft tool is omitted for a
 `mock_caps=reader` user) and records `POST /api/v1/ai/audit` rows, which the spec reads from
 `GET /__mock/ai-audit`. The unavailable state is checked by answering 503 `ai_unavailable` from the browser
 side (`page.route`), not by stopping the service. The 375px case checks the conversations disclosure below 768px
