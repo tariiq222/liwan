@@ -9225,14 +9225,16 @@
     "PATCH /api/v1/settings/projects": {
       "addon": "liwan_pmo",
       "auth": "user",
-      "capability_keys": [],
-      "capability_match": null,
-      "capability_source": "none",
+      "capability_keys": [
+        "pmo.settings.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
       "feature_keys": [
         "pmo.enabled"
       ],
       "handler": "patch_project_settings",
-      "no_capability_reason": "Project policy write: liwan.pmo.settings.set_values raises AccessError unless the caller is a customer administrator; set_values is a stock name the analysis never credits."
+      "no_capability_reason": null
     },
     "PATCH /api/v1/tasks/{task_id}": {
       "addon": "liwan_pmo",
