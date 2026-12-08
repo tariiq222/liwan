@@ -142,7 +142,7 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    allows 300 for its stop). `worker_drain_timed_out` or `worker_drain_uncertain` refuses the release before anything else is
    stopped ("Refusals of the fence"). Then read the tenant list with `deploy/shared/backup-binding.mjs --list`.
 4. Capture: first the database role check (below), then an encrypted `python3 -B -m deploy.backup capture` of every tenant and the control plane. The
-   control copy is then restored into the scratch database `liwan_control_rehearsal` and the candidate's own `control-migrate` is run on it (below,
+   control database's roles are then converged (`deploy/control-plane/ensure-roles.sh`, "Control database roles" below) and the control copy is restored into the scratch database `liwan_control_rehearsal` and the candidate's own `control-migrate` is run on it (below,
    "Rehearsal of the control migration"): a migration that refuses that database, fails or waits too long stops the release here, before maintenance.
 5. Stopping: persist `<pool state>/maintenance/active` (while it exists the pool's Caddy answers every site with the
    maintenance 503; the release passes `LIWAN_MAINTENANCE_DIR=<pool state>/maintenance` to every compose invocation, so no
@@ -157,7 +157,8 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    From the next release on the running proxy carries the gate and answers the 503 from the moment the marker is persisted.
 6. Snapshot every database (`CREATE DATABASE ... TEMPLATE`) and hard-link every filestore.
 7. Upgrade every tenant database (`tools/upgrade_log_guard.py` on its log, then `deploy/odoo/upgrade_smoke.py`), then
-   migrate the control plane (a populated database must sit on a version this build knows: one that is unknown, or newer
+   converge the control roles again (idempotent; a first deploy has no control database before this) and migrate the control plane as the
+   owner role (a populated database must sit on a version this build knows: one that is unknown, or newer
    than the build's newest migration, is refused and rolls the release back; only a host's first deploy passes
    `-e CONTROL_ALLOW_EMPTY_DATABASE=1`, because that host has no control database yet), then create the AI service's control tables
    (`compose run --rm ai python -m liwan_ai_service.store --initialize-control`, idempotent; skipped when `AI_DATABASE_URL`
@@ -592,7 +593,8 @@ served database, which the rehearsal has already proven.
 
 - The scratch database is dropped before the restore and again after the rehearsal, whatever its outcome, so no plaintext
   copy of the billing database outlives the attempt. A run killed inside the rehearsal leaves it behind; the next run drops it first.
-- The candidate's control database URL is derived inside the container from `CONTROL_DATABASE_URL`; the password never
+- The scratch database is created for `liwan_control_owner` and restored in that role's session (`--owner-role`), so the copy is the owner's as a
+  served database is. The candidate's control database URL is derived inside the container from `CONTROL_MIGRATION_DATABASE_URL` (the owner's); the password never
   reaches a command line, and a URL that cannot be pointed at another database refuses instead of migrating the served one.
 - A restore or migration that exits non-zero ends the run with `RESULT: rolled back control_migration_rehearsal_failed`, in
   the `captured` phase: the served release never moved, nothing entered maintenance and the production database was not
@@ -605,6 +607,22 @@ served database, which the rehearsal has already proven.
   its own name), plus the passphrase and store of the capture: it reads the encrypted artifact this run wrote.
 - The disk check of `prepare` counts the snapshots, not the restored copy: a control database large enough to exhaust the
   free space during pg_restore fails as `control_migration_rehearsal_failed` rather than filling the volume.
+
+## Control database roles
+
+The control plane's services connect as `liwan_control_app`, which owns nothing and cannot change the schema; `control-migrate` connects as
+`liwan_control_owner`, which owns the database; `liwan_control` stays the bootstrap superuser of the container, for tooling only
+(runbook: `docs/operations/control-plane-deployment.md`, "Database roles"). Before the rehearsal and again before the production
+migration the release brings `control-db` up and runs the candidate's `deploy/control-plane/ensure-roles.sh` as that superuser inside the
+container: it creates or aligns the roles, hands the database and everything in `public` to the owner and asserts it, and changes no data.
+The passwords are read from `control-db-owner-password` and `control-db-app-password` in `LIWAN_CONTROL_PRIVATE_DIR` (written by `init-host.sh`)
+and reach `psql` on standard input only. A failure ends the run with `control_roles_failed` before maintenance (when it fails at the
+capture) or rolls the release back (inside the window). `prepare` refuses a shared env file without an absolute `LIWAN_CONTROL_PRIVATE_DIR`
+or a `LIWAN_CONTROL_MIGRATE_ENV_FILE` that names a regular file (`invalid_shared_env`).
+
+Rolling back across the release that introduced the roles is one-way: the snapshot is taken after the ownership moved and before the grants,
+and the previous build connects as the superuser, so the operator puts the superuser URL back in the control env file and
+`/etc/liwan/shared-worker.env` by hand before it starts.
 
 ## Database roles
 

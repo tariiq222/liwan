@@ -12,7 +12,8 @@ NODE="$NODE_BIN/node"; NPM="$NODE_BIN/npm"
 COMPOSE=(docker compose -p liwan-saas-control-local -f "$DEPLOY/compose.yml")
 NODE_VERSION="$("$NODE" --version 2>/dev/null || true)"; NODE_VERSION="${NODE_VERSION#v}"
 [[ -x "$NODE" && "${NODE_VERSION%%.*}" =~ ^[0-9]+$ ]] && (( ${NODE_VERSION%%.*} >= 22 )) || { printf 'Node 22 or newer required.\n' >&2; exit 2; }
-for f in control-db-password control-service-key control-database-url inventory-v2.json runtime.env; do [[ -f "$HOME_DIR/$f" ]] || { printf 'Missing private runtime file: %s\n' "$f" >&2; exit 3; }; done
+# A home made before the runtime role lacks the three role files: initialize a new one (init-local.sh).
+for f in control-db-password control-db-owner-password control-db-app-password control-service-key control-database-url control-migration-database-url inventory-v2.json runtime.env; do [[ -f "$HOME_DIR/$f" ]] || { printf 'Missing private runtime file: %s\n' "$f" >&2; exit 3; }; done
 mkdir -p "$HOME_DIR"; chmod 700 "$HOME_DIR"
 if [[ -e "$HOME_DIR/processes" ]]; then [[ -d "$HOME_DIR/processes" && ! -L "$HOME_DIR/processes" ]] || { printf 'Process path is not a private directory; refusing.\n' >&2; exit 4; }; else mkdir -m 700 "$HOME_DIR/processes"; fi
 chmod 700 "$HOME_DIR/processes"
@@ -40,9 +41,12 @@ ready=0
 for _ in $(seq 1 60); do if docker exec liwan-saas-control-local-control-db-1 pg_isready -U liwan_control -d liwan_control >/dev/null 2>&1; then ready=1; break; fi; sleep 1; done
 [[ "$ready" == 1 ]] || { printf 'Isolated DB failed readiness.\n' >&2; exit 7; }
 set -a; . "$HOME_DIR/runtime.env"; set +a
-# The local runtime owns its database volume, so an empty one is this harness's own fresh state; the migration gate
-# refuses an empty database otherwise (a release never sets this).
-CONTROL_ALLOW_EMPTY_DATABASE=1 "$NPM" -w apps/control-plane run migrate >/dev/null
+# The roles and the database's owner first, as a release does (ensure-roles.sh), then the migration as the owner role: the API
+# and the workers below migrate nothing and run as the runtime role. The local runtime owns its database volume, so an empty one is
+# this harness's own fresh state; the migration gate refuses an empty database otherwise (a release never sets this).
+LIWAN_CONTROL_OWNER_PASSWORD_FILE="$HOME_DIR/control-db-owner-password" LIWAN_CONTROL_APP_PASSWORD_FILE="$HOME_DIR/control-db-app-password" \
+  "$DEPLOY/ensure-roles.sh" --database liwan_control -- "${COMPOSE[@]}" exec -T control-db psql -U liwan_control
+CONTROL_MIGRATION_DATABASE_URL="$(<"$HOME_DIR/control-migration-database-url")" CONTROL_ALLOW_EMPTY_DATABASE=1 "$NPM" -w apps/control-plane run migrate >/dev/null
 # The lock descriptor remains held while all process owner records are published.
 # The shared control-plane worker (src/shared-worker-main.ts) owns the commercial
 # scheduler: trial expiry, renewals, dunning, refunds and the tenant status push to

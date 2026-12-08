@@ -35,6 +35,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -111,6 +112,13 @@ def _target(name: str) -> str:
         return validate_db_name(name)
     except BackupError as error:
         raise RestoreError(str(error)) from error
+
+
+def _role(name: str) -> str:
+    """A role name that is safe to quote into the CREATE DATABASE statement."""
+    if not re.fullmatch(r'[a-z][a-z0-9_]*', name):
+        raise RestoreError('--owner-role must match [a-z][a-z0-9_]*')
+    return name
 
 
 def require_database_only(artifact_dir: Path) -> None:
@@ -198,8 +206,11 @@ def restore(args: argparse.Namespace, runner: Callable[..., object]) -> int:
     manifest = fetched.manifest
     dump = fetched.artifact_dir / DATABASE_MEMBER
     connection = _connection(args)
+    # The database belongs to the restoring role, as a served one does: the restore session creates every object in `public`,
+    # and the migration that follows runs as that role (control-roles.sql).
+    owner_clause = f' OWNER "{_role(args.owner_role)}"' if args.owner_role else ''
     _run(runner, [args.psql, '-X', '-v', 'ON_ERROR_STOP=1', *connection, '-d', 'postgres',
-                  '-c', f'CREATE DATABASE "{target}"'], f'creating {target}')
+                  '-c', f'CREATE DATABASE "{target}"{owner_clause}'], f'creating {target}')
     restore_argv = [args.pg_restore, '--no-owner', '--no-acl', '--exit-on-error', *connection, '-d', target, str(dump)]
     if args.owner_role:
         restore_argv += ['--role', args.owner_role]
