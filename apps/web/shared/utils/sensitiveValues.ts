@@ -109,15 +109,16 @@ const shape = (source: string) => new RegExp(source, 'g')
 const PATTERNS: Pattern[] = [
   // Every part is bounded (RFC 5321 sizes), so a long run without a match costs linear time, not quadratic.
   { kind: 'email', shape: /[\p{L}\p{N}._%+-]{1,64}@[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63}){0,8}\.[\p{L}\p{Nl}\p{No}]{2,24}/gu },
-  // A Saudi IBAN written in digits is withheld on its shape alone, glued to other text included.
-  { kind: 'iban', shape: shape(String.raw`[Ss][Aa](?:${BREAK}?[0-9]){22}`) },
-  // Any other (another country's, or a Saudi one with letters) needs its country's length and check digits, in any case.
+  // A Saudi IBAN is withheld on its shape alone: written in digits, glued to other text included; with letters, when no letter
+  // leads it, so a word ending in "sa" starts none.
+  { kind: 'iban', shape: shape(String.raw`(?<![A-Za-z])[Ss][Aa](?:${BREAK}?[0-9]){2}(?:${BREAK}?[0-9A-Za-z]){20}|[Ss][Aa](?:${BREAK}?[0-9]){22}`) },
+  // Another country's needs its length and check digits, in any case.
   { kind: 'iban', shape: shape(String.raw`(?<![0-9A-Za-z])(?=([A-Za-z]{2}[0-9]{2}(?:${BREAK}?[0-9A-Za-z]){11,30}))`), accept: listedIbanLength },
   // A country the table lacks is read in capitals only, ending a word: with no length to hold it to, words would pass for one.
   { kind: 'iban', shape: shape(String.raw`(?<![0-9A-Za-z])(?=([A-Z]{2}[0-9]{2}(?:${BREAK}?[0-9A-Z]){11,30}(?![0-9A-Za-z])))`), accept: unlistedIbanLength },
   // Dates and times are set aside: their digits would otherwise read as an identity or a phone number. A date that goes on
-  // into more digits is the head of a longer number, not a date.
-  { kind: null, shape: shape(String.raw`(?<![0-9])(?:(?:19|20)[0-9]{2}[\-/.](?:0[1-9]|1[0-2])[\-/.](?:0[1-9]|[12][0-9]|3[01])|(?:0[1-9]|[12][0-9]|3[01])[\-/.](?:0[1-9]|1[0-2])[\-/.](?:19|20)[0-9]{2})(?![\-/.]?[0-9])|(?<![0-9])(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?(?![0-9])`) },
+  // into more digits, or after a space into two that are no hour, is the head of a longer number, not a date.
+  { kind: null, shape: shape(String.raw`(?<![0-9])(?:(?:19|20)[0-9]{2}[\-/.](?:0[1-9]|1[0-2])[\-/.](?:0[1-9]|[12][0-9]|3[01])|(?:0[1-9]|[12][0-9]|3[01])[\-/.](?:0[1-9]|1[0-2])[\-/.](?:19|20)[0-9]{2})(?![\-/.]?[0-9])(?![${SPACE}](?!(?:[01][0-9]|2[0-3])(?![0-9]))[0-9]${SEP}[0-9](?![\-/.]?[0-9]))|(?<![0-9])(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?(?![0-9])`) },
   // A card in groups of four digits or more (the last may be shorter), or without breaks. After a plus, only a number too
   // long to be a phone.
   { kind: 'card', shape: shape(String.raw`(?<![0-9])(?:(?<!\+)|(?=[0-9]{16}))(?=([0-9]{4,19}(?:${BREAK}[0-9]{4,15}){0,3}(?:${BREAK}[0-9]{1,3})?(?![0-9])))`), accept: cardLength },

@@ -123,9 +123,12 @@ _PATTERNS = (
     ('email', re.compile(
         rf'(?:{_ALNUM}|[._%+\-]){{1,64}}@(?:{_ALNUM}|-){{1,63}}(?:\.(?:{_ALNUM}|-){{1,63}}){{0,8}}\.{_LETTER}{{2,24}}',
     ), None),
-    # A Saudi IBAN written in digits is withheld on its shape alone, glued to other text included.
-    ('iban', re.compile(rf'[Ss][Aa](?:{_BREAK}?{_DIGIT}){{22}}'), None),
-    # Any other (another country's, or a Saudi one with letters) needs its country's length and check digits, in any case.
+    # A Saudi IBAN is withheld on its shape alone: written in digits, glued to other text included; with letters, when no
+    # letter leads it, so a word ending in "sa" starts none.
+    ('iban', re.compile(
+        rf'(?<![A-Za-z])[Ss][Aa](?:{_BREAK}?{_DIGIT}){{2}}(?:{_BREAK}?[0-9A-Za-z]){{20}}|[Ss][Aa](?:{_BREAK}?{_DIGIT}){{22}}',
+    ), None),
+    # Another country's needs its length and check digits, in any case.
     ('iban', re.compile(
         rf'(?<![0-9A-Za-z])(?=([A-Za-z]{{2}}{_DIGIT}{{2}}(?:{_BREAK}?[0-9A-Za-z]){{11,30}}))',
     ), _listed_iban_length),
@@ -134,10 +137,11 @@ _PATTERNS = (
         rf'(?<![0-9A-Za-z])(?=([A-Z]{{2}}{_DIGIT}{{2}}(?:{_BREAK}?[0-9A-Z]){{11,30}}(?![0-9A-Za-z])))',
     ), _unlisted_iban_length),
     # Dates and times are set aside: their digits would otherwise read as an identity or a phone number. A date that goes on
-    # into more digits is the head of a longer number, not a date.
+    # into more digits, or after a space into two that are no hour, is the head of a longer number, not a date.
     (None, re.compile(
         r'(?<![0-9])(?:(?:19|20)[0-9]{2}[\-/.](?:0[1-9]|1[0-2])[\-/.](?:0[1-9]|[12][0-9]|3[01])'
         r'|(?:0[1-9]|[12][0-9]|3[01])[\-/.](?:0[1-9]|1[0-2])[\-/.](?:19|20)[0-9]{2})(?![\-/.]?[0-9])'
+        rf'(?![{_SPACE}](?!(?:[01][0-9]|2[0-3])(?![0-9]))[0-9]{_SEP}[0-9](?![\-/.]?[0-9]))'
         r'|(?<![0-9])(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?(?![0-9])',
     ), None),
     # A card in groups of four digits or more (the last may be shorter), or without breaks. After a plus, only a number too
