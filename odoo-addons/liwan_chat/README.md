@@ -5,9 +5,8 @@ add a second messaging store.
 
 ## Boundary
 
-The current product is a **single company**. Native `discuss.channel` records
-are **not company-scoped**. LiwanOS therefore does not invent multi-company
-isolation. Authorization is:
+Conversations are company-scoped (stored `company_id` and a global record rule).
+Authorization is:
 
 1. The caller is active, internal (`share=False`), and belongs to the current
    company. LiwanOS access comes from the legacy employee group, capability keys,
@@ -18,6 +17,9 @@ isolation. Authorization is:
    aggregation for an already-authorized message), in the removal of a group member
    and in the deletion of a message after the author check. The documented cases
    are in `tools/arch_documented_sudo.json`; this README does not authorize more.
+
+A conversation the caller is not a member of answers 404, exactly like an id that
+does not exist, on every conversation route.
 
 Recipient user ids from the client are resolved server-side to partners of
 users who pass the same internal current-company check. Portal, public,
