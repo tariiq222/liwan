@@ -5,6 +5,34 @@ import { recoverCommercialSystemJobs } from './commercial-recovery.js'
 import { blockingJobSql } from './job-store.js'
 import { expireSharedLeases, runSharedJob, type SharedFencedAdapter } from './job-worker.js'
 
+export const NEXT_SHARED_JOB_SQL = `SELECT queued.id FROM shared_jobs queued
+    JOIN tenants tenant ON tenant.id=queued.control_tenant_id
+    JOIN shared_registry_bindings binding ON binding.control_tenant_id=queued.control_tenant_id
+    WHERE queued.state='queued' AND (queued.lease_until IS NULL OR queued.lease_until<=now()) AND tenant.commercial_mode='saas'
+    AND tenant.operations_enabled=true AND (binding.enabled=true OR EXISTS (
+      SELECT 1 FROM shared_onboardings onboarding WHERE onboarding.control_tenant_id=queued.control_tenant_id
+      AND onboarding.job_id=queued.id AND onboarding.job_digest=queued.payload_digest
+      AND onboarding.request_id::text=queued.payload->>'requestId' AND onboarding.stage='queued'
+      AND queued.payload->>'operation'='provision'
+    ))
+    AND NOT (queued.payload->>'operation'='restore' AND queued.journal->>'stage'='waiting_commercial_reconcile' AND EXISTS (
+      SELECT 1 FROM shared_jobs reconf WHERE reconf.control_tenant_id=queued.control_tenant_id
+      AND reconf.payload->>'operation'='reconfigure' AND reconf.state IN ('queued','running')
+    ))
+    AND ((queued.payload->>'operation' IN ('provision','backup','restore')
+    AND queued.payload->'binding'=jsonb_build_object(
+      'tenantId',binding.tenant_id,'database',binding.database_name,
+      'filestore',binding.filestore,'registryRevision',binding.registry_revision
+    )
+    AND (${actorHoldsSql('queued.issuer','queued.actor_uid',['vendor.operations.run'])} OR (${commercialProvisionAuthoritySql()}))) OR (queued.payload->>'operation'='reconfigure' AND (queued.payload->'binding'=jsonb_build_object(
+      'tenantId',binding.tenant_id,'database',binding.database_name,
+      'filestore',binding.filestore,'registryRevision',binding.registry_revision
+    ) OR queued.payload->>'restore'='true'))) AND NOT EXISTS (
+      SELECT 1 FROM shared_jobs unresolved
+      WHERE unresolved.control_tenant_id=queued.control_tenant_id
+      AND ${blockingJobSql('unresolved', "queued.payload->'authority'->>'ai_push'='true'")}
+    ) ORDER BY queued.created_at,queued.id LIMIT 1`
+
 /** Single scheduler tick. Selecting an ID is not claiming it: runSharedJob owns
  * the row lock, tenant exclusion and current authorization checks. No production
  * adapter is provided here; dedicated worker-main remains unchanged. */
@@ -29,33 +57,7 @@ export async function dispatchSharedOnce(pool: Pool, adapter?: SharedFencedAdapt
       AND purchase.fulfillment_state='queued' AND purchase.payment_state IN ('paid','not_required')
       AND NOT purchase.cancelled`)
   }
-  const next = await pool.query(`SELECT queued.id FROM shared_jobs queued
-    JOIN tenants tenant ON tenant.id=queued.control_tenant_id
-    JOIN shared_registry_bindings binding ON binding.control_tenant_id=queued.control_tenant_id
-    WHERE queued.state='queued' AND (queued.lease_until IS NULL OR queued.lease_until<=clock_timestamp()) AND tenant.commercial_mode='saas'
-    AND tenant.operations_enabled=true AND (binding.enabled=true OR EXISTS (
-      SELECT 1 FROM shared_onboardings onboarding WHERE onboarding.control_tenant_id=queued.control_tenant_id
-      AND onboarding.job_id=queued.id AND onboarding.job_digest=queued.payload_digest
-      AND onboarding.request_id::text=queued.payload->>'requestId' AND onboarding.stage='queued'
-      AND queued.payload->>'operation'='provision'
-    ))
-    AND NOT (queued.payload->>'operation'='restore' AND queued.journal->>'stage'='waiting_commercial_reconcile' AND EXISTS (
-      SELECT 1 FROM shared_jobs reconf WHERE reconf.control_tenant_id=queued.control_tenant_id
-      AND reconf.payload->>'operation'='reconfigure' AND reconf.state IN ('queued','running')
-    ))
-    AND ((queued.payload->>'operation' IN ('provision','backup','restore')
-    AND queued.payload->'binding'=jsonb_build_object(
-      'tenantId',binding.tenant_id,'database',binding.database_name,
-      'filestore',binding.filestore,'registryRevision',binding.registry_revision
-    )
-    AND (${actorHoldsSql('queued.issuer','queued.actor_uid',['vendor.operations.run'])} OR (${commercialProvisionAuthoritySql()}))) OR (queued.payload->>'operation'='reconfigure' AND (queued.payload->'binding'=jsonb_build_object(
-      'tenantId',binding.tenant_id,'database',binding.database_name,
-      'filestore',binding.filestore,'registryRevision',binding.registry_revision
-    ) OR queued.payload->>'restore'='true'))) AND NOT EXISTS (
-      SELECT 1 FROM shared_jobs unresolved
-      WHERE unresolved.control_tenant_id=queued.control_tenant_id
-      AND ${blockingJobSql('unresolved', "queued.payload->'authority'->>'ai_push'='true'")}
-    ) ORDER BY queued.created_at,queued.id LIMIT 1`)
+  const next = await pool.query(NEXT_SHARED_JOB_SQL)
   if (!next.rows.length) return { state: 'idle' }
   try { return await runSharedJob(pool, next.rows[0].id, adapter) }
   catch (error) {

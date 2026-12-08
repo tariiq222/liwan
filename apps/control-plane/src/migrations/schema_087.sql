@@ -1,3 +1,4 @@
+-- Renumber at integration if PR #1060 (schema_087.sql) lands first.
 -- Audit, operation and payment events are history: rows are appended and never removed.
 CREATE TRIGGER operation_events_guard BEFORE UPDATE OR DELETE ON operation_events
   FOR EACH ROW EXECUTE FUNCTION commercial_immutable();

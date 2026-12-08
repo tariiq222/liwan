@@ -97,6 +97,12 @@ async function pushUnderLock(pool: Pool, row: { id: string; tenant_id: string },
 /** Backoff after a failed push: 1, 2, 4 ... 60 minutes. */
 const BACKOFF_SQL = "now() + LEAST(power(2, tenant_status_failures), 60) * interval '1 minute'"
 
+export const PENDING_TENANT_STATUS_SQL = `SELECT s.id,s.tenant_id,${tenantStatusSql('s')} AS wanted FROM subscriptions s
+    JOIN shared_registry_bindings b ON b.control_tenant_id=s.tenant_id AND b.enabled=true AND NOT b.retired
+    WHERE ${tenantStatusUndelivered('s')} AND NOT ${tenantRetiringSql('s.customer_id')}
+      AND (s.tenant_status_next_at IS NULL OR s.tenant_status_next_at <= now())
+    ORDER BY s.tenant_status_next_at NULLS FIRST, s.id LIMIT $1`
+
 /**
  * Converges every tenant's Odoo status to its subscription: a vendor suspension stops its users, a non-payment suspension
  * leaves them read-only, anything else lets them in.
@@ -107,11 +113,7 @@ const BACKOFF_SQL = "now() + LEAST(power(2, tenant_status_failures), 60) * inter
  */
 export async function syncTenantStatus(pool: Pool, input: { runner: TenantStatusRunner; limit?: number; budgetMs?: number; busy?: () => Promise<boolean>; log?: (message: string, error?: unknown) => void }) {
   const started = Date.now(), budget = input.budgetMs ?? 90_000
-  const due = (await pool.query(`SELECT s.id,s.tenant_id,${tenantStatusSql('s')} AS wanted FROM subscriptions s
-    JOIN shared_registry_bindings b ON b.control_tenant_id=s.tenant_id AND b.enabled=true AND NOT b.retired
-    WHERE ${tenantStatusUndelivered('s')} AND NOT ${tenantRetiringSql('s.customer_id')}
-      AND (s.tenant_status_next_at IS NULL OR s.tenant_status_next_at <= now())
-    ORDER BY s.tenant_status_next_at NULLS FIRST, s.id LIMIT $1`, [input.limit ?? 5])).rows as { id: string; tenant_id: string; wanted: TenantStatus }[]
+  const due = (await pool.query(PENDING_TENANT_STATUS_SQL, [input.limit ?? 5])).rows as { id: string; tenant_id: string; wanted: TenantStatus }[]
   const pushed: string[] = [], failed: string[] = []
   for (const row of due) {
     if (Date.now() - started >= budget || await input.busy?.()) break

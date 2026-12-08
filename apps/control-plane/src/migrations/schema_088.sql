@@ -1,3 +1,4 @@
+-- Renumber at integration if PR #1060 (schema_087.sql) lands first.
 -- Index hygiene on hot control-plane queries, and an invoice number that no longer truncates.
 
 -- shared_jobs: the dispatcher picks the oldest queued job (job-dispatcher.ts), the lease sweep scans running jobs by
