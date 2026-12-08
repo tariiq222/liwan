@@ -55,8 +55,8 @@ On a host run by `deploy/release/release.py` (staging, production), do steps 1 a
 
 1. Host preparation: the `liwan-worker` account (not in the `docker` group) and the `liwan-effect` account (the only `docker` member), and `/opt/liwan/current` as a symlink to a clone under `/opt/liwan/releases/<commit>` (`deploy/release/README.md` "Bootstrap"). Then run `deploy/control-plane/init-host.sh <shared stack env file> <liwan-shared-NAME>` (optional `LIWAN_WORKER_USER`). It creates the three control directories and the registry directory (mode 0755, because the guard, web, ai and tiktok-relay containers read it as other users; an existing registry directory without read and search access for everyone is refused, not changed), `shared-runtime.json`, `inventory-v2.json`, and in `LIWAN_CONTROL_PRIVATE_DIR` the private CA, `control-tls.*`, `effect-tls.*`, `control-ca.pem` and `control-db-password`. It never overwrites; do not create these files by hand. `control-db-password` belongs to uid 999 (the postgres user) with mode 0400 when run as root. It stops when `LIWAN_CONTROL_UID` or `LIWAN_CONTROL_GID` is not the worker account's id, and warns on stderr when a kept certificate ends within 60 days. Renewal: delete both files of the pair (the leaf `control-tls.*` or `effect-tls.*`, or `control-ca.key` and `control-ca.pem` together with both leaf pairs), run the script again, then restart the reader (`control-api`, and `liwan-shared-worker` for the effect pair). After `control-ca.pem` is replaced, also recreate `web` and `proxy` (`up -d --force-recreate web proxy` with the overlay loaded): they read it through a single-file bind mount that stays on the old file, so a Caddy reload or a plain restart of the old container is not enough.
    `shared-runtime.json` names `composeFile` (`LIWAN_SHARED_COMPOSE_FILE`); the script does not create it. `release.py` renders the shared stack into it at every activation, and again for the restored release on a rollback, always before the worker starts. It holds the shared env file's secrets, so it takes that file's owner and mode (`640 root:docker`: the effect account reads both through the group, the worker cannot). The path is read from `LIWAN_SHARED_COMPOSE_FILE` in the shared env file, by `init-host.sh` and by `release.py` alike.
-2. Fill the private env files from the templates: `LIWAN_CONTROL_ENV_FILE` (`env.production.example`), `LIWAN_VENDOR_ADMIN_ENV_FILE` (`deploy/vendor-admin/env.example`), `/etc/liwan/shared-worker.env` (`shared-worker.env.example`). Generate each key with `openssl rand -hex 32`; the keys are distinct. Set the compose variables (`LIWAN_IMAGE_TAG`, the three `LIWAN_CONTROL_*` directories, `LIWAN_SHARED_COMPOSE_FILE`, `LIWAN_SHARED_ENV_FILE`, `LIWAN_COMMERCIAL_CONTROL_NETWORK`, `LIWAN_CONTROL_EDGE_NETWORK`, `LIWAN_ADMIN_EDGE_NETWORK`) in a compose env file.
-3. Render: `docker compose -f deploy/control-plane/compose.production.yml -f deploy/control-plane/compose.host-link.yml --env-file <compose env> config`.
+2. Fill the private env files from the templates: `LIWAN_CONTROL_ENV_FILE` (`env.production.example`), `LIWAN_VENDOR_ADMIN_ENV_FILE` (`deploy/vendor-admin/env.example`), `/etc/liwan/shared-worker.env` (`shared-worker.env.example`). Generate each key with `openssl rand -hex 32`; the keys are distinct. Share the payment-token ring and current ID between the control and shared-worker env files, never with the vendor console. Set the compose variables (`LIWAN_IMAGE_TAG`, the three `LIWAN_CONTROL_*` directories, `LIWAN_SHARED_COMPOSE_FILE`, `LIWAN_SHARED_ENV_FILE`, `LIWAN_COMMERCIAL_CONTROL_NETWORK`, `LIWAN_CONTROL_EDGE_NETWORK`, `LIWAN_ADMIN_EDGE_NETWORK`) in a compose env file.
+3. Validate quietly: `docker compose -f deploy/control-plane/compose.production.yml -f deploy/control-plane/compose.host-link.yml --env-file <compose env> config --quiet`. Never print the rendered config: it includes values from private env files, including keyrings.
 4. Database: `... up -d control-db`, wait for healthy.
 5. Migrate: `... --profile migrate run --rm -e CONTROL_ALLOW_EMPTY_DATABASE=1 control-migrate`. It must exit 0. A fresh
    deployment passes the declaration because this database is new; without it the migration refuses an empty database.
@@ -77,6 +77,7 @@ On a host run by `deploy/release/release.py` (staging, production), do steps 1 a
 | `CONTROL_HOST` not loopback without TLS key and certificate | refuses to start | start-up log |
 | `ADMIN_SECRET_KEYS` unset | nobody can sign in to the console | console sign-in page answers; `bootstrap-owner` fails with "ADMIN_SECRET_KEYS ... required" |
 | `ADMIN_SECRET_KEYS` malformed or repeating an id, `ADMIN_SECRET_KEY_ID` missing from it, a secret equal to a service key, or `ADMIN_ORIGIN` not the https origin of `ADMIN_RP_ID` | refuses to start | start-up log |
+| `PAYMENT_TOKEN_KEYS` or `PAYMENT_TOKEN_KEY_ID` missing or invalid, or a payment ring secret reused from an admin or service key | refuses to start, even if no payment adapter is configured | start-up log |
 | `ADMIN_DEV_LOGIN_EMAIL` with `NODE_ENV=production` | refuses to start | never set it |
 | `CUSTOMER_COMMERCIAL_SERVICE_KEY` equal to `CONTROL_SERVICE_KEY` or shorter than 32 bytes | refuses to start | start-up log |
 | `INTERNAL_EFFECT_KEY` unset | every invitation acceptance answers 503 | accept a test invitation |
@@ -146,16 +147,67 @@ Schema 85 labels every stored authenticator secret and AI provider key `k1`. On 
 The authenticator secrets (`vendor_totp.secret_box`) and the platform AI provider keys (`ai_provider.api_key_sealed`) are sealed under the `ADMIN_SECRET_KEYS` ring; each stored value names the key id that sealed it. To rotate:
 
 1. Add the new key to `ADMIN_SECRET_KEYS`, set `ADMIN_SECRET_KEY_ID` to its id, and restart every process that reads the env file together.
-2. Run `npm -w apps/control-plane run reseal`. It opens each value under the id it names, writes it under the current id and prints `{by_key_id, opened, failed}` (no secret); it exits non-zero unless every value opens and ends under the current id. A rerun changes nothing.
-3. Take a fresh backup, remove the retired key from the ring, restart, and run `npm -w apps/control-plane run reseal -- --check`. It writes nothing and fails while any value still names a key the ring no longer holds. A pass is the proof that the retired key is no longer needed by the live database; a database dump taken earlier still needs it.
+2. Run `npm -w apps/control-plane run reseal`. It opens each value under the id it names, writes it under the current id and prints `{by_key_id, opened, failed}` separately for `admin` and `paymentTokens` (no secret); it exits non-zero unless every value opens and ends under the current id. A rerun changes nothing.
+3. Take a fresh backup, remove the retired key from the ring, restart, and run `npm -w apps/control-plane run reseal -- --check`. It fences writes to all sealed columns while checking. It fails if any value cannot be verified under its ring or names a non-current key. A pass is the proof that the retired key is no longer needed by the live database; a database dump taken earlier still needs it.
+
+## Sealing and rotating saved payment tokens
+
+Before the release rehearsal, supply `PAYMENT_TOKEN_KEYS` (`id:secret,id:secret`, each secret at least 32 bytes) and
+`PAYMENT_TOKEN_KEY_ID` through the private control and shared-worker env files. Use the same dedicated ring and current ID
+in the API, workers, migrator and reseal command. The local harness writes its synthetic ring only on first initialization;
+for an older local runtime add a new ring to its private `runtime.env` once without replacing the file or its other keys.
+
+Only the one-shot Node migrator (`control-migrate`, or `npm -w apps/control-plane run migrate`) can apply the
+payment-token schema. Do not apply its SQL file directly. The migration replaces `payment_methods.provider_token` in place.
+Run it on the served database only while the old API
+and workers are stopped, after draining writes and taking the backup. The release command rehearses on a restored copy
+first and runs the actual migration in its maintenance window. If the migration rolls back, no rows are converted.
+After it commits, an image-only rollback is not safe: the previous application cannot read or write the new column type.
+Restore and reconcile the pre-migration backup instead. Old backups and retained WAL may still contain plaintext; protect
+and expire them under the existing retention policy. The pending token-deletion outbox is a separate store and this change
+does not seal its payload.
+
+To rotate, add a new secret under a **new** ID in both env files. Stop and drain every writer before changing
+`PAYMENT_TOKEN_KEY_ID`. Restart them with the same new current ID and both old and new keys still configured. The
+token lock serializes concurrent saves, and each writer checks fingerprints under every configured key. An old-only writer
+cannot recognise a newer key's fingerprint, so every writer must hold the full ring before any current ID changes.
+Do not use mixed-current operation as a rolling cutover protocol. The lock is a domain-separated hash, not keyed to the
+ring. An observer of `pg_locks` could correlate reuse of a guessed token. This depends on high-entropy provider tokens; the adapter accepts opaque values and does not verify entropy.
+
+Before reopening ingress or starting workers, run a read-only verification against the migrated database under the effective
+configuration for each reader. For a Compose deployment, use the same Compose files and project, with the private control
+env file that the API and container worker receive:
+
+```sh
+docker compose ... --profile admin run --rm --entrypoint npm control-admin -w apps/control-plane run reseal -- --check
+```
+
+For the host worker, run `npm -w apps/control-plane run reseal -- --check` from the deployed checkout in a one-shot
+process with the worker's private environment and its routable loopback database URL. If the worker's env file omits the
+admin ring, supply the matching `ADMIN_SECRET_KEYS`, `ADMIN_SECRET_KEY_ID`, `ADMIN_RP_ID` and `ADMIN_ORIGIN` to that
+one-shot process only. Do not override the reader's payment ring and never copy its values into logs or command-line arguments.
+Require success for each effective reader configuration. If there are no payment boxes, a successful empty census does not
+prove the key bytes match; provision the same ring from the same secret store. The release driver does not pause for
+this verification. The operator must keep ingress and workers fenced and run it between migration and reopening.
+If erasure reports `payment_token_key_unavailable`, restore the named key before retrying; the saved box is preserved.
+For `payment_token_operator_required`, the remaining workspace erasure continues but the card stays inactive and sealed.
+Restore the correct key and retry vendor card removal for the named method. If recovery is impossible, an authorized
+operator must explicitly accept that the provider token cannot be deleted and arrange audited manual clearing of both
+the box and its fingerprint. Never clear either automatically on an authentication failure.
+
+To reseal, use the same Compose or host command without `-- --check` and with the same two rings. It updates each box and fingerprint atomically.
+Run `npm -w apps/control-plane run reseal -- --check` and require success before removing a retired key; it checks the
+box and the fingerprint as well as the current ID. Take a fresh backup, remove the retired key from the live rings,
+restart, and repeat the check. Retain the old key in the operator's secret store for backups made before resealing.
 
 ## Upgrade
 
 1. Take a fresh control database backup (`backup-control-plane.sh daily`), and confirm it is complete.
 2. Build and tag the new images; set `LIWAN_IMAGE_TAG`.
 3. Migrate first: `... --profile migrate run --rm control-migrate` (no empty-database declaration: this database is
-   served and must sit on a version the new build knows, or be older than its newest migration). Migrations are additive
-   and advisory-locked; the old API keeps working against the new schema between steps 3 and 5. The release command runs
+   served and must sit on a version the new build knows, or be older than its newest migration). This order applies only
+   to backward-compatible schema changes. For a breaking migration, including payment token sealing, stop and drain the
+   API and workers before migrating. Migrations are advisory-locked. The release command runs
    the same migration on a restored copy of the control backup before it stops anything (`release/README.md`, "Rehearsal
    of the control migration").
 4. Stop the scheduler cleanly: `systemctl stop liwan-shared-worker`. It stops claiming work, finishes the mail in flight and exits (`TimeoutStopSec=300`). Do not kill it. If it does not exit, wait; a repeated stop is harmless.
@@ -193,6 +245,6 @@ These live in files outside this change's ownership and are listed with the exac
 - Domains and DNS: the admin host (`ADMIN_DOMAIN`: `admin.staging.liwanos.com`, `admin.liwan.sa`), the webhook host (`CONTROL_WEBHOOK_DOMAIN`: `hooks.staging.liwanos.com` and `hooks.liwan.sa` are suggestions until DNS exists), the outer edge routes and TLS for both (`environment-bringup.md` section D), the operator addresses for `LIWAN_ADMIN_ALLOW` (space separated, never commas), and the owner's confirmation of the vendor console exposure decision.
 - A private CA and the control API certificate (SAN `control-api`) and the effect channel certificate (SAN `control-host.internal`).
 - A container registry account, so the three images can be published and pinned by digest.
-- Secrets from the operator's store: the database password, the four keys (`CONTROL_SERVICE_KEY`, `CUSTOMER_COMMERCIAL_SERVICE_KEY`, the `ADMIN_SECRET_KEYS` ring, `INTERNAL_EFFECT_KEY`), the Moyasar keys and webhook secret, the Authentica key and template, the Turnstile keys, SMTP credentials, the Telegram bot token and chat id.
+- Secrets from the operator's store: the database password, `CONTROL_SERVICE_KEY`, `CUSTOMER_COMMERCIAL_SERVICE_KEY`, the `ADMIN_SECRET_KEYS` and `PAYMENT_TOKEN_KEYS` rings, `INTERNAL_EFFECT_KEY`, the Moyasar keys and webhook secret, the Authentica key and template, the Turnstile keys, SMTP credentials, the Telegram bot token and chat id.
 - The public monthly plan (`LIWAN_SIGNUP_PLAN_ID`, the plan id, not a revision id; sign-up and public pricing serve its latest published, available revision), the legal pages URL and the terms version.
 - The decision to publish a loopback database port for the host-run shared worker (`compose.host-link.yml`), or to move the worker's database access another way.

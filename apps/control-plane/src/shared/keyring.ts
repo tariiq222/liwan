@@ -21,7 +21,9 @@ export function parseKeyring(env: Record<string, string | undefined>, names: Key
     const secret = separator < 0 ? '' : entry.slice(separator + 1)
     if (!KEY_ID.test(id) || Buffer.byteLength(secret) < MIN_SECRET_BYTES) throw new Error(`${names.keys} must list id:secret pairs with ids of [a-z0-9_-]{1,32} and secrets of at least ${MIN_SECRET_BYTES} bytes`)
     if (secrets.has(id)) throw new Error(`${names.keys} lists a key id twice`)
-    secrets.set(id, Buffer.from(secret))
+    const bytes = Buffer.from(secret)
+    if ([...secrets.values()].some(other => other.equals(bytes))) throw new Error(`${names.keys} reuses a secret under multiple key ids`)
+    secrets.set(id, bytes)
   }
   if (!secrets.has(currentId)) throw new Error(`${names.currentId} must name one of the ids in ${names.keys}`)
   return { currentId, secrets }

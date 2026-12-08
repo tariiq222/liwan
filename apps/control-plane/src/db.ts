@@ -1,5 +1,8 @@
 import { readdir, readFile } from 'node:fs/promises'
 import type { Pool, PoolClient } from 'pg'
+import { paymentTokenKeyring } from './config.js'
+import type { Keyring } from './shared/keyring.js'
+import { sealPaymentToken } from './commercial/payment-token.js'
 
 export function isTransientDatabaseError(error: unknown): boolean {
   if (!(error instanceof Error)) return false
@@ -62,6 +65,7 @@ export const ALLOW_EMPTY_DATABASE = 'CONTROL_ALLOW_EMPTY_DATABASE'
 export interface MigrateOptions {
   /** Migrate a database that carries no applied migration. Default: the environment says it is a fresh test database. */
   allowEmptyDatabase?: boolean
+  paymentTokenKeyring?: Keyring
 }
 
 /** The schema version the database carried before this migration and the one it carries after it. */
@@ -97,6 +101,36 @@ function requireMigratable(before: number | null, migrations: Map<number, string
   if (!migrations.has(before)) throw new Error(`refusing to migrate schema version ${before}: this build has no such migration (known: 1..${newest}, without 40 and 41)`)
 }
 
+const PAYMENT_TOKEN_DATA_STEP = '\n-- data-step: seal-payment-tokens\n'
+
+/** Only ciphertext is written during the conversion; the migration SQL converts its temporary hex encoding to bytea. */
+async function sealExistingPaymentTokens(client: PoolClient, ring?: Keyring): Promise<void> {
+  type LegacyToken = { id: string; provider_token: string }
+  let after: string | null = null
+  for (;;) {
+    const params: [string | null] = [after]
+    const { rows } = await client.query<LegacyToken>(
+      `SELECT id,provider_token FROM payment_methods
+       WHERE provider_token IS NOT NULL AND ($1::uuid IS NULL OR id > $1) ORDER BY id LIMIT 500`, params)
+    if (!rows.length) return
+    ring ??= paymentTokenKeyring(process.env)
+    for (const { id, provider_token } of rows) {
+      try {
+        const { box, fingerprint } = sealPaymentToken(ring, id, provider_token)
+        const result = await client.query('UPDATE payment_methods SET provider_token=$2,token_fingerprint=$3 WHERE id=$1', [id, box.toString('hex'), fingerprint])
+        if (result.rowCount !== 1) throw new Error('expected one updated row')
+      } catch {
+        throw new Error(`could not seal provider_token for payment method ${id}; migration rolled back`)
+      }
+      after = id
+    }
+  }
+}
+
+export async function lockSchemaMigrations(client: PoolClient): Promise<void> {
+  await client.query('SELECT pg_advisory_xact_lock(1397969233)')
+}
+
 /**
  * Applies every migration this build has and the database lacks, and returns the versions it moved between. Only the
  * migration command reports them: the API, the workers and the admin CLI migrate silently, on stdout and stderr both.
@@ -105,14 +139,22 @@ export async function migrate(pool: Pool, options: MigrateOptions = {}): Promise
   const migrations = await loadMigrations()
   const allowEmptyDatabase = options.allowEmptyDatabase ?? process.env[ALLOW_EMPTY_DATABASE] === '1'
   return transaction(pool, async (client) => {
-    await client.query('SELECT pg_advisory_xact_lock(1397969233)')
+    await lockSchemaMigrations(client)
     const before = await recordedVersion(client)
     requireMigratable(before, migrations, allowEmptyDatabase)
     await client.query('CREATE TABLE IF NOT EXISTS schema_migrations(version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())')
     let after = before
     for (const [version, body] of migrations) {
       if (!(await client.query(`SELECT version FROM schema_migrations WHERE version=${version}`)).rowCount) {
-        await client.query(body)
+        const dataStep = body.indexOf(PAYMENT_TOKEN_DATA_STEP)
+        if (dataStep < 0) await client.query(body)
+        else {
+          await client.query("SET LOCAL liwan.seal_payment_tokens = 'on'")
+          await client.query(body.slice(0, dataStep))
+          await sealExistingPaymentTokens(client, options.paymentTokenKeyring)
+          await client.query(body.slice(dataStep + PAYMENT_TOKEN_DATA_STEP.length))
+          await client.query("SET LOCAL liwan.seal_payment_tokens = 'off'")
+        }
         await client.query(`INSERT INTO schema_migrations(version) VALUES(${version})`)
         after = version
       }

@@ -88,8 +88,9 @@ const pool = new Pool({ connectionString: url.href, connectionTimeoutMillis: 5_0
 const workerUrl = new URL(url)
 const workerApplication = 'liwan-e12-shared-worker'
 workerUrl.searchParams.set('application_name', workerApplication)
+const { PAYMENT_TOKEN_KEYS, PAYMENT_TOKEN_KEY_ID } = readJson('payment-token-env.json')
 const workerEnv = {
-  ...baseEnv, NODE_ENV: 'development', LIWAN_TENANCY_MODE: 'shared',
+  ...baseEnv, PAYMENT_TOKEN_KEYS, PAYMENT_TOKEN_KEY_ID, NODE_ENV: 'development', LIWAN_TENANCY_MODE: 'shared',
   CONTROL_DATABASE_URL: workerUrl.href, CONTROL_INSTALLATION_ID: 'foundation-vendor',
   CONTROL_SERVICE_KEY: randomBytes(32).toString('hex'), LIWAN_REPOSITORY_ROOT: root,
   LIWAN_CLI_INVENTORY: join(runDir, 'inventory.json'), LIWAN_CLI_STATE_DIR: join(runDir, 'operator'),

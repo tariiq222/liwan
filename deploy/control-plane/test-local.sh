@@ -24,6 +24,11 @@ export CONTROL_TEST_DATABASE_URL="postgresql://liwan_control:${LIWAN_CONTROL_DB_
 # The test database is created empty below: the migration gate refuses an empty database unless its creator declares it
 # fresh, and a release never does.
 export CONTROL_ALLOW_EMPTY_DATABASE=1
+# Fresh scratch databases use a synthetic ring shared by every test process in this run.
+ring_id=k1
+ring="$ring_id:$(openssl rand -hex 32)"
+export PAYMENT_TOKEN_KEYS="$ring" PAYMENT_TOKEN_KEY_ID="$ring_id"
+unset ring ring_id
 COMPOSE=(docker compose -p liwan-saas-control-local -f "$ROOT/deploy/control-plane/compose.yml")
 "${COMPOSE[@]}" ps --status running --services | grep -qx control-db || { printf 'Own isolated PostgreSQL is not running; start with run-local.sh.\n' >&2; exit 7; }
 EXISTS="$("${COMPOSE[@]}" exec -T control-db psql -U liwan_control -d postgres -Atqc "SELECT 1 FROM pg_database WHERE datname='$TEST_DB'")"

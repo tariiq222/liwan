@@ -26,6 +26,8 @@ function runCli(args: string[], env: Record<string, string | undefined> = {}): P
         CONTROL_SERVICE_KEY: 'k'.repeat(40),
         ADMIN_SECRET_KEYS: `k1:${'s'.repeat(40)}`,
         ADMIN_SECRET_KEY_ID: 'k1',
+        PAYMENT_TOKEN_KEYS: process.env.PAYMENT_TOKEN_KEYS,
+        PAYMENT_TOKEN_KEY_ID: process.env.PAYMENT_TOKEN_KEY_ID,
         ADMIN_RP_ID: 'localhost',
         ADMIN_ORIGIN: 'http://localhost:3100',
         LIWAN_CLI_INVENTORY: '/tmp/liwan-cli-test/inventory.json',
@@ -59,6 +61,13 @@ else describe('admin CLI', () => {
   it('refuses to bootstrap when admin sign-in is not configured', async () => {
     const result = await runCli(['bootstrap-owner', 'owner@liwanos.com', 'Owner', 'first owner'], { ADMIN_SECRET_KEYS: undefined, ADMIN_SECRET_KEY_ID: undefined })
     expect(result.code).toBe(1); expect(result.stdout).toBe('')
+  })
+  it('refuses to start without a payment keyring, even when the admin ring is set', async () => {
+    const result = await runCli(['bootstrap-owner', 'owner@liwanos.com', 'Owner', 'first owner'], { PAYMENT_TOKEN_KEYS: undefined, PAYMENT_TOKEN_KEY_ID: undefined })
+    expect(result.code).toBe(1)
+    expect(result.stderr).toContain('PAYMENT_TOKEN_KEYS and PAYMENT_TOKEN_KEY_ID are required')
+    expect(result.stdout).toBe('')
+    expect((await pool.query('SELECT 1 FROM vendor_accounts')).rowCount).toBe(0)
   })
   it('prints a reset link for an existing account and refuses unknown emails', async () => {
     await runCli(['bootstrap-owner', 'owner@liwanos.com', 'Owner', 'first owner'])

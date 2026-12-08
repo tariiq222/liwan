@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -10,7 +10,7 @@ import { PassThrough } from 'node:stream'
 import { Pool } from 'pg'
 import { TENANT_DELETION_HOLD_HOURS } from '@liwan/commercial-contracts'
 import { migrate } from '../db.js'
-import { url } from './commercial-helpers.js'
+import { seedPaymentMethod, url } from './commercial-helpers.js'
 import { attention } from '../commercial/attention.js'
 import { withdrawDeletion, requestDeletion, markDueDeletions } from '../commercial/tenant-deletion.js'
 import { runTenantDeletions, queueLastCalls, tenantDeletionMode, type TenantDeletionDeps } from '../commercial/tenant-deletion-run.js'
@@ -100,8 +100,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     if (opts.dueNotice !== false) await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status,processed_at) VALUES($1,'tenant_deletion.notice',$2,$3,'{\"delivered\":true}','done',now() - interval '100 hours')", [randomUUID(), request, `due:${request}`])
     if (opts.dueNotice !== false && opts.lastCall !== false) await pool.query("INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,status,processed_at) VALUES($1,'tenant_deletion.notice',$2,$3,'{\"delivered\":true}','done',now() - interval '30 hours')", [randomUUID(), request, `last_call:${request}`])
     let card: string | undefined, backup: string | undefined
-    if (opts.card) { card = randomUUID(); await pool.query(`INSERT INTO payment_methods(id,customer_id,provider,mode,provider_token,brand,last_four,exp_month,exp_year,status,is_default,consent_at,consent_text_version,created_by)
-      VALUES($1,$2,'simulator','simulator',$3,'visa','4242',12,2030,'active',false,now(),'v1','test')`, [card, customer, `tok_${card}`]) }
+    if (opts.card) { card = randomUUID(); await seedPaymentMethod(pool, customer, `tok_${card}`, { id: card, is_default: false }) }
     if (opts.backup) {
       backup = randomUUID()
       await pool.query(`INSERT INTO shared_backups(id,control_tenant_id,tenant_id,database_name,filestore,snapshot,database_sha256,filestore_sha256,artifact_path,consistency,created_by)
@@ -675,6 +674,61 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     expect(effects.calls).toContain('drop_database')
   })
 
+  it('preserves a card whose sealing key is missing and resumes erasure when the key is restored', async () => {
+    const f = await fixture({ card: true })
+    const card = async () => (await pool.query('SELECT status,provider_token,token_fingerprint FROM payment_methods WHERE id=$1', [f.card])).rows[0]
+    const before = await card()
+    const original = process.env.PAYMENT_TOKEN_KEYS!
+    const current = process.env.PAYMENT_TOKEN_KEY_ID!
+    try {
+      vi.stubEnv('PAYMENT_TOKEN_KEYS', `other:${randomUUID()}${randomUUID()}`)
+      vi.stubEnv('PAYMENT_TOKEN_KEY_ID', 'other')
+      await drive(13)
+      expect((await req(f))).toMatchObject({ state: 'deleting', stuck_code: 'delete_cards:payment_token_key_unavailable' })
+      expect((await steps(f)).delete_cards).toMatchObject({ state: 'pending', error_code: 'payment_token_key_unavailable', evidence: { payment_method_id: f.card, key_id: current } })
+      expect(await card()).toEqual(before)
+      expect(cardCalls).toEqual([])
+      expect((await pool.query("SELECT 1 FROM commercial_outbox WHERE kind='payment_token.delete'")).rowCount).toBe(0)
+      vi.stubEnv('PAYMENT_TOKEN_KEYS', original)
+      vi.stubEnv('PAYMENT_TOKEN_KEY_ID', current)
+      await settle(); await run()
+      expect((await req(f))).toMatchObject({ state: 'deleted', stuck_code: null })
+      expect(cardCalls).toEqual([`tok_${f.card}`])
+      expect(await card()).toEqual({ status: 'removed', provider_token: null, token_fingerprint: null })
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it.each(['wrong key bytes', 'corrupt ciphertext'])('completes other erasure steps but preserves the card with %s for the operator', async problem => {
+    const f = await fixture({ card: true })
+    const keyId = process.env.PAYMENT_TOKEN_KEY_ID!
+    const originalKeys = process.env.PAYMENT_TOKEN_KEYS!
+    if (problem === 'corrupt ciphertext') await pool.query("UPDATE payment_methods SET provider_token=set_byte(provider_token,octet_length(provider_token)-1,get_byte(provider_token,octet_length(provider_token)-1) # 1) WHERE id=$1", [f.card])
+    const card = async () => (await pool.query('SELECT status,provider_token,token_fingerprint FROM payment_methods WHERE id=$1', [f.card])).rows[0]
+    const before = await card()
+    try {
+      if (problem === 'wrong key bytes') vi.stubEnv('PAYMENT_TOKEN_KEYS', `${keyId}:${randomUUID()}${randomUUID()}`)
+      await run()
+      expect((await req(f)).committed_at).toBeInstanceOf(Date)
+      expect((await steps(f)).delete_cards).toMatchObject({ state: 'failed', failures: 1 })
+      await drive(11)
+      expect((await req(f)).state).toBe('deleted')
+      expect((await steps(f)).delete_cards).toMatchObject({ state: 'skipped', error_code: 'payment_token_operator_required', evidence: {
+        unremoved: 1, cards: [{ payment_method_id: f.card, key_id: keyId }], action: expect.stringContaining('Restore the correct payment key'),
+      } })
+      expect(cardCalls).toEqual([])
+      expect(await card()).toEqual({ ...before, status: 'inactive' })
+      expect((await pool.query("SELECT 1 FROM commercial_outbox WHERE kind='payment_token.delete' AND aggregate_id=$1", [f.card])).rowCount).toBe(0)
+      const item = (await attention(pool, true)).items.find(item => item.kind === 'tenant_deletion_stuck' && item.detail?.includes(f.card!))
+      expect(item?.detail).toContain(`method=${f.card} key=${keyId}`)
+      if (problem === 'wrong key bytes') {
+        vi.stubEnv('PAYMENT_TOKEN_KEYS', originalKeys)
+        await removePaymentMethod(pool, adapter, { customer_id: f.customer, payment_method_id: f.card!, by: 'vendor', actor: 'vendor:7', reason: 'Key restored' })
+        expect(await card()).toEqual({ status: 'removed', provider_token: null, token_fingerprint: null })
+        expect((await attention(pool, true)).items.some(item => item.detail?.includes(f.card!))).toBe(false)
+      }
+    } finally { vi.unstubAllEnvs() }
+  })
+
   // ---- the review of the runner ----
 
   /** A payment taken for the customer's order, bypassing foreign keys and triggers as a path that does not go through the gated routes would. */
@@ -757,8 +811,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
       late = randomUUID()
       // A path that does not come through the gated routes (the database trigger is switched off to model one).
       await pool.query('ALTER TABLE payment_methods DISABLE TRIGGER payment_methods_customer_retiring')
-      try { await pool.query(`INSERT INTO payment_methods(id,customer_id,provider,mode,provider_token,brand,last_four,exp_month,exp_year,status,is_default,consent_at,consent_text_version,created_by)
-        VALUES($1,$2,'simulator','simulator',$3,'mada','1111',12,2030,'active',false,now(),'v1','test')`, [late, f.customer, `tok_${late}`]) }
+      try { await seedPaymentMethod(pool, f.customer, `tok_${late}`, { id: late, is_default: false, brand: 'mada', last_four: '1111' }) }
       finally { await pool.query('ALTER TABLE payment_methods ENABLE TRIGGER payment_methods_customer_retiring') }
       await pool.query(`INSERT INTO shared_backups(id,control_tenant_id,tenant_id,database_name,filestore,snapshot,database_sha256,filestore_sha256,artifact_path,consistency,created_by)
         VALUES($1,$2,$3,$4,$4,'{"schemaVersion":1}',$5,$5,$6,'verified','test')`, [randomUUID(), f.tenant, f.slug, f.database, 'b'.repeat(64), `/tmp/late-${late}.json`])
@@ -795,8 +848,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     const order = () => pool.query(`INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,currency,exponent,due_now_minor,request_digest,idempotency_key)
       VALUES($1,$2,$3,'new',$3,$3,'awaiting_payment','not_started','SAR',2,100,$4,$5)`, [randomUUID(), f.customer, randomUUID(), 'c'.repeat(64), randomUUID()])
     await expect(order()).rejects.toThrow('tenant_retiring')
-    await expect(pool.query(`INSERT INTO payment_methods(id,customer_id,provider,mode,provider_token,brand,last_four,exp_month,exp_year,status,is_default,consent_at,consent_text_version,created_by)
-      VALUES($1,$2,'simulator','simulator','t','visa','4242',12,2030,'active',false,now(),'v1','test')`, [randomUUID(), f.customer])).rejects.toThrow('tenant_retiring')
+    await expect(seedPaymentMethod(pool, f.customer, 't', { is_default: false })).rejects.toThrow('tenant_retiring')
     await expect(pool.query("INSERT INTO ai_topups(id,customer_id,order_id,amount_minor,currency,usd_rate,units) VALUES($1,$2,$1,100,'SAR',1,1)", [randomUUID(), f.customer])).rejects.toThrow('tenant_retiring')
     await expect(pool.query('UPDATE subscriptions SET auto_renew_enabled=true,auto_renew_consent_at=now(),revision=revision+1 WHERE customer_id=$1', [f.customer])).rejects.toThrow('tenant_retiring')
     const c = await pool.connect()

@@ -21,6 +21,7 @@ describe('adminConfig', () => {
     expect(() => adminConfig({ ...base, ...origin, ADMIN_SECRET_KEYS: `k1:${a}` })).toThrow(/ADMIN_SECRET_KEY_ID/)
     expect(() => adminConfig({ ...base, ...origin, ADMIN_SECRET_KEY_ID: 'k1' })).toThrow(/ADMIN_SECRET_KEYS/)
     expect(() => adminConfig({ ...base, ...origin, ADMIN_SECRET_KEYS: `k1:${a},k2:${'c'.repeat(40)}`, ADMIN_SECRET_KEY_ID: 'k2' })).toThrow(/distinct/)
+    expect(() => adminConfig({ ...base, ...origin, ADMIN_SECRET_KEYS: `k1:${a},k2:${a}`, ADMIN_SECRET_KEY_ID: 'k2' })).toThrow(/reuses a secret/)
     const rotated = adminConfig({ ...base, ...origin, ADMIN_SECRET_KEYS: `k1:${a},k2:${b}`, ADMIN_SECRET_KEY_ID: 'k2' })!.keyring
     expect(rotated.currentId).toBe('k2')
     expect([...rotated.secrets.keys()]).toEqual(['k1', 'k2'])

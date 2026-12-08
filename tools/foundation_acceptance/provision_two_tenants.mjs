@@ -188,7 +188,9 @@ try {
   record('all shared services healthy before any tenant is created', compose(['up', '--detach', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '300', '--no-deps', 'db', 'odoo', 'odoo-egress', ...(commercial ? [] : ['odoo-mail']), 'web', 'guard', 'proxy', 'control-db']).ok)
   const installationId = 'foundation-vendor'
   const serviceKey = secret()
-  const controlEnv = { ...baseEnv, NODE_ENV: 'development', CONTROL_DATABASE_URL: `postgresql://foundation:${controlDbPassword}@127.0.0.1:${controlDbPort}/liwan_control_scratch_foundation`, CONTROL_INSTALLATION_ID: installationId, CONTROL_SERVICE_KEY: serviceKey,
+  const paymentTokenEnv = { PAYMENT_TOKEN_KEYS: `k1:${secret()}`, PAYMENT_TOKEN_KEY_ID: 'k1' }
+  writePrivate(join(runDir, 'payment-token-env.json'), JSON.stringify(paymentTokenEnv)) // E12 reopens this retained database.
+  const controlEnv = { ...baseEnv, ...paymentTokenEnv, NODE_ENV: 'development', CONTROL_DATABASE_URL: `postgresql://foundation:${controlDbPassword}@127.0.0.1:${controlDbPort}/liwan_control_scratch_foundation`, CONTROL_INSTALLATION_ID: installationId, CONTROL_SERVICE_KEY: serviceKey,
     CONTROL_HOST: '127.0.0.1', CONTROL_PORT: String(controlPort), ADMIN_SECRET_KEYS: `k1:${secret()}`, ADMIN_SECRET_KEY_ID: 'k1', ADMIN_RP_ID: 'localhost', ADMIN_ORIGIN: `http://localhost:${controlPort}`, ADMIN_DEV_LOGIN_EMAIL: 'dev@foundation.test',
     LIWAN_TENANCY_MODE: 'shared', LIWAN_SHARED_RUNTIME_CONFIG: join(runDir, 'runtime.json'), LIWAN_TENANT_REGISTRY_PATH: registryFile,
     LIWAN_CLI_INVENTORY: join(runDir, 'inventory.json'), LIWAN_CLI_STATE_DIR: join(runDir, 'operator'), LIWAN_REPOSITORY_ROOT: sourceRoot }
@@ -247,6 +249,8 @@ try {
       LIWAN_BACKUP_KEYRING_DIR: backupKeyring, LIWAN_BACKUP_KEY_ID: 'k1' }
     Object.assign(controlEnv, { INTERNAL_EFFECT_URL: `https://127.0.0.1:${effectPort}`, INTERNAL_EFFECT_CA: cert })
   }
+  const migrated = command('control-migrate', 'npm', ['-w', 'apps/control-plane', 'run', 'migrate'], { cwd: sourceRoot, env: { ...controlEnv, CONTROL_ALLOW_EMPTY_DATABASE: '1' } })
+  if (!migrated.ok) throw new Error('scratch control migration failed')
   const api = startProcess('control-api', 'npm', ['-w', 'apps/control-plane', 'run', 'dev'], controlEnv)
   await waitFor(async () => { assertRunning(api); return fetch(`http://127.0.0.1:${controlPort}/healthz`, { signal: AbortSignal.timeout(3000) }).then(response => response.status === 200, () => false) }, 'control API readiness')
   record('control API answering on isolated loopback port', true)

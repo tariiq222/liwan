@@ -20,7 +20,7 @@ UNIT = CONTROL / 'liwan-shared-worker.service'
 SOURCE = ROOT / 'apps' / 'control-plane' / 'src'
 ENV_TEMPLATES = (CONTROL / 'env.production.example', CONTROL / 'shared-worker.env.example', CONTROL / 'env.example',
                  ROOT / 'deploy' / 'vendor-admin' / 'env.example')
-SECRET_NAME = re.compile(r'(?:KEY|SECRET|PASSWORD|TOKEN|DATABASE_URL)$')
+SECRET_NAME = re.compile(r'(?:KEY|PAYMENT_TOKEN_KEYS|SECRET|PASSWORD|TOKEN|DATABASE_URL)$')
 # Names that look like secrets but are not: identifiers and public keys.
 NOT_SECRET = {'LIWAN_SIGNUP_TURNSTILE_SITE_KEY', 'LIWAN_SIGNUP_PLAN_ID', 'MOYASAR_ACCOUNT_NAME',
               'MOYASAR_PUBLISHABLE_KEY',
@@ -32,7 +32,7 @@ ENV_READS = (
     re.compile(r'(?:process\.env|\benv)\.([A-Z][A-Z0-9_]+)'),
     re.compile(r"\benv\[\s*['\"]([A-Z][A-Z0-9_]+)['\"]\s*\]"),
     re.compile(r"\b(?:required|need)\(\s*['\"]([A-Z][A-Z0-9_]+)['\"]"),
-    re.compile(r"['\"]((?:LIWAN|CONTROL|MOYASAR|ADMIN|INTERNAL_EFFECT|CUSTOMER_COMMERCIAL)_[A-Z0-9_]*[A-Z0-9])['\"]"),
+    re.compile(r"['\"]((?:LIWAN|CONTROL|MOYASAR|ADMIN|INTERNAL_EFFECT|CUSTOMER_COMMERCIAL|PAYMENT_TOKEN)_[A-Z0-9_]*[A-Z0-9])['\"]"),
 )
 NOT_ENVIRONMENT = {'CONTROL_TEST_DATABASE_URL'}
 
@@ -51,7 +51,7 @@ def variables_read_by_the_code() -> set[str]:
         for pattern in ENV_READS:
             found.update(pattern.findall(text))
     found = {name for name in found if '_' in name or name == 'NODE_ENV'} - NOT_ENVIRONMENT
-    return {name for name in found if re.match(r'^(?:LIWAN|CONTROL|MOYASAR|ADMIN|INTERNAL_EFFECT|CUSTOMER_COMMERCIAL|NODE_ENV)', name)}
+    return {name for name in found if re.match(r'^(?:LIWAN|CONTROL|MOYASAR|ADMIN|INTERNAL_EFFECT|CUSTOMER_COMMERCIAL|PAYMENT_TOKEN|NODE_ENV)', name)}
 
 
 def assigned_names(path: Path) -> dict[str, str]:
@@ -234,8 +234,13 @@ class EnvTemplates(unittest.TestCase):
         read = variables_read_by_the_code()
         self.assertIn('MOYASAR_WEBHOOK_SECRET', read, 'the scan lost its grip on the source')
         self.assertIn('CONTROL_DATABASE_URL', read)
+        self.assertLessEqual({'PAYMENT_TOKEN_KEYS', 'PAYMENT_TOKEN_KEY_ID'}, read)
         self.assertIn('LIWAN_ALERT_TELEGRAM_BOT_TOKEN', read)
         self.assertEqual(sorted(read - documented), [], 'document these variables in an env template')
+
+    def test_payment_token_ring_is_declared_for_every_control_plane_process(self):
+        for template in ENV_TEMPLATES[:3]:
+            self.assertLessEqual({'PAYMENT_TOKEN_KEYS', 'PAYMENT_TOKEN_KEY_ID'}, assigned_names(template).keys())
 
     def test_no_secret_has_a_value(self):
         for template in ENV_TEMPLATES:

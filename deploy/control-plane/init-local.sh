@@ -16,6 +16,7 @@ for f in control-db-password control-service-key control-database-url inventory-
 if docker inspect liwan-saas-control-local-control-db-1 >/dev/null 2>&1 || docker volume inspect liwan-saas-control-local-db >/dev/null 2>&1 || docker network inspect liwan-saas-control-local-private >/dev/null 2>&1; then printf 'Refusing to initialize: isolated Compose resources already exist.\n' >&2; exit 5; fi
 commit="$(git -C "$ROOT" rev-parse HEAD)"
 umask 077
+set -o noclobber  # refuse concurrent initialization between preflight and file creation
 openssl rand -hex 32 > "$HOME_DIR/control-db-password"
 openssl rand -hex 48 > "$HOME_DIR/control-service-key"
 DB_PASSWORD="$(<"$HOME_DIR/control-db-password")"
@@ -24,12 +25,16 @@ printf '{"version":2,"targets":{}}\n' > "$HOME_DIR/inventory-v2.json"
 # Isolated local worker admission uses the production permit shape, not the host's permit.
 printf '{"commit":"%s","state":"committed","at":"%s"}\n' \
   "$commit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$HOME_DIR/worker-permit"
+ring_id=k1
+ring="$ring_id:$(openssl rand -hex 32)"
 cat > "$HOME_DIR/runtime.env" <<EOF
 export CONTROL_INSTALLATION_ID=liwan-local-management
 export CONTROL_HOST=127.0.0.1
 export CONTROL_PORT=14179
 export CONTROL_DATABASE_URL='$(<"$HOME_DIR/control-database-url")'
 export CONTROL_SERVICE_KEY='$(<"$HOME_DIR/control-service-key")'
+export PAYMENT_TOKEN_KEYS='$ring'
+export PAYMENT_TOKEN_KEY_ID=$ring_id
 export LIWAN_CLI_INVENTORY='$HOME_DIR/inventory-v2.json'
 export LIWAN_CLI_STATE_DIR='$HOME_DIR/operator-state'
 export LIWAN_LOCAL_WORKER_PERMIT='$HOME_DIR/worker-permit'
@@ -37,6 +42,6 @@ export LIWAN_REPOSITORY_ROOT='$ROOT'
 export LIWAN_CLI_PYTHON='${LIWAN_CLI_PYTHON:-$(command -v python3)}'
 EOF
 chmod 600 "$HOME_DIR"/{control-db-password,control-service-key,control-database-url,runtime.env,inventory-v2.json}
-unset DB_PASSWORD
+unset DB_PASSWORD ring ring_id
 printf 'Initialized private runtime configuration at %s; no service was started.\n' "$HOME_DIR"
 printf 'Credentials are synthetic, stored mode 0600, and never printed. Inventory starts empty.\n'

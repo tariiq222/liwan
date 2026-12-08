@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Actual run-local caller ordering check with isolated fake dependencies."""
 import os
+import re
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +13,43 @@ ROOT = SCRIPT.parents[2].resolve()
 
 
 class RunLocalOrderingTests(unittest.TestCase):
+    def test_init_keeps_its_first_ring_and_never_replaces_an_older_runtime_env(self):
+        with tempfile.TemporaryDirectory(prefix='liwan-init-') as tmp:
+            scratch = Path(tmp)
+            commands = scratch / 'bin'; commands.mkdir()
+            for name, content in [('node', 'echo v22.0.0'), ('lsof', 'exit 1'), ('docker', 'exit 1')]:
+                cmd = commands / name
+                cmd.write_text(f'#!/bin/sh\n{content}\n')
+                cmd.chmod(0o700)
+
+            def init(home):
+                env = {**os.environ, 'LIWAN_CONTROL_HOME': str(home), 'LIWAN_NODE_BIN': str(commands),
+                       'PATH': str(commands) + os.pathsep + os.environ['PATH']}
+                return subprocess.run(['/bin/bash', str(SCRIPT.with_name('init-local.sh'))],
+                                      env=env, text=True, capture_output=True, timeout=8)
+
+            home = scratch / 'new-home'
+            first = init(home)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            env_file = home / 'runtime.env'
+            original = env_file.read_text()
+            match = re.search(r"^export PAYMENT_TOKEN_KEYS='(k1:[0-9a-f]{64})'$", original, re.M)
+            self.assertIsNotNone(match)
+            self.assertIn('export PAYMENT_TOKEN_KEY_ID=k1\n', original)
+            self.assertEqual(stat.S_IMODE(env_file.stat().st_mode), 0o600)
+            second = init(home)
+            self.assertEqual(second.returncode, 4)
+            self.assertTrue(env_file.read_text() == original)
+            self.assertFalse(match.group(1) in first.stdout + first.stderr + second.stdout + second.stderr)
+
+            old_home = scratch / 'old-home'; old_home.mkdir(mode=0o700)
+            old_env = old_home / 'runtime.env'
+            old_env.write_text('# Older runtime without a payment ring.\n')
+            old = init(old_home)
+            self.assertEqual(old.returncode, 4)
+            self.assertEqual(old_env.read_text(), '# Older runtime without a payment ring.\n')
+            self.assertFalse((old_home / 'control-db-password').exists())
+
     def test_new_database_waits_for_compose_health_before_identity_guard(self):
         source = SCRIPT.read_text(encoding='utf-8')
         create = source.index('up -d --wait')

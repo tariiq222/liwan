@@ -5,6 +5,7 @@ import { adminChallengeResultSchema, adminErrorBodySchema, adminInvitationInfoSc
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { migrate, transaction } from '../../db.js'
 import { createApp } from '../../http.js'
+import { paymentTokenKeyring } from '../../config.js'
 import { resealAll } from '../../reseal.js'
 import { inviteAccount, issueReset } from '../enrollment.js'
 import { open, totpBoxAad } from '../crypto.js'
@@ -148,9 +149,9 @@ else describe('admin auth routes', () => {
     expect((await box()).subarray(0, 3)).toEqual(Buffer.from([2, 0x6b, 0x31]))
     const k2 = { currentId: 'k2', secrets: new Map([['k2', Buffer.alloc(32, 6)]]) }
     const both = { currentId: 'k2', secrets: new Map([...admin.keyring.secrets, ...k2.secrets]) }
-    expect((await resealAll(pool, both, false)).ok).toBe(true)
+    expect((await resealAll(pool, { admin: both, paymentTokens: paymentTokenKeyring(process.env) }, false)).ok).toBe(true)
     expect((await box()).subarray(0, 3)).toEqual(Buffer.from([2, 0x6b, 0x32]))
-    expect((await resealAll(pool, k2, true)).ok).toBe(true)
+    expect((await resealAll(pool, { admin: k2, paymentTokens: paymentTokenKeyring(process.env) }, true)).ok).toBe(true)
     const rotated = await listen(createApp(pool, { ...baseConfig, admin: { ...admin, keyring: k2 } }, { webauthn: lib }))
     try {
       await pool.query('UPDATE vendor_totp SET last_step=0 WHERE account_id=$1', [accountId])

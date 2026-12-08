@@ -30,13 +30,15 @@
 #     runtime.env). Values never go in this unit file.
 #   * a PATH entry containing Node 22 and the docker client.
 #
-# Required in that EnvironmentFile (getConfig() calls required() on each):
+# Required in that EnvironmentFile:
 #   LIWAN_TENANCY_MODE=shared          run-shared-worker.sh refuses anything else
 #   LIWAN_SHARED_RUNTIME_CONFIG        absolute
 #   LIWAN_TENANT_REGISTRY_PATH         absolute
 #   CONTROL_DATABASE_URL
 #   CONTROL_INSTALLATION_ID            must equal CONTROL_SERVICE_KEY's issuer
 #   CONTROL_SERVICE_KEY                at least 32 bytes
+#   PAYMENT_TOKEN_KEYS                  same dedicated ring as the API and migrator
+#   PAYMENT_TOKEN_KEY_ID                same current ID as every other writer
 #   LIWAN_CLI_INVENTORY                absolute
 #   LIWAN_CLI_STATE_DIR                absolute
 #   LIWAN_REPOSITORY_ROOT              absolute; the effect children run from here

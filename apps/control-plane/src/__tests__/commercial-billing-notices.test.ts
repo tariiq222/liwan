@@ -265,7 +265,7 @@ suite('live PostgreSQL billing notices', () => {
   it('does not send a card-expiry warning for a card that was replaced or removed before it went out', async () => {
     const s = await withCard('2026-11-30', { exp_month: 10, exp_year: 2026 })
     await sendBillingNotices(pool, { now, mail: { send: async () => { throw new Error('smtp_down') } }, returnOrigin })
-    await pool.query("UPDATE payment_methods SET status='removed',is_default=false,provider_token=NULL,removed_at=now(),removed_by='customer' WHERE id=$1", [s.method])
+    await pool.query("UPDATE payment_methods SET status='removed',is_default=false,provider_token=NULL,token_fingerprint=NULL,removed_at=now(),removed_by='customer' WHERE id=$1", [s.method])
     await pool.query("UPDATE commercial_outbox SET next_attempt_at=now()")
     const { sent, mail } = mailbox()
     await sendBillingNotices(pool, { now, mail, returnOrigin })
