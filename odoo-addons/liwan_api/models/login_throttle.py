@@ -143,10 +143,22 @@ class LiwanApiLoginThrottle(models.Model):
 
     @api.model
     def _liwan_clear(self, key):
-        """A successful sign-in forgets the failures of KEY, on its own committed cursor."""
+        """A successful sign-in or a password set from a link forgets the failures of KEY, on its own committed cursor."""
         with self.env.registry.cursor() as cr:
             cr.execute('DELETE FROM liwan_login_throttle WHERE key = %s', [key])
 
     @api.autovacuum
     def _gc_idle_throttles(self):
         self.search([('last_failure_at', '<', _now() - IDLE_ROW_AGE)]).unlink()
+
+
+class LiwanApiLoginThrottleAccessService(models.AbstractModel):
+    _inherit = 'liwan.access.service'
+
+    @api.model
+    def _liwan_use_link(self, link, vals, audit_action):
+        """A password chosen from an emailed link opens at once: the failures counted against the old one are dropped."""
+        user = super()._liwan_use_link(link, vals, audit_action)
+        throttle = self.env['liwan.login.throttle']
+        throttle._liwan_clear(throttle._liwan_key(user.login))
+        return user

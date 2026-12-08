@@ -226,6 +226,14 @@ class TestLoginThrottle(LiwanApiCase):
         self.assertEqual(self._row(self.alice.login).failures, FREE_FAILURES)
         self._refused(self.alice.login, PASSWORD)
 
+    def test_a_password_set_from_a_reset_link_signs_in_at_once(self):
+        self._fail(self.alice.login, FREE_FAILURES, step=timedelta(seconds=1))
+        self._refused(self.alice.login, PASSWORD)
+        _link, token = self.env['liwan.account.token']._liwan_issue(self.alice, 'reset')
+        self.env['liwan.access.service']._liwan_reset_password_with_token(token, 'a-brand-new-pass-456')
+        self.assertFalse(self._row(self.alice.login))
+        self.assertEqual(self._login(self.alice.login, 'a-brand-new-pass-456')['uid'], self.alice.id)
+
     def test_no_request_means_no_throttle(self):
         with patch('odoo.addons.liwan_api.models.res_users.request', None):
             with mute_logger('odoo.addons.base.models.res_users'), self.assertRaises(AccessDenied):
