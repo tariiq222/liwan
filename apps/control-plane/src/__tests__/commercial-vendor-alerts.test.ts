@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { Pool } from 'pg'
 import { setup, client, money, monthly, url } from './commercial-helpers.js'
+import { migrate } from '../db.js'
 import { acceptQuote } from '../commercial/orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { allAttentionItems } from '../commercial/attention.js'
@@ -250,5 +251,115 @@ suite('live PostgreSQL owner alerts', () => {
     expect(sentOf(ch, 'Old Co').filter(m => m.subject.includes('عميل جديد'))).toHaveLength(0)
     const mail = ch.mails.find(m => m.subject.includes('عميل جديد') && m.text.includes('New Co'))!
     expect(mail.text).not.toContain('الرابط')
+  })
+})
+
+/**
+ * The release's own snapshot and rollback of the control database: deploy/release/databases.py owns that procedure
+ * (`snapshot_name`, `snapshot_sql`, `swap_sql`), and these helpers repeat its statements so this suite restores the way
+ * the release does. Each statement goes on its own, the way psql sends the release's text: PostgreSQL runs a
+ * multi-statement batch as one transaction, and CREATE DATABASE is refused there.
+ */
+const quoted = (name: string) => `"${name.replace(/"/g, '""')}"`
+const sqlText = (value: string) => `'${value.replace(/'/g, "''")}'`
+const snapshotName = (database: string) => `liwan_pre_${createHash('sha256').update(database).digest('hex').slice(0, 16)}`
+const terminate = (database: string) => `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=${sqlText(database)} AND pid <> pg_backend_pid()`
+/** Closed to new connections first, so no client can reconnect between the terminate and the copy. */
+const snapshotStatements = (database: string) => [
+  `ALTER DATABASE ${quoted(database)} ALLOW_CONNECTIONS false`,
+  terminate(database),
+  `DROP DATABASE IF EXISTS ${quoted(snapshotName(database))} WITH (FORCE)`,
+  `CREATE DATABASE ${quoted(snapshotName(database))} TEMPLATE ${quoted(database)} STRATEGY FILE_COPY`,
+  `ALTER DATABASE ${quoted(database)} ALLOW_CONNECTIONS true`,
+]
+/** The rollback: the live database goes and the snapshot takes its name back. */
+const restoreStatements = (database: string) => [
+  `ALTER DATABASE ${quoted(database)} ALLOW_CONNECTIONS false`,
+  terminate(database),
+  `DROP DATABASE ${quoted(database)} WITH (FORCE)`,
+  `ALTER DATABASE ${quoted(snapshotName(database))} RENAME TO ${quoted(database)}`,
+]
+
+const durable = url ? describe : describe.skip
+durable('a pending owner alert across a control-database snapshot and restore', () => {
+  const database = `liwan_control_scratch_alertdurability${randomUUID().replace(/-/g, '').slice(0, 8)}`
+  const withDb = (name: string) => { const u = new URL(url!); u.pathname = `/${name}`; return u.toString() }
+  const onAdmin = async (statements: string[]) => {
+    const admin = new Pool({ connectionString: withDb('postgres') })
+    try { for (const statement of statements) await admin.query(statement) } finally { await admin.end() }
+  }
+  const env = { LIWAN_VENDOR_ALERT_EMAIL_TO: 'owner@example.test' }
+  const origin = 'https://admin.example.test'
+  let pool: Pool
+  let created = false
+
+  beforeAll(async () => {
+    await onAdmin([`CREATE DATABASE ${database}`]); created = true
+    pool = new Pool({ connectionString: withDb(database) })
+    await migrate(pool)
+  })
+  afterAll(async () => {
+    await pool?.end()
+    if (created) await onAdmin([`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`, `DROP DATABASE IF EXISTS ${snapshotName(database)} WITH (FORCE)`])
+  })
+
+  const channels = () => {
+    const mails: any[] = [], texts: string[] = []
+    return { mails, texts,
+      mail: { send: async (m: any) => { mails.push(m); return { accepted: true, provider_message_id: 'p' } } },
+      telegram: { send: async (t: string) => { texts.push(t) } } }
+  }
+  const run = (ch: ReturnType<typeof channels>) =>
+    sendVendorAlerts(pool, { now: new Date(), env, mail: ch.mail, telegram: ch.telegram, consoleOrigin: origin, log: () => {} } as never)
+  const rows = async () => (await pool.query(`SELECT id,status,attempts,payload FROM commercial_outbox WHERE kind=$1 ORDER BY created_at`, [VENDOR_ALERT_KIND])).rows
+  const SIGNUP_SUBJECT = '[للعلم] عميل جديد أكمل التسجيل'
+  const isSignupMail = (mail: any) => mail.subject === SIGNUP_SUBJECT
+  const isSignupText = (text: string) => text.startsWith(SIGNUP_SUBJECT)
+
+  it('holds the queued row and delivers it once after the snapshot takes the live database\'s place', async () => {
+    // The fact, and a mail adapter that is down: the scan queues the alert and the row stays pending, which is the state
+    // the owner's alert is in when the release fences the worker, snapshots the database and rolls the image back.
+    const customer = randomUUID()
+    await pool.query('INSERT INTO customers(id,name,admin_name,admin_login) VALUES($1,$2,$3,$4)', [customer, 'Durability Co', 'Manager', `${customer}@example.test`])
+    await pool.query('INSERT INTO public_signup_trials(customer_id,email,mobile) VALUES($1,$2,$3)', [customer, `${customer}@example.test`, '+966500000321'])
+    await sendVendorAlerts(pool, { now: new Date(), env, mail: { send: async () => { throw new Error('smtp down') } }, consoleOrigin: origin, log: () => {} } as never)
+    const before = await rows()
+    const queued = before.filter(r => r.payload.event === 'signup')
+    expect(queued).toHaveLength(1)
+    expect([queued[0].status, queued[0].attempts, queued[0].payload.event]).toEqual(['pending', 1, 'signup'])
+    expect(before.every(r => r.status === 'pending')).toBe(true)
+
+    // The release stops the services, copies the database to the snapshot, then the rollback drops the live copy and
+    // renames the snapshot to its name; the suite must not hold a connection to either while that runs.
+    await pool.end()
+    await onAdmin(snapshotStatements(database))
+    await onAdmin(restoreStatements(database))
+    pool = new Pool({ connectionString: withDb(database) })
+
+    const restored = await rows()
+    expect(restored.map(r => r.id).sort()).toEqual(before.map(r => r.id).sort())
+    const survived = restored.filter(r => r.id === queued[0].id)[0]
+    expect(survived.status).toBe('pending')
+    expect(survived.payload).toEqual(queued[0].payload)
+    expect(survived.payload.title).toBe('عميل جديد أكمل التسجيل')
+
+    // The retries are due, and delivery reads each subject, lines and todo from the row it found after the restore.
+    await pool.query('UPDATE commercial_outbox SET next_attempt_at=now() WHERE kind=$1', [VENDOR_ALERT_KIND])
+    const ch = channels()
+    expect(await run(ch)).toBe(before.length)
+    const mails = ch.mails.filter(isSignupMail), texts = ch.texts.filter(isSignupText)
+    expect(mails).toHaveLength(1)
+    expect(mails[0].to).toBe('owner@example.test')
+    expect(mails[0].subject).toBe(SIGNUP_SUBJECT)
+    expect(mails[0].text).toContain('لا إجراء مطلوب.')
+    expect(texts).toHaveLength(1)
+    const done = (await rows()).filter(r => r.id === queued[0].id)[0]
+    expect([done.status, done.attempts, done.payload.sent_email, done.payload.sent_telegram]).toEqual(['done', 1, true, true])
+
+    // A later pass over the same restored rows sends nothing again.
+    expect(await run(ch)).toBe(0)
+    expect(ch.mails.filter(isSignupMail)).toHaveLength(1)
+    expect(ch.texts.filter(isSignupText)).toHaveLength(1)
+    expect((await rows()).map(r => r.id).sort()).toEqual(before.map(r => r.id).sort())
   })
 })
