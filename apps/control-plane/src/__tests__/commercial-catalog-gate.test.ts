@@ -63,6 +63,8 @@ function runCli(args: string[], env: Record<string, string | undefined> = {}): P
         CONTROL_SERVICE_KEY: 'k'.repeat(40),
         ADMIN_SECRET_KEYS: `k1:${'s'.repeat(40)}`,
         ADMIN_SECRET_KEY_ID: 'k1',
+        PAYMENT_TOKEN_KEYS: process.env.PAYMENT_TOKEN_KEYS,
+        PAYMENT_TOKEN_KEY_ID: process.env.PAYMENT_TOKEN_KEY_ID,
         ADMIN_RP_ID: 'localhost',
         ADMIN_ORIGIN: 'http://localhost:3100',
         LIWAN_CLI_INVENTORY: '/tmp/liwan-cli-test/inventory.json',

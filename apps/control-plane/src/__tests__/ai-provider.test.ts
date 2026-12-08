@@ -9,8 +9,8 @@ import { join } from 'node:path'
 import { Pool, type PoolClient } from 'pg'
 import type { VendorCapability } from '@liwan/commercial-contracts'
 import { migrate } from '../db.js'
+import { paymentTokenKeyring, type Config } from '../config.js'
 import { removeAuditEvents } from './helpers/audit-events.js'
-import type { Config } from '../config.js'
 import { aiProviderHttp } from '../ai-provider/http.js'
 import { AI_PROVIDER_SAVE_LOCK } from '../ai-provider/store.js'
 import { syncProviderFile } from '../ai-provider/sync.js'
@@ -858,9 +858,9 @@ suite('live PostgreSQL platform provider routes', () => {
       const sealed = async () => (await pool.query('SELECT api_key_sealed FROM ai_provider')).rows[0].api_key_sealed as Buffer
       expect((await sealed()).subarray(0, 3)).toEqual(Buffer.from([2, 0x6b, 0x31]))
       const k2 = { currentId: 'k2', secrets: new Map([['k2', Buffer.alloc(32, 6)]]) }
-      expect((await resealAll(pool, { currentId: 'k2', secrets: new Map([...SECRET.secrets, ...k2.secrets]) }, false)).ok).toBe(true)
+      expect((await resealAll(pool, { admin: { currentId: 'k2', secrets: new Map([...SECRET.secrets, ...k2.secrets]) }, paymentTokens: paymentTokenKeyring(process.env) }, false)).ok).toBe(true)
       expect((await sealed()).subarray(0, 3)).toEqual(Buffer.from([2, 0x6b, 0x32]))
-      expect((await resealAll(pool, k2, true)).ok).toBe(true)
+      expect((await resealAll(pool, { admin: k2, paymentTokens: paymentTokenKeyring(process.env) }, true)).ok).toBe(true)
       await rm(providerFile())
       const rotated = { ...config, admin: { ...config.admin!, keyring: k2 } } as Config
       expect((await redeliver(REASON, { config: rotated })).body.outcome).toBe('written')

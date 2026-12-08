@@ -1,8 +1,14 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
 import { readFile } from 'node:fs/promises'
 import { Pool } from 'pg'
-import { migrate } from '../db.js'
+import { boxKeyId } from '../admin-auth/crypto.js'
+import { openPaymentToken } from '../commercial/payment-token.js'
+import { loadMigrations, lockSchemaMigrations, migrate } from '../db.js'
+import { paymentTokenKeyring } from '../config.js'
+import { resealAll } from '../reseal.js'
 import { url } from './commercial-helpers.js'
 
 const suite = url ? describe : describe.skip
@@ -18,12 +24,12 @@ suite('schema_062, schema_063 and schema_064 carry rows created under schema_058
   let pool: Pool
   let created = false
   const ids = { customer: randomUUID(), subscription: randomUUID(), revision: randomUUID(), declined: randomUUID(), current: randomUUID(), olderInvoice: randomUUID(), paid: randomUUID(), invoice: randomUUID(), form: randomUUID(),
-    activeCard: randomUUID(), removedCard: randomUUID() }
+    activeCard: randomUUID(), removedCard: randomUUID(), clearedCard: 'ffffffff-ffff-4fff-bfff-ffffffffffff' }
 
   const order = (client: { query: (sql: string, values: unknown[]) => Promise<unknown> }, id: string, state: string) => client.query(
     `INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
      VALUES($1,$2,$3,'new',$4,$5,$6,'not_started',$7,'fixture',11500,'SAR',2)`, [id, ids.customer, ids.subscription, randomUUID(), ids.revision, state, randomUUID()])
-  const card = (client: { query: (sql: string, values: unknown[]) => Promise<unknown> }, id: string, token: string, status: string, isDefault: boolean) => client.query(
+  const card = (client: { query: (sql: string, values: unknown[]) => Promise<unknown> }, id: string, token: string | null, status: string, isDefault: boolean) => client.query(
     `INSERT INTO payment_methods(id,customer_id,provider,mode,provider_token,brand,last_four,exp_month,exp_year,status,is_default,consent_at,consent_text_version,created_by,removed_at,removed_by)
      VALUES($1,$2,'moyasar','live',$3,'visa','4242',12,2030,$4,$5,now(),'v1','test',CASE WHEN $4='removed' THEN now() END,CASE WHEN $4='removed' THEN 'system' END)`, [id, ids.customer, token, status, isDefault])
 
@@ -31,6 +37,8 @@ suite('schema_062, schema_063 and schema_064 carry rows created under schema_058
     const admin = new Pool({ connectionString: withDb('postgres') })
     try { await admin.query(`CREATE DATABASE ${dbName}`); created = true } finally { await admin.end() }
     pool = new Pool({ connectionString: withDb(dbName), max: 4 })
+    const migrations = await loadMigrations()
+    const paymentVersion = [...migrations].find(([, sql]) => sql.includes('-- data-step: seal-payment-tokens'))![0]
     const client = await pool.connect()
     try {
       await client.query('CREATE TABLE IF NOT EXISTS schema_migrations(version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())')
@@ -50,9 +58,56 @@ suite('schema_062, schema_063 and schema_064 carry rows created under schema_058
       await client.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,amount_minor,currency,exponent,status,kind,provider_intent_ref,save_card,consent_at,consent_text_version)
         VALUES($1,$2,$3,'moyasar','live',11500,'SAR',2,'pending','form','intent_061',true,now(),'v1')`, [ids.form, ids.paid, ids.invoice])
       await order(client, ids.current, 'failed')
-      await card(client, ids.activeCard, 'tok_active_061', 'active', true)
-      await card(client, ids.removedCard, 'tok_removed_061', 'removed', false)
+      // Reproduce the real lock order: schema_062 holds ACCESS EXCLUSIVE on payment_methods, then
+      // a later migration needs vendor_totp. A verifier must wait before taking any table locks.
+      await client.query('BEGIN')
+      let checking: ReturnType<typeof resealAll> | undefined
+      try {
+        await lockSchemaMigrations(client)
+        await client.query(migrations.get(62)!)
+        checking = resealAll(pool, { paymentTokens: paymentTokenKeyring(process.env) }, true)
+        await vi.waitFor(async () => {
+          const waiting = await client.query("SELECT 1 FROM pg_locks WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND classid=0 AND objid=1397969233 AND NOT granted")
+          expect(waiting.rowCount).toBe(1)
+        })
+        await client.query('LOCK TABLE vendor_totp IN ACCESS EXCLUSIVE MODE NOWAIT')
+      } finally {
+        await client.query('ROLLBACK')
+        await checking
+      }
+      for (const [version, sql] of migrations) {
+        if (version <= 61 || version >= paymentVersion) continue
+        await client.query(sql)
+        await client.query('INSERT INTO schema_migrations(version) VALUES($1)', [version])
+      }
+      // With only a cleared row, an unguarded USING expression would succeed without processing any tokens.
+      await card(client, ids.clearedCard, null, 'removed', false)
     } finally { client.release() }
+    const pg = new URL(withDb(dbName))
+    const constraints = async () => (await pool.query("SELECT conname,pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid='payment_methods'::regclass ORDER BY conname")).rows
+    const before = await constraints()
+    // Plain psql -f continues after a failed statement. Neither guarded block may commit any DDL.
+    const sqlOnly = spawnSync('psql', ['-X', '-w', '-f', fileURLToPath(new URL(fileFor(paymentVersion), SRC))], {
+      env: { PATH: process.env.PATH, PGHOST: pg.hostname, PGPORT: pg.port, PGDATABASE: dbName,
+        PGUSER: decodeURIComponent(pg.username), PGPASSWORD: decodeURIComponent(pg.password) }, encoding: 'utf8', timeout: 5000,
+    })
+    if (sqlOnly.error) throw sqlOnly.error
+    expect(sqlOnly.stderr.match(/payment token sealing requires the control-plane Node migrator/g)).toHaveLength(2)
+    expect(await constraints()).toEqual(before)
+    expect((await pool.query("SELECT column_name,data_type FROM information_schema.columns WHERE table_name='payment_methods' AND column_name IN ('provider_token','token_fingerprint')")).rows)
+      .toEqual([{ column_name: 'provider_token', data_type: 'text' }])
+    expect((await pool.query('SELECT id,provider_token,status FROM payment_methods')).rows)
+      .toEqual([{ id: ids.clearedCard, provider_token: null, status: 'removed' }])
+    await card(pool, ids.activeCard, 'tok_active_061', 'active', true)
+    await card(pool, ids.removedCard, 'tok_removed_061', 'removed', false)
+    // The legacy check allowed an empty token for a removed card. This row sorts after both valid rows.
+    await pool.query("UPDATE payment_methods SET provider_token='' WHERE id=$1", [ids.clearedCard])
+    await expect(migrate(pool)).rejects.toThrow(`could not seal provider_token for payment method ${ids.clearedCard}; migration rolled back`)
+    expect((await pool.query('SELECT max(version) AS version FROM schema_migrations')).rows[0].version).toBe(paymentVersion - 1)
+    expect((await pool.query('SELECT provider_token,pg_typeof(provider_token)::text AS type FROM payment_methods WHERE id=$1', [ids.activeCard])).rows[0])
+      .toEqual({ provider_token: 'tok_active_061', type: 'text' })
+    expect((await pool.query("SELECT 1 FROM information_schema.columns WHERE table_name='payment_methods' AND column_name='token_fingerprint'")).rowCount).toBe(0)
+    await pool.query('UPDATE payment_methods SET provider_token=NULL WHERE id=$1', [ids.clearedCard])
     await migrate(pool)
   })
   afterAll(async () => {
@@ -64,8 +119,18 @@ suite('schema_062, schema_063 and schema_064 carry rows created under schema_058
 
   it('records both migrations and keeps every existing row', async () => {
     expect((await pool.query('SELECT version FROM schema_migrations WHERE version IN (62,63,64) ORDER BY version')).rows.map(r => r.version)).toEqual([62, 63, 64])
-    expect((await pool.query('SELECT id,status,provider_token FROM payment_methods ORDER BY created_at,id')).rows.sort((a, b) => a.status.localeCompare(b.status)))
-      .toEqual([{ id: ids.activeCard, status: 'active', provider_token: 'tok_active_061' }, { id: ids.removedCard, status: 'removed', provider_token: 'tok_removed_061' }].sort((a, b) => a.status.localeCompare(b.status)))
+    const { rows } = await pool.query('SELECT id,status,provider_token,token_fingerprint,pg_typeof(provider_token)::text AS type FROM payment_methods')
+    expect(rows).toHaveLength(3)
+    for (const [id, status, token] of [[ids.activeCard, 'active', 'tok_active_061'], [ids.removedCard, 'removed', 'tok_removed_061']] as const) {
+      const row = rows.find(row => row.id === id)
+      expect(row).toMatchObject({ status, type: 'bytea' })
+      expect(boxKeyId(row.provider_token)).toBe('k1')
+      expect(row.provider_token.includes(Buffer.from(token))).toBe(false)
+      expect(row.token_fingerprint).toHaveLength(32)
+      expect(openPaymentToken(id, row.provider_token)).toBe(token)
+      expect(() => openPaymentToken(ids.clearedCard, row.provider_token)).toThrow()
+    }
+    expect(rows.find(row => row.id === ids.clearedCard)).toMatchObject({ status: 'removed', provider_token: null, token_fingerprint: null })
     expect((await pool.query('SELECT status,provider_intent_ref,callback_secret,declined_payment_ref,save_card FROM payment_attempts WHERE id=$1', [ids.form])).rows[0])
       .toEqual({ status: 'pending', provider_intent_ref: 'intent_061', callback_secret: null, declined_payment_ref: null, save_card: true })
   })
@@ -77,8 +142,8 @@ suite('schema_062, schema_063 and schema_064 carry rows created under schema_058
   })
 
   it('schema_062 lets the removed row of an earlier database forget its token and still requires one of every other row', async () => {
-    await pool.query('UPDATE payment_methods SET provider_token=NULL WHERE id=$1', [ids.removedCard])
-    await expect(pool.query('UPDATE payment_methods SET provider_token=NULL WHERE id=$1', [ids.activeCard])).rejects.toMatchObject({ constraint: 'payment_methods_token_present_check' })
+    await pool.query('UPDATE payment_methods SET provider_token=NULL,token_fingerprint=NULL WHERE id=$1', [ids.removedCard])
+    await expect(pool.query('UPDATE payment_methods SET provider_token=NULL,token_fingerprint=NULL WHERE id=$1', [ids.activeCard])).rejects.toMatchObject({ constraint: 'payment_methods_token_present_check' })
     await pool.query("UPDATE payment_attempts SET callback_secret=repeat('b',32) WHERE id=$1", [ids.form])
   })
 

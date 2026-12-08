@@ -188,6 +188,14 @@ const subjectsSql = `WITH latest AS (
   SELECT c.id AS customer_id, c.name, c.tenant_id, r.stuck_at AS at, r.stuck_code AS code FROM tenant_deletion_requests r JOIN customers c ON c.id=r.customer_id
   WHERE r.stuck_at IS NOT NULL AND r.state IN ('due','deleting','deleted')
   UNION ALL
+  SELECT c.id, c.name, c.tenant_id, s.finished_at,
+    'delete_cards:payment_token_operator_required method=' || (card.value->>'payment_method_id') || ' key=' || COALESCE(card.value->>'key_id','unreadable')
+      || '. ' || (s.evidence->>'action')
+  FROM tenant_deletion_steps s JOIN tenant_deletion_requests r ON r.id=s.request_id JOIN customers c ON c.id=r.customer_id
+  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN s.error_code='payment_token_operator_required' THEN s.evidence->'cards' ELSE '[]'::jsonb END) card
+  JOIN payment_methods m ON m.customer_id=c.id AND m.id::text=card.value->>'payment_method_id'
+  WHERE s.step='delete_cards' AND s.state='skipped' AND m.provider_token IS NOT NULL
+  UNION ALL
   SELECT c.id, c.name, c.tenant_id, r.withdrawn_at, 'reinstate:' || COALESCE(rs.error_code, 'pending')
   FROM tenant_deletion_requests r JOIN customers c ON c.id=r.customer_id
   JOIN tenant_deletion_steps sa ON sa.request_id=r.id AND sa.step='stop_access' AND sa.evidence ? 'prior'

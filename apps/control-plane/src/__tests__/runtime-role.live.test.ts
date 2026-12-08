@@ -216,8 +216,13 @@ else describe('control database roles', () => {
     })
 
     it('start the API against a migrated database and refuse to start on an empty one', async () => {
+      // The API needs the payment ring (config.ts): the one ci-test.sh or test-local.sh exported for this run.
+      const paymentTokenKeys = process.env.PAYMENT_TOKEN_KEYS
+      const paymentTokenKeyId = process.env.PAYMENT_TOKEN_KEY_ID
+      if (!paymentTokenKeys || !paymentTokenKeyId) throw new Error('PAYMENT_TOKEN_KEYS and PAYMENT_TOKEN_KEY_ID are required for this check')
       const environment = (databaseUrl: string, port: number) => ({
         NODE_ENV: 'development', CONTROL_DATABASE_URL: databaseUrl, CONTROL_INSTALLATION_ID: 'runtime-role-test', CONTROL_SERVICE_KEY: 'k'.repeat(40),
+        PAYMENT_TOKEN_KEYS: paymentTokenKeys, PAYMENT_TOKEN_KEY_ID: paymentTokenKeyId,
         CONTROL_HOST: '127.0.0.1', CONTROL_PORT: String(port),
         LIWAN_CLI_INVENTORY: '/tmp/liwan-cli-test/inventory.json', LIWAN_CLI_STATE_DIR: '/tmp/liwan-cli-test/state', LIWAN_REPOSITORY_ROOT: '/tmp/liwan-cli-test/repo',
       })

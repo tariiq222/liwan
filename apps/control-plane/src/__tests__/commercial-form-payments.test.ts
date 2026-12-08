@@ -20,6 +20,10 @@ import { sendVendorAlerts } from '../commercial/vendor-alerts.js'
 import { attention } from '../commercial/attention.js'
 import { processRefundOutbox } from '../commercial/settlements.js'
 import { confirmBankTransfer } from '../commercial/bank-transfer.js'
+import { boxKeyId } from '../admin-auth/crypto.js'
+import { paymentTokenKeyring } from '../config.js'
+import { resealAll } from '../reseal.js'
+import { openPaymentToken, paymentTokenLockKey } from '../commercial/payment-token.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 
 if (url && new URL(url).pathname !== '/liwan_control_scratch_payfinal') throw new Error('payment tests require own scratch DB')
@@ -79,6 +83,7 @@ suite('card form payments on PostgreSQL', () => {
   const audits = async (action: string, subject?: string) => (await pool.query('SELECT * FROM audit_events WHERE action=$1 AND ($2::text IS NULL OR subject=$2) ORDER BY created_at', [action, subject ?? null])).rows
   const fulfilments = async (f: F) => (await pool.query("SELECT count(*)::int AS n FROM commercial_outbox WHERE kind='fulfillment.enqueue' AND aggregate_id=$1", [f.order_id])).rows[0].n
   const methods = async (f: F) => (await pool.query('SELECT * FROM payment_methods WHERE customer_id=$1 ORDER BY created_at', [f.customer])).rows
+  const tokenOf = (row: { id: string; provider_token: Buffer }) => openPaymentToken(row.id, row.provider_token)
   const subscription = async (f: F) => (await pool.query('SELECT * FROM subscriptions WHERE id=$1', [f.subscription])).rows[0]
   const callbackOf = (attemptId: string) => `https://liwan.test/api/commercial/payment-callback?attempt=${attemptId}`
   const forge = (s: FormPaymentSession, f: F, over: Record<string, unknown> = {}) => f.adapter.directPayment({
@@ -231,7 +236,10 @@ suite('card form payments on PostgreSQL', () => {
       expect(await webhook(f, p.payment_id)).toEqual({ status: 200, outcome: 'accepted' })
       const [saved, ...rest] = await methods(f)
       expect(rest).toEqual([])
-      expect(saved).toMatchObject({ provider_token: p.token, brand: 'visa', last_four: '4242', status: 'active', is_default: true, consent_text_version: CURRENT_CONSENT_TEXT_VERSION, source_attempt_id: s.attempt_id })
+      expect(saved).toMatchObject({ brand: 'visa', last_four: '4242', status: 'active', is_default: true, consent_text_version: CURRENT_CONSENT_TEXT_VERSION, source_attempt_id: s.attempt_id })
+      expect(boxKeyId(saved.provider_token)).toBe('k1')
+      expect(saved.provider_token.includes(Buffer.from(p.token!))).toBe(false)
+      expect(tokenOf(saved)).toBe(p.token)
       expect(saved.consent_at).toEqual((await attemptRow(s.attempt_id)).consent_at)
       expect(await subscription(f)).toMatchObject({ auto_renew_enabled: true })
       expect((await subscription(f)).auto_renew_consent_at).toEqual(saved.consent_at)
@@ -332,7 +340,7 @@ suite('card form payments on PostgreSQL', () => {
       expect(await attemptRow(s.attempt_id)).toMatchObject({ provider_ref: null, status: 'pending' })
       expect(await orderRow(f)).toMatchObject({ payment_state: 'awaiting_payment' })
       expect(await webhook(f, attack.payment_id)).toEqual({ status: 409, outcome: 'unmatched' })
-      expect((await methods(f)).map(r => [r.id === old, r.provider_token, r.status, r.is_default])).toEqual([[true, 'sim_victim_card', 'active', true]])
+      expect((await methods(f)).map(r => [r.id === old, tokenOf(r), r.status, r.is_default])).toEqual([[true, 'sim_victim_card', 'active', true]])
       expect((await subscription(f)).auto_renew_enabled).toBe(false)
       await expect(f.adapter.getToken('sim_victim_card')).resolves.toMatchObject({ active: true })
       expect(await fulfilments(f)).toBe(0)
@@ -499,6 +507,106 @@ suite('card form payments on PostgreSQL', () => {
       expect(await orderRow(f)).toMatchObject({ payment_state: 'paid' })
       expect((await audits('payment.card_not_saved', f.order_id))[0].metadata).toMatchObject({ reason: 'token_missing' })
     })
+    it('takes the payment write fence before locking the order or the previous default', async () => {
+      const f = await order()
+      const previous = await seedPaymentMethod(pool, f.customer, 'synthetic-previous-card')
+      const session = await form(f, saving)
+      const payment = fulfil(f, session, { saveCard: true })
+      const holder = await pool.connect()
+      let savingCard: ReturnType<typeof webhook> | undefined
+      try {
+        await holder.query('BEGIN')
+        await holder.query('SELECT pg_advisory_xact_lock(1414482756, 1)')
+        savingCard = webhook(f, payment.payment_id)
+        await vi.waitFor(async () => {
+          const { rowCount } = await holder.query("SELECT 1 FROM pg_locks WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND classid=1414482756 AND objid=1 AND mode='ShareLock' AND NOT granted")
+          expect(rowCount).toBe(1)
+        })
+        await holder.query('SELECT 1 FROM orders WHERE id=$1 FOR UPDATE NOWAIT', [f.order_id])
+        await holder.query('SELECT 1 FROM payment_methods WHERE id=$1 FOR UPDATE NOWAIT', [previous])
+        await holder.query('COMMIT')
+        await savingCard
+        expect(await orderRow(f)).toMatchObject({ payment_state: 'paid' })
+      } finally {
+        await holder.query('ROLLBACK')
+        holder.release()
+        await savingCard?.catch(() => {})
+      }
+    })
+    it('serializes concurrent claims when writers have different current keys', async () => {
+      const f = await order(), g = await order()
+      const pf = fulfil(f, await form(f, saving), { saveCard: true })
+      const pg = fulfil(g, await form(g, saving), { saveCard: true })
+      const token = pf.token!
+      g.adapter.addToken(token)
+      const read = g.adapter.readPayment.bind(g.adapter)
+      vi.spyOn(g.adapter, 'readPayment').mockImplementation(async id => ({ ...(await read(id)), token }))
+      const holder = await pool.connect()
+      const claims: Promise<unknown>[] = []
+      const waitForClaims = (n: number) => vi.waitFor(async () => {
+        const { rows } = await pool.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND NOT granted")
+        expect(rows[0].n).toBe(n)
+      })
+      try {
+        vi.stubEnv('PAYMENT_TOKEN_KEYS', `${process.env.PAYMENT_TOKEN_KEYS},k2:${randomUUID()}${randomUUID()}`)
+        await holder.query('BEGIN')
+        await holder.query('SELECT pg_advisory_xact_lock($1::bigint)', [paymentTokenLockKey(token)])
+        claims.push(webhook(f, pf.payment_id))
+        await waitForClaims(1)
+        vi.stubEnv('PAYMENT_TOKEN_KEY_ID', 'k2')
+        claims.push(webhook(g, pg.payment_id))
+        await waitForClaims(2)
+        await holder.query('COMMIT')
+        await Promise.all(claims)
+        expect(await orderRow(f)).toMatchObject({ payment_state: 'paid' })
+        expect(await orderRow(g)).toMatchObject({ payment_state: 'paid' })
+        expect([...(await methods(f)), ...(await methods(g))]).toHaveLength(1)
+        const refusals = [...await audits('payment.card_not_saved', f.order_id), ...await audits('payment.card_not_saved', g.order_id)]
+        expect(refusals).toMatchObject([{ metadata: { reason: 'token_already_saved' } }])
+      } finally {
+        await holder.query('ROLLBACK')
+        holder.release()
+        await Promise.allSettled(claims)
+        vi.unstubAllEnvs()
+      }
+    })
+    it('rejects a duplicate under the old key and after resealing, without removing either card', async () => {
+      const f = await order()
+      const other = await order()
+      const retry = await secondOrder(f)
+      const old = await seedPaymentMethod(pool, f.customer, 'sim_prior_default')
+      f.adapter.addToken('sim_prior_default')
+      const session = await form(f, saving)
+      const payment = fulfil(f, session, { saveCard: true })
+      const existing = await seedPaymentMethod(pool, other.customer, payment.token!)
+      const initial = process.env.PAYMENT_TOKEN_KEYS!
+      const next = `k2:${randomUUID()}${randomUUID()}`
+      const assertDuplicate = async (order: F, paymentId: string) => {
+        await webhook(order, paymentId)
+        expect(await orderRow(order)).toMatchObject({ payment_state: 'paid' })
+        expect(await methods(order)).toMatchObject([{ id: old, status: 'active', is_default: true }])
+        expect(await methods(other)).toMatchObject([{ id: existing, status: 'active', is_default: true }])
+        expect((await audits('payment.card_not_saved', order.order_id))[0].metadata).toMatchObject({ reason: 'token_already_saved' })
+      }
+      try {
+        vi.stubEnv('PAYMENT_TOKEN_KEYS', `${initial},${next}`)
+        vi.stubEnv('PAYMENT_TOKEN_KEY_ID', 'k2')
+        await assertDuplicate(f, payment.payment_id)
+        expect(boxKeyId((await methods(other))[0].provider_token)).toBe('k1')
+        expect((await resealAll(pool, { paymentTokens: paymentTokenKeyring(process.env) }, false)).ok).toBe(true)
+        vi.stubEnv('PAYMENT_TOKEN_KEYS', next)
+        expect((await resealAll(pool, { paymentTokens: paymentTokenKeyring(process.env) }, true)).ok).toBe(true)
+        expect(boxKeyId((await methods(other))[0].provider_token)).toBe('k2')
+        const retryPayment = fulfil(retry, await form(retry, saving), { saveCard: true })
+        const readPayment = retry.adapter.readPayment.bind(retry.adapter)
+        vi.spyOn(retry.adapter, 'readPayment').mockImplementation(async id => ({ ...(await readPayment(id)), token: payment.token }))
+        await assertDuplicate(retry, retryPayment.payment_id)
+        await expect(f.adapter.getToken(payment.token!)).resolves.toMatchObject({ active: true })
+        await expect(f.adapter.getToken('sim_prior_default')).resolves.toMatchObject({ active: true })
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    })
     it('a new card replaces the default card, whose token is deleted at the provider after the commit', async () => {
       const f = await order()
       await seedPaymentMethod(pool, f.customer, 'sim_old_token')
@@ -551,7 +659,7 @@ suite('card form payments on PostgreSQL', () => {
       const rows = await methods(f)
       expect(rows.filter(r => r.status === 'active' && r.is_default)).toHaveLength(1)
       expect(rows.filter(r => r.status === 'removed')).toHaveLength(1)
-      const removedToken = [pf.token, pg.token].find(t => t !== rows.find(r => r.status === 'active').provider_token)!
+      const removedToken = [pf.token, pg.token].find(t => t !== tokenOf(rows.find(r => r.status === 'active')))!
       await expect(f.adapter.getToken(removedToken)).rejects.toMatchObject({ code: 'not_found' })
       expect((await pool.query("SELECT status FROM commercial_outbox WHERE kind='payment_token.delete'")).rows).toEqual([{ status: 'done' }])
       expect((await subscription(f)).auto_renew_enabled).toBe(true)
@@ -566,7 +674,7 @@ suite('card form payments on PostgreSQL', () => {
       await pool.query("ALTER TABLE payment_methods ADD CONSTRAINT test_no_visa CHECK (brand <> 'visa') NOT VALID")
       try { await webhook(f, p.payment_id) } finally { await pool.query('ALTER TABLE payment_methods DROP CONSTRAINT test_no_visa') }
       expect(await orderRow(f)).toMatchObject({ payment_state: 'paid' })
-      expect((await methods(f)).map(r => [r.provider_token, r.status, r.is_default])).toEqual([['sim_old_token', 'active', true]])
+      expect((await methods(f)).map(r => [tokenOf(r), r.status, r.is_default])).toEqual([['sim_old_token', 'active', true]])
       expect((await subscription(f)).auto_renew_enabled).toBe(false)
       expect((await audits('payment.card_not_saved', f.order_id))[0].metadata).toMatchObject({ reason: 'card_save_failed' })
       await expect(f.adapter.getToken(p.token!)).rejects.toMatchObject({ code: 'not_found' })

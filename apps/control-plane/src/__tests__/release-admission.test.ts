@@ -5,6 +5,8 @@ import { Readable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { sealPaymentToken } from '../commercial/payment-token.js'
+import { testKeyring } from './helpers/keyring.js'
 import { runSharedWorkerMain } from '../shared-worker-main.js'
 import { handleInternalEffect, type InternalEffectDeps } from '../shared/internal-effect-server.js'
 import { EFFECT_ACTOR, EFFECT_ISSUER, EFFECT_PATH } from '../shared/internal-effect-protocol.js'
@@ -16,7 +18,7 @@ const f = vi.hoisted(() => ({
 }))
 vi.mock('pg', () => ({ Pool: f.pool }))
 vi.mock('../db.js', async importOriginal => ({ ...await importOriginal<typeof import('../db.js')>(), requireServingDatabase: f.requireServing }))
-vi.mock('../config.js', () => ({ getConfig: () => ({
+vi.mock('../config.js', () => ({ paymentTokenKeyring: () => paymentTokens, getConfig: () => ({
   databaseUrl: 'postgres://runtime@127.0.0.1/fixture', key: 'k'.repeat(40), sharedRuntimeConfigPath: '/scratch/runtime.json', tenantRegistryPath: '/scratch/registry.json',
   tenantStorageEnabled: true, contactNotifyEmail: 'operator@example.test',
   internalEffect: { host: '127.0.0.1', port: 1, key: 'k'.repeat(40), tls: {} },
@@ -42,6 +44,7 @@ vi.mock('../shutdown.js', () => ({ onShutdownSignal: f.shutdown }))
 vi.mock('../service-nonces.js', async original => ({ ...await original<typeof import('../service-nonces.js')>(), startServiceNoncePruning: f.startPrune }))
 
 const ID = '11111111-1111-4111-8111-111111111111'
+const paymentTokens = testKeyring(9)
 const VALID = { commit: 'a'.repeat(40), state: 'committed', at: '2026-12-05T11:00:00.123456+00:00' }
 const row = (value?: unknown) => ({ rows: value === undefined ? [] : [value], rowCount: value === undefined ? 0 : 1 })
 let scratch: string, permit: string
@@ -74,7 +77,7 @@ beforeEach(() => {
     if (sql.startsWith('SELECT status,invoice_id FROM renewals WHERE order_id=')) return row({ status: 'invoiced', invoice_id: ID })
     if (sql.startsWith('SELECT * FROM invoices WHERE id=')) return row({ id: ID, total_minor: 1000, currency: 'SAR', exponent: 2, created_at: new Date(0) })
     if (sql.startsWith('SELECT p.auto_renew_allowed')) return row({ auto_renew_allowed: true })
-    if (sql.includes('FROM payment_methods WHERE customer_id=')) return row({ id: ID, provider: 'moyasar', mode: 'test', provider_token: 'synthetic-card', exp_month: 12, exp_year: 2099 })
+    if (sql.includes('FROM payment_methods WHERE customer_id=')) return row({ id: ID, provider: 'moyasar', mode: 'test', provider_token: sealPaymentToken(paymentTokens, ID, 'synthetic-card').box, exp_month: 12, exp_year: 2099 })
     if (sql.startsWith('SELECT c.tenant_id,b.host')) return row({ tenant_id: ID, host: 'tenant.example.test' })
     if (sql.startsWith('INSERT INTO payment_attempts')) return row({ id: params?.[0] })
     if (sql.includes('UPDATE commercial_outbox o SET') && (params?.[0] as string[])?.includes('contact.notice')) {

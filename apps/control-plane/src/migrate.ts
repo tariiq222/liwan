@@ -12,6 +12,8 @@ if (!databaseUrl) {
 const pool = createPool(databaseUrl, { migration: true })
 try {
   await requireOwnerRole(pool)
+  // The payment ring (PAYMENT_TOKEN_KEYS, PAYMENT_TOKEN_KEY_ID) is the one other input, and the payment-token data step of
+  // schema_090 reads it from this environment itself, only when the database holds a text token to seal.
   const { before, after } = await migrate(pool)
   // Standard error: the callers of the control plane read standard output as the command's result (an enrollment link,
   // JSON), and only this command reports the database version at all.

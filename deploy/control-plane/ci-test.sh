@@ -53,6 +53,11 @@ LIWAN_CONTROL_OWNER_PASSWORD_FILE="$REPORTS/owner-password" LIWAN_CONTROL_APP_PA
 # The five databases above are empty by construction: the migration gate refuses an empty database unless its creator
 # declares it fresh, and a release never does.
 export CONTROL_ALLOW_EMPTY_DATABASE=1
+# Fresh scratch databases use a synthetic ring shared by every test process in this run.
+ring_id=k1
+ring="$ring_id:$(openssl rand -hex 32)"
+export PAYMENT_TOKEN_KEYS="$ring" PAYMENT_TOKEN_KEY_ID="$ring_id"
+unset ring ring_id
 
 url() { printf 'postgres://%s:%s@%s:%s/%s' "$USER_NAME" "$PGPASSWORD" "$HOST" "$PORT" "$1"; }
 

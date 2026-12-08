@@ -3,10 +3,10 @@ import { loadMigrations } from '../db.js'
 
 const f = vi.hoisted(() => {
   const pool = { query: vi.fn(), end: vi.fn(), on: vi.fn(), connect: vi.fn() }
-  return { pool, create: vi.fn(function () { return pool }), reseal: vi.fn(), url: 'postgres://runtime@127.0.0.1/example', keyring: {} }
+  return { pool, create: vi.fn(function () { return pool }), reseal: vi.fn(), url: 'postgres://runtime@127.0.0.1/example', keyring: {}, paymentTokens: {} }
 })
 vi.mock('pg', () => ({ Pool: f.create }))
-vi.mock('../config.js', () => ({ getConfig: () => ({ databaseUrl: f.url, admin: { keyring: f.keyring } }) }))
+vi.mock('../config.js', () => ({ getConfig: () => ({ databaseUrl: f.url, admin: { keyring: f.keyring }, paymentTokenKeyring: f.paymentTokens }) }))
 vi.mock('../reseal.js', () => ({ resealAll: f.reseal }))
 
 const versions = [...(await loadMigrations()).keys()]
@@ -52,7 +52,7 @@ it('checks the runtime pool before resealing and uses that same pool for the com
   expect(f.pool.query.mock.calls[2][0]).toBe('SELECT version FROM schema_migrations')
   expect(f.pool.query).toHaveBeenCalledBefore(f.reseal)
   expect(f.reseal.mock.invocationCallOrder[0]).toBeGreaterThan(f.pool.query.mock.invocationCallOrder[2])
-  expect(f.reseal).toHaveBeenCalledExactlyOnceWith(f.pool, f.keyring, false)
+  expect(f.reseal).toHaveBeenCalledExactlyOnceWith(f.pool, { admin: f.keyring, paymentTokens: f.paymentTokens }, false)
   expect(f.pool.end).toHaveBeenCalledAfter(f.reseal)
   expect(console.error).not.toHaveBeenCalled()
 })

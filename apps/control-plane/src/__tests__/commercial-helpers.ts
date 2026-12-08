@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises'
 import { migrate } from '../db.js'
 import { commercialHttp } from '../commercial/http.js'
 import { CommercialHttpError } from '../commercial/lifecycle.js'
+import { paymentTokenKeyring } from '../config.js'
+import { sealPaymentToken } from '../commercial/payment-token.js'
 
 export const url = process.env.CONTROL_TEST_DATABASE_URL
 if (url) { const p = new URL(url); if (!['127.0.0.1', 'localhost', '::1'].includes(p.hostname) || !/^liwan_control_scratch_[a-z0-9]+$/.test(p.pathname.slice(1))) throw Error('scratch control DB required') }
@@ -58,11 +60,12 @@ export const money = (minor: number) => ({ currency: 'SAR', exponent: 2, minor }
 export const monthly = { unit: 'month' as const, count: 1 }
 
 /** A saved card for a customer, the way the renewal path reads it: the default active row. Display facts are fixed; only the token and status vary. */
-export async function seedPaymentMethod(pool: Pool, customerId: string, token: string, over: { status?: 'active' | 'inactive' | 'removed'; is_default?: boolean; provider?: string; mode?: string } = {}) {
-  const id = randomUUID()
+export async function seedPaymentMethod(pool: Pool, customerId: string, token: string, over: { id?: string; status?: 'active' | 'inactive' | 'removed'; is_default?: boolean; provider?: string; mode?: string; brand?: string; last_four?: string } = {}) {
+  const id = over.id ?? randomUUID()
+  const { box, fingerprint } = sealPaymentToken(paymentTokenKeyring(process.env), id, token)
   await pool.query(
-    `INSERT INTO payment_methods(id,customer_id,provider,mode,provider_token,brand,last_four,exp_month,exp_year,status,is_default,consent_at,consent_text_version,created_by,removed_at,removed_by)
-     VALUES($1,$2,$3,$4,$5,'visa','4242',12,2030,$6,$7,now(),'test-v1','test',CASE WHEN $6='removed' THEN now() END,CASE WHEN $6='removed' THEN 'test' END)`,
-    [id, customerId, over.provider ?? 'simulator', over.mode ?? 'simulator', token, over.status ?? 'active', over.is_default ?? true])
+    `INSERT INTO payment_methods(id,customer_id,provider,mode,provider_token,token_fingerprint,brand,last_four,exp_month,exp_year,status,is_default,consent_at,consent_text_version,created_by,removed_at,removed_by)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,12,2030,$9,$10,now(),'test-v1','test',CASE WHEN $9='removed' THEN now() END,CASE WHEN $9='removed' THEN 'test' END)`,
+    [id, customerId, over.provider ?? 'simulator', over.mode ?? 'simulator', box, fingerprint, over.brand ?? 'visa', over.last_four ?? '4242', over.status ?? 'active', over.is_default ?? true])
   return id
 }
