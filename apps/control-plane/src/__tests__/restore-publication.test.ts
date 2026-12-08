@@ -1,11 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool as PgPool } from 'pg'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { access, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { migrate } from '../db.js'
-import { publishOdooRestore, realRestoreHost } from '../shared/odoo-backup.js'
+import { publishOdooRestore, realRestoreHost, reconcileRestorePublication } from '../shared/odoo-backup.js'
 import { publishRegistryMutation } from '../shared/registry-store.js'
 import { businessKey, payloadDigest } from '../shared/provisioning.js'
 import { runSubscriptionReconfigure } from '../shared/subscription-reconfigure.js'
@@ -16,6 +16,15 @@ import type { SharedJob } from '@liwan/commercial-contracts/shared'
 import { requestRestorePublication, dispatchRestorePublication, restorePublication } from '../shared/restore-publication.js'
 import { vendorAccount, replaceRoles } from './helpers/vendor-session.js'
 import { vendorActorIssuer } from '../admin-auth/grants.js'
+
+const fsFault = vi.hoisted(() => ({ renameTarget: '' }))
+vi.mock('node:fs/promises', async original => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return { ...fs, rename: async (...paths: Parameters<typeof fs.rename>) => {
+    if (String(paths[1]) === fsFault.renameTarget) throw Object.assign(new Error('injected restore rename failure'), { code: 'EIO' })
+    return fs.rename(...paths)
+  } }
+})
 
 const tenant = 'ad03d956-efef-4f80-baf3-9c23ea46e945'
 const job: Extract<SharedJob, {operation:'restore'}> = {
@@ -79,6 +88,94 @@ describe.skipIf(!url)('durable publication (live PG, physical observation seam)'
     expect(registry.targets.filter((t:{database:string})=>t.database===f.target)).toHaveLength(1)
     expect(await dispatchRestorePublication(pool,runtime,{observe:f.observe})).toEqual({state:'idle'})
   })
+  /** A pool whose publication transaction reports an injected failure at COMMIT instead of the real outcome.
+   * `lands` lets the real COMMIT execute first; `onInsert` observes the attempt before its audit row is written. */
+  function failingAtCommit(pool: Pool, fail: { code: string; lands?: boolean; until?: () => boolean; onInsert?: (auditId: string) => Promise<void> }): Pool {
+    return { query: pool.query.bind(pool), connect: async () => {
+      const client = await pool.connect()
+      const query = client.query
+      const release = client.release.bind(client)
+      let publication = false
+      client.query = (async (sql: string, values?: unknown[]) => {
+        if (sql.startsWith('INSERT INTO audit_events') && values?.[2] === 'shared_odoo_restore.route_published') {
+          await fail.onInsert?.(values[0] as string)
+          publication = true
+        }
+        if (sql === 'COMMIT' && publication && (fail.until?.() ?? true)) {
+          publication = false
+          if (fail.lands) await Reflect.apply(query, client, [sql])
+          throw Object.assign(new Error('injected publication commit failure'), { code: fail.code })
+        }
+        return Reflect.apply(query, client, [sql, values])
+      }) as PoolClient['query']
+      client.release = (error) => { client.query = query; client.release = release; release(error) }
+      return client
+    } } as unknown as Pool
+  }
+  it.each([
+    { outcome: 'explicit rejection', code: '23514', committed: false },
+    { outcome: 'unacknowledged rollback', code: 'ECONNRESET', committed: false },
+    { outcome: 'unacknowledged success', code: 'ECONNRESET', committed: true },
+  ])('after $outcome at COMMIT a verified route is kept and an unverified one waits for reconciliation', async ({ code, committed }) => {
+    const f = await fixture(false)
+    const path = join(root, 'restore-registry', 'registry.json')
+    const snapshot = () => readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    const before = await snapshot()
+    const readAuditCount = async () => (await pool.query("SELECT 1 FROM audit_events WHERE subject=$1 AND action='shared_odoo_restore.route_published'", [f.approval])).rowCount
+    const failing = failingAtCommit(pool, { code, lands: committed, onInsert: async auditId => {
+      expect(JSON.parse((await snapshot())!).targets).toContainEqual(expect.objectContaining({ database: f.target }))
+      expect(JSON.parse(await readFile(`${path}.pending`, 'utf8'))).toMatchObject({ approvalId: f.approval, auditId, previous: before })
+    } })
+    const publish = publishOdooRestore(failing, runtime, actor, f.approval, f.observe)
+    if (committed) {
+      await expect(publish).resolves.toMatchObject({ database: f.target })
+      expect(JSON.parse((await snapshot())!).targets).toContainEqual(expect.objectContaining({ database: f.target }))
+    } else {
+      // The barrier outlives every failed publication on real PostgreSQL: the rolled-back audit row is absent, no retry
+      // supersedes it, and reconciliation alone reopens the registry.
+      await expect(publish).rejects.toMatchObject({ code: 'restore_publication_unverified' })
+      expect(await snapshot()).toBe(before)
+      expect(await readAuditCount()).toBe(0)
+      expect(JSON.parse(await readFile(`${path}.pending`, 'utf8'))).toMatchObject({ approvalId: f.approval, previous: before })
+      await expect(f.reopen()).rejects.toMatchObject({ code: 'restore_publication_unverified' })
+      expect(await reconcileRestorePublication(pool, runtime)).toMatchObject({ approvalId: f.approval, committed: false })
+      await expect(f.reopen()).resolves.toMatchObject({ database: f.target })
+    }
+    expect(await readAuditCount()).toBe(1)
+    await expect(readFile(`${path}.pending`, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+  it('keeps its barrier and records no publication when the registry rename fails', async () => {
+    const f = await fixture(false)
+    const stateDir = await mkdtemp(join(root, 'unwritable-route-'))
+    const registry = join(stateDir, 'restore-registry', 'registry.json')
+    fsFault.renameTarget = registry
+    try {
+      await expect(publishOdooRestore(pool, { ...runtime, stateDir }, actor, f.approval, f.observe)).rejects.toMatchObject({ code: 'restore_publication_unverified' })
+    } finally { fsFault.renameTarget = '' }
+    await expect(readFile(registry, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(JSON.parse(await readFile(`${registry}.pending`, 'utf8'))).toMatchObject({ approvalId: f.approval, previous: null })
+    expect((await pool.query("SELECT 1 FROM audit_events WHERE subject=$1 AND action='shared_odoo_restore.route_published'", [f.approval])).rowCount).toBe(0)
+    expect(await reconcileRestorePublication(pool, { ...runtime, stateDir })).toMatchObject({ approvalId: f.approval, committed: false })
+    await expect(readFile(`${registry}.pending`, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+  it('repairs a publication that failed behind its own barrier, then publishes it again', async () => {
+    const f = await fixture(false)
+    await requestRestorePublication(pool,runtime,actor,f.tenant,f.approval,'Restore confirmed')
+    const path = join(root, 'restore-registry', 'registry.json')
+    let failures = 1
+    const failing = failingAtCommit(pool, { code: '23514', until: () => failures-- > 0 })
+    expect(await dispatchRestorePublication(failing, runtime, { observe: f.observe })).toEqual({ state: 'needs_intervention', approvalId: f.approval })
+    expect(await restorePublication(pool,f.tenant,f.approval)).toMatchObject({status:'needs_intervention',code:'restore_publication_unverified'})
+    await access(`${path}.pending`)
+    // The next pass repairs the registry and the row under the publication lock, and the publication runs again in it.
+    expect(await dispatchRestorePublication(failing, runtime, { observe: f.observe })).toEqual({ state: 'published', approvalId: f.approval })
+    expect(await restorePublication(pool,f.tenant,f.approval)).toMatchObject({status:'published',code:null,host:realRestoreHost(f.approval,runtime.domainSuffix)})
+    await expect(access(`${path}.pending`)).rejects.toThrow()
+    expect((await pool.query("SELECT 1 FROM audit_events WHERE subject=$1 AND action='shared_odoo_restore.route_published'", [f.approval])).rowCount).toBe(1)
+  })
   it('wrong tenant cannot request or inspect an approval', async () => {
     const f = await fixture(false)
     await expect(requestRestorePublication(pool,runtime,actor,randomUUID(),f.approval,'Wrong tenant')).rejects.toThrow()
@@ -116,7 +213,10 @@ describe.skipIf(!url)('durable publication (live PG, physical observation seam)'
     await requestRestorePublication(pool,runtime,actor,f.tenant,f.approval,'Wait for isolated observer')
     await dispatchRestorePublication(pool,runtime,{observe:f.observe})
     expect(await restorePublication(pool,f.tenant,f.approval)).toMatchObject({status:'queued',code:'commercial_reconciliation_pending',host:null})
-    const registry=JSON.parse(await readFile(join(root,'restore-registry','registry.json'),'utf8'))
+    const registry = await readFile(join(root,'restore-registry','registry.json'),'utf8').then(bytes => JSON.parse(bytes)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return { targets: [] }
+      throw error
+    })
     expect(registry.targets.some((t:{database:string})=>t.database===f.target)).toBe(false)
   })
 
