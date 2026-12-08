@@ -36,13 +36,16 @@ def delay_after(failures):
 class LiwanApiLoginThrottle(models.Model):
     """The counter of consecutive wrong sign-in attempts of one account from one origin.
 
-    The origin is the account's own remembered device when the browser presents one, else the client address. A delay
-    therefore closes the account only to whoever earned it: wrong guesses from another address never lock the holder
-    out, and a remembered device is slowed by its own failures alone. Guesses spread over many addresses are not slowed
-    here; the edge limits each address and the second step stays mandatory. The key is the SHA-256 of the normalized
-    login and the origin a SHA-256 too, so neither is stored, and an unknown login gets a row like a known one so the
-    answer never tells them apart. A failure is written on its own cursor and committed at once, because the refused
-    sign-in rolls back the request that carries it.
+    The origin is the account's own remembered device when the request presents one, else the address Odoo sees, so
+    that a delay closes the account only to whoever earned it. Known limit: behind the shared guard neither reaches Odoo
+    today (``proxy_mode`` is off, so the address is the guard's, and sign-in forwards no ``liwan_device`` cookie), so
+    every browser shares one origin per account and anyone's wrong guesses can still delay the holder. For it to hold,
+    the edge, the guard and the web login must forward the client address and that cookie to
+    ``/web/session/authenticate``, and ``_liwan_origin`` must read the forwarded address. Where origins do differ,
+    guesses spread over many addresses are not slowed here; the edge limits each address and the second step stays
+    mandatory. The key is the SHA-256 of the normalized login and the origin a SHA-256 too, so neither is stored, and an
+    unknown login gets a row like a known one so the answer never tells them apart. A failure is written on its own
+    cursor and committed at once, because the refused sign-in rolls back the request that carries it.
     """
     _name = 'liwan.login.throttle'
     _description = 'Sign-in failure counter'
