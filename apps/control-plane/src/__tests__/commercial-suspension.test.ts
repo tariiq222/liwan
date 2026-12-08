@@ -330,6 +330,12 @@ suite('subscription suspension reaches the tenant', () => {
         await running(reconfiguring.tenantId, 'reconfigure')
         expect(await sync(async () => ({}))).toEqual({ pushed: [free.id], failed: [] })
       })
+      it('does not let reconfiguring tenants use up the limit of a run', async () => {
+        for (let i = 0; i < 5; i++) await running((await suspended()).tenantId, 'reconfigure')
+        // Dunning, not the vendor: it sorts after the five held back tenants.
+        const free = await subscription('suspended')
+        expect(await sync(async () => ({}))).toEqual({ pushed: [free.id], failed: [] })
+      })
       it.each(['provision', 'backup', 'restore'])('waits for a running %s of any tenant, then pushes', async operation => {
         const target = await suspended(), other = await subscription('active')
         await pool.query("UPDATE subscriptions SET tenant_status_pushed='active' WHERE id=$1", [other.id])

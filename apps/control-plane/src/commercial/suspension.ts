@@ -103,19 +103,22 @@ const BACKOFF_SQL = "now() + LEAST(power(2, tenant_status_failures), 60) * inter
  * `tenant_status_pushed` moves only after Odoo confirmed the write, so a failed push is retried (with backoff, so one
  * broken tenant cannot starve the others) and a state that flips while a push is in flight is corrected by the run after
  * it. A tenant with no enabled binding is not selected. Vendor suspensions go first. Each run is bounded: `limit` rows and
- * `budgetMs` of wall time, and `busy` (a shared job that rules this tenant out) is checked before every row.
+ * `budgetMs` of wall time. `busy` (a shared job that rules this tenant out) is checked before every row, and a row it
+ * skips does not count toward `limit`.
  */
 export async function syncTenantStatus(pool: Pool, input: { runner: TenantStatusRunner; limit?: number; budgetMs?: number; busy?: (tenantId: string) => Promise<boolean>; log?: (message: string, error?: unknown) => void }) {
-  const started = Date.now(), budget = input.budgetMs ?? 90_000
+  const started = Date.now(), budget = input.budgetMs ?? 90_000, limit = input.limit ?? 5
   const due = (await pool.query(`SELECT s.id,s.tenant_id,${tenantStatusSql('s')} AS wanted FROM subscriptions s
     JOIN shared_registry_bindings b ON b.control_tenant_id=s.tenant_id AND b.enabled=true AND NOT b.retired
     WHERE ${tenantStatusUndelivered('s')} AND NOT ${tenantRetiringSql('s.customer_id')}
       AND (s.tenant_status_next_at IS NULL OR s.tenant_status_next_at <= now())
-    ORDER BY s.manual_suspension DESC, s.tenant_status_next_at NULLS FIRST, s.id LIMIT $1`, [input.limit ?? 5])).rows as { id: string; tenant_id: string; wanted: TenantStatus }[]
+    ORDER BY s.manual_suspension DESC, s.tenant_status_next_at NULLS FIRST, s.id`)).rows as { id: string; tenant_id: string; wanted: TenantStatus }[]
   const pushed: string[] = [], failed: string[] = []
+  let attempted = 0
   for (const row of due) {
-    if (Date.now() - started >= budget) break
+    if (attempted >= limit || Date.now() - started >= budget) break
     if (await input.busy?.(row.tenant_id)) continue
+    attempted++
     const outcome = await pushUnderLock(pool, row, input.runner).catch(async error => {
       await pool.query(`UPDATE subscriptions SET tenant_status_failures=tenant_status_failures+1,tenant_status_next_at=${BACKOFF_SQL} WHERE id=$1
         AND ${tenantStatusUndelivered('subscriptions')}`, [row.id])
