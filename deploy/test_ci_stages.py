@@ -623,6 +623,14 @@ if args[:1] == ['run'] and 'tools/catalog_check.py' in joined: sys.exit(1)
         self.assertIn('| liwan-web:ci-123 | 1 | 0 |', process.stdout)
         self.assertEqual(len(self.trivy_runs()), 9)
 
+    def test_image_gate_fails_on_a_high_finding_when_high_blocks(self):
+        self.environment['LIWAN_IMAGE_BLOCK_HIGH'] = '1'
+        self.environment['TRIVY_FAKE'] = json.dumps({'liwan-web:ci-123': {'report': self.trivy_report('HIGH')}})
+        process = self.execute('image')
+        self.assertNotEqual(process.returncode, 0)
+        self.assertIn('liwan-web:ci-123 has 1 HIGH vulnerabilities with a fix available', process.stderr)
+        self.assertEqual(len(self.trivy_runs()), 9)
+
     def test_image_gate_fails_with_a_message_when_the_scanner_errors(self):
         self.environment['TRIVY_FAKE'] = json.dumps({'liwan-proxy:ci-123': {'exit': 1, 'report': {}}})
         process = self.execute('image')
@@ -901,6 +909,10 @@ class TestPublishWorkflow(unittest.TestCase):
         self.assertNotIn('image.sh', push)
         steps = [step.get('name') for step in self.jobs['build-arm64']['steps']]
         self.assertLess(steps.index('Build and scan the images'), steps.index('Push the images'))
+        scan = self.jobs['build-arm64']['steps'][steps.index('Build and scan the images')]
+        self.assertEqual(scan['env'], {'LIWAN_IMAGE_BLOCK_HIGH': '1'})
+        daily = (ROOT / '.github/workflows/image-scan.yml').read_text()
+        self.assertIn("\n  LIWAN_IMAGE_BLOCK_HIGH: '1'\n", daily)
 
     def test_the_pushed_tag_is_checked_against_the_pushed_digest_not_trusted(self):
         push = self.function('push')
