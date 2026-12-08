@@ -5,7 +5,8 @@
 #
 # deploy/telephony/render.py turns this template into the Compose file of one cell. Structural variations use
 # conditional blocks controlled by LIWAN_TELEPHONY_<NAME> toggles:
-#   - LIWAN_TELEPHONY_PUBLIC_SIP publishes standard SIP (5060/5061) on LIWAN_TELEPHONY_STATIC_ADDRESS.
+#   - LIWAN_TELEPHONY_PUBLIC_SIP publishes standard SIP (5060 UDP/TCP) on LIWAN_TELEPHONY_STATIC_ADDRESS.
+#   - LIWAN_TELEPHONY_SIP_TLS publishes SIP TLS (5061 TCP) and mounts LIWAN_TELEPHONY_SIP_TLS_CERT_DIR read-only.
 #   - LIWAN_TELEPHONY_TURN_PUBLISHED publishes coturn on a dedicated address (shared SaaS uses shared coturn instead).
 # Render and review, then start from the rendered directory with the same env file:
 #   python3 -B deploy/telephony/render.py --env deploy/telephony/env.example --out /tmp/telephony
@@ -22,7 +23,7 @@ services:
     # One-shot preparation of the cell volumes before FreeSWITCH or pbx-agent starts. Both runtime processes run as
     # uid/gid 10002 with every capability dropped; this job runs as root with only CHOWN and DAC_OVERRIDE on
     # network_mode=none, hands the four shared/state directories to 10002:10002, and exits 0.
-    image: drachtio/drachtio-freeswitch-mrf:0.9.6@sha256:cb81acc1112990ca33693374f1de7443d44cf9c95e6ae6c02ba1edcee4b68bba
+    image: safarov/freeswitch:1.10.12@sha256:b31c743f4c911a19687c61e3214968f2a24f93f9d3d667cc26284192e158ffc6
     restart: "no"
     logging: *liwan-logging
     user: "0:0"
@@ -35,18 +36,18 @@ services:
     command:
       - |
         set -e
-        mkdir -p /recordings /var/lib/pbx-agent /usr/local/freeswitch/log/json_cdr /usr/local/freeswitch/log/json_cdr_err /usr/local/freeswitch/db
-        chown -R 10002:10002 /recordings /var/lib/pbx-agent /usr/local/freeswitch/log /usr/local/freeswitch/db
+        mkdir -p /recordings /var/lib/pbx-agent /var/log/freeswitch/json_cdr /var/log/freeswitch/json_cdr_err /var/lib/freeswitch/db
+        chown -R 10002:10002 /recordings /var/lib/pbx-agent /var/log/freeswitch /var/lib/freeswitch/db
     volumes:
       - telephony_recordings:/recordings
-      - telephony_logs:/usr/local/freeswitch/log
-      - telephony_freeswitch_state:/usr/local/freeswitch/db
+      - telephony_logs:/var/log/freeswitch
+      - telephony_freeswitch_state:/var/lib/freeswitch/db
       - telephony_agent_state:/var/lib/pbx-agent
 
   cell-db:
     # Local PostgreSQL 16 configuration database for this cell (cell_tenants, fs_extensions, fs_extension_sessions,
     # fs_lines, fs_inbound_routes, fs_recording_config). Call reconciliation reads FreeSWITCH mod_json_cdr files from
-    # /usr/local/freeswitch/log/json_cdr. Pinned to the same postgres:16 index digest as
+    # /var/log/freeswitch/json_cdr. Pinned to the same postgres:16 index digest as
     # deploy/control-plane/compose.production.yml and hardened identically. Internal network only; never published.
     image: postgres:16@sha256:e17e86066e5ef83e0952a9347f5c792b7ece00972e2aa787a6986f471b3dd3d5
     restart: unless-stopped
@@ -73,41 +74,45 @@ services:
       start_period: 30s
 
   freeswitch:
-    # Multi-arch (amd64 + arm64) FreeSWITCH image pinned by digest (design D2, 2026-12-08).
-    image: drachtio/drachtio-freeswitch-mrf:0.9.6@sha256:cb81acc1112990ca33693374f1de7443d44cf9c95e6ae6c02ba1edcee4b68bba
+    # FreeSWITCH 1.10.12-release (linux/amd64), pinned by digest; includes all 13 required modules including
+    # mod_xml_curl, mod_hash, mod_json_cdr, and mod_opus (design D2, 2026-12-08).
+    image: safarov/freeswitch:1.10.12@sha256:b31c743f4c911a19687c61e3214968f2a24f93f9d3d667cc26284192e158ffc6
     restart: unless-stopped
     logging: *liwan-logging
     # Runs as uid/gid 10002 (matching apps/pbx-agent/Dockerfile) with all capabilities dropped. Bypassing the image's
-    # default entrypoint avoids root chown steps and ensures FreeSWITCH loads only the rendered /usr/local/freeswitch/conf.
+    # default entrypoint avoids root chown steps and ensures FreeSWITCH loads only the rendered /etc/freeswitch.
     user: "10002:10002"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     working_dir: /
-    entrypoint: ["/usr/local/freeswitch/bin/freeswitch"]
+    entrypoint: ["/usr/bin/freeswitch"]
     command:
       - "-nf"
       - "-nc"
       - "-nonat"
       - "-conf"
-      - "/usr/local/freeswitch/conf"
+      - "/etc/freeswitch"
       - "-log"
-      - "/usr/local/freeswitch/log"
+      - "/var/log/freeswitch"
       - "-db"
-      - "/usr/local/freeswitch/db"
+      - "/var/lib/freeswitch/db"
       - "-run"
-      - "/usr/local/freeswitch/run"
+      - "/var/run/freeswitch"
     environment:
       TZ: "UTC"
     volumes:
-      # Mounting the rendered freeswitch/ directory over /usr/local/freeswitch/conf read-only guarantees no stock default
+      # Mounting the rendered freeswitch/ directory over /etc/freeswitch read-only guarantees no stock default
       # users (1000..1019) or stock dialplans exist inside the container, and the running PBX cannot rewrite its config.
-      - ./freeswitch:/usr/local/freeswitch/conf:ro
+      - ./freeswitch:/etc/freeswitch:ro
       # Temporary per-tenant recordings (/recordings/<tenant>/<linkedid>.wav), prepared by volumes-init for uid 10002.
       - telephony_recordings:/recordings
-      - telephony_logs:/usr/local/freeswitch/log
-      - telephony_freeswitch_state:/usr/local/freeswitch/db
+      - telephony_logs:/var/log/freeswitch
+      - telephony_freeswitch_state:/var/lib/freeswitch/db
+      # @if LIWAN_TELEPHONY_SIP_TLS
+      - "${LIWAN_TELEPHONY_SIP_TLS_CERT_DIR}:/etc/freeswitch-tls:ro"
+      # @endif
     tmpfs:
-      - "/usr/local/freeswitch/run:uid=10002,gid=10002,mode=0755"
+      - "/var/run/freeswitch:uid=10002,gid=10002,mode=0755"
       - "/tmp:uid=10002,gid=10002,mode=1777"
     # 5066 (WebRTC WS) and 8021 (ESL) are exposed on telephony_internal only and are NEVER published here.
     expose: ["5060", "5061", "5066", "8021"]
@@ -115,15 +120,18 @@ services:
       # The cell's shared RTP block is published on the cell's static address in every mode (design 12.3).
       - "${LIWAN_TELEPHONY_STATIC_ADDRESS}:${LIWAN_TELEPHONY_RTP_START}-${LIWAN_TELEPHONY_RTP_END}:${LIWAN_TELEPHONY_RTP_START}-${LIWAN_TELEPHONY_RTP_END}/udp"
       # @if LIWAN_TELEPHONY_PUBLIC_SIP
-      # Standard SIP (5060 UDP/TCP) and TLS (5061 TCP) serving all tenants of the cell (design D2 #4, 12.3).
+      # Standard SIP (5060 UDP/TCP) serving all tenants of the cell (design D2 #4, 12.3).
       - "${LIWAN_TELEPHONY_STATIC_ADDRESS}:${LIWAN_TELEPHONY_SIP_PORT:-5060}:${LIWAN_TELEPHONY_SIP_PORT:-5060}/udp"
       - "${LIWAN_TELEPHONY_STATIC_ADDRESS}:${LIWAN_TELEPHONY_SIP_PORT:-5060}:${LIWAN_TELEPHONY_SIP_PORT:-5060}/tcp"
+      # @endif
+      # @if LIWAN_TELEPHONY_SIP_TLS
+      # SIP TLS (5061 TCP) published only when SIP TLS and its certificate directory are enabled.
       - "${LIWAN_TELEPHONY_STATIC_ADDRESS}:${LIWAN_TELEPHONY_TLS_PORT:-5061}:${LIWAN_TELEPHONY_TLS_PORT:-5061}/tcp"
       # @endif
     networks: [telephony_internal, telephony_uplink]
     healthcheck:
-      # Probes the internal ESL listener without placing the ESL password on any command line or in docker inspect.
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8021"]
+      # Probes the internal ESL listener with BusyBox sh/nc (no bash or `nc -z`) without exposing the ESL password.
+      test: ["CMD-SHELL", "nc -w 2 127.0.0.1 8021 </dev/null"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -190,14 +198,24 @@ services:
       # SIP connection details returned for mode-b gateways and line sync (design 12.3).
       PBX_SIP_HOST: "${LIWAN_TELEPHONY_SIP_DNS_NAME:-}"
       PBX_SIP_PORT: "${LIWAN_TELEPHONY_SIP_PORT:-5060}"
+      PBX_SIP_TLS: "${LIWAN_TELEPHONY_SIP_TLS:-false}"
+      PBX_SIP_TLS_CERT_DIR: "/etc/freeswitch-tls"
       PBX_TLS_PORT: "${LIWAN_TELEPHONY_TLS_PORT:-5061}"
       PBX_WS_PORT: "${LIWAN_TELEPHONY_WS_PORT:-5066}"
       PBX_STATIC_ADDRESS: "${LIWAN_TELEPHONY_STATIC_ADDRESS:?}"
       # Temporary per-tenant recordings (/recordings/<tenant>/<linkedid>.wav), durable event queue and JSON CDR dir.
       PBX_RECORDINGS_DIR: "/recordings"
       PBX_RECORDINGS_MIN_FREE_BYTES: "${LIWAN_TELEPHONY_RECORDINGS_MIN_FREE_BYTES:?}"
+      # Optional single-tenant OCI Object Storage (S3-compatible) recording storage.
+      # Multi-tenant cells declare `recording_storage` per tenant inside tenants.json instead.
+      PBX_RECORDING_S3_ENDPOINT: "${LIWAN_TELEPHONY_RECORDING_S3_ENDPOINT:-}"
+      PBX_RECORDING_S3_REGION: "${LIWAN_TELEPHONY_RECORDING_S3_REGION:-}"
+      PBX_RECORDING_S3_BUCKET: "${LIWAN_TELEPHONY_RECORDING_S3_BUCKET:-}"
+      PBX_RECORDING_S3_ACCESS_KEY: "${LIWAN_TELEPHONY_RECORDING_S3_ACCESS_KEY:-}"
+      PBX_RECORDING_S3_SECRET_KEY: "${LIWAN_TELEPHONY_RECORDING_S3_SECRET_KEY:-}"
+      PBX_RECORDING_S3_PREFIX: "${LIWAN_TELEPHONY_RECORDING_S3_PREFIX:-}"
       PBX_QUEUE_PATH: "/var/lib/pbx-agent/queue.sqlite3"
-      PBX_CDR_DIR: "/usr/local/freeswitch/log/json_cdr"
+      PBX_CDR_DIR: "/var/log/freeswitch/json_cdr"
       # Internal HTTP server (/health, /fs/xml-curl, Odoo private routes, signed recording streaming via edge).
       PBX_LISTEN_HOST: "0.0.0.0"
       PBX_LISTEN_PORT: "8601"
@@ -219,8 +237,8 @@ services:
     volumes:
       - telephony_recordings:/recordings
       - telephony_agent_state:/var/lib/pbx-agent
-      # Read-only access to FreeSWITCH's mod_json_cdr output directory (/usr/local/freeswitch/log/json_cdr) for reconciliation.
-      - telephony_logs:/usr/local/freeswitch/log:ro
+      # Read-only access to FreeSWITCH's mod_json_cdr output directory (/var/log/freeswitch/json_cdr) for reconciliation.
+      - telephony_logs:/var/log/freeswitch:ro
       # @if LIWAN_TELEPHONY_TENANTS_FILE_MOUNT
       - "${LIWAN_TELEPHONY_TENANTS_FILE}:${LIWAN_TELEPHONY_TENANTS_FILE}:ro"
       # @endif

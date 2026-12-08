@@ -25,12 +25,25 @@ HEX_KEY = re.compile(r"[0-9a-f]{64}")
 DATABASE_NAME = re.compile(r"[a-z][a-z0-9_]{0,62}")
 TENANT_ID = re.compile(r"[a-z][a-z0-9_-]{0,62}")
 PUBLIC_HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
+S3_REGION = re.compile(r"[a-z0-9-]+")
+S3_BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
+S3_PREFIX_SEGMENT = re.compile(r"[A-Za-z0-9_.-]+")
 KEYS_FILE_NAMES = ("events", "reverse")
 
 DEFAULT_SIP_PORT = 5060
 DEFAULT_MAX_CONCURRENT_CALLS = 20
 DEFAULT_MAX_OUTBOUND_PER_MINUTE = 30
 DEFAULT_MAX_RECORDING_BYTES = 5 * 1024 * 1024 * 1024
+DEFAULT_RECORDING_S3_PREFIX = "telephony/recordings"
+
+_REQUIRED_RECORDING_S3_VARS = (
+    "PBX_RECORDING_S3_ENDPOINT",
+    "PBX_RECORDING_S3_REGION",
+    "PBX_RECORDING_S3_BUCKET",
+    "PBX_RECORDING_S3_ACCESS_KEY",
+    "PBX_RECORDING_S3_SECRET_KEY",
+)
+_ALL_RECORDING_S3_VARS = (*_REQUIRED_RECORDING_S3_VARS, "PBX_RECORDING_S3_PREFIX")
 
 
 class SettingsError(ValueError):
@@ -39,6 +52,44 @@ class SettingsError(ValueError):
     def __init__(self, variable: str, message: str) -> None:
         super().__init__(message)
         self.variable = variable
+
+
+@dataclass(frozen=True)
+class RecordingBucketConfig:
+    """Per-tenant S3-compatible / OCI Object Storage bucket configuration for call recordings."""
+
+    endpoint: str
+    region: str
+    bucket: str
+    access_key: str
+    secret_key: str
+    prefix: str = DEFAULT_RECORDING_S3_PREFIX
+
+    def __post_init__(self) -> None:
+        endpoint = validate_s3_endpoint(self.endpoint, "PBX_RECORDING_S3_ENDPOINT")
+        object.__setattr__(self, "endpoint", endpoint)
+
+        region = validate_s3_region(self.region, "PBX_RECORDING_S3_REGION")
+        object.__setattr__(self, "region", region)
+
+        bucket = validate_s3_bucket(self.bucket, "PBX_RECORDING_S3_BUCKET")
+        object.__setattr__(self, "bucket", bucket)
+
+        access_key = validate_s3_credential(self.access_key, "PBX_RECORDING_S3_ACCESS_KEY")
+        object.__setattr__(self, "access_key", access_key)
+
+        secret_key = validate_s3_credential(self.secret_key, "PBX_RECORDING_S3_SECRET_KEY")
+        object.__setattr__(self, "secret_key", secret_key)
+
+        prefix = validate_s3_prefix(self.prefix, "PBX_RECORDING_S3_PREFIX")
+        object.__setattr__(self, "prefix", prefix)
+
+    def __repr__(self) -> str:
+        """Never expose S3 access or secret keys in logs or tracebacks."""
+        return (
+            f"RecordingBucketConfig(endpoint={self.endpoint!r}, region={self.region!r}, "
+            f"bucket={self.bucket!r}, prefix={self.prefix!r})"
+        )
 
 
 @dataclass(frozen=True)
@@ -60,6 +111,7 @@ class TenantConfig:
     max_outbound_per_minute: int = DEFAULT_MAX_OUTBOUND_PER_MINUTE
     max_recording_bytes: int = DEFAULT_MAX_RECORDING_BYTES
     international_calls: bool = False
+    recording_storage: RecordingBucketConfig | None = None
 
     def __post_init__(self) -> None:
         tenant_id = self.tenant_id.strip().lower()
@@ -113,6 +165,8 @@ class TenantConfig:
             raise SettingsError("PBX_MAX_OUTBOUND_PER_MINUTE", "max_outbound_per_minute must be from 1 to 10000")
         if isinstance(self.max_recording_bytes, bool) or not 0 <= self.max_recording_bytes <= (1 << 50):
             raise SettingsError("PBX_MAX_RECORDING_BYTES", "max_recording_bytes must be from 0 to 2^50")
+        if self.recording_storage is not None and not isinstance(self.recording_storage, RecordingBucketConfig):
+            raise SettingsError("PBX_RECORDING_S3_BUCKET", "recording_storage must be a RecordingBucketConfig")
 
     @property
     def context(self) -> str:
@@ -142,6 +196,7 @@ class TenantRegistry:
         by_domain: dict[str, TenantConfig] = {}
         by_public_host: dict[str, TenantConfig] = {}
         by_context: dict[str, TenantConfig] = {}
+        by_bucket: dict[tuple[str, str], TenantConfig] = {}
 
         for tenant in tenants:
             if tenant.tenant_id in by_tenant_id:
@@ -152,6 +207,17 @@ class TenantRegistry:
                 raise SettingsError("PBX_TENANTS_FILE", f"duplicate domain: {tenant.domain}")
             if tenant.public_host in by_public_host:
                 raise SettingsError("PBX_TENANTS_FILE", f"duplicate public_host: {tenant.public_host}")
+            if tenant.recording_storage is not None:
+                bucket_key = (
+                    tenant.recording_storage.endpoint.lower(),
+                    tenant.recording_storage.bucket.lower(),
+                )
+                if bucket_key in by_bucket:
+                    raise SettingsError(
+                        "PBX_TENANTS_FILE",
+                        f"duplicate recording bucket: {tenant.recording_storage.bucket}",
+                    )
+                by_bucket[bucket_key] = tenant
             by_tenant_id[tenant.tenant_id] = tenant
             by_database[tenant.database] = tenant
             by_domain[tenant.domain] = tenant
@@ -272,7 +338,8 @@ class TenantRegistry:
             10000,
         )
         max_rec_bytes = _integer(environ, "PBX_MAX_RECORDING_BYTES", DEFAULT_MAX_RECORDING_BYTES, 0, 1 << 50)
-        international = _boolean(environ, "PBX_INTERNATIONAL_CALLS", default=False)
+        international = parse_boolean(environ, "PBX_INTERNATIONAL_CALLS", default=False)
+        recording_storage = _recording_storage_from_env(environ)
 
         return cls(
             [
@@ -292,6 +359,7 @@ class TenantRegistry:
                     max_outbound_per_minute=max_rate,
                     max_recording_bytes=max_rec_bytes,
                     international_calls=international,
+                    recording_storage=recording_storage,
                 )
             ]
         )
@@ -302,7 +370,13 @@ class TenantRegistry:
         tenants_file = environ.get("PBX_TENANTS_FILE", "").strip()
         single_vars = [
             name
-            for name in ("PBX_DATABASE", "PBX_KEYS_FILE", "PBX_EVENTS_KEY", "PBX_REVERSE_KEY")
+            for name in (
+                "PBX_DATABASE",
+                "PBX_KEYS_FILE",
+                "PBX_EVENTS_KEY",
+                "PBX_REVERSE_KEY",
+                *_ALL_RECORDING_S3_VARS,
+            )
             if environ.get(name, "").strip()
         ]
         if tenants_file:
@@ -365,6 +439,7 @@ def _tenant_from_dict(entry: Any, index: int) -> TenantConfig:
     raw_intl = entry.get("international_calls", False)
     if not isinstance(raw_intl, bool):
         raise SettingsError(f"{prefix}.international_calls", f"{prefix}.international_calls must be a boolean")
+    recording_storage = _recording_storage_from_dict(entry.get("recording_storage"), prefix)
 
     return TenantConfig(
         tenant_id=tenant_id,
@@ -382,6 +457,61 @@ def _tenant_from_dict(entry: Any, index: int) -> TenantConfig:
         max_outbound_per_minute=max_rate,
         max_recording_bytes=max_rec_bytes,
         international_calls=raw_intl,
+        recording_storage=recording_storage,
+    )
+
+
+def _recording_storage_from_dict(raw: Any, prefix: str) -> RecordingBucketConfig | None:
+    if raw is None:
+        return None
+    base = f"{prefix}.recording_storage"
+    if not isinstance(raw, dict):
+        raise SettingsError(base, f"{base} must be a JSON object")
+    endpoint = validate_s3_endpoint(_dict_str(raw, "endpoint", base), f"{base}.endpoint")
+    region = validate_s3_region(_dict_str(raw, "region", base), f"{base}.region")
+    bucket = validate_s3_bucket(_dict_str(raw, "bucket", base), f"{base}.bucket")
+    raw_access = raw.get("access_key")
+    if not isinstance(raw_access, str):
+        raise SettingsError(f"{base}.access_key", f"{base}.access_key is required")
+    access_key = validate_s3_credential(raw_access, f"{base}.access_key")
+    raw_secret = raw.get("secret_key")
+    if not isinstance(raw_secret, str):
+        raise SettingsError(f"{base}.secret_key", f"{base}.secret_key is required")
+    secret_key = validate_s3_credential(raw_secret, f"{base}.secret_key")
+    raw_prefix = raw.get("prefix")
+    if raw_prefix is None:
+        storage_prefix = DEFAULT_RECORDING_S3_PREFIX
+    elif not isinstance(raw_prefix, str):
+        raise SettingsError(f"{base}.prefix", f"{base}.prefix must be a string")
+    else:
+        storage_prefix = validate_s3_prefix(raw_prefix, f"{base}.prefix")
+    return RecordingBucketConfig(
+        endpoint=endpoint,
+        region=region,
+        bucket=bucket,
+        access_key=access_key,
+        secret_key=secret_key,
+        prefix=storage_prefix,
+    )
+
+
+def _recording_storage_from_env(environ: Mapping[str, str]) -> RecordingBucketConfig | None:
+    any_set = [name for name in _ALL_RECORDING_S3_VARS if environ.get(name, "").strip()]
+    if not any_set:
+        return None
+    present = [name for name in _REQUIRED_RECORDING_S3_VARS if environ.get(name, "").strip()]
+    if len(present) < len(_REQUIRED_RECORDING_S3_VARS):
+        missing = next(name for name in _REQUIRED_RECORDING_S3_VARS if name not in present)
+        raise SettingsError(missing, f"{missing} is required when recording object storage is configured")
+    raw_prefix = environ.get("PBX_RECORDING_S3_PREFIX", "")
+    storage_prefix = raw_prefix.strip() if raw_prefix.strip() else DEFAULT_RECORDING_S3_PREFIX
+    return RecordingBucketConfig(
+        endpoint=environ["PBX_RECORDING_S3_ENDPOINT"],
+        region=environ["PBX_RECORDING_S3_REGION"],
+        bucket=environ["PBX_RECORDING_S3_BUCKET"],
+        access_key=environ["PBX_RECORDING_S3_ACCESS_KEY"],
+        secret_key=environ["PBX_RECORDING_S3_SECRET_KEY"],
+        prefix=storage_prefix,
     )
 
 
@@ -536,7 +666,80 @@ def _integer(environ: Mapping[str, str], name: str, default: int, low: int, high
     return value
 
 
-def _boolean(environ: Mapping[str, str], name: str, *, default: bool) -> bool:
+def validate_s3_endpoint(raw: str, name: str) -> str:
+    if not isinstance(raw, str):
+        raise SettingsError(name, f"{name} is required")
+    value = raw.strip()
+    if not value:
+        raise SettingsError(name, f"{name} is required")
+    msg = f"{name} must be an http:// or https:// URL without credentials, query or fragment"
+    if any(ch.isspace() for ch in value):
+        raise SettingsError(name, msg)
+    try:
+        parts = urlsplit(value)
+        _ = parts.port
+    except ValueError:
+        raise SettingsError(name, msg) from None
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.netloc
+        or not parts.hostname
+        or parts.query
+        or parts.fragment
+        or parts.username is not None
+        or parts.password is not None
+        or "@" in parts.netloc
+    ):
+        raise SettingsError(name, msg)
+    scheme = parts.scheme.lower()
+    hostname = parts.hostname.lower()
+    host_text = f"[{hostname}]" if ":" in hostname and not hostname.startswith("[") else hostname
+    port = parts.port
+    default_port = 443 if scheme == "https" else 80
+    netloc = host_text if (port is None or port == default_port) else f"{host_text}:{port}"
+    clean_path = parts.path.rstrip("/")
+    return f"{scheme}://{netloc}{clean_path}"
+
+
+def validate_s3_region(raw: str, name: str) -> str:
+    if not isinstance(raw, str):
+        raise SettingsError(name, f"{name} is required")
+    value = raw.strip().lower()
+    if not value or len(value) > 64 or not S3_REGION.fullmatch(value):
+        raise SettingsError(name, f"{name} must contain only lowercase letters, digits and hyphens")
+    return value
+
+
+def validate_s3_bucket(raw: str, name: str) -> str:
+    if not isinstance(raw, str):
+        raise SettingsError(name, f"{name} is required")
+    value = raw.strip().lower()
+    if not value or ".." in value or not S3_BUCKET.fullmatch(value):
+        raise SettingsError(name, f"{name} must be a valid 3-63 character S3 bucket name")
+    return value
+
+
+def validate_s3_credential(raw: str, name: str) -> str:
+    if not isinstance(raw, str) or not raw or not raw.strip() or any(ch.isspace() for ch in raw):
+        raise SettingsError(name, f"{name} must be a non-empty credential with no whitespace")
+    return raw
+
+
+def validate_s3_prefix(raw: str, name: str) -> str:
+    if not isinstance(raw, str):
+        raise SettingsError(name, f"{name} must be a string")
+    value = raw.strip()
+    if not value:
+        return ""
+    if value.startswith("/") or value.endswith("/"):
+        raise SettingsError(name, f"{name} must not have a leading or trailing slash")
+    for segment in value.split("/"):
+        if not segment or segment in (".", "..") or not S3_PREFIX_SEGMENT.fullmatch(segment):
+            raise SettingsError(name, f"{name} must be slash-separated safe segments without '..'")
+    return value
+
+
+def parse_boolean(environ: Mapping[str, str], name: str, *, default: bool) -> bool:
     raw = environ.get(name, "").strip().lower()
     if not raw:
         return default

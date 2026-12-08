@@ -166,14 +166,17 @@ def _sip_auth_identity_matches(params: Mapping[str, str], allowed: set[str]) -> 
 def _render_directory(params: Mapping[str, str], *, settings: Settings, store: CellStore, now: float) -> str:
     domain = (params.get("domain") or "").strip().lower()
     user = (params.get("user") or "").strip()
-    action = (params.get("action") or "sip_auth").strip().lower()
+    raw_action = (params.get("action") or "").strip().lower()
+    has_sip_auth = bool(
+        (params.get("sip_auth_method") or "").strip() or (params.get("sip_auth_username") or "").strip()
+    )
     if not domain or not user:
         return NOT_FOUND_XML
     tenant = settings.tenants.by_domain(domain)
     if tenant is None:
         return NOT_FOUND_XML
 
-    if action == "user_call":
+    if raw_action == "user_call" or (not raw_action and not has_sip_auth):
         sessions = store.list_active_sessions(tenant.tenant_id, extension=user, now=now)
         if sessions:
             # Dial the stable extension AoR (``user``), not a rotating session auth_username.
@@ -196,6 +199,9 @@ def _render_directory(params: Mapping[str, str], *, settings: Settings, store: C
                 dial_target=user,
                 extra_vars={"liwan_mode_b_line_id": str(mode_b.line_id)},
             )
+        return NOT_FOUND_XML
+
+    if raw_action not in ("", "sip_auth"):
         return NOT_FOUND_XML
 
     sessions = store.list_active_sessions(tenant.tenant_id, auth_username=user, now=now)
@@ -575,6 +581,20 @@ def _render_sofia_config(*, settings: Settings, store: CellStore) -> str:
     gw_block = "\n".join(gateways)
     ext_ip = _esc(settings.static_address) if settings.static_address else "auto-nat"
     ws_binding = f":{settings.ws_port}"
+    if settings.sip_tls:
+        tls_params = (
+            '            <param name="tls" value="true"/>\n'
+            '            <param name="tls-only" value="false"/>\n'
+            f'            <param name="tls-sip-port" value="{settings.tls_port}"/>\n'
+            f'            <param name="tls-cert-dir" value="{_esc(settings.sip_tls_cert_dir)}"/>\n'
+            '            <param name="tls-version" value="tlsv1.2,tlsv1.3"/>\n'
+            '            <param name="tls-verify-policy" value="none"/>\n'
+        )
+    else:
+        tls_params = (
+            '            <param name="tls" value="false"/>\n'
+            f'            <param name="tls-sip-port" value="{settings.tls_port}"/>\n'
+        )
     return (
         '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n'
         '<document type="freeswitch/xml">\n'
@@ -630,8 +650,7 @@ def _render_sofia_config(*, settings: Settings, store: CellStore) -> str:
         '            <param name="sip-ip" value="auto"/>\n'
         '            <param name="rtp-ip" value="auto"/>\n'
         f'            <param name="sip-port" value="{settings.sip_port}"/>\n'
-        '            <param name="tls" value="false"/>\n'
-        f'            <param name="tls-sip-port" value="{settings.tls_port}"/>\n'
+        f"{tls_params}"
         f'            <param name="ext-sip-ip" value="{ext_ip}"/>\n'
         f'            <param name="ext-rtp-ip" value="{ext_ip}"/>\n'
         '            <param name="auth-calls" value="true"/>\n'

@@ -51,6 +51,31 @@ class EventQueueTest(unittest.TestCase):
         self.assertEqual(events_pruned, 1)
         self.assertEqual(legs_pruned, 1)
 
+    def test_pending_uploads_queue_lifecycle_and_tenant_scoping(self) -> None:
+        ended_a = {"database": "liwan_acme", "call": {"linkedid": "c-shared", "state": "ended"}}
+        ended_b = {"database": "liwan_beta", "call": {"linkedid": "c-shared", "state": "ended"}}
+        self.assertTrue(self.queue.enqueue_upload("acme", "c-shared", ended_a, now=100))
+        self.assertFalse(self.queue.enqueue_upload("acme", "c-shared", ended_a, now=101))
+        self.assertTrue(self.queue.enqueue_upload("beta", "c-shared", ended_b, now=102))
+        self.assertEqual(self.queue.pending_upload_count(), 2)
+
+        due = self.queue.due_uploads(now=102)
+        self.assertEqual(len(due), 2)
+        self.assertEqual((due[0].tenant_id, due[0].linkedid, due[0].attempts), ("acme", "c-shared", 0))
+        self.assertEqual(due[0].ended_payload, ended_a)
+
+        self.queue.retry_upload("acme", "c-shared", now=102, delay=15)
+        self.assertEqual([u.tenant_id for u in self.queue.due_uploads(now=110)], ["beta"])
+        due_later = self.queue.due_uploads(now=117)
+        self.assertEqual({(u.tenant_id, u.attempts) for u in due_later}, {("acme", 1), ("beta", 0)})
+
+        self.assertTrue(self.queue.cancel_upload("beta", "c-shared"))
+        self.assertFalse(self.queue.cancel_upload("beta", "c-shared"))
+        self.assertEqual(self.queue.pending_upload_count(), 1)
+
+        self.queue.mark_upload_done("acme", "c-shared")
+        self.assertEqual(self.queue.pending_upload_count(), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

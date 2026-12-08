@@ -18,8 +18,14 @@
     <param name="sip-ip" value="$${local_ip_v4}"/>
     <param name="rtp-ip" value="$${local_ip_v4}"/>
     <param name="sip-port" value="{{SIP_PORT}}"/>
-    <param name="tls" value="false"/>
+    <param name="tls" value="{{SIP_TLS}}"/>
+    <!-- @if LIWAN_TELEPHONY_SIP_TLS -->
+    <param name="tls-only" value="false"/>
     <param name="tls-sip-port" value="{{TLS_PORT}}"/>
+    <param name="tls-cert-dir" value="/etc/freeswitch-tls"/>
+    <param name="tls-version" value="tlsv1.2,tlsv1.3"/>
+    <param name="tls-verify-policy" value="none"/>
+    <!-- @endif -->
     <param name="ext-sip-ip" value="{{STATIC_ADDRESS}}"/>
     <param name="ext-rtp-ip" value="{{STATIC_ADDRESS}}"/>
     <param name="auth-calls" value="true"/>

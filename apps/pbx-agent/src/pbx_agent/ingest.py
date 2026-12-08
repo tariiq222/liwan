@@ -14,7 +14,7 @@ import time
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from pbx_agent.events import esl_call_event
-from pbx_agent.recordings import announce_recording
+from pbx_agent.recordings import handle_call_recording
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -108,7 +108,7 @@ class EslIngest:
         elif call["state"] == "ended":
             self._queue.mark_leg(tenant.tenant_id, call["uniqueid"], now=moment)
             if self._live.ended(tenant.tenant_id, call["linkedid"]):
-                announce_recording(self._queue, self._recordings_dir, tenant.tenant_id, payload, now=now)
+                handle_call_recording(self._queue, self._recordings_dir, tenant, payload, now=now)
 
     def live_call(self, tenant_id: str, linkedid: str) -> bool:
         """Whether the stream proved a leg of ``(tenant_id, linkedid)`` active within the 12-hour window."""

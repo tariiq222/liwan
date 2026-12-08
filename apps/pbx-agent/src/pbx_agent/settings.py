@@ -20,9 +20,11 @@ from pbx_agent.tenants import (
     KEYS_FILE_NAMES,
     PUBLIC_HOST,
     TENANT_ID,
+    RecordingBucketConfig,
     SettingsError,
     TenantConfig,
     TenantRegistry,
+    parse_boolean,
 )
 
 if TYPE_CHECKING:
@@ -37,6 +39,8 @@ DEFAULT_CELL_ID = "cell-1"
 DEFAULT_ESL_PORT = 8021
 DEFAULT_SIP_PORT = 5060
 DEFAULT_TLS_PORT = 5061
+DEFAULT_SIP_TLS = False
+DEFAULT_SIP_TLS_CERT_DIR = "/etc/freeswitch-tls"
 DEFAULT_WS_PORT = 5066
 DEFAULT_LISTEN_HOST = "0.0.0.0"
 DEFAULT_LISTEN_PORT = 8601
@@ -46,12 +50,14 @@ DEFAULT_SESSION_SECONDS = 120
 DEFAULT_SESSION_OVERLAP_SECONDS = 30
 DEFAULT_OUTBOUND_MAX_CALLS_PER_EXTENSION = 2
 DEFAULT_OUTBOUND_MAX_SECONDS = 7200
-DEFAULT_RECORDING_ANNOUNCE_SOUND = "/usr/local/freeswitch/sounds/liwan/call-recorded.wav"
+DEFAULT_RECORDING_ANNOUNCE_SOUND = "/usr/share/freeswitch/sounds/liwan/call-recorded.wav"
 DEFAULT_UNAVAILABLE_SOUND = "tone_stream://%(400,200,400,450);loops=3"
 
 __all__ = [
     "CELL_ID",
     "DATABASE_NAME",
+    "DEFAULT_SIP_TLS",
+    "DEFAULT_SIP_TLS_CERT_DIR",
     "HEX_KEY",
     "KEYS_FILE_NAMES",
     "PUBLIC_HOST",
@@ -59,6 +65,7 @@ __all__ = [
     "TENANT_ID",
     "TURN_SECRET_MIN_LENGTH",
     "TURN_URL",
+    "RecordingBucketConfig",
     "Settings",
     "SettingsError",
     "TenantConfig",
@@ -95,6 +102,8 @@ class Settings:
     unavailable_sound: str = DEFAULT_UNAVAILABLE_SOUND
     sip_port: int = DEFAULT_SIP_PORT
     tls_port: int = DEFAULT_TLS_PORT
+    sip_tls: bool = DEFAULT_SIP_TLS
+    sip_tls_cert_dir: str = DEFAULT_SIP_TLS_CERT_DIR
     ws_port: int = DEFAULT_WS_PORT
     static_address: str | None = None
 
@@ -178,6 +187,8 @@ class Settings:
             unavailable_sound=_sound(environ, "PBX_UNAVAILABLE_SOUND", DEFAULT_UNAVAILABLE_SOUND),
             sip_port=_integer(environ, "PBX_SIP_PORT", DEFAULT_SIP_PORT, 1, 65535),
             tls_port=_integer(environ, "PBX_TLS_PORT", DEFAULT_TLS_PORT, 1, 65535),
+            sip_tls=parse_boolean(environ, "PBX_SIP_TLS", default=DEFAULT_SIP_TLS),
+            sip_tls_cert_dir=_cert_dir(environ, "PBX_SIP_TLS_CERT_DIR", DEFAULT_SIP_TLS_CERT_DIR),
             ws_port=_integer(environ, "PBX_WS_PORT", DEFAULT_WS_PORT, 1, 65535),
             static_address=_optional_host(environ, "PBX_STATIC_ADDRESS"),
         )
@@ -212,6 +223,13 @@ def _sound(environ: Mapping[str, str], name: str, default: str) -> str:
     raw = environ.get(name, "").strip() or default
     if any(ch in raw for ch in ("\r", "\n")):
         raise SettingsError(name, f"{name} must be a single line")
+    return raw
+
+
+def _cert_dir(environ: Mapping[str, str], name: str, default: str) -> str:
+    raw = environ.get(name, "").strip() or default
+    if any(ch in raw for ch in ("\r", "\n")) or not Path(raw).is_absolute():
+        raise SettingsError(name, f"{name} must be an absolute single-line path")
     return raw
 
 
