@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import configparser
 import contextlib
 import io
@@ -36,8 +37,9 @@ CONFIG_TEXT = (f'LIWAN_RELEASE_PROJECT=liwan-shared-staging\nLIWAN_SHARED_ENV_FI
                f'LIWAN_RELEASE_DISK_PATH=/var/lib/docker\nPGPASSFILE=/etc/liwan-release/pgpass\n'
                f'LIWAN_RELEASE_PROOF_KEY_FILE={PROOF_KEY}\nLIWAN_RELEASE_PROOF_DIR={PROOF_DIR}\n')
 USAGE_KEY = 'ab' * 32
+SECRET_RING = 'k1:' + 'A' * 43 + '='
 # A4.16 to A4.23: the operator values the served stack uses, each one as the env template declares it.
-REQUIRED_VALUES = (f'LIWAN_INBOX_SECRET_KEY={SECRET}inbox\nODOO_MAIL_SENDER=no-reply@example.test\n'
+REQUIRED_VALUES = (f'LIWAN_SECRET_KEYS={SECRET_RING}\nLIWAN_SECRET_KEY_ID=k1\nODOO_MAIL_SENDER=no-reply@example.test\n'
                    'ODOO_MAIL_RESERVED_DOMAINS=example.test\nODOO_MAIL_UPSTREAM_HOST=smtp.example.test\n'
                    f'ODOO_MAIL_UPSTREAM_USER=relay-user\nODOO_MAIL_UPSTREAM_PASSWORD={SECRET}relay\n'
                    f'LIWAN_AUTHENTICA_API_KEY={SECRET}sms\nLIWAN_AUTHENTICA_TEMPLATE_ID=501234\n'
@@ -1505,7 +1507,12 @@ class PostRunTest(unittest.TestCase):
     def test_required_operator_values_must_be_filled_in(self):
         for name, key, text, expected in (
                 ('all set', None, SHARED_TEXT, 'ok'),
-                ('absent', 'LIWAN_INBOX_SECRET_KEY', SHARED_TEXT.replace(f'LIWAN_INBOX_SECRET_KEY={SECRET}inbox\n', ''), 'MISSING'),
+                ('absent secret ring', 'LIWAN_SECRET_KEYS', SHARED_TEXT.replace(f'LIWAN_SECRET_KEYS={SECRET_RING}\n', ''), 'MISSING'),
+                ('absent current id', 'LIWAN_SECRET_KEY_ID', SHARED_TEXT.replace('LIWAN_SECRET_KEY_ID=k1\n', ''), 'MISSING'),
+                ('placeholder secret ring', 'LIWAN_SECRET_KEYS',
+                 SHARED_TEXT.replace(SECRET_RING, 'REPLACE_WITH_GENERATED_SECRET_KEYRING'), 'MISSING'),
+                ('placeholder current id', 'LIWAN_SECRET_KEY_ID',
+                 SHARED_TEXT.replace('LIWAN_SECRET_KEY_ID=k1', 'LIWAN_SECRET_KEY_ID=REPLACE_WITH_CURRENT_KEY_ID'), 'MISSING'),
                 ('empty mail', 'ODOO_MAIL_UPSTREAM_PASSWORD', SHARED_TEXT.replace(f'ODOO_MAIL_UPSTREAM_PASSWORD={SECRET}relay',
                                                                                  'ODOO_MAIL_UPSTREAM_PASSWORD='), 'MISSING'),
                 ('placeholder', 'AI_TOKEN_KEY', SHARED_TEXT.replace(f'AI_TOKEN_KEY={SECRET}ai', 'AI_TOKEN_KEY=REPLACE_WITH_GENERATED_AI_TOKEN_KEY'),
@@ -1527,6 +1534,31 @@ class PostRunTest(unittest.TestCase):
                 if key is not None:
                     self.assertIn(key, ' '.join(lines))
                     self.assertNotIn(SECRET, ' '.join(lines))
+                    self.assertNotIn(SECRET_RING, ' '.join(lines))
+
+    def test_odoo_ring_requires_valid_unique_ids_canonical_keys_and_a_current_id(self):
+        extended = base64.urlsafe_b64encode(b'\x01' * 48).decode()
+        for name, old, new, expected in (
+                ('valid two keys', SECRET_RING, f'{SECRET_RING},k2:{extended}', 'ok'),
+                ('bad id', SECRET_RING, SECRET_RING.replace('k1:', 'Upper:'), 'MISSING'),
+                ('duplicate id', SECRET_RING, f'{SECRET_RING},k1:{extended}', 'MISSING'),
+                ('short key', SECRET_RING, f'{SECRET_RING},k2:eA==', 'MISSING'),
+                ('malformed encoding', SECRET_RING, f'{SECRET_RING}!', 'MISSING'),
+                ('unknown current', 'LIWAN_SECRET_KEY_ID=k1', 'LIWAN_SECRET_KEY_ID=k2', 'MISSING')):
+            with self.subTest(name):
+                host = seeded_host()
+                host.files[f'{SRV}/shared.env'] = regular(0o600, text=SHARED_TEXT.replace(old, new))
+                _, lines = run(host)
+                self.assertEqual(expected, statuses(lines)['shared-required-values'])
+                self.assertNotIn(SECRET_RING, ' '.join(lines))
+                self.assertNotIn(extended, ' '.join(lines))
+
+    def test_process_ring_overrides_are_included_in_preflight(self):
+        host = seeded_host()
+        with mock.patch.dict(os.environ, {'LIWAN_SECRET_KEY_ID': 'unlisted'}):
+            _, lines = run(host)
+        self.assertEqual('MISSING', statuses(lines)['shared-required-values'])
+        self.assertNotIn('unlisted', ' '.join(lines))
 
     def test_ai_usage_key_must_be_64_hex(self):
         for name, text, expected in (('good', SHARED_TEXT, 'ok'), ('absent', SHARED_TEXT.replace(f'LIWAN_AI_USAGE_KEY={USAGE_KEY}\n', ''), 'MISSING'),

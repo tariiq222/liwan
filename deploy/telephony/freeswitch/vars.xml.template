@@ -1,0 +1,17 @@
+<include>
+  <!-- Rendered by deploy/telephony/render.py for FreeSWITCH cell {{CELL_ID}}. -->
+  <!-- Per-tenant limits, international dialing, and sound prompts are enforced dynamically by pbx-agent via
+       mod_xml_curl rather than static cell-wide preprocessor variables. -->
+  <X-PRE-PROCESS cmd="set" data="cell_id={{CELL_ID}}"/>
+  <X-PRE-PROCESS cmd="set" data="external_sip_ip={{STATIC_ADDRESS}}"/>
+  <X-PRE-PROCESS cmd="set" data="external_rtp_ip={{STATIC_ADDRESS}}"/>
+  <X-PRE-PROCESS cmd="set" data="sip_port={{SIP_PORT}}"/>
+  <X-PRE-PROCESS cmd="set" data="tls_port={{TLS_PORT}}"/>
+  <X-PRE-PROCESS cmd="set" data="ws_port={{WS_PORT}}"/>
+  <X-PRE-PROCESS cmd="set" data="rtp_start={{RTP_START}}"/>
+  <X-PRE-PROCESS cmd="set" data="rtp_end={{RTP_END}}"/>
+  <X-PRE-PROCESS cmd="set" data="global_codec_prefs=OPUS,PCMU,PCMA"/>
+  <X-PRE-PROCESS cmd="set" data="outbound_codec_prefs=OPUS,PCMU,PCMA"/>
+  <X-PRE-PROCESS cmd="set" data="sound_prefix=/usr/local/freeswitch/sounds"/>
+  <X-PRE-PROCESS cmd="set" data="recordings_dir=/recordings"/>
+</include>

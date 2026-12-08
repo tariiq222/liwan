@@ -1,0 +1,12 @@
+<!-- Rendered by deploy/telephony/render.py for FreeSWITCH cell {{CELL_ID}}. -->
+<configuration name="switch.conf" description="Core Configuration">
+  <settings>
+    <param name="colorize-console" value="false"/>
+    <param name="max-sessions" value="{{MAX_SESSIONS}}"/>
+    <param name="sessions-per-second" value="30"/>
+    <param name="loglevel" value="info"/>
+    <param name="rtp-start-port" value="{{RTP_START}}"/>
+    <param name="rtp-end-port" value="{{RTP_END}}"/>
+    <param name="rtp-enable-zrtp" value="false"/>
+  </settings>
+</configuration>

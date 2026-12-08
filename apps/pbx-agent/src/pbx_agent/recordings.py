@@ -1,9 +1,8 @@
-"""Where a call recording lives, how it is served, stopped, deleted, and how Odoo learns it exists (design 4.4).
+"""Per-tenant call recording storage, quota accounting, streaming lookup, stopping and deletion (design D2, 4.4).
 
-Asterisk's MixMonitor writes ``<linkedid>.wav`` into the mounted recordings directory. The only name this module
-accepts is that call id; the resolved file must stay directly inside the directory, so a traversal, a symlink out of
-the directory and a directory listing are all impossible. Once a call's legs are gone, the file's presence is what
-makes the agent tell Odoo the recording is ready, and the same rule is what lets Odoo delete that file by call id.
+FreeSWITCH writes temporary recordings into the tenant's isolated directory ``<root>/<tenant_id>/<linkedid>.wav``.
+Strict name validation and resolved-path containment checks on BOTH ``tenant_id`` and ``call_id`` prevent path
+traversal, symlinks escaping the tenant directory, and cross-tenant file access.
 """
 
 from __future__ import annotations
@@ -11,49 +10,69 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from pbx_agent.events import recording_ready_event
-from pbx_agent.signing import CALL_ID
+from pbx_agent.signing import CALL_ID, TENANT_ID
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from pbx_agent.ari import AriClient
+    from pbx_agent.esl import EslClient
     from pbx_agent.queue import EventQueue
+    from pbx_agent.tenants import TenantConfig
 
 RECORDING_SUFFIX = ".wav"
 
 
-def recording_path(root: Path, call_id: str) -> Path | None:
-    """The recording file of ``call_id``, or ``None`` when the name is unsafe or the file is absent."""
-    if not isinstance(call_id, str) or not CALL_ID.fullmatch(call_id):
+def _tenant_dir(root: Path, tenant_id: str) -> Path | None:
+    if not isinstance(tenant_id, str) or not TENANT_ID.fullmatch(tenant_id):
         return None
-    directory = root.resolve()
-    candidate = (directory / f"{call_id}{RECORDING_SUFFIX}").resolve()
-    if candidate.parent != directory or not candidate.is_file():
+    root_dir = root.resolve()
+    tenant_dir = (root_dir / tenant_id).resolve()
+    if tenant_dir.parent != root_dir:
+        return None
+    return tenant_dir
+
+
+def recording_path(root: Path, tenant_id: str, call_id: str) -> Path | None:
+    """The recording file of ``(tenant_id, call_id)``, or ``None`` when unsafe or absent."""
+    tenant_dir = _tenant_dir(root, tenant_id)
+    if tenant_dir is None or not isinstance(call_id, str) or not CALL_ID.fullmatch(call_id):
+        return None
+    candidate = (tenant_dir / f"{call_id}{RECORDING_SUFFIX}").resolve()
+    if candidate.parent != tenant_dir or not candidate.is_file():
         return None
     return candidate
 
 
-def announce_recording(queue: EventQueue, root: Path, ended: dict, *, now: float) -> str | None:
-    """Queue the recording-ready event of the call an ``ended`` event closed; ``None`` when there is nothing to announce.
+def tenant_recording_usage_bytes(root: Path, tenant_id: str) -> int:
+    """Total bytes currently stored in ``<root>/<tenant_id>/`` (regular files only, symlinks ignored)."""
+    tenant_dir = _tenant_dir(root, tenant_id)
+    if tenant_dir is None or not tenant_dir.is_dir():
+        return 0
+    total = 0
+    try:
+        for entry in tenant_dir.iterdir():
+            try:
+                if entry.is_symlink() or not entry.is_file():
+                    continue
+                total += entry.lstat().st_size
+            except OSError:
+                continue
+    except OSError:
+        return 0
+    return total
 
-    It answers ``None`` when MixMonitor left no file for the call and when the call's recording was already announced:
-    a later end of the same call, from the stream or from CEL, changes nothing. The event is queued like every other
-    one, so it reaches Odoo with the same signature and retries.
-    """
+
+def announce_recording(queue: EventQueue, root: Path, tenant_id: str, ended: dict, *, now: float) -> str | None:
+    """Queue the recording-ready event of the call an ``ended`` event closed; ``None`` when absent or already announced."""
     linkedid = ended["call"]["linkedid"]
-    if recording_path(root, linkedid) is None:
+    if recording_path(root, tenant_id, linkedid) is None:
         return None
-    return queue.enqueue_for_recording(linkedid, recording_ready_event(ended, now=now), now=int(now))
+    return queue.enqueue_for_recording(tenant_id, linkedid, recording_ready_event(ended, now=now), now=int(now))
 
 
-def delete_recording(root: Path, call_id: str) -> bool:
-    """Unlink ``call_id``'s recording; ``False`` when there is no file to delete.
-
-    ``recording_path`` owns both the name rule and the containment check, so a traversal, a symlink out of the
-    directory and a directory named like a recording delete nothing. A file that vanishes between the check and the
-    unlink is ``False``; any other OS error propagates, so Odoo retries instead of being told a kept file is gone.
-    """
-    path = recording_path(root, call_id)
+def delete_recording(root: Path, tenant_id: str, call_id: str) -> bool:
+    """Unlink ``(tenant_id, call_id)``'s recording; ``False`` when absent or outside the tenant directory."""
+    path = recording_path(root, tenant_id, call_id)
     if path is None:
         return False
     try:
@@ -63,18 +82,14 @@ def delete_recording(root: Path, call_id: str) -> bool:
     return True
 
 
-def stop_recordings(ari: AriClient, root: Path) -> list[str]:
-    """Stop the recorder of every live channel of the tenant and delete what each live call wrote (design 4.4).
+def stop_recordings(esl: EslClient, root: Path, tenant: TenantConfig) -> list[str]:
+    """Stop recording on every live channel belonging strictly to ``tenant`` and delete its partial files.
 
-    The dialplan reads the recording policy when a call starts, so a call already up keeps recording after Odoo turns
-    recording off: this is the request that ends it, and the tenant's one policy is why it names no calls — every
-    channel the stream knows is one the policy no longer allows. The channel list is read once, every channel stops
-    its recorder, and each live call's file goes with it, so the end event that follows announces no recording Odoo
-    would keep. Returns the calls it stopped.
+    Never inspects or touches channels or files of any other tenant sharing the same FreeSWITCH cell.
     """
-    channels = ari.channels_by_call()
+    channels = esl.channels_by_call(tenant.domain, tenant_id=tenant.tenant_id)
     for call_id, call_channels in channels.items():
-        for channel in call_channels:
-            ari.stop_mixmonitor(channel)
-        delete_recording(root, call_id)
+        for channel_uuid in call_channels:
+            esl.stop_recording(channel_uuid)
+        delete_recording(root, tenant.tenant_id, call_id)
     return list(channels)

@@ -38,8 +38,10 @@ class TestOAuthRefreshCommittedCursors(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        key = base64.urlsafe_b64encode(os.urandom(32)).decode()
         env_patch = patch.dict(os.environ, {
-            secret_box.KEY_ENV: base64.urlsafe_b64encode(os.urandom(32)).decode(),
+            secret_box.KEYS_ENV: f'k1:{key}',
+            secret_box.KEY_ID_ENV: 'k1',
             'LIWAN_TIKTOK_CLIENT_KEY': CLIENT_KEY,
             'LIWAN_TIKTOK_CLIENT_SECRET': CLIENT_SECRET,
             'LIWAN_TIKTOK_REDIRECT_URI': REDIRECT_URI,
