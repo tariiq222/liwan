@@ -84,16 +84,31 @@ class AriClient:
             return False
         return status == 200
 
-    def endpoint_state(self, endpoint: str) -> str | None:
-        """A PJSIP endpoint's ``online``/``offline``/``unknown``, or ``None`` when ARI cannot say."""
+    def endpoint_details(self, endpoint: str) -> dict | None:
+        """``GET /endpoints/PJSIP/{endpoint}``: full endpoint JSON dict, or ``None`` when absent or unreachable."""
         try:
             status, payload = self._request("GET", f"/endpoints/{PJSIP}/{quote(endpoint, safe='')}", None, None)
         except AriError:
             return None
         if status != 200 or not isinstance(payload, dict):
             return None
+        return payload
+
+    def endpoint_state(self, endpoint: str) -> str | None:
+        """A PJSIP endpoint's ``online``/``offline``/``unknown``, or ``None`` when ARI cannot say."""
+        payload = self.endpoint_details(endpoint)
+        if payload is None:
+            return None
         state = payload.get("state")
         return state if isinstance(state, str) else None
+
+    def reload_module(self, module_name: str) -> bool:
+        """``PUT /asterisk/modules/{module_name}``: best-effort reload; ``True`` on 200/204, ``False`` on error."""
+        try:
+            status, _payload = self._request("PUT", f"/asterisk/modules/{quote(module_name, safe='')}", None, None)
+        except AriError:
+            return False
+        return status in (200, 204)
 
     def channels_by_call(self) -> dict[str, list[str]]:
         """Every live channel, grouped by the call it belongs to: ``GET /channels`` keyed by ``linkedid``.

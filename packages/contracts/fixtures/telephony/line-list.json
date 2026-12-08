@@ -2,35 +2,61 @@
   "items": [
     {
       "authMethod": "credentials",
+      "authUsername": "gw-line-1",
       "callerId": "+966500000001",
       "id": 1,
+      "isDefaultOutbound": true,
       "kind": "mobile_gateway",
+      "lastTestedAt": "2026-11-25T09:00:00Z",
       "maxConcurrent": 5,
       "mode": "b",
       "name": "GSM gateway",
       "numbers": [
-        "+966500000003",
-        "+966500000004"
+        {
+          "extension": {
+            "id": 2,
+            "number": "1001",
+            "userName": "Agent"
+          },
+          "number": "+966500000003"
+        },
+        {
+          "extension": null,
+          "number": "+966500000004"
+        }
       ],
       "outboundFormat": "9665",
       "providerHost": "10.0.0.8",
-      "providerPort": 5061
+      "providerPort": 5061,
+      "state": "connected",
+      "stateDetail": null
     },
     {
       "authMethod": "credentials",
+      "authUsername": "trunk-user",
       "callerId": null,
       "id": 2,
+      "isDefaultOutbound": false,
       "kind": "sip_trunk",
+      "lastTestedAt": null,
       "maxConcurrent": 1,
       "mode": "a",
       "name": "Main trunk",
       "numbers": [
-        "+966500000001",
-        "+966500000002"
+        {
+          "extension": null,
+          "number": "+966500000001"
+        },
+        {
+          "extension": null,
+          "number": "+966500000002"
+        }
       ],
       "outboundFormat": null,
       "providerHost": "sip.provider.test",
-      "providerPort": 5060
+      "providerPort": 5060,
+      "state": "untested",
+      "stateDetail": null
     }
   ],
   "total": 2

@@ -6,8 +6,15 @@ import {
   TelephonyExtensionListSchema,
   TelephonyExtensionSchema,
   TelephonyIceServerSchema,
+  TelephonyLineDeleteSchema,
+  TelephonyLineHostInfoSchema,
   TelephonyLineListSchema,
+  TelephonyLineNumberExtensionSchema,
+  TelephonyLineNumberSchema,
+  TelephonyLineProvisioningSchema,
   TelephonyLineSchema,
+  TelephonyLineStateSchema,
+  TelephonyLineWriteSchema,
   TelephonyLookupSchema,
   TelephonyRecordingLinkSchema,
   TelephonyRecordingSettingsSchema,
@@ -42,10 +49,31 @@ const LINE = {
   authMethod: 'credentials',
   providerHost: 'sip.provider.example',
   providerPort: 5060,
-  numbers: ['+966112223334'],
+  authUsername: 'provider-user',
+  numbers: [
+    { number: '+966112223334', extension: { id: 2, number: '1001', userName: 'Agent' } },
+  ],
   outboundFormat: '0',
   callerId: '+966112223334',
   maxConcurrent: 10,
+  state: 'connected',
+  stateDetail: null,
+  lastTestedAt: '2026-11-25T09:00:00Z',
+  isDefaultOutbound: true,
+}
+
+const PROVISIONING = {
+  deviceUsername: 'gw-device-5',
+  devicePassword: 'one-time-generated-secret',
+  sipHost: 'acme.pbx.liwan.test',
+  sipPort: 5060,
+}
+
+const HOST_INFO = {
+  agentConfigured: true,
+  staticAddress: '198.51.100.24',
+  sipHost: 'acme.pbx.liwan.test',
+  sipPort: 5060,
 }
 
 const RECORDING_LINK = {
@@ -138,28 +166,43 @@ describe('the extension and line shapes', () => {
     expect(() => TelephonyExtensionSchema.parse({ ...EXTENSION, password: 'x' })).toThrow()
   })
 
-  it('parses a line and its list, supports nullable host/format/callerId and never takes a password or state', () => {
+  it('parses a line and its list, supports nullable fields and routed DIDs, and never takes a password', () => {
     expect(TelephonyLineSchema.parse(LINE)).toEqual(LINE)
+    for (const state of ['untested', 'connected', 'unregistered', 'failed'] as const) {
+      expect(TelephonyLineStateSchema.parse(state)).toBe(state)
+      expect(TelephonyLineSchema.parse({ ...LINE, state }).state).toBe(state)
+    }
     expect(TelephonyLineSchema.parse({
       ...LINE,
       kind: 'analog_gateway',
       mode: 'b',
       providerHost: null,
+      authUsername: null,
       numbers: [],
       outboundFormat: null,
       callerId: null,
+      state: 'untested',
+      stateDetail: null,
+      lastTestedAt: null,
+      isDefaultOutbound: false,
     }).providerHost).toBeNull()
     expect(TelephonyLineSchema.parse({
       ...LINE,
       kind: 'mobile_gateway',
       mode: 'b',
       providerHost: '192.0.2.10',
-    }).providerHost).toBe('192.0.2.10')
+      numbers: [{ number: '+966112223334', extension: null }],
+      state: 'failed',
+      stateDetail: '403 Forbidden',
+    }).stateDetail).toBe('403 Forbidden')
     expect(TelephonyLineSchema.parse({ ...LINE, providerHost: 'SIP.Provider.Example' }).providerHost).toBe('SIP.Provider.Example')
+    expect(TelephonyLineNumberSchema.parse({ number: '+966112223334', extension: { id: 2, number: '1001', userName: null } }).extension?.userName).toBeNull()
+    expect(TelephonyLineNumberExtensionSchema.parse({ id: 2, number: '1001', userName: 'Agent' }).number).toBe('1001')
     expect(TelephonyLineListSchema.parse({ items: [LINE], total: 1 }).total).toBe(1)
 
     expect(() => TelephonyLineSchema.parse({ ...LINE, password: 'x' })).toThrow()
     expect(() => TelephonyLineSchema.parse({ ...LINE, state: 'registered' })).toThrow()
+    expect(() => TelephonyLineSchema.parse({ ...LINE, provisioning: PROVISIONING })).toThrow()
     expect(() => TelephonyLineSchema.parse({ ...LINE, provider: { host: 'sip.provider.example', port: 5060 } })).toThrow()
     expect(() => TelephonyLineSchema.parse({ ...LINE, kind: 'trunk' })).toThrow()
     expect(() => TelephonyLineSchema.parse({ ...LINE, mode: 'mode_a' })).toThrow()
@@ -167,11 +210,37 @@ describe('the extension and line shapes', () => {
     expect(() => TelephonyLineSchema.parse({ ...LINE, providerHost: '-bad.example' })).toThrow()
     expect(() => TelephonyLineSchema.parse({ ...LINE, providerHost: '' })).toThrow()
     expect(() => TelephonyLineSchema.parse({ ...LINE, providerPort: 70000 })).toThrow()
+    expect(() => TelephonyLineSchema.parse({ ...LINE, authUsername: '' })).toThrow()
     expect(() => TelephonyLineSchema.parse({ ...LINE, outboundFormat: '' })).toThrow()
     expect(() => TelephonyLineSchema.parse({ ...LINE, outboundFormat: '12345678901' })).toThrow()
     expect(() => TelephonyLineSchema.parse({ ...LINE, callerId: '0500000000' })).toThrow()
-    expect(() => TelephonyLineSchema.parse({ ...LINE, numbers: ['112223334'] })).toThrow()
+    expect(() => TelephonyLineSchema.parse({ ...LINE, numbers: ['+966112223334'] })).toThrow()
+    expect(() => TelephonyLineSchema.parse({ ...LINE, numbers: [{ number: '112223334', extension: null }] })).toThrow()
+    expect(() => TelephonyLineSchema.parse({ ...LINE, numbers: [{ number: '+966112223334', extension: { id: 2, number: '1', userName: null } }] })).toThrow()
     expect(() => TelephonyLineSchema.parse({ ...LINE, maxConcurrent: 0 })).toThrow()
+    expect(() => TelephonyLineSchema.parse({ ...LINE, lastTestedAt: '2026-11-25' })).toThrow()
+  })
+
+  it('parses line write responses, provisioning, delete confirmations and host info strictly', () => {
+    expect(TelephonyLineProvisioningSchema.parse(PROVISIONING)).toEqual(PROVISIONING)
+    expect(TelephonyLineWriteSchema.parse({ ...LINE, provisioning: null }).provisioning).toBeNull()
+    expect(TelephonyLineWriteSchema.parse({ ...LINE, provisioning: PROVISIONING }).provisioning).toEqual(PROVISIONING)
+    expect(() => TelephonyLineWriteSchema.parse({ ...LINE, provisioning: null, password: 'x' })).toThrow()
+    expect(() => TelephonyLineWriteSchema.parse({ ...LINE, provisioning: { ...PROVISIONING, extra: 1 } })).toThrow()
+
+    expect(TelephonyLineDeleteSchema.parse({ deleted: true, id: 5 })).toEqual({ deleted: true, id: 5 })
+    expect(() => TelephonyLineDeleteSchema.parse({ deleted: false, id: 5 })).toThrow()
+    expect(() => TelephonyLineDeleteSchema.parse({ deleted: true, id: 5, extra: true })).toThrow()
+
+    expect(TelephonyLineHostInfoSchema.parse(HOST_INFO)).toEqual(HOST_INFO)
+    expect(TelephonyLineHostInfoSchema.parse({
+      agentConfigured: false,
+      staticAddress: null,
+      sipHost: null,
+      sipPort: null,
+    }).agentConfigured).toBe(false)
+    expect(() => TelephonyLineHostInfoSchema.parse({ ...HOST_INFO, sipPort: 70000 })).toThrow()
+    expect(() => TelephonyLineHostInfoSchema.parse({ ...HOST_INFO, extra: 1 })).toThrow()
   })
 })
 
