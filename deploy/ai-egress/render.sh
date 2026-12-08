@@ -9,10 +9,14 @@
 # An empty list is valid and denies everything. A malformed item fails before anything is written, so a bad
 # value never replaces a working configuration.
 #
+# No listed or tenant host is reachable while it resolves to a loopback, unspecified or link-local (cloud metadata)
+# address, or to one of the proxy's own addresses (`hostname -I`).
+#
 # AI_TENANT_EGRESS_DIR (optional) is the directory the ai service writes the provider hosts of tenants' own keys into,
 # one <tenant database>.hosts file per tenant with one hostname per line. Those hosts are reachable by CONNECT to port
-# 443 only, and only while the destination is not a private, loopback, link-local, CGNAT, multicast or reserved address
-# (checked by squid when it connects, so a name that resolves privately later is refused too). The files are written
+# 443 only, and only while the destination resolves and is not a private, loopback, link-local, CGNAT, multicast or
+# reserved address (checked by squid when it connects, so a name that resolves privately later is refused too, and an
+# empty or failed DNS answer is refused). The files are written
 # by another container, so a bad line is logged and skipped here, never a reason to fail: it must not take the proxy down.
 #
 # EGRESS_DENY_PRIVATE=yes (optional) refuses every private, loopback, link-local (cloud metadata), CGNAT, multicast or
@@ -27,6 +31,9 @@ tenant_dir="${AI_TENANT_EGRESS_DIR:-}"
 deny_private="${EGRESS_DENY_PRIVATE:-no}"
 # An IPv4-mapped IPv6 address is matched by the IPv4 ranges: squid reads ::ffff:0:0/96 as 0.0.0.0/0, so it is not listed.
 private_ranges='0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 192.0.2.0/24 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4 ::/128 ::1/128 64:ff9b::/96 64:ff9b:1::/48 100::/64 2001:db8::/32 2002::/16 fc00::/7 fe80::/10 ff00::/8'
+
+# This host itself, never a destination. 0.0.0.0/8 and 169.254.0.0/16 cover "this host" and cloud metadata.
+local_ranges='0.0.0.0/8 127.0.0.0/8 169.254.0.0/16 ::/128 ::1/128 fe80::/10'
 
 fail() {
   echo "ai-egress: $1" >&2
@@ -106,6 +113,15 @@ done
 
 tenant_list="$(tenant_hosts)"
 
+if ! own_addresses="$(hostname -I 2>/dev/null)"; then
+  echo "ai-egress: cannot list this host's addresses; only loopback and link-local are refused as local" >&2
+  own_addresses=''
+fi
+local_destinations="$local_ranges"
+for address in $own_addresses; do
+  local_destinations="$local_destinations $address"
+done
+
 mkdir -p "$(dirname "$conf")"
 tmp="$conf.tmp.$$"
 trap 'rm -f "$tmp"' EXIT INT TERM
@@ -120,6 +136,11 @@ trap 'rm -f "$tmp"' EXIT INT TERM
     'coredump_dir /run/squid' \
     'netdb_filename /run/squid/netdb.state' \
     'pinger_enable off' \
+    '' \
+    '# negative_dns_ttl is also the least time a resolved address is held, whatever its record says (TTL 0 included), so' \
+    '# the address a rule has just checked is the one squid connects to. A failed lookup is remembered as long.' \
+    'negative_dns_ttl 60 seconds' \
+    'positive_dns_ttl 5 minutes' \
     '' \
     '# No caching: the gateway forwards and forgets.' \
     'cache deny all' \
@@ -136,6 +157,7 @@ trap 'rm -f "$tmp"' EXIT INT TERM
     'access_log stdio:/dev/stdout liwan_egress' \
     '' \
     'acl egress_connect method CONNECT'
+  printf 'acl egress_local dst %s\n' "$local_destinations"
 
   if [ "$deny_private" = yes ]; then
     printf '\n# No destination inside a private, loopback, link-local or reserved range, whatever the name.\n'
@@ -155,6 +177,7 @@ trap 'rm -f "$tmp"' EXIT INT TERM
       printf '\n# %s:%s\n' "$host" "$port"
       printf 'acl egress_host_%s dstdomain -n %s\n' "$index" "$host"
       printf 'acl egress_port_%s port %s\n' "$index" "$port"
+      printf 'http_access deny egress_host_%s egress_local\n' "$index"
       if [ "$connect_only" = yes ]; then
         printf 'http_access allow egress_host_%s egress_port_%s egress_connect\n' "$index" "$index"
       else
@@ -173,9 +196,12 @@ EOF
     done
     printf 'acl tenant_port port 443\n'
     printf 'acl tenant_private dst %s\n' "$private_ranges"
+    # A `dst` rule matches nothing for a name that does not resolve: requiring one refuses it.
     printf '%s\n' \
+      'acl tenant_resolved dst all' \
+      'http_access deny tenant_host egress_local' \
       'http_access deny tenant_host tenant_private' \
-      'http_access allow tenant_host tenant_port egress_connect'
+      'http_access allow tenant_host tenant_port egress_connect tenant_resolved'
   fi
 
   printf '\n# Everything not allowed above is refused, and the refusal is logged by host.\n'

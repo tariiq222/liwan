@@ -733,7 +733,7 @@ def create_app(platform: PlatformModel, states: TenantStates, control: ControlSt
         host = spec.host
         if body.base_url is not None:
             try:
-                host = await check_base_url(body.base_url)
+                host = await check_base_url(body.base_url, behind_proxy=egress.directory is not None)
             except BaseUrlRefusedError as refused:
                 raise HTTPException(422, {"code": refused.code, "field": "base_url"}) from None
         async with tenant_state(who) as tenant, egress.serialized(tenant.database):

@@ -10,7 +10,8 @@ The ``ai`` container has no route of its own: every provider call leaves through
 
 ``ai-egress`` allows CONNECT to port 443 for those hosts only while they resolve to public addresses, so the proxy stays
 the authority at connect time (DNS rebinding included); the check here is the early, readable refusal. Inside an
-internal Docker network a public name does not resolve, so a host this process cannot resolve is left to the proxy.
+internal Docker network a public name does not resolve, so behind the proxy a host this process cannot resolve is left
+to it, and the proxy refuses one it cannot resolve either. Without a proxy an unresolved host is refused here.
 """
 from __future__ import annotations
 
@@ -92,10 +93,14 @@ async def resolve(host: str) -> list[str]:
     return sorted({info[4][0] for info in infos})
 
 
-async def check_base_url(base_url: str) -> str:
-    """The host of a tenant's base URL, once its shape is sound and every address it resolves to is public."""
+async def check_base_url(base_url: str, *, behind_proxy: bool) -> str:
+    """The host of a tenant's base URL, once its shape is sound and every address it resolves to is public.
+
+    No address (an empty or failed answer) is a refusal, unless ``ai-egress`` is the one that resolves and connects.
+    """
     host = base_url_host(base_url)
-    if not all(is_public(address) for address in await resolve(host)):
+    addresses = await resolve(host)
+    if not (addresses or behind_proxy) or not all(is_public(address) for address in addresses):
         raise BaseUrlRefusedError(NOT_PUBLIC)
     return host
 

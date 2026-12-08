@@ -275,8 +275,9 @@ beside the key (required for it, refused for every other provider, which keep th
 without echoing the key: `invalid` for a URL that is not `https` on port 443 without credentials, query or fragment, or whose host is a raw
 IP address, a single-label name or not lowercase ASCII; `ai_base_url_not_public` when any address the host resolves to is not globally
 routable unicast (private, loopback, link-local, CGNAT, multicast, reserved, IPv6 ULA). The `ai` container sits on internal networks, where
-a public name does not resolve, so a host this process cannot resolve is accepted and left to `ai-egress`, which refuses a private
-destination every time it connects (`deploy/ai-egress/render.sh`). The host files (`tenant_egress.py`) are one hostname per line, written
+a public name does not resolve, so behind `ai-egress` (`AI_TENANT_EGRESS_DIR` set) a host this process cannot resolve is accepted and left to
+the proxy, which refuses an unresolved or private destination every time it connects (`deploy/ai-egress/render.sh`); without a proxy an
+empty or failed answer is `ai_base_url_not_public`. The host files (`tenant_egress.py`) are one hostname per line, written
 atomically; a failed write answers 503 `ai_egress_unavailable` after the key was saved, and the same save may be repeated.
 
 The tenant schema has one definition, the CREATE TABLE statements, and a version in `ai_tenant_schema.schema_version` (`store.schema_version()`). `--initialize-tenant <db>` creates it whole at that version, or brings a schema an older release created forward through `store.SCHEMA_STEPS`, one step and its version number per transaction; on a schema already at that version it only validates and runs no DDL. Version 1 is the schema of the last release before versioning, which has no `schema_version` column: the command labels it version 1 only when its columns are exactly that release's (`BASELINE_COLUMNS_SHA256`). A schema change edits the CREATE statements and appends the step that makes the same change to an existing schema. Bootstrap and runtime compare every column (name, type, nullability) of the service's own tables with the CREATE TABLE statements, so a schema at another version or edited by hand is refused with `ai_state_incompatible` naming the version found, the version expected and the columns.
