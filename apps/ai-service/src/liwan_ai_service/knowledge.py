@@ -27,7 +27,11 @@ QUEUE_MAX_AGE_HOURS = 24  # the longest a row of chunk text may wait in the queu
 # connection error, a timeout, a bad key, an unknown model, a throttle, any 5xx) is about the provider, not the row.
 INPUT_STATUS = frozenset({400, 413, 422})
 log = logging.getLogger("liwan_ai_service")
-SEARCH_LIMIT = 40  # candidates a search returns: Odoo resolves at most 8 readable ones from them
+# The most candidates one search examines. Odoo resolves at most 8 readable ones from them, reading them a page of 40 at
+# a time, so a caller who may read the nearest chunks costs one page and one who may not goes on down the list. 200 (five
+# pages) keeps the references a search leaves in the checkpoint and sends in its tool request near 12 KB; Odoo's resolve
+# route refuses a longer list (``MAX_REFS`` in liwan_ai).
+SEARCH_LIMIT = 200
 
 CREATE_KNOWLEDGE = (
     # A CHECK cannot hold a subquery, so the shape of the chunk array (1 to 20 strings of 1 to 2000 characters, the
