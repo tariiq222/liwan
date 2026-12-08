@@ -126,6 +126,153 @@ To back up a Compose customer, the operator must supply **host paths** for
 mounting the volume themselves. This tool does not `docker exec`, `docker cp`,
 `docker compose stop`, or read secrets from `deploy/.env`.
 
+## Rotate Odoo stored-secret keys
+
+The `LIWAN_SECRET_KEYS` ring is deployment-wide, not per tenant.
+**Every tenant database must pass before a key is retired.** This ring is
+separate from the backup artifact encryption keyring.
+
+**Prerequisite for re-seal and release smoke:** the PostgreSQL 16 bootstrap
+lets the `odoo` login suppress SQL statement text in error, duration, and sampled
+logs. For an existing volume without the grant, run this as the PostgreSQL
+administrator in the `postgres` database, not as a superuser in a tenant database:
+
+```sql
+GRANT SET ON PARAMETER log_min_error_statement, log_min_duration_statement,
+                       log_statement_sample_rate, log_transaction_sample_rate TO odoo;
+```
+
+Before starting the sealed-value transaction, each script sets and verifies
+`log_transaction_sample_rate = 0` in its shell session. Then it sets and verifies
+`log_min_error_statement = 'panic'`, `log_min_duration_statement = -1`, and
+`log_statement_sample_rate = 0` for that transaction only. Ordinary Odoo logging
+is unchanged. Tenant clusters must
+not use `log_statement = 'mod'` or `'all'`: those settings can log ciphertext in
+successful UPDATE statements independently of these protections. The scripts
+refuse to proceed with unsafe settings or missing grants. Run the
+[cutover preflight](release/README.md#odoo-secret-keyring-cutover) as the real
+`odoo` login before downtime.
+
+Schedule a maintenance window. Fence the deployment's writers: drain old Odoo
+processes and the shared worker, and pause tenant provisioning, restores, and
+other direct writers. Do not run a release in parallel. **Only after the writer
+fence is in place**, take the authoritative [release tenant inventory](release/README.md#the-fence-during-a-release):
+`node "$checkout/deploy/shared/backup-binding.mjs" --list "$registry"`, where
+`registry` is the deployed `LIWAN_TENANT_REGISTRY_DIR/registry.json` file. Include
+suspended tenants and any additional offline tenant database that can return to
+service. The retirement proof is the census of every tenant **plus the writer
+fence**: no process can still write using the retired id, and the inventory
+cannot change during proof.
+
+Before and after **each** step, record the effective `LIWAN_SECRET_KEY_ID` and
+ring ids using the probes below, not by reading the env file. Note the expected
+transition; stop if any effective configuration differs from it. Probe a stopped
+service as soon as it is recreated, before reopening writes.
+
+1. Add the new `id:secret` pair to `LIWAN_SECRET_KEYS` in the shared env file and
+   set `LIWAN_SECRET_KEY_ID` to the new id. Keep the previous entry. The active
+   Compose model for new containers must now show both ids and the new current id.
+2. Recreate every process that receives that env together, not `compose restart`.
+   Refresh the worker's resolved Compose copy as shown below while it is fenced.
+   Verify the live Odoo service, a new one-off, and the worker model all agree.
+3. Run [the re-seal script](odoo/reseal_secrets.py) on every database. Then check
+   all databases with both keys still present. Compare counts, record databases
+   expected to be empty, and stop on any nonzero exit.
+4. Take a fresh [encrypted backup](#automated-encrypted-backups-owner-decisions-2026-11-06)
+   of each tenant database. Older database backups may still need the retired
+   key; protect it off-host for those backups. After restoring one, re-add its
+   key and re-seal before serving the restored database.
+5. Remove the retired entry, refresh the worker copy, and recreate all readers
+   together again. Verify the retired id is absent in all effective rings. Run
+   the check and release smoke again per database, using the smoke's nonempty
+   assertion wherever step 3 found values. Compare the results to step 3.
+   If any check fails, keep the writer fence, restore the previous ring
+   configuration, and investigate before attempting retirement again.
+
+Use the active [release bundle](release/README.md#the-stack-and-the-odoo-config).
+Set `checkout`, `project`, `bundle`, `shared_env`, and `release_env` to their
+active paths or names, and `worker_compose` to `LIWAN_SHARED_COMPOSE_FILE` (the
+worker's `composeFile` in `shared-runtime.json`). Use the active pool's release
+environment, including `LIWAN_MAINTENANCE_DIR`. Exported shell variables override
+Compose env files. Strip exported ring variables from host commands and check for
+stale overrides in service launch environments. Do not print resolved config or
+pass any key material on the command line.
+
+```sh
+active_compose() {
+  env -u LIWAN_SECRET_KEYS -u LIWAN_SECRET_KEY_ID \
+    docker compose --project-directory "$checkout/deploy" -p "$project" \
+    -f "$bundle/compose.yml" --env-file "$bundle/sizing.env" \
+    --env-file "$shared_env" --env-file "$release_env" "$@"
+}
+
+ring_ids='import os, re, sys
+current = os.environ.get("LIWAN_SECRET_KEY_ID", "").strip()
+entries = [entry.partition(":") for entry in os.environ.get("LIWAN_SECRET_KEYS", "").split(",")]
+ids = [label.strip() for label, _, _ in entries]
+if (current not in ids or len(ids) != len(set(ids))
+    or any(not sep or not re.fullmatch(r"[a-z0-9_-]{1,32}", label.strip()) for label, sep, _ in entries)):
+    sys.exit("Invalid effective ring labels")
+print("LIWAN_SECRET_KEY_ID:", current, "ring ids:", ",".join(sorted(ids)))'
+
+# Effective ring in the existing service, in new one-offs, and in the worker's copy:
+active_compose exec -T odoo /opt/venv/bin/python -c "$ring_ids"
+active_compose run --rm --no-deps --pull never -T --entrypoint /opt/venv/bin/python odoo -c "$ring_ids"
+env -u LIWAN_SECRET_KEYS -u LIWAN_SECRET_KEY_ID \
+  docker compose -p "$project" -f "$worker_compose" --env-file "$shared_env" \
+  run --rm --no-deps --pull never -T --entrypoint /opt/venv/bin/python odoo -c "$ring_ids"
+```
+
+The release normally refreshes the worker copy at activation and rollback.
+During rotation, refresh the same file from the active Compose model, with the
+same ownership, permissions, and atomic replacement. Run this as the authorized
+host operator, with `worker_compose` verified against `shared-runtime.json`:
+
+```sh
+: "${worker_compose:?}" "${shared_env:?}"
+( umask 077
+  temporary=$(mktemp -- "$worker_compose.XXXXXX") &&
+    active_compose --profile '*' config --format json --output "$temporary" &&
+    chown --reference="$shared_env" "$temporary" &&
+    chmod --reference="$shared_env" "$temporary" &&
+    mv -fT -- "$temporary" "$worker_compose"
+)
+```
+
+For each explicit database name `db`, use the same shell invocation as the
+release. Keep `--no-http` and do not use the restore-only service:
+
+```sh
+rotation_shell() {
+  active_compose run --rm --no-deps --pull never -T \
+    -e "LIWAN_COMMERCIAL_CONFIG=/run/liwan-runtime/classifications/$db.json" \
+    "$@" --entrypoint /usr/local/bin/liwan-odoo \
+    odoo shell -c /etc/odoo/odoo.conf -d "$db" --no-http
+}
+rotation_shell -e LIWAN_RESEAL_CHECK=0 < "$checkout/deploy/odoo/reseal_secrets.py"
+rotation_shell -e LIWAN_RESEAL_CHECK=1 < "$checkout/deploy/odoo/reseal_secrets.py"
+# Post-retirement smoke for databases expected to contain sealed values:
+rotation_shell -e LIWAN_SMOKE_REQUIRE_SEALED=1 < "$checkout/deploy/odoo/upgrade_smoke.py"
+```
+
+The re-seal command scans every declared sealed field, including archived and
+disabled rows. Its JSON census reports `by_key_id` (labels read before any
+rewrite), `opened` (authenticated values), and `failed` (unopenable values,
+including malformed values). It never prints plaintext, ciphertext, or key
+material. It writes only sealed rows that need a new label and commits only after
+a successful scan. A rerun leaves their stored values unchanged. Check mode
+writes no sealed values or key material; Odoo shell startup may still write
+unrelated registry defaults. A check fails on any unreadable value or noncurrent
+label; a stale label can fail with `failed: 0`.
+
+Release smoke reports `UPGRADE_SMOKE_SEALED inspected=<count>` and fails if a
+stored label is absent from the ring, naming only its id. A separate ORM count
+for each declared sealed field rejects any mismatch with the number inspected,
+including partial misses. Provider and connection states do not filter the
+counts. Smoke does not replace the authenticated check. For a database independently verified empty
+in step 3, run smoke without `LIWAN_SMOKE_REQUIRE_SEALED=1` and confirm the
+reported count is still zero.
+
 ## LiwanOS AI
 
 The `ai` service (`apps/ai-service`, port `8600`, `/healthz`) is optional and off by default: it sits under the Compose profile `ai`, so it does not exist unless `COMPOSE_PROFILES=ai` is set. Only `web` reaches it, through `NUXT_AI_SERVICE_URL=http://ai:8600`; it publishes no port. In the shared overlay it sits on `guard_web` (reachable from `web`), `database` (reaches `db`) and `ai_internal`, all three internal, while `ai-egress` sits on `ai_internal` and `edge`; it reads the same read-only tenant registry as `guard` and `web`.

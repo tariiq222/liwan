@@ -253,6 +253,8 @@ sys.exit(3)
         pin = self.root / 'deploy/odoo/ODOO_COMMIT'
         pin.write_text(previous_pin)
         (self.root / 'deploy/odoo/upgrade_smoke.py').touch()
+        (self.root / 'deploy/odoo/reseal_secrets.py').touch()
+        (self.root / 'deploy/ci/upgrade_secret_box_fixture.py').touch()
         git_at(self.root, 'init', '-q')
         git_at(self.root, 'add', 'deploy/odoo')
         git_at(self.root, '-c', 'user.name=CI test', '-c', 'user.email=ci@example.invalid',
@@ -261,9 +263,41 @@ sys.exit(3)
         pin.write_text('a' * 40)
         (self.bin / 'git').unlink()
         (self.bin / 'git').symlink_to(git)
-        self.fake('odoo-python', "if 'shell' in args: print('UPGRADE_SMOKE_OK')\n")
+        self.fake('odoo-python', '''
+if 'shell' not in args: sys.exit(0)
+phase = next(Path(a.split('=', 1)[1]).stem for a in args if a.startswith('--logfile='))
+markers = {
+ 'seed-secret-box': 'SECRET_UPGRADE_BARE_FERNET_OK',
+ 'box-check': 'SECRET_UPGRADE_FIXTURE_OK',
+ 'box-record-reseal': 'SECRET_RESEAL_OK',
+ 'box-verify-rerun': 'SECRET_RESEAL_RERUN_OK',
+ 'box-seed-rollback': 'SECRET_RESEAL_ROLLBACK_SEED_OK',
+ 'box-verify-rollback': 'SECRET_RESEAL_ROLLBACK_OK',
+ 'box-verify-retired': 'SECRET_RESEAL_RETIRED_OK',
+}
+labels = [item.partition(':')[0] for item in os.environ['LIWAN_SECRET_KEYS'].split(',')]
+assert labels == (['k2'] if phase in ('reseal-retired', 'box-verify-retired') else ['k1', 'k2'])
+if phase in markers: print(markers[phase])
+elif phase.startswith('smoke'):
+ assert os.environ['LIWAN_SMOKE_REQUIRE_SEALED'] == '1'
+ print('UPGRADE_SMOKE_SEALED inspected=5')
+ if phase == 'smoke-missing-key':
+  print('UPGRADE_SMOKE_FAIL stored values name key ids absent from the ring: absent')
+  sys.exit(1)
+ print('UPGRADE_SMOKE_OK')
+else:
+ assert os.environ['LIWAN_RESEAL_CHECK'] == ('1' if phase == 'reseal-retired' else '0')
+ counts, failed = {
+  'reseal': ({'k1': 5}, 0),
+  'reseal-rerun': ({'k2': 5}, 0),
+  'reseal-rollback': ({'absent': 1, 'k1': 1, 'k2': 3}, 1),
+  'reseal-retired': ({'k2': 5}, 0),
+ }[phase]
+ print(json.dumps({'by_key_id': counts, 'failed': failed, 'opened': 5 - failed}, sort_keys=True))
+ sys.exit(failed)
+''')
         self.fake('python3', '''
-if args[0] == '-': os.execv(sys.executable, [sys.executable, *args])
+if args[0] == '-' or '-c' in args: os.execv(sys.executable, [sys.executable, *args])
 if 'tools/catalog_check.py' in args: print('liwan_tasks')
 if 'tools/upgrade_baseline.py' in args: print('release/test')
 if 'deploy/classification.py' in args: Path(args[args.index('--output')+1]).write_text('{}')
@@ -273,9 +307,11 @@ if 'deploy/classification.py' in args: Path(args[args.index('--output')+1]).writ
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
         calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
         odoo = [x for x in calls if x[0] == 'odoo-python']
-        self.assertEqual(len(odoo), 3)
-        self.assertTrue(odoo[0][1].endswith('/old-odoo/odoo-bin'))
-        self.assertEqual([x[1] for x in odoo[1:]], [str(self.odoo / 'odoo-bin')] * 2)
+        self.assertEqual(len(odoo), 15)
+        self.assertTrue(all(x[1].endswith('/old-odoo/odoo-bin') for x in odoo[:2]))
+        self.assertEqual([x[1] for x in odoo[2:]], [str(self.odoo / 'odoo-bin')] * 13)
+        self.assertIn('SECRET_RESEAL_ROLLBACK_OK', process.stdout)
+        self.assertIn('SECRET_RESEAL_RETIRED_OK', process.stdout)
         self.assertEqual(git_at(self.odoo, 'rev-parse', 'HEAD'), previous_pin)
         self.assertEqual(git_at(self.odoo, 'status', '--porcelain'), '')
         self.assertEqual(git_at(self.root, 'worktree', 'list', '--porcelain'), worktrees)
@@ -482,7 +518,7 @@ if 'deploy.backup' in args and 'verify' in args:
                 self.assertEqual(build[-1], context)
                 self.assertIn(['docker', 'rmi', '-f', tag], calls)
                 self.assertIn(['docker', 'image', 'inspect', '--format', '{{.Id}}', tag], calls)
-                self.assertIn('| %s | sha256:%s | not published | %s.cdx.json |' % (tag, tag, tag.split(':')[0]), process.stdout)
+                self.assertIn('| %s | sha256:%s | not published | %s.cdx.json |' % (tag, tag, tag.split(':', maxsplit=1)[0]), process.stdout)
                 if name not in ('proxy', 'ai-egress', 'odoo-mail', 'control-plane'):  # checked without a long-running container
                     started = next(x for x in calls if x[:3] == ['docker', 'run', '-d']
                                    and x[x.index('--name') + 1] == 'liwan-ci-123-' + name)
@@ -1387,7 +1423,6 @@ class TestReleaseDocument(unittest.TestCase):
         self.assertIn('liwan_core', versions)
         document = self.module.release_document(self.commit, '1', self.images(), self.platforms(), 'a' * 40, versions)
         self.assertEqual(sorted(document['release']['moduleVersions']), sorted(versions))
-
 
     # The one reader of /release.json, used by the release command.
     def text(self, **changes):
