@@ -179,7 +179,8 @@ services:
     # @endif
     # The uplink is the only network: coturn relays to Asterisk's published RTP block on the operator's address and back
     # to the browser (a container on an internal network alone has no path to either). It has no route to the private
-    # network, so it reaches neither ARI nor pbx-db.
+    # network, so it reaches no pbx-db. ARI is on the uplink network too, but TURN cannot relay to it (UDP only, and
+    # every peer except the static address is denied).
     networks: [telephony_uplink]
     healthcheck:
       # The image ships bash, and turnserver listens on TCP as well as UDP (turnserver.conf does not disable it).

@@ -213,7 +213,7 @@ Every published port binds `LIWAN_TELEPHONY_STATIC_ADDRESS` and nothing else. Th
 | `LIWAN_TELEPHONY_SIP_PORT` → 5060 | UDP and TCP | the company's SIP signalling (trunk and mode-b devices) | `LIWAN_TELEPHONY_TRUNK_AUTH=ip`, or `LIWAN_TELEPHONY_MODE_B_DEVICES=true` |
 | `RTP_START`–`RTP_END` → the same range | UDP | the company's fixed RTP block, for the provider's and devices' media | every mode |
 | `LIWAN_TELEPHONY_TURN_PORT` → 3478 | UDP and TCP | TURN listener for the browser leg | `LIWAN_TELEPHONY_TURN_PUBLISHED=true` and `LIWAN_TELEPHONY_ADDRESS_DEDICATED=true` only |
-| `TURN_MIN_PORT`–`TURN_MAX_PORT` | UDP | TURN relay block, one-to-one with coturn's `min-port`/`max-port` | `LIWAN_TELEPHONY_TURN_PUBLISHED=true` only |
+| `TURN_MIN_PORT`–`TURN_MAX_PORT` | UDP | TURN relay block, one-to-one with coturn's `min-port`/`max-port` | `LIWAN_TELEPHONY_TURN_PUBLISHED=true` and `LIWAN_TELEPHONY_ADDRESS_DEDICATED=true` only |
 
 coturn can relay to every port of the static address, SIP, RTP and its own listener included, and it cannot be limited
 to some ports. A user with valid TURN credentials of one company would reach another company's Asterisk on an address the
