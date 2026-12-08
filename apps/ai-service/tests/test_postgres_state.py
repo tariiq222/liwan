@@ -20,6 +20,7 @@ from liwan_ai_service.store import PostgresRunStore, StateCompatibilityError, in
 from tests.fakes import PLATFORM_POLICY, BoundGraph, ScriptedChatModel, ai_text, ai_tool_call, new_id
 from tests.tenant_schema_v1 import create_version_1_tenant
 from tests.test_contracts import PMO_AGENT, READ_TOOL
+from tests.test_state_compatibility import _cli
 
 pytestmark = pytest.mark.skipif(not os.environ.get("AI_TEST_DATABASE_URL"), reason="needs AI_TEST_DATABASE_URL")
 
@@ -224,6 +225,31 @@ async def test_a_column_of_another_type_or_nullability_is_refused():
             await initialize_tenant(conninfo)
     finally:
         await drop_schema(schema)
+
+
+def test_the_cli_prints_why_it_refuses_a_hand_edited_schema(tmp_path):
+    """The operator command names the version found, the version expected and the differing column."""
+    database = f"tenant_{uuid4().hex[:12]}"
+    tenant_url = make_conninfo(base_url(), dbname=database)
+    with psycopg.connect(base_url(), autocommit=True) as admin:
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))
+    try:
+        with psycopg.connect(tenant_url, autocommit=True) as conn:
+            conn.execute("CREATE EXTENSION vector SCHEMA pg_catalog")
+            conn.execute("CREATE SCHEMA liwan_ai")
+        assert _cli(tmp_path, "--initialize-tenant", database, database_url=base_url()).returncode == 0
+        with psycopg.connect(tenant_url, autocommit=True) as conn:
+            conn.execute("ALTER TABLE liwan_ai.ai_tenant_config DROP COLUMN key_base_url")
+        result = _cli(tmp_path, "--initialize-tenant", database, database_url=base_url())
+        version = store_module.schema_version()
+        assert result.returncode == 1
+        assert result.stderr == (
+            f"AI initialization failed: ai_state_incompatible: the tenant schema is at version {version}"
+            f" and this release expects version {version}: ai_tenant_config columns differ (key_base_url)\n"
+        )
+    finally:
+        with psycopg.connect(base_url(), autocommit=True) as admin:
+            admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(database)))
 
 
 async def stored_versions(conninfo: str):

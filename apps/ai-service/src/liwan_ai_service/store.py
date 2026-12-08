@@ -635,6 +635,9 @@ if __name__ == "__main__":
             asyncio.run(_initialize_control_from_env())
         else:
             asyncio.run(_initialize_tenant_from_env(args.initialize_tenant))
+    except StateCompatibilityError as error:
+        # This service builds the text from versions, table and column names only, so the operator sees why it refused.
+        parser.exit(1, f"AI initialization failed: {error}\n")
     except Exception as error:
         # Never print a connection exception's text; it can include the database credential.
         parser.exit(1, f"AI initialization failed: {type(error).__name__}\n")
