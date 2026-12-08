@@ -11,7 +11,7 @@ from odoo.addons.liwan_api.tests.common import (
     cover_isolation_routes,
     exempt_isolation_route,
 )
-from odoo.addons.liwan_core.models.secret_box import KEY_ENV
+from odoo.addons.liwan_core.models.secret_box import KEY_ID_ENV, KEYS_ENV
 from odoo.addons.liwan_inbox.tests.catalog_common import CATALOG_ID, image_bytes
 from odoo.addons.liwan_inbox.tests.common import ACCESS_TOKEN, APP_SECRET
 
@@ -33,7 +33,8 @@ class TestInboxCatalogCompanyIsolation(CompanyIsolationCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        env_patch = patch.dict(os.environ, {KEY_ENV: base64.urlsafe_b64encode(os.urandom(32)).decode()})
+        key = base64.urlsafe_b64encode(os.urandom(32)).decode()
+        env_patch = patch.dict(os.environ, {KEYS_ENV: f'k1:{key}', KEY_ID_ENV: 'k1'})
         env_patch.start()
         cls.addClassCleanup(env_patch.stop)
         cls.by_tag = {'p': cls.company_p, 'p1': cls.company_p1, 'p2': cls.company_p2, 'c': cls.company_c}

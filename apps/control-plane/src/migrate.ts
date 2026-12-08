@@ -1,9 +1,18 @@
 import { Pool } from 'pg'
-import { getConfig } from './config.js'
-import { migrate } from './db.js'
+import { migrate, requireOwnerRole } from './db.js'
 
-const pool = new Pool({ connectionString: getConfig().databaseUrl })
+// The one command that changes the schema. It reads its own variable and nothing else of the service configuration: the
+// services hold the runtime role's URL and never see this one (getConfig refuses to start if they do).
+const MIGRATION_URL = 'CONTROL_MIGRATION_DATABASE_URL'
+
+const databaseUrl = process.env[MIGRATION_URL]
+if (!databaseUrl) {
+  console.error(`control-migrate: ${MIGRATION_URL} is required`)
+  process.exit(1)
+}
+const pool = new Pool({ connectionString: databaseUrl })
 try {
+  await requireOwnerRole(pool)
   const { before, after } = await migrate(pool)
   // Standard error: the callers of the control plane read standard output as the command's result (an enrollment link,
   // JSON), and only this command reports the database version at all.

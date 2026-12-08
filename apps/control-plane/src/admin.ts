@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Pool } from 'pg'
 import { getConfig } from './config.js'
-import { migrate, transaction } from './db.js'
+import { requireServingDatabase, transaction } from './db.js'
 import { readKnownSource } from './shared/catalog-source.js'
 import { runCatalogCheck } from './shared/catalog-check.js'
 import { assertCatalogCompatible, CatalogGateError } from './commercial/catalog-gate.js'
@@ -47,7 +47,7 @@ async function recordCatalogSyncFailed(version: string, error: unknown): Promise
   )
 }
 try {
-  await migrate(pool)
+  await requireServingDatabase(pool)
   if (command === 'bootstrap-owner') {
     const [email, displayName, why] = args
     const admin = adminOrThrow()

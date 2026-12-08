@@ -383,6 +383,18 @@ class TestLoginCodeRoutes(LiwanApiCase):
         self.assertEqual(self.env['liwan.login.code.alert'].search([]).attempts, 1)
         self.assertEqual(self.sent, [], 'no code goes out once the cap is reached')
 
+    def test_a_second_step_reset_ends_the_live_session(self):
+        self._issue()
+        self.assertEqual(self.api('POST', '/api/v1/auth/verify', {'code': self.sent_code()}).status_code, 200)
+        self.assertEqual(self.api('GET', '/api/v1/me').status_code, 200)
+        admin = new_test_user(self.env, login='reset_session_admin', groups='base.group_user')
+        self.env['liwan.access.service']._liwan_replace_assignments(admin, [
+            {'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': self.employee.company_id.id},
+        ])
+        service = self.env['liwan.access.service'].with_user(admin)
+        service._liwan_reset_second_step(self.employee, service._liwan_user_version(self.employee))
+        self.assertEqual(self.api('GET', '/api/v1/me').status_code, 401)
+
     # -- tenant lifecycle --------------------------------------------------------------------
 
     def test_a_suspended_tenant_refuses_the_second_step(self):

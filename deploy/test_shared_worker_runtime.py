@@ -55,7 +55,7 @@ NODE22 = _node22()
 SCRIPTS = ('run-local.sh', 'local-process.sh', 'status-local.sh', 'stop-local.sh',
            'process_lock.py', 'startup_handoff.py', 'begin_generation.py',
            'recover_generation.py', 'resource_guard.py', 'runtime-trap.sh',
-           'runtime-trap-cleanup.sh', 'runtime-tenancy.sh')
+           'runtime-trap-cleanup.sh', 'runtime-tenancy.sh', 'ensure-roles.sh', 'control-roles.sql', 'control-database.sql')
 
 DOCKER_PY = r'''import json, sys
 from pathlib import Path
@@ -73,6 +73,8 @@ container = {'Id': container_id, 'Name': '/liwan-saas-control-local-control-db-1
     'NetworkSettings': {'Networks': {'liwan-saas-control-local-private': {}}},
     'State': {'Status': 'running', 'Health': {'Status': 'healthy'}}}
 if args[:1] == ['exec'] and 'psql' in args:
+    if '-f' in args:
+        sys.stdin.read()  # ensure-roles.sh pipes the role SQL into psql
     # The running-operation query of local-process.sh; the test decides what the database holds.
     print(__import__('os').environ.get('LIWAN_TEST_RUNNING_OPERATION', ''))
 elif args[:1] == ['ps']:
@@ -146,8 +148,10 @@ class SharedModeRuntime(unittest.TestCase):
         for name in SCRIPTS:
             os.symlink(HERE / name, self.root / 'deploy' / 'control-plane' / name)
         (self.home / 'logs').mkdir()
-        for name in ('control-db-password', 'control-service-key', 'control-database-url', 'inventory-v2.json'):
+        for name in ('control-db-password', 'control-service-key', 'control-database-url', 'control-migration-database-url', 'inventory-v2.json'):
             (self.home / name).write_text('{}' if name.endswith('.json') else 'fake')
+        for name in ('control-db-owner-password', 'control-db-app-password'):  # ensure-roles.sh refuses anything shorter than 16 plain characters
+            (self.home / name).write_text('a' * 32)
         self.runtime_env = self.home / 'runtime.env'
         (self.home / 'processes.lock').touch()
         tsx = self.root / 'node_modules' / 'tsx' / 'dist' / 'cli.mjs'

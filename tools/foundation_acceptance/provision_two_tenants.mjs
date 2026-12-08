@@ -186,9 +186,23 @@ try {
   composeReady = true
   // Empty registry bootstrap is an acceptance condition. Never defer guard until onboarding.
   record('all shared services healthy before any tenant is created', compose(['up', '--detach', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '300', '--no-deps', 'db', 'odoo', 'odoo-egress', ...(commercial ? [] : ['odoo-mail']), 'web', 'guard', 'proxy', 'control-db']).ok)
+  // The control database the way a release makes it: its roles and owner first, then the migration as the owner. The control plane
+  // below runs as the runtime role and migrates nothing; a superuser URL is refused at start.
+  const controlDatabase = 'liwan_control_scratch_foundation'
+  const ownerPassword = secret()
+  const appPassword = secret()
+  writePrivate(join(runDir, 'control-db-owner-password'), ownerPassword)
+  writePrivate(join(runDir, 'control-db-app-password'), appPassword)
+  const controlRoleUrl = (role, password) => `postgresql://${role}:${password}@127.0.0.1:${controlDbPort}/${controlDatabase}`
+  record('control database roles and owner converged', command('control-roles', join(sourceRoot, 'deploy/control-plane/ensure-roles.sh'),
+    ['--database', controlDatabase, '--', 'docker', 'compose', '--project-name', project, '--env-file', join(runDir, 'compose.env'), '--file', join(runDir, 'compose.yml'),
+      ...(commercial ? ['--profile', 'restore'] : []), 'exec', '-T', 'control-db', 'psql', '-U', 'foundation'],
+    { env: { ...baseEnv, LIWAN_CONTROL_OWNER_PASSWORD_FILE: join(runDir, 'control-db-owner-password'), LIWAN_CONTROL_APP_PASSWORD_FILE: join(runDir, 'control-db-app-password') } }).ok)
+  record('control database migrated as its owner', command('control-migrate', 'npm', ['-w', 'apps/control-plane', 'run', 'migrate'],
+    { cwd: sourceRoot, env: { ...baseEnv, CONTROL_MIGRATION_DATABASE_URL: controlRoleUrl('liwan_control_owner', ownerPassword), CONTROL_ALLOW_EMPTY_DATABASE: '1' } }).ok)
   const installationId = 'foundation-vendor'
   const serviceKey = secret()
-  const controlEnv = { ...baseEnv, NODE_ENV: 'development', CONTROL_DATABASE_URL: `postgresql://foundation:${controlDbPassword}@127.0.0.1:${controlDbPort}/liwan_control_scratch_foundation`, CONTROL_INSTALLATION_ID: installationId, CONTROL_SERVICE_KEY: serviceKey,
+  const controlEnv = { ...baseEnv, NODE_ENV: 'development', CONTROL_DATABASE_URL: controlRoleUrl('liwan_control_app', appPassword), CONTROL_INSTALLATION_ID: installationId, CONTROL_SERVICE_KEY: serviceKey,
     CONTROL_HOST: '127.0.0.1', CONTROL_PORT: String(controlPort), ADMIN_SECRET_KEYS: `k1:${secret()}`, ADMIN_SECRET_KEY_ID: 'k1', ADMIN_RP_ID: 'localhost', ADMIN_ORIGIN: `http://localhost:${controlPort}`, ADMIN_DEV_LOGIN_EMAIL: 'dev@foundation.test',
     LIWAN_TENANCY_MODE: 'shared', LIWAN_SHARED_RUNTIME_CONFIG: join(runDir, 'runtime.json'), LIWAN_TENANT_REGISTRY_PATH: registryFile,
     LIWAN_CLI_INVENTORY: join(runDir, 'inventory.json'), LIWAN_CLI_STATE_DIR: join(runDir, 'operator'), LIWAN_REPOSITORY_ROOT: sourceRoot }

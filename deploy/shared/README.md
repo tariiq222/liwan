@@ -505,7 +505,9 @@ Odoo registers a connected account only when `LIWAN_TIKTOK_RELAY_URL` is set (op
 configuration, not a customer-type condition: R6): the connect callback binds the account,
 deleting the channel unbinds it, and the `liwan inbox: register TikTok accounts with the
 shared relay` cron retries a channel the relay refused. A relay that cannot be reached
-never fails a connect or a delete.
+never fails a connect or a delete. A deletion queues the unbinding
+(`liwan.inbox.tiktok.unbind`), which the same cron performs after the commit and retries
+until the relay accepts it.
 
 Operator steps:
 

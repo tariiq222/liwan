@@ -142,7 +142,7 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    allows 300 for its stop). `worker_drain_timed_out` or `worker_drain_uncertain` refuses the release before anything else is
    stopped ("Refusals of the fence"). Then read the tenant list with `deploy/shared/backup-binding.mjs --list`.
 4. Capture: first the database role check (below), then an encrypted `python3 -B -m deploy.backup capture` of every tenant and the control plane. The
-   control copy is then restored into the scratch database `liwan_control_rehearsal` and the candidate's own `control-migrate` is run on it (below,
+   control database's roles are then converged (`deploy/control-plane/ensure-roles.sh`, "Control database roles" below) and the control copy is restored into the scratch database `liwan_control_rehearsal` and the candidate's own `control-migrate` is run on it (below,
    "Rehearsal of the control migration"): a migration that refuses that database, fails or waits too long stops the release here, before maintenance.
 5. Stopping: persist `<pool state>/maintenance/active` (while it exists the pool's Caddy answers every site with the
    maintenance 503; the release passes `LIWAN_MAINTENANCE_DIR=<pool state>/maintenance` to every compose invocation, so no
@@ -157,7 +157,8 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    From the next release on the running proxy carries the gate and answers the 503 from the moment the marker is persisted.
 6. Snapshot every database (`CREATE DATABASE ... TEMPLATE`) and hard-link every filestore.
 7. Upgrade every tenant database (`tools/upgrade_log_guard.py` on its log, then `deploy/odoo/upgrade_smoke.py`), then
-   migrate the control plane (a populated database must sit on a version this build knows: one that is unknown, or newer
+   converge the control roles again (idempotent; a first deploy has no control database before this) and migrate the control plane as the
+   owner role (a populated database must sit on a version this build knows: one that is unknown, or newer
    than the build's newest migration, is refused and rolls the release back; only a host's first deploy passes
    `-e CONTROL_ALLOW_EMPTY_DATABASE=1`, because that host has no control database yet), then create the AI service's control tables
    (`compose run --rm ai python -m liwan_ai_service.store --initialize-control`, idempotent; skipped when `AI_DATABASE_URL`
@@ -225,6 +226,34 @@ After the upgrade, one check is the accountant's, not the release's. From `liwan
 salary payment settles only the marked net-salary lines. A payroll run that was posted but not paid before that version
 carries no mark: its payment is refused, and it needs a controlled accounting review before anything is paid. The owning
 note is `odoo-addons/liwan_hr_finance/migrations/19.0.1.1.0/README.md`.
+
+## Odoo secret keyring cutover
+
+1. Verify the served release is `release/19.0.1.0.19`. If it is older, stop: first upgrade to that pre-keyring
+   baseline with `LIWAN_INBOX_SECRET_KEY`. Do not jump across the frozen Inbox and Payments migrations below that
+   tag with the new code or ring configuration.
+2. Set `LIWAN_SECRET_KEYS` to `k1:<original master key>` and `LIWAN_SECRET_KEY_ID=k1` in the shared env file.
+   Run `bringup.py --environment <env>` from the candidate checkout with the release job's environment. Require
+   `ok shared-required-values`. Compose's quiet preflight refuses missing inputs; bring-up also validates the ring.
+   Never print key values. Keep `LIWAN_INBOX_SECRET_KEY` unchanged until commit and verification. Rollback uses the
+   same shared env file, and only the old image needs that assignment to open its restored database.
+3. **Before starting the release driver**, hold automatic release triggers, drain writes, and stop shared Odoo and
+   all old writers, including cron, OAuth refresh, one-off Odoo jobs, and external workers. Prevent them from
+   restarting or reconnecting independently. Drain any pooler sessions. From the `postgres` maintenance database,
+   run this as the cluster administrator for every target tenant database and record **zero rows**:
+
+   ```sql
+   SELECT pid, usename, application_name, state
+   FROM pg_stat_activity
+   WHERE datname = '<target tenant database>' AND pid <> pg_backend_pid();
+   ```
+
+4. Start `release.py run --environment <env>` only after that proof. Keep the old writers fenced for the whole run.
+   Before service startup, allow only release-owned connections: backup readers, snapshot administration from
+   `postgres`, and the candidate upgrade and smoke sessions. Leave service start to the driver, including a restored
+   old image on rollback.
+   The driver does not enforce the source-tag or session gate. It runs snapshot and upgrade without pausing, and
+   snapshot reopens each database with `ALLOW_CONNECTIONS true`; neither step replaces the writer fence.
 
 ## The fence during a release
 
@@ -445,7 +474,7 @@ whose bootstrap user is still `odoo`, so A4.4a is part of it. `<c>` is the serve
 6. `DB_ADMIN_PASSWORD` and the pgpass line, exactly as A4.4a step 4: put `DB_ADMIN_PASSWORD` (`openssl rand -hex 32`, different from `DB_PASSWORD`, never printed) in the shared env file and change the pgpass line for port 15433 to `postgres`. Check: `grep -c '^DB_ADMIN_PASSWORD=.' <shared.env>` prints `1`.
 7. Move the release state aside, not deleting it: `mkdir <state>/pre-cutover && mv <state>/served.json <state>/release.env <state>/pre-cutover/` and `failed.json`, `halted.json`, `run.json` when present (`release.env` is already saved as `release.env.pre-stack` by step 3).
 8. Put the candidate in place without building it by hand: `prepare` installs the worker dependencies and normalizes modes itself, so create no dependency marker. As the release user: `git clone --no-checkout https://github.com/tariiq222/liwan.git /tmp/liwan-src && mkdir -p /opt/liwan/releases/<n> && git -C /tmp/liwan-src archive --format=tar <n> | tar -x -C /opt/liwan/releases/<n> && rm -rf /tmp/liwan-src`, then `chmod 0755 /opt/liwan/releases && ln -sfn /opt/liwan/releases/<n> /opt/liwan/current`. Check: `python3 -B /opt/liwan/current/deploy/release/release.py status --environment <env>` prints `"served": null`.
-9. Add the new keys to the shared env file: `LIWAN_RELEASE_TAG_POLICY`, `LIWAN_STACK_COMMERCIAL_EDGE`, `LIWAN_STACK_DB_HOST_LINK`, `LIWAN_ODOO_ADMIN_PASSWD`, `LIWAN_TENANT_STORAGE_FILES_DIR` and the `OCI_*` tenant-storage keys (empty), and fill the required values of A4.16 to A4.23 in [environment-bringup.md](../../docs/operations/environment-bringup.md) (`LIWAN_INBOX_SECRET_KEY`, the `ODOO_MAIL_*` set, the Authentica pair, `LIWAN_RESTORE_REGISTRY_DIR` and `AI_TOKEN_KEY`; the check `shared-required-values` reports any still missing or placeholder); create `<LIWAN_CONTROL_STATE_DIR>/classifications` when it is missing; then check the host with `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env>` (every line `ok <item>` except `MISSING tenant-storage-files` and any `MISSING shared-required-values` still waiting for its values) and create that item as root with `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env> --apply` (`created tenant-storage-files`: the directory and the naming key; the OCI signing key stays yours); `--apply` takes no item argument, so it also creates every other missing item it can create, and the check is re-run after it.
+9. Add the new keys to the shared env file: `LIWAN_RELEASE_TAG_POLICY`, `LIWAN_STACK_COMMERCIAL_EDGE`, `LIWAN_STACK_DB_HOST_LINK`, `LIWAN_ODOO_ADMIN_PASSWD`, `LIWAN_TENANT_STORAGE_FILES_DIR` and the `OCI_*` tenant-storage keys (empty), and fill the required values of A4.16 to A4.23 in [environment-bringup.md](../../docs/operations/environment-bringup.md) (`LIWAN_SECRET_KEYS` and `LIWAN_SECRET_KEY_ID`, the `ODOO_MAIL_*` set, the Authentica pair, `LIWAN_RESTORE_REGISTRY_DIR` and `AI_TOKEN_KEY`; the check `shared-required-values` reports any still missing or placeholder); create `<LIWAN_CONTROL_STATE_DIR>/classifications` when it is missing; then check the host with `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env>` (every line `ok <item>` except `MISSING tenant-storage-files` and any `MISSING shared-required-values` still waiting for its values) and create that item as root with `python3 -B /opt/liwan/current/deploy/release/bringup.py --environment <env> --apply` (`created tenant-storage-files`: the directory and the naming key; the OCI signing key stays yours); `--apply` takes no item argument, so it also creates every other missing item it can create, and the check is re-run after it.
 10. Install the Odoo config with the single recipe of row A4.7 (render the bundle from `/opt/liwan/current`, `install -o root -g 999 -m 0440`, validate on the host and in the container). The file from the pre-stack release stays as `.pre-stack`; the release adopts the new one and keeps its owner and mode.
 11. Run the release job: `python3 -B /opt/liwan/current/deploy/release/release.py run --environment <env>`. With no `served.json` it is the first deploy; the `db` init scripts create `postgres` and `odoo` on the empty volume. Check: `RESULT: committed <n>`, then `systemctl is-active liwan-shared-worker` prints `active` (the `committed` step writes the permit and starts the worker; a start by hand is skipped while no permit exists, and it still exits 0).
 
@@ -592,7 +621,8 @@ served database, which the rehearsal has already proven.
 
 - The scratch database is dropped before the restore and again after the rehearsal, whatever its outcome, so no plaintext
   copy of the billing database outlives the attempt. A run killed inside the rehearsal leaves it behind; the next run drops it first.
-- The candidate's control database URL is derived inside the container from `CONTROL_DATABASE_URL`; the password never
+- The scratch database is created for `liwan_control_owner` and restored in that role's session (`--owner-role`), so the copy is the owner's as a
+  served database is. The candidate's control database URL is derived inside the container from `CONTROL_MIGRATION_DATABASE_URL` (the owner's); the password never
   reaches a command line, and a URL that cannot be pointed at another database refuses instead of migrating the served one.
 - A restore or migration that exits non-zero ends the run with `RESULT: rolled back control_migration_rehearsal_failed`, in
   the `captured` phase: the served release never moved, nothing entered maintenance and the production database was not
@@ -605,6 +635,22 @@ served database, which the rehearsal has already proven.
   its own name), plus the keyring and store of the capture: it reads the encrypted artifact this run wrote.
 - The disk check of `prepare` counts the snapshots, not the restored copy: a control database large enough to exhaust the
   free space during pg_restore fails as `control_migration_rehearsal_failed` rather than filling the volume.
+
+## Control database roles
+
+The control plane's services connect as `liwan_control_app`, which owns nothing and cannot change the schema; `control-migrate` connects as
+`liwan_control_owner`, which owns the database; `liwan_control` stays the bootstrap superuser of the container, for tooling only
+(runbook: `docs/operations/control-plane-deployment.md`, "Database roles"). Before the rehearsal and again before the production
+migration the release brings `control-db` up and runs the candidate's `deploy/control-plane/ensure-roles.sh` as that superuser inside the
+container: it creates or aligns the roles, hands the database and everything in `public` to the owner and asserts it, and changes no data.
+The passwords are read from `control-db-owner-password` and `control-db-app-password` in `LIWAN_CONTROL_PRIVATE_DIR` (written by `init-host.sh`)
+and reach `psql` on standard input only. A failure ends the run with `control_roles_failed` before maintenance (when it fails at the
+capture) or rolls the release back (inside the window). `prepare` refuses a shared env file without an absolute `LIWAN_CONTROL_PRIVATE_DIR`
+or a `LIWAN_CONTROL_MIGRATE_ENV_FILE` that names a regular file (`invalid_shared_env`).
+
+Rolling back across the release that introduced the roles is one-way: the snapshot is taken after the ownership moved and before the grants,
+and the previous build connects as the superuser, so the operator puts the superuser URL back in the control env file and
+`/etc/liwan/shared-worker.env` by hand before it starts.
 
 ## Database roles
 

@@ -8,7 +8,7 @@ from odoo import Command
 from odoo.tests import new_test_user
 
 from odoo.addons.liwan_api.tests.common import LiwanApiCase
-from odoo.addons.liwan_core.models.secret_box import KEY_ENV
+from odoo.addons.liwan_core.models.secret_box import KEY_ID_ENV, KEYS_ENV
 
 PAYMOB_CREDENTIALS = {
     'paymob_public_key': 'egy_pk_test_spike',
@@ -49,8 +49,9 @@ class LiwanPaymentsCase(LiwanApiCase):
         # those figures independent of the installation's default: stock's own is ``tax_excluded`` and
         # ``liwan_api_account`` makes a new root start ``tax_included``.
         cls.env.company.write({'account_price_include': TAX_INCLUDED})
-        if not os.environ.get(KEY_ENV):  # a class that also derives from an inbox case already has its key
-            env_patch = patch.dict(os.environ, {KEY_ENV: base64.urlsafe_b64encode(os.urandom(32)).decode()})
+        if not os.environ.get(KEYS_ENV):  # a class that also derives from an inbox case already has its key
+            key = base64.urlsafe_b64encode(os.urandom(32)).decode()
+            env_patch = patch.dict(os.environ, {KEYS_ENV: f'k1:{key}', KEY_ID_ENV: 'k1'})
             env_patch.start()
             cls.addClassCleanup(env_patch.stop)
         cls.admin = new_test_user(

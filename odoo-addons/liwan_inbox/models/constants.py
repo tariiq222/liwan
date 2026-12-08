@@ -49,6 +49,7 @@ OUTBOX_CRON = 'liwan_inbox.ir_cron_inbox_send_outbox'
 EVENT_CRON = 'liwan_inbox.ir_cron_inbox_process_events'
 TIKTOK_SYNC_CRON = 'liwan_inbox.ir_cron_inbox_tiktok_sync'
 TIKTOK_SHORTCUT_CRON = 'liwan_inbox.ir_cron_inbox_tiktok_shortcuts'
+TIKTOK_RELAY_CRON = 'liwan_inbox.ir_cron_inbox_tiktok_bind'
 # The suggested questions and chat prompts one cron run pushes to TikTok.
 TIKTOK_SHORTCUT_BATCH = 50
 

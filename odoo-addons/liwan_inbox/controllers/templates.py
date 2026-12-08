@@ -12,6 +12,7 @@ from odoo.addons.liwan_inbox.adapters import errors, media_rules
 from odoo.addons.liwan_inbox.controllers.conversation_files import parse_upload
 from odoo.addons.liwan_inbox.controllers.helpers import (
     get_channel,
+    media_upload_body_limit,
     no_content,
     not_found,
     reject,
@@ -172,6 +173,7 @@ class TemplateController(http.Controller):
 
     @http.route(
         '/api/v1/inbox/channels/<int:channel_id>/templates/uploads', type='json2', auth='user', methods=['POST'], readonly=False,
+        max_content_length=media_upload_body_limit,
     )
     @api_handler
     @requires_feature('inbox.enabled', TEMPLATES_FEATURE, operation='write')

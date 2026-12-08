@@ -211,6 +211,16 @@ class TestLoginCodeIssue(LoginCodeCase):
         self.assertEqual(len(self.sent), 2)
         self.assertEqual(self.env['liwan.login.code.alert'].search([], limit=1).attempts, 1)
 
+    def test_email_codes_neither_count_toward_the_tenant_ceiling_nor_are_refused_by_it(self):
+        self.user.email = 'code-user@example.test'
+        users = [self.other_user('code_sms_a'), self.other_user('code_sms_b')]
+        with patch.object(login_code, 'DAILY_SENDS', 1):
+            self.assertEqual(self.issue(channel='email').error, '')
+            self.assertEqual(self.issue(user=users[0]).error, '')
+            self.assertEqual(self.issue(user=users[1]).error, 'daily_send_cap')
+            self.clear_cooldown()
+            self.assertEqual(self.issue(channel='email').error, '')
+
     def test_the_daily_global_cap_alerts_instead_of_sending(self):
         self.patch(type(self.service), '_liwan_daily_sends', lambda model: DAILY_SENDS)
         outcome = self.issue()
@@ -292,7 +302,7 @@ class TestLoginCodeVerify(LoginCodeCase):
 @tagged('post_install', '-at_install', 'liwan', 'liwan_access')
 class TestLoginCodeQuotaConcurrency(TransactionCase):
 
-    def _assert_concurrent_cap(self, *, same_mailbox, limit, refusal):
+    def _assert_concurrent_cap(self, *, same_mailbox, limit, refusal, channel='email'):
         self.assertTrue(self.env.cr.dbname.startswith('liwan_scratch_'), 'A committed fixture needs a scratch database')
         prefix = 'quota_' + uuid4().hex
         with self.registry.cursor() as setup:
@@ -302,12 +312,18 @@ class TestLoginCodeQuotaConcurrency(TransactionCase):
                 env, login=prefix + '_b', password=PASSWORD,
                 email=prefix + ('@example.test' if same_mailbox else '_b@example.test'),
             )
+            if channel == 'sms':
+                for user in (first, second):
+                    user.write({
+                        'liwan_mobile': f'+96650{uuid4().int % 10 ** 7:07d}',
+                        'liwan_mobile_verified_at': fields.Datetime.now(),
+                    })
             users = first.id, second.id
             setup.commit()
 
         def issue(cursor, user_id):
             env = api.Environment(cursor, SUPERUSER_ID, {})
-            return env['liwan.login.code']._liwan_issue(env['res.users'].browse(user_id), 'email')
+            return env['liwan.login.code']._liwan_issue(env['res.users'].browse(user_id), channel)
 
         try:
             with (
@@ -337,4 +353,6 @@ class TestLoginCodeQuotaConcurrency(TransactionCase):
         self._assert_concurrent_cap(same_mailbox=True, limit='HOURLY_SENDS', refusal='send_limit_reached')
 
     def test_stale_request_retries_against_the_daily_cap(self):
-        self._assert_concurrent_cap(same_mailbox=False, limit='DAILY_SENDS', refusal='daily_send_cap')
+        self._assert_concurrent_cap(
+            same_mailbox=False, limit='DAILY_SENDS', refusal='daily_send_cap', channel='sms',
+        )

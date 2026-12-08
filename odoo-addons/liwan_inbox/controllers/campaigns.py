@@ -22,6 +22,7 @@ from odoo.addons.liwan_inbox.controllers.campaign_parsing import (
 from odoo.addons.liwan_inbox.controllers.helpers import (
     check_fields,
     find_one,
+    media_upload_body_limit,
     no_content,
     reject,
     require_kind,
@@ -157,7 +158,10 @@ class CampaignController(http.Controller):
         if attachment and attachment.res_id != campaign.id:
             attachment.write({'res_model': campaign._name, 'res_id': campaign.id})
 
-    @http.route('/api/v1/inbox/campaigns/uploads', type='json2', auth='user', methods=['POST'], readonly=False)
+    @http.route(
+        '/api/v1/inbox/campaigns/uploads', type='json2', auth='user', methods=['POST'], readonly=False,
+        max_content_length=media_upload_body_limit,
+    )
     @api_handler
     @requires_feature('inbox.enabled', CAMPAIGNS_FEATURE, operation='write')
     @requires_capability(CAMPAIGNS)

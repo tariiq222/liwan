@@ -13,6 +13,8 @@ from odoo.tests import TransactionCase, tagged
 from odoo.addons.liwan_core.models import secret_box
 
 MASTER = base64.urlsafe_b64encode(b'\x07' * 32).decode()
+SECOND_MASTER = base64.urlsafe_b64encode(b'\x08' * 48).decode()
+RING = f'k1:{MASTER},k2:{SECOND_MASTER}'
 PURPOSE = 'liwan.test.purpose'
 
 
@@ -29,7 +31,7 @@ class SecretBoxCase(TransactionCase):
 
     def setUp(self):
         super().setUp()
-        patcher = patch.dict(os.environ, {secret_box.KEY_ENV: MASTER})
+        patcher = patch.dict(os.environ, {secret_box.KEYS_ENV: RING, secret_box.KEY_ID_ENV: 'k1'})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.params = self.env['ir.config_parameter']
@@ -37,8 +39,53 @@ class SecretBoxCase(TransactionCase):
 
     def test_token_is_bound_to_the_database_uuid(self):
         token = secret_box.encrypt(self.env, PURPOSE, 'secret-value')
-        self.assertEqual(derived_fernet(PURPOSE, self.uuid).decrypt(token.encode()), b'secret-value')
+        key_id, fernet = token.split('.', 1)
+        self.assertEqual(key_id, 'k1')
+        self.assertEqual(derived_fernet(PURPOSE, self.uuid).decrypt(fernet.encode()), b'secret-value')
         self.assertEqual(secret_box.decrypt(self.env, PURPOSE, token), 'secret-value')
+
+    def test_current_key_changes_without_losing_reads_under_the_previous_key(self):
+        previous = secret_box.encrypt(self.env, PURPOSE, 'first')
+        with patch.dict(os.environ, {secret_box.KEY_ID_ENV: 'k2'}):
+            current = secret_box.encrypt(self.env, PURPOSE, 'second')
+            self.assertTrue(current.startswith('k2.'))
+            self.assertEqual(secret_box.decrypt(self.env, PURPOSE, current), 'second')
+            self.assertEqual(secret_box.decrypt(self.env, PURPOSE, previous), 'first')
+            with self.assertRaises(UserError):
+                secret_box.decrypt(self.env, PURPOSE, current.replace('k2.', 'k1.', 1))
+
+    def test_unknown_id_is_logged_but_not_exposed_to_the_caller(self):
+        _, fernet = secret_box.encrypt(self.env, PURPOSE, 'secret-value').split('.', 1)
+        with self.assertLogs(secret_box.__name__, level='WARNING') as logs:
+            with self.assertRaisesRegex(UserError, r'^A stored secret cannot be decrypted with the configured key\.$'):
+                secret_box.decrypt(self.env, PURPOSE, f'missing.{fernet}')
+        self.assertIn('missing', logs.output[0])
+        self.assertNotIn(fernet, logs.output[0])
+
+    def test_unlabelled_token_is_not_read(self):
+        fernet = derived_fernet(PURPOSE, self.uuid).encrypt(b'secret-value').decode()
+        with self.assertRaises(UserError):
+            secret_box.decrypt(self.env, PURPOSE, fernet)
+
+    def test_invalid_ring_refuses_to_encrypt_or_decrypt(self):
+        token = secret_box.encrypt(self.env, PURPOSE, 'secret-value')
+        for case, keys, key_id in (
+            ('missing keys', '', 'k1'),
+            ('missing current id', RING, ''),
+            ('unknown current id', RING, 'k3'),
+            ('invalid id', f'K1:{MASTER}', 'K1'),
+            ('duplicate id', f'k1:{MASTER},k1:{SECOND_MASTER}', 'k1'),
+            ('short secret', f'k1:{MASTER},k2:eA==', 'k1'),
+            ('invalid base64', f'k1:{MASTER}!', 'k1'),
+            ('empty entry', f'{RING},', 'k1'),
+        ):
+            with self.subTest(case=case), patch.dict(os.environ, {
+                secret_box.KEYS_ENV: keys, secret_box.KEY_ID_ENV: key_id,
+            }):
+                with self.assertRaisesRegex(UserError, r'^Secret storage is not configured\.$'):
+                    secret_box.encrypt(self.env, PURPOSE, 'never stored')
+                with self.assertRaisesRegex(UserError, r'^Secret storage is not configured\.$'):
+                    secret_box.decrypt(self.env, PURPOSE, token)
 
     def test_changed_uuid_cannot_decrypt(self):
         token = secret_box.encrypt(self.env, PURPOSE, 'secret-value')

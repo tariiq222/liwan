@@ -1,7 +1,7 @@
 name: image-scan
 
-# Daily image build and Trivy scan of main. A new CRITICAL advisory against an unchanged base image
-# fails this run (GitHub notifies the owner) before it fails every pull request that selects the ci `image` stage.
+# Daily image build and Trivy scan of main with the publish gate: a fixable CRITICAL or HIGH advisory against an
+# unchanged base image fails this run (GitHub notifies the owner) before it stops a release.
 # Each run keeps the CycloneDX SBOM of every image it built as the `image-sbom` artifact.
 on:
   schedule:
@@ -19,6 +19,7 @@ env:
   PGPASSWORD: odoo
   ODOO_PORT: '8169'
   LIWAN_SBOM_DIR: ${{ github.workspace }}/sbom
+  LIWAN_IMAGE_BLOCK_HIGH: '1'
 
 jobs:
   image:

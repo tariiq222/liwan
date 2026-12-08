@@ -16,6 +16,7 @@ access goes through ``Host``. The environment name only selects the release conf
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import grp
 import json
@@ -82,7 +83,8 @@ INIT_HOST_FILES = {
     'LIWAN_CONTROL_CONFIG_DIR': (SHARED_RUNTIME_FILE, 'inventory-v2.json'),
     'LIWAN_TENANT_REGISTRY_DIR': ('registry.json',),
     'LIWAN_CONTROL_PRIVATE_DIR': ('control-ca.key', 'control-ca.pem', 'control-tls.key', 'control-tls.crt',
-                                  'effect-tls.key', 'effect-tls.crt', 'control-db-password'),
+                                  'effect-tls.key', 'effect-tls.crt', 'control-db-password', 'control-db-owner-password',
+                                  'control-db-app-password'),
 }
 INIT_HOST_DIRS = ('LIWAN_AI_PLATFORM_DIR',)
 # A3.2b: the two files the `tenant-storage` service mounts as secrets (never environment variables). Mode 0400 and owned by the
@@ -120,11 +122,14 @@ MEMORY_KEY, SWAP_KEY = 'LIWAN_BRINGUP_MIN_MEMORY_MIB', 'LIWAN_BRINGUP_MIN_SWAP_M
 BYTES_PER_MIB = 1024 * 1024
 # A4.16 to A4.23: the operator values a served stack uses, which an env template carries as a REPLACE_WITH placeholder.
 # Empty is not a neutral default: secret storage raises at the first stored secret, the mail relay refuses every message,
-# sign-in offers email only, AI tokens restore only until the web server restarts, and the restore registry mounts a
+# sign-in offers email only, web refuses every AI conversation request (503), and the restore registry mounts a
 # directory inside the per-commit checkout. A value that still carries the placeholder counts as empty.
 PLACEHOLDER_PREFIX = 'REPLACE_WITH'
+ODOO_SECRET_KEYS, ODOO_SECRET_KEY_ID = 'LIWAN_SECRET_KEYS', 'LIWAN_SECRET_KEY_ID'
+ODOO_SECRET_ID_PATTERN = re.compile(r'[a-z0-9_-]{1,32}')
+ODOO_SECRET_MIN_BYTES = 32
 REQUIRED_SHARED_KEYS = (
-    'LIWAN_INBOX_SECRET_KEY', 'ODOO_MAIL_SENDER', 'ODOO_MAIL_RESERVED_DOMAINS', 'ODOO_MAIL_UPSTREAM_HOST',
+    ODOO_SECRET_KEYS, ODOO_SECRET_KEY_ID, 'ODOO_MAIL_SENDER', 'ODOO_MAIL_RESERVED_DOMAINS', 'ODOO_MAIL_UPSTREAM_HOST',
     'ODOO_MAIL_UPSTREAM_USER', 'ODOO_MAIL_UPSTREAM_PASSWORD', 'LIWAN_AUTHENTICA_API_KEY', 'LIWAN_AUTHENTICA_TEMPLATE_ID',
     'LIWAN_RESTORE_REGISTRY_DIR', 'AI_TOKEN_KEY',
 )
@@ -1499,15 +1504,43 @@ def check_ai_usage_key(ctx: Context) -> Status:
     return OK if re.fullmatch(r'[0-9a-f]{64}', values[0]) else missing('LIWAN_AI_USAGE_KEY must be 64 hex characters')
 
 
+def odoo_secret_ring_problem(shared: dict[str, str]) -> str:
+    """Validate the keyring as Odoo does, without importing Odoo or revealing a value."""
+    raw = shared.get(ODOO_SECRET_KEYS, '').strip()
+    current = shared.get(ODOO_SECRET_KEY_ID, '').strip()
+    if not raw or not current or raw.startswith(PLACEHOLDER_PREFIX) or current.startswith(PLACEHOLDER_PREFIX):
+        return ''  # The required-values check names the empty or placeholder inputs.
+    invalid_key = f'{ODOO_SECRET_KEYS} entries must hold URL-safe base64 keys of at least {ODOO_SECRET_MIN_BYTES} bytes'
+    ids = set()
+    for entry in raw.split(','):
+        key_id, _, secret = entry.partition(':')
+        key_id = key_id.strip()
+        if not ODOO_SECRET_ID_PATTERN.fullmatch(key_id) or key_id in ids:
+            return f'{ODOO_SECRET_KEYS} must list id:secret pairs with unique ids matching [a-z0-9_-]{{1,32}}'
+        try:
+            decoded = base64.b64decode(secret, altchars=b'-_', validate=True)
+        except ValueError:
+            return invalid_key
+        if len(decoded) < ODOO_SECRET_MIN_BYTES or base64.urlsafe_b64encode(decoded).decode() != secret:
+            return invalid_key
+        ids.add(key_id)
+    if current not in ids:
+        return f'{ODOO_SECRET_KEY_ID} must name an id in {ODOO_SECRET_KEYS}'
+    return ''
+
+
 def required_value_problem(shared: dict[str, str]) -> str:
     """Every problem of the required values, by name only (a value is never printed)."""
-    absent = [key for key in REQUIRED_SHARED_KEYS if not shared.get(key)]
-    unfilled = [key for key in REQUIRED_SHARED_KEYS if shared.get(key, '').startswith(PLACEHOLDER_PREFIX)]
+    required = {key: shared.get(key, '').strip() for key in REQUIRED_SHARED_KEYS}
+    absent = [key for key, value in required.items() if not value]
+    unfilled = [key for key, value in required.items() if value.startswith(PLACEHOLDER_PREFIX)]
     problems = []
     if absent:
         problems.append(f'the shared env file lacks {", ".join(absent)}')
     if unfilled:
         problems.append(f'the shared env file still holds a {PLACEHOLDER_PREFIX} placeholder for {", ".join(unfilled)}')
+    if problem := odoo_secret_ring_problem(shared):
+        problems.append(problem)
     template = shared.get(AUTHENTICA_TEMPLATE_KEY, '').strip()
     if template and not (template.isascii() and template.isdigit()):
         problems.append(f'{AUTHENTICA_TEMPLATE_KEY} is not the all-digit id of an approved SMS template')
@@ -1522,7 +1555,10 @@ def check_required_values(ctx: Context) -> Status:
     shared = ctx.shared_env()
     if shared is None:
         return missing('the shared env file does not exist')
-    problem = required_value_problem(shared)
+    # Compose gives the release process environment and release configuration priority over the shared file.
+    overrides = {**os.environ, **(ctx.config() or {})}
+    effective = {**shared, **{key: overrides[key] for key in (ODOO_SECRET_KEYS, ODOO_SECRET_KEY_ID) if key in overrides}}
+    problem = required_value_problem(effective)
     return missing(problem) if problem else OK
 
 
@@ -1728,7 +1764,8 @@ REGISTRY: list[Item] = [
     Item('shared-db-passwords', check_db_passwords, 'put DB_PASSWORD and a different DB_ADMIN_PASSWORD in the shared env file (A4.1)'),
     Item('shared-ai-usage-key', check_ai_usage_key, 'put LIWAN_AI_USAGE_KEY (64 hex) in the shared env file (A4.8)'),
     Item('shared-required-values', check_required_values,
-         'replace every REPLACE_WITH placeholder in the shared env file with a real value: LIWAN_INBOX_SECRET_KEY, the '
+         'replace every REPLACE_WITH placeholder in the shared env file with a real value: LIWAN_SECRET_KEYS and '
+         'LIWAN_SECRET_KEY_ID (use the original master key as k1 on upgrade), the '
          '`odoo-mail` relay (sender, reserved domains, upstream host and credentials), the Authentica pair (the template '
          'id all digits), <LIWAN_CONTROL_STATE_DIR>/restore-registry and AI_TOKEN_KEY (A4.16 to A4.23)'),
     Item('shared-worker-unit', check_worker_unit, f'install and enable {SHARED_WORKER_UNIT} without starting it (A6.1)',

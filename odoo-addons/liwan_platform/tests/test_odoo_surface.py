@@ -275,6 +275,17 @@ class TestSessionOdooSurface(HttpCase):
                         self.assertEqual(self.url_open(f'{path}?{query}').status_code, 404)
             self.assertEqual(self.url_open('/report/barcode/QR/surface').status_code, 404)
 
+    def test_bus_http_routes_and_debug_assets_are_closed(self):
+        closed = (
+            '/websocket/peek_notifications', '/websocket/on_closed', '/websocket/health',
+            '/web/assets/debug/web.assets_frontend.js',
+        )
+        for caller in ('anonymous', 'employee'):
+            self._sign_in(caller)
+            for path in closed:
+                with self.subTest(caller=caller, path=path):
+                    self._assert_closed(self.url_open(path))
+
     def test_anonymous_requests_reach_only_what_the_login_needs(self):
         self.opener.cookies.clear()
         for path in ('/web/health', '/web/binary/company_logo', '/api/v1/branding'):

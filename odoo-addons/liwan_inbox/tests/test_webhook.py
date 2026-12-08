@@ -9,6 +9,7 @@ from odoo.tests import tagged
 from . import whatsapp_payloads as wa
 from .common import LiwanInboxCase
 from odoo.addons.liwan_api.tests.common import set_probe_feature
+from odoo.addons.liwan_core.models.secret_box import KEY_ID_ENV, KEYS_ENV
 
 HOOK = '/api/v1/inbox/hooks/whatsapp'
 
@@ -185,8 +186,7 @@ class TestWhatsAppWebhook(LiwanInboxCase):
         self.assertError(self.post(wa.inbound_text()), 403, 'feature_not_included')
         self.assertError(self.verify(self.verify_token(self.channel)), 403, 'feature_not_included')
 
-    def test_without_the_master_key_a_delivery_is_refused_like_a_bad_signature(self):
-        with patch.dict('os.environ', {}, clear=False) as env:
-            env.pop('LIWAN_INBOX_SECRET_KEY', None)
+    def test_without_the_keyring_a_delivery_is_refused_like_a_bad_signature(self):
+        with patch.dict('os.environ', {KEYS_ENV: '', KEY_ID_ENV: ''}):
             self.assertError(self.post(wa.inbound_text()), 403, 'forbidden')
         self.assertFalse(self.events())

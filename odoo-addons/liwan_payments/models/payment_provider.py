@@ -34,7 +34,9 @@ ENCRYPTED_KEY_FIELDS = {
 
 
 class PaymentProvider(models.Model):
-    _inherit = 'payment.provider'
+    _name = 'payment.provider'
+    _inherit = ['payment.provider', 'liwan.sealed.mixin']
+    _liwan_sealed_fields = dict.fromkeys(ENCRYPTED_KEY_FIELDS.values(), SECRET_PURPOSE)
 
     liwan_paymob_secret_key_enc = fields.Char(groups='base.group_system', copy=False)
     liwan_paymob_hmac_key_enc = fields.Char(groups='base.group_system', copy=False)
