@@ -408,6 +408,11 @@ test('dedicated edge applies document security headers to Nuxt replies and omits
   assert.equal(weak.headers['x-frame-options'], 'DENY')
   assert.equal(weak.headers['content-security-policy'], DOCUMENT_SECURITY_HEADERS['content-security-policy'])
 
+  // An untrusted client `x-forwarded-proto: http` header is dropped and never strips HSTS.
+  const spoofedProto = await call(f.url, '/projects', { 'x-forwarded-proto': 'http' })
+  assert.equal(spoofedProto.status, 200)
+  assert.equal(spoofedProto.headers['strict-transport-security'], DOCUMENT_SECURITY_HEADERS['strict-transport-security'])
+
   // A plain HTTP hop from a trusted edge omits HSTS while keeping the other document security headers.
   const httpPage = await call(f.url, '/projects', {
     'x-liwan-client-ip': '192.0.2.5', 'x-liwan-client-host': binding.host, 'x-liwan-client-proto': 'http',

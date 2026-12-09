@@ -19,9 +19,10 @@ export function savedRecentRecords(cookie: RecentRecordsCookie | null | undefine
 
 /** Sign-out: the cookies hold record names, so they do not outlive the session in this browser. */
 export function forgetRecentRecords(jar: { cookie: string }): void {
+  const secure = typeof location !== 'undefined' && location.protocol === 'https:' ? '; Secure' : ''
   for (const entry of jar.cookie.split(';')) {
     const name = entry.split('=')[0]!.trim()
-    if (name.startsWith(RECENT_RECORDS_COOKIE_PREFIX)) jar.cookie = `${name}=; Max-Age=0; Path=/`
+    if (name.startsWith(RECENT_RECORDS_COOKIE_PREFIX)) jar.cookie = `${name}=; Max-Age=0; Path=/; SameSite=Lax${secure}`
   }
 }
 

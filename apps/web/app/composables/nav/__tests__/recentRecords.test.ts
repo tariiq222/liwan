@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
-import { RECENT_RECORDS_MAX, recentRecordsOwner, rememberRecentRecord, savedRecentRecords } from '../recentRecords'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { forgetRecentRecords, RECENT_RECORDS_MAX, recentRecordsOwner, rememberRecentRecord, savedRecentRecords } from '../recentRecords'
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('recently opened records', () => {
   it('moves a record to the front without repeating it and keeps the newest few', () => {
@@ -20,5 +22,27 @@ describe('recently opened records', () => {
     expect(savedRecentRecords(cookie, recentRecordsOwner(3, 10))).toEqual([])
     expect(savedRecentRecords(cookie, null)).toEqual([])
     expect(savedRecentRecords(null, owner)).toEqual([])
+  })
+
+  it('expires recent-record cookies with SameSite=Lax and adds Secure on HTTPS', () => {
+    const writes: string[] = []
+    const jar = {
+      get cookie() { return 'liwan-recent-project=a; session_id=keep; liwan-recent-meeting=b' },
+      set cookie(value: string) { writes.push(value) },
+    }
+    vi.stubGlobal('location', { protocol: 'http:' })
+    forgetRecentRecords(jar)
+    expect(writes).toEqual([
+      'liwan-recent-project=; Max-Age=0; Path=/; SameSite=Lax',
+      'liwan-recent-meeting=; Max-Age=0; Path=/; SameSite=Lax',
+    ])
+
+    writes.length = 0
+    vi.stubGlobal('location', { protocol: 'https:' })
+    forgetRecentRecords(jar)
+    expect(writes).toEqual([
+      'liwan-recent-project=; Max-Age=0; Path=/; SameSite=Lax; Secure',
+      'liwan-recent-meeting=; Max-Age=0; Path=/; SameSite=Lax; Secure',
+    ])
   })
 })

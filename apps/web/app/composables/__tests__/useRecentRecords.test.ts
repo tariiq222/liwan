@@ -1,7 +1,16 @@
+import { readFileSync } from 'node:fs'
+import ts from 'typescript'
 import { computed, ref } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { RecentRecordsCookie } from '../nav/recentRecords'
+import { RECENT_RECORDS_COOKIE_PREFIX, recentRecordsOwner, rememberRecentRecord, savedRecentRecords, type RecentRecordsCookie } from '../nav/recentRecords'
 import { RECENT_RECORDS_MAX_AGE, useRecentRecords } from '../useRecentRecords'
+
+const originalTenancyMode = process.env.LIWAN_TENANCY_MODE
+
+const ssrSource = readFileSync(new URL('../useRecentRecords.ts', import.meta.url), 'utf8')
+  .replace(/^import .*\n/gm, '')
+  .replaceAll('import.meta.server', 'true')
+const ssrJs = ts.transpileModule(ssrSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
 
 function setup(options: { protocol?: string; initialCookie?: RecentRecordsCookie | null; me?: { id: number; company: { id: number } } | null } = {}) {
   const cookieRef = ref<RecentRecordsCookie | null>(options.initialCookie ?? null)
@@ -20,7 +29,51 @@ function setup(options: { protocol?: string; initialCookie?: RecentRecordsCookie
   return { cookieRef, useCookie, useState, me }
 }
 
-afterEach(() => vi.unstubAllGlobals())
+function runOnServer(options: { tenancyMode?: string; requestUrl: string }) {
+  if (options.tenancyMode === undefined) delete process.env.LIWAN_TENANCY_MODE
+  else process.env.LIWAN_TENANCY_MODE = options.tenancyMode
+  const cookieRef = ref<RecentRecordsCookie | null>(null)
+  const useCookie = vi.fn(() => cookieRef)
+  const states = new Map<string, ReturnType<typeof ref>>()
+  const useState = vi.fn((key: string, init: () => unknown) => {
+    if (!states.has(key)) states.set(key, ref(init()))
+    return states.get(key)
+  })
+  const me = ref({ id: 9, company: { id: 3 } })
+  const exports: Record<string, unknown> = {}
+  new Function(
+    'exports',
+    'RECENT_RECORDS_COOKIE_PREFIX',
+    'recentRecordsOwner',
+    'rememberRecentRecord',
+    'savedRecentRecords',
+    'computed',
+    'useMe',
+    'useCookie',
+    'useState',
+    'useRequestURL',
+    ssrJs,
+  )(
+    exports,
+    RECENT_RECORDS_COOKIE_PREFIX,
+    recentRecordsOwner,
+    rememberRecentRecord,
+    savedRecentRecords,
+    computed,
+    () => ({ me }),
+    useCookie,
+    useState,
+    () => new URL(options.requestUrl),
+  )
+  ;(exports.useRecentRecords as (kind: string) => unknown)('project')
+  return { useCookie }
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  if (originalTenancyMode === undefined) delete process.env.LIWAN_TENANCY_MODE
+  else process.env.LIWAN_TENANCY_MODE = originalTenancyMode
+})
 
 describe('useRecentRecords', () => {
   it('marks the cookie Secure over HTTPS and bounds its lifetime to 30 days', () => {
@@ -42,6 +95,23 @@ describe('useRecentRecords', () => {
       secure: false,
       maxAge: RECENT_RECORDS_MAX_AGE,
     }))
+  })
+
+  it('marks the cookie Secure during SSR in shared SaaS mode even when the internal hop is plain HTTP', () => {
+    const { useCookie } = runOnServer({ tenancyMode: 'shared', requestUrl: 'http://tenant.example.test/projects' })
+    expect(useCookie).toHaveBeenCalledWith('liwan-recent-project', expect.objectContaining({
+      secure: true,
+      sameSite: 'lax',
+      maxAge: RECENT_RECORDS_MAX_AGE,
+    }))
+  })
+
+  it('follows the request URL protocol during SSR in dedicated mode', () => {
+    const httpsRun = runOnServer({ tenancyMode: 'dedicated', requestUrl: 'https://tenant.example.test/projects' })
+    expect(httpsRun.useCookie).toHaveBeenCalledWith('liwan-recent-project', expect.objectContaining({ secure: true }))
+
+    const httpRun = runOnServer({ tenancyMode: 'dedicated', requestUrl: 'http://localhost:3000/projects' })
+    expect(httpRun.useCookie).toHaveBeenCalledWith('liwan-recent-project', expect.objectContaining({ secure: false }))
   })
 
   it('hydrates initial items from the cookie for the signed-in owner and persists updates', () => {
