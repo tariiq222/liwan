@@ -74,7 +74,9 @@ class LiwanApiResUsers(models.Model):
         origin, trusted = throttle._liwan_origin(key, request.httprequest)
         if throttle._liwan_delayed(throttle._liwan_state(key, origin)):
             raise AccessDenied
-        # After the delay, so that a delayed origin takes none of the account's attempts.
+        # After the delay, so that a delayed origin takes none of the account's attempts. A counter that cannot take
+        # the attempt refuses it too (fail closed), so the password is never checked uncounted. Counting the failure
+        # or clearing afterwards may fault without changing the answer: the attempt was already taken.
         if not trusted and not throttle._liwan_reserve(key):
             raise AccessDenied
         try:

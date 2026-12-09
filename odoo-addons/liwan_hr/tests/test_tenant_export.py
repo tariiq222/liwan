@@ -11,7 +11,8 @@ from odoo.addons.liwan_api.tests.tenant_export_support import (
 )
 from odoo.addons.liwan_hr.models.tenant_export import (
     COMPENSATION_MODELS,
-    INSURANCE_MODELS,
+    PRIVATE_HR_MODELS,
+    WARNING_MODELS,
 )
 
 KEYS = (
@@ -23,7 +24,6 @@ KEYS = (
     'hr_leave_allocations',
     'hr_leave_cancellations',
     'hr_warning_types',
-    'hr_warnings',
     'hr_plan_runs',
     'hr_leave_settings',
     'hr_shift_settings',
@@ -31,7 +31,7 @@ KEYS = (
 )
 FORBIDDEN_PAYROLL_MODELS = frozenset({
     *COMPENSATION_MODELS,
-    *INSURANCE_MODELS,
+    *PRIVATE_HR_MODELS,
     'hr.payslip',
     'hr.payslip.line',
     'hr.payslip.input',
@@ -109,8 +109,10 @@ class TestHrTenantExport(TransactionCase):
             overlap = FORBIDDEN_EMPLOYEE_COLUMNS.intersection(dataset['header'])
             self.assertFalse(overlap, f'{dataset["key"]} must not export sensitive columns: {sorted(overlap)}')
         technical = self.env['liwan.tenant.export.hooks']._liwan_export_technical_models()
-        for model_name in (*COMPENSATION_MODELS, *INSURANCE_MODELS):
+        for model_name in COMPENSATION_MODELS:
             self.assertEqual(technical[model_name], 'compensation', model_name)
+        for model_name in PRIVATE_HR_MODELS:
+            self.assertEqual(technical[model_name], 'private_hr', model_name)
         self.assertEqual(technical['liwan.hr.audit.event'], 'log')
         self.assertEqual(technical['liwan.hr.audit.change'], 'log')
 
@@ -121,3 +123,22 @@ class TestHrTenantExport(TransactionCase):
         )
         not_covered = [item['model'] for item in hr_uncovered if item['reason'] == 'not_covered']
         self.assertEqual(not_covered, [], f'liwan_hr models left not_covered: {not_covered}')
+
+    def test_disciplinary_warnings_and_insurance_are_listed_as_private_hr_not_exported(self):
+        datasets = assert_contribution(self, KEYS)
+        exported = {model for dataset in datasets.values() for model in dataset['models']}
+        self.assertEqual(WARNING_MODELS, ('liwan.hr.warning',))
+        self.assertFalse(exported.intersection(PRIVATE_HR_MODELS), sorted(exported.intersection(PRIVATE_HR_MODELS)))
+        self.assertNotIn('hr_warnings', datasets)
+        # Warning types and the warning settings are configuration, not disciplinary records: they stay exported.
+        self.assertIn('liwan.hr.warning.type', exported)
+        self.assertIn('liwan.hr.warning.settings', exported)
+        technical = self.env['liwan.tenant.export.hooks']._liwan_export_technical_models()
+        listed = {
+            item['model']: item
+            for group in uncovered_models(self.env, exported, technical)
+            for item in group['models']
+        }
+        for model_name in PRIVATE_HR_MODELS:
+            self.assertEqual(listed[model_name]['reason'], 'private_hr', model_name)
+            self.assertIn('warnings', listed[model_name]['text'], model_name)

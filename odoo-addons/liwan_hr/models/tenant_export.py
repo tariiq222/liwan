@@ -1,14 +1,16 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Non-payroll HR datasets of the tenant export: departments, jobs, directory profiles, leaves, warnings and settings.
+"""Non-payroll HR datasets of the tenant export: departments, jobs, directory profiles, leaves, warning types and settings.
 
 Payroll, compensation, payslips, employee bank accounts/IBANs, GOSI rates and end-of-service settlements sit behind
-dedicated payroll capabilities and are strictly excluded from this export.
+dedicated payroll capabilities and are strictly excluded from this export. Disciplinary warnings and medical insurance
+sit behind dedicated private-HR capabilities (``hr.warnings.*``, ``hr.insurance.*``) and are excluded the same way.
 """
 from odoo import api, models
 
 from odoo.addons.liwan_api.models.tenant_export_hooks import (
     REASON_COMPENSATION,
     REASON_LOG,
+    REASON_PRIVATE_HR,
     model_dataset,
 )
 
@@ -150,27 +152,6 @@ WARNING_TYPE_FIELDS = (
     'create_date',
     'write_date',
 )
-WARNING_FIELDS = (
-    'id',
-    'employee_id',
-    'company_id',
-    'type_id',
-    'date_issued',
-    'reason',
-    'corrective_action',
-    'state',
-    'acknowledgement',
-    'issued_by_id',
-    'issued_at',
-    'acknowledged_at',
-    'contested_at',
-    'contest_note',
-    'withdrawn_by_id',
-    'withdrawn_at',
-    'withdraw_reason',
-    'create_date',
-    'write_date',
-)
 PLAN_RUN_FIELDS = (
     'id',
     'employee_id',
@@ -233,6 +214,9 @@ INSURANCE_MODELS = (
     'liwan.hr.insurance.provider',
     'liwan.hr.insurance.settings',
 )
+# Disciplinary records sit behind PRIVATE_HR_PERMISSIONS (hr.warnings.*); warning types and settings are exported.
+WARNING_MODELS = ('liwan.hr.warning',)
+PRIVATE_HR_MODELS = (*INSURANCE_MODELS, *WARNING_MODELS)
 
 
 class LiwanHrTenantExport(models.AbstractModel):
@@ -259,7 +243,6 @@ class LiwanHrTenantExport(models.AbstractModel):
                 self.env, APP, 'hr_warning_types', 'Warning types', 'liwan.hr.warning.type',
                 fields=WARNING_TYPE_FIELDS,
             ),
-            model_dataset(self.env, APP, 'hr_warnings', 'Warnings', 'liwan.hr.warning', fields=WARNING_FIELDS),
             model_dataset(
                 self.env, APP, 'hr_plan_runs', 'Onboarding & offboarding runs', 'liwan.hr.plan.run',
                 fields=PLAN_RUN_FIELDS,
@@ -283,7 +266,7 @@ class LiwanHrTenantExport(models.AbstractModel):
         return {
             **super()._liwan_export_technical_models(),
             **dict.fromkeys(COMPENSATION_MODELS, REASON_COMPENSATION),
-            **dict.fromkeys(INSURANCE_MODELS, REASON_COMPENSATION),
+            **dict.fromkeys(PRIVATE_HR_MODELS, REASON_PRIVATE_HR),
             'liwan.hr.audit.event': REASON_LOG,
             'liwan.hr.audit.change': REASON_LOG,
         }

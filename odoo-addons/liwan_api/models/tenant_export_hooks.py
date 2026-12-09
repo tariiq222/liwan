@@ -32,12 +32,14 @@ REASON_CREDENTIALS = 'credentials'
 REASON_LOG = 'log'
 REASON_RUNTIME = 'runtime_state'
 REASON_COMPENSATION = 'compensation'
+REASON_PRIVATE_HR = 'private_hr'
 REASON_TEXTS = {
     REASON_NOT_COVERED: 'This application has no dataset in the export yet.',
     REASON_CREDENTIALS: 'Holds credentials or one-time codes; never exported.',
     REASON_LOG: 'A system or audit log kept by the platform, not business data.',
     REASON_RUNTIME: 'Queue, cache or operating state of the platform; it is rebuilt, not owned by the tenant.',
     REASON_COMPENSATION: 'Pay and compensation data sits behind dedicated capabilities and is not in the general export.',
+    REASON_PRIVATE_HR: 'Disciplinary warnings and employee-private insurance data sit behind dedicated HR capabilities and are not in the general export.',
 }
 # What the export never contains whatever the application: stated so the archive does not look complete when it is not.
 GENERAL_NOT_INCLUDED = (
