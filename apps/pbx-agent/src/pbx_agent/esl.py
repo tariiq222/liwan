@@ -311,13 +311,22 @@ class EslClient:
         return not reply.strip().startswith("-ERR")
 
     def kill_gateway(self, tenant_id: str, line_id: int) -> bool:
-        """``sofia profile external killgw t_{tenant_id}_line_{line_id}``: remove a tenant's gateway from Sofia."""
+        """``sofia profile external killgw t_{tenant_id}_line_{line_id}``: remove a tenant's gateway from Sofia.
+
+        Idempotent: treats already-absent gateway replies (``no such gateway`` / ``invalid gateway``) as ``True``
+        so retries and inactive gateways never deadlock cleanup, while returning ``False`` on ``EslError`` or other
+        ``-ERR`` replies.
+        """
         gw = _require_safe_token(f"t_{tenant_id}_line_{line_id}", "gateway")
         try:
             reply = self._command(f"sofia profile external killgw {gw}")
         except EslError:
             return False
-        return not reply.strip().startswith("-ERR")
+        text = reply.strip()
+        if not text.startswith("-ERR"):
+            return True
+        lower = text.lower()
+        return "no such gateway" in lower or "invalid gateway" in lower
 
     def channels_by_call(self, domain: str, *, tenant_id: str | None = None) -> dict[str, list[str]]:
         """Live channels grouped by call UUID, filtered STRICTLY to ``domain`` / ``tenant_id`` (including ``accountcode``).

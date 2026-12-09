@@ -30,7 +30,7 @@ type Channel = SignupChannel
 type SendCode = (destination: string, code: string) => Promise<void>
 // The vendor-set legal pages: the terms version a visitor must accept and the site base URL that hosts the texts.
 export type LegalSettings = { baseUrl: string; termsVersion: string }
-type Settings = { secret: string; planId: string; dailyLimit: number; paused?: boolean; legal: LegalSettings; humanCheck: HumanCheckSettings; sms: SendCode; email: SendCode; returnOrigin?: ReturnOrigin; now?: () => Date }
+type Settings = { secret: string; planId: string; dailyLimit: number; paused?: boolean; legal: LegalSettings; humanCheck: HumanCheckSettings; sms: SendCode; email: SendCode; returnOrigin?: ReturnOrigin; now?: () => Date; maxHitEntries?: number }
 type Challenge = {
   id: string; company_name: string; admin_name: string; email: string; mobile: string;
   expires_at: Date; mobile_verified: boolean; email_verified: boolean; completed: boolean; slug: string;
@@ -47,6 +47,10 @@ const HANDOFF_TTL_MS = 24 * 3600_000
 export const CODE_TTL_MS = minutes(5)
 const SLUG_CHECK_LIMITS = [{ max: 20, windowMs: 60_000 }, { max: 200, windowMs: 86_400_000 }] as const
 const STATUS_LIMIT = { max: 30, windowMs: 60_000 }
+export const SIGNUP_HITS_MAX_ENTRIES = 10_000
+const SIGNUP_HITS_SWEEP_INTERVAL_MS = 60_000
+type HitWindow = { timestamps: number[]; expiresAt: number }
+type HitBucket = { entries: Map<string, HitWindow>; earliestExpiresAt: number }
 
 function refuse(code: string, status: number): never { throw new CommercialHttpError(code, status) }
 const codeValue = () => String(randomInt(1_000_000)).padStart(6, '0')
@@ -59,15 +63,80 @@ function validateSelectedApps(offer: SignupOffer, appIds: readonly SignupApp[]):
 }
 
 export class SignupService {
-  private hits = new Map<string, number[]>()
-  constructor(private pool: Pool, private settings: Settings) {}
+  private hitBuckets = new Map<string, HitBucket>()
+  private nextHitsSweepAt = 0
+  private readonly maxHitEntries: number
+  constructor(private pool: Pool, private settings: Settings) {
+    this.maxHitEntries = Math.max(1, settings.maxHitEntries ?? SIGNUP_HITS_MAX_ENTRIES)
+  }
 
-  /** Sliding window per key, held in this process like the other public limiters; true means the call is over the limit. */
-  private overLimit(key: string, limit: { max: number; windowMs: number }, now: Date) {
-    const kept = (this.hits.get(key) ?? []).filter(at => at > +now - limit.windowMs)
-    if (kept.length >= limit.max) { this.hits.set(key, kept); return true }
-    kept.push(+now)
-    this.hits.set(key, kept)
+  /** Total active rate-limit keys currently retained across all limiter families. */
+  get hitEntryCount(): number {
+    let total = 0
+    for (const bucket of this.hitBuckets.values()) total += bucket.entries.size
+    return total
+  }
+
+  /** Active rate-limit keys currently retained for one limiter family (e.g. `slug:0`, `slug:1`, `status`). */
+  hitEntryCountFor(family: string): number {
+    return this.hitBuckets.get(family)?.entries.size ?? 0
+  }
+
+  private bucketFor(family: string): HitBucket {
+    let bucket = this.hitBuckets.get(family)
+    if (!bucket) {
+      bucket = { entries: new Map<string, HitWindow>(), earliestExpiresAt: Infinity }
+      this.hitBuckets.set(family, bucket)
+    }
+    return bucket
+  }
+
+  private sweepExpiredHits(bucket: HitBucket, nowMs: number) {
+    let earliest = Infinity
+    for (const [key, entry] of bucket.entries) {
+      if (entry.expiresAt <= nowMs) bucket.entries.delete(key)
+      else if (entry.expiresAt < earliest) earliest = entry.expiresAt
+    }
+    bucket.earliestExpiresAt = earliest
+  }
+
+  /** Sliding window per key isolated per limiter family; true means the call is over the limit. */
+  private overLimit(family: string, key: string, limit: { max: number; windowMs: number }, now: Date) {
+    const nowMs = +now
+    if (nowMs >= this.nextHitsSweepAt) {
+      for (const b of this.hitBuckets.values()) this.sweepExpiredHits(b, nowMs)
+      this.nextHitsSweepAt = nowMs + SIGNUP_HITS_SWEEP_INTERVAL_MS
+    }
+    const bucket = this.bucketFor(family)
+    const existing = bucket.entries.get(key)
+    const cutoff = nowMs - limit.windowMs
+    const kept = existing ? existing.timestamps.filter(at => at > cutoff) : []
+    if (existing && kept.length === 0) bucket.entries.delete(key)
+    const latest = (values: number[]) => values.reduce((hi, value) => (value > hi ? value : hi), values[0]!)
+    if (kept.length >= limit.max) {
+      if (kept.length > 0) {
+        const expiresAt = latest(kept) + limit.windowMs
+        bucket.entries.delete(key)
+        bucket.entries.set(key, { timestamps: kept, expiresAt })
+        if (expiresAt < bucket.earliestExpiresAt) bucket.earliestExpiresAt = expiresAt
+      }
+      return true
+    }
+    kept.push(nowMs)
+    if (bucket.entries.has(key)) {
+      bucket.entries.delete(key)
+    } else if (bucket.entries.size >= this.maxHitEntries) {
+      // Sweep expired entries in this bucket BEFORE falling back to oldest-key LRU eviction.
+      if (bucket.earliestExpiresAt <= nowMs) this.sweepExpiredHits(bucket, nowMs)
+      while (bucket.entries.size >= this.maxHitEntries) {
+        const oldest = bucket.entries.keys().next().value
+        if (oldest === undefined) break
+        bucket.entries.delete(oldest)
+      }
+    }
+    const expiresAt = latest(kept) + limit.windowMs
+    bucket.entries.set(key, { timestamps: kept, expiresAt })
+    if (expiresAt < bucket.earliestExpiresAt) bucket.earliestExpiresAt = expiresAt
     return false
   }
 
@@ -273,7 +342,7 @@ export class SignupService {
   /** available | unavailable | invalid only; a reserved, held, active or retired slug all read as unavailable. */
   async checkSlug(input: string, ip: string): Promise<'available' | 'unavailable' | 'invalid'> {
     const now = this.now()
-    if (SLUG_CHECK_LIMITS.some((limit, index) => this.overLimit(`slug:${index}:${ip}`, limit, now))) refuse('rate_limited', 429)
+    if (SLUG_CHECK_LIMITS.some((limit, index) => this.overLimit(`slug:${index}`, ip, limit, now))) refuse('rate_limited', 429)
     const parsed = workspaceSlugSchema.safeParse(normalizeWorkspaceSlug(input))
     if (!parsed.success) return parsed.error.issues.some(issue => issue.message === 'workspace_slug_reserved') ? 'unavailable' : 'invalid'
     const taken = await this.pool.query('SELECT 1 FROM workspace_slugs WHERE slug=$1', [parsed.data])
@@ -283,7 +352,7 @@ export class SignupService {
   /** The wait after complete. The header secret is the only credential: a wrong, missing or expired one answers 404 like an unknown signup. */
   async status(id: string, secret: string | undefined): Promise<SignupStatus> {
     const now = this.now()
-    if (this.overLimit(`status:${id}`, STATUS_LIMIT, now)) refuse('rate_limited', 429)
+    if (this.overLimit('status', id, STATUS_LIMIT, now)) refuse('rate_limited', 429)
     const row = (await this.pool.query<{ slug: string; handoff_digest: Buffer | null; handoff_expires_at: Date | null }>(
       'SELECT slug,handoff_digest,handoff_expires_at FROM public_signups WHERE id=$1', [id])).rows[0]
     if (!row?.handoff_digest || !row.handoff_expires_at || row.handoff_expires_at <= now || !secret) refuse('not_found', 404)

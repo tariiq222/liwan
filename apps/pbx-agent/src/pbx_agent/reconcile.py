@@ -142,7 +142,7 @@ class Reconciler:
             if end_epoch is not None and now - end_epoch < LIVE_RACE_SETTLE_SECONDS:
                 continue
             tenant = _resolve_cdr_tenant(cdr, self._tenants, subdir_tenant=subdir_tenant)
-            if tenant is None:
+            if tenant is None or self._queue.is_tenant_purged(tenant.tenant_id):
                 continue
             payload = cdr_call_event(cdr, database=tenant.database, now=now)
             if payload is None:

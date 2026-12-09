@@ -269,6 +269,12 @@ class SessionManager:
         """Snapshot of stored session rows for ``(tenant_id, extension)`` (newest first)."""
         return [dict(row) for row in self._load_extension_rows(tenant_id, extension)]
 
+    def purge_tenant(self, tenant_id: str) -> int:
+        """Delete every local SQLite session row belonging strictly to ``tenant_id``."""
+        with self._db_lock, self._connection:
+            rc = self._connection.execute("DELETE FROM sessions WHERE tenant_id = ?", (tenant_id,)).rowcount
+            return rc if rc > 0 else 0
+
     def close(self) -> None:
         with self._db_lock:
             self._connection.close()

@@ -70,7 +70,7 @@ class LeaseLost extends Error { constructor() { super('deletion_lease_lost') } }
 class StateChanged extends Error { constructor() { super('deletion_state_changed') } }
 
 const STEP_STATES: Record<TenantDeletionStepName, string[]> = {
-  preflight: ['due', 'deleting'], stop_access: ['deleting'], unbind_relay: ['deleting'], commit: ['deleting'], delete_cards: ['deleting'], remove_storage: ['deleting'],
+  preflight: ['due', 'deleting'], stop_access: ['deleting'], unbind_relay: ['deleting'], clean_telephony: ['deleting'], commit: ['deleting'], delete_cards: ['deleting'], remove_storage: ['deleting'],
   drop_database: ['deleting'], remove_filestore: ['deleting'], remove_restore_copies: ['deleting'], purge_local_backups: ['deleting'], purge_offsite: ['deleting'],
   remove_side_files: ['deleting'], clean_registry_rows: ['deleting'], finish: ['deleting', 'deleted'], anonymise_contacts: ['deleted'], reinstate: ['withdrawn'],
 }
@@ -404,6 +404,27 @@ async function unbindRelay(ctx: Ctx): Promise<Outcome> {
   return result.state === 'not_configured' ? { skip: 'relay_not_configured' } : { evidence: { state: result.state } }
 }
 
+/** Purges the deleted tenant's state from the configured telephony cell (`pbx-agent`: cell-db, sessions, queue, local recordings); skips with clear evidence when telephony is not configured. */
+async function cleanTelephony(ctx: Ctx): Promise<Outcome> {
+  const row = await currentRow(ctx)
+  const effect = planOf(row).effect
+  const result = await ctx.effects.cleanTelephony({
+    tenantId: effect.tenantId,
+    database: effect.database,
+    assertOwned: ownership(ctx, row.plan_digest, true),
+  })
+  if (result.state === 'not_configured') return { skip: 'telephony_not_configured' }
+  return {
+    evidence: {
+      state: result.state,
+      cell_rows_deleted: result.cell_rows_deleted ?? 0,
+      queue_rows_deleted: result.queue_rows_deleted ?? 0,
+      sessions_deleted: result.sessions_deleted ?? 0,
+      recordings_deleted: result.recordings_deleted ?? 0,
+    },
+  }
+}
+
 /**
  * Whether `fresh` differs from `frozen` only in what the plan lists: a card, backup or restore copy that appeared (added) or went (a card the customer removed, a
  * backup already purged, a copy already gone) is an explainable difference. Anything else (a database, host, tenant id, name) is not.
@@ -695,6 +716,7 @@ const BEFORE_COMMIT: [TenantDeletionStepName, string, (ctx: Ctx, info: StepInfo)
 // never find the cards already gone.
 const AFTER_COMMIT: [TenantDeletionStepName, string, (ctx: Ctx, info: StepInfo) => Promise<Outcome>][] = [
   ['unbind_relay', 'remove the tenant bindings from the shared relay', unbindRelay],
+  ['clean_telephony', 'purge the tenant state from the telephony cell', cleanTelephony],
   ['remove_storage', 'empty and remove the tenant object storage', removeStorage],
   ['drop_database', 'drop the tenant database', ctx => dropStage(ctx, 'drop_database')],
   ['delete_cards', 'delete the saved cards at the provider, then mark them removed', deleteCards],

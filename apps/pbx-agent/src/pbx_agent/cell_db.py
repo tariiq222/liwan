@@ -130,6 +130,16 @@ UPSERT_RECORDING_CONFIG_SQL = (
 )
 SELECT_RECORDING_CONFIG_SQL = "SELECT tenant_id, policy, announce FROM fs_recording_config WHERE tenant_id = %s"
 
+SELECT_TENANT_DATABASE_SQL = "SELECT database FROM cell_tenants WHERE tenant_id = %s"
+SELECT_TENANT_ID_BY_DATABASE_SQL = "SELECT tenant_id FROM cell_tenants WHERE database = %s"
+SELECT_TENANT_LINE_IDS_SQL = "SELECT line_id FROM fs_lines WHERE tenant_id = %s AND mode = 'a' ORDER BY line_id"
+DELETE_TENANT_INBOUND_ROUTES_SQL = "DELETE FROM fs_inbound_routes WHERE tenant_id = %s"
+DELETE_TENANT_LINES_SQL = "DELETE FROM fs_lines WHERE tenant_id = %s"
+DELETE_TENANT_SESSIONS_SQL = "DELETE FROM fs_extension_sessions WHERE tenant_id = %s"
+DELETE_TENANT_EXTENSIONS_SQL = "DELETE FROM fs_extensions WHERE tenant_id = %s"
+DELETE_TENANT_RECORDING_CONFIG_SQL = "DELETE FROM fs_recording_config WHERE tenant_id = %s"
+DELETE_TENANT_SQL = "DELETE FROM cell_tenants WHERE tenant_id = %s"
+
 
 class CellStoreError(RuntimeError):
     """A failed ``cell-db`` operation. Never includes the DSN, credentials or database error text."""
@@ -191,6 +201,15 @@ class RecordingConfigRow:
     tenant_id: str
     policy: str
     announce: bool | None
+
+
+@dataclass(frozen=True)
+class TenantPurgeResult:
+    """Counts and line IDs removed when purging a deleted tenant from ``cell-db``."""
+
+    existed: bool
+    line_ids: tuple[int, ...] = ()
+    rows_deleted: int = 0
 
 
 def parse_gateway_name(gw_name: str) -> tuple[str, int] | None:
@@ -314,6 +333,14 @@ class CellStore(Protocol):
     def upsert_recording_config(self, tenant_id: str, *, policy: str, announce: bool) -> None: ...
 
     def get_recording_config(self, tenant_id: str) -> RecordingConfigRow | None: ...
+
+    def find_tenant_database(self, tenant_id: str) -> str | None: ...
+
+    def find_tenant_id_by_database(self, database: str) -> str | None: ...
+
+    def list_tenant_line_ids(self, tenant_id: str) -> tuple[int, ...]: ...
+
+    def purge_tenant(self, tenant_id: str) -> TenantPurgeResult: ...
 
     def reachable(self) -> bool: ...
 
@@ -851,6 +878,60 @@ class PostgresCellStore:
         with self._cache_lock:
             self._tenant_cache(tenant_id).recording_config = cfg
         return cfg
+
+    def find_tenant_database(self, tenant_id: str) -> str | None:
+        """Read ``database`` for ``tenant_id`` strictly from ``cell-db`` (fail closed on DB errors)."""
+        row = self._run(
+            lambda conn: conn.execute(SELECT_TENANT_DATABASE_SQL, (tenant_id,)).fetchone(),
+            write=False,
+        )
+        return None if row is None else str(row[0])
+
+    def find_tenant_id_by_database(self, database: str) -> str | None:
+        """Read ``tenant_id`` for ``database`` strictly from ``cell-db`` (fail closed on DB errors)."""
+        row = self._run(
+            lambda conn: conn.execute(SELECT_TENANT_ID_BY_DATABASE_SQL, (database,)).fetchone(),
+            write=False,
+        )
+        return None if row is None else str(row[0])
+
+    def list_tenant_line_ids(self, tenant_id: str) -> tuple[int, ...]:
+        """List all ``line_id`` values of ``tenant_id`` strictly from ``cell-db`` (fail closed on DB errors)."""
+        rows = self._run(
+            lambda conn: conn.execute(SELECT_TENANT_LINE_IDS_SQL, (tenant_id,)).fetchall(),
+            write=False,
+        )
+        return tuple(int(r[0]) for r in rows)
+
+    def purge_tenant(self, tenant_id: str) -> TenantPurgeResult:
+        """Atomically delete every ``cell-db`` row belonging strictly to ``tenant_id`` and evict its cache."""
+
+        def write(conn: Any) -> TenantPurgeResult:
+            line_rows = conn.execute(SELECT_TENANT_LINE_IDS_SQL, (tenant_id,)).fetchall()
+            line_ids = tuple(int(r[0]) for r in line_rows)
+            deleted = 0
+            for sql in (
+                DELETE_TENANT_INBOUND_ROUTES_SQL,
+                DELETE_TENANT_LINES_SQL,
+                DELETE_TENANT_SESSIONS_SQL,
+                DELETE_TENANT_EXTENSIONS_SQL,
+                DELETE_TENANT_RECORDING_CONFIG_SQL,
+            ):
+                cur = conn.execute(sql, (tenant_id,))
+                rc = getattr(cur, "rowcount", 0)
+                if isinstance(rc, int) and rc > 0:
+                    deleted += rc
+            tenant_cur = conn.execute(DELETE_TENANT_SQL, (tenant_id,))
+            tenant_rc = getattr(tenant_cur, "rowcount", 0)
+            if isinstance(tenant_rc, int) and tenant_rc > 0:
+                deleted += tenant_rc
+            existed = (isinstance(tenant_rc, int) and tenant_rc > 0) or deleted > 0
+            return TenantPurgeResult(existed=existed, line_ids=line_ids, rows_deleted=deleted)
+
+        result = self._run(write, write=True)
+        with self._cache_lock:
+            self._cache.pop(tenant_id, None)
+        return result
 
 
 def _close_conn(conn: Any) -> None:

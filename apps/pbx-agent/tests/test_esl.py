@@ -104,6 +104,23 @@ class EslClientTest(unittest.TestCase):
         with self.assertRaises(EslError):
             client.stop_recording("ch-fail")
 
+    def test_kill_gateway_treats_already_absent_as_ok_and_fails_on_other_errors(self) -> None:
+        fake = FakeEsl(
+            {
+                "sofia profile external killgw t_acme_line_1": "+OK\n",
+                "sofia profile external killgw t_acme_line_2": "-ERR no such gateway\n",
+                "sofia profile external killgw t_acme_line_3": "-ERR Invalid Gateway!\n",
+                "sofia profile external killgw t_acme_line_4": "-ERR profile external not running\n",
+                "sofia profile external killgw t_acme_line_5": EslError("socket closed"),
+            }
+        )
+        client = EslClient(fake)
+        self.assertTrue(client.kill_gateway("acme", 1))
+        self.assertTrue(client.kill_gateway("acme", 2))
+        self.assertTrue(client.kill_gateway("acme", 3))
+        self.assertFalse(client.kill_gateway("acme", 4))
+        self.assertFalse(client.kill_gateway("acme", 5))
+
 
 class EslWireProtocolTest(unittest.TestCase):
     def test_transport_authenticates_and_reads_content_length_reply_over_socket(self) -> None:

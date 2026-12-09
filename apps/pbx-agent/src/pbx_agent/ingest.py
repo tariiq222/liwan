@@ -92,7 +92,7 @@ class EslIngest:
     def handle(self, event: dict[str, Any], *, now: float) -> None:
         """Route one ESL event strictly by tenant domain, track live legs, and announce recordings on hangup."""
         tenant = resolve_event_tenant(event, self._tenants)
-        if tenant is None:
+        if tenant is None or self._queue.is_tenant_purged(tenant.tenant_id):
             return
         linkedid = _event_linkedid(event)
         if linkedid is not None:
@@ -117,6 +117,10 @@ class EslIngest:
     def stream_connected(self) -> None:
         """Forget every leg when the ESL stream (re)connects."""
         self._live.clear()
+
+    def purge_tenant(self, tenant_id: str) -> int:
+        """Forget every tracked live leg belonging strictly to ``tenant_id``."""
+        return self._live.clear_tenant(tenant_id)
 
 
 class _Leg(NamedTuple):
@@ -172,6 +176,13 @@ class _LiveLegs:
     def clear(self) -> None:
         with self._lock:
             self._live.clear()
+
+    def clear_tenant(self, tenant_id: str) -> int:
+        with self._lock:
+            keys = [key for key in self._live if key[0] == tenant_id]
+            for key in keys:
+                del self._live[key]
+            return len(keys)
 
 
 def _event_linkedid(event: dict[str, Any]) -> str | None:
