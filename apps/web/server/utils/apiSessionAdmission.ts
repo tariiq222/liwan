@@ -3,6 +3,7 @@ import https from 'node:https'
 import { createHash } from 'node:crypto'
 import { createError, getCookie, type H3Event } from 'h3'
 import { readBoundedInteger } from './bufferAdmission.mjs'
+import { UPSTREAM_TIMEOUT } from './upstreamDeadlines'
 
 // Session IDs are opaque, not proof of authentication. Validate unknown IDs with a
 // fixed, body-free identity request in a separate bounded lane. Forged slow uploads
@@ -25,9 +26,9 @@ const REJECTED_TTL_MS = 5_000
 // work even while an unknown session probe stalls. Raise it only below the worker count.
 const MAX_CHECKS = readBoundedInteger(process.env, { name: 'NUXT_SESSION_CHECK_CONCURRENCY', fallback: 1, min: 1, max: 16 })
 // Cold Odoo workers load the tenant registry on their first request (~2s for the full addon
-// set), so the probe budget stays above that cold-start cost while bounded at the ordinary
-// upstream deadline so a stalled probe cannot hold the lane indefinitely.
-const PROBE_TIMEOUT_MS = readBoundedInteger(process.env, { name: 'NUXT_SESSION_CHECK_TIMEOUT_MS', fallback: 5_000, min: 1_000, max: 15_000 })
+// set, longer under load on a first sign-in), so the probe budget equals the ordinary upstream
+// deadline: a stalled probe cannot hold the lane longer than any other upstream call.
+const PROBE_TIMEOUT_MS = readBoundedInteger(process.env, { name: 'NUXT_SESSION_CHECK_TIMEOUT_MS', fallback: UPSTREAM_TIMEOUT, min: 1_000, max: 15_000 })
 // Probes beyond the lane wait in a bounded FIFO queue instead of failing at once, so
 // concurrent honest re-validations and a forged-cookie flood cannot starve each other.
 const MAX_WAITERS = 32
@@ -160,7 +161,11 @@ export async function requireApiSession(event: H3Event, upstream: string, bindin
       // repeated, because the lane is held for the whole wait and queued probes would expire behind it.
       let valid = await probe()
       if (valid === 'unavailable') valid = await probe()
-      if (valid === 'unavailable' || valid === 'timeout') throw unavailable()
+      if (valid === 'unavailable' || valid === 'timeout') {
+        // Names the outcome only: the cookie and identity never reach the log.
+        console.warn(`[session-admission] validation unavailable: ${valid === 'timeout' ? `timeout after ${PROBE_TIMEOUT_MS}ms` : 'upstream failure'}`)
+        throw unavailable()
+      }
       if (valid !== true) {
         remember(rejected, MAX_REJECTED, key, { until: Date.now() + REJECTED_TTL_MS, suspended: valid === 'suspended' })
         throw valid === 'suspended' ? suspended() : required()

@@ -1,4 +1,5 @@
 import http from 'node:http'
+import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApp, defineEventHandler, toNodeListener } from 'h3'
 import { ApiErrorSchema } from '../../../../../packages/contracts/src/common/error'
@@ -367,6 +368,29 @@ it('fails a stalled probe with 503 without retrying once the configured timeout 
     expect(wire.probes).toEqual(['session_id=verified-stalled'])
   } finally { await wire.close() }
 }, 10_000)
+
+it('logs the timeout outcome once, without the session cookie, before answering 503', async () => {
+  vi.stubEnv('NUXT_SESSION_CHECK_TIMEOUT_MS', '1000')
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const wire = await fixture()
+  try {
+    wire.hold()
+    const response = await wire.call('verified-logged')
+    expect(response.status).toBe(503)
+    expect(warn).toHaveBeenCalledTimes(1)
+    const line = String(warn.mock.calls[0]?.[0])
+    expect(line).toContain('[session-admission]')
+    expect(line).toContain('timeout')
+    expect(line).not.toContain('verified-logged')
+  } finally { warn.mockRestore(); await wire.close() }
+}, 10_000)
+
+it('defaults the probe timeout to the ordinary upstream deadline', async () => {
+  const { UPSTREAM_TIMEOUT } = await import('../upstreamDeadlines')
+  const source = readFileSync(new URL('../apiSessionAdmission.ts', import.meta.url), 'utf8')
+  expect(source).toContain('fallback: UPSTREAM_TIMEOUT')
+  expect(UPSTREAM_TIMEOUT).toBe(15_000)
+})
 
 it.each([
   ['NUXT_SESSION_CHECK_CACHE_SIZE', '63', '64 to 65536'], ['NUXT_SESSION_CHECK_CACHE_SIZE', '65537', '64 to 65536'],
