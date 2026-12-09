@@ -7,6 +7,8 @@ import { tenantStatusSql } from './suspension.js'
 import { downComponents } from '../service-health.js'
 import { onboardingStageQuarantineSql, sharedJobQuarantineSql } from '../shared/onboarding.js'
 import { logText } from '../log-text.js'
+import { TOKEN_DELETE_FAILURE_CODES, TOKEN_DELETE_UNMATCHED_ACTION, TOKEN_DELETE_UNMATCHED_REASON, tokenDeleteProviderSql } from './payment-token-deletion.js'
+import { TOKEN_DELETE_KIND } from './payment-token.js'
 
 export const RENEWAL_WINDOW_DAYS = 7
 export const STALLED_HOURS = 24
@@ -188,17 +190,23 @@ const subjectsSql = `WITH latest AS (
   SELECT c.id AS customer_id, c.name, c.tenant_id, r.stuck_at AS at, r.stuck_code AS code FROM tenant_deletion_requests r JOIN customers c ON c.id=r.customer_id
   WHERE r.stuck_at IS NOT NULL AND r.state IN ('due','deleting','deleted')
   UNION ALL
+  SELECT c.id, c.name, c.tenant_id, s.finished_at,
+    'delete_cards:payment_token_operator_required method=' || (card.value->>'payment_method_id') || ' key=' || COALESCE(card.value->>'key_id','unreadable')
+      || '. ' || (s.evidence->>'action')
+  FROM tenant_deletion_steps s JOIN tenant_deletion_requests r ON r.id=s.request_id JOIN customers c ON c.id=r.customer_id
+  CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN s.error_code='payment_token_operator_required' THEN s.evidence->'cards' ELSE '[]'::jsonb END) card
+  JOIN payment_methods m ON m.customer_id=c.id AND m.id::text=card.value->>'payment_method_id'
+  WHERE s.step='delete_cards' AND s.state='skipped' AND m.provider_token IS NOT NULL
+  UNION ALL
   SELECT c.id, c.name, c.tenant_id, r.withdrawn_at, 'reinstate:' || COALESCE(rs.error_code, 'pending')
   FROM tenant_deletion_requests r JOIN customers c ON c.id=r.customer_id
   JOIN tenant_deletion_steps sa ON sa.request_id=r.id AND sa.step='stop_access' AND sa.evidence ? 'prior'
   LEFT JOIN tenant_deletion_steps rs ON rs.request_id=r.id AND rs.step='reinstate'
   WHERE r.state='withdrawn' AND r.committed_at IS NULL AND COALESCE(rs.state,'') <> 'done' AND r.withdrawn_at < now() - interval '15 minutes'
-), form_payment_review AS (
-  -- A card form payment the vendor must look up at the provider, for a customer who did something: an attempt used with no payment ever
-  -- reported (while its order is still unpaid and its attempt has no payment), a paid payment that held this attempt's own callback secret but
-  -- could not be settled (money with nothing settled; until that payment is settled or refunded), or a card token the provider would not
-  -- delete (two weeks). One item per customer, dated by the latest.
-  SELECT DISTINCT ON (c.id) c.id AS customer_id, c.name, c.tenant_id, e.at, e.detail FROM (
+), form_attempt_review AS (
+  -- A card form payment the vendor must look up: an attempt used with no payment reported, or a paid payment that held
+  -- its attempt's callback secret but could not be settled. Keep the latest unresolved attempt for the customer.
+  SELECT DISTINCT ON (e.customer_id) e.customer_id, e.at, e.detail FROM (
     SELECT a.created_at AS at, o.customer_id, 'attempt_needs_review' AS detail FROM audit_events a JOIN orders o ON o.id::text = a.subject
       WHERE a.action = 'payment.form_attempt_needs_review' AND o.payment_state = 'awaiting_payment' AND NOT o.cancelled
         AND NOT EXISTS (SELECT 1 FROM payment_attempts pa WHERE pa.id::text = a.metadata->>'attempt_id' AND pa.provider_ref IS NOT NULL)
@@ -208,11 +216,27 @@ const subjectsSql = `WITH latest AS (
         AND a.metadata->>'reason' IN ('payment_bound_elsewhere', 'attempt_has_other_payment', 'settlement_mismatch')
         AND NOT EXISTS (SELECT 1 FROM payment_attempts pa WHERE pa.provider_ref = a.metadata->>'payment_id' AND pa.status = 'succeeded')
         AND NOT EXISTS (SELECT 1 FROM audit_events r WHERE r.action = 'payment.form_payment_refunded' AND r.metadata->>'payment_id' = a.metadata->>'payment_id')
-    UNION ALL
-    SELECT ob.processed_at, (ob.payload->>'customer_id')::uuid, 'token_not_deleted: ' || COALESCE(ob.payload#>>'{card,brand}', 'card') || ' ' || COALESCE(ob.payload#>>'{card,last_four}', '')
-      FROM commercial_outbox ob WHERE ob.kind = 'payment_token.delete' AND ob.status = 'failed' AND ob.processed_at > now() - interval '14 days' AND ob.payload->>'customer_id' IS NOT NULL
-  ) e JOIN customers c ON c.id = e.customer_id
-  ORDER BY c.id, e.at DESC
+  ) e ORDER BY e.customer_id, e.at DESC
+), token_delete_unmatched AS MATERIALIZED (
+  -- The scheduler audits a job it finds no adapter for once.
+  SELECT a.subject AS outbox_id, min(a.created_at) AS at FROM audit_events a WHERE a.action='${TOKEN_DELETE_UNMATCHED_ACTION}' GROUP BY a.subject
+), token_deletion_review AS (
+  -- Each unresolved failure is actionable. An audit from an unmatched worker is a warning, not a terminal transition.
+  -- The audits are read as one list, never per job row: the finished jobs of the kind grow without bound.
+  SELECT ob.payload->>'customer_id' AS customer_id, max(COALESCE(ob.processed_at, unmatched.at, ob.created_at)) AS at,
+    string_agg('token_not_deleted: ' || ob.id::text || ' ' || (${tokenDeleteProviderSql('ob')}) || ' ' ||
+      CASE WHEN ob.payload->>'error' IN (${TOKEN_DELETE_FAILURE_CODES.map(code => `'${code}'`).join(',')}) THEN ob.payload->>'error'
+           WHEN unmatched.outbox_id IS NOT NULL THEN '${TOKEN_DELETE_UNMATCHED_REASON}'
+           ELSE 'provider_error' END, '; ' ORDER BY ob.created_at,ob.id) AS detail
+  FROM commercial_outbox ob
+  LEFT JOIN token_delete_unmatched unmatched ON unmatched.outbox_id=ob.id::text AND ob.status='pending'
+  WHERE ob.kind='${TOKEN_DELETE_KIND}' AND ob.payload->>'customer_id' IS NOT NULL
+    AND (ob.status='failed' OR (ob.status='pending' AND (unmatched.outbox_id IS NOT NULL OR ob.payload ? 'error')))
+  GROUP BY ob.payload->>'customer_id'
+), form_payment_review AS (
+  SELECT c.id AS customer_id, c.name, c.tenant_id, GREATEST(f.at,t.at) AS at, concat_ws('; ',f.detail,t.detail) AS detail
+  FROM customers c LEFT JOIN form_attempt_review f ON c.id=f.customer_id LEFT JOIN token_deletion_review t ON c.id::text=t.customer_id
+  WHERE f.customer_id IS NOT NULL OR t.customer_id IS NOT NULL
 ), provider_payment_review AS (
   -- A paid payment the provider reported that no customer is shown to have made: it did not hold any attempt's secret (a plain callback
   -- mismatch, a wrong amount, an unknown description), so no customer is blamed. One item per payment, until it is settled or refunded.

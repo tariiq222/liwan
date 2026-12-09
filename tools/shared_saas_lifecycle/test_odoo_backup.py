@@ -572,10 +572,13 @@ class ComposeFixture:
         self.dumps = 0
         self.streams = []
         self.before_dump = lambda number: None
-        passphrase = root / 'passphrase'
+        keyring = root / 'keyring'
+        keyring.mkdir(mode=0o700)
+        keyring.chmod(0o700)
+        passphrase = keyring / 'k2'
         passphrase.write_text('one console backup passphrase\n', encoding='utf-8')
         passphrase.chmod(0o600)
-        self.environment = patch.dict(os.environ, {'LIWAN_BACKUP_PASSPHRASE_FILE': str(passphrase)})
+        self.environment = patch.dict(os.environ, {'LIWAN_BACKUP_KEYRING_DIR': str(keyring), 'LIWAN_BACKUP_KEY_ID': 'k2'})
 
     def add(self, content, store=True):
         key, sha1, size = attachment(content)
@@ -666,7 +669,8 @@ class LiveCaptureTests(unittest.TestCase):
         self.assertEqual(capture_directory.parent, runner.store_root / self.fixture.TENANT / 'candidate')
         manifest = json.loads(manifest_path.read_text())
         self.assertEqual((manifest['format'], manifest['kind'], manifest['consistency'], manifest['tenant']),
-                         ('odoo-pg-bucket-v2', 'candidate', 'SNAPSHOT', self.fixture.TENANT))
+                         ('odoo-pg-bucket-v3', 'candidate', 'SNAPSHOT', self.fixture.TENANT))
+        self.assertEqual(manifest['key_id'], 'k2')
         self.assertEqual((manifest['contents_object_count'], manifest['contents_object_bytes']), (2, 21))
         self.assertEqual(json.loads((runner.artifact / 'reservation.json').read_text()), {
             'digest': 'd' * 64, 'attemptId': self.fixture.ATTEMPT, 'sourceImageId': SOURCE_IMAGE, 'postgresImageId': POSTGRES_IMAGE})
@@ -775,7 +779,7 @@ class LiveCaptureTests(unittest.TestCase):
     def test_a_capture_without_a_usable_key_is_refused_before_anything_is_reserved(self):
         runner = self.fixture.runner()
         stages = []
-        with patch.dict(os.environ, {'LIWAN_BACKUP_PASSPHRASE_FILE': str(self.fixture.root / 'absent')}), \
+        with patch.dict(os.environ, {'LIWAN_BACKUP_KEYRING_DIR': str(self.fixture.root / 'absent')}), \
                 patch.object(odoo_backup, 'permit', stages.append), \
                 self.assertRaisesRegex(odoo_effect.EffectError, '^backup_key_unavailable$'):
             runner.capture()

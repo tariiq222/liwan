@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { Pool } from 'pg'
+import { paymentTokenKeyring } from '../config.js'
+import { sealPaymentToken } from '../commercial/payment-token.js'
 import { migrate } from '../db.js'
 import { url } from './commercial-helpers.js'
 
@@ -82,11 +84,13 @@ suite('schema_058 carries a database that ran schema_001..057', () => {
     await expect(pool.query("UPDATE payment_attempts SET callback_secret='short' WHERE id=$1", [ids.direct])).rejects.toMatchObject({ constraint: 'payment_attempts_callback_secret_check' })
     await pool.query("UPDATE payment_attempts SET kind='saved_card',provider_intent_ref=NULL,callback_secret=NULL,declined_payment_ref=NULL WHERE id=$1", [ids.direct])
     await expect(insert({ provider_token: null })).rejects.toMatchObject({ constraint: 'payment_methods_token_present_check' })
-    await expect(insert({ provider_token: '' })).rejects.toMatchObject({ constraint: 'payment_methods_token_present_check' })
+    await expect(insert({ provider_token: Buffer.alloc(0) })).rejects.toMatchObject({ constraint: 'payment_methods_token_present_check' })
     await insert({ provider_token: null, status: 'removed', removed_at: new Date(), removed_by: 'system' })
-    await insert({ provider_token: 'tok_active_62', status: 'inactive' })
-    await expect(pool.query("UPDATE payment_methods SET provider_token=NULL WHERE provider_token='tok_active_62'")).rejects.toMatchObject({ constraint: 'payment_methods_token_present_check' })
-    await pool.query("UPDATE payment_methods SET status='removed',removed_at=now(),removed_by='system',provider_token=NULL WHERE provider_token='tok_active_62'")
+    const id = randomUUID()
+    await insert({ id, status: 'inactive' })
+    await expect(pool.query('UPDATE payment_methods SET provider_token=NULL,token_fingerprint=NULL WHERE id=$1', [id])).rejects.toMatchObject({ constraint: 'payment_methods_token_present_check' })
+    await expect(pool.query("UPDATE payment_methods SET status='removed',removed_at=now(),removed_by='system',provider_token=NULL WHERE id=$1", [id])).rejects.toMatchObject({ constraint: 'payment_methods_token_present_check' })
+    await pool.query("UPDATE payment_methods SET status='removed',removed_at=now(),removed_by='system',provider_token=NULL,token_fingerprint=NULL WHERE id=$1", [id])
   })
 
   it('drops the subscription token and keeps the auto-renew consent check', async () => {
@@ -101,8 +105,10 @@ suite('schema_058 carries a database that ran schema_001..057', () => {
   })
 
   const insert = (over: Record<string, unknown> = {}) => {
-    const row = { id: randomUUID(), customer_id: ids.customer, provider: 'moyasar', mode: 'live', provider_token: `tok_${randomUUID()}`, brand: 'visa', last_four: '4242', exp_month: 12, exp_year: 2030,
-      status: 'active', is_default: false, consent_at: new Date(), consent_text_version: 'v1', created_by: 'test', removed_at: null, removed_by: null, ...over }
+    const { id = randomUUID(), token = `tok_${randomUUID()}`, ...fields } = over
+    const sealed = fields.provider_token === null ? null : sealPaymentToken(paymentTokenKeyring(process.env), String(id), String(token))
+    const row = { id, customer_id: ids.customer, provider: 'moyasar', mode: 'live', provider_token: sealed?.box ?? null, token_fingerprint: sealed?.fingerprint ?? null, brand: 'visa', last_four: '4242', exp_month: 12, exp_year: 2030,
+      status: 'active', is_default: false, consent_at: new Date(), consent_text_version: 'v1', created_by: 'test', removed_at: null, removed_by: null, ...fields }
     const keys = Object.keys(row)
     return pool.query(`INSERT INTO payment_methods(${keys.join(',')}) VALUES(${keys.map((_, i) => `$${i + 1}`).join(',')})`, Object.values(row))
   }
@@ -120,9 +126,9 @@ suite('schema_058 carries a database that ran schema_001..057', () => {
   })
 
   it('allows one provider token once and one default active method per customer', async () => {
-    await insert({ provider_token: 'tok_unique', is_default: true })
-    await expect(insert({ provider_token: 'tok_unique' })).rejects.toMatchObject({ constraint: 'payment_methods_token_unique' })
-    await insert({ provider_token: 'tok_unique', mode: 'test' })
+    await insert({ token: 'tok_unique', is_default: true })
+    await expect(insert({ token: 'tok_unique' })).rejects.toMatchObject({ constraint: 'payment_methods_token_unique' })
+    await insert({ token: 'tok_unique', mode: 'test' })
     await expect(insert({ is_default: true })).rejects.toMatchObject({ constraint: 'payment_methods_one_default' })
     // A default that is no longer active does not block the next default, and a non-default active row never does.
     await insert({ is_default: true, status: 'inactive' })

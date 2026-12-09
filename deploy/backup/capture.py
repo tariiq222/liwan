@@ -47,6 +47,7 @@ from deploy.backup.recover import latest_artifact
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+    from deploy.backup.keyring import Keyring
     from deploy.backup.store import ObjectStore
 
 # Owner decisions, 2026-11-06. Change them in RetentionPolicy, not at a call site.
@@ -147,7 +148,7 @@ def capture(
     source: snapshot.CaptureSource,
     kind: str,
     work_root: Path,
-    passphrase_file: Path,
+    keyring: Keyring,
     now: datetime | None = None,
     runner: Callable[..., object] = subprocess.run,
 ) -> BackupManifest:
@@ -166,7 +167,7 @@ def capture(
     )
     captured_at = as_utc(now)
     require(work_root.is_absolute(), 'the work root must be an absolute path')
-    artifact.require_passphrase_file(passphrase_file)
+    key_file = keyring.current_file()
     prefix = artifact.artifact_prefix(tenant, kind, captured_at)
     require(not store.list(prefix), 'the backup store already holds objects for this capture stamp')
     work_root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -178,7 +179,7 @@ def capture(
 
         ciphertext = Path(private) / artifact.ARTIFACT_CIPHERTEXT_NAME
         ciphertext_sha256 = artifact.encrypt_file(
-            plain_tar, ciphertext, passphrase_file=passphrase_file, runner=runner,
+            plain_tar, ciphertext, key_file=key_file, runner=runner,
         )
         manifest = BackupManifest(
             tenant=tenant,
@@ -192,8 +193,9 @@ def capture(
             contents_sha256=snapshot_payload['contents_sha256'],
             contents_object_count=snapshot_payload['contents_object_count'],
             contents_object_bytes=snapshot_payload['contents_object_bytes'],
+            key_id=keyring.current_id,
         )
-        manifest_bytes = manifest.to_json(passphrase_file).encode('utf-8')
+        manifest_bytes = manifest.to_json(keyring).encode('utf-8')
         listing = artifact.checksums(
             (manifest.ciphertext_sha256, artifact.sha256_bytes(manifest_bytes)),
             (artifact.ARTIFACT_CIPHERTEXT_NAME, artifact.MANIFEST_NAME),
@@ -325,8 +327,10 @@ def status(*, record: Path, now: datetime | None = None) -> dict[str, object]:
         rpo_ok = rpo_ok and drill_record.get('rpo_ok') is not False
         rto_ok = rto_ok and drill_record.get('rto_ok') is not False
     freshness = None if finished_at is None else (current - finished_at).total_seconds()
+    checks = drill_record.get('checks', {}) if drill_record else {}
     verified = (
         drill_record is not None and drill_record.get('restore_verified') is True
+        and isinstance(checks, dict) and all(check is not False for check in checks.values())
         and rpo_ok and rto_ok and freshness is not None
         and 0 <= freshness <= active.rpo_seconds
     )

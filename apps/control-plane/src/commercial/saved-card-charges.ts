@@ -4,7 +4,9 @@ import { cardExpired, riyadhDate } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { deletionClockRunningSql } from './tenant-deletion-read.js'
 import { holdsFreeBaseLockSql } from './free-base.js'
-import { defaultPaymentMethod, type ActivePaymentMethodRow } from './payment-methods.js'
+import { defaultPaymentMethod } from './payment-methods.js'
+import { openPaymentToken, PaymentTokenKeyUnavailable, PaymentTokenUnreadable } from './payment-token.js'
+import { disableAutoRenew } from './auto-renew.js'
 import { enqueueBillingNotice, type SkipReason } from './billing-notices.js'
 import { DUPLICATE_REFUSAL_CODE, failSavedCardAttempt, refuseSavedCardAttempt } from './saved-card-failure.js'
 import { LIVE_ATTEMPT_STATUSES } from './form-payments.js'
@@ -19,7 +21,7 @@ type Money = { minor: number; currency: string; exponent: number }
 type Plan =
   | { kind: 'skip' }
   | { kind: 'settle'; attempt: Row }
-  | { kind: 'charge'; attemptId: string; method: ActivePaymentMethodRow; amount: Money; callback_url: string; redrive: boolean; attempt: Row }
+  | { kind: 'charge'; attemptId: string; method: { id: string; token: string }; amount: Money; callback_url: string; redrive: boolean; attempt: Row }
 
 /** Tells the customer, once per invoice and only before any charge was made for it, that this invoice is paid by hand and why. */
 const noteSkip = (client: PoolClient, subscriptionId: string, invoiceId: string, made: number, reason: SkipReason) =>
@@ -78,6 +80,20 @@ async function planCharge(client: PoolClient, input: { order_id: string; subscri
     const dueOn = chargeDueOn(riyadhDate(invoice.created_at), made)
     if (dueOn === null || today < dueOn) return { kind: 'skip' }
   }
+  let token: string
+  try { token = openPaymentToken(method.id, method.provider_token) } catch (error) {
+    if (!(error instanceof PaymentTokenUnreadable) && !(error instanceof PaymentTokenKeyUnavailable)) throw error
+    const missingKey = error instanceof PaymentTokenKeyUnavailable
+    if (!missingKey) await client.query("UPDATE payment_methods SET status='inactive' WHERE id=$1 AND status='active'", [method.id])
+    const reason = missingKey ? 'The saved card needs a payment token key that is not configured; no charge was made'
+      : 'The saved card token could not be opened; no charge was made'
+    await disableAutoRenew(client, sub.id, { actor: 'system', reason })
+    await client.query(`INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,'system','payment.saved_card_unusable',$2,$3,$4)`,
+      [randomUUID(), order.id, reason, JSON.stringify({ payment_method_id: method.id, code: missingKey ? error.code : 'token_unreadable', ...(missingKey ? { key_id: error.keyId } : {}) })])
+    await noteSkip(client, sub.id, invoice.id, made, 'card_unusable')
+    return { kind: 'skip' }
+  }
+  const chargeMethod = { id: method.id, token }
   const attemptId: string = open?.id ?? randomUUID()
   let callback_url: string
   try { callback_url = paymentReturnUrls(await input.returnOrigin(sub.customer_id), attemptId) }
@@ -88,14 +104,14 @@ async function planCharge(client: PoolClient, input: { order_id: string; subscri
   }
   if (open) {
     await client.query('UPDATE payment_attempts SET charge_sent_at=now() WHERE id=$1', [open.id])
-    return { kind: 'charge', attemptId, attempt: open, method, amount, callback_url, redrive: true }
+    return { kind: 'charge', attemptId, attempt: open, method: chargeMethod, amount, callback_url, redrive: true }
   }
   // The attempt's id is the provider's idempotency key and, at the provider, the payment's id: a lost answer is found again by it.
   const attempt = (await client.query(`INSERT INTO payment_attempts(id,order_id,invoice_id,provider,mode,merchant_ref,provider_ref,amount_minor,currency,exponent,kind,payment_method_id,charge_sent_at)
     VALUES($1,$2,$3,$4,$5,$2::uuid::text,$1::uuid::text,$6,$7,$8,'saved_card',$9,now()) RETURNING *`,
   [attemptId, order.id, invoice.id, adapter.provider, adapter.mode, amount.minor, amount.currency, amount.exponent, method.id])).rows[0]
   await client.query("UPDATE renewals SET status='charging' WHERE order_id=$1 AND status IN ('invoiced','past_due')", [order.id])
-  return { kind: 'charge', attemptId, attempt, method, amount, callback_url, redrive: false }
+  return { kind: 'charge', attemptId, attempt, method: chargeMethod, amount, callback_url, redrive: false }
 }
 
 /**
@@ -158,11 +174,11 @@ const closeWith = <T>(pool: Pool, work: (client: PoolClient) => Promise<T>) => t
  * call of this attempt reached the provider: the payment is looked up by the attempt id. Any other thrown error that is not transient is
  * the request's own fault: the attempt is closed and the vendor sees it, instead of being parked and looked up for ever.
  */
-async function chargeSavedCard(pool: Pool, adapter: PaymentAdapter, input: { attemptId: string; order_id: string; method: { id: string; provider_token: string }; amount: Money; callback_url: string }): Promise<void> {
+async function chargeSavedCard(pool: Pool, adapter: PaymentAdapter, input: { attemptId: string; order_id: string; method: { id: string; token: string }; amount: Money; callback_url: string }): Promise<void> {
   const { attemptId, order_id } = input
   let charged: ChargeTokenOutcome
   try {
-    charged = await adapter.chargeToken({ given_id: attemptId, token: input.method.provider_token, amount: input.amount,
+    charged = await adapter.chargeToken({ given_id: attemptId, token: input.method.token, amount: input.amount,
       description: `LiwanOS renewal ${order_id}`, callback_url: input.callback_url })
   } catch (error) {
     const code = (error as { code?: string })?.code ?? 'error'

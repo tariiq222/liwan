@@ -41,12 +41,14 @@ trap cleanup EXIT
 AI_MOCK_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
 # The assistant refuses to run when its usage cannot be recorded, so the server also needs a usage-key root; the mock only checks its shape.
 AI_USAGE_ROOT="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+# A production build also refuses the assistant without the key of its phone and email tokens.
+AI_MOCK_TOKEN_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
 npx nuxt build
 # The customer commercial pages (/subscription, /invite/accept) are switched on at runtime and read the mock's stub control plane.
 NUXT_CUSTOMER_COMMERCIAL_ENABLED=true NUXT_PUBLIC_CUSTOMER_COMMERCIAL_ENABLED=true \
   NUXT_CUSTOMER_COMMERCIAL_CONTROL_URL="http://127.0.0.1:$MOCK_PORT" NUXT_CUSTOMER_COMMERCIAL_SERVICE_KEY="mock-commercial-service-key-0123456789abcdef" \
   NUXT_CUSTOMER_COMMERCIAL_ISSUER=liwan-e2e-mock NUXT_CUSTOMER_COMMERCIAL_PUBLIC_ORIGIN="$E2E_BASE_URL" NUXT_CUSTOMER_COMMERCIAL_TENANT_ID=tenant-e2e \
-  NUXT_AI_SERVICE_URL="http://127.0.0.1:$AI_MOCK_PORT" NUXT_AI_SERVICE_TOKEN="$AI_MOCK_TOKEN" LIWAN_AI_USAGE_KEY="$AI_USAGE_ROOT" \
+  NUXT_AI_SERVICE_URL="http://127.0.0.1:$AI_MOCK_PORT" NUXT_AI_SERVICE_TOKEN="$AI_MOCK_TOKEN" NUXT_AI_TOKEN_KEY="$AI_MOCK_TOKEN_KEY" LIWAN_AI_USAGE_KEY="$AI_USAGE_ROOT" \
   PORT="$WEB_PORT" node .output/server/index.mjs > nuxt.log 2>&1 &
 SERVER_PID=$!
 for _ in $(seq 1 60); do

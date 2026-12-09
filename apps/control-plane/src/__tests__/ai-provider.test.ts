@@ -1,3 +1,5 @@
+import { testKeyring } from './helpers/keyring.js'
+import { resealAll } from '../reseal.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -7,7 +9,8 @@ import { join } from 'node:path'
 import { Pool, type PoolClient } from 'pg'
 import type { VendorCapability } from '@liwan/commercial-contracts'
 import { migrate } from '../db.js'
-import type { Config } from '../config.js'
+import { paymentTokenKeyring, type Config } from '../config.js'
+import { removeAuditEvents } from './helpers/audit-events.js'
 import { aiProviderHttp } from '../ai-provider/http.js'
 import { AI_PROVIDER_SAVE_LOCK } from '../ai-provider/store.js'
 import { syncProviderFile } from '../ai-provider/sync.js'
@@ -303,10 +306,28 @@ describe('testing a connection', () => {
   })
 })
 
+it('finishes provider DNS validation before checking out a connection', async () => {
+  const unavailable = new Error('fixture checkout')
+  const connect = vi.fn().mockRejectedValue(unavailable)
+  let queried!: () => void, resume!: () => void
+  const resolving = new Promise<void>(resolve => { queried = resolve })
+  const pending = new Promise<void>(resolve => { resume = resolve })
+  const saved = aiProviderHttp({ connect } as unknown as Pool, {} as Config, {
+    method: 'PATCH', pathname: '/v1/platform/ai-provider', auth: { actor: 7, capabilities: ['vendor.ai.manage'], stepUpFresh: true, method: 'PATCH' },
+    requireCapability: () => {}, fail: (status, code) => Object.assign(new Error(code), { status, code }),
+    raw: JSON.stringify({ margin_bps: 2000, providers: { llm: { preset: 'custom', base_url: 'https://llm.example.test' } }, models: {}, routes: {}, reason: 'Save provider' }),
+  }, { resolve: async () => { queried(); await pending; return ['8.8.8.8'] } })
+  const rejected = expect(saved).rejects.toBe(unavailable)
+  await resolving
+  try { expect(connect).not.toHaveBeenCalled() }
+  finally { resume(); await rejected }
+  expect(connect).toHaveBeenCalledOnce()
+})
+
 const url = process.env.CONTROL_TEST_DATABASE_URL
 if (url && new URL(url).pathname !== '/liwan_control_scratch_aiprovider') throw new Error('AI provider tests require their own scratch DB')
 const suite = url ? describe : describe.skip
-const SECRET = Buffer.from('a'.repeat(48))
+const SECRET = { currentId: 'k1', secrets: new Map([['k1', Buffer.from('a'.repeat(48))]]) }
 
 suite('live PostgreSQL platform provider routes', () => {
   const pool = new Pool({ connectionString: url, max: 4 })
@@ -347,9 +368,9 @@ suite('live PostgreSQL platform provider routes', () => {
   afterAll(async () => { await pool.end() })
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'ai-provider-'))
-    config = { admin: { secretKey: SECRET, rpId: 'localhost', origin: 'http://localhost', rpName: 'LiwanOS' }, aiPlatformProviderPath: providerFile() } as unknown as Config
+    config = { admin: { keyring: SECRET, rpId: 'localhost', origin: 'http://localhost', rpName: 'LiwanOS' }, aiPlatformProviderPath: providerFile() } as unknown as Config
     await pool.query('TRUNCATE ai_route, ai_model, ai_provider, ai_provider_config')
-    await pool.query("DELETE FROM audit_events WHERE action LIKE 'ai.platform_provider.%'")
+    await removeAuditEvents(pool, "action LIKE 'ai.platform_provider.%'")
   })
 
   it('answers nothing outside its resource, needs the operations capability for every route and refuses unknown methods', async () => {
@@ -650,6 +671,40 @@ suite('live PostgreSQL platform provider routes', () => {
     expect((await call('GET', '')).body.setting).toMatchObject({ margin_bps: 2222, revision: 3, delivery: 'delivered' })
   })
 
+  it('fences save and redelivery while a disconnected writer still owns file rollback', async () => {
+    await routedSave()
+    const first = await readFile(providerFile(), 'utf8')
+    const again = (margin_bps: number) => config1({ default: 'mid' }, { providers: { oai: { preset: 'openai' } }, margin_bps })
+    let disconnected!: () => void, resume!: () => void
+    const lostDbLock = new Promise<void>(resolve => { disconnected = resolve })
+    const continueRollback = new Promise<void>(resolve => { resume = resolve })
+    const failing = { query: pool.query.bind(pool), connect: async () => {
+      const client = await pool.connect()
+      client.on('error', () => {}) // The test terminates this raw PostgreSQL checkout on purpose.
+      const ended = new Promise<void>(resolve => { client.once('end', resolve) })
+      const pid = (await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid
+      return withQueryHook(client, async (sql, run) => {
+        if (sql !== 'COMMIT') return run()
+        await pool.query('SELECT pg_terminate_backend($1)', [pid])
+        await ended
+        disconnected()
+        await continueRollback
+        throw new Error('commit connection lost')
+      })
+    } } as unknown as Pool
+    const loser = call('PATCH', '', again(1111), { pool: failing }).catch((error: Error) => error)
+    await lostDbLock
+    try {
+      expect(await readFile(providerFile(), 'utf8')).not.toBe(first)
+      expect(await call('PATCH', '', again(2222))).toEqual({ status: 503, body: { code: 'provider_file_unavailable' } })
+      expect(await call('POST', '/redeliver', { reason: 'Repair file' })).toEqual({ status: 503, body: { code: 'provider_file_unavailable' } })
+    } finally { resume(); await loser }
+    expect(await loser).toMatchObject({ message: 'commit connection lost' })
+    expect(await readFile(providerFile(), 'utf8')).toBe(first)
+    expect((await call('PATCH', '', again(2222))).body.setting).toMatchObject({ margin_bps: 2222, revision: 3, delivery: 'delivered' })
+    expect(await fileJson()).toMatchObject({ margin_bps: 2222, revision: 3 })
+  })
+
   it('needs the control plane secret to take a key', async () => {
     const noSecret = { ...config, admin: undefined } as Config
     expect((await call('PATCH', '', config1(), { config: noSecret })).body.code).toBe('secret_key_unavailable')
@@ -798,10 +853,24 @@ suite('live PostgreSQL platform provider routes', () => {
       expect((await audits()).map(row => row.metadata.outcome)).toEqual(['secret_key_unavailable'])
     })
 
+    it('seals the key under its key id and delivers it after a k1 to k2 re-seal with k1 removed from the ring', async () => {
+      await routedSave()
+      const sealed = async () => (await pool.query('SELECT api_key_sealed FROM ai_provider')).rows[0].api_key_sealed as Buffer
+      expect((await sealed()).subarray(0, 3)).toEqual(Buffer.from([2, 0x6b, 0x31]))
+      const k2 = { currentId: 'k2', secrets: new Map([['k2', Buffer.alloc(32, 6)]]) }
+      expect((await resealAll(pool, { admin: { currentId: 'k2', secrets: new Map([...SECRET.secrets, ...k2.secrets]) }, paymentTokens: paymentTokenKeyring(process.env) }, false)).ok).toBe(true)
+      expect((await sealed()).subarray(0, 3)).toEqual(Buffer.from([2, 0x6b, 0x32]))
+      expect((await resealAll(pool, { admin: k2, paymentTokens: paymentTokenKeyring(process.env) }, true)).ok).toBe(true)
+      await rm(providerFile())
+      const rotated = { ...config, admin: { ...config.admin!, keyring: k2 } } as Config
+      expect((await redeliver(REASON, { config: rotated })).body.outcome).toBe('written')
+      expect(JSON.stringify(await fileJson())).toContain(KEY)
+    })
+
     it('answers 503 secret_key_unavailable for a sealed key the secret cannot open, and audits it', async () => {
       await routedSave()
       await rm(providerFile())
-      const wrong = { ...config, admin: { ...config.admin!, secretKey: Buffer.alloc(32, 9) } } as Config
+      const wrong = { ...config, admin: { ...config.admin!, keyring: testKeyring(9) } } as Config
       expect(await redeliver(REASON, { config: wrong })).toEqual({ status: 503, body: { code: 'secret_key_unavailable' } })
       await expect(readFile(providerFile(), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
       expect((await audits()).map(row => row.metadata.outcome)).toEqual(['secret_key_unavailable'])

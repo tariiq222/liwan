@@ -11,7 +11,7 @@ from odoo import Command, fields
 from odoo.tests import new_test_user
 
 from odoo.addons.liwan_api.tests.common import LiwanApiCase
-from odoo.addons.liwan_core.models.secret_box import KEY_ENV
+from odoo.addons.liwan_core.models.secret_box import KEY_ID_ENV, KEYS_ENV
 from odoo.addons.liwan_integrations_sa.providers import tiktok as integration_tiktok
 
 PASSWORD = 'inbox_pass_123'
@@ -78,7 +78,7 @@ class LiwanInboxCase(LiwanApiCase):
     def setUpClass(cls):
         super().setUpClass()
         key = base64.urlsafe_b64encode(os.urandom(32)).decode()
-        env_patch = patch.dict(os.environ, {KEY_ENV: key})
+        env_patch = patch.dict(os.environ, {KEYS_ENV: f'k1:{key}', KEY_ID_ENV: 'k1'})
         env_patch.start()
         cls.addClassCleanup(env_patch.stop)
         cls.agent = cls._user('inbox_agent', 'inbox_agent')

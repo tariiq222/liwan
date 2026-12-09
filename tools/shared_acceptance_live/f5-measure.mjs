@@ -5,6 +5,8 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 const dir = dirname(fileURLToPath(import.meta.url))
+// The shared edge issues the session under the `__Host-` prefix.
+const SESSION_COOKIE = '__Host-session_id'
 const state = Object.fromEntries(readFileSync(resolve(dir, '.state'), 'utf8').trim().split('\n').map(line => {
   const i = line.indexOf('='); return [line.slice(0, i), line.slice(i + 1).replace(/^'|'$/g, '')]
 }))
@@ -39,13 +41,13 @@ try {
     const auth = await request(host, '/api/auth/login', 'POST', {
       login: `admin@${host}`, password: readFileSync(resolve(state.TMPDIR_BASE, `admin_${name}_password`), 'utf8').trim() })
     if (auth.status !== 200) throw new Error(`Session setup ${name}: HTTP ${auth.status}`)
-    const raw = (auth.headers['set-cookie'] || []).filter(c => c.startsWith('session_id=')).at(-1)
+    const raw = (auth.headers['set-cookie'] || []).filter(c => c.startsWith(`${SESSION_COOKIE}=`)).at(-1)
     if (!raw) throw new Error(`Session setup ${name}: no session cookie`)
-    const value = raw.split(';')[0].slice('session_id='.length)
+    const value = raw.split(';')[0].slice(SESSION_COOKIE.length + 1)
     const context = await browser.newContext({ locale: 'ar-SA', ignoreHTTPSErrors: true })
-    await context.addCookies([{ name: 'session_id', value, domain: host, path: '/', secure: true, httpOnly: true, sameSite: 'Lax' }])
+    await context.addCookies([{ name: SESSION_COOKIE, value, domain: host, path: '/', secure: true, httpOnly: true, sameSite: 'Lax' }])
     const page = await context.newPage()
-    tenants.push({ name, host, context, page, cookie: `session_id=${value}`, current: null })
+    tenants.push({ name, host, context, page, cookie: `${SESSION_COOKIE}=${value}`, current: null })
     page.on('request', r => {
       const t = tenants.find(t => t.page === page)
       if (!t?.current || !r.url().includes('.accept.liwan.localhost')) return

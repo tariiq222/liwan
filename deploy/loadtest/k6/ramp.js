@@ -32,10 +32,12 @@ export const options = {
   },
 };
 
+// The shared edge issues the session under the `__Host-` prefix.
+const SESSION_COOKIE = '__Host-session_id';
 let sessionCookie = null;
 
 function authHeaders() {
-  return { 'Content-Type': 'application/json', Cookie: `session_id=${sessionCookie}` };
+  return { 'Content-Type': 'application/json', Cookie: `${SESSION_COOKIE}=${sessionCookie}` };
 }
 
 function loginOnce() {
@@ -45,8 +47,8 @@ function loginOnce() {
     JSON.stringify({ login: LOGIN, password: PASSWORD }),
     { headers: { 'Content-Type': 'application/json' }, tags: { name: 'login' }, timeout: '120s' },
   );
-  if (res.status === 200 && res.cookies.session_id) {
-    sessionCookie = res.cookies.session_id[0].value;
+  if (res.status === 200 && res.cookies[SESSION_COOKIE]) {
+    sessionCookie = res.cookies[SESSION_COOKIE][0].value;
   }
 }
 

@@ -85,11 +85,16 @@ assert.equal(compose('ps', '-q'), '', 'the Foundation run must have stopped its 
 const url = new URL(`postgresql://foundation@127.0.0.1:${fixture.ports.controlDbPort}/${database}`)
 url.password = dbConfig.environment.POSTGRES_PASSWORD
 const pool = new Pool({ connectionString: url.href, connectionTimeoutMillis: 5_000, statement_timeout: 5_000 })
+// The shared worker runs as the control database's runtime role (the Foundation run made the role and kept its password);
+// this process keeps the superuser connection above for its fixtures and checks.
 const workerUrl = new URL(url)
+workerUrl.username = 'liwan_control_app'
+workerUrl.password = readFileSync(join(runDir, 'control-db-app-password'), 'utf8')
 const workerApplication = 'liwan-e12-shared-worker'
 workerUrl.searchParams.set('application_name', workerApplication)
+const { PAYMENT_TOKEN_KEYS, PAYMENT_TOKEN_KEY_ID } = readJson('payment-token-env.json')
 const workerEnv = {
-  ...baseEnv, NODE_ENV: 'development', LIWAN_TENANCY_MODE: 'shared',
+  ...baseEnv, PAYMENT_TOKEN_KEYS, PAYMENT_TOKEN_KEY_ID, NODE_ENV: 'development', LIWAN_TENANCY_MODE: 'shared',
   CONTROL_DATABASE_URL: workerUrl.href, CONTROL_INSTALLATION_ID: 'foundation-vendor',
   CONTROL_SERVICE_KEY: randomBytes(32).toString('hex'), LIWAN_REPOSITORY_ROOT: root,
   LIWAN_CLI_INVENTORY: join(runDir, 'inventory.json'), LIWAN_CLI_STATE_DIR: join(runDir, 'operator'),

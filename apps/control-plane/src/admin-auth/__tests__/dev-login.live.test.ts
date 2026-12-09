@@ -1,3 +1,4 @@
+import { testKeyring } from '../../__tests__/helpers/keyring.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { adminErrorBodySchema, adminSessionResultSchema } from '@liwan/commercial-contracts'
@@ -16,7 +17,7 @@ if (url) {
 }
 const key = 'test-key-'.repeat(8)
 const DEV_EMAIL = 'dev@liwanos.com'
-const admin = { secretKey: Buffer.alloc(32, 5), rpId: 'localhost', origin: 'http://localhost:3100', rpName: 'LiwanOS' as const }
+const admin = { keyring: testKeyring(5), rpId: 'localhost', origin: 'http://localhost:3100', rpName: 'LiwanOS' as const }
 const baseConfig = { installationId: 'vendor-scratch', key, inventoryPath: '', repositoryRoot: '/nonexistent', python: 'python3', stateDir: '/nonexistent-state' }
 const lib = {} as unknown as WebAuthnLib
 

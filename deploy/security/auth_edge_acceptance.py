@@ -111,10 +111,10 @@ process.stdin.on('end', async () => {
           for (const cookie of cookies) {
             const first = cookie.split(';')[0], name = first.split('=')[0];
             if (/;\s*max-age=0(?:;|$)/i.test(cookie)) jar.delete(name);
-            else if (name === 'session_id' || name === 'liwan_device') jar.set(name, first);
+            else if (name === '__Host-session_id' || name === '__Host-liwan_device') jar.set(name, first);
           }
           resolve({status:res.statusCode, secureCookie:cookies.some(c => /;\s*secure\b/i.test(c)),
-            secureDevice:cookies.some(c => c.startsWith('liwan_device=') && /;\s*secure\b/i.test(c) && /;\s*httponly\b/i.test(c)),
+            secureDevice:cookies.some(c => c.startsWith('__Host-liwan_device=') && /;\s*secure\b/i.test(c) && /;\s*httponly\b/i.test(c)),
             mfa:data.includes('"mfa":"code"'), mailboxVerified});
         });
       });

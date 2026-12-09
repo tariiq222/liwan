@@ -23,8 +23,7 @@ class TestFinanceBranchChart(LiwanFinanceWriteCase):
             'name': 'Chart Branch', 'parent_id': cls.company.id, 'country_id': cls.company.country_id.id,
             'currency_id': cls.company.currency_id.id,
         })
-        zatca = cls.env.ref('l10n_sa_edi.edi_sa_zatca')
-        cls.env['account.journal'].search([('company_id', '=', cls.branch.id)]).edi_format_ids = [Command.unlink(zatca.id)]
+        cls._unlink_zatca(cls.branch)
         cls.branch_manager = new_test_user(
             cls.env, login=BRANCH_LOGIN, password=BRANCH_PASSWORD, name='Branch finance manager',
             groups='liwan_core.group_employee', company_id=cls.branch.id, company_ids=[Command.set(cls.branch.ids)],

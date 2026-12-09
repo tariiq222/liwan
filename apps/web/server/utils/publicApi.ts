@@ -29,8 +29,9 @@ export const MAX_PUBLIC_SALES_BODY = 96 * 1024
 export const WHATSAPP_HOOK_PATH = '/api/v1/inbox/hooks/whatsapp'
 export const TIKTOK_HOOK_PATH = '/api/v1/inbox/hooks/tiktok'
 export const PROVIDER_HOOK_PATHS: ReadonlySet<string> = new Set([WHATSAPP_HOOK_PATH, TIKTOK_HOOK_PATH])
+export const BRANDING_PATH = '/api/v1/branding'
 export const PUBLIC_API_METHODS = new Map<string, readonly string[]>([
-  ['/api/v1/branding', ['GET', 'HEAD']],
+  [BRANDING_PATH, ['GET', 'HEAD']],
   ['/api/v1/auth/channels', ['GET']],
   ['/api/v1/auth/code', ['POST']],
   ['/api/v1/auth/verify', ['POST']],
@@ -57,6 +58,12 @@ export function publicBodyLimit(apiPath: string): number | undefined {
 
 export function isPublicApiPath(apiPath: string): boolean {
   return apiPath.startsWith(PUBLIC_API_NAMESPACE)
+}
+
+/** The paths forwarded with no cookie either way: the public namespace, the provider webhooks (their signature is
+ * the credential) and the login-page branding. None of them reads a session, so none may carry or set one. */
+export function isCookielessApiPath(apiPath: string): boolean {
+  return isPublicApiPath(apiPath) || PROVIDER_HOOK_PATHS.has(apiPath) || apiPath === BRANDING_PATH
 }
 
 /** Whether a public path is one of the invited requester's booking-link routes, which draw on the `booking` pool. */

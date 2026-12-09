@@ -24,7 +24,7 @@ import { queueLastCalls, runTenantDeletions, tenantDeletionMode } from './tenant
 import type { DeletionEffects } from './tenant-deletion-effects.js'
 import { sendAdminLoginNotices } from './admin-login.js'
 import { processRefundOutbox } from './settlements.js'
-import { processTokenDeletions } from './form-payments.js'
+import { processTokenDeletions } from './payment-token-deletion.js'
 import { recoverPaidFulfillment } from './paid-fulfillment-recovery.js'
 import type { PaymentAdapter } from './payment-adapter.js'
 import type { MailAdapter } from './mail-adapter.js'
@@ -66,9 +66,11 @@ export const USAGE_MAX_INTERVAL_MS = Math.floor(FRESH_MS / 1.8)
 const posInt = (v: string | undefined, d: number) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.floor(n) : d }
 
 /** True while the shared runtime is owned by someone else: the runtime-gate directory exists, or a shared
- * provision/backup/restore job is claimed (state 'running'). Reads only; a read failure counts as busy. */
-export function sharedRuntimeBusy(pool: Pool, config: Config, log?: (message: string, error?: unknown) => void): () => Promise<boolean> {
-  return async () => {
+ * provision/backup/restore job is claimed (state 'running'), whose effect refuses to release the gate beside another
+ * effect container. A running `reconfigure` makes no such check and holds back its own tenant only (`tenantId`).
+ * Reads only; a read failure counts as busy. */
+export function sharedRuntimeBusy(pool: Pool, config: Config, log?: (message: string, error?: unknown) => void): (tenantId?: string) => Promise<boolean> {
+  return async tenantId => {
     if (config.sharedRuntimeConfigPath) {
       let stateDir: string
       // An unreadable runtime config still pauses collection, but it is logged as what it is.
@@ -76,7 +78,7 @@ export function sharedRuntimeBusy(pool: Pool, config: Config, log?: (message: st
       catch (error) { try { log?.('invalid shared runtime config; usage collection stays paused', error) } catch { /* never throw */ } return true }
       if (existsSync(join(stateDir, 'runtime-gate'))) return true
     }
-    return ((await pool.query("SELECT 1 FROM shared_jobs WHERE state='running' LIMIT 1")).rowCount ?? 0) > 0
+    return ((await pool.query("SELECT 1 FROM shared_jobs WHERE state='running' AND (payload->>'operation' IS DISTINCT FROM 'reconfigure' OR control_tenant_id=$1) LIMIT 1", [tenantId ?? null])).rowCount ?? 0) > 0
   }
 }
 
@@ -133,6 +135,12 @@ export function createCommercialScheduler(o: CommercialSchedulerOptions) {
       if (isStopping()) return
       ticks++
       jobCounts = {}
+      const statusRunner = o.tenantStatusRunner
+      // First in the tick, so a suspension never waits behind mails or a workspace deletion; shared runtime jobs (backup, restore) go first.
+      if (statusRunner) await job('tenant-status', async () => {
+        const { failed } = await syncTenantStatus(pool, { runner: statusRunner, log, busy: sharedRuntimeBusy(pool, config, log) })
+        if (failed.length) throw new Error(`tenant_status_push_incomplete ${failed.length}`)
+      })
       await job('paid-fulfillment-recovery', () => recoverPaidFulfillment(pool, new Date(clock())))
       await job('fulfillment', () => processFulfillmentOutbox(pool, { limit: 20, enrollment: { config }, signal: o.signal }))
       await job('invitation.issue', async () => {
@@ -182,12 +190,6 @@ export function createCommercialScheduler(o: CommercialSchedulerOptions) {
         await job('contact-purge', () => purgeContactRequests(pool, new Date(clock())))
         await job('recover-interrupted', () => recoverInterrupted(pool, { runner: o.subscriptionRunner }))
       }
-      const statusRunner = o.tenantStatusRunner
-      // A suspension is pushed on the next tick, not the next hourly billing pass; shared runtime jobs (backup, restore) go first.
-      if (statusRunner) await job('tenant-status', async () => {
-        const { failed } = await syncTenantStatus(pool, { runner: statusRunner, log, busy: sharedRuntimeBusy(pool, config, log) })
-        if (failed.length) throw new Error(`tenant_status_push_incomplete ${failed.length}`)
-      })
       const now = clock()
       // Usage collection talks to Odoo, so it runs in the background (single flight) and never holds a tick.
       if (o.usageRunner && !usageRun && now >= nextUsage && !isStopping()) {

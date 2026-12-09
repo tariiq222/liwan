@@ -4,6 +4,7 @@ import { Pool } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { url, setup } from './commercial-helpers.js'
+import { redateAuditEvents, removeAuditEvents } from './helpers/audit-events.js'
 import { createApp } from '../http.js'
 import { createCommercialScheduler } from '../commercial/scheduler.js'
 import { tenantReturnOrigin } from '../commercial/return-origin.js'
@@ -28,7 +29,7 @@ d('find my workspace', () => {
     sent.length = 0
     await pool.query(`TRUNCATE commercial_outbox, service_nonces`)
     await pool.query(`UPDATE customers SET admin_login=NULL WHERE admin_login LIKE '%@x.test'`)
-    await pool.query(`DELETE FROM audit_events WHERE action=$1`, [WORKSPACE_LOOKUP_ACTION])
+    await removeAuditEvents(pool, 'action=$1', [WORKSPACE_LOOKUP_ACTION])
   })
 
   /** A delivered workspace of `admin` on `host`: enabled binding and an applied first plan. */
@@ -96,7 +97,7 @@ d('find my workspace', () => {
     it('still mails a workspace whose deletion is confirmed or due: it exists until the vendor removes it', async () => {
       for (const state of ['confirmed', 'due']) {
         sent.length = 0
-        await pool.query(`DELETE FROM audit_events WHERE action=$1`, [WORKSPACE_LOOKUP_ACTION])
+        await removeAuditEvents(pool, 'action=$1', [WORKSPACE_LOOKUP_ACTION])
         const email = `${state}@x.test`
         const w = await workspace({ admin: email })
         await pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,due_marked_at,hold_until,renewal_outcome) VALUES($1,$2,$3,now(),'t',now(),'t',now(),CASE WHEN $3='due' THEN now() END,CASE WHEN $3='due' THEN now() + interval '72 hours' END,'cancelled')`, [randomUUID(), w.customer, state])
@@ -179,7 +180,7 @@ d('find my workspace', () => {
       await Promise.all([processWorkspaceLookups(pool, { key: KEY, limit: 3 }), processWorkspaceLookups(pool, { key: KEY, limit: 3 })])
       expect((await mailed()).length).toBe(WORKSPACE_LOOKUP_HOURLY_LIMIT)
       // An hour later the address may be mailed again.
-      await pool.query(`UPDATE audit_events SET created_at = now() - interval '2 hours' WHERE action=$1`, [WORKSPACE_LOOKUP_ACTION])
+      await redateAuditEvents(pool, "now() - interval '2 hours'", 'action=$1', [WORKSPACE_LOOKUP_ACTION])
       await ask('admin@x.test'); await processWorkspaceLookups(pool, { key: KEY })
       expect((await mailed()).length).toBe(WORKSPACE_LOOKUP_HOURLY_LIMIT + 1)
     })

@@ -5,18 +5,21 @@ import { Readable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { sealPaymentToken } from '../commercial/payment-token.js'
+import { testKeyring } from './helpers/keyring.js'
 import { runSharedWorkerMain } from '../shared-worker-main.js'
 import { handleInternalEffect, type InternalEffectDeps } from '../shared/internal-effect-server.js'
 import { EFFECT_ACTOR, EFFECT_ISSUER, EFFECT_PATH } from '../shared/internal-effect-protocol.js'
 
 const f = vi.hoisted(() => ({
-  pool: vi.fn(), migrate: vi.fn(), query: vi.fn(), end: vi.fn(), charge: vi.fn(), send: vi.fn(),
+  pool: vi.fn(), requireServing: vi.fn(), query: vi.fn(), end: vi.fn(), charge: vi.fn(), send: vi.fn(),
   storage: vi.fn(), usage: vi.fn(), effect: vi.fn(), effectServer: vi.fn(), shutdown: vi.fn(),
+  startPrune: vi.fn(), stopPrune: vi.fn(),
 }))
 vi.mock('pg', () => ({ Pool: f.pool }))
-vi.mock('../db.js', async importOriginal => ({ ...await importOriginal<typeof import('../db.js')>(), migrate: f.migrate }))
-vi.mock('../config.js', () => ({ getConfig: () => ({
-  key: 'k'.repeat(40), sharedRuntimeConfigPath: '/scratch/runtime.json', tenantRegistryPath: '/scratch/registry.json',
+vi.mock('../db.js', async importOriginal => ({ ...await importOriginal<typeof import('../db.js')>(), requireServingDatabase: f.requireServing }))
+vi.mock('../config.js', () => ({ paymentTokenKeyring: () => paymentTokens, getConfig: () => ({
+  databaseUrl: 'postgres://runtime@127.0.0.1/fixture', key: 'k'.repeat(40), sharedRuntimeConfigPath: '/scratch/runtime.json', tenantRegistryPath: '/scratch/registry.json',
   tenantStorageEnabled: true, contactNotifyEmail: 'operator@example.test',
   internalEffect: { host: '127.0.0.1', port: 1, key: 'k'.repeat(40), tls: {} },
 }) }))
@@ -38,8 +41,10 @@ vi.mock('../shared/tenant-deletion-effects-runner.js', () => ({ createDeletionEf
 vi.mock('../shared/admin-password-runner.js', () => ({ createAdminPasswordRunner: () => f.effect }))
 vi.mock('../shared/internal-effect-server.js', async importOriginal => ({ ...await importOriginal<typeof import('../shared/internal-effect-server.js')>(), startInternalEffectServer: f.effectServer }))
 vi.mock('../shutdown.js', () => ({ onShutdownSignal: f.shutdown }))
+vi.mock('../service-nonces.js', async original => ({ ...await original<typeof import('../service-nonces.js')>(), startServiceNoncePruning: f.startPrune }))
 
 const ID = '11111111-1111-4111-8111-111111111111'
+const paymentTokens = testKeyring(9)
 const VALID = { commit: 'a'.repeat(40), state: 'committed', at: '2026-12-05T11:00:00.123456+00:00' }
 const row = (value?: unknown) => ({ rows: value === undefined ? [] : [value], rowCount: value === undefined ? 0 : 1 })
 let scratch: string, permit: string
@@ -55,9 +60,13 @@ beforeEach(() => {
   vi.stubEnv('LIWAN_COMMERCIAL_RECONCILE_EVERY', '1')
   vi.spyOn(console, 'debug').mockImplementation(() => {})
   f.pool.mockImplementation(function () {
-    return { on: vi.fn(), query: f.query, connect: async () => ({ query: f.query, release: vi.fn() }), end: f.end }
+    return { on: vi.fn(), query: f.query, connect: (accept: (error: undefined, client: unknown, release: () => void) => void) => {
+      const release = vi.fn()
+      accept(undefined, { query: f.query, release }, release)
+    }, end: f.end }
   })
-  f.migrate.mockResolvedValue(undefined)
+  f.requireServing.mockResolvedValue(undefined)
+  f.startPrune.mockReturnValue(f.stopPrune)
   f.charge.mockResolvedValue({ outcome: 'unknown' })
   f.send.mockResolvedValue({ accepted: true })
   f.query.mockImplementation(async (sql: string, params?: unknown[]) => {
@@ -68,7 +77,7 @@ beforeEach(() => {
     if (sql.startsWith('SELECT status,invoice_id FROM renewals WHERE order_id=')) return row({ status: 'invoiced', invoice_id: ID })
     if (sql.startsWith('SELECT * FROM invoices WHERE id=')) return row({ id: ID, total_minor: 1000, currency: 'SAR', exponent: 2, created_at: new Date(0) })
     if (sql.startsWith('SELECT p.auto_renew_allowed')) return row({ auto_renew_allowed: true })
-    if (sql.includes('FROM payment_methods WHERE customer_id=')) return row({ id: ID, provider: 'moyasar', mode: 'test', provider_token: 'synthetic-card', exp_month: 12, exp_year: 2099 })
+    if (sql.includes('FROM payment_methods WHERE customer_id=')) return row({ id: ID, provider: 'moyasar', mode: 'test', provider_token: sealPaymentToken(paymentTokens, ID, 'synthetic-card').box, exp_month: 12, exp_year: 2099 })
     if (sql.startsWith('SELECT c.tenant_id,b.host')) return row({ tenant_id: ID, host: 'tenant.example.test' })
     if (sql.startsWith('INSERT INTO payment_attempts')) return row({ id: params?.[0] })
     if (sql.includes('UPDATE commercial_outbox o SET') && (params?.[0] as string[])?.includes('contact.notice')) {
@@ -89,7 +98,7 @@ const allow = (state = VALID.state) => writeFileSync(permit, JSON.stringify({ ..
 const writes = () => f.query.mock.calls.map(([sql]) => String(sql))
 const noWork = () => {
   expect(f.pool).not.toHaveBeenCalled()
-  expect(f.migrate).not.toHaveBeenCalled()
+  expect(f.requireServing).not.toHaveBeenCalled()
   expect(f.query).not.toHaveBeenCalled() // Includes shared/storage claims, health writes and commercial jobs.
   expect(f.charge).not.toHaveBeenCalled()
   expect(f.send).not.toHaveBeenCalled()
@@ -136,13 +145,15 @@ describe('shared worker release admission', () => {
       const attempt = f.query.mock.calls.find(([sql]) => sql.startsWith('INSERT INTO payment_attempts'))?.[1]?.[0]
       expect(attempt).toMatch(/^[0-9a-f-]{36}$/)
       expect(f.charge.mock.calls[0][0]).toMatchObject({ given_id: attempt, token: 'synthetic-card' })
-      expect(f.migrate).toHaveBeenCalledTimes(1)
+      expect(f.requireServing).toHaveBeenCalledTimes(1)
       expect(f.send).toHaveBeenCalledTimes(1)
       expect(writes().some(sql => sql.includes('SELECT queued.id FROM shared_jobs'))).toBe(true)
       expect(writes().some(sql => sql.includes('INSERT INTO service_heartbeats'))).toBe(true)
       expect(writes().some(sql => sql.includes('UPDATE tenant_storage s SET request_id'))).toBe(true)
     } finally { unlinkSync(permit); await running }
     expect(f.end).toHaveBeenCalledTimes(1)
+    expect(f.startPrune).toHaveBeenCalledOnce()
+    expect(f.stopPrune).toHaveBeenCalledBefore(f.end)
   })
 
   it('drains an admitted charge, refuses signed effects before nonce writes, then exits without another job', async () => {

@@ -6,8 +6,7 @@ import { LIVE_ATTEMPT_STATUSES } from './form-payments.js'
 
 /** The refusal code of an attempt the provider declined as a duplicate transaction; the schedule reads it to stop charging that invoice. */
 export const DUPLICATE_REFUSAL_CODE = 'duplicate_transaction'
-const MESSAGE_MAX = 200
-const CODE_MAX = 8
+const GATEWAY_CODE = /^[0-9]{2}$/
 
 type Closed = { action: string; reason: string }
 const DECLINED: Closed = { action: 'payment.saved_card_declined', reason: 'The provider declined the saved card' }
@@ -20,7 +19,9 @@ const DECLINED: Closed = { action: 'payment.saved_card_declined', reason: 'The p
  * customer reads one. Returns false when the attempt was already closed (a replayed event changes nothing).
  */
 export async function failSavedCardAttempt(client: Pick<PoolClient, 'query'>, input: { attempt_id: string; message?: string | null; code?: string | null; hard?: boolean; closed?: Closed; metadata?: Record<string, unknown> }): Promise<boolean> {
-  const decline: DeclineKind = input.hard ? 'hard' : classifyDecline({ code: input.code, message: input.message })
+  const response = input.code?.trim()
+  const code = response && GATEWAY_CODE.test(response) ? response : null
+  const decline: DeclineKind = input.hard ? 'hard' : classifyDecline({ code, message: input.message })
   // A duplicate says an earlier payment with the same details may exist: the charge is not retried and the vendor looks it up.
   if (decline === 'duplicate') return refuseSavedCardAttempt(client, { attempt_id: input.attempt_id, code: DUPLICATE_REFUSAL_CODE })
   const attempt = (await client.query(`UPDATE payment_attempts SET status='failed',updated_at=now() WHERE id=$1 AND kind='saved_card' AND status = ANY($2::text[]) RETURNING *`,
@@ -33,7 +34,7 @@ export async function failSavedCardAttempt(client: Pick<PoolClient, 'query'>, in
   const closed = input.closed ?? DECLINED
   await client.query('INSERT INTO audit_events(id,actor,action,subject,reason,metadata) VALUES($1,$2,$3,$4,$5,$6)',
     [randomUUID(), 'system', closed.action, attempt.order_id, closed.reason,
-      JSON.stringify({ attempt_id: attempt.id, decline, code: input.code?.slice(0, CODE_MAX) ?? null, message: input.message?.slice(0, MESSAGE_MAX) ?? null, ...input.metadata })])
+      JSON.stringify({ attempt_id: attempt.id, decline, code, ...input.metadata })])
   const key = `card_charge_failed:${attempt.id}`
   if (decline === 'hard') await client.query(`UPDATE commercial_outbox SET status='done',processed_at=now() WHERE kind='billing.notice' AND status='pending'
     AND aggregate_id=$1 AND payload->>'type'='card_charge_failed' AND payload->>'invoice_id'=$2 AND dedupe_key<>$3`, [order.subscription_id, attempt.invoice_id, key])

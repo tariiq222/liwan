@@ -10,7 +10,7 @@ from odoo.tests import tagged
 
 from .common import set_hr_feature
 from .payroll_common import PayrollCase
-from odoo.addons.liwan_hr.models.payroll_export import FORMULA_STARTS
+from odoo.addons.liwan_hr.models.payroll_export import SalaryLine
 from odoo.addons.liwan_hr.rules import LiwanHrRule
 from odoo.addons.liwan_platform.models.entitlement_service import OPERATOR_CONTEXT
 
@@ -214,7 +214,6 @@ class TestPayrollFiles(PayrollCase):
 
     def test_formula_injection_is_neutralised_in_text_columns(self):
         hostile = self.make_employee('=HYPERLINK("http://x")', country='EG')
-        self.assertTrue("\t" in FORMULA_STARTS and "\r" in FORMULA_STARTS)
         self.set_compensation(hostile, 3000, iban=IBAN_TWO)
         run_id = self._run()
         res = self.api('POST', f'{RUNS}/{run_id}/bank-file', json={'profile_id': self.generic.id})
@@ -222,6 +221,28 @@ class TestPayrollFiles(PayrollCase):
         names = [row[1] for row in self._rows(res)[1:]]
         self.assertIn('\'=HYPERLINK("http://x")', names)
         self.assertFalse([name for name in names if name[:1] in '=+-@'])
+
+    def test_text_cells_cannot_break_the_file_or_start_a_formula(self):
+        profile = self.env['liwan.hr.payroll.bank.profile'].create({
+            'name': 'Pipe', 'kind': 'wps', 'delimiter': '|', 'company_id': self.env.company.id,
+            'column_ids': [(0, 0, {'sequence': 1, 'source': 'name', 'label': ' =Name'}),
+                           (0, 0, {'sequence': 2, 'source': 'constant', 'label': 'Code', 'constant_value': '|calc'})],
+        })
+        export = self.env['liwan.hr.payroll.export']
+        for name, cell in (
+            (' =1+1', "'=1+1"),
+            ('\n=1+1', "'=1+1"),
+            ('\t\r\n@cmd', "'@cmd"),
+            ('\x00+1', "'+1"),
+            ('\u2028-1', "'-1"),
+            ('|=1+1', "'=1+1"),
+            ('Ali\r\nSA00|999', 'Ali SA00 999'),
+            (ARABIC_NAME, ARABIC_NAME),
+        ):
+            with self.subTest(name=name):
+                line = SalaryLine(1, '1', '', name, '', '', *[Decimal(0)] * 5)
+                text = export._liwan_render(profile, [line], date(2026, 11, 30)).decode('utf-8')
+                self.assertEqual(text, f"'=Name|Code\r\n{cell}|calc\r\n")
 
     def test_salary_files_are_never_cached_or_sniffed(self):
         run_id = self._run()

@@ -73,9 +73,11 @@ class InitScriptTest(unittest.TestCase):
             env = {'PATH': f'{tmp}:{os.environ["PATH"]}', 'STUB_DIR': tmp, 'POSTGRES_USER': POSTGRES_ADMIN_ROLE}
             if password is not None:
                 env['ODOO_DB_PASSWORD'] = password
-            done = subprocess.run(['sh', str(INIT_SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
+            done = subprocess.run(['sh', str(INIT_SCRIPT)], env=env, capture_output=True, text=True, timeout=30, check=False)
             sql = Path(tmp, 'sql')
-            return done, sql.read_text() if sql.exists() else None, Path(tmp, 'args').read_text() if sql.exists() else None
+            if not sql.exists():
+                return done, None, None
+            return done, sql.read_text(encoding='utf-8'), Path(tmp, 'args').read_text(encoding='utf-8')
 
     def test_an_empty_or_missing_password_aborts_before_psql_runs(self):
         for password in ('', None):
@@ -85,12 +87,21 @@ class InitScriptTest(unittest.TestCase):
                 self.assertIsNone(sql)
 
     def test_the_role_is_created_with_the_five_no_flags_and_the_postgres_connect_grant(self):
-        done, sql, args = self.run_script('secret-value-for-test')
+        done, sql, _ = self.run_script('secret-value-for-test')
         self.assertEqual(0, done.returncode, done.stderr)
         for flag in ('LOGIN', 'NOSUPERUSER', 'NOCREATEDB', 'NOCREATEROLE', 'NOREPLICATION', 'NOBYPASSRLS'):
             self.assertRegex(sql, rf'\b{flag}\b')
         self.assertIn(f'CREATE ROLE {ODOO_RUNTIME_ROLE} ', sql)
         self.assertIn(f'GRANT CONNECT ON DATABASE postgres TO {ODOO_RUNTIME_ROLE}', sql)
+
+    def test_the_runtime_role_gets_only_set_on_operator_logging_parameters(self):
+        done, sql, _ = self.run_script('secret-value-for-test')
+        self.assertEqual(0, done.returncode, done.stderr)
+        grants = [' '.join(grant.split()) for grant in re.findall(r'GRANT [^;]*ON PARAMETER[^;]*;', sql)]
+        expected = ('GRANT SET ON PARAMETER log_min_error_statement, log_min_duration_statement, '
+                    f'log_statement_sample_rate, log_transaction_sample_rate TO {ODOO_RUNTIME_ROLE};')
+        self.assertEqual(grants, [expected])
+        self.assertNotIn('ALTER ROLE', sql)
 
     def test_the_password_is_quoted_by_postgres_and_never_leaves_the_environment(self):
         done, sql, args = self.run_script("pa'ss; DROP ROLE x")

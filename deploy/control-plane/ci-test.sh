@@ -6,7 +6,8 @@
 # commercial restore suite connects to liwan_control_scratch_restorec, and the
 # analytics suite requires liwan_control_scratch_analytics, and the AI provider suite
 # requires liwan_control_scratch_aiprovider. This script creates five scratch
-# databases, runs the suites serially in four groups, and drops the databases on exit.
+# databases and the control database roles, runs the suites serially in four groups, and drops the databases on exit
+# (the roles stay: they belong to the cluster, and creating them again is a no-op).
 # It refuses a non-loopback host.
 #
 # No suite may skip here: each vitest group writes a JSON report and vitest_skip_gate.py
@@ -43,9 +44,20 @@ drop_all() {
 trap 'drop_all; rm -rf "$REPORTS"' EXIT
 drop_all
 for db in "${DBS[@]}"; do createdb -h "$HOST" -p "$PORT" -U "$USER_NAME" "$db"; done
+# The control database roles are cluster objects that the runtime grants migration names. ensure-roles.sh creates them the
+# way a release does, with passwords of this run only; the suites that connect as a role set their own password first.
+openssl rand -hex 24 > "$REPORTS/owner-password"
+openssl rand -hex 24 > "$REPORTS/app-password"
+LIWAN_CONTROL_OWNER_PASSWORD_FILE="$REPORTS/owner-password" LIWAN_CONTROL_APP_PASSWORD_FILE="$REPORTS/app-password" \
+  "$ROOT/deploy/control-plane/ensure-roles.sh" -- psql -h "$HOST" -p "$PORT" -U "$USER_NAME"
 # The five databases above are empty by construction: the migration gate refuses an empty database unless its creator
 # declares it fresh, and a release never does.
 export CONTROL_ALLOW_EMPTY_DATABASE=1
+# Fresh scratch databases use a synthetic ring shared by every test process in this run.
+ring_id=k1
+ring="$ring_id:$(openssl rand -hex 32)"
+export PAYMENT_TOKEN_KEYS="$ring" PAYMENT_TOKEN_KEY_ID="$ring_id"
+unset ring ring_id
 
 url() { printf 'postgres://%s:%s@%s:%s/%s' "$USER_NAME" "$PGPASSWORD" "$HOST" "$PORT" "$1"; }
 

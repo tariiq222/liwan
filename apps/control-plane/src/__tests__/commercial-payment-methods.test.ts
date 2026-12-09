@@ -14,7 +14,9 @@ import { fixedReturnOrigin } from '../commercial/return-origin.js'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { defaultPaymentMethod, paymentMethodView, type PaymentMethodRow } from '../commercial/payment-methods.js'
 
-const row: PaymentMethodRow = { id: 'pm', customer_id: 'c', provider: 'moyasar', mode: 'live', provider_token: 'token_secret_value', brand: 'visa', last_four: '4242', exp_month: 12, exp_year: 2030, status: 'active', is_default: true }
+import { openPaymentToken, openTokenDeletion } from '../commercial/payment-token.js'
+
+const row: PaymentMethodRow = { id: 'pm', customer_id: 'c', provider: 'moyasar', mode: 'live', provider_token: Buffer.from('token_secret_value'), brand: 'visa', last_four: '4242', exp_month: 12, exp_year: 2030, status: 'active', is_default: true }
 
 describe('paymentMethodView', () => {
   it('shows the display facts and never the provider token', () => {
@@ -78,7 +80,9 @@ suite('live PostgreSQL default payment method', () => {
     await seedPaymentMethod(pool, customer, 'tok_second', { is_default: false })
     expect(await defaultPaymentMethod(pool, customer)).toBeNull()
     const id = await seedPaymentMethod(pool, customer, 'tok_default')
-    expect(await defaultPaymentMethod(pool, customer)).toMatchObject({ id, provider_token: 'tok_default', last_four: '4242' })
+    const found = await defaultPaymentMethod(pool, customer)
+    expect(found).toMatchObject({ id, last_four: '4242' })
+    expect(openPaymentToken(id, found!.provider_token)).toBe('tok_default')
   })
 
   it('shows the default card in the subscription view without its token, and enables auto-renew only with a usable card, the plan flag and a consent version', async () => {
@@ -88,7 +92,7 @@ suite('live PostgreSQL default payment method', () => {
     const expired = await seedPaymentMethod(pool, customer, 'tok_expired')
     await pool.query('UPDATE payment_methods SET exp_month=1,exp_year=2026 WHERE id=$1', [expired])
     await expect(autoRenew(tenant, CONSENT)).rejects.toMatchObject({ code: 'token_required', status: 409 })
-    await pool.query("UPDATE payment_methods SET status='removed',is_default=false,provider_token=NULL,removed_at=now(),removed_by='customer' WHERE id=$1", [expired])
+    await pool.query("UPDATE payment_methods SET status='removed',is_default=false,provider_token=NULL,token_fingerprint=NULL,removed_at=now(),removed_by='customer' WHERE id=$1", [expired])
     const id = await seedPaymentMethod(pool, customer, 'tok_visible')
     await expect(autoRenew(tenant, { enabled: true })).rejects.toMatchObject({ code: 'invalid', status: 422 })
     await expect(autoRenew(tenant, { enabled: true, consent: true })).rejects.toMatchObject({ code: 'invalid', status: 422 })
@@ -147,14 +151,16 @@ suite('live PostgreSQL default payment method', () => {
     // The provider cannot be reached: the card stays active and chargeable, and the route says so.
     const del = vi.spyOn(adapter, 'deleteToken').mockRejectedValueOnce(new PaymentError('provider_unreachable', 'down'))
     await expect(route(tenant, 'POST', `/v1/customer/payment-methods/${id}/remove`, {})).rejects.toMatchObject({ code: 'provider_unavailable', status: 503 })
-    expect((await pool.query('SELECT status,is_default,provider_token FROM payment_methods WHERE id=$1', [id])).rows[0]).toEqual({ status: 'active', is_default: true, provider_token: 'tok_remove' })
+    const unchanged = (await pool.query('SELECT status,is_default,provider_token FROM payment_methods WHERE id=$1', [id])).rows[0]
+    expect(unchanged).toMatchObject({ status: 'active', is_default: true })
+    expect(openPaymentToken(id, unchanged.provider_token)).toBe('tok_remove')
     expect((await getSubscription(pool, customer)).auto_renew.enabled).toBe(true)
     expect(await audits('payment_method.removed')).toEqual([])
     const done = await route(tenant, 'POST', `/v1/customer/payment-methods/${id}/remove`, { reason: 'Changing bank' })
     expect(done.data.auto_renew).toMatchObject({ enabled: false, payment_method: null })
     expect(done.data.revision).toBeGreaterThan(revisionBefore)
     expect(del).toHaveBeenCalledWith('tok_remove')
-    expect((await pool.query('SELECT status,is_default,provider_token,removed_by FROM payment_methods WHERE id=$1', [id])).rows[0]).toEqual({ status: 'removed', is_default: false, provider_token: null, removed_by: 'customer' })
+    expect((await pool.query('SELECT status,is_default,provider_token,token_fingerprint,removed_by FROM payment_methods WHERE id=$1', [id])).rows[0]).toEqual({ status: 'removed', is_default: false, provider_token: null, token_fingerprint: null, removed_by: 'customer' })
     expect(await audits('payment_method.removed')).toEqual([expect.objectContaining({ actor: '7', reason: 'Changing bank', metadata: expect.objectContaining({ payment_method_id: id, by: 'customer', last_four: '4242' }) })])
     expect(JSON.stringify(await audits('payment_method.removed'))).not.toContain('tok_remove')
     expect(await audits('auto_renew.disabled')).toHaveLength(1)
@@ -187,9 +193,11 @@ suite('live PostgreSQL default payment method', () => {
     expect(del).not.toHaveBeenCalled()
     expect((await pool.query('SELECT status,is_default FROM payment_methods WHERE id=$1', [foreign])).rows[0]).toEqual({ status: 'removed', is_default: false })
     expect(await audits('payment_method.removed')).toEqual([expect.objectContaining({ metadata: expect.objectContaining({ provider_deleted: false }) })])
-    const queued = (await pool.query("SELECT payload FROM commercial_outbox WHERE kind='payment_token.delete' AND aggregate_id=$1", [foreign])).rows
+    const queued = (await pool.query("SELECT id,payload FROM commercial_outbox WHERE kind='payment_token.delete' AND aggregate_id=$1", [foreign])).rows
     expect(queued).toHaveLength(1)
-    expect(queued[0].payload).toMatchObject({ provider: 'moyasar', mode: 'live', token: 'tok_foreign' })
+    expect(queued[0].payload).toMatchObject({ provider: 'moyasar', mode: 'live', customer_id: customer, payment_method_id: foreign })
+    expect(JSON.stringify(queued[0].payload)).not.toContain('tok_foreign')
+    expect(openTokenDeletion(queued[0].id, queued[0].payload.token)).toBe('tok_foreign')
     expect(JSON.stringify(await audits('payment_method.removed'))).not.toContain('tok_foreign')
   })
 

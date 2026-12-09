@@ -48,6 +48,16 @@ suite('simulated payment settlement on live PostgreSQL', () => {
     expect(await counts(f.order_id)).toEqual({payments:1,outbox:1})
     expect((await pool.query('SELECT status,paid_at FROM invoices WHERE id=$1',[f.invoice])).rows[0]).toMatchObject({status:'paid',paid_at:expect.any(Date)})
   })
+  it('an event judged and bound to its attempt is final, and no event is ever removed',async () => {
+    const f=await fixture(),a=await createPaymentAttempt(pool,f.input)
+    f.adapter.settle(a.provider_ref)
+    expect(await deliver(f.adapter,f.adapter.duplicateBodies(a.provider_ref)[0])).toEqual({status:200,outcome:'accepted'})
+    const event=(await pool.query('SELECT id,outcome FROM payment_events WHERE attempt_id=$1',[a.id])).rows[0]
+    expect(event.outcome).toBe('accepted')
+    await expect(pool.query("UPDATE payment_events SET outcome='rejected',reason='attempt_mismatch' WHERE id=$1",[event.id])).rejects.toThrow('payment_events_immutable')
+    await expect(pool.query('UPDATE payment_events SET attempt_id=NULL WHERE id=$1',[event.id])).rejects.toThrow('payment_events_immutable')
+    await expect(pool.query('DELETE FROM payment_events WHERE id=$1',[event.id])).rejects.toThrow('payment_events_immutable')
+  })
   it('serializes concurrent duplicate callbacks and attempt creation',async () => {
     const f=await fixture(),create=vi.spyOn(f.adapter,'createAttempt')
     const attempts=await Promise.all([createPaymentAttempt(pool,f.input),createPaymentAttempt(pool,f.input)])

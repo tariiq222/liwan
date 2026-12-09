@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { normalizeEmail } from './admin-auth/accounts.js'
+import { parseKeyring, type Keyring } from './shared/keyring.js'
 
-export type AdminConfig = { secretKey: Buffer; rpId: string; origin: string; rpName: 'LiwanOS'; /** Development only: the one account the dev sign-in routes may open. */ devLoginEmail?: string }
+export type AdminConfig = { keyring: Keyring; rpId: string; origin: string; rpName: 'LiwanOS'; /** Development only: the one account the dev sign-in routes may open. */ devLoginEmail?: string }
 
 export type Config = {
   admin?: AdminConfig
@@ -30,8 +31,10 @@ export type Config = {
   invokeAdapter?: (invocation: import('./worker.js').OperatorInvocation) => Promise<{ code: number; receipt: Record<string, unknown> }>
 }
 
-export function getConfig(): Config & { databaseUrl: string; host: string; port: number; tls?: { key: Buffer; cert: Buffer } } {
+export function getConfig(): Config & { paymentTokenKeyring: Keyring; databaseUrl: string; host: string; port: number; tls?: { key: Buffer; cert: Buffer } } {
   const required = (name: string) => { const value = process.env[name]; if (!value) throw new Error(`${name} is required`); return value }
+  // The owner's URL belongs to control-migrate alone; a service that sees it could migrate or reshape the schema.
+  if (process.env.CONTROL_MIGRATION_DATABASE_URL) throw new Error('CONTROL_MIGRATION_DATABASE_URL belongs to control-migrate and must not be set for a service')
   const installationId = required('CONTROL_INSTALLATION_ID')
   const key = required('CONTROL_SERVICE_KEY')
   if (Buffer.byteLength(key) < 32) throw new Error('CONTROL_SERVICE_KEY must contain at least 32 bytes')
@@ -41,6 +44,7 @@ export function getConfig(): Config & { databaseUrl: string; host: string; port:
   if (customerCommercialIssuer && customerCommercialIssuer === installationId) throw new Error('CUSTOMER_COMMERCIAL_ISSUER must be distinct from vendor issuer')
   const internalEffect = internalEffectConfig(key, customerCommercialServiceKey)
   const admin = adminConfig(process.env)
+  const tokenRing = paymentTokenKeyring(process.env)
   const contactNotifyEmail = contactNotifyEmailConfig(process.env)
   const inventoryPath = required('LIWAN_CLI_INVENTORY')
   const managedInventoryPath = process.env.LIWAN_MANAGED_INVENTORY
@@ -57,7 +61,7 @@ export function getConfig(): Config & { databaseUrl: string; host: string; port:
   const tlsKey = process.env.CONTROL_TLS_KEY
   const tlsCert = process.env.CONTROL_TLS_CERT
   if (!isLoopbackHost(host) && (!tlsKey || !tlsCert)) throw new Error('HTTPS is required outside loopback')
-  return { installationId, key, ...(contactNotifyEmail ? { contactNotifyEmail } : {}), customerCommercialIssuer, customerCommercialServiceKey, ...(sharedRuntimeConfigPath ? { sharedRuntimeConfigPath } : {}), ...(process.env.LIWAN_TENANT_STORAGE_ENABLED === 'true' ? { tenantStorageEnabled: true as const } : {}), ...(internalEffect ? { internalEffect } : {}), ...(admin ? { admin } : {}), inventoryPath, managedInventoryPath, ...(tenantRegistryPath ? { tenantRegistryPath } : {}), ...(aiPlatformProviderPath ? { aiPlatformProviderPath } : {}), ...(effectSocket ? { effectSocket } : {}), stateDir, repositoryRoot, python: process.env.LIWAN_CLI_PYTHON ?? 'python3', databaseUrl: required('CONTROL_DATABASE_URL'), host, port,
+  return { installationId, key, paymentTokenKeyring: tokenRing, ...(contactNotifyEmail ? { contactNotifyEmail } : {}), customerCommercialIssuer, customerCommercialServiceKey, ...(sharedRuntimeConfigPath ? { sharedRuntimeConfigPath } : {}), ...(process.env.LIWAN_TENANT_STORAGE_ENABLED === 'true' ? { tenantStorageEnabled: true as const } : {}), ...(internalEffect ? { internalEffect } : {}), ...(admin ? { admin } : {}), inventoryPath, managedInventoryPath, ...(tenantRegistryPath ? { tenantRegistryPath } : {}), ...(aiPlatformProviderPath ? { aiPlatformProviderPath } : {}), ...(effectSocket ? { effectSocket } : {}), stateDir, repositoryRoot, python: process.env.LIWAN_CLI_PYTHON ?? 'python3', databaseUrl: required('CONTROL_DATABASE_URL'), host, port,
     tls: tlsKey && tlsCert ? { key: readFileSync(tlsKey), cert: readFileSync(tlsCert) } : undefined }
 }
 
@@ -69,12 +73,12 @@ export function contactNotifyEmailConfig(env: Record<string, string | undefined>
   return value
 }
 
-/** Vendor admin sign-in is off without ADMIN_SECRET_KEY. Its secret must be its own key, never a service key. */
+/** Vendor admin sign-in is off without ADMIN_SECRET_KEYS. Every secret of its ring must be its own key, never a service key. */
 export function adminConfig(env: Record<string, string | undefined>): AdminConfig | undefined {
-  const secret = env.ADMIN_SECRET_KEY
-  if (!secret) return undefined
-  if (Buffer.byteLength(secret) < 32) throw new Error('ADMIN_SECRET_KEY must contain at least 32 bytes')
-  for (const other of [env.CONTROL_SERVICE_KEY, env.CUSTOMER_COMMERCIAL_SERVICE_KEY, env.INTERNAL_EFFECT_KEY]) if (other && other === secret) throw new Error('ADMIN_SECRET_KEY must be distinct from every service key')
+  const keyring = parseKeyring(env, { keys: 'ADMIN_SECRET_KEYS', currentId: 'ADMIN_SECRET_KEY_ID' })
+  if (!keyring) return undefined
+  const serviceKeys = [env.CONTROL_SERVICE_KEY, env.CUSTOMER_COMMERCIAL_SERVICE_KEY, env.INTERNAL_EFFECT_KEY]
+  for (const secret of keyring.secrets.values()) if (serviceKeys.some(other => other && Buffer.from(other).equals(secret))) throw new Error('ADMIN_SECRET_KEYS must be distinct from every service key')
   const rpId = env.ADMIN_RP_ID ?? ''
   if (!/^[a-z0-9.-]{1,253}$/.test(rpId)) throw new Error('ADMIN_RP_ID is required')
   let origin: URL
@@ -82,7 +86,19 @@ export function adminConfig(env: Record<string, string | undefined>): AdminConfi
   const loopback = rpId === 'localhost' && origin.hostname === 'localhost'
   if (origin.hostname !== rpId || (origin.protocol !== 'https:' && !(loopback && origin.protocol === 'http:')) || origin.pathname !== '/' || origin.search) throw new Error('ADMIN_ORIGIN must be the https origin of ADMIN_RP_ID')
   const devLoginEmail = devLoginEmailConfig(env, origin)
-  return { secretKey: Buffer.from(secret), rpId, origin: origin.origin, rpName: 'LiwanOS', ...(devLoginEmail ? { devLoginEmail } : {}) }
+  return { keyring, rpId, origin: origin.origin, rpName: 'LiwanOS', ...(devLoginEmail ? { devLoginEmail } : {}) }
+}
+
+/** The payment ring is independent of the admin ring and the service keys. */
+export function paymentTokenKeyring(env: Record<string, string | undefined>): Keyring {
+  const keyring = parseKeyring(env, { keys: 'PAYMENT_TOKEN_KEYS', currentId: 'PAYMENT_TOKEN_KEY_ID' })
+  if (!keyring) throw new Error('PAYMENT_TOKEN_KEYS and PAYMENT_TOKEN_KEY_ID are required')
+  const adminRing = parseKeyring(env, { keys: 'ADMIN_SECRET_KEYS', currentId: 'ADMIN_SECRET_KEY_ID' })
+  const otherKeys = [env.CONTROL_SERVICE_KEY, env.CUSTOMER_COMMERCIAL_SERVICE_KEY, env.INTERNAL_EFFECT_KEY]
+    .filter((key): key is string => !!key).map(key => Buffer.from(key))
+  const reserved = [...otherKeys, ...(adminRing?.secrets.values() ?? [])]
+  if ([...keyring.secrets.values()].some(key => reserved.some(other => key.equals(other)))) throw new Error('PAYMENT_TOKEN_KEYS must be distinct from admin and service keys')
+  return keyring
 }
 
 /** A host name or address of this machine (a bracketed IPv6 literal from a URL is accepted). */

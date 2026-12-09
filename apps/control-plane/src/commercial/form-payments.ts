@@ -8,11 +8,13 @@ import type { FormPaymentSession } from '@liwan/commercial-contracts'
 import { transaction } from '../db.js'
 import { CommercialHttpError } from './lifecycle.js'
 import { PaymentError, type PaymentAdapter, type PaymentIntent, type PaymentRecord, type ProviderEvent, type TokenInfo } from './payment-adapter.js'
-import { claimOutbox, deferOutbox, enqueueOutbox } from './outbox.js'
+import { enqueueTokenDeletion, processTokenDeletions, type TokenOwner } from './payment-token-deletion.js'
 import { FORM_PAYMENT_HOLD_HOURS } from './notice-timings.js'
 import { holdsFreeBaseLockSql } from './free-base.js'
 import { deletionClockRunningSql } from './tenant-deletion-read.js'
 import { logCode } from '../log-text.js'
+import { paymentTokenKeyring } from '../config.js'
+import { lockPaymentTokenWrites, openPaymentToken, paymentTokenFingerprint, paymentTokenLockKey, sealPaymentToken } from './payment-token.js'
 
 type Queryable = Pick<Pool | PoolClient, 'query'>
 type Row = Record<string, any>
@@ -23,10 +25,6 @@ export const FORM_ATTEMPT_LIFETIME_MS = 55 * 60_000
 const MIN_INTENT_REMAINING_MS = 60_000
 /** The statuses in which an attempt blocks a new one for the same order (the `payment_attempts_one_live` index). */
 export const LIVE_ATTEMPT_STATUSES = ['created', 'redirected', 'pending', 'unknown'] as const
-export const TOKEN_DELETE_KIND = 'payment_token.delete'
-/** A token the provider keeps refusing to delete is given up on after this many tries or this long, and left to the operator. */
-const TOKEN_DELETE_MAX_ATTEMPTS = 12
-const TOKEN_DELETE_MAX_AGE_HOURS = 24
 /** A payment id rejected for a permanent reason is answered from the audit log, without asking the provider again, for this long. */
 const REJECTION_MEMORY_MINUTES = 5
 /**
@@ -214,29 +212,33 @@ export function decideCard(plan: CardPlan, keep: boolean): CardDecision {
   return keep ? { kind: 'save', card: plan } : { kind: 'discard', token: plan.token, reason: 'payment_not_kept' }
 }
 
-type TokenOwner = { customer_id: string; payment_method_id?: string; card?: { brand: string; last_four: string } }
-
-/** A durable request to delete a card token at the provider. The token stays on the row only until the deletion is done or given up. */
-async function enqueueTokenDeletion(client: PoolClient, attempt: Row, token: string, aggregateId: string, dedupe: string, owner: TokenOwner) {
-  await enqueueOutbox(client, { kind: TOKEN_DELETE_KIND, aggregate_id: aggregateId, dedupe_key: dedupe, payload: { provider: attempt.provider, mode: attempt.mode, token, ...owner } })
-}
-
 /** Keeps the card: it becomes the customer's default (the previous default is removed and its token queued for deletion) and auto-renew is switched on with the attempt's consent. */
 async function saveCard(client: PoolClient, order: Row, attempt: Row, card: Extract<CardPlan, { kind: 'save' }>): Promise<'saved' | 'token_already_saved'> {
-  const previous = (await client.query("SELECT id,provider_token,brand,last_four FROM payment_methods WHERE customer_id=$1 AND is_default AND status='active' FOR UPDATE", [order.customer_id])).rows[0]
-  if (previous?.provider_token === card.token) return 'token_already_saved'
+  const id = randomUUID()
+  const ring = paymentTokenKeyring(process.env)
+  const { box, fingerprint } = sealPaymentToken(ring, id, card.token)
+  // Serialize claims even when two writers have different current IDs. The next statement sees the committed claim,
+  // and compares fingerprints under the whole ring while older boxes still exist.
+  await client.query('SELECT pg_advisory_xact_lock($1::bigint)', [paymentTokenLockKey(card.token)])
+  const fingerprints = [...ring.secrets.values()].map(key => paymentTokenFingerprint(key, card.token))
+  if ((await client.query('SELECT 1 FROM payment_methods WHERE provider=$1 AND mode=$2 AND token_fingerprint=ANY($3::bytea[]) LIMIT 1',
+    [attempt.provider, attempt.mode, fingerprints])).rowCount) return 'token_already_saved'
+  const previous = (await client.query("SELECT id,provider,mode,provider_token,brand,last_four FROM payment_methods WHERE customer_id=$1 AND is_default AND status='active' FOR UPDATE", [order.customer_id])).rows[0]
+  // Claim the token before changing the previous default. A conflict must not remove or delete either card.
+  const saved = await client.query(`INSERT INTO payment_methods(id,customer_id,provider,mode,provider_token,token_fingerprint,brand,last_four,exp_month,exp_year,funding,status,
+      consent_at,consent_text_version,source_attempt_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'active',$12,$13,$14,$15)
+      ON CONFLICT ON CONSTRAINT payment_methods_token_unique DO NOTHING`,
+  [id, order.customer_id, attempt.provider, attempt.mode, box, fingerprint, card.brand, card.last_four, card.exp_month, card.exp_year, card.funding, attempt.consent_at, attempt.consent_text_version, attempt.id, attempt.opened_by])
+  if (!saved.rowCount) return 'token_already_saved'
   if (previous) {
+    const previousToken = openPaymentToken(previous.id, previous.provider_token)
     await client.query("UPDATE payment_methods SET status='removed',is_default=false,removed_at=now(),removed_by='system' WHERE id=$1", [previous.id])
-    await enqueueTokenDeletion(client, attempt, previous.provider_token, previous.id, 'replaced',
+    await enqueueTokenDeletion(client, previous, previousToken, previous.id, 'replaced',
       { customer_id: order.customer_id, payment_method_id: previous.id, card: { brand: previous.brand, last_four: previous.last_four } })
   }
-  const saved = await client.query(`INSERT INTO payment_methods(id,customer_id,provider,mode,provider_token,brand,last_four,exp_month,exp_year,funding,status,is_default,
-      consent_at,consent_text_version,source_attempt_id,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'active',true,$11,$12,$13,$14)
-      ON CONFLICT ON CONSTRAINT payment_methods_token_unique DO NOTHING RETURNING id`,
-  [randomUUID(), order.customer_id, attempt.provider, attempt.mode, card.token, card.brand, card.last_four, card.exp_month, card.exp_year, card.funding, attempt.consent_at, attempt.consent_text_version, attempt.id, attempt.opened_by])
-  if (!saved.rowCount) return 'token_already_saved'
+  await client.query('UPDATE payment_methods SET is_default=true WHERE id=$1', [id])
   await writeAudit(client, 'payment_method.saved', order.customer_id, 'Card saved from a card form payment',
-    { payment_method_id: saved.rows[0].id, attempt_id: attempt.id, brand: card.brand, last_four: card.last_four })
+    { payment_method_id: id, attempt_id: attempt.id, brand: card.brand, last_four: card.last_four })
   // Auto-renew is switched on only where nothing will charge the card against the customer's will: not while the subscription is being dropped to the free base or deleted.
   const held = (await client.query(`SELECT ${holdsFreeBaseLockSql('s')} AS lock,${deletionClockRunningSql('s.customer_id')} AS deleting FROM subscriptions s WHERE s.id=$1`, [order.subscription_id])).rows[0]
   if (held.lock || held.deleting) {
@@ -260,7 +262,7 @@ export async function applyCardDecision(client: PoolClient, order: Row, attempt:
   if (settled) await writeAudit(client, 'payment.form_settled', order.id, 'Card form payment settled', { attempt_id: attempt.id, payment_id: event.payment_id, authenticated, card: decision.kind })
   const owner: TokenOwner = { customer_id: order.customer_id }
   const discard = async (token: string, reason: string, action = 'payment.card_not_saved', words = 'The card was not saved') => {
-    await enqueueTokenDeletion(client, attempt, token, attempt.id, 'discarded', owner)
+    await enqueueTokenDeletion(client, { provider: attempt.provider, mode: attempt.mode }, token, attempt.id, 'discarded', owner)
     await writeAudit(client, action, order.id, words, { attempt_id: attempt.id, reason })
   }
   if (decision.kind === 'nothing') {
@@ -349,6 +351,7 @@ export async function resolveFormPayment(pool: Pool, adapter: PaymentAdapter, in
   let result: FormResolution | { outcome: 'refused'; reason: FormRejection }
   try {
     result = await transaction(pool, async client => {
+      if (plan.kind === 'save' || plan.kind === 'discard') await lockPaymentTokenWrites(client)
       await lockSettlement(client, attempt.order_id)
       const order = (await client.query('SELECT * FROM orders WHERE id=$1 FOR UPDATE', [attempt.order_id])).rows[0]
       const current = (await client.query('SELECT * FROM payment_attempts WHERE id=$1 FOR UPDATE', [attempt.id])).rows[0]
@@ -374,7 +377,7 @@ export async function resolveFormPayment(pool: Pool, adapter: PaymentAdapter, in
   }
   if (result.outcome === 'refused') return reject(result.reason, { attempt_id: attempt.id, order_id: attempt.order_id })
   // After the commit, never inside it: the provider call that deletes a replaced or unwanted token holds no lock. A failure stays queued.
-  if (result.outcome === 'settled') await processTokenDeletions(pool, adapter)
+  if (result.outcome === 'settled') await processTokenDeletions(pool, adapter, { settlement: true })
   return result
 }
 
@@ -491,39 +494,4 @@ export async function retireLiveFormAttempt(pool: Pool, adapter: PaymentAdapter,
   if (intent?.status === 'created' && new Date(intent.expires_at).getTime() > Date.now() && await adapter.cancelIntent(intent.id) === 'not_cancelable')
     throw new CommercialHttpError('payment_in_progress', 409)
   await closeUnpaidFormAttempt(pool, adapter, row, 'method_changed')
-}
-
-/**
- * Deletes card tokens at the provider: the default card a new card replaced, and a token that came with a payment that did not keep it.
- * A failure is logged by code, leaves the row pending and is retried with backoff. A deletion that keeps failing (a day, or twelve tries)
- * is given up: the row fails with the token stripped, the removed card forgets its token, and the vendor sees the card (brand and last four).
- */
-export async function processTokenDeletions(pool: Pool, adapter: PaymentAdapter | undefined, limit = 20): Promise<number> {
-  let deleted = 0
-  if (!adapter) return deleted
-  // Only the rows of this adapter's provider and mode are claimed: foreign rows ahead of them in creation order must not fill the batch.
-  for (const row of await claimOutbox(pool, [TOKEN_DELETE_KIND], limit, { payload: { provider: adapter.provider, mode: adapter.mode } })) {
-    const payload = row.payload as { provider: string; mode: string; token: string; payment_method_id?: string }
-    const forgetToken = (db: Queryable) => payload.payment_method_id
-      ? db.query("UPDATE payment_methods SET provider_token=NULL WHERE id=$1 AND status='removed'", [payload.payment_method_id]) : Promise.resolve()
-    try {
-      await adapter.deleteToken(payload.token)
-      await transaction(pool, async client => {
-        await client.query("UPDATE commercial_outbox SET status='done',processed_at=now(),payload=payload-'token' WHERE id=$1 AND status='pending'", [row.id])
-        await forgetToken(client)
-      })
-      deleted++
-    } catch (error) {
-      const code = logCode(error)
-      console.error(JSON.stringify({ event: 'payment_token_delete_failed', outbox_id: row.id, code }))
-      const tooOld = Date.now() - new Date(row.created_at).getTime() > TOKEN_DELETE_MAX_AGE_HOURS * 3_600_000
-      if (row.attempts + 1 >= TOKEN_DELETE_MAX_ATTEMPTS || tooOld) {
-        await transaction(pool, async client => {
-          await client.query("UPDATE commercial_outbox SET status='failed',processed_at=now(),payload=(payload-'token')||jsonb_build_object('error',$2::text) WHERE id=$1 AND status='pending'", [row.id, code])
-          await forgetToken(client)
-        })
-      } else await deferOutbox(pool, row.id, code)
-    }
-  }
-  return deleted
 }

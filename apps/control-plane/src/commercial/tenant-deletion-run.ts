@@ -14,7 +14,8 @@ import { removePaymentMethod } from './payment-method-removal.js'
 import { audited, DELETION_SYSTEM_ACTOR, lockCustomerDeletion, TENANT_DELETION_NOTICE_KIND, type DeletionNoticePayload } from './tenant-deletion.js'
 import type { AssertOwned, DeletionEffects, DropStage } from './tenant-deletion-effects.js'
 import { buildDeletionPlan, deletionPrechecks, IMMEDIATE_ALERT_CHECKS, noticeKey, noticeKeySql, planDigestOf, type DeletionPlan, type EffectPlan } from './tenant-deletion-plan.js'
-import { TOKEN_DELETE_KIND } from './form-payments.js'
+import { enqueueTokenDeletion } from './payment-token-deletion.js'
+import { lockPaymentTokenWrites, openPaymentToken, PaymentTokenKeyUnavailable, PaymentTokenUnreadable, TOKEN_DELETE_KIND } from './payment-token.js'
 
 /** A runner owns one request for this long, renewed at every permit and heartbeat; a crashed runner's lease runs out and another takes over with a higher fence. */
 export const DELETION_LEASE_SECONDS = 120
@@ -61,7 +62,7 @@ export type TenantDeletionDeps = {
 }
 type Ctx = TenantDeletionDeps & { id: string; customerId: string; fence: number }
 type Row = Record<string, any> & { id: string; customer_id: string; due_marked_at: Date }
-type Outcome = { evidence?: Record<string, unknown>; keepAlert?: boolean } | { defer: string; alert?: boolean; evidence?: Record<string, unknown> } | { skip: string; evidence?: Record<string, unknown> }
+type Outcome = { evidence?: Record<string, unknown>; keepAlert?: boolean } | { defer: string; alert?: boolean; evidence?: Record<string, unknown> } | { skip: string; evidence?: Record<string, unknown>; keepAlert?: boolean }
 type StepInfo = { attempts: number; failures: number; elapsedHours: number }
 
 class LeaseLost extends Error { constructor() { super('deletion_lease_lost') } }
@@ -104,8 +105,9 @@ async function claimLease(pool: Pool, id: string, states: string[]): Promise<{ c
  * One short transaction that owns the request: the customer deletion lock, the subscription row, then the tenant's job lock, in that order, then the request row.
  * It checks the lease and the fence, so a runner that lost either writes nothing. Effects never run inside it.
  */
-async function withTx<T>(ctx: Ctx, action: (client: PoolClient, row: Row, tenantId: string | null) => Promise<T>): Promise<T> {
+async function withTx<T>(ctx: Ctx, action: (client: PoolClient, row: Row, tenantId: string | null) => Promise<T>, options?: { paymentTokenWrite: true }): Promise<T> {
   return transaction(ctx.pool, async client => {
+    if (options?.paymentTokenWrite) await lockPaymentTokenWrites(client)
     await lockCustomerDeletion(client, ctx.customerId)
     const tenantId: string | null = (await client.query('SELECT tenant_id FROM customers WHERE id=$1', [ctx.customerId])).rows[0]?.tenant_id ?? null
     await client.query('SELECT id FROM subscriptions WHERE customer_id=$1 FOR UPDATE', [ctx.customerId])
@@ -465,30 +467,56 @@ async function commit(ctx: Ctx): Promise<Outcome> {
 /**
  * S5: each saved card is deleted at the provider first, then marked removed. A card the provider will not delete is retried; after 24 hours or 12 tries the deletion
  * goes on: the card is marked removed (it can no longer be charged), its token goes to the token-deletion outbox job that keeps retrying, and the vendor item stays
- * until that job has deleted the token (`clearResolvedCardAlerts`).
+ * until that job has deleted the token (`clearResolvedCardAlerts`). A box that fails authentication stays inactive and available for
+ * operator recovery, while the remaining erasure steps continue.
  */
 async function deleteCards(ctx: Ctx, info: StepInfo): Promise<Outcome> {
   const row = await currentRow(ctx)
-  const failed: { id: string; brand: string | null; last_four: string | null; provider: string; mode: string; token: string | null }[] = []
+  const failed: string[] = []
+  const missingKey = (error: PaymentTokenKeyUnavailable): Outcome => ({ defer: error.code, alert: true,
+    evidence: { payment_method_id: error.rowId, key_id: error.keyId } })
   for (const id of planOf(row).cardIds) {
-    const card = (await ctx.pool.query('SELECT brand,last_four,status,provider,mode,provider_token FROM payment_methods WHERE id=$1', [id])).rows[0]
+    const card = (await ctx.pool.query('SELECT status FROM payment_methods WHERE id=$1', [id])).rows[0]
     if (!card || card.status === 'removed') continue
     try {
       if (!ctx.paymentAdapter) throw Error('payment_adapter_unavailable')
       await removePaymentMethod(ctx.pool, ctx.paymentAdapter, { by: 'vendor', actor: DELETION_SYSTEM_ACTOR, reason: 'Workspace deleted', customer_id: ctx.customerId, payment_method_id: id })
-    } catch { failed.push({ id, brand: card.brand, last_four: card.last_four, provider: card.provider, mode: card.mode, token: card.provider_token }) }
+    } catch (error) {
+      if (error instanceof PaymentTokenKeyUnavailable) return missingKey(error)
+      failed.push(id)
+    }
   }
   if (!failed.length) return { evidence: { cards: planOf(row).cardIds.length, unremoved: 0 } }
   if (info.failures + 1 < CARD_DELETE_MAX_TRIES && info.elapsedHours < DELETION_STUCK_HOURS) throw Error('card_delete_failed')
-  await withTx(ctx, async (client, locked) => {
-    for (const card of failed) {
-      await client.query("UPDATE payment_methods SET status='removed',is_default=false,removed_at=now(),removed_by='vendor' WHERE id=$1 AND status<>'removed'", [card.id])
-      if (card.token) await enqueueOutbox(client, { kind: TOKEN_DELETE_KIND, aggregate_id: card.id, dedupe_key: 'tenant-deletion', payload: { provider: card.provider, mode: card.mode, token: card.token,
-        customer_id: ctx.customerId, payment_method_id: card.id, card: { brand: card.brand, last_four: card.last_four } } })
-      await audited(client, SYSTEM, 'tenant_deletion.card_not_deleted', locked.customer_id, '', { request_id: ctx.id, brand: card.brand, last_four: card.last_four })
-    }
-    await markStuck(client, locked, 'delete_cards', 'card_not_deleted')
-  })
+  const operatorCards: { payment_method_id: string; key_id: string | null }[] = []
+  try {
+    await withTx(ctx, async (client, locked) => {
+      for (const id of failed) {
+        const card = (await client.query(`SELECT id,brand,last_four,provider,mode,provider_token FROM payment_methods
+          WHERE id=$1 AND customer_id=$2 AND status<>'removed' FOR UPDATE`, [id, ctx.customerId])).rows[0]
+        if (!card) continue
+        let token: string
+        try { token = openPaymentToken(card.id, card.provider_token) } catch (error) {
+          if (!(error instanceof PaymentTokenUnreadable)) throw error
+          // A bad key and a damaged box both fail authentication. Preserve the box for an operator to recover.
+          await client.query("UPDATE payment_methods SET status='inactive',is_default=false WHERE id=$1", [card.id])
+          operatorCards.push({ payment_method_id: card.id, key_id: error.keyId })
+          continue
+        }
+        await client.query("UPDATE payment_methods SET status='removed',is_default=false,removed_at=now(),removed_by='vendor' WHERE id=$1", [card.id])
+        await enqueueTokenDeletion(client, card, token, card.id, 'tenant-deletion',
+          { customer_id: ctx.customerId, payment_method_id: card.id, card: { brand: card.brand, last_four: card.last_four } })
+        await audited(client, SYSTEM, 'tenant_deletion.card_not_deleted', locked.customer_id, '', { request_id: ctx.id, brand: card.brand, last_four: card.last_four })
+      }
+      if (operatorCards.length !== failed.length) await markStuck(client, locked, 'delete_cards', 'card_not_deleted')
+    }, { paymentTokenWrite: true })
+  } catch (error) {
+    if (error instanceof PaymentTokenKeyUnavailable) return missingKey(error)
+    throw error
+  }
+  if (operatorCards.length) return { skip: 'payment_token_operator_required', keepAlert: operatorCards.length !== failed.length, evidence: {
+    unremoved: failed.length, cards: operatorCards, action: 'Restore the correct payment key and retry vendor card removal, or accept that the provider token cannot be deleted and clear it manually.',
+  } }
   return { evidence: { unremoved: failed.length }, keepAlert: true }
 }
 

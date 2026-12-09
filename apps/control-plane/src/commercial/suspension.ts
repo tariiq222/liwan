@@ -16,8 +16,8 @@ export const tenantStatusSql = (alias: string) => `CASE WHEN (${alias}.state='su
 export type SuspensionReason = 'non_payment' | 'vendor'
 /** The reason of a suspended subscription, or NULL while the tenant is active. A manual suspension wins over dunning. */
 export const suspensionReasonSql = (alias: string) => `CASE WHEN ${alias}.manual_suspension THEN 'vendor' WHEN ${alias}.state='suspended' THEN 'non_payment' END`
-/** True while Odoo has not confirmed the wanted status and reason (a reason change alone is a change to push). */
-const tenantStatusUndelivered = (alias: string) => `(${alias}.tenant_status_pushed IS DISTINCT FROM ${tenantStatusSql(alias)} OR ${alias}.tenant_suspension_reason_pushed IS DISTINCT FROM ${suspensionReasonSql(alias)})`
+/** True while Odoo has not confirmed the wanted status and reason (a reason change alone is a change to push). Wrapped in CASE so PostgreSQL matches the partial index and extended statistics (schema_089) even without a SQL LIMIT. */
+const tenantStatusUndelivered = (alias: string) => `(CASE WHEN (${alias}.tenant_status_pushed IS DISTINCT FROM ${tenantStatusSql(alias)} OR ${alias}.tenant_suspension_reason_pushed IS DISTINCT FROM ${suspensionReasonSql(alias)}) THEN true ELSE false END)`
 /** Writes the tenant's Odoo profile status and suspension reason (the shared worker's Odoo adapter); resolves once Odoo confirmed it. */
 export type TenantStatusRunner = (input: { tenant_id: string; status: TenantStatus; suspension_reason: SuspensionReason | null }) => Promise<unknown>
 
@@ -97,24 +97,30 @@ async function pushUnderLock(pool: Pool, row: { id: string; tenant_id: string },
 /** Backoff after a failed push: 1, 2, 4 ... 60 minutes. */
 const BACKOFF_SQL = "now() + LEAST(power(2, tenant_status_failures), 60) * interval '1 minute'"
 
+export const PENDING_TENANT_STATUS_SQL = `SELECT s.id,s.tenant_id,${tenantStatusSql('s')} AS wanted FROM subscriptions s
+    JOIN shared_registry_bindings b ON b.control_tenant_id=s.tenant_id AND b.enabled=true AND NOT b.retired
+    WHERE ${tenantStatusUndelivered('s')} AND NOT ${tenantRetiringSql('s.customer_id')}
+      AND (s.tenant_status_next_at IS NULL OR s.tenant_status_next_at <= now())
+    ORDER BY s.manual_suspension DESC, s.tenant_status_next_at NULLS FIRST, s.id`
+
 /**
  * Converges every tenant's Odoo status to its subscription: a vendor suspension stops its users, a non-payment suspension
  * leaves them read-only, anything else lets them in.
  * `tenant_status_pushed` moves only after Odoo confirmed the write, so a failed push is retried (with backoff, so one
  * broken tenant cannot starve the others) and a state that flips while a push is in flight is corrected by the run after
- * it. A tenant with no enabled binding is not selected. Each run is bounded: `limit` rows and `budgetMs` of wall time, and
- * `busy` (a shared backup or restore running) is checked before every row.
+ * it. A tenant with no enabled binding is not selected. Vendor suspensions go first. Each run is bounded: `limit` rows and
+ * `budgetMs` of wall time. `busy` (a shared job that rules this tenant out) is checked before every row, and a row it
+ * skips does not count toward `limit`.
  */
-export async function syncTenantStatus(pool: Pool, input: { runner: TenantStatusRunner; limit?: number; budgetMs?: number; busy?: () => Promise<boolean>; log?: (message: string, error?: unknown) => void }) {
-  const started = Date.now(), budget = input.budgetMs ?? 90_000
-  const due = (await pool.query(`SELECT s.id,s.tenant_id,${tenantStatusSql('s')} AS wanted FROM subscriptions s
-    JOIN shared_registry_bindings b ON b.control_tenant_id=s.tenant_id AND b.enabled=true AND NOT b.retired
-    WHERE ${tenantStatusUndelivered('s')} AND NOT ${tenantRetiringSql('s.customer_id')}
-      AND (s.tenant_status_next_at IS NULL OR s.tenant_status_next_at <= now())
-    ORDER BY s.tenant_status_next_at NULLS FIRST, s.id LIMIT $1`, [input.limit ?? 5])).rows as { id: string; tenant_id: string; wanted: TenantStatus }[]
+export async function syncTenantStatus(pool: Pool, input: { runner: TenantStatusRunner; limit?: number; budgetMs?: number; busy?: (tenantId: string) => Promise<boolean>; log?: (message: string, error?: unknown) => void }) {
+  const started = Date.now(), budget = input.budgetMs ?? 90_000, limit = input.limit ?? 5
+  const due = (await pool.query(PENDING_TENANT_STATUS_SQL)).rows as { id: string; tenant_id: string; wanted: TenantStatus }[]
   const pushed: string[] = [], failed: string[] = []
+  let attempted = 0
   for (const row of due) {
-    if (Date.now() - started >= budget || await input.busy?.()) break
+    if (attempted >= limit || Date.now() - started >= budget) break
+    if (await input.busy?.(row.tenant_id)) continue
+    attempted++
     const outcome = await pushUnderLock(pool, row, input.runner).catch(async error => {
       await pool.query(`UPDATE subscriptions SET tenant_status_failures=tenant_status_failures+1,tenant_status_next_at=${BACKOFF_SQL} WHERE id=$1
         AND ${tenantStatusUndelivered('subscriptions')}`, [row.id])

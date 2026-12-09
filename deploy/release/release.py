@@ -72,19 +72,27 @@ ROLE_PROBLEM_OUTPUT = re.compile(
 RELEASE_FOLDER = re.compile(r'^([0-9a-f]{40})(\.partial|\.tar)?$')
 CONTROL_DB = 'liwan_control'
 CONTROL_DB_USER = 'liwan_control'
+# The role that owns the control database and runs control-migrate and the restore session; the services connect as
+# `liwan_control_app` (deploy/control-plane/control-roles.sql). `liwan_control` stays the bootstrap superuser for tooling.
+CONTROL_OWNER_ROLE = 'liwan_control_owner'
 CONTROL_PROJECT = 'liwan-control'
 CONTROL_MIGRATE_SERVICE = 'control-migrate'
+# Creates the roles and hands the database to its owner before every migration, from the files init-host.sh writes.
+ENSURE_ROLES_SCRIPT = 'deploy/control-plane/ensure-roles.sh'
+CONTROL_PRIVATE_DIR_KEY = 'LIWAN_CONTROL_PRIVATE_DIR'
+OWNER_PASSWORD_FILE, APP_PASSWORD_FILE = 'control-db-owner-password', 'control-db-app-password'
 # The scratch database a release restores the control backup into, to migrate that copy before the maintenance window.
 CONTROL_REHEARSAL_DB = 'liwan_control_rehearsal'
 # The migration gate refuses an empty database unless its creator declares it fresh (apps/control-plane/src/db.ts). Only a
 # host's first deploy may declare it: it has no control database yet, so an empty one is what that release must migrate.
 CONTROL_ALLOW_EMPTY_DATABASE = 'CONTROL_ALLOW_EMPTY_DATABASE'
-# Runs inside the candidate's control-migrate container. The control database URL is derived there, so the password never
-# reaches a command line, and a URL that cannot be pointed at another database refuses instead of migrating production.
+# Runs inside the candidate's control-migrate container. The owner's URL is the only database URL it holds; the rehearsal URL is
+# derived from it there, so the password never reaches a command line, and a URL that cannot be pointed at another database
+# refuses instead of migrating production.
 REHEARSAL_MIGRATE_SCRIPT = (
-    'set -e; rehearsal="${CONTROL_DATABASE_URL%/*}/' + CONTROL_REHEARSAL_DB + '"; '
-    '[ "$rehearsal" != "$CONTROL_DATABASE_URL" ] || { echo "CONTROL_DATABASE_URL names no database; refusing" >&2; exit 2; }; '
-    'CONTROL_DATABASE_URL="$rehearsal" exec node --import tsx src/migrate.ts')
+    'set -e; rehearsal="${CONTROL_MIGRATION_DATABASE_URL%/*}/' + CONTROL_REHEARSAL_DB + '"; '
+    '[ "$rehearsal" != "$CONTROL_MIGRATION_DATABASE_URL" ] || { echo "CONTROL_MIGRATION_DATABASE_URL names no database; refusing" >&2; exit 2; }; '
+    'CONTROL_MIGRATION_DATABASE_URL="$rehearsal" exec node --import tsx src/migrate.ts')
 SHARED_WORKER_UNIT = 'liwan-shared-worker.service'
 APP_SERVICES = ('odoo', 'web', 'ai')
 PROXY_SERVICE = 'proxy'
@@ -117,6 +125,7 @@ AI_DATABASE_URL_KEY = 'AI_DATABASE_URL'
 ODOO_CONFIG_KEY = 'LIWAN_SHARED_ODOO_CONFIG'
 RESTORE_ODOO_CONFIG_KEY = 'LIWAN_RESTORE_ODOO_CONFIG'
 VENDOR_ADMIN_ENV_KEY = 'LIWAN_VENDOR_ADMIN_ENV_FILE'
+MIGRATE_ENV_KEY = 'LIWAN_CONTROL_MIGRATE_ENV_FILE'
 ALERT_REASON_PREFIX = 'alerts: '  # how deploy/alerts.py starts the reason it writes to stderr
 BACKUP_COPIES = 3  # the encrypted capture stages a dump, a plain tar and a ciphertext under the work root
 DISK_MARGIN = 1.5  # free space must cover every snapshot (database plus filestore) with half again as much
@@ -600,6 +609,8 @@ class Releaser:
         self.shared_compose_target()  # a render that can only fail after the stop is refused here
         self.require_config_target(ODOO_CONFIG_KEY)
         self.require_host_file(VENDOR_ADMIN_ENV_KEY)
+        self.require_host_file(MIGRATE_ENV_KEY)
+        self.control_private_dir()
         self.require_classification_dir()
         if run['previous'] is not None:  # a served release that cannot render its own stack cannot be stopped or rolled back to
             self.stack(self.pool.current.resolve(), self.file('release.env'), 'previous_not_stack')
@@ -764,7 +775,34 @@ class Releaser:
                 env=env)
         except CommandFailed:
             raise ReleaseError('backup_failed') from None
+        self.ensure_control_roles(self.checkout(run['commit']))  # the rehearsal restores into the owner role
         self.rehearse_control_migration(run)
+
+    def control_private_dir(self) -> Path:
+        """The directory of the control plane's private files (``init-host.sh``), or a refusal: the role passwords are read from it."""
+        path = self.shared_env().get(CONTROL_PRIVATE_DIR_KEY, '')
+        if not os.path.isabs(path):
+            raise ReleaseError('invalid_shared_env', EXIT_REFUSED, f'{self.config["LIWAN_SHARED_ENV_FILE"]} needs {CONTROL_PRIVATE_DIR_KEY} set to an absolute path')
+        return Path(path)
+
+    def ensure_control_roles(self, checkout: Path, release_env: Path | None = None) -> None:
+        """Create the control database roles and hand the database to its owner role, before anything migrates.
+
+        Idempotent, and run as the bootstrap superuser inside ``control-db``: on a host whose control database predates the
+        roles it moves ownership and changes no data, so the build that still serves keeps working. The grants themselves are
+        a migration (the runtime grants migration), applied afterwards by ``control-migrate`` as the owner. The passwords are read from
+        the files ``init-host.sh`` wrote and reach psql on its standard input only.
+        """
+        private = self.control_private_dir()
+        compose = self.control_compose(checkout, release_env)
+        env = {**self.child_env, 'LIWAN_CONTROL_OWNER_PASSWORD_FILE': str(private / OWNER_PASSWORD_FILE),
+               'LIWAN_CONTROL_APP_PASSWORD_FILE': str(private / APP_PASSWORD_FILE)}
+        try:
+            self.run_command(compose + [*UP, 'control-db'])  # a first deploy has no database yet; a running one is left as it is
+            self.run_command([str(checkout / ENSURE_ROLES_SCRIPT), '--database', CONTROL_DB, '--',
+                              *compose, 'exec', '-T', 'control-db', 'psql', '-U', CONTROL_DB_USER], env=env)
+        except CommandFailed:
+            raise ReleaseError('control_roles_failed') from None
 
     def rehearse_control_migration(self, run: dict) -> None:
         """Migrate a restored copy of the control backup this run captured, before the maintenance window touches production.
@@ -785,7 +823,7 @@ class Releaser:
                    '--psql', str(client_bin / 'psql'), '--pg-restore', str(client_bin / 'pg_restore'),
                    '--pg-host', self.config['LIWAN_RELEASE_CONTROL_PG_HOST'],
                    '--pg-port', self.db_port(CONTROL_DB_PORT), '--pg-user', CONTROL_DB_USER,
-                   '--owner-role', CONTROL_DB_USER]
+                   '--owner-role', CONTROL_OWNER_ROLE]
         if self.config.get('LIWAN_RELEASE_BACKUP_STORE_ROOT'):
             restore += ['--store-root', self.config['LIWAN_RELEASE_BACKUP_STORE_ROOT']]
         # The candidate's image, not the served one: compose takes the image tag from this file for interpolation.
@@ -1290,6 +1328,7 @@ class Releaser:
         modules = ','.join(run['document']['release']['upgradeModules'])
         for tenant in run['tenants']:
             self.upgrade_tenant(run, checkout, tenant['database'], modules)
+        self.ensure_control_roles(checkout)
         migrate = self.control_compose(checkout) + ['--profile', 'migrate', 'run', '--rm', '--pull', 'never', '-T']
         if run['previous'] is None:
             migrate += ['-e', f'{CONTROL_ALLOW_EMPTY_DATABASE}=1']  # the host's first deploy: it has no control database yet

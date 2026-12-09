@@ -4,10 +4,11 @@ import { dirname, isAbsolute } from 'node:path'
 import type { Pool, PoolClient } from 'pg'
 import { AI_QUALITY_LEVELS, type AiCapability, type AiProviderName, type AiProviderSetting, type AiQuality, type AiRoutes } from '@liwan/commercial-contracts'
 import { open as openBox, seal } from '../admin-auth/crypto.js'
+import type { Keyring } from '../shared/keyring.js'
 
 type Db = Pick<Pool, 'query'> | PoolClient
 
-/** A provider row of the configuration. `sealed` is the key under the control plane's admin secret; nothing returns it to a caller. */
+/** A provider row of the configuration. `sealed` is the key under the control plane's admin keyring; nothing returns it to a caller. */
 export type StoredProvider = { id: string; preset: string; provider: AiProviderName; baseUrl: string | null; streamUsage: boolean; sealed: Buffer | null; last4: string | null }
 /** A model row. Prices are plain decimals in USD per million tokens, as the database returns them. */
 export type StoredModel = { id: string; providerId: string; model: string; inputPrice: string | null; cachedInputPrice: string | null; outputPrice: string | null; usageReported: boolean }
@@ -25,12 +26,13 @@ export type NewConfig = {
 /** One saver at a time across control-plane processes: the rows, the audit entry and the file change together. A single-bigint advisory key of its own (see the list in usage-collector.ts). */
 export const AI_PROVIDER_SAVE_LOCK = 1397969236
 
-const KEY_AAD = Buffer.from('ai-platform-provider|api_key')
+/** What a sealed provider key is bound to. */
+export const KEY_AAD = Buffer.from('ai-platform-provider|api_key')
 const FILE_MODE = 0o640  // the ai user reads it through the directory's group; no other user
 const DEFAULT = 'default'
 
-export const sealKey = (secret: Buffer, apiKey: string): Buffer => seal(secret, Buffer.from(apiKey, 'utf8'), KEY_AAD)
-export const openKey = (secret: Buffer, box: Buffer): string => openBox(secret, box, KEY_AAD).toString('utf8')
+export const sealKey = (ring: Keyring, apiKey: string): Buffer => seal(ring, Buffer.from(apiKey, 'utf8'), KEY_AAD)
+export const openKey = (ring: Keyring, box: Buffer): string => openBox(ring, box, KEY_AAD).toString('utf8')
 
 const price = (value: string | null): string | null => (value === null ? null : normalizePrice(value))
 /** `2.50000` as `2.5`, `10.00000` as `10`: the form the file and the answers carry. */
@@ -153,6 +155,26 @@ export function providerFileContent(config: Pick<StoredConfig, 'revision' | 'mar
     }])),
     routes,
   })
+}
+
+export class ProviderFileLockError extends Error {
+  constructor(cause: unknown) { super('provider_file_lock_unavailable', { cause }) }
+}
+
+/** Writers take this after the DB save lock. Keep it through compensation even if PostgreSQL closes the session.
+ * A crash marker must be removed offline with the control plane stopped, which runs every writer; a paused writer cannot be
+ * reclaimed safely. The action's own outcome stands: a lock that cannot be released stays as that marker and is logged,
+ * never reported as a failed save. */
+export async function withProviderFileLock<T>(path: string, action: () => Promise<T>): Promise<T> {
+  if (!isAbsolute(path)) throw new ProviderFileLockError(new Error('ai_platform_provider_path_invalid'))
+  const lockPath = `${path}.writer-lock`
+  const lock = await open(lockPath, 'wx', 0o600).catch(error => { throw new ProviderFileLockError(error) })
+  try { return await action() }
+  finally {
+    try { await lock.close() } catch { /* the descriptor is discarded with this failure; nothing is left to close */ }
+    try { await unlink(lockPath) }
+    catch { console.error('[control-plane] ai_platform_provider_lock_stale: %s could not be removed; with the control plane stopped, remove it by hand', lockPath) }
+  }
 }
 
 const STALE_TEMPORARY = /^\.platform-provider\..+\.tmp$/

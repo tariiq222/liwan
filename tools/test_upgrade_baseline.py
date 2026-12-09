@@ -28,3 +28,27 @@ class UpgradeBaselineTest(unittest.TestCase):
         self.assertIn(selector, source)
         self.assertLess(source.index(selector), source.index('SCRATCH_DB="liwan_ci_upgrade_scratch"'))
         self.assertIn('no LiwanOS-namespace release baseline: the upgrade gate cannot run" >&2; exit 1', source)
+
+    def test_secret_fixture_runs_on_each_side_of_the_upgrade(self):
+        source = (upgrade_baseline.ROOT / 'deploy/ci/upgrade.sh').read_text()
+
+        def function_body(name):
+            start = source.index(f'{name}() {{')
+            return source[start:source.index('\n}', start)]
+
+        seed = source.index('LIWAN_UPGRADE_BOX_STAGE=seed')
+        upgrade = source.index('-u "$MODULES" -i "$MODULES"')
+        check = source.index('box_stage check SECRET_UPGRADE_FIXTURE_OK')
+        self.assertLess(source.index(' -i "$MODULES" --without-demo=all'), seed)
+        self.assertIn('baseline_id=k1', source[:seed])
+        self.assertIn('current_id=k2', source[:seed])
+        self.assertIn('LIWAN_INBOX_SECRET_KEY="$legacy_master" LIWAN_SECRET_KEY_ID="$baseline_id"', source[:seed])
+        self.assertIn('$SCRATCH_ROOT/baseline/odoo-addons', source[seed:upgrade])
+        self.assertIn('export LIWAN_SECRET_KEY_ID="$current_id"', source[seed:upgrade])
+        self.assertLess(upgrade, check)
+        # The check call pipes the fixture through box_stage into tenant_shell, the upgraded checkout's shell.
+        stage = function_body('box_stage')
+        self.assertIn('LIWAN_UPGRADE_BOX_STAGE="$1" LIWAN_UPGRADE_BOX_FIXTURE="$box_fixture"', stage)
+        self.assertIn('tenant_shell "box-$1" < deploy/ci/upgrade_secret_box_fixture.py', stage)
+        self.assertIn('grep -Fxq "$2" "$SCRATCH_ROOT/box-$1.log"', stage)
+        self.assertIn('$PWD/odoo-addons', function_body('tenant_shell'))

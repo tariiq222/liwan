@@ -9,12 +9,12 @@ export type OutboxRow = {
 
 export async function enqueueOutbox(
   client: Pick<PoolClient, 'query'>,
-  { kind, aggregate_id, dedupe_key, payload }: { kind: string; aggregate_id: string; dedupe_key: string; payload: unknown },
+  { id = randomUUID(), kind, aggregate_id, dedupe_key, payload }: { id?: string; kind: string; aggregate_id: string; dedupe_key: string; payload: unknown },
 ): Promise<boolean> {
   const r = await client.query(
     `INSERT INTO commercial_outbox(id, kind, aggregate_id, dedupe_key, payload) VALUES($1,$2,$3,$4,$5::jsonb)
      ON CONFLICT DO NOTHING RETURNING id`,
-    [randomUUID(), kind, aggregate_id, dedupe_key, JSON.stringify(payload ?? {})],
+    [id, kind, aggregate_id, dedupe_key, JSON.stringify(payload ?? {})],
   )
   return (r.rowCount ?? 0) > 0
 }
@@ -59,11 +59,12 @@ export async function failOutbox(pool: Pick<Pool, 'query'>, id: string, error: s
 }
 
 /** Transient failure: counts the attempt and backs off 1, 2, 4 ... 60 minutes. */
-export async function deferOutbox(pool: Pick<Pool, 'query'>, id: string, error: string): Promise<void> {
+export async function deferOutbox(pool: Pick<Pool, 'query'>, id: string, error: string, leaseUntil?: string): Promise<void> {
+  const condition = leaseUntil ? ' AND next_attempt_at=$3::timestamptz' : ''
   await pool.query(
     `UPDATE commercial_outbox SET attempts = attempts + 1, next_attempt_at = now() + LEAST(power(2, attempts), 60) * interval '1 minute',
-       payload = payload || jsonb_build_object('error', $2::text) WHERE id=$1 AND status='pending'`,
-    [id, error],
+       payload = payload || jsonb_build_object('error', $2::text) WHERE id=$1 AND status='pending'${condition}`,
+    leaseUntil ? [id, error, leaseUntil] : [id, error],
   )
 }
 

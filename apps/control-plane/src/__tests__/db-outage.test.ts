@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createServer, type Server, type Socket } from 'node:net'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { Pool } from 'pg'
 import type { Claimed } from '../worker.js'
-import { attachPoolErrorHandler, isTransientDatabaseError, transaction } from '../db.js'
+import { attachPoolErrorHandler, createPool, isTransientDatabaseError, transaction } from '../db.js'
 import { runWorkerLoop } from '../worker-loop.js'
 
 const servers: Server[] = []
@@ -19,7 +19,7 @@ function frame(type: string, body: Buffer): Buffer {
   return Buffer.concat([header, body])
 }
 function cstring(value: string): Buffer { return Buffer.from(`${value}\0`) }
-function fakePostgres(onIdle: (socket: Socket) => void, shutdownCode?: string): Server {
+function fakePostgres(onIdle: (socket: Socket) => void, shutdownCode?: string, onQuery?: (sql: string, socket: Socket) => void | false): Server {
   let dropNextQuery = shutdownCode === 'disconnect'
   return createServer((socket) => {
     let timer: NodeJS.Timeout | undefined
@@ -34,6 +34,7 @@ function fakePostgres(onIdle: (socket: Socket) => void, shutdownCode?: string): 
         ]))
         timer = setTimeout(() => onIdle(socket), 80)
       } else if (data[0] === 81) {
+        if (onQuery?.(data.toString('utf8', 5, data.length - 1), socket) === false) return
         if (dropNextQuery) {
           dropNextQuery = false
           if (shutdownCode && shutdownCode !== 'disconnect') {
@@ -57,7 +58,150 @@ async function listen(server: Server): Promise<number> {
   return address.port
 }
 
+function terminateIdleTransaction(socket: Socket) {
+  const fields = Buffer.concat([cstring('SFATAL'), cstring('C25P03'), cstring('Mterminating connection due to idle-in-transaction timeout'), Buffer.from([0])])
+  socket.end(frame('E', fields))
+}
+
 describe('database outage resilience', () => {
+  it('rejects the whole transaction if PostgreSQL kills its idle checkout', async () => {
+    let backend!: Socket
+    const wire = fakePostgres(() => {}, undefined, (sql, socket) => { if (sql === 'BEGIN') backend = socket })
+    servers.push(wire)
+    const port = await listen(wire)
+    const pool = new Pool({ connectionString: `postgres://runtime@127.0.0.1:${port}/fixture` })
+    attachPoolErrorHandler(pool)
+    const releases: unknown[] = []
+    pool.on('release', (destroy) => releases.push(destroy))
+    let entered!: () => void, resume!: () => void
+    const inAction = new Promise<void>(resolve => { entered = resolve })
+    const blocked = new Promise<void>(resolve => { resume = resolve })
+    try {
+      const work = transaction(pool, async () => { entered(); await blocked })
+      await inAction
+      terminateIdleTransaction(backend)
+      await expect(work).rejects.toMatchObject({ code: '25P03' })
+      expect(releases).toEqual([true])
+      expect(pool.totalCount).toBe(0)
+    } finally { resume(); await pool.end() }
+  })
+
+  it('guards a direct checkout and issues explicit SETs before checkout despite zero timeouts in the DSN', async () => {
+    let backend!: Socket
+    const statements: string[] = []
+    const wire = fakePostgres(() => {}, undefined, (sql, socket) => { statements.push(sql); backend = socket })
+    servers.push(wire)
+    const port = await listen(wire)
+    const pool = createPool(`postgres://runtime@127.0.0.1:${port}/fixture?statement_timeout=0&idle_in_transaction_session_timeout=0`)
+    const releases: unknown[] = []
+    pool.on('release', (destroy) => releases.push(destroy))
+    try {
+      const client = await pool.connect()
+      try {
+        expect(statements).toEqual(['SET statement_timeout = 30000; SET idle_in_transaction_session_timeout = 300000'])
+        await client.query('BEGIN')
+        const disconnected = new Promise<void>(resolve => { client.once('end', resolve) })
+        terminateIdleTransaction(backend)
+        await disconnected
+        await expect(client.query('SELECT 1')).rejects.toThrow()
+      } finally { client.release() }
+      expect(releases).toEqual([true])
+      expect(pool.totalCount).toBe(0)
+    } finally { await pool.end() }
+  })
+
+  it('destroys a session after statement cancellation in direct and pool-query paths', async () => {
+    const wire = fakePostgres(() => {}, undefined, (sql, socket) => {
+      if (sql !== 'SELECT fixture_cancel') return
+      const error = Buffer.concat([cstring('SERROR'), cstring('C57014'), cstring('canceling statement due to statement timeout'), Buffer.from([0])])
+      socket.write(Buffer.concat([frame('E', error), frame('Z', Buffer.from('I'))]))
+      return false
+    })
+    servers.push(wire)
+    const port = await listen(wire)
+    const pool = createPool(`postgres://runtime@127.0.0.1:${port}/fixture`)
+    const releases: unknown[] = []
+    pool.on('release', destroy => releases.push(destroy))
+    try {
+      const client = await pool.connect()
+      try {
+        await client.query('SELECT pg_advisory_lock(321)')
+        await expect(client.query('SELECT fixture_cancel')).rejects.toMatchObject({ code: '57014' })
+        // The wire is still healthy and allows cleanup. Release must still discard this checkout.
+        await client.query('ROLLBACK')
+      } finally { client.release() }
+      expect(pool.totalCount).toBe(0)
+      await expect(pool.query('SELECT fixture_cancel')).rejects.toMatchObject({ code: '57014' })
+      expect(pool.totalCount).toBe(0)
+      expect(releases).toEqual([true, true])
+    } finally { await pool.end() }
+  })
+
+  it('discards a checkout after pg abandons a read but the statement still runs', async () => {
+    const statements: string[] = []
+    const wire = fakePostgres(() => {}, undefined, sql => {
+      statements.push(sql)
+      if (sql === 'SELECT pg_advisory_lock(321)') return false
+    })
+    servers.push(wire)
+    const port = await listen(wire)
+    const pool = createPool(`postgres://runtime@127.0.0.1:${port}/fixture?query_timeout=1`)
+    const releases: unknown[] = []
+    pool.on('release', flag => releases.push(flag))
+    try {
+      const query = { text: 'SELECT pg_advisory_lock(321)', query_timeout: 50 }
+      const failure = transaction(pool, client => client.query(query))
+      await expect(failure).rejects.toThrow('Query read timeout')
+      const checkedOut = await pool.connect()
+      try {
+        await expect(checkedOut.query(query)).rejects.toThrow('Query read timeout')
+        await expect(checkedOut.query('ROLLBACK')).rejects.toThrow('Query read timeout')
+      } finally { checkedOut.release() }
+      expect(statements).toEqual([expect.stringMatching(/^SET /), 'BEGIN', query.text, expect.stringMatching(/^SET /), query.text])
+      expect(releases).toEqual([true, true])
+      expect(pool.totalCount).toBe(0)
+    } finally { await pool.end() }
+  })
+
+  it('bounds stalled session setup and lets pool.end drain without a SET response', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let received!: (socket: Socket) => void
+    const request = new Promise<Socket>(resolve => { received = resolve })
+    const wire = fakePostgres(() => {}, undefined, (sql, socket) => {
+      if (!sql.startsWith('SET ')) return
+      received(socket)
+      return false
+    })
+    servers.push(wire)
+    const port = await listen(wire)
+    const pool = createPool(`postgres://runtime@127.0.0.1:${port}/fixture?statement_timeout=0`)
+    const failure = expect(pool.connect()).rejects.toMatchObject({ message: 'database session setup timed out', code: 'ETIMEDOUT' })
+    const socket = await request
+    try {
+      const draining = pool.end()
+      await vi.advanceTimersByTimeAsync(5_000)
+      await Promise.all([failure, draining])
+      expect(pool.totalCount).toBe(0)
+    } finally { socket.destroy(); vi.useRealTimers() }
+  })
+
+  it('classifies actual pg-pool checkout and connection timeouts as transient', async () => {
+    const wire = fakePostgres(() => {})
+    const stalled = createServer(socket => socket.resume())
+    servers.push(wire, stalled)
+    const [port, stalledPort] = await Promise.all([listen(wire), listen(stalled)])
+    const pool = new Pool({ host: '127.0.0.1', port, max: 1, connectionTimeoutMillis: 100 })
+    const unavailable = new Pool({ host: '127.0.0.1', port: stalledPort, connectionTimeoutMillis: 100 })
+    const held = await pool.connect()
+    try {
+      for (const attempt of [pool.connect(), unavailable.connect()]) {
+        const error = await attempt.catch(reason => reason)
+        expect(isTransientDatabaseError(error)).toBe(true)
+      }
+      expect(isTransientDatabaseError(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }))).toBe(true)
+    } finally { held.release(); await Promise.all([pool.end(), unavailable.end()]) }
+  })
+
   it('survives a real pg-pool idle socket disconnect in a pinned Node child process', async () => {
     const wire = fakePostgres((socket) => socket.destroy())
     servers.push(wire)

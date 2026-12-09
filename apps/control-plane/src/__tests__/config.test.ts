@@ -17,6 +17,13 @@ const CONFIG_KEYS: readonly string[] = [
   'CONTROL_INSTALLATION_ID',
   'CONTROL_SERVICE_KEY',
   'CONTROL_DATABASE_URL',
+  'CONTROL_MIGRATION_DATABASE_URL',
+  'PAYMENT_TOKEN_KEYS',
+  'PAYMENT_TOKEN_KEY_ID',
+  'ADMIN_SECRET_KEYS',
+  'ADMIN_SECRET_KEY_ID',
+  'ADMIN_RP_ID',
+  'ADMIN_ORIGIN',
   'LIWAN_CLI_INVENTORY',
   'LIWAN_MANAGED_INVENTORY',
   'LIWAN_TENANT_REGISTRY_PATH',
@@ -52,6 +59,8 @@ const PATH_KEYS: readonly string[] = ['LIWAN_CLI_INVENTORY', 'LIWAN_CLI_STATE_DI
 const BASE_ENV: Readonly<Record<string, string>> = {
   CONTROL_INSTALLATION_ID: 'vendor-installation',
   CONTROL_SERVICE_KEY: 's'.repeat(32),
+  PAYMENT_TOKEN_KEYS: `k1:${'p'.repeat(32)}`,
+  PAYMENT_TOKEN_KEY_ID: 'k1',
   CONTROL_DATABASE_URL: 'postgres://control:placeholder@127.0.0.1:5432/liwan_control',
   LIWAN_CLI_INVENTORY: '/srv/liwan/inventory.json',
   LIWAN_CLI_STATE_DIR: '/srv/liwan/state',
@@ -91,6 +100,18 @@ afterAll(() => {
   }
 })
 
+describe('payment token credentials', () => {
+  it.each([
+    [{ PAYMENT_TOKEN_KEYS: undefined, PAYMENT_TOKEN_KEY_ID: undefined }, /PAYMENT_TOKEN_KEYS/],
+    [{ PAYMENT_TOKEN_KEYS: 'k1:short' }, /PAYMENT_TOKEN_KEYS/],
+    [{ PAYMENT_TOKEN_KEY_ID: 'unknown' }, /PAYMENT_TOKEN_KEY_ID/],
+    [{ ADMIN_SECRET_KEYS: `a1:${'p'.repeat(32)}`, ADMIN_SECRET_KEY_ID: 'a1', ADMIN_RP_ID: 'localhost', ADMIN_ORIGIN: 'http://localhost' }, /PAYMENT_TOKEN_KEYS/],
+  ])('rejects missing, malformed, or reused credentials', (overrides, message) => {
+    applyEnv(overrides)
+    expect(() => getConfig()).toThrow(message)
+  })
+})
+
 describe('required configuration', () => {
   for (const name of REQUIRED_KEYS) {
     it(`rejects a missing ${name}`, () => {
@@ -98,6 +119,11 @@ describe('required configuration', () => {
       expect(() => getConfig()).toThrowError(`${name} is required`)
     })
   }
+
+  it('refuses to start a service that holds the migration command\'s database URL', () => {
+    applyEnv({ CONTROL_MIGRATION_DATABASE_URL: 'postgres://owner:placeholder@127.0.0.1:5432/liwan_control' })
+    expect(() => getConfig()).toThrowError('CONTROL_MIGRATION_DATABASE_URL belongs to control-migrate')
+  })
 
   it('treats an empty required value as missing', () => {
     applyEnv({ CONTROL_INSTALLATION_ID: '' })
@@ -109,6 +135,7 @@ describe('required configuration', () => {
     expect(getConfig()).toEqual({
       installationId: 'vendor-installation',
       key: 's'.repeat(32),
+      paymentTokenKeyring: { currentId: 'k1', secrets: new Map([['k1', Buffer.alloc(32, 'p')]]) },
       inventoryPath: '/srv/liwan/inventory.json',
       stateDir: '/srv/liwan/state',
       repositoryRoot: '/srv/liwan/repo',
@@ -320,6 +347,7 @@ describe('safe defaults and returned shape', () => {
       'inventoryPath',
       'key',
       'managedInventoryPath',
+      'paymentTokenKeyring',
       'port',
       'python',
       'repositoryRoot',

@@ -702,6 +702,9 @@
           "removed": "حذف البطاقة المحفوظة",
           "saved": "حفظ بطاقة من دفعة"
         },
+        "payment_token": {
+          "delete_adapter_unavailable": "حذف رمز البطاقة بلا موصّل دفع مطابق"
+        },
         "plan": {
           "created": "إنشاء باقة",
           "deleted": "حذف مسودة باقة",

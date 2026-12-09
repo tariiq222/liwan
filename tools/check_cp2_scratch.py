@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / 'deploy' / 'catalog' / 'solutions' / 'platform_v5.json'
 PG_BIN_DEFAULT = Path('/opt/homebrew/opt/postgresql@16/bin')
 DB_RE = re.compile(r'^liwan_scratch_[a-z0-9_]{1,42}$')
+BACKUP_KEY_ID = 'k1'
 
 
 def _write_private(path, value):
@@ -90,9 +91,12 @@ def prepare(args):
     releases = evidence / 'releases'
     for folder in (state, data, backups, releases):
         folder.mkdir(mode=0o700)
-    # The operator's candidate capture is encrypted: one random line, mode 0600, never an argument.
-    passphrase = evidence / 'backup-passphrase'
-    descriptor = os.open(passphrase, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    # The operator's candidate capture is encrypted: a keyring (mode 0700) with one key file of one
+    # random line, mode 0600, never an argument.
+    keyring = evidence / 'backup-keyring'
+    keyring.mkdir(mode=0o700)
+    keyring.chmod(0o700)
+    descriptor = os.open(keyring / BACKUP_KEY_ID, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
         stream.write(os.urandom(32).hex() + '\n')
     targets = {}
@@ -128,7 +132,7 @@ def prepare(args):
     _write_private(release, {'schema_version': 1, 'modules': ['liwan_platform']})
     return {'evidence_dir': str(evidence), 'inventory': str(inventory),
             'state': str(state), 'targets': targets, 'release': str(release),
-            'backup_passphrase': str(passphrase)}
+            'backup_keyring': str(keyring)}
 
 
 def run_prepared(prepared, args):
@@ -136,7 +140,8 @@ def run_prepared(prepared, args):
     out_file = evidence / 'operations.jsonl'
     env = {**os.environ, 'LIWAN_CLI_INVENTORY': prepared['inventory'],
            'LIWAN_CLI_STATE_DIR': prepared['state'], 'PYTHONDONTWRITEBYTECODE': '1',
-           'LIWAN_BACKUP_PASSPHRASE_FILE': prepared['backup_passphrase'],
+           'LIWAN_BACKUP_KEYRING_DIR': prepared['backup_keyring'],
+           'LIWAN_BACKUP_KEY_ID': BACKUP_KEY_ID,
            'PYTHONPATH': str(ROOT / 'tools')}
 
     def invoke(argv):

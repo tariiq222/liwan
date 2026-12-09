@@ -55,7 +55,7 @@ describe('useSubscriptionApi', () => {
   it('registers no cookie watcher when created or when reading, and adds the live cookie token to a write only', async () => {
     const transport = vi.fn(async (_path: string, _init: Headers) => ({ state: 'applying' }))
     const useCookie = vi.fn()
-    browserCookies('a=1; liwan_csrf=csrf%2Dtoken; b=2')
+    browserCookies('a=1; __Host-liwan_csrf=csrf%2Dtoken; b=2')
     vi.stubGlobal('useRequestFetch', () => transport)
     vi.stubGlobal('useCookie', useCookie)
     const api = useSubscriptionApi()
@@ -76,9 +76,9 @@ describe('useSubscriptionApi', () => {
     vi.stubGlobal('$fetch', bootstrap)
     const api = useSubscriptionApi()
     await api.activateTrial()             // no cookie: asks, uses the answered token
-    jar.value = 'liwan_csrf=issued-1'
+    jar.value = '__Host-liwan_csrf=issued-1'
     await api.activateTrial()             // cookie appeared: used, no new request
-    jar.value = 'liwan_csrf=changed'
+    jar.value = '__Host-liwan_csrf=changed'
     await api.activateTrial()             // cookie changed: the new value wins
     jar.value = ''
     await api.activateTrial()             // browser dropped it: asked again
@@ -97,7 +97,7 @@ describe('useSubscriptionApi', () => {
     expect(csrfHeaders(transport)).toEqual(['issued-1', 'issued-2'])
   })
   it('asks for a new token and sends the write once more on 403 csrf_failed', async () => {
-    browserCookies('liwan_csrf=stale')
+    browserCookies('__Host-liwan_csrf=stale')
     const transport = vi.fn(async (_path: string, init: Headers) => {
       if (init.headers?.['x-liwan-csrf'] !== 'issued-1') throw refusal(403, 'csrf_failed')
       return { state: 'applying' }
@@ -110,7 +110,7 @@ describe('useSubscriptionApi', () => {
     expect(csrfHeaders(transport)).toEqual(['stale', 'issued-1'])
   })
   it('surfaces a second csrf_failed instead of asking again', async () => {
-    browserCookies('liwan_csrf=stale')
+    browserCookies('__Host-liwan_csrf=stale')
     const transport = vi.fn(async (_path: string, _init: Headers): Promise<unknown> => { throw refusal(403, 'csrf_failed') })
     const bootstrap = vi.fn(async (_path: string) => ({ token: 'issued-1' }))
     vi.stubGlobal('useRequestFetch', () => transport)
@@ -120,7 +120,7 @@ describe('useSubscriptionApi', () => {
     expect(bootstrap).toHaveBeenCalledTimes(1)
   })
   it.each([[403, 'forbidden'], [500, 'csrf_failed'], [400, 'csrf_failed'], [500, 'internal']])('retries no %i answer that carries %s', async (status, code) => {
-    browserCookies('liwan_csrf=live')
+    browserCookies('__Host-liwan_csrf=live')
     const transport = vi.fn(async (_path: string, _init: Headers): Promise<unknown> => { throw refusal(status, code) })
     const bootstrap = vi.fn(async (_path: string) => ({ token: 'issued-1' }))
     vi.stubGlobal('useRequestFetch', () => transport)

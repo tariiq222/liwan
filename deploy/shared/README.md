@@ -297,6 +297,23 @@ affect a tenant host:
 With release routing on (`LIWAN_RELEASE_ROUTES_DIR`) a restore host is refused (`restore_release_routes_unsupported`):
 a restore target has no release route.
 
+Publication barrier. `publishOdooRestore` creates `registry.json.pending` before it renames the route into the registry
+file and inserts its `shared_odoo_restore.route_published` audit row. Only a verified COMMIT removes it: the COMMIT's own
+acknowledgement, or its audit row when the outcome was unknown. Every other ending keeps the barrier, so every restore
+host stays refused whatever the file holds: a rejected COMMIT, a connection lost at COMMIT, a failed audit insert or route
+rename, a failed restore of the previous route file, or an outcome that could not be verified. The worker puts the
+previous registry back when it knows the attempt did not commit, and marks the publication `needs_intervention`.
+
+Reconciliation. `reconcileRestorePublication` (`apps/control-plane/src/shared/odoo-backup.ts`) runs under the publication
+lock and reads the barrier's audit id against the database. A committed route file is kept and its publication row
+becomes `published`; otherwise the previous registry bytes are restored, or the registry file removed when the attempt
+created it, and the row is queued again. The barrier is removed last. The shared worker runs it for a publication that
+failed behind its own barrier, once per publication and worker process; a publication that fails again stays
+`needs_intervention`. The host operator may run the same function after stopping every restore publisher. A barrier that
+cannot be read fails the worker's pass and changes no row. A `.publisher-lock` a crashed publisher left stops the repair:
+the worker marks the publication `needs_intervention` again on every pass, and nothing changes until an operator removes
+that lock once the publisher is confirmed gone.
+
 Compose (`deploy/stack/compose.yml`). `LIWAN_RESTORE_REGISTRY_DIR` must be the control plane's
 `<stateDir>/restore-registry` (mounted read-only into guard and web at `/etc/liwan-restore`; the default
 `./data/restore-registry` is an empty directory, so a stack that does not set it serves no restore host). The
@@ -371,19 +388,21 @@ One backup is `<stateDir>/backups/<backup id>/`:
 | `reservation.json` | the attempt that took it (`digest`, `attemptId`, `sourceImageId`, `postgresImageId`), mode 0640 so the worker's group can read it |
 | `store/<tenant id>/candidate/<UTC stamp>/artifact.tar.enc` | the one encrypted artifact: `database.dump`, `objects.index`, `objects/<key>` and the snapshot manifest in one archive (`aes-256-cbc-pbkdf2`, `openssl -pass file:`), mode 0600 |
 | `store/<tenant id>/candidate/<UTC stamp>/checksums.sha256` | the digests of the ciphertext and the manifest, mode 0600 |
-| `store/<tenant id>/candidate/<UTC stamp>/manifest.json` | the package manifest (`format: "odoo-pg-bucket-v2"`, `kind: "candidate"`, `consistency: "SNAPSHOT"`), written last, mode 0640; the success marker of the capture |
+| `store/<tenant id>/candidate/<UTC stamp>/manifest.json` | the package manifest (`format: "odoo-pg-bucket-v3"`, `key_id`, `kind: "candidate"`, `consistency: "SNAPSHOT"`), written last, mode 0640; the success marker of the capture |
 
 The store is a filesystem store of its own per backup, so a restore fetches exactly that artifact with the package's
 `fetch_artifact` and the tenant deletion that removes `backups/<id>` removes it whole. The manifest carries an HMAC
-keyed from the passphrase; the control plane cannot check it and reads only the fields, while the effect authenticates
+keyed from the passphrase of the key its `key_id` names; the control plane cannot check it and reads only the fields, while the effect authenticates
 it in `observe` and before every restore. The plaintext exists only as mode 0600 files in a private directory inside
 the backup directory, removed when the capture or the restore ends.
 
-**The key.** Both paths use `LIWAN_BACKUP_PASSPHRASE_FILE`: an absolute path to a file of mode 0600 or 0400 holding one
-line of 16 to 1022 bytes, the same rule the release backup states in `deploy/OPERATIONS.md`. The effect account reads
-it, so the file belongs to `liwan-effect` (for example `/etc/liwan/backup.passphrase`, owner `liwan-effect`, mode 0600)
-and `/etc/liwan/effect.env`, the `EnvironmentFile=-` of `liwan-effect@.service`, carries the path. The gate forwards
-that one name to the effect's environment, and so does a gate the worker spawns itself on a local stack. A missing or
+**The key.** Both paths use `LIWAN_BACKUP_KEYRING_DIR` and `LIWAN_BACKUP_KEY_ID`: an absolute path to a directory of
+mode 0700 holding one file per key id (each mode 0600 or 0400, one line of 16 to 1022 bytes) and the id captures use,
+the same rule the release backup states in `deploy/OPERATIONS.md`. A restore opens the artifact with the key its
+manifest names, so after a rotation an older backup needs its key file to stay in the directory. The effect account
+reads the ring, so the directory belongs to `liwan-effect` (for example `/etc/liwan/backup-keys`, owner `liwan-effect`,
+mode 0700) and `/etc/liwan/effect.env`, the `EnvironmentFile=-` of `liwan-effect@.service`, carries the path and the id.
+The gate forwards those two names to the effect's environment, and so does a gate the worker spawns itself on a local stack. A missing or
 unusable key fails the job with `backup_key_unavailable` before anything is written; keep a copy of the key off the
 host, because without it every artifact in the bucket and under `<stateDir>` is unreadable.
 
@@ -503,7 +522,9 @@ Odoo registers a connected account only when `LIWAN_TIKTOK_RELAY_URL` is set (op
 configuration, not a customer-type condition: R6): the connect callback binds the account,
 deleting the channel unbinds it, and the `liwan inbox: register TikTok accounts with the
 shared relay` cron retries a channel the relay refused. A relay that cannot be reached
-never fails a connect or a delete.
+never fails a connect or a delete. A deletion queues the unbinding
+(`liwan.inbox.tiktok.unbind`), which the same cron performs after the commit and retries
+until the relay accepts it.
 
 Operator steps:
 

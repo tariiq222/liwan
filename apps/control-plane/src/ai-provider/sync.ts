@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import type { Pool } from 'pg'
 import type { AiProviderSetting } from '@liwan/commercial-contracts'
 import type { Config } from '../config.js'
-import { AI_PROVIDER_SAVE_LOCK, deliveryOf, isComplete, openKey, providerFileContent, readConfig, replaceProviderFile, type StoredConfig } from './store.js'
+import { AI_PROVIDER_SAVE_LOCK, deliveryOf, isComplete, openKey, providerFileContent, readConfig, replaceProviderFile, withProviderFileLock, type StoredConfig } from './store.js'
 import { logText } from '../log-text.js'
 
 export type DeliveryOutcome = 'written' | 'unchanged'
@@ -19,7 +19,7 @@ export class DeliveryError extends Error {
 /** A sealed key as plain text; one the control plane has no secret for, or cannot decrypt with it, is `secret_key_unavailable`. */
 function openSealedKey(config: Config, sealed: Buffer, revision: number | null, before: AiProviderSetting['delivery']): string {
   if (!config.admin) throw new DeliveryError('secret_key_unavailable', revision, before)
-  try { return openKey(config.admin.secretKey, sealed) } catch (error) { throw new DeliveryError('secret_key_unavailable', revision, before, error) }
+  try { return openKey(config.admin.keyring, sealed) } catch (error) { throw new DeliveryError('secret_key_unavailable', revision, before, error) }
 }
 export type Delivered = { outcome: DeliveryOutcome; stored: StoredConfig; before: AiProviderSetting['delivery'] }
 
@@ -48,11 +48,15 @@ export async function deliverProviderFile(pool: Pool, config: Config): Promise<D
       }
       const content = providerFileContent(stored, keys)
       try {
-        const current = await readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error })
-        if (current === content) return { outcome: 'unchanged', stored, before }
-        await replaceProviderFile(path, content)
+        return await withProviderFileLock(path, async () => {
+          // If the DB lock was lost before we acquired the file lock, do not publish the snapshot we read under it.
+          await client.query('SELECT 1')
+          const current = await readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error })
+          if (current === content) return { outcome: 'unchanged', stored, before }
+          await replaceProviderFile(path, content)
+          return { outcome: 'written', stored, before }
+        })
       } catch (error) { throw new DeliveryError('provider_file_unavailable', revision, before, error) }
-      return { outcome: 'written', stored, before }
     } finally {
       try { await client.query('SELECT pg_advisory_unlock($1)', [AI_PROVIDER_SAVE_LOCK]) } catch { broken = true }
     }

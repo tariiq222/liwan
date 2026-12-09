@@ -8,10 +8,10 @@ Status (2026-12-06): the definition is written and checked statically (`python3 
 
 | Process | Entry point | Runs as | Instances |
 | --- | --- | --- | --- |
-| API | `src/main.ts` (migrates, then listens) | Compose `control-api` | One. Rate limits for invitations are in memory per instance. |
+| API | `src/main.ts` (checks the role and the schema, then listens) | Compose `control-api` | One. Rate limits for invitations are in memory per instance. |
 | Ordinary worker | `src/worker-main.ts` | Compose `control-worker`, profile `operator-jobs` | Off by default. With `LIWAN_TENANCY_MODE=shared` it claims nothing (`claimNext` returns null) and only expires leases; it matters in dedicated mode only. At most one. |
 | Shared worker | `src/shared-worker-main.ts` via `run-shared-worker.sh` | systemd `liwan-shared-worker.service` on the host | **Exactly one.** It owns the commercial scheduler (billing, trial, cancellation and delay notices, invitation issue and re-issue, vendor alerts, free-base locks, renewals, dunning, refunds), the tenant status push to Odoo, the shared job runner and the internal effect listener. Nothing takes a lock, so a second copy would run every job twice. It runs only behind a release permit: the unit starts only while `/var/lib/liwan-release/worker-permit` exists, and the worker fails closed without a valid one (table below). |
-| Migrate | `src/migrate.ts` | Compose `control-migrate`, profile `migrate` | One-shot. |
+| Migrate | `src/migrate.ts` | Compose `control-migrate`, profile `migrate` | One-shot. The only process that changes the schema; connects as `liwan_control_owner` with its own env file. |
 | Admin CLI | `src/admin.ts` | Compose `control-admin`, profile `admin` | One-shot. |
 | Vendor console | `apps/vendor-admin` (Nuxt server, port 3100) | Compose `vendor-console` | One. |
 
@@ -53,12 +53,12 @@ All networks except `control_egress` are `internal: true`. Only the API has a ro
 
 On a host run by `deploy/release/release.py` (staging, production), do steps 1 and 2 and install the unit before the first release; the release run then migrates the control database and starts `control-api` (steps 3 to 5 and 7, which stay as the manual form for a host without it) and starts the shared worker (step 8) once it has written the worker permit at its `committed` step. Steps 6 and 9 to 11 come after the first run. The order for a whole environment is in [environment-bringup.md](environment-bringup.md) section A.
 
-1. Host preparation: the `liwan-worker` account (not in the `docker` group) and the `liwan-effect` account (the only `docker` member), and `/opt/liwan/current` as a symlink to a clone under `/opt/liwan/releases/<commit>` (`deploy/release/README.md` "Bootstrap"). Then run `deploy/control-plane/init-host.sh <shared stack env file> <liwan-shared-NAME>` (optional `LIWAN_WORKER_USER`). It creates the three control directories and the registry directory (mode 0755, because the guard, web, ai and tiktok-relay containers read it as other users; an existing registry directory without read and search access for everyone is refused, not changed), `shared-runtime.json`, `inventory-v2.json`, and in `LIWAN_CONTROL_PRIVATE_DIR` the private CA, `control-tls.*`, `effect-tls.*`, `control-ca.pem` and `control-db-password`. It never overwrites; do not create these files by hand. `control-db-password` belongs to uid 999 (the postgres user) with mode 0400 when run as root. It stops when `LIWAN_CONTROL_UID` or `LIWAN_CONTROL_GID` is not the worker account's id, and warns on stderr when a kept certificate ends within 60 days. Renewal: delete both files of the pair (the leaf `control-tls.*` or `effect-tls.*`, or `control-ca.key` and `control-ca.pem` together with both leaf pairs), run the script again, then restart the reader (`control-api`, and `liwan-shared-worker` for the effect pair). After `control-ca.pem` is replaced, also recreate `web` and `proxy` (`up -d --force-recreate web proxy` with the overlay loaded): they read it through a single-file bind mount that stays on the old file, so a Caddy reload or a plain restart of the old container is not enough.
+1. Host preparation: the `liwan-worker` account (not in the `docker` group) and the `liwan-effect` account (the only `docker` member), and `/opt/liwan/current` as a symlink to a clone under `/opt/liwan/releases/<commit>` (`deploy/release/README.md` "Bootstrap"). Then run `deploy/control-plane/init-host.sh <shared stack env file> <liwan-shared-NAME>` (optional `LIWAN_WORKER_USER`). It creates the three control directories and the registry directory (mode 0755, because the guard, web, ai and tiktok-relay containers read it as other users; an existing registry directory without read and search access for everyone is refused, not changed), `shared-runtime.json`, `inventory-v2.json`, and in `LIWAN_CONTROL_PRIVATE_DIR` the private CA, `control-tls.*`, `effect-tls.*`, `control-ca.pem`, `control-db-password` and the two role passwords `control-db-owner-password` and `control-db-app-password` (mode 0400; no container mounts them). It never overwrites; do not create these files by hand. `control-db-password` belongs to uid 999 (the postgres user) with mode 0400 when run as root. It stops when `LIWAN_CONTROL_UID` or `LIWAN_CONTROL_GID` is not the worker account's id, and warns on stderr when a kept certificate ends within 60 days. Renewal: delete both files of the pair (the leaf `control-tls.*` or `effect-tls.*`, or `control-ca.key` and `control-ca.pem` together with both leaf pairs), run the script again, then restart the reader (`control-api`, and `liwan-shared-worker` for the effect pair). After `control-ca.pem` is replaced, also recreate `web` and `proxy` (`up -d --force-recreate web proxy` with the overlay loaded): they read it through a single-file bind mount that stays on the old file, so a Caddy reload or a plain restart of the old container is not enough.
    `shared-runtime.json` names `composeFile` (`LIWAN_SHARED_COMPOSE_FILE`); the script does not create it. `release.py` renders the shared stack into it at every activation, and again for the restored release on a rollback, always before the worker starts. It holds the shared env file's secrets, so it takes that file's owner and mode (`640 root:docker`: the effect account reads both through the group, the worker cannot). The path is read from `LIWAN_SHARED_COMPOSE_FILE` in the shared env file, by `init-host.sh` and by `release.py` alike.
-2. Fill the private env files from the templates: `LIWAN_CONTROL_ENV_FILE` (`env.production.example`), `LIWAN_VENDOR_ADMIN_ENV_FILE` (`deploy/vendor-admin/env.example`), `/etc/liwan/shared-worker.env` (`shared-worker.env.example`). Generate each key with `openssl rand -hex 32`; the keys are distinct. Set the compose variables (`LIWAN_IMAGE_TAG`, the three `LIWAN_CONTROL_*` directories, `LIWAN_SHARED_COMPOSE_FILE`, `LIWAN_SHARED_ENV_FILE`, `LIWAN_COMMERCIAL_CONTROL_NETWORK`, `LIWAN_CONTROL_EDGE_NETWORK`, `LIWAN_ADMIN_EDGE_NETWORK`) in a compose env file.
-3. Render: `docker compose -f deploy/control-plane/compose.production.yml -f deploy/control-plane/compose.host-link.yml --env-file <compose env> config`.
-4. Database: `... up -d control-db`, wait for healthy.
-5. Migrate: `... --profile migrate run --rm -e CONTROL_ALLOW_EMPTY_DATABASE=1 control-migrate`. It must exit 0. A fresh
+2. Fill the private env files from the templates: `LIWAN_CONTROL_ENV_FILE` (`env.production.example`), `LIWAN_CONTROL_MIGRATE_ENV_FILE` (`env.migrate.example`: the owner role's URL, `control-migrate` only), `LIWAN_VENDOR_ADMIN_ENV_FILE` (`deploy/vendor-admin/env.example`), `/etc/liwan/shared-worker.env` (`shared-worker.env.example`). `CONTROL_DATABASE_URL` in the control env file and in `shared-worker.env` carries the runtime role (`liwan_control_app`); a superuser or owner URL there is refused at start, and a service that sees `CONTROL_MIGRATION_DATABASE_URL` does not start. Generate each key with `openssl rand -hex 32`; the keys are distinct. Share the payment-token ring and current ID between the control and shared-worker env files, never with the vendor console. Set the compose variables (`LIWAN_IMAGE_TAG`, the three `LIWAN_CONTROL_*` directories, `LIWAN_SHARED_COMPOSE_FILE`, `LIWAN_SHARED_ENV_FILE`, `LIWAN_COMMERCIAL_CONTROL_NETWORK`, `LIWAN_CONTROL_EDGE_NETWORK`, `LIWAN_ADMIN_EDGE_NETWORK`) in a compose env file.
+3. Validate quietly: `docker compose -f deploy/control-plane/compose.production.yml -f deploy/control-plane/compose.host-link.yml --env-file <compose env> config --quiet`. Never print the rendered config: it includes values from private env files, including keyrings.
+4. Database: `... up -d control-db`, wait for healthy. Then the roles: `LIWAN_CONTROL_OWNER_PASSWORD_FILE=<private dir>/control-db-owner-password LIWAN_CONTROL_APP_PASSWORD_FILE=<private dir>/control-db-app-password deploy/control-plane/ensure-roles.sh --database liwan_control -- docker compose ... exec -T control-db psql -U liwan_control`. It creates `liwan_control_owner`, `liwan_control_app` and `liwan_control_health` (no login until environment-bringup.md A6.3), hands the database and everything in `public` to the owner, and is safe to repeat; the release runs it before every migration.
+5. Migrate (as the owner role): `... --profile migrate run --rm -e CONTROL_ALLOW_EMPTY_DATABASE=1 control-migrate`. It must exit 0. A fresh
    deployment passes the declaration because this database is new; without it the migration refuses an empty database.
 6. Bootstrap the owner: `... --profile admin run --rm control-admin bootstrap-owner <email> "<name>" "<reason>"`. It prints a one-time enrollment link; hand it over directly, never through chat. Then `catalog-import <version> "<reason>"`, which validates the catalog itself, and publish the catalog in the console.
 7. Start the API: `... up -d control-api`. Check health (below).
@@ -75,8 +75,9 @@ On a host run by `deploy/release/release.py` (staging, production), do steps 1 a
 | --- | --- | --- |
 | Any required value of group 1 (`CONTROL_DATABASE_URL`, `CONTROL_INSTALLATION_ID`, `CONTROL_SERVICE_KEY` of 32 bytes or more, the three `LIWAN_CLI_*`/`LIWAN_REPOSITORY_ROOT` paths) | the process exits at start | container exit code and logs |
 | `CONTROL_HOST` not loopback without TLS key and certificate | refuses to start | start-up log |
-| `ADMIN_SECRET_KEY` unset | nobody can sign in to the console | console sign-in page answers; `bootstrap-owner` fails with "ADMIN_SECRET_KEY ... required" |
-| `ADMIN_SECRET_KEY` equal to a service key, or `ADMIN_ORIGIN` not the https origin of `ADMIN_RP_ID` | refuses to start | start-up log |
+| `ADMIN_SECRET_KEYS` unset | nobody can sign in to the console | console sign-in page answers; `bootstrap-owner` fails with "ADMIN_SECRET_KEYS ... required" |
+| `ADMIN_SECRET_KEYS` malformed or repeating an id, `ADMIN_SECRET_KEY_ID` missing from it, a secret equal to a service key, or `ADMIN_ORIGIN` not the https origin of `ADMIN_RP_ID` | refuses to start | start-up log |
+| `PAYMENT_TOKEN_KEYS` or `PAYMENT_TOKEN_KEY_ID` missing or invalid, or a payment ring secret reused from an admin or service key | refuses to start, even if no payment adapter is configured | start-up log |
 | `ADMIN_DEV_LOGIN_EMAIL` with `NODE_ENV=production` | refuses to start | never set it |
 | `CUSTOMER_COMMERCIAL_SERVICE_KEY` equal to `CONTROL_SERVICE_KEY` or shorter than 32 bytes | refuses to start | start-up log |
 | `INTERNAL_EFFECT_KEY` unset | every invitation acceptance answers 503 | accept a test invitation |
@@ -137,23 +138,113 @@ The shared worker creates a tenant database through the provision effect in four
 
 A provision that stays in step 1 for minutes is building the template: `journalctl -u 'liwan-effect@*'` shows one instance, and `docker ps` shows `<project>-effect-<attempt>-install`. The next provision copies.
 
+## Moving an existing host to the keyring (once, before the release that applies schema_086.sql)
+
+[`schema_086.sql`](../../apps/control-plane/src/migrations/schema_086.sql) labels every stored authenticator secret and AI provider key `k1`. On a host that already runs, before that release starts the new control plane, edit the env file: set `ADMIN_SECRET_KEYS=k1:<the current ADMIN_SECRET_KEY value, unchanged>` and `ADMIN_SECRET_KEY_ID=k1`, and delete `ADMIN_SECRET_KEY`. With any other id or secret every authenticator sign-in and every AI key delivery fails. A secret that contains a comma cannot enter the ring unchanged: the comma is the list separator, so the control plane refuses to start (or reads the text after the comma as another key). Such a host cannot keep its stored values under that secret and must re-enrol its authenticators and re-enter the AI provider keys under a new secret.
+
+## Rotating the admin keyring
+
+The authenticator secrets (`vendor_totp.secret_box`) and the platform AI provider keys (`ai_provider.api_key_sealed`) are sealed under the `ADMIN_SECRET_KEYS` ring; each stored value names the key id that sealed it. To rotate:
+
+1. Add the new key to `ADMIN_SECRET_KEYS`, set `ADMIN_SECRET_KEY_ID` to its id, and restart every process that reads the env file together.
+2. Run `npm -w apps/control-plane run reseal`. It opens each value under the id it names, writes it under the current id and prints `{by_key_id, opened, failed}` separately for `admin` and `paymentTokens` (no secret); it exits non-zero unless every value opens and ends under the current id. A rerun changes nothing.
+3. Take a fresh backup, remove the retired key from the ring, restart, and run `npm -w apps/control-plane run reseal -- --check`. It fences writes to all sealed columns while checking. It fails if any value cannot be verified under its ring or names a non-current key. A pass is the proof that the retired key is no longer needed by the live database; a database dump taken earlier still needs it.
+
+## Sealing and rotating payment tokens
+
+Before the release rehearsal, supply `PAYMENT_TOKEN_KEYS` (`id:secret,id:secret`, each secret at least 32 bytes) and
+`PAYMENT_TOKEN_KEY_ID` through the private control and shared-worker env files, and for the release that applies the sealing
+migration also through the migrate env file (`LIWAN_CONTROL_MIGRATE_ENV_FILE`): `control-migrate` reads the ring from its
+own environment, and only when it finds a text token to seal, so both its rehearsal and its real run need it there.
+Use the same dedicated ring and current ID
+in the API, workers, migrator and reseal command. The local harness writes its synthetic ring only on first initialization;
+for an older local runtime add a new ring to its private `runtime.env` once without replacing the file or its other keys.
+
+Only the one-shot Node migrator (`control-migrate`, or `npm -w apps/control-plane run migrate`) can apply the
+payment-token migrations. Do not apply their SQL files directly. They replace `payment_methods.provider_token` in place
+and seal `payload.token` on pending `payment_token.delete` jobs in `commercial_outbox`.
+Run them on the served database only while the old API and workers are stopped, after draining writes and taking the backup.
+The release command rehearses on a restored copy first and runs the actual migration in its maintenance window. If a migration
+rolls back, no rows are converted. After it commits, an image-only rollback is not safe: the previous application cannot read
+or write the sealed format. Restore and reconcile the pre-migration backup instead. Old backups and retained WAL may still
+contain plaintext; protect and expire them under the existing retention policy.
+
+To rotate, add a new secret under a **new** ID in both env files. Stop and drain every writer before changing
+`PAYMENT_TOKEN_KEY_ID`. Restart them with the same new current ID and both old and new keys still configured. The
+token lock serializes concurrent saves, and each writer checks fingerprints under every configured key. An old-only writer
+cannot recognise a newer key's fingerprint, so every writer must hold the full ring before any current ID changes.
+Do not use mixed-current operation as a rolling cutover protocol. The lock is a domain-separated hash, not keyed to the
+ring. An observer of `pg_locks` could correlate reuse of a guessed token. This depends on high-entropy provider tokens; the adapter accepts opaque values and does not verify entropy.
+
+Before reopening ingress or starting workers, run a read-only verification against the migrated database under the effective
+configuration for each reader. For a Compose deployment, use the same Compose files and project, with the private control
+env file that the API and container worker receive:
+
+```sh
+docker compose ... --profile admin run --rm --entrypoint npm control-admin -w apps/control-plane run reseal -- --check
+```
+
+For the host worker, run `npm -w apps/control-plane run reseal -- --check` from the deployed checkout in a one-shot
+process with the worker's private environment and its routable loopback database URL. If the worker's env file omits the
+admin ring, supply the matching `ADMIN_SECRET_KEYS`, `ADMIN_SECRET_KEY_ID`, `ADMIN_RP_ID` and `ADMIN_ORIGIN` to that
+one-shot process only. Do not override the reader's payment ring and never copy its values into logs or command-line arguments.
+Require success for each effective reader configuration. If there are no payment boxes, a successful empty census does not
+prove the key bytes match; provision the same ring from the same secret store. The release driver does not pause for
+this verification. The operator must keep ingress and workers fenced and run it between migration and reopening.
+If erasure reports `payment_token_key_unavailable`, or the token-deletion worker logs `payment_token_delete_deferred`
+with that code, restore the named key before retrying; the box is preserved. For `payment_token_operator_required`, the
+remaining workspace erasure continues but the card stays inactive and sealed. Restore the correct key and retry vendor
+card removal for the named method. If recovery is impossible, an authorized operator must explicitly accept that the
+provider token cannot be deleted and arrange audited manual clearing of the inactive card's box and fingerprint. Never
+clear either automatically on an authentication failure in the workspace erasure step.
+
+A token-deletion job whose box cannot authenticate under a configured key fails with `payment_token_unreadable`: it strips
+the outbox box and clears the removed card's token and fingerprint. A job the provider keeps refusing is given up the same
+way after twelve tries or a day. A job no worker here has an adapter for is never stripped, because another deployment may
+still delete its token: after 24 hours the scheduler audits it once (`payment_token.delete_adapter_unavailable`) and leaves
+it pending and sealed. A pending job that carries no token fails with `token_absent` and leaves the removed card sealed.
+The vendor attention item lists each unresolved job with its id, provider and reason, never the token; follow up at the
+provider from that item.
+
+To reseal, use the same Compose or host command without `-- --check` and with the same two rings. It updates each saved
+card's box and fingerprint atomically and reseals pending deletion boxes. Run `npm -w apps/control-plane run reseal -- --check`
+and require success before removing a retired key: all saved and pending deletion boxes must open under the current ID, and
+saved fingerprints must match. Take a fresh backup, remove the retired key from the live rings, restart, and repeat the
+check. Retain the old key in the operator's secret store for backups made before resealing.
+
 ## Upgrade
 
 1. Take a fresh control database backup (`backup-control-plane.sh daily`), and confirm it is complete.
 2. Build and tag the new images; set `LIWAN_IMAGE_TAG`.
-3. Migrate first: `... --profile migrate run --rm control-migrate` (no empty-database declaration: this database is
-   served and must sit on a version the new build knows, or be older than its newest migration). Migrations are additive
-   and advisory-locked; the old API keeps working against the new schema between steps 3 and 5. The release command runs
+3. Roles, then migrate first: `ensure-roles.sh` as in the first deployment, then `... --profile migrate run --rm control-migrate` (no empty-database declaration: this database is
+   served and must sit on a version the new build knows, or be older than its newest migration). This order applies only
+   to backward-compatible schema changes. For a breaking migration, including payment token sealing, stop and drain the
+   API and workers before migrating. Migrations are advisory-locked. The release command runs
    the same migration on a restored copy of the control backup before it stops anything (`release/README.md`, "Rehearsal
-   of the control migration").
+   of the control migration"). The API, the workers and the admin CLI never migrate: started on a database older than their build they exit with `control database is at <v>, this build needs <n>: run control-migrate`.
 4. Stop the scheduler cleanly: `systemctl stop liwan-shared-worker`. It stops claiming work, finishes the mail in flight and exits (`TimeoutStopSec=300`). Do not kill it. If it does not exit, wait; a repeated stop is harmless.
 5. Update the code the unit runs (`/opt/liwan/current`), then recreate the API: `... up -d control-api` (30 seconds to drain), then `up -d vendor-console`.
 6. Start the scheduler again: `systemctl start liwan-shared-worker` (the unit starts only while the release permit exists). Only one scheduler runs at any time, and during steps 4 and 5 none does: renewals, notices and refunds wait and then run, nothing is lost.
 7. If the ordinary worker is in use (dedicated mode only), stop it first with `docker compose stop control-worker`; it finishes the running operation (grace up to 2 hours) and never aborts one.
 
+## Database roles
+
+Three roles (`deploy/control-plane/control-roles.sql`, converged by `ensure-roles.sh`), and `liwan_control` stays the bootstrap superuser for tooling (`psql` inside `control-db`, `pg_dump`, creating and dropping databases):
+
+| Role | Holds | Used by |
+| --- | --- | --- |
+| `liwan_control_owner` | owns the database and every object in `public`; login, no superuser, createdb, createrole, replication or bypassrls | `control-migrate` and the restore session only |
+| `liwan_control_app` | login, owns nothing; `SELECT, INSERT, UPDATE, DELETE` on tables (`SELECT` only on `schema_migrations`), `USAGE` on sequences, `EXECUTE` on functions, no `TRUNCATE`, `REFERENCES` or `TRIGGER` | `control-api`, `control-worker`, `liwan-shared-worker`, `control-admin` |
+| `liwan_control_health` | `EXECUTE` on `service_health_states` only; `NOLOGIN` until the operator sets a password | the host alert timer |
+
+The runtime role cannot create, alter or drop a table, disable a trigger or replace a guard function, and cannot write the migration record. The grants and default privileges that give it that are a migration (the runtime grants migration), so every database the migrations build carries them. The one `SECURITY DEFINER` function, `service_health_states`, is owned by the owner role, pins its `search_path` with `pg_temp` last and is not executable by `PUBLIC`.
+
+Converting a host whose control database predates the roles (staging) is in place, with no wipe and no dump: before the release, put the two password files in the private directory (`init-host.sh`), write `LIWAN_CONTROL_MIGRATE_ENV_FILE` and set `LIWAN_CONTROL_MIGRATE_ENV_FILE` in the environment file, and put the runtime role's URL into `CONTROL_DATABASE_URL` of the control env file and `shared-worker.env` (the build still serving keeps the superuser URL it started with). The release then moves the ownership while that build serves (`ensure-roles.sh`, harmless to it), and the migration applies the grants.
+
 ## Rollback
 
 - Images: set the previous `LIWAN_IMAGE_TAG`, recreate API and console, restart the unit on the previous code. Migrations are not reversed; the previous release must run against the newer schema, so a release with a breaking migration needs the database restore below instead.
+- The release that introduced the roles (the runtime grants migration) is one-way. The rollback restores the snapshot taken after the roles moved the ownership, and the previous build connects as the superuser: put the superuser URL back by hand in the control env file and `shared-worker.env` before it starts. Later releases roll back as above, with the runtime role.
 - Database: restore the pre-upgrade backup with `deploy/control-plane/restore_control_plane.py` and follow the reconciliation in `control-plane-backup-restore.md`.
 - Never run `docker compose down -v`: it deletes `control_db_data`.
 
@@ -181,6 +272,6 @@ These live in files outside this change's ownership and are listed with the exac
 - Domains and DNS: the admin host (`ADMIN_DOMAIN`: `admin.staging.liwanos.com`, `admin.liwan.sa`), the webhook host (`CONTROL_WEBHOOK_DOMAIN`: `hooks.staging.liwanos.com` and `hooks.liwan.sa` are suggestions until DNS exists), the outer edge routes and TLS for both (`environment-bringup.md` section D), the operator addresses for `LIWAN_ADMIN_ALLOW` (space separated, never commas), and the owner's confirmation of the vendor console exposure decision.
 - A private CA and the control API certificate (SAN `control-api`) and the effect channel certificate (SAN `control-host.internal`).
 - A container registry account, so the three images can be published and pinned by digest.
-- Secrets from the operator's store: the database password, the four keys (`CONTROL_SERVICE_KEY`, `CUSTOMER_COMMERCIAL_SERVICE_KEY`, `ADMIN_SECRET_KEY`, `INTERNAL_EFFECT_KEY`), the Moyasar keys and webhook secret, the Authentica key and template, the Turnstile keys, SMTP credentials, the Telegram bot token and chat id.
+- Secrets from the operator's store: the database password, `CONTROL_SERVICE_KEY`, `CUSTOMER_COMMERCIAL_SERVICE_KEY`, the `ADMIN_SECRET_KEYS` and `PAYMENT_TOKEN_KEYS` rings, `INTERNAL_EFFECT_KEY`, the Moyasar keys and webhook secret, the Authentica key and template, the Turnstile keys, SMTP credentials, the Telegram bot token and chat id.
 - The public monthly plan (`LIWAN_SIGNUP_PLAN_ID`, the plan id, not a revision id; sign-up and public pricing serve its latest published, available revision), the legal pages URL and the terms version.
 - The decision to publish a loopback database port for the host-run shared worker (`compose.host-link.yml`), or to move the worker's database access another way.

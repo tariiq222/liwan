@@ -11,7 +11,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
-import { tmpdir, userInfo } from 'node:os'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -102,19 +102,37 @@ try {
   // Keys exist only in this process and in the child environments.
   const serviceKey = randomBytes(32).toString('hex')
   const adminSecret = randomBytes(32).toString('hex')
-  const databaseUrl = `postgresql://${userInfo().username}@${PG.host}:${PG.port}/${DB_NAME}`
+  // The control plane runs as the control database's runtime role and migrates nothing; the migration runs as the owner role.
+  // Both roles are cluster objects: they are made in this cluster once and their passwords reset on every run.
+  const ownerPassword = randomBytes(24).toString('hex')
+  const appPassword = randomBytes(24).toString('hex')
+  writeFileSync(join(workDir, 'owner-password'), ownerPassword, { mode: 0o600 })
+  writeFileSync(join(workDir, 'app-password'), appPassword, { mode: 0o600 })
+  const roleUrl = (role, password) => `postgresql://${role}:${password}@${PG.host}:${PG.port}/${DB_NAME}`
+  const databaseUrl = roleUrl('liwan_control_app', appPassword)
 
   const dropped = psql('postgres', `DROP DATABASE IF EXISTS ${DB_NAME}`)
   const created = dropped.status === 0 ? psql('postgres', `CREATE DATABASE ${DB_NAME}`) : dropped
   databaseCreated = created.status === 0
   record('scratch database created', databaseCreated, DB_NAME)
   if (!databaseCreated) throw new Error('could not create the scratch database')
+  const roles = spawnSync(join(ROOT, 'deploy/control-plane/ensure-roles.sh'), ['--database', DB_NAME, '--', 'psql', '-h', PG.host, '-p', PG.port], {
+    encoding: 'utf8', env: { ...process.env, LIWAN_CONTROL_OWNER_PASSWORD_FILE: join(workDir, 'owner-password'), LIWAN_CONTROL_APP_PASSWORD_FILE: join(workDir, 'app-password') },
+  })
+  record('control database roles created', roles.status === 0, roles.status === 0 ? '' : roles.stderr.trim().split('\n').slice(-2).join(' | '))
+  if (roles.status !== 0) throw new Error('could not create the control database roles')
+  const migrated = spawnSync('npm', ['-w', 'apps/control-plane', 'run', 'migrate'], {
+    cwd: ROOT, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME, USER: process.env.USER, CONTROL_MIGRATION_DATABASE_URL: roleUrl('liwan_control_owner', ownerPassword), CONTROL_ALLOW_EMPTY_DATABASE: '1' },
+  })
+  record('control database migrated as its owner', migrated.status === 0, migrated.status === 0 ? '' : migrated.stderr.trim().split('\n').slice(-2).join(' | '))
+  if (migrated.status !== 0) throw new Error('could not migrate the scratch database')
 
   const controlEnv = {
     PATH: process.env.PATH, HOME: process.env.HOME, USER: process.env.USER,
     CONTROL_DATABASE_URL: databaseUrl, CONTROL_INSTALLATION_ID: INSTALLATION_ID, CONTROL_SERVICE_KEY: serviceKey,
     CONTROL_HOST: '127.0.0.1', CONTROL_PORT: String(CONTROL_PORT),
-    ADMIN_SECRET_KEY: adminSecret, ADMIN_RP_ID: 'localhost', ADMIN_ORIGIN: ADMIN_ORIGIN,
+    PAYMENT_TOKEN_KEYS: `k1:${randomBytes(32).toString('hex')}`, PAYMENT_TOKEN_KEY_ID: 'k1',
+    ADMIN_SECRET_KEYS: `k1:${adminSecret}`, ADMIN_SECRET_KEY_ID: 'k1', ADMIN_RP_ID: 'localhost', ADMIN_ORIGIN: ADMIN_ORIGIN,
     LIWAN_CLI_INVENTORY: join(workDir, 'inventory.json'), LIWAN_CLI_STATE_DIR: join(workDir, 'state'), LIWAN_REPOSITORY_ROOT: join(workDir, 'repo'),
   }
   const control = start('control plane', 'npm', ['-w', 'apps/control-plane', 'run', 'dev'], { cwd: ROOT, env: controlEnv })

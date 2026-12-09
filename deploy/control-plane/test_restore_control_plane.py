@@ -1,8 +1,8 @@
-"""The control plane restore, proven offline: no database, no socket, real openssl.
+"""Control-plane restore unit tests and an opt-in PostgreSQL catalog check.
 
-``psql`` and ``pg_restore`` are a scripted runner that answers like the real tools; the
-encryption is the real ``openssl`` binary, so the artifact a restore reads is one the
-pipeline's own capture produced.
+Offline, ``psql`` and ``pg_restore`` use a scripted runner, while encryption uses real
+``openssl``. For the read-only catalog check, set ``LIWAN_CONTROL_RESTORE_CATALOG_DB`` to
+an open, migrated scratch control database on loopback, and set ``PGPORT`` and ``PGUSER``.
 """
 import contextlib
 import io
@@ -24,6 +24,7 @@ from restore_control_plane import (
     EXIT_REFUSED,
     STAMP_PRESENT_SQL,
     STAMP_SQL,
+    VERIFY_ISOLATED_SQL,
     VERIFY_SQL,
     RestoreError,
     checks_for,
@@ -38,9 +39,13 @@ from deploy.backup.artifact import (
     DATABASE_MEMBER,
     MANIFEST_NAME,
     OBJECTS_DIRECTORY,
-    PASSPHRASE_ENVIRONMENT_VARIABLE,
 )
-from deploy.backup.capture import CONTROL_PLANE_SOURCE, capture
+from deploy.backup.capture import CONTROL_PLANE_SOURCE, capture, status
+from deploy.backup.keyring import (
+    KEY_ID_ENVIRONMENT_VARIABLE,
+    KEYRING_ENVIRONMENT_VARIABLE,
+    Keyring,
+)
 from deploy.backup.snapshot import CaptureSource
 from deploy.s3_client import FilesystemStore
 
@@ -51,7 +56,10 @@ OBSERVED = {
     'invoice_sequence': {'last_value': 41, 'is_called': True},
     'latest_invoice_number': 'NSQ-2026-000040',
     'highest_invoice_serial': 40,
-    'migration': 56,
+    'migration': 87,
+    'service_health_states_acl': {'public_execute': False, 'app_execute': True},
+    'control_roles_valid': True,
+    'privilege_parity': {'unexpected': [], 'missing': [], 'owners_ok': True},
 }
 
 
@@ -65,12 +73,14 @@ class Completed:
 class ScriptedTools:
     """Answers psql and pg_restore like the real tools; openssl and pg_dump run for real or write the dump."""
 
-    def __init__(self, *, observed=None, source=None, create_fails=False, has_state_table=True) -> None:
+    def __init__(self, *, observed=None, source=None, create_fails=False, has_state_table=True, roles_valid=True) -> None:
         self.calls: list[list[str]] = []
         self._observed = observed or OBSERVED
         self._source = source or OBSERVED
         self._create_fails = create_fails
         self._has_state_table = has_state_table
+        self._roles_valid = roles_valid
+        self.control_role_connect_granted = False
 
     def __call__(self, argv, **kwargs):
         argv = [str(argument) for argument in argv]
@@ -85,6 +95,11 @@ class ScriptedTools:
             return Completed()
         if '-c' in argv and argv[argv.index('-c') + 1].startswith('CREATE DATABASE'):
             return Completed(1, stderr='ERROR:  database already exists\n') if self._create_fails else Completed()
+        if '-d' in argv and argv[argv.index('-d') + 1] == 'postgres' and '-At' in argv:
+            return Completed(stdout='t\n' if self._roles_valid else 'f\n')
+        if '-c' in argv and argv[argv.index('-c') + 1].startswith('GRANT CONNECT ON DATABASE'):
+            self.control_role_connect_granted = True
+            return Completed()
         if '-c' in argv and argv[argv.index('-c') + 1] == STAMP_PRESENT_SQL:
             return Completed(stdout='t\n' if self._has_state_table else 'f\n')
         if '-c' in argv and argv[argv.index('-c') + 1] == STAMP_SQL:
@@ -99,20 +114,25 @@ class ScriptedTools:
 class RestoreCase(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix='liwan-cp-restore-')).resolve()
-        self.passphrase = self.root / 'passphrase'
+        self.keyring_dir = self.root / 'keyring'
+        self.keyring_dir.mkdir(mode=0o700)
+        self.keyring_dir.chmod(0o700)
+        self.passphrase = self.keyring_dir / 'k1'
         self.passphrase.write_text(PASSPHRASE + '\n', encoding='utf-8')
         self.passphrase.chmod(0o600)
+        self.keyring = Keyring(self.keyring_dir, 'k1')
         self.bucket = self.root / 'bucket'
         pg_dump = self.root / 'pg_dump'
         pg_dump.write_text('', encoding='utf-8')
         capture(
             store=FilesystemStore(self.bucket), tenant=CONTROL_PLANE_SOURCE,
             source=CaptureSource('liwan_control', None, pg_dump), kind='hourly',
-            work_root=self.root / 'work', passphrase_file=self.passphrase,
+            work_root=self.root / 'work', keyring=self.keyring,
             now=datetime.now(timezone.utc), runner=ScriptedTools(),
         )
         self._environment = dict(os.environ)
-        os.environ[PASSPHRASE_ENVIRONMENT_VARIABLE] = str(self.passphrase)
+        os.environ[KEYRING_ENVIRONMENT_VARIABLE] = str(self.keyring_dir)
+        os.environ[KEY_ID_ENVIRONMENT_VARIABLE] = 'k1'
 
     def tearDown(self) -> None:
         os.environ.clear()
@@ -133,29 +153,126 @@ class RestoreCase(unittest.TestCase):
 class TestRestore(RestoreCase):
     def test_a_good_backup_restores_and_is_recorded_as_verified(self):
         tools = ScriptedTools()
-        code, stdout, stderr = self.run_restore(tools, '--expect-migration', '56')
+        code, stdout, stderr = self.run_restore(tools, '--expect-migration', '87')
         self.assertEqual((code, stderr), (EXIT_OK, ''))
-        record = json.loads((self.root / 'scratch' / 'control-plane-restore.json').read_text(encoding='utf-8'))
+        record_path = self.root / 'scratch' / 'control-plane-restore.json'
+        record = json.loads(record_path.read_text(encoding='utf-8'))
         self.assertEqual(json.loads(stdout), record)
         self.assertTrue(record['restore_verified'])
+        self.assertIs(record['control_role_connect_granted'], True)
+        self.assertEqual(record['control_role_connect_grantees'],
+                         ['liwan_control_owner', 'liwan_control_app', 'liwan_control_health'])
+        self.assertTrue(tools.control_role_connect_granted)
         self.assertEqual((record['source'], record['rpo_ok'], record['rto_ok']), ('control-plane', True, True))
         self.assertEqual(record['observed'], OBSERVED)
+        self.assertIs(record['checks']['service_health_states_acl'], True)
+        self.assertIs(record['checks']['canonical_grants'], True)
+        self.assertIs(record['checks']['canonical_ownership'], True)
+        started_at = datetime.fromisoformat(record['started_at'])
+        finished_at = datetime.fromisoformat(record['finished_at'])
+        self.assertEqual(finished_at.utcoffset(), timedelta(0))
+        self.assertGreaterEqual(finished_at, started_at)
 
-    def test_the_dump_is_restored_into_the_new_database_without_owners_or_a_password(self):
+        status = subprocess.run(
+            [sys.executable, '-B', '-m', 'deploy.backup', 'status', '--record', str(record_path)],
+            check=False, capture_output=True, text=True,
+        )
+        self.assertEqual((status.returncode, status.stderr), (EXIT_OK, ''))
+        report = json.loads(status.stdout)
+        self.assertIs(report['restore_verified'], True)
+        self.assertEqual(report['finished_at'], record['finished_at'])
+
+    def test_restore_creates_target_for_the_owner_and_preserves_archive_acls(self):
         tools = ScriptedTools()
-        self.run_restore(tools, '--owner-role', 'liwan_control')
+        code, _, stderr = self.run_restore(tools, '--pg-user', 'liwan_control')
+        self.assertEqual((code, stderr), (EXIT_OK, ''))
+        target = 'liwan_control_scratch_x'
+        (preflight, create, isolate, prepare, *_reads, grant) = tools.calls_to('psql')
+        self.assertEqual(preflight[:-1], ['/bin/psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', 'liwan_control',
+                                          '-d', 'postgres', '-At', '-c'])
+        self.assertEqual(create, ['/bin/psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', 'liwan_control',
+                                  '-d', 'postgres', '-c', (f'CREATE DATABASE "{target}" OWNER "liwan_control_owner" '
+                                                           'TEMPLATE template0 ALLOW_CONNECTIONS false')])
+        self.assertEqual(isolate[-4:], ['-d', 'postgres', '-c',
+                                       (f'REVOKE ALL ON DATABASE "{target}" FROM PUBLIC; '
+                                        f'REVOKE CONNECT ON DATABASE "{target}" FROM "liwan_control_owner"; '
+                                        f'ALTER DATABASE "{target}" ALLOW_CONNECTIONS true')])
+        self.assertEqual(prepare[-4:], ['-d', target, '-c', 'ALTER SCHEMA public OWNER TO "liwan_control_owner"'])
         (argv,) = tools.calls_to('pg_restore')
-        self.assertEqual(argv[argv.index('-d') + 1], 'liwan_control_scratch_x')
-        self.assertEqual(Path(argv[-3] if '--role' in argv else argv[-1]).name, 'database.dump')
-        self.assertTrue({'--no-owner', '--no-acl', '--exit-on-error'} <= set(argv))
-        self.assertEqual(argv[argv.index('--role') + 1], 'liwan_control')
-        self.assertFalse({'--password', '-W'} & set(argv))
+        self.assertEqual(argv[:-1], ['/bin/pg_restore', '--no-owner', '--single-transaction',
+                                     '--role', 'liwan_control_owner', '-U', 'liwan_control', '-d', target])
+        self.assertEqual(Path(argv[-1]).name, 'database.dump')
+        self.assertLess(tools.calls.index(create), tools.calls.index(isolate))
+        self.assertLess(tools.calls.index(isolate), tools.calls.index(prepare))
+        self.assertLess(tools.calls.index(prepare), tools.calls.index(argv))
+        self.assertEqual(grant[-4:], ['-d', 'postgres', '-c', (f'GRANT CONNECT ON DATABASE "{target}" '
+                                     'TO "liwan_control_owner", "liwan_control_app", "liwan_control_health"')])
+        self.assertEqual(tools.calls[-1], grant)
+
+    def test_owner_option_accepts_only_the_control_plane_owner(self):
+        code, _, _ = self.run_restore(ScriptedTools(), '--owner-role', 'liwan_control_owner')
+        self.assertEqual(code, EXIT_OK)
+        tools = ScriptedTools()
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
+            self.run_restore(tools, '--owner-role', 'liwan_control', scratch='refused')
+        self.assertEqual(refused.exception.code, EXIT_REFUSED)
+        self.assertEqual(tools.calls, [])
+
+    def test_missing_or_unsafe_control_roles_are_refused_before_create(self):
+        tools = ScriptedTools(roles_valid=False)
+        code, stdout, stderr = self.run_restore(tools)
+        self.assertEqual((code, stdout), (EXIT_REFUSED, ''))
+        self.assertIn('missing or unsafe control database roles', stderr)
+        (preflight,) = tools.calls_to('psql')
+        self.assertIn('-At', preflight)
+        self.assertEqual(tools.calls_to('pg_restore'), [])
+        self.assertFalse((self.root / 'scratch' / 'control-plane-restore.json').exists())
 
     def test_the_verification_reads_the_restored_database_and_not_a_guess(self):
         tools = ScriptedTools()
         self.run_restore(tools)
-        reads = [call for call in tools.calls_to('psql') if VERIFY_SQL in call]
+        reads = [call for call in tools.calls_to('psql') if VERIFY_ISOLATED_SQL in call]
         self.assertEqual([call[call.index('-d') + 1] for call in reads], ['liwan_control_scratch_x'])
+        self.assertFalse(any(VERIFY_SQL in call for call in tools.calls_to('psql')))
+
+    def test_verify_in_isolation_refuses_connect_to_any_other_role(self):
+        for grantee in ('dedicated_backup', 'unrelated_login'):
+            with self.subTest(grantee=grantee):
+                grant = {'kind': 'database', 'object_name': 'liwan_control_scratch_x',
+                         'grantee': grantee, 'privilege': 'CONNECT', 'grantable': False}
+                parity = {**OBSERVED['privilege_parity'], 'unexpected': [grant]}
+
+                class TargetACL(ScriptedTools):
+                    def __call__(self, argv, **kwargs):
+                        self._observed = {**OBSERVED, 'privilege_parity': parity} if VERIFY_ISOLATED_SQL in argv else OBSERVED
+                        return super().__call__(argv, **kwargs)
+
+                modes = [(['--isolated'], EXIT_NOT_VERIFIED)]
+                if grantee == 'dedicated_backup':
+                    modes.append(([], EXIT_OK))
+                for args, result in modes:
+                    tools = TargetACL()
+                    stdout = io.StringIO()
+                    with contextlib.redirect_stdout(stdout):
+                        code = main(['verify', '--target-db', 'liwan_control_scratch_x', '--psql', '/bin/psql',
+                                     *args], runner=tools)
+                    self.assertEqual(code, result)
+                    self.assertIs(json.loads(stdout.getvalue())['checks']['canonical_grants'], result == EXIT_OK)
+                    self.assertFalse(tools.control_role_connect_granted)
+
+    def test_verify_can_check_a_repaired_database_while_it_stays_isolated(self):
+        for extra, expected_sql in (([], VERIFY_SQL), (['--isolated'], VERIFY_ISOLATED_SQL)):
+            with self.subTest(extra=extra):
+                tools = ScriptedTools()
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    code = main(['verify', '--target-db', 'liwan_control_scratch_x', '--psql', '/bin/psql',
+                                 *extra], runner=tools)
+                self.assertEqual(code, EXIT_OK)
+                self.assertIs(json.loads(stdout.getvalue())['isolated_verification'], bool(extra))
+                (read,) = tools.calls_to('psql')
+                self.assertIn(expected_sql, read)
+                self.assertFalse(tools.control_role_connect_granted)
 
     def test_the_restore_time_is_stamped_in_the_restored_database_after_pg_restore(self):
         tools = ScriptedTools()
@@ -167,10 +284,13 @@ class TestRestore(RestoreCase):
         self.assertGreater(stamp, next(index for index, call in enumerate(order) if Path(call[0]).name == 'pg_restore'))
         self.assertEqual(order[stamp][order[stamp].index('-d') + 1], 'liwan_control_scratch_x')
         # The verification reads after the stamp, so a failed stamp can never leave a verified record.
-        self.assertGreater(next(index for index, call in enumerate(order) if VERIFY_SQL in call), stamp)
+        self.assertGreater(next(index for index, call in enumerate(order) if VERIFY_ISOLATED_SQL in call), stamp)
 
     def test_a_backup_older_than_the_state_table_is_left_unstamped_and_says_so(self):
-        tools = ScriptedTools(has_state_table=False)
+        tools = ScriptedTools(
+            observed={**OBSERVED, 'migration': 56, 'service_health_states_acl': None},
+            has_state_table=False,
+        )
         code, stdout, _stderr = self.run_restore(tools)
         self.assertEqual(code, EXIT_OK)
         self.assertFalse(json.loads(stdout)['restored_at_stamped'])
@@ -219,7 +339,7 @@ class TestRestore(RestoreCase):
             capture(
                 store=FilesystemStore(self.bucket), tenant=CONTROL_PLANE_SOURCE,
                 source=CaptureSource('liwan_control', None, pg_dump), kind='hourly',
-                work_root=self.root / 'work', passphrase_file=self.passphrase,
+                work_root=self.root / 'work', keyring=self.keyring,
                 now=datetime.now(timezone.utc) + timedelta(seconds=5), runner=ScriptedTools(),
             )
         tools = ScriptedTools()
@@ -243,7 +363,7 @@ class TestRestore(RestoreCase):
             capture(
                 store=FilesystemStore(self.bucket), tenant=CONTROL_PLANE_SOURCE,
                 source=CaptureSource('liwan_control', None, pg_dump), kind='hourly',
-                work_root=self.root / 'work', passphrase_file=self.passphrase,
+                work_root=self.root / 'work', keyring=self.keyring,
                 now=datetime.now(timezone.utc) + timedelta(seconds=5), runner=ScriptedTools(),
             )
         tools = ScriptedTools()
@@ -289,9 +409,74 @@ class TestRestore(RestoreCase):
         self.assertEqual(tools.calls, [])
 
     def test_a_restored_copy_older_than_the_control_plane_build_is_not_verified(self):
-        code, stdout, _stderr = self.run_restore(ScriptedTools(), '--expect-migration', '57')
+        code, stdout, _stderr = self.run_restore(ScriptedTools(), '--expect-migration', '88')
         self.assertEqual(code, EXIT_NOT_VERIFIED)
         self.assertFalse(json.loads(stdout)['checks']['migration_at_least_expected'])
+
+    def test_wrong_service_health_function_acl_is_not_verified(self):
+        for index, (migration, acl) in enumerate((
+            (87, {'public_execute': True, 'app_execute': True}),
+            (87, {'public_execute': False, 'app_execute': False}),
+            (87, None),
+            (86, {'public_execute': True, 'app_execute': False}),
+        )):
+            with self.subTest(migration=migration, acl=acl):
+                observed = {**OBSERVED, 'migration': migration, 'service_health_states_acl': acl}
+                scratch = f'acl-{index}'
+                code, stdout, stderr = self.run_restore(ScriptedTools(observed=observed), scratch=scratch)
+                self.assertEqual((code, stderr), (EXIT_NOT_VERIFIED, ''))
+                record = json.loads((self.root / scratch / 'control-plane-restore.json').read_text(encoding='utf-8'))
+                self.assertEqual(json.loads(stdout), record)
+                self.assertIs(record['restore_verified'], False)
+                self.assertIs(record['checks']['service_health_states_acl'], False)
+
+    def test_noncanonical_grants_fail_verification_and_report_the_drift(self):
+        for migration, field, object_name, grantee, privilege in (
+            (87, 'unexpected', 'customers', 'liwan_control_health', 'SELECT'),
+            (87, 'unexpected', 'customers', 'liwan_control_app', 'TRUNCATE'),
+            (87, 'missing', 'service_health_states(timestamp with time zone)', 'liwan_control_health', 'EXECUTE'),
+            (87, 'unexpected', 'global functions', 'PUBLIC', 'EXECUTE'),
+            (87, 'missing', 'public tables', 'liwan_control_app', 'UPDATE'),
+            (87, 'missing', 'public sequences', 'liwan_control_app', 'USAGE'),
+            (87, 'missing', 'public functions', 'liwan_control_app', 'EXECUTE'),
+            (87, 'missing', 'service_heartbeats', 'liwan_control_owner', 'SELECT'),
+            (86, 'missing', 'service_heartbeats', 'liwan_control_owner', 'SELECT'),
+            (86, 'unexpected', 'customers', 'liwan_control_health', 'SELECT'),
+            (76, 'unexpected', 'customers', 'liwan_control_app', 'SELECT'),
+        ):
+            with self.subTest(migration=migration, field=field, grantee=grantee, privilege=privilege):
+                drift = {'object_name': object_name, 'grantee': grantee, 'privilege': privilege, 'grantable': False}
+                parity = {**OBSERVED['privilege_parity'], field: [drift]}
+                health_acl = {'public_execute': False, 'app_execute': migration >= 87} if migration >= 77 else None
+                observed = {**OBSERVED, 'privilege_parity': parity,
+                            'migration': migration, 'service_health_states_acl': health_acl}
+                scratch = f'acl-{migration}-{grantee}-{privilege.lower()}'
+                tools = ScriptedTools(observed=observed)
+                code, stdout, stderr = self.run_restore(tools, scratch=scratch)
+                self.assertEqual((code, stderr), (EXIT_NOT_VERIFIED, ''))
+                record = json.loads((self.root / scratch / 'control-plane-restore.json').read_text(encoding='utf-8'))
+                self.assertEqual(json.loads(stdout), record)
+                self.assertIs(record['restore_verified'], False)
+                self.assertIs(record['control_role_connect_granted'], False)
+                self.assertEqual(record['control_role_connect_grantees'], [])
+                self.assertFalse(tools.control_role_connect_granted)
+                self.assertIs(record['checks']['canonical_grants'], False)
+                self.assertEqual(record['observed']['privilege_parity'][field], [drift])
+                self.assertIn('left in place', record['acl_failure_action'])
+                self.assertIn('canonical grants', record['acl_failure_action'])
+
+    def test_pre_runtime_grant_backup_opens_only_for_the_owner(self):
+        observed = {**OBSERVED, 'migration': 86,
+                    'service_health_states_acl': {'public_execute': False, 'app_execute': False}}
+        tools = ScriptedTools(observed=observed)
+        code, stdout, stderr = self.run_restore(tools)
+        self.assertEqual((code, stderr), (EXIT_OK, ''))
+        record = json.loads(stdout)
+        self.assertIs(record['checks']['service_health_states_acl'], True)
+        self.assertIs(record['checks']['canonical_grants'], True)
+        self.assertEqual(record['control_role_connect_grantees'], ['liwan_control_owner'])
+        self.assertEqual(tools.calls_to('psql')[-1][-1],
+                         'GRANT CONNECT ON DATABASE "liwan_control_scratch_x" TO "liwan_control_owner"')
 
     def test_a_difference_from_the_live_source_is_not_verified(self):
         drifted = {**OBSERVED, 'tables': {'customers': 4, 'invoices': 5}}
@@ -303,7 +488,7 @@ class TestRestore(RestoreCase):
     def test_a_failed_read_names_the_database_and_is_a_refusal(self):
         class Broken(ScriptedTools):
             def __call__(self, argv, **kwargs):
-                if VERIFY_SQL in [str(argument) for argument in argv]:
+                if VERIFY_ISOLATED_SQL in [str(argument) for argument in argv]:
                     return Completed(1, stderr='ERROR:  relation "invoices" does not exist\n')
                 return super().__call__(argv, **kwargs)
 
@@ -314,6 +499,32 @@ class TestRestore(RestoreCase):
 
 
 class TestChecks(unittest.TestCase):
+    def test_status_refuses_any_explicit_failed_check_in_a_verified_record(self):
+        now = datetime.now(timezone.utc)
+        record = {
+            'restore_verified': True,
+            'artifact_captured_at': (now - timedelta(seconds=10)).isoformat(),
+            'started_at': (now - timedelta(seconds=5)).isoformat(),
+            'finished_at': now.isoformat(),
+            'elapsed_seconds': 5,
+        }
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'restore.json'
+            for checks, expected in (
+                ({'service_health_states_acl': False}, False),
+                ({'canonical_grants': False}, False),
+                ({'migration_at_least_expected': False}, False),
+                ({'backup_integrity_mismatches': [], 'objects_expected': 0}, True),
+            ):
+                with self.subTest(checks=checks):
+                    path.write_text(json.dumps({**record, 'checks': checks}), encoding='utf-8')
+                    self.assertIs(status(record=path, now=now)['restore_verified'], expected)
+
+    def test_noncanonical_object_ownership_and_role_attributes_fail_verification(self):
+        wrong_owner = {**OBSERVED, 'privilege_parity': {**OBSERVED['privilege_parity'], 'owners_ok': False}}
+        self.assertIs(checks_for(wrong_owner, None, None)['canonical_ownership'], False)
+        self.assertIs(checks_for({**OBSERVED, 'control_roles_valid': False}, None, None)['control_roles_valid'], False)
+
     def test_a_sequence_at_or_behind_the_highest_invoice_would_reuse_a_number(self):
         for last_value, is_called, ok in ((39, True, False), (40, True, True), (40, False, False), (41, False, True)):
             observed = {**OBSERVED, 'invoice_sequence': {'last_value': last_value, 'is_called': is_called}}
@@ -326,6 +537,26 @@ class TestChecks(unittest.TestCase):
 
     def test_a_database_without_migrations_is_not_the_control_plane(self):
         self.assertFalse(checks_for({**OBSERVED, 'migration': None}, None, None)['migrations_present'])
+
+
+@unittest.skipUnless(os.environ.get('LIWAN_CONTROL_RESTORE_CATALOG_DB'), 'requires a migrated scratch PostgreSQL database')
+class TestPostgresCatalog(unittest.TestCase):
+    def test_migrated_catalog_verifies_with_schema_scoped_default_acls(self):
+        database = os.environ['LIWAN_CONTROL_RESTORE_CATALOG_DB']
+        self.assertRegex(database, r'\Aliwan_control_scratch_[a-z0-9_]+\Z')
+        port = os.environ['PGPORT']
+        self.assertTrue(port.isascii() and port.isdecimal())  # libpq also accepts a list of ports
+        # Run the production ACL query, not the scripted cursor. Schema 87 supplies
+        # real per-schema pg_default_acl rows even when their native baseline is empty.
+        result = subprocess.run(
+            ['psql', '-X', '-w', '-At', '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1', '-p', port,
+             '-U', os.environ['PGUSER'], '-d', database, '-c', VERIFY_SQL],
+            env={**os.environ, 'PGOPTIONS': '-c default_transaction_read_only=on'},
+            capture_output=True, text=True, check=False, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        checks = checks_for(json.loads(result.stdout), None, 87)
+        self.assertTrue(all(checks.values()), checks)
 
 
 if __name__ == '__main__':

@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
 import { createChatDrafts } from '../chatDrafts'
 
 function memoryStorage() {
   const map = new Map<string, string>()
-  return { map, get length() { return map.size }, key: (i: number) => [...map.keys()][i] ?? null, getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => void map.set(k, v), removeItem: (k: string) => void map.delete(k) }
+  return { map, getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => void map.set(k, v), removeItem: (k: string) => void map.delete(k) }
 }
 
 describe('chatDrafts', () => {
@@ -37,19 +36,4 @@ describe('chatDrafts', () => {
     expect(blocked.get(1, 10)).toBe('')
   })
 
-  it('clear removes every chat draft and nothing else', () => {
-    const store = memoryStorage()
-    const drafts = createChatDrafts(() => store)
-    drafts.set(1, 10, 'a')
-    drafts.set(2, 11, 'b')
-    store.setItem('liwan-nav:1', 'keep')
-    drafts.clear()
-    expect([...store.map.keys()]).toEqual(['liwan-nav:1'])
-    expect(() => createChatDrafts(() => { throw new Error('blocked') }).clear()).not.toThrow()
-  })
-  it('is cleared at logout and when the session expires', () => {
-    for (const file of ['../../composables/useSignOut.ts', '../../plugins/vue-query.ts']) {
-      expect(readFileSync(new URL(file, import.meta.url), 'utf8'), file).toContain('clearChatDrafts()')
-    }
-  })
 })

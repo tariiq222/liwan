@@ -1,13 +1,13 @@
 import {createHash,randomUUID} from 'node:crypto'
-import {readFile,readdir,stat,mkdir,writeFile,rename,chmod} from 'node:fs/promises'
-import {join} from 'node:path'
+import {readFile,readdir,stat,mkdir,rename,chmod,unlink,open,lstat} from 'node:fs/promises'
+import {dirname,join} from 'node:path'
 import type {Pool,PoolClient} from 'pg'
 import {z} from 'zod'
 import {tenantBindingSchema,sharedJobSchema,sharedReconfigureJobSchema,type SharedJob,type TenantBinding,sharedReceiptSchema} from '@liwan/commercial-contracts/shared'
 import {sharedRestoreApprovalRequestSchema} from '@liwan/commercial-contracts'
-import {transaction} from '../db.js'
+import {isTransientDatabaseError,transaction} from '../db.js'
 import {requireJobAuthority} from './job-store.js'
-import {REGISTRY_DIR_MODE,REGISTRY_FILE_MODE} from './registry-publisher.js'
+import {REGISTRY_DIR_MODE,REGISTRY_FILE_MODE,withPublicationLockInExistingDirectory} from './registry-publisher.js'
 import {REGISTRY_ADVISORY_LOCK,resolveRegistryBinding,registryTargetSchema,type RegistryActor} from './registry-store.js'
 import {assertSameBinding,businessKey,payloadDigest} from './provisioning.js'
 import {assertNoSymlink,type SharedRuntimeConfig} from './runtime-config.js'
@@ -20,11 +20,11 @@ const hash=z.string().regex(/^[a-f0-9]{64}$/)
  * ciphertext. A console artifact is a `candidate` of one database snapshot plus every object that snapshot
  * references. The control plane holds no key, so it cannot check `authentication_tag`; the effect does in `observe`. */
 export const manifestSchema=z.strictObject({
- format:z.literal('odoo-pg-bucket-v2'),tenant:tenantBindingSchema.shape.tenantId,kind:z.literal('candidate'),
+ format:z.literal('odoo-pg-bucket-v3'),tenant:tenantBindingSchema.shape.tenantId,kind:z.literal('candidate'),
  captured_at:z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{6}Z$/),
  plaintext_sha256:hash,ciphertext_sha256:hash,plaintext_bytes:z.number().int().positive(),ciphertext_bytes:z.number().int().positive(),
  database_sha256:hash,contents_sha256:hash,contents_object_count:z.number().int().nonnegative(),contents_object_bytes:z.number().int().nonnegative(),
- cipher:z.literal('aes-256-cbc-pbkdf2'),consistency:z.literal('SNAPSHOT'),authentication_tag:hash,
+ key_id:z.string().regex(/^[a-z0-9_-]{1,32}$/),cipher:z.literal('aes-256-cbc-pbkdf2'),consistency:z.literal('SNAPSHOT'),authentication_tag:hash,
 })
 /** What the effect reserved before the capture: the job it ran for and the images it captured from. */
 const reservationSchema=z.strictObject({digest:hash,attemptId:z.uuid(),
@@ -179,19 +179,99 @@ export async function requireOdooRestorePublicationAuthority(client:import('pg')
  if(!(await client.query("SELECT id FROM tenants WHERE id=$1 AND commercial_mode='saas' AND operations_enabled=true FOR SHARE",[tenantId])).rowCount)throw new RegistryError('tenant_operations_unavailable')
 }
 /** The restore registry file the guard reads (`LIWAN_RESTORE_REGISTRY_PATH`): restore targets only, never the tenant registry. */
-export async function writeRestoreRoute(stateDir:string,approvalId:string,host:string,database:string){
+async function restoreRegistryPath(stateDir:string){
  const dir=join(stateDir,'restore-registry')
  // On a prepared host init-host.sh made the directory and it belongs to the effect account: it is never chmod-ed here (the worker is not the owner).
  // Only a directory this call just created (local, dev, test) gets its mode, because mkdir's own mode is masked by the umask.
  const created=await mkdir(dir,{recursive:true});assertNoSymlink(dir);if(created)await chmod(dir,REGISTRY_DIR_MODE)
- const path=join(dir,'registry.json')
- let existing:{schemaVersion:number;snapshotRevision:number;targets:Array<Record<string,unknown>>}={schemaVersion:1,snapshotRevision:0,targets:[]}
- try{assertNoSymlink(path);existing=z.strictObject({schemaVersion:z.literal(1),snapshotRevision:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER-1),targets:z.array(registryTargetSchema)}).parse(JSON.parse(await readFile(path,'utf8')))}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}
+ return join(dir,'registry.json')
+}
+async function syncRestoreRegistryDirectory(path:string){
+ const directory=await open(dirname(path),'r')
+ try{await directory.sync()}finally{await directory.close()}
+}
+/** Write a file whole and durable, then rename it over `target`: a reader meets the old file or the new one, never a partial one. */
+async function replaceDurable(target:string,bytes:string,mode:number){
+ const temp=target+'.'+randomUUID()
+ const file=await open(temp,'wx',mode)
+ try{
+  try{await file.chmod(mode);await file.writeFile(bytes);await file.sync()}finally{await file.close()}
+  await rename(temp,target)
+ }catch(error){await unlink(temp).catch(()=>undefined);throw error}
+}
+function parseRestoreRegistry(bytes:string){
+ return z.strictObject({schemaVersion:z.literal(1),snapshotRevision:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER-1),targets:z.array(registryTargetSchema)}).parse(JSON.parse(bytes))
+}
+function restoreTenantId(approvalId:string){return 'r'+approvalId.replaceAll('-','')}
+async function planRestoreRoute(path:string,approvalId:string,host:string,database:string){
+ const previous=await (async()=>{assertNoSymlink(path);return readFile(path,'utf8')})()
+  .catch((error:NodeJS.ErrnoException)=>{if(error.code==='ENOENT')return null;throw error})
+ const existing=previous===null ? {schemaVersion:1,snapshotRevision:0,targets:[] as Array<z.infer<typeof registryTargetSchema>>} : parseRestoreRegistry(previous)
  // Parsed through the schema so the key order matches what is read back: a republished route compares equal, not as a conflict.
- const target=registryTargetSchema.parse({tenantId:'r'+approvalId.replaceAll('-',''),host,database,filestore:database,enabled:true,registryRevision:1})
+ const target=registryTargetSchema.parse({tenantId:restoreTenantId(approvalId),host,database,filestore:database,enabled:true,registryRevision:1})
  const old=existing.targets.find(t=>t.host===host)
- if(old && JSON.stringify(old)!==JSON.stringify(target))throw Error('shared_restore_route_conflict')
- if(!old){existing.targets.push(target);existing.snapshotRevision++;const temp=path+'.'+randomUUID();await writeFile(temp,JSON.stringify(existing),{mode:REGISTRY_FILE_MODE,flag:'wx'});await chmod(temp,REGISTRY_FILE_MODE);await rename(temp,path)}
+ if(old){if(JSON.stringify(old)!==JSON.stringify(target))throw Error('shared_restore_route_conflict');return {previous,next:null}}
+ existing.targets.push(target);existing.snapshotRevision++
+ return {previous,next:JSON.stringify(existing)}
+}
+
+/** The barrier of one publication attempt: the approval, the audit row that alone proves its COMMIT, and the registry bytes it displaced. */
+const restoreBarrierSchema=z.strictObject({approvalId:z.uuid(),auditId:z.uuid(),previous:z.string().nullable()})
+const RESTORE_BARRIER_MODE=0o600
+function restoreRepairRequired(cause?:unknown):RegistryError{
+ console.error('[control-plane] restore_publication_unverified: when restore-registry/registry.json.pending exists, restore hosts stay closed. Stop every restore publisher, then run reconcileRestorePublication, which keeps a committed route or restores the previous registry and removes the barrier.')
+ return Object.assign(new RegistryError('restore_publication_unverified'),{cause})
+}
+async function requireNoRestoreBarrier(path:string){
+ try{await lstat(`${path}.pending`)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return}
+ throw restoreRepairRequired()
+}
+
+/** Persist recovery evidence and the barrier before any route rename. The tenant registry's recovery tool must not clear this marker. */
+async function beginRestoreBarrier(path:string,approvalId:string,auditId:string,previous:string|null){
+ try{
+  // Renamed into place whole: a crash leaves no barrier or a complete one, never a marker without the previous bytes.
+  await replaceDurable(`${path}.pending`,JSON.stringify({approvalId,auditId,previous}),RESTORE_BARRIER_MODE)
+  await syncRestoreRegistryDirectory(path)
+ }catch{throw restoreRepairRequired()}
+}
+/** Only a COMMIT that the audit row proved gets here: the route rename is made durable before any reader passes. */
+async function clearRestoreBarrier(path:string){
+ try{
+  await syncRestoreRegistryDirectory(path)
+  await unlink(`${path}.pending`)
+ }catch{throw restoreRepairRequired()}
+}
+async function readRestoreBarrier(path:string){
+ try{
+  assertNoSymlink(`${path}.pending`)
+  const barrier=restoreBarrierSchema.parse(JSON.parse(await readFile(`${path}.pending`,'utf8')))
+  // The previous bytes are the only copy of the routes the failed attempt displaced: a copy that cannot be served is not restored.
+  if(barrier.previous!==null)parseRestoreRegistry(barrier.previous)
+  return barrier
+ }catch(error){
+  if((error as NodeJS.ErrnoException).code==='ENOENT')throw new RegistryError('restore_barrier_absent')
+  throw new RegistryError('restore_barrier_invalid')
+ }
+}
+/** The previous registry again, or no registry file when the failed attempt created it. The worker's compensation and the operator's repair share it. */
+async function restorePreviousRoute(path:string,previous:string|null){
+ if(previous!==null){await replaceDurable(path,previous,REGISTRY_FILE_MODE);return}
+ await unlink(path).catch((error:NodeJS.ErrnoException)=>{if(error.code!=='ENOENT')throw error})
+}
+/** Whether one publication attempt COMMITted. Its audit id exists nowhere else, so that row is the proof; the registry advisory
+ * lock lets a COMMIT still in flight finish before the row is read. */
+async function restoreRouteCommitted(pool:Pool,auditId:string){
+ return transaction(pool,async verifier=>{
+  await verifier.query('SELECT pg_advisory_xact_lock($1)',[REGISTRY_ADVISORY_LOCK])
+  return (await verifier.query("SELECT 1 FROM audit_events WHERE id=$1 AND action='shared_odoo_restore.route_published'",[auditId])).rowCount===1
+ })
+}
+
+function restoreCommitOutcomeUnknown(error:unknown):boolean{
+ const failure=error as {code?:unknown;severity?:unknown}|null
+ return typeof failure?.code!=='string' || failure.severity==='FATAL' || failure.severity==='PANIC' || failure.code==='40003'
+  || (failure.code!=='57014' && isTransientDatabaseError(error))
 }
 /** Separate restore registry only. Caller must freshly observe the exact effect first. */
 export async function publishOdooRestore(pool:Pool,runtime:SharedRuntimeConfig,actor:RegistryActor,approvalId:string,observe:(job:SharedJob)=>Promise<unknown>,options:{runner?:CommercialRestoreRunner}={}){
@@ -220,9 +300,15 @@ export async function publishOdooRestore(pool:Pool,runtime:SharedRuntimeConfig,a
  }finally{preflight.release()}
  if(commercial.reason==='commercial_reconcile_failed')throw new RegistryError('restore_publication_unverified')
  if(!commercial.ready)throw new RegistryError('commercial_reconciliation_pending')
- // Serialize only the small file publication, after external physical readback.
- await transaction(pool,async client=>{
-  await client.query('SELECT pg_advisory_xact_lock($1)',[REGISTRY_ADVISORY_LOCK])
+ // Hold authority through the rename and audit. Keep the file lock through compensation even if PostgreSQL ends the session.
+ const path=await restoreRegistryPath(runtime.stateDir)
+ const client=await pool.connect()
+ let released=false
+ const release=(destroy?:boolean)=>{if(!released){released=true;client.release(destroy)}}
+ const lockRegistry=(db:PoolClient)=>db.query('SELECT pg_advisory_xact_lock($1)',[REGISTRY_ADVISORY_LOCK])
+ try{
+  await client.query('BEGIN')
+  await lockRegistry(client)
   await requireOdooRestorePublicationAuthority(client,row.control_tenant_id,actor)
   const {enabled,...sourceBinding}=await resolveRegistryBinding(client,row.control_tenant_id)
   if(!enabled)throw Error('tenant_unavailable')
@@ -230,8 +316,72 @@ export async function publishOdooRestore(pool:Pool,runtime:SharedRuntimeConfig,a
   const current=await client.query("SELECT 1 FROM shared_jobs WHERE payload_digest=$1 AND state='verified' AND receipt=$2::jsonb FOR SHARE",[row.payload_digest,JSON.stringify(receipt)])
   if(current.rowCount!==1)throw Error('shared_restore_unverified')
   if(!await revalidateCommercialRestorePublication(client,row.control_tenant_id,commercial.snapshot))throw new RegistryError('commercial_reconciliation_pending')
-  await writeRestoreRoute(runtime.stateDir,approvalId,host,row.target_database)
-  await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)',[randomUUID(),actorLabel(actor),'shared_odoo_restore.route_published',approvalId,'Verified isolated restore route'])
- })
+  await withPublicationLockInExistingDirectory(path,async()=>{
+   await requireNoRestoreBarrier(path)
+   const auditId=randomUUID()
+   const {previous,next}=await planRestoreRoute(path,approvalId,host,row.target_database)
+   await beginRestoreBarrier(path,approvalId,auditId,previous)
+   // From here the barrier yields to one thing only: the audit row that proves this attempt's COMMIT. Every other ending keeps
+   // it (readers stay closed) for reconcileRestorePublication and rejects with restore_publication_unverified.
+   let renamed=false,committing=false,committed=false
+   try{
+    // The route is durable before its audit row can be committed: a committed row always has its route on disk.
+    if(next!==null){await replaceDurable(path,next,REGISTRY_FILE_MODE);renamed=true;await syncRestoreRegistryDirectory(path)}
+    await client.query('INSERT INTO audit_events(id,actor,action,subject,reason) VALUES($1,$2,$3,$4,$5)',[auditId,actorLabel(actor),'shared_odoo_restore.route_published',approvalId,'Verified isolated restore route'])
+    committing=true
+    await client.query('COMMIT')
+    committed=true
+   }catch(error){
+    if(committing && restoreCommitOutcomeUnknown(error)){
+     release(true)
+     // Until the audit row can be read the outcome is unknown, so the route file is left exactly as it is.
+     try{committed=await restoreRouteCommitted(pool,auditId)}
+     catch(cause){throw restoreRepairRequired(cause)}
+     if(committed)console.info('[control-plane] restore publication COMMIT verified after an unknown outcome; route kept')
+    }else{
+     try{await client.query('ROLLBACK');release()}catch{release(true)}
+    }
+    if(!committed){
+     // Known not to have committed: the previous snapshot goes back now, and the barrier still stays for the operator.
+     if(renamed)await restorePreviousRoute(path,previous).catch(()=>console.error('[control-plane] restore publication could not restore the previous registry; reconcileRestorePublication must'))
+     throw restoreRepairRequired(error)
+    }
+   }
+   await clearRestoreBarrier(path)
+  })
+ }catch(error){
+  if(!released)try{await client.query('ROLLBACK')}catch{release(true)}
+  throw error
+ }finally{release()}
  return {approvalId,host,database:row.target_database}
+}
+/** The approval whose failed publication holds the restore registry closed, or null when no barrier exists.
+ * A barrier that cannot be read throws `restore_barrier_invalid`: it is repaired by the operator, never cleared by a caller. */
+export async function restoreBarrierApproval(stateDir:string){
+ const path=await restoreRegistryPath(stateDir)
+ return readRestoreBarrier(path).then(barrier=>barrier.approvalId,(error:unknown)=>{if((error as {code?:unknown}).code==='restore_barrier_absent')return null;throw error})
+}
+/** Repair for the barrier a failed `publishOdooRestore` left at `<stateDir>/restore-registry/registry.json.pending`.
+ * Who runs it: the shared worker's dispatcher, for a publication that failed behind its own barrier, and the operator of
+ * the control-plane host, with the runtime role's database URL and write access to that directory after stopping every
+ * restore publisher. It takes the publication lock, so it refuses while a publisher runs or a crashed one left
+ * `.publisher-lock`; release that lock by hand only once that publisher is confirmed gone. No HTTP route exposes it.
+ * What it does: it asks the audit table whether the barrier's attempt COMMITted, and makes the registry file and the
+ * publication row follow that answer, so a failure is not terminal. A committed route file is left as written and its row
+ * set `published`; otherwise the previous registry bytes are restored, or the registry file removed when the attempt
+ * created it, and the row is queued again for the worker. The row is changed first and the barrier removed last, so a
+ * repair that is interrupted leaves readers closed and can be run again. The audit table is only read. */
+export async function reconcileRestorePublication(pool:Pool,runtime:SharedRuntimeConfig){
+ const path=await restoreRegistryPath(runtime.stateDir)
+ return withPublicationLockInExistingDirectory(path,async()=>{
+  const barrier=await readRestoreBarrier(path)
+  const committed=await restoreRouteCommitted(pool,barrier.auditId)
+  await pool.query(committed
+   ?"UPDATE shared_restore_publications SET status='published',code=NULL,host=$3,updated_at=now() WHERE approval_id=$1 AND runtime_scope=$2"
+   :"UPDATE shared_restore_publications SET status='queued',code=NULL,host=NULL,updated_at=now() WHERE approval_id=$1 AND runtime_scope=$2",
+   committed?[barrier.approvalId,runtime.projectName,realRestoreHost(barrier.approvalId,runtime.domainSuffix)]:[barrier.approvalId,runtime.projectName])
+  if(!committed)await restorePreviousRoute(path,barrier.previous)
+  await clearRestoreBarrier(path)
+  return {approvalId:barrier.approvalId,auditId:barrier.auditId,committed}
+ })
 }

@@ -3,7 +3,7 @@ import { createError } from 'h3'
 import { AiCompanyNoteListSchema, AiNoteListSchema, type AiCompanyNoteList, type AiNoteList } from '@liwan/contracts'
 import { callerFor, ownerFor } from './session'
 import { assertTenantWritable } from './policy'
-import { aiTokenKey, restoreValue } from './outbound'
+import { aiTokenKey, carriesToken, restoreValue } from './outbound'
 import { forwardUpstream, odooJson, serviceFetch } from './upstream'
 
 async function answered(response: Response): Promise<unknown> {
@@ -25,8 +25,10 @@ export async function ownNotes(event: H3Event, method: 'GET' | 'DELETE', path = 
   const caller = await callerFor(event)
   if (method === 'DELETE') assertTenantWritable(caller)
   const owner = caller.owner
+  // Before the call: a server without its token key refuses the request rather than deleting and then failing.
+  const key = aiTokenKey(event, owner)
   // A note the assistant wrote from a conversation can carry that owner's tokens: their own page shows the real values.
-  return restoreValue(AiNoteListSchema.parse(await answered(await serviceFetch(event, method, path, owner))), aiTokenKey(event, owner))
+  return restoreValue(AiNoteListSchema.parse(await answered(await serviceFetch(event, method, path, owner))), key)
 }
 
 /**
@@ -42,6 +44,18 @@ export async function companyNotes(event: H3Event, method: 'GET' | 'POST' | 'DEL
   const { company_id: company } = allowed.body as { company_id: number }
   const response = await serviceFetch(event, method, `/v1/company-memory/${company}${suffix}`, await ownerFor(event))
   return AiCompanyNoteListSchema.parse(await answered(response))
+}
+
+/**
+ * Approves a proposed company note, unless it carries a token (422 `company_note_personal_value`): a token restores only for
+ * the user who proposed the note, so every colleague's assistant would be given, and show, unreadable text.
+ */
+export async function approveCompanyNote(event: H3Event, id: number): Promise<AiCompanyNoteList> {
+  const { items } = await companyNotes(event, 'GET')
+  if (items.some(note => note.id === id && carriesToken(note.content))) {
+    throw createError({ statusCode: 422, data: { code: 'company_note_personal_value', message: 'a company note cannot hold a phone number or an email' } })
+  }
+  return companyNotes(event, 'POST', `/${id}/approve`)
 }
 
 /** A note id from the route, or a 422: only digits reach the service path. */

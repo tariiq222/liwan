@@ -20,8 +20,16 @@ const LIMIT = 'projects.max_projects'
 const NEW_APP = 'fieldwork.enabled'
 
 suite('catalog entitlement follow', () => {
-  const pool = new Pool({ connectionString: url, max: 4 })
-  const api = client(pool)
+  // The push sweeps every eligible subscription, so other suites must not share this database.
+  const dbName = `liwan_control_scratch_catalog${randomUUID().replaceAll('-', '')}`
+  const withDb = (name: string) => {
+    const connection = new URL(url!)
+    connection.pathname = `/${name}`
+    return connection.toString()
+  }
+  let pool: Pool
+  let api: ReturnType<typeof client>
+  let created = false
   const vendor: any = { actor_id: '7', kind: 'vendor', customer_id: null, tenant_id: null, capabilities: ['vendor.subscriptions.manage'] }
   let plan: any, bundleId: string, raised: any
   let pushSub: { id: string }
@@ -83,7 +91,16 @@ suite('catalog entitlement follow', () => {
   }
   let base: any
   beforeAll(async () => {
-    await migrate(pool)
+    const admin = new Pool({ connectionString: withDb('postgres') })
+    try {
+      await admin.query(`CREATE DATABASE ${dbName}`)
+      created = true
+    } finally {
+      await admin.end()
+    }
+    pool = new Pool({ connectionString: withDb(dbName), max: 4 })
+    api = client(pool)
+    await migrate(pool, { allowEmptyDatabase: true })
     base = JSON.parse((await readFile(new URL('../../../../deploy/catalog/solutions/platform_v5.json', import.meta.url))).toString())
     const release = await publish(catalog(5))
     const projects = release.applications.find((a: any) => a.id === 'projects')
@@ -113,7 +130,16 @@ suite('catalog entitlement follow', () => {
     expect(plan.status).toBe('published')
     pushSub = { id: (await subscribe(plan.id)).id }
   })
-  afterAll(async () => { await pool.end() })
+  afterAll(async () => {
+    await pool?.end()
+    if (!created) return
+    const admin = new Pool({ connectionString: withDb('postgres') })
+    try {
+      await admin.query(`DROP DATABASE ${dbName}`)
+    } finally {
+      await admin.end()
+    }
+  })
 
   it('returns 201 and creates no order when a republished release leaves the feature map unchanged', async () => {
     const before = await appliedOf(pushSub.id)

@@ -109,7 +109,9 @@ A finished drop also leaves `<tenant-storage>/<tenantId>.dropped` in the effect'
 
 ## Off-site backups
 
-`python3 -B -m deploy.backup purge --tenant <registry id> --settle-seconds <n>` lists every key under `<id>/`, deletes, waits, lists and deletes again, then lists once more and fails (exit 3, `status: incomplete`) unless the prefix is empty. It refuses an empty id, a slash, anything outside `^[a-z][a-z0-9_-]{0,62}$` and `control-plane`. It deletes with the separate prune key (`LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY` and `LIWAN_BACKUP_S3_PRUNE_SECRET_KEY`, next to the bucket variables the effect already receives); the capture key cannot delete, and a missing prune key refuses the purge before any request. It is not `prune`: nothing is kept. The report holds counts only.
+`python3 -B -m deploy.backup purge --tenant <registry id> --settle-seconds <n>` lists current objects under `<id>/` and attempts to delete each one. It waits, repeats the pass, then lists once more and fails (exit 3, `status: incomplete`) unless the prefix is empty. It refuses an empty id, a slash, anything outside `^[a-z][a-z0-9_-]{0,62}$` and `control-plane`. Only the separate prune key (`LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY` and `LIWAN_BACKUP_S3_PRUNE_SECRET_KEY`) can delete completed objects. A missing prune key refuses the purge before any request. Unlike `prune`, `purge` does not deliberately keep any listed objects. The report holds counts only.
+
+The [OCI 7-day retention rule](environment-bringup.md#a44d-backup-bucket-policy) blocks deletion until seven days after each object's last modification, even while the rule is unlocked. The purge can delete objects past that window but leaves younger objects in place. The window's expiry does not delete them: retry the purge and confirm the prefix is empty. PDPL erasure text must not promise immediate off-site erasure or a deadline that the retention rule can prevent.
 
 ## What is never touched
 

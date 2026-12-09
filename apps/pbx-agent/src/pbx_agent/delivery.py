@@ -1,8 +1,8 @@
-"""Delivery of queued events to Odoo (design 4.5, 4.6).
+"""Multi-tenant delivery of queued events to Odoo (design D2, 4.5, 4.6).
 
-Each attempt signs the stored bytes with its own timestamp, so a retry keeps the same ``event_id`` while Odoo's
-replay window sees a current request. Only a 2xx acknowledges a row; every other answer and every transport error
-backs off and retries, and no row is ever dropped on error. A failure of one row, of any kind, never ends the pass.
+Each queued row carries its ``tenant_id``; the delivery worker resolves that tenant from ``TenantRegistry``
+and signs the stored bytes with THAT tenant's derived ``events_key`` before posting to THAT tenant's
+``odoo_events_url``. A row whose tenant is not in the registry is never sent to another tenant.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from pbx_agent.queue import EventQueue
+    from pbx_agent.tenants import TenantRegistry
 
 log = logging.getLogger(__name__)
 
@@ -26,8 +27,6 @@ REQUEST_TIMEOUT_SECONDS = 5
 BACKOFF_BASE_SECONDS = 2
 BACKOFF_MAX_SECONDS = 300
 BATCH_SIZE = 20
-# A pass can spend BATCH_SIZE attempts of REQUEST_TIMEOUT_SECONDS each; the worker is called gone only after that
-# plus a margin, so a live worker never looks stale in the middle of a slow batch.
 WORKER_STALE_SECONDS = BATCH_SIZE * REQUEST_TIMEOUT_SECONDS + 60
 
 
@@ -54,20 +53,18 @@ def backoff_seconds(attempts: int) -> int:
 
 
 class Delivery:
-    """One pass over the due rows; the caller decides how often to run it."""
+    """One pass over due rows across all tenants in the cell."""
 
     def __init__(
         self,
         queue: EventQueue,
         *,
-        url: str,
-        key: bytes,
+        tenants: TenantRegistry,
         post: Callable[[str, bytes, dict[str, str], float], int] = post_json,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._queue = queue
-        self._url = url
-        self._key = key
+        self._tenants = tenants
         self._post = post
         self._clock = clock
         self.last_success_at: float | None = None
@@ -76,9 +73,20 @@ class Delivery:
         delivered = 0
         for event in self._queue.due(now=int(self._clock()), limit=BATCH_SIZE):
             sent_at = int(self._clock())
-            headers = event_headers(self._key, event.body, sent_at)
+            tenant = self._tenants.by_tenant_id(event.tenant_id)
+            if tenant is None:
+                attempts = event.attempts + 1
+                self._queue.retry(
+                    event.event_id,
+                    attempts=attempts,
+                    next_attempt_at=sent_at + backoff_seconds(attempts),
+                )
+                log.warning("event delivery deferred: unknown tenant %s", event.tenant_id)
+                continue
+
+            headers = event_headers(tenant.events_key, event.body, sent_at)
             try:
-                status = self._post(self._url, event.body, headers, REQUEST_TIMEOUT_SECONDS)
+                status = self._post(tenant.odoo_events_url, event.body, headers, REQUEST_TIMEOUT_SECONDS)
             except Exception as exc:  # noqa: BLE001 — any transport failure retries the same row
                 status = None
                 log.warning("event delivery failed, retrying: %s", type(exc).__name__)

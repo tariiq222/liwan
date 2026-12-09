@@ -194,4 +194,43 @@ describe('SharedCreatePanel', () => {
     expect(description?.props.id).toBeTruthy()
     expect(content?.['aria-describedby']).toBe(description!.props.id)
   })
+
+  it.each([
+    { guard: 'lets the navigation through', allow: true, open: false },
+    { guard: 'keeps the page', allow: false, open: true },
+  ])('is open=$open after a close when the guard $guard', async ({ allow, open }) => {
+    router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/tasks', component: { template: '<div/>' } },
+        { path: '/tasks/new', component: { template: '<div/>' } },
+      ],
+    })
+    await router.push('/tasks/new')
+    router.beforeEach(() => allow)
+    let settled = false
+    router.afterEach(() => { settled = true })
+
+    const CreatePanel = loadCreatePanel()
+    let slideover: { open: boolean; dismiss: () => void } | undefined
+    const app = hostRenderer.createApp(defineComponent({ render: () => h(CreatePanel, { title: 'x', backTo: '/tasks' }) }))
+    app.component('USlideover', defineComponent({
+      inheritAttrs: false,
+      props: { open: Boolean, title: String, description: String, side: String, dismissible: Boolean, ui: Object, content: Object },
+      emits: ['update:open'],
+      setup(props, { emit }) {
+        return () => {
+          slideover = { open: props.open, dismiss: () => emit('update:open', false) }
+          return h('div')
+        }
+      },
+    }))
+    app.mount(createHostNode())
+    mountedApps.push(app)
+
+    slideover!.dismiss()
+    await vi.waitFor(() => expect(settled).toBe(true))
+    await Vue.nextTick()
+    expect(slideover!.open).toBe(open)
+  })
 })

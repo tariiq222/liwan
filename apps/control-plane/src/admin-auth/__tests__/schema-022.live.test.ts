@@ -20,10 +20,18 @@ else describe('schema 022', () => {
     const statements = sql.match(/UPDATE audit_events[^;]*;/g) ?? []
     expect(statements).toHaveLength(2)
     const actors = ['7', 'vendor-scratch:7', 'account:7', 'operator', 'anonymous', 'legacy-migration:1', 'x:commercial-fulfillment:1']
-    for (const [index, actor] of actors.entries()) await pool.query("INSERT INTO audit_events(id,actor,action,subject,reason) VALUES(gen_random_uuid(),$1,'legacy.test',$2,'fixture')", [actor, `fixture:${index}`])
-    for (const statement of statements) await pool.query(statement)
-    const rows = await pool.query("SELECT actor FROM audit_events WHERE action='legacy.test' ORDER BY subject")
-    await pool.query("DELETE FROM audit_events WHERE action='legacy.test'")
+    // audit_events is append-only, so the migration's statements run on a session-local table of the same shape.
+    const client = await pool.connect()
+    let rows
+    try {
+      await client.query('CREATE TEMP TABLE audit_events (LIKE public.audit_events INCLUDING DEFAULTS)')
+      for (const [index, actor] of actors.entries()) await client.query("INSERT INTO audit_events(id,actor,action,subject,reason) VALUES(gen_random_uuid(),$1,'legacy.test',$2,'fixture')", [actor, `fixture:${index}`])
+      for (const statement of statements) await client.query(statement)
+      rows = await client.query("SELECT actor FROM audit_events WHERE action='legacy.test' ORDER BY subject")
+    } finally {
+      await client.query('DROP TABLE IF EXISTS pg_temp.audit_events')
+      client.release()
+    }
     expect(rows.rows.map((r) => r.actor)).toEqual(['legacy-uid:7', 'legacy-uid:vendor-scratch:7', 'account:7', 'operator', 'anonymous', 'legacy-migration:1', 'x:commercial-fulfillment:1'])
   })
   it('refuses an active account without a password and a TOTP row without confirmation', async () => {

@@ -56,7 +56,7 @@ class TestTelephonyCompanyIsolation(CompanyIsolationCase):
         self.patch(
             agent,
             '_liwan_send',
-            lambda model, method, url, payload, headers: {
+            lambda model, method, url, payload, headers, timeout: {
                 'url': 'https://recordings.test/x.wav', 'expiresInSeconds': 60,
             },
         )

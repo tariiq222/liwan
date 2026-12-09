@@ -4,6 +4,7 @@ import { Pool } from 'pg'
 import { TENANT_DELETION_WINDOW_DAYS, type Principal } from '@liwan/commercial-contracts'
 import { signServiceRequest } from '@liwan/commercial-contracts/server'
 import { client, money, monthly, seedPaymentMethod, setup, url } from './commercial-helpers.js'
+import { redateAuditEvents } from './helpers/audit-events.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
 import { acceptQuoteOn } from '../commercial/orders.js'
 import { createPaymentAttempt, handleProviderEvent } from '../commercial/payments.js'
@@ -103,7 +104,7 @@ suite('a customer deletes its own workspace in two steps and the withdrawal wind
     await pool.query(`UPDATE tenant_deletion_requests SET requested_at=requested_at - make_interval(secs => $2), code_expires_at=code_expires_at - make_interval(secs => $2),
       confirmed_at=confirmed_at - make_interval(secs => $2), due_at=due_at - make_interval(secs => $2), due_marked_at=due_marked_at - make_interval(secs => $2),
       withdrawn_at=withdrawn_at - make_interval(secs => $2) WHERE customer_id=$1`, [f.customer, ms / 1000])
-    await pool.query('UPDATE audit_events SET created_at=created_at - make_interval(secs => $2) WHERE subject=$1', [f.customer, ms / 1000])
+    await redateAuditEvents(pool, 'created_at - make_interval(secs => $2)', 'subject=$1', [f.customer, ms / 1000])
   }
   /** The scheduled date is `days` away (negative: that long ago). */
   const dueIn = (f: Fixture, days: number) => pool.query("UPDATE tenant_deletion_requests SET due_at=now() + make_interval(secs => $2) WHERE customer_id=$1 AND state='confirmed'", [f.customer, days * DAY / 1000])

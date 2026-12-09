@@ -18,4 +18,7 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<'SQL'
 SELECT format('CREATE ROLE odoo LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L',
               :'odoo_password') \gexec
 GRANT CONNECT ON DATABASE postgres TO odoo;
+-- Re-seal and release smoke suppress statement text for their own transactions so SQL logs cannot expose ciphertext.
+GRANT SET ON PARAMETER log_min_error_statement, log_min_duration_statement,
+                       log_statement_sample_rate, log_transaction_sample_rate TO odoo;
 SQL

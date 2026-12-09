@@ -115,7 +115,7 @@ suite('live PostgreSQL pinned subscription renewals',()=>{
     expect(yes.charge).toHaveBeenCalledTimes(1)
     const [attempt]=await attemptsOf(yes.order)
     expect(attempt).toMatchObject({kind:'saved_card',status:'pending'})
-    expect(yes.charge.mock.calls[0]![0].given_id).toBe(attempt.id)
+    expect(yes.charge.mock.calls[0]![0]).toMatchObject({ given_id: attempt.id, token: yes.token })
     expect(attempt.provider_ref).toBe(attempt.id)
     expect(yes.charge.mock.calls[0]![0].callback_url).toBe(`https://liwan.test/api/commercial/payment-callback?attempt=${attempt.id}`)
     expect((await pool.query('SELECT payment_state FROM orders WHERE id=$1',[yes.order])).rows[0].payment_state).toBe('awaiting_payment')
@@ -129,6 +129,26 @@ suite('live PostgreSQL pinned subscription renewals',()=>{
     expect(await chargeSavedCards(pool,chargeArgs(yes.adapter,dayOf(yes.issued,5)))).toEqual({charged:0,failed:0})
     expect(yes.charge).toHaveBeenCalledTimes(1)
   })
+  it('disables auto-renew and audits an unreadable card without contacting the provider',async()=>{
+    const f=await invoiced()
+    await pool.query("UPDATE payment_methods SET provider_token=set_byte(provider_token,octet_length(provider_token)-1,get_byte(provider_token,octet_length(provider_token)-1) # 1) WHERE id=$1",[f.method])
+    expect(await chargeSavedCards(pool,chargeArgs(f.adapter,dayOf(f.issued,0)))).toEqual({charged:0,failed:0})
+    expect(f.charge).not.toHaveBeenCalled()
+    expect(await attemptsOf(f.order)).toEqual([])
+    expect(await methodStatus(f.method)).toBe('inactive')
+    expect((await pool.query('SELECT auto_renew_enabled FROM subscriptions WHERE id=$1',[f.s.id])).rows[0].auto_renew_enabled).toBe(false)
+    expect((await pool.query("SELECT metadata FROM audit_events WHERE subject=$1 AND action='payment.saved_card_unusable'",[f.order])).rows)
+      .toEqual([{metadata:{payment_method_id:f.method,code:'token_unreadable'}}])
+  })
+  it('never persists an echoed token from a decline message or response code',async()=>{
+    const f=await invoiced()
+    f.adapter.scriptTokenCharge(f.token,{outcome:'declined',message:`Declined token ${f.token}`,code:f.token})
+    await chargeSavedCards(pool,chargeArgs(f.adapter,dayOf(f.issued,0)))
+    const {rows}=await pool.query("SELECT metadata FROM audit_events WHERE subject=$1 AND action='payment.saved_card_declined'",[f.order])
+    expect(rows).toMatchObject([{metadata:{decline:'soft',code:null}}])
+    expect(rows[0].metadata).not.toHaveProperty('message')
+    expect(JSON.stringify(rows).includes(f.token)).toBe(false)
+  })
   it('a soft decline closes the attempt, leaves the order payable with no hosted link, and is retried on day 1, 3 and 5, then never again',async()=>{
     const f=await invoiced()
     f.adapter.scriptTokenCharge(f.token,{outcome:'declined',message:'INSUFFICIENT FUNDS'})
@@ -138,7 +158,7 @@ suite('live PostgreSQL pinned subscription renewals',()=>{
     expect(attempts.map(a=>[a.kind,a.status])).toEqual([['saved_card','failed']])
     expect((await pool.query('SELECT payment_state FROM orders WHERE id=$1',[f.order])).rows[0].payment_state).toBe('awaiting_payment')
     expect((await pool.query("SELECT action,reason,metadata FROM audit_events WHERE subject=$1 AND action LIKE 'payment.saved_card%'",[f.order])).rows)
-      .toEqual([expect.objectContaining({action:'payment.saved_card_declined',metadata:expect.objectContaining({message:'INSUFFICIENT FUNDS',decline:'soft',attempt_id:attempts[0].id})})])
+      .toEqual([expect.objectContaining({action:'payment.saved_card_declined',metadata:expect.objectContaining({code:null,decline:'soft',attempt_id:attempts[0].id})})])
     expect(await methodStatus(f.method)).toBe('active')
     expect((await pool.query('SELECT status FROM renewals WHERE order_id=$1',[f.order])).rows[0].status).toBe('invoiced')
     await run(0);expect(f.charge).toHaveBeenCalledTimes(1) // the same day never charges twice
@@ -274,7 +294,7 @@ suite('live PostgreSQL pinned subscription renewals',()=>{
       ['a confirmed workspace deletion',f=>pool.query(`INSERT INTO tenant_deletion_requests(id,customer_id,state,requested_at,requested_by,confirmed_at,confirmed_by,due_at,renewal_outcome) VALUES($1,$2,'confirmed',now(),'7',now(),'7',now()+interval '30 days','cancelled')`,[randomUUID(),f.s.customer])],
       ['an expired card',f=>pool.query('UPDATE payment_methods SET exp_month=1,exp_year=2026 WHERE id=$1',[f.method])],
       ['an inactive card',f=>pool.query("UPDATE payment_methods SET status='inactive' WHERE id=$1",[f.method])],
-      ['a removed card',f=>pool.query("UPDATE payment_methods SET status='removed',is_default=false,provider_token=NULL,removed_at=now(),removed_by='customer' WHERE id=$1",[f.method])],
+      ['a removed card',f=>pool.query("UPDATE payment_methods SET status='removed',is_default=false,provider_token=NULL,token_fingerprint=NULL,removed_at=now(),removed_by='customer' WHERE id=$1",[f.method])],
     ]
     it.each(guards)('%s: no charge, and the invoice stays payable by hand',async(_name,breakIt)=>{
       const f=await invoiced()

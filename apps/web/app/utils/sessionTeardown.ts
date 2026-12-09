@@ -15,10 +15,15 @@ export interface SessionTeardownEntry {
 
 const entries = new Set<SessionTeardownEntry>()
 
-/** Registers a teardown callback (or `{ teardown, restore }` entry) and returns an unsubscribe function. */
+/**
+ * Registers a teardown callback (or `{ teardown, restore }` entry) and returns an unsubscribe function.
+ * On the server it registers nothing: the registry is module-global and SSR never runs the unmount that unsubscribes,
+ * so every server render would otherwise leak its entry for the life of the process.
+ */
 export function registerSessionTeardown(
   handler: SessionTeardownHandler | SessionTeardownEntry,
 ): () => void {
+  if (import.meta.server) return () => {}
   const entry: SessionTeardownEntry = typeof handler === 'function' ? { teardown: handler } : handler
   entries.add(entry)
   return () => {
