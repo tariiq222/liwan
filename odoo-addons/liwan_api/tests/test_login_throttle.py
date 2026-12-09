@@ -407,17 +407,42 @@ class TestLoginThrottle(LiwanApiCase):
             self.assertEqual(self._login(self.alice.login, PASSWORD)['uid'], self.alice.id)
             self.assertEqual(self._account_counts(self.alice.login), (0, 0))
 
-    def test_a_counter_fault_does_not_fail_a_correct_password(self):
+    def test_a_fault_while_reserving_refuses_a_correct_password_without_checking_it(self):
         @contextmanager
         def broken(model, key):
             raise ValueError(key)
             yield
 
-        self._refused(self.alice.login, 'wrong')
+        wrong = self._refused(self.alice.login, 'wrong')
+        user_model = type(self.env['res.users'])
         with patch.object(type(self.env['liwan.login.throttle']), '_liwan_writer', broken), \
-                mute_logger('odoo.addons.liwan_api.models.login_throttle', 'odoo.addons.liwan_api.models.res_users'):
+                patch.object(user_model, '_check_credentials', side_effect=user_model._check_credentials,
+                             autospec=True) as check, \
+                mute_logger('odoo.addons.liwan_api.models.login_throttle'):
+            refusal = self._refused(self.alice.login, PASSWORD)
+            check.assert_not_called()
+        self._assert_same_refusal(refusal, wrong)
+
+    def test_a_fault_while_clearing_still_signs_in_a_correct_password(self):
+        self._refused(self.alice.login, 'wrong')
+
+        def broken(model, key, origins=None):
+            raise ValueError(key)
+
+        with patch.object(type(self.env['liwan.login.throttle']), '_liwan_clear', broken), \
+                mute_logger('odoo.addons.liwan_api.models.res_users'):
             self.assertEqual(self._login(self.alice.login, PASSWORD)['uid'], self.alice.id)
-            self.assertEqual(type(self._refused(self.alice.login, 'wrong')), AccessDenied)
+
+    def test_a_remembered_device_signs_in_when_the_counter_faults(self):
+        @contextmanager
+        def broken(model, key):
+            raise ValueError(key)
+            yield
+
+        self._from('10.0.0.1', self._device(self.alice))
+        with patch.object(type(self.env['liwan.login.throttle']), '_liwan_writer', broken), \
+                mute_logger('odoo.addons.liwan_api.models.res_users'):
+            self.assertEqual(self._login(self.alice.login, PASSWORD)['uid'], self.alice.id)
 
     def test_a_password_link_opens_a_capped_account(self):
         self._spread(self.alice.login, ACCOUNT_MAX_FAILURES)

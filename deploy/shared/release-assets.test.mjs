@@ -73,7 +73,7 @@ test('retained assets obey tenant maintenance and missing files never proxy to g
   const f = await fixture(t)
   for (const path of ['/_nuxt/Missing1.js', '/_i18n/missing.json']) assert.equal((await call(f.url, path)).status, 404)
   writeFileSync(join(f.root, 'tenant_a.maintenance'), '{}')
-  assert.equal((await call(f.url, '/_nuxt/Abc12345.js')).status, 503)
+  assert.equal((await call(f.url, '/_nuxt/Abc12345.js')).status, 403)
   assert.equal(f.calls.length, 0)
 })
 

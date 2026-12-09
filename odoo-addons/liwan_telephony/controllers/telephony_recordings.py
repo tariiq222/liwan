@@ -9,6 +9,7 @@ import re
 import time
 
 from odoo import http
+from odoo.exceptions import MissingError
 from odoo.http import request
 
 from odoo.addons.liwan_api.controllers.common import (
@@ -42,6 +43,14 @@ def can_listen():
     )
 
 
+def get_company_call(call_id):
+    """The visible call ``call_id`` in the current working company, or ``MissingError``."""
+    call = get_visible_record('liwan.telephony.call', call_id)
+    if call.company_id != request.env.company:
+        raise MissingError(request.env._('Record does not exist'))
+    return call
+
+
 class TelephonyRecordingController(http.Controller):
 
     @http.route(
@@ -61,7 +70,7 @@ class TelephonyRecordingController(http.Controller):
         not-found. The agent is asked inside this request's transaction, which holds no row lock yet, so it gets a
         short timeout.
         """
-        call = get_visible_record('liwan.telephony.call', call_id)
+        call = get_company_call(call_id)
         if call.recording_state != 'available' or call.anonymised_at:
             raise ApiError(404, 'not_found', NO_RECORDING)
         answer = request.env['liwan.telephony.agent']._liwan_request(

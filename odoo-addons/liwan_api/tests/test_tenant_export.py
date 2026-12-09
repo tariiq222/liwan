@@ -243,7 +243,7 @@ class TestTenantExport(ExportFixture, TransactionCase):
             self.assertEqual(job.state, 'running')
             self.assertEqual(job.steps_done, 1)
             self.assertLess(job.steps_done, job.steps_total)
-            for _ in range(80):
+            for _ in range(job.steps_total * 2 + 10):
                 self.run_cron()
                 job.invalidate_recordset()
                 if job.state == 'done':

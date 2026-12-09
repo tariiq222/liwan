@@ -334,11 +334,14 @@ function cookiesForBrowser(cookies, codec, tenant, { odoo = true, writeDevice = 
 // Header values, cookies, tokens and the query string are never logged; a path segment is kept only as a short lowercase word or a numeric id, any other segment (a token) becomes `*`.
 const auditPath = url => String(url ?? '').split('?')[0].split('#')[0].slice(0, 200).split('/').map(s => /^(?:[a-z][a-z0-9_-]{0,31}|\d{1,12})?$/.test(s) ? s : '*').join('/')
 function auditRefusal(req, error) {
-  // Only the stuck registry barrier is audited among the 503s: a monitor tells it from a tenant refusal by its reason code.
-  if (error.statusCode === 503 && error.code !== 'tenant_registry_unavailable') return
+  // A tenant in maintenance is operational, not an attack: it answers like any unknown host (AC-01) and is not audited.
+  // Any other release-route failure is also a 403 to the caller, so it gets its own internal event; the log is never visible to the caller.
+  // Only the stuck registry barrier keeps the boundary event among the 503-coded errors: a monitor tells it from a tenant refusal by its reason code.
+  const release = error.statusCode === 503 && error.code !== 'tenant_registry_unavailable'
+  if (release && error.message === 'tenant_maintenance') return
   const reason = /^[a-z_]{1,64}$/.test(error.message) ? error.message : 'unknown'
   console.error(JSON.stringify({
-    event: 'tenant_boundary_rejected',
+    event: release ? 'release_route_unavailable' : 'tenant_boundary_rejected',
     reason,
     method: String(req.method ?? 'GET').slice(0, 16),
     path: auditPath(req.url),
@@ -347,15 +350,14 @@ function auditRefusal(req, error) {
 }
 /**
  * A stuck publication barrier is an unavailable service, not a security refusal: answer 503 with a
- * machine-readable code so clients and operators can tell the two apart. Every other refusal keeps
- * the 403 `tenant_boundary_rejected` contract. Release/maintenance 503s keep their plain-text body.
+ * machine-readable code so clients and operators can tell the two apart. It is answered identically for
+ * every host, unknown ones included, so it reveals no tenant. Every other refusal, including a tenant in
+ * maintenance or with an unavailable release route, keeps the 403 `tenant_boundary_rejected` contract, so
+ * it cannot be told apart from an unknown host (AC-01).
  */
 export function refusalResponse(error) {
-  if (error?.statusCode === 503) {
-    if (error.code === 'tenant_registry_unavailable') {
-      return { statusCode: 503, contentType: 'application/json', body: JSON.stringify({ code: 'tenant_registry_unavailable', message: 'The tenant registry is not currently published. The service is unavailable, not refusing this tenant.' }) }
-    }
-    return { statusCode: 503, contentType: 'text/plain; charset=utf-8', body: 'tenant_maintenance_or_release_unavailable' }
+  if (error?.statusCode === 503 && error.code === 'tenant_registry_unavailable') {
+    return { statusCode: 503, contentType: 'application/json', body: JSON.stringify({ code: 'tenant_registry_unavailable', message: 'The tenant registry is not currently published. The service is unavailable, not refusing this tenant.' }) }
   }
   return { statusCode: 403, contentType: 'text/plain; charset=utf-8', body: 'tenant_boundary_rejected' }
 }
@@ -505,7 +507,7 @@ export function createGuard({ registryPath, restoreRegistryPath = '', proxyToken
   })
   server.on('upgrade', async (req, socket, head) => {
     let p
-    try { p = await plan(req); if (!p.websocket) throw Error('forbidden_route') } catch (error) { auditRefusal(req, error); p?.closeLease?.(); socket.end(`HTTP/1.1 ${error.statusCode === 503 ? '503 Service Unavailable' : '403 Forbidden'}\r\nConnection: close\r\n\r\n`); return }
+    try { p = await plan(req); if (!p.websocket) throw Error('forbidden_route') } catch (error) { auditRefusal(req, error); p?.closeLease?.(); socket.end(`HTTP/1.1 ${refusalResponse(error).statusCode === 503 ? '503 Service Unavailable' : '403 Forbidden'}\r\nConnection: close\r\n\r\n`); return }
     if (p.closeLease) socket.once('close', p.closeLease)
     if (socket.destroyed) { p.closeLease?.(); return }
     const target = p.release ? new URL(p.release.wsUrl) : (p.restore ? restoreUpstreams : upstreams)[2]

@@ -26,6 +26,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
+from pbx_agent.admin_routes import register_admin_routes
 from pbx_agent.cell_db import CellStore, CellStoreError, PostgresCellStore
 from pbx_agent.delivery import WORKER_STALE_SECONDS, Delivery
 from pbx_agent.esl import ConnectionState, EslClient, EslListener, EslTransport
@@ -135,13 +136,14 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        for tenant in settings.tenants.all():
+        active_tenants = [t for t in settings.tenants.all() if not queue.is_tenant_purged(t.tenant_id)]
+        for tenant in active_tenants:
             try:
                 (settings.recordings_dir / tenant.tenant_id).mkdir(mode=0o750, parents=True, exist_ok=True)
             except OSError as exc:
                 log.warning("tenant recordings dir creation deferred for %s: %s", tenant.tenant_id, type(exc).__name__)
         try:
-            await run_in_threadpool(store.sync_tenants, settings.tenants.all())
+            await run_in_threadpool(store.sync_tenants, active_tenants)
         except CellStoreError as exc:
             log.warning("initial tenant sync deferred: %s", type(exc).__name__)
         workers = [
@@ -202,7 +204,8 @@ def create_app(
         queue=queue,
         clock=clock,
     )
-    register_xml_curl_route(app, settings, store, clock=clock)
+    register_xml_curl_route(app, settings, store, clock=clock, is_tenant_purged=queue.is_tenant_purged)
+    register_admin_routes(app, settings, sessions, store, esl=esl, queue=queue, ingest=stream)
 
     @app.get("/health")
     async def health() -> dict:
@@ -236,7 +239,7 @@ def create_app(
     async def recording(token: str, request: Request) -> Response:
         host = request.headers.get("host", "")
         tenant = settings.tenants.by_public_host(host)
-        if tenant is None:
+        if tenant is None or await run_in_threadpool(queue.is_tenant_purged, tenant.tenant_id):
             raise HTTPException(status_code=404)
         payload = verify_recording_token(
             tenant.reverse_key,

@@ -7,6 +7,8 @@ from . import (
     customers_service,
     feature_registry,
     guest_service,
+    ir_rule,
+    privacy_hooks,
     product_template,
     products_service,
     res_company,
@@ -15,4 +17,5 @@ from . import (
     resource_booking_type,
     resource_booking_type_combination_rel,
     resource_guard,
+    tenant_export,
 )

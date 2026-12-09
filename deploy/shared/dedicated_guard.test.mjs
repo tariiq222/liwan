@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readdirSync, realpat
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
+import net from 'node:net'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import test, { mock } from 'node:test'
@@ -169,14 +170,33 @@ test('token and identity revision guard internal pin and auth DB parameter', asy
   assert.equal((await call(f.url, '/web/session/authenticate', { ...internal, 'content-type': 'application/json' }, body)).status, 200)
   assert.equal((await call(f.url, '/web/session/authenticate', { ...internal, 'content-type': 'application/json' }, body.replace(binding.database, 'foreign'))).status, 403)
   assert.equal((await call(f.url, '/', { ...internal, 'x-liwan-tenant-revision': '3' })).status, 403)
-  assert.equal((await call(f.url, '/', { ...internal, 'x-liwan-release-pool': 'green', 'x-liwan-release-revision': '1', 'x-liwan-release-fence': '1' })).status, 503)
+  assert.equal((await call(f.url, '/', { ...internal, 'x-liwan-release-pool': 'green', 'x-liwan-release-revision': '1', 'x-liwan-release-fence': '1' })).status, 403)
   assert.equal((await call(f.url, '/', { ...internal, 'x-liwan-release-pool': 'blue', 'x-liwan-release-revision': '2', 'x-liwan-release-fence': '8' })).status, 200)
+})
+
+const rawUpgrade = (url, host) => new Promise((resolve, reject) => {
+  const target = new URL(url); const socket = net.connect(Number(target.port), target.hostname); let raw = ''
+  socket.on('connect', () => socket.write(`GET /websocket HTTP/1.1\r\nHost: ${host}\r\nOrigin: https://${binding.host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`))
+  socket.on('data', b => { raw += b }); socket.on('error', reject); socket.on('close', () => resolve(raw))
+})
+test('maintenance answers exactly like a wrong host', async t => {
+  const f = await fixture(t)
+  const seen = async host => { const r = await call(f.url, '/api/v1/me', { host }); const { date, ...headers } = r.headers; return { status: r.status, body: r.body, headers } }
+  const wrong = await seen('other.test')
+  assert.equal(wrong.status, 403)
+  assert.equal(wrong.body, 'dedicated_boundary_rejected')
+  writeFileSync(join(f.root, 'tenant_a.maintenance'), '{}')
+  assert.deepEqual(await seen(binding.host), wrong)
+  // WebSocket upgrade: the same raw 403 for a wrong host and for maintenance.
+  const wrongUpgrade = await rawUpgrade(f.url, 'other.test')
+  assert.match(wrongUpgrade, /^HTTP\/1\.1 403 Forbidden\r\n/)
+  assert.equal(await rawUpgrade(f.url, binding.host), wrongUpgrade)
 })
 
 test('maintenance denies every exposed path while privileged status observes current route', async t => {
   const f = await fixture(t)
   writeFileSync(join(f.root, 'tenant_a.maintenance'), '{}')
-  for (const path of ['/', '/api/v1/me', '/api/v1/tasks/1/attachments/1/download', '/web/session/authenticate', '/websocket', '/base/static/a.js']) assert.equal((await call(f.url, path, { origin: 'https://' + binding.host })).status, 503)
+  for (const path of ['/', '/api/v1/me', '/api/v1/tasks/1/attachments/1/download', '/web/session/authenticate', '/websocket', '/base/static/a.js']) assert.equal((await call(f.url, path, { origin: 'https://' + binding.host })).status, 403)
   assert.equal((await call(f.url, '/_liwan/release-status')).status, 403)
   const status = await call(f.url, '/_liwan/release-status', internal)
   assert.equal(status.status, 200)
@@ -296,7 +316,7 @@ test('dedicated retained assets survive pool switch, latest follows active web a
   await drained(f)
   assert.deepEqual(JSON.parse((await call(f.url, '/_liwan/release-status', internal)).body).leases, [])
   writeFileSync(join(f.root, 'tenant_a.maintenance'), '{}')
-  assert.equal((await call(f.url, '/_nuxt/Old12345.js')).status, 503)
+  assert.equal((await call(f.url, '/_nuxt/Old12345.js')).status, 403)
   assert.equal(f.observed.length, 0)
 })
 

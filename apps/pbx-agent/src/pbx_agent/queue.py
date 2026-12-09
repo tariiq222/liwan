@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import time
 import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
@@ -59,6 +60,10 @@ CREATE TABLE IF NOT EXISTS pending_uploads (
     PRIMARY KEY (tenant_id, linkedid)
 );
 CREATE INDEX IF NOT EXISTS pending_uploads_due ON pending_uploads (next_attempt_at);
+CREATE TABLE IF NOT EXISTS purged_tenants (
+    tenant_id TEXT PRIMARY KEY,
+    purged_at INTEGER NOT NULL
+);
 """
 
 
@@ -248,6 +253,30 @@ class EventQueue:
             legs = self._connection.execute("DELETE FROM legs WHERE first_seen_at < ?", (horizon,)).rowcount
             recordings = self._connection.execute("DELETE FROM recordings WHERE announced_at < ?", (horizon,)).rowcount
             return events, legs, recordings
+
+    def is_tenant_purged(self, tenant_id: str) -> bool:
+        """Return ``True`` when ``tenant_id`` has been purged on this cell."""
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT 1 FROM purged_tenants WHERE tenant_id = ?",
+                (tenant_id,),
+            ).fetchone()
+        return row is not None
+
+    def purge_tenant(self, tenant_id: str, *, now: int | None = None) -> int:
+        """Atomically record the purge tombstone and delete every queued event, leg, recording and pending upload."""
+        moment = int(time.time()) if now is None else int(now)
+        with self._lock, self._connection:
+            self._connection.execute(
+                "INSERT OR IGNORE INTO purged_tenants (tenant_id, purged_at) VALUES (?, ?)",
+                (tenant_id, moment),
+            )
+            total = 0
+            for table in ("events", "legs", "recordings", "pending_uploads"):
+                rc = self._connection.execute(f"DELETE FROM {table} WHERE tenant_id = ?", (tenant_id,)).rowcount
+                if rc > 0:
+                    total += rc
+            return total
 
     def close(self) -> None:
         with self._lock:

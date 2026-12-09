@@ -57,6 +57,7 @@ class FakeEffects implements DeletionEffects {
   }
   purgeOffsite: DeletionEffects['purgeOffsite'] = async input => { await input.assertOwned(); await this.hit('purge_offsite'); return { state: 'empty' } }
   unbindRelay: DeletionEffects['unbindRelay'] = async () => { await this.hit('unbind_relay'); return { state: 'not_configured' } }
+  cleanTelephony: DeletionEffects['cleanTelephony'] = async input => { await input.assertOwned(); await this.hit('clean_telephony'); return { state: 'not_configured' } }
   removeStorage: DeletionEffects['removeStorage'] = async input => {
     await input.assertOwned(); await this.hit('remove_storage')
     return { operation: 'drop', tenantId: input.tenantId, requestId: input.requestId, state: 'removed', stage: 'resources_removed', objectsDeleted: 0, keysDeleted: 0 }
@@ -123,12 +124,13 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     expect(row).toMatchObject({ state: 'deleted', stuck_code: null })
     expect(row.committed_at).toBeInstanceOf(Date); expect(row.deleted_at).toBeInstanceOf(Date)
     const ledger = await steps(f)
-    expect(Object.keys(ledger).sort()).toEqual(['clean_registry_rows', 'commit', 'delete_cards', 'drop_database', 'finish', 'preflight', 'purge_local_backups', 'purge_offsite', 'remove_filestore', 'remove_restore_copies', 'remove_side_files', 'remove_storage', 'stop_access', 'unbind_relay', 'anonymise_contacts'].sort())
+    expect(Object.keys(ledger).sort()).toEqual(['clean_registry_rows', 'clean_telephony', 'commit', 'delete_cards', 'drop_database', 'finish', 'preflight', 'purge_local_backups', 'purge_offsite', 'remove_filestore', 'remove_restore_copies', 'remove_side_files', 'remove_storage', 'stop_access', 'unbind_relay', 'anonymise_contacts'].sort())
     expect(ledger.unbind_relay).toMatchObject({ state: 'skipped', error_code: 'relay_not_configured' })
-    for (const [name, step] of Object.entries(ledger)) if (name !== 'unbind_relay' && name !== 'anonymise_contacts') expect(step, name).toMatchObject({ state: 'done', failures: 0 })
+    expect(ledger.clean_telephony).toMatchObject({ state: 'skipped', error_code: 'telephony_not_configured' })
+    for (const [name, step] of Object.entries(ledger)) if (name !== 'unbind_relay' && name !== 'clean_telephony' && name !== 'anonymise_contacts') expect(step, name).toMatchObject({ state: 'done', failures: 0 })
     expect(ledger.anonymise_contacts).toMatchObject({ state: 'pending', error_code: 'final_mail_pending' })
     // The database goes before any backup, and the off-site purge comes after the local one.
-    expect(effects.calls.filter(c => !c.startsWith('dry:'))).toEqual(['unbind_relay', 'remove_storage', 'drop_database', 'delete_card', 'remove_filestore', 'remove_restore_copies', 'purge_local_backups', 'remove_artifacts', 'purge_offsite', 'remove_side_files'])
+    expect(effects.calls.filter(c => !c.startsWith('dry:'))).toEqual(['unbind_relay', 'clean_telephony', 'remove_storage', 'drop_database', 'delete_card', 'remove_filestore', 'remove_restore_copies', 'purge_local_backups', 'remove_artifacts', 'purge_offsite', 'remove_side_files'])
     expect(cardCalls).toEqual([`tok_${f.card}`])
     expect((await pool.query('SELECT status,provider_token FROM payment_methods WHERE id=$1', [f.card])).rows[0]).toEqual({ status: 'removed', provider_token: null })
     expect(await binding(f)).toMatchObject({ enabled: false, retired: true })
@@ -157,7 +159,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     await run()
     expect((await req(f)).state).toBe('deleted')
     const order = effects.calls.filter(c => !c.startsWith('dry:'))
-    expect(order.slice(0, 3)).toEqual(['unbind_relay', 'remove_storage', 'drop_database'])
+    expect(order.slice(0, 4)).toEqual(['unbind_relay', 'clean_telephony', 'remove_storage', 'drop_database'])
     // The storage loop can never `ensure` what this step removes: the row is `drop` with no due time, and it answers the effect's own run.
     expect(beforeStorageDrop).toMatchObject({ operation: 'drop', state: 'emptying', stage: null, next_run_at: null })
     expect(beforeStorageDrop.request_id).toBeTruthy()
@@ -184,6 +186,24 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     await run()
     expect((await steps(f)).remove_storage).toMatchObject({ state: 'failed', error_code: 'deletion_state_changed', failures: 1 })
     expect((await req(f)).committed_at).toBeInstanceOf(Date)
+  })
+
+  it('purges the telephony cell after commit and records counts as step evidence when configured', async () => {
+    const f = await fixture()
+    effects.cleanTelephony = async input => {
+      await input.assertOwned()
+      effects.calls.push('clean_telephony')
+      expect(input.tenantId).toBe(f.slug)
+      expect(input.database).toBe(f.database)
+      return { state: 'purged', cell_rows_deleted: 5, queue_rows_deleted: 2, sessions_deleted: 1, recordings_deleted: 3 }
+    }
+    await run()
+    expect((await req(f)).state).toBe('deleted')
+    expect((await steps(f)).clean_telephony).toMatchObject({
+      state: 'done',
+      failures: 0,
+      evidence: { state: 'purged', cell_rows_deleted: 5, queue_rows_deleted: 2, sessions_deleted: 1, recordings_deleted: 3 },
+    })
   })
 
   it('clears a requested renewal cancellation when the workspace is deleted, so no resumable cancellation is left on a deleted customer', async () => {
@@ -321,7 +341,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     expect(await refused(requestDeletion(pool, { ...who, customer_id: g.customer, secret: 'x'.repeat(32) }))).toEqual({ code: 'tenant_retired', status: 409 })
   })
 
-  const effectNames = ['remove_storage', 'drop_database', 'remove_filestore', 'remove_restore_copies', 'purge_local_backups', 'purge_offsite', 'remove_side_files']
+  const effectNames = ['clean_telephony', 'remove_storage', 'drop_database', 'remove_filestore', 'remove_restore_copies', 'purge_local_backups', 'purge_offsite', 'remove_side_files']
   it.each(effectNames)('resumes exactly after a failure at %s: a finished effect is never repeated and the failed one runs again', async failing => {
     effects = new FakeEffects()
     await pool.query('TRUNCATE tenant_deletion_steps, tenant_deletion_requests')
@@ -1127,16 +1147,17 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     const f = await fixture({ card: true })
     effects.holdAtCommit()
     await run()
-    expect(effects.calls).not.toContain('unbind_relay'); expect(cardCalls).toEqual([])
+    expect(effects.calls).not.toContain('unbind_relay'); expect(effects.calls).not.toContain('clean_telephony'); expect(cardCalls).toEqual([])
     effects = new FakeEffects()
     await pool.query("UPDATE tenant_deletion_steps SET next_attempt_at=NULL WHERE request_id=$1", [f.request])
     await withdrawDeletion(pool, { ...who, customer_id: f.customer, by: 'vendor', reason: 'Back' })
     await run()
     expect(effects.calls).not.toContain('unbind_relay') // a withdrawal before the commit leaves TikTok connected: nothing was unbound
+    expect(effects.calls).not.toContain('clean_telephony') // a withdrawal before the commit leaves telephony untouched
     const g = await fixture({ card: true })
     await run()
-    const order = effects.calls.filter(c => ['unbind_relay', 'drop_database', 'delete_card', 'remove_filestore'].includes(c))
-    expect(order).toEqual(['unbind_relay', 'drop_database', 'delete_card', 'remove_filestore'])
+    const order = effects.calls.filter(c => ['unbind_relay', 'clean_telephony', 'drop_database', 'delete_card', 'remove_filestore'].includes(c))
+    expect(order).toEqual(['unbind_relay', 'clean_telephony', 'drop_database', 'delete_card', 'remove_filestore'])
     expect((await steps(g)).drop_database.finished_at).not.toBeNull()
   })
 

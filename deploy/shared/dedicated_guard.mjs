@@ -85,17 +85,17 @@ async function bodyFor(req, res, binding, internal, path, maxBytes = 16 * 1024 *
 }
 function statusEvidence(root, binding) {
   const route = readReleaseRoute(root, binding.tenantId, true)
-  if (route.identityRevision !== binding.identityRevision) throw fail(503)
+  if (route.identityRevision !== binding.identityRevision) throw fail()
   const directory = join(root, 'leases', binding.tenantId)
   let leases = []
   if (existsSync(directory)) {
-    if (realpathSync(directory) !== directory || !lstatSync(directory).isDirectory()) throw fail(503)
+    if (realpathSync(directory) !== directory || !lstatSync(directory).isDirectory()) throw fail()
     leases = readdirSync(directory).filter(name => name.endsWith('.json')).map(name => {
-      if (!/^[a-f0-9-]{36}\.json$/.test(name)) throw fail(503)
+      if (!/^[a-f0-9-]{36}\.json$/.test(name)) throw fail()
       const path = join(directory, name), info = lstatSync(path)
-      if (!info.isFile() || info.isSymbolicLink() || info.size > 65536) throw fail(503)
+      if (!info.isFile() || info.isSymbolicLink() || info.size > 65536) throw fail()
       const value = JSON.parse(readFileSync(path, 'utf8'))
-      if (value.tenantId !== binding.tenantId || typeof value.poolId !== 'string' || typeof value.operation !== 'string') throw fail(503)
+      if (value.tenantId !== binding.tenantId || typeof value.poolId !== 'string' || typeof value.operation !== 'string') throw fail()
       return { poolId: value.poolId, operation: value.operation }
     })
   }
@@ -110,7 +110,7 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
   const binding = readLocalBinding(bindingPath)
   // All startup input comes from local files. No upstream/vendor probe here.
   const initial = readReleaseRoute(releaseRoutesDir, binding.tenantId, true)
-  if (initial.identityRevision !== binding.identityRevision) throw fail(503)
+  if (initial.identityRevision !== binding.identityRevision) throw fail()
   readReleasePools(releaseRoutesDir)
   const tenant = { tenantId: binding.tenantId, registryRevision: binding.identityRevision }
   const createReleaseLease = orderedReleaseLeases()
@@ -170,7 +170,7 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
   }
   const server = http.createServer(async (req, res) => {
     let p
-    try { p = await plan(req) } catch (error) { res.writeHead(error.statusCode === 503 ? 503 : 403); res.end('dedicated_boundary_rejected'); return }
+    try { p = await plan(req) } catch { res.writeHead(403); res.end('dedicated_boundary_rejected'); return }
     if (p.status) {
       try { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(statusEvidence(releaseRoutesDir, binding))) }
       catch { res.writeHead(503); res.end('release_status_unavailable') }
@@ -228,7 +228,7 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
   server.on('upgrade', async (req, socket, head) => {
     let p
     try { p = await plan(req); if (!p.websocket || String(req.headers.upgrade).toLowerCase() !== 'websocket') throw fail() }
-    catch (error) { p?.lease?.release(); socket.end(`HTTP/1.1 ${error.statusCode === 503 ? '503 Service Unavailable' : '403 Forbidden'}\r\nConnection: close\r\n\r\n`); return }
+    catch { p?.lease?.release(); socket.end(`HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n`); return }
     socket.once('close', p.lease.release)
     if (socket.destroyed) { p.lease.release(); return }
     const target = new URL(p.lease.context.wsUrl)

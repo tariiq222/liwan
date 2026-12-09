@@ -184,6 +184,7 @@ services:
       PBX_ESL_PORT: "8021"
       PBX_ESL_PASSWORD: "${LIWAN_TELEPHONY_ESL_PASSWORD:?}"
       PBX_XML_CURL_SECRET: "${LIWAN_TELEPHONY_XML_CURL_SECRET:?}"
+      PBX_ADMIN_TOKEN: "${LIWAN_TELEPHONY_ADMIN_TOKEN:-}"
       PBX_CELL_DB_URL: "postgresql://telephony_cell:${LIWAN_TELEPHONY_CELL_DB_PASSWORD}@cell-db:5432/telephony_cell"
       # Multi-tenant cell: JSON file listing each tenant's domain, database, public_host and derived keys.
       # Single-company cell / local dev: leave PBX_TENANTS_FILE empty and pass the single-tenant vars below.

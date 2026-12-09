@@ -55,7 +55,10 @@ class LiwanApiLoginThrottle(models.Model):
     them all back. A second row counts those that did fail, and its reaching the cap is what the owner is told. So
     whoever knows a login can close it until the window ends; a password set from an emailed link opens it at once. A
     remembered device of the account is neither refused nor counted by the cap (owner decision 2026-12-08), which has
-    effect only once that cookie reaches Odoo on sign-in.
+    effect only once that cookie reaches Odoo on sign-in. An attempt that cannot be taken because the counter itself
+    faulted is refused like a taken-out cap, even with the right password (owner decision 2026-12-09); a fault when
+    counting its failure or giving the attempts back afterwards does not change the answer, since the attempt was
+    already taken.
 
     The key is the SHA-256 of the normalized login and the origin a SHA-256 too, so neither is stored, and an unknown
     login gets rows like a known one so the answer never tells them apart. A counter is written on its own cursor and
@@ -143,7 +146,8 @@ class LiwanApiLoginThrottle(models.Model):
     @api.model
     def _liwan_reserve(self, key):
         """Take one of the account KEY's attempts of this window before its password is looked at; False when all are
-        taken. A fault of the counter lets the attempt through rather than failing the sign-in."""
+        taken. It also returns False when the attempt cannot be taken because the counter faulted (no connection, lock
+        timeout): the sign-in fails closed, so that pressure on the database never gives an uncounted guess."""
         attempts, _failures = self._liwan_account_origins()
         try:
             with self._liwan_writer(key) as cr:
@@ -159,9 +163,9 @@ class LiwanApiLoginThrottle(models.Model):
                     [key, attempts, _now(), ACCOUNT_MAX_FAILURES],
                 )
                 return bool(cr.fetchone())
-        except Exception as error:  # noqa: BLE001 - a counter fault must not turn the sign-in into a server error
-            _logger.warning('sign-in attempt not counted: %s', type(error).__name__)
-            return True
+        except Exception as error:  # noqa: BLE001 - any counter fault refuses the attempt, never lets it through uncounted
+            _logger.warning('sign-in attempt not reserved, refused: %s', type(error).__name__)
+            return False
 
     @api.model
     def _liwan_record_failure(self, key, origin, login, trusted):

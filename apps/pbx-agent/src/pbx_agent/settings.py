@@ -34,6 +34,7 @@ STUN_URL = re.compile(r"stuns?:\S+")
 TURN_URL = re.compile(r"turns?:\S+")
 CELL_ID = re.compile(r"[a-z][a-z0-9-]{0,31}")
 TURN_SECRET_MIN_LENGTH = 32
+ADMIN_TOKEN_MIN_LENGTH = 32
 
 DEFAULT_CELL_ID = "cell-1"
 DEFAULT_ESL_PORT = 8021
@@ -54,6 +55,7 @@ DEFAULT_RECORDING_ANNOUNCE_SOUND = "/usr/share/freeswitch/sounds/liwan/call-reco
 DEFAULT_UNAVAILABLE_SOUND = "tone_stream://%(400,200,400,450);loops=3"
 
 __all__ = [
+    "ADMIN_TOKEN_MIN_LENGTH",
     "CELL_ID",
     "DATABASE_NAME",
     "DEFAULT_SIP_TLS",
@@ -106,6 +108,7 @@ class Settings:
     sip_tls_cert_dir: str = DEFAULT_SIP_TLS_CERT_DIR
     ws_port: int = DEFAULT_WS_PORT
     static_address: str | None = None
+    admin_token: str | None = None
 
     def __repr__(self) -> str:
         """Never show a password, secret, DSN or key, including from an unexpected traceback."""
@@ -150,6 +153,7 @@ class Settings:
 
         stun_url = _stun_url(environ, "PBX_STUN_URL")
         turn_url, turn_secret = _turn_config(environ)
+        admin_token = _optional_admin_token(environ, "PBX_ADMIN_TOKEN")
 
         return cls(
             cell_id=cell_id,
@@ -191,7 +195,18 @@ class Settings:
             sip_tls_cert_dir=_cert_dir(environ, "PBX_SIP_TLS_CERT_DIR", DEFAULT_SIP_TLS_CERT_DIR),
             ws_port=_integer(environ, "PBX_WS_PORT", DEFAULT_WS_PORT, 1, 65535),
             static_address=_optional_host(environ, "PBX_STATIC_ADDRESS"),
+            admin_token=admin_token,
         )
+
+
+def _optional_admin_token(environ: Mapping[str, str], name: str) -> str | None:
+    raw = environ.get(name, "")
+    if raw == "":
+        return None
+    if len(raw) < ADMIN_TOKEN_MIN_LENGTH or any(ch.isspace() for ch in raw):
+        msg = f"{name} must be at least {ADMIN_TOKEN_MIN_LENGTH} characters with no whitespace"
+        raise SettingsError(name, msg)
+    return raw
 
 
 def _optional_host(environ: Mapping[str, str], name: str) -> str | None:

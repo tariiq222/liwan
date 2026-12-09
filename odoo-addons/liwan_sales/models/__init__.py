@@ -6,6 +6,7 @@ from . import (
     customer_answer,
     customers_service,
     feature_registry,
+    ir_rule,
     mail_message,
     notification_types,
     payment_transaction,
@@ -19,5 +20,6 @@ from . import (
     sales_settings,
     staff_billing,
     template_service,
+    tenant_export,
     visibility,
 )

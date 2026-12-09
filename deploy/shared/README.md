@@ -208,8 +208,17 @@ old file could re-enable a tenant that was just disabled — but "the registry i
   `tenant_boundary_rejected` audit line;
 - genuine boundary refusals (unknown host, forged header, disabled target, stale revision, a broken restore
   registry) still answer **403** `tenant_boundary_rejected` and are audited;
-- release/maintenance 503s keep their plain-text body;
-- the Nuxt hop (`tenantRequest`) answers 503 for the same condition and 403 for the rest;
+- a tenant in maintenance, or whose release route is unavailable or stale, answers the same 403
+  `tenant_boundary_rejected` as an unknown host (same status, body and headers; AC-01, owner decision
+  2026-12-09), so the cases cannot be told apart from outside. The dedicated guard answers 403
+  `dedicated_boundary_rejected` likewise. Only the privileged release status endpoint still reports
+  `release_status_unavailable` (503) to proxy-token callers;
+- the AI write permit (`withReleaseLease` in `apps/web/server/utils/releaseRouting.ts`, called from
+  `apps/web/server/utils/ai/upstream.ts`) still answers 503 when maintenance begins after the guard already
+  admitted the request. This is intentional: only an admitted live tenant can reach it, so it reveals no tenant;
+  a release-route failure other than maintenance is logged by the guard as `release_route_unavailable`;
+- the Nuxt hop answers 503 for the registry condition (`tenantRequest`) and 403 for the rest, a release
+  refusal (`installReleaseContext`) included;
 - `start.mjs` refuses to start while a barrier is present (fail-closed) and prints one line naming the
   barrier file and the recovery command instead of an uncaught stack trace.
 

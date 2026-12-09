@@ -27,6 +27,7 @@ from . import (
     res_partner,
     setup_service,
     statement_report,
+    tenant_export,
     vat_report,
     vat_return,
     withholding_report,

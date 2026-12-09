@@ -51,6 +51,7 @@ from . import (
     res_company,
     res_company_leave_approval,
     shift_settings,
+    tenant_export,
     warning_settings,
     warning_type,
 )

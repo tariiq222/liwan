@@ -17,6 +17,7 @@ from pbx_agent.cell_db import (  # noqa: E402
     LineRouteRow,
     LineRow,
     RecordingConfigRow,
+    TenantPurgeResult,
     _select_ip_did_match,
     parse_gateway_name,
 )
@@ -279,6 +280,39 @@ class FakeCellStore:
     def close(self) -> None:
         self.calls.append(("close", {}))
 
+    def find_tenant_database(self, tenant_id: str) -> str | None:
+        self._check_failure("find_tenant_database")
+        info = self.tenants.get(tenant_id)
+        return None if info is None else info.get("database")
+
+    def find_tenant_id_by_database(self, database: str) -> str | None:
+        self._check_failure("find_tenant_id_by_database")
+        for tid, info in self.tenants.items():
+            if info.get("database") == database:
+                return tid
+        return None
+
+    def list_tenant_line_ids(self, tenant_id: str) -> tuple[int, ...]:
+        self._check_failure("list_tenant_line_ids")
+        return tuple(sorted(lid for (tid, lid), line in self.lines.items() if tid == tenant_id and line.mode == "a"))
+
+    def purge_tenant(self, tenant_id: str) -> TenantPurgeResult:
+        self.calls.append(("purge_tenant", {"tenant_id": tenant_id}))
+        self._check_failure("purge_tenant")
+        line_ids = tuple(sorted(lid for (tid, lid), line in self.lines.items() if tid == tenant_id and line.mode == "a"))
+        deleted = 0
+        for mapping in (self.inbound_routes, self.lines, self.sessions, self.extensions):
+            keys = [k for k in mapping if k[0] == tenant_id]
+            for k in keys:
+                del mapping[k]
+                deleted += 1
+        if self.recording_config.pop(tenant_id, None) is not None:
+            deleted += 1
+        tenant_existed = self.tenants.pop(tenant_id, None) is not None
+        if tenant_existed:
+            deleted += 1
+        return TenantPurgeResult(existed=tenant_existed or deleted > 0, line_ids=line_ids, rows_deleted=deleted)
+
     def delete_line(self, tenant_id: str, *, line_id: int) -> None:
         self.calls.append(("delete_line", {"tenant_id": tenant_id, "line_id": line_id}))
         self._check_failure("delete_line")
@@ -492,6 +526,7 @@ def make_settings(
     turn_secret: str | None = "t" * 32,
     sip_tls: bool = False,
     sip_tls_cert_dir: str = "/etc/freeswitch-tls",
+    admin_token: str | None = None,
 ) -> Settings:
     recordings = tmp / "recordings"
     recordings.mkdir(exist_ok=True)
@@ -518,4 +553,5 @@ def make_settings(
         session_overlap_seconds=session_overlap_seconds,
         sip_tls=sip_tls,
         sip_tls_cert_dir=sip_tls_cert_dir,
+        admin_token=admin_token,
     )

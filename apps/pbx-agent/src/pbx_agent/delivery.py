@@ -73,6 +73,9 @@ class Delivery:
         delivered = 0
         for event in self._queue.due(now=int(self._clock()), limit=BATCH_SIZE):
             sent_at = int(self._clock())
+            if self._queue.is_tenant_purged(event.tenant_id):
+                self._queue.purge_tenant(event.tenant_id, now=sent_at)
+                continue
             tenant = self._tenants.by_tenant_id(event.tenant_id)
             if tenant is None:
                 attempts = event.attempts + 1
