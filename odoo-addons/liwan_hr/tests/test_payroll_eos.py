@@ -562,3 +562,100 @@ class TestPayrollEos(PayrollCase):
         self.assertEqual(confirmed.status_code, 200, confirmed.text)
         self.assertEqual((confirmed.json()['service_years'], confirmed.json()['award']),
                          (round(float(deducted_years), 4), expected_award))
+
+    def _approve_month_with_absence(self, employee, month, absence_days):
+        self._login(self.officer)
+        run = self.api('POST', RUNS, json={'month': month}).json()
+        slip = self.env['hr.payslip'].search([
+            ('payslip_run_id', '=', run['id']), ('employee_id', '=', employee.id),
+        ])
+        res = self.api('PATCH', f"{RUNS}/{run['id']}/payslips/{slip.id}/inputs", json={'absence_days': absence_days})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(self.api('POST', f"{RUNS}/{run['id']}/compute").status_code, 200)
+        self._login(self.approver)
+        approved = self.api('POST', f"{RUNS}/{run['id']}/approve")
+        self.assertEqual(approved.status_code, 200, approved.text)
+        return slip
+
+    def test_same_month_unpaid_leave_and_absence_cap_and_straddling_payslip(self):
+        unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
+        # Non-Saudi employee pays zero employee GOSI so a fully unpaid month has zero net (never negative_net).
+        employee = self.make_employee('Eos Capped Absence', country='EG', start=date(2023, 12, 1))
+        self.set_compensation(employee, 8000, 2000, 500, iban=LEAVER_IBAN)
+        # 20 validated unpaid leave days + 15 approved absence days in 30-day September: capped at 30 days total.
+        self._create_leave(employee, unpaid, date(2026, 9, 1), date(2026, 9, 20), approve=True)
+        self._approve_month_with_absence(employee, '2026-09', 15)
+
+        capped_years = 2 + Decimal(335) / Decimal(365)
+        res = self._estimate(self.reader, employee, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(
+            (res.json()['service_years'], res.json()['award']),
+            (round(float(capped_years), 4), float(eos_award(Decimal(10500), capped_years, 'resignation'))),
+        )
+
+        # Straddling departure on 2026-09-25: 25 calendar days in window, 20 unpaid leave -> absence capped at 5.
+        mid = date(2026, 9, 25)
+        straddle_years = service_years(date(2023, 12, 1), mid, Decimal(25))
+        res = self._estimate(self.reader, employee, f'?date={mid}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(
+            (res.json()['service_years'], res.json()['award']),
+            (round(float(straddle_years), 4), float(eos_award(Decimal(10500), straddle_years, 'resignation'))),
+        )
+
+    def test_refunded_original_and_credit_note_payslips_are_excluded_from_absence_days(self):
+        slip = self._approve_month_with_absence(self.leaver, '2026-09', 5)
+        deducted_years = 2 + Decimal(360) / Decimal(365)
+        res = self._estimate(self.reader, self.leaver, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()['service_years'], round(float(deducted_years), 4))
+
+        slip.refund_sheet()
+        refund = slip.refunded_id
+        self.assertTrue(refund and refund.credit_note and refund.state == 'done')
+        if not refund.input_line_ids.filtered(lambda line: line.code == 'WV_ABSENCE_DAYS'):
+            self.env['hr.payslip.input'].create({
+                'name': 'Absence days', 'code': 'WV_ABSENCE_DAYS', 'amount': 5,
+                'payslip_id': refund.id, 'contract_id': refund.contract_id.id,
+            })
+
+        # Both the refunded original payslip and its credit note are excluded.
+        res = self._estimate(self.reader, self.leaver, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual((res.json()['service_years'], res.json()['award']), (3, 5250))
+
+        # Cancelling the refund restores the original payslip's absence days.
+        refund.write({'state': 'cancel'})
+        res = self._estimate(self.reader, self.leaver, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()['service_years'], round(float(deducted_years), 4))
+
+    def test_prior_contract_approved_payslip_absence_before_rehire_is_excluded(self):
+        employee = self.make_employee('Eos Rehire Slip', start=date(2020, 1, 1))
+        employee.version_id.contract_date_end = date(2022, 12, 31)
+        self.env['hr.version'].create({
+            'employee_id': employee.id,
+            'date_version': date(2023, 12, 1),
+            'contract_date_start': date(2023, 12, 1),
+            'country_id': employee.version_id.country_id.id,
+            'resource_calendar_id': employee.version_id.resource_calendar_id.id,
+        })
+        self.set_compensation(employee, 8000, 2000, 500, iban=LEAVER_IBAN, gosi_registration_date=date(2020, 1, 1))
+        self._approve_month_with_absence(employee, '2022-10', 7)
+
+        res = self._estimate(self.reader, employee, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(
+            (res.json()['start_date'], res.json()['service_years'], res.json()['award']),
+            ('2023-12-01', 3, 5250),
+        )
+
+    def test_empty_unpaid_leave_types_setting_computes_estimate_cleanly(self):
+        unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
+        self.env['liwan.hr.payroll.settings']._liwan_save(self.env.company, {'unpaid_leave_type_ids': [(6, 0, [])]})
+        self._create_leave(self.leaver, unpaid, date(2026, 6, 1), date(2026, 6, 10), approve=True)
+
+        res = self._estimate(self.reader, self.leaver, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual((res.json()['service_years'], res.json()['award']), (3, 5250))

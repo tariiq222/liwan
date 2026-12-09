@@ -136,20 +136,21 @@ class LiwanHrPayrollEosSettlement(models.Model):
         """Validated unpaid leave and approved payslip unpaid absence days inside ``[start, day]``.
 
         Unpaid leave reads validated ``hr.leave`` rows of the company's ``unpaid_leave_type_ids`` clipped to
-        ``[start, day]``. Unpaid absence reads positive ``WV_ABSENCE_DAYS`` inputs on approved (``done``),
-        non-credit-note payslips overlapping ``[start, day]``, capped per payslip to the calendar days of that
-        payslip inside ``[start, day]`` not already covered by unpaid leave.
+        ``[start, day]``. Unpaid absence reads ``WV_ABSENCE_DAYS`` inputs on approved (``done``), non-credit-note,
+        non-refunded payslips overlapping ``[start, day]``, clamping each payslip's sum at zero and capping it to
+        the calendar days of that payslip inside ``[start, day]`` not already covered by unpaid leave.
         """
         calculator = self.env['liwan.hr.payroll.calculator']
         leaves = calculator._liwan_unpaid_leaves(employee, settings, [(start, day)])
         leave_days = sum((calculator._liwan_leave_days(leave, start, day) for leave in leaves), Decimal(0))
         inputs = self.env['hr.payslip.input'].search([
             ('code', '=', ABSENCE_INPUT),
-            ('amount', '>', 0),
+            ('amount', '!=', 0),
             ('payslip_id.employee_id', '=', employee.id),
             ('payslip_id.company_id', '=', employee.company_id.id),
             ('payslip_id.state', '=', 'done'),
             ('payslip_id.credit_note', '=', False),
+            '|', ('payslip_id.refunded_id', '=', False), ('payslip_id.refunded_id.state', '=', 'cancel'),
             ('payslip_id.date_from', '<=', day),
             ('payslip_id.date_to', '>=', start),
         ])
@@ -158,13 +159,16 @@ class LiwanHrPayrollEosSettlement(models.Model):
             by_slip[line.payslip_id] += Decimal(str(line.amount))
         absence_days = Decimal(0)
         for slip, entered in by_slip.items():
+            absence = max(entered, Decimal(0))
+            if not absence:
+                continue
             window_start = max(slip.date_from, start)
             window_end = min(slip.date_to, day)
             window_days = Decimal((window_end - window_start).days + 1)
             slip_leave_days = sum(
                 (calculator._liwan_leave_days(leave, window_start, window_end) for leave in leaves), Decimal(0),
             )
-            absence_days += min(entered, max(Decimal(0), window_days - slip_leave_days))
+            absence_days += min(absence, max(Decimal(0), window_days - slip_leave_days))
         return leave_days + absence_days
 
     @api.model
