@@ -904,7 +904,8 @@ class ArtifactReadTests(unittest.TestCase):
 
     def test_a_ciphertext_that_changed_is_refused_before_it_is_decrypted(self):
         ciphertext = self.manifest_path.parent / 'artifact.tar.enc'
-        ciphertext.write_bytes(ciphertext.read_bytes()[:-1] + b'\x00')
+        data = ciphertext.read_bytes()
+        ciphertext.write_bytes(data[:-1] + bytes([data[-1] ^ 0xFF]))
         with patch.object(odoo_backup, 'fetch_artifact', side_effect=AssertionError('decrypted')), \
                 self.assertRaisesRegex(odoo_effect.EffectError, '^artifact_hash_mismatch$'):
             self.runner.read_artifact()

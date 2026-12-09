@@ -3,14 +3,17 @@
     {
       "active": true,
       "assign_date": null,
-      "category": null,
-      "employee": {
+      "category": {
         "id": 2,
-        "name": "Sara"
+        "name": "Laptops Switch branch A"
+      },
+      "employee": {
+        "id": 3,
+        "name": "Worker at A"
       },
       "id": 1,
       "model": "",
-      "name": "My Laptop",
+      "name": "Laptop Switch branch A",
       "scrap_date": null,
       "serial_no": "",
       "warranty_date": null

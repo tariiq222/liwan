@@ -451,14 +451,15 @@ jobs:
           stage: restore-drill
 
   # A full manual dispatch only, never a pull request or the push to main: one dedicated Odoo run of the
-  # fixture addons whose recorded response structure must still match packages/contracts/fixtures (about the cost of
-  # the odoo stage's share for those addons). It is not a scope stage; ci-result lists it in `needs`, so a red job fails
+  # fixture addons whose recorded response structure must still match packages/contracts/fixtures. Nine addons run in one
+  # process (it cannot be sharded), so it needs well over an hour; the 45 minute limit killed every full run from
+  # 2026-11-24 on while the tests were still running. It is not a scope stage; ci-result lists it in `needs`, so a red job fails
   # the full dispatch, and a skipped one (any other event) passes.
   contract-fixtures:
     needs: scope
     if: inputs.full
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 120
     services:
       postgres:
         image: postgres:16@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657

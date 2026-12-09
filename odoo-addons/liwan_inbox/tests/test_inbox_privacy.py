@@ -204,7 +204,7 @@ class TestInboxPrivacy(LiwanInboxCase):
             'channel_id': self.channel.id, 'name': 'Visit', 'category': 'other', 'status': 'published', 'provider_flow_id': '811000077',
         })
         base = {'conversation_id': self.conversation.id, 'direction': 'out', 'delivery_state': 'sent', 'body': 'Please choose'}
-        option = {'option_id': 'a', 'title': 'Tuesday at the Olaya branch'}
+        option = {'option_id': 'a', 'title': 'Tuesday at Olaya'}
         by_name = {
             'buttons': Message.create({**base, 'kind': 'interactive', 'interactive_type': 'buttons', 'option_ids': [(0, 0, option)]}),
             'list': Message.create({
