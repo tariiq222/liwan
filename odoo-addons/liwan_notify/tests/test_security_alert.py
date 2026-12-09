@@ -36,3 +36,12 @@ class TestSecurityAlert(TransactionCase):
         # Stock mail without a ``liwan_kind`` is cancelled by ``LiwanMailMail.send`` rather than leaving the server.
         self.assertEqual(mail.state, 'cancel')
         self.assertEqual(mail.failure_reason, BLOCKED_REASON)
+
+    def test_a_non_credential_protected_write_still_delegates_to_the_stock_alert(self):
+        self.env.cr.precommit.data[USER_WRITE_MARKER] = {self.user.id: {'active'}}
+        before = self.env['mail.mail'].search_count([])
+        mail = self.user._notify_security_setting_update('Security Update', 'Your password has been changed')
+        self.assertEqual(len(mail), 1)
+        self.assertEqual(self.env['mail.mail'].search_count([]), before + 1)
+        self.assertEqual(mail.state, 'cancel')
+        self.assertEqual(mail.failure_reason, BLOCKED_REASON)

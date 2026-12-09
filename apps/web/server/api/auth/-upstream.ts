@@ -7,6 +7,17 @@ import { uiLocaleHeaders } from '../../utils/uiLocale'
 
 // A second-step body is a channel name, a 6-digit code and a short device label; 1 KiB is generous for all three.
 const MAX_STEP_BODY = 1024
+// Bound and strip control characters from User-Agent before forwarding so Odoo's sign-in notice can name the browser
+// and platform without passing raw or oversize headers upstream.
+const MAX_USER_AGENT = 512
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]+/g
+
+function forwardedUserAgent(event: H3Event): string | undefined {
+  const raw = getHeader(event, 'user-agent')
+  if (!raw) return undefined
+  const clean = raw.replace(CONTROL_CHARS, ' ').trim().slice(0, MAX_USER_AGENT).trim()
+  return clean || undefined
+}
 
 export type AuthStepAnswer = { ok: boolean; status: number; body: unknown }
 
@@ -29,10 +40,12 @@ export async function authStep(
     const body = sent === undefined ? undefined : JSON.stringify(sent)
     const config = useRuntimeConfig(event)
     const identityHeaders = authUpstreamHeaders(event, config.authProxyClientIpHeader)
+    const userAgent = forwardedUserAgent(event)
     const headers: Record<string, string> = {
       cookie: getHeader(event, 'cookie') ?? '',
       ...uiLocaleHeaders(event),
       ...identityHeaders,
+      ...(userAgent ? { 'user-agent': userAgent } : {}),
     }
     if (body !== undefined) headers['content-type'] = 'application/json'
     const bound = Boolean(tenantRequest(event) || process.env.LIWAN_RELEASE_ROUTES_DIR)

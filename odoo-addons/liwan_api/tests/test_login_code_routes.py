@@ -310,6 +310,65 @@ class TestLoginCodeRoutes(LiwanApiCase):
         self.assertIsNotNone(facts['when'].tzinfo)
         self.assertEqual(set(facts), {'when', 'device'})
 
+    def test_a_code_sign_in_parses_browser_and_os_into_the_notice_device(self):
+        self._issue()
+        notices = self._capture_notices()
+        browser_ua = (
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
+            'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+        )
+        res = self.url_open(
+            '/api/v1/auth/verify',
+            json={'code': self.sent_code()},
+            headers={'Content-Type': 'application/json', 'User-Agent': browser_ua},
+            method='POST',
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(len(notices), 1)
+        self.assertEqual(notices[0][3]['device'], 'Chrome · Macos')
+
+    def test_a_code_sign_in_with_missing_or_unknown_user_agent_leaves_device_none(self):
+        for ua in (None, '', 'not-a-browser///'):
+            with self.subTest(user_agent=ua):
+                self.opener.cookies.clear()
+                self.env['liwan.login.code'].search([]).unlink()
+                self._issue()
+                notices = self._capture_notices()
+                res = self.url_open(
+                    '/api/v1/auth/verify',
+                    json={'code': self.sent_code()},
+                    headers={'Content-Type': 'application/json', 'User-Agent': ua},
+                    method='POST',
+                )
+                self.assertEqual(res.status_code, 200, res.text)
+                self.assertEqual(len(notices), 1)
+                self.assertIsNone(notices[0][3]['device'])
+
+    def test_verify_still_finishes_when_notice_mail_config_is_missing_or_delivery_fails(self):
+        # Missing web.base.url and sender must never block signing in.
+        self.env['ir.config_parameter'].set_param('web.base.url', '')
+        self.env['ir.config_parameter'].set_param('mail.default.from', '')
+        self._issue(channel='sms')
+        res = self.api('POST', '/api/v1/auth/verify', {'code': self.sent_code()})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(self.api('GET', '/api/v1/me').status_code, 200)
+
+        # A failing SMTP server must also leave sign-in unaffected.
+        self.opener.cookies.clear()
+        self.env['liwan.login.code'].search([]).unlink()
+        self.env['ir.config_parameter'].set_param('web.base.url', 'https://acme.liwanos.com')
+        self.env['ir.config_parameter'].set_param('mail.default.from', 'LiwanOS <no-reply@example.test>')
+
+        def failing_send(server, message, *args, **kwargs):
+            msg = 'smtp down'
+            raise OSError(msg)
+
+        self.patch(type(self.env['ir.mail_server']), 'send_email', failing_send)
+        self._issue(channel='sms')
+        res = self.api('POST', '/api/v1/auth/verify', {'code': self.sent_code()})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(self.api('GET', '/api/v1/me').status_code, 200)
+
     def test_a_refused_code_sends_no_notice(self):
         self._issue()
         notices = self._capture_notices()

@@ -146,3 +146,25 @@ it('does not forward the Idempotency-Key on a service-authorized request', async
     expect(headers?.['idempotency-key']).toBeUndefined()
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); vi.unstubAllEnvs() }
 })
+
+it('forwards a caller-supplied user-agent on browser requests only, and omits it when absent or service-authorized', async () => {
+  const token = 'synthetic-wire-token'.repeat(3)
+  const path = join(mkdtempSync(join(tmpdir(), 'liwan-ua-')), 'registry.json')
+  writeFileSync(path, JSON.stringify({ schemaVersion: 1, snapshotRevision: 1, targets: [{ host: 'a.example.test', tenantId: 'a', database: 'db_a', filestore: 'db_a', registryRevision: 1, enabled: true }] }))
+  vi.stubEnv('LIWAN_TENANCY_MODE', 'shared'); vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', token); vi.stubEnv('LIWAN_TENANT_REGISTRY_PATH', path)
+  const seen: http.IncomingHttpHeaders[] = []
+  const server = http.createServer((req, res) => { seen.push(req.headers); req.resume(); res.statusCode = 200; res.end('{}') })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  const event = {
+    node: { req: Object.assign(new EventEmitter(), { headers: { host: 'a.example.test', 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1', cookie: 'session_id=signed-envelope', 'user-agent': 'RawBrowser/1.0' } }), res: new EventEmitter() },
+  } as never
+  try {
+    expect((await tenantTransport(event, base, '/api/v1/auth/verify', { method: 'POST', body: '{}', headers: { 'user-agent': 'Sanitized/2.0' } })).status).toBe(200)
+    expect(seen[0]?.['user-agent']).toBe('Sanitized/2.0')
+    expect((await tenantTransport(event, base, '/api/v1/auth/verify', { method: 'POST', body: '{}' })).status).toBe(200)
+    expect(seen[1]?.['user-agent']).toBeUndefined()
+    expect((await tenantTransport(event, base, '/api/v1/ai/usage/service', { method: 'POST', body: '{}', headers: { 'user-agent': 'Sanitized/2.0' }, authorization: 'Bearer ' + 'a'.repeat(40) })).status).toBe(200)
+    expect(seen[2]?.['user-agent']).toBeUndefined()
+  } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); vi.unstubAllEnvs() }
+})
