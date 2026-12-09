@@ -2,12 +2,12 @@
   "items": [
     {
       "authMethod": "credentials",
-      "authUsername": "gw-line-1",
+      "authUsername": "gw_office",
       "callerId": "+966500000001",
       "id": 1,
-      "isDefaultOutbound": true,
+      "isDefaultOutbound": false,
       "kind": "mobile_gateway",
-      "lastTestedAt": "2026-11-25T09:00:00Z",
+      "lastTestedAt": null,
       "maxConcurrent": 5,
       "mode": "b",
       "name": "GSM gateway",
@@ -16,7 +16,7 @@
           "extension": {
             "id": 2,
             "number": "1001",
-            "userName": "Agent"
+            "userName": "Telephony Manager"
           },
           "number": "+966500000003"
         },
@@ -28,14 +28,14 @@
       "outboundFormat": "9665",
       "providerHost": "10.0.0.8",
       "providerPort": 5061,
-      "state": "connected",
+      "state": "untested",
       "stateDetail": null
     },
     {
       "authMethod": "credentials",
-      "authUsername": "trunk-user",
+      "authUsername": null,
       "callerId": null,
-      "id": 2,
+      "id": 3,
       "isDefaultOutbound": false,
       "kind": "sip_trunk",
       "lastTestedAt": null,
@@ -44,7 +44,11 @@
       "name": "Main trunk",
       "numbers": [
         {
-          "extension": null,
+          "extension": {
+            "id": 2,
+            "number": "1001",
+            "userName": "Telephony Manager"
+          },
           "number": "+966500000001"
         },
         {

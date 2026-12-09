@@ -16,7 +16,7 @@
   "debit_origin": null,
   "id": 1,
   "invoice_date": "2026-10-18",
-  "invoice_date_due": "2026-10-28",
+  "invoice_date_due": "2026-12-09",
   "journal": {
     "id": 3,
     "name": "Sales"
@@ -72,16 +72,17 @@
   "payment_state": "not_paid",
   "payment_term": null,
   "ref": "",
+  "source_order": null,
   "state": "posted",
   "zatca": {
     "confirmation_datetime": "2026-01-01T00:00:00Z",
-    "qr_code": null,
+    "qr_code": "ARFGaW5hbmNlIENvbXBhbnkgQQIPMzAwMDAwMDAwMDAwMDAzAxMyMDI2LTEwLTE4VDAwOjQ0OjM3BAcxMTUwLjAwBQYxNTAuMDA=",
     "submission": {
       "errors": [],
       "last_attempt_at": null,
       "mode": null,
       "next_retry_at": null,
-      "qr_present": false,
+      "qr_present": true,
       "retry_count": 0,
       "state": "not_applicable",
       "warnings": []

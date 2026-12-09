@@ -1,52 +1,42 @@
 {
   "items": [
     {
-      "body": "1 overdue tasks",
+      "body": "The ZATCA production certificate has expired. Prepare a production OTP from the FATOORA portal and onboard the journal again now to keep sending invoices.",
       "created_at": "2026-01-01T00:00:00Z",
-      "digest_id": 903,
       "id": 1,
       "is_read": false,
-      "kind": "overdue_digest",
-      "local_date": "2026-01-02",
-      "overdue_count": 1
+      "journal_id": 2267,
+      "kind": "finance.zatca_certificate_expiring",
+      "title": "Sales"
     },
     {
-      "body": "Sara assigned you to Assign 2",
+      "body": "The ZATCA production certificate expires on 2027-01-19 00:56 (Riyadh time). Prepare a production OTP from the FATOORA portal and onboard the journal again once it has expired; early renewal is not available.",
       "created_at": "2026-01-01T00:00:00Z",
       "id": 2,
       "is_read": false,
-      "kind": "assignment",
-      "task_id": 382,
-      "task_name": "Assign 2"
+      "journal_id": 2267,
+      "kind": "finance.zatca_certificate_expiring",
+      "title": "Sales"
     },
     {
-      "body": "Sara assigned you to Assign 1",
+      "body": "The ZATCA production certificate expires on 2027-01-19 00:56 (Riyadh time). Prepare a production OTP from the FATOORA portal and onboard the journal again once it has expired; early renewal is not available.",
       "created_at": "2026-01-01T00:00:00Z",
       "id": 3,
       "is_read": false,
-      "kind": "assignment",
-      "task_id": 381,
-      "task_name": "Assign 1"
+      "journal_id": 2267,
+      "kind": "finance.zatca_certificate_expiring",
+      "title": "Sales"
     },
     {
-      "body": "Sara assigned you to Assign 0",
+      "body": "The ZATCA production certificate expires on 2027-01-19 00:56 (Riyadh time). Prepare a production OTP from the FATOORA portal and onboard the journal again once it has expired; early renewal is not available.",
       "created_at": "2026-01-01T00:00:00Z",
       "id": 4,
       "is_read": false,
-      "kind": "assignment",
-      "task_id": 380,
-      "task_name": "Assign 0"
-    },
-    {
-      "body": "OdooBot assigned you to Someone else",
-      "created_at": "2026-01-01T00:00:00Z",
-      "id": 5,
-      "is_read": false,
-      "kind": "assignment",
-      "task_id": 371,
-      "task_name": "Someone else"
+      "journal_id": 2267,
+      "kind": "finance.zatca_certificate_expiring",
+      "title": "Sales"
     }
   ],
-  "total": 5,
-  "unread_count": 5
+  "total": 4,
+  "unread_count": 4
 }

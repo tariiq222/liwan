@@ -1,10 +1,17 @@
 {
   "items": [
     {
-      "attachments": [],
+      "attachments": [
+        {
+          "id": 2,
+          "mimetype": "image/jpeg",
+          "name": "id-card.jpg",
+          "size": 10
+        }
+      ],
       "author": null,
       "automated": false,
-      "body": "Hello 1",
+      "body": "My address is Olaya street building 4",
       "campaign": null,
       "commerce": null,
       "created_at": "2026-01-01T00:00:00Z",
@@ -12,7 +19,27 @@
       "direction": "in",
       "error": null,
       "error_code": null,
-      "flow_response": null,
+      "flow_response": {
+        "answers": [
+          {
+            "key": "full_name",
+            "kind": "unknown",
+            "label": "Name",
+            "value": "Sara Alqahtani"
+          }
+        ],
+        "contact": {
+          "erased": false,
+          "id": 4,
+          "name": "Sara Alqahtani"
+        },
+        "conversation_id": 575,
+        "flow": null,
+        "id": 3,
+        "message_id": 965,
+        "request_message_id": null,
+        "submitted_at": "2026-01-01T00:00:00Z"
+      },
       "id": 1,
       "interactive": null,
       "kind": "text",
@@ -31,12 +58,190 @@
       "attachments": [],
       "author": null,
       "automated": false,
-      "body": "Nice",
+      "body": "Hello Sara",
+      "campaign": null,
+      "commerce": null,
+      "created_at": "2026-01-01T00:00:00Z",
+      "delivery_state": "queued",
+      "direction": "out",
+      "error": null,
+      "error_code": null,
+      "flow_response": null,
+      "id": 5,
+      "interactive": null,
+      "kind": "text",
+      "location": null,
+      "media_failed": false,
+      "reactions": {
+        "agent": null,
+        "customer": null
+      },
+      "reply_to": null,
+      "selected_option": null,
+      "template": null,
+      "unconfirmed": false
+    },
+    {
+      "attachments": [],
+      "author": null,
+      "automated": false,
+      "body": "Please choose",
+      "campaign": null,
+      "commerce": null,
+      "created_at": "2026-01-01T00:00:00Z",
+      "delivery_state": "sent",
+      "direction": "out",
+      "error": null,
+      "error_code": null,
+      "flow_response": null,
+      "id": 6,
+      "interactive": {
+        "body": "Please choose",
+        "buttons": [
+          {
+            "id": "a",
+            "title": "Tuesday at Olaya"
+          }
+        ],
+        "footer": null,
+        "header": null,
+        "type": "buttons"
+      },
+      "kind": "interactive",
+      "location": null,
+      "media_failed": false,
+      "reactions": {
+        "agent": null,
+        "customer": null
+      },
+      "reply_to": null,
+      "selected_option": null,
+      "template": null,
+      "unconfirmed": false
+    },
+    {
+      "attachments": [],
+      "author": null,
+      "automated": false,
+      "body": "Please choose",
+      "campaign": null,
+      "commerce": null,
+      "created_at": "2026-01-01T00:00:00Z",
+      "delivery_state": "sent",
+      "direction": "out",
+      "error": null,
+      "error_code": null,
+      "flow_response": null,
+      "id": 7,
+      "interactive": {
+        "body": "Please choose",
+        "button": "Times",
+        "footer": null,
+        "header": "Slots",
+        "sections": [
+          {
+            "rows": [
+              {
+                "description": "Sara only",
+                "id": "a",
+                "title": "Tuesday at Olaya"
+              }
+            ],
+            "title": "Days"
+          }
+        ],
+        "type": "list"
+      },
+      "kind": "interactive",
+      "location": null,
+      "media_failed": false,
+      "reactions": {
+        "agent": null,
+        "customer": null
+      },
+      "reply_to": null,
+      "selected_option": null,
+      "template": null,
+      "unconfirmed": false
+    },
+    {
+      "attachments": [],
+      "author": null,
+      "automated": false,
+      "body": "Please choose",
+      "campaign": null,
+      "commerce": null,
+      "created_at": "2026-01-01T00:00:00Z",
+      "delivery_state": "sent",
+      "direction": "out",
+      "error": null,
+      "error_code": null,
+      "flow_response": null,
+      "id": 8,
+      "interactive": {
+        "body": "Please choose",
+        "display_text": "Pay",
+        "footer": null,
+        "header": null,
+        "type": "cta_url",
+        "url": "https://pay.example.test/sara"
+      },
+      "kind": "interactive",
+      "location": null,
+      "media_failed": false,
+      "reactions": {
+        "agent": null,
+        "customer": null
+      },
+      "reply_to": null,
+      "selected_option": null,
+      "template": null,
+      "unconfirmed": false
+    },
+    {
+      "attachments": [],
+      "author": null,
+      "automated": false,
+      "body": "Please choose",
+      "campaign": null,
+      "commerce": null,
+      "created_at": "2026-01-01T00:00:00Z",
+      "delivery_state": "sent",
+      "direction": "out",
+      "error": null,
+      "error_code": null,
+      "flow_response": null,
+      "id": 9,
+      "interactive": {
+        "body": "Please choose",
+        "cta": "Open",
+        "flow_id": 105,
+        "footer": null,
+        "header": null,
+        "type": "flow"
+      },
+      "kind": "interactive",
+      "location": null,
+      "media_failed": false,
+      "reactions": {
+        "agent": null,
+        "customer": null
+      },
+      "reply_to": null,
+      "selected_option": null,
+      "template": null,
+      "unconfirmed": false
+    },
+    {
+      "attachments": [],
+      "author": null,
+      "automated": false,
+      "body": "Please choose",
       "campaign": null,
       "commerce": {
-        "catalog_id": "300000000001",
+        "catalog_id": "123456789",
         "content": {
-          "body": "Nice",
+          "body": "Please choose",
           "footer": null,
           "product_retailer_id": "sku-1",
           "type": "product"
@@ -55,7 +260,7 @@
       "error": null,
       "error_code": null,
       "flow_response": null,
-      "id": 2,
+      "id": 10,
       "interactive": null,
       "kind": "product",
       "location": null,
@@ -73,27 +278,20 @@
       "attachments": [],
       "author": null,
       "automated": false,
-      "body": "Pick",
+      "body": "Please choose",
       "campaign": null,
       "commerce": {
-        "catalog_id": "300000000001",
+        "catalog_id": "123456789",
         "content": {
-          "body": "Pick",
-          "footer": "Today",
+          "body": "Please choose",
+          "footer": null,
           "header": "Offers",
           "sections": [
             {
               "product_retailer_ids": [
-                "sku-1",
-                "sku-2"
+                "sku-1"
               ],
               "title": "Shirts"
-            },
-            {
-              "product_retailer_ids": [
-                "sku-3"
-              ],
-              "title": "Hats"
             }
           ],
           "type": "product_list"
@@ -102,14 +300,6 @@
           {
             "product": null,
             "product_retailer_id": "sku-1"
-          },
-          {
-            "product": null,
-            "product_retailer_id": "sku-2"
-          },
-          {
-            "product": null,
-            "product_retailer_id": "sku-3"
           }
         ],
         "type": "sent"
@@ -120,7 +310,7 @@
       "error": null,
       "error_code": null,
       "flow_response": null,
-      "id": 3,
+      "id": 11,
       "interactive": null,
       "kind": "product_list",
       "location": null,
@@ -138,46 +328,33 @@
       "attachments": [],
       "author": null,
       "automated": false,
-      "body": "[order]",
+      "body": "Please choose",
       "campaign": null,
       "commerce": {
-        "catalog_id": "300000000001",
-        "lines": [
+        "catalog_id": "123456789",
+        "content": {
+          "body": "Please choose",
+          "footer": null,
+          "thumbnail_product_retailer_id": "sku-1",
+          "type": "catalog_message"
+        },
+        "products": [
           {
-            "currency": "SAR",
-            "item_price": 7.99,
             "product": null,
-            "product_retailer_id": "sku-1",
-            "quantity": 2
-          },
-          {
-            "currency": "SAR",
-            "item_price": 7.99,
-            "product": null,
-            "product_retailer_id": "sku-2",
-            "quantity": 2
-          },
-          {
-            "currency": "SAR",
-            "item_price": 7.99,
-            "product": null,
-            "product_retailer_id": "sku-3",
-            "quantity": 2
+            "product_retailer_id": "sku-1"
           }
         ],
-        "order": null,
-        "text": null,
-        "type": "order"
+        "type": "sent"
       },
       "created_at": "2026-01-01T00:00:00Z",
-      "delivery_state": "received",
-      "direction": "in",
+      "delivery_state": "sent",
+      "direction": "out",
       "error": null,
       "error_code": null,
       "flow_response": null,
-      "id": 4,
+      "id": 12,
       "interactive": null,
-      "kind": "order",
+      "kind": "catalog_message",
       "location": null,
       "media_failed": false,
       "reactions": {
@@ -193,23 +370,168 @@
       "attachments": [],
       "author": null,
       "automated": false,
-      "body": "Price?",
+      "body": "Please choose",
       "campaign": null,
-      "commerce": {
-        "catalog_id": "300000000001",
-        "product": null,
-        "product_retailer_id": "sku-9",
-        "type": "inquiry"
-      },
+      "commerce": null,
       "created_at": "2026-01-01T00:00:00Z",
-      "delivery_state": "received",
+      "delivery_state": "sent",
       "direction": "in",
       "error": null,
       "error_code": null,
       "flow_response": null,
-      "id": 5,
+      "id": 13,
       "interactive": null,
-      "kind": "text",
+      "kind": "location",
+      "location": {
+        "address": null,
+        "latitude": 24.7136,
+        "longitude": 46.6753,
+        "name": "Home"
+      },
+      "media_failed": false,
+      "reactions": {
+        "agent": null,
+        "customer": null
+      },
+      "reply_to": null,
+      "selected_option": null,
+      "template": null,
+      "unconfirmed": false
+    },
+    {
+      "attachments": [],
+      "author": null,
+      "automated": false,
+      "body": "Please choose",
+      "campaign": null,
+      "commerce": null,
+      "created_at": "2026-01-01T00:00:00Z",
+      "delivery_state": "sent",
+      "direction": "in",
+      "error": null,
+      "error_code": null,
+      "flow_response": null,
+      "id": 14,
+      "interactive": null,
+      "kind": "interactive",
+      "location": null,
+      "media_failed": false,
+      "reactions": {
+        "agent": null,
+        "customer": null
+      },
+      "reply_to": null,
+      "selected_option": {
+        "id": "a",
+        "title": "Tuesday"
+      },
+      "template": null,
+      "unconfirmed": false
+    },
+    {
+      "attachments": [],
+      "author": null,
+      "automated": false,
+      "body": "Please choose",
+      "campaign": null,
+      "commerce": null,
+      "created_at": "2026-01-01T00:00:00Z",
+      "delivery_state": "sent",
+      "direction": "out",
+      "error": null,
+      "error_code": null,
+      "flow_response": null,
+      "id": 15,
+      "interactive": null,
+      "kind": "template",
+      "location": {
+        "address": null,
+        "latitude": 24.7,
+        "longitude": 46.6,
+        "name": null
+      },
+      "media_failed": false,
+      "reactions": {
+        "agent": null,
+        "customer": null
+      },
+      "reply_to": null,
+      "selected_option": null,
+      "template": {
+        "buttons": [
+          {
+            "text": "CODE-4821",
+            "type": "copy_code"
+          }
+        ],
+        "footer": null,
+        "header_text": null,
+        "name": "otp"
+      },
+      "unconfirmed": false
+    },
+    {
+      "attachments": [],
+      "author": null,
+      "automated": false,
+      "body": "Visit",
+      "campaign": null,
+      "commerce": null,
+      "created_at": "2026-01-01T00:00:00Z",
+      "delivery_state": "sent",
+      "direction": "in",
+      "error": null,
+      "error_code": null,
+      "flow_response": {
+        "answers": [
+          {
+            "key": "name",
+            "kind": "text_input",
+            "label": "Name",
+            "value": "Sara Alqahtani"
+          },
+          {
+            "key": "day",
+            "kind": "date",
+            "label": "Day",
+            "value": "2026-11-25"
+          },
+          {
+            "key": "consent",
+            "kind": "opt_in",
+            "label": "I agree",
+            "value": true
+          },
+          {
+            "choices": [
+              {
+                "key": "o1",
+                "title": "Dental"
+              }
+            ],
+            "key": "service",
+            "kind": "dropdown",
+            "label": "Service"
+          }
+        ],
+        "contact": {
+          "erased": false,
+          "id": 4,
+          "name": "Sara Alqahtani"
+        },
+        "conversation_id": 575,
+        "flow": {
+          "id": 18,
+          "name": "Visit"
+        },
+        "id": 17,
+        "message_id": 977,
+        "request_message_id": null,
+        "submitted_at": "2026-01-01T00:00:00Z"
+      },
+      "id": 16,
+      "interactive": null,
+      "kind": "flow_response",
       "location": null,
       "media_failed": false,
       "reactions": {
@@ -222,5 +544,5 @@
       "unconfirmed": false
     }
   ],
-  "total": 5
+  "total": 13
 }
