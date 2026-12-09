@@ -33,6 +33,11 @@ const channelItems = computed(() => offered.value.map(option => ({
 const code = ref('')
 const remember = ref(false)
 const fieldError = ref<string | null>(null)
+// The parent owns `pending` (one request in flight disables everything); this only remembers which button asked,
+// so just that button shows the spinner.
+const action = ref<'verify' | 'send' | null>(null)
+const verifying = computed(() => props.pending && action.value === 'verify')
+const sending = computed(() => props.pending && action.value === 'send')
 const { seconds, waiting, start } = useResendWait()
 
 // Each answer restarts the wait the server asked for; the countdown is that deadline, never a local guess.
@@ -76,7 +81,10 @@ function submit() {
   if (!hydrated.value || props.pending) return
   const digits = isCompleteCode(code.value) ? normalizeCode(code.value) : null
   fieldError.value = digits ? null : t(code.value.trim() ? 'auth.codeFormat' : 'auth.codeRequired')
-  if (digits) emit('verify', { code: digits, remember: remember.value })
+  if (digits) {
+    action.value = 'verify'
+    emit('verify', { code: digits, remember: remember.value })
+  }
 }
 </script>
 
@@ -94,50 +102,46 @@ function submit() {
     </div>
 
     <template v-if="props.sent">
-      <p
-        class="flex items-center gap-3 rounded-control bg-elevated px-4 py-3 text-lg font-semibold text-highlighted ring ring-default"
-        data-testid="login-destination"
-      >
-        <UIcon :name="props.sent.channel === 'sms' ? 'i-lucide-smartphone' : 'i-lucide-mail'" class="size-5 shrink-0" aria-hidden="true" />
-        <bdi dir="ltr">{{ props.sent.destination }}</bdi>
+      <p class="flex items-center gap-2 text-sm text-muted" data-testid="login-destination">
+        <UIcon :name="props.sent.channel === 'sms' ? 'i-lucide-smartphone' : 'i-lucide-mail'" class="size-4 shrink-0" aria-hidden="true" />
+        <bdi dir="ltr" class="font-medium text-highlighted">{{ props.sent.destination }}</bdi>
       </p>
       <UForm :state="{ code }" class="liwan-form" novalidate @submit="submit">
-        <UFormField :label="t('auth.codeLabel')" name="code" required :error="fieldError ?? undefined" :ui="{ label: 'sr-only' }">
+        <UFormField :label="t('auth.codeLabel')" name="code" required :error="fieldError ?? undefined" :help="t('auth.verifyHint')" :ui="{ label: 'sr-only' }">
           <UInput
             id="login-code" v-model="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" dir="ltr" size="xl"
             :ui="CODE_INPUT_UI" class="w-full" data-testid="login-code" :disabled="!hydrated || props.pending"
           />
-          <template #error><span v-if="fieldError" role="alert">{{ fieldError }}</span></template>
+          <template v-if="fieldError" #error><span role="alert">{{ fieldError }}</span></template>
         </UFormField>
-        <div class="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
-          <span>{{ t('auth.verifyHint') }}</span>
-          <!-- One polite announcement of the wait: the seconds left, then that a resend is possible. -->
-          <p class="tabular-nums" role="status" aria-live="polite" aria-atomic="true" data-testid="login-resend-wait">
-            {{ waiting ? t('auth.resendIn', { seconds }, seconds) : t('auth.resendReady') }}
-          </p>
-        </div>
-        <div class="grid gap-1">
-          <UCheckbox v-model="remember" size="lg" :label="t('auth.rememberDevice')" :disabled="!hydrated || props.pending" data-testid="login-remember" />
-          <p class="ps-8 text-sm text-muted">{{ t('auth.rememberHint') }}</p>
-        </div>
+        <UCheckbox
+          v-model="remember" size="lg" :label="t('auth.rememberDevice')" :description="t('auth.rememberHint')"
+          :disabled="!hydrated || props.pending" data-testid="login-remember"
+        />
         <UButton
           type="submit" size="xl" class="w-full justify-center" :label="t('auth.verify')"
-          :disabled="!hydrated || props.pending" :loading="props.pending"
+          :disabled="!hydrated || props.pending" :loading="verifying"
         />
       </UForm>
     </template>
-    <p v-else-if="waiting" class="text-sm text-muted tabular-nums" role="status" aria-live="polite" aria-atomic="true" data-testid="login-resend-wait">
-      {{ t('auth.resendIn', { seconds }, seconds) }}
-    </p>
 
-    <UButton
-      type="button" size="xl" class="w-full justify-center"
-      :color="props.sent ? 'neutral' : 'primary'" :variant="props.sent ? 'outline' : 'solid'"
-      :label="props.sent ? t('auth.resendCode') : t('auth.sendCode')"
-      :disabled="!hydrated || props.pending || !props.channel || waiting" :loading="props.pending"
-      data-testid="login-send"
-      @click="emit('send')"
-    />
-    <UButton type="button" size="xl" color="neutral" variant="link" class="w-full justify-center" :label="t('auth.useAnotherAccount')" :disabled="!hydrated || props.pending" data-testid="login-another" @click="emit('another')" />
+    <div class="grid justify-items-center gap-1">
+      <!-- One polite announcement of the wait: the seconds left, then that a resend is possible. -->
+      <p
+        v-if="props.sent || waiting" class="text-sm text-muted tabular-nums" role="status" aria-live="polite" aria-atomic="true"
+        data-testid="login-resend-wait"
+      >
+        {{ waiting ? t('auth.resendIn', { seconds }, seconds) : t('auth.resendReady') }}
+      </p>
+      <UButton
+        type="button" size="xl" :class="props.sent ? '' : 'w-full justify-center'"
+        :color="props.sent ? 'neutral' : 'primary'" :variant="props.sent ? 'ghost' : 'solid'"
+        :label="props.sent ? t('auth.resendCode') : t('auth.sendCode')"
+        :disabled="!hydrated || props.pending || !props.channel || waiting" :loading="sending"
+        data-testid="login-send"
+        @click="action = 'send'; emit('send')"
+      />
+      <UButton type="button" color="neutral" variant="link" :label="t('auth.useAnotherAccount')" :disabled="!hydrated || props.pending" data-testid="login-another" @click="emit('another')" />
+    </div>
   </div>
 </template>

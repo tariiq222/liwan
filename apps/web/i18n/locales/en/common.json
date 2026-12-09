@@ -292,7 +292,7 @@
     "channelUnavailable": "That channel is unavailable. Choose another one.",
     "noChannelsAvailable": "No delivery channel is available for a verification code on this account. Contact your company administrator.",
     "rememberDevice": "Remember this device for 30 days",
-    "rememberHint": "You will not need a new code on this device for 30 days. You can undo this from My Account settings at any time.",
+    "rememberHint": "No code needed on this device during that time. You can undo this from your account settings.",
     "useAnotherAccount": "Use another account",
     "verify": "Verify",
     "verifyHint": "The code is valid for 5 minutes.",

@@ -178,4 +178,36 @@ describe('the code step', () => {
     await mountedDirect[0]!()
     expect(input.focus).toHaveBeenCalledTimes(1)
   })
+
+  it('spins only the button that was clicked while a request is in flight', async () => {
+    const descriptor = parse(readFileSync(component, 'utf8'), { filename: component }).descriptor
+    const script = stripImports(compileScript(descriptor, { id: 'login-code-step-loading' }).content).replace('export default', 'return')
+    const bindings = {
+      ...flow,
+      _defineComponent: Vue.defineComponent, computed: Vue.computed, ref: Vue.ref, watch: Vue.watch,
+      nextTick: Vue.nextTick, onMounted: () => {},
+      useI18n: () => ({ t: (key: string) => key }),
+      useHydrated: () => Vue.ref(true),
+    }
+    const comp = new Function(...Object.keys(bindings), transpile(script))(...Object.values(bindings))
+    const props = Vue.reactive({ channels, channel: 'email' as const, sent, wait: null as { seconds: number } | null, pending: false, error: null as string | null })
+    const state = comp.setup(props, { emit: () => {}, expose: () => {} })
+    const read = (key: string) => Vue.unref(state[key])
+    const verifySpin = () => read('verifying')
+    const sendSpin = () => read('sending')
+
+    props.pending = true
+    expect([verifySpin(), sendSpin()]).toEqual([false, false])
+
+    props.pending = false
+    state.code.value = '123456'
+    state.submit()
+    props.pending = true
+    expect([verifySpin(), sendSpin()]).toEqual([true, false])
+
+    props.pending = false
+    state.action.value = 'send'
+    props.pending = true
+    expect([verifySpin(), sendSpin()]).toEqual([false, true])
+  })
 })
