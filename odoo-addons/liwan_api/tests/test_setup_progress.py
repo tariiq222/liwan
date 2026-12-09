@@ -6,7 +6,7 @@ from .common import LiwanApiCase
 
 PASSWORD = 'setup_progress_pass_123'
 ROUTE = '/api/v1/setup/progress'
-KEYS = ['company', 'channels', 'team', 'contacts']
+KEYS = ['company', 'apps', 'access', 'team', 'channels', 'contacts']
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -50,7 +50,7 @@ class TestSetupProgress(LiwanApiCase):
     def step(self, body, key):
         return next(step for step in body['steps'] if step['key'] == key)
 
-    def test_fresh_company_lists_the_four_steps_open(self):
+    def test_fresh_company_lists_the_six_steps_open(self):
         response = self.get('setup_admin')
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
@@ -73,7 +73,7 @@ class TestSetupProgress(LiwanApiCase):
         body = self.put('setup_admin', {'step': 'company', 'outcome': None}).json()
         self.assertEqual(self.step(body, 'company'), {'key': 'company', 'outcome': None, 'recorded_by': None, 'recorded_at': None})
 
-    def test_complete_counts_skipped_steps_and_needs_all_four(self):
+    def test_complete_counts_skipped_steps_and_needs_all_six(self):
         for key in KEYS[:-1]:
             body = self.put('setup_admin', {'step': key, 'outcome': 'skipped' if key == 'team' else 'done'}).json()
             self.assertFalse(body['complete'])

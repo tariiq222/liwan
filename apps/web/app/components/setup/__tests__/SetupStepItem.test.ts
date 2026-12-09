@@ -24,7 +24,7 @@ const messages = {
   'setup.steps.team.title': 'الفريق', 'setup.steps.team.purpose': 'أضف زملاءك', 'setup.steps.team.action': 'افتح المستخدمين',
   'setup.state.todo': 'للإنجاز', 'setup.state.done': 'منجزة', 'setup.state.skipped': 'متخطّاة',
   'setup.actions.done': 'تمت', 'setup.actions.skip': 'تخطَّ', 'setup.actions.reopen': 'أعدها للإنجاز',
-  'setup.notes.feature': 'غير مضمَّن في باقتك', 'setup.notes.permission': 'لا صلاحية', 'setup.notes.permissionHolder': 'يكملها {holder}', 'setup.steps.team.holder': 'مدير الفريق',
+  'setup.notes.feature': 'خارج الخطة: غير مضمَّن في باقتك', 'setup.notes.permission': 'لا صلاحية', 'setup.notes.permissionHolder': 'يكملها {holder}', 'setup.steps.team.holder': 'مدير الفريق',
 }
 
 const render = (props: {
@@ -62,7 +62,7 @@ describe('SetupStepItem', () => {
 
   it('shows a neutral note instead of warning text or a dead link when the application is outside the plan', async () => {
     const feature = await render({ outcome: null, access: { kind: 'feature' } })
-    expect(feature).toContain('غير مضمَّن في باقتك')
+    expect(feature).toContain('خارج الخطة')
     expect(feature).not.toContain('text-warning')
     expect(feature).not.toContain('setup-step-open')
     expect(feature).toContain('setup-step-skip')

@@ -116504,8 +116504,10 @@
               "step": {
                 "enum": [
                   "company",
-                  "channels",
+                  "apps",
+                  "access",
                   "team",
+                  "channels",
                   "contacts"
                 ],
                 "type": "string"
@@ -116551,8 +116553,10 @@
                 "key": {
                   "enum": [
                     "company",
-                    "channels",
+                    "apps",
+                    "access",
                     "team",
+                    "channels",
                     "contacts"
                   ],
                   "type": "string"
@@ -116611,8 +116615,8 @@
               ],
               "type": "object"
             },
-            "maxItems": 4,
-            "minItems": 4,
+            "maxItems": 6,
+            "minItems": 6,
             "type": "array"
           }
         },
@@ -116627,8 +116631,10 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
           "company",
-          "channels",
+          "apps",
+          "access",
           "team",
+          "channels",
           "contacts"
         ],
         "type": "string"
@@ -116640,8 +116646,10 @@
           "key": {
             "enum": [
               "company",
-              "channels",
+              "apps",
+              "access",
               "team",
+              "channels",
               "contacts"
             ],
             "type": "string"

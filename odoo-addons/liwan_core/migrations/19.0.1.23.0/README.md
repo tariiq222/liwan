@@ -1,0 +1,1 @@
+`liwan.setup.step.step_key` gains the `apps` and `access` selection values: no stored row changes and no column changes, so there is no data change and no migration script. Existing rows keep their keys; the two new steps start open in every company.

@@ -37,21 +37,21 @@ async function render({ allowed = true, data = progress(2) as ReturnType<typeof 
 }
 
 describe('SetupHomeCard', () => {
-  it('shows "n of 4 steps" and a link to /setup while the wizard is open', async () => {
+  it('shows "n of 6 steps" and a link to /setup while the wizard is open', async () => {
     const { html } = await render()
-    expect(html).toContain('2 من 4 خطوات')
+    expect(html).toContain('2 من 6 خطوات')
     expect(html).toContain('أكمل إعداد شركتك')
     expect(html).toContain('تابع الإعداد')
     expect(html).toMatch(/href="\/setup"/)
-    expect(html).toContain('data-value="50"')
+    expect(html).toContain('data-value="33.33333333333333"')
   })
 
-  it('shows completion messaging instead of "steps left" when all 4 steps are handled but not yet closed', async () => {
-    const { html } = await render({ data: progress(4, null) })
+  it('shows completion messaging instead of "steps left" when all 6 steps are handled but not yet closed', async () => {
+    const { html } = await render({ data: progress(6, null) })
     expect(html).toContain('اكتملت خطوات الإعداد')
     expect(html).toContain('إنهاء الإعداد')
     expect(html).not.toContain('تبقّت خطوات قليلة')
-    expect(html).toContain('4 من 4 خطوات')
+    expect(html).toContain('6 من 6 خطوات')
     expect(html).toContain('data-value="100"')
   })
 
@@ -64,7 +64,7 @@ describe('SetupHomeCard', () => {
   })
 
   it('shows nothing once the wizard is closed or when the progress could not be read', async () => {
-    expect((await render({ data: progress(4, '2026-11-13T10:00:00') })).html).not.toContain('setup-home-card')
+    expect((await render({ data: progress(6, '2026-11-13T10:00:00') })).html).not.toContain('setup-home-card')
     expect((await render({ data: null })).html).not.toContain('setup-home-card')
   })
 })
