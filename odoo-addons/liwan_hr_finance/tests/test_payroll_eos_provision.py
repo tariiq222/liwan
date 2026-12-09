@@ -9,7 +9,7 @@ from odoo.tests import tagged
 from .common import RUNS, PayrollFinanceCase
 from .test_payroll_posting import race_request
 from odoo.addons.liwan_api.controllers.common import ApiError
-from odoo.addons.liwan_hr.models.payroll_math import money
+from odoo.addons.liwan_hr.models.payroll_math import eos_award, money
 
 PAYROLL_READ = ('hr.payroll.read', 'hr.employees.read')
 POSTING = ('finance.entries.read', 'finance.entries.manage', 'finance.entries.post')
@@ -83,6 +83,51 @@ class TestPayrollEosProvision(PayrollFinanceCase):
         )
         # Half of the 13500 wage per year over 1 year and 365 of the 366 days of the second one.
         self.assertEqual(target, Decimal('13481.56'))
+
+    def test_provision_deducts_validated_unpaid_leave_and_approved_absence_like_settlement(self):
+        unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
+        approved_leave = self.env['hr.leave'].with_company(self.company).create({
+            'employee_id': self.employee.id,
+            'holiday_status_id': unpaid.id,
+            'request_date_from': date(2026, 6, 1),
+            'request_date_to': date(2026, 6, 10),
+        })
+        approved_leave.action_approve()
+        self.assertEqual(approved_leave.state, 'validate')
+        refused_leave = self.env['hr.leave'].with_company(self.company).create({
+            'employee_id': self.employee.id,
+            'holiday_status_id': unpaid.id,
+            'request_date_from': date(2026, 7, 1),
+            'request_date_to': date(2026, 7, 5),
+        })
+        refused_leave.action_refuse()
+        self.assertEqual(refused_leave.state, 'refuse')
+
+        self.login_as(self.payroll_officer)
+        created = self.api('POST', RUNS, json={'month': '2026-11'})
+        self.assertEqual(created.status_code, 201, created.text)
+        run_id = created.json()['id']
+        slip = self.env['hr.payslip'].search([
+            ('payslip_run_id', '=', run_id), ('employee_id', '=', self.employee.id),
+        ])
+        self.assertEqual(
+            self.api('PATCH', f'{RUNS}/{run_id}/payslips/{slip.id}/inputs', json={'absence_days': 5}).status_code, 200,
+        )
+        self.assertEqual(self.api('POST', f'{RUNS}/{run_id}/compute').status_code, 200)
+        self.login_as(self.payroll_approver)
+        self.assertEqual(self.api('POST', f'{RUNS}/{run_id}/approve').status_code, 200)
+        self.login_as(self.poster)
+        self.assertEqual(self.api('POST', f'{RUNS}/{run_id}/post').status_code, 200)
+
+        res = self._provision('2026-11')
+        self.assertEqual(res.status_code, 201, res.text)
+        # 5 exact years (2021-12-01..2026-11-30) less 10 validated unpaid leave days and 5 approved absence days.
+        expected = eos_award(Decimal(13500), 4 + Decimal(350) / Decimal(365), 'termination')
+        self.assertEqual(res.json()['amount'], float(expected))
+        self.assertEqual(self._accrual().amount, float(expected))
+        estimate = self.api('GET', f'/api/v1/hr/payroll/eos/{self.employee.id}/estimate?date=2026-11-30&case=termination')
+        self.assertEqual(estimate.status_code, 200, estimate.text)
+        self.assertEqual(estimate.json()['award'], float(expected))
 
     def test_first_provision_posts_full_accrual(self):
         self._posted_run('2026-11')

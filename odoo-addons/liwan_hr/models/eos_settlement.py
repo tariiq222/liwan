@@ -1,10 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 
 from odoo import api, fields, models
 
 from .eos_case import EOS_CASE_SELECTION
+from .payroll_calculator import ABSENCE_INPUT
 from .payroll_math import (
     continuous_service_start,
     covered_periods,
@@ -129,6 +131,49 @@ class LiwanHrPayrollEosSettlement(models.Model):
         )
         return continuous_service_start(periods) or False
 
+    @api.model
+    def _liwan_unpaid_service_days(self, employee, settings, start, day):
+        """Validated unpaid leave and approved payslip unpaid absence days inside ``[start, day]``.
+
+        Unpaid leave reads validated ``hr.leave`` rows of the company's ``unpaid_leave_type_ids`` clipped to
+        ``[start, day]``. Unpaid absence reads positive ``WV_ABSENCE_DAYS`` inputs on approved (``done``),
+        non-credit-note payslips overlapping ``[start, day]``, capped per payslip to the calendar days of that
+        payslip inside ``[start, day]`` not already covered by unpaid leave.
+        """
+        calculator = self.env['liwan.hr.payroll.calculator']
+        leaves = calculator._liwan_unpaid_leaves(employee, settings, [(start, day)])
+        leave_days = sum((calculator._liwan_leave_days(leave, start, day) for leave in leaves), Decimal(0))
+        inputs = self.env['hr.payslip.input'].search([
+            ('code', '=', ABSENCE_INPUT),
+            ('amount', '>', 0),
+            ('payslip_id.employee_id', '=', employee.id),
+            ('payslip_id.company_id', '=', employee.company_id.id),
+            ('payslip_id.state', '=', 'done'),
+            ('payslip_id.credit_note', '=', False),
+            ('payslip_id.date_from', '<=', day),
+            ('payslip_id.date_to', '>=', start),
+        ])
+        by_slip = defaultdict(Decimal)
+        for line in inputs:
+            by_slip[line.payslip_id] += Decimal(str(line.amount))
+        absence_days = Decimal(0)
+        for slip, entered in by_slip.items():
+            window_start = max(slip.date_from, start)
+            window_end = min(slip.date_to, day)
+            window_days = Decimal((window_end - window_start).days + 1)
+            slip_leave_days = sum(
+                (calculator._liwan_leave_days(leave, window_start, window_end) for leave in leaves), Decimal(0),
+            )
+            absence_days += min(entered, max(Decimal(0), window_days - slip_leave_days))
+        return leave_days + absence_days
+
+    @api.model
+    def _liwan_service_years(self, employee, start, day, settings=None):
+        """Effective service years of ``employee`` over ``[start, day]``, less unpaid leave and absence days."""
+        settings = settings or self.env['liwan.hr.payroll.settings']._liwan_for_company(employee.company_id)
+        unpaid_days = self._liwan_unpaid_service_days(employee, settings, start, day)
+        return service_years(start, day, unpaid_days)
+
     def _liwan_estimate(self, employee, day, case):
         """The settlement figures of ``employee`` leaving on ``day`` in ``case``, as Decimals."""
         calculator = self.env['liwan.hr.payroll.calculator']
@@ -149,8 +194,8 @@ class LiwanHrPayrollEosSettlement(models.Model):
                 field='employee_id', details={'employee_id': employee.id},
             )
         wage = calculator._liwan_compensation(employee)._liwan_fixed_wage()
-        years = service_years(start, day)
         settings = self.env['liwan.hr.payroll.settings']._liwan_for_company(employee.company_id)
+        years = self._liwan_service_years(employee, start, day, settings=settings)
         leave_days = self._liwan_leave_days(employee, settings, day)
         return {
             'start_date': start,
