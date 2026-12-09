@@ -45,6 +45,19 @@ for (const locale of ['ar', 'en'] as const) {
       await expect(page.getByTestId('finance-zatca-work-retries-300')).toHaveCount(0)
     })
 
+    test('ZATCA environment switch needs the exact name and, for production, the responsibility acknowledgement', async ({ page }) => {
+      await open(page, '/settings/apps/finance?tab=zatca')
+      await page.getByTestId('finance-zatca-mode-open').click()
+      const review = page.getByTestId('finance-zatca-mode-review')
+      await expect(review).toBeDisabled()
+      await page.getByRole('radio').last().check()
+      await expect(page.getByTestId('finance-zatca-responsibility')).toBeVisible()
+      await page.getByPlaceholder('PRODUCTION').fill('PRODUCTION')
+      await expect(review).toBeDisabled()
+      await page.getByTestId('finance-zatca-acknowledge').click()
+      await expect(review).toBeEnabled()
+    })
+
     for (const { screen, path } of SCREENS) {
       test(`${screen} opens`, async ({ page }) => {
         await open(page, path)

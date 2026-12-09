@@ -24,9 +24,8 @@ const BACKLOG = { to_send: 3, retry: 1, rejected: 2, blocked: 0 }
 const STATUS = {
   api_mode: 'sandbox',
   private_key_present: true,
-  journals: [{ journal: { id: 7, name: 'Sales' }, onboarded: true, state: 'onboarded', expires_at: '2026-11-30T13:00:00Z', expiry_warning_days: 30 }],
+  journals: [{ journal: { id: 7, name: 'Sales' }, onboarded: true, state: 'onboarded', expires_at: '2026-11-30T13:00:00Z', expiry_warning_days: 30, renewable: false }],
   onboarded: true,
-  onboarding_available: true,
   backlog: BACKLOG,
   overdue_reporting: 2,
 }
@@ -42,20 +41,21 @@ describe('finance ZATCA contracts', () => {
     expect(() => FinanceZatcaBacklogSchema.parse({ to_send: 1, retry: 0, rejected: 0 })).toThrow()
   })
 
-  it('requires the boolean onboarding availability on the status alone, whatever the mode label', () => {
+  it('accepts the status in every mode and refuses the retired onboarding flag', () => {
     for (const api_mode of ['sandbox', 'preprod', 'prod'] as const) {
-      for (const onboarding_available of [true, false]) {
-        const status = { ...STATUS, api_mode, onboarding_available }
-        expect(FinanceZatcaStatusSchema.parse(status)).toEqual(status)
-      }
+      const status = { ...STATUS, api_mode }
+      expect(FinanceZatcaStatusSchema.parse(status)).toEqual(status)
     }
-    const { onboarding_available: _missing, ...withoutAvailability } = STATUS
-    expect(() => FinanceZatcaStatusSchema.parse(withoutAvailability)).toThrow()
-    expect(() => FinanceZatcaStatusSchema.parse({ ...STATUS, onboarding_available: 'true' })).toThrow()
-    expect(() => FinanceZatcaStatusSchema.parse({ ...STATUS, onboarding_available: null })).toThrow()
-    const { backlog: _backlog, overdue_reporting: _overdue, ...readiness } = withoutAvailability
+    expect(() => FinanceZatcaStatusSchema.parse({ ...STATUS, onboarding_available: true })).toThrow()
+    const { backlog: _backlog, overdue_reporting: _overdue, ...readiness } = STATUS
     expect(FinanceZatcaReadinessSchema.parse(readiness)).toEqual(readiness)
-    expect(() => FinanceZatcaReadinessSchema.parse({ ...readiness, onboarding_available: true })).toThrow()
+  })
+
+  it('carries the renewable flag of an onboarded journal and refuses a status without it', () => {
+    const expired = { ...STATUS.journals[0], expires_at: '2026-11-01T13:00:00Z', expiry_warning_days: 0, renewable: true }
+    expect(FinanceZatcaStatusSchema.parse({ ...STATUS, journals: [expired] }).journals[0]?.renewable).toBe(true)
+    const { renewable: _renewable, ...withoutFlag } = expired
+    expect(() => FinanceZatcaStatusSchema.parse({ ...STATUS, journals: [withoutFlag] })).toThrow()
   })
 
   it('accepts a submission state with ZATCA messages, coded or not', () => {
@@ -101,8 +101,18 @@ describe('finance ZATCA contracts', () => {
     expect(FinanceZatcaModeInputSchema.safeParse({ mode: 'sandbox', confirmation: 'SANDBOX', company_id: 3 }).success).toBe(false)
   })
 
+  it('requires the responsibility acknowledgement for production only', () => {
+    const prod = { mode: 'prod', confirmation: 'PRODUCTION' }
+    expect(FinanceZatcaModeInputSchema.safeParse(prod).success).toBe(false)
+    expect(FinanceZatcaModeInputSchema.safeParse({ ...prod, acknowledge_responsibility: false }).success).toBe(false)
+    expect(FinanceZatcaModeInputSchema.parse({ ...prod, acknowledge_responsibility: true })).toEqual({ ...prod, acknowledge_responsibility: true })
+    expect(FinanceZatcaModeInputSchema.safeParse({ mode: 'sandbox', confirmation: 'SANDBOX', acknowledge_responsibility: true }).success).toBe(true)
+  })
+
   it('names the stable ZATCA error codes', () => {
     expect(FinanceZatcaErrorCodeSchema.options).toContain('zatca_unavailable')
+    expect(FinanceZatcaErrorCodeSchema.options).toEqual(expect.arrayContaining(['zatca_backlog_pending', 'zatca_responsibility_not_acknowledged', 'zatca_certificate_still_valid']))
+    expect(() => FinanceZatcaErrorCodeSchema.parse('zatca_production_not_released')).toThrow()
     expect(() => FinanceZatcaErrorCodeSchema.parse('zatca_made_up')).toThrow()
   })
 })

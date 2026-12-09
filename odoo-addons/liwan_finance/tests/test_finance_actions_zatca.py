@@ -1,6 +1,4 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from unittest.mock import patch
-
 from odoo.tests import tagged
 
 from .write_common import INVOICES, PASSWORD
@@ -32,35 +30,6 @@ class TestFinanceActionsZatca(LiwanZatcaCase):
         self.assertEqual(self.submit(invoice).status_code, 200)
         allowed, blocked = self.actions(invoice)
         self.assertFalse({'zatca_submit', 'zatca_retry'} & (allowed | set(blocked)))
-
-    def test_an_unsupported_mode_blocks_the_submission_as_the_route_refuses_it(self):
-        self.onboarded_journal()
-        invoice = self.sale_invoice()
-        # The ORM refuses an unsupported mode, so a legacy/unconfigured value is simulated in the column.
-        self.env.cr.execute("UPDATE res_company SET l10n_sa_api_mode = 'legacy' WHERE id = %s", [self.company.id])
-        self.company.invalidate_recordset(['l10n_sa_api_mode'])
-        self.assertEqual(self.actions(invoice)[1], {'zatca_submit': 'zatca_mode_not_allowed'})
-        self.assertRefused(self.submit(invoice), 422, 'zatca_mode_not_allowed')
-
-    def test_a_production_runtime_mode_blocks_the_actions_as_the_routes_refuse_them(self):
-        self.onboarded_journal()
-        invoice = self.sale_invoice()
-        with patch.object(type(self.company), '_liwan_zatca_runtime_mode', return_value='prod'):
-            allowed, blocked = self.actions(invoice)
-            self.assertNotIn('zatca_submit', allowed)
-            self.assertEqual(blocked, {'zatca_submit': 'zatca_mode_not_allowed'})
-            response = self.submit(invoice)
-            self.assertEqual(response.status_code, 422, response.text)
-            self.assertRefused(response, 422, 'zatca_mode_not_allowed')
-            self.env['account.move'].browse(invoice['id']).edi_document_ids.write({
-                'blocking_level': 'warning', 'error': 'ZATCA could not be reached',
-            })
-            allowed, blocked = self.actions(invoice)
-            self.assertNotIn('zatca_retry', allowed)
-            self.assertEqual(blocked, {'zatca_retry': 'zatca_mode_not_allowed'})
-            response = self.submit(invoice, 'retry')
-            self.assertEqual(response.status_code, 422, response.text)
-            self.assertRefused(response, 422, 'zatca_mode_not_allowed')
 
     def test_a_journal_that_lost_its_onboarding_blocks_the_submission(self):
         self.onboarded_journal()

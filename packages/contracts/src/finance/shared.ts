@@ -24,7 +24,7 @@ export const PATCH_MESSAGE = { message: 'At least one field is required' }
  */
 export const FinanceActionBlockReasonSchema = z.enum([
   'tenant_read_only', 'tenant_suspended', 'feature_not_included', 'period_locked',
-  'has_payments', 'has_reconciliations', 'zatca_not_onboarded', 'zatca_mode_not_allowed',
+  'has_payments', 'has_reconciliations', 'zatca_not_onboarded',
 ])
 
 /**

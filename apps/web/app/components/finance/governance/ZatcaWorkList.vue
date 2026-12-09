@@ -7,7 +7,7 @@ import { ZATCA_STATE_TONE } from '../invoices/invoiceTones'
 import Money from '../invoices/Money.vue'
 
 // The e-invoices ZATCA has not accepted, oldest first, with the first message ZATCA or the local check gave. Each row opens its
-// invoice, where it is corrected or sent again; nothing is sent from the list. E-invoicing is sandbox-only in this phase.
+// invoice, where it is corrected or sent again; nothing is sent from the list.
 const WAITING = ['pending', 'retry', 'rejected', 'blocked', 'unauthorized'] as const
 const { t } = useI18n()
 const { can } = useAccess()

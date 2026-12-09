@@ -296,6 +296,7 @@ export type FinancePaymentTermPatch = z.infer<typeof FinancePaymentTermPatchSche
 export * from './analytic'
 export * from './assets'
 export * from './audit'
+export * from './bell'
 export * from './bank'
 export * from './budgets'
 export * from './closing'

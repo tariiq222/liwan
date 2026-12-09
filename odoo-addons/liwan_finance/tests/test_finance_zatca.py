@@ -20,7 +20,7 @@ SECRET_KEY = re.compile(r'secret|token|password|csr|certificate|csid|credential|
 # The only key naming a secret holds a boolean: whether the private key exists.
 PRESENCE_FLAGS = {'private_key_present'}
 SECRET_VALUE = 'TOP-SECRET-MATERIAL'
-JOURNAL_KEYS = {'journal', 'onboarded', 'state', 'expires_at', 'expiry_warning_days'}
+JOURNAL_KEYS = {'journal', 'onboarded', 'state', 'expires_at', 'expiry_warning_days', 'renewable'}
 ZATCA_KEYS = {'api_mode', 'private_key_present', 'journals', 'onboarded'}
 
 
@@ -42,6 +42,9 @@ def fake_journal(journal_id, ready, checks_passed):
         l10n_sa_production_csid_json=SECRET_VALUE, l10n_sa_compliance_csid_json=SECRET_VALUE,
         l10n_sa_csr=SECRET_VALUE, l10n_sa_production_csid_validity=False,
         _l10n_sa_ready_to_submit_einvoices=lambda: SECRET_VALUE if ready else False,
+        # No document of this journal was refused by ZATCA.
+        company_id=SimpleNamespace(id=1),
+        env={'account.edi.document': SimpleNamespace(search=lambda domain: SimpleNamespace(filtered=lambda keep: []))},
     )
 
 
@@ -91,6 +94,8 @@ class TestFinanceZatcaReadiness(LiwanFinanceCase):
                 expiry = now + timedelta(hours=hours)
                 journal.l10n_sa_production_csid_validity = expiry
                 self.assertEqual(dump_zatca_journal(journal)['expiry_warning_days'], warning)
+                # Only an ended certificate may be replaced: stock would replace a valid one at once.
+                self.assertEqual(dump_zatca_journal(journal)['renewable'], warning == 0)
                 self.assertEqual(dump_zatca_journal(journal)['expires_at'], expiry.isoformat() + 'Z')
             reset = fake_journal(2, ready=False, checks_passed=False)
             reset.l10n_sa_production_csid_validity = now

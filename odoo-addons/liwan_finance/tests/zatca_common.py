@@ -1,8 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """A stand-in for the ZATCA gateway, patched in where stock ``l10n_sa_edi`` calls ``requests.request``.
 
-The fake only answers the sandbox developer-portal URL and fails the test on any other URL, so a
-mocked test can never reach (or be mistaken for) a live environment. It issues real certificates
+The fake only answers the sandbox developer-portal URL, and the production URL for a company in production,
+and fails the test on any other URL, so a mocked test can never reach (or be mistaken for) a live environment. It issues real certificates
 for the CSR it receives, so stock's certificate/key compatibility checks and XML signing run for real.
 """
 import base64
@@ -22,6 +22,7 @@ from .write_common import PASSWORD, LiwanFinanceWriteCase
 
 REQUESTS_REQUEST = 'requests.request'
 SANDBOX_URL = 'https://gw-fatoora.zatca.gov.sa/e-invoicing/developer-portal/'
+PRODUCTION_URL = 'https://gw-fatoora.zatca.gov.sa/e-invoicing/core/'
 SANDBOX_OTP = '123345'
 FAKE_SECRET = 'FAKE-CSID-SECRET-DO-NOT-LEAK'
 SELLER_VAT = '399999999900003'
@@ -59,6 +60,8 @@ class FakeZatca:
 
     def __init__(self):
         self.calls = []
+        self.gateways = set()
+        self.validity_days = 365
         self.answers = {}
         self._ca_key = ec.generate_private_key(ec.SECP256K1())
         self._public_key = None
@@ -73,7 +76,7 @@ class FakeZatca:
             x509.CertificateBuilder()
             .subject_name(name).issuer_name(name).public_key(public_key)
             .serial_number(x509.random_serial_number())
-            .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=365))
+            .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=self.validity_days))
             .sign(self._ca_key, hashes.SHA256())
         )
         der = certificate.public_bytes(serialization.Encoding.DER)
@@ -116,9 +119,11 @@ class FakeZatca:
         return reply(200, {'validationResults': PASS, 'reportingStatus': 'REPORTED'})
 
     def __call__(self, method, url, data=None, headers=None, timeout=None, **_kwargs):
-        assert url.startswith(SANDBOX_URL), f'a test reached {url}, which is not the ZATCA sandbox'
-        endpoint = url[len(SANDBOX_URL):]
+        base = next((candidate for candidate in (SANDBOX_URL, PRODUCTION_URL) if url.startswith(candidate)), None)
+        assert base, f'a test reached {url}, which is neither the ZATCA sandbox nor its production gateway'
+        endpoint = url[len(base):]
         self.calls.append((endpoint, method))
+        self.gateways.add(base)
         defaults = {
             'compliance': self._ccsid, 'production/csids': self._pcsid, 'compliance/invoices': self._compliance,
             'invoices/clearance/single': self._clearance, 'invoices/reporting/single': self._reporting,
@@ -206,6 +211,13 @@ class LiwanZatcaCase(LiwanFinanceWriteCase):
         for part in self.SECRET_PARTS:
             self.assertNotIn(part, text)
         self.assertEqual(secret_keys(result.json()), set())
+
+    def expire_certificate(self, journal=None):
+        """End the production certificate of ``journal`` a day ago, as time would."""
+        journal = journal or self.sale_journal
+        journal.sudo().l10n_sa_production_csid_certificate_id.date_end = (
+            datetime.datetime.now(datetime.UTC).replace(tzinfo=None) - datetime.timedelta(days=1)
+        )
 
     def force_api_mode(self, mode):
         """Set the company api mode behind the ORM, as an old database row would hold it."""

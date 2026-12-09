@@ -1,0 +1,24 @@
+import type { Meta, StoryObj } from '@storybook/vue3-vite'
+import { http, HttpResponse } from 'msw'
+import { MeSchema } from '@liwan/contracts'
+import ZatcaEnvironment from '../../app/components/finance/governance/ZatcaEnvironment.vue'
+import { storyContext } from '../support/context'
+
+const me = (capabilities: string[]) => MeSchema.parse({
+  id: 7, name: 'سارة القحطاني', login: 'sara', email: 'sara@example.com', lang: 'ar_001', tz: 'Asia/Riyadh', role: 'admin', roles: [],
+  access_policy_version: 1, company: { id: 1, name: 'شركة المثال' }, companies: [{ id: 1, name: 'شركة المثال' }], home_company_id: 1, is_root_company: true, capabilities, home_capabilities: capabilities, modules: ['liwan_finance'],
+  platform: { schema_version: 1, policy_revision: 1, state: 'active', valid_until: null, read_only: false, readable_features: ['finance.enabled'], writable_features: ['finance.enabled'] },
+})
+const as = (capabilities: string[]) => ({ msw: { handlers: { me: [http.get('/api/v1/me', () => HttpResponse.json(me(capabilities)))] } } })
+
+const meta = {
+  title: 'Finance/ZatcaEnvironment', component: ZatcaEnvironment,
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/finance/governance/ZatcaView.vue:17', 'بيئة زاتكا للشركة وتحويلها باتجاه واحد: اختيار بيئة لاحقة، وكتابة اسمها للتأكيد، وفي الإنتاج قبول تقسيم المسؤولية، ثم تأكيد داخل الصفحة. لا تحويل بعد الإنتاج.') },
+  render: args => ({ components: { ZatcaEnvironment }, setup: () => ({ args }), template: '<div class="max-w-xl"><ZatcaEnvironment v-bind="args" /></div>' }),
+} satisfies Meta<typeof ZatcaEnvironment>
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const Sandbox: Story = { name: 'تجريبية مع صلاحية التحويل', args: { mode: 'sandbox' }, parameters: as(['finance.zatca.read', 'finance.zatca.environment']) }
+export const ReadOnly: Story = { name: 'بلا صلاحية التحويل', args: { mode: 'preprod' }, parameters: as(['finance.zatca.read']) }
+export const Production: Story = { name: 'الإنتاج مقفلة', args: { mode: 'prod' }, parameters: as(['finance.zatca.read', 'finance.zatca.environment']) }

@@ -87,6 +87,7 @@ export const moduleUiCapabilities = [
   'finance.closing.manage',
   'finance.audit.read',
   'finance.zatca.manage',
+  'finance.zatca.environment',
   'finance.zakat.read',
   'finance.setup.read',
   'finance.setup.manage',

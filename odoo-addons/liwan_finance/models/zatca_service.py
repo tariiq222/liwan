@@ -4,9 +4,8 @@
 Stock needs rights no finance group has (``res.company``, ``account.journal`` and ``ir.sequence`` writes,
 system-only fields), so ``_liwan_elevated`` below is the one elevated entry of this module: the
 documented R7 case "finance ZATCA e-invoicing". Every caller checks its capability, resolves the
-company, journal or invoice inside the current company, acquires the company ZATCA lock and verifies
-the configured api mode is admitted (``sandbox`` or ``preprod``; a stored ``prod`` stays readable and is
-refused) before elevating. No key material, CSR, CSID or raw ZATCA response leaves this model.
+company, journal or invoice inside the current company and acquires the company ZATCA lock before
+elevating. No key material, CSR, CSID or raw ZATCA response leaves this model.
 """
 import logging
 import re
@@ -15,18 +14,23 @@ from odoo import api, fields, models
 from odoo.exceptions import MissingError, UserError
 
 from .res_company import (
-    RELEASED_ZATCA_MODES,
+    PRODUCTION_API_MODE,
     SAUDI_COUNTRY_CODE,
     ZATCA_ENVIRONMENT_PERMISSION,
     ZATCA_MODE_CHANGE_CONTEXT,
     ZATCA_MODE_FIELD,
+    ZATCA_MODE_LADDER,
 )
 from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.serializers.common import iso
 from odoo.addons.liwan_finance.serializers.zatca import (
+    ZATCA_FORMAT_CODE,
+    count_zatca_chain_holders,
+    dump_zatca_backlog,
     dump_zatca_submission,
     plain_text,
     retry_allowed_at,
+    unauthorized_documents,
     zatca_document,
 )
 
@@ -63,19 +67,15 @@ class LiwanFinanceZatca(models.AbstractModel):
         return self.sudo().with_context(lang='en_US')
 
     @api.model
-    def _liwan_require_released_mode(self):
-        """Lock the company ZATCA fence and verify the configured environment is supported."""
-        company = self.env.company
-        self._liwan_lock_environment(company)
-        if not company._liwan_zatca_mode_admitted():
-            raise ApiError(422, 'zatca_mode_not_allowed', 'unsupported ZATCA api mode')
-
-    @api.model
-    def _liwan_request_environment(self, mode):
+    def _liwan_request_environment(self, mode, acknowledged=False):
         """Switch the current company's ZATCA environment after capability, country and lock checks.
 
-        Production is never admitted: a request for it is refused, and a company already stored in production
-        refuses every change, so stock's credential and hash reset never runs on a production company.
+        A company only moves forward (sandbox, simulation, production), the sandbox straight to production included,
+        and a move never comes back, so every forward move needs the company profile complete and no rejected,
+        blocked or in-flight document waiting (stock clears the journal certificates on the switch and then refuses
+        a journal that still holds a chain index). Production is final, so stock's credential and hash reset never
+        runs on a production company, and entering it also needs the acknowledgement of responsibility, which the
+        audit trail records with the switch.
         """
         self.env['liwan.access.service']._liwan_require_capability(ZATCA_ENVIRONMENT_PERMISSION)
         company = self.env.company
@@ -83,10 +83,16 @@ class LiwanFinanceZatca(models.AbstractModel):
             raise ApiError(422, 'zatca_not_applicable', 'ZATCA applies only to a Saudi company')
         self._liwan_lock_environment(company)
         current = company._liwan_zatca_runtime_mode()
-        if not company._liwan_zatca_mode_admitted() or mode not in RELEASED_ZATCA_MODES:
-            raise ApiError(422, 'zatca_mode_not_allowed', 'unsupported ZATCA api mode')
         if current == mode:
             return {'api_mode': current, 'changed': False}
+        if ZATCA_MODE_LADDER.index(mode) < ZATCA_MODE_LADDER.index(current):
+            raise ApiError(
+                422, 'zatca_mode_not_allowed',
+                'a ZATCA environment only moves forward: sandbox, simulation, production; production never changes',
+            )
+        self._liwan_require_switch_ready(company)
+        if mode == PRODUCTION_API_MODE:
+            self._liwan_require_responsibility_acknowledged(acknowledged)
         self._liwan_elevated().env['res.company'].browse(company.id).with_context(
             **{ZATCA_MODE_CHANGE_CONTEXT: True},
         ).write({ZATCA_MODE_FIELD: mode})
@@ -94,10 +100,41 @@ class LiwanFinanceZatca(models.AbstractModel):
             'finance.zatca.mode_changed company=%s user=%s old=%s new=%s',
             company.id, self.env.uid, current, mode,
         )
+        # The production row exists only after the acknowledgement was given: it is the record of that acknowledgement.
+        action = 'zatca_production_enabled' if mode == PRODUCTION_API_MODE else 'company_written'
         self.env['liwan.finance.audit.event']._liwan_log(
-            'company_written', company, fields_written=[ZATCA_MODE_FIELD], outcome=f'{current}>{mode}',
+            action, company, fields_written=[ZATCA_MODE_FIELD], outcome=f'{current}>{mode}',
         )
         return {'api_mode': mode, 'changed': True}
+
+    @api.model
+    def _liwan_require_switch_ready(self, company):
+        """Refuse a move to a later environment while the company profile is incomplete or documents are stuck.
+
+        ``in_flight`` counts the waiting documents that kept their chain index (ZATCA may have received them): after the
+        switch stock clears the journal certificates, and onboarding again refuses a journal holding such a document.
+        """
+        self._liwan_require_company_profile(company)
+        backlog = dump_zatca_backlog(company)
+        stuck = {
+            'rejected': backlog['rejected'], 'blocked': backlog['blocked'],
+            'in_flight': count_zatca_chain_holders(company),
+        }
+        if any(stuck.values()):
+            raise ApiError(
+                422, 'zatca_backlog_pending',
+                'correct or cancel the rejected and blocked ZATCA documents and wait for the ones sent without an answer',
+                details=stuck,
+            )
+
+    @api.model
+    def _liwan_require_responsibility_acknowledged(self, acknowledged):
+        if acknowledged is not True:
+            raise ApiError(
+                422, 'zatca_responsibility_not_acknowledged',
+                'acknowledge responsibility for sending real invoices to ZATCA to enter production',
+                field='acknowledge_responsibility',
+            )
 
     @api.model
     def _liwan_onboarding_failed(self, journal, status, code, message):
@@ -128,8 +165,43 @@ class LiwanFinanceZatca(models.AbstractModel):
             )
 
     @api.model
+    def _liwan_require_certificate_ended(self, journal):
+        """A production journal is onboarded again only once its certificate ended (no early renewal).
+
+        Stock replaces a valid certificate at once and restarts the invoice chain, so renewing early is never offered.
+        The one exception is a certificate ZATCA itself no longer accepts (a 401 or 403 on a document of the journal):
+        the customer revoked it in FATOORA, so the journal is onboarded again at once.
+        """
+        if journal.company_id._liwan_zatca_runtime_mode() != PRODUCTION_API_MODE or not journal._l10n_sa_ready_to_submit_einvoices():
+            return
+        valid_until = journal.l10n_sa_production_csid_validity
+        if valid_until and valid_until > fields.Datetime.now() and not unauthorized_documents(journal):
+            raise ApiError(
+                422, 'zatca_certificate_still_valid',
+                'the production certificate is still valid; onboard the journal again once it has expired',
+                details={'valid_until': iso(valid_until)},
+            )
+
+    @api.model
+    def _liwan_release_refused_documents(self, journal):
+        """Free the documents ZATCA refused for their certificate so the journal can be onboarded again.
+
+        Stock keeps the chain index of a document that got a 401 or 403, as it does for a timeout, and then refuses to
+        onboard a journal holding one (``l10n_sa_edi/models/account_journal.py:114``). A refused certificate means
+        ZATCA never processed the document, so the index is cleared like a definite answer does
+        (``l10n_sa_edi/models/account_edi_format.py:342``), and the stored refusal is cleared as for a retry: the
+        document waits again and the next send takes a new index and regenerates its XML. It runs inside the
+        onboarding request, so a failed onboarding rolls it back.
+        """
+        refused = unauthorized_documents(journal).move_id
+        if refused:
+            moves = self._liwan_elevated().env['account.move'].browse(refused.ids)
+            moves.write({'l10n_sa_chain_index': False})
+            self._liwan_retry_zatca_document(moves)
+
+    @api.model
     def _liwan_onboard(self, journal_id, otp):
-        """Onboard one sales journal of the current company with the OTP (released ZATCA modes).
+        """Onboard one sales journal of the current company with the OTP.
 
         Runs the stock wizard: compliance CSID, compliance checks, production CSID. Stock stores a
         failure on the journal instead of raising, so the outcome is read back; a failure raises, which
@@ -137,9 +209,11 @@ class LiwanFinanceZatca(models.AbstractModel):
         """
         self.env['liwan.access.service']._liwan_require_capability('finance.zatca.manage')
         journal = self._liwan_find('account.journal', journal_id, [('type', '=', 'sale')])
-        self._liwan_require_released_mode()
+        self._liwan_lock_environment(self.env.company)
         self._liwan_require_company_profile(journal.company_id)
+        self._liwan_require_certificate_ended(journal)
         elevated = self._liwan_elevated()
+        self._liwan_release_refused_documents(journal)
         # Stock validate uses the wizard fields and journal, so an in-memory transient keeps the OTP out of the database.
         elevated.env['l10n_sa_edi.otp.wizard'].new({'journal_id': journal.id, 'l10n_sa_otp': otp}).validate()
         if not journal._l10n_sa_ready_to_submit_einvoices():
@@ -159,7 +233,7 @@ class LiwanFinanceZatca(models.AbstractModel):
 
     @api.model
     def _liwan_submit(self, move_id, retry):
-        """Send one posted Saudi sale document of the current company to ZATCA now (released ZATCA modes).
+        """Send one posted Saudi sale document of the current company to ZATCA now.
 
         ``retry`` first clears the stock error of a rejected or failed document. A document that was already sent by
         hand once is spaced and counted as a retry on either route (the first manual send is never throttled). Stock persists the
@@ -171,7 +245,7 @@ class LiwanFinanceZatca(models.AbstractModel):
         move = self._liwan_find('account.move', move_id, [('move_type', 'in', INVOICE_MOVE_TYPES)])
         if move.move_type not in SALE_MOVE_TYPES:
             raise ApiError(422, 'zatca_not_applicable', 'the document is not a ZATCA sale document')
-        self._liwan_require_released_mode()
+        self._liwan_lock_environment(self.env.company)
         document = zatca_document(move)
         if move.state != 'posted' or not document:
             raise ApiError(422, 'zatca_not_applicable', 'the document is not a posted ZATCA e-invoice')
@@ -219,7 +293,7 @@ class LiwanFinanceZatca(models.AbstractModel):
         document.write(values)
 
     def _liwan_retry_zatca_document(self, move):
-        """Clear the stored failure of the ZATCA document of ``move``, leaving every other EDI format of the move untouched.
+        """Clear the stored failure of the ZATCA document of every move in ``move``, leaving every other EDI format of the move untouched.
 
         Stock's ``_retry_edi_documents_error`` writes ``error`` and ``blocking_level`` on **every** EDI document of the move
         (``account_edi/models/account_move.py:367``), so a failure of another format would vanish from the work list and its
@@ -228,7 +302,7 @@ class LiwanFinanceZatca(models.AbstractModel):
         the attachments so the XML is regenerated) are therefore reproduced here instead of calling it: going through the
         hook would also reach that all-formats write, which is exactly what this method exists to avoid.
         """
-        documents = zatca_document(move)
+        documents = move.edi_document_ids.filtered(lambda document: document.edi_format_id.code == ZATCA_FORMAT_CODE)
         move.filtered(lambda invoice: invoice.country_code == 'SA').write({'l10n_sa_edi_chain_head_id': False})
         move._detach_attachments()
         documents.write({'error': False, 'blocking_level': False})

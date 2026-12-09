@@ -1,4 +1,6 @@
+import { FinanceZatcaCertificateBellKindSchema } from '@liwan/contracts'
 import type { AppContextLink, AppIcon, AppManifest } from '../types'
+import { financeBellHref, financeBellTitle } from './bell'
 import { financeNavActive, financeSectionOf, invoiceRecordPath, type FinanceSection } from './routes'
 import { costCenterPicker } from './recordPicker'
 import { invoicesSearch, partnersSearch } from './search'
@@ -112,6 +114,7 @@ const manifest: AppManifest = {
       { id: 'audit', labelKey: 'finance.settingsGroups.audit', parts: ['audit'] },
     ],
   },
+  bell: { capabilities: ['finance.zatca.read'], kinds: [{ kind: FinanceZatcaCertificateBellKindSchema.value, href: financeBellHref, title: financeBellTitle }] },
   contextLinks: (path) => {
     const section = financeSectionOf(path)
     const create = CREATE[section]

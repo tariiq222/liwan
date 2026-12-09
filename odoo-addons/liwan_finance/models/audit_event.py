@@ -106,6 +106,7 @@ class LiwanFinanceAuditEvent(models.Model):
         ('fiscal_year_closed', 'Fiscal year closed'),
         ('zatca_onboarded', 'ZATCA journal onboarded'),
         ('zatca_submitted', 'ZATCA submission'),
+        ('zatca_production_enabled', 'ZATCA production enabled'),
     ], required=True, index=True)
     res_model = fields.Char(required=True)
     res_id = fields.Integer(required=True)

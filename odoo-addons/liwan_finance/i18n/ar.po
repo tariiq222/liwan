@@ -881,6 +881,29 @@ msgstr "الحالة الناتجة، مثل حالة الإرسال إلى زا
 
 #. module: liwan_finance
 #. odoo-python
+#: code:addons/liwan_finance/models/zatca_expiry_alerts.py:0
+msgid ""
+"The ZATCA production certificate expires on %(date)s (Riyadh time). Prepare "
+"a production OTP from the FATOORA portal and onboard the journal again once "
+"it has expired; early renewal is not available."
+msgstr ""
+"تنتهي شهادة زاتكا الإنتاجية في %(date)s (بتوقيت الرياض). جهّز رمز تحقق "
+"إنتاجي من بوابة فاتورة واربط اليومية من جديد بعد انتهائها؛ التجديد المبكر "
+"غير متاح."
+
+#. module: liwan_finance
+#. odoo-python
+#: code:addons/liwan_finance/models/zatca_expiry_alerts.py:0
+msgid ""
+"The ZATCA production certificate has expired. Prepare a production OTP from "
+"the FATOORA portal and onboard the journal again now to keep sending "
+"invoices."
+msgstr ""
+"انتهت شهادة زاتكا الإنتاجية. جهّز رمز تحقق إنتاجي من بوابة فاتورة واربط "
+"اليومية من جديد الآن لتواصل إرسال الفواتير."
+
+#. module: liwan_finance
+#. odoo-python
 #: code:addons/liwan_finance/models/res_company.py:0
 msgid "The ZATCA production environment cannot be changed."
 msgstr "لا يمكن تغيير بيئة زاتكا الإنتاجية."
@@ -1033,6 +1056,16 @@ msgstr "إقفال السنة المالية"
 #: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_audit_event__action__zatca_onboarded
 msgid "ZATCA journal onboarded"
 msgstr "رُوبطت يومية زاتكا"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__mail_message__liwan_notification_kind__finance_zatca_certificate_expiring
+msgid "ZATCA production certificate about to expire"
+msgstr "شهادة زاتكا الإنتاجية على وشك الانتهاء"
+
+#. module: liwan_finance
+#: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_audit_event__action__zatca_production_enabled
+msgid "ZATCA production enabled"
+msgstr "فُعّلت بيئة زاتكا الإنتاجية"
 
 #. module: liwan_finance
 #: model:ir.model.fields.selection,name:liwan_finance.selection__liwan_finance_audit_event__action__zatca_submitted

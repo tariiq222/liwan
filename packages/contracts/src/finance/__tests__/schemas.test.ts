@@ -138,7 +138,7 @@ describe('the action contract of a finance record', () => {
   it('names every reason a route refuses with, including the tenant ones', () => {
     for (const reason of [
       'tenant_read_only', 'tenant_suspended', 'feature_not_included', 'period_locked',
-      'has_payments', 'has_reconciliations', 'zatca_not_onboarded', 'zatca_mode_not_allowed',
+      'has_payments', 'has_reconciliations', 'zatca_not_onboarded',
     ]) {
       expect(FinanceInvoiceDetailSchema.parse({ ...detail, allowed_actions: [], blocked_actions: [{ action: 'post', reason }] }).blocked_actions[0]?.reason).toBe(reason)
     }
