@@ -7,12 +7,14 @@ import { hasFeature } from '../../modules/registry'
 /** Path of the wizard and the capability that opens it (the server's `settings.company.manage`, on the root company). */
 export const SETUP_PATH = '/setup'
 
-/** Where a step's work lives: the page that owns it, and the capability and feature that page needs. */
-interface SetupTarget { to: string; path: string; capability: string; feature?: string }
+/** Where a step's work lives: the page that owns it, and the capability and feature that page needs (none: open to every session). */
+interface SetupTarget { to: string; path: string; capability?: string; feature?: string }
 const TARGETS: Record<SetupStepKey, SetupTarget> = {
   company: { to: '/settings/company', path: '/settings/company', capability: 'settings.company.read' },
-  channels: { to: '/settings/apps/inbox?tab=channels#channels', path: '/settings/apps/inbox', capability: 'inbox.channels.manage', feature: 'inbox.enabled' },
+  apps: { to: '/apps', path: '/apps' },
+  access: { to: '/settings/team/users', path: '/settings/team/users', capability: 'access.users.read' },
   team: { to: '/settings/team/users', path: '/settings/team/users', capability: 'access.users.read' },
+  channels: { to: '/settings/apps/inbox?tab=channels#channels', path: '/settings/apps/inbox', capability: 'inbox.channels.manage', feature: 'inbox.enabled' },
   contacts: { to: '/customers', path: '/customers', capability: 'customers.read', feature: 'customers.enabled' },
 }
 
@@ -21,7 +23,8 @@ export type SetupTargetAccess = { kind: 'open'; to: string } | { kind: 'feature'
 
 export function setupTargetAccess(identity: AccessIdentity, key: SetupStepKey): SetupTargetAccess {
   const target = TARGETS[key]
-  if (canReach(identity, target.capability, target.path, target.feature)) return { kind: 'open', to: target.to }
+  const reachable = target.capability ? canReach(identity, target.capability, target.path, target.feature) : canReachPath(identity, target.path)
+  if (reachable) return { kind: 'open', to: target.to }
   return { kind: hasFeature(identity, target.feature ?? null) ? 'permission' : 'feature' }
 }
 

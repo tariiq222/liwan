@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path'
 import { orderedReleaseLeases, readReleaseRoute, readReleasePools } from '../../apps/web/server/utils/releaseRouting.ts'
 import { isReleaseAssetRequest, readAsset, validateAssetStore } from '../../apps/web/server/utils/releaseAssets.ts'
 import { hopCookies, hostPrefixedCookie, pipeReplyReleasingLease } from './guard.mjs'
+import { applyDocumentHeaders } from './securityHeaders.mjs'
 
 // Client forwarding headers are dropped by cleanHeaders, not refused (owner decision 2026-12-08).
 const forwardingHeader = /^(forwarded$|x-forwarded-)/i
@@ -57,8 +58,9 @@ function cleanHeaders(headers) {
 }
 /** A reply's headers for its caller: a browser gets the guarded cookies under their `__Host-` names, a trusted hop gets them as Odoo set them. */
 function browserReplyHeaders(headers, internal) {
-  const cookies = headers['set-cookie']
-  return internal || !cookies ? headers : { ...headers, 'set-cookie': cookies.map(hostPrefixedCookie) }
+  const copy = { ...headers }
+  if (!internal && copy['set-cookie']) copy['set-cookie'] = copy['set-cookie'].map(hostPrefixedCookie)
+  return copy
 }
 function inspectBody(value, binding, internal, auth, path = '') {
   if (!value || typeof value !== 'object') return
@@ -209,7 +211,14 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     const target = new URL(p.odoo ? p.lease.context.odooUrl : p.lease.context.webUrl)
     if (body !== null) p.headers['content-length'] = String(body.length)
     const upstream = http.request({ hostname: target.hostname, port: target.port, method: req.method, path: p.path, headers: p.headers }, reply => {
-      res.writeHead(reply.statusCode, browserReplyHeaders(reply.headers, p.internal)); pipeReplyReleasingLease(reply, res, p.lease.release)
+      const headers = browserReplyHeaders(reply.headers, p.internal)
+      // A browser document from Nuxt gets the edge's security headers; Odoo's JSON,
+      // reports and downloads do not, matching the shared guard (issue #480).
+      if (!p.odoo) {
+        applyDocumentHeaders(headers, binding.commercialMode === 'saas' ? p.path : '')
+        if (p.headers['x-forwarded-proto'] !== 'https') delete headers['strict-transport-security']
+      }
+      res.writeHead(reply.statusCode, headers); pipeReplyReleasingLease(reply, res, p.lease.release)
     })
     upstream.once('close', releaseBody)
     upstream.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end('dedicated_upstream_unavailable') })

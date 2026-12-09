@@ -325,6 +325,9 @@ export async function tenantTransport(event: H3Event, configuredUpstream: string
     const value = options.headers?.[name] ?? getHeader(event, name)
     if (value) headers[name] = value
   }
+  // Forward a caller-sanitized user-agent (e.g. from authStep so Odoo's sign-in notice names the browser)
+  // on browser requests only, never on service-authorized server calls.
+  if (statesContext && options.headers?.['user-agent']) headers['user-agent'] = options.headers['user-agent']
   // A provider webhook carries its HMAC signature over the raw body; Odoo verifies it, so it passes to that route only.
   const signatureHeader = hookSignatureHeader(path)
   const signature = signatureHeader ? getHeader(event, signatureHeader) : undefined

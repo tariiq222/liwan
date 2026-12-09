@@ -143,6 +143,7 @@ class Drained:
 class KnowledgeStore(Protocol):
     async def search(self, company_id: int, query_vector: list[float], embed_model: str, limit: int = SEARCH_LIMIT) -> list[dict[str, Any]]: ...
     async def drain(self, embedder: Embedder) -> Drained: ...
+    async def flush_resets(self) -> int: ...
     async def purge_expired(self) -> int: ...
 
 
@@ -176,7 +177,7 @@ class PostgresKnowledgeStore:
         transaction under the queue's advisory lock, so a failure leaves the queue untouched and the next tick retries.
         A concurrent drain (another generation) that already took some of the rows makes this one apply nothing.
         """
-        flushed = await self._flush_resets()
+        flushed = await self.flush_resets()
         async with self.pool.connection() as conn:
             fetched = await (await conn.execute(
                 "SELECT id, kind, model, res_id, company_id, chunks FROM ai_knowledge_queue ORDER BY id LIMIT %s", (DRAIN_BATCH,),
@@ -196,11 +197,12 @@ class PostgresKnowledgeStore:
             return Drained(flushed + len(rows), dropped)
         return Drained(flushed)
 
-    async def _flush_resets(self) -> int:
+    async def flush_resets(self) -> int:
         """Apply the newest pending ``reset`` first: it wipes the index and voids every row queued before it.
 
         The newest reset of the whole queue, not just of the next batch, so no text it supersedes ever reaches the provider,
-        however many rows precede it and whether or not the provider is working. One transaction under the queue's lock.
+        however many rows precede it and whether or not the provider is working (also called directly when platform embedding
+        is unavailable or withheld for a tenant-key tenant). One transaction under the queue's lock.
         Returns how many queue rows it removed.
         """
         async with self.pool.connection() as conn, conn.transaction():

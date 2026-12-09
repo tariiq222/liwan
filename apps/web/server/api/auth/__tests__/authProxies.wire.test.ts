@@ -167,4 +167,29 @@ describe('the second sign-in step on the wire', () => {
     }
     expect(calls).toEqual([])
   })
+
+  it('forwards a bounded, clean user-agent when present and omits it when absent or blank', async () => {
+    answer = { status: 200, body: { id: 7, remembered: false } }
+    const browserUa = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+    expect((await request('/verify', { body: JSON.stringify({ code: '123456' }), headers: { 'user-agent': browserUa } })).status).toBe(200)
+    expect(calls[0]?.headers['user-agent']).toBe(browserUa)
+
+    // Control characters are folded away and oversize values are capped cleanly at 512 chars.
+    const dirtyUa = ` \tMozilla/5.0\t${'x'.repeat(600)} `
+    expect((await request('/verify', { body: JSON.stringify({ code: '123456' }), headers: { 'user-agent': dirtyUa } })).status).toBe(200)
+    expect(calls[1]?.headers['user-agent']).toBe(`Mozilla/5.0 ${'x'.repeat(500)}`)
+
+    // Absent or whitespace-only user-agent is not forwarded by authStep (spy on fetch init headers).
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    try {
+      expect((await request('/verify', { body: JSON.stringify({ code: '123456' }) })).status).toBe(200)
+      expect((await request('/verify', { body: JSON.stringify({ code: '123456' }), headers: { 'user-agent': '   \t  ' } })).status).toBe(200)
+      for (const [, init] of fetchSpy.mock.calls) {
+        const sentHeaders = init?.headers as Record<string, string> | undefined
+        expect(sentHeaders?.['user-agent']).toBeUndefined()
+      }
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
 })

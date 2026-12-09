@@ -3,6 +3,12 @@ from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.liwan_ai.models import knowledge_indexer
+from odoo.addons.liwan_ai.models.ai_balance import (
+    ALLOWANCE_MONTHLY,
+    ALLOWANCE_TRIAL,
+    BALANCE_GRANTED,
+    RUN_RESERVE,
+)
 from odoo.addons.liwan_ai.models.knowledge_chunker import record_chunks
 from odoo.addons.liwan_ai.models.knowledge_indexer import KNOWLEDGE_FEATURE
 from odoo.addons.liwan_ai.tests.common import PROBE_SOURCE, AiProbe
@@ -313,6 +319,151 @@ class TestAiKnowledgeIndex(AiProbe, TransactionCase):
         self.assertEqual(indexer.group_ids, self.env.ref('liwan_api.group_ai_indexer'))
         cron = self.env.ref('liwan_ai.ir_cron_ai_knowledge')
         self.assertEqual((cron.user_id, cron.interval_number, cron.interval_type), (indexer, 5, 'minutes'))
+
+    def _set_features(self, values):
+        profile = self.env.ref('liwan_platform.tenant_profile')
+        profile.sudo().with_context(**{OPERATOR_CONTEXT: True}).write({
+            'features': {**(profile.features or {}), **values},
+        })
+
+    def _set_non_saas(self):
+        profile = self.env.ref('liwan_platform.tenant_profile')
+        self.env.cr.execute(
+            "UPDATE liwan_tenant_profile SET commercial_mode='non_saas', entitlement_source='local_policy', valid_until=NULL WHERE id=%s",
+            [profile.id],
+        )
+        self.env.invalidate_all()
+
+    def test_tenant_key_mode_resets_existing_index_and_queues_nothing(self):
+        self._partner(name='Before switch')
+        self._tick()
+        self._clear_queue()
+        settings = self.env['liwan.ai.settings']._liwan_current()
+        self._mark(self._partner(name='Pending before switch'))
+        settings.provider_mode = 'tenant_key'
+        # Switching away from platform drops cursors/pending and emits one reset so no queued text reaches the platform embedder.
+        self.assertEqual(self._queue(), [('reset', None, None, None, None)])
+        self.assertFalse(self.cursors.search([]))
+        self.assertFalse(self.env['liwan.ai.knowledge.pending'].search([]))
+        self._clear_queue()
+        # While in tenant_key mode, nothing is marked or queued, even with unlimited balance or non_saas.
+        partner = self._partner(name='Sovereign record')
+        self._mark(partner)
+        self.assertFalse(self.env['liwan.ai.knowledge.pending'].search([]))
+        self.assertFalse(self.indexer._liwan_indexing_enabled())
+        self._tick()
+        self.assertEqual(self._queue(MODEL), [])
+        self._set_non_saas()
+        self.assertFalse(self.indexer._liwan_indexing_enabled())
+        self._tick()
+        self.assertEqual(self._queue(MODEL), [])
+        # Switching back to platform emits no spurious reset and resumes indexing cleanly.
+        settings.provider_mode = 'platform'
+        self.assertEqual(self._queue(), [])
+        self.assertTrue(self.indexer._liwan_indexing_enabled())
+        self._tick()
+        self.assertIn(partner.id, self._upserts())
+
+    def test_switching_provider_mode_emits_no_spurious_reset_when_not_leaving_active_platform(self):
+        settings = self.env['liwan.ai.settings']._liwan_current()
+        # Writing tenant_key while already in tenant_key emits no second reset.
+        settings.provider_mode = 'tenant_key'
+        self.assertEqual(self._queue(), [('reset', None, None, None, None)])
+        self._clear_queue()
+        settings.provider_mode = 'tenant_key'
+        self.assertEqual(self._queue(), [])
+        # Switching to tenant_key while knowledge is already off emits no reset.
+        settings.write({'provider_mode': 'platform', 'knowledge_enabled': False})
+        self._clear_queue()
+        settings.provider_mode = 'tenant_key'
+        self.assertEqual(self._queue(), [])
+
+    def test_cron_tick_and_settings_write_serialize_through_the_settings_row_lock(self):
+        events = []
+        settings_cls = type(self.env['liwan.ai.settings'])
+        indexer_cls = type(self.indexer)
+        original_lock = settings_cls._liwan_lock
+        original_enabled = indexer_cls._liwan_indexing_enabled
+        original_rebuild = indexer_cls._liwan_rebuild
+
+        def spy_lock(records, *, shared=False):
+            events.append(('lock', shared))
+            return original_lock(records, shared=shared)
+
+        def spy_enabled(model):
+            events.append(('enabled', None))
+            return original_enabled(model)
+
+        def spy_rebuild(model):
+            events.append(('rebuild', None))
+            return original_rebuild(model)
+
+        self.patch(settings_cls, '_liwan_lock', spy_lock)
+        self.patch(indexer_cls, '_liwan_indexing_enabled', spy_enabled)
+        self.patch(indexer_cls, '_liwan_rebuild', spy_rebuild)
+
+        self.indexer._liwan_cron_tick()
+        self.assertEqual(events[:2], [('lock', True), ('enabled', None)])
+        events.clear()
+        self.env['liwan.ai.settings']._liwan_current().provider_mode = 'tenant_key'
+        self.assertEqual(events, [('lock', False), ('rebuild', None)])
+
+    def test_free_tier_zero_balance_platform_tenant_queues_no_embeddings(self):
+        self._set_features({BALANCE_GRANTED: 0, ALLOWANCE_TRIAL: 0, ALLOWANCE_MONTHLY: 0})
+        partner = self._partner(name='Free tier partner')
+        indexer = self.indexer.with_user(self.env.ref('liwan_ai.user_ai_indexer'))
+        self.assertFalse(indexer._liwan_indexing_enabled())
+        indexer._liwan_cron_tick()
+        self.assertEqual(self._queue(MODEL), [])
+        # Topping up above the run reserve unlocks platform indexing (evaluated as the real cron user and queued by the scan).
+        self._set_features({BALANCE_GRANTED: RUN_RESERVE * 2})
+        self.assertTrue(indexer._liwan_indexing_enabled())
+        self._tick()
+        self.assertIn(partner.id, self._upserts())
+
+    def test_exhausted_balance_and_spend_ceiling_pause_platform_indexing(self):
+        profile = self.env.ref('liwan_platform.tenant_profile')
+        indexer = self.indexer.with_user(self.env.ref('liwan_ai.user_ai_indexer'))
+        self._set_features({BALANCE_GRANTED: RUN_RESERVE * 2, ALLOWANCE_TRIAL: 0, ALLOWANCE_MONTHLY: 0})
+        # Exhausting the granted balance pauses indexing.
+        profile.sudo()._liwan_add_ai_paid(RUN_RESERVE * 2)
+        self._partner(name='Exhausted balance partner')
+        self.assertFalse(indexer._liwan_indexing_enabled())
+        indexer._liwan_cron_tick()
+        self.assertEqual(self._queue(MODEL), [])
+        # An active monthly allowance still allows indexing.
+        self._set_features({ALLOWANCE_MONTHLY: RUN_RESERVE * 2})
+        self.assertTrue(indexer._liwan_indexing_enabled())
+        # Reaching the monthly spend ceiling with no free allowance pauses indexing.
+        self._set_features({BALANCE_GRANTED: RUN_RESERVE * 10, ALLOWANCE_MONTHLY: 0})
+        self.env['liwan.ai.settings']._liwan_current().monthly_spend_ceiling = RUN_RESERVE
+        self.env.cr.execute(
+            "INSERT INTO liwan_ai_usage (company_id, user_id, conversation_id, call_id, kind, capability, billing, provider, model,"
+            " outcome, input_tokens, output_tokens, tokens_reported, cost, cost_reported, charge, charge_reported, charge_paid,"
+            " called_at) VALUES (%s, %s, 'r_cap', '0000000000000001', 'plan', 'standard', 'platform', 'acme', 'acme-1', 'ok', 1, 1,"
+            " true, %s, true, %s, true, %s, now())",
+            [self.env.company.id, self.env.uid, RUN_RESERVE, RUN_RESERVE, RUN_RESERVE],
+        )
+        self.assertFalse(indexer._liwan_indexing_enabled())
+        indexer._liwan_cron_tick()
+        self.assertEqual(self._queue(MODEL), [])
+
+    def test_non_saas_and_unlimited_platform_tenants_continue_indexing(self):
+        indexer = self.indexer.with_user(self.env.ref('liwan_ai.user_ai_indexer'))
+        # Unlimited (ai.balance.granted is None) indexes normally.
+        self._set_features({BALANCE_GRANTED: None, ALLOWANCE_TRIAL: 0, ALLOWANCE_MONTHLY: 0})
+        unlimited_partner = self._partner(name='Unlimited partner')
+        self.assertTrue(indexer._liwan_indexing_enabled())
+        self._tick()
+        self.assertIn(unlimited_partner.id, self._upserts())
+        self._clear_queue()
+        # Customer-hosted (non_saas) ignores SaaS balance limits and indexes normally.
+        self._set_features({BALANCE_GRANTED: 0, ALLOWANCE_TRIAL: 0, ALLOWANCE_MONTHLY: 0})
+        self._set_non_saas()
+        non_saas_partner = self._partner(name='Non-SaaS partner')
+        self.assertTrue(indexer._liwan_indexing_enabled())
+        self._tick()
+        self.assertIn(non_saas_partner.id, self._upserts())
 
 
 @tagged('post_install', '-at_install', 'liwan')

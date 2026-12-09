@@ -1,7 +1,11 @@
 import { readFileSync } from 'node:fs'
+import { MeSchema } from '@liwan/contracts'
+import { createError as createH3Error } from 'h3'
+import { createFetch, FetchError } from 'ofetch'
 import ts from 'typescript'
 import { ref } from 'vue'
 import { expect, it, vi } from 'vitest'
+import { isSchemaError } from '../../composables/useMe'
 import { postLoginPath as realPostLoginPath, type AccessIdentity } from '../../utils/accessPolicy'
 
 function deferred() {
@@ -10,10 +14,11 @@ function deferred() {
   return { promise, resolve }
 }
 
-function loadGuard(client = true, suspended = false, hydrating = false, saas = false) {
+function loadGuard(client = true, suspended = false, hydrating = false, saas = false, initialError: unknown = null) {
   const ready = deferred()
   const notification = deferred()
   const me = ref<unknown>(suspended ? null : { id: 1, ...(saas ? { commercial: { mode: 'saas' } } : {}) })
+  const error = ref<unknown>(suspended ? { statusCode: 403, data: { code: 'tenant_suspended' } } : initialError)
   const refresh = vi.fn(async () => { me.value = { id: 2 } })
   const callHook = vi.fn(() => notification.promise)
   const canReachPath = vi.fn(() => true)
@@ -31,14 +36,14 @@ function loadGuard(client = true, suspended = false, hydrating = false, saas = f
     useCustomerCapabilities: () => ({ can: () => true }),
     defineNuxtRouteMiddleware: (handler: unknown) => handler,
     useNuxtApp: () => ({ $i18n: { t: (key: string) => key }, callHook, isHydrating: hydrating, payload: { serverRendered: true } }),
-    useMe: () => ({ me, error: ref(suspended ? { statusCode: 403, data: { code: 'tenant_suspended' } } : null), ready: ready.promise, refresh }),
+    useMe: () => ({ me, error, ready: ready.promise, refresh }),
     canReachPath,
     appRootFallback,
     planDenialCode,
     postLoginPath,
-    isLoggedOutError: () => suspended,
+    isLoggedOutError: (cause: unknown) => suspended || [401, 403].includes((cause as { statusCode?: number } | null)?.statusCode ?? 0),
     isTenantSuspendedError: () => suspended,
-    isSchemaError: () => false,
+    isSchemaError,
     createError: (input: object) => Object.assign(new Error(), input),
     navigateTo: vi.fn(),
   }
@@ -48,7 +53,7 @@ function loadGuard(client = true, suspended = false, hydrating = false, saas = f
     .replace('export default', 'return')
   const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   const guard = new Function(...Object.keys(bindings), code)(...Object.values(bindings)) as (to: { path: string; fullPath: string; query?: Record<string, unknown>; meta?: { access?: string } }) => Promise<unknown>
-  return { ...bindings, me, trialActivation, guard, ready, notification, refresh, callHook, canReachPath, appRootFallback, planDenialCode, postLoginPath, checked, readyDestination }
+  return { ...bindings, me, error, trialActivation, guard, ready, notification, refresh, callHook, canReachPath, appRootFallback, planDenialCode, postLoginPath, checked, readyDestination }
 }
 
 it('publishes the actual client target before readiness and waits for listeners before refreshing identity', async () => {
@@ -324,4 +329,153 @@ it('asks for the trial check owner on every navigation, so the composable can re
   // Settled once: the second navigation reads the owner but never asks the control plane again.
   expect(view.trialActivation).toHaveBeenCalledTimes(1)
   expect(view.checked.value).toBe(1)
+})
+
+function failedMe(statusCode?: number, code?: string) {
+  return { ...(statusCode ? { statusCode } : {}), ...(code ? { data: { code } } : {}) }
+}
+
+it('retries a transient identity failure once and continues when the second answer succeeds', async () => {
+  const view = loadGuard(false, false, false, false, failedMe(503, 'session_validation_unavailable'))
+  view.me.value = null
+  view.refresh.mockImplementation(async () => { view.error.value = null; view.me.value = { id: 2 } })
+  view.notification.resolve()
+  view.ready.resolve()
+  await view.guard({ path: '/hr', fullPath: '/hr' })
+  expect(view.refresh).toHaveBeenCalledTimes(1)
+  expect(view.canReachPath).toHaveBeenCalledWith({ id: 2 }, '/hr')
+})
+
+it.each([[503, 'session_validation_unavailable'], [504, undefined], [429, 'session_admission_busy']] as const)(
+  'throws the original %s after the second transient failure, never a blanket 502',
+  async (statusCode, code) => {
+    const view = loadGuard(false, false, false, false, failedMe(statusCode, code))
+    view.me.value = null
+    view.notification.resolve()
+    view.ready.resolve()
+    await expect(view.guard({ path: '/hr', fullPath: '/hr' })).rejects.toMatchObject({
+      statusCode, fatal: true, ...(code ? { data: { code } } : {}),
+    })
+    expect(view.refresh).toHaveBeenCalledTimes(1)
+  },
+)
+
+it('retries a failure with no status (network or timeout) once and falls back to 502 only then', async () => {
+  const view = loadGuard(false, false, false, false, failedMe())
+  view.me.value = null
+  view.notification.resolve()
+  view.ready.resolve()
+  await expect(view.guard({ path: '/hr', fullPath: '/hr' })).rejects.toMatchObject({ statusCode: 502, fatal: true })
+  expect(view.refresh).toHaveBeenCalledTimes(1)
+})
+
+it('does not retry a 500 and keeps its status', async () => {
+  const view = loadGuard(false, false, false, false, failedMe(500))
+  view.me.value = null
+  view.notification.resolve()
+  view.ready.resolve()
+  await expect(view.guard({ path: '/hr', fullPath: '/hr' })).rejects.toMatchObject({ statusCode: 500, fatal: true })
+  expect(view.refresh).not.toHaveBeenCalled()
+})
+
+it('leaves a 401 untouched: no retry, no fatal error, back to the login page', async () => {
+  const view = loadGuard(false, false, false, false, failedMe(401))
+  view.me.value = null
+  view.notification.resolve()
+  view.ready.resolve()
+  await view.guard({ path: '/hr', fullPath: '/hr' })
+  expect(view.refresh).not.toHaveBeenCalled()
+  expect(view.navigateTo).toHaveBeenCalledWith({ path: '/login', query: { next: '/hr' } })
+})
+
+async function wrappedFetchFailure(fetchImpl: typeof fetch, timeout?: number) {
+  const run = createFetch({ fetch: fetchImpl })
+  try {
+    await run('/api/v1/me', { retry: 0, ...(timeout ? { timeout } : {}) })
+  } catch (raw) {
+    return createH3Error(raw as Error)
+  }
+  throw new Error('expected fetch to fail')
+}
+
+it('retries an H3Error-wrapped network or timeout FetchError (default statusCode 500) once and falls back to 502', async () => {
+  const networkError = await wrappedFetchFailure(async () => { throw new TypeError('Failed to fetch') })
+  expect(networkError.statusCode).toBe(500)
+
+  const timeoutError = await wrappedFetchFailure(
+    async (_input, init) => new Promise((_, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+    }),
+    10,
+  )
+  expect(timeoutError.statusCode).toBe(500)
+
+  const bareFetchError = createH3Error(new FetchError('[GET] "/api/v1/me": <no response>'))
+  expect(bareFetchError.statusCode).toBe(500)
+
+  for (const wrapped of [networkError, timeoutError, bareFetchError]) {
+    const view = loadGuard(false, false, false, false, wrapped)
+    view.me.value = null
+    view.notification.resolve()
+    view.ready.resolve()
+    await expect(view.guard({ path: '/hr', fullPath: '/hr' })).rejects.toMatchObject({ statusCode: 502, fatal: true })
+    expect(view.refresh).toHaveBeenCalledTimes(1)
+  }
+
+  const recovered = loadGuard(false, false, false, false, networkError)
+  recovered.me.value = null
+  recovered.refresh.mockImplementation(async () => { recovered.error.value = null; recovered.me.value = { id: 2 } })
+  recovered.notification.resolve()
+  recovered.ready.resolve()
+  await recovered.guard({ path: '/hr', fullPath: '/hr' })
+  expect(recovered.refresh).toHaveBeenCalledTimes(1)
+  expect(recovered.canReachPath).toHaveBeenCalledWith({ id: 2 }, '/hr')
+})
+
+it('does not retry an H3Error-wrapped real HTTP 500 FetchError (with or without body) and preserves 500', async () => {
+  const json500 = await wrappedFetchFailure(async () => new Response(
+    JSON.stringify({ statusCode: 500, data: { code: 'internal_error' } }),
+    { status: 500, statusText: 'Internal Server Error', headers: { 'content-type': 'application/json' } },
+  ))
+  const empty500 = await wrappedFetchFailure(async () => new Response(null, { status: 500, statusText: '' }))
+
+  const viewJson = loadGuard(false, false, false, false, json500)
+  viewJson.me.value = null
+  viewJson.notification.resolve()
+  viewJson.ready.resolve()
+  await expect(viewJson.guard({ path: '/hr', fullPath: '/hr' })).rejects.toMatchObject({
+    statusCode: 500,
+    data: { code: 'internal_error' },
+    fatal: true,
+  })
+  expect(viewJson.refresh).not.toHaveBeenCalled()
+
+  const viewEmpty = loadGuard(false, false, false, false, empty500)
+  viewEmpty.me.value = null
+  viewEmpty.notification.resolve()
+  viewEmpty.ready.resolve()
+  await expect(viewEmpty.guard({ path: '/hr', fullPath: '/hr' })).rejects.toMatchObject({ statusCode: 500, fatal: true })
+  expect(viewEmpty.refresh).not.toHaveBeenCalled()
+})
+
+it('does not retry a 502 schema validation error and throws 502 with errors.badPayload', async () => {
+  const zodError = MeSchema.safeParse({ id: 2, lang: null }).error!
+  const schemaError = createH3Error({ statusCode: 502, statusMessage: 'invalid_response', cause: zodError })
+  expect(isSchemaError(schemaError)).toBe(true)
+
+  const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const view = loadGuard(false, false, false, false, schemaError)
+    view.me.value = null
+    view.notification.resolve()
+    view.ready.resolve()
+    await expect(view.guard({ path: '/hr', fullPath: '/hr' })).rejects.toMatchObject({
+      statusCode: 502,
+      statusMessage: 'errors.badPayload',
+      fatal: true,
+    })
+    expect(view.refresh).not.toHaveBeenCalled()
+  } finally {
+    consoleError.mockRestore()
+  }
 })

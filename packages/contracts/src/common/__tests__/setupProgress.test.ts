@@ -5,8 +5,8 @@ const open = (key: string) => ({ key, outcome: null, recorded_by: null, recorded
 const FRESH = { steps: SETUP_STEP_KEYS.map(open), closed_at: null, complete: false }
 
 describe('SetupProgressSchema', () => {
-  it('reads the four steps in the server order, all open', () => {
-    expect(SetupProgressSchema.parse(FRESH).steps.map(step => step.key)).toEqual(['company', 'channels', 'team', 'contacts'])
+  it('reads the six steps in the server order, all open', () => {
+    expect(SetupProgressSchema.parse(FRESH).steps.map(step => step.key)).toEqual(['company', 'apps', 'access', 'team', 'channels', 'contacts'])
   })
 
   it('reads a recorded step and a closed wizard', () => {
@@ -29,7 +29,8 @@ describe('SetupProgressSchema', () => {
 describe('SetupProgressChangeSchema', () => {
   it.each([
     [{ step: 'company', outcome: 'done' }],
-    [{ step: 'channels', outcome: null }],
+    [{ step: 'apps', outcome: null }],
+    [{ step: 'access', outcome: 'skipped' }],
     [{ closed: true }],
     [{ closed: false }],
   ])('accepts %j', (body) => {

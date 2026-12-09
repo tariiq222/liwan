@@ -59,11 +59,11 @@ class LiwanApiResUsers(models.Model):
 
     @contextlib.contextmanager
     def _assert_can_auth(self, user=None):
-        """Slow guessing of one account by its login and where the guesses come from (see ``liwan.login.throttle``).
+        """Limit guessing of one account, per origin and across all origins (see ``liwan.login.throttle``).
 
         Replaces Odoo's per-address cooldown, which behind the proxy is one address for the whole tenant; the
-        per-address limit stays at the edge, which sees the real client. A delayed attempt gets the plain
-        ``AccessDenied`` of a wrong password, so the answer never says that the account is slowed.
+        per-address limit stays at the edge, which sees the real client. A delayed or capped attempt gets the plain
+        ``AccessDenied`` of a wrong password, so the answer never says that the account is limited.
         """
         if not request:
             yield
@@ -71,21 +71,25 @@ class LiwanApiResUsers(models.Model):
         throttle = self.env['liwan.login.throttle']
         login = throttle._liwan_login_of(user)
         key = throttle._liwan_key(login)
-        origin = throttle._liwan_origin(key, request.httprequest)
-        state = throttle._liwan_state(key, origin)
-        if throttle._liwan_delayed(state):
+        origin, trusted = throttle._liwan_origin(key, request.httprequest)
+        if throttle._liwan_delayed(throttle._liwan_state(key, origin)):
+            raise AccessDenied
+        # After the delay, so that a delayed origin takes none of the account's attempts.
+        if not trusted and not throttle._liwan_reserve(key):
             raise AccessDenied
         try:
             yield
         except AccessDenied:
             try:
-                throttle._liwan_record_failure(key, origin, login)
+                throttle._liwan_record_failure(key, origin, login, trusted)
             except Exception as error:  # noqa: BLE001 - a counter fault must not turn the refusal into a server error
                 _logger.warning('sign-in failure not counted: %s', type(error).__name__)
             raise
         else:
-            if state:
-                throttle._liwan_clear(key, origin)
+            try:
+                throttle._liwan_clear(key, (origin, *throttle._liwan_account_origins()))
+            except Exception as error:  # noqa: BLE001 - a counter fault must not turn a sign-in into a server error
+                _logger.warning('sign-in counter not cleared: %s', type(error).__name__)
 
     def _login(self, credential, user_agent_env):
         interactive_password = request and (user_agent_env or {}).get('interactive') and credential.get('type') == 'password'

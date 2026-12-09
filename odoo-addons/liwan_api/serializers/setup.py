@@ -3,7 +3,7 @@ from odoo.addons.liwan_api.serializers.common import iso, ref
 
 
 def dump_setup_progress(steps, closed_at):
-    """The wizard's four steps in order, each with its outcome (``null`` while open), who and when, plus the closed state.
+    """The wizard's six steps in order, each with its outcome (``null`` while open), who and when, plus the closed state.
 
     ``complete`` is derived: every step has an outcome, ``skipped`` counting as handled.
     """

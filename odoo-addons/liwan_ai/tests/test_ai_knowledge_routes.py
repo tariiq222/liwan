@@ -153,6 +153,9 @@ class TestAiKnowledgeResolve(AiProbe, LiwanApiCase):
         self.env['liwan.ai.settings']._liwan_current().knowledge_enabled = False
         self.assertEqual(self._resolve([self._ref(self.partner)]).status_code, 403)
         self.env['liwan.ai.settings']._liwan_current().knowledge_enabled = True
+        self.env['liwan.ai.settings']._liwan_current().provider_mode = 'tenant_key'
+        self.assertEqual(self._resolve([self._ref(self.partner)]).status_code, 403)
+        self.env['liwan.ai.settings']._liwan_current().provider_mode = 'platform'
         set_probe_feature(self, KNOWLEDGE_FEATURE, enabled=False)
         self.assertEqual(self._resolve([self._ref(self.partner)]).status_code, 403)
 
@@ -161,6 +164,9 @@ class TestAiKnowledgeResolve(AiProbe, LiwanApiCase):
         names = lambda: [item['name'] for item in tools._liwan_ai_tools_for_user(self.employee)]  # noqa: E731
         self.assertIn('ai.search_knowledge', names())
         self.assertNotIn('ai.search_knowledge', [item['name'] for item in tools._liwan_ai_tools_for_user(self.employee, mode='setup')])
+        self.env['liwan.ai.settings']._liwan_current().provider_mode = 'tenant_key'
+        self.assertNotIn('ai.search_knowledge', names())
+        self.env['liwan.ai.settings']._liwan_current().provider_mode = 'platform'
         self.env['liwan.ai.settings']._liwan_current().knowledge_enabled = False
         self.assertNotIn('ai.search_knowledge', names())
 

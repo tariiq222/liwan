@@ -375,3 +375,287 @@ class TestPayrollEos(PayrollCase):
         with self.assertRaises(IntegrityError), mute_logger('odoo.sql_db'), self.cr.savepoint():
             Settlement.create(values)
         Settlement.create({**values, 'departure_date': date(2028, 1, 31)})
+
+    def _create_leave(self, employee, leave_type, start, end, *, approve=True, refuse=False):
+        leave = self.env['hr.leave'].create({
+            'employee_id': employee.id,
+            'holiday_status_id': leave_type.id,
+            'request_date_from': start,
+            'request_date_to': end,
+        })
+        if approve:
+            leave.action_approve()
+            self.assertEqual(leave.state, 'validate')
+        elif refuse:
+            leave.action_refuse()
+            self.assertEqual(leave.state, 'refuse')
+        else:
+            self.assertEqual(leave.state, 'confirm')
+        return leave
+
+    def test_service_years_deducts_unpaid_days_across_common_and_leap_years(self):
+        self.assertEqual(service_years(date(2021, 11, 1), date(2026, 10, 31), Decimal(0)), Decimal(5))
+        self.assertEqual(
+            service_years(date(2021, 11, 1), date(2026, 10, 31), Decimal(10)),
+            4 + Decimal(355) / Decimal(365),
+        )
+        self.assertEqual(service_years(date(2021, 11, 1), date(2026, 11, 10), Decimal(10)), Decimal(5))
+        self.assertEqual(
+            service_years(date(2021, 11, 1), date(2026, 10, 31), Decimal('0.5')),
+            4 + Decimal('364.5') / Decimal(365),
+        )
+        # Leap service year (366 days): deducting whole and fractional days stays on the 366-day divisor.
+        self.assertEqual(
+            service_years(date(2023, 3, 1), date(2024, 2, 29), Decimal(10)),
+            Decimal(356) / Decimal(366),
+        )
+        self.assertEqual(
+            service_years(date(2023, 3, 1), date(2024, 2, 29), Decimal('0.5')),
+            Decimal('365.5') / Decimal(366),
+        )
+        self.assertEqual(
+            service_years(date(2024, 2, 29), date(2028, 2, 28), Decimal('0.5')),
+            3 + Decimal('365.5') / Decimal(366),
+        )
+        # Unpaid days equal to or greater than total service clamp cleanly at zero.
+        self.assertEqual(service_years(date(2026, 11, 1), date(2026, 11, 10), Decimal(10)), Decimal(0))
+        self.assertEqual(service_years(date(2026, 11, 1), date(2026, 11, 10), Decimal(25)), Decimal(0))
+        self.assertEqual(
+            service_years(date(2026, 11, 1), date(2026, 11, 1), Decimal('0.5')),
+            Decimal('0.5') / Decimal(365),
+        )
+
+    def test_validated_unpaid_leave_deducts_service_years_and_crosses_five_year_threshold(self):
+        unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
+        day = date(2026, 12, 10)
+        employee = self.make_employee('Eos Five Year', start=date(2021, 12, 1))
+        self.set_compensation(employee, 12000, iban=LEAVER_IBAN, gosi_registration_date=date(2020, 1, 1))
+        employee.write({'departure_date': day, 'departure_reason_id': self.resigned.id})
+
+        # Baseline with zero unpaid leave: 5 years + 10 days -> above 5-year threshold (resignation factor 2/3).
+        raw_years = 5 + Decimal(10) / Decimal(365)
+        raw_resignation = eos_award(Decimal(12000), raw_years, 'resignation')
+        raw_termination = eos_award(Decimal(12000), raw_years, 'termination')
+        res = self._estimate(self.reader, employee, f'?date={day}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(
+            (res.json()['service_years'], res.json()['award']),
+            (round(float(raw_years), 4), float(raw_resignation)),
+        )
+        res = self._estimate(self.reader, employee, f'?date={day}&case=termination')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()['award'], float(raw_termination))
+
+        # 15 validated unpaid days inside [2021-12-01, 2026-12-10]: drops to 4 + 360/365 (< 5 years, factor 1/3).
+        self._create_leave(employee, unpaid, date(2026, 6, 1), date(2026, 6, 15))
+        deducted_years = 4 + Decimal(360) / Decimal(365)
+        deducted_resignation = eos_award(Decimal(12000), deducted_years, 'resignation')
+        deducted_termination = eos_award(Decimal(12000), deducted_years, 'termination')
+        res = self._estimate(self.reader, employee, f'?date={day}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(
+            (res.json()['service_years'], res.json()['award']),
+            (round(float(deducted_years), 4), float(deducted_resignation)),
+        )
+        self.assertLess(deducted_resignation, raw_resignation / 2)
+
+        res = self._estimate(self.reader, employee, f'?date={day}&case=termination')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()['award'], float(deducted_termination))
+
+        draft = self._put_settlement(self.officer, employee, {'case': 'resignation', 'open_deductions': 0})
+        self.assertEqual(draft.status_code, 200, draft.text)
+        self.assertEqual(
+            (draft.json()['service_years'], draft.json()['award']),
+            (round(float(deducted_years), 4), float(deducted_resignation)),
+        )
+
+        # A validated unpaid leave straddling the departure date deducts only the days inside [start, day].
+        self._create_leave(employee, unpaid, date(2026, 12, 8), date(2026, 12, 15))
+        straddled_years = 4 + Decimal(357) / Decimal(365)
+        res = self._estimate(self.reader, employee, f'?date={day}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(
+            (res.json()['service_years'], res.json()['award']),
+            (round(float(straddled_years), 4), float(eos_award(Decimal(12000), straddled_years, 'resignation'))),
+        )
+
+    def test_unapproved_refused_and_out_of_window_unpaid_leaves_are_not_deducted(self):
+        unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
+        employee = self.make_employee('Eos Ignored Unpaid', start=date(2020, 1, 1))
+        employee.version_id.contract_date_end = date(2022, 12, 31)
+        self.env['hr.version'].create({
+            'employee_id': employee.id,
+            'date_version': date(2023, 12, 1),
+            'contract_date_start': date(2023, 12, 1),
+            'country_id': employee.version_id.country_id.id,
+            'resource_calendar_id': employee.version_id.resource_calendar_id.id,
+        })
+        self.set_compensation(employee, 8000, 2000, 500, iban=LEAVER_IBAN, gosi_registration_date=date(2020, 1, 1))
+        # Unapproved (confirm) and refused unpaid leaves inside [start, day].
+        self._create_leave(employee, unpaid, date(2026, 4, 1), date(2026, 4, 10), approve=False)
+        self._create_leave(employee, unpaid, date(2026, 5, 1), date(2026, 5, 10), approve=False, refuse=True)
+        # Validated unpaid leaves completely outside [start, day] (prior contract and after departure).
+        self._create_leave(employee, unpaid, date(2022, 5, 1), date(2022, 5, 20), approve=True)
+        self._create_leave(employee, unpaid, date(2026, 12, 5), date(2026, 12, 15), approve=True)
+
+        res = self._estimate(self.reader, employee, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual((res.json()['start_date'], res.json()['service_years'], res.json()['award']),
+                         ('2023-12-01', 3, 5250))
+
+    def test_paid_annual_and_sick_leave_are_not_deducted_from_service_years(self):
+        annual = self.env.ref('hr_holidays.leave_type_paid_time_off')
+        sick = self.env.ref('hr_holidays.leave_type_sick_time_off')
+        self._create_leave(self.leaver, annual, date(2026, 3, 1), date(2026, 3, 5), approve=True)
+        self._create_leave(self.leaver, sick, date(2026, 4, 1), date(2026, 4, 10), approve=True)
+
+        res = self._estimate(self.reader, self.leaver, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual((res.json()['service_years'], res.json()['award']), (3, 5250))
+
+    def test_approved_payslip_absence_days_deduct_service_years_and_draft_does_not(self):
+        self._login(self.officer)
+        run = self.api('POST', RUNS, json={'month': '2026-09'}).json()
+        slip = self.env['hr.payslip'].search([
+            ('payslip_run_id', '=', run['id']), ('employee_id', '=', self.leaver.id),
+        ])
+        res = self.api('PATCH', f"{RUNS}/{run['id']}/payslips/{slip.id}/inputs", json={'absence_days': 5})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(self.api('POST', f"{RUNS}/{run['id']}/compute").status_code, 200)
+
+        # Unapproved (computed) payslip absence days are not deducted yet.
+        res = self._estimate(self.reader, self.leaver, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual((res.json()['service_years'], res.json()['award']), (3, 5250))
+
+        # Once the payroll run is approved, the 5 unpaid absence days are deducted inside [start, day].
+        self._login(self.approver)
+        self.assertEqual(self.api('POST', f"{RUNS}/{run['id']}/approve").status_code, 200)
+        deducted_years = 2 + Decimal(360) / Decimal(365)
+        expected_award = float(eos_award(Decimal(10500), deducted_years, 'resignation'))
+        res = self._estimate(self.reader, self.leaver, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual((res.json()['service_years'], res.json()['award']),
+                         (round(float(deducted_years), 4), expected_award))
+
+        # An estimate dated before the September payslip does not deduct September's absence days.
+        before_sept = date(2026, 8, 31)
+        expected_before = service_years(date(2023, 12, 1), before_sept)
+        res = self._estimate(self.reader, self.leaver, f'?date={before_sept}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()['service_years'], round(float(expected_before), 4))
+
+    def test_unpaid_leave_approved_after_draft_blocks_settlement_confirm(self):
+        unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
+        self.assertEqual(self._put_settlement(self.officer, self.leaver, {'case': 'resignation'}).status_code, 200)
+        self._create_leave(self.leaver, unpaid, date(2026, 6, 1), date(2026, 6, 10), approve=True)
+
+        res = self._confirm(self.approver, self.leaver)
+        self.assertEqual((res.status_code, res.json()['code']), (422, 'settlement_changed'))
+        deducted_years = 2 + Decimal(355) / Decimal(365)
+        expected_award = float(eos_award(Decimal(10500), deducted_years, 'resignation'))
+        self.assertEqual(res.json()['details']['recomputed']['award'], expected_award)
+
+        self.assertEqual(self._put_settlement(self.officer, self.leaver, {}).status_code, 200)
+        confirmed = self._confirm(self.approver, self.leaver)
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertEqual((confirmed.json()['service_years'], confirmed.json()['award']),
+                         (round(float(deducted_years), 4), expected_award))
+
+    def _approve_month_with_absence(self, employee, month, absence_days):
+        self._login(self.officer)
+        run = self.api('POST', RUNS, json={'month': month}).json()
+        slip = self.env['hr.payslip'].search([
+            ('payslip_run_id', '=', run['id']), ('employee_id', '=', employee.id),
+        ])
+        res = self.api('PATCH', f"{RUNS}/{run['id']}/payslips/{slip.id}/inputs", json={'absence_days': absence_days})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(self.api('POST', f"{RUNS}/{run['id']}/compute").status_code, 200)
+        self._login(self.approver)
+        approved = self.api('POST', f"{RUNS}/{run['id']}/approve")
+        self.assertEqual(approved.status_code, 200, approved.text)
+        return slip
+
+    def test_same_month_unpaid_leave_and_absence_cap_and_straddling_payslip(self):
+        unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
+        # Non-Saudi employee pays zero employee GOSI so a fully unpaid month has zero net (never negative_net).
+        employee = self.make_employee('Eos Capped Absence', country='EG', start=date(2023, 12, 1))
+        self.set_compensation(employee, 8000, 2000, 500, iban=LEAVER_IBAN)
+        # 20 validated unpaid leave days + 15 approved absence days in 30-day September: capped at 30 days total.
+        self._create_leave(employee, unpaid, date(2026, 9, 1), date(2026, 9, 20), approve=True)
+        self._approve_month_with_absence(employee, '2026-09', 15)
+
+        capped_years = 2 + Decimal(335) / Decimal(365)
+        res = self._estimate(self.reader, employee, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(
+            (res.json()['service_years'], res.json()['award']),
+            (round(float(capped_years), 4), float(eos_award(Decimal(10500), capped_years, 'resignation'))),
+        )
+
+        # Straddling departure on 2026-09-25: 25 calendar days in window, 20 unpaid leave -> absence capped at 5.
+        mid = date(2026, 9, 25)
+        straddle_years = service_years(date(2023, 12, 1), mid, Decimal(25))
+        res = self._estimate(self.reader, employee, f'?date={mid}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(
+            (res.json()['service_years'], res.json()['award']),
+            (round(float(straddle_years), 4), float(eos_award(Decimal(10500), straddle_years, 'resignation'))),
+        )
+
+    def test_refunded_original_and_credit_note_payslips_are_excluded_from_absence_days(self):
+        slip = self._approve_month_with_absence(self.leaver, '2026-09', 5)
+        deducted_years = 2 + Decimal(360) / Decimal(365)
+        res = self._estimate(self.reader, self.leaver, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()['service_years'], round(float(deducted_years), 4))
+
+        slip.refund_sheet()
+        refund = slip.refunded_id
+        self.assertTrue(refund and refund.credit_note and refund.state == 'done')
+        if not refund.input_line_ids.filtered(lambda line: line.code == 'WV_ABSENCE_DAYS'):
+            self.env['hr.payslip.input'].create({
+                'name': 'Absence days', 'code': 'WV_ABSENCE_DAYS', 'amount': 5,
+                'payslip_id': refund.id, 'contract_id': refund.contract_id.id,
+            })
+
+        # Both the refunded original payslip and its credit note are excluded.
+        res = self._estimate(self.reader, self.leaver, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual((res.json()['service_years'], res.json()['award']), (3, 5250))
+
+        # Cancelling the refund restores the original payslip's absence days.
+        refund.write({'state': 'cancel'})
+        res = self._estimate(self.reader, self.leaver, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()['service_years'], round(float(deducted_years), 4))
+
+    def test_prior_contract_approved_payslip_absence_before_rehire_is_excluded(self):
+        employee = self.make_employee('Eos Rehire Slip', start=date(2020, 1, 1))
+        employee.version_id.contract_date_end = date(2022, 12, 31)
+        self.env['hr.version'].create({
+            'employee_id': employee.id,
+            'date_version': date(2023, 12, 1),
+            'contract_date_start': date(2023, 12, 1),
+            'country_id': employee.version_id.country_id.id,
+            'resource_calendar_id': employee.version_id.resource_calendar_id.id,
+        })
+        self.set_compensation(employee, 8000, 2000, 500, iban=LEAVER_IBAN, gosi_registration_date=date(2020, 1, 1))
+        self._approve_month_with_absence(employee, '2022-10', 7)
+
+        res = self._estimate(self.reader, employee, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(
+            (res.json()['start_date'], res.json()['service_years'], res.json()['award']),
+            ('2023-12-01', 3, 5250),
+        )
+
+    def test_empty_unpaid_leave_types_setting_computes_estimate_cleanly(self):
+        unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
+        self.env['liwan.hr.payroll.settings']._liwan_save(self.env.company, {'unpaid_leave_type_ids': [(6, 0, [])]})
+        self._create_leave(self.leaver, unpaid, date(2026, 6, 1), date(2026, 6, 10), approve=True)
+
+        res = self._estimate(self.reader, self.leaver, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual((res.json()['service_years'], res.json()['award']), (3, 5250))

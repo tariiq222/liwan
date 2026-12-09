@@ -2,7 +2,7 @@
 import { canUseSetup, handledSteps, SETUP_PATH, SETUP_STEP_COUNT, setupIsOpen } from '@/composables/setup/setupSteps'
 import { useSetupProgress } from '@/composables/setup/useSetupProgress'
 
-// A compact card on home while first-run setup is open: progress out of 4 steps and a link to /setup, never a redirect.
+// A compact card on home while first-run setup is open: progress out of the setup steps and a link to /setup, never a redirect.
 // Only a user the route admits asks for the progress at all; a refusal (a branch session) leaves the card out.
 const { t } = useI18n()
 const { me } = useMe()

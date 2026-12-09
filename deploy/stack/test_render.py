@@ -259,6 +259,42 @@ class RenderedStack(unittest.TestCase):
         with self.assertRaises(render.StackError):
             render.sizing_variables({key: '0'})
 
+    def test_sizing_follows_box_profile_and_refuses_unknown_profiles(self):
+        default_vars = render.sizing_variables({})
+        self.assertEqual(default_vars, render.sizing_variables({odoo_sizing.BOX_PROFILE_KEY: ''}))
+        self.assertEqual(default_vars, render.sizing_variables({odoo_sizing.BOX_PROFILE_KEY: 'jeddah_a1'}))
+
+        small_vars = render.sizing_variables({odoo_sizing.BOX_PROFILE_KEY: 'staging_12g'})
+        expected = odoo_sizing.plan_for_profile('staging_12g')
+        self.assertEqual(small_vars, odoo_sizing.compose_variables(expected))
+        self.assertEqual(small_vars['LIWAN_ODOO_MEM_LIMIT'], '4096m')
+        self.assertEqual(small_vars['LIWAN_DB_MEM_LIMIT'], '5120m')
+        self.assertEqual(small_vars['LIWAN_PG_SHARED_BUFFERS'], '1GB')
+        self.assertLess(
+            int(small_vars['LIWAN_ODOO_MEM_LIMIT'].removesuffix('m')),
+            int(default_vars['LIWAN_ODOO_MEM_LIMIT'].removesuffix('m')),
+        )
+
+        # Rendered odoo.conf for the 12 GiB profile passes the shared runtime validator.
+        conf = render.odoo_conf({
+            'DB_PASSWORD': 'db-secret-value',
+            'LIWAN_ODOO_ADMIN_PASSWD': '$pbkdf2-sha512$29000$abc',
+            odoo_sizing.BOX_PROFILE_KEY: 'staging_12g',
+        })
+        self.assertIn(f'workers = {expected.workers}\n', conf)
+        self.assertIn(f'max_cron_threads = {expected.max_cron_threads}\n', conf)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'odoo.conf'
+            path.write_text(conf, encoding='utf-8')
+            os.chmod(path, 0o400)
+            validate_odoo_config.validate_config(str(path))
+
+        secret = 'hunter2-unknown-box'
+        with self.assertRaises(render.StackError) as raised:
+            render.sizing_variables({odoo_sizing.BOX_PROFILE_KEY: secret})
+        self.assertIn(odoo_sizing.BOX_PROFILE_KEY, str(raised.exception))
+        self.assertNotIn(secret, str(raised.exception))
+
     def test_harness_stack_render_uses_env_capacity_for_sizing_and_odoo_conf(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location(

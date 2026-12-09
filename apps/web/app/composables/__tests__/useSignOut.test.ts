@@ -77,7 +77,7 @@ it('ends the session, forgets the local state of the user and goes to sign-in', 
   expect(fetch).toHaveBeenCalledWith('/api/auth/logout', { method: 'POST', body: {} })
   expect(removeItem).toHaveBeenCalledWith('liwan-nav:7')
   expect(clearSessionDrafts).toHaveBeenCalledTimes(1)
-  expect(cookieWrites).toEqual(['liwan-recent-projects=; Max-Age=0; Path=/'])
+  expect(cookieWrites).toEqual(['liwan-recent-projects=; Max-Age=0; Path=/; SameSite=Lax'])
   expect(cancelQueries).toHaveBeenCalledTimes(1)
   expect(clear).toHaveBeenCalledTimes(1)
   expect(navigate).toHaveBeenCalledWith('/login')

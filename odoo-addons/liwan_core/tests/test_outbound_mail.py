@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import threading
+from datetime import UTC, datetime
 
 from odoo.tests import TransactionCase, new_test_user, tagged
 from odoo.tools import config
@@ -158,3 +159,39 @@ class TestOutboundMail(TransactionCase):
         self.assertTrue(message['Subject'].startswith('123456 · '))
         self.assertIn('123456', message.get_body(('plain',)).get_content())
         self.assertIn('user-select:all', message.get_body(('html',)).get_content())
+
+    def test_new_connection_notice_goes_through_the_shared_send(self):
+        self.env['ir.config_parameter'].set_param('web.base.url', 'https://acme.liwanos.com')
+        self.env['ir.config_parameter'].set_param('mail.default.from', SENDER)
+        when = datetime(2026, 12, 4, 18, 30, tzinfo=UTC)
+        self.env['liwan.account.mail']._liwan_send_notice(
+            'to@example.com', 'Layla', 'new_connection', when=when, device='Chrome · Macos',
+        )
+        self.assertEqual(self.sent, [])
+        self._run_postcommit()
+        self.assertEqual(len(self.sent), 1)
+        message = self.sent[0][1]
+        self.assertEqual((message['To'], message['From']), ('to@example.com', SENDER))
+        self.assertIn('New sign-in to your account', message['Subject'])
+        plain = message.get_body(('plain',)).get_content()
+        html = message.get_body(('html',)).get_content()
+        for part in (plain, html):
+            self.assertIn('Layla', part)
+            self.assertIn('Chrome · Macos', part)
+            self.assertIn('2026-12-04 21:30', part)
+            self.assertIn('https://acme.liwanos.com/forgot-password', part)
+
+    def test_new_connection_notice_without_base_url_logs_and_never_raises(self):
+        self.env['ir.config_parameter'].set_param('web.base.url', '')
+        self.env['ir.config_parameter'].set_param('mail.default.from', SENDER)
+        when = datetime(2026, 12, 4, 18, 30, tzinfo=UTC)
+        self.env['liwan.account.mail']._liwan_send_notice(
+            'to@example.com', 'Layla', 'new_connection', when=when, device='Chrome · Macos',
+        )
+        with self.assertLogs('odoo.addons.liwan_core.models.outbound_mail', 'WARNING') as logs:
+            self._run_postcommit()
+        self.assertEqual(
+            logs.output[0].split(':', 2)[2],
+            'new_connection mail not delivered: web.base.url is not configured',
+        )
+        self.assertEqual(self.sent, [])

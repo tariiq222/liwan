@@ -20,5 +20,6 @@ from . import (
     sales_settings,
     staff_billing,
     template_service,
+    tenant_export,
     visibility,
 )

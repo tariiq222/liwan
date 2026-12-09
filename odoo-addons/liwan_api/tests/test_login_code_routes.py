@@ -291,6 +291,107 @@ class TestLoginCodeRoutes(LiwanApiCase):
         self.assertEqual(followed.json()['login'], 'api_emp')
         self.assertEqual(len(self.sent), sent_before, 'a remembered device needs no new code')
 
+    def _capture_notices(self):
+        notices = []
+        self.patch(
+            type(self.env['liwan.account.mail']), '_liwan_send_notice',
+            lambda model, recipient, name, purpose, **facts: notices.append((recipient, name, purpose, facts)),
+        )
+        return notices
+
+    def test_a_code_sign_in_sends_the_new_device_notice_once(self):
+        self._issue()
+        notices = self._capture_notices()
+        res = self.api('POST', '/api/v1/auth/verify', {'code': self.sent_code()})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(len(notices), 1)
+        recipient, name, purpose, facts = notices[0]
+        self.assertEqual((recipient, name, purpose), (self.employee.login, self.employee.name, 'new_connection'))
+        self.assertIsNotNone(facts['when'].tzinfo)
+        self.assertEqual(set(facts), {'when', 'device'})
+
+    def test_a_code_sign_in_parses_browser_and_os_into_the_notice_device(self):
+        self._issue()
+        notices = self._capture_notices()
+        browser_ua = (
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
+            'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+        )
+        res = self.url_open(
+            '/api/v1/auth/verify',
+            json={'code': self.sent_code()},
+            headers={'Content-Type': 'application/json', 'User-Agent': browser_ua},
+            method='POST',
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(len(notices), 1)
+        self.assertEqual(notices[0][3]['device'], 'Chrome · Macos')
+
+    def test_a_code_sign_in_with_missing_or_unknown_user_agent_leaves_device_none(self):
+        for ua in (None, '', 'not-a-browser///'):
+            with self.subTest(user_agent=ua):
+                self.opener.cookies.clear()
+                self.env['liwan.login.code'].search([]).unlink()
+                self._issue()
+                notices = self._capture_notices()
+                res = self.url_open(
+                    '/api/v1/auth/verify',
+                    json={'code': self.sent_code()},
+                    headers={'Content-Type': 'application/json', 'User-Agent': ua},
+                    method='POST',
+                )
+                self.assertEqual(res.status_code, 200, res.text)
+                self.assertEqual(len(notices), 1)
+                self.assertIsNone(notices[0][3]['device'])
+
+    def test_verify_still_finishes_when_notice_mail_config_is_missing_or_delivery_fails(self):
+        # Missing web.base.url and sender must never block step 2 (/api/v1/auth/verify).
+        self._issue(channel='sms')
+        params = self.env['ir.config_parameter']
+        previous_base_url = params.get_param('web.base.url')
+        previous_sender = params.get_param('mail.default.from')
+        try:
+            params.set_param('web.base.url', '')
+            params.set_param('mail.default.from', '')
+            res = self.api('POST', '/api/v1/auth/verify', {'code': self.sent_code()})
+            self.assertEqual(res.status_code, 200, res.text)
+            self.assertEqual(self.api('GET', '/api/v1/me').status_code, 200)
+        finally:
+            params.set_param('web.base.url', previous_base_url or '')
+            params.set_param('mail.default.from', previous_sender or '')
+
+        # A failing SMTP server must also leave sign-in unaffected.
+        self.opener.cookies.clear()
+        self.env['liwan.login.code'].search([]).unlink()
+        params.set_param('web.base.url', 'https://acme.liwanos.com')
+        params.set_param('mail.default.from', 'LiwanOS <no-reply@example.test>')
+
+        def failing_send(server, message, *args, **kwargs):
+            msg = 'smtp down'
+            raise OSError(msg)
+
+        self.patch(type(self.env['ir.mail_server']), 'send_email', failing_send)
+        self._issue(channel='sms')
+        res = self.api('POST', '/api/v1/auth/verify', {'code': self.sent_code()})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(self.api('GET', '/api/v1/me').status_code, 200)
+
+    def test_a_refused_code_sends_no_notice(self):
+        self._issue()
+        notices = self._capture_notices()
+        res = self.api('POST', '/api/v1/auth/verify', {'code': '000000'})
+        self.assertNotEqual(res.status_code, 200)
+        self.assertEqual(notices, [])
+
+    def test_a_remembered_device_sign_in_sends_no_notice(self):
+        self._issue()
+        self.api('POST', '/api/v1/auth/verify', {'code': self.sent_code(), 'remember': True, 'label': 'browser'})
+        self.authenticate()
+        notices = self._capture_notices()
+        res = self.api('POST', '/api/v1/auth/device', {})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(notices, [])
+
     def test_an_unremembered_browser_has_no_device_to_use(self):
         self.authenticate()
         res = self.api('POST', '/api/v1/auth/device', {})

@@ -41,11 +41,32 @@ class LiwanAiSettings(models.Model):
     knowledge_enabled = fields.Boolean(required=True, default=False)
     revision = fields.Integer(required=True, default=1)
 
+    def _liwan_lock(self, *, shared=False):
+        """Serialize settings changes (``FOR UPDATE``) against the knowledge indexer cron (``FOR SHARE``).
+
+        Holding ``FOR SHARE`` across a cron tick and ``FOR UPDATE`` across a settings write (including its index reset)
+        guarantees an in-flight tick never inserts post-reset upserts or stale cursors after switching to ``tenant_key``
+        or turning knowledge off.
+        """
+        if not self:
+            return self
+        self.env.cr.execute(
+            ('SELECT id FROM liwan_ai_settings WHERE id = ANY(%s) ORDER BY id FOR SHARE'
+             if shared else 'SELECT id FROM liwan_ai_settings WHERE id = ANY(%s) ORDER BY id FOR UPDATE'),
+            [self.ids],
+        )
+        self.invalidate_recordset()
+        return self
+
     def write(self, vals):
+        self._liwan_lock()
         switching_off = vals.get('knowledge_enabled') is False and any(self.mapped('knowledge_enabled'))
+        leaving_platform = vals.get('provider_mode') == 'tenant_key' and any(
+            record.provider_mode != 'tenant_key' and record.knowledge_enabled for record in self
+        )
         result = super().write(vals)
-        if switching_off:
-            # Turned off: the index and the text still waiting in the queue are dropped, and a later switch-on reads again.
+        if switching_off or leaving_platform:
+            # Turned off or moved to the tenant's own key: drop the index and any queued text so nothing reaches the platform embedder.
             self.env['liwan.ai.knowledge.indexer']._liwan_rebuild()
         return result
 

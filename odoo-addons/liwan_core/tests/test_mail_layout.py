@@ -1,4 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from datetime import UTC, datetime
+
 from markupsafe import Markup
 
 from odoo.tests import TransactionCase, tagged
@@ -13,6 +15,7 @@ from odoo.addons.liwan_core.models.mail_layout import (
     Text,
     bold,
 )
+from odoo.addons.liwan_core.models.outbound_mail import OutboundMailNotConfigured
 
 BASE = 'https://acme.liwanos.com'
 LINK = f'{BASE}/join?token=a%2Bb'
@@ -93,21 +96,25 @@ class TestMailLayout(TransactionCase):
             self.assertIn(line, text)
         self.assertIn(f'{BASE}/email/mark.png', html)
         self.assertIn(f'{BASE}/email/sadu-tile.png', html)
+        self.assertIn('bgcolor="#f7f6fa"', html)
         self.assertIn('bgcolor="#14102a"', html)
+        self.assertIn('<meta name="supported-color-schemes" content="light">', html)
+        self.assertIn(':root{color-scheme:light only}', html)
 
-    def test_without_a_base_url_the_images_are_left_out_and_the_ink_stays(self):
+    def test_without_a_base_url_the_images_are_left_out_and_the_light_background_stays(self):
         html, _text = mail_layout.render(('k', 'k'), (), '')
         self.assertNotIn('<img', html)
         self.assertNotIn('/email/', html)
+        self.assertIn('bgcolor="#f7f6fa"', html)
         self.assertIn('bgcolor="#14102a"', html)
 
     def test_code_box_selects_whole_and_stays_in_the_text(self):
         html, text = mail_layout.render(('k', 'k'), (Code('843879'),), BASE)
         self.assertIn('-webkit-user-select:all;user-select:all">843879</div>', html)
-        self.assertIn('نسخ الرمز', html)
-        self.assertIn('Copy code', html)
-        self.assertIn('المس الرمز مرة واحدة لتحديده كاملًا ثم انسخه', html)
-        self.assertIn('Tap the code once to select it all, then copy', html)
+        self.assertNotIn('نسخ الرمز', html)
+        self.assertNotIn('Copy code', html)
+        self.assertNotIn('المس الرمز', html)
+        self.assertNotIn('Tap the code', html)
         self.assertIn('843879', text)
 
     def test_sign_in_code_message_starts_its_subject_with_the_code(self):
@@ -136,6 +143,37 @@ class TestMailLayout(TransactionCase):
         content = MESSAGES['invite']('Layla', ('Evil\r\nBcc: x@example.com', 'acme'), LINK)
         self.assertNotIn('\n', content['subject'])
         self.assertNotIn('\r', content['subject'])
+
+    def test_new_connection_notice_is_liwanos_only_and_shows_riyadh_time(self):
+        link = f'{BASE}/forgot-password'
+        when = datetime(2026, 12, 4, 18, 30, tzinfo=UTC)
+        content = MESSAGES['new_connection']('Layla', WORKSPACE, link, when=when, device='Chrome <b>')
+        html, text = mail_layout.render(content['kicker'], content['blocks'], BASE)
+        self.assertIn('تسجيل دخول من جهاز جديد', html)
+        self.assertIn('New sign-in to your account', html)
+        self.assertIn('إذا لم تكن أنت، غيّر كلمة المرور الآن.', html)
+        self.assertIn('2026-12-04 21:30', html)
+        self.assertIn('Chrome &lt;b&gt;', html)
+        self.assertIn(f'href="{link}"', html)
+        self.assertIn(link, text)
+        for stock in ('Powered by Odoo', 'odoo.com', '/web/reset_password', 'two-factor', 'Two-factor'):
+            self.assertNotIn(stock, html)
+        self.assertNotIn(' من None', html)
+
+    def test_new_connection_notice_without_a_device_names_none(self):
+        content = MESSAGES['new_connection'](
+            'Layla', WORKSPACE, f'{BASE}/forgot-password', when=datetime(2026, 12, 4, 18, 30, tzinfo=UTC),
+        )
+        html, _text = mail_layout.render(content['kicker'], content['blocks'], BASE)
+        self.assertNotIn('None', html)
+        self.assertIn('2026-12-04 21:30', html)
+
+    def test_page_link_exists_only_for_page_notices_and_needs_a_base_url(self):
+        mail = self.env['liwan.account.mail']
+        self.assertEqual(mail._liwan_page(BASE, 'new_connection'), f'{BASE}/forgot-password')
+        self.assertIsNone(mail._liwan_page(BASE, 'login_throttled'))
+        with self.assertRaises(OutboundMailNotConfigured):
+            mail._liwan_page('', 'new_connection')
 
     def test_throttled_notice_has_no_link(self):
         content = MESSAGES['login_throttled']('Layla', WORKSPACE)

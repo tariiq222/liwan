@@ -19,7 +19,7 @@ import argparse
 import json
 import math
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # Odoo's documented worker formula: (CPU * 2) + 1.
 WORKERS_PER_CPU_FORMULA = 2
@@ -101,6 +101,8 @@ class Box:
 
 
 BOX_JEDDAH_A1 = Box(name=BOX_JEDDAH_A1, ocpu=4, memory_gib=24)
+# Staging runs on a 2 OCPU / 12 GiB Arm host alongside Openship (`deploy/environments/README.md`).
+BOX_STAGING_12G = Box(name='VM.Standard.A1.Flex 2 OCPU / 12 GB (staging)', ocpu=2, memory_gib=12)
 
 
 @dataclass(frozen=True)
@@ -139,6 +141,57 @@ class Assumptions:
     sidecar_rss_mib: int = 512
     # The operating system, Docker daemon and page cache the box keeps for itself.
     os_headroom_mib: int = 2048
+
+
+@dataclass(frozen=True)
+class BoxProfile:
+    """One named host shape and its matching service assumptions."""
+
+    name: str
+    box: Box
+    assumptions: Assumptions
+
+
+BOX_PROFILE_KEY = 'LIWAN_BOX_PROFILE'
+DEFAULT_BOX_PROFILE = 'jeddah_a1'
+# Named box profiles selectable by `LIWAN_BOX_PROFILE` in an environment file.
+# Unset defaults to `jeddah_a1` (4 OCPU / 24 GiB). `staging_12g` fits a 2 OCPU / 12 GiB host
+# alongside Openship while keeping the AI service's connection budget and full 2 GiB OS headroom.
+BOX_PROFILES: dict[str, BoxProfile] = {
+    'jeddah_a1': BoxProfile(
+        name='jeddah_a1',
+        box=BOX_JEDDAH_A1,
+        assumptions=Assumptions(),
+    ),
+    'staging_12g': BoxProfile(
+        name='staging_12g',
+        box=BOX_STAGING_12G,
+        assumptions=Assumptions(
+            max_cron_threads=1,
+            postgres_shared_buffers_mib=1024,
+            web_rss_mib=512,
+            sidecar_rss_mib=512,
+            os_headroom_mib=2048,
+        ),
+    ),
+}
+
+
+def profile_named(name: str | None) -> BoxProfile:
+    """Return the named box profile, or the default when ``name`` is unset or blank."""
+    key = (name or '').strip()
+    if not key:
+        return BOX_PROFILES[DEFAULT_BOX_PROFILE]
+    if key not in BOX_PROFILES:
+        choices = ', '.join(sorted(BOX_PROFILES))
+        raise SizingError(f'{BOX_PROFILE_KEY} must be one of {choices}')
+    return BOX_PROFILES[key]
+
+
+def plan_for_profile(name: str | None, *, tenants: int = DEFAULT_TENANT_CAPACITY) -> Sizing:
+    """Compute the sizing plan for one named box profile and tenant count."""
+    profile = profile_named(name)
+    return compute(profile.box, replace(profile.assumptions, tenants=tenants))
 
 
 @dataclass(frozen=True)
@@ -501,10 +554,12 @@ def build_parser():
         prog='odoo_sizing.py',
         description='Compute the production Odoo/PostgreSQL/pgbouncer sizing for one application server.',
     )
-    parser.add_argument('--ocpu', type=int, default=BOX_JEDDAH_A1.ocpu,
-                        help='ARM cores of the application server')
-    parser.add_argument('--memory-gib', type=int, default=BOX_JEDDAH_A1.memory_gib,
-                        help='memory of the application server in GiB')
+    parser.add_argument('--profile', default=None,
+                        help=f'named box profile ({", ".join(sorted(BOX_PROFILES))}); cannot be combined with --ocpu or --memory-gib')
+    parser.add_argument('--ocpu', type=int, default=None,
+                        help=f'ARM cores of the application server (default {BOX_JEDDAH_A1.ocpu})')
+    parser.add_argument('--memory-gib', type=int, default=None,
+                        help=f'memory of the application server in GiB (default {BOX_JEDDAH_A1.memory_gib})')
     parser.add_argument('--tenants', type=int, default=Assumptions.tenants,
                         help='tenants the box must serve')
     parser.add_argument('--render', choices=('odoo', 'json'), default='json',
@@ -515,15 +570,22 @@ def build_parser():
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
-    box = Box(name=f'operator box {args.ocpu} OCPU / {args.memory_gib} GiB',
-              ocpu=args.ocpu, memory_gib=args.memory_gib)
     try:
         # The CLI refuses what one pool may not serve, before any plan is printed: the pool's own reader
         # (`deploy/release/pools.py`) holds the same bound. `compute` keeps accepting any positive count, because the
         # tests drive it with numbers the CLI must never render.
         if not 1 <= args.tenants <= TENANT_CAPACITY_CEILING:
             raise SizingError(f'--tenants is a whole number from 1 to {TENANT_CAPACITY_CEILING}')
-        sizing = compute(box, Assumptions(tenants=args.tenants))
+        if args.profile is not None:
+            if args.ocpu is not None or args.memory_gib is not None:
+                raise SizingError('--profile cannot be combined with --ocpu or --memory-gib')
+            sizing = plan_for_profile(args.profile, tenants=args.tenants)
+        else:
+            ocpu = BOX_JEDDAH_A1.ocpu if args.ocpu is None else args.ocpu
+            memory_gib = BOX_JEDDAH_A1.memory_gib if args.memory_gib is None else args.memory_gib
+            box = Box(name=f'operator box {ocpu} OCPU / {memory_gib} GiB',
+                      ocpu=ocpu, memory_gib=memory_gib)
+            sizing = compute(box, Assumptions(tenants=args.tenants))
     except SizingError as error:
         sys.stderr.write(f'odoo_sizing: {error}\n')
         return 1

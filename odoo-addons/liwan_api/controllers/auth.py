@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 import hmac
 import re
+from datetime import UTC, datetime
 from time import time
 
 from odoo import http
@@ -70,6 +71,13 @@ def _assert_login_allowed(user):
         raise ApiError(403, 'tenant_suspended', 'this tenant is suspended') from None
     except AccessDenied:
         raise ApiError(403, 'login_refused', 'this account may not sign in') from None
+
+
+def _device_label():
+    """The browser and system of this request as one short line (``Chrome · macOS``), or ``None`` when unknown."""
+    agent = request.httprequest.user_agent
+    parts = [str(part).strip().capitalize() for part in (agent.browser, agent.platform) if part]
+    return ' · '.join(parts)[:40] or None
 
 
 def _finish(user, device=None):
@@ -148,6 +156,10 @@ class AuthController(http.Controller):
                 user, label if isinstance(label, str) else '',
             )
             _set_device_cookie(raw)
+        # Only a code sign-in is a device the account has not vouched for; the remembered-device route sends nothing.
+        request.env['liwan.account.mail']._liwan_send_notice(
+            user.login, user.name, 'new_connection', when=datetime.now(UTC), device=_device_label(),
+        )
         return _finish(user, device)
 
     @http.route('/api/v1/auth/device', type='json2', auth='public', methods=['POST'], readonly=False)

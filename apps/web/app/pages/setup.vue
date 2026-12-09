@@ -4,7 +4,7 @@ import SetupStepItem from '@/components/setup/SetupStepItem.vue'
 import { handledSteps, isBranchSession, SETUP_STEP_COUNT, setupTargetAccess } from '@/composables/setup/setupSteps'
 import { useChangeSetupProgress, useSetupProgress } from '@/composables/setup/useSetupProgress'
 
-// The first-run checklist: four steps, each linking to the page that owns its work, with done and skip, and a finish
+// The first-run checklist: six steps, each linking to the page that owns its work, with done and skip, and a finish
 // action that closes the wizard. The route is open to whoever holds `settings.company.manage` (the route guard); the
 // wizard belongs to the root company, so a branch session gets the "not available here" state and sends no request.
 type PendingAction =

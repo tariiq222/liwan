@@ -2,6 +2,7 @@
 import logging
 from datetime import timedelta
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 from markupsafe import Markup
 
@@ -22,6 +23,9 @@ from odoo.addons.liwan_core.models.outbound_mail import OutboundMailNotConfigure
 _logger = logging.getLogger(__name__)
 
 LINK_PATHS = {'invite': '/join', 'reset': '/reset-password'}
+# Notices whose button opens a plain page of the tenant (no token in the address).
+PAGE_PATHS = {'new_connection': '/forgot-password'}
+SAUDI_TIME = ZoneInfo('Asia/Riyadh')
 INVITE_HOURS = TOKEN_TTL['invite'] // timedelta(hours=1)
 RESET_MINUTES = TOKEN_TTL['reset'] // timedelta(minutes=1)
 CODE_MINUTES = CODE_TTL // timedelta(minutes=1)
@@ -79,13 +83,36 @@ def _login_throttled(name, workspace):
         'blocks': (
             Heading('محاولات دخول فاشلة على حسابك', 'Failed sign-in attempts on your account'),
             Text(
-                Markup('مرحبًا {}، سُجلت عدة محاولات دخول فاشلة على حسابك في {}، فأُبطئ الدخول إليه مؤقتًا.').format(
+                Markup('مرحبًا {}، سُجلت عدة محاولات دخول فاشلة على حسابك في {}، فقُيّد الدخول إليه مؤقتًا.').format(
                     bold(name), bold(ws_ar)),
                 Markup('Hello {}, we recorded several failed sign-in attempts on your {} account, so sign-in '
-                       'was slowed for a while.').format(bold(name), bold(ws_en)),
+                       'was limited for a while.').format(bold(name), bold(ws_en)),
             ),
             Note('لست أنت؟ أعد تعيين كلمة المرور من صفحة الدخول.',
                  'Was it not you? Reset your password from the sign-in page.'),
+        ),
+    }
+
+
+def _new_connection(name, workspace, link, when, device=None):
+    """The sign-in notice: ``when`` is an aware datetime, shown in Riyadh time; ``device`` a short browser label."""
+    ws_ar, ws_en = workspace
+    stamp = when.astimezone(SAUDI_TIME).strftime('%Y-%m-%d %H:%M')
+    via_ar = Markup(' من {}').format(bold(device)) if device else ''
+    via_en = Markup(' from {}').format(bold(device)) if device else ''
+    return {
+        'subject': _subject('تسجيل دخول من جهاز جديد', 'New sign-in to your account'),
+        'kicker': ('أمان الحساب', 'Account security'),
+        'blocks': (
+            Heading('تسجيل دخول من جهاز جديد', 'New sign-in to your account'),
+            Text(
+                Markup('مرحبًا {}، سُجّل دخول إلى حسابك في {}{} في {} (بتوقيت الرياض).').format(
+                    bold(name), bold(ws_ar), via_ar, bold(stamp)),
+                Markup('Hello {}, your {} account was signed in to{} on {} (Riyadh time).').format(
+                    bold(name), bold(ws_en), via_en, bold(stamp)),
+            ),
+            Button('تغيير كلمة المرور', 'Change your password', link),
+            Note('إذا لم تكن أنت، غيّر كلمة المرور الآن.', 'If this was not you, change your password now.'),
         ),
     }
 
@@ -105,7 +132,9 @@ def _login_code(code, workspace):
     }
 
 
-MESSAGES = {'invite': _invite, 'reset': _reset, 'login_throttled': _login_throttled}
+MESSAGES = {
+    'invite': _invite, 'reset': _reset, 'login_throttled': _login_throttled, 'new_connection': _new_connection,
+}
 
 
 class LiwanAccountMail(models.AbstractModel):
@@ -155,13 +184,20 @@ class LiwanAccountMail(models.AbstractModel):
         self._liwan_queue('login code mail', lambda env: self._liwan_compose(env, recipient, content, base_url))
 
     @api.model
-    def _liwan_send_notice(self, recipient, name, purpose):
-        """Queue one link-less notice (``purpose`` is a key of MESSAGES) for RECIPIENT after the commit."""
+    def _liwan_send_notice(self, recipient, name, purpose, **facts):
+        """Queue one notice (``purpose`` is a key of MESSAGES) for RECIPIENT after the commit.
+
+        ``facts`` are the values the message shows besides the name; a notice with a page button gets the
+        tenant address of that page.
+        """
         outbound = self.env['liwan.outbound.mail']
         base_url = outbound._liwan_base_url()
         workspace = outbound._liwan_workspace()
         self._liwan_queue(
-            f'{purpose} mail', lambda env: self._liwan_message(env, recipient, name, purpose, workspace, base_url, None),
+            f'{purpose} mail',
+            lambda env: self._liwan_message(
+                env, recipient, name, purpose, workspace, base_url, self._liwan_page(base_url, purpose), **facts,
+            ),
         )
 
     @api.model
@@ -176,6 +212,16 @@ class LiwanAccountMail(models.AbstractModel):
         return f'{base_url}{LINK_PATHS[purpose]}?token={quote(raw_token, safe="")}'
 
     @api.model
+    def _liwan_page(self, base_url, purpose):
+        """The tenant address of the page a notice links to, or ``None`` for a notice without a button."""
+        if purpose not in PAGE_PATHS:
+            return None
+        if not base_url:
+            msg = 'web.base.url is not configured'
+            raise OutboundMailNotConfigured(msg)
+        return f'{base_url}{PAGE_PATHS[purpose]}'
+
+    @api.model
     def _liwan_mark_failed(self, registry, token_id):
         try:
             with registry.cursor() as cr:
@@ -186,9 +232,9 @@ class LiwanAccountMail(models.AbstractModel):
             _logger.warning('could not mark account link %s as failed: %s', token_id, type(error).__name__)
 
     @api.model
-    def _liwan_message(self, env, recipient, name, purpose, workspace, base_url, link):
-        build = MESSAGES[purpose]
-        content = build(name, workspace, link) if purpose in LINK_PATHS else build(name, workspace)
+    def _liwan_message(self, env, recipient, name, purpose, workspace, base_url, link, **facts):
+        args = (name, workspace, link) if link else (name, workspace)
+        content = MESSAGES[purpose](*args, **facts)
         return self._liwan_compose(env, recipient, content, base_url)
 
     @api.model

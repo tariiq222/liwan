@@ -602,5 +602,69 @@ class TestOperationsRecord(unittest.TestCase):
         self.assertIn(f'| **{sizing.memory_total_mib}** |', text)
 
 
+class TestBoxProfiles(unittest.TestCase):
+    def test_default_profile_matches_jeddah_a1_when_unset_or_blank(self):
+        baseline = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())
+        for raw in (None, '', '   ', 'jeddah_a1'):
+            with self.subTest(profile=raw):
+                self.assertEqual(odoo_sizing.plan_for_profile(raw), baseline)
+
+    def test_staging_12g_profile_fits_12_gib_box_and_passes_the_runtime_gate(self):
+        validator = _validator()
+        for tenants in (1, 10, odoo_sizing.DEFAULT_TENANT_CAPACITY):
+            with self.subTest(tenants=tenants):
+                sizing = odoo_sizing.plan_for_profile('staging_12g', tenants=tenants)
+                self.assertEqual(sizing.box, odoo_sizing.BOX_STAGING_12G)
+                self.assertEqual((sizing.box.ocpu, sizing.box.memory_gib), (2, 12))
+                self.assertTrue(all(item['holds'] for item in sizing.invariants))
+                self.assertLessEqual(
+                    sizing.memory_total_mib,
+                    sizing.box.memory_gib * 1024 - odoo_sizing.MEMORY_RESERVE_MIB,
+                )
+                self.assertEqual(sizing.postgres_shared_buffers, '1GB')
+                variables = odoo_sizing.compose_variables(sizing)
+                self.assertEqual(variables['LIWAN_ODOO_MEM_LIMIT'], '4096m')
+                self.assertEqual(variables['LIWAN_DB_MEM_LIMIT'], '5120m')
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / 'staging.conf'
+                    path.write_text(
+                        '[options]\n'
+                        'db_host = synthetic-db\n'
+                        'db_user = synthetic_user\n'
+                        'db_password = SYNTHETIC_PASSWORD_MUST_NOT_APPEAR\n'
+                        'admin_passwd = SYNTHETIC_ADMIN_MUST_NOT_APPEAR\n'
+                        'dbfilter = ^%h$\n'
+                        'list_db = False\n'
+                        'proxy_mode = False\n'
+                        'data_dir = /var/lib/odoo\n'
+                        'server_wide_modules = base,web,liwan_shared_dbselect\n'
+                        f'{sizing.odoo_fragment()}',
+                        encoding='utf-8',
+                    )
+                    path.chmod(0o400)
+                    validator.validate_config(path)
+
+    def test_unknown_profile_is_refused_without_echoing_the_input(self):
+        secret = 'hunter2-bogus-profile'
+        with self.assertRaises(odoo_sizing.SizingError) as raised:
+            odoo_sizing.plan_for_profile(secret)
+        self.assertIn(odoo_sizing.BOX_PROFILE_KEY, str(raised.exception))
+        self.assertNotIn(secret, str(raised.exception))
+
+    def test_cli_supports_named_profile_and_rejects_conflicting_flags(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = odoo_sizing.main(['--profile', 'staging_12g', '--render', 'json'])
+        self.assertEqual(code, 0)
+        report = json.loads(output.getvalue())
+        self.assertEqual(report['box']['memory_gib'], 12)
+        self.assertEqual(report['postgres']['shared_buffers'], '1GB')
+
+        error = io.StringIO()
+        with contextlib.redirect_stderr(error):
+            self.assertEqual(odoo_sizing.main(['--profile', 'staging_12g', '--memory-gib', '24']), 1)
+        self.assertIn('--profile cannot be combined', error.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main()

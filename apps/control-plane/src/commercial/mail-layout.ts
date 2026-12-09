@@ -16,7 +16,7 @@ export type MailBlock =
   | ({ type: 'p' } & Bilingual)
   | ({ type: 'note' } & Bilingual)
   | { type: 'button'; ar: string; en: string; url: string }
-  /** The one-time code: a box that selects whole on one touch, with the copy hint under it. */
+  /** The one-time code: a box that selects whole on one touch. */
   | { type: 'code'; code: string }
   /** A workspace: the company name (Arabic) and its address; `null` name shows the address alone. */
   | { type: 'workspace'; name: string | null; url: string }
@@ -38,6 +38,7 @@ export type MailContent = {
 export type MailAssets = { origin: string }
 
 const INK = '#14102a'
+const PAPER = '#f7f6fa'
 const MARK_PATH = '/email/mark.png'
 const TILE_PATH = '/email/sadu-tile.png'
 
@@ -46,8 +47,6 @@ export const MAIL_FOOTER = {
   en: 'This is an automated message from LiwanOS. Replies to this address are not read.',
   rights: '© نظام ليوان · LiwanOS',
 } as const
-export const CODE_HINT = { ar: 'المس الرمز مرة واحدة لتحديده كاملًا ثم انسخه', en: 'Tap the code once to select it all, then copy' } as const
-export const COPY_CHIP = { ar: 'نسخ الرمز', en: 'Copy code' } as const
 
 /** The image origin from the environment: the public origin in shared mode, the first fixed return origin otherwise; none when unset or unusable. */
 export function mailAssetsFromEnv(env: Record<string, string | undefined>): MailAssets | undefined {
@@ -99,7 +98,7 @@ function blockHtml(block: MailBlock): string {
     case 'p': return pair(block, [15, '#2a2547'], [12, '#8b88a0', 10])
     case 'note': return pair(block, [13, '#6b6880'], [12, '#8b88a0', 0])
     case 'button': return `<tr><td align="center" style="padding:14px 40px 10px"><a href="${escapeHtml(safeUrl(block.url))}" style="display:inline-block;background:${INK};color:#fff;text-decoration:none;border-radius:12px;padding:14px 34px;text-align:center"><span style="display:block;font-size:16px;font-weight:700">${html(block.ar)}</span><span style="display:block;font-size:12px;color:#c9c5dd;margin-top:2px">${html(block.en)}</span></a></td></tr>`
-    case 'code': return `<tr><td style="padding:10px 40px 14px"><div style="direction:ltr;text-align:center;font-size:38px;font-weight:700;letter-spacing:12px;background:#faf9fc;border:1px dashed #cfcbe0;border-radius:14px;padding:22px 0;color:${INK};font-family:Menlo,Consolas,monospace;-webkit-user-select:all;user-select:all">${html(block.code)}</div><div style="text-align:center;margin-top:12px"><span style="display:inline-block;border:1px solid #cfcbe0;border-radius:10px;padding:8px 18px;font-size:13px;font-weight:600;color:${INK};-webkit-user-select:all;user-select:all">&#x2398; ${COPY_CHIP.ar} · <span dir="ltr">${COPY_CHIP.en}</span></span></div><div dir="rtl" style="text-align:center;font-size:12px;color:#8b88a0;margin-top:6px">${CODE_HINT.ar} · <span dir="ltr">${CODE_HINT.en}</span></div></td></tr>`
+    case 'code': return `<tr><td style="padding:10px 40px 14px"><div style="direction:ltr;text-align:center;font-size:38px;font-weight:700;letter-spacing:12px;background:#faf9fc;border:1px dashed #cfcbe0;border-radius:14px;padding:22px 0;color:${INK};font-family:Menlo,Consolas,monospace;-webkit-user-select:all;user-select:all">${html(block.code)}</div></td></tr>`
     case 'workspace': {
       const href = escapeHtml(safeUrl(block.url))
       const host = escapeHtml(new URL(safeUrl(block.url)).host)
@@ -117,7 +116,7 @@ function blockText(block: MailBlock): string[] {
   switch (block.type) {
     case 'p': case 'note': return [block.ar, ...(block.en === undefined ? [] : [block.en])]
     case 'button': return [`${block.ar} / ${block.en}`, safeUrl(block.url)]
-    case 'code': return [`${block.code}`, `${CODE_HINT.ar} · ${CODE_HINT.en}`]
+    case 'code': return [`${block.code}`]
     case 'workspace': return [...(block.name ? [oneLine(block.name)] : []), safeUrl(block.url)]
     case 'facts': return block.rows.map(row => `${row.ar}${row.en === undefined ? '' : ` / ${row.en}`}: ${oneLine(row.value)}`)
   }
@@ -141,11 +140,11 @@ export function renderMailHtml(content: MailContent, assets?: MailAssets): strin
   const tile = assets ? `${assets.origin}${TILE_PATH}` : ''
   const mark = assets ? `<img src="${escapeHtml(assets.origin + MARK_PATH)}" width="34" height="34" alt="" style="vertical-align:middle;border:0;display:inline-block"> ` : ''
   const outerBackground = tile ? ` background="${escapeHtml(tile)}"` : ''
-  const outerStyle = `background:${INK}${tile ? ` url(${escapeHtml(tile)}) repeat` : ''};background-size:230px;padding:48px 12px`
+  const outerStyle = `background:${PAPER}${tile ? ` url(${escapeHtml(tile)}) repeat` : ''};background-size:230px;padding:48px 12px`
   const tag = content.tag ? `<tr><td style="padding:36px 40px 6px" dir="rtl"><span style="display:inline-block;background:#f2f1f6;color:${INK};font-size:12px;font-weight:600;border-radius:8px;padding:5px 12px">${html(content.tag.ar)}${content.tag.en === undefined ? '' : ` · <span dir="ltr">${html(content.tag.en)}</span>`}</span></td></tr>` : '<tr><td style="height:30px"></td></tr>'
-  return `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${html(oneLine(content.title.ar))}</title></head>`
-    + `<body style="margin:0;font-family:Tahoma,Arial,'IBM Plex Sans Arabic',sans-serif;background:${INK}">`
-    + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${INK}"${outerBackground} style="${outerStyle}"><tr><td align="center">`
+  return `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><style>:root{color-scheme:light only}</style><title>${html(oneLine(content.title.ar))}</title></head>`
+    + `<body style="margin:0;font-family:Tahoma,Arial,'IBM Plex Sans Arabic',sans-serif;background:${PAPER}">`
+    + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${PAPER}"${outerBackground} style="${outerStyle}"><tr><td align="center">`
     + `<table role="presentation" width="600" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="max-width:600px;width:100%;background:#fff;border-radius:18px;overflow:hidden;border:1px solid #e8e6f0">`
     + `<tr><td bgcolor="${INK}" style="background:${INK};padding:28px 40px 24px" dir="rtl"><table role="presentation" width="100%"><tr>`
     + `<td style="color:#fff;font-size:20px;font-weight:700;white-space:nowrap">${mark}<span style="vertical-align:middle;margin-right:10px">نظام ليوان</span></td>`
