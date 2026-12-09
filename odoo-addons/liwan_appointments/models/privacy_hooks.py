@@ -77,12 +77,7 @@ class LiwanAppointmentsPrivacyHooks(models.AbstractModel):
 
     @api.model
     def _liwan_subject_export(self, partners):
-        service = self.env['liwan.access.service']
-        bookings = self._liwan_appointments_search('resource.booking', booking_domain(partners)).filtered(
-            lambda booking: service._liwan_has_capability(
-                self.env.user, BOOKINGS_WRITE, company=booking.type_id.company_id,
-            ),
-        )
+        bookings = self._liwan_appointments_search('resource.booking', booking_domain(partners))
         return [
             *super()._liwan_subject_export(partners),
             {

@@ -47,13 +47,16 @@ class LiwanPaymentsCustomersIrRule(models.Model):
         return allowed
 
     @api.model
-    def _liwan_non_erase_sale_order_write_domain(self):
-        """Ordinary (non-privacy-erase) record-rule write domain on ``sale.order`` for the current user.
+    def _liwan_non_erase_sale_order_write_domains(self):
+        """Active non-privacy-erase group-rule write domains on ``sale.order`` for the current user.
 
-        Applications that add their own ``sale.order`` write rules extend this hook through ``super()``.
+        Returns a list of ``Domain`` objects matching Odoo's OR-ed group-rule semantics: an empty list means no
+        group-level write rule restricts this user (for example ``account.group_account_invoice`` without a salesman
+        group), so the caller keeps ``Domain.TRUE`` within their non-erase write companies. Applications that add
+        their own ``sale.order`` write rules extend this hook through ``super()``.
         """
-        parent = getattr(super(), '_liwan_non_erase_sale_order_write_domain', None)
-        domains = [parent()] if parent else []
+        parent = getattr(super(), '_liwan_non_erase_sale_order_write_domains', None)
+        domains = list(parent()) if parent else []
         user = self.env.user
         if user.has_group('sales_team.group_sale_salesman_all_leads'):
             domains.append(Domain.TRUE)
@@ -61,7 +64,7 @@ class LiwanPaymentsCustomersIrRule(models.Model):
             domains.append(Domain('user_id', '=', user.id) | Domain('user_id', '=', False))
         if user.has_group('base.group_portal'):
             domains.append(Domain('partner_id', 'child_of', [user.commercial_partner_id.id]))
-        return Domain.OR(domains) if domains else Domain.FALSE
+        return domains
 
     @api.model
     def _liwan_fresh_company_domain(self, model_name, mode):
@@ -84,4 +87,6 @@ class LiwanPaymentsCustomersIrRule(models.Model):
         companies = self._liwan_non_erase_sale_write_companies()
         if not companies:
             return Domain.FALSE
-        return domain & Domain('company_id', 'in', companies) & self._liwan_non_erase_sale_order_write_domain()
+        domains = self._liwan_non_erase_sale_order_write_domains()
+        rule_domain = Domain.OR(domains) if domains else Domain.TRUE
+        return domain & Domain('company_id', 'in', companies) & rule_domain

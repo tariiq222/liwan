@@ -316,8 +316,9 @@ class TestAppointmentsPrivacy(LiwanAppointmentsCase):
             'user_id': scoped_admin.id, 'role_id': self.env.ref('liwan_appointments.role_appointments_manager').id,
             'company_id': self.company.id,
         })
+        gate = ((('customers.erase',), 'all'),)
         service = self.env['liwan.customers.privacy.service'].with_user(scoped_admin).with_context(
-            allowed_company_ids=everywhere.ids,
+            allowed_company_ids=everywhere.ids, liwan_capability_scope=gate,
         )
         preview = service._liwan_erase_preview(self.customer.id)
         by_key = {item['key']: item for item in preview['items']}
@@ -332,6 +333,66 @@ class TestAppointmentsPrivacy(LiwanAppointmentsCase):
             service._liwan_erase(self.customer.id, preview['token'], CUSTOMER_NAME, 'Request')
         self.assertEqual((caught.exception.status, caught.exception.code), (409, 'erase_incomplete'))
         self.assertEqual(branch_booking.liwan_requester_national_id, '9999999999')
+
+    def test_assigned_reader_in_branch_exports_assigned_booking_and_hides_others(self):
+        """Export matches ``_liwan_visible_count`` 1-to-1: an assigned reader in Branch B exports their own booking only."""
+        branch = self.env['res.company'].create({'name': 'Appointments Assigned Branch', 'parent_id': self.company.id})
+        self.env['liwan.tenant.branch'].create({
+            'branch_uid': f'privacy-apt-assigned-{branch.id}', 'company_id': branch.id, 'operation_id': 'privacy-test',
+        })
+        everywhere = self.company | branch
+        caller = new_test_user(
+            self.env, login='appointments_privacy_assigned_branch',
+            password='appointments_privacy_assigned_branch_123',
+            name='Assigned Branch Reader', groups='liwan_core.group_employee',
+            company_id=self.company.id, company_ids=[Command.set(everywhere.ids)],
+        )
+        # System admin in both companies; manager in Company A; employee (bookings.read only) in Branch B.
+        self.env['liwan.access.assignment'].create([
+            {'user_id': caller.id, 'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': self.company.id},
+            {'user_id': caller.id, 'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': branch.id},
+            {'user_id': caller.id, 'role_id': self.env.ref('liwan_appointments.role_appointments_manager').id, 'company_id': self.company.id},
+            {'user_id': caller.id, 'role_id': self.env.ref('liwan_core.role_employee').id, 'company_id': branch.id},
+        ])
+        branch_type = self.env['resource.booking.type'].create({
+            'name': 'Branch Assigned Type', 'duration': 0.5, 'company_id': branch.id,
+        })
+        assigned_combo = self._create_combination(branch, 'Caller Room', user=caller)
+        other_combo = self._create_combination(branch, 'Other Staff Room', user=self.manager)
+        branch_type.combination_rel_ids = [
+            (0, 0, {'combination_id': assigned_combo.id}),
+            (0, 0, {'combination_id': other_combo.id}),
+        ]
+        guest = self.env['liwan.customers.service']._liwan_create({'name': 'Branch Guest', 'phone': '+966507778899'})
+        assigned_booking = self.env['resource.booking'].with_context(mail_auto_subscribe_no_notify=True).create({
+            'type_id': branch_type.id, 'combination_id': assigned_combo.id,
+            'partner_ids': [Command.set(guest.ids)],
+        })
+        gate = ((('customers.erase',), 'all'),)
+        service = self.env['liwan.customers.privacy.service'].with_user(caller).with_context(
+            allowed_company_ids=everywhere.ids, liwan_capability_scope=gate,
+        )
+        # With only the assigned booking in Branch B, preview is complete and export includes it.
+        preview = service._liwan_erase_preview(guest.id)
+        by_key = {item['key']: item for item in preview['items']}
+        self.assertEqual((by_key[BOOKING_KEY]['count'], by_key[BOOKING_KEY]['complete']), (1, True))
+        content, _filename, logged = service._liwan_export(guest.id, 'Access request')
+        workbook = openpyxl.load_workbook(io.BytesIO(content))
+        self.assertNotEqual(workbook.sheetnames[0], 'Not included')
+        self.assertEqual({row[0] for row in list(workbook['Appointments'].values)[1:]}, {assigned_booking.id})
+        self.assertEqual(logged.counts[BOOKING_KEY], 1)
+        # Adding an unassigned/other-staff booking in Branch B keeps it hidden from export and marks preview incomplete.
+        other_booking = self.env['resource.booking'].with_context(mail_auto_subscribe_no_notify=True).create({
+            'type_id': branch_type.id, 'combination_id': other_combo.id,
+            'partner_ids': [Command.set(guest.ids)],
+        })
+        content2, _filename2, logged2 = service._liwan_export(guest.id, 'Access request 2')
+        workbook2 = openpyxl.load_workbook(io.BytesIO(content2))
+        self.assertEqual(workbook2.sheetnames[0], 'Not included')
+        exported_ids = {row[0] for row in list(workbook2['Appointments'].values)[1:]}
+        self.assertEqual(exported_ids, {assigned_booking.id})
+        self.assertNotIn(other_booking.id, exported_ids)
+        self.assertIn(BOOKING_KEY, logged2.counts['incomplete'])
 
     def test_erase_resets_meeting_description_to_generic_advice_even_when_advice_is_set(self):
         """Personal notes added to a booking event's description are wiped even when ``requester_advice`` is configured."""

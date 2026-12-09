@@ -220,6 +220,45 @@ class TestPaymentsPrivacy(LiwanPaymentsCase):
         order_b_own.with_user(dual).with_company(company_b).write({'client_order_ref': 'Own edit'})
         self.assertEqual(order_b_own.client_order_ref, 'Own edit')
 
+    def test_system_admin_with_finance_invoicing_writes_sale_orders_only_in_finance_company(self):
+        """``account.group_account_invoice`` grants ``sale.order`` write with no group rule: preserve it per company."""
+        company_a = self.env.company
+        company_b = self.env['res.company'].create(branch_values('Finance Only Branch B', company_a))
+        seller = new_test_user(self.env, login='privacy_finance_seller', groups='base.group_user')
+        user = new_test_user(
+            self.env, login='privacy_admin_plus_finance', groups='liwan_core.group_employee',
+            company_id=company_b.id, company_ids=[Command.set([company_a.id, company_b.id])],
+        )
+        # Look up finance.invoices.manage (+ its finance.invoices.read dependency, which implies
+        # account.group_account_invoice); in standalone bridge tests without liwan_finance, create a test permission
+        # backed by account.group_account_invoice directly.
+        finance_perms = self.env['liwan.access.permission'].search([
+            ('key', 'in', ('finance.invoices.read', 'finance.invoices.manage')),
+        ])
+        if not finance_perms:
+            finance_perms = self.env['liwan.access.permission'].create({
+                'key': 'test.account.invoice', 'name_ar': 'فواتير', 'name_en': 'Test Invoicing',
+                'group_xmlid': 'account.group_account_invoice',
+            })
+        finance_role = self.env['liwan.access.role'].with_company(company_b).create({
+            'key': 'payments_privacy_test_finance', 'name_ar': 'مالية', 'name_en': 'Test Finance',
+            'type': 'custom', 'permission_ids': [Command.set(finance_perms.ids)],
+        })
+        # Company A: role_system_admin (customers.erase) only. Company B: Finance invoicing only (no Sales role).
+        self.env['liwan.access.assignment'].create([
+            {'user_id': user.id, 'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': company_a.id},
+            {'user_id': user.id, 'role_id': finance_role.id, 'company_id': company_b.id},
+        ])
+        order_b = self.env['sale.order'].with_company(company_b).create({
+            'partner_id': self.customer.id, 'company_id': company_b.id, 'user_id': seller.id,
+        })
+        # Finance invoicing user CAN write Company B's sale.order (no Sales role needed, no restricting group rule).
+        order_b.with_user(user).with_company(company_b).write({'client_order_ref': 'Invoiced'})
+        self.assertEqual(order_b.client_order_ref, 'Invoiced')
+        # STILL blocked in Company A where they hold only customers.erase (no Finance/Sales role).
+        with self.assertRaises(AccessError):
+            self.order.with_user(user).with_company(company_a).write({'client_order_ref': 'Blocked'})
+
     def test_write_blocked_order_refuses_erase_before_any_write(self):
         """A caller who can read a signed order but cannot write it gets 409 ``erase_incomplete`` before any write."""
         self.env['ir.rule'].create({
