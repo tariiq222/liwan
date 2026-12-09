@@ -10,14 +10,16 @@ from odoo.http import request
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
-    get_visible_record,
     parse_page,
     parse_positive_int,
     requires_capability,
     requires_feature,
 )
 from odoo.addons.liwan_customers.models.access_service import CUSTOMERS_READ
-from odoo.addons.liwan_telephony.controllers.telephony_recordings import can_listen
+from odoo.addons.liwan_telephony.controllers.telephony_recordings import (
+    can_listen,
+    get_company_call,
+)
 from odoo.addons.liwan_telephony.models.feature_registry import EVENTS_FEATURE
 from odoo.addons.liwan_telephony.models.telephony_call import DIRECTIONS, STATES
 from odoo.addons.liwan_telephony.serializers.telephony_call import dump_call, dump_calls
@@ -60,7 +62,7 @@ class TelephonyCallsController(http.Controller):
     def list_calls(self, **_):
         """The call log of the caller's visibility, newest first."""
         args = request.httprequest.args
-        domain = list_filters()
+        domain = [('company_id', '=', request.env.company.id), *list_filters()]
         limit, offset = parse_page(args)
         Call = request.env['liwan.telephony.call']
         calls = Call.search(domain, limit=limit, offset=offset)
@@ -75,7 +77,7 @@ class TelephonyCallsController(http.Controller):
 
         A call the own-calls rule hides from the caller answers exactly like a missing one.
         """
-        call = get_visible_record('liwan.telephony.call', call_id)
+        call = get_company_call(call_id)
         return {**dump_call(call), 'canListen': can_listen()}
 
     @http.route('/api/v1/telephony/lookup', type='json2', auth='user', methods=['GET'], readonly=True)
@@ -108,7 +110,7 @@ class TelephonyCallsController(http.Controller):
         if not normalized:
             raise ApiError(422, 'invalid', 'The number is not a valid phone number.', field='number')
         partner = Call._liwan_partner(normalized, env.company)
-        calls = Call.search([('remote_number', '=', normalized)], limit=LOOKUP_CALLS)
+        calls = Call.search([('company_id', '=', env.company.id), ('remote_number', '=', normalized)], limit=LOOKUP_CALLS)
         return {
             'number': normalized,
             'partner': {

@@ -5,7 +5,7 @@ import json
 
 import openpyxl
 
-from odoo import fields
+from odoo import Command, fields
 from odoo.tests import new_test_user, tagged
 
 from .common import AGENT_KEY, AGENT_URL, LiwanTelephonyCase, set_feature
@@ -15,7 +15,11 @@ from odoo.addons.liwan_telephony.models.feature_registry import (
     EVENTS_FEATURE,
     RECORDING_FEATURE,
 )
-from odoo.addons.liwan_telephony.models.privacy_hooks import CALL_KEY, OWNER
+from odoo.addons.liwan_telephony.models.privacy_hooks import (
+    CALL_KEY,
+    OWNER,
+    call_domain,
+)
 from odoo.addons.liwan_telephony.models.telephony_call import RETENTION_CRON
 from odoo.addons.liwan_telephony.models.telephony_cron import (
     DELETE_RECORDINGS_PATH,
@@ -273,3 +277,84 @@ class TestTelephonyPrivacy(LiwanTelephonyCase):
         self.assertEqual(counts[CALL_KEY], 1)
         self.assertFalse(own_call.remote_number)
         self.assertEqual(foreign_call.remote_number, '+966505554433')
+
+    def test_shared_customer_multi_company_export_and_erase_across_branches(self):
+        """A whole-tenant session exports and anonymises a shared customer's calls across root and every branch."""
+        branch = self.env['res.company'].create({'name': 'Telephony Privacy Branch', 'parent_id': self.company.id})
+        self.env['liwan.tenant.branch'].create({
+            'branch_uid': f'privacy-tel-{branch.id}', 'company_id': branch.id, 'operation_id': 'privacy-test',
+        })
+        everywhere = self.company | branch
+        tenant_admin = new_test_user(
+            self.env, login='telephony_privacy_tenant', password='telephony_privacy_tenant_pass_123',
+            name='Tenant Telephony Admin', groups='liwan_core.group_employee',
+            company_id=self.company.id, company_ids=[Command.set(everywhere.ids)],
+        )
+        for company in everywhere:
+            for role in ('liwan_core.role_system_admin', 'liwan_telephony.role_telephony_manager'):
+                self.env['liwan.access.assignment'].create({
+                    'user_id': tenant_admin.id, 'role_id': self.env.ref(role).id, 'company_id': company.id,
+                })
+        branch_call = self.env['liwan.telephony.call'].with_company(branch).create({
+            'linkedid': '1764500002.1', 'direction': 'in', 'state': 'ended',
+            'remote_number': CUSTOMER_PHONE, 'partner_id': self.customer.id, 'company_id': branch.id,
+            'started_at': '2026-11-26 09:00:00', 'ended_at': '2026-11-26 09:01:00',
+        })
+        gate = ((('customers.erase',), 'all'),)
+        whole = self.env['liwan.customers.privacy.service'].with_user(tenant_admin).with_context(
+            allowed_company_ids=everywhere.ids, liwan_capability_scope=gate,
+        )
+        one_branch = whole.with_context(allowed_company_ids=branch.ids)
+        # Single-branch session is refused for a shared customer.
+        branch_preview = one_branch._liwan_erase_preview(self.customer.id)
+        self.assertEqual(branch_preview['reach'], {'shared': True, 'covers_all': False})
+        with self.assertRaises(LiwanAccessRule) as caught:
+            one_branch._liwan_erase(self.customer.id, branch_preview['token'], CUSTOMER_NAME, 'Request')
+        self.assertEqual((caught.exception.status, caught.exception.code), (409, 'erase_incomplete'))
+        # Whole-tenant session exports and erases calls across both root and branch.
+        content, _filename, logged = whole._liwan_export(self.customer.id, 'Whole tenant export')
+        workbook = openpyxl.load_workbook(io.BytesIO(content))
+        exported_linkedids = {row[1] for row in list(workbook['Telephony calls'].values)[1:]}
+        self.assertIn(branch_call.linkedid, exported_linkedids)
+        self.assertEqual(logged.counts[CALL_KEY], 4)
+        preview = whole._liwan_erase_preview(self.customer.id)
+        self.assertEqual((preview['reach'], preview['incomplete']), ({'shared': True, 'covers_all': True}, []))
+        _logged, counts = whole._liwan_erase(self.customer.id, preview['token'], CUSTOMER_NAME, 'PDPL erasure')
+        self.assertEqual(counts[CALL_KEY], 4)
+        self.env.invalidate_all()
+        self.assertEqual((branch_call.remote_number, branch_call.partner_id.id), (False, False))
+        self.assertTrue(branch_call.anonymised_at)
+
+    def test_parent_and_child_in_different_companies_do_not_cross_match_unlinked_calls(self):
+        """Each party's unlinked phone clause stays scoped to that party's own company."""
+        company_b = self.env['res.company'].create({'name': 'Cross Scope Branch B'})
+        parent = self.env['res.partner'].create({
+            'name': 'Company A Parent', 'phone': '+966506661111', 'liwan_party': True,
+            'is_company': True, 'company_id': self.company.id,
+        })
+        child = self.env['res.partner'].create({
+            'name': 'Company B Child', 'phone': '+966506662222', 'liwan_party': True,
+            'parent_id': parent.id, 'company_id': company_b.id,
+        })
+        Call = self.env['liwan.telephony.call']
+        own_parent_call = Call.create({
+            'linkedid': '1764500003.1', 'direction': 'in', 'state': 'ended',
+            'remote_number': '+966506661111', 'company_id': self.company.id,
+        })
+        own_child_call = Call.with_company(company_b).create({
+            'linkedid': '1764500003.2', 'direction': 'in', 'state': 'ended',
+            'remote_number': '+966506662222', 'company_id': company_b.id,
+        })
+        # Cross-company calls carrying the other party's phone must NOT match.
+        cross_parent_in_b = Call.with_company(company_b).create({
+            'linkedid': '1764500003.3', 'direction': 'in', 'state': 'ended',
+            'remote_number': '+966506661111', 'company_id': company_b.id,
+        })
+        cross_child_in_a = Call.create({
+            'linkedid': '1764500003.4', 'direction': 'in', 'state': 'ended',
+            'remote_number': '+966506662222', 'company_id': self.company.id,
+        })
+        matched = Call.search(call_domain(parent | child))
+        self.assertEqual(matched, own_parent_call | own_child_call)
+        self.assertNotIn(cross_parent_in_b, matched)
+        self.assertNotIn(cross_child_in_a, matched)

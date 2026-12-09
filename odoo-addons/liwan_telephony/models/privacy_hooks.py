@@ -21,15 +21,19 @@ def call_domain(partners):
     """The calls linked to ``partners``, plus unlinked calls carrying one of their normalized phone numbers.
 
     Unlinked calls match strictly when ``partner_id`` is unset, so a call explicitly linked to another customer who
-    happens to share a phone number is never touched. When every party belongs to a specific company (not tenant-wide
-    shared), unlinked matching stays within those companies.
+    happens to share a phone number is never touched. Each party's unlinked-number clause stays within that party's
+    own company (or any company when that party is tenant-wide shared, ``company_id=False``), so a parent and child
+    belonging to different companies never cross-match unlinked calls.
     """
     domain = Domain('partner_id', 'in', partners.ids)
-    numbers = sorted({number for number in partners.mapped('phone_sanitized') if number})
-    if numbers:
-        unlinked = Domain('partner_id', '=', False) & Domain('remote_number', 'in', numbers)
-        if all(partner.company_id for partner in partners):
-            unlinked &= Domain('company_id', 'in', partners.mapped('company_id').ids)
+    numbers_by_company = {}
+    for partner in partners:
+        if partner.phone_sanitized:
+            numbers_by_company.setdefault(partner.company_id.id or False, set()).add(partner.phone_sanitized)
+    for company_id, numbers in sorted(numbers_by_company.items(), key=lambda item: item[0] or 0):
+        unlinked = Domain('partner_id', '=', False) & Domain('remote_number', 'in', sorted(numbers))
+        if company_id:
+            unlinked &= Domain('company_id', '=', company_id)
         domain |= unlinked
     return domain
 

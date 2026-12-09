@@ -2,6 +2,8 @@
 from odoo import api, models
 from odoo.exceptions import AccessError
 
+from .sale_order import ORDER_PERSONAL_FIELDS, PRIVACY_ORDER_MARKER
+from odoo.addons.liwan_core.models.protected_write import marked
 from odoo.addons.liwan_customers.models.privacy_hooks import (
     ACTION_ERASE,
     ACTION_RETAIN,
@@ -15,9 +17,6 @@ ORDER_SIGNATURE_KEY = 'payment_order_signatures'
 TRANSACTION_KEY = 'payment_transactions'
 TOKEN_KEY = 'payment_tokens'
 ERASED_PROVIDER_REF = 'erased-%d'
-# Personal signature copy taken on a sales order: the commercial order, its amounts, dates and signed_on timestamp stay,
-# while the signer's name and signature image attachment go.
-ORDER_PERSONAL_FIELDS = ('signed_by', 'signature')
 # The payer's own copy a transaction takes of the customer when the checkout starts. The gateway reference, the amount,
 # the currency, the state and the link to the customer and to the invoice or order stay: they are the payment record.
 TRANSACTION_PERSONAL_FIELDS = (
@@ -31,7 +30,7 @@ def order_domain(partners):
 
 
 def order_signature_domain(partners):
-    return [('partner_id', 'in', partners.ids), ('signed_by', '!=', False)]
+    return ['&', ('partner_id', 'in', partners.ids), '|', ('signed_by', '!=', False), ('signature', '!=', False)]
 
 
 def order_line_domain(partners):
@@ -132,13 +131,24 @@ class LiwanPaymentsCustomersPrivacyHooks(models.AbstractModel):
     def _liwan_subject_erase(self, partners):
         subject = self._liwan_payments_subject(partners)
         signed_orders = subject[ORDER_SIGNATURE_KEY]
-        if signed_orders and not self.env['sale.order'].has_access('write'):
+        incomplete = []
+        if signed_orders:
+            with marked(self.env, {PRIVACY_ORDER_MARKER: signed_orders.ids}):
+                if not signed_orders.has_access('write'):
+                    incomplete.append({
+                        'key': ORDER_SIGNATURE_KEY, 'owner': OWNER, 'reason': 'caller_cannot_reach_all_records',
+                    })
+        for key in (TRANSACTION_KEY, TOKEN_KEY):
+            if subject[key] and not subject[key].has_access('write'):
+                incomplete.append({'key': key, 'owner': OWNER, 'reason': 'caller_cannot_reach_all_records'})
+        if incomplete:
             # Before the writes of any other hook: a refusal leaves nothing changed.
-            refuse_incomplete([{'key': ORDER_SIGNATURE_KEY, 'owner': OWNER, 'reason': 'caller_cannot_reach_all_records'}])
+            refuse_incomplete(incomplete)
         counts = super()._liwan_subject_erase(partners)
         # No tracking: a tracked write would copy the old values into a new message.
         if signed_orders:
-            signed_orders.with_context(tracking_disable=True).write(dict.fromkeys(ORDER_PERSONAL_FIELDS, False))
+            with marked(self.env, {PRIVACY_ORDER_MARKER: signed_orders.ids}):
+                signed_orders.with_context(tracking_disable=True).write(dict.fromkeys(ORDER_PERSONAL_FIELDS, False))
         subject[TRANSACTION_KEY].with_context(tracking_disable=True).write(dict.fromkeys(TRANSACTION_PERSONAL_FIELDS, False))
         for token in subject[TOKEN_KEY]:
             token.with_context(tracking_disable=True).write({

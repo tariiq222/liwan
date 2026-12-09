@@ -4,7 +4,7 @@
         <record id="liwan_telephony_call_company_rule" model="ir.rule">
             <field name="name">liwan.telephony.call: multi-company</field>
             <field name="model_id" ref="model_liwan_telephony_call"/>
-            <field name="domain_force">[('company_id', '=', company_id)]</field>
+            <field name="domain_force">[('company_id', 'in', company_ids)]</field>
         </record>
         <!-- A user who only has telephony.use sees the calls they took part in. The company-wide log needs
              telephony.calls.read_all, which adds its own rule. -->

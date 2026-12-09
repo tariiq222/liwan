@@ -5,11 +5,12 @@ import io
 import openpyxl
 
 from odoo import Command, fields
+from odoo.exceptions import AccessError
 from odoo.tests import new_test_user, tagged
 
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 from odoo.addons.liwan_customers.models import privacy_hooks
-from odoo.addons.liwan_payments.tests.common import LiwanPaymentsCase
+from odoo.addons.liwan_payments.tests.common import LiwanPaymentsCase, branch_values
 from odoo.addons.liwan_payments_customers.models import privacy_hooks as payments_hooks
 
 NAME = 'Hind Alotaibi'
@@ -168,3 +169,96 @@ class TestPaymentsPrivacy(LiwanPaymentsCase):
         )
         hooks = self.env['liwan.customers.privacy.hooks'].with_user(salesman)
         self.assertFalse(hooks._liwan_payments_search('sale.order', payments_hooks.order_domain(self.customer)))
+
+    def test_erase_capability_never_allows_ordinary_sale_order_writes(self):
+        """``customers.erase`` clears signatures only inside a marked privacy erase, never through ordinary writes."""
+        for vals in ({'client_order_ref': 'Tampered'}, {'signed_by': 'Tampered'}):
+            with self.assertRaises(AccessError):
+                self.order.with_user(self.admin).write(vals)
+        self.assertEqual(self.order.signed_by, SIGNER)
+
+    def test_cross_company_erase_and_salesman_cannot_write_other_sellers_or_foreign_company_orders(self):
+        """A user with ``customers.erase`` in Company A and ``group_sale_salesman`` in Company B cannot escalate."""
+        company_a = self.env.company
+        company_b = self.env['res.company'].create(branch_values('Salesman Branch B', company_a))
+        seller = new_test_user(self.env, login='privacy_branch_b_seller', groups='base.group_user')
+        dual = new_test_user(
+            self.env, login='privacy_dual_company_user', groups='liwan_core.group_employee',
+            company_id=company_b.id, company_ids=[Command.set([company_a.id, company_b.id])],
+        )
+        # Company A: system admin (customers.erase) only. Company B: salesman role only.
+        sales_role = self.env['liwan.access.role'].with_company(company_b).create({
+            'key': 'payments_privacy_test_sales', 'name_ar': 'مبيعات', 'name_en': 'Test Sales',
+            'type': 'custom',
+            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
+                ('key', '=', 'sales.read'),
+            ]).ids)],
+        })
+        if not sales_role.permission_ids:
+            # Standalone payments bridge install (without liwan_sales): grant native salesman group directly.
+            dual.write({'group_ids': [Command.link(self.env.ref('sales_team.group_sale_salesman').id)]})
+        self.env['liwan.access.assignment'].create({
+            'user_id': dual.id, 'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': company_a.id,
+        })
+        if sales_role.permission_ids:
+            self.env['liwan.access.assignment'].create({
+                'user_id': dual.id, 'role_id': sales_role.id, 'company_id': company_b.id,
+            })
+        order_b_other = self.env['sale.order'].with_company(company_b).create({
+            'partner_id': self.customer.id, 'company_id': company_b.id, 'user_id': seller.id,
+        })
+        order_b_own = self.env['sale.order'].with_company(company_b).create({
+            'partner_id': self.customer.id, 'company_id': company_b.id, 'user_id': dual.id,
+        })
+        # Cannot write another salesperson's order in Company B.
+        with self.assertRaises(AccessError):
+            order_b_other.with_user(dual).with_company(company_b).write({'client_order_ref': 'Escalated'})
+        # Cannot write Company A's order outside privacy erase (no sales role in Company A).
+        with self.assertRaises(AccessError):
+            self.order.with_user(dual).with_company(company_a).write({'client_order_ref': 'Escalated'})
+        # Can still write their own order in Company B.
+        order_b_own.with_user(dual).with_company(company_b).write({'client_order_ref': 'Own edit'})
+        self.assertEqual(order_b_own.client_order_ref, 'Own edit')
+
+    def test_write_blocked_order_refuses_erase_before_any_write(self):
+        """A caller who can read a signed order but cannot write it gets 409 ``erase_incomplete`` before any write."""
+        self.env['ir.rule'].create({
+            'name': 'privacy test: block order writes',
+            'model_id': self.env['ir.model']._get_id('sale.order'),
+            'domain_force': '[(0, "=", 1)]',
+            'perm_read': False, 'perm_write': True, 'perm_create': False, 'perm_unlink': False,
+        })
+        preview = self.service._liwan_erase_preview(self.customer.id)
+        with self.assertRaises(LiwanAccessRule) as caught:
+            self.service._liwan_erase(self.customer.id, preview['token'], NAME, 'Request')
+        self.assertEqual((caught.exception.status, caught.exception.code), (409, 'erase_incomplete'))
+        self.assertIn(
+            {'key': payments_hooks.ORDER_SIGNATURE_KEY, 'owner': 'liwan_payments_customers',
+             'reason': 'caller_cannot_reach_all_records'},
+            caught.exception.details['incomplete'],
+        )
+        self.env.invalidate_all()
+        self.assertEqual((self.customer.name, self.order.signed_by, self.tx.partner_email), (NAME, SIGNER, EMAIL))
+        self.assertFalse(self.env['liwan.customers.privacy.request'].search([('partner_id', '=', self.customer.id)]))
+
+    def test_order_with_signature_image_only_and_no_signed_by_is_covered_and_cleared(self):
+        """``order_signature_domain`` matches an order that carries ``signature`` even when ``signed_by`` is empty."""
+        sig_only = self.env['liwan.customers.service']._liwan_create({'name': 'Sig Only', 'phone': '+966501230099'})
+        order = self.env['sale.order'].create({
+            'partner_id': sig_only.id, 'signed_by': False, 'signature': SIGNATURE_PNG,
+        })
+        preview = self.service._liwan_erase_preview(sig_only.id)
+        self.assertEqual(preview['incomplete'], [])
+        by_key = {item['key']: item for item in preview['items']}
+        self.assertEqual(
+            (by_key[payments_hooks.ORDER_SIGNATURE_KEY]['action'], by_key[payments_hooks.ORDER_SIGNATURE_KEY]['count'],
+             by_key[payments_hooks.ORDER_SIGNATURE_KEY]['complete']),
+            ('erase', 1, True),
+        )
+        _logged, counts = self.service._liwan_erase(sig_only.id, preview['token'], 'Sig Only', 'Request')
+        self.assertEqual(counts[payments_hooks.ORDER_SIGNATURE_KEY], 1)
+        self.env.invalidate_all()
+        self.assertFalse(order.signature)
+        self.assertFalse(self.env['ir.attachment'].search_count([
+            ('res_model', '=', 'sale.order'), ('res_id', '=', order.id), ('res_field', '=', 'signature'),
+        ]))

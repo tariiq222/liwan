@@ -77,7 +77,12 @@ class LiwanAppointmentsPrivacyHooks(models.AbstractModel):
 
     @api.model
     def _liwan_subject_export(self, partners):
-        bookings = self._liwan_appointments_search('resource.booking', booking_domain(partners))
+        service = self.env['liwan.access.service']
+        bookings = self._liwan_appointments_search('resource.booking', booking_domain(partners)).filtered(
+            lambda booking: service._liwan_has_capability(
+                self.env.user, BOOKINGS_WRITE, company=booking.type_id.company_id,
+            ),
+        )
         return [
             *super()._liwan_subject_export(partners),
             {
@@ -112,13 +117,25 @@ class LiwanAppointmentsPrivacyHooks(models.AbstractModel):
     def _liwan_subject_erase(self, partners):
         subject = self._liwan_appointments_subject(partners)
         bookings = subject[BOOKING_KEY]
+        meetings = subject[MEETING_KEY]
+        attendees = subject[ATTENDEE_KEY]
         service = self.env['liwan.access.service']
-        if bookings and not all(
-            service._liwan_has_capability(self.env.user, BOOKINGS_WRITE, company=company)
-            for company in bookings.mapped('type_id.company_id')
+        incomplete = []
+        if bookings and (
+            not all(
+                service._liwan_has_capability(self.env.user, BOOKINGS_WRITE, company=company)
+                for company in bookings.mapped('type_id.company_id')
+            )
+            or not bookings.has_access('write')
         ):
+            incomplete.append({'key': BOOKING_KEY, 'owner': OWNER, 'reason': 'caller_cannot_reach_all_records'})
+        if meetings and not meetings.has_access('write'):
+            incomplete.append({'key': MEETING_KEY, 'owner': OWNER, 'reason': 'caller_cannot_reach_all_records'})
+        if attendees and (not attendees.has_access('write') or not attendees.event_id.has_access('write')):
+            incomplete.append({'key': ATTENDEE_KEY, 'owner': OWNER, 'reason': 'caller_cannot_reach_all_records'})
+        if incomplete:
             # Before the writes of any other hook: a refusal leaves nothing changed.
-            refuse_incomplete([{'key': BOOKING_KEY, 'owner': OWNER, 'reason': 'caller_cannot_reach_all_records'}])
+            refuse_incomplete(incomplete)
         counts = super()._liwan_subject_erase(partners)
         quiet = {
             'active_test': False, 'tracking_disable': True,
@@ -131,14 +148,11 @@ class LiwanAppointmentsPrivacyHooks(models.AbstractModel):
         bookings.with_context(**quiet, syncing_booking_ids=bookings.ids).write(
             dict.fromkeys(BOOKING_PERSONAL_FIELDS, False),
         )
-        for event in subject[MEETING_KEY].with_context(**quiet):
+        for event in meetings.with_context(**quiet):
             booking = event.resource_booking_ids[:1]
-            vals = {}
+            vals = {'description': (booking.type_id.requester_advice or False) if booking else False}
             if booking and booking.partner_ids:
                 vals['name'] = booking._get_name_formatted(booking.partner_ids[:1], booking.type_id)
-            if not booking.type_id.requester_advice:
-                vals['description'] = False
-            if vals:
-                event.write(vals)
-        subject[ATTENDEE_KEY].with_context(**quiet).write({'access_token': False})
+            event.write(vals)
+        attendees.with_context(**quiet).write({'access_token': False})
         return {**counts, **{key: len(records) for key, records in subject.items()}}

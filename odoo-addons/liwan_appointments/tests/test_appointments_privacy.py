@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 import openpyxl
 
+from odoo import Command
 from odoo.tests import new_test_user, tagged
 
 from .common import LiwanAppointmentsCase
@@ -259,3 +260,100 @@ class TestAppointmentsPrivacy(LiwanAppointmentsCase):
         self.env.invalidate_all()
         self.assertEqual((solo.name, booking.liwan_requester_national_id), ('Solo Guest', '1010101010'))
         self.assertFalse(self.env['liwan.customers.privacy.request'].search([('partner_id', '=', solo.id)]))
+
+    def test_non_booking_calendar_event_and_attendee_stay_unhandled_and_refuse_erase(self):
+        """Partial coverage of ``calendar.event`` / ``calendar.attendee`` never silences non-booking meetings."""
+        start = (datetime.utcnow() + timedelta(days=5)).replace(hour=9, minute=0, second=0, microsecond=0)
+        self.env['calendar.event'].with_context(no_mail_to_attendees=True).create({
+            'name': 'Non-booking client meeting',
+            'start': start,
+            'stop': start + timedelta(hours=1),
+            'partner_ids': [Command.set(self.customer.ids)],
+        })
+        preview = self.service._liwan_erase_preview(self.customer.id)
+        by_key = {item['key']: item for item in preview['items']}
+        self.assertEqual((by_key['calendar.event']['action'], by_key['calendar.event']['complete']), ('unhandled', False))
+        self.assertEqual(
+            (by_key['calendar.attendee']['action'], by_key['calendar.attendee']['complete']), ('unhandled', False),
+        )
+        incomplete_keys = {(entry['key'], entry['reason']) for entry in preview['incomplete']}
+        self.assertTrue({('calendar.event', 'application_has_no_hook'), ('calendar.attendee', 'application_has_no_hook')} <= incomplete_keys)
+        with self.assertRaises(LiwanAccessRule) as caught:
+            self.service._liwan_erase(self.customer.id, preview['token'], CUSTOMER_NAME, 'Request')
+        self.assertEqual((caught.exception.status, caught.exception.code), (409, 'erase_incomplete'))
+        self.env.invalidate_all()
+        self.assertEqual(self.customer.name, CUSTOMER_NAME)
+
+    def test_cross_company_manager_cannot_export_or_erase_bookings_in_other_company(self):
+        """Holding ``appointments.bookings.write`` in Company A only neither leaks nor erases Branch B's bookings."""
+        branch = self.env['res.company'].create({'name': 'Appointments Privacy Branch', 'parent_id': self.company.id})
+        self.env['liwan.tenant.branch'].create({
+            'branch_uid': f'privacy-apt-{branch.id}', 'company_id': branch.id, 'operation_id': 'privacy-test',
+        })
+        branch_type = self.env['resource.booking.type'].create({
+            'name': 'Branch Consult', 'duration': 0.5, 'company_id': branch.id,
+        })
+        branch_combo = self._create_combination(branch, 'Branch Room')
+        branch_type.combination_rel_ids = [(0, 0, {'combination_id': branch_combo.id})]
+        branch_booking = self.env['resource.booking'].with_context(mail_auto_subscribe_no_notify=True).create({
+            'type_id': branch_type.id, 'combination_id': branch_combo.id,
+            'partner_ids': [Command.set(self.customer.ids)],
+            'liwan_requester_national_id': '9999999999', 'description': '<p>Branch secret note</p>',
+        })
+        everywhere = self.company | branch
+        scoped_admin = new_test_user(
+            self.env, login='appointments_privacy_branch_admin', password='appointments_privacy_branch_admin_123',
+            name='Company A Only Manager', groups='liwan_core.group_employee',
+            company_id=self.company.id, company_ids=[Command.set(everywhere.ids)],
+        )
+        # System admin in both companies, appointments manager in Company A ONLY.
+        for company in everywhere:
+            self.env['liwan.access.assignment'].create({
+                'user_id': scoped_admin.id, 'role_id': self.env.ref('liwan_core.role_system_admin').id,
+                'company_id': company.id,
+            })
+        self.env['liwan.access.assignment'].create({
+            'user_id': scoped_admin.id, 'role_id': self.env.ref('liwan_appointments.role_appointments_manager').id,
+            'company_id': self.company.id,
+        })
+        service = self.env['liwan.customers.privacy.service'].with_user(scoped_admin).with_context(
+            allowed_company_ids=everywhere.ids,
+        )
+        preview = service._liwan_erase_preview(self.customer.id)
+        by_key = {item['key']: item for item in preview['items']}
+        self.assertEqual((by_key[BOOKING_KEY]['complete'], by_key[BOOKING_KEY]['count']), (False, 4))
+        content, _filename, logged = service._liwan_export(self.customer.id, 'Access request')
+        workbook = openpyxl.load_workbook(io.BytesIO(content))
+        self.assertEqual(workbook.sheetnames[0], 'Not included')
+        exported_ids = {row[0] for row in list(workbook['Appointments'].values)[1:]}
+        self.assertNotIn(branch_booking.id, exported_ids)
+        self.assertIn(BOOKING_KEY, logged.counts['incomplete'])
+        with self.assertRaises(LiwanAccessRule) as caught:
+            service._liwan_erase(self.customer.id, preview['token'], CUSTOMER_NAME, 'Request')
+        self.assertEqual((caught.exception.status, caught.exception.code), (409, 'erase_incomplete'))
+        self.assertEqual(branch_booking.liwan_requester_national_id, '9999999999')
+
+    def test_erase_resets_meeting_description_to_generic_advice_even_when_advice_is_set(self):
+        """Personal notes added to a booking event's description are wiped even when ``requester_advice`` is configured."""
+        self.booking_type.write({'requester_advice': 'Please arrive 10 minutes early.'})
+        meeting = self.scheduled.meeting_id
+        meeting.write({'description': '<p>Please arrive 10 minutes early. VIP notes for Khalid Alghamdi</p>'})
+        preview = self.service._liwan_erase_preview(self.customer.id)
+        self.service._liwan_erase(self.customer.id, preview['token'], CUSTOMER_NAME, 'PDPL erasure')
+        self.env.invalidate_all()
+        self.assertEqual(meeting.description, '<p>Please arrive 10 minutes early.</p>')
+        self.assertNotIn(CUSTOMER_NAME, meeting.description)
+
+    def test_private_booking_calendar_event_refuses_erase_before_any_write(self):
+        """A private ``calendar.event`` owned by another user refuses with 409 ``erase_incomplete`` before any write."""
+        self.scheduled.meeting_id.write({'user_id': self.manager.id, 'privacy': 'private'})
+        preview = self.service._liwan_erase_preview(self.customer.id)
+        with self.assertRaises(LiwanAccessRule) as caught:
+            self.service._liwan_erase(self.customer.id, preview['token'], CUSTOMER_NAME, 'Request')
+        self.assertEqual((caught.exception.status, caught.exception.code), (409, 'erase_incomplete'))
+        self.assertTrue(
+            {MEETING_KEY, ATTENDEE_KEY} & {entry['key'] for entry in caught.exception.details['incomplete']},
+        )
+        self.env.invalidate_all()
+        self.assertEqual((self.customer.name, self.scheduled.liwan_requester_national_id), (CUSTOMER_NAME, NATIONAL_ID))
+        self.assertFalse(self.env['liwan.customers.privacy.request'].search([('partner_id', '=', self.customer.id)]))
