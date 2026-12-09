@@ -177,6 +177,15 @@ class TestPaymentsPrivacy(LiwanPaymentsCase):
                 self.order.with_user(self.admin).write(vals)
         self.assertEqual(self.order.signed_by, SIGNER)
 
+    def _permissions_for_group(self, keys, fallback_key, group_xmlid):
+        """The catalog permissions ``keys``; in a standalone bridge install without their application, a test
+        permission backed by ``group_xmlid``, so the capability still grants it per company."""
+        permissions = self.env['liwan.access.permission'].search([('key', 'in', keys)])
+        return permissions or self.env['liwan.access.permission'].create({
+            'key': fallback_key, 'name_ar': 'اختبار', 'name_en': 'Test', 'domain': 'payments_privacy_test',
+            'resource': 'orders', 'action': 'write', 'description_ar': 'اختبار', 'group_xmlid': group_xmlid,
+        })
+
     def test_cross_company_erase_and_salesman_cannot_write_other_sellers_or_foreign_company_orders(self):
         """A user with ``customers.erase`` in Company A and ``group_sale_salesman`` in Company B cannot escalate."""
         company_a = self.env.company
@@ -187,23 +196,17 @@ class TestPaymentsPrivacy(LiwanPaymentsCase):
             company_id=company_b.id, company_ids=[Command.set([company_a.id, company_b.id])],
         )
         # Company A: system admin (customers.erase) only. Company B: salesman role only.
+        sales_permissions = self._permissions_for_group(
+            ('sales.read',), 'payments_privacy_test.sales.read', 'sales_team.group_sale_salesman',
+        )
         sales_role = self.env['liwan.access.role'].with_company(company_b).create({
             'key': 'payments_privacy_test_sales', 'name_ar': 'مبيعات', 'name_en': 'Test Sales',
-            'type': 'custom',
-            'permission_ids': [Command.set(self.env['liwan.access.permission'].search([
-                ('key', '=', 'sales.read'),
-            ]).ids)],
+            'type': 'custom', 'permission_ids': [Command.set(sales_permissions.ids)],
         })
-        if not sales_role.permission_ids:
-            # Standalone payments bridge install (without liwan_sales): grant native salesman group directly.
-            dual.write({'group_ids': [Command.link(self.env.ref('sales_team.group_sale_salesman').id)]})
-        self.env['liwan.access.assignment'].create({
-            'user_id': dual.id, 'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': company_a.id,
-        })
-        if sales_role.permission_ids:
-            self.env['liwan.access.assignment'].create({
-                'user_id': dual.id, 'role_id': sales_role.id, 'company_id': company_b.id,
-            })
+        self.env['liwan.access.assignment'].create([
+            {'user_id': dual.id, 'role_id': self.env.ref('liwan_core.role_system_admin').id, 'company_id': company_a.id},
+            {'user_id': dual.id, 'role_id': sales_role.id, 'company_id': company_b.id},
+        ])
         order_b_other = self.env['sale.order'].with_company(company_b).create({
             'partner_id': self.customer.id, 'company_id': company_b.id, 'user_id': seller.id,
         })
@@ -229,17 +232,10 @@ class TestPaymentsPrivacy(LiwanPaymentsCase):
             self.env, login='privacy_admin_plus_finance', groups='liwan_core.group_employee',
             company_id=company_b.id, company_ids=[Command.set([company_a.id, company_b.id])],
         )
-        # Look up finance.invoices.manage (+ its finance.invoices.read dependency, which implies
-        # account.group_account_invoice); in standalone bridge tests without liwan_finance, create a test permission
-        # backed by account.group_account_invoice directly.
-        finance_perms = self.env['liwan.access.permission'].search([
-            ('key', 'in', ('finance.invoices.read', 'finance.invoices.manage')),
-        ])
-        if not finance_perms:
-            finance_perms = self.env['liwan.access.permission'].create({
-                'key': 'test.account.invoice', 'name_ar': 'فواتير', 'name_en': 'Test Invoicing',
-                'group_xmlid': 'account.group_account_invoice',
-            })
+        finance_perms = self._permissions_for_group(
+            ('finance.invoices.read', 'finance.invoices.manage'),
+            'payments_privacy_test.account.invoice', 'account.group_account_invoice',
+        )
         finance_role = self.env['liwan.access.role'].with_company(company_b).create({
             'key': 'payments_privacy_test_finance', 'name_ar': 'مالية', 'name_en': 'Test Finance',
             'type': 'custom', 'permission_ids': [Command.set(finance_perms.ids)],
