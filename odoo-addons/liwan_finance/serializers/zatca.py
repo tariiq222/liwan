@@ -58,21 +58,35 @@ def _journal_state(journal):
     return 'compliance_checked' if journal.l10n_sa_compliance_checks_passed else 'not_started'
 
 
+def expiry_warning_days(expiry):
+    """The smallest warning threshold (30, 7 or 1 day, or 0 once expired) that the certificate ``expiry`` has reached, or None."""
+    remaining = expiry - fields.Datetime.now()
+    if remaining <= timedelta():
+        return 0
+    return next((days for days in EXPIRY_WARNING_DAYS if remaining <= timedelta(days=days)), None)
+
+
+def unauthorized_documents(journal):
+    """The waiting ZATCA documents of ``journal`` that ZATCA refused with 401 or 403: proof that the journal certificate is no longer accepted."""
+    documents = journal.env['account.edi.document'].search([
+        *waiting_domain(journal.company_id), ('move_id.journal_id', '=', journal.id), ('blocking_level', '=', 'warning'),
+    ])
+    return documents.filtered(lambda document: _classify(document)[0] == 'unauthorized')
+
+
 def dump_zatca_journal(journal):
     state = _journal_state(journal)
     expiry = journal.l10n_sa_production_csid_validity if state == 'onboarded' else None
-    warning = None
-    if expiry:
-        remaining = expiry - fields.Datetime.now()
-        warning = 0 if remaining <= timedelta() else next(
-            (days for days in EXPIRY_WARNING_DAYS if remaining <= timedelta(days=days)), None,
-        )
+    warning = expiry_warning_days(expiry) if expiry else None
+    # An onboarded journal is onboarded again only when its certificate ended or ZATCA no longer accepts it.
+    renewable = state == 'onboarded' and (warning == 0 or bool(unauthorized_documents(journal)))
     return {
         'journal': {'id': journal.id, 'name': journal.name},
         'onboarded': state == 'onboarded',
         'state': state,
         'expires_at': iso(expiry),
         'expiry_warning_days': warning,
+        'renewable': renewable,
     }
 
 
@@ -112,6 +126,11 @@ def dump_zatca_backlog(company):
         'to_send': by_level.get(False, 0), 'retry': by_level.get('warning', 0) + by_level.get('info', 0),
         'rejected': kinds['rejected'], 'blocked': kinds['blocked'],
     }
+
+
+def count_zatca_chain_holders(company):
+    """The waiting ZATCA documents of ``company`` that kept their chain index: ZATCA may already have them."""
+    return company.env['account.edi.document'].search_count([*waiting_domain(company), ('move_id.l10n_sa_chain_index', '!=', 0)])
 
 
 def dump_zatca_overdue_reporting(company):

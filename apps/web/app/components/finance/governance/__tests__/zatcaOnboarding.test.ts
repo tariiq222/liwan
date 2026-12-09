@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { isolateLtr } from '@liwan/ui/app/utils/formatDate'
 import { ApiError } from '../../../../composables/useApi'
-import { backlogTone, isOtpValid, otpDigits, zatcaErrorMessage } from '../zatcaOnboarding'
+import { backlogTone, isOnboardable, isOtpValid, otpDigits, zatcaErrorMessage } from '../zatcaOnboarding'
 
-const t = (key: string) => key
+const t = (key: string, params?: Record<string, unknown>) => params ? `${key} ${JSON.stringify(params)}` : key
 
 describe('ZATCA one-time password', () => {
   it('keeps digits only and at most six of them', () => {
@@ -24,6 +25,21 @@ describe('ZATCA onboarding errors', () => {
     expect(zatcaErrorMessage(new ApiError(502, 'zatca_unavailable', 'raw'), t)).toBe('financeGovernance.zatca.errors.zatca_unavailable')
     expect(zatcaErrorMessage(new ApiError(422, 'invalid', 'otp must be six digits'), t)).toBe('otp must be six digits')
     expect(zatcaErrorMessage('boom', t)).toBe('errors.generic')
+  })
+})
+
+describe('ZATCA still-valid certificate', () => {
+  it('names the exact end in Riyadh time', () => {
+    const cause = new ApiError(422, 'zatca_certificate_still_valid', 'raw', undefined, { valid_until: '2027-12-09T21:30:00Z' })
+    expect(zatcaErrorMessage(cause, t)).toBe(`financeGovernance.zatca.errors.zatca_certificate_still_valid ${JSON.stringify({ date: isolateLtr('10/12/2027 00:30') })}`)
+  })
+})
+
+describe('ZATCA onboarding form', () => {
+  it('is offered for a journal that is not onboarded and for an onboarded one that may be renewed', () => {
+    expect(isOnboardable({ onboarded: false, renewable: false })).toBe(true)
+    expect(isOnboardable({ onboarded: true, renewable: true })).toBe(true)
+    expect(isOnboardable({ onboarded: true, renewable: false })).toBe(false)
   })
 })
 

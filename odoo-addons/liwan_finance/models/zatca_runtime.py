@@ -95,8 +95,6 @@ class AccountEdiFormat(models.Model):
                 return {invoice: {'error': self.env._('The ZATCA journal belongs to a different company.'), 'blocking_level': 'error'}}
             if not company._liwan_try_lock_zatca():
                 return {invoice: {'error': self.env._('Another ZATCA operation is running for this company.'), 'blocking_level': 'warning'}}
-            if not company._liwan_zatca_mode_admitted():
-                return {invoice: {'error': self.env._('This ZATCA environment is not supported.'), 'blocking_level': 'error'}}
             with _omit_gateway_log_payloads():
                 return post(invoice)
 
@@ -113,7 +111,5 @@ class ZatcaOtpWizard(models.TransientModel):
             raise UserError(self.env._('The ZATCA journal belongs to a different company.'))
         if not company._liwan_try_lock_zatca():
             raise UserError(self.env._('Another ZATCA operation is running for this company.'))
-        if not company._liwan_zatca_mode_admitted():
-            raise UserError(self.env._('This ZATCA environment is not supported.'))
         with _omit_gateway_log_payloads():
             return super().validate()

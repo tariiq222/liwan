@@ -213,7 +213,6 @@
       "zatcaUnavailable": "ZATCA did not finish processing. Retry in a moment.",
       "zatcaLocalError": "The invoice could not be processed before reaching ZATCA.",
       "zatcaUnauthorized": "ZATCA refused the journal certificate. Onboard the journal again.",
-      "zatcaModeNotAllowed": "This submission type is not allowed for this invoice.",
       "retryTooSoon": "Sent to ZATCA too recently. Wait until the time shown, then retry.",
       "amountExceedsResidual": "The amount is greater than the open balance.",
       "journalCurrencyMismatch": "The journal currency differs from the documents currency.",

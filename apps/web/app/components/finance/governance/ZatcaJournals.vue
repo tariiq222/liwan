@@ -2,14 +2,14 @@
 import { formatDate } from '@liwan/ui/app/utils/formatDate'
 import type { FinanceZatcaJournal } from '@liwan/contracts'
 import ZatcaOnboardForm from './ZatcaOnboardForm.vue'
-import { ZATCA_JOURNAL_TONE } from './zatcaOnboarding'
+import { isOnboardable, ZATCA_JOURNAL_TONE } from './zatcaOnboarding'
 
-// The sales journals with their onboarding state; a journal that is not onboarded opens the inline onboarding form for a user who may manage it.
-const props = defineProps<{ journals: FinanceZatcaJournal[]; onboardingAvailable: boolean }>()
+// The sales journals with their onboarding state; a journal that is not onboarded, or whose certificate ended or was refused (renewable), opens the inline onboarding form for a user who may manage it.
+defineProps<{ journals: FinanceZatcaJournal[] }>()
 const { t } = useI18n()
 const { can } = useAccess()
 const hydrated = useHydrated()
-const canManage = computed(() => props.onboardingAvailable && can('finance.zatca.manage'))
+const canManage = computed(() => can('finance.zatca.manage'))
 const openJournal = ref<number | null>(null)
 </script>
 
@@ -22,7 +22,7 @@ const openJournal = ref<number | null>(null)
           <span class="min-w-0 truncate font-semibold text-highlighted"><bdi>{{ item.journal.name }}</bdi></span>
           <span class="flex items-center gap-2">
             <SharedStatusBadge size="sm" :tone="ZATCA_JOURNAL_TONE[item.state]" :label="t(`financeGovernance.zatca.states.${item.state}`)" />
-            <UButton v-if="canManage && !item.onboarded && openJournal !== item.journal.id" size="xs" variant="soft" icon="i-lucide-key-round" :disabled="!hydrated" :label="t('financeGovernance.zatca.onboard.start')" @click="openJournal = item.journal.id" />
+            <UButton v-if="canManage && isOnboardable(item) && openJournal !== item.journal.id" size="xs" variant="soft" icon="i-lucide-key-round" :disabled="!hydrated" :label="t('financeGovernance.zatca.onboard.start')" @click="openJournal = item.journal.id" />
           </span>
         </div>
         <div v-if="item.expires_at" class="mt-2 text-sm">
@@ -36,7 +36,7 @@ const openJournal = ref<number | null>(null)
               : t('financeGovernance.zatca.expiry.within', item.expiry_warning_days) }}
           </p>
         </div>
-        <ZatcaOnboardForm v-if="canManage && !item.onboarded && openJournal === item.journal.id" class="mt-3" :journal="item.journal" @done="openJournal = null" @cancel="openJournal = null" />
+        <ZatcaOnboardForm v-if="canManage && isOnboardable(item) && openJournal === item.journal.id" class="mt-3" :journal="item.journal" @done="openJournal = null" @cancel="openJournal = null" />
       </li>
     </ul>
   </SharedRecordSection>

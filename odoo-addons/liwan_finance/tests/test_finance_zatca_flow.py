@@ -3,6 +3,8 @@ import datetime
 import json
 from unittest.mock import patch
 
+from freezegun import freeze_time
+
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tests import tagged
 
@@ -11,6 +13,7 @@ from .test_finance_zatca import secret_keys
 from .write_common import PASSWORD
 from .zatca_common import (
     ERROR,
+    PRODUCTION_URL,
     SANDBOX_OTP,
     WARNING,
     FakeZatca,
@@ -20,6 +23,7 @@ from .zatca_common import (
     results,
     unreachable,
 )
+from odoo.addons.liwan_api.serializers.common import iso
 from odoo.addons.liwan_api.tests.common import set_probe_feature
 from odoo.addons.liwan_finance.serializers.zatca import (
     RETRY_SPACING_SECONDS,
@@ -30,7 +34,7 @@ from odoo.addons.liwan_finance.serializers.zatca import (
 STATUS = '/api/v1/finance/zatca/status'
 MODE = '/api/v1/finance/zatca/mode'
 SUBMISSION_KEYS = {'state', 'mode', 'errors', 'warnings', 'qr_present', 'retry_count', 'last_attempt_at', 'next_retry_at'}
-JOURNAL_KEYS = {'journal', 'onboarded', 'state', 'expires_at', 'expiry_warning_days'}
+JOURNAL_KEYS = {'journal', 'onboarded', 'state', 'expires_at', 'expiry_warning_days', 'renewable'}
 ONBOARDING_ENDPOINTS = ['compliance'] + ['compliance/invoices'] * 6 + ['production/csids']
 
 
@@ -226,11 +230,6 @@ class TestFinanceZatcaOnboarding(LiwanZatcaCase):
                 self.assertRefused(self.api('POST', url, json=body), 422, 'invalid', field=field)
         self.assertEqual(self.zatca.calls, [])
 
-    def test_only_released_api_modes_are_allowed(self):
-        self.force_api_mode('legacy')
-        self.assertRefused(self.onboard(), 422, 'zatca_mode_not_allowed')
-        self.assertEqual(self.zatca.calls, [])
-
     def _credentials(self):
         """Whether the journal holds its credentials and until when, never their values."""
         journal = self.sale_journal.sudo()
@@ -243,55 +242,6 @@ class TestFinanceZatcaOnboarding(LiwanZatcaCase):
         return self.env['liwan.finance.audit.event'].search_count([
             ('company_id', '=', self.company.id), ('action', '=', 'company_written'),
         ])
-
-    def test_a_production_environment_request_is_refused_without_touching_the_journal(self):
-        self.onboarded_journal()
-        before = self._credentials()
-        events = self._mode_change_events()
-        actor = self.user_with(
-            'zatca_environment_holder',
-            ['finance.invoices.read', 'finance.zatca.read', 'finance.zatca.environment'],
-        )
-        self.authenticate(actor.login, PASSWORD)
-        # The synthetic onboarding above already called the fake gateway; the guarded operations must add nothing.
-        calls = len(self.zatca.calls)
-        with patch.object(type(self.sale_journal), '_l10n_sa_reset_certificates', autospec=True) as reset, \
-                self.zatca.patched():
-            for _attempt in range(2):
-                response = self.api('POST', MODE, json={
-                    'mode': 'prod', 'confirmation': 'PRODUCTION',
-                })
-                self.assertEqual(response.status_code, 422, response.text)
-                self.assertRefused(response, 422, 'zatca_mode_not_allowed')
-            # The same refusal covers a company stored in production: it never moves to a released mode either.
-            with patch.object(type(self.company), '_liwan_zatca_runtime_mode', return_value='prod'):
-                response = self.api('POST', MODE, json={'mode': 'sandbox', 'confirmation': 'SANDBOX'})
-            self.assertEqual(response.status_code, 422, response.text)
-            self.assertRefused(response, 422, 'zatca_mode_not_allowed')
-        reset.assert_not_called()
-        self.assertEqual(len(self.zatca.calls), calls)
-        self.company.invalidate_recordset(['l10n_sa_api_mode'])
-        self.assertEqual(self.company.l10n_sa_api_mode, 'sandbox')
-        self.assertEqual(self._credentials(), before)
-        self.assertEqual(self._mode_change_events(), events)
-
-    def test_a_production_runtime_mode_refuses_onboarding_before_stock(self):
-        wizard = type(self.env['l10n_sa_edi.otp.wizard'])
-        with patch.object(type(self.company), '_liwan_zatca_runtime_mode', return_value='prod'), \
-                patch.object(wizard, 'validate', autospec=True) as validate, self.zatca.patched():
-            response = self.onboard()
-            self.assertEqual(response.status_code, 422, response.text)
-            self.assertRefused(response, 422, 'zatca_mode_not_allowed')
-        validate.assert_not_called()
-        self.assertEqual(self.zatca.calls, [])
-        self.company.invalidate_recordset(['l10n_sa_api_mode'])
-        self.assertEqual(self.company.l10n_sa_api_mode, 'sandbox')
-        # No onboarding started: no private key, no certificate, no audit row, no reset.
-        self.assertFalse(self.company.sudo().l10n_sa_private_key_id)
-        self.assertFalse(self.sale_journal.sudo().l10n_sa_production_csid_json)
-        self.assertEqual(self.env['liwan.finance.audit.event'].search_count([
-            ('action', '=', 'zatca_onboarded'),
-        ]), 0)
 
     def test_a_journal_of_another_company_or_type_is_404(self):
         for journal in (self._journal(self.other_company, 'sale'), self.bank, self.sale_journal.browse(999999)):
@@ -434,55 +384,6 @@ class TestFinanceZatcaSubmission(LiwanZatcaCase):
         invoice = self.sale_invoice()
         self.sale_journal.sudo().l10n_sa_production_csid_json = False
         self.assertRefused(self.submit(invoice), 422, 'zatca_not_onboarded')
-
-    def test_only_released_api_modes_are_allowed(self):
-        invoice = self.sale_invoice()
-        self.force_api_mode('legacy')
-        calls = len(self.zatca.calls)
-        self.assertRefused(self.submit(invoice), 422, 'zatca_mode_not_allowed')
-        self.assertEqual(len(self.zatca.calls), calls)
-
-    def test_a_production_runtime_mode_refuses_submission_and_retry_without_reset(self):
-        invoice = self.sale_invoice()
-        document = self._document(invoice)
-        before = (bool(self.sale_journal.sudo().l10n_sa_production_csid_json),
-                  self.sale_journal.sudo().l10n_sa_production_csid_validity)
-        # The class fixture's synthetic onboarding already called the fake gateway; these two are refused locally.
-        calls = len(self.zatca.calls)
-        with patch.object(type(self.company), '_liwan_zatca_runtime_mode', return_value='prod'), \
-                self.zatca.patched():
-            for action in ('submit', 'retry'):
-                with self.subTest(action=action):
-                    response = self.submit(invoice, action)
-                    self.assertEqual(response.status_code, 422, response.text)
-                    self.assertRefused(response, 422, 'zatca_mode_not_allowed')
-        self.assertEqual(len(self.zatca.calls), calls)
-        self.company.invalidate_recordset(['l10n_sa_api_mode'])
-        self.assertEqual(self.company.l10n_sa_api_mode, 'sandbox')
-        self.assertEqual(
-            (bool(self.sale_journal.sudo().l10n_sa_production_csid_json),
-             self.sale_journal.sudo().l10n_sa_production_csid_validity), before,
-        )
-        document.invalidate_recordset()
-        self.assertEqual((document.state, document.blocking_level, document.error), ('to_send', False, False))
-
-    def test_the_stock_edi_cron_does_not_delegate_a_production_runtime_mode(self):
-        invoice = self.sale_invoice()
-        document = self._document(invoice)
-        edi = self.env.ref('l10n_sa_edi.edi_sa_zatca')
-        move = self.env['account.move'].browse(invoice['id'])
-        # The class fixture's synthetic onboarding already called the fake gateway; the cron must add nothing.
-        calls = len(self.zatca.calls)
-        with patch.object(type(self.company), '_liwan_zatca_runtime_mode', return_value='prod'), \
-                patch.object(type(edi), '_l10n_sa_post_zatca_edi', autospec=True) as post, self.zatca.patched():
-            post.return_value = {move: {'success': True}}
-            self.env['account.edi.document']._cron_process_documents_web_services(job_count=20)
-        post.assert_not_called()
-        self.assertEqual(len(self.zatca.calls), calls)
-        document.invalidate_recordset()
-        self.assertEqual((document.state, document.blocking_level), ('to_send', 'error'))
-        self.company.invalidate_recordset(['l10n_sa_api_mode'])
-        self.assertEqual(self.company.l10n_sa_api_mode, 'sandbox')
 
     def test_the_capabilities_gate_the_submission(self):
         invoice = self.sale_invoice()
@@ -878,8 +779,403 @@ class TestFinanceZatcaRetryThrottle(LiwanZatcaCase):
             self.assertRefused(self.submit(invoice), 422, 'invalid_state')
         self.assertEqual(self._document(invoice).liwan_zatca_retry_count, 0)
 
-    def test_the_retry_refuses_unsupported_api_mode(self):
-        invoice = self._failed()
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestFinanceZatcaProductionSwitch(LiwanZatcaCase):
+    """Entering production: complete profile, no stuck documents, the acknowledged responsibility; and never leaving it."""
+
+    CONFIRMATIONS = {'sandbox': 'SANDBOX', 'preprod': 'SIMULATION', 'prod': 'PRODUCTION'}
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.environment_holder = cls.user_with(
+            'zatca_environment_holder', ['finance.invoices.read', 'finance.zatca.read', 'finance.zatca.environment'],
+        )
+
+    def _switch(self, mode, **extra):
+        # Only the environment holder switches; setup (onboarding, invoices) runs as the default finance manager.
+        self.login_as(self.environment_holder.login)
+        return self.api('POST', MODE, json={'mode': mode, 'confirmation': self.CONFIRMATIONS[mode], **extra})
+
+    def _mode(self):
+        self.company.invalidate_recordset(['l10n_sa_api_mode'])
+        return self.company.l10n_sa_api_mode
+
+    def _events(self, action):
+        return self.env['liwan.finance.audit.event'].search([('company_id', '=', self.company.id), ('action', '=', action)])
+
+    def test_the_sandbox_goes_straight_to_production_and_the_acknowledgement_is_audited(self):
+        self.onboarded_journal()
+        with patch.object(type(self.sale_journal), '_l10n_sa_reset_certificates', autospec=True) as reset:
+            response = self._switch('prod', acknowledge_responsibility=True)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {'api_mode': 'prod', 'changed': True})
+        reset.assert_called_once()
+        self.assertEqual(self._mode(), 'prod')
+        event = self._events('zatca_production_enabled')
+        self.assertEqual(
+            (event.res_model, event.res_id, event.fields_written, event.outcome, event.create_uid),
+            ('res.company', self.company.id, 'l10n_sa_api_mode', 'sandbox>prod', self.environment_holder),
+        )
+        self.assertTrue(event.create_date)
+        self.assertFalse(self._events('company_written'))
+        # Asking again is a no-op: it needs no new acknowledgement and writes no second row.
+        again = self._switch('prod')
+        self.assertEqual(again.json(), {'api_mode': 'prod', 'changed': False})
+        self.assertEqual(len(self._events('zatca_production_enabled')), 1)
+        self.assertEqual(self.api('GET', STATUS).json()['api_mode'], 'prod')
+
+    def test_the_simulation_goes_to_production_too(self):
+        self.assertEqual(self._switch('preprod').status_code, 200)
+        response = self._switch('prod', acknowledge_responsibility=True)
+        self.assertEqual(response.json(), {'api_mode': 'prod', 'changed': True})
+        self.assertEqual(self._events('zatca_production_enabled').mapped('outcome'), ['preprod>prod'])
+        self.assertEqual(self._events('company_written').mapped('outcome'), ['sandbox>preprod'])
+
+    def test_production_needs_the_acknowledgement(self):
+        for extra in ({}, {'acknowledge_responsibility': False}):
+            with self.subTest(extra=extra):
+                self.assertRefused(
+                    self._switch('prod', **extra), 422, 'zatca_responsibility_not_acknowledged',
+                    'acknowledge_responsibility',
+                )
+        self.assertRefused(self._switch('prod', acknowledge_responsibility='yes'), 422, 'invalid', 'acknowledge_responsibility')
+        self.assertEqual(self._mode(), 'sandbox')
+        self.assertFalse(self._events('zatca_production_enabled'))
+
+    def test_the_acknowledgement_is_ignored_for_the_test_environments(self):
+        self.assertRefused(self._switch('preprod', acknowledge_responsibility=1), 422, 'invalid', 'acknowledge_responsibility')
+        self.assertEqual(self._switch('preprod', acknowledge_responsibility=True).status_code, 200)
+        self.assertFalse(self._events('zatca_production_enabled'))
+
+    def test_the_environment_only_moves_forward(self):
+        self.assertEqual(self._switch('preprod').status_code, 200)
+        with patch.object(type(self.sale_journal), '_l10n_sa_reset_certificates', autospec=True) as reset:
+            self.assertRefused(self._switch('sandbox'), 422, 'zatca_mode_not_allowed')
+        reset.assert_not_called()
+        self.assertEqual(self._mode(), 'preprod')
+        self.assertEqual(self._events('company_written').mapped('outcome'), ['sandbox>preprod'])
+
+    def test_production_needs_the_company_profile(self):
+        self.company.write({'street': False, 'city': False})
+        response = self._switch('prod', acknowledge_responsibility=True)
+        self.assertRefused(response, 422, 'company_profile_incomplete')
+        self.assertEqual(response.json()['details']['missing'], ['street', 'city'])
+        self.assertEqual(self._mode(), 'sandbox')
+        self.assertFalse(self._events('zatca_production_enabled'))
+        # Every move is final, so the simulation asks for it too.
+        self.assertRefused(self._switch('preprod'), 422, 'company_profile_incomplete')
+        self.assertEqual(self._mode(), 'sandbox')
+        self.company.write({'street': 'Olaya St', 'city': 'Riyadh'})
+        self.assertEqual(self._switch('preprod').status_code, 200)
+
+    def test_production_waits_for_the_rejected_and_blocked_documents(self):
+        self.onboarded_journal()
+        rejected, blocked, retry, _pending = (self.sale_invoice() for _index in range(4))
+        for invoice, level, error in (
+            (rejected, 'error', '<p>BR-KSA-F-06-C01 : The invoice type code is not valid</p>'),
+            (blocked, 'error', 'signing failed'),
+            (retry, 'warning', 'ZATCA could not be reached'),
+        ):
+            self.env['account.move'].browse(invoice['id']).edi_document_ids.write({'blocking_level': level, 'error': error})
+        response = self._switch('prod', acknowledge_responsibility=True)
+        self.assertRefused(response, 422, 'zatca_backlog_pending')
+        self.assertEqual(response.json()['details'], {'rejected': 1, 'blocked': 1, 'in_flight': 0})
+        self.assertEqual(self._mode(), 'sandbox')
+        # Documents that only wait or may be retried do not hold it back.
+        for invoice in (rejected, blocked):
+            self.env['account.move'].browse(invoice['id']).edi_document_ids.write({'blocking_level': 'warning'})
+        self.assertEqual(self._switch('prod', acknowledge_responsibility=True).status_code, 200)
+
+    def test_a_document_sent_without_an_answer_holds_the_switch_until_it_resolves(self):
+        self.onboarded_journal()
+        invoice = self.sale_invoice()
+        self.zatca.answers['invoices/clearance/single'] = unreachable
+        self.assertRefused(self.submit(invoice), 502, 'zatca_unavailable')
+        self.assertTrue(self.env['account.move'].browse(invoice['id']).l10n_sa_chain_index)
+        response = self._switch('prod', acknowledge_responsibility=True)
+        self.assertRefused(response, 422, 'zatca_backlog_pending')
+        self.assertEqual(response.json()['details'], {'rejected': 0, 'blocked': 0, 'in_flight': 1})
+        self.assertEqual(self._mode(), 'sandbox')
+        self.assertFalse(self._events('zatca_production_enabled'))
+        # ZATCA answers: the document leaves the chain and the switch passes.
+        self.login_as('finance_manager')
+        self.zatca.answers.clear()
         self.elapse_retry_spacing(invoice)
-        self.force_api_mode('legacy')
-        self.assertRefused(self.submit(invoice, 'retry'), 422, 'zatca_mode_not_allowed')
+        self.assertEqual(self.submit(invoice, 'retry').json()['state'], 'accepted')
+        self.assertEqual(self._switch('prod', acknowledge_responsibility=True).status_code, 200)
+
+    def test_the_simulation_waits_for_the_stuck_documents_too(self):
+        self.onboarded_journal()
+        invoice = self.sale_invoice()
+        self.zatca.answers['invoices/clearance/single'] = unreachable
+        self.assertRefused(self.submit(invoice), 502, 'zatca_unavailable')
+        response = self._switch('preprod')
+        self.assertRefused(response, 422, 'zatca_backlog_pending')
+        self.assertEqual(response.json()['details'], {'rejected': 0, 'blocked': 0, 'in_flight': 1})
+        self.assertEqual(self._mode(), 'sandbox')
+
+    def test_a_document_never_sent_does_not_hold_the_switch(self):
+        self.onboarded_journal()
+        self.sale_invoice()
+        self.assertEqual(self._switch('prod', acknowledge_responsibility=True).status_code, 200)
+
+    def test_production_never_moves_to_another_environment(self):
+        self.onboarded_journal()
+        self.assertEqual(self._switch('prod', acknowledge_responsibility=True).status_code, 200)
+        events = len(self.env['liwan.finance.audit.event'].search([('company_id', '=', self.company.id)]))
+        with patch.object(type(self.sale_journal), '_l10n_sa_reset_certificates', autospec=True) as reset:
+            for mode in ('sandbox', 'preprod'):
+                with self.subTest(mode=mode):
+                    self.assertRefused(self._switch(mode), 422, 'zatca_mode_not_allowed')
+        reset.assert_not_called()
+        self.assertEqual(self._mode(), 'prod')
+        self.assertEqual(len(self.env['liwan.finance.audit.event'].search([('company_id', '=', self.company.id)])), events)
+
+    def test_a_company_outside_saudi_arabia_has_no_environment(self):
+        self.company.write({'country_id': self.env.ref('base.us').id, 'account_fiscal_country_id': self.env.ref('base.us').id})
+        self.assertRefused(self._switch('prod', acknowledge_responsibility=True), 422, 'zatca_not_applicable')
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestFinanceZatcaInProduction(LiwanZatcaCase):
+    """A company in production onboards its journals and submits invoices through the production gateway."""
+
+    def setUp(self):
+        super().setUp()
+        self.force_api_mode('prod')
+
+    def test_a_production_company_onboards_through_the_production_gateway(self):
+        result = self.onboard()
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(self.zatca.endpoints(), ONBOARDING_ENDPOINTS)
+        self.assertEqual(self.zatca.gateways, {PRODUCTION_URL})
+        self.assertNoSecrets(result)
+        self.assertEqual(self.api('GET', STATUS).json()['api_mode'], 'prod')
+
+    def test_a_valid_production_certificate_is_never_renewed_early(self):
+        self.onboarded_journal()
+        calls = len(self.zatca.calls)
+        valid_until = self.sale_journal.sudo().l10n_sa_production_csid_validity
+        response = self.onboard()
+        self.assertRefused(response, 422, 'zatca_certificate_still_valid')
+        self.assertEqual(response.json()['details'], {'valid_until': iso(valid_until)})
+        self.assertEqual(len(self.zatca.calls), calls)
+        self.assertEqual(self.sale_journal.sudo().l10n_sa_production_csid_validity, valid_until)
+        # Once it ended, the journal onboards again.
+        self.expire_certificate()
+        self.assertEqual(self.onboard().status_code, 200)
+        self.assertGreater(self.sale_journal.sudo().l10n_sa_production_csid_validity, datetime.datetime.now(datetime.UTC).replace(tzinfo=None))
+
+    def _chain_index(self, invoice):
+        move = self.env['account.move'].browse(invoice['id'])
+        move.invalidate_recordset(['l10n_sa_chain_index'])
+        return move.l10n_sa_chain_index
+
+    def _submission_state(self, invoice):
+        return self.api('GET', f'/api/v1/finance/invoices/{invoice["id"]}/zatca').json()['state']
+
+    def _journal_status(self):
+        rows = self.api('GET', STATUS).json()['journals']
+        return next(row for row in rows if row['journal']['id'] == self.sale_journal.id)
+
+    def test_only_an_ended_certificate_is_offered_for_renewal(self):
+        self.onboarded_journal()
+        valid = self._journal_status()
+        self.assertEqual((valid['onboarded'], valid['renewable'], valid['expiry_warning_days']), (True, False, None))
+        self.expire_certificate()
+        ended = self._journal_status()
+        self.assertEqual((ended['onboarded'], ended['renewable'], ended['expiry_warning_days']), (True, True, 0))
+        self.assertEqual(self.onboard().status_code, 200)
+        self.assertFalse(self._journal_status()['renewable'])
+
+    def test_a_certificate_zatca_refused_is_replaced_and_the_document_is_sent_again(self):
+        self.onboarded_journal()
+        invoice = self.sale_invoice()
+        self.zatca.answers['invoices/clearance/single'] = lambda _body: reply(401, None, text='RAW-ZATCA-401-BODY')
+        self.assertRefused(self.submit(invoice), 422, 'zatca_unauthorized')
+        # Stock keeps the chain index of an answer it cannot read, which would hold the journal back.
+        self.assertTrue(self._chain_index(invoice))
+        self.assertEqual(self._submission_state(invoice), 'unauthorized')
+        refused = self._journal_status()
+        self.assertEqual((refused['renewable'], refused['expiry_warning_days']), (True, None))
+        # The certificate is still valid by its dates, but ZATCA refuses it: the journal is onboarded again.
+        before = self.sale_journal.sudo().l10n_sa_production_csid_json
+        self.assertEqual(self.onboard().status_code, 200)
+        self.assertNotEqual(self.sale_journal.sudo().l10n_sa_production_csid_json, before)
+        self.assertFalse(self._chain_index(invoice))
+        self.assertFalse(self._journal_status()['renewable'])
+        self.assertEqual(self._submission_state(invoice), 'pending')
+        self.zatca.answers.clear()
+        self.elapse_retry_spacing(invoice)
+        self.assertEqual(self.submit(invoice).json()['state'], 'accepted')
+        self.assertTrue(self._chain_index(invoice))
+        self.assertEqual(self.zatca.gateways, {PRODUCTION_URL})
+
+    def test_every_refused_document_of_the_journal_is_released_by_the_onboarding(self):
+        self.onboarded_journal()
+        first, second = self.sale_invoice(), self.sale_invoice()
+        self.zatca.answers['invoices/clearance/single'] = lambda _body: reply(401, None, text='RAW-ZATCA-401-BODY')
+        self.assertRefused(self.submit(first), 422, 'zatca_unauthorized')
+        # Stock blocks a document behind one that holds a chain index, so the second refusal is staged by letting it
+        # go first: the first document gives its index up for that send and takes the next one back afterwards.
+        moves = self.env['account.move'].sudo()
+        moves.browse(first['id']).l10n_sa_chain_index = False
+        self.assertRefused(self.submit(second), 422, 'zatca_unauthorized')
+        moves.browse(first['id']).l10n_sa_chain_index = self._chain_index(second) + 1
+        self.assertEqual({self._submission_state(first), self._submission_state(second)}, {'unauthorized'})
+        self.assertTrue(self._journal_status()['renewable'])
+        self.assertEqual(self.onboard().status_code, 200)
+        for invoice in (first, second):
+            self.assertFalse(self._chain_index(invoice))
+            self.assertEqual(self._submission_state(invoice), 'pending')
+        # No refused document is left, so the fresh certificate is not offered for renewal again.
+        self.assertFalse(self._journal_status()['renewable'])
+        self.assertRefused(self.onboard(), 422, 'zatca_certificate_still_valid')
+        self.zatca.answers.clear()
+        for invoice in (first, second):
+            self.elapse_retry_spacing(invoice)
+            self.assertEqual(self.submit(invoice).json()['state'], 'accepted')
+        self.assertEqual(self.zatca.gateways, {PRODUCTION_URL})
+
+    def test_a_failed_onboarding_keeps_the_chain_index_of_a_refused_document(self):
+        self.onboarded_journal()
+        invoice = self.sale_invoice()
+        self.zatca.answers['invoices/clearance/single'] = lambda _body: reply(401, None, text='RAW-ZATCA-401-BODY')
+        self.assertRefused(self.submit(invoice), 422, 'zatca_unauthorized')
+        index = self._chain_index(invoice)
+        self.assertTrue(index)
+        self.zatca.answers['compliance'] = answer(400, {'errors': [{'code': 'Invalid-OTP', 'message': 'Invalid OTP'}]})
+        self.assertRefused(self.onboard(), 422, 'zatca_rejected')
+        self.assertEqual(self._chain_index(invoice), index)
+
+    def test_a_timed_out_document_still_holds_the_onboarding_of_a_valid_certificate(self):
+        self.onboarded_journal()
+        invoice = self.sale_invoice()
+        self.zatca.answers['invoices/clearance/single'] = unreachable
+        self.assertRefused(self.submit(invoice), 502, 'zatca_unavailable')
+        self.assertFalse(self._journal_status()['renewable'])
+        self.assertRefused(self.onboard(), 422, 'zatca_certificate_still_valid')
+
+    def test_a_production_company_submits_through_the_production_gateway(self):
+        self.onboarded_journal()
+        invoice = self.sale_invoice()
+        response = self.submit(invoice)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['state'], 'accepted')
+        self.assertIn('invoices/clearance/single', self.zatca.endpoints())
+        self.assertEqual(self.zatca.gateways, {PRODUCTION_URL})
+        detail = self.api('GET', f'/api/v1/finance/invoices/{invoice["id"]}').json()
+        self.assertFalse({'zatca_submit', 'zatca_retry'} & {item['action'] for item in detail['blocked_actions']})
+
+    def test_a_rejected_document_is_retried_in_production(self):
+        self.onboarded_journal()
+        invoice = self.sale_invoice()
+        self.zatca.answers['invoices/clearance/single'] = answer(
+            400, {'validationResults': results('ERROR', errors=[ERROR])},
+        )
+        self.assertRefused(self.submit(invoice), 422, 'zatca_rejected')
+        self.zatca.answers.clear()
+        self.elapse_retry_spacing(invoice)
+        self.assertEqual(self.submit(invoice, 'retry').json()['state'], 'accepted')
+
+    def test_the_stock_cron_delegates_a_production_company(self):
+        self.onboarded_journal()
+        invoice = self.sale_invoice()
+        with self.zatca.patched():
+            self.env['account.edi.document']._cron_process_documents_web_services(job_count=20)
+        document = zatca_document(self.env['account.move'].browse(invoice['id']))
+        self.assertEqual(document.state, 'sent')
+        self.assertEqual(self.zatca.gateways, {PRODUCTION_URL})
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestFinanceZatcaCertificateExpiryAlerts(LiwanZatcaCase):
+    """The daily bell row that warns the ZATCA managers before a production certificate ends."""
+
+    KIND = 'finance.zatca_certificate_expiring'
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.manager = cls.user_with('zatca_expiry_manager', ['finance.invoices.read', 'finance.zatca.read', 'finance.zatca.manage'])
+        cls.submitter_only = cls.user_with('zatca_expiry_submitter', ['finance.invoices.read', 'finance.zatca.read', 'finance.zatca.submit'])
+
+    def setUp(self):
+        super().setUp()
+        self.started = datetime.datetime.now(datetime.UTC)
+        self.zatca.validity_days = 40
+
+    def _production_onboarding(self, journal=None):
+        self.force_api_mode('prod')
+        result = self.onboard(journal)
+        self.assertEqual(result.status_code, 200, result.text)
+
+    def _run(self, days_later):
+        """Run the cron as the clock stands ``days_later`` days after the certificate was issued."""
+        with freeze_time(self.started + datetime.timedelta(days=days_later)):
+            self.env['liwan.finance.zatca.expiry']._liwan_run_expiry_alerts()
+
+    def _bell(self, user, password=PASSWORD):
+        self.authenticate(user.login, password)
+        response = self.api('GET', '/api/v1/notifications')
+        self.assertEqual(response.status_code, 200, response.text)
+        return [item for item in response.json()['items'] if item['kind'] == self.KIND]
+
+    def test_each_threshold_speaks_once_per_certificate(self):
+        self._production_onboarding()
+        self._run(9)  # 31 days left: not yet
+        self.assertEqual(self._bell(self.manager), [])
+        # 30 days, 7 days, 1 day and the end; every day after one of them repeats nothing.
+        for days_later in (11, 12, 33.5, 34.5, 39.5, 40.5, 50):
+            self._run(days_later)
+            self._run(days_later)
+        rows = self._bell(self.manager)
+        self.assertEqual(len(rows), 4)
+        self.assertEqual({row['journal_id'] for row in rows}, {self.sale_journal.id})
+        self.assertEqual({row['title'] for row in rows}, {self.sale_journal.name})
+        bodies = ' '.join(row['body'] for row in rows)
+        self.assertEqual(bodies.count('expires on'), 3)
+        self.assertEqual(bodies.count('early renewal is not available'), 3)
+        self.assertEqual(bodies.count('FATOORA portal'), 4)
+        self.assertIn('has expired', bodies)
+
+    def test_only_the_managers_of_the_company_are_told(self):
+        self._production_onboarding()
+        self._run(15)
+        self.assertEqual(len(self._bell(self.manager)), 1)
+        self.assertEqual(self._bell(self.submitter_only), [])
+        self.assertEqual(self._bell(self.reader), [])
+
+    def test_a_renewed_certificate_warns_again(self):
+        self._production_onboarding()
+        self._run(15)
+        self.assertEqual(len(self._bell(self.manager)), 1)
+        # No early renewal: the certificate ends, then the journal onboards again with a shorter certificate.
+        self.expire_certificate()
+        self.zatca.validity_days = 20
+        self.assertEqual(self.onboard().status_code, 200)
+        self._run(1)
+        self.assertEqual(len(self._bell(self.manager)), 2)
+
+    def test_a_company_outside_production_is_not_warned(self):
+        self.assertEqual(self.onboard().status_code, 200)
+        self._run(15)
+        self.assertEqual(self._bell(self.manager), [])
+
+    def test_a_journal_that_was_never_onboarded_is_not_warned(self):
+        self.force_api_mode('prod')
+        self._run(15)
+        self.assertEqual(self._bell(self.manager), [])
+
+    def test_a_far_certificate_is_not_warned(self):
+        self.zatca.validity_days = 300
+        self._production_onboarding()
+        self._run(15)
+        self.assertEqual(self._bell(self.manager), [])
+
+    def test_a_row_is_hidden_without_the_zatca_read_capability(self):
+        self._production_onboarding()
+        self._run(15)
+        self.assertEqual(self._bell(self.env['res.users'].search([('login', '=', OUTSIDER_LOGIN)]), OUTSIDER_PASSWORD), [])

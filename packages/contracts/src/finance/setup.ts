@@ -24,6 +24,8 @@ export const FinanceZatcaJournalSchema = z.object({
   state: FinanceZatcaJournalStateSchema,
   expires_at: z.iso.datetime().nullable(),
   expiry_warning_days: z.literal([0, 1, 7, 30]).nullable(),
+  /** An onboarded journal that may be onboarded again now: its certificate ended or ZATCA refused it (401 or 403). */
+  renewable: z.boolean(),
 }).strict()
 
 export const FinanceZatcaReadinessSchema = z.object({

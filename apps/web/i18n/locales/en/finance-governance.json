@@ -60,7 +60,29 @@
       "environment": {
         "title": "ZATCA environment",
         "modes": { "sandbox": "Developer sandbox", "preprod": "FATOORA simulation", "prod": "FATOORA production" },
-        "releaseGate": "Developer sandbox and FATOORA simulation are available; FATOORA production is paused pending approval. Switching environments resets journal certificates and requires the ZATCA environment permission."
+        "locked": "This company is in FATOORA production. It cannot be moved out of production.",
+        "resetNote": "Switching to a later environment resets the journal certificates, and each journal is connected again with a new one-time password.",
+        "change": "Change environment",
+        "target": "Move to",
+        "confirmLabel": "Type {name} to confirm",
+        "confirmHelp": "Only a later environment can be chosen. Production cannot be left once entered.",
+        "review": "Continue",
+        "confirmTitle": "Move to {mode}?",
+        "confirmReset": "The journal certificates are reset and the action is recorded in the audit log.",
+        "confirmProd": "The company starts issuing real e-invoices to ZATCA. The journal certificates are cleared: connect every sales journal again with a production one-time password. This cannot be undone.",
+        "confirm": "Change environment",
+        "responsibility": {
+          "title": "Who is responsible in production",
+          "customerTitle": "The company, as taxpayer:",
+          "customer": "its FATOORA portal access, the one-time passwords, revoking certificates, and the correctness of every invoice it issues.",
+          "providerTitle": "LiwanOS, as solution provider:",
+          "provider": "how the e-invoicing unit behaves: building the XML, signing, the hash chain and submission to ZATCA.",
+          "acknowledge": "I understand this split and accept it on behalf of the company."
+        },
+        "fix": {
+          "company": "Complete the company profile",
+          "backlog": "Open the waiting documents"
+        }
       },
       "expiry": {
         "date": "Certificate expires",
@@ -103,10 +125,11 @@
         "zatca_rejected": "ZATCA rejected the request. Check the password and that it has not expired.",
         "zatca_local_error": "The request failed before it reached ZATCA.",
         "zatca_unauthorized": "ZATCA refused the journal certificate. Connect the journal again.",
-        "zatca_mode_not_allowed": "This environment is not allowed for onboarding in this phase.",
+        "zatca_mode_not_allowed": "The environment only moves forward: sandbox, simulation, then production. Production cannot be changed once the company is in it.",
         "zatca_environment_busy": "Another ZATCA operation is running for this company. Try again shortly.",
-        "zatca_simulation_not_released": "Simulation has not been released.",
-        "zatca_production_not_released": "Production has not been released.",
+        "zatca_backlog_pending": "Some invoices are rejected, blocked or were sent without an answer from ZATCA. Correct them or wait for ZATCA to answer before moving to production.",
+        "zatca_certificate_still_valid": "This journal's production certificate is valid until {date} (Riyadh time). Onboard it again once it has expired.",
+        "zatca_responsibility_not_acknowledged": "Accept the responsibility split before moving to production.",
         "zatca_not_onboarded": "The journal is not connected to ZATCA.",
         "zatca_not_applicable": "This document is not a posted e-invoice.",
         "company_profile_incomplete": "Complete the company tax number and address (street and city) in the company profile before linking to ZATCA."
@@ -201,6 +224,7 @@
         "hard_lock_set": "Hard lock set",
         "fiscal_year_closed": "Fiscal year closed",
         "zatca_onboarded": "Journal connected to ZATCA",
+        "zatca_production_enabled": "Company moved to ZATCA production",
         "zatca_submitted": "Invoice sent to ZATCA",
         "payment_cancelled": "Payment cancelled",
         "payment_reset_to_draft": "Payment reset to draft",

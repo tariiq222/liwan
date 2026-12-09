@@ -1,11 +1,9 @@
 # ZATCA simulation and production policy
 
-Status as of 2026-11-28. D1 is approved; the owner confirmed D2, D3, D4 and D6 on 2026-11-10.
-The developer sandbox and the FATOORA simulation (`preprod`) are the available environments: the simulation widening
-of the documented onboarding and submission elevations, approved on 2026-11-10, is part of the approved environment
-gate (section 7). Entering production still answers 422 `zatca_mode_not_allowed`; production also requires the
-reference taxpayer outcome, accounting sign-off, terms review (D5) and a separate release authorization. No
-reference-taxpayer simulation acceptance is recorded yet.
+Status as of 2026-12-09. Production (`prod`) is released from the first production deployment (owner decision
+2026-12-09). The developer sandbox, the FATOORA simulation (`preprod`) and production are all served. The authorized
+customer switches its own company, directly from sandbox or simulation; simulation through a pilot customer stays
+optional and is no gate.
 
 Scope: when and how a LiwanOS company leaves the ZATCA developer-portal sandbox for the Fatoora simulation
 environment and then production, through stock `l10n_sa_edi` driven by `liwan_finance`. It covers the
@@ -94,19 +92,18 @@ The CSR's functionality map limits what the unit may submit: `1000` standard onl
 
 ## 3. Current LiwanOS state
 
-- The public company write and create paths refuse unreleased modes before the stock certificate and hash reset.
-  A same-mode sandbox write is a no-op for that field.
-- The mode endpoint is scoped to the current company and dedicated permission, with exact target confirmation.
-  It switches between sandbox and simulation and refuses production (422 `zatca_mode_not_allowed`) without touching
-  the stored mode, credentials or hash, and a stored production company refuses every change to a released mode; it
-  logs no credential values.
-- The elevated onboarding and submit paths serve sandbox and simulation; production is refused before any gateway
-  call. The stock onboarding wizard and EDI posting callback also enforce the company fence before using stock network
-  behavior. The fallback interval is hourly. Stock activation, immediate triggers and callbacks for other formats
-  remain unchanged.
-- Journal status shows expiry and the 30, 7 and 1 day warnings. The ZATCA page reports overdue simplified documents
-  and submission backlog, and the status answer carries `onboarding_available` (true in sandbox and simulation, false
-  while the stored mode is production). Responses do not carry credentials or the raw onboarding response.
+- The public company write and create paths refuse a mode change before the stock certificate and hash reset; a
+  same-mode write is a no-op for that field.
+- The mode endpoint is scoped to the current company and the dedicated `finance.zatca.environment` permission, with
+  exact target confirmation. It moves only forward (sandbox, simulation, production) and never out of production. A
+  switch to production also checks complete company data, no `rejected` or `blocked` document and none that was sent
+  without an answer (it keeps its chain index, so stock would refuse the journal after the certificate reset), and an
+  explicit responsibility acknowledgement (P9). It logs no credential values.
+- The elevated onboarding and submit paths serve all three environments. The stock onboarding wizard and EDI posting
+  callback enforce the company fence before using stock network behavior. The fallback interval is hourly.
+- Journal status shows expiry. Finance managers are notified 30, 7, 1 and 0 days before expiry. The ZATCA page reports
+  overdue simplified documents and submission backlog, offers the environment switch to users holding the permission.
+  Responses do not carry credentials or the raw onboarding response.
 
 ## 4. Gaps between stock `l10n_sa_edi` and ZATCA's rules
 
@@ -120,13 +117,14 @@ The CSR's functionality map limits what the unit may submit: `1000` standard onl
 
 ## 5. Policy (proposed rules)
 
-**P1. Environment ladder.** A company moves `sandbox` → `preprod` (simulation) → `prod`, never skipping a step,
-except as decided in D1. Each step re-onboards every sales journal with OTPs from that environment's portal.
+**P1. Environment ladder.** A company moves forward only: `sandbox` → `preprod` (simulation) → `prod`. Skipping
+simulation is allowed (D1, D5 of 2026-12-09). Each step re-onboards every sales journal with OTPs from that environment's portal.
 
 **P2. Who switches, and how.** Only a dedicated capability (D2) may change the mode, through one new
 `/api/v1/finance/zatca/mode` route with an explicit inline confirmation that names the target environment. Before
-switching it requires: a complete company identity (`GET /setup` ready), no `rejected` or `blocked` backlog, and, for
-`prod`, a completed simulation (unless D1 waives it). Every switch is written to the finance audit log with the user,
+switching it requires, for every forward move (a move never comes back): a complete company identity (`GET /setup`
+ready) and no `rejected`, `blocked` or in-flight (sent without an answer, chain index kept) document, and, for
+`prod`, the responsibility acknowledgement of P9. Every switch is written to the finance audit log with the user,
 the old and new mode, and the time. Switching back from `prod` stays impossible (G3).
 
 **P3. OTP handling.** The OTP is typed by the customer, used once inside the request, never stored or logged. The UI
@@ -137,13 +135,20 @@ database, readable only by the documented `sudo()` path in `zatca_service.py`, n
 the tenant's encrypted backups. No LiwanOS staff member exports them. A suspected key leak triggers revocation by the
 customer in the FATOORA portal and a new onboarding (P6).
 
-**P5. Renewal.** LiwanOS shows each journal's certificate expiry and warns the finance managers 30 days, 7 days and
-1 day before it. Because stock renews only after expiry (G1), D3 decides whether LiwanOS adds renewal before
-expiry through stock's public methods (R9) or accepts the gap.
+**P5. Renewal.** LiwanOS shows each journal's certificate expiry and notifies the finance managers 30, 7 and 1 days
+before it and on the day it expires. Because stock renews only after expiry (G1), LiwanOS does not renew early
+(D3, 2026-12-09): the onboarding route refuses a production journal whose certificate is still valid (422
+`zatca_certificate_still_valid`, with `details.valid_until`), since stock would replace it at once and restart the
+invoice chain, unless ZATCA itself no longer accepts the certificate (P6). The notifications are the mitigation; they
+give the exact end (date and time, Riyadh time) and tell the manager to prepare a production OTP and onboard again once
+it has ended. The journal list offers the onboarding form again as soon as the certificate ended (`renewable`).
 
 **P6. Revocation and re-onboarding.** Revocation is done by the customer in the FATOORA portal; LiwanOS never
-revokes. When ZATCA answers that a certificate is not authorized (`unauthorized` state), the journal is marked
-not onboarded and the managers are told to onboard it again. A VAT group change needs re-onboarding under the
+revokes. When ZATCA answers 401 or 403 for a document (`unauthorized` state), the certificate is no longer accepted:
+the journal is offered for onboarding again at once (`renewable`), even though its dates say it is still valid, and the
+onboarding route accepts it. Stock keeps the chain index of such a document and then refuses to onboard a journal
+holding one, so the onboarding clears that index (ZATCA never processed the document) inside the same request; the
+document is sent again afterwards and takes a new index. A failed onboarding rolls the clearing back. A VAT group change needs re-onboarding under the
 group TRN.
 
 **P7. Submission timing and monitoring.** Standard invoices are not sent or printed to the buyer before clearance
@@ -156,58 +161,43 @@ outcomes before any recovery action. Use the [ZATCA recovery runbook](../../oper
 
 **P9. Responsibility.** The customer is the taxpayer and owns its FATOORA access, OTPs, revocations and the
 correctness of its invoices. LiwanOS is the solution provider and owns the EGS behavior (XML, signing, chain,
-submission). The SaaS terms of service must state this split before production is enabled (D5).
+submission). The switch to production shows this split and requires the customer's explicit acknowledgement in the product; the
+owner updates the external SaaS terms (D5, 2026-12-09).
 
 **P10. Customer-hosted (`non_saas`).** The same rules apply with the customer operating the server; ZATCA traffic
 goes straight from the customer's Odoo to the gateway with no vendor connection (R5, R8). The customer's operations
 team owns P8 there.
 
-**P11. Go-live evidence.** Production is enabled for real tenants only after:
-1. The reference taxpayer (D1: the first pilot customer, a VAT-registered company with its own ERAD account, in its
-   own tenant database, with its written consent to run the simulation; it generates the simulation OTPs and accepts
-   the simulation terms itself) has onboarded a journal in simulation and submitted, through the LiwanOS UI, at
-   least: a standard invoice (cleared), a simplified invoice (reported), a credit note and a debit note of
-   each kind, one rejected document followed by a corrected one, and a renewal.
-2. The FATOORA simulation statistics show those documents with the expected outcomes; the pilot customer shares a
-   screenshot or the CSV export, kept as release evidence. Simulation documents have no tax effect for the pilot
-   customer, which later onboards again in production (P1).
-3. The Odoo tests of `liwan_finance` cover the mode route, the audit entry, the alerts and the refusals.
-4. An `odoo-reviewer` review of the change passes.
+**P11. Retired (2026-12-09).** The go-live evidence gate is removed: production opens from the first production
+deployment. A pilot customer may still run the simulation and keep its outcomes as optional evidence.
 
 **P12. Keeping current.** Before each release that touches ZATCA, and at least every quarter, the guidelines page is
 checked for newer versions of the documents in section 1, and this policy is updated.
 
 ## 6. Decisions for the owner
 
-The owner confirmed D2, D3, D4 and D6 on 2026-11-10. D5 remains a release gate.
+The owner confirmed D2, D3, D4 and D6 on 2026-11-10 and decided D3 and D5 on 2026-12-09.
 
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
 | D1 | Is simulation mandatory before production? | (a) per tenant; (b) once for the product with a reference taxpayer, optional per tenant; (c) never | **Decided (owner, 2026-10-20): (b), with the first pilot customer as the reference taxpayer.** LiwanOS is not VAT-registered, so it has no ERAD account and cannot open the FATOORA simulation portal itself. ZATCA calls simulation optional, and a per-tenant step adds an OTP round per journal. |
 | D2 | Which capability switches the mode? | reuse `finance.zatca.manage`; new `finance.zatca.environment` | Approved. New `finance.zatca.environment`, assigned independently of existing roles. |
-| D3 | Renewal before expiry | (a) add pre-expiry renewal in `liwan_finance` through stock's public API; (b) accept the gap and renew right after expiry | Approved. Use a supported stock extension if one exists. The pinned path refuses early renewal, so this slice provides the P5 warnings and records the release limitation. |
+| D3 | Renewal before expiry | (a) add pre-expiry renewal in `liwan_finance` through stock's public API; (b) accept the gap and renew right after expiry | **Decided (owner, 2026-12-09): (b).** Certificates cannot be renewed before expiry (Odoo limit), and the onboarding route refuses a production journal that still holds a valid certificate. Finance managers are notified 30, 7, 1 and 0 days before expiry. |
 | D4 | Cron fallback interval | keep 1 day; change to 1 hour | Approved. Hourly stock fallback with the existing immediate trigger preserved. |
-| D5 | Terms of service | add the P9 split to the SaaS terms | Yes, before the first production tenant. |
-| D6 | Who may approve a production switch for a tenant in SaaS | the customer alone; the customer plus a LiwanOS operations check | Approved. The authorized customer switches its own company once the product-level P11 gates and release authorization are met. |
+| D5 | Terms of service | add the P9 split to the SaaS terms | **Decided (owner, 2026-12-09):** an in-product acknowledgement of the P9 split is required to switch to production, and the owner updates the external SaaS terms. A direct sandbox to production switch is allowed. |
+| D6 | Who may approve a production switch for a tenant in SaaS | the customer alone; the customer plus a LiwanOS operations check | Approved. The authorized customer switches its own company alone; production is open from the first production deployment (2026-12-09). |
 
 ## 7. Privileged simulation follow-up (historical planned delta)
 
-This section records the delta as planned. The local product implementation of sandbox and simulation is
-owner-approved and in the code; no operational reference-taxpayer acceptance is recorded, and nothing here is a
-release claim.
+This section records the delta as planned in 2026-11; it is implemented and now covers production too.
 
 The documented onboarding and submission elevations in `zatca_service.py` permitted sandbox only before this follow-up.
-The owner approved widening them to simulation (`preprod`) on 2026-11-10. Per R7 (owner decision 2026-10-25),
-widening a documented `sudo()` case needs no approval trailer: the updated reason in
-`tools/arch_documented_sudo.json` and review of the actual diff are the record. The widened scope is implemented in the
-local product with the environment gate (2026-11-28): sandbox and simulation are served, and production stays refused.
+The owner approved widening them to simulation (`preprod`) on 2026-11-10, and production opened on 2026-12-09. Per R7
+(owner decision 2026-10-25), widening a documented `sudo()` case needs no approval trailer: the updated reason in
+`tools/arch_documented_sudo.json` and review of the actual diff are the record.
 
-The reviewable simulation delta is one narrow company write through the stock API. The service would acquire
-the company fence, confirm current `sandbox` and requested `preprod`, enforce the dedicated permission,
-readiness and an empty waiting EDI set, then call stock `res.company.write` for that one company with archived
-journals included. A private transaction marker would authorize only that write and the request would record
-an immutable audit event with actor, company and old/new modes. Replays would return before the stock reset.
-The two existing sandbox-only elevated flows and the native guards would share the authorized simulation
-mode decision. The corresponding documented reasons would name the exact scope and owner approval.
-A local fake for both gateway base URLs, an actual reference simulation and a fresh review would precede
-enabling the mode. Production would still be refused.
+The mode change is one narrow company write through the stock API. The service acquires the company fence, confirms
+the forward move, enforces the dedicated permission, readiness and an empty waiting EDI set, then calls stock
+`res.company.write` for that one company with archived journals included. A private transaction marker authorizes only
+that write and the request records an immutable audit event with actor, company and old/new modes. Replays return
+before the stock reset.

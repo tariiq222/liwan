@@ -1,7 +1,7 @@
 import type { MaybeRefOrGetter } from 'vue'
 import { computed, toValue } from 'vue'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { FinanceZatcaJournalSchema, FinanceZatcaWaitingDocumentListSchema, FinanceZatcaStatusSchema, type FinanceZatcaOnboardInput } from '@liwan/contracts'
+import { FinanceZatcaJournalSchema, FinanceZatcaModeResultSchema, FinanceZatcaWaitingDocumentListSchema, FinanceZatcaStatusSchema, type FinanceZatcaModeInput, type FinanceZatcaOnboardInput } from '@liwan/contracts'
 import { financeSetupKey } from './useFinanceSetup'
 
 export const financeZatcaStatusKey = ['finance', 'zatca', 'status'] as const
@@ -23,6 +23,21 @@ export function useOnboardZatcaJournal() {
   return useMutation({
     mutationFn: ({ journalId, otp }: { journalId: number } & FinanceZatcaOnboardInput) =>
       $api(`/api/v1/finance/zatca/journals/${journalId}/onboard`, { method: 'POST', body: { otp }, schema: FinanceZatcaJournalSchema }),
+    onSuccess: () => Promise.all([
+      qc.invalidateQueries({ queryKey: financeZatcaStatusKey }),
+      qc.invalidateQueries({ queryKey: financeSetupKey }),
+      qc.invalidateQueries({ queryKey: ['finance', 'audit'] }),
+    ]),
+  })
+}
+
+/** Switching the environment resets the journal certificates, so the status, the setup readiness and the audit log are read again. */
+export function useSetZatcaMode() {
+  const qc = useQueryClient()
+  const { $api } = useApi()
+  return useMutation({
+    mutationFn: (input: FinanceZatcaModeInput) =>
+      $api('/api/v1/finance/zatca/mode', { method: 'POST', body: input, schema: FinanceZatcaModeResultSchema }),
     onSuccess: () => Promise.all([
       qc.invalidateQueries({ queryKey: financeZatcaStatusKey }),
       qc.invalidateQueries({ queryKey: financeSetupKey }),

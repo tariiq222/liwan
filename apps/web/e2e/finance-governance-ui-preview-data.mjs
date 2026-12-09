@@ -48,11 +48,10 @@ const zatcaStatus = {
   api_mode: 'sandbox',
   private_key_present: true,
   onboarded: false,
-  onboarding_available: true,
   journals: [
-    { journal: { id: 21, name: 'مبيعات الرياض' }, onboarded: true, state: 'onboarded', expires_at: null, expiry_warning_days: null },
-    { journal: { id: 22, name: 'مبيعات جدة' }, onboarded: false, state: 'not_started', expires_at: null, expiry_warning_days: null },
-    { journal: { id: 23, name: 'مبيعات الدمام' }, onboarded: false, state: 'compliance_checked', expires_at: null, expiry_warning_days: null },
+    { journal: { id: 21, name: 'مبيعات الرياض' }, onboarded: true, state: 'onboarded', expires_at: null, expiry_warning_days: null, renewable: false },
+    { journal: { id: 22, name: 'مبيعات جدة' }, onboarded: false, state: 'not_started', expires_at: null, expiry_warning_days: null, renewable: false },
+    { journal: { id: 23, name: 'مبيعات الدمام' }, onboarded: false, state: 'compliance_checked', expires_at: null, expiry_warning_days: null, renewable: false },
   ],
   overdue_reporting: 0,
   backlog: { to_send: 4, retry: 2, rejected: 1, blocked: 0 },
@@ -88,6 +87,7 @@ const AUDIT_KINDS = [
   ['company_written', 'res.company', 1, ['vat', 'company_registry', 'street'], null],
   ['fiscal_year_closed', 'account.move', 1, [], '2024:closed'],
   ['zatca_onboarded', 'account.journal', 21, [], null],
+  ['zatca_production_enabled', 'res.company', 1, ['l10n_sa_api_mode'], 'preprod>prod'],
   ['zatca_submitted', 'account.move', 6, [], 'rejected'],
   ['company_written', 'res.company', 1, ['fiscalyear_lock_date'], null],
 ]

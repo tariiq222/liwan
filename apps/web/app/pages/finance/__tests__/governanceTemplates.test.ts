@@ -79,8 +79,8 @@ describe('the governance preview data', () => {
   it('serves audit events of every action and reports the filtered total, not the page size', () => {
     const all = FinanceAuditEventListSchema.parse(audit('?limit=100'))
     expect(all.total).toBe(30)
-    expect(new Set(all.items.map(item => item.action)).size).toBe(5)
-    expect(audit('?action=zatca_onboarded&limit=1')).toMatchObject({ total: 5, items: [{ action: 'zatca_onboarded' }] })
+    expect(new Set(all.items.map(item => item.action)).size).toBe(6)
+    expect(audit('?action=zatca_onboarded&limit=1')).toMatchObject({ total: 4, items: [{ action: 'zatca_onboarded' }] })
     expect(audit('?limit=10&offset=25').items).toHaveLength(5)
     expect(audit('?date_from=2999-01-01').total).toBe(0)
   })

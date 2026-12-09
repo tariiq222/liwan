@@ -24069,8 +24069,7 @@
           "period_locked",
           "has_payments",
           "has_reconciliations",
-          "zatca_not_onboarded",
-          "zatca_mode_not_allowed"
+          "zatca_not_onboarded"
         ],
         "type": "string"
       },
@@ -25439,8 +25438,7 @@
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
-                    "zatca_not_onboarded",
-                    "zatca_mode_not_allowed"
+                    "zatca_not_onboarded"
                   ],
                   "type": "string"
                 }
@@ -26715,6 +26713,7 @@
           "hard_lock_set",
           "fiscal_year_closed",
           "zatca_onboarded",
+          "zatca_production_enabled",
           "zatca_submitted"
         ],
         "type": "string"
@@ -26813,6 +26812,7 @@
                     "hard_lock_set",
                     "fiscal_year_closed",
                     "zatca_onboarded",
+                    "zatca_production_enabled",
                     "zatca_submitted"
                   ],
                   "type": "string"
@@ -26982,6 +26982,7 @@
               "hard_lock_set",
               "fiscal_year_closed",
               "zatca_onboarded",
+              "zatca_production_enabled",
               "zatca_submitted"
             ],
             "type": "string"
@@ -28615,8 +28616,7 @@
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
-                    "zatca_not_onboarded",
-                    "zatca_mode_not_allowed"
+                    "zatca_not_onboarded"
                   ],
                   "type": "string"
                 }
@@ -31387,8 +31387,7 @@
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
-                    "zatca_not_onboarded",
-                    "zatca_mode_not_allowed"
+                    "zatca_not_onboarded"
                   ],
                   "type": "string"
                 }
@@ -34178,8 +34177,7 @@
                           "period_locked",
                           "has_payments",
                           "has_reconciliations",
-                          "zatca_not_onboarded",
-                          "zatca_mode_not_allowed"
+                          "zatca_not_onboarded"
                         ],
                         "type": "string"
                       }
@@ -34462,8 +34460,7 @@
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
-                    "zatca_not_onboarded",
-                    "zatca_mode_not_allowed"
+                    "zatca_not_onboarded"
                   ],
                   "type": "string"
                 }
@@ -35067,8 +35064,7 @@
                         "period_locked",
                         "has_payments",
                         "has_reconciliations",
-                        "zatca_not_onboarded",
-                        "zatca_mode_not_allowed"
+                        "zatca_not_onboarded"
                       ],
                       "type": "string"
                     }
@@ -35261,8 +35257,7 @@
                         "period_locked",
                         "has_payments",
                         "has_reconciliations",
-                        "zatca_not_onboarded",
-                        "zatca_mode_not_allowed"
+                        "zatca_not_onboarded"
                       ],
                       "type": "string"
                     }
@@ -36217,6 +36212,9 @@
                     "onboarded": {
                       "type": "boolean"
                     },
+                    "renewable": {
+                      "type": "boolean"
+                    },
                     "state": {
                       "enum": [
                         "not_started",
@@ -36231,7 +36229,8 @@
                     "onboarded",
                     "state",
                     "expires_at",
-                    "expiry_warning_days"
+                    "expiry_warning_days",
+                    "renewable"
                   ],
                   "type": "object"
                 },
@@ -38328,6 +38327,53 @@
         ],
         "type": "object"
       },
+      "FinanceZatcaCertificateBellKindSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "const": "finance.zatca_certificate_expiring",
+        "type": "string"
+      },
+      "FinanceZatcaCertificateBellRowSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": {},
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "is_read": {
+            "type": "boolean"
+          },
+          "journal_id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "kind": {
+            "const": "finance.zatca_certificate_expiring",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "journal_id",
+          "title",
+          "body",
+          "created_at",
+          "is_read"
+        ],
+        "type": "object"
+      },
       "FinanceZatcaErrorCodeSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "enum": [
@@ -38337,8 +38383,9 @@
           "zatca_unauthorized",
           "zatca_mode_not_allowed",
           "zatca_environment_busy",
-          "zatca_simulation_not_released",
-          "zatca_production_not_released",
+          "zatca_backlog_pending",
+          "zatca_responsibility_not_acknowledged",
+          "zatca_certificate_still_valid",
           "zatca_not_onboarded",
           "zatca_not_applicable",
           "company_profile_incomplete",
@@ -38399,6 +38446,9 @@
           "onboarded": {
             "type": "boolean"
           },
+          "renewable": {
+            "type": "boolean"
+          },
           "state": {
             "enum": [
               "not_started",
@@ -38413,7 +38463,8 @@
           "onboarded",
           "state",
           "expires_at",
-          "expiry_warning_days"
+          "expiry_warning_days",
+          "renewable"
         ],
         "type": "object"
       },
@@ -38450,6 +38501,9 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "acknowledge_responsibility": {
+            "type": "boolean"
+          },
           "confirmation": {
             "type": "string"
           },
@@ -38465,6 +38519,28 @@
         "required": [
           "mode",
           "confirmation"
+        ],
+        "type": "object"
+      },
+      "FinanceZatcaModeResultSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "api_mode": {
+            "enum": [
+              "sandbox",
+              "preprod",
+              "prod"
+            ],
+            "type": "string"
+          },
+          "changed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "api_mode",
+          "changed"
         ],
         "type": "object"
       },
@@ -38556,6 +38632,9 @@
                 "onboarded": {
                   "type": "boolean"
                 },
+                "renewable": {
+                  "type": "boolean"
+                },
                 "state": {
                   "enum": [
                     "not_started",
@@ -38570,7 +38649,8 @@
                 "onboarded",
                 "state",
                 "expires_at",
-                "expiry_warning_days"
+                "expiry_warning_days",
+                "renewable"
               ],
               "type": "object"
             },
@@ -38688,6 +38768,9 @@
                 "onboarded": {
                   "type": "boolean"
                 },
+                "renewable": {
+                  "type": "boolean"
+                },
                 "state": {
                   "enum": [
                     "not_started",
@@ -38702,16 +38785,14 @@
                 "onboarded",
                 "state",
                 "expires_at",
-                "expiry_warning_days"
+                "expiry_warning_days",
+                "renewable"
               ],
               "type": "object"
             },
             "type": "array"
           },
           "onboarded": {
-            "type": "boolean"
-          },
-          "onboarding_available": {
             "type": "boolean"
           },
           "overdue_reporting": {
@@ -38728,7 +38809,6 @@
           "private_key_present",
           "journals",
           "onboarded",
-          "onboarding_available",
           "backlog",
           "overdue_reporting"
         ],
@@ -89125,8 +89205,7 @@
                     "period_locked",
                     "has_payments",
                     "has_reconciliations",
-                    "zatca_not_onboarded",
-                    "zatca_mode_not_allowed"
+                    "zatca_not_onboarded"
                   ],
                   "type": "string"
                 }

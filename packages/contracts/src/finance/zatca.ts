@@ -47,23 +47,31 @@ export const FinanceZatcaBacklogSchema = z.object({
 }).strict()
 
 /**
- * GET /finance/zatca/status: the onboarding readiness, the submission backlog and whether the
- * server allows onboarding. `onboarding_available` is the server's own answer, not a reading of
- * `api_mode`: sandbox and simulation allow it, production stays paused pending approval.
+ * GET /finance/zatca/status: the onboarding readiness, the submission backlog and the overdue reporting count.
  */
 export const FinanceZatcaStatusSchema = FinanceZatcaReadinessSchema.extend({
-  onboarding_available: z.boolean(),
   backlog: FinanceZatcaBacklogSchema,
   overdue_reporting: z.number().int().nonnegative(),
 }).strict()
 
-/** The mode request binds the exact target name and never carries a company or credential. */
-const environmentNames = { sandbox: 'SANDBOX', preprod: 'SIMULATION', prod: 'PRODUCTION' } as const
+/**
+ * The mode request binds the exact target name and never carries a company or credential. Moving to production also
+ * carries the taxpayer's acknowledgement that the portal access, OTPs, revocations and the invoices' correctness are its own.
+ */
+export const FINANCE_ZATCA_ENVIRONMENT_NAMES = { sandbox: 'SANDBOX', preprod: 'SIMULATION', prod: 'PRODUCTION' } as const
 export const FinanceZatcaModeInputSchema = z.object({
   mode: FinanceZatcaModeSchema,
   confirmation: z.string(),
-}).strict().refine(value => value.confirmation === environmentNames[value.mode], { path: ['confirmation'] })
+  acknowledge_responsibility: z.boolean().optional(),
+}).strict()
+  .refine(value => value.confirmation === FINANCE_ZATCA_ENVIRONMENT_NAMES[value.mode], { path: ['confirmation'] })
+  .refine(value => value.mode !== 'prod' || value.acknowledge_responsibility === true, { path: ['acknowledge_responsibility'] })
 
+/** The answer to the mode request: the environment the company is in now and whether this call moved it. */
+export const FinanceZatcaModeResultSchema = z.object({
+  api_mode: FinanceZatcaModeSchema,
+  changed: z.boolean(),
+}).strict()
 
 /** POST /finance/zatca/journals/{id}/onboard: the six-digit one-time password of the Fatoora portal. */
 export const FinanceZatcaOnboardInputSchema = z.object({
@@ -86,7 +94,8 @@ export const FinanceZatcaWaitingDocumentListSchema = list(FinanceZatcaWaitingDoc
 
 export const FinanceZatcaErrorCodeSchema = z.enum([
   'zatca_unavailable', 'zatca_rejected', 'zatca_local_error', 'zatca_unauthorized', 'zatca_mode_not_allowed',
-  'zatca_environment_busy', 'zatca_simulation_not_released', 'zatca_production_not_released',
+  'zatca_environment_busy', 'zatca_backlog_pending', 'zatca_responsibility_not_acknowledged',
+  'zatca_certificate_still_valid',
   'zatca_not_onboarded', 'zatca_not_applicable', 'company_profile_incomplete', 'retry_too_soon',
 ])
 
@@ -95,4 +104,5 @@ export type FinanceZatcaBacklog = z.infer<typeof FinanceZatcaBacklogSchema>
 export type FinanceZatcaStatus = z.infer<typeof FinanceZatcaStatusSchema>
 export type FinanceZatcaWaitingDocument = z.infer<typeof FinanceZatcaWaitingDocumentSchema>
 export type FinanceZatcaSubmission = z.infer<typeof FinanceZatcaSubmissionSchema>
+export type FinanceZatcaModeInput = z.infer<typeof FinanceZatcaModeInputSchema>
 export type FinanceZatcaOnboardInput = z.infer<typeof FinanceZatcaOnboardInputSchema>

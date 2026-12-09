@@ -20,6 +20,7 @@ from . import (
     integration_registry,
     line_payload,
     mis_report,
+    notification_types,
     privacy_hooks,
     products_service,
     res_company,
@@ -31,6 +32,7 @@ from . import (
     vat_return,
     withholding_report,
     zakat,
+    zatca_expiry_alerts,
     zatca_runtime,
     zatca_service,
 )

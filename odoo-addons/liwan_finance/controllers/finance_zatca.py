@@ -29,7 +29,7 @@ from odoo.addons.liwan_finance.serializers.zatca import (
 ZATCA_OTP = re.compile(r'\d{6}', re.ASCII)
 ONBOARD_FIELDS = frozenset({'otp'})
 MODE_CONFIRMATION = {'sandbox': 'SANDBOX', 'preprod': 'SIMULATION', 'prod': 'PRODUCTION'}
-MODE_FIELDS = frozenset({'mode', 'confirmation'})
+MODE_FIELDS = frozenset({'mode', 'confirmation', 'acknowledge_responsibility'})
 # The documents the work list holds: nothing that ZATCA accepted. Each state is told by the same classification as a submission.
 WAITING_STATES = ('pending', 'retry', 'rejected', 'blocked', 'unauthorized')
 MAX_WAITING = 500
@@ -60,7 +60,10 @@ def _parse_mode_request(payload):
         raise ApiError(422, 'invalid', 'mode must name a ZATCA environment', field='mode')
     if payload.get('confirmation') != MODE_CONFIRMATION[mode]:
         raise ApiError(422, 'invalid', 'confirmation must match the exact target environment name', field='confirmation')
-    return mode
+    acknowledged = payload.get('acknowledge_responsibility', False)
+    if not isinstance(acknowledged, bool):
+        raise ApiError(422, 'invalid', 'acknowledge_responsibility must be true or false', field='acknowledge_responsibility')
+    return mode, acknowledged
 
 
 def _submit(invoice_id, *, retry):
@@ -82,7 +85,7 @@ class FinanceZatcaController(http.Controller):
     def get_status(self, **_):
         require_capability('finance.zatca.read')
         company = request.env.company
-        return {**dump_zatca_readiness(company), 'onboarding_available': company._liwan_zatca_mode_admitted(),
+        return {**dump_zatca_readiness(company),
                 'backlog': dump_zatca_backlog(company),
                 'overdue_reporting': dump_zatca_overdue_reporting(company)}
 
@@ -91,7 +94,8 @@ class FinanceZatcaController(http.Controller):
     @requires_feature('finance.enabled', operation='write')
     @requires_capability('finance.zatca.environment')
     def request_mode(self, **payload):
-        return request.env['liwan.finance.zatca']._liwan_request_environment(_parse_mode_request(payload))
+        mode, acknowledged = _parse_mode_request(payload)
+        return request.env['liwan.finance.zatca']._liwan_request_environment(mode, acknowledged)
 
     @http.route('/api/v1/finance/zatca/journals/<int:journal_id>/onboard', type='json2', auth='user', methods=['POST'], readonly=False)
     @api_handler

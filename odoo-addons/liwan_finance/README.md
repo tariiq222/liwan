@@ -45,7 +45,7 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `GET /budgets` (`state`, `q`), `GET /budgets/<id>`, `GET /reports/budget-vs-actual?budget_id[&date_to]` | `finance.budgets.read` |
 | `POST /budgets` (201), `PATCH /budgets/<id>`, `POST /budgets/<id>/lines/distribute` (201), `POST /budgets/<id>/confirm`, `/cancel`, `/reset-to-draft`, `POST /budgets/<id>/lines` (201), `PATCH` and `DELETE` (204) `/budgets/<id>/lines/<line_id>` | `finance.budgets.manage` |
 | `GET /zatca/status`, `GET /zatca/documents` (`state`), `GET /invoices/<id>/zatca` | `finance.zatca.read` |
-| `POST /zatca/mode` (`{mode, confirmation}`) | `finance.zatca.environment` |
+| `POST /zatca/mode` (`{mode, confirmation, acknowledge_responsibility?}`) | `finance.zatca.environment` |
 | `POST /zatca/journals/<id>/onboard` (`{otp}`) | `finance.zatca.manage` |
 | `POST /invoices/<id>/zatca/submit`, `POST /invoices/<id>/zatca/retry` | `finance.zatca.submit` |
 | `GET /analytic-plans` (`q`), `GET /analytic-plans/<id>`, `GET /analytic-accounts` (`q`, `plan_id`, `archived=true\|false`), `GET /analytic-accounts/<id>`, `GET /reports/analytic?date_from&date_to&plan_id?`, `GET /reports/analytic/lines?account_id&date_from&date_to` | `finance.analytic.read` |
@@ -87,8 +87,7 @@ facts that refuse the action:
   shows the button disabled and says why. `reason` is the code of the refusal the route would answer with: `tenant_read_only`,
   `tenant_suspended` or `feature_not_included` (every write while the tenant cannot write; a read such as `pdf` is not blocked
   by it), `period_locked` (post, cancel or reset of a document in a closed period), `has_payments` (cancel or reset of an
-  invoice with a live payment), `has_reconciliations` (reset of an entry with reconciled lines), `zatca_not_onboarded` and
-  `zatca_mode_not_allowed` (a ZATCA submission).
+  invoice with a live payment), `has_reconciliations` (reset of an entry with reconciled lines), `zatca_not_onboarded` (a ZATCA submission).
 
 An action in neither list is not offered. The routes still enforce everything; the lists only say what they will answer.
 
@@ -711,34 +710,43 @@ override its access methods. The Saudi company needs a complete identity first (
 registry; the seller's commercial-registration identification and building number are what ZATCA warns about
 otherwise.
 
-**Sandbox and simulation; production paused.** The developer sandbox and the FATOORA simulation
-(`preprod`) are usable; entering `prod` is refused 422 `zatca_mode_not_allowed` until the policy's P11 go-live
-evidence and a separate release authorization. The company model refuses unsupported values before stock
-changes certificates or the hash; a company stored at `prod` before this gate reads `prod` and refuses every
-environment change, a direct mode write is refused before stock resets anything, and the ZATCA onboarding,
-submission, retry and native stock cron paths fail closed (422 `zatca_mode_not_allowed` on the routes) without
-resetting credentials or the submission hash. The native wizard and
-Saudi EDI post callback check the same company fence. `POST /zatca/mode` requires the independent
-`finance.zatca.environment` permission and the exact target name. It can confirm the current mode
-without resetting a journal and switches between sandbox and simulation. See the
+**Sandbox, simulation and production.** All three environments are usable (owner decision 2026-12-09). The company
+model refuses unsupported values before stock changes certificates or the hash, and a direct mode write is refused
+before stock resets anything. The native wizard and Saudi EDI post callback check the same company fence.
+`POST /zatca/mode` (`{mode, confirmation, acknowledge_responsibility?}`) requires the independent
+`finance.zatca.environment` permission and the exact target name. It can confirm the current mode without resetting
+a journal and moves forward only (sandbox, simulation, production), directly if wanted; leaving production is refused.
+Every forward switch needs complete company data (422 `company_profile_incomplete`) and no `rejected`, `blocked` or
+in-flight document (one sent without an answer, which keeps its chain index; 422 `zatca_backlog_pending` with
+`details {rejected, blocked, in_flight}`); a switch to production also needs `acknowledge_responsibility: true`
+(422 `zatca_responsibility_not_acknowledged`): the
+customer, as taxpayer, owns its FATOORA portal access, OTPs, certificate revocations and the correctness of its
+invoices, and LiwanOS, as solution provider, owns the e-invoicing unit behaviour. Certificates cannot be renewed before
+expiry (Odoo limit): onboarding a production journal whose certificate is still valid answers 422
+`zatca_certificate_still_valid` (`details.valid_until`) unless ZATCA refused the certificate (a document of the journal
+is `unauthorized`), and finance managers get a bell notification (`finance.zatca_certificate_expiring`) 30, 7, 1 and 0 days
+before it. Switching to production makes stock clear the journal certificates: every sales journal must be onboarded
+again with a production OTP. A move backwards, and so leaving production, answers 422 `zatca_mode_not_allowed`. A company is created only in the default environment. The switch to production is
+logged as the audit action `zatca_production_enabled`. See the
 [release policy](../../docs/superpowers/specs/2026-10-20-zatca-production-policy.md) and
 [recovery runbook](../../docs/operations/zatca-recovery.md).
 
-- `GET /zatca/status`: `{api_mode, private_key_present, journals: [{journal, onboarded, state, expires_at, expiry_warning_days}], onboarded, onboarding_available, backlog, overdue_reporting}`.
-  `onboarding_available` is the server's own mode-admission answer, not a reading of `api_mode`: true in sandbox and
-  simulation, false for a runtime mode that is not admitted, including a stored production. The embedded finance setup
-  readiness is unchanged.
+- `GET /zatca/status`: `{api_mode, private_key_present, journals: [{journal, onboarded, state, expires_at, expiry_warning_days, renewable}], onboarded, backlog, overdue_reporting}`.
+  The embedded finance setup readiness is unchanged.
   `state` is `not_started`, `compliance_checked` or `onboarded`. `backlog` counts the posted ZATCA documents of the
   current company still waiting (read in the caller's environment, no `sudo()`): `to_send` (no attempt blocked yet),
   `retry` (blocked with a warning or info level: no verdict, the cron tries again), `rejected` (error with ZATCA validation codes) and
   `blocked` (error before any verdict, including signing, certificate or chain-head failure). `overdue_reporting`
   counts waiting simplified documents issued more than 12 hours earlier. The setup `zatca` block contains
-  journal readiness without the backlog. Expiry warning thresholds are 30, 7 and 1 day, with 0 for expiry.
+  journal readiness without the backlog. Expiry warning thresholds are 30, 7 and 1 day, with 0 for expiry. `renewable` is true for an onboarded journal whose
+  certificate ended or that has an `unauthorized` document: the only cases where onboarding it again is accepted in production.
 - `POST /zatca/journals/<id>/onboard {otp}`: `otp` is the six-digit one-time password of the Fatoora portal (the
   sandbox accepts `123345`). It runs the stock `l10n_sa_edi.otp.wizard` (key and CSR when missing, compliance CSID,
   the six compliance checks, production CSID) for one sales journal of the current company, then updates the
   integrations connection (`connected` when every sales journal is onboarded, else `pending`). Onboarding again is the
-  re-onboarding; there is no reset route. Answer: the journal row. A failure is 502 `zatca_unavailable` (ZATCA could not
+  re-onboarding; there is no reset route. A journal holding an `unauthorized` document (ZATCA answered 401 or 403) is
+  onboarded again even while its certificate is valid: the request first clears the chain index stock kept on that
+  document (stock refuses a stuck journal otherwise) and a failure rolls it back. Answer: the journal row. A failure is 502 `zatca_unavailable` (ZATCA could not
   be reached: connection errors, timeouts, or any HTTP status stock did not interpret other than 400, including 401;
   the generic message never carries the raw answer) or 422 `zatca_rejected` with a sanitized message.
   The Liwan request uses an in-memory stock wizard so its OTP does not persist. A failure rolls back the request
@@ -768,7 +776,8 @@ without resetting a journal and switches between sandbox and simulation. See the
   422 `zatca_unauthorized` (`unauthorized`).
 
 Error codes: `zatca_unavailable` 502, `zatca_rejected` 422, `zatca_local_error` 422, `zatca_unauthorized` 422,
-`zatca_mode_not_allowed` 422, `zatca_not_onboarded` 422,
+`zatca_mode_not_allowed` 422, `zatca_backlog_pending` 422, `zatca_responsibility_not_acknowledged` 422,
+`company_profile_incomplete` 422, `zatca_not_onboarded` 422,
 `zatca_not_applicable` 422, `invalid_state` 422, plus the usual 403 `forbidden`, 404 `not_found` and 422 `invalid`
 (`otp`: exactly six digits, no other key).
 

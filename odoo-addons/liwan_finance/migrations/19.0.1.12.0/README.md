@@ -1,0 +1,1 @@
+The addon depends on `liwan_notify`, adds the `zatca_production_enabled` audit action and the `finance.zatca_certificate_expiring` bell kind (selection values only), and a daily cron that warns the ZATCA managers of a company in production before a journal certificate expires. No stored company, journal or audit row is rewritten.

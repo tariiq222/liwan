@@ -111,8 +111,7 @@ class LiwanFinanceActions(models.AbstractModel):
             action = 'zatca_submit' if state in FIRST_SEND_STATES else 'zatca_retry' if state in RESEND_STATES else None
             if action and zatca_document(invoice):
                 onboarding = 'zatca_not_onboarded' if not invoice.journal_id._l10n_sa_ready_to_submit_einvoices() else None
-                mode = None if invoice.company_id._liwan_zatca_mode_admitted() else 'zatca_mode_not_allowed'
-                offers.append((action, 'finance.zatca.submit', mode or onboarding))
+                offers.append((action, 'finance.zatca.submit', onboarding))
         return offers
 
     @api.model
