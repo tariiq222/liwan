@@ -367,6 +367,25 @@ class SettingsTest(unittest.TestCase):
             Settings.from_env(bad_dir)
         self.assertEqual(ctx_dir.exception.variable, "PBX_SIP_TLS_CERT_DIR")
 
+    def test_admin_token_validation_and_secret_non_leakage(self) -> None:
+        env = valid_single_env(self.root)
+        self.assertIsNone(Settings.from_env(env).admin_token)
+
+        token = "secret-admin-token-value-" + "a" * 16
+        ok_env = dict(env)
+        ok_env["PBX_ADMIN_TOKEN"] = token
+        settings = Settings.from_env(ok_env)
+        self.assertEqual(settings.admin_token, token)
+        self.assertNotIn(token, repr(settings))
+
+        for bad_val in ("too-short", "x" * 16 + " " + "y" * 20):
+            bad_env = dict(env)
+            bad_env["PBX_ADMIN_TOKEN"] = bad_val
+            with self.assertRaises(SettingsError) as ctx:
+                Settings.from_env(bad_env)
+            self.assertEqual(ctx.exception.variable, "PBX_ADMIN_TOKEN")
+            self.assertNotIn(bad_val, str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,7 @@ credentials, unlinked locally ONLY after upload succeeds, and announced ``ready`
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import time
@@ -41,6 +42,8 @@ def _tenant_dir(root: Path, tenant_id: str) -> Path | None:
         return None
     root_dir = root.resolve()
     expected = root_dir / tenant_id
+    if expected.is_symlink():
+        return None
     tenant_dir = expected.resolve()
     if tenant_dir != expected:
         return None
@@ -361,3 +364,25 @@ def stop_recordings(
             queue.cancel_upload(tenant.tenant_id, call_id)
         delete_recording(root, tenant.tenant_id, call_id)
     return list(channels)
+
+
+def purge_tenant_recordings(root: Path, tenant_id: str) -> int:
+    """Remove every regular ``<call_id>.wav`` file under ``<root>/<tenant_id>/`` and rmdir the dir if empty.
+
+    Idempotent: returns ``0`` when the tenant directory does not exist. Rejects unsafe names or symlinked
+    tenant directories with ``ValueError`` / ``OSError`` so deletion never escapes ``root``.
+    """
+    tenant_dir = _tenant_dir(root, tenant_id)
+    if tenant_dir is None:
+        raise ValueError("invalid tenant_id")
+    if not tenant_dir.exists():
+        return 0
+    if not tenant_dir.is_dir():
+        raise OSError("tenant recordings path is not a directory")
+    deleted = 0
+    for call_id, _stat in list(_recording_files(tenant_dir)):
+        if delete_recording(root, tenant_id, call_id):
+            deleted += 1
+    with contextlib.suppress(OSError):
+        tenant_dir.rmdir()
+    return deleted

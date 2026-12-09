@@ -118,6 +118,10 @@ class EslIngest:
         """Forget every leg when the ESL stream (re)connects."""
         self._live.clear()
 
+    def purge_tenant(self, tenant_id: str) -> int:
+        """Forget every tracked live leg belonging strictly to ``tenant_id``."""
+        return self._live.clear_tenant(tenant_id)
+
 
 class _Leg(NamedTuple):
     count: int
@@ -172,6 +176,13 @@ class _LiveLegs:
     def clear(self) -> None:
         with self._lock:
             self._live.clear()
+
+    def clear_tenant(self, tenant_id: str) -> int:
+        with self._lock:
+            keys = [key for key in self._live if key[0] == tenant_id]
+            for key in keys:
+                del self._live[key]
+            return len(keys)
 
 
 def _event_linkedid(event: dict[str, Any]) -> str | None:

@@ -16,6 +16,14 @@ export interface DeletionEffects {
   purgeOffsite(input: { tenantId: string; settleSeconds: number; assertOwned: AssertOwned }): Promise<Record<string, unknown>>
   /** Removes the tenant's bindings from the shared relay. `not_configured` when the control plane has no relay address and token. */
   unbindRelay(input: { tenantId: string; assertOwned: AssertOwned }): Promise<{ state: 'not_configured' | 'unbound' | 'absent' }>
+  /** Purges the tenant's state from the configured telephony cell (`pbx-agent`: cell-db, sessions, queue, local recordings). `not_configured` when the control plane has no telephony agent URL and admin token. */
+  cleanTelephony(input: { tenantId: string; database: string; assertOwned: AssertOwned }): Promise<{
+    state: 'not_configured' | 'purged' | 'absent'
+    cell_rows_deleted?: number
+    queue_rows_deleted?: number
+    sessions_deleted?: number
+    recordings_deleted?: number
+  }>
   /** Removes the control plane's own backup artifacts of this tenant: each item is a backup id and the path its row holds, which must resolve strictly under the backup root as `<id>` or `<id>.json`. */
   removeBackupArtifacts(items: { id: string; path: string }[]): Promise<{ removed: number }>
   /**

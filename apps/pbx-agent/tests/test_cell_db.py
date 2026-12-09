@@ -14,6 +14,13 @@ from fakes import make_tenant
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pbx_agent.cell_db import (  # noqa: E402
+    DELETE_TENANT_EXTENSIONS_SQL,
+    DELETE_TENANT_INBOUND_ROUTES_SQL,
+    DELETE_TENANT_LINES_SQL,
+    DELETE_TENANT_RECORDING_CONFIG_SQL,
+    DELETE_TENANT_SESSIONS_SQL,
+    DELETE_TENANT_SQL,
+    SELECT_TENANT_LINE_IDS_SQL,
     UPSERT_RECORDING_CONFIG_SQL,
     UPSERT_SESSION_SQL,
     CellStoreError,
@@ -23,8 +30,9 @@ from pbx_agent.cell_db import (  # noqa: E402
 
 
 class _FakeResult:
-    def __init__(self, rows: list[tuple[Any, ...]] | None = None) -> None:
+    def __init__(self, rows: list[tuple[Any, ...]] | None = None, rowcount: int = 0) -> None:
         self._rows = list(rows or [])
+        self.rowcount = rowcount
 
     def fetchone(self) -> tuple[Any, ...] | None:
         return self._rows[0] if self._rows else None
@@ -309,6 +317,63 @@ class PostgresCellStoreTest(unittest.TestCase):
         self.assertIsNone(parse_gateway_name("t_acme_line_0"))
         self.assertIsNone(parse_gateway_name("line_12"))
         self.assertIsNone(parse_gateway_name("t_acme_line_1;drop"))
+
+    def test_purge_tenant_deletes_all_tenant_tables_and_evicts_snapshot_cache(self) -> None:
+        executed: list[tuple[str, tuple[Any, ...]]] = []
+        db_up = [True]
+
+        class _PurgeConn(_FakeConn):
+            def execute(self, sql: str, params: tuple[Any, ...] = ()) -> _FakeResult:
+                super().execute(sql, params)
+                if sql == SELECT_TENANT_LINE_IDS_SQL:
+                    return _FakeResult([(3,), (9,)])
+                if sql.startswith("DELETE FROM "):
+                    return _FakeResult(rowcount=1)
+                return _FakeResult()
+
+        store = PostgresCellStore(
+            "postgresql://u:p@host/db",
+            connect=lambda _dsn, **_kw: _PurgeConn(executed, db_up=db_up),
+        )
+        store.upsert_extension_session(
+            "acme",
+            extension="1001",
+            auth_id="acme_1001_a",
+            auth_username="1001-a",
+            password="pw",
+            expires_at=9999.0,
+        )
+        store.upsert_extension_session(
+            "beta",
+            extension="1001",
+            auth_id="beta_1001_b",
+            auth_username="1001-b",
+            password="pw",
+            expires_at=9999.0,
+        )
+        executed.clear()
+
+        result = store.purge_tenant("acme")
+        self.assertTrue(result.existed)
+        self.assertEqual(result.line_ids, (3, 9))
+        self.assertEqual(result.rows_deleted, 6)
+        self.assertEqual(
+            executed,
+            [
+                (SELECT_TENANT_LINE_IDS_SQL, ("acme",)),
+                (DELETE_TENANT_INBOUND_ROUTES_SQL, ("acme",)),
+                (DELETE_TENANT_LINES_SQL, ("acme",)),
+                (DELETE_TENANT_SESSIONS_SQL, ("acme",)),
+                (DELETE_TENANT_EXTENSIONS_SQL, ("acme",)),
+                (DELETE_TENANT_RECORDING_CONFIG_SQL, ("acme",)),
+                (DELETE_TENANT_SQL, ("acme",)),
+            ],
+        )
+
+        # Even if cell-db goes down after purge, acme's cached snapshot is gone while beta stays cached.
+        db_up[0] = False
+        self.assertEqual(store.list_active_sessions("acme", now=100.0), [])
+        self.assertEqual(len(store.list_active_sessions("beta", now=100.0)), 1)
 
 
 if __name__ == "__main__":

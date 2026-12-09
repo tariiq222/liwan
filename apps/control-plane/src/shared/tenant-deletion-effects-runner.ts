@@ -15,6 +15,8 @@ const HEARTBEAT_MS = 15_000
 const OFFSITE_TIMEOUT_MS = 60 * 60 * 1000
 const RELAY_TIMEOUT_MS = 15_000
 const RELAY_TOKEN_MIN_BYTES = 32
+const TELEPHONY_TIMEOUT_MS = 30_000
+const TELEPHONY_TOKEN_MIN_BYTES = 32
 
 
 /**
@@ -83,6 +85,18 @@ function relaySettings(env: NodeJS.ProcessEnv): { url: string; token: string } |
   return { url: url.origin + url.pathname.replace(/\/+$/, ''), token: token! }
 }
 
+/** The telephony cell agent's internal purge route needs its address and admin token (`LIWAN_TELEPHONY_AGENT_URL`, `LIWAN_TELEPHONY_ADMIN_TOKEN`).
+ * Without both the step is recorded as skipped; a value that is set but malformed is a misconfiguration and fails the step. */
+function telephonySettings(env: NodeJS.ProcessEnv): { url: string; token: string } | null {
+  const raw = env.LIWAN_TELEPHONY_AGENT_URL, token = env.LIWAN_TELEPHONY_ADMIN_TOKEN
+  if (!raw && !token) return null
+  let url: URL
+  try { url = new URL(raw ?? '') } catch { throw Error('telephony_settings_invalid') }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash
+    || !token || /\s/.test(token) || Buffer.byteLength(token) < TELEPHONY_TOKEN_MIN_BYTES) throw Error('telephony_settings_invalid')
+  return { url: url.origin + url.pathname.replace(/\/+$/, ''), token }
+}
+
 export function createDeletionEffects(config: Config, runtime: SharedRuntimeConfig, signal: AbortSignal, options: { spawnChild?: Spawner; env?: NodeJS.ProcessEnv; backupRoot?: string; heartbeatMs?: number } = {}): DeletionEffects {
   const deps: ChannelDeps = { spawnChild: options.spawnChild }
   const env = options.env ?? process.env
@@ -135,6 +149,35 @@ export function createDeletionEffects(config: Config, runtime: SharedRuntimeConf
       const { removed } = await reply.json().catch(() => ({})) as { removed?: unknown }
       if (typeof removed !== 'number' || !Number.isInteger(removed) || removed < 0) throw Error('relay_purge_failed')
       return { state: removed > 0 ? 'unbound' : 'absent' }
+    },
+    async cleanTelephony({ tenantId, database, assertOwned }) {
+      const telephony = telephonySettings(env)
+      if (!telephony) return { state: 'not_configured' }
+      await assertOwned()
+      let reply: Response
+      try {
+        reply = await fetch(`${telephony.url}/internal/tenants/${encodeURIComponent(tenantId)}?database=${encodeURIComponent(database)}`, {
+          method: 'DELETE',
+          headers: { 'x-liwan-pbx-admin-token': telephony.token },
+          redirect: 'manual',
+          signal: AbortSignal.any([signal, AbortSignal.timeout(TELEPHONY_TIMEOUT_MS)]),
+        })
+      } catch { throw Error('telephony_purge_unreachable') }
+      if (reply.status !== 200) throw Error('telephony_purge_failed')
+      const body = await reply.json().catch(() => null) as Record<string, unknown> | null
+      const nonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
+      if (!body || (body.state !== 'purged' && body.state !== 'absent')
+        || !nonNegInt(body.cell_rows_deleted) || !nonNegInt(body.queue_rows_deleted)
+        || !nonNegInt(body.sessions_deleted) || !nonNegInt(body.recordings_deleted)) {
+        throw Error('telephony_purge_failed')
+      }
+      return {
+        state: body.state,
+        cell_rows_deleted: body.cell_rows_deleted,
+        queue_rows_deleted: body.queue_rows_deleted,
+        sessions_deleted: body.sessions_deleted,
+        recordings_deleted: body.recordings_deleted,
+      }
     },
     async removeBackupArtifacts(items) {
       // Only `<root>/<id>` and `<root>/<id>.json` under the real backup root are removed; a link, another name or anything outside refuses the whole call.

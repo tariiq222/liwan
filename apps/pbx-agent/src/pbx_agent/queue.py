@@ -249,6 +249,16 @@ class EventQueue:
             recordings = self._connection.execute("DELETE FROM recordings WHERE announced_at < ?", (horizon,)).rowcount
             return events, legs, recordings
 
+    def purge_tenant(self, tenant_id: str) -> int:
+        """Atomically delete every queued event, leg, recording claim and pending upload of ``tenant_id``."""
+        with self._lock, self._connection:
+            total = 0
+            for table in ("events", "legs", "recordings", "pending_uploads"):
+                rc = self._connection.execute(f"DELETE FROM {table} WHERE tenant_id = ?", (tenant_id,)).rowcount
+                if rc > 0:
+                    total += rc
+            return total
+
     def close(self) -> None:
         with self._lock:
             self._connection.close()

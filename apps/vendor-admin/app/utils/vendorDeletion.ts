@@ -91,6 +91,8 @@ const DELETION_CODES = [
   'runtime_invalid',
   'script_failed',
   'step_failed',
+  'telephony_not_configured',
+  'telephony_settings_invalid',
   'tenant_binding_unavailable',
   'tenant_drop_failed',
 ] as const

@@ -26,6 +26,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
+from pbx_agent.admin_routes import register_admin_routes
 from pbx_agent.cell_db import CellStore, CellStoreError, PostgresCellStore
 from pbx_agent.delivery import WORKER_STALE_SECONDS, Delivery
 from pbx_agent.esl import ConnectionState, EslClient, EslListener, EslTransport
@@ -203,6 +204,7 @@ def create_app(
         clock=clock,
     )
     register_xml_curl_route(app, settings, store, clock=clock)
+    register_admin_routes(app, settings, sessions, store, esl=esl, queue=queue, ingest=stream)
 
     @app.get("/health")
     async def health() -> dict:
