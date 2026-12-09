@@ -6,4 +6,5 @@ from . import (
     product_template,
     products_service,
     products_settings,
+    tenant_export,
 )
