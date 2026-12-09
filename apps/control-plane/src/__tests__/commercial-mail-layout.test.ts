@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CODE_HINT, MAIL_FOOTER, mailAssetsFromEnv, renderMail, workspaceLabel, type MailContent } from '../commercial/mail-layout.js'
+import { MAIL_FOOTER, mailAssetsFromEnv, renderMail, workspaceLabel, type MailContent } from '../commercial/mail-layout.js'
 import { signupCodeContent } from '../signup/http.js'
 import { buildMimeMessage } from '../commercial/mail-adapter.js'
 
@@ -25,7 +25,10 @@ describe('mail layout', () => {
     const { html } = renderMail(sample(), { origin: 'https://app.liwan.test' })
     expect(html).not.toMatch(/<script|<svg/i)
     expect(html).toContain('<table')
+    expect(html).toContain('bgcolor="#f7f6fa"')
     expect(html).toContain('bgcolor="#14102a"')
+    expect(html).toContain('<meta name="supported-color-schemes" content="light">')
+    expect(html).toContain(':root{color-scheme:light only}')
   })
 
   it('builds the two hosted image links from the adapter origin and omits them without one', () => {
@@ -34,6 +37,7 @@ describe('mail layout', () => {
     expect(withAssets).toContain('https://app.liwan.test/email/sadu-tile.png')
     const without = renderMail(sample()).html
     expect(without).not.toContain('/email/')
+    expect(without).toContain('bgcolor="#f7f6fa"')
     expect(without).toContain('bgcolor="#14102a"')
   })
 
@@ -60,16 +64,16 @@ describe('mail layout', () => {
     expect(() => renderMail(sample({ blocks: [{ type: 'workspace', name: null, url: 'not a url' }] }))).toThrow('mail_link_invalid')
   })
 
-  it('puts the code first in the subject, in a select-all box with the copy chip and hint', () => {
+  it('puts the code first in the subject, in a select-all box with no copy button or hint', () => {
     const m = renderMail(sample({ subjectPrefix: '843879', blocks: [{ type: 'code', code: '843879' }] }))
     expect(m.subject.startsWith('843879 | ')).toBe(true)
     expect(m.html).toContain('-webkit-user-select:all;user-select:all">843879<')
-    expect(m.html).toContain('نسخ الرمز')
-    expect(m.html).toContain('Copy code')
-    expect(m.html).toContain(CODE_HINT.ar)
-    expect(m.html).toContain(CODE_HINT.en)
+    expect(m.html).not.toContain('نسخ الرمز')
+    expect(m.html).not.toContain('Copy code')
+    expect(m.html).not.toContain('المس الرمز')
+    expect(m.html).not.toContain('Tap the code')
     expect(m.text).toContain('843879')
-    expect(m.text).toContain(CODE_HINT.en)
+    expect(m.text).not.toContain('Tap the code')
   })
 
   it('keeps the subject on one line', () => {

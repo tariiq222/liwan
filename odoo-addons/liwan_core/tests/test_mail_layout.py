@@ -93,21 +93,25 @@ class TestMailLayout(TransactionCase):
             self.assertIn(line, text)
         self.assertIn(f'{BASE}/email/mark.png', html)
         self.assertIn(f'{BASE}/email/sadu-tile.png', html)
+        self.assertIn('bgcolor="#f7f6fa"', html)
         self.assertIn('bgcolor="#14102a"', html)
+        self.assertIn('<meta name="supported-color-schemes" content="light">', html)
+        self.assertIn(':root{color-scheme:light only}', html)
 
-    def test_without_a_base_url_the_images_are_left_out_and_the_ink_stays(self):
+    def test_without_a_base_url_the_images_are_left_out_and_the_light_background_stays(self):
         html, _text = mail_layout.render(('k', 'k'), (), '')
         self.assertNotIn('<img', html)
         self.assertNotIn('/email/', html)
+        self.assertIn('bgcolor="#f7f6fa"', html)
         self.assertIn('bgcolor="#14102a"', html)
 
     def test_code_box_selects_whole_and_stays_in_the_text(self):
         html, text = mail_layout.render(('k', 'k'), (Code('843879'),), BASE)
         self.assertIn('-webkit-user-select:all;user-select:all">843879</div>', html)
-        self.assertIn('نسخ الرمز', html)
-        self.assertIn('Copy code', html)
-        self.assertIn('المس الرمز مرة واحدة لتحديده كاملًا ثم انسخه', html)
-        self.assertIn('Tap the code once to select it all, then copy', html)
+        self.assertNotIn('نسخ الرمز', html)
+        self.assertNotIn('Copy code', html)
+        self.assertNotIn('المس الرمز', html)
+        self.assertNotIn('Tap the code', html)
         self.assertIn('843879', text)
 
     def test_sign_in_code_message_starts_its_subject_with_the_code(self):

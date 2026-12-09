@@ -17,16 +17,13 @@ from urllib.parse import urlsplit
 from markupsafe import Markup, escape
 
 INK = '#14102a'
+PAPER = '#f7f6fa'
 MARK_PATH = '/email/mark.png'
 TILE_PATH = '/email/sadu-tile.png'
 FOOTER_AR = 'هذه رسالة آلية من نظام ليوان، ولا يتم الرد على هذا البريد.'
 FOOTER_EN = 'This is an automated message from LiwanOS. Replies to this address are not read.'
 COPYRIGHT_AR = '© نظام ليوان'
 COPYRIGHT_EN = 'LiwanOS'
-CODE_COPY_AR = 'نسخ الرمز'
-CODE_COPY_EN = 'Copy code'
-CODE_HINT_AR = 'المس الرمز مرة واحدة لتحديده كاملًا ثم انسخه'
-CODE_HINT_EN = 'Tap the code once to select it all, then copy'
 SELECT_ALL = '-webkit-user-select:all;user-select:all'
 ORIGIN_PATTERN = re.compile(r'https?://(?P<host>\[[0-9a-f:]+\]|[0-9a-z.-]+)(?::(?P<port>[0-9]{1,5}))?', re.IGNORECASE)
 DNS_PATTERN = re.compile(r'(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*', re.IGNORECASE)
@@ -165,7 +162,7 @@ class Button:
 
 @dataclass(frozen=True)
 class Code:
-    """A one-time code in a big box that selects whole on one touch, with the copy chip and its hint."""
+    """A one-time code in a big box that selects whole on one touch."""
     value: str
 
     def html(self):
@@ -173,16 +170,11 @@ class Code:
             '<tr><td style="padding:10px 40px 14px">'
             '<div style="direction:ltr;text-align:center;font-size:38px;font-weight:700;letter-spacing:12px;'
             'background:#faf9fc;border:1px dashed #cfcbe0;border-radius:14px;padding:22px 0;'
-            f'color:{INK};font-family:Menlo,Consolas,monospace;{SELECT_ALL}">{escape(self.value)}</div>'
-            '<div style="text-align:center;margin-top:12px"><span style="display:inline-block;'
-            'border:1px solid #cfcbe0;border-radius:10px;padding:8px 18px;font-size:13px;font-weight:600;'
-            f'color:{INK};{SELECT_ALL}">&#x2398; {CODE_COPY_AR} · <span dir="ltr">{CODE_COPY_EN}</span></span></div>'
-            '<div dir="rtl" style="text-align:center;font-size:12px;color:#8b88a0;margin-top:6px">'
-            f'{CODE_HINT_AR} · <span dir="ltr">{CODE_HINT_EN}</span></div></td></tr>'
+            f'color:{INK};font-family:Menlo,Consolas,monospace;{SELECT_ALL}">{escape(self.value)}</div></td></tr>'
         )
 
     def text(self):
-        return f'{plain(self.value)}\n{CODE_HINT_AR}\n{CODE_HINT_EN}'
+        return plain(self.value)
 
 
 def _kicker(ar, en):
@@ -225,21 +217,22 @@ def _footer():
 def render(kicker, blocks, base_url=''):
     """``(html, text)`` of one message: ``kicker`` is the (Arabic, English) tag, ``blocks`` the body in order.
 
-    ``base_url`` is the tenant's public address; without one the images are left out and the ink background
+    ``base_url`` is the tenant's public address; without one the images are left out and the light background
     stays, so the message still reads.
     """
     base_url = valid_origin(base_url)
     tile = escape(base_url + TILE_PATH)
     backdrop = (
-        f' background="{tile}" style="background:{INK} url({tile}) repeat;background-size:230px;padding:48px 12px"'
-        if base_url else f' style="background:{INK};padding:48px 12px"'
+        f' background="{tile}" style="background:{PAPER} url({tile}) repeat;background-size:230px;padding:48px 12px"'
+        if base_url else f' style="background:{PAPER};padding:48px 12px"'
     )
     html = (
         '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        '<meta name="color-scheme" content="light"></head>'
-        f'<body style="margin:0;background:{INK};font-family:\'IBM Plex Sans Arabic\',Tahoma,Arial,sans-serif">'
-        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="{INK}"{backdrop}>'
+        '<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light">'
+        '<style>:root{color-scheme:light only}</style></head>'
+        f'<body style="margin:0;background:{PAPER};font-family:\'IBM Plex Sans Arabic\',Tahoma,Arial,sans-serif">'
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="{PAPER}"{backdrop}>'
         '<tr><td align="center"><table role="presentation" width="600" cellpadding="0" cellspacing="0" '
         'bgcolor="#ffffff" style="max-width:600px;width:100%;background:#ffffff;border-radius:18px;overflow:hidden;'
         f'border:1px solid #e8e6f0">{_header(base_url)}{_kicker(*kicker)}'
