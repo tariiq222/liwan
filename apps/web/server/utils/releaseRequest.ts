@@ -32,7 +32,8 @@ export function installReleaseContext(event: H3Event): void {
     release.aiMaintenance = existsSync(join(root, 'ai.maintenance'))
     event.context.liwanRelease = release
     event.context.liwanReleaseWritePermit = <T>(action: () => Promise<T>) => withReleaseLease(root, tenant, pin, action, parentAdmission)
-  } catch (error) {
-    throw createError({ statusCode: 503, data: { code: error instanceof Error && error.message === 'tenant_maintenance' ? 'tenant_maintenance' : 'release_unavailable', message: 'The tenant is temporarily unavailable for a verified update.' } })
+  } catch {
+    // Maintenance or an unavailable release route answers exactly like an unknown host (AC-01), so the cases cannot be told apart from outside.
+    throw createError({ statusCode: 403, message: 'tenant_boundary_rejected' })
   }
 }

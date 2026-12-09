@@ -68,7 +68,11 @@ No leftover processes or listening ports after the runs.
 - **AC-01 (unknown/forged/ambiguous host):** covered at the real HTTP edge —
   unknown hosts, forged routing headers, direct Nuxt bypass, stale internal
   binding, and the publication barrier all fail closed with no DB selection
-  and no metadata leak.
+  and no metadata leak. A tenant in maintenance (or with an unavailable release
+  route) is indistinguishable from an unknown or disabled host: the identical-403
+  test in `deploy/shared/release-guard.test.mjs` (shared guard) and
+  `deploy/shared/dedicated_guard.test.mjs` (dedicated guard) compares status, body
+  and headers. Only the registry publication barrier answers 503, for every host.
 - **AC-02 (90 A→B pairs per surface):** covered for the HTTP surfaces the
   edge owns — API identity, SSR/web, project object
   ids, sessions/cookies, WebSocket handshakes. Browser-level hydration for the
