@@ -2,22 +2,28 @@
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from fakes import FakeCellStore, FakeEsl, make_settings, make_tenant
+from fakes import FakeCellStore, FakeEsl, Recorder, make_settings, make_tenant
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pbx_agent.admin_routes import ADMIN_TOKEN_HEADER  # noqa: E402
 from pbx_agent.app import create_app  # noqa: E402
+from pbx_agent.delivery import Delivery  # noqa: E402
 from pbx_agent.esl import EslClient  # noqa: E402
 from pbx_agent.ingest import EslIngest  # noqa: E402
 from pbx_agent.queue import EventQueue  # noqa: E402
+from pbx_agent.reconcile import Reconciler  # noqa: E402
 from pbx_agent.sessions import SessionManager  # noqa: E402
+from pbx_agent.signing import recording_token, reverse_headers  # noqa: E402
+from pbx_agent.xml_curl import FS_SECRET_HEADER, NOT_FOUND_XML  # noqa: E402
 
 ADMIN_TOKEN = "pbx-admin-purge-token-" + "x" * 24
 
@@ -217,6 +223,222 @@ class AdminTenantPurgeTests(unittest.TestCase):
         headers = {ADMIN_TOKEN_HEADER: ADMIN_TOKEN}
         resp = client.delete("/internal/tenants/acme?database=liwan_acme", headers=headers)
         self.assertEqual(resp.status_code, 502)
+
+    def test_resolve_target_tenant_cell_db_error_returns_502(self) -> None:
+        store = FakeCellStore(fail_on={"find_tenant_database"})
+        _s, _store, _esl, _ing, client = self._build(store=store)
+        resp = client.delete("/internal/tenants/acme?database=liwan_acme", headers={ADMIN_TOKEN_HEADER: ADMIN_TOKEN})
+        self.assertEqual(resp.status_code, 502)
+
+    def test_multi_tenant_cell_refuses_by_database_fallback_even_when_tenant_id_equals_database(self) -> None:
+        t_alpha = make_tenant("alpha", database="liwan_alpha", public_host="alpha.example.test")
+        t_beta = make_tenant("liwan_beta", database="liwan_beta", public_host="beta.example.test")
+        _s, store, _esl, _ing, client = self._build(tenants=[t_alpha, t_beta])
+        # Request names unknown tenant "gamma" with beta's database -> must refuse 409 in a multi-tenant cell!
+        resp = client.delete("/internal/tenants/gamma?database=liwan_beta", headers={ADMIN_TOKEN_HEADER: ADMIN_TOKEN})
+        self.assertEqual(resp.status_code, 409)
+        self.assertIn("liwan_beta", store.tenants)
+        self.assertIn("alpha", store.tenants)
+
+        # Single-tenant cell where cell_db diverges from registry database also refuses 409.
+        single = make_tenant("liwan_solo", database="liwan_solo", public_host="solo.example.test")
+        _s2, store2, _esl2, _ing2, client2 = self._build(tenants=[single])
+        store2.tenants["liwan_solo"]["database"] = "liwan_other"
+        resp2 = client2.delete("/internal/tenants/solo?database=liwan_solo", headers={ADMIN_TOKEN_HEADER: ADMIN_TOKEN})
+        self.assertEqual(resp2.status_code, 409)
+        self.assertIn("liwan_solo", store2.tenants)
+
+    def test_esl_failure_fails_closed_502_and_preserves_fs_lines_for_retry(self) -> None:
+        fake_esl = FakeEsl(answers={"sofia profile external killgw t_acme_line_7": "-ERR gateway busy\n"})
+        _s, store, _esl, _ing, client = self._build(esl=fake_esl)
+        store.upsert_line(
+            "acme",
+            line_id=7,
+            kind="sip_trunk",
+            mode="a",
+            auth_method="credentials",
+            provider_host="sip.carrier.test",
+            provider_port=5060,
+            auth_username="u",
+            auth_password="p",
+            outbound_format=None,
+            caller_id="+966112223333",
+            max_concurrent=5,
+            active=True,
+            is_default_outbound=True,
+            routes=[("+966112223333", "1001")],
+        )
+        headers = {ADMIN_TOKEN_HEADER: ADMIN_TOKEN}
+        fail_resp = client.delete("/internal/tenants/acme?database=liwan_acme", headers=headers)
+        self.assertEqual(fail_resp.status_code, 502)
+        # fs_lines and cell_tenants remain intact in cell_db so the retry still knows which gateway to kill!
+        self.assertIsNotNone(store.get_line("acme", line_id=7))
+        self.assertIn("acme", store.tenants)
+
+        # Once ESL recovers, retry succeeds cleanly and deletes cell_db rows.
+        fake_esl.answers["sofia profile external killgw t_acme_line_7"] = "+OK\n"
+        ok_resp = client.delete("/internal/tenants/acme?database=liwan_acme", headers=headers)
+        self.assertEqual(ok_resp.status_code, 200)
+        self.assertEqual(ok_resp.json()["state"], "purged")
+        self.assertIsNone(store.get_line("acme", line_id=7))
+        self.assertNotIn("acme", store.tenants)
+
+    def test_purge_recordings_rejects_symlinked_tenant_dir_and_skips_symlinked_wav(self) -> None:
+        settings, _store, _esl, _ing, client = self._build()
+        outside = self.root / "outside"
+        outside.mkdir()
+        outside_file = outside / "secret.wav"
+        outside_file.write_bytes(b"SENSITIVE")
+
+        # 1. Symlinked tenant recordings dir fails closed with 502 and never touches outside files.
+        os.symlink(outside, settings.recordings_dir / "acme")
+        resp = client.delete("/internal/tenants/acme?database=liwan_acme", headers={ADMIN_TOKEN_HEADER: ADMIN_TOKEN})
+        self.assertEqual(resp.status_code, 502)
+        self.assertTrue(outside_file.is_file())
+
+        # 2. Real tenant dir containing a symlinked .wav + a real .wav deletes only the real .wav.
+        (settings.recordings_dir / "acme").unlink()
+        acme_dir = settings.recordings_dir / "acme"
+        acme_dir.mkdir()
+        (acme_dir / "real-call.wav").write_bytes(b"RIFFreal")
+        os.symlink(outside_file, acme_dir / "linked-call.wav")
+
+        resp2 = client.delete("/internal/tenants/acme?database=liwan_acme", headers={ADMIN_TOKEN_HEADER: ADMIN_TOKEN})
+        self.assertEqual(resp2.status_code, 200)
+        self.assertEqual(resp2.json()["recordings_deleted"], 1)
+        self.assertFalse((acme_dir / "real-call.wav").exists())
+        self.assertTrue(outside_file.is_file())
+
+    def test_purged_tenant_tombstone_blocks_reconciler_ingest_delivery_and_all_routes_across_restarts(self) -> None:
+        now = 1_700_000_000
+        cdr_dir = self.root / "cdr"
+        cdr_dir.mkdir()
+        settings = make_settings(self.root, tenants=[self.acme, self.beta], cdr_dir=cdr_dir, admin_token=ADMIN_TOKEN)
+        store = FakeCellStore()
+        store.sync_tenants([self.acme, self.beta])
+        fake_esl = FakeEsl()
+        app = create_app(settings, esl_client=EslClient(fake_esl), cell_store=store, clock=lambda: float(now))
+        client = TestClient(app)
+
+        # Write historical CDR files on read-only CDR disk for both acme and beta (older than settle window).
+        for tenant, uuid in ((self.acme, "cdr-acme-1"), (self.beta, "cdr-beta-1")):
+            cdr_file = cdr_dir / f"{uuid}.json"
+            cdr_file.write_text(
+                json.dumps(
+                    {
+                        "variables": {
+                            "uuid": uuid,
+                            "liwan_tenant_id": tenant.tenant_id,
+                            "domain_name": tenant.domain,
+                            "direction": "inbound",
+                            "start_epoch": str(now - 300),
+                            "end_epoch": str(now - 200),
+                            "duration": "100",
+                            "billsec": "90",
+                            "hangup_cause": "NORMAL_CLEARING",
+                        },
+                        "callflow": [
+                            {
+                                "caller_profile": {
+                                    "caller_id_number": "+966500000001",
+                                    "destination_number": "1001",
+                                    "context": tenant.context,
+                                }
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            os.utime(cdr_file, (now - 200, now - 200))
+
+        # Purge acme via the admin endpoint.
+        purge_resp = client.delete("/internal/tenants/acme?database=liwan_acme", headers={ADMIN_TOKEN_HEADER: ADMIN_TOKEN})
+        self.assertEqual(purge_resp.status_code, 200)
+
+        # Open a brand-new EventQueue handle (simulating container restart) and verify tombstone persists.
+        restarted_q = EventQueue(settings.queue_path)
+        try:
+            self.assertTrue(restarted_q.is_tenant_purged("acme"))
+            self.assertFalse(restarted_q.is_tenant_purged("beta"))
+
+            # 1. Reconciler must NOT resurrect acme's historical CDR, while still recovering beta's CDR.
+            reconciler = Reconciler(
+                restarted_q,
+                tenants=settings.tenants,
+                cdr_dir=cdr_dir,
+                recordings_dir=settings.recordings_dir,
+                clock=lambda: float(now),
+            )
+            recovered = reconciler.run_once()
+            self.assertEqual(recovered, 1)
+            self.assertEqual([e.tenant_id for e in restarted_q.due(now=now + 10)], ["beta"])
+
+            # 2. EslIngest must ignore events for purged acme.
+            ingest = EslIngest(restarted_q, tenants=settings.tenants, recordings_dir=settings.recordings_dir, clock=lambda: float(now))
+            ingest.handle(
+                {
+                    "Event-Name": "CHANNEL_CREATE",
+                    "Unique-ID": "live-acme-new",
+                    "Channel-Call-UUID": "live-acme-new",
+                    "variable_liwan_tenant_id": "acme",
+                    "variable_domain_name": self.acme.domain,
+                    "Caller-Direction": "inbound",
+                    "Caller-Caller-ID-Number": "+966500000001",
+                    "Caller-Destination-Number": "1001",
+                },
+                now=float(now),
+            )
+            self.assertEqual([e.tenant_id for e in restarted_q.due(now=now + 10)], ["beta"])
+
+            # 3. Delivery must drop any pre-existing event of a purged tenant without posting to Odoo.
+            restarted_q.enqueue("acme", {"type": "call.ended"}, now=now)
+            post = Recorder([200])
+            delivery = Delivery(restarted_q, tenants=settings.tenants, post=post, clock=lambda: float(now))
+            self.assertEqual(delivery.run_once(), 1)
+            self.assertEqual(len(post.calls), 1)
+            self.assertEqual(post.calls[0]["url"], self.beta.odoo_events_url)
+            self.assertEqual(restarted_q.due(now=now + 10), [])
+        finally:
+            restarted_q.close()
+
+        # 4. Private Odoo routes refuse purged acme with 403 even with a valid reverse signature.
+        signed = reverse_headers(
+            self.acme.reverse_key,
+            method="GET",
+            path="/lines/info",
+            body=b"",
+            database=self.acme.database,
+            timestamp=now,
+        )
+        self.assertEqual(client.get("/lines/info", headers=signed).status_code, 403)
+
+        # 5. Public recording token route refuses purged acme with 404.
+        tok = recording_token(
+            self.acme.reverse_key,
+            tenant_id=self.acme.tenant_id,
+            call_id="call-1",
+            host=self.acme.public_host,
+            expires_at=now + 60,
+        )
+        self.assertEqual(client.get(f"/pbx/recordings/{tok}", headers={"Host": self.acme.public_host}).status_code, 404)
+
+        # 6. mod_xml_curl returns NOT_FOUND_XML for purged acme directory & dialplan.
+        xml_dir = client.post(
+            "/fs/xml-curl",
+            headers={FS_SECRET_HEADER: settings.xml_curl_secret},
+            data={"section": "directory", "domain": self.acme.domain, "user": "1001"},
+        )
+        self.assertEqual(xml_dir.status_code, 200)
+        self.assertEqual(xml_dir.text, NOT_FOUND_XML)
+
+        xml_dp = client.post(
+            "/fs/xml-curl",
+            headers={FS_SECRET_HEADER: settings.xml_curl_secret},
+            data={"section": "dialplan", "Caller-Context": self.acme.context, "Caller-Destination-Number": "1001"},
+        )
+        self.assertEqual(xml_dp.status_code, 200)
+        self.assertEqual(xml_dp.text, NOT_FOUND_XML)
 
 
 if __name__ == "__main__":

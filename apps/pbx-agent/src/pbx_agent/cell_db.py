@@ -338,6 +338,8 @@ class CellStore(Protocol):
 
     def find_tenant_id_by_database(self, database: str) -> str | None: ...
 
+    def list_tenant_line_ids(self, tenant_id: str) -> tuple[int, ...]: ...
+
     def purge_tenant(self, tenant_id: str) -> TenantPurgeResult: ...
 
     def reachable(self) -> bool: ...
@@ -892,6 +894,14 @@ class PostgresCellStore:
             write=False,
         )
         return None if row is None else str(row[0])
+
+    def list_tenant_line_ids(self, tenant_id: str) -> tuple[int, ...]:
+        """List all ``line_id`` values of ``tenant_id`` strictly from ``cell-db`` (fail closed on DB errors)."""
+        rows = self._run(
+            lambda conn: conn.execute(SELECT_TENANT_LINE_IDS_SQL, (tenant_id,)).fetchall(),
+            write=False,
+        )
+        return tuple(int(r[0]) for r in rows)
 
     def purge_tenant(self, tenant_id: str) -> TenantPurgeResult:
         """Atomically delete every ``cell-db`` row belonging strictly to ``tenant_id`` and evict its cache."""

@@ -130,7 +130,7 @@ class RecordingUploader:
         completed = 0
         for tenant_id, linkedid, ended_payload, attempts in self._queue.due_uploads(now=moment):
             tenant = self._tenants.by_tenant_id(tenant_id)
-            if tenant is None or tenant.recording_storage is None:
+            if tenant is None or tenant.recording_storage is None or self._queue.is_tenant_purged(tenant_id):
                 self._queue.mark_upload_done(tenant_id, linkedid)
                 continue
             path = recording_path(self._recordings_dir, tenant_id, linkedid)

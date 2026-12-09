@@ -92,6 +92,8 @@ const DELETION_CODES = [
   'script_failed',
   'step_failed',
   'telephony_not_configured',
+  'telephony_purge_failed',
+  'telephony_purge_unreachable',
   'telephony_settings_invalid',
   'tenant_binding_unavailable',
   'tenant_drop_failed',

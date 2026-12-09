@@ -92,7 +92,7 @@ class EslIngest:
     def handle(self, event: dict[str, Any], *, now: float) -> None:
         """Route one ESL event strictly by tenant domain, track live legs, and announce recordings on hangup."""
         tenant = resolve_event_tenant(event, self._tenants)
-        if tenant is None:
+        if tenant is None or self._queue.is_tenant_purged(tenant.tenant_id):
             return
         linkedid = _event_linkedid(event)
         if linkedid is not None:

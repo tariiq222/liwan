@@ -292,6 +292,10 @@ class FakeCellStore:
                 return tid
         return None
 
+    def list_tenant_line_ids(self, tenant_id: str) -> tuple[int, ...]:
+        self._check_failure("list_tenant_line_ids")
+        return tuple(sorted(lid for (tid, lid) in self.lines if tid == tenant_id))
+
     def purge_tenant(self, tenant_id: str) -> TenantPurgeResult:
         self.calls.append(("purge_tenant", {"tenant_id": tenant_id}))
         self._check_failure("purge_tenant")

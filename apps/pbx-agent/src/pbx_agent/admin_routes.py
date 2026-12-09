@@ -64,12 +64,15 @@ def _resolve_target_tenant(
         if reg_tenant is None and db_for_tenant is None:
             reg_by_db = settings.tenants.by_database(database)
             if reg_by_db is not None:
-                if reg_by_db.tenant_id != database:
+                if len(settings.tenants) != 1 or reg_by_db.tenant_id != database:
+                    raise HTTPException(status_code=409)
+                cell_db_for_reg = store.find_tenant_database(reg_by_db.tenant_id)
+                if cell_db_for_reg is not None and cell_db_for_reg != database:
                     raise HTTPException(status_code=409)
                 return reg_by_db.tenant_id, reg_by_db
             tid_by_db = store.find_tenant_id_by_database(database)
             if tid_by_db is not None:
-                if tid_by_db != database:
+                if len(settings.tenants) != 1 or tid_by_db != database:
                     raise HTTPException(status_code=409)
                 return tid_by_db, None
     return tenant_id, reg_tenant
@@ -107,18 +110,32 @@ def register_admin_routes(
             effective_tid, reg_tenant = await run_in_threadpool(
                 _resolve_target_tenant, clean_tid, clean_db, settings, store
             )
+            line_ids = await run_in_threadpool(store.list_tenant_line_ids, effective_tid)
         except CellStoreError as error:
             raise HTTPException(status_code=502) from error
 
-        # Best-effort stop of live recordings on FreeSWITCH before removing local files & queue entries.
+        # Record durable purge tombstone and clear local SQLite queue (including pending_uploads) first so
+        # Reconciler, EslIngest, Delivery, RecordingUploader, and mod_xml_curl immediately ignore this tenant.
+        queue_rows_deleted = await run_in_threadpool(queue.purge_tenant, effective_tid)
+
+        # Fail closed on FreeSWITCH ESL errors BEFORE deleting fs_lines from cell_db so retries still know
+        # which gateways must be killed and a failed ESL call never reports 200 purged.
         if reg_tenant is not None:
             try:
                 await run_in_threadpool(stop_recordings, esl, settings.recordings_dir, reg_tenant, queue=queue)
-            except EslError as exc:
-                log.warning("live recording stop deferred during tenant purge for %s: %s", effective_tid, type(exc).__name__)
+            except EslError as error:
+                log.warning("live recording stop failed during tenant purge for %s: %s", effective_tid, type(error).__name__)
+                raise HTTPException(status_code=502) from error
 
-        # Purge local SQLite queue (including pending_uploads) and sessions before removing files and cell-db rows.
-        queue_rows_deleted = await run_in_threadpool(queue.purge_tenant, effective_tid)
+        if line_ids:
+            for line_id in line_ids:
+                if not await run_in_threadpool(esl.kill_gateway, effective_tid, line_id):
+                    raise HTTPException(status_code=502)
+            if not await run_in_threadpool(esl.reload_acl):
+                raise HTTPException(status_code=502)
+            if not await run_in_threadpool(esl.rescan_external):
+                raise HTTPException(status_code=502)
+
         sessions_deleted = await run_in_threadpool(sessions.purge_tenant, effective_tid)
         if ingest is not None:
             await run_in_threadpool(ingest.purge_tenant, effective_tid)
@@ -132,12 +149,6 @@ def register_admin_routes(
             cell_result = await run_in_threadpool(store.purge_tenant, effective_tid)
         except CellStoreError as error:
             raise HTTPException(status_code=502) from error
-
-        if cell_result.line_ids:
-            for line_id in cell_result.line_ids:
-                await run_in_threadpool(esl.kill_gateway, effective_tid, line_id)
-            await run_in_threadpool(esl.reload_acl)
-            await run_in_threadpool(esl.rescan_external)
 
         purged_any = (
             cell_result.existed

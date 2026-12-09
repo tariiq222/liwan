@@ -101,5 +101,19 @@ describe('createDeletionEffects.cleanTelephony', () => {
     } finally {
       await new Promise(resolve => server.close(resolve))
     }
+
+    // Unreachable / closed telephony endpoint throws telephony_purge_unreachable.
+    const deadServer = http.createServer((_req, res) => res.end())
+    await new Promise<void>(resolve => deadServer.listen(0, '127.0.0.1', resolve))
+    const closedPort = (deadServer.address() as AddressInfo).port
+    await new Promise<void>(resolve => deadServer.close(() => resolve()))
+    const unreachable = createDeletionEffects(config, runtime, new AbortController().signal, {
+      env: {
+        LIWAN_TELEPHONY_AGENT_URL: `http://127.0.0.1:${closedPort}`,
+        LIWAN_TELEPHONY_ADMIN_TOKEN: 'pbx-admin-test-token-'.repeat(2),
+      },
+    })
+    expect(await refused(unreachable.cleanTelephony({ tenantId: 'acme', database: 'liwan_acme', assertOwned: async () => {} })))
+      .toEqual({ code: 'telephony_purge_unreachable' })
   })
 })

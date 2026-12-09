@@ -1654,6 +1654,8 @@
             "not_committed": "The point of no return has not been passed",
             "relay_not_configured": "The TikTok relay is not configured",
             "telephony_not_configured": "The telephony cell is not configured",
+            "telephony_purge_failed": "The telephony cell purge failed",
+            "telephony_purge_unreachable": "The telephony cell could not be reached",
             "telephony_settings_invalid": "The telephony cell settings are invalid",
             "kill_switch_off": "The deletion kill switch is off",
             "deletion_lease_lost": "The runner lost its lease on the deletion",

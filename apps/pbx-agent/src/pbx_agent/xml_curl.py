@@ -163,7 +163,14 @@ def _sip_auth_identity_matches(params: Mapping[str, str], allowed: set[str]) -> 
     return not sip_from_user or sip_from_user in allowed
 
 
-def _render_directory(params: Mapping[str, str], *, settings: Settings, store: CellStore, now: float) -> str:
+def _render_directory(
+    params: Mapping[str, str],
+    *,
+    settings: Settings,
+    store: CellStore,
+    now: float,
+    is_tenant_purged: Callable[[str], bool] | None = None,
+) -> str:
     domain = (params.get("domain") or "").strip().lower()
     user = (params.get("user") or "").strip()
     raw_action = (params.get("action") or "").strip().lower()
@@ -173,7 +180,7 @@ def _render_directory(params: Mapping[str, str], *, settings: Settings, store: C
     if not domain or not user:
         return NOT_FOUND_XML
     tenant = settings.tenants.by_domain(domain)
-    if tenant is None:
+    if tenant is None or (is_tenant_purged is not None and is_tenant_purged(tenant.tenant_id)):
         return NOT_FOUND_XML
 
     if raw_action == "user_call" or (not raw_action and not has_sip_auth):
@@ -452,7 +459,13 @@ def _render_tenant_dialplan(
     return _dialplan_xml(tenant.context, f"outbound_{line.line_id}", actions)
 
 
-def _render_public_dialplan(params: Mapping[str, str], *, settings: Settings, store: CellStore) -> str:
+def _render_public_dialplan(
+    params: Mapping[str, str],
+    *,
+    settings: Settings,
+    store: CellStore,
+    is_tenant_purged: Callable[[str], bool] | None = None,
+) -> str:
     raw_dest = (params.get("Caller-Destination-Number") or params.get("Hunt-Destination-Number") or "").strip()
     did = _sanitize_did(raw_dest)
     if did is None:
@@ -467,7 +480,7 @@ def _render_public_dialplan(params: Mapping[str, str], *, settings: Settings, st
         if line is None or not line.active:
             return NOT_FOUND_XML
         tenant = settings.tenants.by_tenant_id(line.tenant_id)
-        if tenant is None:
+        if tenant is None or (is_tenant_purged is not None and is_tenant_purged(tenant.tenant_id)):
             return NOT_FOUND_XML
         route = _lookup_did(store, tenant.tenant_id, did)
         if route is None or route[0] != line.line_id:
@@ -491,7 +504,7 @@ def _render_public_dialplan(params: Mapping[str, str], *, settings: Settings, st
             return NOT_FOUND_XML
         matched_tenant_id, _line_id, target_ext = match
         tenant = settings.tenants.by_tenant_id(matched_tenant_id)
-        if tenant is None:
+        if tenant is None or (is_tenant_purged is not None and is_tenant_purged(tenant.tenant_id)):
             return NOT_FOUND_XML
 
     actions = [
@@ -535,12 +548,19 @@ def _lookup_did_by_ip(
     return None
 
 
-def _render_dialplan(params: Mapping[str, str], *, settings: Settings, store: CellStore, now: float) -> str:
+def _render_dialplan(
+    params: Mapping[str, str],
+    *,
+    settings: Settings,
+    store: CellStore,
+    now: float,
+    is_tenant_purged: Callable[[str], bool] | None = None,
+) -> str:
     context = (params.get("Caller-Context") or params.get("Hunt-Context") or "").strip()
     if context == "public":
-        return _render_public_dialplan(params, settings=settings, store=store)
+        return _render_public_dialplan(params, settings=settings, store=store, is_tenant_purged=is_tenant_purged)
     tenant = settings.tenants.by_context(context)
-    if tenant is not None:
+    if tenant is not None and (is_tenant_purged is None or not is_tenant_purged(tenant.tenant_id)):
         return _render_tenant_dialplan(tenant, params, settings=settings, store=store, now=now)
     return NOT_FOUND_XML
 
@@ -570,12 +590,19 @@ def _gateway_xml(line: LineRow) -> str:
     return f'          <gateway name="{_esc(line.gateway_name)}">\n{body}\n          </gateway>'
 
 
-def _render_sofia_config(*, settings: Settings, store: CellStore) -> str:
+def _render_sofia_config(
+    *,
+    settings: Settings,
+    store: CellStore,
+    is_tenant_purged: Callable[[str], bool] | None = None,
+) -> str:
     gateways: list[str] = []
     for line in store.list_active_gateways():
         if line.mode != "a" or not line.active or not line.provider_host:
             continue
         if settings.tenants.by_tenant_id(line.tenant_id) is None:
+            continue
+        if is_tenant_purged is not None and is_tenant_purged(line.tenant_id):
             continue
         gateways.append(_gateway_xml(line))
     gw_block = "\n".join(gateways)
@@ -693,6 +720,7 @@ def _render_acl_config(
     settings: Settings,
     store: CellStore,
     resolve_host: Callable[[str], Sequence[str]] = _default_resolve_host,
+    is_tenant_purged: Callable[[str], bool] | None = None,
 ) -> str:
     esl_nodes = "\n".join(f'          <node type="allow" cidr="{cidr}"/>' for cidr in ESL_ALLOW_CIDRS)
     trunk_ips: set[str] = set()
@@ -705,6 +733,8 @@ def _render_acl_config(
         ):
             continue
         if settings.tenants.by_tenant_id(line.tenant_id) is None:
+            continue
+        if is_tenant_purged is not None and is_tenant_purged(line.tenant_id):
             continue
         host = line.provider_host.strip()
         try:
@@ -744,19 +774,22 @@ def render_xml_curl(
     store: CellStore,
     clock: Callable[[], float] = time.time,
     resolve_host: Callable[[str], Sequence[str]] = _default_resolve_host,
+    is_tenant_purged: Callable[[str], bool] | None = None,
 ) -> str:
     """Render one FreeSWITCH ``mod_xml_curl`` response document."""
     section = (params.get("section") or "").strip().lower()
     if section == "directory":
-        return _render_directory(params, settings=settings, store=store, now=clock())
+        return _render_directory(params, settings=settings, store=store, now=clock(), is_tenant_purged=is_tenant_purged)
     if section == "dialplan":
-        return _render_dialplan(params, settings=settings, store=store, now=clock())
+        return _render_dialplan(params, settings=settings, store=store, now=clock(), is_tenant_purged=is_tenant_purged)
     if section == "configuration":
         key_value = (params.get("key_value") or "").strip().lower()
         if key_value == "sofia.conf":
-            return _render_sofia_config(settings=settings, store=store)
+            return _render_sofia_config(settings=settings, store=store, is_tenant_purged=is_tenant_purged)
         if key_value == "acl.conf":
-            return _render_acl_config(settings=settings, store=store, resolve_host=resolve_host)
+            return _render_acl_config(
+                settings=settings, store=store, resolve_host=resolve_host, is_tenant_purged=is_tenant_purged
+            )
     return NOT_FOUND_XML
 
 
@@ -766,6 +799,7 @@ def register_xml_curl_route(
     store: CellStore,
     *,
     clock: Callable[[], float] = time.time,
+    is_tenant_purged: Callable[[str], bool] | None = None,
 ) -> None:
     """Mount the internal ``POST /fs/xml-curl`` route on ``app``."""
 
@@ -775,5 +809,12 @@ def register_xml_curl_route(
             raise HTTPException(status_code=401)
         raw_body = await request.body()
         params = dict(parse_qsl(raw_body.decode("utf-8", "replace"), keep_blank_values=True))
-        xml = await run_in_threadpool(render_xml_curl, params, settings=settings, store=store, clock=clock)
+        xml = await run_in_threadpool(
+            render_xml_curl,
+            params,
+            settings=settings,
+            store=store,
+            clock=clock,
+            is_tenant_purged=is_tenant_purged,
+        )
         return Response(content=xml, media_type=XML_MEDIA_TYPE)
