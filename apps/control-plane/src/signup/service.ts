@@ -30,7 +30,7 @@ type Channel = SignupChannel
 type SendCode = (destination: string, code: string) => Promise<void>
 // The vendor-set legal pages: the terms version a visitor must accept and the site base URL that hosts the texts.
 export type LegalSettings = { baseUrl: string; termsVersion: string }
-type Settings = { secret: string; planId: string; dailyLimit: number; paused?: boolean; legal: LegalSettings; humanCheck: HumanCheckSettings; sms: SendCode; email: SendCode; returnOrigin?: ReturnOrigin; now?: () => Date }
+type Settings = { secret: string; planId: string; dailyLimit: number; paused?: boolean; legal: LegalSettings; humanCheck: HumanCheckSettings; sms: SendCode; email: SendCode; returnOrigin?: ReturnOrigin; now?: () => Date; maxHitEntries?: number }
 type Challenge = {
   id: string; company_name: string; admin_name: string; email: string; mobile: string;
   expires_at: Date; mobile_verified: boolean; email_verified: boolean; completed: boolean; slug: string;
@@ -47,6 +47,9 @@ const HANDOFF_TTL_MS = 24 * 3600_000
 export const CODE_TTL_MS = minutes(5)
 const SLUG_CHECK_LIMITS = [{ max: 20, windowMs: 60_000 }, { max: 200, windowMs: 86_400_000 }] as const
 const STATUS_LIMIT = { max: 30, windowMs: 60_000 }
+export const SIGNUP_HITS_MAX_ENTRIES = 10_000
+const SIGNUP_HITS_SWEEP_INTERVAL_MS = 60_000
+type HitWindow = { timestamps: number[]; expiresAt: number }
 
 function refuse(code: string, status: number): never { throw new CommercialHttpError(code, status) }
 const codeValue = () => String(randomInt(1_000_000)).padStart(6, '0')
@@ -59,15 +62,50 @@ function validateSelectedApps(offer: SignupOffer, appIds: readonly SignupApp[]):
 }
 
 export class SignupService {
-  private hits = new Map<string, number[]>()
-  constructor(private pool: Pool, private settings: Settings) {}
+  private hits = new Map<string, HitWindow>()
+  private nextHitsSweepAt = 0
+  private readonly maxHitEntries: number
+  constructor(private pool: Pool, private settings: Settings) {
+    this.maxHitEntries = Math.max(1, settings.maxHitEntries ?? SIGNUP_HITS_MAX_ENTRIES)
+  }
+
+  /** Number of active rate-limit keys currently retained in memory. */
+  get hitEntryCount(): number { return this.hits.size }
+
+  private sweepExpiredHits(nowMs: number) {
+    for (const [key, entry] of this.hits) {
+      if (entry.expiresAt <= nowMs) this.hits.delete(key)
+    }
+    this.nextHitsSweepAt = nowMs + SIGNUP_HITS_SWEEP_INTERVAL_MS
+  }
 
   /** Sliding window per key, held in this process like the other public limiters; true means the call is over the limit. */
   private overLimit(key: string, limit: { max: number; windowMs: number }, now: Date) {
-    const kept = (this.hits.get(key) ?? []).filter(at => at > +now - limit.windowMs)
-    if (kept.length >= limit.max) { this.hits.set(key, kept); return true }
-    kept.push(+now)
-    this.hits.set(key, kept)
+    const nowMs = +now
+    if (nowMs >= this.nextHitsSweepAt) this.sweepExpiredHits(nowMs)
+    const existing = this.hits.get(key)
+    const cutoff = nowMs - limit.windowMs
+    const kept = existing ? existing.timestamps.filter(at => at > cutoff) : []
+    if (existing && kept.length === 0) this.hits.delete(key)
+    const latest = (values: number[]) => values.reduce((hi, value) => (value > hi ? value : hi), values[0]!)
+    if (kept.length >= limit.max) {
+      if (kept.length > 0) {
+        this.hits.delete(key)
+        this.hits.set(key, { timestamps: kept, expiresAt: latest(kept) + limit.windowMs })
+      }
+      return true
+    }
+    kept.push(nowMs)
+    if (this.hits.has(key)) {
+      this.hits.delete(key)
+    } else {
+      while (this.hits.size >= this.maxHitEntries) {
+        const oldest = this.hits.keys().next().value
+        if (oldest === undefined) break
+        this.hits.delete(oldest)
+      }
+    }
+    this.hits.set(key, { timestamps: kept, expiresAt: latest(kept) + limit.windowMs })
     return false
   }
 
