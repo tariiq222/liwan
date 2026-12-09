@@ -479,7 +479,7 @@
         "manifest": "A manifest that lists what is not included in the copy.",
         "overflow": "Very long texts are saved in an overflow folder inside the archive."
       },
-      "never": "Payroll data and passwords are never included.",
+      "never": "Payroll data, disciplinary warnings, medical insurance data and passwords are never included.",
       "takesTime": "Building the file takes some time. You get a notification when it is ready.",
       "retention": "The file stays available to download for {days} days, then it is deleted.",
       "request": "Request an export",
