@@ -1,13 +1,18 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta
+from threading import Barrier, Thread
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 from odoo.exceptions import AccessDenied
-from odoo.tests import new_test_user, tagged
+from odoo.tests import TransactionCase, new_test_user, tagged
 from odoo.tools import mute_logger
 
 from odoo.addons.liwan_api.models import login_throttle
 from odoo.addons.liwan_api.models.login_throttle import (
+    ACCOUNT_MAX_FAILURES,
+    ACCOUNT_WINDOW,
     AUDIT_ACTION,
     BASE_DELAY,
     FREE_FAILURES,
@@ -74,11 +79,35 @@ class TestLoginThrottle(LiwanApiCase):
             self._refused(login, 'wrong')
             self.now += step
 
-    def _row(self, login):
-        # The counter is written by raw SQL on another cursor, so the ORM cache of this test cannot know it.
+    def _spread(self, login, times):
+        """``times`` wrong attempts, each from an address of its own, so that no per-origin delay applies."""
+        for number in range(times):
+            self._from(f'10.1.0.{number}')
+            self._refused(login, 'wrong')
+        self._from('10.9.9.9')
+
+    def _rows(self, login):
+        # The counters are written by raw SQL on another cursor, so the ORM cache of this test cannot know them.
         self.env.invalidate_all()
         key = self.env['liwan.login.throttle']._liwan_key(login)
         return self.env['liwan.login.throttle'].search([('key', '=', key)])
+
+    def _counter(self, login):
+        """The counter of LOGIN from where the request now comes."""
+        throttle = self.env['liwan.login.throttle']
+        origin, _trusted = throttle._liwan_origin(throttle._liwan_key(login), self.request.httprequest)
+        return self._rows(login).filtered(lambda row: row.origin == origin)
+
+    def _account_counts(self, login):
+        """``(admitted, failed)`` attempts of LOGIN from all origins in the current window."""
+        rows = self._rows(login)
+        return tuple(
+            rows.filtered(lambda row: row.origin == origin).failures
+            for origin in self.env['liwan.login.throttle']._liwan_account_origins()
+        )
+
+    def _assert_same_refusal(self, refusal, other):
+        self.assertEqual((type(refusal), str(refusal), refusal.args), (type(other), str(other), other.args))
 
     def _from(self, address, device_token=None):
         self.request.httprequest.environ = {'REMOTE_ADDR': address}
@@ -109,14 +138,14 @@ class TestLoginThrottle(LiwanApiCase):
         self._fail(self.alice.login, FREE_FAILURES, step=timedelta(seconds=1))
         self.now += timedelta(seconds=BASE_DELAY // 2)
         self._refused(self.alice.login, 'wrong')
-        self.assertEqual(self._row(self.alice.login).failures, FREE_FAILURES)
+        self.assertEqual(self._counter(self.alice.login).failures, FREE_FAILURES)
 
     def test_failures_are_counted_on_their_own_cursor_so_the_refused_request_cannot_roll_them_back(self):
         with patch.object(self.registry, 'cursor', wraps=self.registry.cursor) as opened:
             for expected in (1, 2, 3):
                 self._refused(self.alice.login, 'wrong')
-                self.assertEqual(self._row(self.alice.login).failures, expected)
-            self.assertEqual(opened.call_count, 3)
+                self.assertEqual(self._counter(self.alice.login).failures, expected)
+            self.assertEqual(opened.call_count, 6, 'one to take the attempt and one to count each failure')
 
     def test_another_account_is_not_slowed_by_the_failures_of_one(self):
         self._fail(self.alice.login, FREE_FAILURES, step=timedelta(seconds=1))
@@ -132,7 +161,7 @@ class TestLoginThrottle(LiwanApiCase):
     def test_a_success_clears_the_counter(self):
         self._fail(self.alice.login, FREE_FAILURES - 1, step=timedelta(seconds=1))
         self._login(self.alice.login, PASSWORD)
-        self.assertFalse(self._row(self.alice.login))
+        self.assertFalse(self._rows(self.alice.login))
         self._fail(self.alice.login, FREE_FAILURES - 1, step=timedelta(seconds=1))
         self.assertTrue(self._login(self.alice.login, PASSWORD))
 
@@ -140,7 +169,7 @@ class TestLoginThrottle(LiwanApiCase):
         known = self._refused(self.alice.login, 'wrong')
         self._fail('nobody@example.com', FREE_FAILURES, step=timedelta(seconds=1))
         delayed = self._refused('nobody@example.com', 'wrong')
-        self.assertEqual(self._row('nobody@example.com').failures, FREE_FAILURES)
+        self.assertEqual(self._counter('nobody@example.com').failures, FREE_FAILURES)
         self.assertEqual(str(delayed), str(known))
         self.assertEqual(type(delayed), type(known))
 
@@ -186,13 +215,13 @@ class TestLoginThrottle(LiwanApiCase):
         with patch.object(type(self.env['liwan.account.mail']), '_liwan_send_notice', broken):
             with mute_logger('odoo.addons.liwan_api.models.login_throttle'):
                 self._fail(self.alice.login, CAP_FAILURES)
-        row = self._row(self.alice.login)
+        row = self._counter(self.alice.login)
         self.assertEqual(row.failures, CAP_FAILURES)
         self.assertFalse(row.notified_at, 'a notice that failed stays unclaimed')
         self.assertFalse(self.env['liwan.access.audit'].search([('action', '=', AUDIT_ACTION)]))
         self._fail(self.alice.login, 1)
         self.assertEqual(self.mails, [(self.alice.login, 'Alice', 'login_throttled')])
-        self.assertTrue(self._row(self.alice.login).notified_at)
+        self.assertTrue(self._counter(self.alice.login).notified_at)
 
     def test_the_cap_reached_by_a_spelling_variant_notifies_the_real_account_once(self):
         self._fail(' Throttle_ALICE@Example.com ', CAP_FAILURES + 2)
@@ -207,7 +236,7 @@ class TestLoginThrottle(LiwanApiCase):
         self.assertFalse(self.mails)
 
     def test_a_counter_fault_still_surfaces_the_plain_refusal(self):
-        def broken(model, key, origin, login):
+        def broken(model, key, origin, login, trusted):
             raise ValueError(login)
 
         with patch.object(type(self.env['liwan.login.throttle']), '_liwan_record_failure', broken):
@@ -220,8 +249,8 @@ class TestLoginThrottle(LiwanApiCase):
         self.now += login_throttle.IDLE_ROW_AGE + timedelta(hours=1)
         self._refused('new@example.com', 'wrong')
         self.env['liwan.login.throttle']._gc_idle_throttles()
-        self.assertFalse(self._row('old@example.com'))
-        self.assertTrue(self._row('new@example.com'))
+        self.assertFalse(self._rows('old@example.com'))
+        self.assertTrue(self._rows('new@example.com'))
 
     def test_a_user_id_is_throttled_under_its_login(self):
         users = self.env['res.users']
@@ -232,7 +261,7 @@ class TestLoginThrottle(LiwanApiCase):
                 except AccessDenied:
                     continue
             self.fail('the password was not refused')
-        self.assertEqual(self._row(self.alice.login).failures, FREE_FAILURES)
+        self.assertEqual(self._counter(self.alice.login).failures, FREE_FAILURES)
         self._refused(self.alice.login, PASSWORD)
 
     def test_a_password_set_from_a_reset_link_signs_in_at_once(self):
@@ -240,7 +269,7 @@ class TestLoginThrottle(LiwanApiCase):
         self._refused(self.alice.login, PASSWORD)
         _link, token = self.env['liwan.account.token']._liwan_issue(self.alice, 'reset')
         self.env['liwan.access.service']._liwan_reset_password_with_token(token, 'a-brand-new-pass-456')
-        self.assertFalse(self._row(self.alice.login))
+        self.assertFalse(self._rows(self.alice.login))
         self.assertEqual(self._login(self.alice.login, 'a-brand-new-pass-456')['uid'], self.alice.id)
 
     def test_failures_from_one_address_do_not_close_the_account_to_another(self):
@@ -282,14 +311,212 @@ class TestLoginThrottle(LiwanApiCase):
         for address in ('10.0.0.1', '10.0.0.2'):
             self._from(address)
             self._fail(self.alice.login, FREE_FAILURES, step=timedelta(seconds=1))
-        self.assertEqual(len(self._row(self.alice.login)), 2)
+        self.assertEqual(len(self._rows(self.alice.login)), 4, 'two addresses and the two account rows')
         _link, token = self.env['liwan.account.token']._liwan_issue(self.alice, 'reset')
         self.env['liwan.access.service']._liwan_reset_password_with_token(token, 'a-brand-new-pass-456')
-        self.assertFalse(self._row(self.alice.login))
+        self.assertFalse(self._rows(self.alice.login))
 
     def test_no_request_means_no_throttle(self):
         with patch('odoo.addons.liwan_api.models.res_users.request', None):
             with mute_logger('odoo.addons.base.models.res_users'), self.assertRaises(AccessDenied):
                 self.env['res.users']._login({**CREDENTIAL, 'login': self.alice.login, 'password': 'wrong'},
                                              {'interactive': False})
-        self.assertFalse(self._row(self.alice.login))
+        self.assertFalse(self._rows(self.alice.login))
+
+    def test_the_account_cap_closes_the_account_to_every_origin(self):
+        wrong = self._refused(self.alice.login, 'wrong')
+        self._spread(self.alice.login, ACCOUNT_MAX_FAILURES - 1)
+        self._assert_same_refusal(self._refused(self.alice.login, PASSWORD), wrong)
+        self.assertEqual(self._account_counts(self.alice.login), (ACCOUNT_MAX_FAILURES, ACCOUNT_MAX_FAILURES),
+                         'a refused attempt is not counted')
+        self.assertEqual(self._login(self.bob.login, PASSWORD)['uid'], self.bob.id)
+
+    def test_attempts_still_being_checked_take_their_place_under_the_cap(self):
+        admitted = 0
+        with ExitStack() as in_flight:
+            for number in range(ACCOUNT_MAX_FAILURES + 10):
+                self._from(f'10.1.0.{number}')
+                try:
+                    in_flight.enter_context(self.env['res.users']._assert_can_auth(user=self.alice.login))
+                except AccessDenied:
+                    continue
+                admitted += 1
+            self.assertEqual(admitted, ACCOUNT_MAX_FAILURES)
+            self.assertFalse(self.mails, 'nothing has failed yet')
+
+    def test_a_delayed_origin_takes_none_of_the_account_attempts(self):
+        self._fail(self.alice.login, FREE_FAILURES, step=timedelta(seconds=1))
+        self._refused(self.alice.login, 'wrong')
+        self.assertEqual(self._account_counts(self.alice.login), (FREE_FAILURES, FREE_FAILURES))
+
+    def test_on_one_origin_the_delay_holds_the_account_far_below_its_cap(self):
+        while self.now < START + ACCOUNT_WINDOW - timedelta(seconds=10):
+            self._refused(self.alice.login, 'wrong')
+            self.now += timedelta(seconds=10)
+        self.assertLess(self._account_counts(self.alice.login)[0], ACCOUNT_MAX_FAILURES // 3)
+        self._from('10.0.0.2')
+        self.assertEqual(self._login(self.alice.login, PASSWORD)['uid'], self.alice.id)
+
+    def test_an_unknown_login_is_capped_like_a_known_one(self):
+        known = self._refused(self.alice.login, 'wrong')
+        token = self._device(self.bob)
+        self._spread('nobody@example.com', ACCOUNT_MAX_FAILURES)
+        for device_token in (None, token):
+            self._from('10.9.9.9', device_token)
+            self._assert_same_refusal(self._refused('nobody@example.com', 'wrong'), known)
+        self.assertEqual(self._account_counts('nobody@example.com'), (ACCOUNT_MAX_FAILURES, ACCOUNT_MAX_FAILURES))
+        self.assertFalse(self.mails)
+
+    def test_a_remembered_device_of_the_account_passes_the_cap_and_is_not_counted(self):
+        token = self._device(self.alice)
+        self._spread(self.alice.login, ACCOUNT_MAX_FAILURES)
+        self._from('10.9.9.9', token)
+        self._refused(self.alice.login, 'wrong')
+        self.assertEqual(self._account_counts(self.alice.login), (ACCOUNT_MAX_FAILURES, ACCOUNT_MAX_FAILURES))
+        self.assertEqual(self._counter(self.alice.login).failures, 1)
+        self.assertEqual(self._login(self.alice.login, PASSWORD)['uid'], self.alice.id)
+
+    def test_a_remembered_device_is_not_counted_and_is_still_slowed_by_its_own_failures(self):
+        self._from('10.0.0.1', self._device(self.alice))
+        self._fail(self.alice.login, FREE_FAILURES, step=timedelta(seconds=1))
+        self.assertEqual(self._account_counts(self.alice.login), (0, 0))
+        self._refused(self.alice.login, PASSWORD)
+
+    def test_a_foreign_revoked_or_expired_device_does_not_pass_the_cap(self):
+        wrong = self._refused(self.alice.login, 'wrong')
+        revoked = self._device(self.alice)
+        self.env['liwan.login.device']._liwan_revoke_user(self.alice)
+        expired_record, expired = self.env['liwan.login.device']._liwan_issue(self.alice, 'old laptop')
+        expired_record.expires_at = datetime(2000, 1, 1)
+        stranger = self._device(self.bob)
+        self._spread(self.alice.login, ACCOUNT_MAX_FAILURES - 1)
+        for token in (stranger, revoked, expired):
+            self._from('10.9.9.9', token)
+            self._assert_same_refusal(self._refused(self.alice.login, PASSWORD), wrong)
+
+    def test_the_account_opens_again_when_the_window_ends(self):
+        self._spread(self.alice.login, ACCOUNT_MAX_FAILURES)
+        self.now = START + ACCOUNT_WINDOW - timedelta(seconds=1)
+        self._refused(self.alice.login, PASSWORD)
+        self.now = START + ACCOUNT_WINDOW
+        self.assertEqual(self._login(self.alice.login, PASSWORD)['uid'], self.alice.id)
+
+    def test_a_success_from_any_origin_clears_the_account_counts(self):
+        for _ in range(2):
+            self._spread(self.alice.login, ACCOUNT_MAX_FAILURES - 1)
+            self.assertEqual(self._login(self.alice.login, PASSWORD)['uid'], self.alice.id)
+            self.assertEqual(self._account_counts(self.alice.login), (0, 0))
+
+    def test_a_counter_fault_does_not_fail_a_correct_password(self):
+        @contextmanager
+        def broken(model, key):
+            raise ValueError(key)
+            yield
+
+        self._refused(self.alice.login, 'wrong')
+        with patch.object(type(self.env['liwan.login.throttle']), '_liwan_writer', broken), \
+                mute_logger('odoo.addons.liwan_api.models.login_throttle', 'odoo.addons.liwan_api.models.res_users'):
+            self.assertEqual(self._login(self.alice.login, PASSWORD)['uid'], self.alice.id)
+            self.assertEqual(type(self._refused(self.alice.login, 'wrong')), AccessDenied)
+
+    def test_a_password_link_opens_a_capped_account(self):
+        self._spread(self.alice.login, ACCOUNT_MAX_FAILURES)
+        _link, token = self.env['liwan.account.token']._liwan_issue(self.alice, 'reset')
+        self.env['liwan.access.service']._liwan_reset_password_with_token(token, 'a-brand-new-pass-456')
+        self.assertFalse(self._rows(self.alice.login))
+        self.assertEqual(self._login(self.alice.login, 'a-brand-new-pass-456')['uid'], self.alice.id)
+
+    def test_the_account_cap_audits_and_mails_the_owner_once_a_day(self):
+        audit = self.env['liwan.access.audit']
+        self._spread(self.alice.login, ACCOUNT_MAX_FAILURES - 1)
+        self.assertFalse(self.mails)
+        self._refused(self.alice.login, 'wrong')
+        self.assertEqual(self.mails, [(self.alice.login, 'Alice', 'login_throttled')])
+        row = audit.search([('action', '=', AUDIT_ACTION)])
+        self.assertEqual(row.target_id, self.alice.id)
+        self.assertEqual(row.after, {'failures': ACCOUNT_MAX_FAILURES,
+                                     'window_seconds': int(ACCOUNT_WINDOW.total_seconds())})
+        self.assertFalse(row.actor_id)
+        self.now += ACCOUNT_WINDOW
+        self._spread(self.alice.login, ACCOUNT_MAX_FAILURES)
+        self.assertEqual(len(self.mails), 1)
+        self.now += login_throttle.IDLE_ROW_AGE
+        self._spread(self.alice.login, ACCOUNT_MAX_FAILURES)
+        self.assertEqual(len(self.mails), 2)
+
+
+@tagged('post_install', '-at_install', 'liwan', 'liwan_access')
+class TestLoginThrottleConcurrency(TransactionCase):
+    """Independent cursors: the test cursor of an HTTP case cannot show two transactions writing one counter."""
+
+    def setUp(self):
+        super().setUp()
+        self.assertTrue(self.env.cr.dbname.startswith('liwan_scratch_'), 'A committed fixture needs a scratch database')
+        self.patch(login_throttle, '_now', lambda: START)
+        self.throttle = self.env['liwan.login.throttle']
+
+    def _key(self):
+        """A key of this test's own, whose committed rows are removed after it."""
+        key = self.throttle._liwan_key(f'race_{uuid4().hex}@example.com')
+
+        def remove():
+            with self.registry.cursor() as cr:
+                cr.execute('DELETE FROM liwan_login_throttle WHERE key = %s', [key])
+
+        self.addCleanup(remove)
+        return key
+
+    def _at_once(self, calls):
+        """Run CALLS in parallel threads released together; their results, in no order."""
+        barrier, results, errors = Barrier(len(calls)), [], []
+
+        def run(call):
+            try:
+                barrier.wait(timeout=30)
+                results.append(call())
+            except Exception as error:  # noqa: BLE001 - handed to the test thread, which asserts there is none
+                errors.append(error)
+
+        threads = [Thread(target=run, args=(call,)) for call in calls]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=60)
+        self.assertFalse(errors)
+        self.assertEqual(len(results), len(calls))
+        return results
+
+    def _failures(self, key):
+        with self.registry.cursor() as cr:
+            cr.execute('SELECT origin, failures FROM liwan_login_throttle WHERE key = %s', [key])
+            return dict(cr.fetchall())
+
+    def test_parallel_failures_are_all_counted(self):
+        key = self._key()
+        origins = [self.throttle._liwan_key(f'address:{number % 2}') for number in range(12)]
+        self._at_once([
+            lambda origin=origin: self.throttle._liwan_record_failure(key, origin, 'race', False) for origin in origins
+        ])
+        _attempts, account = self.throttle._liwan_account_origins()
+        self.assertEqual(self._failures(key), {origins[0]: 6, origins[1]: 6, account: 12})
+
+    def test_a_parallel_burst_takes_no_more_attempts_than_the_cap(self):
+        key = self._key()
+        with patch.object(login_throttle, 'ACCOUNT_MAX_FAILURES', 5):
+            admitted = self._at_once([lambda: self.throttle._liwan_reserve(key)] * 20)
+        self.assertEqual(admitted.count(True), 5)
+
+    def test_the_writer_of_one_account_waits_for_its_own_account_only(self):
+        held, other = self._key(), self._key()
+        origin = self.throttle._liwan_key('address:race')
+        same = Thread(target=self.throttle._liwan_record_failure, args=(held, origin, 'race', False))
+        another = Thread(target=self.throttle._liwan_record_failure, args=(other, origin, 'race', False))
+        with self.throttle._liwan_writer(held):
+            same.start()
+            another.start()
+            another.join(timeout=30)
+            same.join(timeout=1)
+            self.assertFalse(another.is_alive(), 'another account is not made to wait')
+            self.assertTrue(same.is_alive(), 'the same account waits its turn')
+        same.join(timeout=30)
+        self.assertEqual(self._failures(held)[origin], 1)

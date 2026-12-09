@@ -1,7 +1,10 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+import contextlib
 import hashlib
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
+
+from psycopg2.extensions import TRANSACTION_STATUS_IDLE
 
 from odoo import api, fields, models
 from odoo.tools import escape_psql
@@ -15,6 +18,9 @@ FREE_FAILURES = 5
 BASE_DELAY = 30
 MAX_DELAY = 900
 MAX_DOUBLINGS = 10  # keeps the exponent small; 30 * 2**5 already passes the cap
+# On top of that delay, one account admits this many failed attempts per clock window from all origins together.
+ACCOUNT_MAX_FAILURES = 50
+ACCOUNT_WINDOW = timedelta(hours=1)
 # A row idle for a day holds a counter long forgotten, so a failure restarts it and the daily vacuum drops it.
 IDLE_ROW_AGE = timedelta(days=1)
 NOTICE_PURPOSE = 'login_throttled'
@@ -34,18 +40,26 @@ def delay_after(failures):
 
 
 class LiwanApiLoginThrottle(models.Model):
-    """The counter of consecutive wrong sign-in attempts of one account from one origin.
+    """The counters of wrong sign-in attempts of one account: one per origin, and two for all origins together.
 
     The origin is the account's own remembered device when the request presents one, else the address Odoo sees, so
     that a delay closes the account only to whoever earned it. Known limit: behind the shared guard neither reaches Odoo
     today (``proxy_mode`` is off, so the address is the guard's, and sign-in forwards no ``liwan_device`` cookie), so
     every browser shares one origin per account and anyone's wrong guesses can still delay the holder. For it to hold,
     the edge, the guard and the web login must forward the client address and that cookie to
-    ``/web/session/authenticate``, and ``_liwan_origin`` must read the forwarded address. Where origins do differ,
-    guesses spread over many addresses are not slowed here; the edge limits each address and the second step stays
-    mandatory. The key is the SHA-256 of the normalized login and the origin a SHA-256 too, so neither is stored, and an
-    unknown login gets a row like a known one so the answer never tells them apart. A failure is written on its own
-    cursor and committed at once, because the refused sign-in rolls back the request that carries it.
+    ``/web/session/authenticate``, and ``_liwan_origin`` must read the forwarded address. The delay is checked before the
+    password and counted after it, so attempts sent in parallel can outrun it.
+
+    Guesses spread over many origins, or sent in parallel, stop at the account cap: a window admits
+    ``ACCOUNT_MAX_FAILURES`` attempts to a password check, each taken atomically before the check, and a success gives
+    them all back. A second row counts those that did fail, and its reaching the cap is what the owner is told. So
+    whoever knows a login can close it until the window ends; a password set from an emailed link opens it at once. A
+    remembered device of the account is neither refused nor counted by the cap (owner decision 2026-12-08), which has
+    effect only once that cookie reaches Odoo on sign-in.
+
+    The key is the SHA-256 of the normalized login and the origin a SHA-256 too, so neither is stored, and an unknown
+    login gets rows like a known one so the answer never tells them apart. A counter is written on its own cursor and
+    committed at once, because the refused sign-in rolls back the request that carries it.
     """
     _name = 'liwan.login.throttle'
     _description = 'Sign-in failure counter'
@@ -79,12 +93,23 @@ class LiwanApiLoginThrottle(models.Model):
 
     @api.model
     def _liwan_origin(self, key, httprequest):
-        """What the failures of the account KEY are counted against in HTTPREQUEST."""
+        """``(origin, trusted)``: what the failures of the account KEY are counted against in HTTPREQUEST, and whether
+        that is a remembered device of this account, which the account cap does not bind."""
         devices = self.env['liwan.access.service']._liwan_devices()
         device = devices._liwan_usable(httprequest.cookies.get(DEVICE_COOKIE))
         if device and self._liwan_key(device.user_id.login) == key:
-            return self._liwan_key(f'device:{device.token_hash}')
-        return self._liwan_key(f"address:{httprequest.environ['REMOTE_ADDR']}")
+            return self._liwan_key(f'device:{device.token_hash}'), True
+        return self._liwan_key(f"address:{httprequest.environ['REMOTE_ADDR']}"), False
+
+    @api.model
+    def _liwan_account_origins(self):
+        """The two reserved origins that count one account from everywhere in the current window: the attempts admitted
+        to a password check, and those that failed it.
+
+        Each window has rows of its own, so both counts start again when the window ends.
+        """
+        window = (_now() - datetime.min) // ACCOUNT_WINDOW
+        return self._liwan_key(f'account-attempts:{window}'), self._liwan_key(f'account-failures:{window}')
 
     @api.model
     def _liwan_state(self, key, origin):
@@ -100,42 +125,89 @@ class LiwanApiLoginThrottle(models.Model):
         failures, last_failure_at = state or (0, None)
         return bool(failures) and _now() < last_failure_at + delay_after(failures)
 
-    @api.model
-    def _liwan_record_failure(self, key, origin, login):
-        """Count one failure of KEY from ORIGIN on its own committed cursor; mail and audit when the cap is reached.
+    @contextlib.contextmanager
+    def _liwan_writer(self, key):
+        """A cursor of its own, committed on exit, for writing the counters of the account KEY.
 
-        One statement counts, so parallel failures of one account are all counted and a counter idle for a day
-        starts again at one with its notice re-armed.
+        It reads committed rows, so two writers of one row both count where Odoo's REPEATABLE READ would fail the
+        second. The advisory lock then takes the writers of one account in turn and makes nobody else wait.
+        """
+        with self.env.registry.cursor() as cr:
+            # Only a transaction that has not begun can choose its level. A test hands out a savepoint inside its own
+            # transaction here, which has no concurrent writer.
+            if cr.connection.info.transaction_status == TRANSACTION_STATUS_IDLE:
+                cr.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED')
+            cr.execute("SELECT pg_advisory_xact_lock(hashtext('liwan.login.throttle'), hashtext(%s))", [key])
+            yield cr
+
+    @api.model
+    def _liwan_reserve(self, key):
+        """Take one of the account KEY's attempts of this window before its password is looked at; False when all are
+        taken. A fault of the counter lets the attempt through rather than failing the sign-in."""
+        attempts, _failures = self._liwan_account_origins()
+        try:
+            with self._liwan_writer(key) as cr:
+                cr.execute(
+                    """
+                    INSERT INTO liwan_login_throttle AS t (key, origin, failures, last_failure_at)
+                    VALUES (%s, %s, 1, %s)
+                    ON CONFLICT (key, origin) DO UPDATE
+                    SET failures = t.failures + 1, last_failure_at = EXCLUDED.last_failure_at
+                    WHERE t.failures < %s
+                    RETURNING failures
+                    """,
+                    [key, attempts, _now(), ACCOUNT_MAX_FAILURES],
+                )
+                return bool(cr.fetchone())
+        except Exception as error:  # noqa: BLE001 - a counter fault must not turn the sign-in into a server error
+            _logger.warning('sign-in attempt not counted: %s', type(error).__name__)
+            return True
+
+    @api.model
+    def _liwan_record_failure(self, key, origin, login, trusted):
+        """Count one failure of KEY from ORIGIN, and for the account unless the device is TRUSTED; mail and audit when
+        a cap is reached.
+
+        One statement counts, so parallel failures of one account are all counted and a counter idle for a day starts
+        again at one with its notice re-armed.
         """
         now = _now()
         stale = now - IDLE_ROW_AGE
-        with self.env.registry.cursor() as cr:
+        _attempts, account = self._liwan_account_origins()
+        origins = [origin] if trusted else [origin, account]
+        with self._liwan_writer(key) as cr:
             cr.execute(
                 """
                 INSERT INTO liwan_login_throttle AS t (key, origin, failures, last_failure_at)
-                VALUES (%s, %s, 1, %s)
+                SELECT %s, counted, 1, %s FROM unnest(%s) AS counted
                 ON CONFLICT (key, origin) DO UPDATE
                 SET failures = CASE WHEN t.last_failure_at <= %s THEN 1 ELSE t.failures + 1 END,
                     notified_at = CASE WHEN t.last_failure_at <= %s THEN NULL ELSE t.notified_at END,
-                    last_failure_at = %s
-                RETURNING failures
+                    last_failure_at = EXCLUDED.last_failure_at
+                RETURNING origin, failures
                 """,
-                [key, origin, now, stale, stale, now],
+                [key, now, origins, stale, stale],
             )
-            failures = cr.fetchone()[0]
-            if delay_after(failures) < timedelta(seconds=MAX_DELAY):
+            failures = dict(cr.fetchall())
+            if failures.get(account, 0) >= ACCOUNT_MAX_FAILURES:
+                capped = account
+                audit = {'failures': failures[account], 'window_seconds': int(ACCOUNT_WINDOW.total_seconds())}
+            elif delay_after(failures[origin]) >= timedelta(seconds=MAX_DELAY):
+                capped = origin
+                audit = {'failures': failures[origin], 'delay_seconds': MAX_DELAY}
+            else:
                 return
             try:
                 # The claim and the notice commit together: a failed notice leaves the claim open for a later failure.
                 with cr.savepoint():
-                    self._liwan_claim_and_notify(cr, key, origin, login, failures, now)
+                    self._liwan_claim_and_notify(cr, key, capped, login, audit, now)
             except Exception as error:  # noqa: BLE001 - the notice must not change the answer of the refused sign-in
                 _logger.warning('sign-in throttle notice not sent: %s', type(error).__name__)
 
     @api.model
-    def _liwan_claim_and_notify(self, cr, key, origin, login, failures, now):
+    def _liwan_claim_and_notify(self, cr, key, origin, login, audit, now):
         # Only the failure that finds the notice unsent sends it, and one account gets one a day however many
-        # origins reach the cap; the row lock keeps one origin to one under concurrency.
+        # counters reach a cap.
         cr.execute(
             """
             UPDATE liwan_login_throttle SET notified_at = %s
@@ -146,11 +218,12 @@ class LiwanApiLoginThrottle(models.Model):
             [now, key, origin, key, now - IDLE_ROW_AGE],
         )
         if cr.fetchone():
-            self._liwan_notify(cr, login, failures)
+            self._liwan_notify(cr, login, audit)
 
     @api.model
-    def _liwan_notify(self, cr, login, failures):
-        """Audit the cap and mail the account's owner; nobody is told unless exactly one internal account matches.
+    def _liwan_notify(self, cr, login, audit):
+        """Audit the reached cap with AUDIT and mail the account's owner; nobody is told unless exactly one internal
+        account matches.
 
         The counter key ignores case and padding, so the account is found the same way; a login that matches no
         account or several never gets a notice, rather than a wrong person.
@@ -160,18 +233,16 @@ class LiwanApiLoginThrottle(models.Model):
         user = users.search([('login', '=ilike', escape_psql(login.strip())), ('share', '=', False)], limit=2)
         if len(user) != 1:
             return
-        env['liwan.access.audit']._liwan_log(
-            AUDIT_ACTION, user, after={'failures': failures, 'delay_seconds': MAX_DELAY}, actor=users,
-        )
+        env['liwan.access.audit']._liwan_log(AUDIT_ACTION, user, after=audit, actor=users)
         env['liwan.account.mail']._liwan_send_notice(user.login, user.name, NOTICE_PURPOSE)
 
     @api.model
-    def _liwan_clear(self, key, origin=None):
-        """Forget the failures of KEY on its own committed cursor: those of ORIGIN after it signed in, all of them
-        after a password was set from a link."""
-        with self.env.registry.cursor() as cr:
-            if origin:
-                cr.execute('DELETE FROM liwan_login_throttle WHERE key = %s AND origin = %s', [key, origin])
+    def _liwan_clear(self, key, origins=None):
+        """Forget the failures of KEY on its own committed cursor: those counted under ORIGINS after a sign-in, all of
+        them after a password was set from a link."""
+        with self._liwan_writer(key) as cr:
+            if origins:
+                cr.execute('DELETE FROM liwan_login_throttle WHERE key = %s AND origin IN %s', [key, tuple(origins)])
             else:
                 cr.execute('DELETE FROM liwan_login_throttle WHERE key = %s', [key])
 

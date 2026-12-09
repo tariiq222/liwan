@@ -79,10 +79,10 @@ def _login_throttled(name, workspace):
         'blocks': (
             Heading('محاولات دخول فاشلة على حسابك', 'Failed sign-in attempts on your account'),
             Text(
-                Markup('مرحبًا {}، سُجلت عدة محاولات دخول فاشلة على حسابك في {}، فأُبطئ الدخول إليه مؤقتًا.').format(
+                Markup('مرحبًا {}، سُجلت عدة محاولات دخول فاشلة على حسابك في {}، فقُيّد الدخول إليه مؤقتًا.').format(
                     bold(name), bold(ws_ar)),
                 Markup('Hello {}, we recorded several failed sign-in attempts on your {} account, so sign-in '
-                       'was slowed for a while.').format(bold(name), bold(ws_en)),
+                       'was limited for a while.').format(bold(name), bold(ws_en)),
             ),
             Note('لست أنت؟ أعد تعيين كلمة المرور من صفحة الدخول.',
                  'Was it not you? Reset your password from the sign-in page.'),
