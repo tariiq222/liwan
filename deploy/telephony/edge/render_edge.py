@@ -60,7 +60,7 @@ RECORDING_TOKEN = '[A-Za-z0-9_.-]+'
 REFUSED_HEADERS = (
     'X-Liwan-Actor', 'X-Liwan-Ai-State-Version', 'X-Liwan-Client-Host', 'X-Liwan-Client-Ip', 'X-Liwan-Client-Proto',
     'X-Liwan-Csrf', 'X-Liwan-Expected-Company-Id', 'X-Liwan-Expected-Tenant-Id', 'X-Liwan-Expected-User-Id',
-    'X-Liwan-Fs-Secret', 'X-Liwan-Issuer', 'X-Liwan-Nonce', 'X-Liwan-Principal', 'X-Liwan-Proxy-Token',
+    'X-Liwan-Fs-Secret', 'X-Liwan-Issuer', 'X-Liwan-Nonce', 'X-Liwan-Pbx-Admin-Token', 'X-Liwan-Principal', 'X-Liwan-Proxy-Token',
     'X-Liwan-Release-Admission',
     'X-Liwan-Release-Fence', 'X-Liwan-Release-Pool', 'X-Liwan-Release-Probe', 'X-Liwan-Release-Proof',
     'X-Liwan-Release-Revision', 'X-Liwan-Service-Token', 'X-Liwan-Session', 'X-Liwan-Signature',
