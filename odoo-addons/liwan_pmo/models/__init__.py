@@ -41,4 +41,5 @@ from . import (
     task_notifications,
     task_schedule,
     task_transitions,
+    tenant_export,
 )
