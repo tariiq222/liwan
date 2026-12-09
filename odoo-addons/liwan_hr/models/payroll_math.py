@@ -5,7 +5,7 @@ The GOSI rates themselves are data (``liwan.hr.gosi.rate``); this module only ch
 nationality class and applies the rates it is given.
 """
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from typing import NamedTuple
 
 from dateutil.relativedelta import relativedelta
@@ -147,18 +147,25 @@ def regular_deductions(monthly_wage, regular_pay, covered_days, pay_days, unpaid
     return unpaid, total - unpaid
 
 
-def service_years(start, end):
-    """Years of service from ``start`` to ``end`` inclusive: whole anniversaries plus the share of the running year.
+def service_years(start, end, unpaid_days=Decimal(0)):
+    """Years of service from ``start`` to ``end`` inclusive, less ``unpaid_days``.
 
     The remaining days are taken over the length of the service year they fall in (365, or 366 when it holds a
     29 February), so a year counts only once its anniversary is reached. A 29 February start has its anniversary
-    on 28 February in a common year.
+    on 28 February in a common year. Unpaid days shift the effective service end back by that many days and
+    clamp at zero.
     """
-    after = end + timedelta(days=1)
+    total_days = (end - start).days + 1
+    unpaid = max(Decimal(unpaid_days), Decimal(0))
+    if total_days <= 0 or unpaid >= total_days:
+        return Decimal(0)
+    whole_back = int(unpaid.to_integral_value(rounding=ROUND_CEILING))
+    extra = Decimal(whole_back) - unpaid
+    after = end + timedelta(days=1 - whole_back)
     full = relativedelta(after, start).years
     anniversary = start + relativedelta(years=full)
     year_days = (start + relativedelta(years=full + 1) - anniversary).days
-    return Decimal(full) + Decimal((after - anniversary).days) / Decimal(year_days)
+    return Decimal(full) + (Decimal((after - anniversary).days) + extra) / Decimal(year_days)
 
 
 def eos_award(wage, years, case):

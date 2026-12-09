@@ -161,15 +161,22 @@ class LiwanHrPayrollCalculator(models.AbstractModel):
         return compensation
 
     @api.model
-    def _liwan_unpaid_days(self, employee, settings, periods):
-        """Calendar days of validated unpaid leave on covered days only."""
-        leaves = self.env['hr.leave'].search([
+    def _liwan_unpaid_leaves(self, employee, settings, periods):
+        """Validated unpaid leaves of ``employee`` overlapping ``periods``."""
+        if not periods or not settings.unpaid_leave_type_ids:
+            return self.env['hr.leave']
+        return self.env['hr.leave'].search([
             ('employee_id', '=', employee.id),
             ('state', '=', 'validate'),
             ('holiday_status_id', 'in', settings.unpaid_leave_type_ids.ids),
             ('request_date_from', '<=', periods[-1][1]),
             ('request_date_to', '>=', periods[0][0]),
         ])
+
+    @api.model
+    def _liwan_unpaid_days(self, employee, settings, periods):
+        """Calendar days of validated unpaid leave on covered days only."""
+        leaves = self._liwan_unpaid_leaves(employee, settings, periods)
         return sum((self._liwan_leave_days(leave, start, end) for leave in leaves for start, end in periods), Decimal(0))
 
     @api.model
