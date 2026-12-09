@@ -283,6 +283,71 @@ class AdminTenantPurgeTests(unittest.TestCase):
         self.assertIsNone(store.get_line("acme", line_id=7))
         self.assertNotIn("acme", store.tenants)
 
+    def test_mode_b_line_skips_kill_gateway_and_retry_after_reload_acl_failure_succeeds_when_gateway_gone(self) -> None:
+        # 1. Mode-B line is never passed to sofia external killgw.
+        fake_esl = FakeEsl()
+        _s, store, esl, _ing, client = self._build(esl=fake_esl)
+        store.upsert_line(
+            "acme",
+            line_id=11,
+            kind="analog_gateway",
+            mode="b",
+            auth_method="credentials",
+            provider_host=None,
+            provider_port=5060,
+            auth_username="line_11",
+            auth_password="pw",
+            outbound_format=None,
+            caller_id=None,
+            max_concurrent=2,
+            active=True,
+            is_default_outbound=False,
+            routes=[],
+        )
+        headers = {ADMIN_TOKEN_HEADER: ADMIN_TOKEN}
+        resp = client.delete("/internal/tenants/acme?database=liwan_acme", headers=headers)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["state"], "purged")
+        self.assertNotIn("sofia profile external killgw t_acme_line_11", esl.commands)
+        self.assertIsNone(store.get_line("acme", line_id=11))
+
+        # 2. Retry after kill_gateway succeeds on attempt 1 and reload_acl fails on attempt 1 succeeds on attempt 2
+        # even though FreeSWITCH now reports "-ERR Invalid Gateway!" for the already-killed gateway.
+        fake_esl2 = FakeEsl(
+            answers={
+                "sofia profile external killgw t_beta_line_9": "+OK\n",
+                "reloadacl": "-ERR busy\n",
+            }
+        )
+        _s2, store2, _esl2, _ing2, client2 = self._build(esl=fake_esl2)
+        store2.upsert_line(
+            "beta",
+            line_id=9,
+            kind="sip_trunk",
+            mode="a",
+            auth_method="credentials",
+            provider_host="sip.carrier.test",
+            provider_port=5060,
+            auth_username="u",
+            auth_password="p",
+            outbound_format=None,
+            caller_id="+966112223333",
+            max_concurrent=5,
+            active=True,
+            is_default_outbound=True,
+            routes=[],
+        )
+        first = client2.delete("/internal/tenants/beta?database=liwan_beta", headers=headers)
+        self.assertEqual(first.status_code, 502)
+        self.assertIsNotNone(store2.get_line("beta", line_id=9))
+
+        fake_esl2.answers["sofia profile external killgw t_beta_line_9"] = "-ERR Invalid Gateway!\n"
+        fake_esl2.answers["reloadacl"] = "+OK\n"
+        second = client2.delete("/internal/tenants/beta?database=liwan_beta", headers=headers)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.json()["state"], "purged")
+        self.assertIsNone(store2.get_line("beta", line_id=9))
+
     def test_purge_recordings_rejects_symlinked_tenant_dir_and_skips_symlinked_wav(self) -> None:
         settings, _store, _esl, _ing, client = self._build()
         outside = self.root / "outside"

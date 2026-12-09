@@ -254,15 +254,6 @@ class EventQueue:
             recordings = self._connection.execute("DELETE FROM recordings WHERE announced_at < ?", (horizon,)).rowcount
             return events, legs, recordings
 
-    def mark_tenant_purged(self, tenant_id: str, *, now: int | None = None) -> None:
-        """Persist a deletion tombstone for ``tenant_id`` so restarts and CDR reconciliation never resurrect it."""
-        moment = int(time.time()) if now is None else int(now)
-        with self._lock, self._connection:
-            self._connection.execute(
-                "INSERT OR IGNORE INTO purged_tenants (tenant_id, purged_at) VALUES (?, ?)",
-                (tenant_id, moment),
-            )
-
     def is_tenant_purged(self, tenant_id: str) -> bool:
         """Return ``True`` when ``tenant_id`` has been purged on this cell."""
         with self._lock:

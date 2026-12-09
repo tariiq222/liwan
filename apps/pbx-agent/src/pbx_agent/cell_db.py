@@ -132,7 +132,7 @@ SELECT_RECORDING_CONFIG_SQL = "SELECT tenant_id, policy, announce FROM fs_record
 
 SELECT_TENANT_DATABASE_SQL = "SELECT database FROM cell_tenants WHERE tenant_id = %s"
 SELECT_TENANT_ID_BY_DATABASE_SQL = "SELECT tenant_id FROM cell_tenants WHERE database = %s"
-SELECT_TENANT_LINE_IDS_SQL = "SELECT line_id FROM fs_lines WHERE tenant_id = %s ORDER BY line_id"
+SELECT_TENANT_LINE_IDS_SQL = "SELECT line_id FROM fs_lines WHERE tenant_id = %s AND mode = 'a' ORDER BY line_id"
 DELETE_TENANT_INBOUND_ROUTES_SQL = "DELETE FROM fs_inbound_routes WHERE tenant_id = %s"
 DELETE_TENANT_LINES_SQL = "DELETE FROM fs_lines WHERE tenant_id = %s"
 DELETE_TENANT_SESSIONS_SQL = "DELETE FROM fs_extension_sessions WHERE tenant_id = %s"

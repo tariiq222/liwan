@@ -294,12 +294,12 @@ class FakeCellStore:
 
     def list_tenant_line_ids(self, tenant_id: str) -> tuple[int, ...]:
         self._check_failure("list_tenant_line_ids")
-        return tuple(sorted(lid for (tid, lid) in self.lines if tid == tenant_id))
+        return tuple(sorted(lid for (tid, lid), line in self.lines.items() if tid == tenant_id and line.mode == "a"))
 
     def purge_tenant(self, tenant_id: str) -> TenantPurgeResult:
         self.calls.append(("purge_tenant", {"tenant_id": tenant_id}))
         self._check_failure("purge_tenant")
-        line_ids = tuple(sorted(lid for (tid, lid) in self.lines if tid == tenant_id))
+        line_ids = tuple(sorted(lid for (tid, lid), line in self.lines.items() if tid == tenant_id and line.mode == "a"))
         deleted = 0
         for mapping in (self.inbound_routes, self.lines, self.sessions, self.extensions):
             keys = [k for k in mapping if k[0] == tenant_id]
