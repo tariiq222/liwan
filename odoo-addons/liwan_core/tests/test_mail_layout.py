@@ -1,4 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
+from datetime import UTC, datetime
+
 from markupsafe import Markup
 
 from odoo.tests import TransactionCase, tagged
@@ -13,6 +15,7 @@ from odoo.addons.liwan_core.models.mail_layout import (
     Text,
     bold,
 )
+from odoo.addons.liwan_core.models.outbound_mail import OutboundMailNotConfigured
 
 BASE = 'https://acme.liwanos.com'
 LINK = f'{BASE}/join?token=a%2Bb'
@@ -140,6 +143,37 @@ class TestMailLayout(TransactionCase):
         content = MESSAGES['invite']('Layla', ('Evil\r\nBcc: x@example.com', 'acme'), LINK)
         self.assertNotIn('\n', content['subject'])
         self.assertNotIn('\r', content['subject'])
+
+    def test_new_connection_notice_is_liwanos_only_and_shows_riyadh_time(self):
+        link = f'{BASE}/forgot-password'
+        when = datetime(2026, 12, 4, 18, 30, tzinfo=UTC)
+        content = MESSAGES['new_connection']('Layla', WORKSPACE, link, when=when, device='Chrome <b>')
+        html, text = mail_layout.render(content['kicker'], content['blocks'], BASE)
+        self.assertIn('تسجيل دخول من جهاز جديد', html)
+        self.assertIn('New sign-in to your account', html)
+        self.assertIn('إذا لم تكن أنت، غيّر كلمة المرور الآن.', html)
+        self.assertIn('2026-12-04 21:30', html)
+        self.assertIn('Chrome &lt;b&gt;', html)
+        self.assertIn(f'href="{link}"', html)
+        self.assertIn(link, text)
+        for stock in ('Powered by Odoo', 'odoo.com', '/web/reset_password', 'two-factor', 'Two-factor'):
+            self.assertNotIn(stock, html)
+        self.assertNotIn(' من None', html)
+
+    def test_new_connection_notice_without_a_device_names_none(self):
+        content = MESSAGES['new_connection'](
+            'Layla', WORKSPACE, f'{BASE}/forgot-password', when=datetime(2026, 12, 4, 18, 30, tzinfo=UTC),
+        )
+        html, _text = mail_layout.render(content['kicker'], content['blocks'], BASE)
+        self.assertNotIn('None', html)
+        self.assertIn('2026-12-04 21:30', html)
+
+    def test_page_link_exists_only_for_page_notices_and_needs_a_base_url(self):
+        mail = self.env['liwan.account.mail']
+        self.assertEqual(mail._liwan_page(BASE, 'new_connection'), f'{BASE}/forgot-password')
+        self.assertIsNone(mail._liwan_page(BASE, 'login_throttled'))
+        with self.assertRaises(OutboundMailNotConfigured):
+            mail._liwan_page('', 'new_connection')
 
     def test_throttled_notice_has_no_link(self):
         content = MESSAGES['login_throttled']('Layla', WORKSPACE)

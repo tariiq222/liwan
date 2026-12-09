@@ -11,6 +11,7 @@ from . import (
     notify_mail,
     notify_registry,
     notify_service,
+    res_users,
     stock_mail_cleanup,
     storage_limit_notification,
     tenant_export_notification,
