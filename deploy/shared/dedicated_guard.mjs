@@ -170,7 +170,7 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
   }
   const server = http.createServer(async (req, res) => {
     let p
-    try { p = await plan(req) } catch (error) { res.writeHead(error.statusCode === 503 ? 503 : 403); res.end('dedicated_boundary_rejected'); return }
+    try { p = await plan(req) } catch (error) { res.writeHead(403); res.end('dedicated_boundary_rejected'); return }
     if (p.status) {
       try { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(statusEvidence(releaseRoutesDir, binding))) }
       catch { res.writeHead(503); res.end('release_status_unavailable') }
@@ -228,7 +228,7 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
   server.on('upgrade', async (req, socket, head) => {
     let p
     try { p = await plan(req); if (!p.websocket || String(req.headers.upgrade).toLowerCase() !== 'websocket') throw fail() }
-    catch (error) { p?.lease?.release(); socket.end(`HTTP/1.1 ${error.statusCode === 503 ? '503 Service Unavailable' : '403 Forbidden'}\r\nConnection: close\r\n\r\n`); return }
+    catch (error) { p?.lease?.release(); socket.end(`HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n`); return }
     socket.once('close', p.lease.release)
     if (socket.destroyed) { p.lease.release(); return }
     const target = new URL(p.lease.context.wsUrl)

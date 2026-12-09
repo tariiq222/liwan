@@ -8,7 +8,7 @@ import { createGuard, sessionCodec } from './guard.mjs'
 const token = 'release-proxy-token-'.repeat(3)
 const keys = { first: 'release-session-key-'.repeat(3) }
 const listen = s => new Promise(resolve => s.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${s.address().port}`)))
-const call = (base, path, headers, method = 'GET') => new Promise((resolve, reject) => { const req = http.request(new URL(path, base), { method, headers }, res => { let body = ''; res.on('data', b => { body += b }); res.on('end', () => resolve({ status: res.statusCode, body })) }); req.on('error', reject); req.end() })
+const call = (base, path, headers, method = 'GET') => new Promise((resolve, reject) => { const req = http.request(new URL(path, base), { method, headers }, res => { let body = ''; res.on('data', b => { body += b }); res.on('end', () => resolve({ status: res.statusCode, body, headers: res.headers })) }); req.on('error', reject); req.end() })
 test('actual release routing keeps an old BFF request pinned across online cutover and fences it after drain', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'liwan-release-http-')))
   const tenant = { tenantId: 'tenant_a', host: 'a.example.test', database: 'db_a', filestore: 'db_a', enabled: true, registryRevision: 1 }
@@ -32,11 +32,34 @@ test('actual release routing keeps an old BFF request pinned across online cutov
   const pinned = { host: tenant.host, cookie: sealed, 'x-liwan-proxy-token': token, 'x-liwan-tenant-revision': '1', 'x-liwan-release-pool': 'blue', 'x-liwan-release-revision': '1', 'x-liwan-release-fence': '1' }
   assert.equal((await call(base, '/api/v1/me', pinned)).body, 'blue')
   writeFileSync(join(root, 'tenant_a.json'), JSON.stringify({ ...next, draining: [] }))
-  assert.equal((await call(base, '/api/v1/me', pinned)).status, 503)
+  assert.equal((await call(base, '/api/v1/me', pinned)).status, 403)
   assert.equal((await call(base, '/api/v1/me', { host: tenant.host, 'x-liwan-release-pool': 'blue' })).status, 403)
   writeFileSync(join(root, 'tenant_a.maintenance'), '{}')
-  assert.equal((await call(base, '/api/v1/me', { host: tenant.host, cookie })).status, 503)
+  assert.equal((await call(base, '/api/v1/me', { host: tenant.host, cookie })).status, 403)
 })
+
+// AC-01: a tenant in maintenance must be indistinguishable from an unknown or disabled host.
+test('a tenant in maintenance answers exactly like an unknown and a disabled host', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'liwan-release-ac01-')))
+  const live = { tenantId: 'tenant_a', host: 'a.example.test', database: 'db_a', filestore: 'db_a', enabled: true, registryRevision: 1 }
+  const off = { tenantId: 'tenant_b', host: 'b.example.test', database: 'db_b', filestore: 'db_b', enabled: false, registryRevision: 1 }
+  writeFileSync(join(root, 'registry.json'), JSON.stringify({ schemaVersion: 1, snapshotRevision: 1, targets: [live, off] }))
+  const up = http.createServer((req, res) => res.end('up'))
+  const upUrl = await listen(up)
+  writeFileSync(join(root, 'pools.json'), JSON.stringify({ schemaVersion: 1, pools: { blue: { poolId: 'blue', releaseId: 'r1', odooUrl: upUrl, webUrl: upUrl, wsUrl: upUrl } } }))
+  writeFileSync(join(root, 'tenant_a.json'), JSON.stringify({ schemaVersion: 1, tenantId: 'tenant_a', identityRevision: 1, routeRevision: 1, releaseId: 'r1', poolId: 'blue', fence: 1, state: 'serving' }))
+  writeFileSync(join(root, 'tenant_a.maintenance'), '{}')
+  const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'first', odooUrl: upUrl, webUrl: upUrl, releaseRoutesDir: root })
+  const base = await listen(guard)
+  t.after(() => { for (const server of [guard, up]) { server.closeAllConnections(); server.close() } })
+  const seen = async host => { const r = await call(base, '/api/v1/me', { host }); const { date, ...headers } = r.headers; return { status: r.status, body: r.body, headers } }
+  const unknown = await seen('unknown.example.test')
+  assert.equal(unknown.status, 403)
+  assert.equal(unknown.body, 'tenant_boundary_rejected')
+  assert.deepEqual(await seen(off.host), unknown)
+  assert.deepEqual(await seen(live.host), unknown)
+})
+
 
 test('a shielded old write finishes through its child lease after the browser disconnects during retirement', async t => {
   const { createReleaseLease, withReleaseLease, currentReleaseWrite } = await import('../../apps/web/server/utils/releaseRouting.ts')
