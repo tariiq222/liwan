@@ -10,6 +10,7 @@ from odoo.addons.liwan_api.tests.tenant_export_support import (
 KEYS = (
     'appointment_types',
     'appointment_combinations',
+    'appointment_type_combinations',
     'appointment_schedules',
     'appointment_schedule_slots',
     'appointment_bookings',
@@ -31,6 +32,16 @@ class TestAppointmentsTenantExport(TransactionCase):
             'slot_duration': 0.5,
             'resource_calendar_id': calendar.id,
         })
+        resource = self.env['resource.resource'].create({'name': 'Export Room', 'company_id': branch.id})
+        combination = self.env['resource.booking.combination'].with_company(branch).create({
+            'company_id': branch.id,
+            'resource_ids': [(6, 0, [resource.id])],
+        })
+        type_combination = self.env['resource.booking.type.combination.rel'].create({
+            'type_id': booking_type.id,
+            'combination_id': combination.id,
+            'sequence': 1,
+        })
         reason = self.env['liwan.appointment.reason'].create({
             'company_id': branch.id,
             'kind': 'visit',
@@ -43,6 +54,7 @@ class TestAppointmentsTenantExport(TransactionCase):
         datasets = assert_contribution(self, KEYS, required={
             'appointment_types': ('id', 'name', 'company_id', 'duration', 'slot_duration'),
             'appointment_combinations': ('id', 'name', 'company_id', 'resource_ids'),
+            'appointment_type_combinations': ('id', 'type_id', 'combination_id', 'sequence'),
             'appointment_schedules': ('id', 'name', 'company_id', 'tz'),
             'appointment_schedule_slots': ('id', 'calendar_id', 'dayofweek', 'hour_from', 'hour_to'),
             'appointment_bookings': ('id', 'liwan_reference', 'type_id', 'state', 'start', 'stop'),
@@ -50,6 +62,14 @@ class TestAppointmentsTenantExport(TransactionCase):
             'appointment_settings': ('id', 'company_id', 'sector_preset', 'reference_prefix'),
         })
         self.assertIn(booking_type.id, column(datasets['appointment_types'], rows_of(datasets['appointment_types']), 'id'))
+        self.assertIn(
+            combination.id,
+            column(datasets['appointment_combinations'], rows_of(datasets['appointment_combinations']), 'id'),
+        )
+        self.assertIn(
+            type_combination.id,
+            column(datasets['appointment_type_combinations'], rows_of(datasets['appointment_type_combinations']), 'id'),
+        )
         self.assertIn(calendar.id, column(datasets['appointment_schedules'], rows_of(datasets['appointment_schedules']), 'id'))
         self.assertIn(reason.id, column(datasets['appointment_reasons'], rows_of(datasets['appointment_reasons']), 'id'))
         self.assertIn(booking.id, column(datasets['appointment_bookings'], rows_of(datasets['appointment_bookings']), 'id'))

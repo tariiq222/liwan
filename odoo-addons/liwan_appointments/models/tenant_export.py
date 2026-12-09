@@ -42,6 +42,14 @@ COMBINATION_FIELDS = (
     'create_date',
     'write_date',
 )
+TYPE_COMBINATION_FIELDS = (
+    'id',
+    'type_id',
+    'combination_id',
+    'sequence',
+    'create_date',
+    'write_date',
+)
 SCHEDULE_FIELDS = (
     'id',
     'name',
@@ -144,6 +152,10 @@ class LiwanAppointmentsTenantExport(models.AbstractModel):
             model_dataset(
                 self.env, APP, 'appointment_combinations', 'Resource combinations', 'resource.booking.combination',
                 fields=COMBINATION_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'appointment_type_combinations', 'Type combinations', 'resource.booking.type.combination.rel',
+                fields=TYPE_COMBINATION_FIELDS,
             ),
             model_dataset(
                 self.env, APP, 'appointment_schedules', 'Availability schedules', 'resource.calendar',

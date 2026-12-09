@@ -15,6 +15,9 @@ from odoo.addons.liwan_api.models.tenant_export_hooks import (
 
 APP = 'finance'
 PARTNER_SCOPE = 'Only accounting partners (customers and vendors with a non-zero customer or supplier rank).'
+MOVE_LINE_SCOPE = (
+    'Excludes journal items of entries governed by dedicated payroll or compensation capabilities.'
+)
 
 JOURNAL_FIELDS = (
     'id',
@@ -227,6 +230,9 @@ class LiwanFinanceTenantExport(models.AbstractModel):
 
     @api.model
     def _liwan_export_datasets(self):
+        line_scope = self.env['liwan.finance.line.payload']._liwan_line_scope()
+        line_domain = [('move_id', 'not any', line_scope[0])] if line_scope else ()
+        line_filter_scope = MOVE_LINE_SCOPE if line_scope else None
         return [
             *super()._liwan_export_datasets(),
             model_dataset(self.env, APP, 'finance_journals', 'Journals', 'account.journal', fields=JOURNAL_FIELDS),
@@ -236,7 +242,10 @@ class LiwanFinanceTenantExport(models.AbstractModel):
                 self.env, APP, 'finance_moves', 'Journal entries & invoices', 'account.move',
                 fields=MOVE_FIELDS, attachments=True,
             ),
-            model_dataset(self.env, APP, 'finance_move_lines', 'Journal items', 'account.move.line', fields=MOVE_LINE_FIELDS),
+            model_dataset(
+                self.env, APP, 'finance_move_lines', 'Journal items', 'account.move.line',
+                fields=MOVE_LINE_FIELDS, domain=line_domain, scope=line_filter_scope,
+            ),
             model_dataset(self.env, APP, 'finance_payments', 'Payments', 'account.payment', fields=PAYMENT_FIELDS),
             model_dataset(
                 self.env, APP, 'finance_partners', 'Finance partners', 'res.partner',

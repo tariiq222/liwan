@@ -224,6 +224,15 @@ COMPENSATION_MODELS = (
     'liwan.hr.payroll.settings',
     'liwan.hr.payslip.payment',
 )
+# Medical insurance holds employee benefit shares, member numbers and dependent national IDs behind
+# PRIVATE_HR_PERMISSIONS (hr.insurance.*), so it stays out of the general tenant export.
+INSURANCE_MODELS = (
+    'liwan.hr.insurance.dependent',
+    'liwan.hr.insurance.enrollment',
+    'liwan.hr.insurance.plan',
+    'liwan.hr.insurance.provider',
+    'liwan.hr.insurance.settings',
+)
 
 
 class LiwanHrTenantExport(models.AbstractModel):
@@ -274,6 +283,7 @@ class LiwanHrTenantExport(models.AbstractModel):
         return {
             **super()._liwan_export_technical_models(),
             **dict.fromkeys(COMPENSATION_MODELS, REASON_COMPENSATION),
+            **dict.fromkeys(INSURANCE_MODELS, REASON_COMPENSATION),
             'liwan.hr.audit.event': REASON_LOG,
             'liwan.hr.audit.change': REASON_LOG,
         }

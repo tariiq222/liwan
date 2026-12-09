@@ -2,13 +2,17 @@
 from odoo.tests import TransactionCase, tagged
 
 from .tenant_export_columns import ADDED
+from odoo.addons.liwan_api.models.tenant_export_archive import uncovered_models
 from odoo.addons.liwan_api.tests.tenant_export_support import (
     assert_columns_pinned,
     assert_contribution,
     column,
     rows_of,
 )
-from odoo.addons.liwan_hr.models.tenant_export import COMPENSATION_MODELS
+from odoo.addons.liwan_hr.models.tenant_export import (
+    COMPENSATION_MODELS,
+    INSURANCE_MODELS,
+)
 
 KEYS = (
     'hr_departments',
@@ -27,6 +31,7 @@ KEYS = (
 )
 FORBIDDEN_PAYROLL_MODELS = frozenset({
     *COMPENSATION_MODELS,
+    *INSURANCE_MODELS,
     'hr.payslip',
     'hr.payslip.line',
     'hr.payslip.input',
@@ -104,7 +109,15 @@ class TestHrTenantExport(TransactionCase):
             overlap = FORBIDDEN_EMPLOYEE_COLUMNS.intersection(dataset['header'])
             self.assertFalse(overlap, f'{dataset["key"]} must not export sensitive columns: {sorted(overlap)}')
         technical = self.env['liwan.tenant.export.hooks']._liwan_export_technical_models()
-        for model_name in COMPENSATION_MODELS:
+        for model_name in (*COMPENSATION_MODELS, *INSURANCE_MODELS):
             self.assertEqual(technical[model_name], 'compensation', model_name)
         self.assertEqual(technical['liwan.hr.audit.event'], 'log')
         self.assertEqual(technical['liwan.hr.audit.change'], 'log')
+
+        covered = {model for dataset in datasets.values() for model in dataset['models']}
+        hr_uncovered = next(
+            (group['models'] for group in uncovered_models(self.env, covered, technical) if group['owner'] == 'liwan_hr'),
+            [],
+        )
+        not_covered = [item['model'] for item in hr_uncovered if item['reason'] == 'not_covered']
+        self.assertEqual(not_covered, [], f'liwan_hr models left not_covered: {not_covered}')
