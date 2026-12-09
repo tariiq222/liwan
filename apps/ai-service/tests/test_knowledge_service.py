@@ -16,6 +16,7 @@ from tests.test_service import BODY, HEADERS, SETTINGS, fresh, parse_sse
 KEYRING = Keyring({"k1": "s" * 40}, "k1")
 KEY_BODY = {"provider": "anthropic", "model": "claude-test", "api_key": "sk-tenant-0123456789abcd"}
 TENANT_POLICY = {**PLATFORM_POLICY, "provider_mode": "tenant_key"}
+SETUP_POLICY = {**PLATFORM_POLICY, "provider_mode": "setup"}
 
 
 class KnowledgeStates(SeededStates):
@@ -166,30 +167,27 @@ async def test_a_tenant_key_run_never_calls_the_platform_embedder_on_start_or_re
     assert len(tool_replies) >= 2 and all(reply["error"]["code"] == "knowledge_unavailable" for reply in tool_replies)
 
 
-async def test_drain_never_embeds_for_a_tenant_with_its_own_key_and_still_flushes_resets_and_purges():
+async def test_a_setup_run_never_calls_the_platform_embedder():
+    store, embedder = CountingStore(REFS), FakeEmbedder()
+    model = ScriptedChatModel([ai_tool_call("ai__search_knowledge", {"query": "Acme"}, "c_1"), ai_text("done")])
+    app = make_memory_app(model, SETTINGS, states=KnowledgeStates(store), embedder=embedder)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://ai") as client:
+        events = parse_sse((await client.post("/v1/runs", json=fresh(knowledge_body(policy=SETUP_POLICY)), headers=HEADERS)).text)
+    assert "tool_request" not in dict(events) and events[-1][1] == {"status": "done"}
+    assert embedder.queries == [] and store.searches == []
+    tool_replies = [tool_payload(m) for call in model.calls for m in call if m.type == "tool" and m.tool_call_id == "c_1"]
+    assert len(tool_replies) == 1 and tool_replies[0]["error"]["code"] == "knowledge_unavailable"
+
+
+async def test_platform_mode_with_a_saved_tenant_key_still_drains_and_searches():
     store, embedder = CountingStore(REFS), FakeEmbedder()
     app = app_for(store, embedder, replace(SETTINGS, keyring=KEYRING))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://ai") as client:
         assert (await client.put("/v1/tenant/config/key", json=KEY_BODY, headers=HEADERS)).status_code == 200
-        assert await app.state.drain_knowledge() == 0
-        assert (store.drains, store.resets, store.purges) == (0, 1, 1)
-        # Removing the tenant key allows platform-mode indexing to resume normally.
-        assert (await client.delete("/v1/tenant/config/key", headers=HEADERS)).status_code == 200
+        # A dormant tenant key never blocks draining or searching when the tenant runs in platform mode.
         assert await app.state.drain_knowledge() == 3
-        assert (store.drains, store.resets, store.purges) == (1, 1, 2)
-
-
-async def test_a_config_read_failure_during_drain_fails_closed_without_calling_embedder(caplog):
-    store, embedder = CountingStore(REFS), FakeEmbedder()
-    states = KnowledgeStates(store)
-    app = make_memory_app(ScriptedChatModel([]), SETTINGS, states=states, embedder=embedder)
-    await serve_tenant(app)
-
-    async def broken_config():
-        raise ConnectionError("postgresql://secret@db")
-
-    for state in states._states.values():
-        state.config.get = broken_config
-    assert await app.state.drain_knowledge() == 0
-    assert (store.drains, store.purges) == (0, 1)
-    assert "ConnectionError" in caplog.text and "secret@db" not in caplog.text
+        assert (store.drains, store.resets, store.purges) == (1, 0, 1)
+        events = parse_sse((await client.post("/v1/runs", json=fresh(knowledge_body(policy=PLATFORM_POLICY)), headers=HEADERS)).text)
+        request = dict(events)["tool_request"]
+        assert request["tool"] == "ai.search_knowledge" and request["input"] == {"query": "Acme", "refs": REFS}
+        assert embedder.queries == ["Acme"] and store.searches[0][0] == 9

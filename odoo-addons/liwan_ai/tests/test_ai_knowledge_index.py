@@ -357,11 +357,56 @@ class TestAiKnowledgeIndex(AiProbe, TransactionCase):
         self.assertFalse(self.indexer._liwan_indexing_enabled())
         self._tick()
         self.assertEqual(self._queue(MODEL), [])
-        # Switching back to platform resumes indexing cleanly.
+        # Switching back to platform emits no spurious reset and resumes indexing cleanly.
         settings.provider_mode = 'platform'
+        self.assertEqual(self._queue(), [])
         self.assertTrue(self.indexer._liwan_indexing_enabled())
         self._tick()
         self.assertIn(partner.id, self._upserts())
+
+    def test_switching_provider_mode_emits_no_spurious_reset_when_not_leaving_active_platform(self):
+        settings = self.env['liwan.ai.settings']._liwan_current()
+        # Writing tenant_key while already in tenant_key emits no second reset.
+        settings.provider_mode = 'tenant_key'
+        self.assertEqual(self._queue(), [('reset', None, None, None, None)])
+        self._clear_queue()
+        settings.provider_mode = 'tenant_key'
+        self.assertEqual(self._queue(), [])
+        # Switching to tenant_key while knowledge is already off emits no reset.
+        settings.write({'provider_mode': 'platform', 'knowledge_enabled': False})
+        self._clear_queue()
+        settings.provider_mode = 'tenant_key'
+        self.assertEqual(self._queue(), [])
+
+    def test_cron_tick_and_settings_write_serialize_through_the_settings_row_lock(self):
+        events = []
+        settings_cls = type(self.env['liwan.ai.settings'])
+        indexer_cls = type(self.indexer)
+        original_lock = settings_cls._liwan_lock
+        original_enabled = indexer_cls._liwan_indexing_enabled
+        original_rebuild = indexer_cls._liwan_rebuild
+
+        def spy_lock(records, *, shared=False):
+            events.append(('lock', shared))
+            return original_lock(records, shared=shared)
+
+        def spy_enabled(model):
+            events.append(('enabled', None))
+            return original_enabled(model)
+
+        def spy_rebuild(model):
+            events.append(('rebuild', None))
+            return original_rebuild(model)
+
+        self.patch(settings_cls, '_liwan_lock', spy_lock)
+        self.patch(indexer_cls, '_liwan_indexing_enabled', spy_enabled)
+        self.patch(indexer_cls, '_liwan_rebuild', spy_rebuild)
+
+        self.indexer._liwan_cron_tick()
+        self.assertEqual(events[:2], [('lock', True), ('enabled', None)])
+        events.clear()
+        self.env['liwan.ai.settings']._liwan_current().provider_mode = 'tenant_key'
+        self.assertEqual(events, [('lock', False), ('rebuild', None)])
 
     def test_free_tier_zero_balance_platform_tenant_queues_no_embeddings(self):
         self._set_features({BALANCE_GRANTED: 0, ALLOWANCE_TRIAL: 0, ALLOWANCE_MONTHLY: 0})

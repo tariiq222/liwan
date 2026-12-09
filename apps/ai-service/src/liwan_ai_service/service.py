@@ -385,16 +385,18 @@ def create_app(platform: PlatformModel, states: TenantStates, control: ControlSt
 
     def knowledge_for(tenant: TenantState, company: str | None, policy: Policy) -> RunKnowledge | None:
         """This request's knowledge search, or None while no embedder is configured, the tenant's state has no index,
-        or the request runs on the tenant's own provider key (which never sends queries to the platform embedder)."""
-        if embedder is None or tenant.knowledge is None or policy.provider_mode == "tenant_key":
+        or the request is not running on the platform provider (tenant-key and setup runs never use the platform embedder)."""
+        if embedder is None or tenant.knowledge is None or policy.provider_mode != "platform":
             return None
         return RunKnowledge(tenant.knowledge, embedder, company)
 
     async def drain_knowledge() -> int:
         """One tick over every served tenant database: index what Odoo queued, then delete queue rows past their age limit.
 
-        A tenant with its own provider key configured never sends record chunks to the platform's shared embedder: its
-        tick only flushes pending resets (clearing the index without calling a provider) and purges expired rows.
+        Odoo is the sole writer of ``ai_knowledge_queue`` and serializes ``provider_mode`` changes against the indexer cron,
+        queueing a ``reset`` when leaving platform mode and never inserting upserts in ``tenant_key`` mode; ``drain`` always
+        flushes resets before reading any batch, so no tenant-key text reaches the embedder even when a tenant has no saved
+        key yet, while a platform-mode tenant with a dormant saved key still drains normally.
         The purge runs whether or not an embedder is configured (without one the tick only flushes resets and purges), so
         chunk text never rests in a queue longer than ``QUEUE_MAX_AGE_HOURS``. One tenant's failure never stops the others.
         The tick is counted as local work from its first instruction, so a release drain waits for it, and skipped once this
@@ -421,9 +423,7 @@ def create_app(platform: PlatformModel, states: TenantStates, control: ControlSt
     async def drain_tenant_knowledge(state: TenantState, knowledge: KnowledgeStore) -> int:
         indexed = 0
         try:
-            # A tenant with its own provider key configured never sends record chunks to the platform's shared embedder;
-            # pending resets still flush so switching to tenant_key or revoking consent wipes the index without any provider call.
-            if embedder is not None and not (await state.config.get()).key.configured:
+            if embedder is not None:
                 drained = await knowledge.drain(embedder)
                 indexed = drained.applied
                 if drained.dropped:
