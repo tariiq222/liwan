@@ -334,12 +334,14 @@ function cookiesForBrowser(cookies, codec, tenant, { odoo = true, writeDevice = 
 // Header values, cookies, tokens and the query string are never logged; a path segment is kept only as a short lowercase word or a numeric id, any other segment (a token) becomes `*`.
 const auditPath = url => String(url ?? '').split('?')[0].split('#')[0].slice(0, 200).split('/').map(s => /^(?:[a-z][a-z0-9_-]{0,31}|\d{1,12})?$/.test(s) ? s : '*').join('/')
 function auditRefusal(req, error) {
-  // Maintenance and release-route refusals are operational, not attacks: they answer like any unknown host (AC-01) and are not audited; the log is internal and never visible to the caller.
-  // Only the stuck registry barrier is audited among the 503-coded errors: a monitor tells it from a tenant refusal by its reason code.
-  if (error.statusCode === 503 && error.code !== 'tenant_registry_unavailable') return
+  // A tenant in maintenance is operational, not an attack: it answers like any unknown host (AC-01) and is not audited.
+  // Any other release-route failure is also a 403 to the caller, so it gets its own internal event; the log is never visible to the caller.
+  // Only the stuck registry barrier keeps the boundary event among the 503-coded errors: a monitor tells it from a tenant refusal by its reason code.
+  const release = error.statusCode === 503 && error.code !== 'tenant_registry_unavailable'
+  if (release && error.message === 'tenant_maintenance') return
   const reason = /^[a-z_]{1,64}$/.test(error.message) ? error.message : 'unknown'
   console.error(JSON.stringify({
-    event: 'tenant_boundary_rejected',
+    event: release ? 'release_route_unavailable' : 'tenant_boundary_rejected',
     reason,
     method: String(req.method ?? 'GET').slice(0, 16),
     path: auditPath(req.url),

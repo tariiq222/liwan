@@ -43,3 +43,9 @@ it('rechecks maintenance at actual write admission after the request began', asy
   expect(response.status).toBe(503)
   expect(await response.text()).not.toContain('"wrote":true')
 })
+it('refuses a tenant in maintenance with the same 403 as a tenant boundary refusal', async () => {
+  const f = await fixture(); writeFileSync(join(f.root, 'tenant_a.maintenance'), '{}')
+  const response = await fetch(f.url, { headers: f.headers })
+  expect(response.status).toBe(403)
+  expect(await response.json()).toMatchObject({ statusCode: 403 })
+})

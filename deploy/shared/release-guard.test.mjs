@@ -1,6 +1,7 @@
-import { test } from 'node:test'
+import { test, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
+import net from 'node:net'
 import { mkdtempSync, writeFileSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +10,11 @@ const token = 'release-proxy-token-'.repeat(3)
 const keys = { first: 'release-session-key-'.repeat(3) }
 const listen = s => new Promise(resolve => s.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${s.address().port}`)))
 const call = (base, path, headers, method = 'GET') => new Promise((resolve, reject) => { const req = http.request(new URL(path, base), { method, headers }, res => { let body = ''; res.on('data', b => { body += b }); res.on('end', () => resolve({ status: res.statusCode, body, headers: res.headers })) }); req.on('error', reject); req.end() })
+const rawUpgrade = (base, host, cookie = '', path = '/websocket') => new Promise((resolve, reject) => {
+  const url = new URL(base); const socket = net.connect(Number(url.port), url.hostname); let raw = ''
+  socket.on('connect', () => socket.write(`GET ${path} HTTP/1.1\r\nHost: ${host}\r\n${cookie ? `Cookie: ${cookie}\r\n` : ''}Origin: https://${host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`))
+  socket.on('data', b => { raw += b }); socket.on('error', reject); socket.on('close', () => resolve(raw))
+})
 test('actual release routing keeps an old BFF request pinned across online cutover and fences it after drain', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'liwan-release-http-')))
   const tenant = { tenantId: 'tenant_a', host: 'a.example.test', database: 'db_a', filestore: 'db_a', enabled: true, registryRevision: 1 }
@@ -58,6 +64,31 @@ test('a tenant in maintenance answers exactly like an unknown and a disabled hos
   assert.equal(unknown.body, 'tenant_boundary_rejected')
   assert.deepEqual(await seen(off.host), unknown)
   assert.deepEqual(await seen(live.host), unknown)
+  // The WebSocket upgrade refusal is the same raw answer for all three.
+  const cookie = `__Host-session_id=${sessionCodec(keys, 'first').seal('same_session', live)}`
+  const upgraded = await rawUpgrade(base, 'unknown.example.test', cookie)
+  assert.match(upgraded, /^HTTP\/1\.1 403 Forbidden\r\n/)
+  assert.equal(await rawUpgrade(base, off.host, cookie), upgraded)
+  assert.equal(await rawUpgrade(base, live.host, cookie), upgraded)
+})
+
+test('a malformed release route is a silent 403 to the caller and one internal release_route_unavailable line', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'liwan-release-route-log-')))
+  const live = { tenantId: 'tenant_a', host: 'a.example.test', database: 'db_a', filestore: 'db_a', enabled: true, registryRevision: 1 }
+  writeFileSync(join(root, 'registry.json'), JSON.stringify({ schemaVersion: 1, snapshotRevision: 1, targets: [live] }))
+  const up = http.createServer((req, res) => res.end('up'))
+  const upUrl = await listen(up)
+  writeFileSync(join(root, 'pools.json'), JSON.stringify({ schemaVersion: 1, pools: {} }))
+  writeFileSync(join(root, 'tenant_a.json'), '{}')
+  const guard = createGuard({ registryPath: join(root, 'registry.json'), proxyToken: token, keys, activeKid: 'first', odooUrl: upUrl, webUrl: upUrl, releaseRoutesDir: root })
+  const base = await listen(guard)
+  const lines = []
+  const error = mock.method(console, 'error', line => lines.push(line))
+  t.after(() => { error.mock.restore(); for (const server of [guard, up]) { server.closeAllConnections(); server.close() } })
+  const response = await call(base, '/api/v1/me', { host: live.host })
+  assert.equal(response.status, 403)
+  assert.equal(response.body, 'tenant_boundary_rejected')
+  assert.deepEqual(lines.map(line => JSON.parse(line)), [{ event: 'release_route_unavailable', reason: 'release_route_unavailable', method: 'GET', path: '/api/v1/me', host: live.host }])
 })
 
 

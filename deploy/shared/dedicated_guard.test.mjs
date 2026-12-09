@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readdirSync, realpat
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
+import net from 'node:net'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import test, { mock } from 'node:test'
@@ -173,6 +174,11 @@ test('token and identity revision guard internal pin and auth DB parameter', asy
   assert.equal((await call(f.url, '/', { ...internal, 'x-liwan-release-pool': 'blue', 'x-liwan-release-revision': '2', 'x-liwan-release-fence': '8' })).status, 200)
 })
 
+const rawUpgrade = (url, host) => new Promise((resolve, reject) => {
+  const target = new URL(url); const socket = net.connect(Number(target.port), target.hostname); let raw = ''
+  socket.on('connect', () => socket.write(`GET /websocket HTTP/1.1\r\nHost: ${host}\r\nOrigin: https://${binding.host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`))
+  socket.on('data', b => { raw += b }); socket.on('error', reject); socket.on('close', () => resolve(raw))
+})
 test('maintenance answers exactly like a wrong host', async t => {
   const f = await fixture(t)
   const seen = async host => { const r = await call(f.url, '/api/v1/me', { host }); const { date, ...headers } = r.headers; return { status: r.status, body: r.body, headers } }
@@ -181,6 +187,10 @@ test('maintenance answers exactly like a wrong host', async t => {
   assert.equal(wrong.body, 'dedicated_boundary_rejected')
   writeFileSync(join(f.root, 'tenant_a.maintenance'), '{}')
   assert.deepEqual(await seen(binding.host), wrong)
+  // WebSocket upgrade: the same raw 403 for a wrong host and for maintenance.
+  const wrongUpgrade = await rawUpgrade(f.url, 'other.test')
+  assert.match(wrongUpgrade, /^HTTP\/1\.1 403 Forbidden\r\n/)
+  assert.equal(await rawUpgrade(f.url, binding.host), wrongUpgrade)
 })
 
 test('maintenance denies every exposed path while privileged status observes current route', async t => {
