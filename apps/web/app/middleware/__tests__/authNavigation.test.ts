@@ -1,7 +1,11 @@
 import { readFileSync } from 'node:fs'
+import { MeSchema } from '@liwan/contracts'
+import { createError as createH3Error } from 'h3'
+import { createFetch, FetchError } from 'ofetch'
 import ts from 'typescript'
 import { ref } from 'vue'
 import { expect, it, vi } from 'vitest'
+import { isSchemaError } from '../../composables/useMe'
 import { postLoginPath as realPostLoginPath, type AccessIdentity } from '../../utils/accessPolicy'
 
 function deferred() {
@@ -39,7 +43,7 @@ function loadGuard(client = true, suspended = false, hydrating = false, saas = f
     postLoginPath,
     isLoggedOutError: (cause: unknown) => suspended || [401, 403].includes((cause as { statusCode?: number } | null)?.statusCode ?? 0),
     isTenantSuspendedError: () => suspended,
-    isSchemaError: () => false,
+    isSchemaError,
     createError: (input: object) => Object.assign(new Error(), input),
     navigateTo: vi.fn(),
   }
@@ -382,4 +386,96 @@ it('leaves a 401 untouched: no retry, no fatal error, back to the login page', a
   await view.guard({ path: '/hr', fullPath: '/hr' })
   expect(view.refresh).not.toHaveBeenCalled()
   expect(view.navigateTo).toHaveBeenCalledWith({ path: '/login', query: { next: '/hr' } })
+})
+
+async function wrappedFetchFailure(fetchImpl: typeof fetch, timeout?: number) {
+  const run = createFetch({ fetch: fetchImpl })
+  try {
+    await run('/api/v1/me', { retry: 0, ...(timeout ? { timeout } : {}) })
+  } catch (raw) {
+    return createH3Error(raw as Error)
+  }
+  throw new Error('expected fetch to fail')
+}
+
+it('retries an H3Error-wrapped network or timeout FetchError (default statusCode 500) once and falls back to 502', async () => {
+  const networkError = await wrappedFetchFailure(async () => { throw new TypeError('Failed to fetch') })
+  expect(networkError.statusCode).toBe(500)
+
+  const timeoutError = await wrappedFetchFailure(
+    async (_input, init) => new Promise((_, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+    }),
+    10,
+  )
+  expect(timeoutError.statusCode).toBe(500)
+
+  const bareFetchError = createH3Error(new FetchError('[GET] "/api/v1/me": <no response>'))
+  expect(bareFetchError.statusCode).toBe(500)
+
+  for (const wrapped of [networkError, timeoutError, bareFetchError]) {
+    const view = loadGuard(false, false, false, false, wrapped)
+    view.me.value = null
+    view.notification.resolve()
+    view.ready.resolve()
+    await expect(view.guard({ path: '/hr', fullPath: '/hr' })).rejects.toMatchObject({ statusCode: 502, fatal: true })
+    expect(view.refresh).toHaveBeenCalledTimes(1)
+  }
+
+  const recovered = loadGuard(false, false, false, false, networkError)
+  recovered.me.value = null
+  recovered.refresh.mockImplementation(async () => { recovered.error.value = null; recovered.me.value = { id: 2 } })
+  recovered.notification.resolve()
+  recovered.ready.resolve()
+  await recovered.guard({ path: '/hr', fullPath: '/hr' })
+  expect(recovered.refresh).toHaveBeenCalledTimes(1)
+  expect(recovered.canReachPath).toHaveBeenCalledWith({ id: 2 }, '/hr')
+})
+
+it('does not retry an H3Error-wrapped real HTTP 500 FetchError (with or without body) and preserves 500', async () => {
+  const json500 = await wrappedFetchFailure(async () => new Response(
+    JSON.stringify({ statusCode: 500, data: { code: 'internal_error' } }),
+    { status: 500, statusText: 'Internal Server Error', headers: { 'content-type': 'application/json' } },
+  ))
+  const empty500 = await wrappedFetchFailure(async () => new Response(null, { status: 500, statusText: '' }))
+
+  const viewJson = loadGuard(false, false, false, false, json500)
+  viewJson.me.value = null
+  viewJson.notification.resolve()
+  viewJson.ready.resolve()
+  await expect(viewJson.guard({ path: '/hr', fullPath: '/hr' })).rejects.toMatchObject({
+    statusCode: 500,
+    data: { code: 'internal_error' },
+    fatal: true,
+  })
+  expect(viewJson.refresh).not.toHaveBeenCalled()
+
+  const viewEmpty = loadGuard(false, false, false, false, empty500)
+  viewEmpty.me.value = null
+  viewEmpty.notification.resolve()
+  viewEmpty.ready.resolve()
+  await expect(viewEmpty.guard({ path: '/hr', fullPath: '/hr' })).rejects.toMatchObject({ statusCode: 500, fatal: true })
+  expect(viewEmpty.refresh).not.toHaveBeenCalled()
+})
+
+it('does not retry a 502 schema validation error and throws 502 with errors.badPayload', async () => {
+  const zodError = MeSchema.safeParse({ id: 2, lang: null }).error!
+  const schemaError = createH3Error({ statusCode: 502, statusMessage: 'invalid_response', cause: zodError })
+  expect(isSchemaError(schemaError)).toBe(true)
+
+  const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const view = loadGuard(false, false, false, false, schemaError)
+    view.me.value = null
+    view.notification.resolve()
+    view.ready.resolve()
+    await expect(view.guard({ path: '/hr', fullPath: '/hr' })).rejects.toMatchObject({
+      statusCode: 502,
+      statusMessage: 'errors.badPayload',
+      fatal: true,
+    })
+    expect(view.refresh).not.toHaveBeenCalled()
+  } finally {
+    consoleError.mockRestore()
+  }
 })

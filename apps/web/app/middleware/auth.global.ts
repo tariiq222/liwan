@@ -1,6 +1,28 @@
 import { appRootFallback, canReachPath, planDenialCode, postLoginPath } from '@/utils/accessPolicy'
-type ErrorShape = { statusCode?: number, status?: number, data?: { code?: unknown, data?: { code?: unknown } } } | null | undefined
-const errorStatus = (error: unknown) => (error as ErrorShape)?.statusCode ?? (error as ErrorShape)?.status
+type ErrorShape = {
+  statusCode?: number
+  status?: number
+  statusMessage?: string
+  statusText?: string
+  data?: { code?: unknown, data?: { code?: unknown } }
+  cause?: unknown
+  response?: { status?: number }
+} | null | undefined
+const rawStatus = (error: unknown): number | undefined => {
+  const e = error as ErrorShape
+  const status = e?.statusCode ?? e?.status ?? e?.response?.status
+  return typeof status === 'number' ? status : undefined
+}
+// Nuxt's useAsyncData wraps rejected errors in an H3Error that defaults statusCode to 500 when the
+// input had no HTTP status, keeping the FetchError or its underlying network/timeout Error in `cause`.
+// A real HTTP 500 carries status 500 / response on `cause` (and/or statusMessage/data); a no-response
+// failure carries none of those, so treat its synthesized 500 as no HTTP status.
+const errorStatus = (error: unknown): number | undefined => {
+  const e = error as ErrorShape
+  const status = rawStatus(e)
+  if (status === 500 && e?.cause && typeof e.cause === 'object' && e.data === undefined && !e.statusMessage && !e.statusText && rawStatus(e.cause) === undefined) return undefined
+  return status
+}
 const errorCode = (error: unknown) => (error as ErrorShape)?.data?.code ?? (error as ErrorShape)?.data?.data?.code
 // A cold upstream or a short overload answers 429/502/503/504, or nothing at all (network failure, timeout): worth one more ask.
 const isTransientMeError = (error: unknown) => [undefined, 429, 502, 503, 504].includes(errorStatus(error))
