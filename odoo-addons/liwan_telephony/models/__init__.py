@@ -6,6 +6,7 @@ from . import (
     feature_registry,
     ir_http,
     ir_rule,
+    privacy_hooks,
     res_company,
     telephony_call,
     telephony_cron,

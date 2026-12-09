@@ -3,6 +3,7 @@ import datetime
 
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, LockError
+from odoo.fields import Domain
 
 from .privacy_hooks import (
     ACTION_UNHANDLED,
@@ -80,6 +81,7 @@ class LiwanCustomersPrivacyService(models.AbstractModel):
         coverage = self.env[HOOKS]._liwan_subject_coverage()
         hook_items = self._liwan_unique(self.env[HOOKS]._liwan_subject_erase_preview(partners), 'preview item')
         items = []
+        covered_domains = {}
         for item in hook_items:
             if set(item) != HOOK_ITEM_KEYS:
                 self._liwan_hook_error(item.get('key'), 'an item has the keys %s' % sorted(HOOK_ITEM_KEYS))
@@ -87,9 +89,10 @@ class LiwanCustomersPrivacyService(models.AbstractModel):
                 self._liwan_hook_error(item['key'], 'an item has no declared coverage')
             model, builder = coverage[item['key']]
             domain = builder(partners)
+            covered_domains.setdefault(model, []).append(domain)
             complete = self._liwan_visible_count(model, domain) == self._liwan_elevated_count(model, domain)
             items.append({**item, 'complete': complete})
-        unhandled, empty = self._liwan_uncovered(partners, {model for model, _builder in coverage.values()})
+        unhandled, empty = self._liwan_uncovered(partners, covered_domains)
         items = self._liwan_unique([*items, *unhandled], 'preview item')
         covers_all = self._liwan_covers_all(customer)
         incomplete = []
@@ -136,13 +139,18 @@ class LiwanCustomersPrivacyService(models.AbstractModel):
         return self.env[model_name].sudo().with_context(active_test=False).search_count(domain)
 
     @api.model
-    def _liwan_uncovered(self, partners, covered):
-        """``(items, empty)``: the models that link to a partner, are in no hook's coverage and are not on the no-data
-        list, split by whether they hold a record about the party (counted with elevated rights)."""
+    def _liwan_uncovered(self, partners, covered_domains):
+        """``(items, empty)``: partner-linked models not on the no-data list that hold records outside every hook's
+        declared coverage (counted with elevated rights), plus uncovered models with no records about the party.
+
+        A model partially covered by a hook (e.g. booking-only ``calendar.event`` rows) is still checked for any
+        partner-linked record outside the union of its declared coverage domains, so non-covered rows are reported
+        ``unhandled`` instead of silently passing erasure.
+        """
         items, empty = [], []
         for name in sorted(self.env.registry):
             model = self.env[name]
-            if name in covered or name in NO_CUSTOMER_DATA or name.startswith(NO_CUSTOMER_DATA_PREFIXES):
+            if name in NO_CUSTOMER_DATA or name.startswith(NO_CUSTOMER_DATA_PREFIXES):
                 continue
             if model._abstract or model._transient or not model._auto:
                 continue
@@ -152,11 +160,24 @@ class LiwanCustomersPrivacyService(models.AbstractModel):
             ]
             if not links:
                 continue
-            domain = ['|'] * (len(links) - 1) + [(link, 'in', partners.ids) for link in links]
-            if self._liwan_elevated_count(name, domain):
+            partner_domain = Domain.OR(Domain(link, 'in', partners.ids) for link in links)
+            total = self._liwan_elevated_count(name, partner_domain)
+            if name in covered_domains:
+                if not total:
+                    continue
+                covered_union = Domain.OR(Domain(dom) for dom in covered_domains[name])
+                covered_linked = self._liwan_elevated_count(name, partner_domain & covered_union)
+                if total > covered_linked:
+                    visible_total = self._liwan_visible_count(name, partner_domain)
+                    visible_covered = self._liwan_visible_count(name, partner_domain & covered_union)
+                    items.append({
+                        'key': name, 'owner': getattr(type(model), '_original_module', None) or '',
+                        'action': ACTION_UNHANDLED, 'count': max(0, visible_total - visible_covered), 'complete': False,
+                    })
+            elif total:
                 items.append({
                     'key': name, 'owner': getattr(type(model), '_original_module', None) or '', 'action': ACTION_UNHANDLED,
-                    'count': self._liwan_visible_count(name, domain), 'complete': False,
+                    'count': self._liwan_visible_count(name, partner_domain), 'complete': False,
                 })
             else:
                 empty.append(name)

@@ -6,6 +6,7 @@ from . import (
     customer_answer,
     customers_service,
     feature_registry,
+    ir_rule,
     mail_message,
     notification_types,
     payment_transaction,
