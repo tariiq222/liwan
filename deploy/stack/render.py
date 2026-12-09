@@ -106,13 +106,15 @@ def render_stack(env: dict[str, str]) -> str:
 
 
 def sizing_plan(env: dict[str, str]) -> odoo_sizing.Sizing:
-    """The sizing plan of one env file: the tenants it may serve come from ``LIWAN_TENANT_CAPACITY`` through the reader
-    ``deploy/release/pools.py`` validates, and without that key the plan's own default applies."""
+    """The sizing plan of one env file: the box profile comes from ``LIWAN_BOX_PROFILE`` and the tenants it may serve
+    from ``LIWAN_TENANT_CAPACITY``; without either key the plan's own default applies."""
     try:
         tenants = pools.capacity(env)
+        return odoo_sizing.plan_for_profile(env.get(odoo_sizing.BOX_PROFILE_KEY), tenants=tenants)
     except ReleaseError as error:
         raise StackError(error.detail or error.reason) from None
-    return odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions(tenants=tenants))
+    except odoo_sizing.SizingError as error:
+        raise StackError(str(error)) from None
 
 
 def sizing_variables(env: dict[str, str]) -> dict[str, str]:

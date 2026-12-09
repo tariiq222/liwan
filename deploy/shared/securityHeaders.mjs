@@ -22,7 +22,8 @@ export const DOCUMENT_SECURITY_HEADERS = Object.freeze({
 
 /** Cloudflare Turnstile on the public sign-up page and the find-workspace page (`/register` and `/find-workspace`, the only pages that show the widget). The script, the
  * challenge iframe and its calls all come from one origin; every other document keeps `frame-src 'none'` and no
- * third-party script or connect origin. Customer-hosted (non-SaaS) edges do not use this file and never load it. */
+ * third-party script or connect origin. Dedicated `non_saas` edges (`deploy/shared/dedicated_guard.mjs`) pass `''` as the
+ * path so commercial origins are never added. */
 const TURNSTILE_ORIGIN = 'https://challenges.cloudflare.com'
 const REGISTER_PATH = /^\/(?:register|find-workspace)\/?$/
 const registerPolicy = DOCUMENT_SECURITY_HEADERS['content-security-policy']
