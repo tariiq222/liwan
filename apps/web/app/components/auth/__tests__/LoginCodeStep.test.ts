@@ -197,17 +197,44 @@ describe('the code step', () => {
     const sendSpin = () => read('sending')
 
     props.pending = true
+    await Vue.nextTick()
     expect([verifySpin(), sendSpin()]).toEqual([false, false])
 
     props.pending = false
+    await Vue.nextTick()
     state.code.value = '123456'
     state.submit()
     props.pending = true
+    await Vue.nextTick()
     expect([verifySpin(), sendSpin()]).toEqual([true, false])
 
+    // Once the request settles, a later parent-driven `pending` must not re-spin the previous button.
     props.pending = false
-    state.action.value = 'send'
+    await Vue.nextTick()
     props.pending = true
+    await Vue.nextTick()
+    expect([verifySpin(), sendSpin()]).toEqual([false, false])
+
+    props.pending = false
+    await Vue.nextTick()
+    state.send()
+    props.pending = true
+    await Vue.nextTick()
     expect([verifySpin(), sendSpin()]).toEqual([false, true])
+
+    props.pending = false
+    await Vue.nextTick()
+    props.pending = true
+    await Vue.nextTick()
+    expect([verifySpin(), sendSpin()]).toEqual([false, false])
+
+    // Switching channels clears any pending button action.
+    props.pending = false
+    await Vue.nextTick()
+    state.send()
+    state.choose('sms')
+    props.pending = true
+    await Vue.nextTick()
+    expect([verifySpin(), sendSpin()]).toEqual([false, false])
   })
 })

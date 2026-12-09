@@ -43,6 +43,9 @@ const { seconds, waiting, start } = useResendWait()
 // Each answer restarts the wait the server asked for; the countdown is that deadline, never a local guess.
 watch(() => props.wait, next => start(next?.seconds ?? 0), { immediate: true })
 watch(code, () => { fieldError.value = null })
+watch(() => props.pending, (isPending) => {
+  if (!isPending) action.value = null
+}, { flush: 'sync' })
 
 const pendingFocus = ref(Boolean(props.sent))
 
@@ -74,7 +77,14 @@ function choose(next: string) {
   const option = next as LoginChannel
   if (option === props.channel) return
   fieldError.value = null
+  action.value = null
   emit('select', option)
+}
+
+function send() {
+  if (!hydrated.value || props.pending || !props.channel || waiting.value) return
+  action.value = 'send'
+  emit('send')
 }
 
 function submit() {
@@ -139,7 +149,7 @@ function submit() {
         :label="props.sent ? t('auth.resendCode') : t('auth.sendCode')"
         :disabled="!hydrated || props.pending || !props.channel || waiting" :loading="sending"
         data-testid="login-send"
-        @click="action = 'send'; emit('send')"
+        @click="send"
       />
       <UButton type="button" color="neutral" variant="link" :label="t('auth.useAnotherAccount')" :disabled="!hydrated || props.pending" data-testid="login-another" @click="emit('another')" />
     </div>
