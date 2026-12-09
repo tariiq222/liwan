@@ -702,6 +702,9 @@
           "removed": "Saved card removed",
           "saved": "Card saved from a payment"
         },
+        "payment_token": {
+          "delete_adapter_unavailable": "Card token deletion has no matching payment adapter"
+        },
         "plan": {
           "created": "Plan created",
           "deleted": "Plan draft deleted",

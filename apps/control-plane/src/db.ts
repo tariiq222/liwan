@@ -2,7 +2,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { Pool, type PoolClient } from 'pg'
 import { paymentTokenKeyring } from './config.js'
 import type { Keyring } from './shared/keyring.js'
-import { sealPaymentToken } from './commercial/payment-token.js'
+import { decodeTokenDeletionBox, sealPaymentToken, sealTokenDeletion, TOKEN_DELETE_KIND } from './commercial/payment-token.js'
 
 const CONNECTION_TIMEOUT_MS = 5_000
 const POOL_SETUP_TIMEOUT_MS = 5_000
@@ -209,8 +209,6 @@ function requireMigratable(before: number | null, migrations: Map<number, string
   if (!migrations.has(before)) throw new Error(`refusing to migrate schema version ${before}: this build has no such migration (known: 1..${newest}, without 40 and 41)`)
 }
 
-const PAYMENT_TOKEN_DATA_STEP = '\n-- data-step: seal-payment-tokens\n'
-
 /** Only ciphertext is written during the conversion; the migration SQL converts its temporary hex encoding to bytea. */
 async function sealExistingPaymentTokens(client: PoolClient): Promise<void> {
   type LegacyToken = { id: string; provider_token: string }
@@ -238,6 +236,38 @@ async function sealExistingPaymentTokens(client: PoolClient): Promise<void> {
   }
 }
 
+async function sealExistingTokenDeletions(client: PoolClient): Promise<void> {
+  type LegacyToken = { id: string; token: unknown }
+  let after: string | null = null
+  let ring: Keyring | undefined
+  for (;;) {
+    const params: [string, string | null] = [TOKEN_DELETE_KIND, after]
+    const { rows } = await client.query<LegacyToken>(`SELECT id,payload->'token' AS token FROM commercial_outbox
+      WHERE kind=$1 AND status='pending' AND payload ? 'token' AND ($2::uuid IS NULL OR id > $2)
+      ORDER BY id LIMIT 500`, params)
+    if (!rows.length) return
+    for (const { id, token } of rows) {
+      after = id
+      if (decodeTokenDeletionBox(token)) continue
+      try {
+        if (typeof token !== 'string') throw new Error('expected a legacy token string')
+        // The ring is read here, once a text token is there to seal: a fresh or already-sealed database needs none.
+        ring ??= paymentTokenKeyring(process.env)
+        const box = sealTokenDeletion(ring, id, token)
+        const result = await client.query("UPDATE commercial_outbox SET payload=jsonb_set(payload,'{token}',$2::jsonb) WHERE id=$1", [id, JSON.stringify(box)])
+        if (result.rowCount !== 1) throw new Error('expected one updated row')
+      } catch {
+        throw new Error(`could not seal payment token deletion outbox row ${id}; migration rolled back`)
+      }
+    }
+  }
+}
+
+const PAYMENT_TOKEN_DATA_STEPS = [
+  { marker: '\n-- data-step: seal-payment-tokens\n', run: sealExistingPaymentTokens },
+  { marker: '\n-- data-step: seal-payment-token-deletions\n', run: sealExistingTokenDeletions },
+]
+
 export async function lockSchemaMigrations(client: PoolClient): Promise<void> {
   await client.query('SELECT pg_advisory_xact_lock(1397969233)')
 }
@@ -258,13 +288,14 @@ export async function migrate(pool: Pool, options: MigrateOptions = {}): Promise
     let after = before
     for (const [version, body] of migrations) {
       if (!(await client.query(`SELECT version FROM schema_migrations WHERE version=${version}`)).rowCount) {
-        const dataStep = body.indexOf(PAYMENT_TOKEN_DATA_STEP)
-        if (dataStep < 0) await client.query(body)
+        const dataStep = PAYMENT_TOKEN_DATA_STEPS.find(({ marker }) => body.includes(marker))
+        if (!dataStep) await client.query(body)
         else {
+          const cut = body.indexOf(dataStep.marker)
           await client.query("SET LOCAL liwan.seal_payment_tokens = 'on'")
-          await client.query(body.slice(0, dataStep))
-          await sealExistingPaymentTokens(client)
-          await client.query(body.slice(dataStep + PAYMENT_TOKEN_DATA_STEP.length))
+          await client.query(body.slice(0, cut))
+          await dataStep.run(client)
+          await client.query(body.slice(cut + dataStep.marker.length))
           await client.query("SET LOCAL liwan.seal_payment_tokens = 'off'")
         }
         await client.query(`INSERT INTO schema_migrations(version) VALUES(${version})`)

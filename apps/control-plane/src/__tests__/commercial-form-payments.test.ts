@@ -8,13 +8,14 @@ import { client, money, monthly, seedPaymentMethod, setup, url } from './commerc
 import { redateAuditEvents, removeAuditEvents } from './helpers/audit-events.js'
 import { acceptQuote } from '../commercial/orders.js'
 import { createQuoteForCustomer } from '../commercial/quotes.js'
-import { PaymentError } from '../commercial/payment-adapter.js'
+import { PaymentError, type PaymentAdapter } from '../commercial/payment-adapter.js'
 import { SimulatorAdapter } from '../commercial/payment-simulator.js'
 import { buildAttemptDescription } from '../commercial/payment-description.js'
 import { createPaymentAttempt, handleProviderEvent, reconcileUnknownAttempts, verifyReturnedAttempt } from '../commercial/payments.js'
 import { cancelOrder } from '../commercial/orders.js'
 import { removePaymentMethod } from '../commercial/payment-method-removal.js'
-import { processTokenDeletions, resolveFormPayment, REJECTION_SUPPRESSED_ACTION } from '../commercial/form-payments.js'
+import { resolveFormPayment, REJECTION_SUPPRESSED_ACTION } from '../commercial/form-payments.js'
+import { enqueueTokenDeletion, processTokenDeletions, TOKEN_DELETE_UNMATCHED_ACTION, TOKEN_DELETE_UNMATCHED_REASON } from '../commercial/payment-token-deletion.js'
 import { allAttentionItems } from '../commercial/attention.js'
 import { sendVendorAlerts } from '../commercial/vendor-alerts.js'
 import { attention } from '../commercial/attention.js'
@@ -23,7 +24,8 @@ import { confirmBankTransfer } from '../commercial/bank-transfer.js'
 import { boxKeyId } from '../admin-auth/crypto.js'
 import { paymentTokenKeyring } from '../config.js'
 import { resealAll } from '../reseal.js'
-import { openPaymentToken, paymentTokenLockKey } from '../commercial/payment-token.js'
+import { openPaymentToken, openTokenDeletion, paymentTokenLockKey } from '../commercial/payment-token.js'
+import { transaction } from '../db.js'
 import { fixedReturnOrigin } from '../commercial/return-origin.js'
 
 if (url && new URL(url).pathname !== '/liwan_control_scratch_payfinal') throw new Error('payment tests require own scratch DB')
@@ -630,13 +632,16 @@ suite('card form payments on PostgreSQL', () => {
       expect(log.mock.calls.flat().join(' ')).toContain('payment_token_delete_failed')
       expect(log.mock.calls.flat().join(' ')).not.toContain('sim_old_token')
       const pending = (await pool.query("SELECT * FROM commercial_outbox WHERE kind='payment_token.delete'")).rows[0]
-      expect(pending).toMatchObject({ status: 'pending', attempts: 1 })
+      expect(pending).toMatchObject({ status: 'pending', attempts: 1, payload: { customer_id: f.customer, card: { brand: 'visa', last_four: '4242' }, token: { box: expect.any(String) } } })
+      expect(JSON.stringify(pending.payload)).not.toContain('sim_old_token')
+      expect(openTokenDeletion(pending.id, pending.payload.token)).toBe('sim_old_token')
+      expect(failing).toHaveBeenCalledWith('sim_old_token')
       failing.mockRestore()
       await pool.query('UPDATE commercial_outbox SET next_attempt_at=now() WHERE id=$1', [pending.id])
       expect(await processTokenDeletions(pool, f.adapter)).toBe(1)
       const done = (await pool.query('SELECT * FROM commercial_outbox WHERE id=$1', [pending.id])).rows[0]
       expect(done.status).toBe('done')
-      expect(JSON.stringify(done.payload)).not.toContain('sim_old_token')
+      expect(done.payload).not.toHaveProperty('token')
       await expect(f.adapter.getToken('sim_old_token')).rejects.toMatchObject({ code: 'not_found' })
       expect((await methods(f))[0].provider_token).toBeNull()
     })
@@ -692,11 +697,11 @@ suite('card form payments on PostgreSQL', () => {
       await processTokenDeletions(pool, f.adapter)
       const row = (await pool.query("SELECT * FROM commercial_outbox WHERE kind='payment_token.delete'")).rows[0]
       expect(row.status).toBe('failed')
-      expect(JSON.stringify(row.payload)).not.toContain('sim_old_token')
+      expect(row.payload).not.toHaveProperty('token')
       expect(row.payload).toMatchObject({ error: 'provider_unreachable', card: { brand: 'visa', last_four: '4242' } })
       expect((await methods(f)).find(r => r.status === 'removed').provider_token).toBeNull()
       const item = (await attention(pool, true)).items.find(i => i.kind === 'form_payment_review' && i.customer_id === f.customer)
-      expect(item?.detail).toBe('token_not_deleted: visa 4242')
+      expect(item?.detail).toBe(`token_not_deleted: ${row.id} ${f.adapter.provider} provider_unreachable`)
       await pool.query("UPDATE commercial_outbox SET created_at=now()-interval '2 days' WHERE kind='payment_token.delete'")
     })
     it('a token deletion older than a day is given up at its next failure', async () => {
@@ -713,16 +718,163 @@ suite('card form payments on PostgreSQL', () => {
       const f = await order()
       f.adapter.addToken('sim_mine')
       const deleteToken = vi.spyOn(f.adapter, 'deleteToken')
-      const owner = f.customer
-      for (let i = 0; i < 25; i++)
-        await pool.query(`INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload,created_at) VALUES($1,'payment_token.delete',$2,$3,$4,now()-interval '1 hour')`,
-          [randomUUID(), owner, `foreign:${i}`, JSON.stringify({ provider: i % 2 ? 'moyasar' : f.adapter.provider, mode: i % 2 ? f.adapter.mode : 'other_mode', token: `foreign_${i}` })])
-      await pool.query(`INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload) VALUES($1,'payment_token.delete',$2,'mine',$3)`,
-        [randomUUID(), owner, JSON.stringify({ provider: f.adapter.provider, mode: f.adapter.mode, token: 'sim_mine' })])
+      const owner = { customer_id: f.customer }
+      await transaction(pool, async client => {
+        for (let i = 0; i < 25; i++)
+          await enqueueTokenDeletion(client, { provider: i % 2 ? 'moyasar' : f.adapter.provider, mode: i % 2 ? f.adapter.mode : 'other_mode' }, `foreign_${i}`, f.customer, `foreign:${i}`, owner)
+        await enqueueTokenDeletion(client, f.adapter, 'sim_mine', f.customer, 'mine', owner)
+        await client.query("UPDATE commercial_outbox SET created_at=now()-interval '1 hour' WHERE dedupe_key LIKE 'foreign:%'")
+      })
       expect(await processTokenDeletions(pool, f.adapter)).toBe(1)
       expect(deleteToken).toHaveBeenCalledTimes(1)
       expect(deleteToken).toHaveBeenCalledWith('sim_mine')
       expect((await pool.query("SELECT count(*)::int AS n FROM commercial_outbox WHERE kind='payment_token.delete' AND status='pending'")).rows[0].n).toBe(25)
+    })
+
+    async function queueCardDeletion(f: F, source = { provider: f.adapter.provider as string, mode: f.adapter.mode as string }) {
+      const id = await seedPaymentMethod(pool, f.customer, 'sim_queued')
+      await transaction(pool, async client => {
+        await client.query("UPDATE payment_methods SET status='removed',is_default=false,removed_at=now(),removed_by='system' WHERE id=$1", [id])
+        await enqueueTokenDeletion(client, source, 'sim_queued', id, 'removed',
+          { customer_id: f.customer, payment_method_id: id, card: { brand: 'visa', last_four: '4242' } })
+      })
+      const job = async () => (await pool.query('SELECT * FROM commercial_outbox WHERE aggregate_id=$1', [id])).rows[0]
+      return { id, job }
+    }
+
+    it('refuses an absent or misconfigured payment ring without changing the queued job or removed card', async () => {
+      const f = await order()
+      const { job } = await queueCardDeletion(f)
+      const before = await job()
+      const card = (await methods(f))[0]
+      const del = vi.spyOn(f.adapter, 'deleteToken')
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const otherKeyId = 'other-test-key'
+      vi.stubEnv('PAYMENT_TOKEN_KEYS', `${otherKeyId}:${Buffer.alloc(32, 17).toString('hex')}`)
+      vi.stubEnv('PAYMENT_TOKEN_KEY_ID', otherKeyId)
+      try {
+        expect(await processTokenDeletions(pool, f.adapter)).toBe(0)
+        expect(log.mock.calls.flat().join(' ')).toContain('restore the named payment token key before retrying')
+        expect(await job()).toEqual(before)
+        vi.stubEnv('PAYMENT_TOKEN_KEYS', undefined)
+        vi.stubEnv('PAYMENT_TOKEN_KEY_ID', undefined)
+        await expect(processTokenDeletions(pool, f.adapter)).rejects.toThrow('PAYMENT_TOKEN_KEYS and PAYMENT_TOKEN_KEY_ID are required')
+        expect(await job()).toEqual(before)
+        expect((await methods(f))[0]).toEqual(card)
+        expect(del).not.toHaveBeenCalled()
+      } finally { vi.unstubAllEnvs() }
+    })
+
+    it('fails unauthentic boxes only when unleased, forgets removed card tokens, and lists both failures in vendor attention', async () => {
+      const f = await order()
+      const { job } = await queueCardDeletion(f)
+      const pending = await job()
+      await transaction(pool, client => enqueueTokenDeletion(client, f.adapter, 'synthetic-second-delete', randomUUID(), 'discarded', { customer_id: f.customer }))
+      const all = (await pool.query("SELECT id,payload FROM commercial_outbox WHERE kind='payment_token.delete' ORDER BY created_at,id")).rows
+      for (const row of all) {
+        const bytes = Buffer.from(row.payload.token.box, 'base64')
+        bytes[bytes.length - 1] ^= 1
+        await pool.query("UPDATE commercial_outbox SET payload=jsonb_set(payload,'{token,box}',to_jsonb($2::text)) WHERE id=$1", [row.id, bytes.toString('base64')])
+      }
+      await pool.query("UPDATE commercial_outbox SET next_attempt_at=now()+interval '5 minutes' WHERE id=$1", [pending.id])
+      const del = vi.spyOn(f.adapter, 'deleteToken')
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      expect(await processTokenDeletions(pool, f.adapter)).toBe(0)
+      expect(await job()).toMatchObject({ status: 'pending', payload: { token: { box: expect.any(String) } } })
+      expect((await methods(f))[0].provider_token).not.toBeNull()
+      await pool.query('UPDATE commercial_outbox SET next_attempt_at=now() WHERE id=$1', [pending.id])
+      expect(await processTokenDeletions(pool, f.adapter)).toBe(0)
+      expect(del).not.toHaveBeenCalled()
+      expect(await job()).toMatchObject({ status: 'failed', payload: { error: 'payment_token_unreadable' } })
+      expect((await job()).payload).not.toHaveProperty('token')
+      expect((await methods(f))[0]).toMatchObject({ status: 'removed', provider_token: null, token_fingerprint: null })
+      const item = (await attention(pool, true)).items.find(i => i.kind === 'form_payment_review' && i.customer_id === f.customer)
+      expect(item?.detail).toBe(all.map(row => `token_not_deleted: ${row.id} ${f.adapter.provider} payment_token_unreadable`).join('; '))
+    })
+
+    it('a pending job that lost its token fails with token_absent, keeps the removed card sealed and shows on the vendor list', async () => {
+      const f = await order()
+      const { job } = await queueCardDeletion(f)
+      const card = (await methods(f))[0]
+      const pending = await job()
+      await pool.query("UPDATE commercial_outbox SET payload=payload-'token' WHERE id=$1", [pending.id])
+      expect(await processTokenDeletions(pool, f.adapter)).toBe(0)
+      expect(await job()).toMatchObject({ status: 'failed', payload: { error: 'token_absent', payment_method_id: card.id } })
+      expect((await job()).payload).not.toHaveProperty('token')
+      expect((await methods(f))[0]).toEqual(card)
+      const item = (await attention(pool, true)).items.find(i => i.kind === 'form_payment_review' && i.customer_id === f.customer)
+      expect(item?.detail).toBe(`token_not_deleted: ${pending.id} ${f.adapter.provider} token_absent`)
+    })
+
+    it.each([false, true])('keeps a job no worker here can deliver, audits it once and shows it to the vendor: %s', async absent => {
+      const f = await order()
+      const { job } = await queueCardDeletion(f, { provider: 'simulator', mode: 'other_mode' })
+      const before = await job()
+      const card = (await methods(f))[0]
+      const del = vi.spyOn(f.adapter, 'deleteToken')
+      const adapter = absent ? undefined : f.adapter
+      expect(await processTokenDeletions(pool, adapter)).toBe(0)
+      // A day is another deployment's chance to delete the token: nothing is written about a younger job.
+      expect(await job()).toEqual(before)
+      expect(await audits(TOKEN_DELETE_UNMATCHED_ACTION, before.id)).toEqual([])
+      await pool.query("UPDATE commercial_outbox SET created_at=now()-interval '25 hours',next_attempt_at=now()+interval '1 hour',attempts=2 WHERE id=$1", [before.id])
+      expect(await processTokenDeletions(pool, adapter)).toBe(0)
+      expect(await processTokenDeletions(pool, adapter)).toBe(0)
+      expect(del).not.toHaveBeenCalled()
+      // The job, its sealed box and the removed card are exactly as they were, lease and tries included.
+      expect(await job()).toMatchObject({ status: 'pending', attempts: 2, payload: before.payload })
+      expect((await job()).next_attempt_at.getTime()).toBeGreaterThan(Date.now())
+      expect(openTokenDeletion(before.id, before.payload.token)).toBe('sim_queued')
+      expect((await methods(f))[0]).toEqual(card)
+      expect(await audits(TOKEN_DELETE_UNMATCHED_ACTION, before.id)).toEqual([expect.objectContaining({ actor: 'system', subject: before.id,
+        reason: TOKEN_DELETE_UNMATCHED_REASON, metadata: { outbox_id: before.id, customer_id: f.customer, provider: 'simulator' } })])
+      const mine = async () => (await attention(pool, true)).items.find(i => i.kind === 'form_payment_review' && i.customer_id === f.customer)
+      expect((await mine())?.detail).toBe(`token_not_deleted: ${before.id} simulator ${TOKEN_DELETE_UNMATCHED_REASON}`)
+      // The deployment that has the adapter still deletes the token, and that clears the item.
+      f.adapter.addToken('sim_queued')
+      const elsewhere = { provider: 'simulator', mode: 'other_mode', deleteToken: (token: string) => f.adapter.deleteToken(token) } as unknown as PaymentAdapter
+      await pool.query('UPDATE commercial_outbox SET next_attempt_at=now() WHERE id=$1', [before.id])
+      expect(await processTokenDeletions(pool, elsewhere)).toBe(1)
+      expect(await job()).toMatchObject({ status: 'done' })
+      expect((await job()).payload).not.toHaveProperty('token')
+      expect((await methods(f))[0]).toMatchObject({ status: 'removed', provider_token: null, token_fingerprint: null })
+      expect(await mine()).toBeUndefined()
+    })
+
+    it('lists every unresolved deletion job by id, provider and reason, and never a token', async () => {
+      const f = await order()
+      const tokens = ['sim_deferred_job', 'sim_given_up_job', 'sim_unknown_provider_job']
+      /** A queued deletion with no card, the way a discarded form token is queued. */
+      const queue = async (token: string, source: { provider: string; mode: string }) => {
+        const aggregate = randomUUID()
+        await transaction(pool, client => enqueueTokenDeletion(client, source, token, aggregate, `review:${aggregate}`, { customer_id: f.customer }))
+        const job = async () => (await pool.query('SELECT * FROM commercial_outbox WHERE aggregate_id=$1', [aggregate])).rows[0]
+        return { id: (await job()).id as string, job }
+      }
+      const [deferred, givenUp, unknownProvider] = [await queue(tokens[0]!, f.adapter), await queue(tokens[1]!, f.adapter),
+        await queue(tokens[2]!, { provider: 'pay-elsewhere', mode: f.adapter.mode })]
+      vi.spyOn(f.adapter, 'deleteToken').mockRejectedValue(Object.assign(new Error('down'), { code: 'provider_unreachable' }))
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      // Refused by the provider: the job waits for its retry.
+      expect(await processTokenDeletions(pool, f.adapter)).toBe(0)
+      expect(await deferred.job()).toMatchObject({ status: 'pending', attempts: 1, payload: { error: 'provider_unreachable' } })
+      // Out of tries: the job is given up, and is still listed fifteen days later.
+      await pool.query('UPDATE commercial_outbox SET attempts=11,next_attempt_at=now() WHERE id=$1', [givenUp.id])
+      expect(await processTokenDeletions(pool, f.adapter)).toBe(0)
+      await pool.query("UPDATE commercial_outbox SET processed_at=now()-interval '15 days' WHERE id=$1", [givenUp.id])
+      expect(await givenUp.job()).toMatchObject({ status: 'failed', payload: { error: 'provider_unreachable' } })
+      // A job of a provider the console does not name lost its token.
+      await pool.query("UPDATE commercial_outbox SET payload=payload-'token' WHERE id=$1", [unknownProvider.id])
+      expect(await processTokenDeletions(pool, f.adapter)).toBe(0)
+      expect(await unknownProvider.job()).toMatchObject({ status: 'failed', payload: { provider: 'pay-elsewhere', error: 'token_absent' } })
+      const listed = (await attention(pool, true)).items.find(i => i.kind === 'form_payment_review' && i.customer_id === f.customer)
+      expect(listed?.detail?.split('; ').sort()).toEqual([
+        `token_not_deleted: ${deferred.id} ${f.adapter.provider} provider_unreachable`,
+        `token_not_deleted: ${givenUp.id} ${f.adapter.provider} provider_unreachable`,
+        `token_not_deleted: ${unknownProvider.id} unknown token_absent`,
+      ].sort())
+      const details = JSON.stringify([(await attention(pool, true)).items, (await allAttentionItems(pool))].map(items => items.map(i => i.detail)))
+      for (const token of tokens) expect(details).not.toContain(token)
     })
   })
 

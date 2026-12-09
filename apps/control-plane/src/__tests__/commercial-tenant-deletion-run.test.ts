@@ -982,8 +982,8 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     for (let i = 0; i < 11; i++) { await settle(); await run() }
     expect((await req(f)).stuck_code).toBe('delete_cards:card_not_deleted')
     expect((await pool.query('SELECT status FROM payment_methods WHERE id=$1', [f.card])).rows[0].status).toBe('removed')
-    const job = (await pool.query("SELECT status FROM commercial_outbox WHERE kind='payment_token.delete' AND aggregate_id=$1", [f.card])).rows
-    expect(job).toEqual([{ status: 'pending' }])
+    const job = (await pool.query("SELECT status,payload FROM commercial_outbox WHERE kind='payment_token.delete' AND aggregate_id=$1", [f.card])).rows
+    expect(job).toEqual([{ status: 'pending', payload: expect.objectContaining({ customer_id: f.customer, payment_method_id: f.card, token: { box: expect.any(String) } }) }])
     const mails: { to: string; text: string }[] = []
     await sendTenantDeletionNotices(pool, { mail: { send: async (m: any) => { mails.push(m); return { accepted: true, provider_message_id: 'p' } } } })
     const final = mails.find(m => m.text.includes('اكتمل') || m.text.includes('is complete'))!
@@ -992,7 +992,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     expect(final.text).toContain('TikTok accounts on our side') // the relay step was skipped as not configured
     // The vendor item stays while the token job is pending, and clears once the token is really deleted.
     await run(); expect((await req(f)).stuck_code).toBe('delete_cards:card_not_deleted')
-    await pool.query("UPDATE commercial_outbox SET status='done',processed_at=now() WHERE kind='payment_token.delete' AND aggregate_id=$1", [f.card])
+    await pool.query("UPDATE commercial_outbox SET status='done',processed_at=now(),payload=payload-'token' WHERE kind='payment_token.delete' AND aggregate_id=$1", [f.card])
     await run(); expect((await req(f)).stuck_code).toBeNull()
     // A card that was removed says so.
     effects = new FakeEffects(); cardFails = false

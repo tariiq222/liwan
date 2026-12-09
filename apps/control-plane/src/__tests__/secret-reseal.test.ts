@@ -7,7 +7,7 @@ import { KEY_AAD } from '../ai-provider/store.js'
 import { migrate } from '../db.js'
 import { resealAll } from '../reseal.js'
 import { SEALED_COLUMNS } from '../sealed-columns.js'
-import { paymentTokenAad, paymentTokenFingerprint, sealPaymentToken } from '../commercial/payment-token.js'
+import { openTokenDeletion, paymentTokenAad, paymentTokenFingerprint, sealPaymentToken, sealTokenDeletion, TOKEN_DELETE_KIND } from '../commercial/payment-token.js'
 import type { Keyring } from '../shared/keyring.js'
 import { testKeyring } from './helpers/keyring.js'
 
@@ -63,12 +63,21 @@ else describe('sealed value keyring', () => {
       VALUES($1,$2,'simulator','simulator',$3,$4,'visa','4242',12,2030,'active',now(),'v1','test')`, [method, customer, box, fingerprint])
     return { method, box, fingerprint }
   }
+  /** A pending card-token deletion whose token is sealed for its own row under `ring`; plain SQL, as a writer that bypasses the application writes it. */
+  async function queueDeletion(db: Pick<Pool | PoolClient, 'query'>, ring: Keyring, token: string) {
+    const id = randomUUID()
+    const box = sealTokenDeletion(ring, id, token)
+    await db.query('INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload) VALUES($1,$2,$3,$4,$5)',
+      [id, TOKEN_DELETE_KIND, randomUUID(), `fence-${id}`, JSON.stringify({ provider: 'simulator', mode: 'simulator', token: box })])
+    return { id, box }
+  }
 
   beforeEach(async () => {
     await migrate(pool)
     await pool.query('TRUNCATE vendor_accounts CASCADE')
     await pool.query('TRUNCATE ai_route, ai_model, ai_provider')
     await pool.query('TRUNCATE payment_methods CASCADE')
+    await pool.query('DELETE FROM commercial_outbox WHERE kind=$1', [TOKEN_DELETE_KIND])
     accounts = []
     vi.restoreAllMocks()
   })
@@ -77,13 +86,14 @@ else describe('sealed value keyring', () => {
     await pool.query('TRUNCATE vendor_accounts CASCADE')
     await pool.query('TRUNCATE ai_route, ai_model, ai_provider')
     await pool.query('TRUNCATE payment_methods CASCADE')
+    await pool.query('DELETE FROM commercial_outbox WHERE kind=$1', [TOKEN_DELETE_KIND])
     await pool.query('DELETE FROM customers WHERE id=ANY($1::uuid[])', [customers.splice(0)])
   })
   afterAll(async () => { await pool.end() })
 
   it('lists every sealed column of the schema', async () => {
     const found = await pool.query("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema=current_schema() AND data_type='bytea' AND (column_name LIKE '%box%' OR column_name LIKE '%sealed%' OR column_name LIKE '%cipher%' OR column_name='provider_token')")
-    expect(found.rows.map(row => `${row.table_name}.${row.column_name}`).sort()).toEqual(SEALED_COLUMNS.map(column => `${column.table}.${column.column}`).sort())
+    expect(found.rows.map(row => `${row.table_name}.${row.column_name}`).sort()).toEqual(SEALED_COLUMNS.filter(column => !column.outboxToken).map(column => `${column.table}.${column.column}`).sort())
   })
 
   it('labels the boxes written before the keyring as k1, leaves absent keys null, and opens them under the ring', async () => {
@@ -145,6 +155,28 @@ else describe('sealed value keyring', () => {
     expect(saved.token_fingerprint).toEqual(paymentTokenFingerprint(paymentK2.secrets.get('pay2')!, 'synthetic-saved-card'))
     await pool.query('UPDATE payment_methods SET token_fingerprint=$2 WHERE id=$1', [method, fingerprint])
     expect(await resealAll(pool, { admin: k1, paymentTokens: paymentK2 }, true)).toMatchObject({ ok: false, census: { paymentTokens: { opened: 0, failed: 1 } } })
+  })
+
+  it('blocks payment key retirement until a pending outbox box is resealed or stripped, without touching metadata', async () => {
+    const id = randomUUID()
+    const token = 'synthetic-delete-card'
+    const box = sealTokenDeletion(paymentK1, id, token)
+    const metadata = { provider: 'simulator', mode: 'simulator', card: { brand: 'visa', last_four: '4242' } }
+    await pool.query('INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload) VALUES($1,$2,$3,$4,$5)',
+      [id, TOKEN_DELETE_KIND, randomUUID(), 'remove-card', JSON.stringify({ ...metadata, token: box })])
+    const payload = async () => (await pool.query('SELECT payload FROM commercial_outbox WHERE id=$1', [id])).rows[0].payload
+    expect(await resealAll(pool, { paymentTokens: paymentBoth }, true)).toMatchObject({ ok: false, census: { paymentTokens: { by_key_id: { k1: 1 }, opened: 1, failed: 0 } } })
+    expect(await payload()).toEqual({ ...metadata, token: box })
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await resealAll(pool, { paymentTokens: paymentK2 }, true)).toMatchObject({ ok: false, census: { paymentTokens: { opened: 0, failed: 1 } } })
+    quiet.mockRestore()
+    expect((await resealAll(pool, { paymentTokens: paymentBoth }, false)).ok).toBe(true)
+    expect(await resealAll(pool, { paymentTokens: paymentK2 }, true)).toMatchObject({ ok: true, census: { paymentTokens: { by_key_id: { pay2: 1 }, opened: 1, failed: 0 } } })
+    const resealed = await payload()
+    expect(resealed).toEqual({ ...metadata, token: { box: expect.any(String) } })
+    expect(openTokenDeletion(id, resealed.token, paymentK2)).toBe(token)
+    await pool.query("UPDATE commercial_outbox SET status='done',payload=payload-'token' WHERE id=$1", [id])
+    expect((await resealAll(pool, { paymentTokens: paymentK2 }, true)).census.paymentTokens).toMatchObject(empty)
   })
 
   it('refuses the same payment key ID with the wrong secret', async () => {
@@ -223,6 +255,68 @@ else describe('sealed value keyring', () => {
     try {
       await vi.waitFor(() => expect(snapshotTaken).toBe(true), { timeout: 3000 })
       writing = addCard(pool, paymentK1, 'after-snapshot-old-key-token')
+      void writing.then(() => { writerFinished = true }, () => { writerFinished = true })
+      await vi.waitFor(async () => {
+        const waiting = await pool.query("SELECT 1 FROM pg_locks WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND classid=1414482756 AND objid=1 AND mode='ShareLock' AND NOT granted")
+        expect(waiting.rowCount).toBe(1)
+      }, { timeout: 3000 })
+      expect(writerFinished).toBe(false)
+      releaseCheck()
+      expect(await checking).toEqual({ ok: true, census: { admin: empty, paymentTokens: { by_key_id: { pay2: 1 }, opened: 1, failed: 0 } } })
+      await writing
+      expect((await resealAll(pool, { paymentTokens: paymentBoth }, true)).ok).toBe(false)
+    } finally {
+      releaseCheck()
+      await Promise.allSettled([checking, writing])
+      await checker.end()
+    }
+  }, 10_000)
+
+  it('waits for an in-flight deletion job writer and rejects retirement if that writer inserts an old box', async () => {
+    const writer = await pool.connect()
+    let checking: ReturnType<typeof resealAll> | undefined
+    try {
+      await writer.query('BEGIN')
+      await queueDeletion(writer, paymentK1, 'in-flight-old-key-outbox-token')
+      checking = resealAll(pool, { paymentTokens: paymentBoth }, true)
+      await vi.waitFor(async () => {
+        const waiting = await pool.query("SELECT 1 FROM pg_locks WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND classid=1414482756 AND objid=1 AND mode='ExclusiveLock' AND NOT granted")
+        expect(waiting.rowCount).toBe(1)
+      })
+      await writer.query('COMMIT')
+      expect(await checking).toEqual({ ok: false, census: { admin: empty, paymentTokens: { by_key_id: { k1: 1 }, opened: 1, failed: 0 } } })
+    } finally {
+      await writer.query('ROLLBACK')
+      writer.release()
+      await checking?.catch(() => {})
+    }
+  })
+
+  it('blocks an old-key deletion job insert started after the check has enumerated the outbox rows', async () => {
+    await queueDeletion(pool, paymentK2, 'current-key-outbox-token')
+    const checker = new Pool({ connectionString: url, max: 1 })
+    let snapshotTaken = false
+    let releaseCheck: () => void = () => {}
+    const holdCheck = new Promise<void>(resolve => { releaseCheck = resolve })
+    checker.on('connect', client => {
+      const original = client.query.bind(client)
+      // Pause only the test's check connection, after PostgreSQL has returned the enumerated keys.
+      vi.spyOn(client, 'query').mockImplementation(((sql: string, values?: unknown[]) => {
+        const result = original(sql, values)
+        if (!sql.startsWith('SELECT "id"::text AS key FROM "commercial_outbox"')) return result
+        return result.then(async rows => {
+          snapshotTaken = true
+          await holdCheck
+          return rows
+        })
+      }) as typeof client.query)
+    })
+    const checking = resealAll(checker, { paymentTokens: paymentBoth }, true)
+    let writing: ReturnType<typeof queueDeletion> | undefined
+    let writerFinished = false
+    try {
+      await vi.waitFor(() => expect(snapshotTaken).toBe(true), { timeout: 3000 })
+      writing = queueDeletion(pool, paymentK1, 'after-snapshot-old-key-outbox-token')
       void writing.then(() => { writerFinished = true }, () => { writerFinished = true })
       await vi.waitFor(async () => {
         const waiting = await pool.query("SELECT 1 FROM pg_locks WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND classid=1414482756 AND objid=1 AND mode='ShareLock' AND NOT granted")

@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url'
 import { readFile } from 'node:fs/promises'
 import { Pool } from 'pg'
 import { boxKeyId } from '../admin-auth/crypto.js'
-import { openPaymentToken } from '../commercial/payment-token.js'
+import { openPaymentToken, openTokenDeletion, sealTokenDeletion } from '../commercial/payment-token.js'
+import { SimulatorAdapter } from '../commercial/payment-simulator.js'
+import { processTokenDeletions } from '../commercial/payment-token-deletion.js'
 import { loadMigrations, lockSchemaMigrations, migrate } from '../db.js'
 import { paymentTokenKeyring } from '../config.js'
 import { resealAll } from '../reseal.js'
@@ -23,8 +25,16 @@ suite('schema_062, schema_063 and schema_064 carry rows created under schema_058
   const withDb = (name: string) => { const u = new URL(url!); u.pathname = `/${name}`; return u.toString() }
   let pool: Pool
   let created = false
+  const outboxIds = { legacy: '00000000-0000-4000-8000-000000000001', sealed: randomUUID(), stripped: randomUUID(), broken: 'ffffffff-ffff-4fff-bfff-ffffffffffff' }
+  const adapter = new SimulatorAdapter({ env: { NODE_ENV: 'test' } })
   const ids = { customer: randomUUID(), subscription: randomUUID(), revision: randomUUID(), declined: randomUUID(), current: randomUUID(), olderInvoice: randomUUID(), paid: randomUUID(), invoice: randomUUID(), form: randomUUID(),
     activeCard: randomUUID(), removedCard: randomUUID(), clearedCard: 'ffffffff-ffff-4fff-bfff-ffffffffffff' }
+  const metadata = { provider: adapter.provider, mode: adapter.mode, customer_id: ids.customer, card: { brand: 'visa', last_four: '4242' } }
+  const outbox = async (id: string) => (await pool.query('SELECT payload,status,attempts,next_attempt_at FROM commercial_outbox WHERE id=$1', [id])).rows[0]
+  const legacyDeletion = (id: string, payload: unknown) => pool.query(`INSERT INTO commercial_outbox(id,kind,aggregate_id,dedupe_key,payload)
+    VALUES($1,'payment_token.delete',$2,$1::uuid::text,$3)`, [id, ids.customer, JSON.stringify(payload)])
+  let sealedBefore: Awaited<ReturnType<typeof outbox>>
+  let strippedBefore: Awaited<ReturnType<typeof outbox>>
 
   const order = (client: { query: (sql: string, values: unknown[]) => Promise<unknown> }, id: string, state: string) => client.query(
     `INSERT INTO orders(id,customer_id,subscription_id,kind,quote_id,target_revision_id,payment_state,fulfillment_state,idempotency_key,request_digest,due_now_minor,currency,exponent)
@@ -87,12 +97,17 @@ suite('schema_062, schema_063 and schema_064 carry rows created under schema_058
     const constraints = async () => (await pool.query("SELECT conname,pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid='payment_methods'::regclass ORDER BY conname")).rows
     const before = await constraints()
     // Plain psql -f continues after a failed statement. Neither guarded block may commit any DDL.
-    const sqlOnly = spawnSync('psql', ['-X', '-w', '-f', fileURLToPath(new URL(fileFor(paymentVersion), SRC))], {
-      env: { PATH: process.env.PATH, PGHOST: pg.hostname, PGPORT: pg.port, PGDATABASE: dbName,
-        PGUSER: decodeURIComponent(pg.username), PGPASSWORD: decodeURIComponent(pg.password) }, encoding: 'utf8', timeout: 5000,
-    })
-    if (sqlOnly.error) throw sqlOnly.error
-    expect(sqlOnly.stderr.match(/payment token sealing requires the control-plane Node migrator/g)).toHaveLength(2)
+    const directSql = (version: number) => {
+      const result = spawnSync('psql', ['-X', '-w', '-f', fileURLToPath(new URL(fileFor(version), SRC))], {
+        env: { PATH: process.env.PATH, PGHOST: pg.hostname, PGPORT: pg.port, PGDATABASE: dbName,
+          PGUSER: decodeURIComponent(pg.username), PGPASSWORD: decodeURIComponent(pg.password) }, encoding: 'utf8', timeout: 5000,
+      })
+      if (result.error) throw result.error
+      return result.stderr
+    }
+    expect(directSql(paymentVersion).match(/payment token sealing requires the control-plane Node migrator/g)).toHaveLength(2)
+    const outboxVersion = [...migrations].find(([, sql]) => sql.includes('-- data-step: seal-payment-token-deletions'))![0]
+    expect(directSql(outboxVersion).match(/payment token deletion sealing requires the control-plane Node migrator/g)).toHaveLength(2)
     expect(await constraints()).toEqual(before)
     expect((await pool.query("SELECT column_name,data_type FROM information_schema.columns WHERE table_name='payment_methods' AND column_name IN ('provider_token','token_fingerprint')")).rows)
       .toEqual([{ column_name: 'provider_token', data_type: 'text' }])
@@ -108,6 +123,23 @@ suite('schema_062, schema_063 and schema_064 carry rows created under schema_058
       .toEqual({ provider_token: 'tok_active_061', type: 'text' })
     expect((await pool.query("SELECT 1 FROM information_schema.columns WHERE table_name='payment_methods' AND column_name='token_fingerprint'")).rowCount).toBe(0)
     await pool.query('UPDATE payment_methods SET provider_token=NULL WHERE id=$1', [ids.clearedCard])
+    await legacyDeletion(outboxIds.legacy, { ...metadata, token: 'synthetic-legacy-outbox-card' })
+    await legacyDeletion(outboxIds.sealed, { ...metadata, provider: 'foreign', token: sealTokenDeletion(paymentTokenKeyring(process.env), outboxIds.sealed, 'synthetic-already-sealed-card') })
+    await legacyDeletion(outboxIds.stripped, { ...metadata, provider: 'foreign' })
+    await legacyDeletion(outboxIds.broken, { ...metadata, token: '' })
+    sealedBefore = await outbox(outboxIds.sealed)
+    strippedBefore = await outbox(outboxIds.stripped)
+    const legacyBefore = await outbox(outboxIds.legacy)
+    await expect(migrate(pool)).rejects.toThrow(`could not seal payment token deletion outbox row ${outboxIds.broken}; migration rolled back`)
+    expect((await pool.query('SELECT max(version) AS version FROM schema_migrations')).rows[0].version).toBe(paymentVersion - 1)
+    expect(await outbox(outboxIds.legacy)).toEqual(legacyBefore)
+    for (const box of ['00', 'AA==']) {
+      await pool.query("UPDATE commercial_outbox SET payload=jsonb_set(payload,'{token}',jsonb_build_object('box',$2::text)) WHERE id=$1", [outboxIds.broken, box])
+      await expect(migrate(pool)).rejects.toThrow(`could not seal payment token deletion outbox row ${outboxIds.broken}; migration rolled back`)
+      expect(await outbox(outboxIds.legacy)).toEqual(legacyBefore)
+    }
+    // A stripped row can exist before the migration. Keep it outside the fixture adapter's claim scope.
+    await pool.query("UPDATE commercial_outbox SET payload=jsonb_set(payload-'token','{provider}',to_jsonb($2::text)) WHERE id=$1", [outboxIds.broken, 'foreign'])
     await migrate(pool)
   })
   afterAll(async () => {
@@ -115,6 +147,21 @@ suite('schema_062, schema_063 and schema_064 carry rows created under schema_058
     if (!created) return
     const admin = new Pool({ connectionString: withDb('postgres') })
     try { await admin.query(`DROP DATABASE ${dbName}`) } finally { await admin.end() }
+  })
+
+  it('seals legacy deletion payloads without changing metadata, preserves boxed and stripped rows, and lets the provider delete the migrated token', async () => {
+    const migrated = await outbox(outboxIds.legacy)
+    expect(migrated).toMatchObject({ status: 'pending', attempts: 0, payload: { ...metadata, token: { box: expect.any(String) } } })
+    expect(JSON.stringify(migrated.payload)).not.toContain('synthetic-legacy-outbox-card')
+    expect(openTokenDeletion(outboxIds.legacy, migrated.payload.token)).toBe('synthetic-legacy-outbox-card')
+    expect(await outbox(outboxIds.sealed)).toEqual(sealedBefore)
+    expect(await outbox(outboxIds.stripped)).toEqual(strippedBefore)
+    await expect(legacyDeletion(randomUUID(), { ...metadata, token: 'synthetic-direct-write' })).rejects.toMatchObject({ constraint: 'commercial_outbox_payment_token_delete_box' })
+    adapter.addToken('synthetic-legacy-outbox-card')
+    expect(await processTokenDeletions(pool, adapter)).toBe(1)
+    await expect(adapter.getToken('synthetic-legacy-outbox-card')).rejects.toMatchObject({ code: 'not_found' })
+    expect(await outbox(outboxIds.legacy)).toMatchObject({ status: 'done', payload: metadata })
+    expect((await outbox(outboxIds.legacy)).payload).not.toHaveProperty('token')
   })
 
   it('records both migrations and keeps every existing row', async () => {

@@ -24,7 +24,7 @@ import { queueLastCalls, runTenantDeletions, tenantDeletionMode } from './tenant
 import type { DeletionEffects } from './tenant-deletion-effects.js'
 import { sendAdminLoginNotices } from './admin-login.js'
 import { processRefundOutbox } from './settlements.js'
-import { processTokenDeletions } from './form-payments.js'
+import { processTokenDeletions } from './payment-token-deletion.js'
 import { recoverPaidFulfillment } from './paid-fulfillment-recovery.js'
 import type { PaymentAdapter } from './payment-adapter.js'
 import type { MailAdapter } from './mail-adapter.js'

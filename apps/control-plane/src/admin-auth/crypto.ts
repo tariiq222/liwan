@@ -13,10 +13,10 @@ export const totpBoxAad = (accountId: number): Buffer => Buffer.from(`totp|accou
  * A sealed box is `len(1) ‖ key_id ‖ iv(12) ‖ tag(16) ‖ body`. The id is only the selector of the key to try; whether the box is genuine
  * still comes from AES-GCM under that key and the store's AAD.
  */
-export function boxKeyId(box: Buffer): string {
+export function boxKeyId(box: Buffer, requireBody = false): string {
   const length = box[0] ?? 0
   const id = box.subarray(1, 1 + length).toString('latin1')
-  if (!KEY_ID.test(id) || box.length < 1 + length + IV_BYTES + TAG_BYTES) throw new Error('sealed box malformed')
+  if (!KEY_ID.test(id) || box.length < 1 + length + IV_BYTES + TAG_BYTES + Number(requireBody)) throw new Error('sealed box malformed')
   return id
 }
 export function seal(ring: Keyring, plain: Buffer, aad: Buffer): Buffer {
