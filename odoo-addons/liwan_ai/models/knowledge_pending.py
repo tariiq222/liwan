@@ -29,14 +29,14 @@ class LiwanAiKnowledgePending(models.Model):
 
     @api.model
     def _liwan_mark(self, records):
-        """Mark ``records`` as changed, unless the knowledge is off (one statement, no access check)."""
+        """Mark ``records`` as changed, unless knowledge is off or the tenant runs on its own provider key (one statement, no access check)."""
         if not records:
             return
-        self.env['liwan.ai.settings'].flush_model(['knowledge_enabled'])
+        self.env['liwan.ai.settings'].flush_model(['knowledge_enabled', 'provider_mode'])
         self.env.cr.execute(
             'INSERT INTO liwan_ai_knowledge_pending (model, res_id, source_company_id)'
             ' SELECT %s, record.id, record.company_id FROM unnest(%s::int[], %s::int[]) AS record(id, company_id)'
-            ' WHERE EXISTS (SELECT 1 FROM liwan_ai_settings WHERE knowledge_enabled)'
+            " WHERE EXISTS (SELECT 1 FROM liwan_ai_settings WHERE knowledge_enabled AND provider_mode = 'platform')"
             ' ON CONFLICT (model, res_id) DO UPDATE SET source_company_id = EXCLUDED.source_company_id',
             [records._name, records.ids, [record.company_id.id or None for record in records]],
         )

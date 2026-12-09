@@ -1,6 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, models
 
+from odoo.addons.liwan_ai.models.knowledge_tool import KNOWLEDGE_TOOL
+
 SETUP_AGENT_KEY = 'ai'  # the setup agent of liwan_ai (models/setup_agent.py)
 HELP_AGENT_KEY = 'ai_help'  # the help agent of liwan_ai (models/help_agent.py)
 # The conversation modes of the free agents and the one agent each offers; an ordinary conversation offers neither.
@@ -55,6 +57,8 @@ class LiwanAiToolRegistry(models.AbstractModel):
             if tool_mode == 'off' or (agent_key and agent is None):
                 continue
             if item.get('setting') and not ai_settings[item['setting']]:
+                continue
+            if item['name'] == KNOWLEDGE_TOOL['name'] and ai_settings.provider_mode != 'platform':
                 continue
             if agent and agent['read_only'] and item['kind'] != 'read':
                 continue

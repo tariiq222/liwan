@@ -123,7 +123,8 @@ class AiKnowledgeController(http.Controller):
         """The text of the candidate chunks the caller may read, in the candidates' order (at most ``MAX_ITEMS``)."""
         env = request.env
         refs = parse_refs(payload)
-        if not env['liwan.ai.settings']._liwan_current().knowledge_enabled:
+        settings = env['liwan.ai.settings']._liwan_current()
+        if not settings.knowledge_enabled or settings.provider_mode != 'platform':
             raise ApiError(403, 'forbidden', 'the knowledge search is turned off')
         sources = env['liwan.ai.knowledge.registry']._liwan_ai_knowledge_map()
         items = readable_items(env, refs, sources)
