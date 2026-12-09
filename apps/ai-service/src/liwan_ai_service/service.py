@@ -383,18 +383,21 @@ def create_app(platform: PlatformModel, states: TenantStates, control: ControlSt
         except Exception as error:  # noqa: BLE001 - same: the title is best effort
             log_title_failure(run_id, error)
 
-    def knowledge_for(tenant: TenantState, company: str | None) -> RunKnowledge | None:
-        """This request's knowledge search, or None while no embedder is configured or the tenant's state has no index."""
-        if embedder is None or tenant.knowledge is None:
+    def knowledge_for(tenant: TenantState, company: str | None, policy: Policy) -> RunKnowledge | None:
+        """This request's knowledge search, or None while no embedder is configured, the tenant's state has no index,
+        or the request runs on the tenant's own provider key (which never sends queries to the platform embedder)."""
+        if embedder is None or tenant.knowledge is None or policy.provider_mode == "tenant_key":
             return None
         return RunKnowledge(tenant.knowledge, embedder, company)
 
     async def drain_knowledge() -> int:
         """One tick over every served tenant database: index what Odoo queued, then delete queue rows past their age limit.
 
-        The purge runs whether or not an embedder is configured (without one the tick only purges), so chunk text never
-        rests in a queue longer than ``QUEUE_MAX_AGE_HOURS``. One tenant's failure never stops the others. The tick is
-        counted as local work from its first instruction, so a release drain waits for it, and skipped once this
+        A tenant with its own provider key configured never sends record chunks to the platform's shared embedder: its
+        tick only flushes pending resets (clearing the index without calling a provider) and purges expired rows.
+        The purge runs whether or not an embedder is configured (without one the tick only flushes resets and purges), so
+        chunk text never rests in a queue longer than ``QUEUE_MAX_AGE_HOURS``. One tenant's failure never stops the others.
+        The tick is counted as local work from its first instruction, so a release drain waits for it, and skipped once this
         generation is draining: the accepting one runs it. Returns how many queue rows were indexed.
         """
         nonlocal admitted
@@ -418,11 +421,15 @@ def create_app(platform: PlatformModel, states: TenantStates, control: ControlSt
     async def drain_tenant_knowledge(state: TenantState, knowledge: KnowledgeStore) -> int:
         indexed = 0
         try:
-            if embedder is not None:
+            # A tenant with its own provider key configured never sends record chunks to the platform's shared embedder;
+            # pending resets still flush so switching to tenant_key or revoking consent wipes the index without any provider call.
+            if embedder is not None and not (await state.config.get()).key.configured:
                 drained = await knowledge.drain(embedder)
                 indexed = drained.applied
                 if drained.dropped:
                     log.warning("knowledge queue of %s: %d records refused by the embedder were dropped", state.database, drained.dropped)
+            else:
+                await knowledge.flush_resets()
         except Exception as error:  # noqa: BLE001 - the batch stays queued and the next tick retries; the text may carry a key
             log.warning("knowledge queue of %s not drained: %s", state.database, type(error).__name__)
         try:
@@ -548,7 +555,7 @@ def create_app(platform: PlatformModel, states: TenantStates, control: ControlSt
                     raise HTTPException(409, "a run with this new_run_id already exists")
                 lease, graph_input = record.lease, initial_state(request)
             return run_stream(held.pop_all(), tenant, record.run_id, lease, graph_input, request.limits.model_dump(), run_models, run_memory,
-                              knowledge_for(tenant, request.company))
+                              knowledge_for(tenant, request.company, request.policy))
 
     @api.post("/v1/runs/{run_id}/resume", dependencies=[Depends(admitted_work)])
     async def resume_run(run_id: str, body: ResumeRequest, who: Annotated[Owner, Depends(owner)]) -> StreamingResponse:
@@ -584,7 +591,7 @@ def create_app(platform: PlatformModel, states: TenantStates, control: ControlSt
             notes = await tenant.memory.for_prompt(who.user_ref, company)
             run_memory = RunMemory(tenant.memory, who.user_ref, company, notes.user, notes.company)
             return run_stream(held.pop_all(), tenant, record.run_id, lease, resume, state.values["limits"], run_models, run_memory,
-                              knowledge_for(tenant, company))
+                              knowledge_for(tenant, company, body.policy))
 
     @api.post("/v1/runs/{run_id}/claim", dependencies=[Depends(new_work)])
     async def claim_run(run_id: str, body: ClaimRequest, who: Annotated[Owner, Depends(owner)]) -> dict[str, bool]:

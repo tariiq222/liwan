@@ -450,3 +450,16 @@ async def test_rows_queued_after_the_newest_reset_are_still_indexed(pool):
     drained = await store.drain(embedder)
     assert embedder.texts == ["gamma"] and drained.applied == 5  # the first reset and what it voided never reach the provider
     assert [row[1] for row in await indexed(pool)] == [3] and await count(pool, "ai_knowledge_queue") == 0
+
+
+async def test_flush_resets_wipes_the_index_and_pre_reset_rows_without_an_embedder(pool):
+    store = PostgresKnowledgeStore(pool)
+    await upsert(pool, 1, ["alpha"])
+    await store.drain(FakeEmbedder())
+    assert len(await indexed(pool)) == 1
+    await upsert(pool, 2, ["beta"])
+    await queue(pool, "reset")
+    await upsert(pool, 3, ["gamma"])
+    assert await store.flush_resets() == 2
+    assert await indexed(pool) == []
+    assert await count(pool, "ai_knowledge_queue") == 1  # post-reset row stays until drained or expired

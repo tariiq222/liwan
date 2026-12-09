@@ -43,9 +43,12 @@ class LiwanAiSettings(models.Model):
 
     def write(self, vals):
         switching_off = vals.get('knowledge_enabled') is False and any(self.mapped('knowledge_enabled'))
+        leaving_platform = vals.get('provider_mode') == 'tenant_key' and any(
+            record.provider_mode != 'tenant_key' and record.knowledge_enabled for record in self
+        )
         result = super().write(vals)
-        if switching_off:
-            # Turned off: the index and the text still waiting in the queue are dropped, and a later switch-on reads again.
+        if switching_off or leaving_platform:
+            # Turned off or moved to the tenant's own key: drop the index and any queued text so nothing reaches the platform embedder.
             self.env['liwan.ai.knowledge.indexer']._liwan_rebuild()
         return result
 

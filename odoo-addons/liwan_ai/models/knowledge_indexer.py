@@ -87,13 +87,21 @@ class LiwanAiKnowledgeIndexer(models.AbstractModel):
 
     @api.model
     def _liwan_indexing_enabled(self):
-        """The queue takes events, the tenant signed the AI acknowledgement and turned knowledge on, and its package includes it."""
-        return bool(
+        """The queue takes events, the tenant signed the AI acknowledgement and turned knowledge on, its package includes it,
+        it runs on the platform provider (a tenant key never sends record chunks to the platform embedder), and its platform
+        AI balance is not blocked (a free-tier or exhausted SaaS tenant does not spend the vendor's embedding budget)."""
+        settings = self.env['liwan.ai.settings']._liwan_current()
+        if not (
             self._liwan_queue_insertable()
             and self.env['liwan.ai.consent']._liwan_valid()
-            and self.env['liwan.ai.settings']._liwan_current().knowledge_enabled
-            and self.env['liwan.entitlement.service']._liwan_feature_read(KNOWLEDGE_FEATURE),
-        )
+            and settings.knowledge_enabled
+            and settings.provider_mode == 'platform'
+            and self.env['liwan.entitlement.service']._liwan_feature_read(KNOWLEDGE_FEATURE)
+        ):
+            return False
+        balance = self.env['liwan.ai.balance']
+        blocked, _resets_at = balance._liwan_ai_blocked(balance._liwan_ai_state())
+        return blocked is None
 
     @api.model
     def _liwan_cron_tick(self):

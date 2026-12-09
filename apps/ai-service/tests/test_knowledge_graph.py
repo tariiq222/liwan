@@ -39,6 +39,9 @@ class FakeStore:
     async def drain(self, embedder):
         return Drained()
 
+    async def flush_resets(self):
+        return 0
+
     async def purge_expired(self):
         return 0
 

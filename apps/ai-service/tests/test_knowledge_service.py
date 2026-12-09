@@ -3,12 +3,19 @@ from dataclasses import replace
 
 import httpx
 
+from liwan_ai_service import service
 from liwan_ai_service.control import MemoryControlState
 from liwan_ai_service.knowledge import QUEUE_MAX_AGE_HOURS, Drained
+from liwan_ai_service.tenant_config import Keyring
 from liwan_ai_service.tenant_state import TenantState
-from tests.fakes import ScriptedChatModel, SeededStates, ai_text, ai_tool_call, make_memory_app
+from tests.fakes import PLATFORM_POLICY, ScriptedChatModel, SeededStates, ai_text, ai_tool_call, make_memory_app, tool_payload
+from tests.test_contracts import PMO_AGENT, READ_TOOL
 from tests.test_knowledge_graph import REFS, SEARCH_TOOL, FakeEmbedder, FakeStore
 from tests.test_service import BODY, HEADERS, SETTINGS, fresh, parse_sse
+
+KEYRING = Keyring({"k1": "s" * 40}, "k1")
+KEY_BODY = {"provider": "anthropic", "model": "claude-test", "api_key": "sk-tenant-0123456789abcd"}
+TENANT_POLICY = {**PLATFORM_POLICY, "provider_mode": "tenant_key"}
 
 
 class KnowledgeStates(SeededStates):
@@ -30,11 +37,15 @@ async def serve_tenant(app):
 class CountingStore(FakeStore):
     def __init__(self, refs=None) -> None:
         super().__init__(refs)
-        self.drains, self.purges, self.purged = 0, 0, 0
+        self.drains, self.resets, self.purges, self.purged = 0, 0, 0, 0
 
     async def drain(self, embedder):
         self.drains += 1
         return Drained(3, self.dropped)
+
+    async def flush_resets(self):
+        self.resets += 1
+        return 0
 
     async def purge_expired(self):
         self.purges += 1
@@ -43,10 +54,8 @@ class CountingStore(FakeStore):
     dropped = 0
 
 
-def knowledge_body():
-    from tests.test_contracts import PMO_AGENT
-
-    return {**BODY, "tools": [SEARCH_TOOL], "agents": [PMO_AGENT], "company": "9"}
+def knowledge_body(*, policy=PLATFORM_POLICY, tools=(SEARCH_TOOL,)):
+    return {**BODY, "tools": list(tools), "agents": [PMO_AGENT], "company": "9", "policy": policy}
 
 
 def app_for(store, embedder, settings=SETTINGS, control=None):
@@ -124,3 +133,63 @@ async def test_a_failing_drain_does_not_skip_the_purge():
     app = app_for(store, FakeEmbedder())
     await serve_tenant(app)
     assert await app.state.drain_knowledge() == 0 and store.purges == 1
+
+
+async def test_a_tenant_key_run_never_calls_the_platform_embedder_on_start_or_resume(monkeypatch):
+    tenant_model = ScriptedChatModel([
+        ai_tool_call("ai__search_knowledge", {"query": "secret deal"}, "c_1"),
+        ai_tool_call("pmo__list_my_tasks", {}, "c_2"),
+        ai_tool_call("ai__search_knowledge", {"query": "secret follow-up"}, "c_3"),
+        ai_text("done without platform embeddings"),
+    ])
+    monkeypatch.setattr(service, "build_tenant_model", lambda *_args: tenant_model)
+    store, embedder = CountingStore(REFS), FakeEmbedder()
+    app = make_memory_app(
+        ScriptedChatModel([]), replace(SETTINGS, keyring=KEYRING), states=KnowledgeStates(store), embedder=embedder,
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://ai") as client:
+        assert (await client.put("/v1/tenant/config/key", json=KEY_BODY, headers=HEADERS)).status_code == 200
+        start_events = parse_sse((await client.post(
+            "/v1/runs", json=fresh(knowledge_body(policy=TENANT_POLICY, tools=(SEARCH_TOOL, READ_TOOL))), headers=HEADERS,
+        )).text)
+        run_id = dict(start_events)["run"]["run_id"]
+        assert dict(start_events)["tool_request"]["tool"] == "pmo.list_my_tasks"
+        resume_events = parse_sse((await client.post(
+            f"/v1/runs/{run_id}/resume",
+            json={"call_id": "c_2", "result": {"ok": True, "data": {"items": [], "total": 0}}, "policy": TENANT_POLICY},
+            headers=HEADERS,
+        )).text)
+    assert resume_events[-1][1] == {"status": "done"}
+    assert embedder.queries == [] and store.searches == []
+    # Both knowledge tool calls fell back cleanly to knowledge_unavailable without calling the platform embedder.
+    tool_replies = [tool_payload(m) for call in tenant_model.calls for m in call if m.type == "tool" and m.tool_call_id in {"c_1", "c_3"}]
+    assert len(tool_replies) >= 2 and all(reply["error"]["code"] == "knowledge_unavailable" for reply in tool_replies)
+
+
+async def test_drain_never_embeds_for_a_tenant_with_its_own_key_and_still_flushes_resets_and_purges():
+    store, embedder = CountingStore(REFS), FakeEmbedder()
+    app = app_for(store, embedder, replace(SETTINGS, keyring=KEYRING))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://ai") as client:
+        assert (await client.put("/v1/tenant/config/key", json=KEY_BODY, headers=HEADERS)).status_code == 200
+        assert await app.state.drain_knowledge() == 0
+        assert (store.drains, store.resets, store.purges) == (0, 1, 1)
+        # Removing the tenant key allows platform-mode indexing to resume normally.
+        assert (await client.delete("/v1/tenant/config/key", headers=HEADERS)).status_code == 200
+        assert await app.state.drain_knowledge() == 3
+        assert (store.drains, store.resets, store.purges) == (1, 1, 2)
+
+
+async def test_a_config_read_failure_during_drain_fails_closed_without_calling_embedder(caplog):
+    store, embedder = CountingStore(REFS), FakeEmbedder()
+    states = KnowledgeStates(store)
+    app = make_memory_app(ScriptedChatModel([]), SETTINGS, states=states, embedder=embedder)
+    await serve_tenant(app)
+
+    async def broken_config():
+        raise ConnectionError("postgresql://secret@db")
+
+    for state in states._states.values():
+        state.config.get = broken_config
+    assert await app.state.drain_knowledge() == 0
+    assert (store.drains, store.purges) == (0, 1)
+    assert "ConnectionError" in caplog.text and "secret@db" not in caplog.text
