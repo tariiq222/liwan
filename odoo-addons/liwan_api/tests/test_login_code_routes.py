@@ -345,19 +345,26 @@ class TestLoginCodeRoutes(LiwanApiCase):
                 self.assertIsNone(notices[0][3]['device'])
 
     def test_verify_still_finishes_when_notice_mail_config_is_missing_or_delivery_fails(self):
-        # Missing web.base.url and sender must never block signing in.
-        self.env['ir.config_parameter'].set_param('web.base.url', '')
-        self.env['ir.config_parameter'].set_param('mail.default.from', '')
+        # Missing web.base.url and sender must never block step 2 (/api/v1/auth/verify).
         self._issue(channel='sms')
-        res = self.api('POST', '/api/v1/auth/verify', {'code': self.sent_code()})
-        self.assertEqual(res.status_code, 200, res.text)
-        self.assertEqual(self.api('GET', '/api/v1/me').status_code, 200)
+        params = self.env['ir.config_parameter']
+        previous_base_url = params.get_param('web.base.url')
+        previous_sender = params.get_param('mail.default.from')
+        try:
+            params.set_param('web.base.url', '')
+            params.set_param('mail.default.from', '')
+            res = self.api('POST', '/api/v1/auth/verify', {'code': self.sent_code()})
+            self.assertEqual(res.status_code, 200, res.text)
+            self.assertEqual(self.api('GET', '/api/v1/me').status_code, 200)
+        finally:
+            params.set_param('web.base.url', previous_base_url or '')
+            params.set_param('mail.default.from', previous_sender or '')
 
         # A failing SMTP server must also leave sign-in unaffected.
         self.opener.cookies.clear()
         self.env['liwan.login.code'].search([]).unlink()
-        self.env['ir.config_parameter'].set_param('web.base.url', 'https://acme.liwanos.com')
-        self.env['ir.config_parameter'].set_param('mail.default.from', 'LiwanOS <no-reply@example.test>')
+        params.set_param('web.base.url', 'https://acme.liwanos.com')
+        params.set_param('mail.default.from', 'LiwanOS <no-reply@example.test>')
 
         def failing_send(server, message, *args, **kwargs):
             msg = 'smtp down'
