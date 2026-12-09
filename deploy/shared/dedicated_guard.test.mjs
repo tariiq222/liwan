@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import test, { mock } from 'node:test'
 import { createDedicatedGuard } from './dedicated_guard.mjs'
+import { DEFAULT_ONLY_HEADERS, DOCUMENT_SECURITY_HEADERS, applyDocumentHeaders } from './securityHeaders.mjs'
 import { loadDedicatedConfig } from './start_dedicated.mjs'
 
 const token = 'synthetic-local-token-'.repeat(3)
@@ -23,9 +24,9 @@ function call(url, path = '/', headers = {}, body) {
     req.on('error', reject); req.end(body)
   })
 }
-async function fixture(t, { listenHost, ...guardOptions } = {}) {
+async function fixture(t, { listenHost, binding: bindingOverride, ...guardOptions } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'liwan-dedicated-guard-')))
-  const bindingPath = join(root, 'binding.json'); writeFileSync(bindingPath, JSON.stringify(binding))
+  const bindingPath = join(root, 'binding.json'); writeFileSync(bindingPath, JSON.stringify({ ...binding, ...bindingOverride }))
   const observed = [], control = { hung: [], closed: 0 }
   control.admitted = new Promise(resolve => { control.mark = resolve })
   const target = kind => http.createServer((req, res) => {
@@ -34,6 +35,11 @@ async function fixture(t, { listenHost, ...guardOptions } = {}) {
       if (kind === 'web' && req.url === '/bff-two-hop' && control.bffHop) { control.bffHop(req, res); return }
       if (req.url === '/hang') { control.hung.push(res); res.once('close', () => { control.closed++ }); return }
       if (req.url === '/slow') { control.reply = res; control.mark(); return }
+      if (kind === 'web' && req.url === '/pay/token') res.setHeader('referrer-policy', 'no-referrer')
+      if (kind === 'web' && req.url === '/weak-headers') {
+        res.setHeader('x-frame-options', 'SAMEORIGIN')
+        res.setHeader('content-security-policy', 'upstream-policy')
+      }
       res.setHeader('set-cookie', 'session_id=raw-odoo-session; Path=/; HttpOnly'); res.end(kind)
     })
   })
@@ -383,4 +389,57 @@ test('a write whose caller stays connected is not cancelled', async t => {
   const replies = clients.map(client => new Promise(resolve => client.once('response', reply => { reply.resume(); resolve(reply.statusCode) })))
   for (const res of f.control.hung) res.end('late')
   assert.deepEqual(await Promise.all(replies), Array(BODY_CREDITS).fill(200))
+})
+
+test('dedicated edge applies document security headers to Nuxt replies and omits them on Odoo replies', async t => {
+  const f = await fixture(t)
+  const page = await call(f.url, '/projects')
+  assert.equal(page.status, 200)
+  for (const [name, value] of Object.entries(DOCUMENT_SECURITY_HEADERS)) {
+    if (DEFAULT_ONLY_HEADERS.has(name)) continue
+    assert.equal(page.headers[name], value, name)
+  }
+  assert.equal(page.headers['referrer-policy'], 'strict-origin-when-cross-origin')
+
+  // A stricter referrer policy set by the app survives; fixed headers always override weaker upstream values.
+  const tokenPage = await call(f.url, '/pay/token')
+  assert.equal(tokenPage.headers['referrer-policy'], 'no-referrer')
+  const weak = await call(f.url, '/weak-headers')
+  assert.equal(weak.headers['x-frame-options'], 'DENY')
+  assert.equal(weak.headers['content-security-policy'], DOCUMENT_SECURITY_HEADERS['content-security-policy'])
+
+  // A plain HTTP hop from a trusted edge omits HSTS while keeping the other document security headers.
+  const httpPage = await call(f.url, '/projects', {
+    'x-liwan-client-ip': '192.0.2.5', 'x-liwan-client-host': binding.host, 'x-liwan-client-proto': 'http',
+  })
+  assert.equal(httpPage.status, 200)
+  assert.equal(httpPage.headers['strict-transport-security'], undefined)
+  assert.equal(httpPage.headers['content-security-policy'], DOCUMENT_SECURITY_HEADERS['content-security-policy'])
+  assert.equal(httpPage.headers['x-content-type-options'], 'nosniff')
+  assert.equal(httpPage.headers['x-frame-options'], 'DENY')
+
+  // Odoo answers (legacy paths, reports, internal API hops) never carry the document headers.
+  for (const [path, headers] of [['/web/login', {}], ['/report/x', {}], ['/api/v1/me', internal]]) {
+    const odooReply = await call(f.url, path, headers)
+    assert.equal(odooReply.status, 200)
+    for (const name of Object.keys(DOCUMENT_SECURITY_HEADERS)) {
+      assert.equal(odooReply.headers[name], undefined, `${path}: ${name}`)
+    }
+  }
+})
+
+test('dedicated edge keeps commercial CSP origins off in non_saas mode and matches shared guard in saas mode', async t => {
+  const nonSaas = await fixture(t, { binding: { commercialMode: 'non_saas' } })
+  for (const path of ['/register', '/find-workspace', '/subscription/pay/order-123']) {
+    const res = await call(nonSaas.url, path)
+    assert.equal(res.status, 200)
+    assert.equal(res.headers['content-security-policy'], DOCUMENT_SECURITY_HEADERS['content-security-policy'], path)
+  }
+
+  const saas = await fixture(t, { binding: { commercialMode: 'saas' } })
+  for (const path of ['/register', '/find-workspace', '/subscription/pay/order-123']) {
+    const res = await call(saas.url, path)
+    assert.equal(res.status, 200)
+    assert.equal(res.headers['content-security-policy'], applyDocumentHeaders({}, path)['content-security-policy'], path)
+  }
 })
