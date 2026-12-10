@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pbx_agent.app import create_app  # noqa: E402
 from pbx_agent.callcenter import CallCenter  # noqa: E402
-from pbx_agent.cell_db import QueueMemberRow  # noqa: E402
+from pbx_agent.cell_db import CellStoreError, QueueMemberRow  # noqa: E402
 from pbx_agent.esl import SUBSCRIBED_EVENTS, EslClient, EslError  # noqa: E402
 from pbx_agent.queue import EventQueue  # noqa: E402
 
@@ -370,6 +370,40 @@ class CallCenterTest(unittest.TestCase):
         self.assertEqual(
             self.commands("callcenter_config agent set status"), [f"callcenter_config agent set status {AGENT} 'Available'"]
         )
+
+    def test_a_status_sent_before_an_unstored_break_is_applied_replaces_it(self) -> None:
+        self.store.upsert_queue_config("acme", ring_seconds=20, wrap_up_seconds=10, auto_unavailable_missed_calls=1)
+        with mock.patch.object(self.store, "upsert_agent_status", side_effect=CellStoreError("down")):
+            self.engine.handle_event(queue_event("bridge-agent-fail", cause="NO_ANSWER"))
+        # The stored status still reads available, so Odoo's request changes no value.
+        self.engine.agent_status_requested(self.tenant, "1001", "available")
+        while self.engine.apply_agent_update():
+            pass
+        self.assertEqual(
+            self.commands("callcenter_config agent set status"), [f"callcenter_config agent set status {AGENT} 'Available'"]
+        )
+
+    def test_only_the_latest_waiting_registration_of_an_agent_is_applied_after_earlier_work(self) -> None:
+        self.store.upsert_queue_config("acme", ring_seconds=20, wrap_up_seconds=10, auto_unavailable_missed_calls=1)
+        register = {
+            "Event-Name": "CUSTOM",
+            "Event-Subclass": "sofia::register",
+            "from-user": "1001",
+            "from-host": "acme.example.test",
+        }
+        self.engine.handle_event(register)
+        self.engine.handle_event(queue_event("bridge-agent-fail", cause="NO_ANSWER"))
+        for _ in range(3):
+            self.engine.handle_event(register)
+        applied = []
+        with (
+            mock.patch.object(self.engine, "_set_status", side_effect=lambda _, status: applied.append(status)),
+            mock.patch.object(self.store, "list_agent_statuses", return_value={"1001": "available"}),
+        ):
+            while self.engine.apply_agent_update():
+                pass
+        # One registration is left, and it still follows the break that came before it.
+        self.assertEqual(applied, ["On Break", "Available"])
 
     def test_a_tick_checks_every_agent_with_one_listing_and_one_queue_read_per_tenant(self) -> None:
         beta = make_tenant("beta", events_key=bytes.fromhex("33" * 32), reverse_key=bytes.fromhex("44" * 32))

@@ -13,9 +13,9 @@ import logging
 import re
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from functools import partial
-from queue import Empty, SimpleQueue
 from typing import TYPE_CHECKING
 
 from pbx_agent.cell_db import CellStoreError, QueueConfigRow
@@ -132,9 +132,13 @@ class CallCenter:
         # Callers an agent answered whose bridge to that agent is not up yet.
         self._unbridged: dict[str, tuple[TenantConfig, int]] = {}
         self._status: dict[str, str] = {}
+        # Automatic breaks not yet applied to the switch, minus those a status from Odoo has since replaced.
+        self._pending_breaks: set[tuple[str, str]] = set()
         # Agent status work found by the event listener, in event order. A rebuild holds ``_apply_lock`` for long, so
-        # the listener never takes it: another thread applies these.
-        self._agent_updates: SimpleQueue[Callable[[], None]] = SimpleQueue()
+        # the listener never takes it: another thread applies these. Only the latest registration change of an agent
+        # is kept.
+        self._agent_updates: OrderedDict[object, Callable[[], None]] = OrderedDict()
+        self._agent_update_arrived = threading.Condition()
         self._ready = False
         self._rebuild_pending = False
         self._refreshed_at = 0.0
@@ -179,6 +183,7 @@ class CallCenter:
                 del self._waiting[key]
             for key in [k for k in self._missed if k[0] == tenant.tenant_id]:
                 del self._missed[key]
+            self._pending_breaks = {k for k in self._pending_breaks if k[0] != tenant.tenant_id}
             for caller in [c for c, (owner, _) in self._unbridged.items() if owner.tenant_id == tenant.tenant_id]:
                 del self._unbridged[caller]
         with self._apply_lock:
@@ -252,12 +257,13 @@ class CallCenter:
     # Agent status
 
     def agent_status_requested(self, tenant: TenantConfig, extension: str, status: str) -> None:
-        """Store and apply a status Odoo sent. Odoo also resends it hourly, so only a different one forgets the
-        calls the agent missed before it."""
+        """Store and apply a status Odoo sent; it replaces a break still waiting to be applied. Odoo also resends it
+        hourly, so only a different one forgets the calls the agent missed before it."""
         previous = self._store.list_agent_statuses(tenant.tenant_id).get(extension)
         self._store.upsert_agent_status(tenant.tenant_id, extension=extension, status=status)
-        if status != previous:
-            with self._lock:
+        with self._lock:
+            self._pending_breaks.discard((tenant.tenant_id, extension))
+            if status != previous:
                 self._missed.pop((tenant.tenant_id, extension), None)
         self._refresh_if_member(tenant, extension)
 
@@ -348,7 +354,8 @@ class CallCenter:
             extension = event.get(user_header, "")
             tenant = self._settings.tenants.by_domain(event.get(host_header, "").lower())
             if tenant is not None and AGENT_EXTENSION.fullmatch(extension):
-                self._agent_updates.put(partial(self._refresh_if_member, tenant, extension, registered=registered))
+                update = partial(self._refresh_if_member, tenant, extension, registered=registered)
+                self._hand_over((tenant.tenant_id, extension), update)
                 return
 
     def _on_queue_event(self, event: dict[str, str]) -> None:
@@ -464,32 +471,40 @@ class CallCenter:
                 self._missed[key] = missed
                 return
             self._missed.pop(key, None)
-        stored = False
+            self._pending_breaks.add(key)
         try:
             self._store.upsert_agent_status(tenant.tenant_id, extension=extension, status="break")
-            stored = True
         except CellStoreError as exc:
             log.warning("agent break not stored: tenant %s (%s)", tenant.tenant_id, type(exc).__name__)
-        self._agent_updates.put(partial(self._apply_break, tenant, extension, stored=stored))
+        self._hand_over(object(), partial(self._apply_break, tenant, extension))
         now = self._clock()
         self._queue.enqueue(tenant.tenant_id, agent_break_event(tenant.database, extension, now=now), now=int(now))
 
-    def _apply_break(self, tenant: TenantConfig, extension: str, *, stored: bool) -> None:
+    def _apply_break(self, tenant: TenantConfig, extension: str) -> None:
         with self._apply_lock:
-            # A status Odoo sent while the break waited here replaces it.
-            if stored and self._store.list_agent_statuses(tenant.tenant_id).get(extension) != "break":
-                return
+            key = (tenant.tenant_id, extension)
+            with self._lock:
+                if key not in self._pending_breaks:
+                    return
+                self._pending_breaks.remove(key)
             try:
                 self._set_status(agent_name(tenant, extension), ENGINE_STATUS["break"])
             except EslError as exc:
                 self._defer(f"agent break of tenant {tenant.tenant_id}", exc)
 
+    def _hand_over(self, key: object, update: Callable[[], None]) -> None:
+        """Queue ``update`` last, dropping a waiting one with the same ``key``."""
+        with self._agent_update_arrived:
+            self._agent_updates.pop(key, None)
+            self._agent_updates[key] = update
+            self._agent_update_arrived.notify()
+
     def apply_agent_update(self, *, timeout: float = 0) -> bool:
         """Apply the oldest agent status change the event listener handed over; ``False`` when none arrived."""
-        try:
-            update = self._agent_updates.get(timeout=timeout)
-        except Empty:
-            return False
+        with self._agent_update_arrived:
+            if not self._agent_update_arrived.wait_for(lambda: self._agent_updates, timeout):
+                return False
+            _, update = self._agent_updates.popitem(last=False)
         update()
         return True
 
