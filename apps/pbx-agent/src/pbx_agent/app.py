@@ -52,6 +52,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 DELIVERY_TICK_SECONDS = 1
+# How long the agent status worker waits for work before it looks at the stop signal again.
+AGENT_UPDATE_WAIT_SECONDS = 1
 PRUNE_SECONDS = 3600
 WORKER_JOIN_SECONDS = 10
 HTTP_READY_TIMEOUT_SECONDS = 30.0
@@ -198,6 +200,12 @@ def create_app(
                 target=_callcenter_loop,
                 args=(callcenter, stop_event),
                 name="callcenter",
+                daemon=True,
+            ),
+            threading.Thread(
+                target=_agent_update_loop,
+                args=(callcenter, stop_event),
+                name="callcenter-agents",
                 daemon=True,
             ),
         ]
@@ -365,6 +373,14 @@ def _callcenter_loop(callcenter: CallCenter, stop: threading.Event) -> None:
             callcenter.tick()
         except Exception as exc:  # noqa: BLE001 — one bad pass must not end the worker
             log.warning("queue engine pass skipped: %s", type(exc).__name__)
+
+
+def _agent_update_loop(callcenter: CallCenter, stop: threading.Event) -> None:
+    while not stop.is_set():
+        try:
+            callcenter.apply_agent_update(timeout=AGENT_UPDATE_WAIT_SECONDS)
+        except Exception as exc:  # noqa: BLE001 — one bad update must not end the worker
+            log.warning("agent status update skipped: %s", type(exc).__name__)
 
 
 def _wait_http_ready(

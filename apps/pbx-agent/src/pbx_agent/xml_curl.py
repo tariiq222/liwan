@@ -87,6 +87,9 @@ ESL_ALLOW_CIDRS = ("127.0.0.1/32", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/1
 
 # How many queues one call may pass through, so two queues naming each other cannot hold it for ever.
 MAX_QUEUE_HOPS = 3
+# Callers of one tenant forwarded to an external number per minute when no agent takes them (never above the tenant's
+# own outbound ceiling). Counted apart from employees' calls, so a caller who keeps redialing cannot block those.
+NO_ANSWER_FORWARDS_PER_MINUTE = 5
 # Operator-provided prompts of the announcement destinations; ``unavailable`` is the configured unavailable sound.
 ANNOUNCEMENT_SOUNDS = {
     "try_later": "/usr/share/freeswitch/sounds/liwan/try-later.wav",
@@ -499,7 +502,15 @@ def _render_no_answer(
             actions.extend(
                 [
                     *_tenant_call_actions(tenant),
-                    *_outbound_line_actions(tenant, line, target, caller_key=f"queue_{queue.queue_id}", settings=settings),
+                    *_outbound_line_actions(
+                        tenant,
+                        line,
+                        target,
+                        caller_key=f"queue_{queue.queue_id}",
+                        rate_realm="liwan_noanswer_rate",
+                        per_minute=min(NO_ANSWER_FORWARDS_PER_MINUTE, tenant.max_outbound_per_minute),
+                        settings=settings,
+                    ),
                     *_no_answer_recording_actions(tenant, queue, settings, store, sound_available),
                     _outbound_bridge_action(tenant, line, target),
                 ]
@@ -515,6 +526,8 @@ def _outbound_line_actions(
     dest: str,
     *,
     caller_key: str,
+    rate_realm: str,
+    per_minute: int,
     settings: Settings,
 ) -> list[str]:
     """Per-line, rate, per-caller and duration ceilings of an outbound call, and the line's caller id."""
@@ -523,7 +536,7 @@ def _outbound_line_actions(
     ext_limit_max = settings.outbound_max_calls_per_extension
     actions = [f'        <action application="limit" data="hash liwan_line_calls {line_limit_key} {line.max_concurrent} !USER_BUSY"/>']
     if dest not in EMERGENCY_NUMBERS:
-        rate_limit = f"hash liwan_co_rate {_esc(tenant.tenant_id)} {tenant.max_outbound_per_minute}/60 !USER_BUSY"
+        rate_limit = f"hash {rate_realm} {_esc(tenant.tenant_id)} {per_minute}/60 !USER_BUSY"
         actions.extend(
             [
                 f'        <action application="limit" data="{rate_limit}"/>',
@@ -696,7 +709,15 @@ def _render_tenant_dialplan(
         f'        <action application="set" data="accountcode={_esc(tenant.tenant_id)}"/>',
         '        <action application="export" data="liwan_direction=out"/>',
         f'        <action application="limit" data="hash liwan_co_calls {_esc(tenant.tenant_id)} {tenant.max_concurrent_calls} !USER_BUSY"/>',
-        *_outbound_line_actions(tenant, line, dest, caller_key=caller_key, settings=settings),
+        *_outbound_line_actions(
+            tenant,
+            line,
+            dest,
+            caller_key=caller_key,
+            rate_realm="liwan_co_rate",
+            per_minute=tenant.max_outbound_per_minute,
+            settings=settings,
+        ),
         *_recording_actions(tenant, settings, store, sound_available),
         _outbound_bridge_action(tenant, line, dest),
     ]

@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from fakes import FakeCellStore, FakeEsl, make_settings, make_tenant, queue_row
+from fakes import FakeCellStore, FakeEsl, make_settings, make_tenant, queue_row, registration_listing
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -27,6 +27,7 @@ QUEUE = "q4@acme.example.test"
 AGENT = "1001@acme.example.test"
 CALLER = "5f0c7a1e-0000-4000-8000-000000000001"
 REGISTERED = "Total items returned: 1\n"
+LISTING = "sofia status profile internal reg"
 
 
 def registration_command(agent: str) -> str:
@@ -71,13 +72,25 @@ class CallCenterTest(unittest.TestCase):
         self.store = FakeCellStore(clock=lambda: self.now)
         self.events = EventQueue(self.settings.queue_path)
         self.addCleanup(self.events.close)
-        self.esl = FakeEsl({"module_exists mod_callcenter": "true", registration_command(AGENT): REGISTERED})
+        self.esl = FakeEsl(
+            {
+                "module_exists mod_callcenter": "true",
+                registration_command(AGENT): REGISTERED,
+                LISTING: registration_listing(AGENT),
+            }
+        )
         self.engine = CallCenter(self.settings, self.store, EslClient(self.esl), self.events, clock=lambda: self.now)
         self.store.upsert_queue(queue_row("acme"))
         self.store.upsert_agent_status("acme", extension="1001", status="available")
 
     def commands(self, prefix: str) -> list[str]:
         return [command for command in self.esl.commands if command.startswith(prefix)]
+
+    def deliver(self, event: dict[str, str]) -> None:
+        """The listener reads an event, then the agent status worker applies what it handed over."""
+        self.engine.handle_event(event)
+        while self.engine.apply_agent_update():
+            pass
 
     def join(self, caller: str = CALLER) -> None:
         self.engine.handle_event(queue_event("member-queue-start", caller=caller))
@@ -140,16 +153,14 @@ class CallCenterTest(unittest.TestCase):
         available = f"callcenter_config agent set status {AGENT} 'Available'"
         logged_out = f"callcenter_config agent set status {AGENT} 'Logged Out'"
         registration = {"Event-Name": "CUSTOM", "from-user": "1001", "from-host": "acme.example.test"}
-        self.engine.handle_event({**registration, "Event-Subclass": "sofia::register"})
+        self.deliver({**registration, "Event-Subclass": "sofia::register"})
         self.assertEqual(self.commands("callcenter_config agent set status"), [available])
         self.esl.answers[registration_command(AGENT)] = "Total items returned: 0\n"
-        self.engine.handle_event({**registration, "Event-Subclass": "sofia::unregister"})
+        self.deliver({**registration, "Event-Subclass": "sofia::unregister"})
         self.assertEqual(self.commands("callcenter_config agent set status")[-1], logged_out)
         # An expiry of one contact while another stays registered changes nothing.
         self.esl.answers[registration_command(AGENT)] = REGISTERED
-        self.engine.handle_event(
-            {"Event-Name": "CUSTOM", "Event-Subclass": "sofia::expire", "user": "1001", "host": "acme.example.test"}
-        )
+        self.deliver({"Event-Name": "CUSTOM", "Event-Subclass": "sofia::expire", "user": "1001", "host": "acme.example.test"})
         self.assertEqual(self.commands("callcenter_config agent set status")[-1], available)
         self.engine.agent_status_requested(self.tenant, "1001", "break")
         self.assertEqual(self.commands("callcenter_config agent set status")[-1], f"callcenter_config agent set status {AGENT} 'On Break'")
@@ -288,7 +299,7 @@ class CallCenterTest(unittest.TestCase):
         self.engine.handle_event(queue_event("bridge-agent-start"))
         self.engine.handle_event(miss)
         self.assertEqual(self.store.list_agent_statuses("acme"), {"1001": "available"})
-        self.engine.handle_event(miss)
+        self.deliver(miss)
         self.assertEqual(self.store.list_agent_statuses("acme"), {"1001": "break"})
         self.assertIn(f"callcenter_config agent set status {AGENT} 'On Break'", self.esl.commands)
         [queued] = self.events.due(now=int(self.now))
@@ -323,6 +334,72 @@ class CallCenterTest(unittest.TestCase):
         self.engine.agent_status_requested(self.tenant, "1001", "available")
         self.engine.handle_event(missed)
         self.assertEqual(self.store.list_agent_statuses("acme"), {"1001": "break"})
+
+    def test_the_event_listener_never_waits_for_a_running_rebuild(self) -> None:
+        self.store.upsert_queue_config("acme", ring_seconds=20, wrap_up_seconds=10, auto_unavailable_missed_calls=1)
+        register = {
+            "Event-Name": "CUSTOM",
+            "Event-Subclass": "sofia::register",
+            "from-user": "1001",
+            "from-host": "acme.example.test",
+        }
+
+        def listen() -> None:
+            self.engine.handle_event(register)
+            self.engine.handle_event(queue_event("bridge-agent-fail", cause="NO_ANSWER"))
+
+        listener = threading.Thread(target=listen, daemon=True)
+        # Held by ``rebuild`` and ``sync_tenant`` for as long as they run.
+        with self.engine._apply_lock:
+            listener.start()
+            listener.join(timeout=5)
+            self.assertFalse(listener.is_alive())
+            self.assertEqual(self.commands("callcenter_config agent set status"), [])
+        while self.engine.apply_agent_update():
+            pass
+        # Applied in event order, and the break is what the agent ends on.
+        self.assertEqual(self.commands("callcenter_config agent set status")[-1], f"callcenter_config agent set status {AGENT} 'On Break'")
+        self.assertEqual(self.events.depth(), 1)
+
+    def test_a_status_sent_before_a_waiting_break_is_applied_replaces_it(self) -> None:
+        self.store.upsert_queue_config("acme", ring_seconds=20, wrap_up_seconds=10, auto_unavailable_missed_calls=1)
+        self.engine.handle_event(queue_event("bridge-agent-fail", cause="NO_ANSWER"))
+        self.engine.agent_status_requested(self.tenant, "1001", "available")
+        while self.engine.apply_agent_update():
+            pass
+        self.assertEqual(
+            self.commands("callcenter_config agent set status"), [f"callcenter_config agent set status {AGENT} 'Available'"]
+        )
+
+    def test_a_tick_checks_every_agent_with_one_listing_and_one_queue_read_per_tenant(self) -> None:
+        beta = make_tenant("beta", events_key=bytes.fromhex("33" * 32), reverse_key=bytes.fromhex("44" * 32))
+        settings = make_settings(Path(self.tmp.name), tenants=[self.tenant, beta])
+        engine = CallCenter(settings, self.store, EslClient(self.esl), self.events, clock=lambda: self.now)
+        members = tuple(QueueMemberRow(extension=str(ext), position=1) for ext in range(1001, 1055))
+        for tenant_id in ("acme", "beta"):
+            self.store.upsert_queue(replace(queue_row(tenant_id), members=members))
+            for member in members:
+                self.store.upsert_agent_status(tenant_id, extension=member.extension, status="available")
+        engine.rebuild()
+        # Only acme's phone is registered: beta's extension of the same number must not count as present.
+        self.esl.answers[LISTING] = registration_listing(AGENT, "1002@beta.example.test")
+        self.esl.commands.clear()
+        with mock.patch.object(self.store, "list_queues", wraps=self.store.list_queues) as reads:
+            engine.tick()
+        self.assertEqual([call.args for call in reads.call_args_list], [("acme",), ("beta",)])
+        self.assertEqual(self.commands("sofia "), [LISTING])
+        # The rebuild left every agent logged out (the per-user answers say so except for 1001 of acme).
+        self.assertEqual(
+            self.commands("callcenter_config agent set status"),
+            ["callcenter_config agent set status 1002@beta.example.test 'Available'"],
+        )
+
+    def test_an_unreadable_listing_changes_no_agent(self) -> None:
+        self.engine.rebuild()
+        self.esl.answers[LISTING] = "Invalid Profile!\n"
+        self.esl.commands.clear()
+        self.engine.tick()
+        self.assertEqual(self.commands("callcenter_config agent set status"), [])
 
     def test_a_zero_missed_call_limit_never_changes_the_agent(self) -> None:
         self.store.upsert_queue_config("acme", ring_seconds=20, wrap_up_seconds=10, auto_unavailable_missed_calls=0)

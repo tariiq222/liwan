@@ -37,6 +37,8 @@ SAFE_TOKEN = re.compile(r"[A-Za-z0-9._:@-]+")
 GATEWAY_STATE_LINE = re.compile(r"^\s*State\s+([A-Za-z0-9_/-]+)\s*$", re.MULTILINE | re.IGNORECASE)
 GATEWAY_STATUS_LINE = re.compile(r"^\s*Status\s+([A-Za-z0-9_/-]+)\s*$", re.MULTILINE | re.IGNORECASE)
 TOTAL_ITEMS_LINE = re.compile(r"Total items returned:\s*(\d+)", re.IGNORECASE)
+# One per registration in a profile listing; ``Auth-User:`` does not start a line with ``User:``.
+REGISTRATION_USER_LINE = re.compile(r"^User:[ \t]+([^@\s]+)@(\S+)", re.MULTILINE)
 
 ONLINE_GATEWAY_STATES = frozenset({"REGED"})
 OFFLINE_GATEWAY_STATES = frozenset({"NOREG", "FAIL_WAIT", "FAILED", "DOWN", "UNREGED", "TRYING", "REGISTER", "EXPIRED"})
@@ -348,6 +350,17 @@ class EslClient:
         if match:
             return int(match.group(1)) > 0
         return f"User:\t{target}" in text or f"User: {target}" in text or (target in text and "Contact:" in text)
+
+    def registered_users(self, *, profile: str = "internal") -> set[str]:
+        """``sofia status profile {profile} reg``: the ``user@domain`` of every registration, in one reply.
+
+        The reply covers every tenant, so a caller matches the whole ``user@domain``. Raises ``EslError`` when the
+        switch does not answer with a listing: unknown is never "nobody is registered".
+        """
+        reply = self.run(f"sofia status profile {_require_safe_token(profile, 'profile')} reg")
+        if not TOTAL_ITEMS_LINE.search(reply):
+            raise EslError("ESL registration listing unreadable")
+        return {f"{user}@{domain.lower()}" for user, domain in REGISTRATION_USER_LINE.findall(reply)}
 
     def rescan_external(self) -> bool:
         """``sofia profile external rescan``: best-effort reload of external gateways."""

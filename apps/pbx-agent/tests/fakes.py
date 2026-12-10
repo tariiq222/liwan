@@ -32,6 +32,16 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
 
+def registration_listing(*users: str) -> str:
+    """The reply of ``sofia status profile <profile> reg`` with one registration per ``user@domain``."""
+    entries = "".join(
+        f"Call-ID:    \t{index}\nUser:       \t{user}\nContact:    \t\"\" <sip:{user}>\n"
+        f"Auth-User:  \t{user.partition('@')[0]}\nMWI-Account:\t{user}\n\n"
+        for index, user in enumerate(users)
+    )
+    return f"\nRegistrations:\n{'=' * 97}\n{entries}Total items returned: {len(users)}\n{'=' * 97}\n"
+
+
 class FakeEsl:
     """In-memory ESL ``command(cmd) -> str`` stand-in recording every FreeSWITCH command issued."""
 
@@ -54,6 +64,8 @@ class FakeEsl:
             return "true"
         if cmd.startswith("uuid_record "):
             return "+OK Success\n"
+        if cmd == "sofia status profile internal reg":
+            return registration_listing()
         if cmd.startswith("sofia profile external "):
             return "+OK\n"
         return "+OK\n"

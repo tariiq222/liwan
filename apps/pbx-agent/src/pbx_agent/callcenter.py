@@ -14,6 +14,8 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
+from functools import partial
+from queue import Empty, SimpleQueue
 from typing import TYPE_CHECKING
 
 from pbx_agent.cell_db import CellStoreError, QueueConfigRow
@@ -130,6 +132,9 @@ class CallCenter:
         # Callers an agent answered whose bridge to that agent is not up yet.
         self._unbridged: dict[str, tuple[TenantConfig, int]] = {}
         self._status: dict[str, str] = {}
+        # Agent status work found by the event listener, in event order. A rebuild holds ``_apply_lock`` for long, so
+        # the listener never takes it: another thread applies these.
+        self._agent_updates: SimpleQueue[Callable[[], None]] = SimpleQueue()
         self._ready = False
         self._rebuild_pending = False
         self._refreshed_at = 0.0
@@ -273,9 +278,36 @@ class CallCenter:
             except EslError as exc:
                 self._defer(f"agent status of tenant {tenant.tenant_id}", exc)
 
-    def _refresh_agent(self, tenant: TenantConfig, extension: str, *, registered: bool | None = None) -> None:
+    def _refresh_registrations(self) -> None:
+        """Re-check every agent's device with one registration listing, and one queue read per tenant."""
+        with self._apply_lock:
+            try:
+                registered = self._esl.registered_users()
+            except EslError as exc:
+                log.warning("device registrations not re-checked: %s", type(exc).__name__)
+                return
+            for tenant in self._settings.tenants.all():
+                extensions = sorted({m.extension for q in self._active_queues(tenant) for m in q.members})
+                statuses = self._store.list_agent_statuses(tenant.tenant_id)
+                try:
+                    for extension in extensions:
+                        present = agent_name(tenant, extension) in registered
+                        self._refresh_agent(tenant, extension, registered=present, statuses=statuses)
+                except EslError as exc:
+                    self._defer(f"agent status of tenant {tenant.tenant_id}", exc)
+
+    def _refresh_agent(
+        self,
+        tenant: TenantConfig,
+        extension: str,
+        *,
+        registered: bool | None = None,
+        statuses: dict[str, str] | None = None,
+    ) -> None:
         """Effective status: what the agent asked for while a device is registered, otherwise logged out."""
-        desired = self._store.list_agent_statuses(tenant.tenant_id).get(extension, "offline")
+        if statuses is None:
+            statuses = self._store.list_agent_statuses(tenant.tenant_id)
+        desired = statuses.get(extension, "offline")
         if desired != "offline" and registered is None:
             registered = self._esl.user_registered(tenant.domain, extension)
         self._set_status(agent_name(tenant, extension), ENGINE_STATUS[desired if registered else "offline"])
@@ -316,7 +348,7 @@ class CallCenter:
             extension = event.get(user_header, "")
             tenant = self._settings.tenants.by_domain(event.get(host_header, "").lower())
             if tenant is not None and AGENT_EXTENSION.fullmatch(extension):
-                self._refresh_if_member(tenant, extension, registered=registered)
+                self._agent_updates.put(partial(self._refresh_if_member, tenant, extension, registered=registered))
                 return
 
     def _on_queue_event(self, event: dict[str, str]) -> None:
@@ -432,17 +464,34 @@ class CallCenter:
                 self._missed[key] = missed
                 return
             self._missed.pop(key, None)
+        stored = False
         try:
             self._store.upsert_agent_status(tenant.tenant_id, extension=extension, status="break")
+            stored = True
         except CellStoreError as exc:
             log.warning("agent break not stored: tenant %s (%s)", tenant.tenant_id, type(exc).__name__)
+        self._agent_updates.put(partial(self._apply_break, tenant, extension, stored=stored))
+        now = self._clock()
+        self._queue.enqueue(tenant.tenant_id, agent_break_event(tenant.database, extension, now=now), now=int(now))
+
+    def _apply_break(self, tenant: TenantConfig, extension: str, *, stored: bool) -> None:
         with self._apply_lock:
+            # A status Odoo sent while the break waited here replaces it.
+            if stored and self._store.list_agent_statuses(tenant.tenant_id).get(extension) != "break":
+                return
             try:
                 self._set_status(agent_name(tenant, extension), ENGINE_STATUS["break"])
             except EslError as exc:
                 self._defer(f"agent break of tenant {tenant.tenant_id}", exc)
-        now = self._clock()
-        self._queue.enqueue(tenant.tenant_id, agent_break_event(tenant.database, extension, now=now), now=int(now))
+
+    def apply_agent_update(self, *, timeout: float = 0) -> bool:
+        """Apply the oldest agent status change the event listener handed over; ``False`` when none arrived."""
+        try:
+            update = self._agent_updates.get(timeout=timeout)
+        except Empty:
+            return False
+        update()
+        return True
 
     # Waiting callers
 
@@ -477,9 +526,7 @@ class CallCenter:
         now = self._clock()
         if now - self._refreshed_at >= REGISTRATION_REFRESH_SECONDS:
             self._refreshed_at = now
-            for tenant in self._settings.tenants.all():
-                for extension in sorted({m.extension for q in self._active_queues(tenant) for m in q.members}):
-                    self._refresh_if_member(tenant, extension)
+            self._refresh_registrations()
         self._announce_positions(now)
 
     def _announce_positions(self, now: float) -> None:

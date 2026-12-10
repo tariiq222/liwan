@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakes import FakeCellStore, FakeEsl, FakeObjectStore, make_bucket, make_settings, make_tenant, queue_payload
+from fakes import FakeCellStore, FakeEsl, FakeObjectStore, make_bucket, make_settings, make_tenant, queue_payload, registration_listing
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -339,11 +339,11 @@ class OdooRoutesTest(unittest.TestCase):
         )
         self.assertEqual(refused.status_code, 422)
 
-        self.esl.answers["sofia status profile internal user 1001@acme.example.test"] = (
-            "Registrations:\nUser: 1001@acme.example.test\nTotal items returned: 1\n"
+        # The listing covers the whole cell, so the same number in another domain is not this tenant's phone.
+        self.esl.answers["sofia status profile internal reg"] = registration_listing(
+            "1001@acme.example.test", "1002@beta.example.test", "11003@acme.example.test"
         )
-        self.esl.answers["sofia status profile internal user 1002@acme.example.test"] = "Total items returned: 0\n"
-        self.esl.answers["sofia status profile internal user 1003@acme.example.test"] = "Total items returned: 0\n"
+        self.esl.commands.clear()
         state = signed_request(self.client, "GET", "/agents/state")
         self.assertEqual(state.status_code, 200)
         self.assertEqual(
@@ -357,7 +357,12 @@ class OdooRoutesTest(unittest.TestCase):
             },
         )
 
-        self.esl.answers["status"] = EslError("down")
+        # One listing for every extension, however many there are.
+        self.assertEqual(
+            [c for c in self.esl.commands if c.startswith("sofia ")], ["sofia status profile internal reg"]
+        )
+
+        self.esl.answers["sofia status profile internal reg"] = EslError("down")
         self.assertEqual(signed_request(self.client, "GET", "/agents/state").status_code, 502)
 
     def test_queue_routes_answer_502_when_the_cell_database_fails(self) -> None:

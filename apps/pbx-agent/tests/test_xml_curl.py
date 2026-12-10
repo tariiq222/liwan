@@ -634,12 +634,19 @@ class XmlCurlTest(unittest.TestCase):
                 self.assertEqual(self._records(actions), expected[0] == "bridge")
                 # The queue already answered the caller, so ``record_session`` would keep the ringing.
                 self.assertNotIn("record_session", [application for application, _data in actions])
-        # An external destination passes the same ceilings as any outbound call.
+        # An external destination is capped like any outbound call, but counts its rate apart from employees' calls:
+        # a caller who keeps redialing cannot use theirs up.
         self.store.upsert_queue(replace(queue_row("acme"), no_answer_type="external", no_answer_target="+966501234567"))
         actions = self._actions(self._no_answer())
         self.assertIn(("limit", "hash liwan_line_calls acme_4 10 !USER_BUSY"), actions)
-        self.assertIn(("limit", "hash liwan_co_rate acme 25/60 !USER_BUSY"), actions)
+        self.assertIn(("limit", "hash liwan_noanswer_rate acme 5/60 !USER_BUSY"), actions)
+        self.assertFalse(any("liwan_co_rate" in data for _, data in actions))
         self.assertIn(("limit", "hash liwan_ext_calls acme_queue_4 2 !USER_BUSY"), actions)
+        # The forward rate never exceeds the tenant's own outbound ceiling.
+        settings = self.settings
+        self.settings = make_settings(self.root, tenants=[replace(self.tenant_a, max_outbound_per_minute=2)])
+        self.assertIn(("limit", "hash liwan_noanswer_rate acme 2/60 !USER_BUSY"), self._actions(self._no_answer()))
+        self.settings = settings
         self.store.delete_line("acme", line_id=4)
         self.assertNotIn("bridge", [application for application, _data in self._actions(self._no_answer())])
 

@@ -32,7 +32,18 @@ from functools import partial
 from pathlib import Path
 from unittest import mock
 
-from fakes import FakeCellStore, FakeEsl, FakeObjectStore, Recorder, make_bucket, make_settings, make_tenant, queue_payload, queue_row
+from fakes import (
+    FakeCellStore,
+    FakeEsl,
+    FakeObjectStore,
+    Recorder,
+    make_bucket,
+    make_settings,
+    make_tenant,
+    queue_payload,
+    queue_row,
+    registration_listing,
+)
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -1086,10 +1097,12 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
         self.assertEqual(self.store.find_queue_by_number("acme", "700").name, "Support")
         assert_beta_untouched()
 
+        # The switch lists the whole cell: A's phone with the same number never marks B's as registered.
+        self.esl.answers["sofia status profile internal reg"] = registration_listing("1001@acme.example.test")
         state_b = signed_request(self.client, "GET", "/agents/state", **beta)
-        self.assertEqual([agent["extension"] for agent in state_b.json()["agents"]], ["1001"])
-        self.assertIn("sofia status profile internal user 1001@beta.example.test", self.esl.commands)
-        self.assertNotIn("sofia status profile internal user 1002@beta.example.test", self.esl.commands)
+        self.assertEqual(
+            [(agent["extension"], agent["device_registered"]) for agent in state_b.json()["agents"]], [("1001", False)]
+        )
 
         self.assertEqual(signed_request(self.client, "DELETE", "/queues/4", **acme).status_code, 200)
         self.assertEqual(self.store.list_queues("acme"), [])

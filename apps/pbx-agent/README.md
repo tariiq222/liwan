@@ -48,7 +48,8 @@ Odoo is unreachable. Queues are named `q<id>@<tenant domain>` and agents `<exten
   loaded and rebuilds all tenants' queues, agents, tiers and waiting counts. A failed apply is retried.
 - **Calls:** a DID or an internal call to a queue number enters `callcenter`. A caller the queue gives up on (maximum
   wait, used-up retries, full queue) goes to the dialplan destination `liwan_noanswer_<id>`. A call passes through at
-  most three queues.
+  most three queues. Forwarding such a caller to an external number is limited to five a minute per tenant (or the
+  tenant's outbound ceiling when lower), counted apart from employees' outbound calls.
 - **Agents:** the status Odoo asked for applies while a device is registered, otherwise the agent is logged out. After
   the tenant's limit of consecutive missed calls the agent goes on break and an `agent` event is sent to Odoo.
 - **Recording:** a queue call is recorded from the moment the caller is connected to an agent; a no-answer destination

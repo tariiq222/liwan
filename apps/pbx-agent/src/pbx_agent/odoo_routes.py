@@ -19,6 +19,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError, model_validator
 
+from pbx_agent.callcenter import agent_name
 from pbx_agent.cell_db import CellStoreError, QueueMemberRow, QueueRow
 from pbx_agent.esl import EslError
 from pbx_agent.object_storage import ObjectStorageError, RecordingObjectStore, S3RecordingStore
@@ -738,15 +739,17 @@ def register_odoo_routes(
         except CellStoreError as error:
             raise HTTPException(status_code=502) from error
         # An unreachable switch is unknown presence, never "every device is unregistered".
-        if not await run_in_threadpool(esl.reachable):
-            raise HTTPException(status_code=502)
+        try:
+            registered = await run_in_threadpool(esl.registered_users)
+        except EslError as error:
+            raise HTTPException(status_code=502) from error
         # ``engine_state`` is null for an extension that is no agent of the queue engine.
         states = await run_in_threadpool(callcenter.agent_states, tenant)
         return {
             "agents": [
                 {
                     "extension": ext,
-                    "device_registered": await run_in_threadpool(esl.user_registered, tenant.domain, ext),
+                    "device_registered": agent_name(tenant, ext) in registered,
                     "engine_state": states.get(ext),
                 }
                 for ext in extensions
