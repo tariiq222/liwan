@@ -2,9 +2,12 @@ import type { AppManifest } from '../types'
 
 /**
  * The telephony application's web surface. Everything here is data: the shell discovers this file, so no navigation
- * or `nuxt.config.ts` change is needed (web-rules). `telephony.use` gates the call log; the settings page has three
- * parts — lines, extensions, and recording settings — and each needs `telephony.manage`.
+ * or `nuxt.config.ts` change is needed (web-rules). `telephony.use` gates the call log; every part of the settings page
+ * needs `telephony.manage`, and the queue parts and pages also need the `telephony.queues` feature. The agents page is
+ * the supervisor's: `telephony.supervise` and the queues feature.
  */
+const QUEUES_FEATURE = 'telephony.queues'
+
 const manifest: AppManifest = {
   id: 'telephony',
   feature: 'telephony.enabled',
@@ -12,15 +15,20 @@ const manifest: AppManifest = {
   rail: [{ id: 'telephony', labelKey: 'telephony.title', icon: 'i-lucide-phone', to: '/calls', order: 110 }],
   nav: [
     { to: '/calls', labelKey: 'telephony.nav.calls', icon: 'i-lucide-phone-call', shortcut: '', capability: 'telephony.use' },
+    { to: '/calls/agents', labelKey: 'telephony.agent.title', icon: 'i-lucide-headset', shortcut: '', capability: 'telephony.supervise', feature: QUEUES_FEATURE },
   ],
   appCard: { category: 'sales', plan: 'addon' },
   contextLinks: () => [
     { id: 'telephony-calls', labelKey: 'telephony.nav.calls', icon: 'i-lucide-phone-call', to: '/calls', capability: 'telephony.use' },
+    { id: 'telephony-agents', labelKey: 'telephony.agent.title', icon: 'i-lucide-headset', to: '/calls/agents', capability: 'telephony.supervise', feature: QUEUES_FEATURE },
   ],
   landing: [{ path: '/calls', capability: 'telephony.use' }],
+  isNavActive: (path, target) => (target === '/calls' && path === '/calls/agents' ? false : undefined),
   routeCapabilities: [
+    { pattern: /^\/calls\/agents$/, capability: 'telephony.supervise', feature: QUEUES_FEATURE },
     { pattern: /^\/calls(?:\/|$)/, capability: 'telephony.use' },
     { pattern: /^\/settings\/apps\/telephony\/lines\/(?:new|[^/]+\/edit)$/, capability: 'telephony.manage' },
+    { pattern: /^\/settings\/apps\/telephony\/queues\/(?:new|[^/]+\/edit)$/, capability: 'telephony.manage', feature: QUEUES_FEATURE },
   ],
   callChip: {
     capability: 'telephony.use',
@@ -35,6 +43,9 @@ const manifest: AppManifest = {
       { id: 'lines', labelKey: 'telephony.settings.lines', icon: 'i-lucide-cable', capability: 'telephony.manage' },
       { id: 'extensions', labelKey: 'telephony.settings.extensions', icon: 'i-lucide-headset', capability: 'telephony.manage' },
       { id: 'recording', labelKey: 'telephony.settings.recording', icon: 'i-lucide-mic', capability: 'telephony.manage' },
+      { id: 'queues', labelKey: 'telephony.settings.queues', icon: 'i-lucide-users', capability: 'telephony.manage', feature: QUEUES_FEATURE },
+      { id: 'queueSettings', labelKey: 'telephony.settings.queueSettings', icon: 'i-lucide-sliders-horizontal', capability: 'telephony.manage', feature: QUEUES_FEATURE },
+      { id: 'breakReasons', labelKey: 'telephony.settings.breakReasons', icon: 'i-lucide-coffee', capability: 'telephony.manage', feature: QUEUES_FEATURE },
     ],
   },
 }

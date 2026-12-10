@@ -1,4 +1,4 @@
-"""The 14 private routes Odoo calls on the FreeSWITCH cell agent, authenticated with per-tenant reverse HMAC-SHA256.
+"""The 19 private routes Odoo calls on the FreeSWITCH cell agent, authenticated with per-tenant reverse HMAC-SHA256.
 
 Every request verifies ``X-Liwan-Telephony-Timestamp``, ``X-Liwan-Telephony-Signature`` and
 ``X-Liwan-Telephony-Database`` over ``<timestamp>\\n<METHOD>\\n<path>\\n<raw_body>`` by resolving
@@ -17,9 +17,10 @@ from typing import TYPE_CHECKING, Literal, TypeVar
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError, model_validator
 
-from pbx_agent.cell_db import CellStoreError
+from pbx_agent.callcenter import agent_name
+from pbx_agent.cell_db import CellStoreError, QueueMemberRow, QueueRow
 from pbx_agent.esl import EslError
 from pbx_agent.object_storage import ObjectStorageError, RecordingObjectStore, S3RecordingStore
 from pbx_agent.recordings import (
@@ -44,6 +45,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
+    from pbx_agent.callcenter import CallCenter
     from pbx_agent.cell_db import CellStore
     from pbx_agent.esl import EslClient
     from pbx_agent.queue import EventQueue
@@ -54,6 +56,14 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 EXTENSION_NUMBER = re.compile(r"[0-9]{2,10}")
+E164_PATTERN = r"^\+[1-9][0-9]{1,14}$"
+# The shape of a destination ``target`` per destination type; ``hangup`` has none.
+TARGET_PATTERNS = {
+    "extension": EXTENSION_NUMBER,
+    "queue": re.compile(r"[1-9][0-9]{0,9}"),
+    "announcement": re.compile(r"unavailable|try_later|closed"),
+    "external": re.compile(E164_PATTERN),
+}
 LINK_SECONDS = 60
 LINK_CLOCK_TOLERANCE_SECONDS = 300
 MAX_RECORDING_DELETIONS = 500
@@ -125,8 +135,15 @@ class RecordingSweepRequest(BaseModel):
 class LineRouteItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    did: str = Field(pattern=r"^\+[1-9][0-9]{1,14}$")
-    extension: str = Field(pattern=r"^[0-9]{2,10}$")
+    did: str = Field(pattern=E164_PATTERN)
+    target_type: Literal["extension", "queue"]
+    target: str
+
+    @model_validator(mode="after")
+    def _target_matches_type(self) -> LineRouteItem:
+        if not TARGET_PATTERNS[self.target_type].fullmatch(self.target):
+            raise ValueError("target does not match target_type")
+        return self
 
 
 class LineSyncRequest(BaseModel):
@@ -155,6 +172,71 @@ class LineTestRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     database: str = Field(min_length=1, max_length=64)
+
+
+class QueueNoAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["extension", "queue", "announcement", "external", "hangup"]
+    target: str | None
+
+    @model_validator(mode="after")
+    def _target_matches_type(self) -> QueueNoAnswer:
+        pattern = TARGET_PATTERNS.get(self.type)
+        if pattern is None:
+            if self.target is not None:
+                raise ValueError("hangup takes no target")
+        elif self.target is None or not pattern.fullmatch(self.target):
+            raise ValueError("target does not match type")
+        return self
+
+
+class QueueMemberItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    extension: str = Field(pattern=r"^[0-9]{2,10}$")
+    position: StrictInt = Field(ge=1)
+
+
+class QueueSyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    database: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=80)
+    number: str = Field(pattern=r"^[0-9]{2,10}$")
+    strategy: Literal["ring_all", "longest_idle", "round_robin", "sequential"]
+    max_wait_seconds: StrictInt = Field(ge=10, le=7200)
+    no_answer_retries: StrictInt = Field(ge=0, le=20)
+    max_waiting_callers: StrictInt = Field(ge=0, le=500)
+    hold_music: Literal["default", "ringback", "silence"]
+    position_announcement: StrictBool
+    position_announcement_seconds: StrictInt = Field(ge=15, le=300)
+    recording: Literal["policy", "never"]
+    no_answer: QueueNoAnswer
+    members: list[QueueMemberItem]
+    active: StrictBool
+
+    @model_validator(mode="after")
+    def _members_are_unique(self) -> QueueSyncRequest:
+        if len({member.extension for member in self.members}) != len(self.members):
+            raise ValueError("an extension is listed twice")
+        return self
+
+
+class QueueConfigRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    database: str = Field(min_length=1, max_length=64)
+    ring_seconds: StrictInt = Field(ge=5, le=120)
+    wrap_up_seconds: StrictInt = Field(ge=0, le=600)
+    auto_unavailable_missed_calls: StrictInt = Field(ge=0, le=20)
+
+
+class AgentStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    database: str = Field(min_length=1, max_length=64)
+    status: Literal["available", "break", "offline"]
 
 
 def _request_path(request: Request) -> str | None:
@@ -231,7 +313,7 @@ def _require_extension(extension: str) -> str:
     return extension
 
 
-def _require_line_id(raw: str) -> int:
+def _require_record_id(raw: str) -> int:
     if not raw.isascii() or not raw.isdigit():
         raise HTTPException(status_code=422)
     value = int(raw)
@@ -302,11 +384,12 @@ def register_odoo_routes(
     *,
     live_call: Callable[[str, str], bool],
     esl: EslClient,
+    callcenter: CallCenter,
     object_store: RecordingObjectStore | None = None,
     queue: EventQueue | None = None,
     clock: Callable[[], float] = time.time,
 ) -> None:
-    """Mount all 14 private Odoo -> pbx-agent routes on ``app``."""
+    """Mount all 19 private Odoo -> pbx-agent routes on ``app``."""
     rec_store = object_store if object_store is not None else S3RecordingStore(clock=clock)
 
     @app.post("/registration", response_model=RegistrationAnswer)
@@ -490,7 +573,7 @@ def register_odoo_routes(
         now = clock()
         raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
         body = _parse_body(raw_body, LineSyncRequest, tenant)
-        parsed_id = _require_line_id(line_id)
+        parsed_id = _require_record_id(line_id)
         device_username: str | None = None
         device_password: str | None = None
         effective_username = body.auth_username
@@ -517,7 +600,7 @@ def register_odoo_routes(
                 max_concurrent=body.max_concurrent,
                 active=body.active,
                 is_default_outbound=body.is_default_outbound,
-                routes=[(item.did, item.extension) for item in body.routes],
+                routes=[(item.did, item.target_type, item.target) for item in body.routes],
             )
         except CellStoreError as error:
             raise HTTPException(status_code=502) from error
@@ -537,7 +620,7 @@ def register_odoo_routes(
     @app.delete("/lines/{line_id}")
     async def delete_line(line_id: str, request: Request) -> dict:
         _raw, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue)
-        parsed_id = _require_line_id(line_id)
+        parsed_id = _require_record_id(line_id)
         try:
             await run_in_threadpool(store.delete_line, tenant.tenant_id, line_id=parsed_id)
         except CellStoreError as error:
@@ -552,7 +635,7 @@ def register_odoo_routes(
         now = clock()
         raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
         _parse_body(raw_body, LineTestRequest, tenant)
-        parsed_id = _require_line_id(line_id)
+        parsed_id = _require_record_id(line_id)
         if not await run_in_threadpool(esl.reachable):
             return {"state": "failed", "detail": "FreeSWITCH ESL is unreachable."}
         try:
@@ -573,3 +656,102 @@ def register_odoo_routes(
         if state == "unknown":
             return {"state": "unregistered", "detail": "Gateway state is unknown."}
         return {"state": "failed", "detail": "Line gateway was not found on FreeSWITCH."}
+
+    # Registered before ``/queues/{queue_id}`` so ``config`` is never read as a queue id.
+    @app.put("/queues/config")
+    async def set_queue_config(request: Request) -> dict:
+        now = clock()
+        raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
+        body = _parse_body(raw_body, QueueConfigRequest, tenant)
+        try:
+            await run_in_threadpool(
+                store.upsert_queue_config,
+                tenant.tenant_id,
+                ring_seconds=body.ring_seconds,
+                wrap_up_seconds=body.wrap_up_seconds,
+                auto_unavailable_missed_calls=body.auto_unavailable_missed_calls,
+            )
+        except CellStoreError as error:
+            raise HTTPException(status_code=502) from error
+        await run_in_threadpool(callcenter.sync_tenant, tenant)
+        return {"applied": True}
+
+    @app.put("/queues/{queue_id}")
+    async def sync_queue(queue_id: str, request: Request) -> dict:
+        now = clock()
+        raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
+        body = _parse_body(raw_body, QueueSyncRequest, tenant)
+        parsed_id = _require_record_id(queue_id)
+        members = sorted(body.members, key=lambda item: (item.position, item.extension))
+        row = QueueRow(
+            tenant_id=tenant.tenant_id,
+            queue_id=parsed_id,
+            name=body.name,
+            number=body.number,
+            strategy=body.strategy,
+            max_wait_seconds=body.max_wait_seconds,
+            no_answer_retries=body.no_answer_retries,
+            max_waiting_callers=body.max_waiting_callers,
+            hold_music=body.hold_music,
+            position_announcement=body.position_announcement,
+            position_announcement_seconds=body.position_announcement_seconds,
+            recording=body.recording,
+            no_answer_type=body.no_answer.type,
+            no_answer_target=body.no_answer.target,
+            active=body.active,
+            members=tuple(QueueMemberRow(extension=item.extension, position=item.position) for item in members),
+        )
+        try:
+            await run_in_threadpool(store.upsert_queue, row)
+        except CellStoreError as error:
+            raise HTTPException(status_code=502) from error
+        await run_in_threadpool(callcenter.sync_tenant, tenant, reload_ids=(parsed_id,))
+        return {"synced": True, "queue_id": parsed_id}
+
+    @app.delete("/queues/{queue_id}")
+    async def delete_queue(queue_id: str, request: Request) -> dict:
+        _raw, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue)
+        parsed_id = _require_record_id(queue_id)
+        try:
+            await run_in_threadpool(store.delete_queue, tenant.tenant_id, queue_id=parsed_id)
+        except CellStoreError as error:
+            raise HTTPException(status_code=502) from error
+        await run_in_threadpool(callcenter.sync_tenant, tenant)
+        return {"deleted": True, "queue_id": parsed_id}
+
+    @app.put("/agents/{extension}/status")
+    async def set_agent_status(extension: str, request: Request) -> dict:
+        now = clock()
+        raw_body, tenant = await _verify_reverse(request, settings, now=now, queue=queue)
+        body = _parse_body(raw_body, AgentStatusRequest, tenant)
+        ext = _require_extension(extension)
+        try:
+            await run_in_threadpool(callcenter.agent_status_requested, tenant, ext, body.status)
+        except CellStoreError as error:
+            raise HTTPException(status_code=502) from error
+        return {"extension": ext, "status": body.status}
+
+    @app.get("/agents/state")
+    async def agents_state(request: Request) -> dict:
+        _raw, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue)
+        try:
+            extensions = await run_in_threadpool(store.list_agent_extensions, tenant.tenant_id)
+        except CellStoreError as error:
+            raise HTTPException(status_code=502) from error
+        # An unreachable switch is unknown presence, never "every device is unregistered".
+        try:
+            registered = await run_in_threadpool(esl.registered_users)
+        except EslError as error:
+            raise HTTPException(status_code=502) from error
+        # ``engine_state`` is null for an extension that is no agent of the queue engine.
+        states = await run_in_threadpool(callcenter.agent_states, tenant)
+        return {
+            "agents": [
+                {
+                    "extension": ext,
+                    "device_registered": agent_name(tenant, ext) in registered,
+                    "engine_state": states.get(ext),
+                }
+                for ext in extensions
+            ]
+        }

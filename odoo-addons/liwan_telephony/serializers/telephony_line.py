@@ -1,19 +1,15 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from .telephony_call import _dt
+from .telephony_destination import dump_destination
 
 
 def dump_line_number(row):
-    """One DID row on a line, with the internal extension it routes to (if any)."""
-    extension = row.extension_id
+    """One DID row on a line, with the extension or queue it routes to (if any)."""
     return {
         'number': row.number,
-        'extension': (
-            {
-                'id': extension.id,
-                'number': extension.number,
-                'userName': extension.user_id.name if extension.user_id else None,
-            }
-            if extension
+        'destination': (
+            dump_destination(row.destination_type, extension=row.extension_id, queue=row.queue_id)
+            if row.destination_type
             else None
         ),
     }

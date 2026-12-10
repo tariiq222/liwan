@@ -70,6 +70,21 @@ const KNOWN_CALLER = {
   saveContactTo: null,
 }
 
+const AGENT_STATUS: NonNullable<CallChipState['agentStatus']> = {
+  label: 'حالتي',
+  value: 'available',
+  options: [
+    { value: 'available', label: 'متاح' },
+    { value: 'break', label: 'استراحة' },
+    { value: 'break:1', label: 'استراحة · صلاة' },
+    { value: 'offline', label: 'غير متصل' },
+  ],
+  pending: false,
+  disabled: false,
+  hint: null,
+  error: null,
+}
+
 function chipStory(overrides: Partial<CallChipState>, defaultOpen = false) {
   return () => ({
     components: { ShellCallChip },
@@ -104,6 +119,9 @@ function chipStory(overrides: Partial<CallChipState>, defaultOpen = false) {
             return null
           },
           sendDtmf: () => {},
+          setAgentStatus: (value: string) => {
+            if (state.value.agentStatus) state.value = { ...state.value, agentStatus: { ...state.value.agentStatus, value } }
+          },
           retry: () => {
             state.value = { ...BASE_STATE }
           },
@@ -202,5 +220,17 @@ export const Failed: Story = {
   render: chipStory({
     phase: 'failed',
     failure: 'تعذّر الاتصال بخادم الاتصالات',
+  }, true),
+}
+
+export const QueueAgent: Story = {
+  name: 'موظف قائمة انتظار يختار حالته',
+  render: chipStory({ agentStatus: AGENT_STATUS }, true),
+}
+
+export const AgentStatusBySupervisor: Story = {
+  name: 'الحالة يحددها المشرف',
+  render: chipStory({
+    agentStatus: { ...AGENT_STATUS, value: 'break:1', disabled: true, hint: 'يحدد حالتك المشرف' },
   }, true),
 }

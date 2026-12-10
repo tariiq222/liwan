@@ -4,7 +4,8 @@
 Every route needs the feature, the current company and ``telephony.manage`` to write, and ``telephony.use`` to read
 (except ``/lines/host-info``, which is a manager setup aid). A write names the field it refuses: an unknown key, a wrong
 type and an out-of-range value each answer 422 ``invalid``. No provider or gateway password is stored in Odoo:
-``authPassword`` is write-only, forwarded straight to ``pbx-agent`` on sync, and never persisted or returned.
+``authPassword`` is write-only, forwarded straight to ``pbx-agent`` on sync, and never persisted or returned. A number
+routed to a queue also needs the queues feature.
 """
 import logging
 import re
@@ -23,13 +24,17 @@ from odoo.addons.liwan_api.controllers.common import (
     requires_feature,
 )
 from odoo.addons.liwan_telephony.models.agent_client import AGENT_BAD_ANSWER
-from odoo.addons.liwan_telephony.models.feature_registry import EVENTS_FEATURE
+from odoo.addons.liwan_telephony.models.feature_registry import (
+    EVENTS_FEATURE,
+    QUEUES_FEATURE,
+)
 from odoo.addons.liwan_telephony.models.telephony_extension import EXTENSION_NUMBER
 from odoo.addons.liwan_telephony.models.telephony_line import (
     AUTH_METHODS,
     CONCURRENT_MAX,
     CONCURRENT_MIN,
     DIAL_PREFIX_MAX_DIGITS,
+    DID_DESTINATION_TYPES,
     E164,
     HOST_MAX_LENGTH,
     KINDS,
@@ -41,6 +46,7 @@ from odoo.addons.liwan_telephony.models.telephony_line import (
     STATE_DETAIL_MAX_LENGTH,
     USERNAME_MAX_LENGTH,
 )
+from odoo.addons.liwan_telephony.models.telephony_queue import ANNOUNCEMENTS
 from odoo.addons.liwan_telephony.serializers.telephony_extension import (
     dump_extension,
     dump_extensions,
@@ -57,7 +63,17 @@ LINE_KEYS = frozenset({
     'name', 'kind', 'authMethod', 'providerHost', 'providerPort', 'authUsername', 'authPassword',
     'numbers', 'outboundFormat', 'callerId', 'maxConcurrent', 'isDefaultOutbound',
 })
-LINE_NUMBER_KEYS = frozenset({'number', 'extensionId'})
+LINE_NUMBER_KEYS = frozenset({'number', 'destination'})
+# The member of a destination write that names the target of each type; a hang-up has none.
+DESTINATION_MEMBERS = {
+    'extension': 'extensionId',
+    'queue': 'queueId',
+    'announcement': 'announcement',
+    'external': 'number',
+    'hangup': None,
+}
+# The model each record target of a destination is looked up in.
+DESTINATION_MODELS = {'extension': 'liwan.telephony.extension', 'queue': 'liwan.telephony.queue'}
 TEST_RESULT_STATES = frozenset({'connected', 'unregistered', 'failed'})
 USERNAME_FORBIDDEN = frozenset(';\'"@:/')
 EXTENSION_KEYS = frozenset({'number', 'userId'})
@@ -79,7 +95,7 @@ def _no_extra_keys(payload, keys):
 
 
 def _choice(value, selection, field):
-    if value not in dict(selection):
+    if not isinstance(value, str) or value not in dict(selection):
         _refuse(field, f'{field} must be one of {", ".join(dict(selection))}')
     return value
 
@@ -130,36 +146,60 @@ def _e164(field):
     return check
 
 
+def parse_destination(value, types, field):
+    """``(type, target)`` of a destination write whose type is one of ``types``, or 422 naming ``field``.
+
+    The write carries ``type`` and exactly the member that type names. A record target is an extension or a queue of
+    the current company, archived or not; the target of a hang-up is None.
+    """
+    if not isinstance(value, dict):
+        _refuse(field, f'{field} must be a destination')
+    kind = _choice(value.get('type'), types, field)
+    member = DESTINATION_MEMBERS[kind]
+    if set(value) != {'type', member} - {None}:
+        _refuse(field, f'a {kind} destination carries type' + (f' and {member}' if member else ' alone'))
+    if kind == 'queue':
+        request.env['liwan.entitlement.service'].require(QUEUES_FEATURE)
+    if member is None:
+        return kind, None
+    target = value[member]
+    if kind in DESTINATION_MODELS:
+        if type(target) is not int or target <= 0 or not request.env[DESTINATION_MODELS[kind]].with_context(
+            active_test=False,
+        ).search_count([('id', '=', target), ('company_id', '=', request.env.company.id)]):
+            _refuse(field, f'{member} must name a record of the current company')
+    elif kind == 'announcement':
+        _choice(target, ANNOUNCEMENTS, field)
+    elif not isinstance(target, str) or not E164.fullmatch(target):
+        _refuse(field, f'{member} must be in E.164, {E164_EXAMPLE}')
+    return kind, target
+
+
 def _numbers(value):
     if not isinstance(value, list):
         _refuse('numbers', f'numbers must be a list of number entries, each in E.164, {E164_EXAMPLE}')
     seen = set()
     entries = []
-    ext_ids = set()
     for item in value:
         if not isinstance(item, dict) or not set(item).issubset(LINE_NUMBER_KEYS):
-            _refuse('numbers', 'every number entry must carry number and optional extensionId')
+            _refuse('numbers', 'every number entry must carry number and destination')
         number = item.get('number')
         if not isinstance(number, str) or not E164.fullmatch(number):
             _refuse('numbers', f'every number must be in E.164, {E164_EXAMPLE}')
         if number in seen:
             _refuse('numbers', 'a number appears twice')
         seen.add(number)
-        ext_id = item.get('extensionId')
-        if ext_id is not None:
-            if type(ext_id) is not int or ext_id <= 0:
-                _refuse('numbers', 'extensionId must be a positive extension id or null')
-            ext_ids.add(ext_id)
-        entries.append({'number': number, 'extension_id': ext_id or False})
-    if ext_ids:
-        valid_ids = set(
-            request.env['liwan.telephony.extension'].with_context(active_test=False).search([
-                ('id', 'in', list(ext_ids)),
-                ('company_id', '=', request.env.company.id),
-            ]).ids,
+        destination = item.get('destination')
+        kind, target = (
+            (False, None) if destination is None
+            else parse_destination(destination, DID_DESTINATION_TYPES, 'numbers')
         )
-        if ext_ids - valid_ids:
-            _refuse('numbers', 'every routed extension must belong to the current company')
+        entries.append({
+            'number': number,
+            'destination_type': kind,
+            'extension_id': target if kind == 'extension' else False,
+            'queue_id': target if kind == 'queue' else False,
+        })
     return entries
 
 
@@ -538,4 +578,10 @@ class TelephonyLinesController(http.Controller):
                 ])
                 for line in routed_lines:
                     line._liwan_queue_agent_push()
+                member_queues = request.env['liwan.telephony.queue'].with_context(active_test=False).search([
+                    ('company_id', '=', request.env.company.id),
+                    ('member_ids.extension_id', '=', extension.id),
+                ])
+                for queue in member_queues:
+                    queue._liwan_queue_agent_push()
         return dump_extension(extension)

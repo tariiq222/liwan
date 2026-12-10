@@ -51,19 +51,51 @@ class EslClientTest(unittest.TestCase):
     def test_user_registered_profile_rescan_reload_acl_and_kill_gateway(self) -> None:
         fake = FakeEsl(
             {
-                "sofia status profile internal reg line_5@acme.example.test": "Total items returned: 1\n",
-                "sofia status profile external reg line_5@acme.example.test": "Total items returned: 1\n",
-                "sofia status profile internal reg line_6@acme.example.test": "Total items returned: 0\n",
+                "sofia status profile internal user line_5@acme.example.test": "Total items returned: 1\n",
+                "sofia status profile external user line_5@acme.example.test": "Total items returned: 1\n",
+                "sofia status profile internal user line_6@acme.example.test": "Total items returned: 0\n",
             }
         )
         client = EslClient(fake)
         self.assertTrue(client.user_registered("acme.example.test", "line_5"))
         self.assertTrue(client.user_registered("acme.example.test", "line_5", profile="external"))
         self.assertFalse(client.user_registered("acme.example.test", "line_6"))
+        # ``sofia status profile <profile> reg <user>`` finds nothing on a real switch.
+        self.assertEqual(fake.commands[0], "sofia status profile internal user line_5@acme.example.test")
         self.assertTrue(client.rescan_external())
         self.assertTrue(client.reload_acl())
         self.assertIn("reloadacl", fake.commands)
         self.assertTrue(client.kill_gateway("acme", 5))
+
+    def test_registered_users_reads_every_registration_of_a_profile_in_one_listing(self) -> None:
+        # Copied from a real switch with phones of two tenants.
+        listing = (
+            "\nRegistrations:\n=====\n"
+            "Call-ID:    \t3fccfddd8bae\nUser:       \t101@acme.test\nContact:    \t\"\" <sip:101@192.168.163.3:39034>\n"
+            "Agent:      \tunknown\nStatus:     \tRegistered(UDP)(unknown) EXP(2026-12-10 21:12:30) EXPSECS(3653)\n"
+            "Auth-User:  \t101-a\nAuth-Realm: \tacme.test\nMWI-Account:\t101@acme.test\n\n"
+            "Call-ID:    \tc24b9f76c74e\nUser:       \t103@beta.test\nContact:    \t\"\" <sip:103@192.168.163.3:57360>\n"
+            "Auth-User:  \t103-a\nAuth-Realm: \tbeta.test\nMWI-Account:\t103@beta.test\n\n"
+            "Total items returned: 2\n=====\n"
+        )
+        fake = FakeEsl({"sofia status profile internal reg": listing})
+        client = EslClient(fake)
+        self.assertEqual(client.registered_users(), {"101@acme.test", "103@beta.test"})
+        self.assertEqual(fake.commands, ["sofia status profile internal reg"])
+        for unreadable in ("Invalid Profile!\n", "-ERR no\n", EslError("down")):
+            with self.subTest(reply=unreadable), self.assertRaises(EslError):
+                fake.answers["sofia status profile internal reg"] = unreadable
+                client.registered_users()
+
+    def test_sound_available_asks_the_switch_about_files_only(self) -> None:
+        fake = FakeEsl({"file_exists /sounds/gone.wav": "false", "file_exists /sounds/error.wav": EslError("down")})
+        client = EslClient(fake)
+        self.assertTrue(client.sound_available("/sounds/there.wav"))
+        self.assertFalse(client.sound_available("/sounds/gone.wav"))
+        self.assertFalse(client.sound_available("/sounds/error.wav"))
+        fake.commands.clear()
+        self.assertTrue(client.sound_available("tone_stream://%(400,200,400,450);loops=3"))
+        self.assertEqual(fake.commands, [])
 
     def test_channels_by_call_strictly_filters_by_accountcode_and_domain(self) -> None:
         payload = json.dumps(

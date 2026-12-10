@@ -1,12 +1,16 @@
 <script setup lang="ts">
+import TelephonyBreakReasonsCard from '@/components/telephony/TelephonyBreakReasonsCard.vue'
 import TelephonyExtensionsCard from '@/components/telephony/TelephonyExtensionsCard.vue'
 import TelephonyLinesCard from '@/components/telephony/TelephonyLinesCard.vue'
+import TelephonyQueueSettingsCard from '@/components/telephony/TelephonyQueueSettingsCard.vue'
+import TelephonyQueuesCard from '@/components/telephony/TelephonyQueuesCard.vue'
 import TelephonyRecordingSettingsCard from '@/components/telephony/TelephonyRecordingSettingsCard.vue'
 
 /**
- * The telephony application's settings under Settings > Applications. Three parts: lines (SIP trunks and FXO/GSM
- * gateways), extensions, and recording settings. Adding a line opens `SharedCreatePanel` over this page via `<NuxtPage />`,
- * while editing a line (`/settings/apps/telephony/lines/<id>/edit`) renders as a full sub-page.
+ * The telephony application's settings under Settings > Applications: lines (SIP trunks and FXO/GSM gateways),
+ * extensions and recording, then queues, their shared settings and break reasons on a tenant with the queues feature.
+ * Adding a line or a queue opens `SharedCreatePanel` over this page via `<NuxtPage />`, while editing one
+ * (`.../lines/<id>/edit`, `.../queues/<id>/edit`) renders as a full sub-page.
  */
 const route = useRoute()
 const { t } = useI18n()
@@ -14,7 +18,7 @@ const { can } = useAccess()
 const { parts, shows } = useSettingsPage('telephony')
 const canManage = computed(() => can('telephony.manage'))
 const normalizedPath = computed(() => route.path.replace(/\/+$/, '') || '/')
-const isSubPage = computed(() => /^\/settings\/apps\/telephony\/lines\/(?!new$)[^/]+\/edit(?:\/|$)/.test(normalizedPath.value))
+const isSubPage = computed(() => /^\/settings\/apps\/telephony\/(?:lines|queues)\/(?!new$)[^/]+\/edit(?:\/|$)/.test(normalizedPath.value))
 </script>
 
 <template>
@@ -27,6 +31,9 @@ const isSubPage = computed(() => /^\/settings\/apps\/telephony\/lines\/(?!new$)[
         <TelephonyLinesCard v-if="shows('lines')" id="lines" :can-edit="canManage" />
         <TelephonyExtensionsCard v-if="shows('extensions')" id="extensions" :can-edit="canManage" />
         <TelephonyRecordingSettingsCard v-if="shows('recording')" id="recording" :can-edit="canManage" />
+        <TelephonyQueuesCard v-if="shows('queues')" id="queues" :can-edit="canManage" />
+        <TelephonyQueueSettingsCard v-if="shows('queueSettings')" id="queueSettings" :can-edit="canManage" />
+        <TelephonyBreakReasonsCard v-if="shows('breakReasons')" id="breakReasons" :can-edit="canManage" />
       </template>
     </SharedSettingsPage>
     <NuxtPage />

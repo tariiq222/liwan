@@ -31,8 +31,16 @@ export function callTime(value: string | null, timeZone: string | undefined): st
   return formatDateTime(value, timeZone || 'Asia/Riyadh') || null
 }
 
+function minutesAndSeconds(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
 /** The length of a call as `m:ss`; null while the call has not ended. */
 export function callDuration(seconds: number | null): string | null {
-  if (!seconds) return null
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+  return seconds ? minutesAndSeconds(seconds) : null
+}
+
+/** How long a queue caller waited as `m:ss`, zero included; null for a call that never entered a queue. */
+export function callWait(seconds: number | null): string | null {
+  return seconds === null ? null : minutesAndSeconds(seconds)
 }

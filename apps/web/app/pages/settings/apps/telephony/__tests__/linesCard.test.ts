@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { compileScript, parse } from '@vue/compiler-sfc'
+import * as contracts from '@liwan/contracts'
 import {
   TelephonyExtensionListSchema,
   TelephonyLineHostInfoSchema,
@@ -15,6 +16,7 @@ import ts from 'typescript'
 import * as Vue from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../../../../composables/useApi'
+import * as destinationDraft from '../../../../../composables/telephony/destinationDraft'
 import * as linePresentation from '../../../../../composables/telephony/linePresentation'
 import { useTelephonyProvisioning } from '../../../../../composables/telephony/useTelephonyProvisioning'
 
@@ -57,9 +59,18 @@ function compileSfc(relativePath: string, id: string) {
 const compiledBanner = compileSfc('../../../../../components/telephony/TelephonyProvisioningBanner.vue', 'telephony-provisioning-banner')
 const compiledLinesCard = compileSfc('../../../../../components/telephony/TelephonyLinesCard.vue', 'telephony-lines-card')
 const compiledLineForm = compileSfc('../../../../../components/telephony/TelephonyLineForm.vue', 'telephony-line-form')
+const compiledDestinationField = compileSfc('../../../../../components/telephony/TelephonyDestinationField.vue', 'telephony-destination-field')
+const compiledPresentation = ts.transpileModule(
+  readFileSync(new URL('../../../../../composables/telephony/queuePresentation.ts', import.meta.url).pathname, 'utf8'),
+  { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, esModuleInterop: true } },
+).outputText
 
 interface SessionIdentity { id: number; company: { id: number }; tz?: string }
 const SESSION_USER: SessionIdentity = { id: 7, company: { id: 1 }, tz: 'Asia/Riyadh' }
+
+const NOWHERE = { extension: null, queue: null, announcement: null, number: null }
+const TO_AHMED = { ...NOWHERE, type: 'extension' as const, extension: { id: 10, number: '1001', userName: 'أحمد' } }
+const TO_SUPPORT = { ...NOWHERE, type: 'queue' as const, queue: { id: 8, name: 'الدعم' } }
 
 const TRUNK: TelephonyLine = {
   id: 1,
@@ -71,8 +82,9 @@ const TRUNK: TelephonyLine = {
   providerPort: 5060,
   authUsername: 'stc-user',
   numbers: [
-    { number: '+966115000001', extension: { id: 10, number: '1001', userName: 'أحمد' } },
-    { number: '+966115000002', extension: null },
+    { number: '+966115000001', destination: TO_AHMED },
+    { number: '+966115000002', destination: null },
+    { number: '+966115000003', destination: TO_SUPPORT },
   ],
   outboundFormat: '0',
   callerId: '+966115000001',
@@ -127,7 +139,7 @@ const EXTENSIONS = {
 function fakeVueQuery() {
   const entries = new Map<string, { data: Vue.Ref<unknown>; error: Vue.Ref<unknown>; isLoading: Vue.Ref<boolean>; run: () => Promise<void> }>()
   const keyOf = (key: unknown) => JSON.stringify(key)
-  const useQuery = (options: { queryKey: unknown; queryFn: (context: { signal: undefined }) => Promise<unknown> }) => {
+  const useQuery = (options: { queryKey: unknown; enabled?: Vue.ComputedRef<boolean>; queryFn: (context: { signal: undefined }) => Promise<unknown> }) => {
     const k = keyOf(options.queryKey)
     const run = async () => {
       const entry = entries.get(k)!
@@ -142,7 +154,7 @@ function fakeVueQuery() {
     }
     const entry = { data: Vue.ref<unknown>(undefined), error: Vue.ref<unknown>(null), isLoading: Vue.ref(true), run }
     entries.set(k, entry)
-    void run()
+    if (options.enabled?.value ?? true) void run()
     return { ...entry, refetch: async () => { await run(); return { isError: entry.error.value !== null } } }
   }
   const getQueryData = vi.fn((key: unknown) => entries.get(keyOf(key))?.data.value)
@@ -314,13 +326,17 @@ function registerStubs(app: Vue.App) {
   }))
 }
 
-function evalSfc(code: string, modules: Record<string, unknown>, globals: Record<string, unknown>): Vue.Component {
+function evalModule(code: string, exports: object, modules: Record<string, unknown>, globals: Record<string, unknown>) {
   const require = (specifier: string) => {
     if (specifier in modules) return modules[specifier]
     throw new Error(`Unexpected import ${specifier}`)
   }
-  const exports: { default?: Vue.Component } = {}
   new Function('require', 'exports', ...Object.keys(globals), code)(require, exports, ...Object.values(globals))
+}
+
+function evalSfc(code: string, modules: Record<string, unknown>, globals: Record<string, unknown>): Vue.Component {
+  const exports: { default?: Vue.Component } = {}
+  evalModule(code, exports, modules, globals)
   return exports.default!
 }
 
@@ -366,7 +382,7 @@ function loadLinesCard($api: ReturnType<typeof vi.fn>, canEdit: boolean, hydrate
   return { app, root, errors, hydrated, setQueryData: query.setQueryData }
 }
 
-function loadLineForm($api: ReturnType<typeof vi.fn>, props: { line?: TelephonyLine; backTo?: string } = {}, hydrated = Vue.ref(true)) {
+function loadLineForm($api: ReturnType<typeof vi.fn>, props: { line?: TelephonyLine; backTo?: string; queues?: boolean } = {}, hydrated = Vue.ref(true)) {
   const query = fakeVueQuery()
   const onSaved = vi.fn()
   const baseGlobals = {
@@ -376,13 +392,19 @@ function loadLineForm($api: ReturnType<typeof vi.fn>, props: { line?: TelephonyL
     useApi: () => ({ $api }),
     useMe: () => ({ me: currentMe }),
   }
+  const presentation = {}
+  evalModule(compiledPresentation, presentation, { '@tanstack/vue-query': query, '@liwan/contracts': contracts, './linePresentation': linePresentation }, baseGlobals)
   const form = evalSfc(compiledLineForm, {
     vue: Vue,
     '@tanstack/vue-query': query,
-    '@liwan/contracts': { TelephonyExtensionListSchema, TelephonyLineHostInfoSchema, TelephonyLineWriteSchema },
+    '@liwan/contracts': { TelephonyLineHostInfoSchema, TelephonyLineWriteSchema },
     '@/composables/useApi': { ApiError },
+    '@/composables/telephony/destinationDraft': destinationDraft,
     '@/composables/telephony/linePresentation': linePresentation,
+    '@/composables/telephony/queuePresentation': presentation,
     '@/composables/telephony/useTelephonyProvisioning': { useTelephonyProvisioning },
+    '@/modules/registry': { hasFeature: () => props.queues === true },
+    './TelephonyDestinationField.vue': evalSfc(compiledDestinationField, { vue: Vue }, baseGlobals),
   }, baseGlobals)
 
   const app = renderer.createApp({
@@ -425,6 +447,7 @@ describe('the telephony lines settings card', () => {
     expect(numbersText).toContain('أحمد')
     expect(numbersText).toContain('+966115000002')
     expect(numbersText).toContain('telephony.settings.lineNumberUnrouted')
+    expect(numbersText).toContain('telephony.destination.queueNamed')
 
     expect(byTestId(screen.root, 'telephony-line-edit-1')?.props['data-to']).toBe('/settings/apps/telephony/lines/1/edit')
     screen.app.unmount()
@@ -529,7 +552,7 @@ describe('the telephony line create and edit form', () => {
       ...GATEWAY,
       id: 9,
       name: 'Branch GSM',
-      numbers: [{ number: '+966501112223', extension: { id: 10, number: '1001', userName: 'أحمد' } }],
+      numbers: [{ number: '+966501112223', destination: TO_AHMED }],
       provisioning: PROVISIONING,
     }
     const $api = vi.fn(async (path: string, options: { method?: string; body?: unknown }) => {
@@ -560,7 +583,19 @@ describe('the telephony line create and edit form', () => {
     byTestId(screen.root, 'telephony-line-add-number')!.props.onClick()
     await Vue.nextTick()
     byTestId(screen.root, 'telephony-line-number-input-0')!.props.onInput({ value: '+966501112223' })
-    byTestId(screen.root, 'telephony-line-number-ext-0')!.props.onPick('10')
+    // Without the queues feature a number offers no queue destination, and no queue is ever asked for
+    const types = () => (byTestId(screen.root, 'telephony-line-number-destination-0-type')!.props['data-items'] as { value: string }[]).map(item => item.value)
+    expect(types()).toEqual(['none', 'extension'])
+    byTestId(screen.root, 'telephony-line-number-destination-0-type')!.props.onPick('extension')
+    await Vue.nextTick()
+
+    // A chosen type without its target is refused before anything is sent
+    byTestId(screen.root, 'telephony-line-form')!.props.onSubmit({ preventDefault: vi.fn() })
+    await settle(screen)
+    expect(text(byTestId(screen.root, 'telephony-line-numbers-error')!)).toBe('telephony.destination.incomplete')
+    expect($api.mock.calls.some(call => call[1]?.method === 'POST')).toBe(false)
+
+    byTestId(screen.root, 'telephony-line-number-destination-0-extension')!.props.onPick('10')
     await Vue.nextTick()
 
     byTestId(screen.root, 'telephony-line-form')!.props.onSubmit({ preventDefault: vi.fn() })
@@ -574,7 +609,7 @@ describe('the telephony line create and edit form', () => {
         body: {
           name: 'Branch GSM',
           kind: 'mobile_gateway',
-          numbers: [{ number: '+966501112223', extensionId: 10 }],
+          numbers: [{ number: '+966501112223', destination: { type: 'extension', extensionId: 10 } }],
           callerId: null,
           outboundFormat: null,
           maxConcurrent: 1,
@@ -626,6 +661,33 @@ describe('the telephony line create and edit form', () => {
     await Vue.nextTick()
     expect(byTestId(editGateway.root, 'telephony-line-kind')?.props['data-value']).toBe('analog_gateway')
     editGateway.app.unmount()
+  })
+
+  it('routes a number to a queue when the tenant has the queues feature', async () => {
+    const $api = vi.fn(async (path: string, options: { method?: string; body?: unknown }) => {
+      if (path === '/api/v1/telephony/extensions') return EXTENSIONS
+      if (path === '/api/v1/telephony/queues') return { items: [{ id: 8, name: 'الدعم', number: '6000', active: true }], total: 1 }
+      if (path === '/api/v1/telephony/lines/host-info') return HOST_INFO
+      if (path === '/api/v1/telephony/lines/1' && options.method === 'PATCH') return { ...TRUNK, provisioning: null }
+      throw new Error(`Unexpected call ${path}`)
+    })
+    const screen = loadLineForm($api, { line: TRUNK, queues: true })
+    await settle(screen)
+
+    byTestId(screen.root, 'telephony-line-number-destination-1-type')!.props.onPick('queue')
+    await Vue.nextTick()
+    byTestId(screen.root, 'telephony-line-number-destination-1-queue')!.props.onPick('8')
+    await Vue.nextTick()
+    byTestId(screen.root, 'telephony-line-form')!.props.onSubmit({ preventDefault: vi.fn() })
+    await settle(screen)
+
+    const body = $api.mock.calls.find(call => call[1]?.method === 'PATCH')?.[1].body as { numbers: unknown[] }
+    expect(body.numbers).toEqual([
+      { number: '+966115000001', destination: { type: 'extension', extensionId: 10 } },
+      { number: '+966115000002', destination: { type: 'queue', queueId: 8 } },
+      { number: '+966115000003', destination: { type: 'queue', queueId: 8 } },
+    ])
+    screen.app.unmount()
   })
 
   it('omits blank password on edit PATCH and displays field-level 422 errors', async () => {

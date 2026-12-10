@@ -4,17 +4,19 @@ from odoo import Command, api, models
 from .ir_http import EVENTS_USER
 from odoo.addons.liwan_core.models.access_service import LiwanAccessRule
 
-# The four capabilities of design section 6. Listening to recordings is not implied by any other capability.
+# The capabilities a person holds. Listening to recordings is not implied by any other capability.
 PERMISSIONS = frozenset({
     'telephony.use',
     'telephony.calls.read_all',
     'telephony.recordings.listen',
+    'telephony.supervise',
     'telephony.manage',
 })
 EMPLOYEE_PERMISSIONS = frozenset({'telephony.use'})
 PERMISSION_DEPENDENCIES = {
     'telephony.calls.read_all': {'telephony.use'},
     'telephony.recordings.listen': {'telephony.use'},
+    'telephony.supervise': {'telephony.use'},
     'telephony.manage': {'telephony.use'},
 }
 # Held by the events identity alone, in every company it belongs to; no role carries it.

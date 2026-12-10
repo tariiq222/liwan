@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // One property: a term and its value. An empty value keeps the visual dash but is spoken as "no value".
 const props = defineProps<{ label: string; value?: string | number | null }>()
-const slots = useSlots()
 const { t } = useI18n()
-const empty = computed(() => !slots.default && (props.value === null || props.value === undefined || String(props.value).trim() === ''))
+// Read only by the slot's fallback, which Vue also draws when the slot renders nothing (a `v-if` that is false).
+const empty = computed(() => props.value === null || props.value === undefined || String(props.value).trim() === '')
 </script>
 
 <template>

@@ -9,7 +9,8 @@ import { useCallChip } from '../../composables/useCallChip'
  * between pages. Idle it shows a phone button that opens the dialpad (or a quiet no-extension notice); ringing it
  * tints warm and offers direct Answer and Reject buttons on the chip; calling/in-call it tints green with caller name
  * or LTR number, tabular duration, and a direct Hang-up button. Clicking the chip opens the caller card and full
- * in-call controls (mute, hold, blind transfer, DTMF keypad).
+ * in-call controls (mute, hold, blind transfer, DTMF keypad). For a queue agent the same popover starts with their own
+ * availability.
  *
  * The chip draws and nothing else. State, actions and translated labels arrive through the `CALL_CHIP` seam provided
  * by the telephony application, so the shell imports no application code (UI1, R3).
@@ -171,6 +172,10 @@ function retry() {
   activeSeam.value?.actions.retry()
 }
 
+watch(open, (isOpen) => {
+  if (isOpen) activeSeam.value?.actions.refreshAgentStatus?.()
+})
+
 watch(dialNumber, () => {
   dialError.value = null
 })
@@ -238,6 +243,25 @@ onBeforeUnmount(stopTimer)
 
       <template #content>
         <div class="grid w-80 gap-3 p-4">
+          <UFormField
+            v-if="state.agentStatus"
+            :label="state.agentStatus.label"
+            :help="state.agentStatus.hint ?? undefined"
+            :error="state.agentStatus.error ?? undefined"
+            class="border-b border-default pb-3"
+            data-testid="telephony-agent-status"
+          >
+            <USelect
+              :model-value="state.agentStatus.value"
+              :items="state.agentStatus.options"
+              :loading="state.agentStatus.pending"
+              :disabled="!hydrated || state.agentStatus.disabled || state.agentStatus.pending"
+              class="w-full"
+              data-testid="telephony-agent-status-select"
+              @update:model-value="value => activeSeam?.actions.setAgentStatus?.(String(value))"
+            />
+          </UFormField>
+
           <!-- Active call: caller card + controls -->
           <template v-if="isActiveCall">
             <div class="grid gap-1.5" data-testid="telephony-caller-card">

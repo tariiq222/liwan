@@ -27,6 +27,18 @@ export interface CallChipCallerCard {
   saveContactTo: string | null
 }
 
+/** The user's own availability for queued calls. Every text arrives translated; `value` names one of `options`. */
+export interface CallChipAgentStatus {
+  label: string
+  value: string
+  options: { value: string; label: string }[]
+  pending: boolean
+  /** Someone else sets this status. */
+  disabled: boolean
+  hint: string | null
+  error: string | null
+}
+
 export interface CallChipState {
   phase: CallChipPhase
   remote: string | null
@@ -42,6 +54,8 @@ export interface CallChipState {
   transferError: string | null
   callerCard: CallChipCallerCard | null
   callerCardLoading: boolean
+  /** Absent when the user takes no queued calls: the chip then draws no status control. */
+  agentStatus?: CallChipAgentStatus | null
 }
 
 export interface CallChipActions {
@@ -54,6 +68,9 @@ export interface CallChipActions {
   transfer: (target: string) => string | null | void
   sendDtmf: (digit: string) => void
   retry: () => void
+  setAgentStatus?: (value: string) => void
+  /** Reads the status again, since a supervisor or the phone system may have changed it. */
+  refreshAgentStatus?: () => void
 }
 
 export interface CallChipLabels {

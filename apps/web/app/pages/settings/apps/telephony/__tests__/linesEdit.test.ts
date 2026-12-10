@@ -274,14 +274,17 @@ function loadSettingsPage(initialPath: string) {
     useI18n: () => ({ t: (key: string) => key }),
     useAccess: () => ({ can: () => true }),
     useSettingsPage: () => ({
-      parts: Vue.ref([{ id: 'lines' }, { id: 'extensions' }, { id: 'recording' }]),
+      parts: Vue.ref([{ id: 'lines' }, { id: 'extensions' }, { id: 'recording' }, { id: 'queues' }]),
       shows: () => true,
     }),
   }
   const stub = (testId: string) => Vue.defineComponent({ setup() { return () => Vue.h('div', { 'data-testid': testId }) } })
   const page = evalSfc(compiledSettingsPage, {
     vue: Vue,
+    '@/components/telephony/TelephonyBreakReasonsCard.vue': stub('break-reasons-card-stub'),
     '@/components/telephony/TelephonyLinesCard.vue': stub('lines-card-stub'),
+    '@/components/telephony/TelephonyQueueSettingsCard.vue': stub('queue-settings-card-stub'),
+    '@/components/telephony/TelephonyQueuesCard.vue': stub('queues-card-stub'),
     '@/components/telephony/TelephonyExtensionsCard.vue': stub('extensions-card-stub'),
     '@/components/telephony/TelephonyRecordingSettingsCard.vue': stub('recording-card-stub'),
   }, globals)
@@ -479,6 +482,14 @@ describe('the telephony settings wrapper page routing', () => {
     await Vue.nextTick()
     expect(byTestId(screen.root, 'settings-shell')).toBeUndefined()
     expect(byTestId(screen.root, 'nuxt-page')).toBeTruthy()
+
+    screen.route.path = '/settings/apps/telephony/queues/new'
+    await Vue.nextTick()
+    expect(byTestId(screen.root, 'queues-card-stub')).toBeTruthy()
+
+    screen.route.path = '/settings/apps/telephony/queues/8/edit'
+    await Vue.nextTick()
+    expect(byTestId(screen.root, 'settings-shell')).toBeUndefined()
 
     screen.route.path = '/settings/apps/telephony'
     await Vue.nextTick()

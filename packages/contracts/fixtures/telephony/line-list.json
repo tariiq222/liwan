@@ -13,15 +13,21 @@
       "name": "GSM gateway",
       "numbers": [
         {
-          "extension": {
-            "id": 2,
-            "number": "1001",
-            "userName": "Telephony Manager"
+          "destination": {
+            "announcement": null,
+            "extension": {
+              "id": 2,
+              "number": "1001",
+              "userName": "Telephony Manager"
+            },
+            "number": null,
+            "queue": null,
+            "type": "extension"
           },
           "number": "+966500000003"
         },
         {
-          "extension": null,
+          "destination": null,
           "number": "+966500000004"
         }
       ],
@@ -44,15 +50,21 @@
       "name": "Main trunk",
       "numbers": [
         {
-          "extension": {
-            "id": 2,
-            "number": "1001",
-            "userName": "Telephony Manager"
+          "destination": {
+            "announcement": null,
+            "extension": {
+              "id": 2,
+              "number": "1001",
+              "userName": "Telephony Manager"
+            },
+            "number": null,
+            "queue": null,
+            "type": "extension"
           },
           "number": "+966500000001"
         },
         {
-          "extension": null,
+          "destination": null,
           "number": "+966500000002"
         }
       ],

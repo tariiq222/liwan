@@ -25,7 +25,8 @@ PARTNER_NUMBER = '+966500000000'
 LINE_NUMBERS = ('+966500000001', '+966500000002')
 CALL_SHAPE = frozenset({
     'id', 'linkedid', 'direction', 'state', 'remoteNumber', 'partner', 'user', 'extension', 'startedAt',
-    'answeredAt', 'endedAt', 'durationSeconds', 'recordingState', 'companyId',
+    'answeredAt', 'endedAt', 'durationSeconds', 'recordingState', 'companyId', 'line', 'queue', 'waitSeconds',
+    'abandoned',
 })
 LINE_SHAPE = frozenset({
     'id', 'name', 'kind', 'mode', 'authMethod', 'providerHost', 'providerPort',
@@ -66,8 +67,24 @@ def envelope(event_id, linkedid='1764049999.9', database='test', **call):
             'started_at': '2026-11-25T09:00:00.000000Z',
             'answered_at': '2026-11-25T09:00:05.000000Z',
             'ended_at': None,
+            'line_id': None,
+            'queue_id': None,
+            'wait_seconds': None,
+            'queue_outcome': None,
             **call,
         },
+    }
+
+
+def agent_envelope(event_id, extension='1001', database='test', changed_at='2026-11-25T09:00:05.000000Z'):
+    """The agent's event for an agent the phone system put on a break after too many missed calls."""
+    return {
+        'event_id': event_id,
+        'database': database,
+        'occurred_at': changed_at,
+        'source': 'esl',
+        'reconciled': False,
+        'agent': {'extension': extension, 'status': 'break', 'auto_reason': 'missed_calls', 'changed_at': changed_at},
     }
 
 
@@ -75,7 +92,7 @@ class LiwanTelephonyCase(LiwanApiCase):
     """The shared liwan_api fixture plus a telephony manager, a phone user, a customer, a line, extensions and a
     call.
 
-    ``manager`` holds the four telephony capabilities and ``customers.read`` in the main company; ``phone_user`` holds
+    ``manager`` holds every telephony capability and ``customers.read`` in the main company; ``phone_user`` holds
     ``telephony.use`` alone, so the own-calls rule is what decides what each of them sees, and no customer name is
     readable without the customers capability.
     """
@@ -125,7 +142,9 @@ class LiwanTelephonyCase(LiwanApiCase):
             'auth_method': 'credentials',
             'provider_host': 'sip.provider.test',
             'number_ids': [
-                (0, 0, {'number': LINE_NUMBERS[0], 'extension_id': cls.extension.id}),
+                (0, 0, {
+                    'number': LINE_NUMBERS[0], 'destination_type': 'extension', 'extension_id': cls.extension.id,
+                }),
                 (0, 0, {'number': LINE_NUMBERS[1]}),
             ],
         })

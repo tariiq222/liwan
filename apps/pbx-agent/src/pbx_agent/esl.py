@@ -27,12 +27,18 @@ RECONNECT_MIN_SECONDS = 1
 RECONNECT_MAX_SECONDS = 30
 MAX_HEADER_BYTES = 64 * 1024
 MAX_BODY_BYTES = 16 * 1024 * 1024
-SUBSCRIBED_EVENTS = "CHANNEL_CREATE CHANNEL_ANSWER CHANNEL_HANGUP_COMPLETE"
+# Everything after ``CUSTOM`` is read as a subclass name, so it stays last.
+SUBSCRIBED_EVENTS = (
+    "CHANNEL_CREATE CHANNEL_ANSWER CHANNEL_BRIDGE CHANNEL_HANGUP_COMPLETE "
+    "CUSTOM callcenter::info sofia::register sofia::unregister sofia::expire"
+)
 
 SAFE_TOKEN = re.compile(r"[A-Za-z0-9._:@-]+")
 GATEWAY_STATE_LINE = re.compile(r"^\s*State\s+([A-Za-z0-9_/-]+)\s*$", re.MULTILINE | re.IGNORECASE)
 GATEWAY_STATUS_LINE = re.compile(r"^\s*Status\s+([A-Za-z0-9_/-]+)\s*$", re.MULTILINE | re.IGNORECASE)
 TOTAL_ITEMS_LINE = re.compile(r"Total items returned:\s*(\d+)", re.IGNORECASE)
+# One per registration in a profile listing; ``Auth-User:`` does not start a line with ``User:``.
+REGISTRATION_USER_LINE = re.compile(r"^User:[ \t]+([^@\s]+)@(\S+)", re.MULTILINE)
 
 ONLINE_GATEWAY_STATES = frozenset({"REGED"})
 OFFLINE_GATEWAY_STATES = frozenset({"NOREG", "FAIL_WAIT", "FAILED", "DOWN", "UNREGED", "TRYING", "REGISTER", "EXPIRED"})
@@ -195,6 +201,13 @@ def _require_safe_token(value: str, name: str) -> str:
     return value
 
 
+def _require_argument(value: str, name: str) -> str:
+    """One command argument: a value with whitespace would be read as several."""
+    if not value or any(ch.isspace() for ch in value):
+        raise EslError(f"invalid ESL parameter: {name}")
+    return value
+
+
 class EslTransport:
     """One-shot TCP ESL API command transport: connect, authenticate, run ``api <cmd>``, read framed reply."""
 
@@ -241,6 +254,50 @@ class EslClient:
     def __init__(self, command: Callable[[str], str]) -> None:
         self._command = command
 
+    def run(self, cmd: str) -> str:
+        """Run one API command and return its reply; ``-ERR`` raises ``EslError``."""
+        reply = self._command(cmd).strip()
+        if reply.startswith("-ERR"):
+            raise EslError(f"ESL command rejected: {cmd.split(' ', 1)[0]}")
+        return reply
+
+    def module_loaded(self, module: str) -> bool:
+        return self.run(f"module_exists {_require_safe_token(module, 'module')}") == "true"
+
+    def load_module(self, module: str) -> None:
+        self.run(f"load {_require_safe_token(module, 'module')}")
+
+    def set_channel_var(self, channel_uuid: str, name: str, value: str) -> None:
+        safe_uuid = _require_safe_token(channel_uuid, "channel_uuid")
+        self.run(f"uuid_setvar {safe_uuid} {_require_safe_token(name, 'name')} {_require_safe_token(value, 'value')}")
+
+    def transfer(self, channel_uuid: str, destination: str, context: str) -> None:
+        """``uuid_transfer``: send a live channel to ``destination`` in an XML dialplan context."""
+        safe_uuid = _require_safe_token(channel_uuid, "channel_uuid")
+        safe_destination = _require_safe_token(destination, "destination")
+        self.run(f"uuid_transfer {safe_uuid} {safe_destination} XML {_require_safe_token(context, 'context')}")
+
+    def broadcast(self, channel_uuid: str, path: str, legs: str) -> None:
+        """``uuid_broadcast``: play a sound file into a live call (``aleg``, ``bleg`` or ``both``)."""
+        safe_uuid = _require_safe_token(channel_uuid, "channel_uuid")
+        self.run(f"uuid_broadcast {safe_uuid} {_require_argument(path, 'path')} {_require_safe_token(legs, 'legs')}")
+
+    def sound_available(self, path: str) -> bool:
+        """Whether FreeSWITCH can play ``path``: playing a missing file still answers ``+OK``, so it is asked first.
+
+        A stream URI (``tone_stream://``) names no file. Any ESL error answers ``False``.
+        """
+        if "://" in path:
+            return True
+        try:
+            return self.run(f"file_exists {_require_argument(path, 'path')}") == "true"
+        except EslError:
+            return False
+
+    def start_recording(self, channel_uuid: str, path: str) -> None:
+        safe_uuid = _require_safe_token(channel_uuid, "channel_uuid")
+        self.run(f"uuid_record {safe_uuid} start {_require_argument(path, 'path')}")
+
     def reachable(self) -> bool:
         """``status``: health probe. Any ESL error or ``-ERR`` reply answers ``False``."""
         try:
@@ -277,13 +334,13 @@ class EslClient:
         return "unknown"
 
     def user_registered(self, domain: str, username: str, *, profile: str = "internal") -> bool:
-        """``sofia status profile {profile} reg {username}@{domain}``: ``True`` when at least one registration exists."""
+        """``sofia status profile {profile} user {username}@{domain}``: ``True`` when at least one registration exists."""
         safe_profile = _require_safe_token(profile, "profile")
         safe_user = _require_safe_token(username, "username")
         safe_domain = _require_safe_token(domain.lower(), "domain")
         target = f"{safe_user}@{safe_domain}"
         try:
-            reply = self._command(f"sofia status profile {safe_profile} reg {target}")
+            reply = self._command(f"sofia status profile {safe_profile} user {target}")
         except EslError:
             return False
         text = reply.strip()
@@ -293,6 +350,17 @@ class EslClient:
         if match:
             return int(match.group(1)) > 0
         return f"User:\t{target}" in text or f"User: {target}" in text or (target in text and "Contact:" in text)
+
+    def registered_users(self, *, profile: str = "internal") -> set[str]:
+        """``sofia status profile {profile} reg``: the ``user@domain`` of every registration, in one reply.
+
+        The reply covers every tenant, so a caller matches the whole ``user@domain``. Raises ``EslError`` when the
+        switch does not answer with a listing: unknown is never "nobody is registered".
+        """
+        reply = self.run(f"sofia status profile {_require_safe_token(profile, 'profile')} reg")
+        if not TOTAL_ITEMS_LINE.search(reply):
+            raise EslError("ESL registration listing unreadable")
+        return {f"{user}@{domain.lower()}" for user, domain in REGISTRATION_USER_LINE.findall(reply)}
 
     def rescan_external(self) -> bool:
         """``sofia profile external rescan``: best-effort reload of external gateways."""

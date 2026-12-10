@@ -6,7 +6,7 @@
             <field name="name_ar">مدير الاتصالات</field><field name="name_en">Telephony manager</field>
             <field name="description">Telephony manager</field>
             <field name="type">built_in</field><field name="protected" eval="True"/><field name="assignable" eval="True"/>
-            <field name="permission_ids" eval="[Command.set([ref('permission_telephony_use'),ref('permission_telephony_calls_read_all'),ref('permission_telephony_recordings_listen'),ref('permission_telephony_manage')])]"/>
+            <field name="permission_ids" eval="[Command.set([ref('permission_telephony_use'),ref('permission_telephony_calls_read_all'),ref('permission_telephony_recordings_listen'),ref('permission_telephony_supervise'),ref('permission_telephony_manage')])]"/>
         </record>
     </data>
     <!-- Built-in roles are noupdate records: these hooks link this addon's grants and
