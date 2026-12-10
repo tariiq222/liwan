@@ -213,24 +213,21 @@ REVIEWED_VERSIONS = {
     '@tailwindcss/vite': '^4.3.5',
     '@unovis/ts': '^1.8.1',
     '@unovis/vue': '^1.8.1',
-    'reka-ui': '^2.11.0',
     'tailwindcss': '^4.3.5',
-    # Owner approval 2026-11-24 (Tariq, in chat), Dependabot PR #817: minor and patch updates only.
-    '@playwright/test': '^1.65.1',
-    # Owner approval 2026-12-01 (Tariq, in chat), Dependabot PR #954: minor and patch updates of the declared packages.
-    # The same resolve also lifts transitive majors of the parents that moved (nuxt 4.7, @nuxtjs/i18n 10.7, vite), which
-    # `npm ci` carries; no downgrade is in the tree.
-    # vue-router is pinned exact, not by range: nuxt 4.7 wants 5.5.1 while a caret range resolves a later 5.5.x, and two
+    # Owner approval 2026-12-10 (Tariq, in chat), Dependabot PR #1092: minor and patch updates only.
+    # vue-router is pinned exact, not by range: a caret range can resolve a later release than the one nuxt resolves, and two
     # copies give two router injection keys, so every story rendering RouterLink failed in rtl-stories. An exact pin also
-    # needs a manual bump if a later nuxt raises its floor.
-    '@nuxtjs/i18n': '^10.7.0',
-    '@tanstack/vue-query': '^5.108.4',
-    '@tiptap/extension-link': '^3.35.0',
-    '@tiptap/starter-kit': '^3.35.0',
-    '@tiptap/vue-3': '^3.35.0',
-    'nuxt': '^4.7.0',
-    'vue': '^3.5.46',
-    'vue-router': '5.5.1',
+    # needs a manual bump when nuxt moves its vue-router.
+    '@nuxtjs/i18n': '^10.8.0',
+    '@playwright/test': '^1.65.2',
+    '@tanstack/vue-query': '^5.108.5',
+    '@tiptap/extension-link': '^3.35.1',
+    '@tiptap/starter-kit': '^3.35.1',
+    '@tiptap/vue-3': '^3.35.1',
+    'nuxt': '^4.7.1',
+    'reka-ui': '^2.12.0',
+    'vue': '^3.5.47',
+    'vue-router': '5.6.1',
 }
 
 
