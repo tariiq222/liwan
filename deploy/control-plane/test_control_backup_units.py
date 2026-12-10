@@ -26,6 +26,7 @@ class ControlBackupUnits(unittest.TestCase):
         self.assertEqual(service['ExecStart'], f'{SCRIPT} %i')
         self.assertEqual(service['EnvironmentFile'], ENV_FILE)
         self.assertEqual(service['Type'], 'oneshot')
+        self.assertEqual(service['StateDirectory'], 'liwan-control-backup')
 
     def test_timers_start_the_documented_capture_kinds(self):
         hourly = unit('liwan-control-backup.timer')['Timer']
@@ -60,8 +61,15 @@ class ControlBackupUnits(unittest.TestCase):
         for path in HERE.glob('liwan-control-backup*'):
             self.assertIsNone(re.search(r'(?im)^\s*Environment=', path.read_text(encoding='utf-8')), path.name)
 
+    def test_env_example_paths_sit_under_the_state_directory(self):
+        text = (HERE / 'control-backup.env.example').read_text(encoding='utf-8')
+        for key in ('LIWAN_CONTROL_BACKUP_WORK_ROOT', 'LIWAN_CONTROL_BACKUP_STORE_ROOT'):
+            match = re.search(rf'^#?\s*{key}=(\S+)', text, re.M)
+            self.assertIsNotNone(match, key)
+            self.assertTrue(match.group(1).startswith('/var/lib/liwan-control-backup/'), key)
+
     def test_document_names_the_units_script_and_env_file(self):
-        self.assertIn('backup-control-plane.sh', DOC)
+        self.assertIn(SCRIPT, DOC)
         self.assertIn('/etc/liwan/control-backup.env', DOC)
         self.assertIn('every 30 minutes', DOC)
         self.assertIn('02:15 UTC', DOC)
