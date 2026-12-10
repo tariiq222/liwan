@@ -147,8 +147,8 @@ A provision that stays in step 1 for minutes is building the template: `journalc
 The authenticator secrets (`vendor_totp.secret_box`) and the platform AI provider keys (`ai_provider.api_key_sealed`) are sealed under the `ADMIN_SECRET_KEYS` ring; each stored value names the key id that sealed it. To rotate:
 
 1. Add the new key to `ADMIN_SECRET_KEYS`, set `ADMIN_SECRET_KEY_ID` to its id, and restart every process that reads the env file together.
-2. Run `npm -w apps/control-plane run reseal`. It opens each value under the id it names, writes it under the current id and prints `{by_key_id, opened, failed}` separately for `admin` and `paymentTokens` (no secret); it exits non-zero unless every value opens and ends under the current id. A rerun changes nothing.
-3. Take a fresh backup, remove the retired key from the ring, restart, and run `npm -w apps/control-plane run reseal -- --check`. It fences writes to all sealed columns while checking. It fails if any value cannot be verified under its ring or names a non-current key. A pass is the proof that the retired key is no longer needed by the live database; a database dump taken earlier still needs it.
+2. Run `docker compose ... --profile admin run --rm --entrypoint node control-admin --import tsx src/reseal-main.ts` (the control-plane image has no npm; from a host checkout, `npm -w apps/control-plane run reseal`). It opens each value under the id it names, writes it under the current id and prints `{by_key_id, opened, failed}` separately for `admin` and `paymentTokens` (no secret); it exits non-zero unless every value opens and ends under the current id. A rerun changes nothing.
+3. Take a fresh backup, remove the retired key from the ring, restart, and run the same command with `--check` (from a host checkout, `npm -w apps/control-plane run reseal -- --check`). It fences writes to all sealed columns while checking. It fails if any value cannot be verified under its ring or names a non-current key. A pass is the proof that the retired key is no longer needed by the live database; a database dump taken earlier still needs it.
 
 ## Sealing and rotating payment tokens
 
@@ -181,7 +181,7 @@ configuration for each reader. For a Compose deployment, use the same Compose fi
 env file that the API and container worker receive:
 
 ```sh
-docker compose ... --profile admin run --rm --entrypoint npm control-admin -w apps/control-plane run reseal -- --check
+docker compose ... --profile admin run --rm --entrypoint node control-admin --import tsx src/reseal-main.ts --check
 ```
 
 For the host worker, run `npm -w apps/control-plane run reseal -- --check` from the deployed checkout in a one-shot
@@ -207,7 +207,7 @@ The vendor attention item lists each unresolved job with its id, provider and re
 provider from that item.
 
 To reseal, use the same Compose or host command without `-- --check` and with the same two rings. It updates each saved
-card's box and fingerprint atomically and reseals pending deletion boxes. Run `npm -w apps/control-plane run reseal -- --check`
+card's box and fingerprint atomically and reseals pending deletion boxes. Run the same command with `--check`
 and require success before removing a retired key: all saved and pending deletion boxes must open under the current ID, and
 saved fingerprints must match. Take a fresh backup, remove the retired key from the live rings, restart, and repeat the
 check. Retain the old key in the operator's secret store for backups made before resealing.

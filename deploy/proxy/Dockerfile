@@ -4,17 +4,24 @@
 ARG CADDY_VERSION=2.11.7
 ARG XCADDY_VERSION=0.4.7
 ARG RATELIMIT_MODULE=github.com/mholt/caddy-ratelimit@v0.1.0
+# Caddy 2.11.7 builds against go-jose v4.1.5 and x/net v0.59.0, which carry fixed vulnerabilities: build with the fixed releases.
+ARG GO_JOSE_MODULE=github.com/go-jose/go-jose/v4@v4.1.6
+ARG X_NET_MODULE=golang.org/x/net@v0.62.0
 
-FROM caddy:${CADDY_VERSION}-builder@sha256:bf6a7d38add2508b7d2e3e3f40cf2af399214f143c0fa3daa51f254e01f8d293 AS build
+FROM caddy:${CADDY_VERSION}-builder@sha256:c4cd20eaa0b69112fd5d4f721ffc9671687e1d5d0b155c8620cf7546dbef94c0 AS build
 ARG XCADDY_VERSION
 ARG RATELIMIT_MODULE
+ARG GO_JOSE_MODULE
+ARG X_NET_MODULE
 RUN go install github.com/caddyserver/xcaddy/cmd/xcaddy@v${XCADDY_VERSION} \
     && xcaddy build \
-      --with "${RATELIMIT_MODULE}"
+      --with "${RATELIMIT_MODULE}" \
+      --replace "github.com/go-jose/go-jose/v4=${GO_JOSE_MODULE}" \
+      --replace "golang.org/x/net=${X_NET_MODULE}"
 
-FROM caddy:${CADDY_VERSION}@sha256:5e5286cb37d44086d651a5363f05f43a692ce4d649d88fb1bd844579f45fa9e8
-# The Alpine base of the official image lags security releases: take the fixed Brotli library.
-RUN apk upgrade --no-cache brotli-libs
+FROM caddy:${CADDY_VERSION}@sha256:36c24ad91a7ff7bc4c87fe22bfa8df3c4b18da0773d73fc12ee2c52b98c0bb7e
+# The Alpine base of the official image lags security releases: take every fix published since it was built.
+RUN apk upgrade --no-cache
 COPY --from=build /usr/bin/caddy /usr/bin/caddy
 # Caddy runs as a non-root user that may bind ports 80/443 only through the NET_BIND_SERVICE file capability
 # (the copied binary lost the official image's capability, so it is set again). /data and /config are the

@@ -18,6 +18,10 @@ RUN npm ci --ignore-scripts --include=dev --workspace apps/control-plane
 
 FROM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53
 ENV NODE_ENV=production
+# Take the Alpine security fixes published since the base image was built. The image bundled npm (with its own
+# vulnerable dependencies) is not used at run time, so it goes, with npx and corepack.
+RUN apk upgrade --no-cache \
+    && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 # The vendor console validates a catalog with `tools/catalog_check.py` (a standard-library Python script) before it publishes one.
 RUN apk add --no-cache python3
 WORKDIR /app

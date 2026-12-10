@@ -4,8 +4,10 @@
 # base is the repository's pinned Debian bookworm image (the same digest the Odoo image builds on), so no floating tag
 # enters the build. Debian's `proxy` user (uid/gid 13) owns the tmpfs
 # runtime directories, so the container runs without root and without a single capability.
-FROM python:3.12-slim-bookworm@sha256:e697c81897302a4c4333bade000d98038fbb21eb064f8ee1fd42d02ebcd9d337
+FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+# Take the Debian security fixes published since the base image was built.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends squid \
     && rm -rf /var/lib/apt/lists/* \
     # The compose file grants these tmpfs directories to 13:13; fail the build, not the start, if that changes.
