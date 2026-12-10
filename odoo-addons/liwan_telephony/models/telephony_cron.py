@@ -3,7 +3,8 @@
 system its queues again.
 
 A queue push leaves after its save committed and a failure is only logged, so the pbx can hold another queue or agent
-status than the one Odoo shows. An hourly run sends the queue settings, every queue and every agent's status again.
+status than the one Odoo shows. An hourly run sends the queue settings, every queue and every agent's status again,
+while the tenant has the queues feature.
 
 The agent holds the audio; Odoo holds the policy and the row's state. A daily run reads the database's one recording
 policy and asks the agent to delete one bounded batch of the recordings whose retention window has passed, then marks
@@ -28,6 +29,7 @@ from odoo import api, fields, models
 from odoo.fields import Domain
 
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_telephony.models.feature_registry import QUEUES_FEATURE
 from odoo.addons.liwan_telephony.models.telephony_call import (
     LINKEDID_PATTERN,
     TERMINAL_STATES,
@@ -55,11 +57,13 @@ class LiwanTelephonyCron(models.AbstractModel):
     @api.model
     def _liwan_resync_queues(self):
         """Send the agent the queue settings, every queue (archived ones as inactive) and every active extension's
-        agent status, each as the idempotent PUT a save sends.
+        agent status, each as the idempotent PUT a save sends. A tenant without the queues feature is sent nothing.
 
         The settings and the queues leave first, so a status is applied to the members the agent should have.
         """
         if not self.env['liwan.telephony.agent']._liwan_is_configured():
+            return
+        if not self.env['liwan.entitlement.service']._liwan_feature_included(QUEUES_FEATURE):
             return
         settings = self.env['liwan.telephony.settings']._liwan_current()
         if settings:

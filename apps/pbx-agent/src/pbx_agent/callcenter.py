@@ -60,6 +60,8 @@ MISSED_CAUSES = frozenset({"NO_ANSWER", "NO_USER_RESPONSE", "ALLOTTED_TIMEOUT", 
 # The offer was withdrawn (the caller left, or another agent answered first): neither a retry nor a missed call.
 WITHDRAWN_CAUSES = frozenset({"ORIGINATOR_CANCEL", "LOSE_RACE"})
 WAITING_MEMBER_STATES = frozenset({"Waiting", "Trying"})
+# The caller is either leg of the bridge to the agent: the engine may bridge from the agent's channel.
+BRIDGE_CALLER_HEADERS = ("Unique-ID", "Bridge-A-Unique-ID", "Bridge-B-Unique-ID", "variable_cc_member_session_uuid")
 
 # Operator-provided, like every other prompt in the cell's sounds directory.
 POSITION_PROMPT = "/usr/share/freeswitch/sounds/liwan/position/{position}.wav"
@@ -149,6 +151,9 @@ class CallCenter:
                 self._defer("rebuild", CellStoreError("cell database unreachable"))
                 return
             self._status.clear()
+            # A bridge missed while disconnected never arrives.
+            with self._lock:
+                self._unbridged.clear()
             for tenant in self._settings.tenants.all():
                 try:
                     self._sync_tenant(tenant, reload_ids=None)
@@ -289,7 +294,7 @@ class CallCenter:
     def handle_event(self, event: dict[str, str]) -> None:
         """React to a queue engine or device registration ``CUSTOM`` ESL event, or to a ``CHANNEL_BRIDGE``."""
         if event.get("Event-Name") == "CHANNEL_BRIDGE":
-            self._on_bridge(event.get("Unique-ID", ""))
+            self._on_bridge(event)
             return
         subclass = event.get("Event-Subclass", "")
         if subclass == EVENT_SUBCLASS:
@@ -326,7 +331,10 @@ class CallCenter:
         elif action == "member-queue-end":
             with self._lock:
                 self._waiting.get(key, {}).pop(caller, None)
-                self._unbridged.pop(caller, None)
+                # An answered call can report its end before its bridge arrives, so only a caller who left unanswered
+                # is forgotten.
+                if event.get("CC-Cause") == "Cancel":
+                    self._unbridged.pop(caller, None)
         elif action in ("bridge-agent-start", "bridge-agent-fail"):
             extension, _, domain = event.get("CC-Agent", "").partition("@")
             if domain != tenant.domain or not AGENT_EXTENSION.fullmatch(extension):
@@ -348,11 +356,14 @@ class CallCenter:
         except EslError as exc:
             log.warning("queue answer not tagged: tenant %s call %s (%s)", tenant.tenant_id, caller, type(exc).__name__)
 
-    def _on_bridge(self, caller: str) -> None:
+    def _on_bridge(self, event: dict[str, str]) -> None:
+        legs = [event.get(header, "") for header in BRIDGE_CALLER_HEADERS]
         with self._lock:
-            answered = self._unbridged.pop(caller, None)
-        if answered is not None:
-            self._record_answered_call(*answered, caller)
+            caller = next((leg for leg in legs if leg in self._unbridged), None)
+            if caller is None:
+                return
+            tenant, queue_id = self._unbridged.pop(caller)
+        self._record_answered_call(tenant, queue_id, caller)
 
     def _record_answered_call(self, tenant: TenantConfig, queue_id: int, caller: str) -> None:
         """Start recording a queue call once it is bridged; a missing or failed announcement means no recording.

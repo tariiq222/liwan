@@ -11,8 +11,9 @@ from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Command
 from odoo.tests import mute_logger, new_test_user, tagged
 
-from .common import AGENT_URL, LINE_NUMBERS, LiwanTelephonyCase
+from .common import AGENT_URL, LINE_NUMBERS, LiwanTelephonyCase, set_feature
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_telephony.models.feature_registry import QUEUES_FEATURE
 
 MIGRATION = Path(__file__).parents[1] / 'migrations' / '19.0.1.7.0' / 'post-typed_did_destination.py'
 BEFORE = '19.0.1.6.0'
@@ -475,6 +476,7 @@ class TestTelephonyQueueAgentPush(LiwanTelephonyQueueCase):
         ])
 
     def test_the_resync_sends_the_queue_settings_every_queue_and_every_agent_status_again(self):
+        set_feature(self, QUEUES_FEATURE)
         _branch, branch_extension, branch_queue = self.make_branch()
         archived = self.env['liwan.telephony.queue'].create({'name': 'Old', 'number': '7002', 'active': False})
         self.env['liwan.telephony.extension'].create({'number': '1008', 'active': False})
@@ -506,7 +508,15 @@ class TestTelephonyQueueAgentPush(LiwanTelephonyQueueCase):
         })
         self.assertEqual(len(paths), 7)
 
+    def test_without_the_queues_feature_the_resync_sends_nothing(self):
+        set_feature(self, QUEUES_FEATURE, False)
+        sent = self.record_agent()
+        self.env['liwan.telephony.cron']._liwan_resync_queues()
+        self.env.cr.postcommit.run()
+        self.assertEqual(sent, [])
+
     def test_the_resync_is_scheduled(self):
+        set_feature(self, QUEUES_FEATURE)
         cron = self.env.ref('liwan_telephony.ir_cron_liwan_telephony_queue_resync')
         self.assertEqual((cron.active, cron.interval_number, cron.interval_type), (True, 1, 'hours'))
         sent = self.record_agent()

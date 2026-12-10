@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pbx_agent.app import _sync_freeswitch_config_when_ready, _wait_http_ready, create_app  # noqa: E402
-from pbx_agent.cell_db import CellSchemaError  # noqa: E402
+from pbx_agent.cell_db import CellSchemaError, CellStoreError  # noqa: E402
 from pbx_agent.esl import EslClient  # noqa: E402
 from pbx_agent.health import DELIVERY_STALE_SECONDS, Liveness, snapshot  # noqa: E402
 
@@ -88,6 +88,16 @@ class BootTest(unittest.TestCase):
         boot = mock.patch.object(store, "check_schema", side_effect=error)
         with boot, self.assertRaises(CellSchemaError), TestClient(app):
             pass
+
+    def test_boot_fails_while_the_cell_db_schema_cannot_be_checked(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = FakeCellStore()
+        store.fail_on.add("check_schema")
+        app = create_app(make_settings(Path(tmp.name)), EslClient(FakeEsl()), cell_store=store)
+        with self.assertRaises(CellStoreError), TestClient(app):
+            pass
+        self.assertNotIn("sync_tenants", [name for name, _args in store.calls])
 
 
 class LivenessTest(unittest.TestCase):

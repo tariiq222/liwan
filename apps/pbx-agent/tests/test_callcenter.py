@@ -33,6 +33,9 @@ def registration_command(agent: str) -> str:
     return f"sofia status profile internal user {agent}"
 
 
+AGENT_LEG = "5f0c7a1e-0000-4000-8000-0000000000a1"
+
+
 def queue_event(action: str, *, queue: str = QUEUE, agent: str = AGENT, caller: str = CALLER, cause: str = "") -> dict[str, str]:
     return {
         "Event-Name": "CUSTOM",
@@ -45,8 +48,17 @@ def queue_event(action: str, *, queue: str = QUEUE, agent: str = AGENT, caller: 
     }
 
 
-def bridge_event(caller: str = CALLER) -> dict[str, str]:
-    return {"Event-Name": "CHANNEL_BRIDGE", "Unique-ID": caller}
+def end_event(cause: str, *, caller: str = CALLER) -> dict[str, str]:
+    return {**queue_event("member-queue-end", caller=caller), "CC-Cause": cause}
+
+
+def bridge_event(originator: str = CALLER, other: str = AGENT_LEG) -> dict[str, str]:
+    return {
+        "Event-Name": "CHANNEL_BRIDGE",
+        "Unique-ID": originator,
+        "Bridge-A-Unique-ID": originator,
+        "Bridge-B-Unique-ID": other,
+    }
 
 
 class CallCenterTest(unittest.TestCase):
@@ -166,7 +178,43 @@ class CallCenterTest(unittest.TestCase):
         self.store.upsert_recording_config("acme", policy="always", announce=False)
         self.engine.handle_event(bridge_event())
         self.engine.handle_event(queue_event("bridge-agent-start"))
-        self.engine.handle_event(queue_event("member-queue-end"))
+        self.engine.handle_event(end_event("Cancel"))
+        self.engine.handle_event(bridge_event())
+        self.assertEqual(self.commands("uuid_record"), [])
+
+    def test_an_answered_call_is_recorded_whichever_of_its_bridge_and_queue_end_comes_first(self) -> None:
+        self.store.upsert_recording_config("acme", policy="always", announce=True)
+        announce = f"uuid_broadcast {CALLER} {self.settings.recording_announce_sound} both"
+        record = f"uuid_record {CALLER} start {self.settings.recordings_dir}/acme/{CALLER}.wav"
+        for order, events in (
+            ("bridge first", (bridge_event(), end_event("Terminated"))),
+            ("queue end first", (end_event("Terminated"), bridge_event())),
+        ):
+            with self.subTest(order):
+                self.esl.commands.clear()
+                self.engine.handle_event(queue_event("bridge-agent-start"))
+                for event in events:
+                    self.engine.handle_event(event)
+                self.assertEqual(self.commands("uuid_broadcast") + self.commands("uuid_record"), [announce, record])
+
+    def test_a_bridge_from_the_agent_leg_records_the_caller(self) -> None:
+        self.store.upsert_recording_config("acme", policy="always", announce=True)
+        announce = f"uuid_broadcast {CALLER} {self.settings.recording_announce_sound} both"
+        record = f"uuid_record {CALLER} start {self.settings.recordings_dir}/acme/{CALLER}.wav"
+        for name, event in (
+            ("bridge legs", bridge_event(AGENT_LEG, CALLER)),
+            ("member variable", {**bridge_event(AGENT_LEG, ""), "variable_cc_member_session_uuid": CALLER}),
+        ):
+            with self.subTest(name):
+                self.esl.commands.clear()
+                self.engine.handle_event(queue_event("bridge-agent-start"))
+                self.engine.handle_event(event)
+                self.assertEqual(self.commands("uuid_broadcast") + self.commands("uuid_record"), [announce, record])
+
+    def test_a_rebuild_forgets_the_answered_calls_still_waiting_for_their_bridge(self) -> None:
+        self.store.upsert_recording_config("acme", policy="always", announce=False)
+        self.engine.handle_event(queue_event("bridge-agent-start"))
+        self.engine.rebuild()
         self.engine.handle_event(bridge_event())
         self.assertEqual(self.commands("uuid_record"), [])
 

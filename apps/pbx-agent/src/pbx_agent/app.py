@@ -152,9 +152,10 @@ def create_app(
                 (settings.recordings_dir / tenant.tenant_id).mkdir(mode=0o750, parents=True, exist_ok=True)
             except OSError as exc:
                 log.warning("tenant recordings dir creation deferred for %s: %s", tenant.tenant_id, type(exc).__name__)
+        # An old schema or an unreachable ``cell-db`` ends the boot here, and the container restarts: the agent never
+        # serves on a schema it has not checked.
+        await run_in_threadpool(store.check_schema)
         try:
-            # An old schema raises ``CellSchemaError`` here, which ends the boot with its message.
-            await run_in_threadpool(store.check_schema)
             await run_in_threadpool(store.sync_tenants, active_tenants)
         except CellStoreError as exc:
             log.warning("initial tenant sync deferred: %s", type(exc).__name__)
