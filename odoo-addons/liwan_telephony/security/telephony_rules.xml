@@ -37,6 +37,16 @@
             <field name="model_id" ref="model_liwan_telephony_extension"/>
             <field name="domain_force">[('company_id', '=', company_id)]</field>
         </record>
+        <record id="liwan_telephony_queue_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.queue: multi-company</field>
+            <field name="model_id" ref="model_liwan_telephony_queue"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_queue_member_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.queue.member: multi-company</field>
+            <field name="model_id" ref="model_liwan_telephony_queue_member"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
         <record id="liwan_telephony_recording_access_company_rule" model="ir.rule">
             <field name="name">liwan.telephony.recording.access: multi-company</field>
             <field name="model_id" ref="model_liwan_telephony_recording_access"/>

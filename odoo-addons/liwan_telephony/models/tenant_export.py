@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Telephony datasets of the tenant export: lines (metadata only), line numbers, extensions, call logs and settings.
+"""Telephony datasets of the tenant export: lines (metadata only), line numbers, extensions, queues and their members,
+break reasons, call logs and settings.
 
 SIP credentials, trunk usernames, passwords, webhook secrets and auth tokens are strictly excluded from this export.
 """
@@ -37,7 +38,9 @@ LINE_NUMBER_FIELDS = (
     'id',
     'line_id',
     'number',
+    'destination_type',
     'extension_id',
+    'queue_id',
     'company_id',
     'create_date',
     'write_date',
@@ -47,7 +50,50 @@ EXTENSION_FIELDS = (
     'number',
     'user_id',
     'active',
+    'agent_status',
+    'break_reason_id',
+    'agent_status_changed_at',
+    'agent_auto_reason',
     'company_id',
+    'create_date',
+    'write_date',
+)
+QUEUE_FIELDS = (
+    'id',
+    'name',
+    'number',
+    'active',
+    'strategy',
+    'max_wait_seconds',
+    'no_answer_retries',
+    'max_waiting_callers',
+    'hold_music',
+    'position_announcement',
+    'position_announcement_seconds',
+    'recording',
+    'no_answer_type',
+    'no_answer_extension_id',
+    'no_answer_queue_id',
+    'no_answer_announcement',
+    'no_answer_number',
+    'company_id',
+    'create_date',
+    'write_date',
+)
+QUEUE_MEMBER_FIELDS = (
+    'id',
+    'queue_id',
+    'extension_id',
+    'position',
+    'company_id',
+    'create_date',
+    'write_date',
+)
+BREAK_REASON_FIELDS = (
+    'id',
+    'name',
+    'active',
+    'sequence',
     'create_date',
     'write_date',
 )
@@ -66,6 +112,10 @@ CALL_FIELDS = (
     'ended_at',
     'recording_state',
     'anonymised_at',
+    'line_id',
+    'queue_id',
+    'wait_seconds',
+    'abandoned',
     'company_id',
     'create_date',
     'write_date',
@@ -75,6 +125,14 @@ SETTINGS_FIELDS = (
     'recording_policy',
     'recording_announcement',
     'recording_retention_days',
+    'queue_default_strategy',
+    'queue_default_max_waiting_callers',
+    'queue_default_hold_music',
+    'queue_ring_seconds',
+    'queue_wrap_up_seconds',
+    'abandoned_threshold_seconds',
+    'agent_status_policy',
+    'agent_auto_unavailable_missed_calls',
     'create_date',
     'write_date',
 )
@@ -95,6 +153,17 @@ class LiwanTelephonyTenantExport(models.AbstractModel):
             model_dataset(
                 self.env, APP, 'telephony_extensions', 'Extensions', 'liwan.telephony.extension',
                 fields=EXTENSION_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'telephony_queues', 'Queues', 'liwan.telephony.queue', fields=QUEUE_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'telephony_queue_members', 'Queue members', 'liwan.telephony.queue.member',
+                fields=QUEUE_MEMBER_FIELDS,
+            ),
+            model_dataset(
+                self.env, APP, 'telephony_break_reasons', 'Break reasons', 'liwan.telephony.break.reason',
+                fields=BREAK_REASON_FIELDS,
             ),
             model_dataset(
                 self.env, APP, 'telephony_calls', 'Call logs', 'liwan.telephony.call',

@@ -40,6 +40,22 @@ LINE_CONTROLLER_LOGGER = 'odoo.addons.liwan_telephony.controllers.telephony_line
 LINE_MODEL_LOGGER = 'odoo.addons.liwan_telephony.models.telephony_line'
 
 
+def to_extension(extension_id):
+    """The write form of a destination that is an extension."""
+    return {'type': 'extension', 'extensionId': extension_id}
+
+
+def extension_destination(extension, user_name):
+    """The wire form of a destination that is ``extension``."""
+    return {
+        'type': 'extension',
+        'extension': {'id': extension.id, 'number': extension.number, 'userName': user_name},
+        'queue': None,
+        'announcement': None,
+        'number': None,
+    }
+
+
 @tagged('post_install', '-at_install', 'liwan')
 class TestTelephonyLines(LiwanTelephonyCase):
 
@@ -64,15 +80,11 @@ class TestTelephonyLines(LiwanTelephonyCase):
             'numbers': [
                 {
                     'number': LINE_NUMBERS[0],
-                    'extension': {
-                        'id': self.extension.id,
-                        'number': '1001',
-                        'userName': self.manager.name,
-                    },
+                    'destination': extension_destination(self.extension, self.manager.name),
                 },
                 {
                     'number': LINE_NUMBERS[1],
-                    'extension': None,
+                    'destination': None,
                 },
             ],
             'outboundFormat': None,
@@ -96,7 +108,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
             'providerPort': 5061,
             'authUsername': '  gw_office  ',
             'numbers': [
-                {'number': '+966500000003', 'extensionId': self.extension.id},
+                {'number': '+966500000003', 'destination': to_extension(self.extension.id)},
                 {'number': '+966500000004'},
             ],
             'outboundFormat': '9665',
@@ -113,8 +125,8 @@ class TestTelephonyLines(LiwanTelephonyCase):
             ('mobile_gateway', 'b', 5061, 'gw_office'),
         )
         self.assertEqual(line['numbers'], [
-            {'number': '+966500000003', 'extension': {'id': self.extension.id, 'number': '1001', 'userName': self.manager.name}},
-            {'number': '+966500000004', 'extension': None},
+            {'number': '+966500000003', 'destination': extension_destination(self.extension, self.manager.name)},
+            {'number': '+966500000004', 'destination': None},
         ])
         self.assertEqual(
             (line['outboundFormat'], line['callerId'], line['maxConcurrent']),
@@ -128,7 +140,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
 
         patched = self.api('PATCH', f"{LINES}/{line['id']}", json={
             'name': 'Site gateway',
-            'numbers': [{'number': '+966500000009', 'extensionId': self.spare_extension.id}],
+            'numbers': [{'number': '+966500000009', 'destination': to_extension(self.spare_extension.id)}],
             'providerHost': None,
             'authUsername': '',
             'outboundFormat': '',
@@ -139,7 +151,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
         self.assertIsNone(body['provisioning'])
         self.assertEqual(body['name'], 'Site gateway')
         self.assertEqual(body['numbers'], [
-            {'number': '+966500000009', 'extension': {'id': self.spare_extension.id, 'number': '1002', 'userName': None}},
+            {'number': '+966500000009', 'destination': extension_destination(self.spare_extension, None)},
         ])
         self.assertEqual((body['providerHost'], body['authUsername'], body['outboundFormat']), (None, None, None))
 
@@ -182,11 +194,24 @@ class TestTelephonyLines(LiwanTelephonyCase):
             ({'numbers': [{'number': '966500000001'}]}, 'numbers'),
             ({'numbers': [{'number': LINE_NUMBERS[0], 'extra': 1}]}, 'numbers'),
             ({'numbers': [{'number': LINE_NUMBERS[0]}, {'number': LINE_NUMBERS[0]}]}, 'numbers'),
-            ({'numbers': [{'number': LINE_NUMBERS[0], 'extensionId': 0}]}, 'numbers'),
-            ({'numbers': [{'number': LINE_NUMBERS[0], 'extensionId': True}]}, 'numbers'),
-            ({'numbers': [{'number': LINE_NUMBERS[0], 'extensionId': '1001'}]}, 'numbers'),
-            ({'numbers': [{'number': LINE_NUMBERS[0], 'extensionId': 999999999}]}, 'numbers'),
-            ({'numbers': [{'number': LINE_NUMBERS[0], 'extensionId': foreign_ext.id}]}, 'numbers'),
+            ({'numbers': [{'number': LINE_NUMBERS[0], 'extensionId': self.extension.id}]}, 'numbers'),
+            *[
+                ({'numbers': [{'number': LINE_NUMBERS[0], 'destination': destination}]}, 'numbers')
+                for destination in (
+                    self.extension.id,
+                    {'type': 'extension'},
+                    to_extension(0),
+                    to_extension(True),
+                    to_extension('1001'),
+                    to_extension(999999999),
+                    to_extension(foreign_ext.id),
+                    {'type': 'extension', 'extensionId': self.extension.id, 'queueId': 1},
+                    {'type': 'announcement', 'announcement': 'closed'},
+                    {'type': 'external', 'number': LINE_NUMBERS[1]},
+                    {'type': 'hangup'},
+                    {'type': ['extension']},
+                )
+            ],
             ({'outboundFormat': '966x'}, 'outboundFormat'),
             ({'outboundFormat': '1' * 11}, 'outboundFormat'),
             ({'callerId': '0500000000'}, 'callerId'),
@@ -210,6 +235,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
             self.env['liwan.telephony.line.number'].create({
                 'line_id': self.line.id,
                 'number': '+966500000099',
+                'destination_type': 'extension',
                 'extension_id': foreign_ext.id,
             })
 
@@ -268,8 +294,8 @@ class TestTelephonyLines(LiwanTelephonyCase):
             'authUsername': 'stc_user',
             'authPassword': 'stc-secret-value',
             'numbers': [
-                {'number': '+966500000010', 'extensionId': self.extension.id},
-                {'number': '+966500000011', 'extensionId': None},
+                {'number': '+966500000010', 'destination': to_extension(self.extension.id)},
+                {'number': '+966500000011', 'destination': None},
             ],
         })
         self.assertEqual(created.status_code, 200, created.text)
@@ -294,7 +320,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
             'active': True,
             'is_default_outbound': False,
             'generate_credentials': False,
-            'routes': [{'did': '+966500000010', 'extension': '1001'}],
+            'routes': [{'did': '+966500000010', 'target_type': 'extension', 'target': '1001'}],
         })
         self.assertEqual(headers[DATABASE_HEADER], self.env.cr.dbname)
         self.assertEqual(
@@ -324,13 +350,13 @@ class TestTelephonyLines(LiwanTelephonyCase):
         self.spare_extension.active = False
         patched = self.api('PATCH', f'{LINES}/{self.line.id}', json={
             'numbers': [
-                {'number': LINE_NUMBERS[0], 'extensionId': self.extension.id},
-                {'number': LINE_NUMBERS[1], 'extensionId': self.spare_extension.id},
+                {'number': LINE_NUMBERS[0], 'destination': to_extension(self.extension.id)},
+                {'number': LINE_NUMBERS[1], 'destination': to_extension(self.spare_extension.id)},
             ],
         })
         self.assertEqual(patched.status_code, 200, patched.text)
         payload = self.line._liwan_agent_payload()
-        self.assertEqual(payload['routes'], [{'did': LINE_NUMBERS[0], 'extension': '1001'}])
+        self.assertEqual(payload['routes'], [{'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001'}])
 
     def test_mode_b_create_provisions_credentials_once_and_falls_back_when_agent_offline(self):
         self.set_agent()
@@ -853,4 +879,7 @@ class TestTelephonyExtensions(LiwanTelephonyCase):
         enabled = self.api('PATCH', f'{EXTENSIONS}/{self.extension.id}', json={'active': True})
         self.assertEqual(enabled.status_code, 200, enabled.text)
         self.assertEqual(queued_lines, [self.line.id])
-        self.assertEqual(self.line._liwan_agent_payload()['routes'], [{'did': LINE_NUMBERS[0], 'extension': '1001'}])
+        self.assertEqual(
+            self.line._liwan_agent_payload()['routes'],
+            [{'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001'}],
+        )

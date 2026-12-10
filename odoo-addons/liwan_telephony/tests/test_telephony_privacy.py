@@ -146,7 +146,8 @@ class TestTelephonyPrivacy(LiwanTelephonyCase):
         self.assertEqual(
             rows[0],
             ('id', 'linkedid', 'customer_id', 'direction', 'state', 'remote_number',
-             'started_at', 'answered_at', 'ended_at', 'duration_seconds', 'recording_state'),
+             'started_at', 'answered_at', 'ended_at', 'duration_seconds', 'recording_state',
+             'line_id', 'queue_id', 'wait_seconds', 'abandoned'),
         )
         by_linkedid = {row[1]: row for row in rows[1:]}
         self.assertEqual(set(by_linkedid), {'1764500000.1', '1764500000.2', '1764500000.3'})

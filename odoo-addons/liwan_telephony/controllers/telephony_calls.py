@@ -10,6 +10,7 @@ from odoo.http import request
 from odoo.addons.liwan_api.controllers.common import (
     ApiError,
     api_handler,
+    parse_bool_arg,
     parse_page,
     parse_positive_int,
     requires_capability,
@@ -42,15 +43,28 @@ def _selection_arg(name, selection):
     return value
 
 
+def _id_arg(name):
+    """A query argument that must be a record id, or None when it is absent or blank."""
+    value = _arg(name)
+    return parse_positive_int(value, name) if value else None
+
+
 def list_filters():
-    """``direction``, ``state`` and ``user_id`` from the query string (a json2 route receives only the body and the
-    path in its arguments), as a domain; an unknown value is refused, never silently ignored."""
+    """``direction``, ``state``, ``user_id``, ``lineId``, ``queueId`` and ``abandoned`` from the query string (a json2
+    route receives only the body and the path in its arguments), as a domain; an unknown value is refused, never
+    silently ignored."""
     filters = {
         'direction': _selection_arg('direction', DIRECTIONS),
         'state': _selection_arg('state', STATES),
-        'user_id': parse_positive_int(_arg('user_id'), 'user_id') if _arg('user_id') else None,
+        'user_id': _id_arg('user_id'),
+        'line_id': _id_arg('lineId'),
+        'queue_id': _id_arg('queueId'),
     }
-    return [(name, '=', value) for name, value in filters.items() if value]
+    domain = [(name, '=', value) for name, value in filters.items() if value]
+    abandoned = parse_bool_arg(request.httprequest.args, 'abandoned', default=None)
+    if abandoned is not None:
+        domain.append(('abandoned', '=', abandoned))
+    return domain
 
 
 class TelephonyCallsController(http.Controller):

@@ -8,7 +8,7 @@ Two technical modes (design section 5):
 * mode ``b``: a device at the company site (an FXO or GSM gateway) registers to Liwan.
 
 The company's numbers on the line are rows of ``liwan.telephony.line.number``, each optionally routed to an internal
-extension of the same company. No provider or gateway password is stored here: credentials are forwarded straight to
+extension or a queue of the same company: ``destination_type`` names which, and only that target is set. No provider or gateway password is stored here: credentials are forwarded straight to
 ``pbx-agent`` and never persisted in Odoo.
 """
 import logging
@@ -28,6 +28,8 @@ KINDS = (
 )
 MODES = (('a', 'Liwan connects to the provider'), ('b', 'The device registers to Liwan'))
 AUTH_METHODS = (('ip', 'Provider allowlists our address'), ('credentials', 'Username and password'))
+# Where a number of a line may send its calls.
+DID_DESTINATION_TYPES = (('extension', 'Extension'), ('queue', 'Queue'))
 LINE_STATES = (
     ('untested', 'Untested'),
     ('connected', 'Connected'),
@@ -101,11 +103,7 @@ class LiwanTelephonyLine(models.Model):
             'active': bool(self.active),
             'is_default_outbound': bool(self.is_default_outbound),
             'generate_credentials': bool(generate_credentials),
-            'routes': [
-                {'did': row.number, 'extension': row.extension_id.number}
-                for row in self.number_ids
-                if row.extension_id and row.extension_id.active
-            ],
+            'routes': [route for row in self.number_ids if (route := row._liwan_agent_route())],
         }
 
     def _liwan_set_default_outbound(self):
@@ -200,7 +198,9 @@ class LiwanTelephonyLineNumber(models.Model):
 
     line_id = fields.Many2one('liwan.telephony.line', required=True, ondelete='cascade', index=True)
     number = fields.Char(required=True)
-    extension_id = fields.Many2one('liwan.telephony.extension', ondelete='set null', index=True)
+    destination_type = fields.Selection(DID_DESTINATION_TYPES)
+    extension_id = fields.Many2one('liwan.telephony.extension', ondelete='restrict', index=True)
+    queue_id = fields.Many2one('liwan.telephony.queue', ondelete='restrict', index='btree_not_null')
     company_id = fields.Many2one('res.company', related='line_id.company_id', store=True, index=True)
 
     _number_unique = models.Constraint('unique(line_id, number)', 'A line lists each of its numbers once.')
@@ -208,11 +208,32 @@ class LiwanTelephonyLineNumber(models.Model):
         "CHECK(number ~ '^\\+[1-9][0-9]{6,14}$')", 'A line number is in E.164.',
     )
 
-    @api.constrains('extension_id', 'company_id')
-    def _check_extension_company(self):
+    # ``IS NOT DISTINCT FROM``: a plain ``=`` is NULL for an untyped row, and a CHECK that is NULL passes.
+    _destination_target = models.Constraint(
+        "CHECK((extension_id IS NOT NULL) = (destination_type IS NOT DISTINCT FROM 'extension')"
+        " AND (queue_id IS NOT NULL) = (destination_type IS NOT DISTINCT FROM 'queue'))",
+        'A line number routes to the target its destination type names.',
+    )
+
+    @api.constrains('extension_id', 'queue_id', 'company_id')
+    def _check_destination_company(self):
         for record in self:
-            if record.extension_id and record.extension_id.company_id != record.company_id:
-                raise ValidationError(self.env._('The routed extension must belong to the same company as the line.'))
+            for target in (record.extension_id, record.queue_id):
+                if target and target.company_id != record.company_id:
+                    raise ValidationError(
+                        self.env._('The routed destination must belong to the same company as the line.'),
+                    )
+
+    def _liwan_agent_route(self):
+        """The agent's route for this number, or None when it routes nowhere or to an archived target."""
+        self.ensure_one()
+        if self.destination_type == 'extension' and self.extension_id.active:
+            target = self.extension_id.number
+        elif self.destination_type == 'queue' and self.queue_id.active:
+            target = str(self.queue_id.id)
+        else:
+            return None
+        return {'did': self.number, 'target_type': self.destination_type, 'target': target}
 
 
 def _log_failed_sync(database, line_id, reason):

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The four telephony capabilities (design section 6). A capability is a row of the access catalog, so it carries the
-     resource and the action the way every other application's does; the key itself is what the routes check. -->
+<!-- The telephony capabilities. A capability is a row of the access catalog, so it carries the resource and the
+     action the way every other application's does; the key itself is what the routes check. -->
 <odoo>
     <data noupdate="1">
         <record id="permission_telephony_use" model="liwan.access.permission">
@@ -32,6 +32,16 @@
             <field name="description_en">Listen to call recordings; implied by no other capability</field>
             <field name="group_xmlid">liwan_telephony.group_cap_telephony_recordings_listen</field>
             <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="True"/>
+        </record>
+        <record id="permission_telephony_supervise" model="liwan.access.permission">
+            <field name="key">telephony.supervise</field>
+            <field name="domain">telephony</field>
+            <field name="resource">agents</field><field name="action">supervise</field>
+            <field name="name_ar">الإشراف على موظفي الهاتف</field><field name="name_en">Supervise phone agents</field>
+            <field name="description_ar">متابعة حالة موظفي الطوابير وتغييرها</field>
+            <field name="description_en">See the status of queue agents and change it</field>
+            <field name="group_xmlid">liwan_telephony.group_cap_telephony_supervise</field>
+            <field name="custom_role_allowed" eval="True"/><field name="sensitive" eval="False"/>
         </record>
         <record id="permission_telephony_manage" model="liwan.access.permission">
             <field name="key">telephony.manage</field>

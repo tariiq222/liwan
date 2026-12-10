@@ -750,6 +750,21 @@
       "handler": "delete_task_attachment",
       "no_capability_reason": null
     },
+    "DELETE /api/v1/telephony/break-reasons/{reason_id}": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "delete_break_reason",
+      "no_capability_reason": null
+    },
     "DELETE /api/v1/telephony/lines/{line_id}": {
       "addon": "liwan_telephony",
       "auth": "user",
@@ -762,6 +777,21 @@
         "telephony.enabled"
       ],
       "handler": "delete_line",
+      "no_capability_reason": null
+    },
+    "DELETE /api/v1/telephony/queues/{queue_id}": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "delete_queue",
       "no_capability_reason": null
     },
     "DELETE /api/v1/telephony/session": {
@@ -7102,6 +7132,51 @@
       "handler": "timeline",
       "no_capability_reason": "Read of a project or task record: get_record or _project checks read access and record visibility (_liwan_check_visible_current / record rules); the data is not capability gated. Known GET readers declare operation scope separately and keep their downstream record checks."
     },
+    "GET /api/v1/telephony/agent-status": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.use"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "get_own_status",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/telephony/agents": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.supervise"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "list_agents",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/telephony/break-reasons": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.use"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "list_break_reasons",
+      "no_capability_reason": null
+    },
     "GET /api/v1/telephony/calls": {
       "addon": "liwan_telephony",
       "auth": "user",
@@ -7216,6 +7291,36 @@
       "handler": "lookup",
       "no_capability_reason": null
     },
+    "GET /api/v1/telephony/queues": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.use"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "list_queues",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/telephony/queues/{queue_id}": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.use"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "get_queue",
+      "no_capability_reason": null
+    },
     "GET /api/v1/telephony/settings": {
       "addon": "liwan_telephony",
       "auth": "user",
@@ -7228,6 +7333,20 @@
         "telephony.enabled"
       ],
       "handler": "get_settings",
+      "no_capability_reason": null
+    },
+    "GET /api/v1/telephony/settings/options": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.use"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled"
+      ],
+      "handler": "get_settings_options",
       "no_capability_reason": null
     },
     "HEAD /api/v1/document-contexts/{kind}/{subject_id}/{document_id}/files/{file_id}/download": {
@@ -9248,6 +9367,21 @@
       "handler": "patch_task",
       "no_capability_reason": null
     },
+    "PATCH /api/v1/telephony/break-reasons/{reason_id}": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "patch_break_reason",
+      "no_capability_reason": null
+    },
     "PATCH /api/v1/telephony/extensions/{extension_id}": {
       "addon": "liwan_telephony",
       "auth": "user",
@@ -9274,6 +9408,21 @@
         "telephony.enabled"
       ],
       "handler": "patch_line",
+      "no_capability_reason": null
+    },
+    "PATCH /api/v1/telephony/queues/{queue_id}": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "patch_queue",
       "no_capability_reason": null
     },
     "PATCH /api/v1/telephony/settings": {
@@ -15024,6 +15173,21 @@
       "handler": "unarchive_task",
       "no_capability_reason": "Task restore: task._liwan_can_archive() answers 404 (MissingError, not 403) unless the caller may archive the task, then write access is checked; the analysis only credits a 403 or AccessError refusal."
     },
+    "POST /api/v1/telephony/break-reasons": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "create_break_reason",
+      "no_capability_reason": null
+    },
     "POST /api/v1/telephony/events": {
       "addon": "liwan_telephony",
       "auth": "telephony_events",
@@ -15090,6 +15254,21 @@
         "telephony.enabled"
       ],
       "handler": "test_line",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/telephony/queues": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "create_queue",
       "no_capability_reason": null
     },
     "POST /api/v1/telephony/session": {
@@ -15320,6 +15499,36 @@
         "pmo.enabled"
       ],
       "handler": "set_dependencies",
+      "no_capability_reason": null
+    },
+    "PUT /api/v1/telephony/agent-status": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.use"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "put_own_status",
+      "no_capability_reason": null
+    },
+    "PUT /api/v1/telephony/agents/{extension_id}/status": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.supervise"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled",
+        "telephony.queues"
+      ],
+      "handler": "put_agent_status",
       "no_capability_reason": null
     }
   }

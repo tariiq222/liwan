@@ -14,6 +14,7 @@ MANAGE_CAPABILITY = 'telephony.manage'
 EXPORT_HEADER = (
     'id', 'linkedid', 'customer_id', 'direction', 'state', 'remote_number',
     'started_at', 'answered_at', 'ended_at', 'duration_seconds', 'recording_state',
+    'line_id', 'queue_id', 'wait_seconds', 'abandoned',
 )
 
 
@@ -78,6 +79,8 @@ class LiwanTelephonyPrivacyHooks(models.AbstractModel):
                         call.id, call.linkedid, call.partner_id.id or None, call.direction, call.state,
                         call.remote_number or None, call.started_at, call.answered_at, call.ended_at,
                         call.duration_seconds, call.recording_state,
+                        call.line_id.id or None, call.queue_id.id or None,
+                        call.wait_seconds if call.queue_id else None, call.abandoned,
                     ]
                     for call in calls
                 ],

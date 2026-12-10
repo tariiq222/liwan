@@ -333,7 +333,10 @@ class TestTelephonyEvents(LiwanTelephonyEventsCase):
         base = self.make_envelope('x')
         missing_key_payloads = [
             {**base, 'call': {key: value for key, value in base['call'].items() if key != missing}}
-            for missing in ('caller_number', 'connected_number', 'dialed_exten', 'started_at', 'answered_at', 'ended_at')
+            for missing in (
+                'caller_number', 'connected_number', 'dialed_exten', 'started_at', 'answered_at', 'ended_at',
+                'line_id', 'queue_id', 'wait_seconds', 'queue_outcome',
+            )
         ]
         with self.assertNoLogs(NO_TRACEBACK, 'ERROR'):
             for payload in (
@@ -352,6 +355,12 @@ class TestTelephonyEvents(LiwanTelephonyEventsCase):
                 {**base, 'call': {**base['call'], 'recording': None}},
                 {**base, 'call': {**base['call'], 'recording': 'pending'}},
                 {**base, 'source': 7},
+                {**base, 'call': {**base['call'], 'line_id': 0}},
+                {**base, 'call': {**base['call'], 'queue_id': '1'}},
+                {**base, 'call': {**base['call'], 'queue_id': True}},
+                {**base, 'call': {**base['call'], 'wait_seconds': -1}},
+                {**base, 'call': {**base['call'], 'wait_seconds': 2 ** 31}},
+                {**base, 'call': {**base['call'], 'queue_outcome': 'gave_up'}},
                 *missing_key_payloads,
             ):
                 result = self.post_event(payload)

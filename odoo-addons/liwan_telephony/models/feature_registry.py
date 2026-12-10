@@ -3,6 +3,7 @@ from odoo import api, models
 
 EVENTS_FEATURE = 'telephony.enabled'
 RECORDING_FEATURE = 'telephony.recording'
+QUEUES_FEATURE = 'telephony.queues'
 EXTENSIONS_LIMIT = 'telephony.extensions'
 
 
@@ -25,7 +26,7 @@ class LiwanTelephonyFeatureRegistry(models.AbstractModel):
                 'module': 'liwan_telephony',
             },
             {
-                'key': 'telephony.queues',
+                'key': QUEUES_FEATURE,
                 'type': 'boolean',
                 'owner': 'liwan_telephony',
                 'module': 'liwan_telephony',

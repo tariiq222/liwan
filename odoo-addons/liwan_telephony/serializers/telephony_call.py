@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo.addons.liwan_customers.models.access_service import CUSTOMERS_READ
+from odoo.addons.liwan_telephony.models.telephony_call import TERMINAL_STATES
 
 
 def _ref(record):
@@ -41,7 +42,8 @@ def dump_call(call):
     """The one wire shape of a call (packages/contracts/src/telephony/call.ts).
 
     The remote number is sent as stored: E.164, or null when none could be normalized. The detail adds ``canListen``.
-    ``partner`` is null for a caller who may not read customers.
+    ``partner`` is null for a caller who may not read customers. ``waitSeconds`` is null until a queue call is over,
+    which is when the phone system reports it.
     """
     return {
         'id': call.id,
@@ -58,6 +60,10 @@ def dump_call(call):
         'durationSeconds': call.duration_seconds if call.started_at and call.ended_at else None,
         'recordingState': call.recording_state,
         'companyId': call.company_id.id,
+        'line': _ref(call.line_id),
+        'queue': _ref(call.queue_id),
+        'waitSeconds': call.wait_seconds if call.queue_id and call.state in TERMINAL_STATES else None,
+        'abandoned': call.abandoned,
     }
 
 

@@ -148,6 +148,27 @@ class LiwanTelephonyAgent(models.AbstractModel):
         return answer
 
     @api.model
+    def _liwan_request_after_commit(self, method, path, body=None):
+        """Send ``method path`` once this transaction has committed, so the agent never holds what Odoo rolled back.
+
+        A deployment with no agent has nothing to tell. A request that fails is a logged warning naming the database.
+        """
+        config = self._liwan_config()
+        if not (config[0] and config[1]):
+            return
+        database = self.env.cr.dbname
+
+        def send():
+            try:
+                self._liwan_request(method, path, body, config=config)
+            except ApiError as error:
+                _log_failed_request(database, method, path, error.message)
+            except Exception as error:  # noqa: BLE001 - a postcommit hook must not raise after the commit
+                _log_failed_request(database, method, path, type(error).__name__)
+
+        self.env.cr.postcommit.add(send)
+
+    @api.model
     def _liwan_stop_recordings(self, *, config=None):
         """Ask the agent to stop recording every call that is up, and report what it did not confirm.
 
@@ -178,3 +199,9 @@ class LiwanTelephonyAgent(models.AbstractModel):
         agent_request = urllib.request.Request(url, data=data, headers=headers, method=method)
         with _AGENT_OPENER.open(agent_request, timeout=timeout) as response:
             return json.loads(response.read() or b'{}')
+
+
+def _log_failed_request(database, method, path, reason):
+    _logger.warning(
+        'liwan_telephony: the agent did not take %s %s of database %s: %s', method, path, database, reason,
+    )
