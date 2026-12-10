@@ -382,7 +382,7 @@ npm -w apps/vendor-admin run dev -- --port 3100
 
 ## 5. التنبيهات والإجراء لكل منها
 
-**المراقبة موجودة في المصدر فقط، ولم تُجرَّب على قناة إنتاج.** المُصدِّر هو `deploy/alerts.py`: خمسة عشر حدثًا ثابتًا، قناتان فقط (بريد إلى المالك وTelegram)، ولا واجهة لإرسال نص حر. الشيفرة ومحاكيها الآلي (بلا شبكة) موجودان، ولم يُسلَّم تنبيه واحد عبر SMTP أو Bot API حقيقي؛ لذلك حالة هذا القسم **[محلي جزئيًا]** للشيفرة و**[غير مختبر]** لكل مسار تسليم فعلي. لا يعني وجود الملف وجود مراقبة تعمل في الإنتاج.
+**المراقبة موجودة في المصدر فقط، ولم تُجرَّب على قناة إنتاج.** المُصدِّر هو `deploy/alerts.py`: ستة عشر حدثًا ثابتًا، قناتان فقط (بريد إلى المالك وTelegram)، ولا واجهة لإرسال نص حر. الشيفرة ومحاكيها الآلي (بلا شبكة) موجودان، ولم يُسلَّم تنبيه واحد عبر SMTP أو Bot API حقيقي؛ لذلك حالة هذا القسم **[محلي جزئيًا]** للشيفرة و**[غير مختبر]** لكل مسار تسليم فعلي. لا يعني وجود الملف وجود مراقبة تعمل في الإنتاج.
 
 **ما لا يفعله هذا التعديل:** لا تستدعي أداة النسخ الاحتياطي (`python3 -B -m deploy.backup`) التنبيه بنفسها. المُشغِّل أو مهمة cron يشغّل الأمر المقابل في الجدول عند فشل الأداة أو تجاوز العتبة، والربط الآلي بين الأداة والتنبيه خطوة تالية غير منجزة. المستلم هو المالك عبر قناتي البريد وTelegram أدناه؛ ولا مسؤول مناوب مسمّى بعد، ويُحدَّد قبل الإطلاق.
 
@@ -416,12 +416,25 @@ python3 -B deploy/alerts.py inodes_high --host <host> --path <مسار> [--thres
 python3 -B deploy/alerts.py db_connections_high --host <host> [--threshold-percent 80] [--psql <مسار>]
 python3 -B deploy/alerts.py queue_stuck --database <db> [--max-age-seconds 3600] [--psql <مسار>]
 python3 -B deploy/alerts.py cron_stuck --database <db> [--max-age-seconds 3600] [--psql <مسار>]
+python3 -B deploy/alerts.py checkout_unresolved --database <db> [--max-age-seconds 86400] [--psql <مسار>]
 python3 -B deploy/alerts.py check_failed --check <رمز_الفحص> --target <الهدف> --reason "<سبب قصير>"
 ```
 
 `container_unhealthy` يُشغَّل بعد قراءة الحالة من Docker: الحالة `starting` لا تُنبّه، و`healthy` تُطبع `"alerted": false`، وأي حالة أخرى تُرفض (الرمز 2) ولا تُقرأ كسليمة. رموز الخروج: `0` أُرسل أو لم تُتجاوز العتبة (`"alerted": false`)، `1` فشلت قناة واحدة على الأقل ويُسمّى اسمها في stderr وفي حقل `channels`، `2` تهيئة أو مدخل مرفوض، ولم يُرسل شيء، `3` تعذّر الفحص وأُرسل `check_failed`. فشل قناة لا يمنع الأخرى، ولا يُغلق الأمر بنجاح إذا بقي تنبيه غير مسلَّم.
 
-الأوامر الخمسة `tls_expiring` و`inodes_high` و`db_connections_high` و`queue_stuck` و`cron_stuck` تقيس بنفسها. أوامر قاعدة البيانات الثلاثة تحتاج `psql` على المضيف ومتغيرات `PGHOST` و`PGPORT` و`PGUSER` و`PGPASSFILE` لدور مراقبة مستقل يُمنح `pg_monitor` (يتضمن `pg_read_all_stats`، وبدونه يفشل `db_connections_high` لأنه لا يرى جلسات الأدوار الأخرى) و`pg_read_all_data` (لقراءة `ir_cron` و`liwan_tenant_export` و`liwan_ai.ai_knowledge_queue`): `GRANT pg_monitor, pg_read_all_data TO <دور_المراقبة>;`. دور Odoo لا يكفي لأن له `INSERT` فقط على طابور المعرفة. `queue_stuck` و`cron_stuck` يُشغَّلان لكل قاعدة مستأجر. لا يوجد بعد مؤقّت يشغّل هذه الأوامر.
+الأوامر الستة `tls_expiring` و`inodes_high` و`db_connections_high` و`queue_stuck` و`cron_stuck` و`checkout_unresolved` تقيس بنفسها. أوامر قاعدة البيانات الأربعة تحتاج `psql` على المضيف ومتغيرات `PGHOST` و`PGPORT` و`PGUSER` و`PGPASSFILE` لدور مراقبة مستقل يُمنح `pg_monitor` (يتضمن `pg_read_all_stats`، وبدونه يفشل `db_connections_high` لأنه لا يرى جلسات الأدوار الأخرى) و`pg_read_all_data` (لقراءة `ir_cron` و`liwan_tenant_export` و`liwan_ai.ai_knowledge_queue` و`payment_transaction` و`payment_provider`): `GRANT pg_monitor, pg_read_all_data TO <دور_المراقبة>;`. دور Odoo لا يكفي لأن له `INSERT` فقط على طابور المعرفة. `queue_stuck` و`cron_stuck` و`checkout_unresolved` يُشغَّل كل منها لكل قاعدة مستأجر. `checkout_unresolved` يعدّ دفعات Paymob التي ما زالت `draft` أو `pending` أو `error` بعد أكثر من يوم من إنشائها، أي ما لم تحسمه مطابقة الدفعات؛ والإجراء الأول في قسم «Paymob checkout reconciliation» من `deploy/OPERATIONS.md`.
+
+**المؤقّت الذي يشغّلها.** الأمر `python3 -B -m deploy.host_checks` يشغّل الفحوص كلها مرة واحدة: الشهادة وinodes واتصالات PostgreSQL مرة، والطوابير والمهام المجدولة والدفعات لكل مستأجر يربطه السجل. فشل فحص لا يوقف الباقي. ينتهي بكود غير صفري إذا لم يُسلَّم تنبيه، أو تعذّر فحص، أو لم تُضبط أي قناة تنبيه، فتظهر الوحدة فاشلة وفي السجل سطر يوضح السبب. وفي نهاية تشغيل سليم يستدعي عنوان النبض إن وُجد (`LIWAN_HOST_CHECKS_HEARTBEAT_URL`، https، وهو سر لا يُطبع). تركيب المؤقّت (من جذر المستودع على المضيف؛ هذا وصف خطوات ولا يعني أنه رُكّب):
+
+```sh
+install -m 0644 deploy/control-plane/liwan-host-checks.service deploy/control-plane/liwan-host-checks.timer /etc/systemd/system/
+install -m 0600 deploy/control-plane/host-checks.env.example /etc/liwan/host-checks.env   # ثم املأه
+systemctl daemon-reload
+systemctl enable --now liwan-host-checks.timer
+systemctl start liwan-host-checks.service && journalctl -u liwan-host-checks.service -n 50
+```
+
+في ملف البيئة: اسم المضيف وعنوان الحافة لفحص الشهادة ومسار لفحص inodes، ومسار سجل المستأجرين نفسه الذي تقرأه النسخ الاحتياطية، ومتغيرات `PG*` لدور المراقبة أعلاه، ومتغيرات `LIWAN_ALERT_*`. يحتاج المضيف `node` و`psql`. المؤقّت يعمل كل خمس دقائق، وبعد تركيبه شغّل الوحدة يدويًا مرة وتأكد أن الكود صفري أو أن الفشل يطابق مشكلة حقيقية. هذا المؤقّت لا يكشف سقوط المضيف نفسه: ذلك يحتاج مراقبًا خارجيًا يستقبل النبض.
 
 حدود `cron_stuck`: مهمة يومية فشلت مرة واحدة تبقى منبِّهة بعد ساعة وحتى نجاحها التالي؛ ومهمة تعالج تراكمًا على دفعات (`partially done`) تحتفظ بموعد `nextcall` القديم فتبدو متأخرة وهي تعمل. وبعد فشل متكرر يعطّل Odoo المهمة (`active = false`) فيسكت هذا التنبيه عنها دون أن تكون أُصلحت.
 

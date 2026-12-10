@@ -1,0 +1,32 @@
+# systemd unit that runs the host's measuring alert checks once per start (python3 -B -m deploy.host_checks): the certificate, the
+# inodes and the PostgreSQL connections once, and the stuck queues, stuck crons and unresolved Paymob checkouts for every tenant the
+# published registry still binds, each through deploy/alerts.py. The unit fails (non-zero exit, a line in the journal) when an alert was
+# not delivered, a check could not measure, or no alert channel is configured. A clean run calls the optional heartbeat address.
+# liwan-host-checks.timer starts it every five minutes.
+#
+# Example, not an installer. Adjust the /opt/liwan/current prefix to the host; keep the shape. Install:
+#   install -m 0644 deploy/control-plane/liwan-host-checks.service deploy/control-plane/liwan-host-checks.timer /etc/systemd/system/
+#   install -m 0600 deploy/control-plane/host-checks.env.example /etc/liwan/host-checks.env   # then fill it in
+#   systemctl daemon-reload
+#   systemctl enable --now liwan-host-checks.timer
+#
+# Prerequisites this unit does not create:
+#   * /etc/liwan/host-checks.env, operator-owned, mode 0600, plain KEY=value lines (see the example file): what to measure, the
+#     registry path, the PG* variables of the monitoring role and the LIWAN_ALERT_* channels. Values never go in this unit file.
+#   * `node` (the registry resolver) and `psql` on the host, and the database role of the monitoring grant in
+#     docs/operations/saas-commercial-runbook.md section 5. The checks only read.
+[Unit]
+Description=Liwan host alert checks (certificate, inodes, connections, queues, crons, checkouts)
+Documentation=file:///opt/liwan/current/deploy/OPERATIONS.md
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/liwan/current
+EnvironmentFile=/etc/liwan/host-checks.env
+ExecStart=/usr/bin/python3 -B -m deploy.host_checks
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# Every probe and every call has its own 30 second limit; this ceiling is well under the five minutes the next run starts in.
+TimeoutStartSec=280
