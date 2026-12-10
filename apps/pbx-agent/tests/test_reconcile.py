@@ -79,6 +79,31 @@ class ReconcilerTest(unittest.TestCase):
         body1 = json.loads(due[1].body)
         self.assertEqual(body1["call"]["recording"], "ready")
 
+    def test_recovers_a_queue_call_from_the_callers_cdr_and_ignores_offered_legs(self) -> None:
+        shared = {"domain_name": "acme.example.test", "end_epoch": str(int(self.now - 120))}
+        caller = {
+            **shared,
+            "uuid": "caller",
+            "liwan_line_id": "7",
+            "liwan_queue_id": "4",
+            "liwan_queue_joined_epoch": str(int(self.now - 200)),
+            "liwan_queue_left_epoch": str(int(self.now - 170)),
+            "cc_cause": "answered",
+            "cc_agent": "1001@acme.example.test",
+        }
+        offer = {**shared, "uuid": "offer", "cc_side": "agent", "cc_member_session_uuid": "caller"}
+        write_cdr(self.cdr_dir / "caller.json", {"variables": caller}, mtime=self.now - 120)
+        write_cdr(self.cdr_dir / "offer.json", {"variables": offer}, mtime=self.now - 120)
+
+        self.assertEqual(self.reconciler.run_once(), 1)
+        [event] = self.queue.due(now=int(self.now))
+        call = json.loads(event.body)["call"]
+        self.assertEqual(
+            (call["linkedid"], call["line_id"], call["queue_id"], call["wait_seconds"], call["queue_outcome"]),
+            ("caller", 7, 4, 30, "answered"),
+        )
+        self.assertEqual(call["dialed_exten"], "1001")
+
     def test_skips_fresh_cdr_already_seen_leg_and_mismatched_tenant_subdir(self) -> None:
         fresh = {
             "variables": {

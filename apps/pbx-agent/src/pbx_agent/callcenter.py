@@ -1,0 +1,459 @@
+"""The call queue engine of the cell: ``mod_callcenter`` driven over ESL from ``cell-db``.
+
+``mod_callcenter`` does the queueing and ringing. This module names every object inside the tenant's own domain
+(queue ``q<id>@<domain>``, agent ``<ext>@<domain>``, contact ``user/<ext>@<domain>``), keeps queues, agents and tiers
+equal to ``cell-db``, and reacts to the engine's events: waiting counts, retry and missed-call limits, effective agent
+status, recording on agent answer and position prompts. Nothing here asks Odoo anything, so queues keep working while
+it is unreachable.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from pbx_agent.cell_db import CellStoreError, QueueConfigRow
+from pbx_agent.esl import EslError
+from pbx_agent.events import NO_ANSWER_PREFIX, QUEUE_NAME, agent_break_event
+from pbx_agent.recordings import recording_gate, recording_target
+from pbx_agent.signing import CALL_ID
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Collection
+
+    from pbx_agent.cell_db import CellStore, QueueRow
+    from pbx_agent.esl import EslClient
+    from pbx_agent.queue import EventQueue
+    from pbx_agent.settings import Settings
+    from pbx_agent.tenants import TenantConfig
+
+log = logging.getLogger(__name__)
+
+MODULE = "mod_callcenter"
+EVENT_SUBCLASS = "callcenter::info"
+REGISTER_SUBCLASS = "sofia::register"
+UNREGISTER_SUBCLASSES = frozenset({"sofia::unregister", "sofia::expire"})
+
+STRATEGIES = {
+    "ring_all": "ring-all",
+    "longest_idle": "longest-idle-agent",
+    "round_robin": "round-robin",
+    "sequential": "sequentially-by-agent-order",
+}
+HOLD_MUSIC = {
+    "default": "local_stream://liwan_default",
+    "ringback": "tone_stream://%(2000,4000,440,480);loops=-1",
+    "silence": "silence_stream://-1",
+}
+ENGINE_STATUS = {"available": "Available", "break": "On Break", "offline": "Logged Out"}
+
+DEFAULT_RING_SECONDS = 20
+DEFAULT_WRAP_UP_SECONDS = 10
+DEFAULT_MISSED_CALL_LIMIT = 3
+
+# The agent did not take a call that rang for them.
+MISSED_CAUSES = frozenset({"NO_ANSWER", "NO_USER_RESPONSE", "ALLOTTED_TIMEOUT", "CALL_REJECTED"})
+# The offer was withdrawn (the caller left, or another agent answered first): neither a retry nor a missed call.
+WITHDRAWN_CAUSES = frozenset({"ORIGINATOR_CANCEL", "LOSE_RACE"})
+WAITING_MEMBER_STATES = frozenset({"Waiting", "Trying"})
+
+# Operator-provided, like every other prompt in the cell's sounds directory.
+POSITION_PROMPT = "/usr/share/freeswitch/sounds/liwan/position/{position}.wav"
+
+TICK_SECONDS = 5
+REGISTRATION_REFRESH_SECONDS = 30
+
+AGENT_EXTENSION = re.compile(r"[0-9]{2,10}")
+
+
+def queue_name(tenant: TenantConfig, queue_id: int) -> str:
+    return f"q{queue_id}@{tenant.domain}"
+
+
+def agent_name(tenant: TenantConfig, extension: str) -> str:
+    return f"{extension}@{tenant.domain}"
+
+
+def no_answer_destination(queue_id: int) -> str:
+    """The dialplan destination a caller is sent to when queue ``queue_id`` gives up on them."""
+    return f"{NO_ANSWER_PREFIX}{queue_id}"
+
+
+def _table(reply: str) -> list[dict[str, str]]:
+    """Rows of a ``callcenter_config ... list`` reply: a ``|`` separated header, rows, then ``+OK``."""
+    lines = [line for line in reply.splitlines() if "|" in line]
+    if not lines:
+        return []
+    header = lines[0].split("|")
+    return [dict(zip(header, line.split("|"))) for line in lines[1:]]
+
+
+@dataclass
+class _Member:
+    """One caller waiting in a queue."""
+
+    joined_at: float
+    announced_at: float
+    failed_offers: dict[str, int] = field(default_factory=dict)
+
+
+class CallCenter:
+    """The queue engine of one cell. Every entry point is scoped to one tenant resolved by the caller or by domain."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        store: CellStore,
+        esl: EslClient,
+        queue: EventQueue,
+        *,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._settings = settings
+        self._store = store
+        self._esl = esl
+        self._queue = queue
+        self._clock = clock
+        # Serialises configuration commands. ``load mod_callcenter`` makes FreeSWITCH call back for
+        # ``callcenter.conf``, so rendering XML must never take it.
+        self._apply_lock = threading.Lock()
+        # Guards the in-memory counters; never held across an ESL command.
+        self._lock = threading.Lock()
+        self._waiting: dict[tuple[str, int], dict[str, _Member]] = {}
+        self._missed: dict[tuple[str, str], int] = {}
+        self._status: dict[str, str] = {}
+        self._ready = False
+        self._rebuild_pending = False
+        self._refreshed_at = 0.0
+
+    # Configuration
+
+    def rebuild(self) -> None:
+        """Load the module if needed and rebuild every tenant's queues, agents, tiers and waiting counts."""
+        with self._apply_lock:
+            self._rebuild_pending = False
+            try:
+                if not self._esl.module_loaded(MODULE):
+                    self._esl.load_module(MODULE)
+            except EslError as exc:
+                self._defer("module load", exc)
+                return
+            # An unreachable ``cell-db`` reads as "no queues", which would unload every live queue.
+            if not self._store.reachable():
+                self._defer("rebuild", CellStoreError("cell database unreachable"))
+                return
+            self._status.clear()
+            for tenant in self._settings.tenants.all():
+                try:
+                    self._sync_tenant(tenant, reload_ids=None)
+                    self._reseed_waiting(tenant)
+                except (EslError, CellStoreError) as exc:
+                    self._defer(f"rebuild of tenant {tenant.tenant_id}", exc)
+            self._ready = True
+
+    def sync_tenant(self, tenant: TenantConfig, *, reload_ids: Collection[int] = ()) -> None:
+        """Apply the tenant's ``cell-db`` state to the switch, reloading the queues in ``reload_ids``."""
+        with self._apply_lock:
+            try:
+                self._sync_tenant(tenant, reload_ids=reload_ids)
+            except (EslError, CellStoreError) as exc:
+                self._defer(f"sync of tenant {tenant.tenant_id}", exc)
+
+    def purge_tenant(self, tenant: TenantConfig) -> None:
+        """Remove a purged tenant from the engine; raises ``EslError`` so the purge is retried."""
+        with self._lock:
+            for key in [k for k in self._waiting if k[0] == tenant.tenant_id]:
+                del self._waiting[key]
+            for key in [k for k in self._missed if k[0] == tenant.tenant_id]:
+                del self._missed[key]
+        with self._apply_lock:
+            if self._esl.module_loaded(MODULE):
+                self._sync_tenant(tenant, reload_ids=())
+
+    def _defer(self, what: str, exc: Exception) -> None:
+        self._rebuild_pending = True
+        log.warning("queue engine %s deferred: %s", what, type(exc).__name__)
+
+    def _active_queues(self, tenant: TenantConfig) -> list[QueueRow]:
+        if self._queue.is_tenant_purged(tenant.tenant_id):
+            return []
+        return [queue for queue in self._store.list_queues(tenant.tenant_id) if queue.active]
+
+    def _config(self, tenant_id: str) -> QueueConfigRow:
+        return self._store.get_queue_config(tenant_id) or QueueConfigRow(
+            tenant_id, DEFAULT_RING_SECONDS, DEFAULT_WRAP_UP_SECONDS, DEFAULT_MISSED_CALL_LIMIT
+        )
+
+    def _list(self, tenant: TenantConfig, command: str, column: str) -> list[dict[str, str]]:
+        """Rows of a listing whose ``column`` names an object inside THIS tenant's domain."""
+        suffix = f"@{tenant.domain}"
+        return [row for row in _table(self._esl.run(f"callcenter_config {command}")) if row.get(column, "").endswith(suffix)]
+
+    def _sync_tenant(self, tenant: TenantConfig, *, reload_ids: Collection[int] | None) -> None:
+        """Make the switch match ``cell-db`` for one tenant; ``reload_ids=None`` reloads every queue."""
+        queues = {queue_name(tenant, queue.queue_id): queue for queue in self._active_queues(tenant)}
+        tiers = {
+            (name, agent_name(tenant, member.extension)): member.position
+            for name, queue in queues.items()
+            for member in queue.members
+        }
+        extensions = sorted({member.extension for queue in queues.values() for member in queue.members})
+        agents = {agent_name(tenant, extension) for extension in extensions}
+
+        loaded = {row["name"] for row in self._list(tenant, "queue list", "name")}
+        existing_tiers = {(row["queue"], row["agent"]) for row in self._list(tenant, "tier list", "queue")}
+        existing_agents = {row["name"] for row in self._list(tenant, "agent list", "name")}
+
+        for queue, agent in sorted(existing_tiers - set(tiers)):
+            self._esl.run(f"callcenter_config tier del {queue} {agent}")
+        for agent in sorted(existing_agents - agents):
+            self._esl.run(f"callcenter_config agent del {agent}")
+            self._status.pop(agent, None)
+        for name in sorted(loaded - set(queues)):
+            self._esl.run(f"callcenter_config queue unload {name}")
+        for name, queue in sorted(queues.items()):
+            if name not in loaded:
+                self._esl.run(f"callcenter_config queue load {name}")
+            elif reload_ids is None or queue.queue_id in reload_ids:
+                self._esl.run(f"callcenter_config queue reload {name}")
+
+        config = self._config(tenant.tenant_id)
+        for extension in extensions:
+            agent = agent_name(tenant, extension)
+            if agent not in existing_agents:
+                self._esl.run(f"callcenter_config agent add {agent} callback")
+                self._status.pop(agent, None)
+            self._esl.run(f"callcenter_config agent set contact {agent} [leg_timeout={config.ring_seconds}]user/{agent}")
+            # Missed calls are counted here so that Odoo hears about the break; the engine's own limit stays off.
+            self._esl.run(f"callcenter_config agent set max_no_answer {agent} 0")
+            self._esl.run(f"callcenter_config agent set wrap_up_time {agent} {config.wrap_up_seconds}")
+            self._refresh_agent(tenant, extension)
+        for (queue, agent), position in sorted(tiers.items()):
+            if (queue, agent) in existing_tiers:
+                self._esl.run(f"callcenter_config tier set position {queue} {agent} {position}")
+            else:
+                self._esl.run(f"callcenter_config tier add {queue} {agent} 1 {position}")
+
+    # Agent status
+
+    def agent_status_requested(self, tenant: TenantConfig, extension: str) -> None:
+        """Apply a status Odoo just stored, and forget the calls the agent missed before it."""
+        with self._lock:
+            self._missed.pop((tenant.tenant_id, extension), None)
+        self._refresh_if_member(tenant, extension)
+
+    def agent_states(self, tenant: TenantConfig) -> dict[str, str]:
+        """The engine's call state of each of the tenant's agents by extension; empty when it cannot be read."""
+        try:
+            rows = self._list(tenant, "agent list", "name")
+        except EslError:
+            return {}
+        return {row["name"].partition("@")[0]: row["state"] for row in rows if row.get("state")}
+
+    def _refresh_if_member(self, tenant: TenantConfig, extension: str, *, registered: bool | None = None) -> None:
+        with self._apply_lock:
+            if not any(member.extension == extension for queue in self._active_queues(tenant) for member in queue.members):
+                return
+            try:
+                self._refresh_agent(tenant, extension, registered=registered)
+            except EslError as exc:
+                self._defer(f"agent status of tenant {tenant.tenant_id}", exc)
+
+    def _refresh_agent(self, tenant: TenantConfig, extension: str, *, registered: bool | None = None) -> None:
+        """Effective status: what the agent asked for while a device is registered, otherwise logged out."""
+        desired = self._store.list_agent_statuses(tenant.tenant_id).get(extension, "offline")
+        if desired != "offline" and registered is None:
+            registered = self._esl.user_registered(tenant.domain, extension)
+        self._set_status(agent_name(tenant, extension), ENGINE_STATUS[desired if registered else "offline"])
+
+    def _set_status(self, agent: str, status: str) -> None:
+        if self._status.get(agent) == status:
+            return
+        self._esl.run(f"callcenter_config agent set status {agent} '{status}'")
+        self._status[agent] = status
+
+    # Events
+
+    def handle_event(self, event: dict[str, str]) -> None:
+        """React to one ``CUSTOM`` ESL event of the queue engine or of a device registration."""
+        subclass = event.get("Event-Subclass", "")
+        if subclass == EVENT_SUBCLASS:
+            self._on_queue_event(event)
+        elif subclass == REGISTER_SUBCLASS or subclass in UNREGISTER_SUBCLASSES:
+            self._on_registration(event, registered=True if subclass == REGISTER_SUBCLASS else None)
+
+    def _on_registration(self, event: dict[str, str], *, registered: bool | None) -> None:
+        # An unregistration or expiry may leave another registration behind, so the switch is asked.
+        for user_header, host_header in (("from-user", "from-host"), ("user", "host"), ("to-user", "to-host")):
+            extension = event.get(user_header, "")
+            tenant = self._settings.tenants.by_domain(event.get(host_header, "").lower())
+            if tenant is not None and AGENT_EXTENSION.fullmatch(extension):
+                self._refresh_if_member(tenant, extension, registered=registered)
+                return
+
+    def _on_queue_event(self, event: dict[str, str]) -> None:
+        match = QUEUE_NAME.fullmatch(event.get("CC-Queue", ""))
+        if match is None:
+            return
+        tenant = self._settings.tenants.by_domain(match.group(2))
+        if tenant is None or self._queue.is_tenant_purged(tenant.tenant_id):
+            return
+        queue_id = int(match.group(1))
+        caller = event.get("CC-Member-Session-UUID", "")
+        if not CALL_ID.fullmatch(caller):
+            return
+        key = (tenant.tenant_id, queue_id)
+        action = event.get("CC-Action")
+        if action == "member-queue-start":
+            now = self._clock()
+            with self._lock:
+                self._waiting.setdefault(key, {})[caller] = _Member(joined_at=now, announced_at=now)
+        elif action == "member-queue-end":
+            with self._lock:
+                self._waiting.get(key, {}).pop(caller, None)
+        elif action in ("bridge-agent-start", "bridge-agent-fail"):
+            extension, _, domain = event.get("CC-Agent", "").partition("@")
+            if domain != tenant.domain or not AGENT_EXTENSION.fullmatch(extension):
+                return
+            if action == "bridge-agent-start":
+                self._on_answer(tenant, queue_id, caller, extension)
+            else:
+                self._on_failed_offer(tenant, queue_id, caller, extension, event.get("CC-Hangup-Cause", ""))
+
+    def _on_answer(self, tenant: TenantConfig, queue_id: int, caller: str, extension: str) -> None:
+        with self._lock:
+            self._waiting.get((tenant.tenant_id, queue_id), {}).pop(caller, None)
+            self._missed.pop((tenant.tenant_id, extension), None)
+        try:
+            self._esl.set_channel_var(caller, "liwan_queue_outcome", "answered")
+            self._esl.set_channel_var(caller, "liwan_queue_left_epoch", str(int(self._clock())))
+            self._esl.set_channel_var(caller, "liwan_answered_extension", extension)
+        except EslError as exc:
+            log.warning("queue answer not tagged: tenant %s call %s (%s)", tenant.tenant_id, caller, type(exc).__name__)
+        self._record_answered_call(tenant, queue_id, caller)
+
+    def _record_answered_call(self, tenant: TenantConfig, queue_id: int, caller: str) -> None:
+        """Start recording a queue call once an agent has it; a failed announcement means no recording."""
+        queue = self._store.get_queue(tenant.tenant_id, queue_id=queue_id)
+        if queue is None or queue.recording != "policy":
+            return
+        config = recording_gate(self._settings.recordings_dir, tenant, self._store)
+        if config is None:
+            return
+        try:
+            if config.announce:
+                self._esl.broadcast(caller, self._settings.recording_announce_sound, "both")
+            self._esl.set_channel_var(caller, "RECORD_STEREO", "true")
+            self._esl.start_recording(caller, recording_target(self._settings.recordings_dir, tenant.tenant_id, caller))
+        except EslError as exc:
+            log.warning("recording not started: tenant %s call %s (%s)", tenant.tenant_id, caller, type(exc).__name__)
+
+    def _on_failed_offer(self, tenant: TenantConfig, queue_id: int, caller: str, extension: str, cause: str) -> None:
+        if cause in WITHDRAWN_CAUSES:
+            return
+        if cause in MISSED_CAUSES:
+            self._count_missed_call(tenant, extension)
+        queue = self._store.get_queue(tenant.tenant_id, queue_id=queue_id)
+        if queue is None:
+            return
+        with self._lock:
+            waiting = self._waiting.get((tenant.tenant_id, queue_id), {})
+            member = waiting.get(caller)
+            if member is None:
+                return
+            member.failed_offers[extension] = member.failed_offers.get(extension, 0) + 1
+            # Ring-all offers the call to everyone at once, so one round is one attempt.
+            count = max if queue.strategy == "ring_all" else sum
+            if count(member.failed_offers.values()) <= queue.no_answer_retries:
+                return
+            del waiting[caller]
+        try:
+            self._esl.transfer(caller, no_answer_destination(queue_id), tenant.context)
+        except EslError as exc:
+            log.warning("queue overflow transfer failed: tenant %s call %s (%s)", tenant.tenant_id, caller, type(exc).__name__)
+
+    def _count_missed_call(self, tenant: TenantConfig, extension: str) -> None:
+        """Put an agent on break after the tenant's limit of consecutive missed calls, and tell Odoo."""
+        limit = self._config(tenant.tenant_id).auto_unavailable_missed_calls
+        if not limit:
+            return
+        key = (tenant.tenant_id, extension)
+        with self._lock:
+            missed = self._missed.get(key, 0) + 1
+            if missed < limit:
+                self._missed[key] = missed
+                return
+            self._missed.pop(key, None)
+        try:
+            self._store.upsert_agent_status(tenant.tenant_id, extension=extension, status="break")
+        except CellStoreError as exc:
+            log.warning("agent break not stored: tenant %s (%s)", tenant.tenant_id, type(exc).__name__)
+        with self._apply_lock:
+            try:
+                self._set_status(agent_name(tenant, extension), ENGINE_STATUS["break"])
+            except EslError as exc:
+                self._defer(f"agent break of tenant {tenant.tenant_id}", exc)
+        now = self._clock()
+        self._queue.enqueue(tenant.tenant_id, agent_break_event(tenant.database, extension, now=now), now=int(now))
+
+    # Waiting callers
+
+    def waiting_count(self, tenant_id: str, queue_id: int) -> int:
+        with self._lock:
+            return len(self._waiting.get((tenant_id, queue_id), {}))
+
+    def _reseed_waiting(self, tenant: TenantConfig) -> None:
+        """Rebuild the tenant's waiting counts from the switch after events may have been missed."""
+        now = self._clock()
+        seeded: dict[tuple[str, int], dict[str, _Member]] = {}
+        for queue in self._active_queues(tenant):
+            rows = _table(self._esl.run(f"callcenter_config queue list members {queue_name(tenant, queue.queue_id)}"))
+            seeded[(tenant.tenant_id, queue.queue_id)] = {
+                row["session_uuid"]: _Member(joined_at=float(row.get("joined_epoch") or now), announced_at=now)
+                for row in rows
+                if row.get("state") in WAITING_MEMBER_STATES and row.get("session_uuid")
+            }
+        with self._lock:
+            for key in [k for k in self._waiting if k[0] == tenant.tenant_id]:
+                del self._waiting[key]
+            self._waiting.update(seeded)
+
+    # Periodic work
+
+    def tick(self) -> None:
+        """Retry a deferred rebuild, re-check device registrations and play due position prompts."""
+        if self._rebuild_pending:
+            self.rebuild()
+        if not self._ready:
+            return
+        now = self._clock()
+        if now - self._refreshed_at >= REGISTRATION_REFRESH_SECONDS:
+            self._refreshed_at = now
+            for tenant in self._settings.tenants.all():
+                for extension in sorted({m.extension for q in self._active_queues(tenant) for m in q.members}):
+                    self._refresh_if_member(tenant, extension)
+        self._announce_positions(now)
+
+    def _announce_positions(self, now: float) -> None:
+        with self._lock:
+            snapshot = {
+                key: sorted(members.items(), key=lambda item: item[1].joined_at)
+                for key, members in self._waiting.items()
+                if members
+            }
+        for (tenant_id, queue_id), members in snapshot.items():
+            queue = self._store.get_queue(tenant_id, queue_id=queue_id)
+            if queue is None or not queue.position_announcement:
+                continue
+            for position, (caller, member) in enumerate(members, start=1):
+                if now - member.announced_at < queue.position_announcement_seconds:
+                    continue
+                member.announced_at = now
+                try:
+                    self._esl.broadcast(caller, POSITION_PROMPT.format(position=position), "aleg")
+                except EslError as exc:
+                    log.warning("position prompt failed: tenant %s call %s (%s)", tenant_id, caller, type(exc).__name__)

@@ -23,6 +23,7 @@ from pbx_agent.recordings import purge_tenant_recordings, stop_recordings
 from pbx_agent.tenants import DATABASE_NAME, TENANT_ID
 
 if TYPE_CHECKING:
+    from pbx_agent.callcenter import CallCenter
     from pbx_agent.cell_db import CellStore
     from pbx_agent.esl import EslClient
     from pbx_agent.ingest import EslIngest
@@ -86,6 +87,7 @@ def register_admin_routes(
     *,
     esl: EslClient,
     queue: EventQueue,
+    callcenter: CallCenter,
     ingest: EslIngest | None = None,
 ) -> None:
     """Mount private control-plane tenant lifecycle routes on ``app``."""
@@ -125,6 +127,11 @@ def register_admin_routes(
                 await run_in_threadpool(stop_recordings, esl, settings.recordings_dir, reg_tenant, queue=queue)
             except EslError as error:
                 log.warning("live recording stop failed during tenant purge for %s: %s", effective_tid, type(error).__name__)
+                raise HTTPException(status_code=502) from error
+            try:
+                await run_in_threadpool(callcenter.purge_tenant, reg_tenant)
+            except EslError as error:
+                log.warning("queue removal failed during tenant purge for %s: %s", effective_tid, type(error).__name__)
                 raise HTTPException(status_code=502) from error
 
         if line_ids:

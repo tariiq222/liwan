@@ -13,7 +13,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from pbx_agent.events import esl_call_event
+from pbx_agent.events import esl_call_event, esl_linkedid
 from pbx_agent.recordings import handle_call_recording
 
 if TYPE_CHECKING:
@@ -94,7 +94,7 @@ class EslIngest:
         tenant = resolve_event_tenant(event, self._tenants)
         if tenant is None or self._queue.is_tenant_purged(tenant.tenant_id):
             return
-        linkedid = _event_linkedid(event)
+        linkedid = esl_linkedid(event)
         if linkedid is not None:
             self._live.observed(tenant.tenant_id, linkedid, now=now)
         payload = esl_call_event(event, database=tenant.database, now=now)
@@ -183,8 +183,3 @@ class _LiveLegs:
             for key in keys:
                 del self._live[key]
             return len(keys)
-
-
-def _event_linkedid(event: dict[str, Any]) -> str | None:
-    linkedid = event.get("Channel-Call-UUID") or event.get("Other-Leg-Unique-ID") or event.get("Unique-ID")
-    return linkedid.strip() if isinstance(linkedid, str) and linkedid.strip() else None

@@ -1,9 +1,12 @@
 """The one JSON body Odoo's events route receives (design D2, 4.4, 4.5).
 
-Live FreeSWITCH ESL events (``source: "esl"``) and reconciled FreeSWITCH JSON CDRs (``source: "cdr"``)
-both build the exact same envelope, preserving Odoo's wire contract: ``event_id`` (added by the queue),
+The envelope carries ``call`` or ``agent``. Live FreeSWITCH ESL events (``source: "esl"``) and reconciled
+FreeSWITCH JSON CDRs (``source: "cdr"``) both build the exact same call envelope, preserving Odoo's wire contract: ``event_id`` (added by the queue),
 ``linkedid`` (FreeSWITCH call UUID) and ``uniqueid`` (FreeSWITCH channel UUID). Numbers travel raw:
 E164 normalization belongs to Odoo, which owns contact matching.
+
+A queue call is one call keyed by the caller's channel UUID. The legs ``mod_callcenter`` offers to agents are not
+calls: only the one an agent answers is reported, as the ``answered`` transition of the caller's call.
 """
 
 from __future__ import annotations
@@ -32,6 +35,10 @@ OUTBOUND_NUMERIC_PATTERNS = (
     re.compile(r"^00[1-9][0-9]{6,}$"),
 )
 RECORDING_READY = "ready"
+# The dialplan destination of a caller a queue gave up on is this prefix and the queue id: nobody dialed it.
+NO_ANSWER_PREFIX = "liwan_noanswer_"
+QUEUE_NAME = re.compile(r"q([1-9][0-9]{0,9})@(.+)")
+QUEUE_OUTCOMES = frozenset({"answered", "abandoned", "timeout", "overflow"})
 
 
 def _is_outbound_numeric(destination: str) -> bool:
@@ -102,6 +109,17 @@ def parse_esl_time(raw: object) -> str | None:
     return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def esl_linkedid(event: dict[str, Any]) -> str | None:
+    """The call an ESL channel event belongs to; every leg of a queue call answers the caller's channel UUID."""
+    variables = _esl_variables(event)
+    if _is_agent_leg(variables):
+        return _text(variables.get("cc_member_session_uuid"))
+    uniqueid = _text(event.get("Unique-ID"))
+    if _positive_int(variables.get("liwan_queue_id")) is not None:
+        return uniqueid
+    return _text(event.get("Channel-Call-UUID")) or _text(event.get("Other-Leg-Unique-ID")) or uniqueid
+
+
 def esl_call_event(event: dict[str, Any], *, database: str, now: float) -> dict | None:
     """The Liwan event for a FreeSWITCH ESL channel event, or ``None`` for non-transition events."""
     event_name = event.get("Event-Name")
@@ -111,12 +129,22 @@ def esl_call_event(event: dict[str, Any], *, database: str, now: float) -> dict 
     uniqueid = _text(event.get("Unique-ID"))
     if uniqueid is None:
         return None
-    linkedid = _text(event.get("Channel-Call-UUID")) or _text(event.get("Other-Leg-Unique-ID")) or uniqueid
+    linkedid = esl_linkedid(event)
+    if linkedid is None:
+        return None
     occurred = (
         parse_esl_time(event.get("Event-Date-Timestamp"))
         or parse_esl_time(event.get("Event-Date-GMT"))
         or iso_utc(now)
     )
+    variables = _esl_variables(event)
+    if _is_agent_leg(variables):
+        if state != "answered":
+            return None
+        return _agent_answer_event(event, database=database, linkedid=linkedid, uniqueid=uniqueid, occurred=occurred)
+    # The queue answers the caller's channel to play hold music; the call is answered when an agent takes it.
+    if state == "answered" and _positive_int(variables.get("liwan_queue_id")) is not None:
+        return None
     context = (event.get("Caller-Context") or "").strip().lower()
     call_direction = (event.get("Call-Direction") or "").strip().lower()
     dialed_exten = _text(event.get("Caller-Destination-Number"))
@@ -127,7 +155,7 @@ def esl_call_event(event: dict[str, Any], *, database: str, now: float) -> dict 
         call_direction=call_direction,
         destination=dialed_exten,
     )
-    return _envelope(
+    payload = _envelope(
         database=database,
         occurred_at=occurred,
         source="esl",
@@ -141,12 +169,16 @@ def esl_call_event(event: dict[str, Any], *, database: str, now: float) -> dict 
             _text(event.get("Caller-Callee-ID-Number"))
             or _text(event.get("Other-Leg-Caller-ID-Number"))
         ),
-        dialed_exten=_text(event.get("Caller-Destination-Number")),
+        dialed_exten=dialed_exten,
         state=state,
         started_at=occurred if state == "ringing" else None,
         answered_at=occurred if state == "answered" else None,
         ended_at=occurred if state == "ended" else None,
+        line_id=_positive_int(variables.get("liwan_line_id")),
     )
+    ended_epoch = _epoch(variables.get("end_epoch")) or _epoch(occurred) if state == "ended" else None
+    _apply_queue_facts(payload["call"], variables, ended_epoch=ended_epoch)
+    return payload
 
 
 def cdr_call_event(cdr: dict[str, Any], *, database: str, now: float) -> dict | None:
@@ -157,9 +189,10 @@ def cdr_call_event(cdr: dict[str, Any], *, database: str, now: float) -> dict | 
     if not isinstance(variables, dict):
         return None
     uniqueid = _text(variables.get("uuid"))
-    if uniqueid is None:
+    if uniqueid is None or _is_agent_leg(variables):
         return None
-    linkedid = _text(variables.get("call_uuid")) or uniqueid
+    queued = _positive_int(variables.get("liwan_queue_id")) is not None
+    linkedid = uniqueid if queued else _text(variables.get("call_uuid")) or uniqueid
 
     caller_profile = _cdr_caller_profile(cdr)
     context = (caller_profile.get("context") or "").strip().lower()
@@ -178,7 +211,7 @@ def cdr_call_event(cdr: dict[str, Any], *, database: str, now: float) -> dict | 
     ended_at = parse_esl_time(variables.get("end_uepoch")) or parse_esl_time(variables.get("end_epoch"))
     occurred = ended_at or iso_utc(now)
 
-    return _envelope(
+    payload = _envelope(
         database=database,
         occurred_at=occurred,
         source="cdr",
@@ -189,17 +222,94 @@ def cdr_call_event(cdr: dict[str, Any], *, database: str, now: float) -> dict | 
         direction=direction,
         caller_number=_text(caller_profile.get("caller_id_number")) or _text(variables.get("caller_id_number")),
         connected_number=_text(caller_profile.get("callee_id_number")) or _text(variables.get("callee_id_number")),
-        dialed_exten=_text(caller_profile.get("destination_number")) or _text(variables.get("destination_number")),
+        dialed_exten=dialed_exten,
         state="failed" if ended_at is None else "ended",
         started_at=started_at,
         answered_at=answered_at,
         ended_at=ended_at,
+        line_id=_positive_int(variables.get("liwan_line_id")),
     )
+    _apply_queue_facts(payload["call"], variables, ended_epoch=_epoch(ended_at))
+    return payload
+
+
+def agent_break_event(database: str, extension: str, *, now: float) -> dict:
+    """The event that says the phone system put an agent on break after too many missed calls."""
+    occurred = iso_utc(now)
+    return {
+        "database": database,
+        "occurred_at": occurred,
+        "source": "esl",
+        "reconciled": False,
+        "agent": {"extension": extension, "status": "break", "auto_reason": "missed_calls", "changed_at": occurred},
+    }
 
 
 def recording_ready_event(ended: dict, *, now: float) -> dict:
     """The event that says a call's recording is on disk (design 4.4)."""
     return {**ended, "occurred_at": iso_utc(now), "call": {**ended["call"], "recording": RECORDING_READY}}
+
+
+def _agent_answer_event(
+    event: dict[str, Any],
+    *,
+    database: str,
+    linkedid: str,
+    uniqueid: str,
+    occurred: str,
+) -> dict | None:
+    """The ``answered`` event of a queue call, built from the leg of the agent who took it."""
+    variables = _esl_variables(event)
+    extension = _agent_extension(variables)
+    if extension is None:
+        return None
+    queue = QUEUE_NAME.fullmatch(_text(variables.get("cc_queue")) or "")
+    return _envelope(
+        database=database,
+        occurred_at=occurred,
+        source="esl",
+        reconciled=False,
+        linkedid=linkedid,
+        uniqueid=uniqueid,
+        channel=_text(event.get("Channel-Name")) or "",
+        # The offered leg carries no direction; Odoo keeps the one the caller's first event set.
+        direction="in",
+        caller_number=_text(event.get("Caller-Caller-ID-Number")),
+        connected_number=extension,
+        dialed_exten=extension,
+        state="answered",
+        started_at=None,
+        answered_at=occurred,
+        ended_at=None,
+        line_id=None,
+        queue_id=None if queue is None else int(queue.group(1)),
+        queue_outcome="answered",
+    )
+
+
+def _apply_queue_facts(call: dict, variables: dict[str, Any], *, ended_epoch: float | None) -> None:
+    """Add what the caller's channel says about its time in a queue, and name the agent who answered."""
+    queue_id = _positive_int(variables.get("liwan_queue_id"))
+    if queue_id is None:
+        return
+    outcome = _text(variables.get("liwan_queue_outcome"))
+    if variables.get("cc_cause") == "answered" or variables.get("cc_agent_bridged") == "true":
+        outcome = "answered"
+    joined = _epoch(variables.get("liwan_queue_joined_epoch"))
+    left = _epoch(variables.get("liwan_queue_left_epoch")) or ended_epoch
+    call["queue_id"] = queue_id
+    call["queue_outcome"] = outcome if outcome in QUEUE_OUTCOMES else "abandoned"
+    call["wait_seconds"] = None if joined is None or left is None else max(int(left - joined), 0)
+    # The channel's own answer time is when the hold music started, so it never answers the call.
+    call["answered_at"] = None
+    if outcome != "answered":
+        return
+    call["answered_at"] = parse_esl_time(variables.get("cc_queue_answered_epoch")) or parse_esl_time(
+        variables.get("liwan_queue_left_epoch")
+    )
+    extension = _text(variables.get("liwan_answered_extension")) or _agent_extension(variables)
+    if extension is not None:
+        call["connected_number"] = call["dialed_exten"] = extension
 
 
 def _envelope(
@@ -219,7 +329,13 @@ def _envelope(
     started_at: str | None,
     answered_at: str | None,
     ended_at: str | None,
+    line_id: int | None,
+    queue_id: int | None = None,
+    wait_seconds: int | None = None,
+    queue_outcome: str | None = None,
 ) -> dict:
+    if dialed_exten is not None and dialed_exten.startswith(NO_ANSWER_PREFIX):
+        dialed_exten = None
     return {
         "database": database,
         "occurred_at": occurred_at,
@@ -237,6 +353,10 @@ def _envelope(
             "started_at": started_at,
             "answered_at": answered_at,
             "ended_at": ended_at,
+            "line_id": line_id,
+            "queue_id": queue_id,
+            "wait_seconds": wait_seconds,
+            "queue_outcome": queue_outcome,
         },
     }
 
@@ -246,6 +366,34 @@ def _text(value: object) -> str | None:
         cleaned = value.strip()
         return cleaned or None
     return None
+
+
+def _esl_variables(event: dict[str, Any]) -> dict[str, Any]:
+    """The channel variables of an ESL event under their own names, as a CDR carries them."""
+    return {name.removeprefix("variable_"): value for name, value in event.items() if name.startswith("variable_")}
+
+
+def _is_agent_leg(variables: dict[str, Any]) -> bool:
+    """Whether a channel is a leg ``mod_callcenter`` offered to an agent."""
+    return variables.get("cc_side") == "agent"
+
+
+def _agent_extension(variables: dict[str, Any]) -> str | None:
+    """The extension of ``cc_agent`` (``<extension>@<domain>``)."""
+    return _text((_text(variables.get("cc_agent")) or "").partition("@")[0])
+
+
+def _positive_int(value: object) -> int | None:
+    text = _text(value)
+    if text is None or not text.isascii() or not text.isdigit():
+        return None
+    return int(text) or None
+
+
+def _epoch(raw: object) -> float | None:
+    """Seconds since the epoch of any time ``parse_esl_time`` reads."""
+    parsed = parse_esl_time(raw)
+    return None if parsed is None else datetime.fromisoformat(parsed.replace("Z", "+00:00")).timestamp()
 
 
 def _cdr_caller_profile(cdr: dict[str, Any]) -> dict[str, Any]:

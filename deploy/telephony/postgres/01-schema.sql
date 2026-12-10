@@ -57,7 +57,8 @@ CREATE TABLE IF NOT EXISTS fs_inbound_routes (
     tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE,
     did VARCHAR(32) NOT NULL,
     line_id INTEGER NOT NULL,
-    target_extension VARCHAR(16) NOT NULL,
+    target_type VARCHAR(16) NOT NULL CHECK (target_type IN ('extension', 'queue')),
+    target_ref VARCHAR(32) NOT NULL,
     PRIMARY KEY (tenant_id, did)
 );
 
@@ -67,4 +68,54 @@ CREATE TABLE IF NOT EXISTS fs_recording_config (
     tenant_id VARCHAR(64) PRIMARY KEY REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE,
     policy TEXT NOT NULL CHECK (policy IN ('always', 'off')),
     announce BOOLEAN NOT NULL
+);
+
+-- Call-center queues mirrored from Odoo. Queue ids and extension numbers are unique only within a tenant.
+CREATE TABLE IF NOT EXISTS fs_queues (
+    tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE,
+    queue_id INTEGER NOT NULL,
+    name VARCHAR(80) NOT NULL,
+    number VARCHAR(10) NOT NULL,
+    strategy VARCHAR(16) NOT NULL CHECK (strategy IN ('ring_all', 'longest_idle', 'round_robin', 'sequential')),
+    max_wait_seconds INTEGER NOT NULL,
+    no_answer_retries INTEGER NOT NULL,
+    max_waiting_callers INTEGER NOT NULL,
+    hold_music VARCHAR(16) NOT NULL CHECK (hold_music IN ('default', 'ringback', 'silence')),
+    position_announcement BOOLEAN NOT NULL,
+    position_announcement_seconds INTEGER NOT NULL,
+    recording VARCHAR(16) NOT NULL CHECK (recording IN ('policy', 'never')),
+    no_answer_type VARCHAR(16) NOT NULL
+        CHECK (no_answer_type IN ('extension', 'queue', 'announcement', 'external', 'hangup')),
+    no_answer_target VARCHAR(32),
+    active BOOLEAN NOT NULL,
+    PRIMARY KEY (tenant_id, queue_id),
+    CHECK ((no_answer_type = 'hangup') = (no_answer_target IS NULL))
+);
+
+CREATE INDEX IF NOT EXISTS idx_fs_queues_tenant_number
+    ON fs_queues (tenant_id, number);
+
+CREATE TABLE IF NOT EXISTS fs_queue_members (
+    tenant_id VARCHAR(64) NOT NULL,
+    queue_id INTEGER NOT NULL,
+    extension VARCHAR(16) NOT NULL,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (tenant_id, queue_id, extension),
+    FOREIGN KEY (tenant_id, queue_id) REFERENCES fs_queues(tenant_id, queue_id) ON DELETE CASCADE
+);
+
+-- Tenant-level agent timers: mod_callcenter holds one value per agent, not per queue.
+CREATE TABLE IF NOT EXISTS fs_queue_config (
+    tenant_id VARCHAR(64) PRIMARY KEY REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE,
+    ring_seconds INTEGER NOT NULL,
+    wrap_up_seconds INTEGER NOT NULL,
+    auto_unavailable_missed_calls INTEGER NOT NULL
+);
+
+-- The status each agent asked for; device registration is not stored.
+CREATE TABLE IF NOT EXISTS fs_agent_status (
+    tenant_id VARCHAR(64) NOT NULL REFERENCES cell_tenants(tenant_id) ON DELETE CASCADE,
+    extension VARCHAR(16) NOT NULL,
+    status VARCHAR(16) NOT NULL CHECK (status IN ('available', 'break', 'offline')),
+    PRIMARY KEY (tenant_id, extension)
 );

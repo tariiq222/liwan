@@ -7,9 +7,10 @@ import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from dataclasses import replace
 from pathlib import Path
 
-from fakes import FakeCellStore, make_settings, make_tenant
+from fakes import FakeCellStore, make_settings, make_tenant, queue_row
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -110,7 +111,7 @@ class XmlCurlTest(unittest.TestCase):
             max_concurrent=4,
             active=True,
             is_default_outbound=False,
-            routes=[("+966112223333", "1001")],
+            routes=[("+966112223333", "extension", "1001")],
         )
         mode_b_auth = ET.fromstring(
             render_xml_curl(
@@ -280,7 +281,7 @@ class XmlCurlTest(unittest.TestCase):
             max_concurrent=10,  # min(tenant 15, line 10) = 10
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "1001")],
+            routes=[("+966112223333", "extension", "1001")],
         )
         # Recording config missing -> fail-closed (no record_session!)
         xml_no_rec = render_xml_curl(
@@ -396,7 +397,7 @@ class XmlCurlTest(unittest.TestCase):
             max_concurrent=10,
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "1001")],
+            routes=[("+966112223333", "extension", "1001")],
         )
         by_gw = render_xml_curl(
             {
@@ -410,6 +411,7 @@ class XmlCurlTest(unittest.TestCase):
             clock=lambda: self.now,
         )
         self.assertIn("user/1001@acme.example.test", by_gw)
+        self.assertIn(("set", "liwan_line_id=4"), self._actions(by_gw))
 
         by_ip = render_xml_curl(
             {
@@ -423,6 +425,7 @@ class XmlCurlTest(unittest.TestCase):
             clock=lambda: self.now,
         )
         self.assertIn("user/1001@acme.example.test", by_ip)
+        self.assertIn(("set", "liwan_line_id=4"), self._actions(by_ip))
         self.assertIn("liwan_direction=in", by_ip)
         self.assertIn("accountcode=acme", by_ip)
         self.assertIn("hash liwan_co_calls acme 15 !USER_BUSY", by_ip)
@@ -443,7 +446,7 @@ class XmlCurlTest(unittest.TestCase):
             max_concurrent=4,
             active=True,
             is_default_outbound=False,
-            routes=[("+966114445555", "1001")],
+            routes=[("+966114445555", "extension", "1001")],
         )
         mode_b_in = render_xml_curl(
             {
@@ -461,6 +464,7 @@ class XmlCurlTest(unittest.TestCase):
         self.assertIn("accountcode=acme", mode_b_in)
         self.assertIn("hash liwan_co_calls acme 15 !USER_BUSY", mode_b_in)
         self.assertIn("user/1001@acme.example.test", mode_b_in)
+        self.assertIn(("set", "liwan_line_id=9"), self._actions(mode_b_in))
 
         # Unknown caller IP rejected!
         unknown = render_xml_curl(
@@ -475,6 +479,196 @@ class XmlCurlTest(unittest.TestCase):
             clock=lambda: self.now,
         )
         self.assertIn('status="not found"', unknown)
+
+    def _render(self, params: dict[str, str], *, waiting: int = 0) -> str:
+        return render_xml_curl(
+            params,
+            settings=self.settings,
+            store=self.store,
+            clock=lambda: self.now,
+            waiting_count=lambda _tenant_id, _queue_id: waiting,
+        )
+
+    def _actions(self, xml: str) -> list[tuple[str, str]]:
+        return [(a.attrib["application"], a.attrib.get("data", "")) for a in ET.fromstring(xml).findall(".//action")]
+
+    def _line(self, line_id: int, mode: str, did: str, target_type: str, target: str, *, default: bool = False) -> None:
+        self.store.upsert_line(
+            "acme",
+            line_id=line_id,
+            kind="sip_trunk",
+            mode=mode,
+            auth_method="ip",
+            provider_host="203.0.113.50",
+            provider_port=5060,
+            auth_username=None,
+            auth_password=None,
+            outbound_format=None,
+            caller_id=None,
+            max_concurrent=10,
+            active=True,
+            is_default_outbound=default,
+            routes=[(did, target_type, target)],
+        )
+
+    def _no_answer(self, queue_id: int = 4, **variables: str) -> str:
+        params = {
+            "section": "dialplan",
+            "Caller-Context": "tenant_acme",
+            "variable_domain_name": "acme.example.test",
+            "Caller-Destination-Number": f"liwan_noanswer_{queue_id}",
+            "variable_liwan_queue_id": str(queue_id),
+            "variable_liwan_queue_hops": "1",
+        }
+        params.update({f"variable_{name}": value for name, value in variables.items()})
+        return self._render(params)
+
+    def test_callcenter_conf_renders_every_strategy_and_hold_music_of_active_queues(self) -> None:
+        cases = (
+            (1, "ring_all", "ring-all", "default", "local_stream://liwan_default"),
+            (2, "longest_idle", "longest-idle-agent", "ringback", "tone_stream://%(2000,4000,440,480);loops=-1"),
+            (3, "round_robin", "round-robin", "silence", "silence_stream://-1"),
+            (4, "sequential", "sequentially-by-agent-order", "default", "local_stream://liwan_default"),
+        )
+        for queue_id, strategy, _engine, hold_music, _moh in cases:
+            self.store.upsert_queue(replace(queue_row("acme"), queue_id=queue_id, strategy=strategy, hold_music=hold_music))
+        self.store.upsert_queue(replace(queue_row("acme"), queue_id=9, active=False))
+        tree = ET.fromstring(self._render({"section": "configuration", "key_value": "callcenter.conf"}))
+        queues = {q.attrib["name"]: {p.attrib["name"]: p.attrib["value"] for p in q.findall("param")} for q in tree.iter("queue")}
+        self.assertEqual(sorted(queues), [f"q{queue_id}@acme.example.test" for queue_id, *_ in cases])
+        for queue_id, _strategy, engine, _hold_music, moh in cases:
+            params = queues[f"q{queue_id}@acme.example.test"]
+            self.assertEqual((params["strategy"], params["moh-sound"], params["max-wait-time"]), (engine, moh, "300"))
+
+    def test_queue_calls_enter_callcenter_from_did_and_internal_dial_without_recording(self) -> None:
+        self.store.upsert_recording_config("acme", policy="always", announce=True)
+        self.store.upsert_queue(queue_row("acme"))
+        self._line(4, "a", "+966112223333", "queue", "4")
+        self._line(9, "b", "+966114445555", "queue", "4")
+        public = {"section": "dialplan", "Caller-Context": "public", "Caller-Destination-Number": "+966112223333"}
+        inside = {"section": "dialplan", "Caller-Context": "tenant_acme", "variable_domain_name": "acme.example.test"}
+        for params, direction, line_id in (
+            ({**public, "variable_sip_gateway_name": "t_acme_line_4"}, "in", "4"),
+            ({**public, "variable_sip_network_ip": "203.0.113.50"}, "in", "4"),
+            ({**inside, "variable_liwan_mode_b_line_id": "9", "Caller-Destination-Number": "+966114445555"}, "in", "9"),
+            ({**inside, "Caller-Destination-Number": "700"}, "internal", None),
+        ):
+            with self.subTest(params=params):
+                xml = self._render(params)
+                actions = self._actions(xml)
+                self.assertIn(("set", "accountcode=acme"), actions)
+                self.assertIn(("export", f"liwan_direction={direction}"), actions)
+                self.assertIn(("limit", "hash liwan_co_calls acme 15 !USER_BUSY"), actions)
+                self.assertIn(("set", "liwan_queue_id=4"), actions)
+                self.assertIn(("set", "liwan_queue_joined_epoch=${strepoch()}"), actions)
+                self.assertIn(("set", "liwan_queue_outcome=abandoned"), actions)
+                self.assertEqual(line_id is not None, ("set", f"liwan_line_id={line_id}") in actions)
+                self.assertEqual(
+                    actions[-2:],
+                    [("callcenter", "q4@acme.example.test"), ("transfer", "liwan_noanswer_4 XML tenant_acme")],
+                )
+                self.assertNotIn("record_session", xml)
+                self.assertNotIn("bridge", [application for application, _data in actions])
+
+    def test_a_full_queue_skips_callcenter_and_goes_to_the_no_answer_destination(self) -> None:
+        self.store.upsert_queue(replace(queue_row("acme"), max_waiting_callers=2))
+        dial = {
+            "section": "dialplan",
+            "Caller-Context": "tenant_acme",
+            "variable_domain_name": "acme.example.test",
+            "Caller-Destination-Number": "700",
+        }
+        self.assertIn(("callcenter", "q4@acme.example.test"), self._actions(self._render(dial, waiting=1)))
+        full = self._actions(self._render(dial, waiting=2))
+        self.assertNotIn("callcenter", [application for application, _data in full])
+        self.assertIn(("set", "liwan_queue_outcome=overflow"), full)
+        self.assertEqual(full[-1], ("transfer", "liwan_noanswer_4 XML tenant_acme"))
+        # The overflow outcome survives the no-answer step; any other arrival there is a timeout.
+        self.assertNotIn("liwan_queue_outcome=timeout", self._no_answer(liwan_queue_outcome="overflow"))
+        self.assertIn("liwan_queue_outcome=timeout", self._no_answer(liwan_queue_outcome="abandoned"))
+
+    def test_a_did_targeting_a_missing_or_inactive_queue_plays_unavailable(self) -> None:
+        self._line(4, "a", "+966112223333", "queue", "4")
+        dial = {
+            "section": "dialplan",
+            "Caller-Context": "public",
+            "Caller-Destination-Number": "+966112223333",
+            "variable_sip_gateway_name": "t_acme_line_4",
+        }
+        for queue in (None, replace(queue_row("acme"), active=False)):
+            if queue is not None:
+                self.store.upsert_queue(queue)
+            with self.subTest(queue=queue):
+                xml = self._render(dial)
+                self.assertIn("NORMAL_TEMPORARY_FAILURE", xml)
+                self.assertNotIn("callcenter", xml)
+                self.assertNotIn("bridge", [application for application, _data in self._actions(xml)])
+
+    def test_every_no_answer_destination_renders_and_only_those_ringing_a_person_record(self) -> None:
+        self.store.upsert_recording_config("acme", policy="always", announce=True)
+        self.store.set_extension_active("acme", extension="1005", active=True)
+        self._line(4, "a", "+966112223333", "queue", "4", default=True)
+        self.store.upsert_queue(replace(queue_row("acme"), queue_id=5, number="701"))
+        cases = (
+            ("hangup", None, ("hangup", "NORMAL_CLEARING")),
+            ("announcement", "closed", ("playback", "/usr/share/freeswitch/sounds/liwan/closed.wav")),
+            ("announcement", "unavailable", ("playback", self.settings.unavailable_sound)),
+            ("extension", "1005", ("bridge", "user/1005@acme.example.test")),
+            ("extension", "1099", ("hangup", "NORMAL_TEMPORARY_FAILURE")),
+            ("external", "+966501234567", ("bridge", "sofia/gateway/t_acme_line_4/+966501234567")),
+            ("external", "+447700900123", ("hangup", "CALL_REJECTED")),
+            ("queue", "5", ("callcenter", "q5@acme.example.test")),
+        )
+        for kind, target, expected in cases:
+            with self.subTest(kind=kind, target=target):
+                self.store.upsert_queue(replace(queue_row("acme"), no_answer_type=kind, no_answer_target=target))
+                xml = self._no_answer()
+                actions = self._actions(xml)
+                self.assertIn(expected, actions)
+                applications = [application for application, _data in actions]
+                self.assertEqual("record_session" in applications, expected[0] == "bridge")
+                if expected[0] == "bridge":
+                    self.assertLess(applications.index("record_session"), applications.index("bridge"))
+        # An external destination passes the same ceilings as any outbound call.
+        self.store.upsert_queue(replace(queue_row("acme"), no_answer_type="external", no_answer_target="+966501234567"))
+        actions = self._actions(self._no_answer())
+        self.assertIn(("limit", "hash liwan_line_calls acme_4 10 !USER_BUSY"), actions)
+        self.assertIn(("limit", "hash liwan_co_rate acme 25/60 !USER_BUSY"), actions)
+        self.assertIn(("limit", "hash liwan_ext_calls acme_queue_4 2 !USER_BUSY"), actions)
+        self.store.delete_line("acme", line_id=4)
+        self.assertNotIn("bridge", [application for application, _data in self._actions(self._no_answer())])
+
+    def test_no_answer_recording_follows_the_queue_setting_and_the_fail_closed_gate(self) -> None:
+        self.store.set_extension_active("acme", extension="1005", active=True)
+        self._line(4, "a", "+966112223333", "queue", "4", default=True)
+        for kind, target in (("extension", "1005"), ("external", "+966501234567")):
+            queue = replace(queue_row("acme"), no_answer_type=kind, no_answer_target=target)
+            for policy, recording, records in (("always", "policy", True), ("always", "never", False), ("never", "policy", False)):
+                with self.subTest(kind=kind, policy=policy, recording=recording):
+                    self.store.upsert_recording_config("acme", policy=policy, announce=True)
+                    self.store.upsert_queue(replace(queue, recording=recording))
+                    applications = [application for application, _data in self._actions(self._no_answer())]
+                    self.assertIn("bridge", applications)
+                    self.assertEqual("record_session" in applications, records)
+            with self.subTest(kind=kind, quota="full"):
+                self.store.upsert_recording_config("acme", policy="always", announce=True)
+                self.store.upsert_queue(queue)
+                full = self.settings.recordings_dir / "acme" / "full.wav"
+                full.write_bytes(b"x" * 1000)
+                self.assertNotIn("record_session", self._no_answer())
+                full.unlink()
+
+    def test_no_answer_destination_is_guarded_and_bounded(self) -> None:
+        self.store.upsert_queue(replace(queue_row("acme"), no_answer_type="queue", no_answer_target="4"))
+        # Dialing the destination name from a phone does nothing: the channel was never in the queue.
+        self.assertIn('status="not found"', self._no_answer(liwan_queue_id=""))
+        # A queue that names itself stops after the hop limit.
+        self.assertIn("callcenter", self._no_answer(liwan_queue_hops="2"))
+        looped = self._no_answer(liwan_queue_hops="3")
+        self.assertNotIn("callcenter", looped)
+        self.assertIn("NORMAL_TEMPORARY_FAILURE", looped)
+        # A call an agent already answered ends instead of being sent anywhere.
+        self.assertEqual(self._actions(self._no_answer(cc_agent_bridged="true")), [("hangup", "NORMAL_CLEARING")])
 
     def test_sofia_conf_renders_active_mode_a_gateways_only(self) -> None:
         self.store.upsert_line(

@@ -11,6 +11,11 @@ coexist inside the exact same FreeSWITCH cell agent:
    unknown or conflicting domains are dropped; live-leg retention locks are tenant-scoped).
 6. Noisy-neighbor limits & per-tenant recording disk quota isolation (exhausting A's limits/quota never impacts B).
 7. Transient ``cell-db`` cache resilience & single-company (``non_saas``/government) parity on the exact same code path.
+
+Queue and agent routes: the same queue id, queue number and extension in both tenants never cross, and neither
+tenant's key reads or writes the other's queues, queue config or agent status.
+
+Queue engine: a tenant never resolves, joins or receives another tenant's queue or agent by name, number or DID.
 """
 
 from __future__ import annotations
@@ -22,15 +27,18 @@ import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from unittest import mock
 
-from fakes import FakeCellStore, FakeEsl, FakeObjectStore, Recorder, make_bucket, make_settings, make_tenant
+from fakes import FakeCellStore, FakeEsl, FakeObjectStore, Recorder, make_bucket, make_settings, make_tenant, queue_payload, queue_row
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pbx_agent.app import create_app  # noqa: E402
+from pbx_agent.callcenter import CallCenter  # noqa: E402
 from pbx_agent.cell_db import PostgresCellStore  # noqa: E402
 from pbx_agent.delivery import Delivery  # noqa: E402
 from pbx_agent.esl import EslClient  # noqa: E402
@@ -147,7 +155,7 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
             max_concurrent=20,
             active=True,
             is_default_outbound=True,
-            routes=[("+966119999999", "1001")],
+            routes=[("+966119999999", "extension", "1001")],
         )
         # Tenant A tries to dial a valid Saudi number: MUST be rejected, NEVER routed via t_beta_line_10!
         xml_a = render_xml_curl(
@@ -683,7 +691,7 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
             max_concurrent=10,
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "1001")],
+            routes=[("+966112223333", "extension", "1001")],
         )
         self.store.upsert_line(
             "beta",
@@ -700,7 +708,7 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
             max_concurrent=10,
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "2001")],
+            routes=[("+966112223333", "extension", "2001")],
         )
         # Inbound call arriving on Tenant A's dedicated static_ip routes strictly to Tenant A (never DoS'd by Tenant B!)
         xml_in = render_xml_curl(
@@ -1021,6 +1029,136 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
         self.assertNotIn((bucket_a.endpoint.lower(), bucket_a.bucket.lower(), "call-race-a"), fake_oci.objects)
         due_after_race = [json.loads(e.body) for e in oci_queue.due(now=int(self.now + 100))]
         self.assertFalse(any(b["call"].get("linkedid") == "call-race-a" for b in due_after_race))
+
+    # Guarantee 10: Queue, queue config and agent status isolation
+    def test_10_queue_and_agent_routes_never_cross_tenants(self) -> None:
+        acme = {"key": REVERSE_KEY_A, "database": "liwan_acme"}
+        beta = {"key": REVERSE_KEY_B, "database": "liwan_beta"}
+
+        def config(database: str, ring_seconds: int) -> dict:
+            return {"database": database, "ring_seconds": ring_seconds, "wrap_up_seconds": 10, "auto_unavailable_missed_calls": 3}
+
+        # B owns queue 4 / number 700 with agent 1001.
+        for method, path, payload in (
+            ("PUT", "/queues/4", queue_payload("liwan_beta", name="Beta sales", members=[{"extension": "1001", "position": 1}])),
+            ("PUT", "/queues/config", config("liwan_beta", 30)),
+            ("PUT", "/agents/1001/status", {"database": "liwan_beta", "status": "available"}),
+        ):
+            self.assertEqual(signed_request(self.client, method, path, payload=payload, **beta).status_code, 200)
+        beta_queue = self.store.get_queue("beta", queue_id=4)
+
+        def assert_beta_untouched() -> None:
+            self.assertEqual(self.store.list_queues("beta"), [beta_queue])
+            self.assertEqual(self.store.get_queue_config("beta").ring_seconds, 30)
+            self.assertEqual(self.store.list_agent_statuses("beta"), {"1001": "available"})
+
+        writes = (
+            ("PUT", "/queues/4", lambda db: queue_payload(db)),
+            ("PUT", "/queues/config", lambda db: config(db, 5)),
+            ("PUT", "/agents/1001/status", lambda db: {"database": db, "status": "offline"}),
+        )
+        for method, path, payload in writes:
+            with self.subTest(method=method, path=path):
+                # A's key claiming B's database -> 401; A authenticated with B's database in the body -> 403.
+                forged = signed_request(
+                    self.client, method, path, key=REVERSE_KEY_A, database="liwan_beta", payload=payload("liwan_beta")
+                )
+                self.assertEqual(forged.status_code, 401)
+                mismatched = signed_request(self.client, method, path, payload=payload("liwan_beta"), **acme)
+                self.assertEqual(mismatched.status_code, 403)
+        for method, path in (("DELETE", "/queues/4"), ("GET", "/agents/state")):
+            with self.subTest(method=method, path=path):
+                forged = signed_request(self.client, method, path, key=REVERSE_KEY_A, database="liwan_beta")
+                self.assertEqual(forged.status_code, 401)
+        assert_beta_untouched()
+        self.assertEqual(self.store.list_queues("acme"), [])
+        self.assertIsNone(self.store.get_queue_config("acme"))
+        self.assertEqual(self.store.list_agent_statuses("acme"), {})
+
+        # A never resolves B's queue by id or number, and sees none of B's agents.
+        self.assertIsNone(self.store.get_queue("acme", queue_id=4))
+        self.assertIsNone(self.store.find_queue_by_number("acme", "700"))
+        self.assertEqual(signed_request(self.client, "GET", "/agents/state", **acme).json(), {"agents": []})
+
+        # A's own writes with the same ids land only in A.
+        for method, path, payload in writes:
+            self.assertEqual(signed_request(self.client, method, path, payload=payload("liwan_acme"), **acme).status_code, 200)
+        self.assertEqual(self.store.find_queue_by_number("acme", "700").name, "Support")
+        assert_beta_untouched()
+
+        state_b = signed_request(self.client, "GET", "/agents/state", **beta)
+        self.assertEqual([agent["extension"] for agent in state_b.json()["agents"]], ["1001"])
+        self.assertIn("sofia status profile internal reg 1001@beta.example.test", self.esl.commands)
+        self.assertNotIn("sofia status profile internal reg 1002@beta.example.test", self.esl.commands)
+
+        self.assertEqual(signed_request(self.client, "DELETE", "/queues/4", **acme).status_code, 200)
+        self.assertEqual(self.store.list_queues("acme"), [])
+        assert_beta_untouched()
+
+    # Guarantee 11: The queue engine never resolves, joins or delivers another tenant's queue or agent
+    def test_11_queue_engine_never_crosses_tenants_by_name_number_or_did(self) -> None:
+        # Only B owns queue 4 / number 700 with agent 1001, and DID +966119999999 rings it.
+        self.store.upsert_queue(queue_row("beta"))
+        self.store.upsert_agent_status("beta", extension="1001", status="available")
+        for tenant_id, line_id, did in (("beta", 10, "+966119999999"), ("acme", 7, "+966112223333")):
+            self.store.upsert_line(
+                tenant_id,
+                line_id=line_id,
+                kind="sip_trunk",
+                mode="a",
+                auth_method="credentials",
+                provider_host="sip.provider.sa",
+                provider_port=5060,
+                auth_username="trunk",
+                auth_password="password",
+                outbound_format=None,
+                caller_id=None,
+                max_concurrent=20,
+                active=True,
+                is_default_outbound=False,
+                routes=[(did, "queue", "4")],
+            )
+        inside = {"section": "dialplan", "Caller-Context": "tenant_acme", "variable_domain_name": "acme.example.test"}
+        public = {"section": "dialplan", "Caller-Context": "public"}
+        render = partial(render_xml_curl, settings=self.settings, store=self.store, clock=lambda: self.now)
+
+        # By number, by A's own DID naming queue id 4, by the no-answer step, and by B's DID on A's gateway.
+        for params in (
+            {**inside, "Caller-Destination-Number": "700"},
+            {**public, "Caller-Destination-Number": "+966112223333", "variable_sip_gateway_name": "t_acme_line_7"},
+            {**inside, "Caller-Destination-Number": "liwan_noanswer_4", "variable_liwan_queue_id": "4"},
+            {**public, "Caller-Destination-Number": "+966119999999", "variable_sip_gateway_name": "t_acme_line_7"},
+        ):
+            with self.subTest(params=params):
+                xml = render(params)
+                self.assertNotIn("callcenter", xml)
+                self.assertNotIn("beta", xml)
+        own = render({**public, "Caller-Destination-Number": "+966119999999", "variable_sip_gateway_name": "t_beta_line_10"})
+        self.assertIn("q4@beta.example.test", own)
+
+        # A's sync neither removes B's live objects nor adds B's agent.
+        self.store.upsert_queue(replace(queue_row("acme"), members=()))
+        self.esl.answers.update(
+            {
+                "module_exists mod_callcenter": "true",
+                "callcenter_config queue list": "name|strategy\nq4@beta.example.test|ring-all\n+OK\n",
+                "callcenter_config tier list": "queue|agent\nq4@beta.example.test|1001@beta.example.test\n+OK\n",
+                "callcenter_config agent list": "name|state\n1001@beta.example.test|Waiting\n+OK\n",
+            }
+        )
+        engine = CallCenter(self.settings, self.store, EslClient(self.esl), self.queue, clock=lambda: self.now)
+        engine.sync_tenant(self.tenant_a)
+        self.assertEqual([c for c in self.esl.commands if "beta" in c], [])
+        self.assertEqual(engine.agent_states(self.tenant_a), {})
+
+        # An event naming one tenant's queue and another's agent is dropped; counts stay per tenant.
+        self.store.upsert_recording_config("beta", policy="always", announce=False)
+        event = {"Event-Subclass": "callcenter::info", "CC-Member-Session-UUID": "caller-1", "CC-Queue": "q4@beta.example.test"}
+        engine.handle_event({**event, "CC-Action": "member-queue-start"})
+        self.assertEqual((engine.waiting_count("beta", 4), engine.waiting_count("acme", 4)), (1, 0))
+        self.esl.commands.clear()
+        engine.handle_event({**event, "CC-Action": "bridge-agent-start", "CC-Agent": "1001@acme.example.test"})
+        self.assertEqual(self.esl.commands, [])
 
 
 if __name__ == "__main__":

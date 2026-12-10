@@ -82,9 +82,9 @@ CLEAR_OTHER_DEFAULT_OUTBOUND_SQL = (
 DELETE_LINE_SQL = "DELETE FROM fs_lines WHERE tenant_id = %s AND line_id = %s"
 DELETE_LINE_ROUTES_SQL = "DELETE FROM fs_inbound_routes WHERE tenant_id = %s AND line_id = %s"
 UPSERT_INBOUND_ROUTE_SQL = (
-    "INSERT INTO fs_inbound_routes (tenant_id, did, line_id, target_extension) VALUES (%s, %s, %s, %s) "
+    "INSERT INTO fs_inbound_routes (tenant_id, did, line_id, target_type, target_ref) VALUES (%s, %s, %s, %s, %s) "
     "ON CONFLICT (tenant_id, did) DO UPDATE SET "
-    "line_id = EXCLUDED.line_id, target_extension = EXCLUDED.target_extension"
+    "line_id = EXCLUDED.line_id, target_type = EXCLUDED.target_type, target_ref = EXCLUDED.target_ref"
 )
 
 SELECT_LINE_SQL = (
@@ -93,7 +93,7 @@ SELECT_LINE_SQL = (
     "FROM fs_lines WHERE tenant_id = %s AND line_id = %s"
 )
 SELECT_LINE_ROUTES_SQL = (
-    "SELECT did, target_extension FROM fs_inbound_routes WHERE tenant_id = %s AND line_id = %s ORDER BY did"
+    "SELECT did, target_type, target_ref FROM fs_inbound_routes WHERE tenant_id = %s AND line_id = %s ORDER BY did"
 )
 SELECT_ACTIVE_GATEWAYS_SQL = (
     "SELECT tenant_id, line_id, kind, mode, auth_method, provider_host, provider_port, "
@@ -113,10 +113,10 @@ SELECT_MODE_B_BY_USERNAME_SQL = (
     "ORDER BY line_id LIMIT 1"
 )
 SELECT_INBOUND_ROUTE_SQL = (
-    "SELECT line_id, target_extension FROM fs_inbound_routes WHERE tenant_id = %s AND did = %s"
+    "SELECT line_id, target_type, target_ref FROM fs_inbound_routes WHERE tenant_id = %s AND did = %s"
 )
 SELECT_INBOUND_BY_IP_DID_SQL = (
-    "SELECT r.tenant_id, r.line_id, r.target_extension, t.static_ip "
+    "SELECT r.tenant_id, r.line_id, r.target_type, r.target_ref, t.static_ip "
     "FROM fs_inbound_routes r "
     "JOIN fs_lines l ON l.tenant_id = r.tenant_id AND l.line_id = r.line_id "
     "JOIN cell_tenants t ON t.tenant_id = r.tenant_id "
@@ -130,6 +130,55 @@ UPSERT_RECORDING_CONFIG_SQL = (
 )
 SELECT_RECORDING_CONFIG_SQL = "SELECT tenant_id, policy, announce FROM fs_recording_config WHERE tenant_id = %s"
 
+UPSERT_QUEUE_SQL = (
+    "INSERT INTO fs_queues ("
+    "tenant_id, queue_id, name, number, strategy, max_wait_seconds, no_answer_retries, max_waiting_callers, "
+    "hold_music, position_announcement, position_announcement_seconds, recording, no_answer_type, no_answer_target, active"
+    ") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+    "ON CONFLICT (tenant_id, queue_id) DO UPDATE SET "
+    "name = EXCLUDED.name, number = EXCLUDED.number, strategy = EXCLUDED.strategy, "
+    "max_wait_seconds = EXCLUDED.max_wait_seconds, no_answer_retries = EXCLUDED.no_answer_retries, "
+    "max_waiting_callers = EXCLUDED.max_waiting_callers, hold_music = EXCLUDED.hold_music, "
+    "position_announcement = EXCLUDED.position_announcement, "
+    "position_announcement_seconds = EXCLUDED.position_announcement_seconds, recording = EXCLUDED.recording, "
+    "no_answer_type = EXCLUDED.no_answer_type, no_answer_target = EXCLUDED.no_answer_target, active = EXCLUDED.active"
+)
+SELECT_QUEUES_SQL = (
+    "SELECT tenant_id, queue_id, name, number, strategy, max_wait_seconds, no_answer_retries, max_waiting_callers, "
+    "hold_music, position_announcement, position_announcement_seconds, recording, no_answer_type, no_answer_target, active "
+    "FROM fs_queues WHERE tenant_id = %s ORDER BY queue_id"
+)
+DELETE_QUEUE_SQL = "DELETE FROM fs_queues WHERE tenant_id = %s AND queue_id = %s"
+INSERT_QUEUE_MEMBER_SQL = "INSERT INTO fs_queue_members (tenant_id, queue_id, extension, position) VALUES (%s, %s, %s, %s)"
+SELECT_QUEUE_MEMBERS_SQL = (
+    "SELECT queue_id, extension, position FROM fs_queue_members WHERE tenant_id = %s ORDER BY queue_id, position, extension"
+)
+DELETE_QUEUE_MEMBERS_SQL = "DELETE FROM fs_queue_members WHERE tenant_id = %s AND queue_id = %s"
+
+UPSERT_QUEUE_CONFIG_SQL = (
+    "INSERT INTO fs_queue_config (tenant_id, ring_seconds, wrap_up_seconds, auto_unavailable_missed_calls) "
+    "VALUES (%s, %s, %s, %s) "
+    "ON CONFLICT (tenant_id) DO UPDATE SET ring_seconds = EXCLUDED.ring_seconds, "
+    "wrap_up_seconds = EXCLUDED.wrap_up_seconds, "
+    "auto_unavailable_missed_calls = EXCLUDED.auto_unavailable_missed_calls"
+)
+SELECT_QUEUE_CONFIG_SQL = (
+    "SELECT tenant_id, ring_seconds, wrap_up_seconds, auto_unavailable_missed_calls "
+    "FROM fs_queue_config WHERE tenant_id = %s"
+)
+
+UPSERT_AGENT_STATUS_SQL = (
+    "INSERT INTO fs_agent_status (tenant_id, extension, status) VALUES (%s, %s, %s) "
+    "ON CONFLICT (tenant_id, extension) DO UPDATE SET status = EXCLUDED.status"
+)
+SELECT_AGENT_STATUSES_SQL = "SELECT extension, status FROM fs_agent_status WHERE tenant_id = %s"
+SELECT_AGENT_EXTENSIONS_SQL = (
+    "SELECT extension FROM fs_extensions WHERE tenant_id = %s AND active = TRUE "
+    "UNION SELECT extension FROM fs_queue_members WHERE tenant_id = %s "
+    "UNION SELECT extension FROM fs_agent_status WHERE tenant_id = %s "
+    "ORDER BY extension"
+)
+
 SELECT_TENANT_DATABASE_SQL = "SELECT database FROM cell_tenants WHERE tenant_id = %s"
 SELECT_TENANT_ID_BY_DATABASE_SQL = "SELECT tenant_id FROM cell_tenants WHERE database = %s"
 SELECT_TENANT_LINE_IDS_SQL = "SELECT line_id FROM fs_lines WHERE tenant_id = %s AND mode = 'a' ORDER BY line_id"
@@ -138,6 +187,10 @@ DELETE_TENANT_LINES_SQL = "DELETE FROM fs_lines WHERE tenant_id = %s"
 DELETE_TENANT_SESSIONS_SQL = "DELETE FROM fs_extension_sessions WHERE tenant_id = %s"
 DELETE_TENANT_EXTENSIONS_SQL = "DELETE FROM fs_extensions WHERE tenant_id = %s"
 DELETE_TENANT_RECORDING_CONFIG_SQL = "DELETE FROM fs_recording_config WHERE tenant_id = %s"
+DELETE_TENANT_QUEUE_MEMBERS_SQL = "DELETE FROM fs_queue_members WHERE tenant_id = %s"
+DELETE_TENANT_QUEUES_SQL = "DELETE FROM fs_queues WHERE tenant_id = %s"
+DELETE_TENANT_QUEUE_CONFIG_SQL = "DELETE FROM fs_queue_config WHERE tenant_id = %s"
+DELETE_TENANT_AGENT_STATUS_SQL = "DELETE FROM fs_agent_status WHERE tenant_id = %s"
 DELETE_TENANT_SQL = "DELETE FROM cell_tenants WHERE tenant_id = %s"
 
 
@@ -164,7 +217,8 @@ class ExtensionSessionRow:
 @dataclass(frozen=True)
 class LineRouteRow:
     did: str
-    target_extension: str
+    target_type: str
+    target_ref: str
 
 
 @dataclass(frozen=True)
@@ -204,6 +258,40 @@ class RecordingConfigRow:
 
 
 @dataclass(frozen=True)
+class QueueMemberRow:
+    extension: str
+    position: int
+
+
+@dataclass(frozen=True)
+class QueueRow:
+    tenant_id: str
+    queue_id: int
+    name: str
+    number: str
+    strategy: str
+    max_wait_seconds: int
+    no_answer_retries: int
+    max_waiting_callers: int
+    hold_music: str
+    position_announcement: bool
+    position_announcement_seconds: int
+    recording: str
+    no_answer_type: str
+    no_answer_target: str | None
+    active: bool
+    members: tuple[QueueMemberRow, ...] = ()
+
+
+@dataclass(frozen=True)
+class QueueConfigRow:
+    tenant_id: str
+    ring_seconds: int
+    wrap_up_seconds: int
+    auto_unavailable_missed_calls: int
+
+
+@dataclass(frozen=True)
 class TenantPurgeResult:
     """Counts and line IDs removed when purging a deleted tenant from ``cell-db``."""
 
@@ -223,9 +311,9 @@ def parse_gateway_name(gw_name: str) -> tuple[str, int] | None:
 
 
 def _select_ip_did_match(
-    candidates: Sequence[tuple[str, int, str, str | None]],
+    candidates: Sequence[tuple[str, int, str, str, str | None]],
     local_ip: str | Sequence[str] | None,
-) -> tuple[str, int, str] | None:
+) -> tuple[str, int, str, str] | None:
     """Disambiguate IP-auth inbound matches using dedicated tenant ``static_ip`` when present; fail closed otherwise."""
     if not candidates:
         return None
@@ -238,16 +326,16 @@ def _select_ip_did_match(
             if isinstance(item, str) and item.strip():
                 local_ips.add(item.strip().lower())
     if local_ips:
-        dedicated = [c for c in candidates if c[3] is not None and c[3].strip().lower() in local_ips]
+        dedicated = [c for c in candidates if c[4] is not None and c[4].strip().lower() in local_ips]
         if dedicated:
             if len(dedicated) == 1:
-                tid, lid, ext, _ip = dedicated[0]
-                return (tid, lid, ext)
+                tid, lid, target_type, target_ref, _ip = dedicated[0]
+                return (tid, lid, target_type, target_ref)
             return None
     if len(candidates) != 1:
         return None
-    tid, lid, ext, _ip = candidates[0]
-    return (tid, lid, ext)
+    tid, lid, target_type, target_ref, _ip = candidates[0]
+    return (tid, lid, target_type, target_ref)
 
 
 class CellStore(Protocol):
@@ -305,7 +393,7 @@ class CellStore(Protocol):
         max_concurrent: int,
         active: bool,
         is_default_outbound: bool,
-        routes: Sequence[tuple[str, str]],
+        routes: Sequence[tuple[str, str, str]],
     ) -> None: ...
 
     def delete_line(self, tenant_id: str, *, line_id: int) -> None: ...
@@ -318,7 +406,7 @@ class CellStore(Protocol):
 
     def find_mode_b_line_by_username(self, tenant_id: str, auth_username: str) -> LineRow | None: ...
 
-    def find_inbound_route(self, tenant_id: str, did: str) -> tuple[int, str] | None: ...
+    def find_inbound_route(self, tenant_id: str, did: str) -> tuple[int, str, str] | None: ...
 
     def find_line_by_gateway_name(self, gw_name: str) -> LineRow | None: ...
 
@@ -328,11 +416,38 @@ class CellStore(Protocol):
         did: str,
         *,
         local_ip: str | Sequence[str] | None = None,
-    ) -> tuple[str, int, str] | None: ...
+    ) -> tuple[str, int, str, str] | None: ...
 
     def upsert_recording_config(self, tenant_id: str, *, policy: str, announce: bool) -> None: ...
 
     def get_recording_config(self, tenant_id: str) -> RecordingConfigRow | None: ...
+
+    def upsert_queue(self, queue: QueueRow) -> None: ...
+
+    def delete_queue(self, tenant_id: str, *, queue_id: int) -> None: ...
+
+    def list_queues(self, tenant_id: str) -> list[QueueRow]: ...
+
+    def get_queue(self, tenant_id: str, *, queue_id: int) -> QueueRow | None: ...
+
+    def find_queue_by_number(self, tenant_id: str, number: str) -> QueueRow | None: ...
+
+    def upsert_queue_config(
+        self,
+        tenant_id: str,
+        *,
+        ring_seconds: int,
+        wrap_up_seconds: int,
+        auto_unavailable_missed_calls: int,
+    ) -> None: ...
+
+    def get_queue_config(self, tenant_id: str) -> QueueConfigRow | None: ...
+
+    def upsert_agent_status(self, tenant_id: str, *, extension: str, status: str) -> None: ...
+
+    def list_agent_statuses(self, tenant_id: str) -> dict[str, str]: ...
+
+    def list_agent_extensions(self, tenant_id: str) -> list[str]: ...
 
     def find_tenant_database(self, tenant_id: str) -> str | None: ...
 
@@ -353,8 +468,11 @@ class _TenantSnapshot:
     extensions: dict[str, bool] = field(default_factory=dict)
     sessions: dict[str, ExtensionSessionRow] = field(default_factory=dict)
     lines: dict[int, LineRow] = field(default_factory=dict)
-    inbound_routes: dict[str, tuple[int, str]] = field(default_factory=dict)
+    inbound_routes: dict[str, tuple[int, str, str]] = field(default_factory=dict)
     recording_config: RecordingConfigRow | None = None
+    queues: dict[int, QueueRow] = field(default_factory=dict)
+    queue_config: QueueConfigRow | None = None
+    agent_statuses: dict[str, str] = field(default_factory=dict)
 
 
 class PostgresCellStore:
@@ -616,7 +734,7 @@ class PostgresCellStore:
         max_concurrent: int,
         active: bool,
         is_default_outbound: bool,
-        routes: Sequence[tuple[str, str]],
+        routes: Sequence[tuple[str, str, str]],
     ) -> None:
         effective_default = bool(active and is_default_outbound)
 
@@ -644,8 +762,8 @@ class PostgresCellStore:
             )
             conn.execute(DELETE_LINE_ROUTES_SQL, (tenant_id, line_id))
             if active:
-                for did, ext in routes:
-                    conn.execute(UPSERT_INBOUND_ROUTE_SQL, (tenant_id, did, line_id, ext))
+                for did, target_type, target_ref in routes:
+                    conn.execute(UPSERT_INBOUND_ROUTE_SQL, (tenant_id, did, line_id, target_type, target_ref))
 
         self._run(write, write=True)
         with self._cache_lock:
@@ -656,7 +774,7 @@ class PostgresCellStore:
                 for other_id, other_line in list(snap.lines.items()):
                     if other_id != line_id and other_line.is_default_outbound:
                         snap.lines[other_id] = _replace_default(other_line, False)
-            route_rows = tuple(LineRouteRow(did=did, target_extension=ext) for did, ext in routes) if active else ()
+            route_rows = tuple(LineRouteRow(*route) for route in routes) if active else ()
             snap.lines[line_id] = LineRow(
                 tenant_id=tenant_id,
                 line_id=line_id,
@@ -677,8 +795,8 @@ class PostgresCellStore:
             for did in [k for k, v in snap.inbound_routes.items() if v[0] == line_id]:
                 del snap.inbound_routes[did]
             if active:
-                for did, ext in routes:
-                    snap.inbound_routes[did] = (line_id, ext)
+                for did, target_type, target_ref in routes:
+                    snap.inbound_routes[did] = (line_id, target_type, target_ref)
 
     def delete_line(self, tenant_id: str, *, line_id: int) -> None:
         def write(conn: Any) -> None:
@@ -789,7 +907,7 @@ class PostgresCellStore:
             self._tenant_cache(tenant_id).lines[line.line_id] = line
         return line
 
-    def find_inbound_route(self, tenant_id: str, did: str) -> tuple[int, str] | None:
+    def find_inbound_route(self, tenant_id: str, did: str) -> tuple[int, str, str] | None:
         try:
             row = self._run(lambda conn: conn.execute(SELECT_INBOUND_ROUTE_SQL, (tenant_id, did)).fetchone(), write=False)
         except CellStoreError:
@@ -800,7 +918,7 @@ class PostgresCellStore:
             with self._cache_lock:
                 self._tenant_cache(tenant_id).inbound_routes.pop(did, None)
             return None
-        result = (int(row[0]), str(row[1]))
+        result = (int(row[0]), str(row[1]), str(row[2]))
         with self._cache_lock:
             self._tenant_cache(tenant_id).inbound_routes[did] = result
         return result
@@ -818,7 +936,7 @@ class PostgresCellStore:
         did: str,
         *,
         local_ip: str | Sequence[str] | None = None,
-    ) -> tuple[str, int, str] | None:
+    ) -> tuple[str, int, str, str] | None:
         ip_clean = source_ip.strip().lower()
         if not ip_clean or not did:
             return None
@@ -829,7 +947,7 @@ class PostgresCellStore:
             )
         except CellStoreError:
             with self._cache_lock:
-                candidates: list[tuple[str, int, str, str | None]] = []
+                candidates: list[tuple[str, int, str, str, str | None]] = []
                 for tenant_id, snap in self._cache.items():
                     route = snap.inbound_routes.get(did)
                     if route is None:
@@ -842,11 +960,11 @@ class PostgresCellStore:
                         and line.auth_method == "ip"
                         and (line.provider_host or "").lower() == ip_clean
                     ):
-                        candidates.append((tenant_id, route[0], route[1], snap.static_ip))
+                        candidates.append((tenant_id, *route, snap.static_ip))
                 return _select_ip_did_match(candidates, local_ip)
 
         candidates = [
-            (str(r[0]), int(r[1]), str(r[2]), None if len(r) < 4 or r[3] is None else str(r[3]))
+            (str(r[0]), int(r[1]), str(r[2]), str(r[3]), None if r[4] is None else str(r[4]))
             for r in rows
         ]
         return _select_ip_did_match(candidates, local_ip)
@@ -878,6 +996,143 @@ class PostgresCellStore:
         with self._cache_lock:
             self._tenant_cache(tenant_id).recording_config = cfg
         return cfg
+
+    def upsert_queue(self, queue: QueueRow) -> None:
+        """Write a queue and replace its whole member list in one transaction."""
+
+        def write(conn: Any) -> None:
+            conn.execute(
+                UPSERT_QUEUE_SQL,
+                (
+                    queue.tenant_id,
+                    queue.queue_id,
+                    queue.name,
+                    queue.number,
+                    queue.strategy,
+                    queue.max_wait_seconds,
+                    queue.no_answer_retries,
+                    queue.max_waiting_callers,
+                    queue.hold_music,
+                    queue.position_announcement,
+                    queue.position_announcement_seconds,
+                    queue.recording,
+                    queue.no_answer_type,
+                    queue.no_answer_target,
+                    queue.active,
+                ),
+            )
+            conn.execute(DELETE_QUEUE_MEMBERS_SQL, (queue.tenant_id, queue.queue_id))
+            for member in queue.members:
+                conn.execute(INSERT_QUEUE_MEMBER_SQL, (queue.tenant_id, queue.queue_id, member.extension, member.position))
+
+        self._run(write, write=True)
+        with self._cache_lock:
+            self._tenant_cache(queue.tenant_id).queues[queue.queue_id] = queue
+
+    def delete_queue(self, tenant_id: str, *, queue_id: int) -> None:
+        def write(conn: Any) -> None:
+            conn.execute(DELETE_QUEUE_MEMBERS_SQL, (tenant_id, queue_id))
+            conn.execute(DELETE_QUEUE_SQL, (tenant_id, queue_id))
+
+        self._run(write, write=True)
+        with self._cache_lock:
+            self._tenant_cache(tenant_id).queues.pop(queue_id, None)
+
+    def list_queues(self, tenant_id: str) -> list[QueueRow]:
+        """All queues of ``tenant_id`` with their members in ring order, ordered by ``queue_id``."""
+
+        def read(conn: Any) -> list[QueueRow]:
+            members: dict[int, list[QueueMemberRow]] = {}
+            for row in conn.execute(SELECT_QUEUE_MEMBERS_SQL, (tenant_id,)).fetchall():
+                members.setdefault(int(row[0]), []).append(QueueMemberRow(extension=str(row[1]), position=int(row[2])))
+            rows = conn.execute(SELECT_QUEUES_SQL, (tenant_id,)).fetchall()
+            return [_queue_from_row(row, members.get(int(row[1]), ())) for row in rows]
+
+        try:
+            queues = self._run(read, write=False)
+        except CellStoreError:
+            with self._cache_lock:
+                snap = self._cache.get(tenant_id)
+                return [] if snap is None else [snap.queues[key] for key in sorted(snap.queues)]
+        with self._cache_lock:
+            self._tenant_cache(tenant_id).queues = {queue.queue_id: queue for queue in queues}
+        return queues
+
+    def get_queue(self, tenant_id: str, *, queue_id: int) -> QueueRow | None:
+        return next((queue for queue in self.list_queues(tenant_id) if queue.queue_id == queue_id), None)
+
+    def find_queue_by_number(self, tenant_id: str, number: str) -> QueueRow | None:
+        return next((queue for queue in self.list_queues(tenant_id) if queue.number == number), None)
+
+    def upsert_queue_config(
+        self,
+        tenant_id: str,
+        *,
+        ring_seconds: int,
+        wrap_up_seconds: int,
+        auto_unavailable_missed_calls: int,
+    ) -> None:
+        def write(conn: Any) -> None:
+            conn.execute(UPSERT_QUEUE_CONFIG_SQL, (tenant_id, ring_seconds, wrap_up_seconds, auto_unavailable_missed_calls))
+
+        self._run(write, write=True)
+        with self._cache_lock:
+            self._tenant_cache(tenant_id).queue_config = QueueConfigRow(
+                tenant_id=tenant_id,
+                ring_seconds=ring_seconds,
+                wrap_up_seconds=wrap_up_seconds,
+                auto_unavailable_missed_calls=auto_unavailable_missed_calls,
+            )
+
+    def get_queue_config(self, tenant_id: str) -> QueueConfigRow | None:
+        try:
+            row = self._run(lambda conn: conn.execute(SELECT_QUEUE_CONFIG_SQL, (tenant_id,)).fetchone(), write=False)
+        except CellStoreError:
+            with self._cache_lock:
+                snap = self._cache.get(tenant_id)
+                return None if snap is None else snap.queue_config
+        config = (
+            None
+            if row is None
+            else QueueConfigRow(
+                tenant_id=str(row[0]),
+                ring_seconds=int(row[1]),
+                wrap_up_seconds=int(row[2]),
+                auto_unavailable_missed_calls=int(row[3]),
+            )
+        )
+        with self._cache_lock:
+            self._tenant_cache(tenant_id).queue_config = config
+        return config
+
+    def upsert_agent_status(self, tenant_id: str, *, extension: str, status: str) -> None:
+        def write(conn: Any) -> None:
+            conn.execute(UPSERT_AGENT_STATUS_SQL, (tenant_id, extension, status))
+
+        self._run(write, write=True)
+        with self._cache_lock:
+            self._tenant_cache(tenant_id).agent_statuses[extension] = status
+
+    def list_agent_statuses(self, tenant_id: str) -> dict[str, str]:
+        """The requested status of each agent of ``tenant_id``, keyed by extension number."""
+        try:
+            rows = self._run(lambda conn: conn.execute(SELECT_AGENT_STATUSES_SQL, (tenant_id,)).fetchall(), write=False)
+        except CellStoreError:
+            with self._cache_lock:
+                snap = self._cache.get(tenant_id)
+                return {} if snap is None else dict(snap.agent_statuses)
+        statuses = {str(row[0]): str(row[1]) for row in rows}
+        with self._cache_lock:
+            self._tenant_cache(tenant_id).agent_statuses = dict(statuses)
+        return statuses
+
+    def list_agent_extensions(self, tenant_id: str) -> list[str]:
+        """Active extensions, queue members and agents with a status, strictly from ``cell-db`` (fail closed)."""
+        rows = self._run(
+            lambda conn: conn.execute(SELECT_AGENT_EXTENSIONS_SQL, (tenant_id, tenant_id, tenant_id)).fetchall(),
+            write=False,
+        )
+        return [str(row[0]) for row in rows]
 
     def find_tenant_database(self, tenant_id: str) -> str | None:
         """Read ``database`` for ``tenant_id`` strictly from ``cell-db`` (fail closed on DB errors)."""
@@ -916,6 +1171,10 @@ class PostgresCellStore:
                 DELETE_TENANT_SESSIONS_SQL,
                 DELETE_TENANT_EXTENSIONS_SQL,
                 DELETE_TENANT_RECORDING_CONFIG_SQL,
+                DELETE_TENANT_QUEUE_MEMBERS_SQL,
+                DELETE_TENANT_QUEUES_SQL,
+                DELETE_TENANT_QUEUE_CONFIG_SQL,
+                DELETE_TENANT_AGENT_STATUS_SQL,
             ):
                 cur = conn.execute(sql, (tenant_id,))
                 rc = getattr(cur, "rowcount", 0)
@@ -974,7 +1233,28 @@ def _line_from_row(row: Any, route_rows: Sequence[Any]) -> LineRow:
         max_concurrent=int(row[11]),
         active=bool(row[12]),
         is_default_outbound=bool(row[13]),
-        routes=tuple(LineRouteRow(did=str(r[0]), target_extension=str(r[1])) for r in route_rows),
+        routes=tuple(LineRouteRow(did=str(r[0]), target_type=str(r[1]), target_ref=str(r[2])) for r in route_rows),
+    )
+
+
+def _queue_from_row(row: Any, members: Sequence[QueueMemberRow]) -> QueueRow:
+    return QueueRow(
+        tenant_id=str(row[0]),
+        queue_id=int(row[1]),
+        name=str(row[2]),
+        number=str(row[3]),
+        strategy=str(row[4]),
+        max_wait_seconds=int(row[5]),
+        no_answer_retries=int(row[6]),
+        max_waiting_callers=int(row[7]),
+        hold_music=str(row[8]),
+        position_announcement=bool(row[9]),
+        position_announcement_seconds=int(row[10]),
+        recording=str(row[11]),
+        no_answer_type=str(row[12]),
+        no_answer_target=None if row[13] is None else str(row[13]),
+        active=bool(row[14]),
+        members=tuple(members),
     )
 
 

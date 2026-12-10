@@ -2,7 +2,7 @@
 """Render a FreeSWITCH telephony cell from one environment file.
 
 ``compose.yml`` and the ``freeswitch/`` and ``coturn/`` templates are the cell package; this command turns them into
-the directory Compose runs, with the static ``cell-db`` schema and test page beside them. The exact same templates
+the directory Compose runs, with the static ``cell-db`` schema, test page and sounds directory beside them. The exact same templates
 serve a multi-tenant SaaS cell (``LIWAN_TELEPHONY_TENANTS_FILE``) and a single-company dedicated/``non_saas`` cell
 (single-tenant variables; design D2 2026-12-08).
 
@@ -82,15 +82,18 @@ TEMPLATES = (
     ('freeswitch/autoload_configs/event_socket.conf.xml', 'freeswitch/autoload_configs/event_socket.conf.xml.template'),
     ('freeswitch/autoload_configs/json_cdr.conf.xml', 'freeswitch/autoload_configs/json_cdr.conf.xml.template'),
     ('freeswitch/autoload_configs/switch.conf.xml', 'freeswitch/autoload_configs/switch.conf.xml.template'),
+    ('freeswitch/autoload_configs/local_stream.conf.xml', 'freeswitch/autoload_configs/local_stream.conf.xml.template'),
     ('freeswitch/sip_profiles/internal.xml', 'freeswitch/sip_profiles/internal.xml.template'),
     ('freeswitch/sip_profiles/external.xml', 'freeswitch/sip_profiles/external.xml.template'),
     ('coturn/turnserver.conf', 'coturn/turnserver.conf.template'),
     ('compose.yml', 'compose.yml'),
 )
-# Written verbatim: neither file holds any secret or per-cell value.
+# Written verbatim: none holds any secret or per-cell value. The sounds entries create the directories Compose mounts.
 STATIC_FILES = (
     ('postgres/01-schema.sql', 'postgres/01-schema.sql'),
     ('test-page/index.html', 'test-page/index.html'),
+    ('sounds/README.md', 'sounds/README.md'),
+    ('sounds/music/.gitkeep', 'sounds/music/.gitkeep'),
 )
 # Defaults applied when the env file leaves an optional cell parameter absent or empty.
 PORT_DEFAULTS = {

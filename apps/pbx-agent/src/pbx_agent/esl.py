@@ -27,7 +27,11 @@ RECONNECT_MIN_SECONDS = 1
 RECONNECT_MAX_SECONDS = 30
 MAX_HEADER_BYTES = 64 * 1024
 MAX_BODY_BYTES = 16 * 1024 * 1024
-SUBSCRIBED_EVENTS = "CHANNEL_CREATE CHANNEL_ANSWER CHANNEL_HANGUP_COMPLETE"
+# Everything after ``CUSTOM`` is read as a subclass name, so it stays last.
+SUBSCRIBED_EVENTS = (
+    "CHANNEL_CREATE CHANNEL_ANSWER CHANNEL_HANGUP_COMPLETE "
+    "CUSTOM callcenter::info sofia::register sofia::unregister sofia::expire"
+)
 
 SAFE_TOKEN = re.compile(r"[A-Za-z0-9._:@-]+")
 GATEWAY_STATE_LINE = re.compile(r"^\s*State\s+([A-Za-z0-9_/-]+)\s*$", re.MULTILINE | re.IGNORECASE)
@@ -195,6 +199,13 @@ def _require_safe_token(value: str, name: str) -> str:
     return value
 
 
+def _require_argument(value: str, name: str) -> str:
+    """One command argument: a value with whitespace would be read as several."""
+    if not value or any(ch.isspace() for ch in value):
+        raise EslError(f"invalid ESL parameter: {name}")
+    return value
+
+
 class EslTransport:
     """One-shot TCP ESL API command transport: connect, authenticate, run ``api <cmd>``, read framed reply."""
 
@@ -240,6 +251,38 @@ class EslClient:
 
     def __init__(self, command: Callable[[str], str]) -> None:
         self._command = command
+
+    def run(self, cmd: str) -> str:
+        """Run one API command and return its reply; ``-ERR`` raises ``EslError``."""
+        reply = self._command(cmd).strip()
+        if reply.startswith("-ERR"):
+            raise EslError(f"ESL command rejected: {cmd.split(' ', 1)[0]}")
+        return reply
+
+    def module_loaded(self, module: str) -> bool:
+        return self.run(f"module_exists {_require_safe_token(module, 'module')}") == "true"
+
+    def load_module(self, module: str) -> None:
+        self.run(f"load {_require_safe_token(module, 'module')}")
+
+    def set_channel_var(self, channel_uuid: str, name: str, value: str) -> None:
+        safe_uuid = _require_safe_token(channel_uuid, "channel_uuid")
+        self.run(f"uuid_setvar {safe_uuid} {_require_safe_token(name, 'name')} {_require_safe_token(value, 'value')}")
+
+    def transfer(self, channel_uuid: str, destination: str, context: str) -> None:
+        """``uuid_transfer``: send a live channel to ``destination`` in an XML dialplan context."""
+        safe_uuid = _require_safe_token(channel_uuid, "channel_uuid")
+        safe_destination = _require_safe_token(destination, "destination")
+        self.run(f"uuid_transfer {safe_uuid} {safe_destination} XML {_require_safe_token(context, 'context')}")
+
+    def broadcast(self, channel_uuid: str, path: str, legs: str) -> None:
+        """``uuid_broadcast``: play a sound file into a live call (``aleg``, ``bleg`` or ``both``)."""
+        safe_uuid = _require_safe_token(channel_uuid, "channel_uuid")
+        self.run(f"uuid_broadcast {safe_uuid} {_require_argument(path, 'path')} {_require_safe_token(legs, 'legs')}")
+
+    def start_recording(self, channel_uuid: str, path: str) -> None:
+        safe_uuid = _require_safe_token(channel_uuid, "channel_uuid")
+        self.run(f"uuid_record {safe_uuid} start {_require_argument(path, 'path')}")
 
     def reachable(self) -> bool:
         """``status``: health probe. Any ESL error or ``-ERR`` reply answers ``False``."""

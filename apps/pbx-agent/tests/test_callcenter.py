@@ -1,0 +1,301 @@
+"""Tests for the queue engine: rebuild over ESL, queue events, agent status, recording and position prompts."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import sys
+import tempfile
+import threading
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest import mock
+
+from fakes import FakeCellStore, FakeEsl, make_settings, make_tenant, queue_row
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from pbx_agent.app import create_app  # noqa: E402
+from pbx_agent.callcenter import CallCenter  # noqa: E402
+from pbx_agent.cell_db import QueueMemberRow  # noqa: E402
+from pbx_agent.esl import SUBSCRIBED_EVENTS, EslClient, EslError  # noqa: E402
+from pbx_agent.queue import EventQueue  # noqa: E402
+
+QUEUE = "q4@acme.example.test"
+AGENT = "1001@acme.example.test"
+CALLER = "5f0c7a1e-0000-4000-8000-000000000001"
+REGISTERED = "Total items returned: 1\n"
+
+
+def registration_command(agent: str) -> str:
+    return f"sofia status profile internal reg {agent}"
+
+
+def queue_event(action: str, *, queue: str = QUEUE, agent: str = AGENT, caller: str = CALLER, cause: str = "") -> dict[str, str]:
+    return {
+        "Event-Name": "CUSTOM",
+        "Event-Subclass": "callcenter::info",
+        "CC-Action": action,
+        "CC-Queue": queue,
+        "CC-Agent": agent,
+        "CC-Member-Session-UUID": caller,
+        "CC-Hangup-Cause": cause,
+    }
+
+
+class CallCenterTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.now = 1700000000.0
+        self.tenant = make_tenant("acme", max_recording_bytes=1000)
+        self.settings = make_settings(Path(self.tmp.name), tenants=[self.tenant])
+        self.store = FakeCellStore(clock=lambda: self.now)
+        self.events = EventQueue(self.settings.queue_path)
+        self.addCleanup(self.events.close)
+        self.esl = FakeEsl({"module_exists mod_callcenter": "true", registration_command(AGENT): REGISTERED})
+        self.engine = CallCenter(self.settings, self.store, EslClient(self.esl), self.events, clock=lambda: self.now)
+        self.store.upsert_queue(queue_row("acme"))
+        self.store.upsert_agent_status("acme", extension="1001", status="available")
+
+    def commands(self, prefix: str) -> list[str]:
+        return [command for command in self.esl.commands if command.startswith(prefix)]
+
+    def join(self, caller: str = CALLER) -> None:
+        self.engine.handle_event(queue_event("member-queue-start", caller=caller))
+
+    def test_rebuild_loads_the_module_first_then_queues_agents_and_tiers(self) -> None:
+        self.esl.answers["module_exists mod_callcenter"] = "false"
+        self.store.upsert_queue_config("acme", ring_seconds=25, wrap_up_seconds=7, auto_unavailable_missed_calls=3)
+        self.engine.rebuild()
+        self.assertEqual(self.esl.commands[:2], ["module_exists mod_callcenter", "load mod_callcenter"])
+        self.assertEqual(
+            [c for c in self.commands("callcenter_config ") if " list" not in c],
+            [
+                f"callcenter_config queue load {QUEUE}",
+                f"callcenter_config agent add {AGENT} callback",
+                f"callcenter_config agent set contact {AGENT} [leg_timeout=25]user/{AGENT}",
+                f"callcenter_config agent set max_no_answer {AGENT} 0",
+                f"callcenter_config agent set wrap_up_time {AGENT} 7",
+                f"callcenter_config agent set status {AGENT} 'Available'",
+                f"callcenter_config tier add {QUEUE} {AGENT} 1 1",
+            ],
+        )
+
+    def test_rebuild_after_reconnect_reloads_removes_stale_objects_and_reseeds_waiting_counts(self) -> None:
+        self.esl.answers.update(
+            {
+                "callcenter_config queue list": f"name|strategy\n{QUEUE}|ring-all\nq8@acme.example.test|ring-all\n+OK\n",
+                "callcenter_config tier list": f"queue|agent|state|level|position\n{QUEUE}|{AGENT}|Ready|1|1\n"
+                f"{QUEUE}|1009@acme.example.test|Ready|1|2\n+OK\n",
+                "callcenter_config agent list": f"name|status|state\n{AGENT}|Available|Waiting\n"
+                "1009@acme.example.test|Available|Waiting\n+OK\n",
+                f"callcenter_config queue list members {QUEUE}": "queue|session_uuid|joined_epoch|state\n"
+                f"{QUEUE}|aaa|1699999990|Waiting\n{QUEUE}|bbb|1699999995|Trying\n{QUEUE}|ccc|1699999999|Answered\n+OK\n",
+            }
+        )
+        self.engine.rebuild()
+        self.assertIn("callcenter_config tier del q4@acme.example.test 1009@acme.example.test", self.esl.commands)
+        self.assertIn("callcenter_config agent del 1009@acme.example.test", self.esl.commands)
+        self.assertIn("callcenter_config queue unload q8@acme.example.test", self.esl.commands)
+        self.assertIn(f"callcenter_config queue reload {QUEUE}", self.esl.commands)
+        self.assertIn(f"callcenter_config tier set position {QUEUE} {AGENT} 1", self.esl.commands)
+        self.assertEqual(self.commands("callcenter_config agent add"), [])
+        self.assertEqual(self.commands("load "), [])
+        self.assertEqual(self.engine.waiting_count("acme", 4), 2)
+        self.assertEqual(self.engine.agent_states(self.tenant), {"1001": "Waiting", "1009": "Waiting"})
+
+    def test_a_failed_rebuild_is_retried_and_an_unreachable_cell_db_unloads_nothing(self) -> None:
+        self.store.is_reachable = False
+        self.engine.rebuild()
+        self.assertEqual(self.commands("callcenter_config "), [])
+        self.store.is_reachable = True
+        self.engine.tick()
+        self.assertIn(f"callcenter_config queue load {QUEUE}", self.esl.commands)
+
+    def test_effective_status_follows_the_requested_status_and_device_registration(self) -> None:
+        available = f"callcenter_config agent set status {AGENT} 'Available'"
+        logged_out = f"callcenter_config agent set status {AGENT} 'Logged Out'"
+        registration = {"Event-Name": "CUSTOM", "from-user": "1001", "from-host": "acme.example.test"}
+        self.engine.handle_event({**registration, "Event-Subclass": "sofia::register"})
+        self.assertEqual(self.commands("callcenter_config agent set status"), [available])
+        self.esl.answers[registration_command(AGENT)] = "Total items returned: 0\n"
+        self.engine.handle_event({**registration, "Event-Subclass": "sofia::unregister"})
+        self.assertEqual(self.commands("callcenter_config agent set status")[-1], logged_out)
+        # An expiry of one contact while another stays registered changes nothing.
+        self.esl.answers[registration_command(AGENT)] = REGISTERED
+        self.engine.handle_event(
+            {"Event-Name": "CUSTOM", "Event-Subclass": "sofia::expire", "user": "1001", "host": "acme.example.test"}
+        )
+        self.assertEqual(self.commands("callcenter_config agent set status")[-1], available)
+        self.store.upsert_agent_status("acme", extension="1001", status="break")
+        self.engine.agent_status_requested(self.tenant, "1001")
+        self.assertEqual(self.commands("callcenter_config agent set status")[-1], f"callcenter_config agent set status {AGENT} 'On Break'")
+
+    def test_recording_starts_only_when_an_agent_answers(self) -> None:
+        self.store.upsert_recording_config("acme", policy="always", announce=True)
+        self.join()
+        self.engine.handle_event(queue_event("agent-offering"))
+        self.engine.handle_event(queue_event("bridge-agent-fail", cause="NO_ANSWER"))
+        self.assertEqual(self.commands("uuid_record"), [])
+        self.engine.handle_event(queue_event("bridge-agent-start"))
+        target = f"{self.settings.recordings_dir}/acme/{CALLER}.wav"
+        self.assertEqual(self.commands("uuid_record"), [f"uuid_record {CALLER} start {target}"])
+        announce = f"uuid_broadcast {CALLER} {self.settings.recording_announce_sound} both"
+        self.assertLess(self.esl.commands.index(announce), self.esl.commands.index(f"uuid_record {CALLER} start {target}"))
+        for tag in ("liwan_queue_outcome answered", "liwan_queue_left_epoch 1700000000", "liwan_answered_extension 1001"):
+            self.assertIn(f"uuid_setvar {CALLER} {tag}", self.esl.commands)
+        self.assertEqual(self.engine.waiting_count("acme", 4), 0)
+
+    def test_the_recording_gate_fails_closed_on_queue_calls(self) -> None:
+        def answered() -> list[str]:
+            self.esl.commands.clear()
+            self.engine.handle_event(queue_event("bridge-agent-start"))
+            return self.commands("uuid_record")
+
+        self.assertEqual(answered(), [], "no recording config")
+        self.store.upsert_recording_config("acme", policy="off", announce=False)
+        self.assertEqual(answered(), [], "policy off")
+        self.store.upsert_recording_config("acme", policy="always", announce=False)
+        self.assertEqual(len(answered()), 1)
+        self.store.upsert_queue(replace(queue_row("acme"), recording="never"))
+        self.assertEqual(answered(), [], "queue never records")
+        self.store.upsert_queue(queue_row("acme"))
+        self.store.upsert_recording_config("acme", policy="always", announce=True)
+        self.esl.answers[f"uuid_broadcast {CALLER} {self.settings.recording_announce_sound} both"] = "-ERR no"
+        self.assertEqual(answered(), [], "announcement failed")
+        self.store.upsert_recording_config("acme", policy="always", announce=False)
+        (self.settings.recordings_dir / "acme" / "full.wav").write_bytes(b"x" * 1000)
+        self.assertEqual(answered(), [], "quota reached")
+
+    def test_a_caller_is_transferred_once_the_retries_are_used_up(self) -> None:
+        self.store.upsert_queue(replace(queue_row("acme"), no_answer_retries=1))
+        self.join()
+        self.engine.handle_event(queue_event("bridge-agent-fail", cause="ORIGINATOR_CANCEL"))
+        self.engine.handle_event(queue_event("bridge-agent-fail", cause="USER_BUSY"))
+        self.assertEqual(self.commands("uuid_transfer"), [])
+        self.engine.handle_event(queue_event("bridge-agent-fail", cause="USER_BUSY"))
+        self.engine.handle_event(queue_event("bridge-agent-fail", cause="USER_BUSY"))
+        self.assertEqual(self.commands("uuid_transfer"), [f"uuid_transfer {CALLER} liwan_noanswer_4 XML tenant_acme"])
+        self.assertEqual(self.engine.waiting_count("acme", 4), 0)
+
+    def test_ring_all_counts_one_round_as_one_attempt(self) -> None:
+        members = tuple(QueueMemberRow(extension=ext, position=1) for ext in ("1001", "1002", "1003"))
+        self.store.upsert_queue(replace(queue_row("acme"), strategy="ring_all", no_answer_retries=1, members=members))
+        self.join()
+        for extension in ("1001", "1002", "1003"):
+            self.engine.handle_event(queue_event("bridge-agent-fail", agent=f"{extension}@acme.example.test", cause="USER_BUSY"))
+        self.assertEqual(self.commands("uuid_transfer"), [])
+        self.engine.handle_event(queue_event("bridge-agent-fail", cause="USER_BUSY"))
+        self.assertEqual(len(self.commands("uuid_transfer")), 1)
+
+    def test_consecutive_missed_calls_put_the_agent_on_break_and_tell_odoo(self) -> None:
+        self.store.upsert_queue_config("acme", ring_seconds=20, wrap_up_seconds=10, auto_unavailable_missed_calls=2)
+        miss = queue_event("bridge-agent-fail", cause="NO_ANSWER")
+        self.engine.handle_event(miss)
+        # An answered call resets the count.
+        self.engine.handle_event(queue_event("bridge-agent-start"))
+        self.engine.handle_event(miss)
+        self.assertEqual(self.store.list_agent_statuses("acme"), {"1001": "available"})
+        self.engine.handle_event(miss)
+        self.assertEqual(self.store.list_agent_statuses("acme"), {"1001": "break"})
+        self.assertIn(f"callcenter_config agent set status {AGENT} 'On Break'", self.esl.commands)
+        [queued] = self.events.due(now=int(self.now))
+        body = json.loads(queued.body)
+        body.pop("event_id")
+        self.assertEqual(
+            body,
+            {
+                "database": "liwan_acme",
+                "occurred_at": "2023-11-14T22:13:20Z",
+                "source": "esl",
+                "reconciled": False,
+                "agent": {
+                    "extension": "1001",
+                    "status": "break",
+                    "auto_reason": "missed_calls",
+                    "changed_at": "2023-11-14T22:13:20Z",
+                },
+            },
+        )
+
+    def test_a_zero_missed_call_limit_never_changes_the_agent(self) -> None:
+        self.store.upsert_queue_config("acme", ring_seconds=20, wrap_up_seconds=10, auto_unavailable_missed_calls=0)
+        for _ in range(10):
+            self.engine.handle_event(queue_event("bridge-agent-fail", cause="NO_ANSWER"))
+        self.assertEqual(self.store.list_agent_statuses("acme"), {"1001": "available"})
+        self.assertEqual(self.events.depth(), 0)
+
+    def test_waiting_callers_hear_their_position_at_the_queue_interval(self) -> None:
+        self.store.upsert_queue(replace(queue_row("acme"), position_announcement=True, position_announcement_seconds=30))
+        self.engine.rebuild()
+        self.join("first")
+        self.now += 1
+        self.join("second")
+        self.now += 20
+        self.engine.tick()
+        self.assertEqual(self.commands("uuid_broadcast"), [])
+        self.now += 10
+        self.engine.tick()
+        prompt = "/usr/share/freeswitch/sounds/liwan/position"
+        self.assertEqual(
+            self.commands("uuid_broadcast"),
+            [f"uuid_broadcast first {prompt}/1.wav aleg", f"uuid_broadcast second {prompt}/2.wav aleg"],
+        )
+        self.engine.handle_event(queue_event("member-queue-end", caller="first"))
+        self.assertEqual(self.engine.waiting_count("acme", 4), 1)
+
+    def test_purging_a_tenant_removes_its_queues_agents_and_tiers_and_fails_closed(self) -> None:
+        self.esl.answers.update(
+            {
+                "callcenter_config queue list": f"name|strategy\n{QUEUE}|ring-all\n+OK\n",
+                "callcenter_config tier list": f"queue|agent\n{QUEUE}|{AGENT}\n+OK\n",
+                "callcenter_config agent list": f"name|state\n{AGENT}|Waiting\n+OK\n",
+            }
+        )
+        self.events.purge_tenant("acme")
+        self.engine.purge_tenant(self.tenant)
+        self.assertEqual(
+            [c for c in self.commands("callcenter_config ") if " list" not in c],
+            [
+                f"callcenter_config tier del {QUEUE} {AGENT}",
+                f"callcenter_config agent del {AGENT}",
+                f"callcenter_config queue unload {QUEUE}",
+            ],
+        )
+        self.esl.answers[f"callcenter_config agent del {AGENT}"] = EslError("down")
+        with self.assertRaises(EslError):
+            self.engine.purge_tenant(self.tenant)
+
+
+class EslConnectHookTest(unittest.TestCase):
+    def test_connecting_to_freeswitch_loads_mod_callcenter_before_rebuilding_the_queues(self) -> None:
+        self.assertTrue(SUBSCRIBED_EVENTS.endswith("CUSTOM callcenter::info sofia::register sofia::unregister sofia::expire"))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        settings = make_settings(Path(tmp.name))
+        store = FakeCellStore()
+        store.upsert_queue(queue_row("acme"))
+        esl = FakeEsl({"module_exists mod_callcenter": "false"})
+        connected = threading.Event()
+
+        def connect_once(listener, stop: threading.Event) -> None:
+            listener._on_connect()
+            connected.set()
+            stop.wait()
+
+        listener = mock.patch("pbx_agent.app.EslListener.run_forever", autospec=True, side_effect=connect_once)
+        # The XML route is not really listening under the test client.
+        ready = mock.patch("pbx_agent.app._sync_freeswitch_config_when_ready", return_value=True)
+        with listener, ready, contextlib.ExitStack() as stack:
+            stack.enter_context(TestClient(create_app(settings, EslClient(esl), cell_store=store)))
+            self.assertTrue(connected.wait(timeout=10))
+
+        load = esl.commands.index("load mod_callcenter")
+        self.assertLess(load, esl.commands.index(f"callcenter_config queue load {QUEUE}"))
+
+
+if __name__ == "__main__":
+    unittest.main()

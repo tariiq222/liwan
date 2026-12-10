@@ -7,7 +7,7 @@ Routes served:
 * ``GET /health`` (private operator surface): cell ESL reachability/stream, ``cell-db`` reachability, tenant
   count, recordings disk free space, queue depth, pending uploads, delivery freshness and background worker liveness.
 * ``POST /fs/xml-curl`` (cell-internal FreeSWITCH ``mod_xml_curl``): authenticated with ``X-Liwan-FS-Secret``.
-* 14 private Odoo -> cell-agent routes authenticated per tenant with reverse-direction HMAC-SHA256.
+* 19 private Odoo -> cell-agent routes authenticated per tenant with reverse-direction HMAC-SHA256.
 """
 
 from __future__ import annotations
@@ -27,6 +27,8 @@ from fastapi.responses import FileResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from pbx_agent.admin_routes import register_admin_routes
+from pbx_agent.callcenter import TICK_SECONDS as CALLCENTER_TICK_SECONDS
+from pbx_agent.callcenter import CallCenter
 from pbx_agent.cell_db import CellStore, CellStoreError, PostgresCellStore
 from pbx_agent.delivery import WORKER_STALE_SECONDS, Delivery
 from pbx_agent.esl import ConnectionState, EslClient, EslListener, EslTransport
@@ -111,19 +113,27 @@ def create_app(
     reaper_liveness = Liveness(stale_after=REAP_STALE_SECONDS)
     upload_liveness = Liveness(stale_after=UPLOAD_STALE_SECONDS)
 
+    callcenter = CallCenter(settings, store, esl, queue, clock=clock)
+
     stop_event = threading.Event()
 
     def on_event(event: dict[str, str]) -> None:
+        if event.get("Event-Name") == "CUSTOM":
+            callcenter.handle_event(event)
+            return
         stream.handle(event, now=clock())
 
     def on_esl_connect() -> None:
         stream.stream_connected()
-        _sync_freeswitch_config_when_ready(
+        # FreeSWITCH starts before this agent, so ``mod_callcenter`` could not fetch ``callcenter.conf`` at boot:
+        # the rebuild loads it once the XML route is listening.
+        if _sync_freeswitch_config_when_ready(
             esl,
             settings.listen_host,
             settings.listen_port,
             stop_event,
-        )
+        ):
+            callcenter.rebuild()
 
     listener = EslListener(
         host=settings.esl_host,
@@ -178,6 +188,12 @@ def create_app(
                 name="recording-upload",
                 daemon=True,
             ),
+            threading.Thread(
+                target=_callcenter_loop,
+                args=(callcenter, stop_event),
+                name="callcenter",
+                daemon=True,
+            ),
         ]
         for worker in workers:
             worker.start()
@@ -200,12 +216,20 @@ def create_app(
         store,
         live_call=stream.live_call,
         esl=esl,
+        callcenter=callcenter,
         object_store=rec_store,
         queue=queue,
         clock=clock,
     )
-    register_xml_curl_route(app, settings, store, clock=clock, is_tenant_purged=queue.is_tenant_purged)
-    register_admin_routes(app, settings, sessions, store, esl=esl, queue=queue, ingest=stream)
+    register_xml_curl_route(
+        app,
+        settings,
+        store,
+        clock=clock,
+        is_tenant_purged=queue.is_tenant_purged,
+        waiting_count=callcenter.waiting_count,
+    )
+    register_admin_routes(app, settings, sessions, store, esl=esl, queue=queue, callcenter=callcenter, ingest=stream)
 
     @app.get("/health")
     async def health() -> dict:
@@ -326,6 +350,14 @@ def _upload_loop(uploader: RecordingUploader, stop: threading.Event, liveness: L
         finally:
             liveness.beat(time.time())
         stop.wait(UPLOAD_TICK_SECONDS)
+
+
+def _callcenter_loop(callcenter: CallCenter, stop: threading.Event) -> None:
+    while not stop.wait(CALLCENTER_TICK_SECONDS):
+        try:
+            callcenter.tick()
+        except Exception as exc:  # noqa: BLE001 — one bad pass must not end the worker
+            log.warning("queue engine pass skipped: %s", type(exc).__name__)
 
 
 def _wait_http_ready(

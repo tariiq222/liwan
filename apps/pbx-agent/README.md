@@ -6,7 +6,7 @@ D2 2026-12-08 amendment). One instance runs inside each FreeSWITCH cell — eith
 using the exact same code path.
 
 It is the only party that talks to FreeSWITCH over ESL (`mod_event_socket`), serves FreeSWITCH `mod_xml_curl`
-(`directory`, `dialplan`, `configuration/sofia.conf`), writes `cell-db`, manages per-tenant recordings under
+(`directory`, `dialplan`, `configuration/sofia.conf`, `configuration/callcenter.conf`), drives `mod_callcenter` over ESL, writes `cell-db`, manages per-tenant recordings under
 `<recordings_dir>/<tenant_id>/`, and delivers call events to each tenant's Odoo database.
 
 It holds no Odoo code, imports nothing from Odoo, never opens an Odoo database, and never holds the root
@@ -18,7 +18,7 @@ It holds no Odoo code, imports nothing from Odoo, never opens an Odoo database, 
 |---|---|---|---|
 | `/health` | GET | private | ESL reachability and stream state, `cell-db` reachability, tenant count, recordings free space, queue depth, pending OCI uploads, delivery freshness and worker liveness |
 | `/pbx/recordings/<token>` | GET | public (edge) | Resolves tenant by `Host`, verifies `(tenant, call, host, exp)` token against that tenant's `reverse_key`, streams `audio/wav` from that tenant's OCI bucket (when configured) or `<recordings_dir>/<tenant_id>/<linkedid>.wav` |
-| `/fs/xml-curl` | POST | cell-internal | Authenticated (`X-Liwan-FS-Secret` or HTTP Basic) FreeSWITCH `mod_xml_curl` endpoint for `directory`, `dialplan` and `configuration` (`sofia.conf`, `acl.conf`) |
+| `/fs/xml-curl` | POST | cell-internal | Authenticated (`X-Liwan-FS-Secret` or HTTP Basic) FreeSWITCH `mod_xml_curl` endpoint for `directory`, `dialplan` and `configuration` (`sofia.conf`, `acl.conf`, `callcenter.conf`) |
 | `/registration` | POST | private (Odoo) | Mints a short-lived WebRTC SIP password with overlap rotation and TURN REST credentials for the authenticated tenant; records the session in SQLite before writing `cell-db` so the reaper tracks every password |
 | `/registration/{extension}` | DELETE | private (Odoo) | Revokes all active sessions for `(tenant, extension)` |
 | `/extensions/{extension}` | PUT | private (Odoo) | Activates or disables an extension in `cell-db` for the authenticated tenant |
@@ -30,9 +30,42 @@ It holds no Odoo code, imports nothing from Odoo, never opens an Odoo database, 
 | `/recordings/sweep` | POST | private (Odoo) | Deletes up to 500 local recordings in THAT tenant's directory last written before `older_than` (refuses cutoffs younger than one day with `422`), skipping live calls and recordings still queued/in-flight for OCI upload, and answers `{"deleted": [...], "failed": [...]}` |
 | `/recordings/usage` | GET | private (Odoo) | Answers `{"bytes": n, "files": n}` for THAT tenant's local recordings directory (regular `<call_id>.wav` files only; unreadable directory errors instead of answering zero) |
 | `/lines/info` | GET | private (Odoo) | Returns the tenant's `sip_host`, `sip_port`, and `static_address` |
-| `/lines/{line_id}` | PUT | private (Odoo) | Upserts the tenant's line, inbound DID routes, and default outbound flag in `cell-db` and rescans external gateways |
+| `/lines/{line_id}` | PUT | private (Odoo) | Upserts the tenant's line, inbound DID routes (`{did, target_type: extension\|queue, target}`), and default outbound flag in `cell-db` and rescans external gateways |
 | `/lines/{line_id}` | DELETE | private (Odoo) | Removes the tenant's line and routes from `cell-db` and kills its Sofia gateway |
 | `/lines/{line_id}/test` | POST | private (Odoo) | Checks FreeSWITCH ESL reachability and live Sofia gateway / mode-b registration state |
+| `/queues/{queue_id}` | PUT | private (Odoo) | Upserts the tenant's call queue and replaces its member list in `cell-db`, then applies it to `mod_callcenter` |
+| `/queues/{queue_id}` | DELETE | private (Odoo) | Removes the tenant's queue and its members from `cell-db` and `mod_callcenter` |
+| `/queues/config` | PUT | private (Odoo) | Writes the tenant's agent ring time, wrap-up time and missed-call limit and applies them to its agents |
+| `/agents/{extension}/status` | PUT | private (Odoo) | Stores the status (`available`/`break`/`offline`) requested for an agent of the tenant and applies it |
+| `/agents/state` | GET | private (Odoo) | Answers `{"agents": [{"extension", "device_registered", "engine_state"}]}` for the tenant's active extensions, queue members and agents with a status; `engine_state` is the `mod_callcenter` agent state, or `null` for an extension that is no agent; `502` when FreeSWITCH or `cell-db` is unreachable |
+
+## Call queues
+
+`mod_callcenter` does the queueing and ringing; `pbx_agent/callcenter.py` drives it from `cell-db`, so queues work while
+Odoo is unreachable. Queues are named `q<id>@<tenant domain>` and agents `<extension>@<tenant domain>`.
+
+- **Loading:** FreeSWITCH starts before this agent, so every ESL (re)connect loads `mod_callcenter` when it is not
+  loaded and rebuilds all tenants' queues, agents, tiers and waiting counts. A failed apply is retried.
+- **Calls:** a DID or an internal call to a queue number enters `callcenter`. A caller the queue gives up on (maximum
+  wait, used-up retries, full queue) goes to the dialplan destination `liwan_noanswer_<id>`. A call passes through at
+  most three queues.
+- **Agents:** the status Odoo asked for applies while a device is registered, otherwise the agent is logged out. After
+  the tenant's limit of consecutive missed calls the agent goes on break and an `agent` event is sent to Odoo.
+- **Recording:** a queue call is recorded from the moment an agent answers; a no-answer destination that rings an
+  extension or an external number is recorded by the dialplan. Both pass the same fail-closed gate as every other
+  recording, and a queue set to `never` records neither.
+- **Channel variables on the caller's channel:** `liwan_queue_id`, `liwan_line_id` (DID calls),
+  `liwan_queue_joined_epoch`, `liwan_queue_left_epoch` (unset when the caller hung up while waiting),
+  `liwan_queue_outcome` (`abandoned` until changed to `answered`, `timeout` or `overflow`) and
+  `liwan_answered_extension`. A DID call that rings an extension directly carries `liwan_line_id` too.
+- **Call events:** every call event carries `line_id`, `queue_id`, `wait_seconds` and `queue_outcome` (`null` when they
+  do not apply). A queue call is keyed by the caller's channel UUID. It becomes `answered` when an agent takes it, with
+  that agent's extension in `dialed_exten` and `connected_number`; legs offered to agents (`cc_side=agent`) that nobody
+  answers send nothing. CDR reconciliation reads the same facts from the caller's CDR.
+- **Prompts** the operator provides under `/usr/share/freeswitch/sounds/liwan/`: `position/<n>.wav` (position
+  announcement), `try-later.wav` and `closed.wav` (announcement destinations).
+- **Unverified:** the `mod_callcenter` commands, events and channel variables are tested against stand-ins only, never
+  against a running FreeSWITCH.
 
 ## Session and storage lifecycle notes
 

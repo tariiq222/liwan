@@ -9,14 +9,18 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from fakes import make_tenant
+from fakes import make_tenant, queue_row
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pbx_agent.cell_db import (  # noqa: E402
+    DELETE_TENANT_AGENT_STATUS_SQL,
     DELETE_TENANT_EXTENSIONS_SQL,
     DELETE_TENANT_INBOUND_ROUTES_SQL,
     DELETE_TENANT_LINES_SQL,
+    DELETE_TENANT_QUEUE_CONFIG_SQL,
+    DELETE_TENANT_QUEUE_MEMBERS_SQL,
+    DELETE_TENANT_QUEUES_SQL,
     DELETE_TENANT_RECORDING_CONFIG_SQL,
     DELETE_TENANT_SESSIONS_SQL,
     DELETE_TENANT_SQL,
@@ -122,11 +126,19 @@ class PostgresCellStoreTest(unittest.TestCase):
             max_concurrent=10,
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "1001")],
+            routes=[("+966112223333", "extension", "1001")],
         )
         store.upsert_recording_config("acme", policy="always", announce=True)
         store.revoke_extension_sessions("acme", extension="1001", auth_ids=["1001_aaaa"])
         store.delete_line("acme", line_id=5)
+        store.upsert_queue(queue_row("acme"))
+        store.list_queues("acme")
+        store.delete_queue("acme", queue_id=4)
+        store.upsert_queue_config("acme", ring_seconds=20, wrap_up_seconds=10, auto_unavailable_missed_calls=3)
+        store.get_queue_config("acme")
+        store.upsert_agent_status("acme", extension="1001", status="available")
+        store.list_agent_statuses("acme")
+        store.list_agent_extensions("acme")
 
         for sql, params in executed:
             if "WHERE" in sql:
@@ -169,7 +181,7 @@ class PostgresCellStoreTest(unittest.TestCase):
             max_concurrent=10,
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "1001")],
+            routes=[("+966112223333", "extension", "1001")],
         )
         store.upsert_recording_config("acme", policy="always", announce=True)
 
@@ -181,10 +193,10 @@ class PostgresCellStoreTest(unittest.TestCase):
         self.assertEqual(len(sessions), 1)
         self.assertEqual(sessions[0].password, "pw-a")
         self.assertIsNotNone(store.get_default_outbound_line("acme"))
-        self.assertEqual(store.find_inbound_route("acme", "+966112223333"), (1, "1001"))
+        self.assertEqual(store.find_inbound_route("acme", "+966112223333"), (1, "extension", "1001"))
         self.assertEqual(
             store.find_inbound_by_ip_and_did("198.51.100.5", "+966112223333", local_ip="198.51.100.10"),
-            ("acme", 1, "1001"),
+            ("acme", 1, "extension", "1001"),
         )
         # Recording policy MUST FAIL CLOSED (None) during DB outage (design §4.4)!
         self.assertIsNone(store.get_recording_config("acme"))
@@ -192,6 +204,53 @@ class PostgresCellStoreTest(unittest.TestCase):
         self.assertEqual(store.list_active_sessions("beta", auth_username="1001-aaaa", now=1050.0), [])
         self.assertIsNone(store.get_default_outbound_line("beta"))
         self.assertIsNone(store.get_recording_config("beta"))
+
+    def test_queue_reads_fall_back_to_the_owning_tenant_cache_only(self) -> None:
+        executed: list[tuple[str, tuple[Any, ...]]] = []
+        db_up = [True]
+        store = PostgresCellStore("postgresql://u:p@host/db", connect=lambda _dsn, **_kw: _FakeConn(executed, db_up=db_up))
+        queue = queue_row("acme")
+        store.upsert_queue(queue)
+        store.upsert_queue_config("acme", ring_seconds=20, wrap_up_seconds=10, auto_unavailable_missed_calls=3)
+        store.upsert_agent_status("acme", extension="1001", status="available")
+
+        db_up[0] = False
+        self.assertEqual(store.list_queues("acme"), [queue])
+        self.assertEqual(store.get_queue("acme", queue_id=4), queue)
+        self.assertEqual(store.find_queue_by_number("acme", "700"), queue)
+        self.assertEqual(store.get_queue_config("acme").ring_seconds, 20)
+        self.assertEqual(store.list_agent_statuses("acme"), {"1001": "available"})
+        with self.assertRaises(CellStoreError):
+            store.list_agent_extensions("acme")
+
+        self.assertEqual(store.list_queues("beta"), [])
+        self.assertIsNone(store.get_queue("beta", queue_id=4))
+        self.assertIsNone(store.find_queue_by_number("beta", "700"))
+        self.assertIsNone(store.get_queue_config("beta"))
+        self.assertEqual(store.list_agent_statuses("beta"), {})
+
+        # An empty answer from a reachable cell-db clears the cache, so a later outage does not resurrect it.
+        db_up[0] = True
+        self.assertEqual(store.list_queues("acme"), [])
+        self.assertIsNone(store.get_queue_config("acme"))
+        self.assertEqual(store.list_agent_statuses("acme"), {})
+        db_up[0] = False
+        self.assertEqual(store.list_queues("acme"), [])
+        self.assertIsNone(store.get_queue_config("acme"))
+        self.assertEqual(store.list_agent_statuses("acme"), {})
+
+    def test_queue_rows_are_assembled_with_their_members(self) -> None:
+        replies = {
+            "FROM fs_queue_members": [(4, "1001", 1), (4, "1002", 2), (5, "2001", 1)],
+            "FROM fs_queues": [
+                ("acme", 4, "Support", "700", "ring_all", 300, 3, 0, "default", False, 45, "policy", "external", "+966500000000", True),
+            ],
+        }
+        store = PostgresCellStore("postgresql://u:p@host/db", connect=lambda _dsn, **_kw: _FakeConn([], replies))
+        (queue,) = store.list_queues("acme")
+        self.assertEqual((queue.queue_id, queue.number, queue.strategy), (4, "700", "ring_all"))
+        self.assertEqual((queue.no_answer_type, queue.no_answer_target), ("external", "+966500000000"))
+        self.assertEqual([(m.extension, m.position) for m in queue.members], [("1001", 1), ("1002", 2)])
 
     def test_stale_cache_entries_are_cleared_when_postgres_returns_none(self) -> None:
         executed: list[tuple[str, tuple[Any, ...]]] = []
@@ -219,7 +278,7 @@ class PostgresCellStoreTest(unittest.TestCase):
             max_concurrent=10,
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "1001")],
+            routes=[("+966112223333", "extension", "1001")],
         )
         store.upsert_line(
             "acme",
@@ -356,7 +415,7 @@ class PostgresCellStoreTest(unittest.TestCase):
         result = store.purge_tenant("acme")
         self.assertTrue(result.existed)
         self.assertEqual(result.line_ids, (3, 9))
-        self.assertEqual(result.rows_deleted, 6)
+        self.assertEqual(result.rows_deleted, 10)
         self.assertEqual(
             executed,
             [
@@ -366,6 +425,10 @@ class PostgresCellStoreTest(unittest.TestCase):
                 (DELETE_TENANT_SESSIONS_SQL, ("acme",)),
                 (DELETE_TENANT_EXTENSIONS_SQL, ("acme",)),
                 (DELETE_TENANT_RECORDING_CONFIG_SQL, ("acme",)),
+                (DELETE_TENANT_QUEUE_MEMBERS_SQL, ("acme",)),
+                (DELETE_TENANT_QUEUES_SQL, ("acme",)),
+                (DELETE_TENANT_QUEUE_CONFIG_SQL, ("acme",)),
+                (DELETE_TENANT_AGENT_STATUS_SQL, ("acme",)),
                 (DELETE_TENANT_SQL, ("acme",)),
             ],
         )

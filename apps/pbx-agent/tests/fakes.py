@@ -16,6 +16,9 @@ from pbx_agent.cell_db import (  # noqa: E402
     ExtensionSessionRow,
     LineRouteRow,
     LineRow,
+    QueueConfigRow,
+    QueueMemberRow,
+    QueueRow,
     RecordingConfigRow,
     TenantPurgeResult,
     _select_ip_did_match,
@@ -87,8 +90,11 @@ class FakeCellStore:
         self.extensions: dict[tuple[str, str], bool] = {}
         self.sessions: dict[tuple[str, str], ExtensionSessionRow] = {}
         self.lines: dict[tuple[str, int], LineRow] = {}
-        self.inbound_routes: dict[tuple[str, str], tuple[int, str]] = {}
+        self.inbound_routes: dict[tuple[str, str], tuple[int, str, str]] = {}
         self.recording_config: dict[str, RecordingConfigRow] = {}
+        self.queues: dict[tuple[str, int], QueueRow] = {}
+        self.queue_config: dict[str, QueueConfigRow] = {}
+        self.agent_statuses: dict[tuple[str, str], str] = {}
 
     def _check_failure(self, op: str) -> None:
         if op in self.fail_on:
@@ -209,7 +215,7 @@ class FakeCellStore:
         max_concurrent: int,
         active: bool,
         is_default_outbound: bool,
-        routes: Sequence[tuple[str, str]],
+        routes: Sequence[tuple[str, str, str]],
     ) -> None:
         payload: dict[str, object] = {
             "tenant_id": tenant_id,
@@ -253,7 +259,7 @@ class FakeCellStore:
                     )
         existing = self.lines.get((tenant_id, line_id))
         kept_pw = auth_password if auth_password is not None else (existing.auth_password if existing else None)
-        route_rows = tuple(LineRouteRow(did=did, target_extension=ext) for did, ext in routes) if active else ()
+        route_rows = tuple(LineRouteRow(*route) for route in routes) if active else ()
         self.lines[(tenant_id, line_id)] = LineRow(
             tenant_id=tenant_id,
             line_id=line_id,
@@ -274,8 +280,8 @@ class FakeCellStore:
         for key in [k for k, v in self.inbound_routes.items() if k[0] == tenant_id and v[0] == line_id]:
             del self.inbound_routes[key]
         if active:
-            for did, ext in routes:
-                self.inbound_routes[(tenant_id, did)] = (line_id, ext)
+            for did, target_type, target_ref in routes:
+                self.inbound_routes[(tenant_id, did)] = (line_id, target_type, target_ref)
 
     def close(self) -> None:
         self.calls.append(("close", {}))
@@ -301,13 +307,14 @@ class FakeCellStore:
         self._check_failure("purge_tenant")
         line_ids = tuple(sorted(lid for (tid, lid), line in self.lines.items() if tid == tenant_id and line.mode == "a"))
         deleted = 0
-        for mapping in (self.inbound_routes, self.lines, self.sessions, self.extensions):
+        for mapping in (self.inbound_routes, self.lines, self.sessions, self.extensions, self.queues, self.agent_statuses):
             keys = [k for k in mapping if k[0] == tenant_id]
             for k in keys:
                 del mapping[k]
                 deleted += 1
-        if self.recording_config.pop(tenant_id, None) is not None:
-            deleted += 1
+        for per_tenant in (self.recording_config, self.queue_config):
+            if per_tenant.pop(tenant_id, None) is not None:
+                deleted += 1
         tenant_existed = self.tenants.pop(tenant_id, None) is not None
         if tenant_existed:
             deleted += 1
@@ -346,7 +353,7 @@ class FakeCellStore:
         matches.sort(key=lambda r: r.line_id)
         return matches[0] if matches else None
 
-    def find_inbound_route(self, tenant_id: str, did: str) -> tuple[int, str] | None:
+    def find_inbound_route(self, tenant_id: str, did: str) -> tuple[int, str, str] | None:
         return self.inbound_routes.get((tenant_id, did))
 
     def find_line_by_gateway_name(self, gw_name: str) -> LineRow | None:
@@ -361,10 +368,10 @@ class FakeCellStore:
         did: str,
         *,
         local_ip: str | Sequence[str] | None = None,
-    ) -> tuple[str, int, str] | None:
+    ) -> tuple[str, int, str, str] | None:
         ip_clean = source_ip.strip().lower()
-        candidates: list[tuple[str, int, str, str | None]] = []
-        for (tid, route_did), (line_id, target_ext) in self.inbound_routes.items():
+        candidates: list[tuple[str, int, str, str, str | None]] = []
+        for (tid, route_did), (line_id, target_type, target_ref) in self.inbound_routes.items():
             if route_did != did:
                 continue
             line = self.lines.get((tid, line_id))
@@ -376,7 +383,7 @@ class FakeCellStore:
                 and (line.provider_host or "").lower() == ip_clean
             ):
                 static_ip = self.tenants.get(tid, {}).get("static_ip") or None
-                candidates.append((tid, line_id, target_ext, static_ip))
+                candidates.append((tid, line_id, target_type, target_ref, static_ip))
         return _select_ip_did_match(candidates, local_ip)
 
     def upsert_recording_config(self, tenant_id: str, *, policy: str, announce: bool) -> None:
@@ -387,6 +394,97 @@ class FakeCellStore:
 
     def get_recording_config(self, tenant_id: str) -> RecordingConfigRow | None:
         return self.recording_config.get(tenant_id)
+
+    def upsert_queue(self, queue: QueueRow) -> None:
+        self.calls.append(("upsert_queue", {"tenant_id": queue.tenant_id, "queue_id": queue.queue_id}))
+        self._check_failure("upsert_queue")
+        self.queues[(queue.tenant_id, queue.queue_id)] = queue
+
+    def delete_queue(self, tenant_id: str, *, queue_id: int) -> None:
+        self.calls.append(("delete_queue", {"tenant_id": tenant_id, "queue_id": queue_id}))
+        self._check_failure("delete_queue")
+        self.queues.pop((tenant_id, queue_id), None)
+
+    def list_queues(self, tenant_id: str) -> list[QueueRow]:
+        return [self.queues[key] for key in sorted(self.queues) if key[0] == tenant_id]
+
+    def get_queue(self, tenant_id: str, *, queue_id: int) -> QueueRow | None:
+        return self.queues.get((tenant_id, queue_id))
+
+    def find_queue_by_number(self, tenant_id: str, number: str) -> QueueRow | None:
+        return next((queue for queue in self.list_queues(tenant_id) if queue.number == number), None)
+
+    def upsert_queue_config(
+        self,
+        tenant_id: str,
+        *,
+        ring_seconds: int,
+        wrap_up_seconds: int,
+        auto_unavailable_missed_calls: int,
+    ) -> None:
+        self.calls.append(("upsert_queue_config", {"tenant_id": tenant_id}))
+        self._check_failure("upsert_queue_config")
+        self.queue_config[tenant_id] = QueueConfigRow(tenant_id, ring_seconds, wrap_up_seconds, auto_unavailable_missed_calls)
+
+    def get_queue_config(self, tenant_id: str) -> QueueConfigRow | None:
+        return self.queue_config.get(tenant_id)
+
+    def upsert_agent_status(self, tenant_id: str, *, extension: str, status: str) -> None:
+        self.calls.append(("upsert_agent_status", {"tenant_id": tenant_id, "extension": extension, "status": status}))
+        self._check_failure("upsert_agent_status")
+        self.agent_statuses[(tenant_id, extension)] = status
+
+    def list_agent_statuses(self, tenant_id: str) -> dict[str, str]:
+        return {ext: status for (tid, ext), status in self.agent_statuses.items() if tid == tenant_id}
+
+    def list_agent_extensions(self, tenant_id: str) -> list[str]:
+        self._check_failure("list_agent_extensions")
+        active = {ext for (tid, ext), is_active in self.extensions.items() if tid == tenant_id and is_active}
+        members = {member.extension for queue in self.list_queues(tenant_id) for member in queue.members}
+        return sorted(active | members | set(self.list_agent_statuses(tenant_id)))
+
+
+def queue_row(tenant_id: str) -> QueueRow:
+    """A stored queue (id 4, number 700) with agent 1001."""
+    return QueueRow(
+        tenant_id=tenant_id,
+        queue_id=4,
+        name="Support",
+        number="700",
+        strategy="longest_idle",
+        max_wait_seconds=300,
+        no_answer_retries=3,
+        max_waiting_callers=0,
+        hold_music="default",
+        position_announcement=False,
+        position_announcement_seconds=45,
+        recording="policy",
+        no_answer_type="hangup",
+        no_answer_target=None,
+        active=True,
+        members=(QueueMemberRow(extension="1001", position=1),),
+    )
+
+
+def queue_payload(database: str = "liwan_acme", **overrides: object) -> dict:
+    """A valid ``PUT /queues/{queue_id}`` body as Odoo sends it."""
+    return {
+        "database": database,
+        "name": "Support",
+        "number": "700",
+        "strategy": "longest_idle",
+        "max_wait_seconds": 300,
+        "no_answer_retries": 3,
+        "max_waiting_callers": 0,
+        "hold_music": "default",
+        "position_announcement": False,
+        "position_announcement_seconds": 45,
+        "recording": "policy",
+        "no_answer": {"type": "hangup", "target": None},
+        "members": [{"extension": "1001", "position": 2}, {"extension": "1002", "position": 1}],
+        "active": True,
+        **overrides,
+    }
 
 
 class FakeObjectStore:

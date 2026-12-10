@@ -51,14 +51,25 @@ volumes to `10002:10002`, then exits 0. `cell-db` runs as `postgres` with `read_
    trunks bypass auth via `liwan_ip_trunks` (served dynamically by `pbx-agent` via `mod_xml_curl` `acl.conf`), mode-a
    registered gateways match via their gateway Contact, and unauthenticated internet scanners receive `407`.
 4. **Local resilience (`cell-db`) and `mod_json_cdr` reconciliation:** `postgres/01-schema.sql` creates `cell_tenants`,
-   `fs_extensions`, `fs_extension_sessions` (composite PK `(tenant_id, auth_id)`), `fs_lines`, `fs_inbound_routes`, and
-   `fs_recording_config` — every row keyed by `tenant_id` with `ON DELETE CASCADE`. Ongoing and new calls continue from
+   `fs_extensions`, `fs_extension_sessions` (composite PK `(tenant_id, auth_id)`), `fs_lines`, `fs_inbound_routes`,
+   `fs_recording_config`, `fs_queues`, `fs_queue_members`, `fs_queue_config` and `fs_agent_status` — every row keyed
+   by `tenant_id` and removed with its tenant. Ongoing and new calls continue from
    `cell-db` if Odoo is momentarily unreachable. FreeSWITCH writes completed A-leg JSON CDRs via `mod_json_cdr` to
    `/var/log/freeswitch/json_cdr`, mounted read-only into `pbx-agent` (`PBX_CDR_DIR`) for periodic reconciliation.
 5. **Fail-closed recording policy:** `fs_recording_config` stores `(tenant_id, policy, announce)` with `policy IN
    ('always', 'off')`. Missing rows or an unreachable `cell-db` fail closed and record nothing.
 6. **Root key exclusion:** `LIWAN_TELEPHONY_KEY` never exists on a cell host; `render.py` refuses any env file that
    contains it.
+
+## Call queues and sounds
+
+- `mod_callcenter` runs the queues. `pbx-agent` serves `callcenter.conf` through the `configuration` binding of
+  `mod_xml_curl`; the package holds no static queue, agent or tier.
+- `mod_local_stream` streams the hold music `liwan_default` from `sounds/music/`.
+- `sounds/` is mounted read-only at `/usr/share/freeswitch/sounds/liwan`. The repository ships no audio: see
+  `sounds/README.md` for the files the operator provides.
+- **Unverified:** the templates assume the pinned FreeSWITCH image ships `mod_callcenter` and `mod_local_stream`.
+  Nobody has checked this against the image or started a cell with these modules.
 
 ## Recording retention, sweep, and anonymisation
 
@@ -172,9 +183,10 @@ ruff check deploy/telephony
 | `env.example` | Tracked cell env template with safe placeholders (no secrets) |
 | `freeswitch/freeswitch.xml.template` | Minimal root XML pulling `vars.xml`, `autoload_configs/*.xml`, and `sip_profiles/*.xml` |
 | `freeswitch/vars.xml.template` | Cell network/port/RTP variables and codec prefs (`OPUS,PCMU,PCMA`) |
-| `freeswitch/autoload_configs/*.xml.template` | Minimal module list (`mod_hash`, `mod_json_cdr`, ...), `acl.conf` (`liwan_esl` + `liwan_ip_trunks`), `mod_xml_curl`, internal-only ESL (`8021`), `json_cdr.conf`, and `switch.conf` RTP/session limits |
+| `freeswitch/autoload_configs/*.xml.template` | Minimal module list (`mod_hash`, `mod_json_cdr`, `mod_callcenter`, ...), `local_stream.conf` hold music, `acl.conf` (`liwan_esl` + `liwan_ip_trunks`), `mod_xml_curl`, internal-only ESL (`8021`), `json_cdr.conf`, and `switch.conf` RTP/session limits |
 | `freeswitch/sip_profiles/{internal,external}.xml.template` | Multi-tenant WebRTC (`:5066`, no `force-register-domain`) and standard SIP (`5060`/`5061`, `auth-calls=true`, `apply-inbound-acl=liwan_ip_trunks`) profiles |
-| `postgres/01-schema.sql` | Multi-tenant `cell-db` schema (`cell_tenants`, `fs_extensions`, `fs_extension_sessions`, `fs_lines`, `fs_inbound_routes`, `fs_recording_config`) |
+| `sounds/` | Operator-provided prompts and queue hold music, mounted read-only into FreeSWITCH |
+| `postgres/01-schema.sql` | Multi-tenant `cell-db` schema (`cell_tenants`, `fs_extensions`, `fs_extension_sessions`, `fs_lines`, `fs_inbound_routes`, `fs_recording_config`, `fs_queues`, `fs_queue_members`, `fs_queue_config`, `fs_agent_status`) |
 | `coturn/turnserver.conf.template` | Optional standalone TURN REST config restricted to `STATIC_ADDRESS` |
 | `edge/render_edge.py`, `edge/test_edge.py` | Shared Caddy edge snippet renderer (`freeswitch` + `agent`) and Caddy/header tests |
 | `test-page/index.html` | JsSIP local test tool (pinned CDN version with SRI) |

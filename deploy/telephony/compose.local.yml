@@ -21,6 +21,9 @@ services:
       - "[::1]:5066:5066/tcp"
       - "127.0.0.1:${LIWAN_TELEPHONY_RTP_START}-${LIWAN_TELEPHONY_RTP_END}:${LIWAN_TELEPHONY_RTP_START}-${LIWAN_TELEPHONY_RTP_END}/udp"
       - "[::1]:${LIWAN_TELEPHONY_RTP_START}-${LIWAN_TELEPHONY_RTP_END}:${LIWAN_TELEPHONY_RTP_START}-${LIWAN_TELEPHONY_RTP_END}/udp"
+    volumes:
+      # Same read-only sounds mount as compose.yml; the path resolves inside the rendered directory.
+      - ./sounds:/usr/share/freeswitch/sounds/liwan:ro
   coturn:
     # No TURN server locally: the browser leg is not part of the local smoke run.
     deploy:

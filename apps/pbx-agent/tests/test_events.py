@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -7,11 +8,90 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pbx_agent.events import (  # noqa: E402
+    agent_break_event,
     cdr_call_event,
     esl_call_event,
     parse_esl_time,
     recording_ready_event,
 )
+
+CONTRACT = Path(__file__).resolve().parents[3] / "packages/contracts/src/telephony/event.ts"
+CALLER = "caller-uuid"
+QUEUE_FACTS = ("line_id", "queue_id", "wait_seconds", "queue_outcome")
+JOINED = 1764051600
+
+
+def caller_event(name: str = "CHANNEL_HANGUP_COMPLETE", **variables: str) -> dict[str, str]:
+    """An ESL event of a caller's channel that entered queue 4 through line 7, 40 seconds before the event."""
+    channel = {
+        "liwan_direction": "in",
+        "liwan_line_id": "7",
+        "liwan_queue_id": "4",
+        "liwan_queue_joined_epoch": str(JOINED),
+        "liwan_queue_outcome": "abandoned",
+        **variables,
+    }
+    return {
+        "Event-Name": name,
+        "Unique-ID": CALLER,
+        "Channel-Call-UUID": "reassigned-by-the-bridge",
+        "Caller-Context": "public",
+        "Caller-Caller-ID-Number": "+966500000000",
+        "Caller-Destination-Number": "+966112223333",
+        "Event-Date-Timestamp": f"{JOINED + 40}000000",
+        **{f"variable_{key}": value for key, value in channel.items()},
+    }
+
+
+def agent_leg_event(name: str) -> dict[str, str]:
+    """An ESL event of the leg the queue offered to agent 1001."""
+    return {
+        "Event-Name": name,
+        "Unique-ID": "offer-uuid",
+        "Channel-Call-UUID": "offer-uuid",
+        "Caller-Caller-ID-Number": "+966500000000",
+        "Caller-Destination-Number": "1001",
+        "Event-Date-Timestamp": f"{JOINED + 12}000000",
+        "variable_cc_side": "agent",
+        "variable_cc_agent": "1001@acme.example.test",
+        "variable_cc_queue": "q4@acme.example.test",
+        "variable_cc_member_session_uuid": CALLER,
+    }
+
+
+def caller_cdr(**variables: str) -> dict:
+    channel = {
+        "uuid": CALLER,
+        "call_uuid": "reassigned-by-the-bridge",
+        "liwan_direction": "in",
+        "liwan_line_id": "7",
+        "liwan_queue_id": "4",
+        "liwan_queue_joined_epoch": str(JOINED),
+        "liwan_queue_outcome": "abandoned",
+        "start_epoch": str(JOINED),
+        "answer_epoch": str(JOINED),
+        "end_epoch": str(JOINED + 40),
+        **variables,
+    }
+    return {
+        "variables": channel,
+        "callflow": [{"caller_profile": {"context": "public", "destination_number": "liwan_noanswer_4"}}],
+    }
+
+
+def esl(event: dict[str, str]) -> dict | None:
+    return esl_call_event(event, database="liwan_acme", now=float(JOINED + 40))
+
+
+def cdr(record: dict) -> dict | None:
+    return cdr_call_event(record, database="liwan_acme", now=float(JOINED + 100))
+
+
+def contract_fields(declaration: str, indent: int) -> dict[str, str]:
+    """``{key: zod expression}`` of one object literal of the events contract."""
+    body = CONTRACT.read_text(encoding="utf-8").split(declaration, 1)[1].split("{\n", 1)[1]
+    body = re.split(rf"^ {{{indent - 2}}}\}}", body, maxsplit=1, flags=re.MULTILINE)[0]
+    return dict(re.findall(rf"^ {{{indent}}}(\w+)(?:: (.+))?,$", body, flags=re.MULTILINE))
 
 
 class EslMappingTest(unittest.TestCase):
@@ -237,6 +317,87 @@ class CdrMappingTest(unittest.TestCase):
         self.assertEqual(ready["call"]["recording"], "ready")
         self.assertEqual(ready["call"]["linkedid"], "c1")
         self.assertNotIn("recording", ended["call"])
+
+
+class QueueCallTest(unittest.TestCase):
+    def assert_facts(self, call: dict, *expected: object) -> None:
+        self.assertEqual(tuple(call[key] for key in QUEUE_FACTS), expected)
+
+    def test_a_caller_who_hung_up_waiting_is_abandoned_and_waited_until_the_call_ended(self) -> None:
+        for call in (esl(caller_event())["call"], cdr(caller_cdr())["call"]):
+            self.assert_facts(call, 7, 4, 40, "abandoned")
+            self.assertEqual(call["linkedid"], CALLER)
+            self.assertIsNone(call["answered_at"])
+
+    def test_leaving_the_queue_ends_the_wait_and_the_no_answer_destination_is_not_a_number(self) -> None:
+        for outcome in ("timeout", "overflow"):
+            variables = {"liwan_queue_outcome": outcome, "liwan_queue_left_epoch": str(JOINED + 25)}
+            event = {**caller_event(**variables), "Caller-Destination-Number": "liwan_noanswer_4"}
+            for call in (esl(event)["call"], cdr(caller_cdr(**variables))["call"]):
+                self.assert_facts(call, 7, 4, 25, outcome)
+                self.assertIsNone(call["dialed_exten"])
+
+    def test_an_answered_call_names_the_answering_agent(self) -> None:
+        cases = (
+            {"liwan_queue_outcome": "answered", "liwan_answered_extension": "1001", "cc_agent": "1002@acme.example.test"},
+            {"cc_cause": "answered", "cc_agent": "1001@acme.example.test"},
+            {"cc_agent_bridged": "true", "cc_agent": "1001@acme.example.test"},
+        )
+        for variables in cases:
+            variables = {**variables, "liwan_queue_left_epoch": str(JOINED + 12)}
+            for call in (esl(caller_event(**variables))["call"], cdr(caller_cdr(**variables))["call"]):
+                with self.subTest(variables=variables):
+                    self.assert_facts(call, 7, 4, 12, "answered")
+                    self.assertEqual((call["dialed_exten"], call["connected_number"]), ("1001", "1001"))
+                    self.assertEqual(call["answered_at"], "2025-11-25T06:20:12Z")
+
+    def test_the_queue_answering_the_caller_is_not_the_call_being_answered(self) -> None:
+        self.assertIsNone(esl(caller_event("CHANNEL_ANSWER")))
+
+    def test_only_the_offer_an_agent_answers_is_reported_as_the_callers_call(self) -> None:
+        self.assertIsNone(esl(agent_leg_event("CHANNEL_CREATE")))
+        self.assertIsNone(esl(agent_leg_event("CHANNEL_HANGUP_COMPLETE")))
+        call = esl(agent_leg_event("CHANNEL_ANSWER"))["call"]
+        self.assertEqual((call["linkedid"], call["uniqueid"], call["state"]), (CALLER, "offer-uuid", "answered"))
+        self.assertEqual((call["dialed_exten"], call["connected_number"]), ("1001", "1001"))
+        self.assert_facts(call, None, 4, None, "answered")
+
+    def test_an_offered_leg_has_no_cdr_call(self) -> None:
+        self.assertIsNone(cdr({"variables": {"uuid": "offer-uuid", "cc_side": "agent", "end_epoch": str(JOINED)}}))
+
+    def test_a_call_outside_a_queue_sends_null_queue_facts_and_keeps_its_line(self) -> None:
+        event = {"Event-Name": "CHANNEL_HANGUP_COMPLETE", "Unique-ID": "u1", "variable_liwan_line_id": "7"}
+        record = {"variables": {"uuid": "u1", "liwan_line_id": "7", "end_epoch": str(JOINED)}}
+        for call in (esl(event)["call"], cdr(record)["call"]):
+            self.assert_facts(call, 7, None, None, None)
+
+
+class ContractTest(unittest.TestCase):
+    def assert_matches(self, payload: dict, fields: dict[str, str]) -> None:
+        required = {key for key, expression in fields.items() if ".optional()" not in expression}
+        self.assertLessEqual(required, set(payload))
+        self.assertLessEqual(set(payload), set(fields))
+
+    def test_every_event_payload_has_exactly_the_keys_of_the_zod_schema(self) -> None:
+        envelope = contract_fields("const envelope = ", 2)
+        call_fields = contract_fields("export const TelephonyEventCallSchema = ", 4)
+        self.assertLessEqual({*QUEUE_FACTS, "linkedid", "recording"}, set(call_fields))
+        ended = esl(caller_event())
+        payloads = (
+            ended,
+            esl(agent_leg_event("CHANNEL_ANSWER")),
+            esl({"Event-Name": "CHANNEL_CREATE", "Unique-ID": "u1"}),
+            cdr(caller_cdr()),
+            recording_ready_event(ended, now=float(JOINED + 41)),
+        )
+        for payload in payloads:
+            # ``event_id`` is added by the durable queue.
+            self.assertEqual({*payload, "event_id"}, {*envelope, "call"})
+            self.assert_matches(payload["call"], call_fields)
+
+        agent = agent_break_event("liwan_acme", "1001", now=float(JOINED))
+        self.assertEqual({*agent, "event_id"}, {*envelope, "agent"})
+        self.assert_matches(agent["agent"], contract_fields("export const TelephonyEventAgentSchema = ", 4))
 
 
 if __name__ == "__main__":

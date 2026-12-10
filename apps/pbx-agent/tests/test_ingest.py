@@ -96,6 +96,42 @@ class EslIngestTest(unittest.TestCase):
         self.assertEqual(len(bodies), 3)  # ringing, ended, recording ready
         self.assertEqual(bodies[2]["call"]["recording"], "ready")
 
+    def test_a_queue_call_is_one_call_however_many_agents_it_is_offered_to(self) -> None:
+        (self.recordings / "acme" / "caller.wav").write_bytes(b"audio")
+        domain = {"variable_domain_name": "acme.example.test"}
+        caller = {**domain, "Unique-ID": "caller", "variable_liwan_queue_id": "4"}
+
+        def offer(uuid: str, extension: str, name: str) -> dict[str, str]:
+            return {
+                **domain,
+                "Event-Name": name,
+                "Unique-ID": uuid,
+                "Channel-Call-UUID": uuid,
+                "variable_cc_side": "agent",
+                "variable_cc_agent": f"{extension}@acme.example.test",
+                "variable_cc_member_session_uuid": "caller",
+            }
+
+        events = (
+            {**domain, "Event-Name": "CHANNEL_CREATE", "Unique-ID": "caller"},
+            {**caller, "Event-Name": "CHANNEL_ANSWER"},
+            offer("offer-1", "1001", "CHANNEL_CREATE"),
+            offer("offer-1", "1001", "CHANNEL_HANGUP_COMPLETE"),
+            offer("offer-2", "1002", "CHANNEL_CREATE"),
+            offer("offer-2", "1002", "CHANNEL_ANSWER"),
+            offer("offer-2", "1002", "CHANNEL_HANGUP_COMPLETE"),
+        )
+        for event in events:
+            self.ingest.handle(event, now=self.now)
+        self.assertTrue(self.ingest.live_call("acme", "caller"))
+        self.ingest.handle({**caller, "Event-Name": "CHANNEL_HANGUP_COMPLETE"}, now=self.now)
+
+        calls = [json.loads(e.body)["call"] for e in self.queue.due(now=int(self.now))]
+        self.assertEqual({call["linkedid"] for call in calls}, {"caller"})
+        self.assertEqual([call["state"] for call in calls], ["ringing", "answered", "ended", "ended"])
+        self.assertEqual(calls[1]["dialed_exten"], "1002")
+        self.assertEqual((calls[3]["recording"], calls[3]["queue_id"]), ("ready", 4))
+
     def test_live_window_expires_and_reconnect_clears(self) -> None:
         self.ingest.handle(
             {"Event-Name": "CHANNEL_CREATE", "Unique-ID": "leg-a", "Channel-Call-UUID": "call-a", "variable_domain_name": "acme.example.test"},
