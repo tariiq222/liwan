@@ -37,7 +37,7 @@ EXTENSIONS = '/api/v1/telephony/extensions'
 NEW_LINE = {'name': 'GSM gateway', 'kind': 'mobile_gateway'}
 NEW_TRUNK = {'name': 'STC trunk', 'kind': 'sip_trunk', 'authMethod': 'credentials', 'providerHost': 'sip.stc.test'}
 LINE_CONTROLLER_LOGGER = 'odoo.addons.liwan_telephony.controllers.telephony_lines'
-LINE_MODEL_LOGGER = 'odoo.addons.liwan_telephony.models.telephony_line'
+AGENT_LOGGER = 'odoo.addons.liwan_telephony.models.agent_client'
 
 
 def to_extension(extension_id):
@@ -461,9 +461,9 @@ class TestTelephonyLines(LiwanTelephonyCase):
 
         self.patch_agent(fail)
         self.line._liwan_queue_agent_push()
-        with self.assertLogs(LINE_MODEL_LOGGER, level='WARNING') as logs:
+        with self.assertLogs(AGENT_LOGGER, level='WARNING') as logs:
             self.env.cr.postcommit.run()
-        self.assertIn(self.env.cr.dbname, logs.output[0])
+        self.assertIn(self.env.cr.dbname, logs.output[-1])
 
     def test_delete_line_removes_record_and_numbers(self):
         created = self.api('POST', LINES, json={

@@ -208,16 +208,55 @@ class TestTelephonyQueueSchema(LiwanTelephonyQueueCase):
         self.queue.unlink()
         self.assertFalse(members.exists())
 
-    def test_deleting_an_extension_unroutes_its_numbers_and_leaves_its_queues(self):
+    def test_a_routed_extension_cannot_be_deleted_and_an_unrouted_one_leaves_its_queues(self):
         extension = self.env['liwan.telephony.extension'].create({'number': '1009'})
         number = self.line.number_ids[1]
         number.write({'destination_type': 'extension', 'extension_id': extension.id})
         member = self.env['liwan.telephony.queue.member'].create({
             'queue_id': self.queue.id, 'extension_id': extension.id, 'position': 3,
         })
+        self.assert_database_refuses(extension.unlink)
+        number.write({'destination_type': False, 'extension_id': False})
         extension.with_user(self.manager).unlink()
-        self.assertEqual((number.destination_type, number.extension_id.id), (False, False))
         self.assertFalse(member.exists())
+
+    def test_an_emergency_number_is_neither_an_extension_nor_a_queue(self):
+        for number in ('112', '911', '993', '997', '998', '999'):
+            for model, values in (
+                ('liwan.telephony.extension', {}),
+                ('liwan.telephony.queue', {'name': 'Emergency'}),
+            ):
+                with self.subTest(model=model, number=number), self.assertRaises(ApiError) as caught:
+                    self.env[model].create({**values, 'number': number})
+                self.assertEqual((caught.exception.status, caught.exception.field), (422, 'number'))
+        for record in (self.extension, self.queue):
+            with self.subTest(model=record._name), self.assertRaises(ApiError):
+                record.write({'number': '997'})
+
+    def test_a_queue_never_forwards_to_a_number_of_the_tenants_lines(self):
+        branch, _branch_extension, _branch_queue = self.make_branch()
+        branch_did = '+966500000088'
+        self.env['liwan.telephony.line'].create({
+            'name': 'Branch trunk', 'company_id': branch.id, 'active': False,
+            'number_ids': [Command.create({'number': branch_did})],
+        })
+        for did in (*LINE_NUMBERS, branch_did):
+            with self.subTest(did=did), self.assertRaises(ApiError) as caught:
+                self.queue.write({'no_answer_type': 'external', 'no_answer_number': did})
+            self.assertEqual((caught.exception.status, caught.exception.field), (422, 'noAnswerDestination'))
+
+    def test_a_line_never_takes_a_number_a_queue_forwards_to(self):
+        self.queue.write({'no_answer_type': 'external', 'no_answer_number': '+966500000077'})
+        # An archived queue keeps its destination, and may be restored.
+        self.queue.active = False
+        Number = self.env['liwan.telephony.line.number']
+        for operation in (
+            lambda: Number.create({'line_id': self.line.id, 'number': '+966500000077'}),
+            lambda: self.line.number_ids[1].write({'number': '+966500000077'}),
+        ):
+            with self.assertRaises(ApiError) as caught:
+                operation()
+            self.assertEqual((caught.exception.status, caught.exception.field), (422, 'numbers'))
 
     def test_the_settings_defaults_and_ranges(self):
         settings = self.settings
@@ -434,6 +473,46 @@ class TestTelephonyQueueAgentPush(LiwanTelephonyQueueCase):
             }),
             ('PUT', f'{AGENT_URL}/agents/1002/status', {'database': self.env.cr.dbname, 'status': 'available'}),
         ])
+
+    def test_the_resync_sends_the_queue_settings_every_queue_and_every_agent_status_again(self):
+        _branch, branch_extension, branch_queue = self.make_branch()
+        archived = self.env['liwan.telephony.queue'].create({'name': 'Old', 'number': '7002', 'active': False})
+        self.env['liwan.telephony.extension'].create({'number': '1008', 'active': False})
+        self.spare_extension.agent_status = 'available'
+        sent = self.record_agent()
+
+        self.env['liwan.telephony.cron']._liwan_resync_queues()
+        self.assertEqual(sent, [])
+        self.env.cr.postcommit.run()
+
+        database = self.env.cr.dbname
+        self.assertEqual({method for method, _url, _body in sent}, {'PUT'})
+        paths = [url.removeprefix(AGENT_URL) for _method, url, _body in sent]
+        self.assertEqual(paths[0], '/queues/config')
+        self.assertCountEqual(
+            paths[1:4], [f'/queues/{queue.id}' for queue in (self.queue, archived, branch_queue)],
+        )
+        statuses = {
+            path: body for path, (_method, _url, body) in zip(paths, sent, strict=True)
+            if path.startswith('/agents/')
+        }
+        self.assertEqual(statuses, {
+            f'/agents/{number}/status': {'database': database, 'status': status}
+            for number, status in (
+                (self.extension.number, 'offline'),
+                (self.spare_extension.number, 'available'),
+                (branch_extension.number, 'offline'),
+            )
+        })
+        self.assertEqual(len(paths), 7)
+
+    def test_the_resync_is_scheduled(self):
+        cron = self.env.ref('liwan_telephony.ir_cron_liwan_telephony_queue_resync')
+        self.assertEqual((cron.active, cron.interval_number, cron.interval_type), (True, 1, 'hours'))
+        sent = self.record_agent()
+        cron.ir_actions_server_id.run()
+        self.env.cr.postcommit.run()
+        self.assertIn(f'{AGENT_URL}/queues/{self.queue.id}', [url for _method, url, _body in sent])
 
     def test_a_failed_push_is_a_warning_and_no_agent_means_no_request(self):
         self.queue._liwan_queue_agent_push()

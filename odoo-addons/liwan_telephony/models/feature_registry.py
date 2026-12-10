@@ -26,7 +26,7 @@ class LiwanTelephonyFeatureRegistry(models.AbstractModel):
                 'module': 'liwan_telephony',
             },
             {
-                'key': QUEUES_FEATURE,
+                'key': 'telephony.queues',
                 'type': 'boolean',
                 'owner': 'liwan_telephony',
                 'module': 'liwan_telephony',

@@ -11,15 +11,12 @@ The company's numbers on the line are rows of ``liwan.telephony.line.number``, e
 extension or a queue of the same company: ``destination_type`` names which, and only that target is set. No provider or gateway password is stored here: credentials are forwarded straight to
 ``pbx-agent`` and never persisted in Odoo.
 """
-import logging
 import re
 
 from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
 from odoo.addons.liwan_api.controllers.common import ApiError
-
-_logger = logging.getLogger(__name__)
 
 KINDS = (
     ('sip_trunk', 'SIP trunk from a provider'),
@@ -122,42 +119,14 @@ class LiwanTelephonyLine(models.Model):
     def _liwan_queue_agent_push(self):
         """Queue syncing this line to ``pbx-agent`` once this transaction has committed."""
         self.ensure_one()
-        database = self.env.cr.dbname
-        line_id = self.id
-        agent = self.env['liwan.telephony.agent']
-        config = agent._liwan_config()
-        if not (config[0] and config[1]):
-            return
-        payload = self._liwan_agent_payload()
-
-        def push():
-            try:
-                agent._liwan_request('PUT', f'/lines/{line_id}', payload, config=config)
-            except ApiError as error:
-                _log_failed_sync(database, line_id, error.message)
-            except Exception as error:  # noqa: BLE001 - a postcommit hook must not raise after the commit
-                _log_failed_sync(database, line_id, type(error).__name__)
-
-        self.env.cr.postcommit.add(push)
+        self.env['liwan.telephony.agent']._liwan_request_after_commit(
+            'PUT', f'/lines/{self.id}', self._liwan_agent_payload(),
+        )
 
     @api.model
     def _liwan_queue_agent_delete(self, line_id):
         """Queue deleting ``line_id`` on ``pbx-agent`` once this transaction has committed."""
-        database = self.env.cr.dbname
-        agent = self.env['liwan.telephony.agent']
-        config = agent._liwan_config()
-        if not (config[0] and config[1]):
-            return
-
-        def remove():
-            try:
-                agent._liwan_request('DELETE', f'/lines/{line_id}', config=config)
-            except ApiError as error:
-                _log_failed_delete(database, line_id, error.message)
-            except Exception as error:  # noqa: BLE001 - a postcommit hook must not raise after the commit
-                _log_failed_delete(database, line_id, type(error).__name__)
-
-        self.env.cr.postcommit.add(remove)
+        self.env['liwan.telephony.agent']._liwan_request_after_commit('DELETE', f'/lines/{line_id}')
 
     @api.model
     def _liwan_extract_provisioning(self, answer):
@@ -224,6 +193,16 @@ class LiwanTelephonyLineNumber(models.Model):
                         self.env._('The routed destination must belong to the same company as the line.'),
                     )
 
+    @api.constrains('number')
+    def _check_number_is_not_a_no_answer_number(self):
+        """The other side of the queue's rule: a queue that forwards to this number would call itself back."""
+        queues = self.env['liwan.telephony.queue'].with_context(active_test=False)
+        if queues.search_count([('no_answer_number', 'in', self.mapped('number'))]):
+            raise ApiError(
+                422, 'invalid', self.env._('A queue sends unanswered calls to this number. Change the queue first.'),
+                field='numbers',
+            )
+
     def _liwan_agent_route(self):
         """The agent's route for this number, or None when it routes nowhere or to an archived target."""
         self.ensure_one()
@@ -234,15 +213,3 @@ class LiwanTelephonyLineNumber(models.Model):
         else:
             return None
         return {'did': self.number, 'target_type': self.destination_type, 'target': target}
-
-
-def _log_failed_sync(database, line_id, reason):
-    _logger.warning(
-        'liwan_telephony: the agent did not take line %s of database %s: %s', line_id, database, reason,
-    )
-
-
-def _log_failed_delete(database, line_id, reason):
-    _logger.warning(
-        'liwan_telephony: the agent did not delete line %s of database %s: %s', line_id, database, reason,
-    )

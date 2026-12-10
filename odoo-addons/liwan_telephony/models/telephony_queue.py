@@ -9,7 +9,7 @@ other.
 from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
-from .telephony_extension import EXTENSION_NUMBER
+from .telephony_extension import EXTENSION_NUMBER, refuse_emergency_numbers
 from .telephony_line import DID_DESTINATION_TYPES, E164
 from odoo.addons.liwan_api.controllers.common import ApiError
 
@@ -118,6 +118,10 @@ class LiwanTelephonyQueue(models.Model):
     )
 
     @api.constrains('number')
+    def _check_number_is_not_an_emergency_number(self):
+        refuse_emergency_numbers(self.env, self.mapped('number'))
+
+    @api.constrains('number')
     def _check_number_is_not_an_extension(self):
         extensions = self.env['liwan.telephony.extension'].with_context(active_test=False)
         if extensions.search_count([('number', 'in', self.mapped('number'))]):
@@ -139,6 +143,17 @@ class LiwanTelephonyQueue(models.Model):
         if self._has_cycle('no_answer_queue_id'):
             raise ApiError(
                 422, 'invalid', self.env._('The no-answer destination would send callers back to this queue.'),
+                field='noAnswerDestination',
+            )
+
+    @api.constrains('no_answer_number')
+    def _check_no_answer_number_is_not_a_line_number(self):
+        """A call forwarded to one of the tenant's own numbers comes back in through the provider: a loop that is
+        billed on every round."""
+        numbers = [queue.no_answer_number for queue in self if queue.no_answer_number]
+        if self.env['liwan.telephony.line.number'].search_count([('number', 'in', numbers)]):
+            raise ApiError(
+                422, 'invalid', self.env._('The no-answer number is one of your own line numbers.'),
                 field='noAnswerDestination',
             )
 

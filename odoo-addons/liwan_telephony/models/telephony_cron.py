@@ -1,5 +1,9 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Deleting the recordings the database no longer keeps (design 4.4).
+"""The scheduled work: deleting the recordings the database no longer keeps (design 4.4), and sending the phone
+system its queues again.
+
+A queue push leaves after its save committed and a failure is only logged, so the pbx can hold another queue or agent
+status than the one Odoo shows. An hourly run sends the queue settings, every queue and every agent's status again.
 
 The agent holds the audio; Odoo holds the policy and the row's state. A daily run reads the database's one recording
 policy and asks the agent to delete one bounded batch of the recordings whose retention window has passed, then marks
@@ -40,12 +44,32 @@ SWEEP_RECORDINGS_PATH = '/recordings/sweep'
 LOST_END_GRACE = timedelta(hours=24)
 NO_AGENT = 'liwan_telephony: no agent is configured; recordings past retention stay available and are asked again'
 NO_SETTINGS = 'liwan_telephony: the recording settings record is missing; the retention run is skipped'
+NO_QUEUE_SETTINGS = 'liwan_telephony: the settings record is missing; the queue settings are not sent to the agent'
 
 
 class LiwanTelephonyCron(models.AbstractModel):
     _name = 'liwan.telephony.cron'
     _description = 'LiwanOS telephony scheduled work'
     _liwan_scope = 'global'
+
+    @api.model
+    def _liwan_resync_queues(self):
+        """Send the agent the queue settings, every queue (archived ones as inactive) and every active extension's
+        agent status, each as the idempotent PUT a save sends.
+
+        The settings and the queues leave first, so a status is applied to the members the agent should have.
+        """
+        if not self.env['liwan.telephony.agent']._liwan_is_configured():
+            return
+        settings = self.env['liwan.telephony.settings']._liwan_current()
+        if settings:
+            settings._liwan_queue_agent_config_push()
+        else:
+            _logger.warning(NO_QUEUE_SETTINGS)
+        for queue in self.env['liwan.telephony.queue'].with_context(active_test=False).search([]):
+            queue._liwan_queue_agent_push()
+        for extension in self.env['liwan.telephony.extension'].search([]):
+            extension._liwan_queue_agent_status_push()
 
     @api.model
     def _liwan_expire_recordings(self):

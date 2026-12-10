@@ -219,6 +219,29 @@ class TestTelephonyQueueRoutes(LiwanTelephonyQueueApiCase):
         assert_refused(self, self.api('POST', QUEUES, json={'name': 'Twice', 'number': '7001'}), 422, 'invalid', 'number')
         self.assertEqual((self.queue.name, self.queue.number, len(self.queue.member_ids)), ('Support', '7001', 2))
 
+    def test_a_number_that_would_misroute_a_call_is_refused(self):
+        path = f'{QUEUES}/{self.queue.id}'
+        # With the plus it is the tenant's own number; without it, no E.164 number at all.
+        for number in (LINE_NUMBERS[0], LINE_NUMBERS[0].removeprefix('+')):
+            with self.subTest(number=number):
+                destination = {'noAnswerDestination': {'type': 'external', 'number': number}}
+                assert_refused(self, self.api('PATCH', path, json=destination), 422, 'invalid', 'noAnswerDestination')
+                assert_refused(
+                    self, self.api('POST', QUEUES, json={'name': 'Loop', 'number': '7100', **destination}),
+                    422, 'invalid', 'noAnswerDestination',
+                )
+        self.ok('PATCH', path, {'noAnswerDestination': {'type': 'external', 'number': '+966500000077'}})
+        for number in ('+966500000077', '966500000077'):
+            with self.subTest(did=number):
+                assert_refused(
+                    self, self.api('PATCH', f'{LINES}/{self.line.id}', json={'numbers': [{'number': number}]}),
+                    422, 'invalid', 'numbers',
+                )
+        self.assertEqual(self.line.number_ids.mapped('number'), list(LINE_NUMBERS))
+        assert_refused(self, self.api('POST', QUEUES, json={'name': 'Police', 'number': '999'}), 422, 'invalid', 'number')
+        assert_refused(self, self.api('PATCH', path, json={'number': '112'}), 422, 'invalid', 'number')
+        assert_refused(self, self.api('POST', EXTENSIONS, json={'number': '911'}), 422, 'invalid', 'number')
+
     def test_a_no_answer_destination_never_closes_a_cycle_of_queues(self):
         def overflow(queue_id, target_id):
             return self.api(

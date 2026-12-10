@@ -16,6 +16,9 @@ from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_core.models.protected_write import is_marked_write, marked
 
 EXTENSION_NUMBER = r'^[0-9]{2,10}$'
+# The phone system always dials these out to the emergency services (``pbx_agent/xml_curl.py`` holds the same list),
+# so an extension or a queue with one of them would never ring.
+EMERGENCY_NUMBERS = frozenset({'112', '911', '993', '997', '998', '999'})
 AGENT_STATUSES = (('available', 'Available'), ('break', 'On break'), ('offline', 'Offline'))
 AGENT_AUTO_REASONS = (('missed_calls', 'Missed calls'),)
 DEFAULT_AGENT_STATUS = 'offline'
@@ -25,6 +28,12 @@ AGENT_STATUS_MARKER = 'liwan_telephony.agent_status_write'
 USE_CAPABILITY = 'telephony.use'
 SUPERVISE_CAPABILITY = 'telephony.supervise'
 MANAGE_CAPABILITY = 'telephony.manage'
+
+
+def refuse_emergency_numbers(env, numbers):
+    """422 ``invalid`` naming ``number`` when one of ``numbers`` is an emergency number."""
+    if EMERGENCY_NUMBERS.intersection(numbers):
+        raise ApiError(422, 'invalid', env._('An emergency number cannot be used here.'), field='number')
 
 
 class LiwanTelephonyExtension(models.Model):
@@ -53,6 +62,10 @@ class LiwanTelephonyExtension(models.Model):
         "CHECK(agent_status = 'break' OR (break_reason_id IS NULL AND agent_auto_reason IS NULL))",
         'Only an agent on a break has a break reason.',
     )
+
+    @api.constrains('number')
+    def _check_number_is_not_an_emergency_number(self):
+        refuse_emergency_numbers(self.env, self.mapped('number'))
 
     @api.constrains('number')
     def _check_number_is_not_a_queue(self):
@@ -84,13 +97,6 @@ class LiwanTelephonyExtension(models.Model):
         if set(vals) <= AGENT_STATUS_FIELDS and self.env.user.has_group(EVENTS_GROUP):
             return
         raise AccessError(self.env._('Only a telephony manager changes an extension.'))
-
-    def unlink(self):
-        # A number that routed here routes nowhere: its type may not name a target that is gone.
-        self.env['liwan.telephony.line.number'].search([('extension_id', 'in', self.ids)]).write(
-            {'destination_type': False, 'extension_id': False},
-        )
-        return super().unlink()
 
     def _liwan_set_agent_status(self, status, break_reason=None, *, by_supervisor):
         """Change this agent's status, as the agent (``by_supervisor=False``) or as a supervisor.

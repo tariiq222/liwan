@@ -3,7 +3,6 @@ access_call_use,liwan.telephony.call.employee,model_liwan_telephony_call,group_c
 access_call_read_all,liwan.telephony.call.read_all,model_liwan_telephony_call,group_cap_telephony_calls_read_all,1,0,0,0
 access_call_manage,liwan.telephony.call.manage,model_liwan_telephony_call,group_cap_telephony_manage,1,1,1,1
 access_extension_use,liwan.telephony.extension.employee,model_liwan_telephony_extension,group_cap_telephony_use,1,1,0,0
-access_extension_supervise,liwan.telephony.extension.supervise,model_liwan_telephony_extension,group_cap_telephony_supervise,1,1,0,0
 access_extension_manage,liwan.telephony.extension.manage,model_liwan_telephony_extension,group_cap_telephony_manage,1,1,1,1
 access_line_use,liwan.telephony.line.employee,model_liwan_telephony_line,group_cap_telephony_use,1,0,0,0
 access_line_manage,liwan.telephony.line.manage,model_liwan_telephony_line,group_cap_telephony_manage,1,1,1,1
