@@ -2,6 +2,8 @@
 # inodes and the PostgreSQL connections once, and the stuck queues, stuck crons and unresolved Paymob checkouts for every tenant the
 # published registry still binds, each through deploy/alerts.py. The unit fails (non-zero exit, a line in the journal) when an alert was
 # not delivered, a check could not measure, or no alert channel is configured. A clean run calls the optional heartbeat address.
+# What was announced is kept in the unit's state directory (/var/lib/liwan-host-checks), so a standing problem is announced again only
+# when its value changes or after a day.
 # liwan-host-checks.timer starts it every five minutes.
 #
 # Example, not an installer. Adjust the /opt/liwan/current prefix to the host; keep the shape. Install:
@@ -24,9 +26,11 @@ Type=oneshot
 WorkingDirectory=/opt/liwan/current
 EnvironmentFile=/etc/liwan/host-checks.env
 ExecStart=/usr/bin/python3 -B -m deploy.host_checks
+StateDirectory=liwan-host-checks
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-# Every probe and every call has its own 30 second limit; this ceiling is well under the five minutes the next run starts in.
+# A healthy run takes seconds. A database that does not answer costs one 30 second wait, because the run stops asking it after the
+# first timeout; this ceiling is under the five minutes the next run starts in and kills a run that hangs for another reason.
 TimeoutStartSec=280

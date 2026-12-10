@@ -108,6 +108,8 @@ DOCKER_UNHEALTHY = 'unhealthy'
 DOCKER_HEALTH_STATES = frozenset({DOCKER_HEALTHY, DOCKER_STARTING, DOCKER_UNHEALTHY})
 # The deploy events carry closed, short identifiers only: never a path, a URL or a secret.
 DEPLOY_FIELD_PATTERN = re.compile(r'^[a-z0-9][a-z0-9._+-]{0,63}$')
+# A database name as the tenant registry spells it (letters, digits, underscore); anything else would be read by psql as a connection string.
+DATABASE_PATTERN = re.compile(r'^[A-Za-z][A-Za-z0-9_]{0,62}$')
 DEPLOY_CODE_PATTERN = re.compile(r'^[a-z][a-z0-9_]{0,63}$')
 # A service of the vendor console is named by its component code; only these two states are alerted.
 SERVICE_STATE_TEXT = {'stale': 'متوقفة عن الإبلاغ', 'unavailable': 'غير متاحة'}
@@ -167,6 +169,10 @@ class AlertDeliveryError(AlertError):
 
 class CheckError(Exception):
     """A check could not measure its value; the text is closed and never carries a tool's output."""
+
+
+class CheckTimeout(CheckError):
+    """The database did not answer in time; a caller may stop asking the same server."""
 
 
 class Severity(Enum):
@@ -503,7 +509,9 @@ def _run_query(psql: str, database: str, sql: str) -> str:
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS,
                               check=False)
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except subprocess.TimeoutExpired as error:
+        raise CheckTimeout(f'psql did not answer in {PROBE_TIMEOUT_SECONDS} seconds') from error
+    except OSError as error:
         raise CheckError(f'psql did not run ({type(error).__name__})') from error
     if done.returncode != 0:
         raise CheckError(f'psql exited {done.returncode}')
@@ -935,6 +943,8 @@ TENANT_CHECKS = {
     AlertEvent.CHECKOUT_UNRESOLVED: check_checkouts,
 }
 TENANT_CHECK_COMMANDS = frozenset(event.value.name for event in TENANT_CHECKS)
+MEASURING_COMMANDS = TENANT_CHECK_COMMANDS | {AlertEvent.TLS_EXPIRING.value.name, AlertEvent.INODES_HIGH.value.name,
+                                              AlertEvent.DB_CONNECTIONS_HIGH.value.name}
 
 
 def check_failed_message(*, check: str, target: str, reason: str, timestamp: datetime) -> AlertMessage:
@@ -952,6 +962,17 @@ def _check_target(args: argparse.Namespace) -> str:
     return args.host
 
 
+def _check_key(args: argparse.Namespace) -> tuple[str, str] | None:
+    """What a repeated run of this command is about: the check and its target, for the commands a timer repeats."""
+    if args.command in MEASURING_COMMANDS:
+        return args.command, _check_target(args)
+    if args.command in (AlertEvent.BACKUP_FAILED.value.name, AlertEvent.BACKUP_STALE.value.name):
+        return args.command, args.database
+    if args.command == AlertEvent.CHECK_FAILED.value.name:
+        return f'{args.command}.{args.check}', args.target
+    return None
+
+
 def _checked_message(event: AlertEvent, args: argparse.Namespace, probes: Probes,
                      timestamp: datetime) -> AlertMessage | None:
     """Measure and evaluate one of the self-measuring events."""
@@ -962,8 +983,7 @@ def _checked_message(event: AlertEvent, args: argparse.Namespace, probes: Probes
     if event is AlertEvent.INODES_HIGH:
         return check_inodes(probes, host=args.host, path=args.path,
                             threshold_percent=args.threshold_percent, timestamp=timestamp)
-    # A database name only: anything else would be read by psql as a connection string.
-    _require(bool(DEPLOY_FIELD_PATTERN.fullmatch(args.database)), 'the database is not a short identifier')
+    _require(bool(DATABASE_PATTERN.fullmatch(args.database)), 'the database is not a short identifier')
     if event is AlertEvent.DB_CONNECTIONS_HIGH:
         return check_db_connections(probes, host=args.host, psql=args.psql, database=args.database,
                                     threshold_percent=args.threshold_percent, timestamp=timestamp)
@@ -1125,12 +1145,23 @@ class Outcome:
 
     code: int
     delivered: bool = False
+    # The check and target a timer repeats, the message the run built (None: the condition is clear), whether a ``gate``
+    # held it back, and whether the database did not answer in time.
+    check: tuple[str, str] | None = None
+    message: AlertMessage | None = field(default=None, compare=False)
+    suppressed: bool = False
+    timed_out: bool = False
 
 
 def dispatch(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
              transports: Transports | None = None, now: datetime | None = None,
-             probes: Probes | None = None) -> Outcome:
-    """Fire one event from the command line; JSON on stdout, never a credential."""
+             probes: Probes | None = None,
+             gate: Callable[[tuple[str, str], AlertMessage], bool] | None = None) -> Outcome:
+    """Fire one event from the command line; JSON on stdout, never a credential.
+
+    A ``gate`` is asked before a repeatable check's message is sent and returns False to hold it back (the caller has
+    announced the same thing already); a held message exits like a delivered one.
+    """
     args = build_parser().parse_args(argv)
     timestamp = now if now is not None else datetime.now(timezone.utc)
     try:
@@ -1140,6 +1171,8 @@ def dispatch(argv: list[str] | None = None, *, env: Mapping[str, str] | None = N
         config = AlertConfig.from_environment(env if env is not None else os.environ)
         notifiers = config.build_notifier_set(transports)
         code = EXIT_OK
+        key = _check_key(args)
+        timed_out = False
         try:
             message = _message_for(args, probes if probes is not None else Probes(), timestamp)
         except CheckError as error:
@@ -1147,9 +1180,13 @@ def dispatch(argv: list[str] | None = None, *, env: Mapping[str, str] | None = N
             message = check_failed_message(check=args.command, target=_check_target(args),
                                            reason=str(error), timestamp=timestamp)
             code = EXIT_CHECK_FAILED
+            timed_out = isinstance(error, CheckTimeout)
         if message is None:
             _write_json({'event': args.command, 'alerted': False})
-            return Outcome(EXIT_OK)
+            return Outcome(EXIT_OK, check=key)
+        if gate is not None and key is not None and not gate(key, message):
+            _write_json({'event': args.command, 'alerted': False, 'suppressed': True})
+            return Outcome(code, check=key, message=message, suppressed=True, timed_out=timed_out)
         report = notifiers.notify(message)
     except AlertError as error:
         sys.stderr.write(f'alerts: {error}\n')
@@ -1161,8 +1198,8 @@ def dispatch(argv: list[str] | None = None, *, env: Mapping[str, str] | None = N
         report.raise_for_failures()
     except AlertDeliveryError as error:
         sys.stderr.write(f'alerts: {error}\n')
-        return Outcome(EXIT_DELIVERY_FAILED, delivered)
-    return Outcome(code, delivered)
+        return Outcome(EXIT_DELIVERY_FAILED, delivered, key, message, timed_out=timed_out)
+    return Outcome(code, delivered, key, message, timed_out=timed_out)
 
 
 def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,

@@ -781,8 +781,22 @@ The measuring checks (`tls_expiring`, `inodes_high`, `db_connections_high`, and 
 started by `liwan-host-checks.timer`. One failing check does not stop the others. The run exits non-zero
 when an alert was not delivered, a check could not measure, or no alert channel is configured, so the unit
 shows failed. After a run in which every check ended well it calls the optional
-`LIWAN_HOST_CHECKS_HEARTBEAT_URL` (https, a secret, never printed). Nothing here checks the host from
-outside: if the host or the timer is down, only a heartbeat watcher on another service can notice.
+`LIWAN_HOST_CHECKS_HEARTBEAT_URL` (https, a secret, never printed). The run remembers what it announced
+(the unit's `StateDirectory`): the same alert for the same check and target is sent again only when its
+measured value changes or after 24 hours, and a cleared condition is forgotten, so a standing problem does
+not repeat every five minutes. After the first database timeout the other database checks of that run are
+not run. A damaged or unwritable state file fails the run.
+
+The two Oracle VMs watch each other (owner decision D1, 2026-12-11), with no third server and no hosted
+service. `python3 -B -m deploy.host_checks watch`, started by `liwan-host-watch.timer` on the OTHER host,
+probes the watched host's public health addresses (HTTPS with a valid certificate, answer 2xx) and the
+freshness of its newest tenant and control plane backups in the bucket (the same age check as the backup
+run). It opens no database, reads no registry of the watched host, and alerts through its own
+`LIWAN_ALERT_*` channels. What to probe is in its own env file (`host-watch.env.example`:
+`LIWAN_HOST_WATCH_NAME`, `LIWAN_HOST_WATCH_URLS`, `LIWAN_HOST_WATCH_BACKUP_SOURCES`, plus the bucket read
+key). It does not consume the heartbeat of the watched host and runs no listener: a host whose timer alone
+stopped, while its endpoints still answer, is not noticed by it. If both hosts go down together (a
+Jeddah-wide outage), nobody watches. Neither timer has been installed on a live host.
 
 The operator procedure and the per-alert first action are in
 [operations/saas-commercial-runbook.md](../docs/operations/saas-commercial-runbook.md) §5.

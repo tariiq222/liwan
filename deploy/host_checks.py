@@ -1,47 +1,78 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The host's measuring alert checks, run once per start by ``liwan-host-checks.timer``.
+"""The host's measuring alert checks, and the watcher that probes the other host from outside.
 
-``python3 -B -m deploy.host_checks`` runs the checks of ``deploy/alerts.py`` that measure for themselves: the certificate,
-the inodes and the PostgreSQL connections once, and the stuck queues, the stuck crons and the unresolved Paymob checkouts for
-every tenant the published registry still binds. Each check goes through ``alerts.dispatch``, so a threshold crossed, a check that
-cannot measure and a delivery that fails are exactly what the single command already does; this module only decides which
-commands run and how their outcomes add up.
+``python3 -B -m deploy.host_checks`` (``liwan-host-checks.timer``) runs the checks of ``deploy/alerts.py`` that measure for
+themselves: the certificate, the inodes and the PostgreSQL connections once, and the stuck queues, the stuck crons and the
+unresolved Paymob checkouts for every tenant the published registry still binds.
 
-Three rules shape it, each with a test that fails when the rule is removed:
+``python3 -B -m deploy.host_checks watch`` (``liwan-host-watch.timer``) runs on the OTHER host (owner decision D1: the two
+Oracle VMs watch each other) with bucket and HTTPS probes only: the watched host's public health addresses must answer over
+HTTPS with a valid certificate, and its newest tenant and control plane backups in the bucket must be fresh. It opens no
+database and reads no registry of the watched host: what to probe comes from its own environment file, and it alerts through
+its own channels. A Jeddah-wide outage takes both hosts down and nobody watches then.
 
-* One failing check never stops the others. Every command runs, whatever the outcome of the one before.
-* The run ends non-zero when any check did not end well: an alert no channel delivered, a check that could not measure, a tenant
-  list or binding that could not be read. A clean run exits 0 and only then calls the optional heartbeat address.
-* No alert channel configured is a refusal at the start (exit 2 and a line on stderr), never a run that measures and tells nobody.
+Each check goes through ``alerts.dispatch``, so a threshold crossed, a check that cannot measure and a delivery that fails are
+exactly what the single command already does; this module decides which commands run and how their outcomes add up.
 
-Environment (names only; see ``host-checks.env.example``): LIWAN_HOST_CHECKS_HOST and LIWAN_HOST_CHECKS_TLS_HOST and
-LIWAN_HOST_CHECKS_INODES_PATH (required), LIWAN_HOST_CHECKS_TLS_PORT / _PSQL / _HEARTBEAT_URL (optional), LIWAN_TENANT_REGISTRY_PATH
-(the registry the backup reads), the ``PG*`` variables ``psql`` connects with, and the LIWAN_ALERT_* channels of ``alerts.py``.
-The heartbeat address is a secret: it is never printed and never part of an alert.
+Rules, each with a test that fails when it is removed:
 
-Exit codes: 0 every check ended well, 1 at least one did not (or the heartbeat call failed), 2 refused (configuration).
+* One failing check never stops the others. Every command runs, whatever happened to the one before, including an exception.
+* The run ends non-zero when any check did not end well: an alert no channel delivered, a check that could not measure, a
+  tenant list or binding that could not be read, a state file that cannot be written. A clean run exits 0 and only then calls
+  the optional heartbeat address.
+* No alert channel configured is a refusal at the start (exit 2 and a line on stderr), never a run that tells nobody.
+* A run has a memory (the unit's ``StateDirectory``): what was announced for a check and target is announced again only when
+  its measured value changed or after ``RENOTIFY_AFTER``, and a cleared condition forgets it, so a standing problem does not
+  repeat every five minutes. A damaged or unwritable state file is a loud failure, never silence.
+* After the first database timeout of a run the remaining database checks are not run: a dead database costs one wait.
+
+Environment (names only; see ``host-checks.env.example`` and ``host-watch.env.example``). Exit codes: 0 every check ended
+well, 1 at least one did not (or the heartbeat call failed), 2 refused (configuration or state file).
 """
 from __future__ import annotations
 
+import http.client
+import json
 import os
+import ssl
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from deploy import alerts
-from deploy.backup import cli
+from deploy.backup import cli, schedule
 from deploy.backup.errors import BackupError
+from deploy.backup.manifest import require_tenant
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
+
+    Dispatch = Callable[[list[str], Callable[[tuple[str, str], alerts.AlertMessage], bool]], alerts.Outcome]
 
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_REFUSED = 2
 HEARTBEAT_TIMEOUT_SECONDS = 30
+PROBE_TIMEOUT_SECONDS = 30
+WATCH_ARGUMENT = 'watch'
+
+# The same alert is repeated after this long even when nothing changed, so a problem nobody answered is not forgotten.
+RENOTIFY_AFTER = timedelta(hours=24)
+STATE_VERSION = 1
+# Events whose text is a count or a closed reason: a change of it is news. The others (certificate days, inode and connection
+# percentages, a backup's age) drift every run, so only the interval repeats them.
+VALUE_TRACKED_EVENTS = frozenset({
+    alerts.AlertEvent.QUEUE_STUCK.value.name, alerts.AlertEvent.CRON_STUCK.value.name,
+    alerts.AlertEvent.CHECKOUT_UNRESOLVED.value.name, alerts.AlertEvent.CHECK_FAILED.value.name,
+    alerts.AlertEvent.BACKUP_FAILED.value.name,
+})
+DATABASE_COMMANDS = alerts.TENANT_CHECK_COMMANDS | {alerts.AlertEvent.DB_CONNECTIONS_HIGH.value.name}
 
 ENV_HOST = 'LIWAN_HOST_CHECKS_HOST'
 ENV_TLS_HOST = 'LIWAN_HOST_CHECKS_TLS_HOST'
@@ -49,18 +80,224 @@ ENV_TLS_PORT = 'LIWAN_HOST_CHECKS_TLS_PORT'
 ENV_INODES_PATH = 'LIWAN_HOST_CHECKS_INODES_PATH'
 ENV_PSQL = 'LIWAN_HOST_CHECKS_PSQL'
 ENV_HEARTBEAT_URL = 'LIWAN_HOST_CHECKS_HEARTBEAT_URL'
+ENV_STATE_FILE = 'LIWAN_HOST_CHECKS_STATE_FILE'
+ENV_WATCH_NAME = 'LIWAN_HOST_WATCH_NAME'
+ENV_WATCH_URLS = 'LIWAN_HOST_WATCH_URLS'
+ENV_WATCH_SOURCES = 'LIWAN_HOST_WATCH_BACKUP_SOURCES'
+ENV_WATCH_STATE_FILE = 'LIWAN_HOST_WATCH_STATE_FILE'
 
 REASON_TENANT_LIST = 'the list of tenants could not be read'
 REASON_TENANT_BINDING = 'the database of the tenant could not be read from the registry'
+REASON_FRESHNESS = 'the freshness check could not run'
 TARGET_REGISTRY = 'tenant-registry'
+CODE_TENANT_LIST = 'tenant_list'
+CODE_TENANT_BINDING = 'tenant_binding'
+CODE_HTTPS_PROBE = 'https_probe'
+CODE_BACKUP_AGE = 'backup_age'
+CHECK_FAILED_PREFIX = f'{alerts.AlertEvent.CHECK_FAILED.value.name}.'
+
+Check = tuple[str, str]
+# Whatever a check or a registry read can throw (a library error, argparse's SystemExit): the run counts it, names its type and
+# goes on, because one check that breaks must not hide the others.
+UNEXPECTED_FAILURE = (Exception, SystemExit)
 
 
 class ConfigError(Exception):
     """The environment does not say what to measure."""
 
 
+class StateError(Exception):
+    """The memory between runs cannot be read or written; the text never carries the file's content."""
+
+
 class HeartbeatError(Exception):
     """The heartbeat address did not answer; the text never carries the address."""
+
+
+class ProbeError(Exception):
+    """An address did not answer well; the text is closed and never carries the address."""
+
+
+def https_address(value: str, name: str) -> str:
+    """An https address with no whitespace or control character, so no library error can quote part of it."""
+    if any(character.isspace() or not character.isprintable() for character in value):
+        raise ConfigError(f'{name} holds a space or a control character')
+    parts = urllib.parse.urlsplit(value)
+    if parts.scheme != 'https' or not parts.hostname:
+        raise ConfigError(f'{name} is not an https address')
+    return value
+
+
+def address_label(url: str) -> str:
+    """The address as an alert names it: host and path only, never a query or credentials."""
+    parts = urllib.parse.urlsplit(url)
+    port = f':{parts.port}' if parts.port else ''
+    return f'{parts.hostname}{port}{parts.path}'
+
+
+def optional(env: Mapping[str, str], name: str) -> str | None:
+    return env.get(name, '').strip() or None
+
+
+def state_path(env: Mapping[str, str], variable: str, filename: str) -> Path:
+    explicit = optional(env, variable)
+    if explicit:
+        return Path(explicit)
+    directory = optional(env, 'STATE_DIRECTORY')
+    if directory:
+        return Path(directory.split(':')[0]) / filename
+    raise ConfigError(f'{variable} is not set (and there is no systemd STATE_DIRECTORY)')
+
+
+class Announcements:
+    """What earlier runs announced per (check, target); a missing file is an empty memory, a damaged one is refused."""
+
+    def __init__(self, path: Path, now: datetime, entries: dict[str, dict[str, str]] | None = None) -> None:
+        self.path = path
+        self.now = now
+        self.entries = entries if entries is not None else {}
+        self.dirty = False
+
+    @classmethod
+    def load(cls, path: Path, now: datetime) -> Announcements:
+        try:
+            text = path.read_text(encoding='utf-8')
+        except FileNotFoundError:
+            return cls(path, now)
+        except OSError as error:
+            raise StateError(f'the state file {path} cannot be read ({type(error).__name__})') from error
+        try:
+            data = json.loads(text)
+            entries = data['announced']
+            valid = (data['version'] == STATE_VERSION and isinstance(entries, dict)
+                     and all(isinstance(key, str) and isinstance(entry, dict)
+                             and all(isinstance(entry.get(field), str) for field in ('event', 'signature', 'at'))
+                             and datetime.fromisoformat(entry['at']).utcoffset() is not None
+                             for key, entry in entries.items()))
+        except (ValueError, KeyError, TypeError):
+            valid = False
+        if not valid:
+            raise StateError(f'the state file {path} is damaged; fix or remove it')
+        return cls(path, now, entries)
+
+    @staticmethod
+    def _key(check: Check) -> str:
+        return f'{check[0]}|{check[1]}'
+
+    @staticmethod
+    def _signature(message: alerts.AlertMessage) -> str:
+        return message.observed if message.event.value.name in VALUE_TRACKED_EVENTS else ''
+
+    def gate(self, check: Check, message: alerts.AlertMessage) -> bool:
+        """True to send: nothing was announced for it, its value changed, or the interval ran out."""
+        entry = self.entries.get(self._key(check))
+        if entry is None:
+            return True
+        same = entry['event'] == message.event.value.name and entry['signature'] == self._signature(message)
+        return not same or self.now - datetime.fromisoformat(entry['at']) >= RENOTIFY_AFTER
+
+    def settle(self, outcome: alerts.Outcome) -> None:
+        """Remember an announcement the owner got, forget a condition that cleared, keep what is still waiting."""
+        if outcome.check is None:
+            return
+        if outcome.message is None:
+            self.clear(outcome.check)
+        elif not outcome.suppressed and (outcome.code == alerts.EXIT_OK or outcome.delivered):
+            self.entries[self._key(outcome.check)] = {
+                'event': outcome.message.event.value.name, 'signature': self._signature(outcome.message),
+                'at': self.now.isoformat(),
+            }
+            self.dirty = True
+
+    def clear(self, check: Check) -> None:
+        if self.entries.pop(self._key(check), None) is not None:
+            self.dirty = True
+
+    def retain(self, checks: Iterable[Check]) -> None:
+        """Forget the checks a complete run no longer made (a retired tenant)."""
+        keep = {self._key(check) for check in checks}
+        for key in [key for key in self.entries if key not in keep]:
+            del self.entries[key]
+            self.dirty = True
+
+    def save(self) -> None:
+        if not self.dirty:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            handle, temporary = tempfile.mkstemp(dir=self.path.parent, prefix='.state.')
+            try:
+                with os.fdopen(handle, 'w', encoding='utf-8') as out:
+                    json.dump({'version': STATE_VERSION, 'announced': dict(sorted(self.entries.items()))}, out)
+                os.chmod(temporary, 0o600)
+                os.replace(temporary, self.path)
+            except BaseException:
+                Path(temporary).unlink(missing_ok=True)
+                raise
+        except OSError as error:
+            raise StateError(f'the state file {self.path} cannot be written ({type(error).__name__})') from error
+        self.dirty = False
+
+
+class Session:
+    """One run: dispatches commands through the memory and adds the outcomes up."""
+
+    def __init__(self, dispatch: Dispatch, memory: Announcements) -> None:
+        self.dispatch = dispatch
+        self.memory = memory
+        self.failures = 0
+        self.checked: set[Check] = set()
+        self.complete = True
+        self.database_down = False
+        self.skipped = 0
+
+    def check(self, argv: list[str]) -> None:
+        """Run one command: never raises, and counts every way it can end badly."""
+        database = argv[0] in DATABASE_COMMANDS
+        if database and self.database_down:
+            self.skipped += 1
+            self.complete = False
+            return
+        try:
+            outcome = self.dispatch(argv, self.memory.gate)
+        except UNEXPECTED_FAILURE as error:
+            self.failures += 1
+            self.complete = False
+            sys.stderr.write(f'host-checks: {argv[0]} stopped with {type(error).__name__}\n')
+            return
+        if outcome.code != alerts.EXIT_OK:
+            self.failures += 1
+        if outcome.check is not None:
+            self.checked.add(outcome.check)
+        if database and outcome.timed_out:
+            self.database_down = True
+        self.memory.settle(outcome)
+
+    def failed(self, check_code: str, target: str, reason: str, error: BaseException | None = None) -> None:
+        """A check that could not run at all: counted, written for the journal and told to the owner."""
+        self.failures += 1
+        self.complete = False
+        named = f' ({type(error).__name__})' if error is not None else ''
+        sys.stderr.write(f'host-checks: {check_code} {target}: {reason}{named}\n')
+        self.check(['check_failed', '--check', check_code, '--target', target, '--reason', reason])
+
+    def passed(self, check_code: str, target: str) -> None:
+        self.memory.clear((f'{CHECK_FAILED_PREFIX}{check_code}', target))
+
+    def finish(self) -> int:
+        if self.complete:
+            self.memory.retain(self.checked)
+        try:
+            self.memory.save()
+        except StateError as error:
+            self.failures += 1
+            sys.stderr.write(f'host-checks: {error}\n')
+        if self.skipped:
+            sys.stderr.write(f'host-checks: {self.skipped} database check(s) were not run after the database did not answer\n')
+        if self.failures:
+            sys.stderr.write(f'host-checks: {self.failures} check(s) did not end well\n')
+            return EXIT_FAILED
+        return EXIT_OK
 
 
 @dataclass(frozen=True)
@@ -74,21 +311,19 @@ class HostChecksConfig:
 
     @classmethod
     def from_environment(cls, env: Mapping[str, str]) -> HostChecksConfig:
-        def value(name: str) -> str | None:
-            return env.get(name, '').strip() or None
-
-        missing = [name for name in (ENV_HOST, ENV_TLS_HOST, ENV_INODES_PATH) if value(name) is None]
+        missing = [name for name in (ENV_HOST, ENV_TLS_HOST, ENV_INODES_PATH) if optional(env, name) is None]
         if missing:
             raise ConfigError(f'{" and ".join(missing)} {"is" if len(missing) == 1 else "are"} not set')
-        heartbeat_url = value(ENV_HEARTBEAT_URL)
-        if heartbeat_url is not None and urllib.parse.urlsplit(heartbeat_url).scheme != 'https':
-            raise ConfigError(f'{ENV_HEARTBEAT_URL} is not an https address')
-        port = value(ENV_TLS_PORT)
+        heartbeat_url = optional(env, ENV_HEARTBEAT_URL)
+        if heartbeat_url is not None:
+            https_address(heartbeat_url, ENV_HEARTBEAT_URL)
+        port = optional(env, ENV_TLS_PORT)
         if port is not None and not port.isdigit():
             raise ConfigError(f'{ENV_TLS_PORT} is not a port number')
-        return cls(host=value(ENV_HOST), tls_host=value(ENV_TLS_HOST),
+        return cls(host=optional(env, ENV_HOST), tls_host=optional(env, ENV_TLS_HOST),
                    tls_port=int(port) if port is not None else alerts.DEFAULT_TLS_PORT,
-                   inodes_path=value(ENV_INODES_PATH), psql=value(ENV_PSQL), heartbeat_url=heartbeat_url)
+                   inodes_path=optional(env, ENV_INODES_PATH), psql=optional(env, ENV_PSQL),
+                   heartbeat_url=heartbeat_url)
 
     def psql_arguments(self) -> list[str]:
         return ['--psql', self.psql] if self.psql else []
@@ -112,49 +347,47 @@ def send_heartbeat(url: str) -> None:
     try:
         with urllib.request.urlopen(url, timeout=HEARTBEAT_TIMEOUT_SECONDS):  # noqa: S310 (https is enforced above)
             pass
-    except (urllib.error.URLError, OSError) as error:
+    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as error:
         raise HeartbeatError(f'the heartbeat call failed ({type(error).__name__})') from error
 
 
-def run(config: HostChecksConfig, dispatch: Callable[[list[str]], alerts.Outcome], *,
-        tenants: Callable[[], list[str]] = cli.registry_tenants,
+def registered_tenants() -> list[str]:
+    """The tenants the registry binds; a registry file that is not there is an error here, not an empty host."""
+    registry = Path(os.environ.get(cli.REGISTRY_ENVIRONMENT_VARIABLE, ''))
+    if not registry.is_file():
+        message = 'the tenant registry file does not exist'
+        raise BackupError(message)
+    return cli.registry_tenants()
+
+
+def run(config: HostChecksConfig, dispatch: Dispatch, memory: Announcements, *,
+        tenants: Callable[[], list[str]] = registered_tenants,
         binding: Callable[[str], dict[str, object]] = cli.registry_binding,
         heartbeat: Callable[[str], None] = send_heartbeat) -> int:
     """Run every check, and call the heartbeat only when all of them ended well."""
-    failures = 0
-
-    def check(argv: list[str]) -> None:
-        nonlocal failures
-        if dispatch(argv).code != alerts.EXIT_OK:
-            failures += 1
-
-    def could_not_run(check_code: str, target: str, reason: str) -> None:
-        nonlocal failures
-        failures += 1
-        sys.stderr.write(f'host-checks: {check_code} {target}: {reason}\n')
-        dispatch(['check_failed', '--check', check_code, '--target', target, '--reason', reason])
-
+    session = Session(dispatch, memory)
     for argv in config.host_commands():
-        check(argv)
+        session.check(argv)
     try:
         registered = tenants()
-    except BackupError:
-        could_not_run('tenant_list', TARGET_REGISTRY, REASON_TENANT_LIST)
+    except UNEXPECTED_FAILURE as error:
+        session.failed(CODE_TENANT_LIST, TARGET_REGISTRY, REASON_TENANT_LIST, error)
         registered = []
+    else:
+        session.passed(CODE_TENANT_LIST, TARGET_REGISTRY)
     for tenant in registered:
         try:
             database = str(binding(tenant)['database'])
-        except BackupError:
-            could_not_run('tenant_binding', tenant, REASON_TENANT_BINDING)
+        except UNEXPECTED_FAILURE as error:
+            session.failed(CODE_TENANT_BINDING, tenant, REASON_TENANT_BINDING, error)
             continue
+        session.passed(CODE_TENANT_BINDING, tenant)
         for argv in config.tenant_commands(database):
-            check(argv)
+            session.check(argv)
 
-    if failures:
-        sys.stderr.write(f'host-checks: {failures} check(s) did not end well\n')
-        return EXIT_FAILED
-    if config.heartbeat_url is None:
-        return EXIT_OK
+    code = session.finish()
+    if code != EXIT_OK or config.heartbeat_url is None:
+        return code
     try:
         heartbeat(config.heartbeat_url)
     except HeartbeatError as error:
@@ -163,17 +396,108 @@ def run(config: HostChecksConfig, dispatch: Callable[[list[str]], alerts.Outcome
     return EXIT_OK
 
 
-def main(env: Mapping[str, str] | None = None, *, dispatch: Callable[[list[str]], alerts.Outcome] | None = None) -> int:
+@dataclass(frozen=True)
+class WatchConfig:
+    """What the watcher probes on the other host: its public addresses and the backup sources in the bucket."""
+
+    name: str
+    urls: tuple[str, ...]
+    sources: tuple[str, ...]
+
+    @classmethod
+    def from_environment(cls, env: Mapping[str, str]) -> WatchConfig:
+        missing = [name for name in (ENV_WATCH_NAME, ENV_WATCH_URLS, ENV_WATCH_SOURCES) if optional(env, name) is None]
+        if missing:
+            raise ConfigError(f'{" and ".join(missing)} {"is" if len(missing) == 1 else "are"} not set')
+        urls = tuple(https_address(item.strip(), ENV_WATCH_URLS) for item in env[ENV_WATCH_URLS].split(',') if item.strip())
+        try:
+            sources = tuple(require_tenant(item.strip()) for item in env[ENV_WATCH_SOURCES].split(',') if item.strip())
+        except BackupError as error:
+            raise ConfigError(f'{ENV_WATCH_SOURCES} names a source that is not a tenant id or control-plane') from error
+        if not urls or not sources:
+            raise ConfigError(f'{ENV_WATCH_URLS} and {ENV_WATCH_SOURCES} must each name at least one entry')
+        return cls(name=optional(env, ENV_WATCH_NAME), urls=urls, sources=sources)
+
+
+@dataclass(frozen=True)
+class BucketStore:
+    """The watcher reads the bucket the LIWAN_BACKUP_S3_* variables name, never a local store."""
+
+    @staticmethod
+    def store_arguments() -> list[str]:
+        return []
+
+
+def probe_address(url: str) -> None:
+    """One HTTPS request with certificate verification; anything but a 2xx answer raises a closed reason."""
+    try:
+        with urllib.request.urlopen(url, timeout=PROBE_TIMEOUT_SECONDS) as response:  # noqa: S310 (https is enforced above)
+            status = response.status
+    except urllib.error.HTTPError as error:
+        raise ProbeError(f'the address answered HTTP {error.code}') from error
+    except urllib.error.URLError as error:
+        if isinstance(error.reason, ssl.SSLCertVerificationError):
+            message = 'the certificate did not verify'
+            raise ProbeError(message) from error
+        raise ProbeError(f'the address did not answer ({type(error.reason).__name__})') from error
+    except (OSError, http.client.HTTPException, ValueError) as error:
+        raise ProbeError(f'the address did not answer ({type(error).__name__})') from error
+    if not 200 <= status < 300:
+        raise ProbeError(f'the address answered HTTP {status}')
+
+
+def watch(config: WatchConfig, dispatch: Dispatch, memory: Announcements, *,
+          probe: Callable[[str], None] = probe_address,
+          invoke: schedule.Invoke = schedule.invoke_cli) -> int:
+    """Probe the watched host's addresses and backups; every probe runs whatever the others found."""
+    session = Session(dispatch, memory)
+    for url in config.urls:
+        label = address_label(url)
+        try:
+            probe(url)
+        except ProbeError as error:
+            session.failed(CODE_HTTPS_PROBE, f'{config.name} {label}', str(error))
+        else:
+            session.passed(CODE_HTTPS_PROBE, f'{config.name} {label}')
+    for source in config.sources:
+        reported: list[str] = []
+
+        def report(target: str, reason: str, alert_arguments: list[str] | None = None) -> None:
+            reported.append(target)
+            session.check(alert_arguments or ['backup_failed', '--database', target, '--reason', reason])
+
+        try:
+            schedule.check_freshness(BucketStore(), source, invoke, report)
+        except UNEXPECTED_FAILURE as error:
+            session.failed(CODE_BACKUP_AGE, source, REASON_FRESHNESS, error)
+            continue
+        if not reported:
+            session.memory.clear((alerts.AlertEvent.BACKUP_STALE.value.name, source))
+            session.memory.clear((alerts.AlertEvent.BACKUP_FAILED.value.name, source))
+            session.passed(CODE_BACKUP_AGE, source)
+    return session.finish()
+
+
+def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None, *,
+         dispatch: Dispatch | None = None, now: datetime | None = None) -> int:
+    arguments = sys.argv[1:] if argv is None else argv
+    if arguments not in ([], [WATCH_ARGUMENT]):
+        sys.stderr.write(f'host-checks: the only argument is {WATCH_ARGUMENT!r}; the rest is environment\n')
+        return EXIT_REFUSED
+    watching = arguments == [WATCH_ARGUMENT]
     environment = env if env is not None else os.environ
     try:
         # Refused before anything is measured: a run that finds a problem and has nobody to tell must fail, not pass.
         alerts.AlertConfig.from_environment(environment).build_notifier_set()
-        config = HostChecksConfig.from_environment(environment)
-    except (alerts.AlertError, ConfigError) as error:
+        config = (WatchConfig if watching else HostChecksConfig).from_environment(environment)
+        path = state_path(environment, ENV_WATCH_STATE_FILE if watching else ENV_STATE_FILE,
+                          'host-watch.json' if watching else 'host-checks.json')
+        memory = Announcements.load(path, now if now is not None else datetime.now(timezone.utc))
+    except (alerts.AlertError, ConfigError, StateError) as error:
         sys.stderr.write(f'host-checks: {error}\n')
         return EXIT_REFUSED
-    send = dispatch if dispatch is not None else lambda argv: alerts.dispatch(argv, env=environment)
-    return run(config, send)
+    send = dispatch if dispatch is not None else (lambda command, gate: alerts.dispatch(command, env=environment, gate=gate))
+    return watch(config, send, memory) if watching else run(config, send, memory)
 
 
 if __name__ == '__main__':

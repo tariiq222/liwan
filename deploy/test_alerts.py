@@ -1011,5 +1011,66 @@ class TestCommandLine(unittest.TestCase):
         self.assertIn('LIWAN_ALERT_', disabled[alerts.TELEGRAM_CHANNEL])
 
 
+class TestRepeatedChecks(unittest.TestCase):
+    def dispatch(self, argv, probes, gate=None):
+        telegram = FakeTransport()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            outcome = alerts.dispatch(argv, env=without_channel(full_environment(), alerts.EMAIL_VARIABLES),
+                                      transports=Transports(telegram=telegram), now=NOW, probes=probes, gate=gate)
+        return outcome, telegram.calls
+
+    def test_a_database_named_as_the_registry_spells_it_is_checked(self):
+        for name in ('Acme_Prod', 'tenant_acme'):
+            with self.subTest(name=name):
+                outcome, _ = self.dispatch(['cron_stuck', '--database', name], fake_probes())
+                self.assertEqual(outcome.code, alerts.EXIT_OK)
+
+    def test_the_gate_sees_the_check_and_target_and_can_hold_the_message_back(self):
+        seen = []
+
+        def hold(check, message):
+            seen.append((check, message.event))
+            return False
+
+        outcome, calls = self.dispatch(['cron_stuck', '--database', TENANT_DATABASE],
+                                       fake_probes(answers={'ir_cron': '2'}), hold)
+        self.assertEqual(seen, [(('cron_stuck', TENANT_DATABASE), AlertEvent.CRON_STUCK)])
+        self.assertEqual((outcome.code, outcome.suppressed, calls), (alerts.EXIT_OK, True, []))
+        self.assertEqual(outcome.message.event, AlertEvent.CRON_STUCK)
+
+    def test_a_cleared_condition_reports_its_check_and_no_message(self):
+        outcome, calls = self.dispatch(['cron_stuck', '--database', TENANT_DATABASE], fake_probes())
+        self.assertEqual((outcome.check, outcome.message, calls), (('cron_stuck', TENANT_DATABASE), None, []))
+
+    def test_a_check_that_cannot_measure_is_gated_under_its_own_check_and_never_exits_zero_when_held(self):
+        outcome, calls = self.dispatch(['cron_stuck', '--database', TENANT_DATABASE], fake_probes(error='probe broke'),
+                                       lambda check, message: False)
+        self.assertEqual((outcome.code, outcome.check, outcome.message.event, calls),
+                         (alerts.EXIT_CHECK_FAILED, ('cron_stuck', TENANT_DATABASE), AlertEvent.CHECK_FAILED, []))
+
+    def test_backup_and_check_failed_commands_are_keyed_by_their_target(self):
+        outcome, _ = self.dispatch(['backup_stale', '--database', 'acme', '--age-seconds', '7200'], fake_probes())
+        self.assertEqual(outcome.check, ('backup_stale', 'acme'))
+        outcome, _ = self.dispatch(['check_failed', '--check', 'https_probe', '--target', 'prod', '--reason', 'down'],
+                                   fake_probes())
+        self.assertEqual(outcome.check, ('check_failed.https_probe', 'prod'))
+        outcome, _ = self.dispatch(['disk_high', '--host', 'h', '--used-percent', '99'], fake_probes())
+        self.assertIsNone(outcome.check)
+
+    def test_only_a_database_that_did_not_answer_in_time_is_a_timeout(self):
+        timeout = fake_probes()
+        timeout = Probes(tls_expiry=timeout.tls_expiry, inodes=timeout.inodes,
+                         query=lambda *args: (_ for _ in ()).throw(alerts.CheckTimeout('slow')))
+        outcome, _ = self.dispatch(['cron_stuck', '--database', TENANT_DATABASE], timeout)
+        self.assertEqual((outcome.code, outcome.timed_out), (alerts.EXIT_CHECK_FAILED, True))
+        outcome, _ = self.dispatch(['cron_stuck', '--database', TENANT_DATABASE], fake_probes(error='probe broke'))
+        self.assertFalse(outcome.timed_out)
+
+    def test_the_real_psql_timeout_is_a_timeout_error(self):
+        with mock.patch.object(alerts.subprocess, 'run', side_effect=subprocess.TimeoutExpired('psql', 30)), \
+                self.assertRaises(alerts.CheckTimeout):
+            Probes().query('psql', TENANT_DATABASE, 'SELECT 1')
+
+
 if __name__ == '__main__':
     unittest.main()
