@@ -100,14 +100,17 @@ class EslIngest:
         payload = esl_call_event(event, database=tenant.database, now=now)
         if payload is None:
             return
+        call = payload["call"]
+        if call["state"] != "ringing":
+            # A leg keeps the call it started in: FreeSWITCH can hang up a bridged leg under that leg's own UUID.
+            call["linkedid"] = self._live.call_of(tenant.tenant_id, call["uniqueid"]) or call["linkedid"]
         moment = int(now)
         self._queue.enqueue(tenant.tenant_id, payload, now=moment)
-        call = payload["call"]
         if call["state"] == "ringing":
-            self._live.started(tenant.tenant_id, call["linkedid"], now=now)
+            self._live.started(tenant.tenant_id, call["linkedid"], call["uniqueid"], now=now)
         elif call["state"] == "ended":
             self._queue.mark_leg(tenant.tenant_id, call["uniqueid"], now=moment)
-            if self._live.ended(tenant.tenant_id, call["linkedid"]):
+            if self._live.ended(tenant.tenant_id, call["linkedid"], call["uniqueid"]):
                 handle_call_recording(self._queue, self._recordings_dir, tenant, payload, now=now)
 
     def live_call(self, tenant_id: str, linkedid: str) -> bool:
@@ -123,39 +126,48 @@ class EslIngest:
         return self._live.clear_tenant(tenant_id)
 
 
-class _Leg(NamedTuple):
-    count: int
+class _Call(NamedTuple):
+    legs: frozenset[str]
     last_seen: float
 
 
 class _LiveLegs:
-    """Per-``(tenant_id, linkedid)`` count of active legs observed on the ESL stream."""
+    """The active legs of each ``(tenant_id, linkedid)`` observed on the ESL stream."""
 
     def __init__(self, *, clock: Callable[[], float]) -> None:
         self._clock = clock
         self._lock = threading.Lock()
-        self._live: dict[tuple[str, str], _Leg] = {}
+        self._live: dict[tuple[str, str], _Call] = {}
 
-    def started(self, tenant_id: str, linkedid: str, *, now: float) -> None:
+    def started(self, tenant_id: str, linkedid: str, uniqueid: str, *, now: float) -> None:
         key = (tenant_id, linkedid)
         with self._lock:
-            leg = self._live.get(key)
-            count = 1 if leg is None else leg.count + 1
-            self._live[key] = _Leg(count=count, last_seen=now)
+            call = self._live.get(key)
+            legs = frozenset() if call is None else call.legs
+            self._live[key] = _Call(legs=legs | {uniqueid}, last_seen=now)
+
+    def call_of(self, tenant_id: str, uniqueid: str) -> str | None:
+        """The ``linkedid`` the active leg ``uniqueid`` started in."""
+        with self._lock:
+            return next(
+                (linkedid for (owner, linkedid), call in self._live.items() if owner == tenant_id and uniqueid in call.legs),
+                None,
+            )
 
     def observed(self, tenant_id: str, linkedid: str, *, now: float) -> None:
         key = (tenant_id, linkedid)
         with self._lock:
-            leg = self._live.get(key)
-            if leg is not None:
-                self._live[key] = _Leg(count=leg.count, last_seen=now)
+            call = self._live.get(key)
+            if call is not None:
+                self._live[key] = _Call(legs=call.legs, last_seen=now)
 
-    def ended(self, tenant_id: str, linkedid: str) -> bool:
+    def ended(self, tenant_id: str, linkedid: str, uniqueid: str) -> bool:
+        """Drop one leg; ``True`` when the call has no active leg left."""
         key = (tenant_id, linkedid)
         with self._lock:
-            leg = self._live.get(key)
-            if leg is not None and leg.count > 1:
-                self._live[key] = _Leg(count=leg.count - 1, last_seen=leg.last_seen)
+            call = self._live.get(key)
+            if call is not None and call.legs - {uniqueid}:
+                self._live[key] = _Call(legs=call.legs - {uniqueid}, last_seen=call.last_seen)
                 return False
             self._live.pop(key, None)
             return True
@@ -163,10 +175,10 @@ class _LiveLegs:
     def live(self, tenant_id: str, linkedid: str) -> bool:
         key = (tenant_id, linkedid)
         with self._lock:
-            leg = self._live.get(key)
-            if leg is None:
+            call = self._live.get(key)
+            if call is None:
                 return False
-            idle = self._clock() - leg.last_seen
+            idle = self._clock() - call.last_seen
             if idle < LIVE_LEG_WINDOW_SECONDS:
                 return True
             del self._live[key]

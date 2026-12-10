@@ -45,6 +45,10 @@ def queue_event(action: str, *, queue: str = QUEUE, agent: str = AGENT, caller: 
     }
 
 
+def bridge_event(caller: str = CALLER) -> dict[str, str]:
+    return {"Event-Name": "CHANNEL_BRIDGE", "Unique-ID": caller}
+
+
 class CallCenterTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -65,6 +69,11 @@ class CallCenterTest(unittest.TestCase):
 
     def join(self, caller: str = CALLER) -> None:
         self.engine.handle_event(queue_event("member-queue-start", caller=caller))
+
+    def answer(self) -> None:
+        """An agent takes the call and the engine bridges the two."""
+        self.engine.handle_event(queue_event("bridge-agent-start"))
+        self.engine.handle_event(bridge_event())
 
     def test_rebuild_loads_the_module_first_then_queues_agents_and_tiers(self) -> None:
         self.esl.answers["module_exists mod_callcenter"] = "false"
@@ -140,26 +149,39 @@ class CallCenterTest(unittest.TestCase):
         self.engine.handle_event(queue_event("bridge-agent-fail", cause="NO_ANSWER"))
         self.assertEqual(self.commands("uuid_record"), [])
         self.engine.handle_event(queue_event("bridge-agent-start"))
+        # The agent has answered but the two are not connected yet: an announcement now could be cut off.
+        self.assertEqual(self.commands("uuid_broadcast") + self.commands("uuid_record"), [])
+        self.engine.handle_event(bridge_event())
+        self.engine.handle_event(bridge_event())
         target = f"{self.settings.recordings_dir}/acme/{CALLER}.wav"
         self.assertEqual(self.commands("uuid_record"), [f"uuid_record {CALLER} start {target}"])
         announce = f"uuid_broadcast {CALLER} {self.settings.recording_announce_sound} both"
+        self.assertEqual(self.commands("uuid_broadcast"), [announce])
         self.assertLess(self.esl.commands.index(announce), self.esl.commands.index(f"uuid_record {CALLER} start {target}"))
         for tag in ("liwan_queue_outcome answered", "liwan_queue_left_epoch 1700000000", "liwan_answered_extension 1001"):
             self.assertIn(f"uuid_setvar {CALLER} {tag}", self.esl.commands)
         self.assertEqual(self.engine.waiting_count("acme", 4), 0)
 
+    def test_a_bridge_records_only_a_call_an_agent_has_just_answered(self) -> None:
+        self.store.upsert_recording_config("acme", policy="always", announce=False)
+        self.engine.handle_event(bridge_event())
+        self.engine.handle_event(queue_event("bridge-agent-start"))
+        self.engine.handle_event(queue_event("member-queue-end"))
+        self.engine.handle_event(bridge_event())
+        self.assertEqual(self.commands("uuid_record"), [])
+
     def test_a_missing_announcement_file_records_nothing(self) -> None:
         # ``uuid_broadcast`` of a missing file still answers ``+OK``.
         self.store.upsert_recording_config("acme", policy="always", announce=True)
         self.esl.answers[f"file_exists {self.settings.recording_announce_sound}"] = "false"
-        self.engine.handle_event(queue_event("bridge-agent-start"))
+        self.answer()
         self.assertEqual(self.commands("uuid_broadcast"), [])
         self.assertEqual(self.commands("uuid_record"), [])
 
     def test_the_recording_gate_fails_closed_on_queue_calls(self) -> None:
         def answered() -> list[str]:
             self.esl.commands.clear()
-            self.engine.handle_event(queue_event("bridge-agent-start"))
+            self.answer()
             return self.commands("uuid_record")
 
         self.assertEqual(answered(), [], "no recording config")
@@ -293,6 +315,7 @@ class CallCenterTest(unittest.TestCase):
 
 class EslConnectHookTest(unittest.TestCase):
     def test_connecting_to_freeswitch_loads_mod_callcenter_before_rebuilding_the_queues(self) -> None:
+        self.assertIn("CHANNEL_BRIDGE", SUBSCRIBED_EVENTS.split())
         self.assertTrue(SUBSCRIBED_EVENTS.endswith("CUSTOM callcenter::info sofia::register sofia::unregister sofia::expire"))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

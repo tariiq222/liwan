@@ -161,8 +161,9 @@ docker volume rm cell-1-telephony-cell-db
 docker compose --project-directory /var/lib/liwan-telephony --env-file /etc/liwan/telephony/cell-1.env up -d
 ```
 
-The other volumes (recordings, agent state, logs) are kept. The new `cell-db` is empty: lines, extensions, recording
-settings and queues must be sent from Odoo again (save them again there) before calls route.
+The other volumes (recordings, agent state, logs) are kept. The new `cell-db` is empty. Save every line, every
+extension and the recording settings again in Odoo before calls route: Odoo does not resend those by itself. Its hourly
+job resends only the queue settings, the queues and the agent statuses (saving them again sends them at once).
 
 ## Shared edge route (`deploy/telephony/edge/render_edge.py`)
 

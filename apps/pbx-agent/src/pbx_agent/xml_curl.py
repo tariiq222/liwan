@@ -152,8 +152,9 @@ def _recording_actions(
 ) -> list[str]:
     """Dialplan recording actions for one tenant, only when the fail-closed recording gate allows.
 
-    A missing announcement means no recording. ``caller_answered`` is for a caller a queue already answered: there
-    ``record_session`` would start at once and keep the ringing, so the answering leg starts the recording instead.
+    Both sides hear the announcement when the call is answered, and a missing one means no recording.
+    ``caller_answered`` is for a caller a queue already answered: there ``record_session`` would start at once and keep
+    the ringing, so the answering leg starts the recording instead.
     """
     cfg = recording_gate(settings.recordings_dir, tenant, store)
     if cfg is None:
@@ -164,10 +165,12 @@ def _recording_actions(
         if not sound_available(settings.recording_announce_sound):
             log.warning("recording not started: tenant %s (announcement missing)", tenant.tenant_id)
             return []
-        sound = _esc(settings.recording_announce_sound)
-        actions.append(f'        <action application="export" data="nolocal:execute_on_answer=playback {sound}"/>')
+        sound = settings.recording_announce_sound
+        # The answering leg plays it without holding up the bridge (``::``) and tells the caller's channel to play it
+        # too: nothing the answering leg plays reaches the caller. ``${uuid}`` is the caller's, expanded by the export.
+        actions.append(_action("export", f"nolocal:execute_on_answer=playback::{sound}"))
+        actions.append(_action("export", f"nolocal:api_on_answer_notice=uuid_broadcast ${{uuid}} {sound} aleg"))
     if caller_answered:
-        # ``${uuid}`` is expanded by the export, so it names the caller's channel on the answering leg too.
         actions.append(_action("export", f"nolocal:api_on_answer=uuid_record ${{uuid}} start {rec_path}"))
     else:
         actions.append('        <action application="set" data="media_bug_answer_req=true"/>')

@@ -118,7 +118,7 @@ def create_app(
     stop_event = threading.Event()
 
     def on_event(event: dict[str, str]) -> None:
-        if event.get("Event-Name") == "CUSTOM":
+        if event.get("Event-Name") in ("CUSTOM", "CHANNEL_BRIDGE"):
             callcenter.handle_event(event)
             return
         stream.handle(event, now=clock())

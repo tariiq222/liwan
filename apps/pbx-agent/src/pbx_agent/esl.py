@@ -29,7 +29,7 @@ MAX_HEADER_BYTES = 64 * 1024
 MAX_BODY_BYTES = 16 * 1024 * 1024
 # Everything after ``CUSTOM`` is read as a subclass name, so it stays last.
 SUBSCRIBED_EVENTS = (
-    "CHANNEL_CREATE CHANNEL_ANSWER CHANNEL_HANGUP_COMPLETE "
+    "CHANNEL_CREATE CHANNEL_ANSWER CHANNEL_BRIDGE CHANNEL_HANGUP_COMPLETE "
     "CUSTOM callcenter::info sofia::register sofia::unregister sofia::expire"
 )
 

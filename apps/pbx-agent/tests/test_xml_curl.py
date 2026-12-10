@@ -670,11 +670,34 @@ class XmlCurlTest(unittest.TestCase):
         actions = self._actions(self._no_answer())
         target = f"{self.settings.recordings_dir}/acme/${{uuid}}.wav"
         start = ("export", f"nolocal:api_on_answer=uuid_record ${{uuid}} start {target}")
-        announce = ("export", f"nolocal:execute_on_answer=playback {self.settings.recording_announce_sound}")
         bridge = ("bridge", "user/1005@acme.example.test")
-        self.assertLess(actions.index(announce), actions.index(bridge))
+        for notice in self._notice_actions():
+            self.assertLess(actions.index(notice), actions.index(bridge))
         self.assertLess(actions.index(start), actions.index(bridge))
         self.assertNotIn("record_session", [application for application, _data in actions])
+
+    def _notice_actions(self) -> list[tuple[str, str]]:
+        """The announcement to the answering leg and to the caller."""
+        sound = self.settings.recording_announce_sound
+        return [
+            ("export", f"nolocal:execute_on_answer=playback::{sound}"),
+            ("export", f"nolocal:api_on_answer_notice=uuid_broadcast ${{uuid}} {sound} aleg"),
+        ]
+
+    def test_both_sides_of_a_recorded_dialplan_call_hear_the_announcement(self) -> None:
+        self.store.upsert_recording_config("acme", policy="always", announce=True)
+        self.store.set_extension_active("acme", extension="1005", active=True)
+        self.store.upsert_queue(replace(queue_row("acme"), no_answer_type="extension", no_answer_target="1005"))
+        internal = {
+            "section": "dialplan",
+            "Caller-Context": "tenant_acme",
+            "variable_domain_name": "acme.example.test",
+            "Caller-Destination-Number": "1005",
+        }
+        for xml in (self._render(internal), self._no_answer()):
+            actions = self._actions(xml)
+            for notice in self._notice_actions():
+                self.assertIn(notice, actions)
 
     def test_a_missing_announcement_file_records_no_dialplan_call(self) -> None:
         self.store.upsert_recording_config("acme", policy="always", announce=True)

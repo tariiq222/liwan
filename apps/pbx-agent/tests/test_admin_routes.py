@@ -141,7 +141,7 @@ class AdminTenantPurgeTests(unittest.TestCase):
                 q.enqueue_for_recording(tenant.tenant_id, "call-1", {"type": "rec"}, now=now)
                 q.enqueue_upload(tenant.tenant_id, "call-2", {"call": {"linkedid": "call-2"}}, now=now)
                 sess.issue(tenant, "1001", now=float(now))
-                ingest._live.started(tenant.tenant_id, f"live-{tenant.tenant_id}", now=float(now))
+                ingest._live.started(tenant.tenant_id, f"live-{tenant.tenant_id}", f"leg-{tenant.tenant_id}", now=float(now))
                 tdir = settings.recordings_dir / tenant.tenant_id
                 tdir.mkdir(parents=True, exist_ok=True)
                 (tdir / "call-1.wav").write_bytes(b"RIFFdata")

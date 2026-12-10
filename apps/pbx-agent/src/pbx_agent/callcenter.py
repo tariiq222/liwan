@@ -125,6 +125,8 @@ class CallCenter:
         self._lock = threading.Lock()
         self._waiting: dict[tuple[str, int], dict[str, _Member]] = {}
         self._missed: dict[tuple[str, str], int] = {}
+        # Callers an agent answered whose bridge to that agent is not up yet.
+        self._unbridged: dict[str, tuple[TenantConfig, int]] = {}
         self._status: dict[str, str] = {}
         self._ready = False
         self._rebuild_pending = False
@@ -170,6 +172,8 @@ class CallCenter:
                 del self._waiting[key]
             for key in [k for k in self._missed if k[0] == tenant.tenant_id]:
                 del self._missed[key]
+            for caller in [c for c, (owner, _) in self._unbridged.items() if owner.tenant_id == tenant.tenant_id]:
+                del self._unbridged[caller]
         with self._apply_lock:
             if self._esl.module_loaded(MODULE):
                 self._sync_tenant(tenant, reload_ids=())
@@ -283,7 +287,10 @@ class CallCenter:
     # Events
 
     def handle_event(self, event: dict[str, str]) -> None:
-        """React to one ``CUSTOM`` ESL event of the queue engine or of a device registration."""
+        """React to a queue engine or device registration ``CUSTOM`` ESL event, or to a ``CHANNEL_BRIDGE``."""
+        if event.get("Event-Name") == "CHANNEL_BRIDGE":
+            self._on_bridge(event.get("Unique-ID", ""))
+            return
         subclass = event.get("Event-Subclass", "")
         if subclass == EVENT_SUBCLASS:
             self._on_queue_event(event)
@@ -319,6 +326,7 @@ class CallCenter:
         elif action == "member-queue-end":
             with self._lock:
                 self._waiting.get(key, {}).pop(caller, None)
+                self._unbridged.pop(caller, None)
         elif action in ("bridge-agent-start", "bridge-agent-fail"):
             extension, _, domain = event.get("CC-Agent", "").partition("@")
             if domain != tenant.domain or not AGENT_EXTENSION.fullmatch(extension):
@@ -332,16 +340,25 @@ class CallCenter:
         with self._lock:
             self._waiting.get((tenant.tenant_id, queue_id), {}).pop(caller, None)
             self._missed.pop((tenant.tenant_id, extension), None)
+            self._unbridged[caller] = (tenant, queue_id)
         try:
             self._esl.set_channel_var(caller, "liwan_queue_outcome", "answered")
             self._esl.set_channel_var(caller, "liwan_queue_left_epoch", str(int(self._clock())))
             self._esl.set_channel_var(caller, "liwan_answered_extension", extension)
         except EslError as exc:
             log.warning("queue answer not tagged: tenant %s call %s (%s)", tenant.tenant_id, caller, type(exc).__name__)
-        self._record_answered_call(tenant, queue_id, caller)
+
+    def _on_bridge(self, caller: str) -> None:
+        with self._lock:
+            answered = self._unbridged.pop(caller, None)
+        if answered is not None:
+            self._record_answered_call(*answered, caller)
 
     def _record_answered_call(self, tenant: TenantConfig, queue_id: int, caller: str) -> None:
-        """Start recording a queue call once an agent has it; a missing or failed announcement means no recording."""
+        """Start recording a queue call once it is bridged; a missing or failed announcement means no recording.
+
+        The engine reports the answer before it bridges, and an announcement sent then can be cut off by the bridge.
+        """
         queue = self._store.get_queue(tenant.tenant_id, queue_id=queue_id)
         if queue is None or queue.recording != "policy":
             return

@@ -51,9 +51,10 @@ Odoo is unreachable. Queues are named `q<id>@<tenant domain>` and agents `<exten
   most three queues.
 - **Agents:** the status Odoo asked for applies while a device is registered, otherwise the agent is logged out. After
   the tenant's limit of consecutive missed calls the agent goes on break and an `agent` event is sent to Odoo.
-- **Recording:** a queue call is recorded from the moment an agent answers; a no-answer destination that rings an
-  extension or an external number is recorded by the dialplan. Both pass the same fail-closed gate as every other
-  recording, and a queue set to `never` records neither.
+- **Recording:** a queue call is recorded from the moment the caller is connected to an agent; a no-answer destination
+  that rings an extension or an external number is recorded from the moment that party answers. Both pass the same
+  fail-closed gate as every other recording, and a queue set to `never` records neither. When the tenant announces
+  recording, both sides hear the announcement as the recording starts.
 - **Channel variables on the caller's channel:** `liwan_queue_id`, `liwan_line_id` (DID calls),
   `liwan_queue_joined_epoch`, `liwan_queue_left_epoch` (unset when the caller hung up while waiting),
   `liwan_queue_outcome` (`abandoned` until changed to `answered`, `timeout` or `overflow`) and
@@ -64,8 +65,14 @@ Odoo is unreachable. Queues are named `q<id>@<tenant domain>` and agents `<exten
   answers send nothing. CDR reconciliation reads the same facts from the caller's CDR.
 - **Prompts** the operator provides under `/usr/share/freeswitch/sounds/liwan/`: `position/<n>.wav` (position
   announcement), `try-later.wav` and `closed.wav` (announcement destinations).
-- **Unverified:** the `mod_callcenter` commands, events and channel variables are tested against stand-ins only, never
-  against a running FreeSWITCH.
+- **Verified on a real FreeSWITCH** (the pinned image, scripted SIP phones, stand-ins for `cell-db` and Odoo):
+  loading `mod_callcenter`; a `longest_idle` queue answered by an agent; a `sequential` queue timing out to an
+  extension; an agent logged out on unregistration and available again on registration; `queue_id`, `wait_seconds`
+  and the `answered` and `timeout` outcomes in call events; recording of direct, queue and no-answer calls, nothing
+  recorded while ringing, and both sides hearing the announcement.
+- **Not yet verified there:** the `ring_all` and other strategies, the `overflow` and `abandoned` outcomes, audible hold
+  music and prompts, the automatic break after missed calls, browser (WebRTC) phones, a provider trunk, and a run with
+  a real `cell-db` and Odoo.
 
 ## Session and storage lifecycle notes
 
