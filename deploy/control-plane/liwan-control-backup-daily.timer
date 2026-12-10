@@ -1,0 +1,13 @@
+# Starts the daily capture of liwan-control-backup@.service at 02:15 UTC (kept 30 days). Persistent=true runs a start missed while the
+# host was off. See the service file for the install steps.
+[Unit]
+Description=Liwan control plane database backup, once a day
+
+[Timer]
+OnCalendar=*-*-* 02:15:00 UTC
+AccuracySec=1min
+Persistent=true
+Unit=liwan-control-backup@daily.service
+
+[Install]
+WantedBy=timers.target
