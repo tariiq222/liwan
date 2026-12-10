@@ -2,16 +2,20 @@
 import type { TableColumn } from '@nuxt/ui'
 import { useQuery } from '@tanstack/vue-query'
 import type { TelephonyCall } from '@liwan/contracts'
-import { TelephonyCallDirectionSchema, TelephonyCallListSchema, TelephonyCallStateSchema } from '@liwan/contracts'
+import { TelephonyCallDirectionSchema, TelephonyCallListSchema, TelephonyCallStateSchema, TelephonyLineListSchema } from '@liwan/contracts'
 import { recordNumberHeader } from '@liwan/ui/app/utils/recordNumberHeader'
 import { returnToQuery } from '@liwan/ui/app/utils/safeReturnTo'
-import { CALL_STATE_TONE, callDuration, callNumber, callParty, callTime } from '@/components/telephony/callPresentation'
+import { CALL_STATE_TONE, callDuration, callNumber, callParty, callTime, callWait } from '@/components/telephony/callPresentation'
+import { TELEPHONY_LINES_KEY } from '@/composables/telephony/linePresentation'
+import { TELEPHONY_QUEUES_FEATURE, useTelephonyQueuesQuery } from '@/composables/telephony/queuePresentation'
+import { hasFeature } from '@/modules/registry'
 import { firstQuery, lastPageOffset, parseOffset } from '@/utils/routeQuery'
 
 /**
- * The call log: each call with its number and the customer it belongs to, the employee who took it, when it started
- * and how long it lasted. The direction, the state and the page live in the URL, and every row opens its call with
- * this exact address, so the call's back link returns to the same filters and page.
+ * The call log: each call with its number and the customer it belongs to, the line it came through, the employee who
+ * took it, when it started and how long it lasted; a tenant with the queues feature also sees the queue, the wait and
+ * whether the caller gave up. The filters and the page live in the URL, and every row opens its call with this exact
+ * address, so the call's back link returns to the same filters and page.
  */
 const PAGE_SIZE = 25
 const ALL = 'all'
@@ -32,38 +36,65 @@ function routeChoice<T extends string>(choices: readonly T[], value: unknown): T
 }
 const direction = computed(() => routeChoice(DIRECTIONS, route.query.direction))
 const state = computed(() => routeChoice(STATES, route.query.state))
+/** A record id the URL names; anything that is not a positive integer reads as no filter. */
+function routeId(value: unknown): number | undefined {
+  const id = Number(firstQuery(value))
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined
+}
+const queuesEnabled = computed(() => hasFeature(me.value, TELEPHONY_QUEUES_FEATURE))
+const lineId = computed(() => routeId(route.query.lineId))
+const queueId = computed(() => (queuesEnabled.value ? routeId(route.query.queueId) : undefined))
+const abandoned = computed(() => (queuesEnabled.value && firstQuery(route.query.abandoned) === 'true' ? true : undefined))
 // An offset that falls between two pages lands on the page it is in.
 const offset = computed(() => Math.floor(parseOffset(route.query.offset) / PAGE_SIZE) * PAGE_SIZE)
 const timeZone = computed(() => me.value?.tz)
 
 const calls = useQuery({
-  queryKey: ['telephony', 'calls', direction, state, offset],
+  queryKey: ['telephony', 'calls', direction, state, lineId, queueId, abandoned, offset],
   queryFn: ({ signal }) => $api('/api/v1/telephony/calls', {
-    query: { direction: direction.value, state: state.value, limit: PAGE_SIZE, offset: offset.value },
+    query: {
+      direction: direction.value,
+      state: state.value,
+      lineId: lineId.value,
+      queueId: queueId.value,
+      abandoned: abandoned.value,
+      limit: PAGE_SIZE,
+      offset: offset.value,
+    },
     schema: TelephonyCallListSchema,
     signal,
   }),
 })
 
+const lines = useQuery({
+  queryKey: TELEPHONY_LINES_KEY,
+  queryFn: ({ signal }) => $api('/api/v1/telephony/lines', { schema: TelephonyLineListSchema, signal }),
+})
+const queues = useTelephonyQueuesQuery(queuesEnabled)
+
 const items = computed(() => calls.data.value?.items ?? [])
 const total = computed(() => calls.data.value?.total ?? 0)
 const page = computed(() => offset.value / PAGE_SIZE + 1)
 const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
-const activeFilterCount = computed(() => Number(Boolean(direction.value)) + Number(Boolean(state.value)))
+const activeFilterCount = computed(() => [direction.value, state.value, lineId.value, queueId.value, abandoned.value].filter(Boolean).length)
 
 const directionItems = computed(() => [{ value: ALL, label: t('telephony.filter.all') }, ...DIRECTIONS.map(value => ({ value, label: t(`telephony.direction.${value}`) }))])
 const stateItems = computed(() => [{ value: ALL, label: t('telephony.filter.allStates') }, ...STATES.map(value => ({ value, label: t(`telephony.state.${value}`) }))])
+const named = (records: readonly { id: number; name: string }[]) => records.map(record => ({ value: String(record.id), label: record.name }))
+const lineItems = computed(() => [{ value: ALL, label: t('telephony.calls.allLines') }, ...named(lines.data.value?.items ?? [])])
+const queueItems = computed(() => [{ value: ALL, label: t('telephony.calls.allQueues') }, ...named(queues.data.value?.items ?? [])])
+const abandonedItems = computed(() => [{ value: ALL, label: t('telephony.calls.allCalls') }, { value: 'true', label: t('telephony.calls.abandonedOnly') }])
 
 function writeQuery(patch: Record<string, string | null | undefined>) {
   void router.replace({ query: { ...route.query, ...patch } })
 }
-function setFilter(key: 'direction' | 'state', value: string) {
+function setFilter(key: 'direction' | 'state' | 'lineId' | 'queueId' | 'abandoned', value: string) {
   if (!hydrated.value) return
   writeQuery({ [key]: value === ALL ? undefined : value, offset: undefined })
 }
 function clearFilters() {
   if (!hydrated.value) return
-  writeQuery({ direction: undefined, state: undefined, offset: undefined })
+  writeQuery({ direction: undefined, state: undefined, lineId: undefined, queueId: undefined, abandoned: undefined, offset: undefined })
 }
 function setPage(next: number) {
   if (!hydrated.value || calls.isFetching.value || next < 1 || next > pages.value) return
@@ -85,6 +116,13 @@ const columns = computed<TableColumn<TelephonyCall>[]>(() => [
   { accessorKey: 'startedAt', header: t('telephony.column.started'), meta: { class: { th: 'w-44 text-start', td: 'w-44 whitespace-nowrap' } } },
   { accessorKey: 'direction', header: t('telephony.column.direction'), meta: { class: { th: 'w-28 text-start', td: 'w-28 whitespace-nowrap' } } },
   { accessorKey: 'remoteNumber', header: t('telephony.column.number'), meta: { title: true, class: { th: 'min-w-48 text-start', td: 'max-w-0' } } },
+  { accessorKey: 'line', header: t('telephony.calls.line'), meta: { class: { th: 'text-start', td: 'whitespace-nowrap' } } },
+  ...(queuesEnabled.value
+    ? [
+        { accessorKey: 'queue', header: t('telephony.calls.queue'), meta: { class: { th: 'text-start', td: 'whitespace-nowrap' } } },
+        { accessorKey: 'waitSeconds', header: t('telephony.calls.waitTime'), meta: { class: { th: 'w-24 text-end', td: 'w-24 whitespace-nowrap text-end' } } },
+      ]
+    : []),
   { accessorKey: 'user', header: t('telephony.column.user'), meta: { class: { th: 'text-start', td: 'whitespace-nowrap' } } },
   { accessorKey: 'state', header: t('telephony.column.state'), meta: { class: { th: 'w-32 text-start', td: 'w-32 whitespace-nowrap' } } },
   { accessorKey: 'durationSeconds', header: t('telephony.column.duration'), meta: { class: { th: 'w-24 text-end', td: 'w-24 whitespace-nowrap text-end' } } },
@@ -116,6 +154,38 @@ const columns = computed<TableColumn<TelephonyCall>[]>(() => [
             data-testid="calls-state"
             @update:model-value="value => setFilter('state', String(value))"
           />
+          <USelect
+            :model-value="lineId ? String(lineId) : ALL"
+            :items="lineItems"
+            icon="i-lucide-cable"
+            class="w-full md:w-44"
+            :aria-label="t('telephony.calls.line')"
+            :disabled="!hydrated"
+            data-testid="calls-line"
+            @update:model-value="value => setFilter('lineId', String(value))"
+          />
+          <template v-if="queuesEnabled">
+            <USelect
+              :model-value="queueId ? String(queueId) : ALL"
+              :items="queueItems"
+              icon="i-lucide-users"
+              class="w-full md:w-44"
+              :aria-label="t('telephony.calls.queue')"
+              :disabled="!hydrated"
+              data-testid="calls-queue"
+              @update:model-value="value => setFilter('queueId', String(value))"
+            />
+            <USelect
+              :model-value="abandoned ? 'true' : ALL"
+              :items="abandonedItems"
+              icon="i-lucide-phone-missed"
+              class="w-full md:w-52"
+              :aria-label="t('telephony.calls.abandoned')"
+              :disabled="!hydrated"
+              data-testid="calls-abandoned"
+              @update:model-value="value => setFilter('abandoned', String(value))"
+            />
+          </template>
         </SharedFilterBar>
       </template>
 
@@ -153,12 +223,27 @@ const columns = computed<TableColumn<TelephonyCall>[]>(() => [
             <template v-else><span aria-hidden="true" class="text-muted">—</span><span class="sr-only">{{ t('states.noValue') }}</span></template>
           </NuxtLink>
         </template>
+        <template #line-cell="{ row }">
+          <bdi v-if="row.original.line">{{ row.original.line.name }}</bdi>
+          <template v-else><span aria-hidden="true" class="text-muted">—</span><span class="sr-only">{{ t('states.noValue') }}</span></template>
+        </template>
+        <template #queue-cell="{ row }">
+          <bdi v-if="row.original.queue">{{ row.original.queue.name }}</bdi>
+          <template v-else><span aria-hidden="true" class="text-muted">—</span><span class="sr-only">{{ t('states.noValue') }}</span></template>
+        </template>
+        <template #waitSeconds-cell="{ row }">
+          <bdi v-if="callWait(row.original.waitSeconds)" dir="ltr" class="tabular-nums">{{ callWait(row.original.waitSeconds) }}</bdi>
+          <template v-else><span aria-hidden="true" class="text-muted">—</span><span class="sr-only">{{ t('states.noValue') }}</span></template>
+        </template>
         <template #user-cell="{ row }">
           <bdi v-if="row.original.user">{{ row.original.user.name }}</bdi>
           <template v-else><span aria-hidden="true" class="text-muted">—</span><span class="sr-only">{{ t('states.noValue') }}</span></template>
         </template>
         <template #state-cell="{ row }">
-          <SharedStatusBadge size="sm" :tone="CALL_STATE_TONE[row.original.state]" :label="t(`telephony.state.${row.original.state}`)" />
+          <span class="inline-flex flex-wrap items-center gap-1">
+            <SharedStatusBadge size="sm" :tone="CALL_STATE_TONE[row.original.state]" :label="t(`telephony.state.${row.original.state}`)" />
+            <SharedStatusBadge v-if="row.original.abandoned" size="sm" tone="warning" :label="t('telephony.calls.abandoned')" />
+          </span>
         </template>
         <template #durationSeconds-cell="{ row }">
           <bdi v-if="callDuration(row.original.durationSeconds)" dir="ltr" class="tabular-nums">{{ callDuration(row.original.durationSeconds) }}</bdi>
@@ -171,12 +256,18 @@ const columns = computed<TableColumn<TelephonyCall>[]>(() => [
                 <SharedRecordNumber :value="row.id" />
                 <bdi :dir="row.partner ? 'auto' : 'ltr'" class="min-w-0 truncate font-semibold text-highlighted tabular-nums">{{ callParty(row) || t('states.noValue') }}</bdi>
               </span>
-              <SharedStatusBadge size="sm" :tone="CALL_STATE_TONE[row.state]" :label="t(`telephony.state.${row.state}`)" class="shrink-0" />
+              <span class="flex shrink-0 items-center gap-1">
+                <SharedStatusBadge v-if="row.abandoned" size="sm" tone="warning" :label="t('telephony.calls.abandoned')" />
+                <SharedStatusBadge size="sm" :tone="CALL_STATE_TONE[row.state]" :label="t(`telephony.state.${row.state}`)" />
+              </span>
             </div>
             <div class="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-muted">
               <span class="min-w-0 truncate">
                 {{ t(`telephony.direction.${row.direction}`) }}
                 <template v-if="row.user"> · {{ row.user.name }}</template>
+                <template v-if="row.line"> · {{ row.line.name }}</template>
+                <template v-if="row.queue"> · {{ row.queue.name }}</template>
+                <template v-if="callWait(row.waitSeconds)"> · {{ t('telephony.calls.waitTime') }} <bdi dir="ltr" class="tabular-nums">{{ callWait(row.waitSeconds) }}</bdi></template>
                 <template v-if="callTime(row.startedAt, timeZone)"> · <bdi dir="ltr" class="tabular-nums">{{ callTime(row.startedAt, timeZone) }}</bdi></template>
               </span>
               <bdi v-if="callDuration(row.durationSeconds)" dir="ltr" class="shrink-0 font-medium tabular-nums text-default">{{ callDuration(row.durationSeconds) }}</bdi>

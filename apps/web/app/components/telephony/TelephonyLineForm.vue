@@ -1,25 +1,39 @@
 <script setup lang="ts">
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
-  TelephonyExtensionListSchema,
   TelephonyLineHostInfoSchema,
   TelephonyLineWriteSchema,
   type TelephonyLine,
   type TelephonyLineAuthMethod,
   type TelephonyLineKind,
   type TelephonyLineList,
+  type TelephonyLineNumberWrite,
   type TelephonyLineWrite,
 } from '@liwan/contracts'
 import type { OptionCard } from '@liwan/ui/app/components/shared/form/OptionCards.vue'
 import { ApiError } from '@/composables/useApi'
 import {
   stripLineProvisioning,
-  TELEPHONY_EXTENSIONS_KEY,
   TELEPHONY_HOST_INFO_KEY,
   TELEPHONY_LINES_KEY,
   upsertLineInList,
 } from '@/composables/telephony/linePresentation'
 import { useTelephonyProvisioning } from '@/composables/telephony/useTelephonyProvisioning'
+import {
+  destinationDraft,
+  destinationIncomplete,
+  destinationWrite,
+  extensionItems,
+  type DestinationChoice,
+  type DestinationDraft,
+} from '@/composables/telephony/destinationDraft'
+import {
+  TELEPHONY_QUEUES_FEATURE,
+  useTelephonyExtensionsQuery,
+  useTelephonyQueuesQuery,
+} from '@/composables/telephony/queuePresentation'
+import { hasFeature } from '@/modules/registry'
+import TelephonyDestinationField from './TelephonyDestinationField.vue'
 
 /*
  * Create or edit one telephony line (SIP trunk or FXO/GSM gateway). Used inside `SharedCreatePanel` on
@@ -27,7 +41,6 @@ import { useTelephonyProvisioning } from '@/composables/telephony/useTelephonyPr
  * Passwords are write-only and never stored in Liwan; mode `b` provisioning credentials returned on create are handed
  * to the transient in-memory provisioning banner and stripped before updating the vue-query cache.
  */
-const NONE = 'none'
 const VALID_KINDS = new Set<TelephonyLineKind>(['sip_trunk', 'analog_gateway', 'mobile_gateway'])
 const VALID_AUTH_METHODS = new Set<TelephonyLineAuthMethod>(['credentials', 'ip'])
 const FORM_FIELDS = new Set([
@@ -38,7 +51,7 @@ const FORM_FIELDS = new Set([
 interface NumberRow {
   key: number
   number: string
-  extensionId: string
+  destination: DestinationDraft
 }
 
 const props = defineProps<{
@@ -56,10 +69,9 @@ const { setProvisioning } = useTelephonyProvisioning()
 
 const isEdit = computed(() => Boolean(props.line))
 
-const extensionsQuery = useQuery({
-  queryKey: TELEPHONY_EXTENSIONS_KEY,
-  queryFn: ({ signal }) => $api('/api/v1/telephony/extensions', { schema: TelephonyExtensionListSchema, signal }),
-})
+const extensionsQuery = useTelephonyExtensionsQuery()
+const queuesEnabled = computed(() => hasFeature(me.value, TELEPHONY_QUEUES_FEATURE))
+const queuesQuery = useTelephonyQueuesQuery(queuesEnabled)
 const hostInfoQuery = useQuery({
   queryKey: TELEPHONY_HOST_INFO_KEY,
   queryFn: ({ signal }) => $api('/api/v1/telephony/lines/host-info', { schema: TelephonyLineHostInfoSchema, signal }),
@@ -77,7 +89,7 @@ const form = reactive({
   numbers: (props.line?.numbers ?? []).map((entry, index): NumberRow => ({
     key: index + 1,
     number: entry.number,
-    extensionId: entry.extension ? String(entry.extension.id) : NONE,
+    destination: destinationDraft(entry.destination),
   })),
   callerId: props.line?.callerId ?? '',
   outboundFormat: props.line?.outboundFormat ?? '',
@@ -139,30 +151,27 @@ const authMethodOptions = computed<OptionCard[]>(() => [
 ])
 
 const extensionRows = computed(() => extensionsQuery.data.value?.items ?? [])
-const extensionItems = computed(() => {
-  const knownIds = new Set<number>()
-  const options: Array<{ value: string; label: string }> = [
-    { value: NONE, label: t('telephony.settings.lineNumberUnrouted') },
-  ]
-  for (const ext of extensionRows.value) {
-    if (!ext.active && !form.numbers.some(row => row.extensionId === String(ext.id))) continue
-    knownIds.add(ext.id)
-    options.push({
-      value: String(ext.id),
-      label: ext.user ? `${ext.number} · ${ext.user.name}` : ext.number,
-    })
+const storedDestinations = (props.line?.numbers ?? []).flatMap(entry => (entry.destination ? [entry.destination] : []))
+const extensionOptions = computed(() => extensionItems(
+  extensionRows.value,
+  storedDestinations.flatMap(destination => (destination.extension ? [destination.extension] : [])),
+))
+const queueOptions = computed(() => {
+  const items = (queuesQuery.data.value?.items ?? [])
+    .filter(queue => queue.active || form.numbers.some(row => row.destination.queueId === String(queue.id)))
+    .map(queue => ({ value: String(queue.id), label: `${queue.number} · ${queue.name}` }))
+  const listed = new Set(items.map(item => item.value))
+  for (const { queue } of storedDestinations) {
+    if (!queue || listed.has(String(queue.id))) continue
+    listed.add(String(queue.id))
+    items.push({ value: String(queue.id), label: queue.name })
   }
-  for (const entry of props.line?.numbers ?? []) {
-    if (entry.extension && !knownIds.has(entry.extension.id)) {
-      knownIds.add(entry.extension.id)
-      options.push({
-        value: String(entry.extension.id),
-        label: entry.extension.userName ? `${entry.extension.number} · ${entry.extension.userName}` : entry.extension.number,
-      })
-    }
-  }
-  return options
+  return items
 })
+// A number already routed to a queue keeps showing it, even on a tenant that no longer has the queues feature.
+const destinationTypes = (row: NumberRow): DestinationChoice[] => (
+  queuesEnabled.value || row.destination.type === 'queue' ? ['none', 'extension', 'queue'] : ['none', 'extension']
+)
 
 const snapshot = (values: typeof form) => JSON.stringify({
   name: values.name.trim(),
@@ -172,7 +181,7 @@ const snapshot = (values: typeof form) => JSON.stringify({
   providerPort: values.providerPort,
   authUsername: values.authUsername.trim(),
   authPassword: values.authPassword,
-  numbers: values.numbers.map(row => ({ number: row.number.trim(), extensionId: row.extensionId })),
+  numbers: values.numbers.map(row => ({ number: row.number.trim(), destination: row.destination })),
   callerId: values.callerId.trim(),
   outboundFormat: values.outboundFormat.trim(),
   maxConcurrent: values.maxConcurrent,
@@ -197,7 +206,7 @@ function selectAuthMethod(value: string) {
 
 function addNumberRow() {
   if (locked.value) return
-  form.numbers.push({ key: nextRowKey++, number: '', extensionId: NONE })
+  form.numbers.push({ key: nextRowKey++, number: '', destination: destinationDraft(null) })
 }
 
 function removeNumberRow(key: number) {
@@ -219,13 +228,14 @@ async function copyStaticAddress() {
   }
 }
 
+/** The rows that say something: an untouched empty row is not sent. */
+const filledNumbers = () => form.numbers.filter(row => row.number.trim() !== '' || row.destination.type !== 'none')
+
 function buildPayload() {
-  const numbers = form.numbers
-    .filter(row => row.number.trim() !== '' || row.extensionId !== NONE)
-    .map(row => ({
-      number: row.number.trim(),
-      extensionId: row.extensionId === NONE ? null : Number(row.extensionId),
-    }))
+  const numbers = filledNumbers().map(({ number, destination }): TelephonyLineNumberWrite => ({
+    number: number.trim(),
+    destination: destination.type === 'none' ? null : destinationWrite({ ...destination, type: destination.type }),
+  }))
   const base: Record<string, unknown> = {
     name: form.name.trim(),
     kind: form.kind,
@@ -254,6 +264,10 @@ async function submit() {
   fieldErrors.value = {}
   if (!form.name.trim()) {
     fieldErrors.value = { name: t('telephony.settings.lineNameRequired') }
+    return
+  }
+  if (filledNumbers().some(row => destinationIncomplete(row.destination))) {
+    fieldErrors.value = { numbers: t('telephony.destination.incomplete') }
     return
   }
 
@@ -527,19 +541,16 @@ async function submit() {
                 />
               </UFormField>
 
-              <UFormField
-                :name="`line-number-ext-${index}`"
-                :label="t('telephony.settings.lineNumberExtension')"
-                class="min-w-44 flex-1"
-              >
-                <USelect
-                  v-model="row.extensionId"
-                  :items="extensionItems"
-                  class="w-full"
-                  :disabled="locked"
-                  :data-testid="`telephony-line-number-ext-${index}`"
-                />
-              </UFormField>
+              <TelephonyDestinationField
+                v-model="row.destination"
+                class="flex-2"
+                :name="`telephony-line-number-destination-${index}`"
+                :label="t('telephony.settings.lineNumberDestination')"
+                :types="destinationTypes(row)"
+                :extensions="extensionOptions"
+                :queues="queueOptions"
+                :disabled="locked"
+              />
 
               <UButton
                 type="button"

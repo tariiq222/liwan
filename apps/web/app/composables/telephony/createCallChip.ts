@@ -7,6 +7,7 @@ import type {
   CallChipState,
 } from '@liwan/ui/app/composables/useCallChip'
 import { callDuration, callTime } from '../../components/telephony/callPresentation'
+import { hasFeature } from '../../modules/registry'
 import type { AppCallChipHandle, AppCallChipHostContext } from '../../modules/types'
 import {
   useSoftphone,
@@ -15,6 +16,8 @@ import {
   type SoftphoneOptions,
   type SoftphoneStopOptions,
 } from '../useSoftphone'
+import { TELEPHONY_QUEUES_FEATURE } from './queuePresentation'
+import { useAgentStatus } from './useAgentStatus'
 
 const ACTIVE_PHASES = new Set(['ringing', 'calling', 'in-call'])
 
@@ -45,6 +48,12 @@ export function createCallChip(
           ? { userId: context.me.value.id, companyId: context.me.value.company.id }
           : null
       )),
+    })
+
+    const agentStatus = useAgentStatus({
+      $api: context.$api,
+      t: context.t,
+      enabled: () => hasFeature(context.me.value, TELEPHONY_QUEUES_FEATURE),
     })
 
     const callerCard = ref<CallChipCallerCard | null>(null)
@@ -157,6 +166,14 @@ export function createCallChip(
       { immediate: true },
     )
 
+    // A call that was offered and not answered may have put the agent on a break.
+    watch(
+      () => ACTIVE_PHASES.has(phone.state.phase),
+      (active, wasActive) => {
+        if (wasActive && !active) void agentStatus.refresh()
+      },
+    )
+
     const state = computed<CallChipState>(() => ({
       phase: phone.state.phase,
       remote: phone.state.remote,
@@ -172,6 +189,7 @@ export function createCallChip(
       transferError: phone.state.transferError ? context.t('telephony.chip.transferFailed') : null,
       callerCard: callerCard.value,
       callerCardLoading: callerCardLoading.value,
+      agentStatus: agentStatus.control.value,
     }))
 
     const labels = computed<CallChipLabels>(() => ({
@@ -218,11 +236,14 @@ export function createCallChip(
       transfer: raw => translateDialError(phone.transfer(raw)),
       sendDtmf: digit => phone.sendDtmf(digit),
       retry: () => { void phone.retry() },
+      setAgentStatus: value => { void agentStatus.set(value) },
+      refreshAgentStatus: () => { void agentStatus.refresh() },
     }
 
     void phone.register()
+    void agentStatus.refresh()
 
-    return { phone, seam: { state, actions, labels } }
+    return { phone, agentStatus, seam: { state, actions, labels } }
   })!
 
   return {
@@ -230,6 +251,7 @@ export function createCallChip(
     stop: async (stopOptions?: SoftphoneStopOptions) => {
       lookupController?.abort()
       lookupController = null
+      built.agentStatus.stop()
       await built.phone.stop(stopOptions)
       scope.stop()
     },

@@ -2,13 +2,13 @@
 import { useQuery } from '@tanstack/vue-query'
 import { TelephonyCallDetailSchema, TelephonyRecordingLinkSchema } from '@liwan/contracts'
 import { statusTag, type PageHeaderTag } from '@liwan/ui/app/utils/pageHeaderTag'
-import { CALL_STATE_TONE, callDuration, callNumber, callParty, callTime } from '@/components/telephony/callPresentation'
+import { CALL_STATE_TONE, callDuration, callNumber, callParty, callTime, callWait } from '@/components/telephony/callPresentation'
 import { ApiError } from '@/composables/useApi'
 import { owningListBack } from '@/utils/recordListOrigin'
 
 /**
- * One call of the log: who it was with (the title), the employee who took it, when it started, was answered and ended,
- * and its recording for a reader who may listen. The back link and Escape return to the list the reader came from, with
+ * One call of the log: who it was with (the title), the line and queue it came through, how long the caller waited,
+ * the employee who took it, when it started, was answered and ended, and its recording for a reader who may listen. The back link and Escape return to the list the reader came from, with
  * its filters and page; opened directly, they return to the whole log. The recording link lives one minute, so it is
  * asked for on a click rather than on load.
  */
@@ -36,6 +36,7 @@ const tags = computed<PageHeaderTag[]>(() => data.value
   ? [
       { label: t(`telephony.direction.${data.value.direction}`), kind: 'category' },
       statusTag({ tone: CALL_STATE_TONE[data.value.state], label: t(`telephony.state.${data.value.state}`) }),
+      ...(data.value.abandoned ? [statusTag({ tone: 'warning', label: t('telephony.calls.abandoned') })] : []),
     ]
   : [])
 const number = computed(() => (data.value ? callNumber(data.value) : null))
@@ -121,6 +122,11 @@ function onAudioError() {
         </SharedPropertyRow>
         <SharedPropertyRow :label="t('telephony.column.duration')">
           <bdi v-if="callDuration(data.durationSeconds)" dir="ltr" class="tabular-nums">{{ callDuration(data.durationSeconds) }}</bdi>
+        </SharedPropertyRow>
+        <SharedPropertyRow v-if="data.line" :label="t('telephony.calls.line')" :value="data.line.name" />
+        <SharedPropertyRow v-if="data.queue" :label="t('telephony.calls.queue')" :value="data.queue.name" />
+        <SharedPropertyRow v-if="callWait(data.waitSeconds)" :label="t('telephony.calls.waitTime')">
+          <bdi dir="ltr" class="tabular-nums">{{ callWait(data.waitSeconds) }}</bdi>
         </SharedPropertyRow>
         <SharedPropertyRow :label="t('telephony.column.user')" :value="data.user?.name" />
       </SharedPropertiesPanel>

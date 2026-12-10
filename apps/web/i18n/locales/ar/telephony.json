@@ -15,7 +15,15 @@
       "noRecording": "لا يوجد تسجيل لهذه المكالمة",
       "recordingExpired": "انتهت صلاحية رابط التسجيل. أعد المحاولة لتشغيله.",
       "retryRecording": "إعادة تحميل التسجيل",
-      "canNotListen": "لا تملك صلاحية الاستماع للتسجيلات"
+      "canNotListen": "لا تملك صلاحية الاستماع للتسجيلات",
+      "line": "الخط",
+      "queue": "قائمة الانتظار",
+      "waitTime": "مدة الانتظار",
+      "abandoned": "غادر قبل الرد",
+      "allLines": "كل الخطوط",
+      "allQueues": "كل قوائم الانتظار",
+      "abandonedOnly": "المكالمات المغادرة فقط",
+      "allCalls": "كل المكالمات"
     },
     "direction": {
       "in": "واردة",
@@ -115,7 +123,6 @@
       "lineNumbersTitle": "الأرقام الواردة والتوجيه (DIDs)",
       "lineNumbersHint": "أضف الأرقام المرتبطة بهذا الخط بالصيغة الدولية (E.164) واختر التمثيلة التي تستقبل المكالمات الواردة لكل رقم.",
       "lineNumber": "الرقم (E.164)",
-      "lineNumberExtension": "التوجيه إلى تمثيلة",
       "lineNumberUnrouted": "بلا توجيه",
       "lineAddNumber": "إضافة رقم",
       "lineRemoveNumber": "حذف الرقم",
@@ -167,7 +174,40 @@
       "recordingAnnouncementHint": "يسمع من يجيب على المكالمة تنبيه التسجيل بعد ردّه، فقط عندما تكون السياسة «تسجيل دائم».",
       "recordingRetentionDays": "مدة الحفظ (أيام)",
       "recordingRetentionDaysHint": "من يوم إلى 3650 يومًا؛ يحذف الوكيل التسجيل بعد هذه المدة في كل الشركات.",
-      "recordingForbidden": "لا يغيّر سياسة التسجيل إلا مدير الشركة الرئيسية، لأنها تسري على كل شركات قاعدة البيانات."
+      "recordingForbidden": "لا يغيّر سياسة التسجيل إلا مدير الشركة الرئيسية، لأنها تسري على كل شركات قاعدة البيانات.",
+      "lineNumberDestination": "التوجيه",
+      "queues": "قوائم الانتظار",
+      "queuesHint": "وزّع المكالمات الواردة على عدة تحويلات، مع انتظار منظّم ووجهة بديلة.",
+      "queueSettings": "إعدادات الانتظار والموظفين",
+      "queueSettingsHint": "تسري على كل شركات قاعدة البيانات، ويغيّرها مدير الاتصالات في الشركة الرئيسية فقط.",
+      "queueSettingsForbidden": "هذه الإعدادات يغيّرها مدير الاتصالات في الشركة الرئيسية فقط",
+      "queueDefaultStrategy": "طريقة التوزيع المبدئية",
+      "queueDefaultStrategyHint": "تبدأ بها كل قائمة جديدة.",
+      "queueDefaultHoldMusic": "ما يسمعه المنتظر مبدئيًا",
+      "queueRingSeconds": "مدة الرنين عند الموظف (ثانية)",
+      "queueRingSecondsHint": "بعدها تنتقل المكالمة إلى عضو آخر",
+      "queueWrapUpSeconds": "مهلة ما بعد المكالمة (ثانية)",
+      "queueWrapUpSecondsHint": "لا تصل للموظف مكالمة جديدة خلالها",
+      "queueDefaultMaxWaitingCallers": "أقصى عدد للمنتظرين مبدئيًا",
+      "queueDefaultMaxWaitingCallersHint": "القيمة 0 تعني بلا حد",
+      "abandonedThresholdSeconds": "أقل انتظار تُحسب معه المكالمة مغادرة (ثانية)",
+      "abandonedThresholdSecondsHint": "من يغلق قبلها لا يُحسب",
+      "agentAutoUnavailableMissedCalls": "مكالمات فائتة تضع الموظف في استراحة",
+      "agentAutoUnavailableMissedCallsHint": "القيمة 0 توقف الاستراحة التلقائية",
+      "agentStatusPolicyLabel": "من يغيّر حالة الموظف",
+      "agentStatusPolicyDescription": "متاح أو في استراحة أو غير متصل.",
+      "agentStatusPolicy": {
+        "agent": "الموظف نفسه",
+        "supervisor": "المشرف",
+        "both": "الموظف والمشرف"
+      },
+      "agentStatusPolicyHint": {
+        "agent": "يغيّر كل موظف حالته، ولا يغيّرها المشرف.",
+        "supervisor": "المشرف وحده يغيّر الحالات.",
+        "both": "يستطيع الاثنان تغيير الحالة."
+      },
+      "breakReasons": "أسباب الاستراحة",
+      "breakReasonsHint": "يختار منها الموظف عند أخذ استراحة، وتسري على كل شركات قاعدة البيانات."
     },
     "chip": {
       "label": "المكالمة",
@@ -211,6 +251,139 @@
         "startFailed": "تعذّر تشغيل الهاتف.",
         "callFailed": "تعذّر إتمام المكالمة."
       }
+    },
+    "agent": {
+      "title": "الموظفون المستقبلون للمكالمات",
+      "myStatus": "حالتي",
+      "status": {
+        "available": "متاح",
+        "break": "في استراحة",
+        "offline": "غير متصل"
+      },
+      "breakReasonLabel": "سبب الاستراحة",
+      "autoMissedCalls": "وُضع في استراحة بعد مكالمات لم يرد عليها",
+      "deviceRegistered": "الجهاز متصل",
+      "deviceUnregistered": "الجهاز غير متصل",
+      "deviceUnknown": "حالة الجهاز غير معروفة",
+      "extension": "التحويلة",
+      "name": "الموظف",
+      "queues": "قوائم الانتظار",
+      "changedAt": "آخر تغيير",
+      "empty": "لا يوجد موظفون في قوائم الانتظار بعد",
+      "managedBySupervisor": "المشرف هو من يغيّر حالتك",
+      "managedByAgent": "كل موظف يغيّر حالته بنفسه",
+      "description": "موظفو التحويلات وحالتهم الآن وقوائم الانتظار التي يستقبلون مكالماتها.",
+      "phone": "الهاتف",
+      "statusOf": "حالة {name}",
+      "loadFailed": "تعذر تحميل حالتك"
+    },
+    "destination": {
+      "type": {
+        "none": "غير موجّه",
+        "extension": "تحويلة",
+        "queue": "قائمة انتظار",
+        "announcement": "رسالة صوتية",
+        "external": "رقم خارجي",
+        "hangup": "إنهاء المكالمة"
+      },
+      "announcement": {
+        "unavailable": "لا يمكن استقبال المكالمة",
+        "try_later": "حاول لاحقًا",
+        "closed": "نحن مغلقون"
+      },
+      "announcementLabel": "الرسالة",
+      "extension": "التحويلة",
+      "queue": "قائمة الانتظار",
+      "number": "الرقم الخارجي",
+      "chooseExtension": "اختر تحويلة",
+      "chooseQueue": "اختر قائمة انتظار",
+      "queueNamed": "قائمة {name}",
+      "incomplete": "أكمل وجهة المكالمة قبل الحفظ"
+    },
+    "queue": {
+      "add": "إضافة قائمة انتظار",
+      "addTitle": "إضافة قائمة انتظار",
+      "addHint": "ينتظر المتصلون في القائمة حتى يرد أحد أعضائها.",
+      "create": "إنشاء القائمة",
+      "editTitle": "تعديل قائمة الانتظار",
+      "saved": "حُفظت قائمة الانتظار",
+      "empty": "لا توجد قوائم انتظار بعد",
+      "emptyHint": "أنشئ قائمة لتوزيع المكالمات على عدة تحويلات بدل تحويلة واحدة.",
+      "inactive": "متوقفة",
+      "membersTotal": "عدد الأعضاء: {total}",
+      "basicsTitle": "بيانات القائمة",
+      "name": "اسم القائمة",
+      "namePlaceholder": "مثال: خدمة العملاء",
+      "nameRequired": "اكتب اسم القائمة",
+      "number": "الرقم الداخلي",
+      "numberHint": "من رقمين إلى 10 أرقام، ولا يطابق رقم تحويلة",
+      "numberInvalid": "الرقم الداخلي من رقمين إلى 10 أرقام",
+      "active": "القائمة تعمل",
+      "activeHint": "القائمة المتوقفة لا تستقبل مكالمات",
+      "membersTitle": "التوزيع والأعضاء",
+      "membersHint": "من يستقبل مكالمات القائمة، وبأي طريقة.",
+      "membersEmpty": "لم تضف أي تحويلة بعد",
+      "memberAdd": "إضافة عضو",
+      "memberUp": "قدّم {name}",
+      "memberDown": "أخّر {name}",
+      "memberRemove": "أزل {name}",
+      "strategyLabel": "طريقة التوزيع",
+      "strategy": {
+        "ring_all": "رنين للجميع",
+        "longest_idle": "الأطول فراغًا",
+        "round_robin": "بالتناوب",
+        "sequential": "بالترتيب"
+      },
+      "strategyHint": {
+        "ring_all": "ترن كل التحويلات المتاحة معًا ويرد أسرعها.",
+        "longest_idle": "تذهب المكالمة لمن مضى عليه أطول وقت بلا مكالمة.",
+        "round_robin": "تتوزع المكالمات على الأعضاء بالدور.",
+        "sequential": "يرن العضو الأول في القائمة، ثم الذي يليه."
+      },
+      "waitingTitle": "الانتظار",
+      "maxWaitSeconds": "أقصى مدة انتظار (ثانية)",
+      "maxWaitSecondsHint": "بعدها ينتقل المتصل إلى الوجهة البديلة",
+      "maxWaitingCallers": "أقصى عدد للمنتظرين",
+      "maxWaitingCallersHint": "القيمة 0 تعني بلا حد",
+      "noAnswerRetries": "محاولات الرنين قبل التحويل",
+      "noAnswerRetriesHint": "عدد المرات التي لا يرد فيها أحد قبل الانتقال إلى الوجهة البديلة",
+      "holdMusicLabel": "ما يسمعه المنتظر",
+      "holdMusic": {
+        "default": "موسيقى الانتظار",
+        "ringback": "نغمة الرنين",
+        "silence": "صمت"
+      },
+      "positionAnnouncement": "إبلاغ المتصل بترتيبه",
+      "positionAnnouncementHint": "يسمع المنتظر ترتيبه في الدور على فترات",
+      "positionAnnouncementSeconds": "الفترة بين الإعلانين (ثانية)",
+      "noAnswerTitle": "عند عدم الرد",
+      "noAnswerHint": "إلى أين يذهب المتصل إذا انتهى وقت الانتظار أو امتلأت القائمة.",
+      "noAnswerDestination": "الوجهة البديلة",
+      "recordingTitle": "التسجيل",
+      "recordingLabel": "تسجيل مكالمات القائمة",
+      "recording": {
+        "policy": "حسب سياسة التسجيل",
+        "never": "لا تُسجَّل أبدًا"
+      },
+      "recordingHint": {
+        "policy": "تتبع إعداد تسجيل المكالمات العام.",
+        "never": "لا تُسجَّل مكالمات هذه القائمة حتى لو كان التسجيل مفعّلًا."
+      },
+      "dangerTitle": "حذف القائمة",
+      "delete": "حذف القائمة",
+      "deleteHint": "لا يمكن حذف قائمة يوجّه إليها رقم أو قائمة أخرى.",
+      "deleteTitle": "حذف «{name}»؟",
+      "deleteDescription": "تُحذف القائمة وعضوياتها، وتبقى المكالمات السابقة في السجل."
+    },
+    "breakReason": {
+      "name": "سبب الاستراحة",
+      "namePlaceholder": "مثال: صلاة",
+      "sequence": "الترتيب",
+      "forbidden": "أسباب الاستراحة يغيّرها مدير الاتصالات في الشركة الرئيسية فقط",
+      "delete": "حذف السبب «{name}»",
+      "deleteTitle": "حذف السبب «{name}»؟",
+      "deleteDescription": "من في استراحة بهذا السبب يبقى في استراحته بلا سبب.",
+      "deleteConfirm": "حذف السبب"
     }
   }
 }
