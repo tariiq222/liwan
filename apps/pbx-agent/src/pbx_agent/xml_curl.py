@@ -22,6 +22,7 @@ import base64
 import binascii
 import hmac
 import ipaddress
+import logging
 import re
 import socket
 import time
@@ -41,6 +42,8 @@ if TYPE_CHECKING:
     from pbx_agent.cell_db import CellStore, LineRow, QueueRow
     from pbx_agent.settings import Settings
     from pbx_agent.tenants import TenantConfig
+
+log = logging.getLogger(__name__)
 
 FS_SECRET_HEADER = "X-Liwan-FS-Secret"
 XML_MEDIA_TYPE = "application/xml"
@@ -139,26 +142,46 @@ def _sanitize_did(raw: str) -> str | None:
     return cleaned
 
 
-def _recording_actions(tenant: TenantConfig, settings: Settings, store: CellStore) -> list[str]:
-    """Dialplan recording actions for one tenant, only when the fail-closed recording gate allows."""
+def _recording_actions(
+    tenant: TenantConfig,
+    settings: Settings,
+    store: CellStore,
+    sound_available: Callable[[str], bool],
+    *,
+    caller_answered: bool = False,
+) -> list[str]:
+    """Dialplan recording actions for one tenant, only when the fail-closed recording gate allows.
+
+    A missing announcement means no recording. ``caller_answered`` is for a caller a queue already answered: there
+    ``record_session`` would start at once and keep the ringing, so the answering leg starts the recording instead.
+    """
     cfg = recording_gate(settings.recordings_dir, tenant, store)
     if cfg is None:
         return []
     rec_path = recording_target(settings.recordings_dir, tenant.tenant_id, "${uuid}")
     actions = ['        <action application="set" data="RECORD_STEREO=true"/>']
     if cfg.announce is True:
+        if not sound_available(settings.recording_announce_sound):
+            log.warning("recording not started: tenant %s (announcement missing)", tenant.tenant_id)
+            return []
         sound = _esc(settings.recording_announce_sound)
         actions.append(f'        <action application="export" data="nolocal:execute_on_answer=playback {sound}"/>')
-    actions.append('        <action application="set" data="media_bug_answer_req=true"/>')
-    actions.append(f'        <action application="record_session" data="{_esc(rec_path)}"/>')
+    if caller_answered:
+        # ``${uuid}`` is expanded by the export, so it names the caller's channel on the answering leg too.
+        actions.append(_action("export", f"nolocal:api_on_answer=uuid_record ${{uuid}} start {rec_path}"))
+    else:
+        actions.append('        <action application="set" data="media_bug_answer_req=true"/>')
+        actions.append(f'        <action application="record_session" data="{_esc(rec_path)}"/>')
     return actions
 
 
 def _no_answer_recording_actions(
-    tenant: TenantConfig, queue: QueueRow, settings: Settings, store: CellStore
+    tenant: TenantConfig, queue: QueueRow, settings: Settings, store: CellStore, sound_available: Callable[[str], bool]
 ) -> list[str]:
     """Recording of a caller a queue hands to a person outside it; a queue set to ``never`` records none of its calls."""
-    return _recording_actions(tenant, settings, store) if queue.recording == "policy" else []
+    if queue.recording != "policy":
+        return []
+    return _recording_actions(tenant, settings, store, sound_available, caller_answered=True)
 
 
 def _sip_auth_identity_matches(params: Mapping[str, str], allowed: set[str]) -> bool:
@@ -410,6 +433,7 @@ def _render_no_answer(
     store: CellStore,
     now: float,
     waiting_count: Callable[[str, int], int],
+    sound_available: Callable[[str], bool],
 ) -> str:
     """Where a queue sends a caller no agent took: maximum wait, exhausted retries or a full queue."""
     # Only a channel this dialplan put into the queue gets here: dialing the destination name does nothing.
@@ -456,7 +480,7 @@ def _render_no_answer(
             actions.extend(
                 [
                     *_tenant_call_actions(tenant),
-                    *_no_answer_recording_actions(tenant, queue, settings, store),
+                    *_no_answer_recording_actions(tenant, queue, settings, store, sound_available),
                     _action("bridge", f"user/{target}@{tenant.domain}"),
                 ]
             )
@@ -473,7 +497,7 @@ def _render_no_answer(
                 [
                     *_tenant_call_actions(tenant),
                     *_outbound_line_actions(tenant, line, target, caller_key=f"queue_{queue.queue_id}", settings=settings),
-                    *_no_answer_recording_actions(tenant, queue, settings, store),
+                    *_no_answer_recording_actions(tenant, queue, settings, store, sound_available),
                     _outbound_bridge_action(tenant, line, target),
                 ]
             )
@@ -530,6 +554,7 @@ def _render_mode_b_inbound(
     settings: Settings,
     store: CellStore,
     waiting_count: Callable[[str, int], int],
+    sound_available: Callable[[str], bool],
 ) -> str:
     if not raw_line_id.isascii() or not raw_line_id.isdigit():
         return NOT_FOUND_XML
@@ -562,7 +587,7 @@ def _render_mode_b_inbound(
         _action("set", f"liwan_line_id={mode_b_line_id}"),
         f'        <action application="limit" data="hash liwan_co_calls {_esc(tenant.tenant_id)} {tenant.max_concurrent_calls} !USER_BUSY"/>',
         '        <action application="set" data="hangup_after_bridge=true"/>',
-        *_recording_actions(tenant, settings, store),
+        *_recording_actions(tenant, settings, store, sound_available),
         f'        <action application="bridge" data="user/{_esc(target_ext)}@{_esc(tenant.domain)}"/>',
     ]
     return _dialplan_xml(tenant.context, f"mode_b_inbound_{mode_b_line_id}_{target_ext}", actions)
@@ -576,6 +601,7 @@ def _render_tenant_dialplan(
     store: CellStore,
     now: float,
     waiting_count: Callable[[str, int], int],
+    sound_available: Callable[[str], bool],
 ) -> str:
     # Fail-closed domain check: the channel domain MUST match the tenant's own domain.
     domain = (
@@ -601,13 +627,20 @@ def _render_tenant_dialplan(
             store=store,
             now=now,
             waiting_count=waiting_count,
+            sound_available=sound_available,
         )
 
     # 0. Authenticated mode-b customer gateway inbound call.
     raw_mode_b = (params.get("variable_liwan_mode_b_line_id") or "").strip()
     if raw_mode_b:
         return _render_mode_b_inbound(
-            tenant, raw_mode_b, dest, settings=settings, store=store, waiting_count=waiting_count
+            tenant,
+            raw_mode_b,
+            dest,
+            settings=settings,
+            store=store,
+            waiting_count=waiting_count,
+            sound_available=sound_available,
         )
 
     # 1. Internal extension or queue call within THIS tenant ONLY (never emergency numbers).
@@ -623,7 +656,7 @@ def _render_tenant_dialplan(
                 '        <action application="export" data="liwan_direction=internal"/>',
                 f'        <action application="limit" data="hash liwan_co_calls {_esc(tenant.tenant_id)} {tenant.max_concurrent_calls} !USER_BUSY"/>',
                 '        <action application="set" data="hangup_after_bridge=true"/>',
-                *_recording_actions(tenant, settings, store),
+                *_recording_actions(tenant, settings, store, sound_available),
                 f'        <action application="bridge" data="user/{_esc(dest)}@{_esc(tenant.domain)}"/>',
             ]
             return _dialplan_xml(tenant.context, f"internal_{dest}", actions)
@@ -661,7 +694,7 @@ def _render_tenant_dialplan(
         '        <action application="export" data="liwan_direction=out"/>',
         f'        <action application="limit" data="hash liwan_co_calls {_esc(tenant.tenant_id)} {tenant.max_concurrent_calls} !USER_BUSY"/>',
         *_outbound_line_actions(tenant, line, dest, caller_key=caller_key, settings=settings),
-        *_recording_actions(tenant, settings, store),
+        *_recording_actions(tenant, settings, store, sound_available),
         _outbound_bridge_action(tenant, line, dest),
     ]
     return _dialplan_xml(tenant.context, f"outbound_{line.line_id}", actions)
@@ -673,6 +706,7 @@ def _render_public_dialplan(
     settings: Settings,
     store: CellStore,
     waiting_count: Callable[[str, int], int],
+    sound_available: Callable[[str], bool],
     is_tenant_purged: Callable[[str], bool] | None = None,
 ) -> str:
     raw_dest = (params.get("Caller-Destination-Number") or params.get("Hunt-Destination-Number") or "").strip()
@@ -734,7 +768,7 @@ def _render_public_dialplan(
         _action("set", f"liwan_line_id={line_id}"),
         f'        <action application="limit" data="hash liwan_co_calls {_esc(tenant.tenant_id)} {tenant.max_concurrent_calls} !USER_BUSY"/>',
         '        <action application="set" data="hangup_after_bridge=true"/>',
-        *_recording_actions(tenant, settings, store),
+        *_recording_actions(tenant, settings, store, sound_available),
         f'        <action application="bridge" data="user/{_esc(target_ext)}@{_esc(tenant.domain)}"/>',
     ]
     return _dialplan_xml("public", f"inbound_{tenant.tenant_id}_{target_ext}", actions)
@@ -775,17 +809,29 @@ def _render_dialplan(
     store: CellStore,
     now: float,
     waiting_count: Callable[[str, int], int],
+    sound_available: Callable[[str], bool],
     is_tenant_purged: Callable[[str], bool] | None = None,
 ) -> str:
     context = (params.get("Caller-Context") or params.get("Hunt-Context") or "").strip()
     if context == "public":
         return _render_public_dialplan(
-            params, settings=settings, store=store, waiting_count=waiting_count, is_tenant_purged=is_tenant_purged
+            params,
+            settings=settings,
+            store=store,
+            waiting_count=waiting_count,
+            sound_available=sound_available,
+            is_tenant_purged=is_tenant_purged,
         )
     tenant = settings.tenants.by_context(context)
     if tenant is not None and (is_tenant_purged is None or not is_tenant_purged(tenant.tenant_id)):
         return _render_tenant_dialplan(
-            tenant, params, settings=settings, store=store, now=now, waiting_count=waiting_count
+            tenant,
+            params,
+            settings=settings,
+            store=store,
+            now=now,
+            waiting_count=waiting_count,
+            sound_available=sound_available,
         )
     return NOT_FOUND_XML
 
@@ -1048,6 +1094,7 @@ def render_xml_curl(
     resolve_host: Callable[[str], Sequence[str]] = _default_resolve_host,
     is_tenant_purged: Callable[[str], bool] | None = None,
     waiting_count: Callable[[str, int], int] = lambda _tenant_id, _queue_id: 0,
+    sound_available: Callable[[str], bool] = lambda _path: False,
 ) -> str:
     """Render one FreeSWITCH ``mod_xml_curl`` response document."""
     section = (params.get("section") or "").strip().lower()
@@ -1060,6 +1107,7 @@ def render_xml_curl(
             store=store,
             now=clock(),
             waiting_count=waiting_count,
+            sound_available=sound_available,
             is_tenant_purged=is_tenant_purged,
         )
     if section == "configuration":
@@ -1083,6 +1131,7 @@ def register_xml_curl_route(
     clock: Callable[[], float] = time.time,
     is_tenant_purged: Callable[[str], bool] | None = None,
     waiting_count: Callable[[str, int], int],
+    sound_available: Callable[[str], bool],
 ) -> None:
     """Mount the internal ``POST /fs/xml-curl`` route on ``app``."""
 
@@ -1100,5 +1149,6 @@ def register_xml_curl_route(
             clock=clock,
             is_tenant_purged=is_tenant_purged,
             waiting_count=waiting_count,
+            sound_available=sound_available,
         )
         return Response(content=xml, media_type=XML_MEDIA_TYPE)

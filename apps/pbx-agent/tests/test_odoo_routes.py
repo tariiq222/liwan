@@ -208,7 +208,7 @@ class OdooRoutesTest(unittest.TestCase):
         self.assertEqual(sync_b.json()["device_username"], "line_9")
         self.assertTrue(sync_b.json()["device_password"])
 
-        self.esl.answers["sofia status profile external reg line_9@acme.example.test"] = (
+        self.esl.answers["sofia status profile external user line_9@acme.example.test"] = (
             "Registrations:\nUser: line_9@acme.example.test\nTotal items returned: 1\n"
         )
         tested_b = signed_request(self.client, "POST", "/lines/9/test", payload={"database": "liwan_acme"})
@@ -339,11 +339,11 @@ class OdooRoutesTest(unittest.TestCase):
         )
         self.assertEqual(refused.status_code, 422)
 
-        self.esl.answers["sofia status profile internal reg 1001@acme.example.test"] = (
+        self.esl.answers["sofia status profile internal user 1001@acme.example.test"] = (
             "Registrations:\nUser: 1001@acme.example.test\nTotal items returned: 1\n"
         )
-        self.esl.answers["sofia status profile internal reg 1002@acme.example.test"] = "Total items returned: 0\n"
-        self.esl.answers["sofia status profile internal reg 1003@acme.example.test"] = "Total items returned: 0\n"
+        self.esl.answers["sofia status profile internal user 1002@acme.example.test"] = "Total items returned: 0\n"
+        self.esl.answers["sofia status profile internal user 1003@acme.example.test"] = "Total items returned: 0\n"
         state = signed_request(self.client, "GET", "/agents/state")
         self.assertEqual(state.status_code, 200)
         self.assertEqual(

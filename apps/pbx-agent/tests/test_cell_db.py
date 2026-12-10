@@ -27,6 +27,7 @@ from pbx_agent.cell_db import (  # noqa: E402
     SELECT_TENANT_LINE_IDS_SQL,
     UPSERT_RECORDING_CONFIG_SQL,
     UPSERT_SESSION_SQL,
+    CellSchemaError,
     CellStoreError,
     PostgresCellStore,
     parse_gateway_name,
@@ -94,6 +95,16 @@ class PostgresCellStoreTest(unittest.TestCase):
         with self.assertRaises(CellStoreError) as ctx:
             store.upsert_recording_config("acme", policy="always", announce=True)
         self.assertNotIn("UltraSecretDBPassword99", str(ctx.exception))
+
+    def test_check_schema_refuses_the_old_route_column(self) -> None:
+        old = PostgresCellStore(
+            "postgresql://u:p@host/db",
+            connect=lambda _dsn, **_kw: _FakeConn([], {"column_name = 'target_extension'": [(1,)]}),
+        )
+        with self.assertRaisesRegex(CellSchemaError, "recreate the cell-db volume"):
+            old.check_schema()
+        current = PostgresCellStore("postgresql://u:p@host/db", connect=lambda _dsn, **_kw: _FakeConn([]))
+        current.check_schema()
 
     def test_all_tenant_mutations_scope_sql_with_tenant_id(self) -> None:
         executed: list[tuple[str, tuple[Any, ...]]] = []

@@ -15,6 +15,7 @@ import re
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
+from urllib.parse import unquote
 
 ESL_STATES = {
     "CHANNEL_CREATE": "ringing",
@@ -379,8 +380,8 @@ def _is_agent_leg(variables: dict[str, Any]) -> bool:
 
 
 def _agent_extension(variables: dict[str, Any]) -> str | None:
-    """The extension of ``cc_agent`` (``<extension>@<domain>``)."""
-    return _text((_text(variables.get("cc_agent")) or "").partition("@")[0])
+    """The extension of ``cc_agent`` (``<extension>@<domain>``, URL-encoded in a JSON CDR)."""
+    return _text(unquote(_text(variables.get("cc_agent")) or "").partition("@")[0])
 
 
 def _positive_int(value: object) -> int | None:

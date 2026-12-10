@@ -280,6 +280,18 @@ class EslClient:
         safe_uuid = _require_safe_token(channel_uuid, "channel_uuid")
         self.run(f"uuid_broadcast {safe_uuid} {_require_argument(path, 'path')} {_require_safe_token(legs, 'legs')}")
 
+    def sound_available(self, path: str) -> bool:
+        """Whether FreeSWITCH can play ``path``: playing a missing file still answers ``+OK``, so it is asked first.
+
+        A stream URI (``tone_stream://``) names no file. Any ESL error answers ``False``.
+        """
+        if "://" in path:
+            return True
+        try:
+            return self.run(f"file_exists {_require_argument(path, 'path')}") == "true"
+        except EslError:
+            return False
+
     def start_recording(self, channel_uuid: str, path: str) -> None:
         safe_uuid = _require_safe_token(channel_uuid, "channel_uuid")
         self.run(f"uuid_record {safe_uuid} start {_require_argument(path, 'path')}")
@@ -320,13 +332,13 @@ class EslClient:
         return "unknown"
 
     def user_registered(self, domain: str, username: str, *, profile: str = "internal") -> bool:
-        """``sofia status profile {profile} reg {username}@{domain}``: ``True`` when at least one registration exists."""
+        """``sofia status profile {profile} user {username}@{domain}``: ``True`` when at least one registration exists."""
         safe_profile = _require_safe_token(profile, "profile")
         safe_user = _require_safe_token(username, "username")
         safe_domain = _require_safe_token(domain.lower(), "domain")
         target = f"{safe_user}@{safe_domain}"
         try:
-            reply = self._command(f"sofia status profile {safe_profile} reg {target}")
+            reply = self._command(f"sofia status profile {safe_profile} user {target}")
         except EslError:
             return False
         text = reply.strip()

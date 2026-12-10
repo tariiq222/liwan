@@ -35,7 +35,6 @@ EXPECTED = [
     'freeswitch/vars.xml',
     'postgres/01-schema.sql',
     'sounds/README.md',
-    'sounds/music/.gitkeep',
     'test-page/index.html',
 ]
 
@@ -228,6 +227,8 @@ class RenderedCell(unittest.TestCase):
                 ],
                 rendered_dirs,
             )
+            # mod_local_stream tries to play every file there, so the renderer puts none.
+            self.assertEqual([], list((out / 'sounds/music').iterdir()))
             self.assertTrue(stdout.splitlines()[-1].startswith(f'render: {len(EXPECTED)} files written to '), stdout)
             self.assertIn('esl-secret-value', (out / 'freeswitch/autoload_configs/event_socket.conf.xml').read_text())
             self.assertIn('xml-curl-secret-value', (out / 'freeswitch/autoload_configs/xml_curl.conf.xml').read_text())

@@ -88,13 +88,14 @@ TEMPLATES = (
     ('coturn/turnserver.conf', 'coturn/turnserver.conf.template'),
     ('compose.yml', 'compose.yml'),
 )
-# Written verbatim: none holds any secret or per-cell value. The sounds entries create the directories Compose mounts.
+# Written verbatim: none holds any secret or per-cell value. The sounds entry creates the directory Compose mounts.
 STATIC_FILES = (
     ('postgres/01-schema.sql', 'postgres/01-schema.sql'),
     ('test-page/index.html', 'test-page/index.html'),
     ('sounds/README.md', 'sounds/README.md'),
-    ('sounds/music/.gitkeep', 'sounds/music/.gitkeep'),
 )
+# Created empty: ``mod_local_stream`` tries to play every file in the music directory.
+STATIC_DIRECTORIES = ('sounds/music',)
 # Defaults applied when the env file leaves an optional cell parameter absent or empty.
 PORT_DEFAULTS = {
     'LIWAN_TELEPHONY_SIP_PORT': (5060, 1024, 65535),
@@ -591,6 +592,10 @@ def write_package(out: Path, files: dict[str, str], force: bool) -> list[Path]:
                 current = current.parent
         write_file(path, text)
         written.append(path)
+    for target in STATIC_DIRECTORIES:
+        path = out / target
+        path.mkdir(parents=True, exist_ok=True)
+        path.chmod(SUBDIRECTORY_MODE)
     return written
 
 

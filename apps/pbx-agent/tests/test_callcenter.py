@@ -30,7 +30,7 @@ REGISTERED = "Total items returned: 1\n"
 
 
 def registration_command(agent: str) -> str:
-    return f"sofia status profile internal reg {agent}"
+    return f"sofia status profile internal user {agent}"
 
 
 def queue_event(action: str, *, queue: str = QUEUE, agent: str = AGENT, caller: str = CALLER, cause: str = "") -> dict[str, str]:
@@ -130,8 +130,7 @@ class CallCenterTest(unittest.TestCase):
             {"Event-Name": "CUSTOM", "Event-Subclass": "sofia::expire", "user": "1001", "host": "acme.example.test"}
         )
         self.assertEqual(self.commands("callcenter_config agent set status")[-1], available)
-        self.store.upsert_agent_status("acme", extension="1001", status="break")
-        self.engine.agent_status_requested(self.tenant, "1001")
+        self.engine.agent_status_requested(self.tenant, "1001", "break")
         self.assertEqual(self.commands("callcenter_config agent set status")[-1], f"callcenter_config agent set status {AGENT} 'On Break'")
 
     def test_recording_starts_only_when_an_agent_answers(self) -> None:
@@ -148,6 +147,14 @@ class CallCenterTest(unittest.TestCase):
         for tag in ("liwan_queue_outcome answered", "liwan_queue_left_epoch 1700000000", "liwan_answered_extension 1001"):
             self.assertIn(f"uuid_setvar {CALLER} {tag}", self.esl.commands)
         self.assertEqual(self.engine.waiting_count("acme", 4), 0)
+
+    def test_a_missing_announcement_file_records_nothing(self) -> None:
+        # ``uuid_broadcast`` of a missing file still answers ``+OK``.
+        self.store.upsert_recording_config("acme", policy="always", announce=True)
+        self.esl.answers[f"file_exists {self.settings.recording_announce_sound}"] = "false"
+        self.engine.handle_event(queue_event("bridge-agent-start"))
+        self.assertEqual(self.commands("uuid_broadcast"), [])
+        self.assertEqual(self.commands("uuid_record"), [])
 
     def test_the_recording_gate_fails_closed_on_queue_calls(self) -> None:
         def answered() -> list[str]:
@@ -220,6 +227,20 @@ class CallCenterTest(unittest.TestCase):
                 },
             },
         )
+
+    def test_only_a_changed_status_forgets_the_missed_calls(self) -> None:
+        self.store.upsert_queue_config("acme", ring_seconds=20, wrap_up_seconds=10, auto_unavailable_missed_calls=2)
+        self.join()
+        missed = queue_event("bridge-agent-fail", cause="NO_ANSWER")
+        self.engine.handle_event(missed)
+        self.engine.agent_status_requested(self.tenant, "1001", "break")
+        self.engine.agent_status_requested(self.tenant, "1001", "available")
+        self.engine.handle_event(missed)
+        self.assertEqual(self.store.list_agent_statuses("acme"), {"1001": "available"})
+        # The hourly resync sends the same status again.
+        self.engine.agent_status_requested(self.tenant, "1001", "available")
+        self.engine.handle_event(missed)
+        self.assertEqual(self.store.list_agent_statuses("acme"), {"1001": "break"})
 
     def test_a_zero_missed_call_limit_never_changes_the_agent(self) -> None:
         self.store.upsert_queue_config("acme", ring_seconds=20, wrap_up_seconds=10, auto_unavailable_missed_calls=0)

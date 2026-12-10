@@ -76,8 +76,7 @@ services:
 
   freeswitch:
     # FreeSWITCH 1.10.12-release (linux/amd64), pinned by digest; includes mod_xml_curl, mod_hash, mod_json_cdr and
-    # mod_opus (design D2, 2026-12-08). That it also ships mod_callcenter and mod_local_stream (call queues) is
-    # unverified.
+    # mod_opus (design D2, 2026-12-08), and mod_callcenter and mod_local_stream for call queues.
     image: safarov/freeswitch:1.10.12@sha256:b31c743f4c911a19687c61e3214968f2a24f93f9d3d667cc26284192e158ffc6
     restart: unless-stopped
     logging: *liwan-logging

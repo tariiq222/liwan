@@ -376,6 +376,7 @@ class XmlCurlTest(unittest.TestCase):
             settings=self.settings,
             store=self.store,
             clock=lambda: self.now,
+            sound_available=lambda _path: True,
         )
         self.assertIn("record_session", xml_rec)
         self.assertIn("/acme/${uuid}.wav", xml_rec)
@@ -480,14 +481,19 @@ class XmlCurlTest(unittest.TestCase):
         )
         self.assertIn('status="not found"', unknown)
 
-    def _render(self, params: dict[str, str], *, waiting: int = 0) -> str:
+    def _render(self, params: dict[str, str], *, waiting: int = 0, announcement: bool = True) -> str:
         return render_xml_curl(
             params,
             settings=self.settings,
             store=self.store,
             clock=lambda: self.now,
             waiting_count=lambda _tenant_id, _queue_id: waiting,
+            sound_available=lambda _path: announcement,
         )
+
+    def _records(self, actions: list[tuple[str, str]]) -> bool:
+        """Whether a no-answer dialplan starts a recording when the fallback party answers."""
+        return any(app == "export" and data.startswith("nolocal:api_on_answer=uuid_record ") for app, data in actions)
 
     def _actions(self, xml: str) -> list[tuple[str, str]]:
         return [(a.attrib["application"], a.attrib.get("data", "")) for a in ET.fromstring(xml).findall(".//action")]
@@ -511,7 +517,7 @@ class XmlCurlTest(unittest.TestCase):
             routes=[(did, target_type, target)],
         )
 
-    def _no_answer(self, queue_id: int = 4, **variables: str) -> str:
+    def _no_answer(self, queue_id: int = 4, *, announcement: bool = True, **variables: str) -> str:
         params = {
             "section": "dialplan",
             "Caller-Context": "tenant_acme",
@@ -521,7 +527,7 @@ class XmlCurlTest(unittest.TestCase):
             "variable_liwan_queue_hops": "1",
         }
         params.update({f"variable_{name}": value for name, value in variables.items()})
-        return self._render(params)
+        return self._render(params, announcement=announcement)
 
     def test_callcenter_conf_renders_every_strategy_and_hold_music_of_active_queues(self) -> None:
         cases = (
@@ -625,10 +631,9 @@ class XmlCurlTest(unittest.TestCase):
                 xml = self._no_answer()
                 actions = self._actions(xml)
                 self.assertIn(expected, actions)
-                applications = [application for application, _data in actions]
-                self.assertEqual("record_session" in applications, expected[0] == "bridge")
-                if expected[0] == "bridge":
-                    self.assertLess(applications.index("record_session"), applications.index("bridge"))
+                self.assertEqual(self._records(actions), expected[0] == "bridge")
+                # The queue already answered the caller, so ``record_session`` would keep the ringing.
+                self.assertNotIn("record_session", [application for application, _data in actions])
         # An external destination passes the same ceilings as any outbound call.
         self.store.upsert_queue(replace(queue_row("acme"), no_answer_type="external", no_answer_target="+966501234567"))
         actions = self._actions(self._no_answer())
@@ -647,16 +652,48 @@ class XmlCurlTest(unittest.TestCase):
                 with self.subTest(kind=kind, policy=policy, recording=recording):
                     self.store.upsert_recording_config("acme", policy=policy, announce=True)
                     self.store.upsert_queue(replace(queue, recording=recording))
-                    applications = [application for application, _data in self._actions(self._no_answer())]
-                    self.assertIn("bridge", applications)
-                    self.assertEqual("record_session" in applications, records)
+                    actions = self._actions(self._no_answer())
+                    self.assertIn("bridge", [application for application, _data in actions])
+                    self.assertEqual(self._records(actions), records)
             with self.subTest(kind=kind, quota="full"):
                 self.store.upsert_recording_config("acme", policy="always", announce=True)
                 self.store.upsert_queue(queue)
                 full = self.settings.recordings_dir / "acme" / "full.wav"
                 full.write_bytes(b"x" * 1000)
-                self.assertNotIn("record_session", self._no_answer())
+                self.assertNotIn("uuid_record", self._no_answer())
                 full.unlink()
+
+    def test_no_answer_recording_starts_only_when_the_fallback_party_answers(self) -> None:
+        self.store.upsert_recording_config("acme", policy="always", announce=True)
+        self.store.set_extension_active("acme", extension="1005", active=True)
+        self.store.upsert_queue(replace(queue_row("acme"), no_answer_type="extension", no_answer_target="1005"))
+        actions = self._actions(self._no_answer())
+        target = f"{self.settings.recordings_dir}/acme/${{uuid}}.wav"
+        start = ("export", f"nolocal:api_on_answer=uuid_record ${{uuid}} start {target}")
+        announce = ("export", f"nolocal:execute_on_answer=playback {self.settings.recording_announce_sound}")
+        bridge = ("bridge", "user/1005@acme.example.test")
+        self.assertLess(actions.index(announce), actions.index(bridge))
+        self.assertLess(actions.index(start), actions.index(bridge))
+        self.assertNotIn("record_session", [application for application, _data in actions])
+
+    def test_a_missing_announcement_file_records_no_dialplan_call(self) -> None:
+        self.store.upsert_recording_config("acme", policy="always", announce=True)
+        self.store.set_extension_active("acme", extension="1005", active=True)
+        self.store.upsert_queue(replace(queue_row("acme"), no_answer_type="extension", no_answer_target="1005"))
+        internal = {
+            "section": "dialplan",
+            "Caller-Context": "tenant_acme",
+            "variable_domain_name": "acme.example.test",
+            "Caller-Destination-Number": "1005",
+        }
+        for xml in (self._render(internal, announcement=False), self._no_answer(announcement=False)):
+            self.assertIn("user/1005@acme.example.test", xml)
+            self.assertNotIn("record_session", xml)
+            self.assertNotIn("uuid_record", xml)
+        self.assertIn("record_session", self._render(internal))
+        # Without an announcement to play there is no file to miss.
+        self.store.upsert_recording_config("acme", policy="always", announce=False)
+        self.assertIn("record_session", self._render(internal, announcement=False))
 
     def test_no_answer_destination_is_guarded_and_bounded(self) -> None:
         self.store.upsert_queue(replace(queue_row("acme"), no_answer_type="queue", no_answer_target="4"))

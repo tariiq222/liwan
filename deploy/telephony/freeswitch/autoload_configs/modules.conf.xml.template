@@ -18,7 +18,7 @@
     <load module="mod_hash"/>
     <load module="mod_spandsp"/>
 
-    <!-- Call queues: callcenter.conf comes from pbx-agent via mod_xml_curl. Presence in the pinned image is unverified. -->
+    <!-- Call queues: callcenter.conf comes from pbx-agent via mod_xml_curl. -->
     <load module="mod_callcenter"/>
 
     <!-- Dialplan -->
@@ -31,7 +31,7 @@
     <load module="mod_opus"/>
     <load module="mod_sndfile"/>
     <load module="mod_tone_stream"/>
-    <!-- Queue hold music (local_stream.conf). Presence in the pinned image is unverified. -->
+    <!-- Queue hold music (local_stream.conf). -->
     <load module="mod_local_stream"/>
   </modules>
 </configuration>

@@ -50,6 +50,8 @@ class FakeEsl:
             return "UP 0 years, 0 days, 1 hour, 0 minutes\nFreeSWITCH (Version 1.10.12) is ready\n"
         if cmd == "show channels as json":
             return '{"row_count":0,"rows":[]}'
+        if cmd.startswith("file_exists "):
+            return "true"
         if cmd.startswith("uuid_record "):
             return "+OK Success\n"
         if cmd.startswith("sofia profile external "):
@@ -102,6 +104,9 @@ class FakeCellStore:
 
     def reachable(self) -> bool:
         return self.is_reachable
+
+    def check_schema(self) -> None:
+        self._check_failure("check_schema")
 
     def sync_tenants(self, tenants: Sequence[TenantConfig]) -> None:
         self.calls.append(("sync_tenants", {"tenant_ids": [t.tenant_id for t in tenants]}))

@@ -351,6 +351,11 @@ class QueueCallTest(unittest.TestCase):
                     self.assertEqual((call["dialed_exten"], call["connected_number"]), ("1001", "1001"))
                     self.assertEqual(call["answered_at"], "2025-11-25T06:20:12Z")
 
+    def test_a_cdr_url_encodes_the_answering_agent(self) -> None:
+        variables = {"cc_cause": "answered", "cc_agent": "1001%40acme.example.test"}
+        call = cdr(caller_cdr(**variables))["call"]
+        self.assertEqual((call["dialed_exten"], call["connected_number"]), ("1001", "1001"))
+
     def test_the_queue_answering_the_caller_is_not_the_call_being_answered(self) -> None:
         self.assertIsNone(esl(caller_event("CHANNEL_ANSWER")))
 

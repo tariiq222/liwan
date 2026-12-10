@@ -193,9 +193,18 @@ DELETE_TENANT_QUEUE_CONFIG_SQL = "DELETE FROM fs_queue_config WHERE tenant_id = 
 DELETE_TENANT_AGENT_STATUS_SQL = "DELETE FROM fs_agent_status WHERE tenant_id = %s"
 DELETE_TENANT_SQL = "DELETE FROM cell_tenants WHERE tenant_id = %s"
 
+SELECT_OLD_ROUTE_COLUMN_SQL = (
+    "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() "
+    "AND table_name = 'fs_inbound_routes' AND column_name = 'target_extension'"
+)
+
 
 class CellStoreError(RuntimeError):
     """A failed ``cell-db`` operation. Never includes the DSN, credentials or database error text."""
+
+
+class CellSchemaError(RuntimeError):
+    """``cell-db`` was initialised with an older ``01-schema.sql``; the agent cannot run on it."""
 
 
 @dataclass(frozen=True)
@@ -459,6 +468,8 @@ class CellStore(Protocol):
 
     def reachable(self) -> bool: ...
 
+    def check_schema(self) -> None: ...
+
     def close(self) -> None: ...
 
 
@@ -566,6 +577,14 @@ class PostgresCellStore:
         except CellStoreError:
             return False
         return True
+
+    def check_schema(self) -> None:
+        """Raise ``CellSchemaError`` on the old column layout: ``01-schema.sql`` only runs on a fresh volume."""
+        if self._run(lambda conn: conn.execute(SELECT_OLD_ROUTE_COLUMN_SQL).fetchone(), write=False) is not None:
+            raise CellSchemaError(
+                "cell-db has the old schema (column fs_inbound_routes.target_extension): recreate the cell-db volume "
+                "as described in deploy/telephony/README.md"
+            )
 
     def sync_tenants(self, tenants: Sequence[TenantConfig]) -> None:
         def write(conn: Any) -> None:

@@ -67,9 +67,8 @@ volumes to `10002:10002`, then exits 0. `cell-db` runs as `postgres` with `read_
   `mod_xml_curl`; the package holds no static queue, agent or tier.
 - `mod_local_stream` streams the hold music `liwan_default` from `sounds/music/`.
 - `sounds/` is mounted read-only at `/usr/share/freeswitch/sounds/liwan`. The repository ships no audio: see
-  `sounds/README.md` for the files the operator provides.
-- **Unverified:** the templates assume the pinned FreeSWITCH image ships `mod_callcenter` and `mod_local_stream`.
-  Nobody has checked this against the image or started a cell with these modules.
+  `sounds/README.md` for the files the operator provides. A call whose recording announcement file is missing is not
+  recorded.
 
 ## Recording retention, sweep, and anonymisation
 
@@ -147,6 +146,23 @@ SIP TLS is disabled by default (`LIWAN_TELEPHONY_SIP_TLS=false`), so `5061/tcp` 
 - **Single-company cells (`LIWAN_TELEPHONY_TENANTS_FILE` empty):** leave all six `LIWAN_TELEPHONY_RECORDING_S3_*` vars
   empty for local-volume storage, or set `ENDPOINT`, `REGION`, `BUCKET`, `ACCESS_KEY`, and `SECRET_KEY` (plus optional
   `PREFIX`) together to forward OCI S3 credentials to `pbx-agent` as `PBX_RECORDING_S3_*`.
+
+## Upgrading a cell with an existing `cell-db` volume
+
+`postgres/01-schema.sql` runs only when PostgreSQL initialises an empty volume; there is no in-place upgrade. A volume
+created before call queues has the old `fs_inbound_routes.target_extension` column and lacks the queue tables, and
+`pbx-agent` refuses to start on it. Recreate the volume `<LIWAN_TELEPHONY_CELL_ID>-telephony-cell-db` (shown for cell
+`cell-1`):
+
+```sh
+python3 -B deploy/telephony/render.py --env /etc/liwan/telephony/cell-1.env --out /var/lib/liwan-telephony --force
+docker compose --project-directory /var/lib/liwan-telephony --env-file /etc/liwan/telephony/cell-1.env down
+docker volume rm cell-1-telephony-cell-db
+docker compose --project-directory /var/lib/liwan-telephony --env-file /etc/liwan/telephony/cell-1.env up -d
+```
+
+The other volumes (recordings, agent state, logs) are kept. The new `cell-db` is empty: lines, extensions, recording
+settings and queues must be sent from Odoo again (save them again there) before calls route.
 
 ## Shared edge route (`deploy/telephony/edge/render_edge.py`)
 

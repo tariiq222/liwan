@@ -1,6 +1,6 @@
 <!-- Rendered by deploy/telephony/render.py for FreeSWITCH cell {{CELL_ID}}. -->
 <!-- Queue hold music. The repository ships no audio: the operator puts licensed .wav files in the cell's sounds/music/
-     directory (mounted read-only). mod_local_stream in the pinned image is unverified. -->
+     directory (mounted read-only). -->
 <configuration name="local_stream.conf" description="Stream files from a local directory">
   <directory name="liwan_default" path="/usr/share/freeswitch/sounds/liwan/music">
     <param name="rate" value="8000"/>

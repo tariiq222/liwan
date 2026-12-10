@@ -725,10 +725,9 @@ def register_odoo_routes(
         body = _parse_body(raw_body, AgentStatusRequest, tenant)
         ext = _require_extension(extension)
         try:
-            await run_in_threadpool(store.upsert_agent_status, tenant.tenant_id, extension=ext, status=body.status)
+            await run_in_threadpool(callcenter.agent_status_requested, tenant, ext, body.status)
         except CellStoreError as error:
             raise HTTPException(status_code=502) from error
-        await run_in_threadpool(callcenter.agent_status_requested, tenant, ext)
         return {"extension": ext, "status": body.status}
 
     @app.get("/agents/state")

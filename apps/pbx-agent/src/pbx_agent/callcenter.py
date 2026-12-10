@@ -240,10 +240,14 @@ class CallCenter:
 
     # Agent status
 
-    def agent_status_requested(self, tenant: TenantConfig, extension: str) -> None:
-        """Apply a status Odoo just stored, and forget the calls the agent missed before it."""
-        with self._lock:
-            self._missed.pop((tenant.tenant_id, extension), None)
+    def agent_status_requested(self, tenant: TenantConfig, extension: str, status: str) -> None:
+        """Store and apply a status Odoo sent. Odoo also resends it hourly, so only a different one forgets the
+        calls the agent missed before it."""
+        previous = self._store.list_agent_statuses(tenant.tenant_id).get(extension)
+        self._store.upsert_agent_status(tenant.tenant_id, extension=extension, status=status)
+        if status != previous:
+            with self._lock:
+                self._missed.pop((tenant.tenant_id, extension), None)
         self._refresh_if_member(tenant, extension)
 
     def agent_states(self, tenant: TenantConfig) -> dict[str, str]:
@@ -337,7 +341,7 @@ class CallCenter:
         self._record_answered_call(tenant, queue_id, caller)
 
     def _record_answered_call(self, tenant: TenantConfig, queue_id: int, caller: str) -> None:
-        """Start recording a queue call once an agent has it; a failed announcement means no recording."""
+        """Start recording a queue call once an agent has it; a missing or failed announcement means no recording."""
         queue = self._store.get_queue(tenant.tenant_id, queue_id=queue_id)
         if queue is None or queue.recording != "policy":
             return
@@ -346,7 +350,11 @@ class CallCenter:
             return
         try:
             if config.announce:
-                self._esl.broadcast(caller, self._settings.recording_announce_sound, "both")
+                sound = self._settings.recording_announce_sound
+                if not self._esl.sound_available(sound):
+                    log.warning("recording not started: tenant %s call %s (announcement missing)", tenant.tenant_id, caller)
+                    return
+                self._esl.broadcast(caller, sound, "both")
             self._esl.set_channel_var(caller, "RECORD_STEREO", "true")
             self._esl.start_recording(caller, recording_target(self._settings.recordings_dir, tenant.tenant_id, caller))
         except EslError as exc:

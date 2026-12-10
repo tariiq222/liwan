@@ -153,6 +153,8 @@ def create_app(
             except OSError as exc:
                 log.warning("tenant recordings dir creation deferred for %s: %s", tenant.tenant_id, type(exc).__name__)
         try:
+            # An old schema raises ``CellSchemaError`` here, which ends the boot with its message.
+            await run_in_threadpool(store.check_schema)
             await run_in_threadpool(store.sync_tenants, active_tenants)
         except CellStoreError as exc:
             log.warning("initial tenant sync deferred: %s", type(exc).__name__)
@@ -228,6 +230,7 @@ def create_app(
         clock=clock,
         is_tenant_purged=queue.is_tenant_purged,
         waiting_count=callcenter.waiting_count,
+        sound_available=esl.sound_available,
     )
     register_admin_routes(app, settings, sessions, store, esl=esl, queue=queue, callcenter=callcenter, ingest=stream)
 

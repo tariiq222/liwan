@@ -1088,8 +1088,8 @@ class MultiTenantCellIsolationTest(unittest.TestCase):
 
         state_b = signed_request(self.client, "GET", "/agents/state", **beta)
         self.assertEqual([agent["extension"] for agent in state_b.json()["agents"]], ["1001"])
-        self.assertIn("sofia status profile internal reg 1001@beta.example.test", self.esl.commands)
-        self.assertNotIn("sofia status profile internal reg 1002@beta.example.test", self.esl.commands)
+        self.assertIn("sofia status profile internal user 1001@beta.example.test", self.esl.commands)
+        self.assertNotIn("sofia status profile internal user 1002@beta.example.test", self.esl.commands)
 
         self.assertEqual(signed_request(self.client, "DELETE", "/queues/4", **acme).status_code, 200)
         self.assertEqual(self.store.list_queues("acme"), [])
