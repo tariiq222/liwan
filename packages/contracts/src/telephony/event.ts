@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { TelephonyExtensionNumberSchema } from './extension'
+import { TelephonyIdSchema } from './shared'
 
 /**
  * The body `pbx-agent` posts to `POST /api/v1/telephony/events` (design 4.5).
@@ -11,6 +13,10 @@ import { z } from 'zod'
  * `call.recording` is present on one event per recorded call only: when a leg of the call has ended and the agent
  * finds the call's recording file, it repeats that leg's end event with `recording: 'ready'` and nothing else
  * changed, so the call moves nowhere and only its recording state does.
+ *
+ * A queue call is keyed by the caller's UUID as `linkedid`, and from `answered` on its party fields name the answering
+ * agent's extension; an offer nobody answered is not a call. The envelope carries `agent` instead of `call` when the
+ * phone system changes an agent's status itself.
  */
 export const TelephonyEventSourceSchema = z.enum(['esl', 'cdr'])
 
@@ -37,19 +43,37 @@ export const TelephonyEventCallSchema = z
     answered_at: z.string().datetime({ offset: false }).nullable(),
     ended_at: z.string().datetime({ offset: false }).nullable(),
     recording: z.literal('ready').optional(),
+    line_id: TelephonyIdSchema.nullable(),
+    queue_id: TelephonyIdSchema.nullable(),
+    wait_seconds: z.number().int().nonnegative().nullable(),
+    queue_outcome: z.enum(['answered', 'abandoned', 'timeout', 'overflow']).nullable(),
   })
   .describe('One channel\'s transition as the agent saw it')
 
-export const TelephonyEventSchema = z
+export const TelephonyEventAgentSchema = z
   .strictObject({
-    event_id: z.string().min(1).max(64),
-    database: z.string().min(1).max(64),
-    occurred_at: z.string().datetime({ offset: false }),
-    source: TelephonyEventSourceSchema,
-    reconciled: z.boolean(),
-    call: TelephonyEventCallSchema,
+    extension: TelephonyExtensionNumberSchema,
+    status: z.literal('break'),
+    auto_reason: z.literal('missed_calls'),
+    changed_at: z.string().datetime({ offset: false }),
   })
-  .describe('One event of the machine route')
+  .describe('An agent the phone system put on break by itself')
+
+const envelope = {
+  event_id: z.string().min(1).max(64),
+  database: z.string().min(1).max(64),
+  occurred_at: z.string().datetime({ offset: false }),
+  source: TelephonyEventSourceSchema,
+  reconciled: z.boolean(),
+}
+
+export const TelephonyEventSchema = z
+  .union([
+    z.strictObject({ ...envelope, call: TelephonyEventCallSchema }),
+    z.strictObject({ ...envelope, agent: TelephonyEventAgentSchema }),
+  ])
+  .describe('One event of the machine route: exactly one of `call` or `agent`')
 
 export type TelephonyEvent = z.infer<typeof TelephonyEventSchema>
 export type TelephonyEventCall = z.infer<typeof TelephonyEventCallSchema>
+export type TelephonyEventAgent = z.infer<typeof TelephonyEventAgentSchema>

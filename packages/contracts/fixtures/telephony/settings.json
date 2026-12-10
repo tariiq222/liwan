@@ -1,4 +1,12 @@
 {
+  "abandonedThresholdSeconds": 5,
+  "agentAutoUnavailableMissedCalls": 3,
+  "agentStatusPolicy": "both",
+  "queueDefaultHoldMusic": "default",
+  "queueDefaultMaxWaitingCallers": 0,
+  "queueDefaultStrategy": "longest_idle",
+  "queueRingSeconds": 20,
+  "queueWrapUpSeconds": 10,
   "recordingAnnouncement": true,
   "recordingPolicy": "always",
   "recordingRetentionDays": 90

@@ -1,6 +1,7 @@
 {
   "calls": [
     {
+      "abandoned": false,
       "answeredAt": "2026-01-01T00:00:00Z",
       "companyId": 1,
       "direction": "in",
@@ -11,11 +12,13 @@
         "name": "1001"
       },
       "id": 2,
+      "line": null,
       "linkedid": "1764070000.4",
       "partner": {
         "id": 1,
         "name": "Alia Customer"
       },
+      "queue": null,
       "recordingState": "none",
       "remoteNumber": "+966500000000",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -23,9 +26,11 @@
       "user": {
         "id": 3,
         "name": "Telephony Manager"
-      }
+      },
+      "waitSeconds": null
     },
     {
+      "abandoned": false,
       "answeredAt": "2026-01-01T00:00:00Z",
       "companyId": 1,
       "direction": "in",
@@ -36,11 +41,13 @@
         "name": "1001"
       },
       "id": 5,
+      "line": null,
       "linkedid": "1764070000.3",
       "partner": {
         "id": 1,
         "name": "Alia Customer"
       },
+      "queue": null,
       "recordingState": "none",
       "remoteNumber": "+966500000000",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -48,9 +55,11 @@
       "user": {
         "id": 3,
         "name": "Telephony Manager"
-      }
+      },
+      "waitSeconds": null
     },
     {
+      "abandoned": false,
       "answeredAt": "2026-01-01T00:00:00Z",
       "companyId": 1,
       "direction": "in",
@@ -61,11 +70,13 @@
         "name": "1001"
       },
       "id": 6,
+      "line": null,
       "linkedid": "1764070000.2",
       "partner": {
         "id": 1,
         "name": "Alia Customer"
       },
+      "queue": null,
       "recordingState": "none",
       "remoteNumber": "+966500000000",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -73,9 +84,11 @@
       "user": {
         "id": 3,
         "name": "Telephony Manager"
-      }
+      },
+      "waitSeconds": null
     },
     {
+      "abandoned": false,
       "answeredAt": "2026-01-01T00:00:00Z",
       "companyId": 1,
       "direction": "in",
@@ -86,11 +99,13 @@
         "name": "1001"
       },
       "id": 7,
+      "line": null,
       "linkedid": "1764070000.1",
       "partner": {
         "id": 1,
         "name": "Alia Customer"
       },
+      "queue": null,
       "recordingState": "none",
       "remoteNumber": "+966500000000",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -98,9 +113,11 @@
       "user": {
         "id": 3,
         "name": "Telephony Manager"
-      }
+      },
+      "waitSeconds": null
     },
     {
+      "abandoned": false,
       "answeredAt": "2026-01-01T00:00:00Z",
       "companyId": 1,
       "direction": "in",
@@ -111,11 +128,13 @@
         "name": "1001"
       },
       "id": 8,
+      "line": null,
       "linkedid": "1764070000.0",
       "partner": {
         "id": 1,
         "name": "Alia Customer"
       },
+      "queue": null,
       "recordingState": "none",
       "remoteNumber": "+966500000000",
       "startedAt": "2026-01-01T00:00:00Z",
@@ -123,7 +142,8 @@
       "user": {
         "id": 3,
         "name": "Telephony Manager"
-      }
+      },
+      "waitSeconds": null
     }
   ],
   "number": "+966500000000",
