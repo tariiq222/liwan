@@ -211,10 +211,22 @@ class CallCenterTest(unittest.TestCase):
                 self.engine.handle_event(event)
                 self.assertEqual(self.commands("uuid_broadcast") + self.commands("uuid_record"), [announce, record])
 
-    def test_a_rebuild_forgets_the_answered_calls_still_waiting_for_their_bridge(self) -> None:
+    def test_only_an_esl_reconnect_forgets_the_answered_calls_still_waiting_for_their_bridge(self) -> None:
         self.store.upsert_recording_config("acme", policy="always", announce=False)
         self.engine.handle_event(queue_event("bridge-agent-start"))
+        self.engine.stream_connected()
+        self.engine.handle_event(bridge_event())
+        self.assertEqual(self.commands("uuid_record"), [])
+
+        self.engine.handle_event(queue_event("bridge-agent-start"))
         self.engine.rebuild()
+        self.engine.handle_event(bridge_event())
+        self.assertEqual(len(self.commands("uuid_record")), 1)
+
+    def test_a_caller_who_hangs_up_before_the_bridge_is_forgotten(self) -> None:
+        self.store.upsert_recording_config("acme", policy="always", announce=False)
+        self.engine.handle_event(queue_event("bridge-agent-start"))
+        self.engine.handle_event({"Event-Name": "CHANNEL_HANGUP_COMPLETE", "Unique-ID": CALLER})
         self.engine.handle_event(bridge_event())
         self.assertEqual(self.commands("uuid_record"), [])
 
@@ -373,18 +385,25 @@ class EslConnectHookTest(unittest.TestCase):
         esl = FakeEsl({"module_exists mod_callcenter": "false"})
         connected = threading.Event()
 
+        hangup = {"Event-Name": "CHANNEL_HANGUP_COMPLETE", "Unique-ID": CALLER}
+
         def connect_once(listener, stop: threading.Event) -> None:
             listener._on_connect()
+            listener._on_event(hangup)
             connected.set()
             stop.wait()
 
         listener = mock.patch("pbx_agent.app.EslListener.run_forever", autospec=True, side_effect=connect_once)
         # The XML route is not really listening under the test client.
         ready = mock.patch("pbx_agent.app._sync_freeswitch_config_when_ready", return_value=True)
-        with listener, ready, contextlib.ExitStack() as stack:
+        forgotten = mock.patch.object(CallCenter, "stream_connected", autospec=True)
+        handled = mock.patch.object(CallCenter, "handle_event", autospec=True)
+        with listener, ready, forgotten as on_reconnect, handled as on_event, contextlib.ExitStack() as stack:
             stack.enter_context(TestClient(create_app(settings, EslClient(esl), cell_store=store)))
             self.assertTrue(connected.wait(timeout=10))
 
+        on_reconnect.assert_called_once()
+        on_event.assert_called_once_with(mock.ANY, hangup)
         load = esl.commands.index("load mod_callcenter")
         self.assertLess(load, esl.commands.index(f"callcenter_config queue load {QUEUE}"))
 

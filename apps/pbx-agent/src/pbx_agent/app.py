@@ -121,10 +121,13 @@ def create_app(
         if event.get("Event-Name") in ("CUSTOM", "CHANNEL_BRIDGE"):
             callcenter.handle_event(event)
             return
+        if event.get("Event-Name") == "CHANNEL_HANGUP_COMPLETE":
+            callcenter.handle_event(event)
         stream.handle(event, now=clock())
 
     def on_esl_connect() -> None:
         stream.stream_connected()
+        callcenter.stream_connected()
         # FreeSWITCH starts before this agent, so ``mod_callcenter`` could not fetch ``callcenter.conf`` at boot:
         # the rebuild loads it once the XML route is listening.
         if _sync_freeswitch_config_when_ready(

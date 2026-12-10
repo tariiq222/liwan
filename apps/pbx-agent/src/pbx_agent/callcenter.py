@@ -151,9 +151,6 @@ class CallCenter:
                 self._defer("rebuild", CellStoreError("cell database unreachable"))
                 return
             self._status.clear()
-            # A bridge missed while disconnected never arrives.
-            with self._lock:
-                self._unbridged.clear()
             for tenant in self._settings.tenants.all():
                 try:
                     self._sync_tenant(tenant, reload_ids=None)
@@ -291,10 +288,21 @@ class CallCenter:
 
     # Events
 
+    def stream_connected(self) -> None:
+        """Forget the answered calls waiting for their bridge: one missed while disconnected never arrives."""
+        with self._lock:
+            self._unbridged.clear()
+
     def handle_event(self, event: dict[str, str]) -> None:
-        """React to a queue engine or device registration ``CUSTOM`` ESL event, or to a ``CHANNEL_BRIDGE``."""
+        """React to a queue engine or device registration ``CUSTOM`` ESL event, a ``CHANNEL_BRIDGE`` or a
+        ``CHANNEL_HANGUP_COMPLETE``."""
         if event.get("Event-Name") == "CHANNEL_BRIDGE":
             self._on_bridge(event)
+            return
+        if event.get("Event-Name") == "CHANNEL_HANGUP_COMPLETE":
+            # A caller who hung up is never bridged.
+            with self._lock:
+                self._unbridged.pop(event.get("Unique-ID", ""), None)
             return
         subclass = event.get("Event-Subclass", "")
         if subclass == EVENT_SUBCLASS:
