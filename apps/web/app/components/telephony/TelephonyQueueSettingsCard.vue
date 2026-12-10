@@ -99,7 +99,7 @@ const NUMBER_FIELDS = [
     @revert="revert"
     @reload="reload"
   >
-    <SharedPageState :loading="!ready && !loadError" :error="loadError" @retry="retry">
+    <SharedPageState :loading="!hydrated || (!ready && !loadError)" :error="loadError" @retry="retry">
       <SharedSettingRow stacked :label="t('telephony.settings.queueDefaultStrategy')" :description="t('telephony.settings.queueDefaultStrategyHint')">
         <SharedOptionCards
           :model-value="draft.queueDefaultStrategy"

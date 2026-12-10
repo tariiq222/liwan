@@ -107,7 +107,7 @@ const columns = computed<TableColumn<TelephonyAgent>[]>(() => [
         @retry="agents.refetch()"
       >
         <template #name-cell="{ row }">
-          <bdi class="block truncate font-medium text-highlighted">{{ agentName(row.original) }}</bdi>
+          <span class="block truncate font-medium text-highlighted"><bdi>{{ agentName(row.original) }}</bdi></span>
         </template>
         <template #extension-cell="{ row }">
           <bdi dir="ltr" class="tabular-nums">{{ row.original.extension.number }}</bdi>

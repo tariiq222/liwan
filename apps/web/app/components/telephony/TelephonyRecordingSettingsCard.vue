@@ -67,7 +67,7 @@ const policyItems = computed(() => [
     @revert="revert"
     @reload="reload"
   >
-    <SharedPageState :loading="settings.isLoading.value" :error="settings.data.value ? null : settings.error.value" @retry="settings.refetch">
+    <SharedPageState :loading="!hydrated || settings.isLoading.value" :error="settings.data.value ? null : settings.error.value" @retry="settings.refetch">
       <SharedSettingRow stacked :label="t('telephony.settings.recordingPolicy')" :description="t('telephony.settings.recordingPolicyHint')">
         <SharedOptionCards v-model="draft.recordingPolicy" :options="policyItems" :label="t('telephony.settings.recordingPolicy')" :disabled="locked" data-testid="telephony-recording-policy" />
       </SharedSettingRow>

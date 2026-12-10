@@ -262,13 +262,13 @@ const columns = computed<TableColumn<TelephonyCall>[]>(() => [
               </span>
             </div>
             <div class="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-muted">
-              <span class="min-w-0 truncate">
+              <span class="min-w-0 flex-1">
                 {{ t(`telephony.direction.${row.direction}`) }}
                 <template v-if="row.user"> · {{ row.user.name }}</template>
                 <template v-if="row.line"> · {{ row.line.name }}</template>
                 <template v-if="row.queue"> · {{ row.queue.name }}</template>
                 <template v-if="callWait(row.waitSeconds)"> · {{ t('telephony.calls.waitTime') }} <bdi dir="ltr" class="tabular-nums">{{ callWait(row.waitSeconds) }}</bdi></template>
-                <template v-if="callTime(row.startedAt, timeZone)"> · <bdi dir="ltr" class="tabular-nums">{{ callTime(row.startedAt, timeZone) }}</bdi></template>
+                <template v-if="callTime(row.startedAt, timeZone)"> · <bdi dir="ltr" class="whitespace-nowrap tabular-nums">{{ callTime(row.startedAt, timeZone) }}</bdi></template>
               </span>
               <bdi v-if="callDuration(row.durationSeconds)" dir="ltr" class="shrink-0 font-medium tabular-nums text-default">{{ callDuration(row.durationSeconds) }}</bdi>
             </div>

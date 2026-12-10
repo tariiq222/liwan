@@ -265,7 +265,7 @@ async function submit() {
           <ol v-if="form.memberIds.length" class="grid gap-2" data-testid="telephony-queue-members">
             <li v-for="(memberId, index) in form.memberIds" :key="memberId" class="flex items-center gap-2 text-sm" :data-testid="`telephony-queue-member-${memberId}`">
               <span class="w-6 shrink-0 tabular-nums text-muted">{{ index + 1 }}</span>
-              <bdi dir="auto" class="min-w-0 flex-1 truncate">{{ memberLabel(memberId) }}</bdi>
+              <span class="min-w-0 flex-1 truncate"><bdi>{{ memberLabel(memberId) }}</bdi></span>
               <UButton type="button" color="neutral" variant="ghost" size="sm" square icon="i-lucide-chevron-up" :aria-label="t('telephony.queue.memberUp', { name: memberLabel(memberId) })" :disabled="locked || index === 0" :data-testid="`telephony-queue-member-up-${memberId}`" @click="moveMember(index, -1)" />
               <UButton type="button" color="neutral" variant="ghost" size="sm" square icon="i-lucide-chevron-down" :aria-label="t('telephony.queue.memberDown', { name: memberLabel(memberId) })" :disabled="locked || index === form.memberIds.length - 1" :data-testid="`telephony-queue-member-down-${memberId}`" @click="moveMember(index, 1)" />
               <UButton type="button" color="neutral" variant="ghost" size="sm" square icon="i-lucide-trash-2" :aria-label="t('telephony.queue.memberRemove', { name: memberLabel(memberId) })" :disabled="locked" :data-testid="`telephony-queue-member-remove-${memberId}`" @click="removeMember(index)" />
