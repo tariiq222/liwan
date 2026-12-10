@@ -221,13 +221,15 @@ REVIEWED_VERSIONS = {
     # copies give two router injection keys, so every story rendering RouterLink failed in rtl-stories. An exact pin also
     # needs a manual bump when nuxt moves its vue-router.
     '@nuxtjs/i18n': '^10.8.0',
-    '@playwright/test': '^1.65.2',
+    # Keep the Playwright family aligned with @e2e-dev/web's exact playwright-core dependency.
+    '@playwright/test': '1.65.1',
     '@tanstack/vue-query': '^5.108.5',
     '@tiptap/extension-link': '^3.35.1',
     '@tiptap/starter-kit': '^3.35.1',
     '@tiptap/vue-3': '^3.35.1',
     'nuxt': '^4.7.1',
-    'reka-ui': '^2.12.0',
+    # Match @nuxt/ui's exact Reka dependency so providers and consumers share one injection context.
+    'reka-ui': '2.11.0',
     'vue': '^3.5.47',
     'vue-router': '5.6.1',
 }

@@ -211,12 +211,21 @@ class UiPolicyTest(unittest.TestCase):
         self.base[MANIFEST] = json.dumps({"dependencies": {"vue": "3", "nuxt": "^4.5.2", "reka-ui": "^2.9.0"}})
         manifest = lambda nuxt, reka: {MANIFEST: json.dumps({"dependencies": {"vue": "3", "@nuxt/ui": "4.11.1", "nuxt": nuxt, "reka-ui": reka}})}
         self.assertEqual(policy.REVIEWED_VERSIONS["nuxt"], "^4.7.1")
-        self.assertEqual(policy.REVIEWED_VERSIONS["reka-ui"], "^2.12.0")
+        self.assertEqual(policy.REVIEWED_VERSIONS["reka-ui"], "2.11.0")
         self.assertNotIn("dependency version needs review: nuxt", self.errors(manifest("^4.5.2", "^2.9.0")))
         self.assertNotIn("dependency version needs review: nuxt", self.errors(manifest("^4.7.1", "^2.9.0")))
-        self.assertNotIn("dependency version needs review: reka-ui", self.errors(manifest("^4.5.2", "^2.12.0")))
+        self.assertNotIn("dependency version needs review: reka-ui", self.errors(manifest("^4.5.2", "2.11.0")))
         self.assertIn("dependency version needs review: nuxt", self.errors(manifest("^4.6.5", "^2.9.0")))
-        self.assertIn("dependency version needs review: reka-ui", self.errors(manifest("^4.5.2", "^2.12.1")))
+        self.assertIn("dependency version needs review: reka-ui", self.errors(manifest("^4.5.2", "^2.12.0")))
+        self.assertIn("dependency version needs review: reka-ui", self.errors(manifest("^4.5.2", "^2.11.0")))
+
+    def test_only_the_recorded_playwright_pin_passes_review(self):
+        self.base[MANIFEST] = json.dumps({"devDependencies": {"@playwright/test": "^1.64.0"}})
+        manifest = lambda version: {MANIFEST: json.dumps({"devDependencies": {"@playwright/test": version}})}
+        self.assertNotIn("dependency version needs review: @playwright/test", self.errors(manifest("1.65.1")))
+        for version in ("^1.65.1", "^1.65.2", "1.66.0"):
+            with self.subTest(version=version):
+                self.assertIn("dependency version needs review: @playwright/test", self.errors(manifest(version)))
 
     def test_theme_literals_and_local_roots_fail_but_tokens_pass(self):
         for source in ('<style>.x { color: #123456; }</style>',
