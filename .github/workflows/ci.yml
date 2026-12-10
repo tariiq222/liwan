@@ -275,7 +275,8 @@ jobs:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.stages), 'odoo')
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # The slowest shard takes about 38 minutes; 40 cancelled it on main.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.scope.outputs.matrices)['odoo'] }}
