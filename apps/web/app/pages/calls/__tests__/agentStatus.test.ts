@@ -68,8 +68,10 @@ describe('the agent\'s own status', () => {
   })
 
   it('shows no control without an extension or without the queues feature', async () => {
-    const missing = useAgentStatus({ $api: (async () => { throw new ApiError(404, 'not_found', 'no extension') }) as never, t: key => key, enabled: () => true })
+    const none = vi.fn(async () => null)
+    const missing = useAgentStatus({ $api: none as never, t: key => key, enabled: () => true })
     await missing.refresh()
+    expect(none).toHaveBeenCalledTimes(1)
     expect(missing.control.value).toBeNull()
 
     const $api = api('both')

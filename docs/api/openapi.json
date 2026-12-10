@@ -176691,7 +176691,7 @@
             "sessionCookie": []
           }
         ],
-        "summary": "get_own_status",
+        "summary": "Null for a user without an extension in the current company.",
         "tags": [
           "liwan_telephony"
         ],

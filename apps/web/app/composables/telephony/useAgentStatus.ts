@@ -86,7 +86,14 @@ export function useAgentStatus({ $api, t, enabled }: AgentStatusOptions) {
     reading = controller
     const { signal } = controller
     try {
-      const own = await $api(OWN_STATUS_PATH, { schema: TelephonyAgentSchema, signal })
+      const own = await $api(OWN_STATUS_PATH, { schema: TelephonyAgentSchema.nullable(), signal })
+      // Null: this user has no extension, so there is no status to show.
+      if (!own) {
+        if (signal.aborted) return
+        agent.value = null
+        failure.value = null
+        return
+      }
       const [list, settings] = await Promise.all([
         $api('/api/v1/telephony/break-reasons', { schema: TelephonyBreakReasonListSchema, signal }),
         $api('/api/v1/telephony/settings', { schema: TelephonySettingsSchema, signal }),
@@ -99,12 +106,6 @@ export function useAgentStatus({ $api, t, enabled }: AgentStatusOptions) {
       failure.value = null
     } catch (error) {
       if (signal.aborted) return
-      // 404: this user has no extension, so there is no status to show.
-      if (error instanceof ApiError && error.status === 404) {
-        agent.value = null
-        failure.value = null
-        return
-      }
       failure.value = t('telephony.agent.loadFailed')
     }
   }

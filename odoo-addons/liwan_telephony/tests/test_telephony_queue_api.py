@@ -420,7 +420,7 @@ class TestTelephonyAgentRoutes(LiwanTelephonyQueueApiCase):
             422, 'invalid', 'breakReasonId',
         )
         self.spare_extension.user_id = False
-        assert_refused(self, self.api('GET', OWN_STATUS), 404, 'not_found')
+        self.assertIsNone(self.ok('GET', OWN_STATUS))
         assert_refused(self, self.api('PUT', OWN_STATUS, json={'status': 'offline'}), 404, 'not_found')
 
     def test_the_status_policy_decides_which_route_changes_a_status(self):

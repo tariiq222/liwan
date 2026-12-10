@@ -135,7 +135,9 @@ class TelephonyAgentsController(http.Controller):
     @requires_feature(EVENTS_FEATURE, QUEUES_FEATURE, operation='read')
     @requires_capability('telephony.use')
     def get_own_status(self, **_):
-        return dump_agent(_own_extension(), device_registrations())
+        """Null for a user without an extension in the current company."""
+        extension = _user_extension()
+        return dump_agent(extension, device_registrations()) if extension else None
 
     @http.route('/api/v1/telephony/agent-status', type='json2', auth='user', methods=['PUT'])
     @api_handler
