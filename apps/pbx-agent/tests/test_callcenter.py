@@ -383,6 +383,31 @@ class CallCenterTest(unittest.TestCase):
             self.commands("callcenter_config agent set status"), [f"callcenter_config agent set status {AGENT} 'Available'"]
         )
 
+    def test_a_status_sent_while_a_break_is_being_stored_replaces_it(self) -> None:
+        self.store.upsert_queue_config("acme", ring_seconds=20, wrap_up_seconds=10, auto_unavailable_missed_calls=1)
+        store_status = self.store.upsert_agent_status
+        request = threading.Thread(
+            target=self.engine.agent_status_requested, args=(self.tenant, "1001", "available"), daemon=True
+        )
+
+        def store_during_a_request(tenant_id: str, *, extension: str, status: str) -> None:
+            if status == "break":
+                request.start()
+                # Long enough for the request to run to its end if nothing holds it back.
+                request.join(timeout=0.5)
+            store_status(tenant_id, extension=extension, status=status)
+
+        with mock.patch.object(self.store, "upsert_agent_status", side_effect=store_during_a_request):
+            self.engine.handle_event(queue_event("bridge-agent-fail", cause="NO_ANSWER"))
+            request.join(timeout=5)
+        self.assertFalse(request.is_alive())
+        while self.engine.apply_agent_update():
+            pass
+        self.assertEqual(self.store.list_agent_statuses("acme"), {"1001": "available"})
+        self.assertEqual(
+            self.commands("callcenter_config agent set status"), [f"callcenter_config agent set status {AGENT} 'Available'"]
+        )
+
     def test_only_the_latest_waiting_registration_of_an_agent_is_applied_after_earlier_work(self) -> None:
         self.store.upsert_queue_config("acme", ring_seconds=20, wrap_up_seconds=10, auto_unavailable_missed_calls=1)
         register = {
