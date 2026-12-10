@@ -99,7 +99,9 @@ class OverlayCase(unittest.TestCase):
         ai_egress = (ROOT / 'deploy' / 'ai-egress' / 'Dockerfile').read_text(encoding='utf-8')
         self.assertEqual(re.search(r'@sha256:[0-9a-f]{64}', text).group(), re.search(r'@sha256:[0-9a-f]{64}', ai_egress).group())
         self.assertRegex(text, r'(?m)^USER 10002:10002$')
-        self.assertNotRegex(text, r'apt-get|pip install')
+        self.assertNotRegex(text, r'apt-get\s+install|apk\s+add|pip3?\s+install')
+        # The security upgrade patches the pinned base image without adding a package.
+        self.assertRegex(text, r'apt-get upgrade -y')
 
     def test_the_relay_imports_only_the_standard_library_and_runs_no_local_delivery(self):
         source = RELAY_PATH.read_text(encoding='utf-8')
