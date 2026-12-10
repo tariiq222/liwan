@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fakes import FakeCellStore, FakeEsl, Recorder, make_settings, make_tenant
+from fakes import FakeCellStore, FakeEsl, Recorder, make_settings, make_tenant, queue_row
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -125,9 +125,12 @@ class AdminTenantPurgeTests(unittest.TestCase):
                 max_concurrent=5,
                 active=True,
                 is_default_outbound=True,
-                routes=[("+966112223333", "1001")],
+                routes=[("+966112223333", "extension", "1001")],
             )
             store.upsert_recording_config(tenant.tenant_id, policy="always", announce=True)
+            store.upsert_queue(queue_row(tenant.tenant_id))
+            store.upsert_queue_config(tenant.tenant_id, ring_seconds=20, wrap_up_seconds=10, auto_unavailable_missed_calls=3)
+            store.upsert_agent_status(tenant.tenant_id, extension="1001", status="available")
 
         # Populate SQLite EventQueue + SessionManager + live legs + local recording files for both tenants.
         q = EventQueue(settings.queue_path)
@@ -138,7 +141,7 @@ class AdminTenantPurgeTests(unittest.TestCase):
                 q.enqueue_for_recording(tenant.tenant_id, "call-1", {"type": "rec"}, now=now)
                 q.enqueue_upload(tenant.tenant_id, "call-2", {"call": {"linkedid": "call-2"}}, now=now)
                 sess.issue(tenant, "1001", now=float(now))
-                ingest._live.started(tenant.tenant_id, f"live-{tenant.tenant_id}", now=float(now))
+                ingest._live.started(tenant.tenant_id, f"live-{tenant.tenant_id}", f"leg-{tenant.tenant_id}", now=float(now))
                 tdir = settings.recordings_dir / tenant.tenant_id
                 tdir.mkdir(parents=True, exist_ok=True)
                 (tdir / "call-1.wav").write_bytes(b"RIFFdata")
@@ -163,6 +166,9 @@ class AdminTenantPurgeTests(unittest.TestCase):
         self.assertEqual(store.list_active_sessions("acme", now=float(now)), [])
         self.assertIsNone(store.get_line("acme", line_id=7))
         self.assertIsNone(store.get_recording_config("acme"))
+        self.assertEqual(store.list_queues("acme"), [])
+        self.assertIsNone(store.get_queue_config("acme"))
+        self.assertEqual(store.list_agent_statuses("acme"), {})
         self.assertFalse((settings.recordings_dir / "acme").exists())
         self.assertFalse(ingest.live_call("acme", "live-acme"))
 
@@ -180,6 +186,9 @@ class AdminTenantPurgeTests(unittest.TestCase):
         self.assertTrue(len(store.list_active_sessions("beta", now=float(now))) >= 1)
         self.assertIsNotNone(store.get_line("beta", line_id=7))
         self.assertIsNotNone(store.get_recording_config("beta"))
+        self.assertEqual(len(store.list_queues("beta")), 1)
+        self.assertIsNotNone(store.get_queue_config("beta"))
+        self.assertEqual(store.list_agent_statuses("beta"), {"1001": "available"})
         self.assertTrue((settings.recordings_dir / "beta" / "call-1.wav").is_file())
         self.assertTrue(ingest.live_call("beta", "live-beta"))
 
@@ -266,7 +275,7 @@ class AdminTenantPurgeTests(unittest.TestCase):
             max_concurrent=5,
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "1001")],
+            routes=[("+966112223333", "extension", "1001")],
         )
         headers = {ADMIN_TOKEN_HEADER: ADMIN_TOKEN}
         fail_resp = client.delete("/internal/tenants/acme?database=liwan_acme", headers=headers)

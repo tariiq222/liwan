@@ -15,7 +15,15 @@
       "noRecording": "This call has no recording",
       "recordingExpired": "The recording link expired. Reload to listen again.",
       "retryRecording": "Reload recording",
-      "canNotListen": "You cannot listen to recordings"
+      "canNotListen": "You cannot listen to recordings",
+      "line": "Line",
+      "queue": "Queue",
+      "waitTime": "Wait time",
+      "abandoned": "Abandoned",
+      "allLines": "All lines",
+      "allQueues": "All queues",
+      "abandonedOnly": "Abandoned calls only",
+      "allCalls": "All calls"
     },
     "direction": {
       "in": "Incoming",
@@ -115,7 +123,6 @@
       "lineNumbersTitle": "Inbound numbers & routing (DIDs)",
       "lineNumbersHint": "Add the numbers assigned to this line in E.164 format and choose the extension that receives inbound calls for each number.",
       "lineNumber": "Number (E.164)",
-      "lineNumberExtension": "Route to extension",
       "lineNumberUnrouted": "No routing",
       "lineAddNumber": "Add number",
       "lineRemoveNumber": "Remove number",
@@ -167,7 +174,40 @@
       "recordingAnnouncementHint": "The answering party hears the recording notice after answering, only when the policy is Always.",
       "recordingRetentionDays": "Retention (days)",
       "recordingRetentionDaysHint": "1 to 3650 days: the agent deletes a recording after this many days, in every company.",
-      "recordingForbidden": "Only the main company's managers can change the recording policy, which applies to every company of the database."
+      "recordingForbidden": "Only the main company's managers can change the recording policy, which applies to every company of the database.",
+      "lineNumberDestination": "Routing",
+      "queues": "Queues",
+      "queuesHint": "Share incoming calls between several extensions, with an orderly wait and a fallback.",
+      "queueSettings": "Queue and agent settings",
+      "queueSettingsHint": "Applies to every company in the database; only a telephony manager of the main company changes it.",
+      "queueSettingsForbidden": "Only a telephony manager of the main company changes these settings",
+      "queueDefaultStrategy": "Default distribution",
+      "queueDefaultStrategyHint": "Every new queue starts with it.",
+      "queueDefaultHoldMusic": "Default while waiting",
+      "queueRingSeconds": "Ring time per agent (seconds)",
+      "queueRingSecondsHint": "Then the call moves to another member",
+      "queueWrapUpSeconds": "Wrap-up time (seconds)",
+      "queueWrapUpSecondsHint": "The agent gets no new call during it",
+      "queueDefaultMaxWaitingCallers": "Default most callers waiting",
+      "queueDefaultMaxWaitingCallersHint": "0 means no limit",
+      "abandonedThresholdSeconds": "Shortest wait counted as abandoned (seconds)",
+      "abandonedThresholdSecondsHint": "A caller who hangs up sooner is not counted",
+      "agentAutoUnavailableMissedCalls": "Missed calls before an automatic break",
+      "agentAutoUnavailableMissedCallsHint": "0 turns the automatic break off",
+      "agentStatusPolicyLabel": "Who changes agent status",
+      "agentStatusPolicyDescription": "Available, on break or offline.",
+      "agentStatusPolicy": {
+        "agent": "The agent",
+        "supervisor": "A supervisor",
+        "both": "Agent and supervisor"
+      },
+      "agentStatusPolicyHint": {
+        "agent": "Each agent sets their own status; a supervisor cannot.",
+        "supervisor": "Only a supervisor sets statuses.",
+        "both": "Either of them can change it."
+      },
+      "breakReasons": "Break reasons",
+      "breakReasonsHint": "Agents pick one when taking a break; shared by every company in the database."
     },
     "chip": {
       "label": "Call",
@@ -211,6 +251,139 @@
         "startFailed": "Could not start the phone.",
         "callFailed": "The call could not be completed."
       }
+    },
+    "agent": {
+      "title": "Agents",
+      "myStatus": "My status",
+      "status": {
+        "available": "Available",
+        "break": "On break",
+        "offline": "Offline"
+      },
+      "breakReasonLabel": "Break reason",
+      "autoMissedCalls": "Put on break after missed calls",
+      "deviceRegistered": "Phone connected",
+      "deviceUnregistered": "Phone not connected",
+      "deviceUnknown": "Phone status unknown",
+      "extension": "Extension",
+      "name": "Agent",
+      "queues": "Queues",
+      "changedAt": "Last changed",
+      "empty": "No agents in any queue yet",
+      "managedBySupervisor": "A supervisor sets your status",
+      "managedByAgent": "Each agent sets their own status",
+      "description": "The extensions of the company, their status now and the queues whose calls they take.",
+      "phone": "Phone",
+      "statusOf": "Status of {name}",
+      "loadFailed": "Could not load your status"
+    },
+    "destination": {
+      "type": {
+        "none": "Not routed",
+        "extension": "Extension",
+        "queue": "Queue",
+        "announcement": "Announcement",
+        "external": "External number",
+        "hangup": "Hang up"
+      },
+      "announcement": {
+        "unavailable": "Unavailable",
+        "try_later": "Try again later",
+        "closed": "We are closed"
+      },
+      "announcementLabel": "Message",
+      "extension": "Extension",
+      "queue": "Queue",
+      "number": "External number",
+      "chooseExtension": "Choose an extension",
+      "chooseQueue": "Choose a queue",
+      "queueNamed": "Queue {name}",
+      "incomplete": "Complete the call destination before saving"
+    },
+    "queue": {
+      "add": "Add queue",
+      "addTitle": "Add a queue",
+      "addHint": "Callers wait in the queue until one of its members answers.",
+      "create": "Create queue",
+      "editTitle": "Edit queue",
+      "saved": "Queue saved",
+      "empty": "No queues yet",
+      "emptyHint": "Create a queue to share calls between several extensions instead of one.",
+      "inactive": "Paused",
+      "membersTotal": "Members: {total}",
+      "basicsTitle": "Queue details",
+      "name": "Queue name",
+      "namePlaceholder": "For example: Customer service",
+      "nameRequired": "Enter the queue name",
+      "number": "Internal number",
+      "numberHint": "2 to 10 digits, different from every extension",
+      "numberInvalid": "The internal number is 2 to 10 digits",
+      "active": "Queue is on",
+      "activeHint": "A paused queue takes no calls",
+      "membersTitle": "Distribution and members",
+      "membersHint": "Who answers this queue's calls, and how.",
+      "membersEmpty": "No extension added yet",
+      "memberAdd": "Add member",
+      "memberUp": "Move {name} up",
+      "memberDown": "Move {name} down",
+      "memberRemove": "Remove {name}",
+      "strategyLabel": "Distribution",
+      "strategy": {
+        "ring_all": "Ring all",
+        "longest_idle": "Longest idle",
+        "round_robin": "Round robin",
+        "sequential": "In order"
+      },
+      "strategyHint": {
+        "ring_all": "Every available extension rings at once; the fastest answers.",
+        "longest_idle": "The call goes to whoever has been free the longest.",
+        "round_robin": "Members take calls in turn.",
+        "sequential": "The first member rings, then the next one."
+      },
+      "waitingTitle": "Waiting",
+      "maxWaitSeconds": "Longest wait (seconds)",
+      "maxWaitSecondsHint": "Then the caller goes to the fallback destination",
+      "maxWaitingCallers": "Most callers waiting",
+      "maxWaitingCallersHint": "0 means no limit",
+      "noAnswerRetries": "Ring attempts before giving up",
+      "noAnswerRetriesHint": "Unanswered attempts before the caller goes to the fallback destination",
+      "holdMusicLabel": "While waiting",
+      "holdMusic": {
+        "default": "Hold music",
+        "ringback": "Ringing tone",
+        "silence": "Silence"
+      },
+      "positionAnnouncement": "Tell callers their position",
+      "positionAnnouncementHint": "A waiting caller hears their place in line at intervals",
+      "positionAnnouncementSeconds": "Seconds between announcements",
+      "noAnswerTitle": "When nobody answers",
+      "noAnswerHint": "Where the caller goes when the wait runs out or the queue is full.",
+      "noAnswerDestination": "Fallback destination",
+      "recordingTitle": "Recording",
+      "recordingLabel": "Recording this queue's calls",
+      "recording": {
+        "policy": "Follow the recording policy",
+        "never": "Never record"
+      },
+      "recordingHint": {
+        "policy": "Follows the general call recording setting.",
+        "never": "This queue's calls are not recorded even when recording is on."
+      },
+      "dangerTitle": "Delete queue",
+      "delete": "Delete queue",
+      "deleteHint": "A queue that a number or another queue routes to cannot be deleted.",
+      "deleteTitle": "Delete “{name}”?",
+      "deleteDescription": "The queue and its memberships are deleted; past calls stay in the log."
+    },
+    "breakReason": {
+      "name": "Break reason",
+      "namePlaceholder": "For example: Prayer",
+      "sequence": "Order",
+      "forbidden": "Only a telephony manager of the main company changes break reasons",
+      "delete": "Delete reason “{name}”",
+      "deleteTitle": "Delete “{name}”?",
+      "deleteDescription": "Anyone on a break for this reason stays on the break with no reason.",
+      "deleteConfirm": "Delete reason"
     }
   }
 }

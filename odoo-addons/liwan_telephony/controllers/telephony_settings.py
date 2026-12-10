@@ -1,11 +1,12 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The recording settings of the database (design 4.4, 8).
+"""The telephony settings of the database (design 4.4, 8): recording, queues and agent status.
 
-Any phone user reads the policy, whichever company they work in; only a ``telephony.manage`` holder who works in the
-root company and holds the capability there writes it, because the one pbx-db recording config row and the dialplan read
-one policy for the whole database. A write names the field it refuses: an unknown key, a wrong type and an out-of-range
-value each answer 422 ``invalid``. A save tells the agent the new policy once the write is committed, so the pbx may lag
-Odoo by one save and never lead it; a failed push is logged warning naming the database and does not undo the write.
+Any phone user reads them, whichever company they work in; only a ``telephony.manage`` holder who works in the root
+company and holds the capability there writes them, because the pbx reads one policy for the whole database. A write
+that names a queue or agent setting also needs the queues feature. A write names the field it refuses: an unknown key,
+a wrong type and an out-of-range value each answer 422 ``invalid``. A save tells the agent the new policy once the write
+is committed, so the pbx may lag Odoo by one save and never lead it; a failed push is logged warning naming the database
+and does not undo the write.
 """
 from odoo import http
 from odoo.http import request
@@ -22,19 +23,48 @@ from odoo.addons.liwan_telephony.controllers.telephony_lines import (
     _range,
     _refuse,
 )
-from odoo.addons.liwan_telephony.models.feature_registry import EVENTS_FEATURE
+from odoo.addons.liwan_telephony.models.feature_registry import (
+    EVENTS_FEATURE,
+    QUEUES_FEATURE,
+)
+from odoo.addons.liwan_telephony.models.telephony_extension import MANAGE_CAPABILITY
+from odoo.addons.liwan_telephony.models.telephony_queue import (
+    HOLD_MUSIC,
+    MAX_WAITING_CALLERS_RANGE,
+    STRATEGIES,
+)
 from odoo.addons.liwan_telephony.models.telephony_settings import (
-    MANAGE_CAPABILITY,
+    ABANDONED_THRESHOLD_SECONDS_RANGE,
+    AGENT_STATUS_POLICIES,
+    MISSED_CALLS_RANGE,
     RECORDING_POLICIES,
     RETENTION_DAYS_RANGE,
+    RING_SECONDS_RANGE,
+    WRAP_UP_SECONDS_RANGE,
 )
 from odoo.addons.liwan_telephony.serializers.telephony_settings import (
+    dump_telephony_options,
     dump_telephony_settings,
 )
 
 SETTINGS = '/api/v1/telephony/settings'
-SETTINGS_KEYS = frozenset({'recordingPolicy', 'recordingAnnouncement', 'recordingRetentionDays'})
-MISSING_SETTINGS = 'The recording settings are not installed.'
+RECORDING_KEYS = frozenset({'recordingPolicy', 'recordingAnnouncement', 'recordingRetentionDays'})
+# The queue and agent settings: API key to model field, with what each value is checked against.
+QUEUE_CHOICES = {
+    'queueDefaultStrategy': ('queue_default_strategy', STRATEGIES),
+    'queueDefaultHoldMusic': ('queue_default_hold_music', HOLD_MUSIC),
+    'agentStatusPolicy': ('agent_status_policy', AGENT_STATUS_POLICIES),
+}
+QUEUE_RANGES = {
+    'queueRingSeconds': ('queue_ring_seconds', RING_SECONDS_RANGE),
+    'queueWrapUpSeconds': ('queue_wrap_up_seconds', WRAP_UP_SECONDS_RANGE),
+    'queueDefaultMaxWaitingCallers': ('queue_default_max_waiting_callers', MAX_WAITING_CALLERS_RANGE),
+    'abandonedThresholdSeconds': ('abandoned_threshold_seconds', ABANDONED_THRESHOLD_SECONDS_RANGE),
+    'agentAutoUnavailableMissedCalls': ('agent_auto_unavailable_missed_calls', MISSED_CALLS_RANGE),
+}
+QUEUE_KEYS = frozenset({*QUEUE_CHOICES, *QUEUE_RANGES})
+SETTINGS_KEYS = RECORDING_KEYS | QUEUE_KEYS
+MISSING_SETTINGS = 'The telephony settings are not installed.'
 
 
 def parse_settings(payload):
@@ -51,6 +81,12 @@ def parse_settings(payload):
         values['recording_retention_days'] = _range(
             payload['recordingRetentionDays'], *RETENTION_DAYS_RANGE, field='recordingRetentionDays',
         )
+    for key, (field, selection) in QUEUE_CHOICES.items():
+        if key in payload:
+            values[field] = _choice(payload[key], selection, key)
+    for key, (field, bounds) in QUEUE_RANGES.items():
+        if key in payload:
+            values[field] = _range(payload[key], *bounds, field=key)
     return values
 
 
@@ -65,7 +101,7 @@ def current_settings():
 def require_root_manager():
     """403 ``forbidden`` unless the session works in the root company and holds ``telephony.manage`` there.
 
-    The policy binds every company of the database, so a grant held in one branch is not enough: the route's
+    What it guards binds every company of the database, so a grant held in one branch is not enough: the route's
     ``requires_capability`` gate accepts a capability held in any company of the current company's branch scope,
     which is why the root grant is checked here, in the root company itself.
     """
@@ -74,7 +110,7 @@ def require_root_manager():
     if request.env.company != root or not service._liwan_has_capability(
         request.env.user, MANAGE_CAPABILITY, company=root,
     ):
-        raise ApiError(403, 'forbidden', 'the recording policy belongs to the managers of the root company')
+        raise ApiError(403, 'forbidden', 'these telephony settings belong to the managers of the root company')
 
 
 class TelephonySettingsController(http.Controller):
@@ -84,8 +120,15 @@ class TelephonySettingsController(http.Controller):
     @requires_feature(EVENTS_FEATURE, operation='read')
     @requires_capability('telephony.use')
     def get_settings(self, **_):
-        """The database's recording policy: the values in effect for every company."""
+        """The database's telephony settings: the values in effect for every company."""
         return dump_telephony_settings(current_settings())
+
+    @http.route('/api/v1/telephony/settings/options', type='json2', auth='user', methods=['GET'], readonly=True)
+    @api_handler
+    @requires_feature(EVENTS_FEATURE, operation='read')
+    @requires_capability('telephony.use')
+    def get_settings_options(self, **_):
+        return dump_telephony_options()
 
     @http.route(SETTINGS, type='json2', auth='user', methods=['PATCH'])
     @api_handler
@@ -93,10 +136,15 @@ class TelephonySettingsController(http.Controller):
     @requires_capability('telephony.manage')
     def patch_settings(self, **payload):
         require_root_manager()
+        queue_change = bool(QUEUE_KEYS & set(payload))
+        if queue_change:
+            request.env['liwan.entitlement.service'].require(QUEUES_FEATURE)
         values = parse_settings(payload)
         settings = current_settings()
         if values:
             settings.write(values)
         # A save is pushed even when it changed nothing: the agent may have missed an earlier push.
         settings._liwan_queue_agent_push()
+        if queue_change:
+            settings._liwan_queue_agent_config_push()
         return dump_telephony_settings(settings)

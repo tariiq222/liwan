@@ -130,7 +130,8 @@ class TestTelephonyCalls(LiwanTelephonyCase):
             'extension': {'id': self.extension.id, 'name': '1001'},
             'startedAt': '2026-11-25T09:00:00Z', 'answeredAt': '2026-11-25T09:00:05Z',
             'endedAt': '2026-11-25T09:02:05Z', 'durationSeconds': 125, 'recordingState': 'none',
-            'companyId': self.company.id, 'canListen': True,
+            'companyId': self.company.id, 'line': None, 'queue': None, 'waitSeconds': None, 'abandoned': False,
+            'canListen': True,
         })
         result = self.api('GET', f'{CALLS}/999999999')
         self.assertEqual((result.status_code, result.json()['code']), (404, 'not_found'))
@@ -151,9 +152,29 @@ class TestTelephonyCalls(LiwanTelephonyCase):
         self.assertEqual(self.api('GET', f'{CALLS}?user_id={self.manager.id}').json()['items'][0]['id'], self.call.id)
         for query, field in (
             ('direction=sideways', 'direction'), ('state=talking', 'state'),
-            ('user_id=abc', 'user_id'), ('user_id=0', 'user_id'),
+            ('user_id=abc', 'user_id'), ('user_id=0', 'user_id'), ('lineId=abc', 'lineId'), ('queueId=0', 'queueId'),
+            ('abandoned=yes', 'abandoned'),
         ):
             assert_refused(self, self.api('GET', f'{CALLS}?{query}'), 422, 'invalid', field)
+
+    def test_the_list_filters_by_line_queue_and_abandonment_and_names_them(self):
+        queue = self.env['liwan.telephony.queue'].create({'name': 'Sales queue', 'number': '7001'})
+        queued = self.create_call(
+            '1764050000.5', direction='in', line_id=self.line.id, queue_id=queue.id, wait_seconds=9, abandoned=True,
+        )
+        for query in (f'lineId={self.line.id}', f'queueId={queue.id}', 'abandoned=true'):
+            listed = self.api('GET', f'{CALLS}?{query}').json()
+            self.assertEqual(([item['id'] for item in listed['items']], listed['total']), ([queued.id], 1), query)
+        item = listed['items'][0]
+        self.assertEqual(
+            (item['line'], item['queue'], item['waitSeconds'], item['abandoned']),
+            ({'id': self.line.id, 'name': 'Main trunk'}, {'id': queue.id, 'name': 'Sales queue'}, 9, True),
+        )
+        others = self.api('GET', f'{CALLS}?abandoned=false').json()
+        self.assertEqual([other['id'] for other in others['items']], [self.call.id])
+        # The wait is reported when the call is over: until then it is unknown, not zero.
+        queued.write({'state': 'answered', 'wait_seconds': False})
+        self.assertIsNone(self.api('GET', f'{CALLS}/{queued.id}').json()['waitSeconds'])
 
     def test_a_use_only_user_sees_their_own_calls_and_a_manager_sees_all(self):
         mine = self.create_call('1764050000.3', state='missed', user_id=self.phone_user.id)

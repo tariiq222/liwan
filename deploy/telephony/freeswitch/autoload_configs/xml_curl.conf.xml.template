@@ -1,6 +1,6 @@
 <!-- Rendered by deploy/telephony/render.py for FreeSWITCH cell {{CELL_ID}}. Never commit the rendered file: it holds
      the XML cURL shared secret. -->
-<!-- Binds directory, dialplan and configuration (sofia.conf) to pbx-agent on telephony_internal only (design 11.2). -->
+<!-- Binds directory, dialplan and configuration (sofia.conf, callcenter.conf) to pbx-agent on telephony_internal only (design 11.2). -->
 <configuration name="xml_curl.conf" description="cURL XML Gateway">
   <bindings>
     <binding name="liwan-pbx-agent">

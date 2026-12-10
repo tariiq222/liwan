@@ -38,6 +38,16 @@ BRANCH_MANAGER = 'telephony_branch_manager'
 ROOT_GRANTED_BRANCH_MANAGER = 'telephony_root_granted_branch_manager'
 BRANCH_PASSWORD = 'telephony_branch_pass_123'
 DEFAULTS = {'recordingPolicy': 'off', 'recordingAnnouncement': True, 'recordingRetentionDays': 90}
+QUEUE_DEFAULTS = {
+    'queueDefaultStrategy': 'longest_idle',
+    'queueRingSeconds': 20,
+    'queueWrapUpSeconds': 10,
+    'queueDefaultMaxWaitingCallers': 0,
+    'queueDefaultHoldMusic': 'default',
+    'abandonedThresholdSeconds': 5,
+    'agentStatusPolicy': 'both',
+    'agentAutoUnavailableMissedCalls': 3,
+}
 SAVED = {'recordingPolicy': 'always', 'recordingAnnouncement': False, 'recordingRetentionDays': 30}
 SAVED_MODEL = {'recording_policy': 'always', 'recording_announcement': False, 'recording_retention_days': 30}
 BRANCH_VALUES = {'recordingPolicy': 'off', 'recordingAnnouncement': True, 'recordingRetentionDays': 3650}
@@ -81,23 +91,25 @@ class TestTelephonySettings(LiwanTelephonyCase):
 
     def test_the_database_has_one_settings_row_at_the_declared_defaults(self):
         """A fresh database answers the declared defaults from its one installed record, never a 404."""
-        self.assertEqual(self.api('GET', SETTINGS).json(), DEFAULTS)
+        self.assertEqual(self.api('GET', SETTINGS).json(), {**QUEUE_DEFAULTS, **DEFAULTS})
         self.assertEqual(self.env['liwan.telephony.settings'].search([]), self.saved_row())
         self.assert_saved_values(DEFAULTS)
 
     def test_a_save_persists_and_answers_the_new_values(self):
         saved = self.api('PATCH', SETTINGS, json=SAVED)
-        self.assertEqual((saved.status_code, saved.json()), (200, SAVED))
-        self.assertEqual(self.api('GET', SETTINGS).json(), SAVED)
+        self.assertEqual((saved.status_code, saved.json()), (200, {**QUEUE_DEFAULTS, **SAVED}))
+        self.assertEqual(self.api('GET', SETTINGS).json(), {**QUEUE_DEFAULTS, **SAVED})
         self.assert_saved_values(SAVED)
         # An omitted key keeps its saved value: the page only sends what it changed.
         partial = self.api('PATCH', SETTINGS, json={'recordingRetentionDays': 7})
-        self.assertEqual((partial.status_code, partial.json()), (200, {**SAVED, 'recordingRetentionDays': 7}))
+        self.assertEqual(
+            (partial.status_code, partial.json()), (200, {**QUEUE_DEFAULTS, **SAVED, 'recordingRetentionDays': 7}),
+        )
         self.assert_saved_values({**SAVED, 'recordingRetentionDays': 7})
 
     def test_only_a_manager_saves_the_settings(self):
         self.sign_in(self.phone_user, PHONE_USER_PASSWORD)
-        self.assertEqual(self.api('GET', SETTINGS).json(), DEFAULTS)
+        self.assertEqual(self.api('GET', SETTINGS).json(), {**QUEUE_DEFAULTS, **DEFAULTS})
         assert_refused(self, self.api('PATCH', SETTINGS, json=SAVED), 403, 'forbidden')
         self.assert_saved_values(DEFAULTS)
 
@@ -121,7 +133,7 @@ class TestTelephonySettings(LiwanTelephonyCase):
         """The one policy binds the database: a user of another company reads the root manager's saved values."""
         self.assertEqual(self.api('PATCH', SETTINGS, json=SAVED).status_code, 200)
         self.sign_in_branch_user(BRANCH_PHONE_USER, 'liwan_core.role_employee')
-        self.assertEqual(self.api('GET', SETTINGS).json(), SAVED)
+        self.assertEqual(self.api('GET', SETTINGS).json(), {**QUEUE_DEFAULTS, **SAVED})
         self.assertEqual(self.env['liwan.telephony.settings'].search_count([]), 1)
         self.assert_saved_values(SAVED)
 
@@ -130,7 +142,7 @@ class TestTelephonySettings(LiwanTelephonyCase):
         the effect is one pbx row for the whole database, so only the root company's managers change it."""
         self.assertEqual(self.api('PATCH', SETTINGS, json=SAVED).status_code, 200)
         self.sign_in_branch_user(BRANCH_MANAGER, 'liwan_telephony.role_telephony_manager')
-        self.assertEqual(self.api('GET', SETTINGS).json(), SAVED)
+        self.assertEqual(self.api('GET', SETTINGS).json(), {**QUEUE_DEFAULTS, **SAVED})
         assert_refused(self, self.api('PATCH', SETTINGS, json=BRANCH_VALUES), 403, 'forbidden')
         self.assert_saved_values(SAVED)
 
@@ -268,11 +280,12 @@ class TestTelephonySettingsMigration(TransactionCase):
         """One row of the old shape: a settings row of a company, written under the NOT NULL ``company_id``."""
         if not self.has_company_column():
             self.env.cr.execute('ALTER TABLE liwan_telephony_settings ADD COLUMN company_id integer')
+        row = self.settings.create({
+            'recording_policy': 'always', 'recording_announcement': False, 'recording_retention_days': retention_days,
+        })
+        row.flush_recordset()
         self.env.cr.execute(
-            """INSERT INTO liwan_telephony_settings
-                   (company_id, recording_policy, recording_announcement, recording_retention_days)
-               VALUES (%s, %s, %s, %s)""",
-            [self.env.company.id, 'always', False, retention_days],
+            'UPDATE liwan_telephony_settings SET company_id = %s WHERE id = %s', [self.env.company.id, row.id],
         )
 
     def test_the_old_per_company_rows_leave_one_installed_record(self):

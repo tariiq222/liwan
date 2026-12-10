@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { useQuery, useQueryClient } from '@tanstack/vue-query'
-import { TelephonyRecordingSettingsSchema, type TelephonyRecordingSettings } from '@liwan/contracts'
+import { useQueryClient } from '@tanstack/vue-query'
+import { TelephonySettingsSchema, type TelephonySettings } from '@liwan/contracts'
 import { ApiError } from '@/composables/useApi'
 import { useSettingsForm } from '@/composables/settings/useSettingsForm'
+import { TELEPHONY_SETTINGS_KEY, UNREAD_TELEPHONY_SETTINGS, useTelephonySettingsQuery } from '@/composables/telephony/queuePresentation'
 
 /*
  * The recording card of the telephony settings (DESIGN.md §6): whether the database records its calls, whether the party
@@ -11,37 +12,28 @@ import { useSettingsForm } from '@/composables/settings/useSettingsForm'
  * The policy is one per database, so only a manager of the root company may change it: the server refuses (403) a
  * manager of any other company, and the card then stays read-only and names who may change it.
  */
-const SETTINGS = ['telephony', 'settings'] as const
-// The card is drawn only once the GET answered, so this placeholder is never shown and never sent: it is the draft's
-// shape while the page state shows loading.
-const UNREAD: TelephonyRecordingSettings = { recordingPolicy: 'off', recordingAnnouncement: false, recordingRetentionDays: 1 }
-
 const props = defineProps<{ id: string; canEdit: boolean }>()
 const { t } = useI18n()
 const { $api } = useApi()
 const hydrated = useHydrated()
 const queryClient = useQueryClient()
 
-const settings = useQuery({
-  queryKey: SETTINGS,
-  queryFn: ({ signal }) => $api('/api/v1/telephony/settings', { schema: TelephonyRecordingSettingsSchema, signal }),
-})
+const settings = useTelephonySettingsQuery()
+const read = ({ recordingPolicy, recordingAnnouncement, recordingRetentionDays }: TelephonySettings) => (
+  { recordingPolicy, recordingAnnouncement, recordingRetentionDays }
+)
 
 // A scope refusal (403) holds until another session loads the page: the policy of this database does not change with
 // the draft, so the card stays read-only and shows who may change it instead of the class of the refusal.
 const denied = ref(false)
 
-const { draft, state, save, revert, reload } = useSettingsForm<TelephonyRecordingSettings, TelephonyRecordingSettings>({
-  source: () => settings.data.value ?? UNREAD,
-  read: source => ({ ...source }),
+const { draft, state, save, revert, reload } = useSettingsForm<TelephonySettings, ReturnType<typeof read>>({
+  source: () => settings.data.value ?? UNREAD_TELEPHONY_SETTINGS,
+  read,
   save: async (values) => {
     try {
-      const saved = await $api('/api/v1/telephony/settings', {
-        method: 'PATCH',
-        body: { recordingPolicy: values.recordingPolicy, recordingAnnouncement: values.recordingAnnouncement, recordingRetentionDays: values.recordingRetentionDays },
-        schema: TelephonyRecordingSettingsSchema,
-      })
-      queryClient.setQueryData(SETTINGS, saved)
+      const saved = await $api('/api/v1/telephony/settings', { method: 'PATCH', body: { ...values }, schema: TelephonySettingsSchema })
+      queryClient.setQueryData(TELEPHONY_SETTINGS_KEY, saved)
       return saved
     } catch (error) {
       if (error instanceof ApiError && error.status === 403) denied.value = true
@@ -51,7 +43,7 @@ const { draft, state, save, revert, reload } = useSettingsForm<TelephonyRecordin
   reload: async () => {
     const result = await settings.refetch()
     if (result.isError) throw result.error
-    return result.data ?? UNREAD
+    return result.data ?? UNREAD_TELEPHONY_SETTINGS
   },
 })
 
@@ -75,7 +67,7 @@ const policyItems = computed(() => [
     @revert="revert"
     @reload="reload"
   >
-    <SharedPageState :loading="settings.isLoading.value" :error="settings.data.value ? null : settings.error.value" @retry="settings.refetch">
+    <SharedPageState :loading="!hydrated || settings.isLoading.value" :error="settings.data.value ? null : settings.error.value" @retry="settings.refetch">
       <SharedSettingRow stacked :label="t('telephony.settings.recordingPolicy')" :description="t('telephony.settings.recordingPolicyHint')">
         <SharedOptionCards v-model="draft.recordingPolicy" :options="policyItems" :label="t('telephony.settings.recordingPolicy')" :disabled="locked" data-testid="telephony-recording-policy" />
       </SharedSettingRow>

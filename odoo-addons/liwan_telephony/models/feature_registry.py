@@ -3,6 +3,7 @@ from odoo import api, models
 
 EVENTS_FEATURE = 'telephony.enabled'
 RECORDING_FEATURE = 'telephony.recording'
+QUEUES_FEATURE = 'telephony.queues'
 EXTENSIONS_LIMIT = 'telephony.extensions'
 
 

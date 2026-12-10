@@ -8,16 +8,16 @@ import {
   TelephonyIceServerSchema,
   TelephonyLineDeleteSchema,
   TelephonyLineHostInfoSchema,
+  TelephonyExtensionRefSchema,
   TelephonyLineListSchema,
-  TelephonyLineNumberExtensionSchema,
   TelephonyLineNumberSchema,
+  TelephonyLineNumberWriteSchema,
   TelephonyLineProvisioningSchema,
   TelephonyLineSchema,
   TelephonyLineStateSchema,
   TelephonyLineWriteSchema,
   TelephonyLookupSchema,
   TelephonyRecordingLinkSchema,
-  TelephonyRecordingSettingsSchema,
   TelephonySessionRevokeSchema,
   TelephonySessionSchema,
 } from '../index'
@@ -37,6 +37,10 @@ const CALL = {
   durationSeconds: 55,
   recordingState: 'available',
   companyId: 1,
+  line: { id: 5, name: 'Provider trunk' },
+  queue: { id: 8, name: 'Support' },
+  waitSeconds: 12,
+  abandoned: false,
 }
 
 const EXTENSION = { id: 2, number: '1001', user: { id: 3, name: 'Agent' }, active: true }
@@ -51,7 +55,16 @@ const LINE = {
   providerPort: 5060,
   authUsername: 'provider-user',
   numbers: [
-    { number: '+966112223334', extension: { id: 2, number: '1001', userName: 'Agent' } },
+    {
+      number: '+966112223334',
+      destination: {
+        type: 'extension',
+        extension: { id: 2, number: '1001', userName: 'Agent' },
+        queue: null,
+        announcement: null,
+        number: null,
+      },
+    },
   ],
   outboundFormat: '0',
   callerId: '+966112223334',
@@ -99,7 +112,17 @@ const EVENT = {
     started_at: '2026-11-25T09:00:00.000000Z',
     answered_at: '2026-11-25T09:00:05.123000Z',
     ended_at: null,
+    line_id: 5,
+    queue_id: 8,
+    wait_seconds: 5,
+    queue_outcome: 'answered',
   },
+}
+
+const { call: _eventCall, ...ENVELOPE } = EVENT
+const AGENT_EVENT = {
+  ...ENVELOPE,
+  agent: { extension: '1001', status: 'break', auto_reason: 'missed_calls', changed_at: '2026-11-25T09:00:05Z' },
 }
 
 describe('TelephonyCallSchema', () => {
@@ -134,8 +157,19 @@ describe('TelephonyCallSchema', () => {
     expect(TelephonyCallSchema.parse({ ...CALL, startedAt: '2026-11-25T09:00:00.123Z' }).startedAt).toContain('.123')
   })
 
-  it('rejects an extra key including removed queue', () => {
-    expect(() => TelephonyCallSchema.parse({ ...CALL, queue: null })).toThrow()
+  it('takes a call outside any line or queue, and rejects a bad wait or abandoned flag', () => {
+    expect(TelephonyCallSchema.parse({ ...CALL, line: null, queue: null, waitSeconds: null }).queue).toBeNull()
+    for (const waitSeconds of [-1, 1.5, '5']) {
+      expect(() => TelephonyCallSchema.parse({ ...CALL, waitSeconds })).toThrow()
+    }
+    expect(() => TelephonyCallSchema.parse({ ...CALL, abandoned: null })).toThrow()
+    for (const field of ['line', 'queue', 'waitSeconds', 'abandoned'] as const) {
+      const { [field]: _dropped, ...without } = CALL
+      expect(() => TelephonyCallSchema.parse(without)).toThrow()
+    }
+  })
+
+  it('rejects an extra key', () => {
     expect(() => TelephonyCallSchema.parse({ ...CALL, password: 'x' })).toThrow()
     expect(() => TelephonyCallDetailSchema.parse({ ...CALL, canListen: false, extra: 1 })).toThrow()
     expect(() => TelephonyCallListSchema.parse({ items: [CALL], total: 1, next: 2 })).toThrow()
@@ -191,13 +225,12 @@ describe('the extension and line shapes', () => {
       kind: 'mobile_gateway',
       mode: 'b',
       providerHost: '192.0.2.10',
-      numbers: [{ number: '+966112223334', extension: null }],
+      numbers: [{ number: '+966112223334', destination: null }],
       state: 'failed',
       stateDetail: '403 Forbidden',
     }).stateDetail).toBe('403 Forbidden')
     expect(TelephonyLineSchema.parse({ ...LINE, providerHost: 'SIP.Provider.Example' }).providerHost).toBe('SIP.Provider.Example')
-    expect(TelephonyLineNumberSchema.parse({ number: '+966112223334', extension: { id: 2, number: '1001', userName: null } }).extension?.userName).toBeNull()
-    expect(TelephonyLineNumberExtensionSchema.parse({ id: 2, number: '1001', userName: 'Agent' }).number).toBe('1001')
+    expect(TelephonyExtensionRefSchema.parse({ id: 2, number: '1001', userName: null }).userName).toBeNull()
     expect(TelephonyLineListSchema.parse({ items: [LINE], total: 1 }).total).toBe(1)
 
     expect(() => TelephonyLineSchema.parse({ ...LINE, password: 'x' })).toThrow()
@@ -215,10 +248,33 @@ describe('the extension and line shapes', () => {
     expect(() => TelephonyLineSchema.parse({ ...LINE, outboundFormat: '12345678901' })).toThrow()
     expect(() => TelephonyLineSchema.parse({ ...LINE, callerId: '0500000000' })).toThrow()
     expect(() => TelephonyLineSchema.parse({ ...LINE, numbers: ['+966112223334'] })).toThrow()
-    expect(() => TelephonyLineSchema.parse({ ...LINE, numbers: [{ number: '112223334', extension: null }] })).toThrow()
-    expect(() => TelephonyLineSchema.parse({ ...LINE, numbers: [{ number: '+966112223334', extension: { id: 2, number: '1', userName: null } }] })).toThrow()
+    expect(() => TelephonyLineSchema.parse({ ...LINE, numbers: [{ number: '112223334', destination: null }] })).toThrow()
+    expect(() => TelephonyLineSchema.parse({ ...LINE, numbers: [{ number: '+966112223334', extension: null }] })).toThrow()
+    expect(() => TelephonyExtensionRefSchema.parse({ id: 2, number: '1', userName: null })).toThrow()
     expect(() => TelephonyLineSchema.parse({ ...LINE, maxConcurrent: 0 })).toThrow()
     expect(() => TelephonyLineSchema.parse({ ...LINE, lastTestedAt: '2026-11-25' })).toThrow()
+  })
+
+  it('routes a number only to an extension, a queue or nowhere', () => {
+    const number = '+966112223334'
+    const empty = { extension: null, queue: null, announcement: null, number: null }
+    const queue = { ...empty, type: 'queue', queue: { id: 8, name: 'Support' } }
+    expect(TelephonyLineNumberSchema.parse({ number, destination: queue }).destination?.type).toBe('queue')
+    for (const destination of [
+      { ...empty, type: 'hangup' },
+      { ...empty, type: 'announcement', announcement: 'closed' },
+      { ...empty, type: 'external', number },
+    ]) {
+      expect(() => TelephonyLineNumberSchema.parse({ number, destination })).toThrow()
+    }
+
+    for (const destination of [{ type: 'extension', extensionId: 2 }, { type: 'queue', queueId: 8 }, null]) {
+      expect(TelephonyLineNumberWriteSchema.parse({ number, destination }).destination).toEqual(destination)
+    }
+    for (const destination of [{ type: 'hangup' }, { type: 'external', number }, { type: 'queue', extensionId: 2 }]) {
+      expect(() => TelephonyLineNumberWriteSchema.parse({ number, destination })).toThrow()
+    }
+    expect(() => TelephonyLineNumberWriteSchema.parse({ number, extensionId: 2 })).toThrow()
   })
 
   it('parses line write responses, provisioning, delete confirmations and host info strictly', () => {
@@ -248,7 +304,7 @@ describe('TelephonyEventSchema', () => {
   it('accepts the envelope pbx-agent posts, with raw numbers and microseconds', () => {
     expect(TelephonyEventSchema.parse(EVENT)).toEqual(EVENT)
     expect(TelephonyEventSchema.parse({ ...EVENT, source: 'cdr', reconciled: true }).source).toBe('cdr')
-    expect(TelephonyEventSchema.parse({ ...EVENT, call: { ...EVENT.call, channel: null, caller_number: null } }).call.channel).toBeNull()
+    expect(TelephonyEventSchema.parse({ ...EVENT, call: { ...EVENT.call, channel: null, caller_number: null } })).toMatchObject({ call: { channel: null } })
   })
 
   it('rejects a missing event_id and an unknown or legacy source', () => {
@@ -260,9 +316,29 @@ describe('TelephonyEventSchema', () => {
     expect(() => TelephonyEventSchema.parse({ ...EVENT, event_id: '' })).toThrow()
   })
 
+  it('takes an agent break in place of a call, never both', () => {
+    expect(TelephonyEventSchema.parse(AGENT_EVENT)).toEqual(AGENT_EVENT)
+    expect(() => TelephonyEventSchema.parse({ ...AGENT_EVENT, call: EVENT.call })).toThrow()
+    for (const change of [{ status: 'available' }, { auto_reason: null }, { extension: '1' }, { changed_at: 'now' }, { extra: 1 }]) {
+      expect(() => TelephonyEventSchema.parse({ ...ENVELOPE, agent: { ...AGENT_EVENT.agent, ...change } })).toThrow()
+    }
+  })
+
+  it('takes the queue fields as values or null, and requires them', () => {
+    const direct = { ...EVENT, call: { ...EVENT.call, line_id: null, queue_id: null, wait_seconds: null, queue_outcome: null } }
+    expect(TelephonyEventSchema.parse(direct)).toEqual(direct)
+    for (const queue_outcome of ['abandoned', 'timeout', 'overflow']) {
+      expect(() => TelephonyEventSchema.parse({ ...EVENT, call: { ...EVENT.call, queue_outcome } })).not.toThrow()
+    }
+    for (const change of [{ queue_outcome: 'missed' }, { queue_id: 0 }, { line_id: '5' }, { wait_seconds: -1 }]) {
+      expect(() => TelephonyEventSchema.parse({ ...EVENT, call: { ...EVENT.call, ...change } })).toThrow()
+    }
+    const { queue_id: _queueId, ...call } = EVENT.call
+    expect(() => TelephonyEventSchema.parse({ ...EVENT, call })).toThrow()
+  })
+
   it('rejects a missing call, an unknown state and an extra key', () => {
-    const { call: _call, ...noCall } = EVENT
-    expect(() => TelephonyEventSchema.parse(noCall)).toThrow()
+    expect(() => TelephonyEventSchema.parse(ENVELOPE)).toThrow()
     expect(() => TelephonyEventSchema.parse({ ...EVENT, call: { ...EVENT.call, state: 'unknown' } })).toThrow()
     expect(() => TelephonyEventSchema.parse({ ...EVENT, extra: 1 })).toThrow()
     expect(() => TelephonyEventSchema.parse({ ...EVENT, call: { ...EVENT.call, extra: 1 } })).toThrow()
@@ -349,41 +425,5 @@ describe('TelephonySessionRevokeSchema', () => {
     expect(TelephonySessionRevokeSchema.parse({ revoked: false })).toEqual({ revoked: false })
     expect(() => TelephonySessionRevokeSchema.parse({ revoked: 'true' })).toThrow()
     expect(() => TelephonySessionRevokeSchema.parse({ revoked: true, extension: '1001' })).toThrow()
-  })
-})
-
-describe('TelephonyRecordingSettingsSchema', () => {
-  const SETTINGS = { recordingPolicy: 'always', recordingAnnouncement: true, recordingRetentionDays: 90 }
-
-  it('accepts a recording policy, the announcement flag and a retention in days', () => {
-    expect(TelephonyRecordingSettingsSchema.parse(SETTINGS)).toEqual(SETTINGS)
-    expect(TelephonyRecordingSettingsSchema.parse({ ...SETTINGS, recordingPolicy: 'off', recordingAnnouncement: false })).toEqual({
-      recordingPolicy: 'off',
-      recordingAnnouncement: false,
-      recordingRetentionDays: 90,
-    })
-    for (const recordingRetentionDays of [1, 3650]) {
-      expect(TelephonyRecordingSettingsSchema.parse({ ...SETTINGS, recordingRetentionDays }).recordingRetentionDays).toBe(recordingRetentionDays)
-    }
-  })
-
-  it('rejects an unknown policy, a non-boolean announcement and an out-of-range retention', () => {
-    for (const recordingPolicy of ['internal', 'Always', '']) {
-      expect(() => TelephonyRecordingSettingsSchema.parse({ ...SETTINGS, recordingPolicy })).toThrow()
-    }
-    for (const recordingAnnouncement of ['true', 1, null]) {
-      expect(() => TelephonyRecordingSettingsSchema.parse({ ...SETTINGS, recordingAnnouncement })).toThrow()
-    }
-    for (const recordingRetentionDays of [0, -1, 3651, 30.5, '90', null]) {
-      expect(() => TelephonyRecordingSettingsSchema.parse({ ...SETTINGS, recordingRetentionDays })).toThrow()
-    }
-  })
-
-  it('rejects a missing field and an extra key', () => {
-    for (const field of ['recordingPolicy', 'recordingAnnouncement', 'recordingRetentionDays'] as const) {
-      const { [field]: _dropped, ...without } = SETTINGS
-      expect(() => TelephonyRecordingSettingsSchema.parse(without)).toThrow()
-    }
-    expect(() => TelephonyRecordingSettingsSchema.parse({ ...SETTINGS, extra: 1 })).toThrow()
   })
 })

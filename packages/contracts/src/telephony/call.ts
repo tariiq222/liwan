@@ -14,7 +14,8 @@ export const TelephonyRecordingStateSchema = z.enum(['none', 'available', 'expir
 /**
  * One call of the log. `linkedid` is Asterisk's key of the call, so the record is created and updated by it and never
  * matched by time. `durationSeconds` is computed from the times and stays null until the call ends. `remoteNumber` is
- * the other party in E.164, and null for an internal call whose other party is an extension.
+ * the other party in E.164, and null for an internal call whose other party is an extension. `waitSeconds` is the time a
+ * queue caller waited, and `abandoned` says the caller left the queue after the tenant's abandoned threshold.
  */
 export const TelephonyCallSchema = z.strictObject({
   id: TelephonyIdSchema,
@@ -31,6 +32,10 @@ export const TelephonyCallSchema = z.strictObject({
   durationSeconds: z.number().int().nonnegative().nullable(),
   recordingState: TelephonyRecordingStateSchema,
   companyId: TelephonyIdSchema,
+  line: TelephonyRefSchema.nullable(),
+  queue: TelephonyRefSchema.nullable(),
+  waitSeconds: z.number().int().nonnegative().nullable(),
+  abandoned: z.boolean(),
 })
 
 export const TelephonyCallListSchema = TelephonyCollectionSchema(TelephonyCallSchema)

@@ -1,4 +1,4 @@
-"""All 14 private Odoo -> pbx-agent routes, GET /pbx/recordings/<token>, GET /health, and POST /fs/xml-curl."""
+"""All 19 private Odoo -> pbx-agent routes, GET /pbx/recordings/<token>, GET /health, and POST /fs/xml-curl."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakes import FakeCellStore, FakeEsl, FakeObjectStore, make_bucket, make_settings, make_tenant
+from fakes import FakeCellStore, FakeEsl, FakeObjectStore, make_bucket, make_settings, make_tenant, queue_payload, registration_listing
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -151,7 +151,7 @@ class OdooRoutesTest(unittest.TestCase):
                 "max_concurrent": 10,
                 "active": True,
                 "is_default_outbound": True,
-                "routes": [{"did": "+966112223333", "extension": "1001"}],
+                "routes": [{"did": "+966112223333", "target_type": "extension", "target": "1001"}],
             },
         )
         self.assertEqual(sync.status_code, 200)
@@ -208,7 +208,7 @@ class OdooRoutesTest(unittest.TestCase):
         self.assertEqual(sync_b.json()["device_username"], "line_9")
         self.assertTrue(sync_b.json()["device_password"])
 
-        self.esl.answers["sofia status profile external reg line_9@acme.example.test"] = (
+        self.esl.answers["sofia status profile external user line_9@acme.example.test"] = (
             "Registrations:\nUser: line_9@acme.example.test\nTotal items returned: 1\n"
         )
         tested_b = signed_request(self.client, "POST", "/lines/9/test", payload={"database": "liwan_acme"})
@@ -219,6 +219,170 @@ class OdooRoutesTest(unittest.TestCase):
         self.assertEqual(removed.status_code, 200)
         self.assertEqual(removed.json(), {"deleted": True, "line_id": 7})
         self.assertIn("sofia profile external killgw t_acme_line_7", self.esl.commands)
+
+    def test_line_routes_take_a_typed_target(self) -> None:
+        line = {
+            "database": "liwan_acme",
+            "kind": "sip_trunk",
+            "mode": "a",
+            "auth_method": "credentials",
+            "active": True,
+            "is_default_outbound": False,
+        }
+        routes = [
+            {"did": "+966112223333", "target_type": "extension", "target": "1001"},
+            {"did": "+966112224444", "target_type": "queue", "target": "4"},
+        ]
+        self.assertEqual(signed_request(self.client, "PUT", "/lines/7", payload={**line, "routes": routes}).status_code, 200)
+        self.assertEqual(self.store.find_inbound_route("acme", "+966112223333"), (7, "extension", "1001"))
+        self.assertEqual(self.store.find_inbound_route("acme", "+966112224444"), (7, "queue", "4"))
+
+        for bad in (
+            {"did": "+966112223333", "extension": "1001"},
+            {"did": "+966112223333", "target_type": "external", "target": "+966500000000"},
+            {"did": "+966112223333", "target_type": "extension", "target": "1"},
+            {"did": "+966112223333", "target_type": "queue", "target": "0"},
+            {"did": "+966112223333", "target_type": "queue", "target": None},
+        ):
+            with self.subTest(route=bad):
+                refused = signed_request(self.client, "PUT", "/lines/7", payload={**line, "routes": [bad]})
+                self.assertEqual(refused.status_code, 422)
+
+    def test_queue_sync_stores_the_queue_and_delete_removes_it(self) -> None:
+        sync = signed_request(self.client, "PUT", "/queues/4", payload=queue_payload())
+        self.assertEqual(sync.status_code, 200)
+        self.assertEqual(sync.json(), {"synced": True, "queue_id": 4})
+        stored = self.store.get_queue("acme", queue_id=4)
+        self.assertEqual((stored.name, stored.number, stored.strategy), ("Support", "700", "longest_idle"))
+        self.assertEqual((stored.no_answer_type, stored.no_answer_target), ("hangup", None))
+        self.assertEqual([(m.extension, m.position) for m in stored.members], [("1002", 1), ("1001", 2)])
+
+        removed = signed_request(self.client, "DELETE", "/queues/4")
+        self.assertEqual(removed.status_code, 200)
+        self.assertEqual(removed.json(), {"deleted": True, "queue_id": 4})
+        self.assertIsNone(self.store.get_queue("acme", queue_id=4))
+
+    def test_queue_sync_accepts_every_no_answer_destination(self) -> None:
+        for kind, target in (
+            ("extension", "1001"),
+            ("queue", "5"),
+            ("announcement", "try_later"),
+            ("external", "+966500000000"),
+            ("hangup", None),
+        ):
+            with self.subTest(type=kind):
+                payload = queue_payload(no_answer={"type": kind, "target": target})
+                self.assertEqual(signed_request(self.client, "PUT", "/queues/4", payload=payload).status_code, 200)
+                self.assertEqual(self.store.get_queue("acme", queue_id=4).no_answer_target, target)
+
+    def test_queue_sync_rejects_payloads_outside_the_contract(self) -> None:
+        missing = queue_payload()
+        del missing["members"]
+        bad_payloads = [
+            missing,
+            queue_payload(extra=True),
+            queue_payload(name=""),
+            queue_payload(name="n" * 81),
+            queue_payload(number="7"),
+            queue_payload(strategy="random"),
+            queue_payload(max_wait_seconds=9),
+            queue_payload(max_wait_seconds=7201),
+            queue_payload(no_answer_retries=21),
+            queue_payload(max_waiting_callers=501),
+            queue_payload(hold_music="jazz"),
+            queue_payload(position_announcement="yes"),
+            queue_payload(position_announcement_seconds=14),
+            queue_payload(position_announcement_seconds=301),
+            queue_payload(recording="always"),
+            queue_payload(no_answer={"type": "hangup", "target": "1001"}),
+            queue_payload(no_answer={"type": "extension", "target": None}),
+            queue_payload(no_answer={"type": "queue", "target": "abc"}),
+            queue_payload(no_answer={"type": "announcement", "target": "goodbye"}),
+            queue_payload(no_answer={"type": "external", "target": "0500000000"}),
+            queue_payload(members=[{"extension": "1001", "position": 0}]),
+            queue_payload(members=[{"extension": "1001", "position": 1}, {"extension": "1001", "position": 2}]),
+        ]
+        for payload in bad_payloads:
+            with self.subTest(payload=payload):
+                self.assertEqual(signed_request(self.client, "PUT", "/queues/4", payload=payload).status_code, 422)
+        self.assertEqual(signed_request(self.client, "PUT", "/queues/0", payload=queue_payload()).status_code, 422)
+        self.assertEqual(signed_request(self.client, "DELETE", "/queues/abc").status_code, 422)
+        self.assertEqual(self.store.list_queues("acme"), [])
+
+    def test_queue_config_is_stored_and_range_checked(self) -> None:
+        config = {"database": "liwan_acme", "ring_seconds": 20, "wrap_up_seconds": 10, "auto_unavailable_missed_calls": 3}
+        applied = signed_request(self.client, "PUT", "/queues/config", payload=config)
+        self.assertEqual(applied.status_code, 200)
+        self.assertEqual(applied.json(), {"applied": True})
+        self.assertEqual(self.store.get_queue_config("acme").wrap_up_seconds, 10)
+
+        for key, value in (
+            ("ring_seconds", 4),
+            ("ring_seconds", 121),
+            ("wrap_up_seconds", 601),
+            ("auto_unavailable_missed_calls", 21),
+        ):
+            with self.subTest(key=key, value=value):
+                refused = signed_request(self.client, "PUT", "/queues/config", payload={**config, key: value})
+                self.assertEqual(refused.status_code, 422)
+
+    def test_agent_status_is_stored_and_state_reports_device_registration(self) -> None:
+        signed_request(self.client, "PUT", "/queues/4", payload=queue_payload())
+        status = signed_request(
+            self.client, "PUT", "/agents/1003/status", payload={"database": "liwan_acme", "status": "break"}
+        )
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(status.json(), {"extension": "1003", "status": "break"})
+        self.assertEqual(self.store.list_agent_statuses("acme"), {"1003": "break"})
+        refused = signed_request(
+            self.client, "PUT", "/agents/1003/status", payload={"database": "liwan_acme", "status": "busy"}
+        )
+        self.assertEqual(refused.status_code, 422)
+
+        # The listing covers the whole cell, so the same number in another domain is not this tenant's phone.
+        self.esl.answers["sofia status profile internal reg"] = registration_listing(
+            "1001@acme.example.test", "1002@beta.example.test", "11003@acme.example.test"
+        )
+        self.esl.commands.clear()
+        state = signed_request(self.client, "GET", "/agents/state")
+        self.assertEqual(state.status_code, 200)
+        self.assertEqual(
+            state.json(),
+            {
+                "agents": [
+                    {"extension": "1001", "device_registered": True, "engine_state": None},
+                    {"extension": "1002", "device_registered": False, "engine_state": None},
+                    {"extension": "1003", "device_registered": False, "engine_state": None},
+                ]
+            },
+        )
+
+        # One listing for every extension, however many there are.
+        self.assertEqual(
+            [c for c in self.esl.commands if c.startswith("sofia ")], ["sofia status profile internal reg"]
+        )
+
+        self.esl.answers["sofia status profile internal reg"] = EslError("down")
+        self.assertEqual(signed_request(self.client, "GET", "/agents/state").status_code, 502)
+
+    def test_queue_routes_answer_502_when_the_cell_database_fails(self) -> None:
+        self.store.fail_on = {
+            "upsert_queue",
+            "delete_queue",
+            "upsert_queue_config",
+            "upsert_agent_status",
+            "list_agent_extensions",
+        }
+        config = {"database": "liwan_acme", "ring_seconds": 20, "wrap_up_seconds": 10, "auto_unavailable_missed_calls": 3}
+        for method, path, payload in (
+            ("PUT", "/queues/4", queue_payload()),
+            ("DELETE", "/queues/4", None),
+            ("PUT", "/queues/config", config),
+            ("PUT", "/agents/1001/status", {"database": "liwan_acme", "status": "offline"}),
+            ("GET", "/agents/state", None),
+        ):
+            with self.subTest(method=method, path=path):
+                self.assertEqual(signed_request(self.client, method, path, payload=payload).status_code, 502)
 
     def test_recording_config_link_stream_stop_and_delete(self) -> None:
         cfg = signed_request(

@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { compileScript, parse } from '@vue/compiler-sfc'
-import { TelephonyRecordingSettingsSchema } from '@liwan/contracts'
+import * as contracts from '@liwan/contracts'
+import { TelephonySettingsSchema, type TelephonySettings } from '@liwan/contracts'
 import ts from 'typescript'
 import * as Vue from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../../../../composables/useApi'
 import { useSettingsForm } from '../../../../../composables/settings/useSettingsForm'
+import * as linePresentation from '../../../../../composables/telephony/linePresentation'
 
 /*
  * The recording card through its real <script setup> and template, rendered into host nodes: the shared settings card,
@@ -40,9 +42,26 @@ const compiled = ts.transpileModule(compileScript(parse(readFileSync(filename, '
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
 }).outputText
 
+const presentationFile = new URL('../../../../../composables/telephony/queuePresentation.ts', import.meta.url).pathname
+const compiledPresentation = ts.transpileModule(readFileSync(presentationFile, 'utf8'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+}).outputText
+
 /** The settings as the server sends them. */
-interface SettingsWire { recordingPolicy: 'always' | 'off'; recordingAnnouncement: boolean; recordingRetentionDays: number }
-const SAVED: SettingsWire = { recordingPolicy: 'always', recordingAnnouncement: true, recordingRetentionDays: 90 }
+type SettingsWire = TelephonySettings
+const SAVED: SettingsWire = {
+  recordingPolicy: 'always',
+  recordingAnnouncement: true,
+  recordingRetentionDays: 90,
+  queueDefaultStrategy: 'longest_idle',
+  queueRingSeconds: 20,
+  queueWrapUpSeconds: 10,
+  queueDefaultMaxWaitingCallers: 0,
+  queueDefaultHoldMusic: 'default',
+  abandonedThresholdSeconds: 5,
+  agentStatusPolicy: 'both',
+  agentAutoUnavailableMissedCalls: 3,
+}
 const POLICY_TAKEN = 'هذه السياسة غير معروفة'
 const FORBIDDEN = 'لا تملك صلاحية إدارة الاتصالات'
 
@@ -84,7 +103,8 @@ function loadCard($api: ReturnType<typeof vi.fn>, canEdit: boolean, t: (key: str
   const modules: Record<string, unknown> = {
     'vue': Vue,
     '@tanstack/vue-query': query,
-    '@liwan/contracts': { TelephonyRecordingSettingsSchema },
+    '@liwan/contracts': contracts,
+    './linePresentation': linePresentation,
     '@/composables/useApi': { ApiError },
     '@/composables/settings/useSettingsForm': { useSettingsForm },
   }
@@ -96,6 +116,9 @@ function loadCard($api: ReturnType<typeof vi.fn>, canEdit: boolean, t: (key: str
     ref: Vue.ref, computed: Vue.computed, watch: Vue.watch,
     useI18n: () => ({ t }), useHydrated: () => Vue.ref(true), useApi: () => ({ $api }),
   }
+  const presentation = {}
+  new Function('require', 'exports', ...Object.keys(globals), compiledPresentation)(require, presentation, ...Object.values(globals))
+  modules['@/composables/telephony/queuePresentation'] = presentation
   const exports: { default?: Vue.Component } = {}
   new Function('require', 'exports', ...Object.keys(globals), compiled)(require, exports, ...Object.values(globals))
 
@@ -203,7 +226,7 @@ describe('the telephony recording settings card', () => {
     const screen = loadCard($api, true)
     await settle(screen)
     expect($api).toHaveBeenCalledTimes(1)
-    expect($api).toHaveBeenCalledWith('/api/v1/telephony/settings', { schema: TelephonyRecordingSettingsSchema, signal: undefined })
+    expect($api).toHaveBeenCalledWith('/api/v1/telephony/settings', { schema: TelephonySettingsSchema, signal: undefined })
     const card = field(screen.root, 'card')
     expect(card.props['data-id']).toBe('recording')
     expect(card.props['data-title']).toBe('telephony.settings.recording')
@@ -246,7 +269,7 @@ describe('the telephony recording settings card', () => {
     screen.app.unmount()
   })
 
-  it('sends the three fields in one PATCH, validated by the contract, and shows the answer', async () => {
+  it('sends only the three recording fields in one PATCH and shows the answer', async () => {
     const $api = server(SAVED)
     const screen = loadCard($api, true)
     await settle(screen)
@@ -258,9 +281,9 @@ describe('the telephony recording settings card', () => {
     await save(screen.root, screen)
     const [request] = patches($api)
     expect(request?.[0]).toBe('/api/v1/telephony/settings')
-    expect(TelephonyRecordingSettingsSchema.parse(request?.[1].body)).toEqual({ recordingPolicy: 'off', recordingAnnouncement: false, recordingRetentionDays: 30 })
-    expect(request?.[1].schema).toBe(TelephonyRecordingSettingsSchema)
-    expect(screen.setQueryData).toHaveBeenCalledWith(['telephony', 'settings'], { recordingPolicy: 'off', recordingAnnouncement: false, recordingRetentionDays: 30 })
+    expect(request?.[1].body).toEqual({ recordingPolicy: 'off', recordingAnnouncement: false, recordingRetentionDays: 30 })
+    expect(request?.[1].schema).toBe(TelephonySettingsSchema)
+    expect(screen.setQueryData).toHaveBeenCalledWith(['telephony', 'settings'], { ...SAVED, recordingPolicy: 'off', recordingAnnouncement: false, recordingRetentionDays: 30 })
     expect(field(screen.root, 'telephony-recording-policy').props['data-value']).toBe('off')
     expect(field(screen.root, 'card').props['data-dirty']).toBe('false')
     screen.app.unmount()

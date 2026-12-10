@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from pathlib import Path
 
+    from pbx_agent.cell_db import CellStore, RecordingConfigRow
     from pbx_agent.esl import EslClient
     from pbx_agent.object_storage import RecordingObjectStore
     from pbx_agent.queue import EventQueue
@@ -78,6 +79,28 @@ def tenant_recording_usage_bytes(root: Path, tenant_id: str) -> int:
     except OSError:
         return 0
     return total
+
+
+def recording_target(root: Path, tenant_id: str, call_id: str) -> str:
+    """The path FreeSWITCH is told to record ``call_id`` into."""
+    return f"{str(root).rstrip('/')}/{tenant_id}/{call_id}{RECORDING_SUFFIX}"
+
+
+def recording_gate(root: Path, tenant: TenantConfig, store: CellStore) -> RecordingConfigRow | None:
+    """The fail-closed gate every recording passes: the tenant's recording config only when a call may be recorded now.
+
+    Ensures the tenant's directory exists and enforces its disk quota.
+    """
+    config = store.get_recording_config(tenant.tenant_id)
+    if config is None or config.policy != "always" or type(config.announce) is not bool:
+        return None
+    try:
+        (root / tenant.tenant_id).mkdir(mode=0o750, parents=True, exist_ok=True)
+    except OSError:
+        return None
+    if tenant_recording_usage_bytes(root, tenant.tenant_id) >= tenant.max_recording_bytes:
+        return None
+    return config
 
 
 def announce_recording(queue: EventQueue, root: Path, tenant_id: str, ended: dict, *, now: float) -> str | None:

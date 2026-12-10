@@ -25,6 +25,7 @@ EXPECTED = [
     'freeswitch/autoload_configs/acl.conf.xml',
     'freeswitch/autoload_configs/event_socket.conf.xml',
     'freeswitch/autoload_configs/json_cdr.conf.xml',
+    'freeswitch/autoload_configs/local_stream.conf.xml',
     'freeswitch/autoload_configs/modules.conf.xml',
     'freeswitch/autoload_configs/switch.conf.xml',
     'freeswitch/autoload_configs/xml_curl.conf.xml',
@@ -33,6 +34,7 @@ EXPECTED = [
     'freeswitch/sip_profiles/internal.xml',
     'freeswitch/vars.xml',
     'postgres/01-schema.sql',
+    'sounds/README.md',
     'test-page/index.html',
 ]
 
@@ -45,11 +47,13 @@ EXPECTED_MODULES = [
     'mod_dptools',
     'mod_hash',
     'mod_spandsp',
+    'mod_callcenter',
     'mod_dialplan_xml',
     'mod_sofia',
     'mod_opus',
     'mod_sndfile',
     'mod_tone_stream',
+    'mod_local_stream',
 ]
 
 REQUIRED_AGENT_ENVIRONMENT = (
@@ -217,10 +221,14 @@ class RenderedCell(unittest.TestCase):
                     'freeswitch/autoload_configs',
                     'freeswitch/sip_profiles',
                     'postgres',
+                    'sounds',
+                    'sounds/music',
                     'test-page',
                 ],
                 rendered_dirs,
             )
+            # mod_local_stream tries to play every file there, so the renderer puts none.
+            self.assertEqual([], list((out / 'sounds/music').iterdir()))
             self.assertTrue(stdout.splitlines()[-1].startswith(f'render: {len(EXPECTED)} files written to '), stdout)
             self.assertIn('esl-secret-value', (out / 'freeswitch/autoload_configs/event_socket.conf.xml').read_text())
             self.assertIn('xml-curl-secret-value', (out / 'freeswitch/autoload_configs/xml_curl.conf.xml').read_text())
@@ -704,7 +712,7 @@ class FreeSwitchTemplates(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             out = self.render_cell(directory)
             xml_files = sorted((out / 'freeswitch').rglob('*.xml'))
-            self.assertEqual(10, len(xml_files))
+            self.assertEqual(11, len(xml_files))
             for path in xml_files:
                 with self.subTest(file=path.relative_to(out).as_posix()):
                     ET.fromstring(path.read_text(encoding='utf-8'))
@@ -756,6 +764,15 @@ class FreeSwitchTemplates(unittest.TestCase):
         self.assertIn('mod_hash', loaded)
         self.assertNotIn('mod_limit', loaded)
         self.assertLess(loaded.index('mod_xml_curl'), loaded.index('mod_sofia'))
+        self.assertLess(loaded.index('mod_xml_curl'), loaded.index('mod_callcenter'))
+
+    def test_local_stream_hold_music_reads_from_the_mounted_sounds_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = self.render_cell(directory)
+            root = ET.fromstring((out / 'freeswitch/autoload_configs/local_stream.conf.xml').read_text())
+        stream = root.find('directory')
+        self.assertEqual('liwan_default', stream.attrib['name'])
+        self.assertEqual('/usr/share/freeswitch/sounds/liwan/music', stream.attrib['path'])
 
     def test_acl_json_cdr_xml_curl_event_socket_and_switch_configs(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -873,6 +890,10 @@ class CellSchemaAndComposeHardening(unittest.TestCase):
             'fs_lines',
             'fs_inbound_routes',
             'fs_recording_config',
+            'fs_queues',
+            'fs_queue_members',
+            'fs_queue_config',
+            'fs_agent_status',
         ):
             self.assertIn(f'CREATE TABLE IF NOT EXISTS {table}', sql)
         self.assertIn('PRIMARY KEY (tenant_id, auth_id)', sql)
@@ -1014,6 +1035,13 @@ class CellSchemaAndComposeHardening(unittest.TestCase):
         self.assertNotIn('ports', services['pbx-agent'])
         self.assertEqual(['telephony_uplink'], services['coturn']['networks'])
         self.assertTrue(compose['networks']['telephony_internal']['internal'])
+
+    def test_sounds_directory_is_mounted_read_only_in_both_compose_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, compose = self.render_compose(directory)
+        local = yaml.load((PACKAGE / 'compose.local.yml').read_text(encoding='utf-8'), Loader=ComposeLoader)
+        for config in (compose, local):
+            self.assertIn('./sounds:/usr/share/freeswitch/sounds/liwan:ro', config['services']['freeswitch']['volumes'])
 
     def test_local_compose_override_binds_only_loopback_and_never_publishes_esl(self):
         local = yaml.load((PACKAGE / 'compose.local.yml').read_text(encoding='utf-8'), Loader=ComposeLoader)

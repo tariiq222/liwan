@@ -11,6 +11,9 @@ KEYS = (
     'telephony_lines',
     'telephony_line_numbers',
     'telephony_extensions',
+    'telephony_queues',
+    'telephony_queue_members',
+    'telephony_break_reasons',
     'telephony_calls',
     'telephony_settings',
 )
@@ -33,8 +36,14 @@ class TestTelephonyTenantExport(TransactionCase):
         line_number = self.env['liwan.telephony.line.number'].create({
             'line_id': line.id,
             'number': '+966112345678',
+            'destination_type': 'extension',
             'extension_id': extension.id,
         })
+        queue = self.env['liwan.telephony.queue'].create({
+            'name': 'Export queue', 'number': '9902', 'company_id': branch.id,
+            'member_ids': [(0, 0, {'extension_id': extension.id, 'position': 1})],
+        })
+        reason = self.env['liwan.telephony.break.reason'].create({'name': 'Export lunch'})
         call = self.env['liwan.telephony.call'].create({
             'linkedid': 'export-call-0001',
             'direction': 'in',
@@ -45,11 +54,32 @@ class TestTelephonyTenantExport(TransactionCase):
         })
         datasets = assert_contribution(self, KEYS, required={
             'telephony_lines': ('id', 'name', 'kind', 'mode', 'provider_host', 'company_id'),
-            'telephony_line_numbers': ('id', 'line_id', 'number', 'extension_id', 'company_id'),
-            'telephony_extensions': ('id', 'number', 'user_id', 'active', 'company_id'),
-            'telephony_calls': ('id', 'linkedid', 'direction', 'state', 'recording_state', 'company_id'),
-            'telephony_settings': ('id', 'recording_policy', 'recording_announcement', 'recording_retention_days'),
+            'telephony_line_numbers': (
+                'id', 'line_id', 'number', 'destination_type', 'extension_id', 'queue_id', 'company_id',
+            ),
+            'telephony_extensions': (
+                'id', 'number', 'user_id', 'active', 'agent_status', 'break_reason_id', 'agent_status_changed_at',
+                'agent_auto_reason', 'company_id',
+            ),
+            'telephony_queues': ('id', 'name', 'number', 'strategy', 'no_answer_type', 'company_id'),
+            'telephony_queue_members': ('id', 'queue_id', 'extension_id', 'position', 'company_id'),
+            'telephony_break_reasons': ('id', 'name', 'active', 'sequence'),
+            'telephony_calls': (
+                'id', 'linkedid', 'direction', 'state', 'recording_state', 'line_id', 'queue_id', 'wait_seconds',
+                'abandoned', 'company_id',
+            ),
+            'telephony_settings': (
+                'id', 'recording_policy', 'recording_announcement', 'recording_retention_days',
+                'queue_default_strategy', 'queue_default_max_waiting_callers', 'queue_default_hold_music',
+                'queue_ring_seconds', 'queue_wrap_up_seconds', 'abandoned_threshold_seconds', 'agent_status_policy',
+                'agent_auto_unavailable_missed_calls',
+            ),
         })
+        for key, record in (
+            ('telephony_queues', queue), ('telephony_queue_members', queue.member_ids),
+            ('telephony_break_reasons', reason),
+        ):
+            self.assertIn(record.id, column(datasets[key], rows_of(datasets[key]), 'id'))
         line_rows = rows_of(datasets['telephony_lines'])
         self.assertIn(line.id, column(datasets['telephony_lines'], line_rows, 'id'))
         self.assertIn(line_number.id, column(datasets['telephony_line_numbers'], rows_of(datasets['telephony_line_numbers']), 'id'))

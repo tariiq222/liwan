@@ -1,0 +1,248 @@
+import { readFileSync } from 'node:fs'
+import { compileScript, parse } from '@vue/compiler-sfc'
+import * as contracts from '@liwan/contracts'
+import type { TelephonyQueueWrite, TelephonySettings, TelephonySettingsOptions } from '@liwan/contracts'
+import ts from 'typescript'
+import * as Vue from 'vue'
+import { describe, expect, it, vi } from 'vitest'
+import { visibleSettingsPages } from '../../../../../composables/nav/shellModules'
+import { useSettingsForm } from '../../../../../composables/settings/useSettingsForm'
+import * as destinationDraft from '../../../../../composables/telephony/destinationDraft'
+import * as linePresentation from '../../../../../composables/telephony/linePresentation'
+import { ApiError } from '../../../../../composables/useApi'
+import { canReachPath } from '../../../../../utils/accessPolicy'
+
+/*
+ * The queue surface of the telephony settings: hidden without the `telephony.queues` feature, a new queue starting
+ * from the tenant's and the declared defaults, and the queue settings card saving only its own eight fields. The
+ * components run from their real SFCs into host nodes; every other component is a stand-in that passes its attributes
+ * through.
+ */
+type HostNode = { type: string; children: HostNode[]; parent: HostNode | null; props: Record<string, any>; text: string }
+const node = (type = 'root', text = ''): HostNode => ({ type, text, children: [], parent: null, props: {} })
+const renderer = Vue.createRenderer<HostNode, HostNode>({
+  patchProp: (el, key, _old, value) => { el.props[key] = value },
+  insert(child, parent, anchor) {
+    if (child.parent) child.parent.children.splice(child.parent.children.indexOf(child), 1)
+    child.parent = parent
+    const index = anchor ? parent.children.indexOf(anchor) : -1
+    parent.children.splice(index < 0 ? parent.children.length : index, 0, child)
+  },
+  remove(child) {
+    if (child.parent) child.parent.children.splice(child.parent.children.indexOf(child), 1)
+    child.parent = null
+  },
+  createElement: type => node(type), createText: text => node('text', text), createComment: () => node('comment', ''),
+  setText: (el, text) => { el.text = text }, setElementText: (el, text) => { el.text = text; el.children = [] },
+  parentNode: el => el.parent, nextSibling: el => el.parent?.children[el.parent.children.indexOf(el) + 1] ?? null,
+})
+const all = (root: HostNode): HostNode[] => [root, ...root.children.flatMap(all)]
+const byTestId = (root: HostNode, id: string) => all(root).find(el => el.props['data-testid'] === id)!
+
+const COMPILER = { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, esModuleInterop: true } }
+const source = (path: string) => readFileSync(new URL(`../../../../../${path}`, import.meta.url).pathname, 'utf8')
+const compileSfc = (name: string) => ts.transpileModule(
+  compileScript(parse(source(`components/telephony/${name}.vue`), { filename: `${name}.vue` }).descriptor, { id: name, inlineTemplate: true }).content,
+  COMPILER,
+).outputText
+
+const SETTINGS: TelephonySettings = {
+  recordingPolicy: 'always',
+  recordingAnnouncement: true,
+  recordingRetentionDays: 90,
+  queueDefaultStrategy: 'round_robin',
+  queueRingSeconds: 20,
+  queueWrapUpSeconds: 10,
+  queueDefaultMaxWaitingCallers: 7,
+  queueDefaultHoldMusic: 'ringback',
+  abandonedThresholdSeconds: 5,
+  agentStatusPolicy: 'both',
+  agentAutoUnavailableMissedCalls: 3,
+}
+const OPTIONS: TelephonySettingsOptions = {
+  enums: {
+    strategy: ['ring_all', 'longest_idle', 'round_robin', 'sequential'],
+    holdMusic: ['default', 'ringback', 'silence'],
+    agentStatusPolicy: ['agent', 'supervisor', 'both'],
+    recording: ['policy', 'never'],
+    destinationType: ['extension', 'queue', 'announcement', 'external', 'hangup'],
+    announcement: ['unavailable', 'try_later', 'closed'],
+  },
+  defaults: { maxWaitSeconds: 600 },
+  ranges: { queueRingSeconds: [5, 120] },
+}
+const EXTENSIONS = {
+  items: [
+    { id: 10, number: '1001', user: { id: 7, name: 'أحمد' }, active: true },
+    { id: 11, number: '1002', user: null, active: true },
+  ],
+  total: 2,
+}
+
+function fakeVueQuery() {
+  const entries = new Map<string, { data: Vue.Ref<unknown> }>()
+  const useQuery = (options: { queryKey: unknown; queryFn: (context: { signal: undefined }) => Promise<unknown> }) => {
+    const entry = { data: Vue.ref<unknown>(undefined), error: Vue.ref<unknown>(null), isLoading: Vue.ref(true), isPending: Vue.ref(true) }
+    entries.set(JSON.stringify(options.queryKey), entry)
+    const run = async () => { entry.data.value = await options.queryFn({ signal: undefined }) }
+    void run()
+    return { ...entry, refetch: async () => { await run(); return { isError: false, data: entry.data.value } } }
+  }
+  return {
+    useQuery,
+    useQueryClient: () => ({
+      getQueryData: (key: unknown) => entries.get(JSON.stringify(key))?.data.value,
+      setQueryData: (key: unknown, next: unknown) => {
+        const entry = entries.get(JSON.stringify(key))
+        if (entry) entry.data.value = next
+      },
+    }),
+  }
+}
+
+const passThrough = (tag: string) => Vue.defineComponent({
+  inheritAttrs: false,
+  setup(_props, { attrs, slots }) { return () => Vue.h(tag, attrs, slots.default?.()) },
+})
+
+function mount(name: string, props: Record<string, unknown>, $api: ReturnType<typeof vi.fn>) {
+  const query = fakeVueQuery()
+  const globals = {
+    ref: Vue.ref, reactive: Vue.reactive, computed: Vue.computed, watch: Vue.watch,
+    useI18n: () => ({ t: (key: string) => key }), useHydrated: () => Vue.ref(true), useApi: () => ({ $api }),
+  }
+  vi.stubGlobal('useI18n', globals.useI18n)
+  const modules: Record<string, unknown> = {
+    'vue': Vue,
+    '@tanstack/vue-query': query,
+    '@liwan/contracts': contracts,
+    './linePresentation': linePresentation,
+    '@/composables/useApi': { ApiError },
+    '@/composables/settings/useSettingsForm': { useSettingsForm },
+    '@/composables/telephony/destinationDraft': destinationDraft,
+  }
+  const evaluate = (code: string) => {
+    const exports: { default?: Vue.Component } = {}
+    const require = (specifier: string) => {
+      if (specifier in modules) return modules[specifier]
+      throw new Error(`${name} imports ${specifier}; declare it in modules`)
+    }
+    new Function('require', 'exports', ...Object.keys(globals), code)(require, exports, ...Object.values(globals))
+    return exports
+  }
+  modules['@/composables/telephony/queuePresentation'] = evaluate(ts.transpileModule(source('composables/telephony/queuePresentation.ts'), COMPILER).outputText)
+  modules['./TelephonyDestinationField.vue'] = evaluate(compileSfc('TelephonyDestinationField')).default
+  const component = evaluate(compileSfc(name)).default!
+
+  const app = renderer.createApp({ render: () => Vue.h(component, props) })
+  const errors: unknown[] = []
+  app.config.errorHandler = (error: unknown) => { errors.push(error) }
+  app.component('SharedSettingsCard', Vue.defineComponent({
+    props: ['onSave', 'message'],
+    setup(card, { slots }) {
+      return () => Vue.h('div', { 'data-testid': 'card', 'data-message': card.message }, [
+        Vue.h('button', { 'data-testid': 'save', onClick: () => card.onSave?.() }), slots.default?.(),
+      ])
+    },
+  }))
+  for (const tag of ['SharedPageState', 'SharedUnsavedChanges', 'SharedFormSection', 'SharedFormActions', 'SharedSettingRow', 'UFormField', 'UAlert']) {
+    app.component(tag, passThrough('div'))
+  }
+  for (const tag of ['SharedOptionCards', 'UInput', 'UInputNumber', 'USelect', 'USwitch', 'UButton']) app.component(tag, passThrough('input'))
+  const root = node()
+  app.mount(root)
+  const settle = async () => {
+    for (let round = 0; round < 4; round++) { await new Promise(resolve => setTimeout(resolve)); await Vue.nextTick() }
+    expect(errors).toEqual([])
+  }
+  const update = async (testId: string, value: unknown) => {
+    byTestId(root, testId).props['onUpdate:modelValue'](value)
+    await Vue.nextTick()
+  }
+  return { app, root, settle, update }
+}
+
+describe('the telephony queue surface without the queues feature', () => {
+  const identity = (features: string[]) => ({
+    capabilities: ['telephony.use', 'telephony.manage'],
+    is_root_company: true,
+    platform: { readable_features: features, writable_features: features },
+  })
+  const parts = (features: string[]) => visibleSettingsPages(identity(features))
+    .find(({ page }) => page.id === 'telephony')!.parts.map(part => part.id)
+
+  it('lists the queue parts and opens the queue pages only with telephony.queues', () => {
+    expect(parts(['telephony.enabled'])).toEqual(['lines', 'extensions', 'recording'])
+    expect(parts(['telephony.enabled', 'telephony.queues'])).toEqual(['lines', 'extensions', 'recording', 'queues', 'queueSettings', 'breakReasons'])
+    for (const path of ['/settings/apps/telephony/queues/new', '/settings/apps/telephony/queues/8/edit']) {
+      expect(canReachPath(identity(['telephony.enabled']), path)).toBe(false)
+      expect(canReachPath(identity(['telephony.enabled', 'telephony.queues']), path)).toBe(true)
+    }
+  })
+})
+
+describe('the telephony queue form', () => {
+  it('starts a new queue from the defaults and posts a contract write with ordered members', async () => {
+    const $api = vi.fn(async (path: string, options: { method?: string; body?: TelephonyQueueWrite }) => {
+      if (options.method === 'POST') {
+        return {
+          ...options.body, id: 8, companyId: 1, members: [],
+          noAnswerDestination: { type: 'hangup', extension: null, queue: null, announcement: null, number: null },
+        }
+      }
+      if (path === '/api/v1/telephony/settings') return SETTINGS
+      if (path === '/api/v1/telephony/settings/options') return OPTIONS
+      if (path === '/api/v1/telephony/extensions') return EXTENSIONS
+      return { items: [], total: 0 }
+    })
+    const screen = mount('TelephonyQueueForm', { backTo: '/settings/apps/telephony#queues' }, $api)
+    await screen.settle()
+
+    await screen.update('telephony-queue-name', 'الدعم')
+    await screen.update('telephony-queue-number', '6000')
+    await screen.update('telephony-queue-member-add', '10')
+    await screen.update('telephony-queue-member-add', '11')
+    byTestId(screen.root, 'telephony-queue-member-up-11').props.onClick()
+    await Vue.nextTick()
+    byTestId(screen.root, 'telephony-queue-form').props.onSubmit({ preventDefault: vi.fn() })
+    await screen.settle()
+
+    const body = $api.mock.calls.find(call => call[1]?.method === 'POST')![1].body
+    expect(contracts.TelephonyQueueWriteSchema.parse(body)).toEqual({
+      name: 'الدعم',
+      number: '6000',
+      active: true,
+      strategy: 'round_robin',
+      members: [{ extensionId: 11, position: 1 }, { extensionId: 10, position: 2 }],
+      maxWaitSeconds: 600,
+      maxWaitingCallers: 7,
+      noAnswerRetries: 3,
+      holdMusic: 'ringback',
+      positionAnnouncement: false,
+      positionAnnouncementSeconds: 45,
+      recording: 'policy',
+      noAnswerDestination: { type: 'hangup' },
+    })
+    screen.app.unmount()
+  })
+})
+
+describe('the telephony queue settings card', () => {
+  it('saves its eight fields and leaves the recording fields alone', async () => {
+    const $api = vi.fn(async (path: string, options: { method?: string; body?: Partial<TelephonySettings> }) => {
+      if (options.method === 'PATCH') return { ...SETTINGS, ...options.body }
+      return path === '/api/v1/telephony/settings' ? SETTINGS : OPTIONS
+    })
+    const screen = mount('TelephonyQueueSettingsCard', { id: 'queueSettings', canEdit: true }, $api)
+    await screen.settle()
+
+    await screen.update('telephony-agent-status-policy', 'supervisor')
+    await screen.update('telephony-setting-queueRingSeconds', 30)
+    byTestId(screen.root, 'save').props.onClick()
+    await screen.settle()
+
+    const { recordingPolicy: _policy, recordingAnnouncement: _announcement, recordingRetentionDays: _days, ...own } = SETTINGS
+    expect($api.mock.calls.find(call => call[1]?.method === 'PATCH')![1].body).toEqual({ ...own, agentStatusPolicy: 'supervisor', queueRingSeconds: 30 })
+    screen.app.unmount()
+  })
+})

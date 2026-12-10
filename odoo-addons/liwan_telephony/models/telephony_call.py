@@ -34,6 +34,8 @@ RECORDING_PROGRESS = {'none': 0, 'available': 1, 'expired': 2}
 ORDERED_LADDERS = {'state': STATE_PROGRESS, 'recording_state': RECORDING_PROGRESS}
 # The one value of ``call.recording`` the agent sends: the recording file exists once the call's legs ended.
 RECORDING_READY = 'ready'
+# How the agent says a caller's time in a queue ended (``call.queue_outcome``).
+QUEUE_OUTCOMES = ('answered', 'abandoned', 'timeout', 'overflow')
 # E.164: a plus, a country code that does not start with zero, and at most fifteen digits in all.
 E164 = re.compile(r'^\+[1-9][0-9]{6,14}$')
 # The call key the agent accepts, and the only one its recording delete route deletes: one letter or digit, then up
@@ -87,6 +89,12 @@ class LiwanTelephonyCall(models.Model):
     ended_at = fields.Datetime(readonly=True)
     recording_state = fields.Selection(RECORDING_STATES, default='none', required=True, readonly=True)
     anonymised_at = fields.Datetime(readonly=True, index='btree_not_null')
+    line_id = fields.Many2one('liwan.telephony.line', readonly=True, index='btree_not_null', check_company=True)
+    queue_id = fields.Many2one('liwan.telephony.queue', readonly=True, index='btree_not_null', check_company=True)
+    # How long the caller waited in the queue.
+    wait_seconds = fields.Integer(readonly=True)
+    # Decided once, at the call's terminal event: the caller left the queue after the tenant's abandoned threshold.
+    abandoned = fields.Boolean(readonly=True)
     duration_seconds = fields.Integer(compute='_compute_duration_seconds')
     company_id = fields.Many2one(
         'res.company', required=True, default=lambda self: self.env.company, index=True,
@@ -147,7 +155,8 @@ class LiwanTelephonyCall(models.Model):
 
         Only what the event carries is returned, so the first event that carries a value sets it and a later one
         never erases it. The state and the recording state are written as they came: ``_liwan_apply`` owns the
-        ordering that keeps them from moving backwards.
+        ordering that keeps them from moving backwards. A line or a queue id that names no record of ``company`` is
+        ignored, and with a queue its wait. The environment must be one that reaches ``company``.
         """
         call = event['call']
         values = {'direction': direction, 'state': call['state']}
@@ -162,7 +171,34 @@ class LiwanTelephonyCall(models.Model):
         for name in TIMESTAMP_FIELDS:
             if call.get(name):
                 values[name] = parse_iso_timestamp(call[name])
+        line = self._liwan_company_record('liwan.telephony.line', call.get('line_id'), company)
+        if line:
+            values['line_id'] = line.id
+        queue = self._liwan_company_record('liwan.telephony.queue', call.get('queue_id'), company)
+        if queue:
+            values['queue_id'] = queue.id
+            wait = call.get('wait_seconds')
+            if wait is not None:
+                values['wait_seconds'] = wait
+            if call['state'] in TERMINAL_STATES:
+                values['abandoned'] = self._liwan_abandoned(call.get('queue_outcome'), wait)
         return values
+
+    @api.model
+    def _liwan_company_record(self, model_name, record_id, company):
+        """The ``model_name`` record ``record_id`` of ``company``, archived or not, or none."""
+        Model = self.env[model_name].with_context(active_test=False)
+        if not record_id:
+            return Model.browse()
+        return Model.search([('id', '=', record_id), ('company_id', '=', company.id)], limit=1)
+
+    @api.model
+    def _liwan_abandoned(self, outcome, wait_seconds):
+        """Whether a finished queue call counts as abandoned: the caller left after waiting at least the tenant's
+        threshold."""
+        if outcome != 'abandoned' or wait_seconds is None:
+            return False
+        return wait_seconds >= self.env['liwan.telephony.settings']._liwan_current().abandoned_threshold_seconds
 
     @api.model
     def _liwan_by_linkedid(self, linkedid):
@@ -184,16 +220,19 @@ class LiwanTelephonyCall(models.Model):
 
         The state and the recording state only move one way, and their last values are final: a late, retried or
         reconciled event leaves a finished call finished and an expired recording expired. The direction and the
-        company were decided by the first event, the start and the remote number by the first event that carried them,
+        company were decided by the first event, the start, the remote number and the line by the first event that
+        carried them, whether the caller abandoned by the event that finished the call,
         and the extension number stays once an extension is linked. An anonymised call takes no number again; a
         recording that arrives late is noted, so the retention run deletes it.
         """
         if self.anonymised_at:
             values.pop('remote_number', None)
+        if self.state in TERMINAL_STATES:
+            values.pop('abandoned', None)
         for name, ladder in ORDERED_LADDERS.items():
             if name in values and not moves_forward(self[name], values[name], ladder):
                 del values[name]
-        for name in ('direction', 'remote_number', 'started_at'):
+        for name in ('direction', 'remote_number', 'started_at', 'line_id'):
             if self[name]:
                 values.pop(name, None)
         if self.extension_id:

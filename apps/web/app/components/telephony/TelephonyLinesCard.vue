@@ -18,7 +18,7 @@ import TelephonyProvisioningBanner from './TelephonyProvisioningBanner.vue'
 
 /*
  * The lines card of the telephony settings (DESIGN.md §6): lists the company's SIP trunks and FXO/GSM gateways,
- * their live connection status, default outbound marker, assigned DIDs with extension routing, and live test/edit
+ * their live connection status, default outbound marker, assigned DIDs with where each one routes, and live test/edit
  * actions. Adding a line opens the route-backed create panel at `/settings/apps/telephony/lines/new`; editing opens
  * the full edit page at `/settings/apps/telephony/lines/<id>/edit`.
  */
@@ -191,9 +191,12 @@ async function testLine(line: TelephonyLine) {
                 >
                   <bdi dir="ltr" class="font-medium tabular-nums text-highlighted">{{ entry.number }}</bdi>
                   <UIcon name="i-lucide-arrow-right" class="size-3 text-muted rtl:rotate-180" aria-hidden="true" />
-                  <span v-if="entry.extension" class="text-toned">
-                    <bdi dir="ltr" class="tabular-nums">{{ entry.extension.number }}</bdi>
-                    <template v-if="entry.extension.userName"> · {{ entry.extension.userName }}</template>
+                  <span v-if="entry.destination?.extension" class="text-toned">
+                    <bdi dir="ltr" class="tabular-nums">{{ entry.destination.extension.number }}</bdi>
+                    <template v-if="entry.destination.extension.userName"> · {{ entry.destination.extension.userName }}</template>
+                  </span>
+                  <span v-else-if="entry.destination?.queue" class="text-toned">
+                    {{ t('telephony.destination.queueNamed', { name: entry.destination.queue.name }) }}
                   </span>
                   <span v-else class="text-muted">{{ t('telephony.settings.lineNumberUnrouted') }}</span>
                 </li>

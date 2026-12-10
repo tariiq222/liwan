@@ -46,7 +46,8 @@ services:
 
   cell-db:
     # Local PostgreSQL 16 configuration database for this cell (cell_tenants, fs_extensions, fs_extension_sessions,
-    # fs_lines, fs_inbound_routes, fs_recording_config). Call reconciliation reads FreeSWITCH mod_json_cdr files from
+    # fs_lines, fs_inbound_routes, fs_recording_config, fs_queues, fs_queue_members, fs_queue_config,
+    # fs_agent_status). Call reconciliation reads FreeSWITCH mod_json_cdr files from
     # /var/log/freeswitch/json_cdr. Pinned to the same postgres:16 index digest as
     # deploy/control-plane/compose.production.yml and hardened identically. Internal network only; never published.
     image: postgres:16@sha256:e17e86066e5ef83e0952a9347f5c792b7ece00972e2aa787a6986f471b3dd3d5
@@ -74,8 +75,8 @@ services:
       start_period: 30s
 
   freeswitch:
-    # FreeSWITCH 1.10.12-release (linux/amd64), pinned by digest; includes all 13 required modules including
-    # mod_xml_curl, mod_hash, mod_json_cdr, and mod_opus (design D2, 2026-12-08).
+    # FreeSWITCH 1.10.12-release (linux/amd64), pinned by digest; includes mod_xml_curl, mod_hash, mod_json_cdr and
+    # mod_opus (design D2, 2026-12-08), and mod_callcenter and mod_local_stream for call queues.
     image: safarov/freeswitch:1.10.12@sha256:b31c743f4c911a19687c61e3214968f2a24f93f9d3d667cc26284192e158ffc6
     restart: unless-stopped
     logging: *liwan-logging
@@ -104,6 +105,8 @@ services:
       # Mounting the rendered freeswitch/ directory over /etc/freeswitch read-only guarantees no stock default
       # users (1000..1019) or stock dialplans exist inside the container, and the running PBX cannot rewrite its config.
       - ./freeswitch:/etc/freeswitch:ro
+      # Operator-provided prompts and queue hold music (sounds/README.md).
+      - ./sounds:/usr/share/freeswitch/sounds/liwan:ro
       # Temporary per-tenant recordings (/recordings/<tenant>/<linkedid>.wav), prepared by volumes-init for uid 10002.
       - telephony_recordings:/recordings
       - telephony_logs:/var/log/freeswitch
