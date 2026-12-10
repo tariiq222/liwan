@@ -98,6 +98,11 @@ function onAudioError() {
     aside-first
     @retry="call.refetch"
   >
+    <!-- A bare phone number keeps its plus sign in front inside right-to-left text. -->
+    <template v-if="data && callParty(data)" #title>
+      <bdi :dir="data.partner ? 'auto' : 'ltr'">{{ callParty(data) }}</bdi>
+    </template>
+
     <template v-if="saveContactTo" #actions>
       <UButton icon="i-lucide-user-plus" :to="saveContactTo" :label="t('telephony.chip.saveContact')" data-testid="call-save-contact" />
     </template>
