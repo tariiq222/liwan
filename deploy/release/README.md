@@ -424,11 +424,12 @@ raises.
 | --- | --- |
 | What may go | Only the release's own builds: the local references and `ghcr.io/tariiq222/liwan-*` names that `deploy/image_pins.py --print-builds` prints for the served checkout. A third-party image (`--print-external`, Openship, anything else) is outside that set and is never named in a command. |
 | Which references | `<build>:<40 hex commit>` of a commit that is not kept, and the untagged `<build>@sha256:...` pull. Another tag of a build (`latest`, a branch) is left and logged; so is a commit-shaped tag of a name that left `image_pins` (it stays on disk). |
-| What protects an image | Any container of `docker ps -a` that uses it, in any state, and every image a kept commit's tag names. A reference that shares such an image stays; it is a candidate again on the next run. |
+| What protects an image | Any container of `docker ps -a` that uses it, in any state, and every image a kept commit's tag names. An older tag that shares the image of a kept commit stays, together with the record of its release, until that kept commit is no longer kept; then it is a candidate again on the next run. |
 | How | `docker image rm <reference>` one reference at a time, never `--force`, never `docker image prune`, `docker system prune` or a volume command. |
 | Stale containers | `docker rm <name>` (no `--force`) of a container whose status is `created`, that carries the release project's compose project label and `com.docker.compose.oneoff=True`, is named `<LIWAN_RELEASE_PROJECT>-effect-<8 hex>-...` and is older than two hours. Such a container never started and pinned the image of the release that made it. They go before the images. |
 | Release record | `releases/<commit>.json` is deleted only when none of its images is left; one that stays (pinned by a container, a refused removal, or shared with a kept release) keeps its record, so the next release retries it. |
 | Release folder | A folder that cannot be removed is logged (`release folder <commit> was not removed`) and left for the next release; it never ends the release as incomplete. |
+| Known limit | A build name removed from `deploy/image_pins.py` is no longer in the set the prune may delete. Its old images and the release records that name them stay on the host until someone removes them by hand. |
 
 By hand, as the account that runs the release, with `--dry-run` first: it prints exactly what a real run removes and removes
 nothing.
