@@ -177,7 +177,7 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
   }
   const server = http.createServer(async (req, res) => {
     let p
-    try { p = await plan(req) } catch { res.writeHead(403); res.end('dedicated_boundary_rejected'); return }
+    try { p = await plan(req) } catch { res.writeHead(403, { connection: 'close' }); res.end('dedicated_boundary_rejected'); return }
     if (p.status) {
       try { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(statusEvidence(releaseRoutesDir, binding))) }
       catch { res.writeHead(503); res.end('release_status_unavailable') }

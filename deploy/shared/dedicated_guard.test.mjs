@@ -538,6 +538,7 @@ test('dedicated edge refuses a GET or HEAD that carries a body, whatever the pat
   // The refusal is the guard's own plain-text 403, the same shape as its other boundary refusals.
   const refused = await rawRequest(f.url, `GET /api/v1/inbox/hooks/tiktok HTTP/1.1\r\nContent-Length: ${json.length}`, json)
   assert.match(refused, /^HTTP\/1\.1 403 /)
+  assert.match(refused, /\r\nconnection: close\r\n/i)
   assert.match(refused, /\r\n\r\n(?:[0-9a-f]+\r\n)?dedicated_boundary_rejected/)
   // An empty length is no body.
   assert.match(await rawRequest(f.url, 'GET /projects HTTP/1.1\r\nContent-Length: 0'), /^HTTP\/1\.1 200 /)
