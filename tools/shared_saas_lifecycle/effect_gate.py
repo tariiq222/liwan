@@ -51,9 +51,10 @@ TELEPHONY_EFFECT = 'tenant_telephony_effect'
 # The effects need exactly these; the gate's other variables (the runtime config path, the deletion flag, secrets) stay behind.
 # LIWAN_BACKUP_KEYRING_DIR is the operator's backup keyring (a 0700 directory the effect account owns, one 0600 key
 # file per key id) and LIWAN_BACKUP_KEY_ID names the key captures use: odoo_backup encrypts and decrypts every
-# artifact file with them, and they are a path and an id, never the secret itself.
+# artifact file with them, and they are a path and an id, never the secret itself. LIWAN_BACKUP_LOCK_DIR is the directory
+# of the per-database backup locks (deploy/backup/lock.py): this account is no root party, so the unit names its own.
 CHILD_ENV = ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'DOCKER_HOST', 'DOCKER_CONFIG',
-             'LIWAN_BACKUP_KEYRING_DIR', 'LIWAN_BACKUP_KEY_ID')
+             'LIWAN_BACKUP_KEYRING_DIR', 'LIWAN_BACKUP_KEY_ID', 'LIWAN_BACKUP_LOCK_DIR')
 DEFAULT_PATH = '/usr/bin:/bin'
 EFFECT_STATE_DIRS = ('reservations', 'credentials', 'classifications', 'restore-effects', 'reconfigure',
                      'runtime-gate-history', 'tenant-storage', 'backups', 'tenant-telephony')

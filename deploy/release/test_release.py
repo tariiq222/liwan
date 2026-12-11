@@ -19,6 +19,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from deploy.backup import lock as backup_lock
+from deploy.backup.errors import BackupHeldError
 from deploy.release import databases, proof, release
 from deploy.stack import render as stack_render
 from deploy.release.common import CommandFailed, Runner, make_log, read_env_file, sensitive_values, unsafe_shared_file
@@ -315,6 +317,8 @@ class FakeRunner:
     def answer(self, argv, stdin):
         case = self.case
         joined = ' '.join(argv)
+        if case.on_command:
+            case.on_command(argv, stdin)
         if argv[:4] == ['python3', '-B', '-m', 'deploy.stack.render']:  # the checkout's own renderer, really run
             self.renders.append((Path(self.cwds[-1]).name, argv, self.last_env['PYTHONPATH']))
             done = subprocess.run(argv, cwd=self.cwds[-1], env={**self.last_env, 'PATH': os.environ['PATH']}, text=True,
@@ -511,6 +515,9 @@ class FakePoolRelease:
             self.served = 'new'
         return self.outcome
 
+    def release_hold(self):
+        """Nothing to drop: this double takes no hold."""
+
     def finish(self, code, result):
         return code
 
@@ -531,7 +538,14 @@ class ReleaseTest(unittest.TestCase):
         self.sleep_marks = []
         self.sleeps.side_effect = self.record_sleep
         self.addCleanup(sleeper.stop)
-        self.environ = {'PATH': '/usr/bin', 'LIWAN_GHCR_READ_USER': USER, 'LIWAN_GHCR_READ_TOKEN': TOKEN}
+        self.now = 0.0  # a clock only a pause advances: a wait of minutes runs in no time (see `fake_clock`)
+        self.on_sleep = self.on_command = None  # hooks a test sets to act at a pause, or at a command
+        lock_env = mock.patch.dict(os.environ, {backup_lock.LOCK_DIR_ENV: str(root / 'backup-locks')})
+        lock_env.start()  # the same directory the release is given, so a test can play the backup timer
+        self.addCleanup(lock_env.stop)
+        self.locks = root / 'backup-locks'  # the host's default is root's /run/liwan-backup-locks; a test names its own
+        self.environ = {'PATH': '/usr/bin', 'LIWAN_GHCR_READ_USER': USER, 'LIWAN_GHCR_READ_TOKEN': TOKEN,
+                        backup_lock.LOCK_DIR_ENV: str(self.locks)}
         self.paths = release.Paths(config_root=root / 'etc', state_root=root / 'state', releases=root / 'releases',
                                    current=root / 'current')
         self.plan = release.pools.plan({}, 'staging', self.paths.state_root)
@@ -629,6 +643,14 @@ class ReleaseTest(unittest.TestCase):
     def record_sleep(self, seconds):
         """Where in the command sequence a pause happened: the number of commands run before it."""
         self.sleep_marks.append((len(self.runner.calls), seconds))
+        self.now += seconds
+        if self.on_sleep:
+            self.on_sleep()
+
+    def fake_clock(self):
+        patcher = mock.patch.object(release.time, 'monotonic', lambda: self.now)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def write_config(self, shared_env, environment):
         self.paths.config_root.mkdir(exist_ok=True)
@@ -2159,6 +2181,190 @@ class ReleaseTest(unittest.TestCase):
                  'ALLOW_CONNECTIONS true']
         positions = [snapshot.index(step) for step in order]
         self.assertEqual(positions, sorted(positions))
+
+    # --- the backup fence: a release and the backup timer never touch one database together ----------------------
+    FENCED = ('tenant_one', 'liwan_control')
+
+    def capture_attempt(self, database):
+        """What the backup timer does at this moment: try the capture's lock on ``database``."""
+        try:
+            with backup_lock.database_lock(database):
+                return 'ran'
+        except BackupHeldError:
+            return 'yielded'
+
+    def assert_all_lockable(self):
+        for database in self.FENCED:
+            self.assertEqual(self.capture_attempt(database), 'ran', database)
+
+    def held_by_the_release(self, database):
+        """Whether the release holds ``database`` right now: another party cannot take its hold."""
+        probe = backup_lock.ReleaseHold(self.locks)
+        try:
+            return probe.acquire([database], wait_seconds=0) == [database]
+        finally:
+            probe.release()
+
+    def watch_fence(self):
+        """Probe every command: record the phase and what a capture meets; check every terminate against the hold."""
+        self.probes, self.terminated_unheld = [], []
+
+        def probe(argv, stdin):
+            phase = self.phase_record().get('phase')
+            outcomes = {database: self.capture_attempt(database) for database in self.FENCED}
+            self.probes.append((phase, argv, outcomes))
+            for database in re.findall(r"datname = '([^']+)'", stdin or ''):
+                if 'pg_terminate_backend' in stdin and not self.held_by_the_release(database):
+                    self.terminated_unheld.append(database)
+        self.on_command = probe
+
+    def outcomes_in(self, phases):
+        return {outcome for phase, _argv, outcomes in self.probes if phase in phases for outcome in outcomes.values()}
+
+    def test_a_capture_yields_from_the_end_of_the_release_captures_until_opened(self):
+        self.watch_fence()
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.outcomes_in(('stopping', 'snapshotted', 'upgrading', 'starting', 'opening')), {'yielded'})
+        self.assertEqual(self.outcomes_in(('opened', 'committed', 'cleanup')), {'ran'})
+        self.assertEqual(self.terminated_unheld, [])
+        self.assertTrue(any('pg_terminate_backend' in sql for sql in self.sql))  # the probe saw the real statements
+        self.assert_all_lockable()
+
+    def test_a_capture_succeeds_during_the_release_own_captures(self):
+        self.watch_fence()
+        self.assertEqual(self.main(), release.EXIT_OK)
+        own = [outcomes for _phase, argv, outcomes in self.probes if 'capture' in argv]
+        self.assertEqual(len(own), 2)
+        self.assertEqual({outcome for outcomes in own for outcome in outcomes.values()}, {'ran'})
+
+    def test_a_capture_yields_during_the_rollback_swap_and_nothing_is_terminated_unheld(self):
+        self.fail_upgrade_of = 'tenant_one'
+        self.watch_fence()
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back upgrade_failed')
+        self.assertEqual(self.outcomes_in(('rolling_back',)), {'yielded'})
+        self.assertTrue(self.renames())
+        self.assertEqual(self.terminated_unheld, [])
+        self.assert_all_lockable()
+
+    def test_every_database_is_lockable_again_on_every_exit_path(self):
+        def raise_at_upgrade(argv, _stdin):
+            if '-u' in argv:
+                raise RuntimeError('the process hit an unexpected error')
+
+        scenarios = {
+            'committed': (lambda: None, release.EXIT_OK),
+            'rolled back': (lambda: setattr(self, 'fail_upgrade_of', 'tenant_one'), release.EXIT_FAILED),
+            'halted': (lambda: (setattr(self, 'fail_upgrade_of', 'tenant_one'), setattr(self, 'fail_restore_render', True)),
+                       release.EXIT_ROLLBACK_FAILED),
+            'unexpected error': (lambda: setattr(self, 'on_command', raise_at_upgrade), release.EXIT_FAILED),
+        }
+        for name, (arrange, code) in scenarios.items():
+            with self.subTest(path=name):
+                self.setUp()
+                arrange()
+                self.assertEqual(self.main(), code, self.log_stream.getvalue()[-400:])
+                self.assert_all_lockable()
+                self.assertFalse(any(self.held_by_the_release(database) for database in self.FENCED))
+
+    def test_an_unfinished_rollback_command_leaves_every_database_lockable(self):
+        self.interrupted('upgrading')
+        self.assertEqual(self.main('rollback', '--environment', 'staging'), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back operator_rollback')
+        self.assertTrue(self.renames())
+        self.assert_all_lockable()
+
+    def test_a_release_that_meets_a_running_capture_refuses_before_anything_stops(self):
+        self.fake_clock()
+        with backup_lock.database_lock('tenant_one'):
+            self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused backup_in_progress')
+        self.assertGreaterEqual(self.now, backup_lock.BACKUP_HOLD_WAIT_SECONDS)
+        self.assertFalse(any('pg_terminate_backend' in sql for sql in self.sql))
+        self.assertFalse(self.compose_stops())
+        self.assertFalse(self.pool.marker.exists())
+        self.assertTrue(self.permit.exists() and self.worker_running)  # the worker is started again
+        self.assertEqual(self.served(), OLD)
+        self.assertFalse((self.state / 'run.json').exists())
+        self.assertFalse((self.state / 'halted.json').exists())
+        self.assertEqual(release.read_json(self.state / 'failed.json')['reason'], 'backup_in_progress')
+        self.assertEqual(self.alert_events(), ['deploy_failed'])
+        self.assertFalse(any(self.held_by_the_release(database) for database in self.FENCED))  # nothing stayed held
+        self.assertEqual(self.capture_attempt('liwan_control'), 'ran')
+
+    def test_a_capture_that_ends_inside_the_bound_lets_the_release_commit(self):
+        self.fake_clock()
+        capture = backup_lock.database_lock('tenant_one')
+        capture.__enter__()
+        self.on_sleep = lambda: capture.__exit__(None, None, None) if self.now >= 30 and self.on_sleep else None
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.on_sleep = None
+        self.assertEqual(self.served(), NEW)
+        self.assertLess(self.now, backup_lock.BACKUP_HOLD_WAIT_SECONDS)
+
+    def test_a_resumed_run_that_meets_a_running_capture_halts_with_no_statement_run(self):
+        for phase in ('snapshotted', 'upgrading'):
+            with self.subTest(phase=phase):
+                self.setUp()
+                self.fake_clock()
+                self.interrupted(phase)
+                with backup_lock.database_lock('tenant_one'):
+                    self.assertEqual(self.main(), release.EXIT_ROLLBACK_FAILED)
+                self.assertEqual(self.result(), 'halted backup_in_progress')
+                self.assertEqual(self.sql, [])
+                self.assertEqual(release.read_json(self.state / 'halted.json')['reason'], 'backup_in_progress')
+                self.assertTrue(self.pool.marker.exists())  # maintenance stays on
+                self.assertFalse(self.permit.exists())
+                self.assertEqual(self.capture_attempt('liwan_control'), 'ran')
+
+    def test_a_resumed_run_takes_the_hold_again_before_it_closes_a_database(self):
+        self.interrupted('snapshotted')
+        self.watch_fence()
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.terminated_unheld, [])
+        self.assertEqual(self.outcomes_in(('upgrading', 'starting', 'opening')), {'yielded'})
+
+    def test_a_deleted_hold_file_is_a_lost_hold_and_no_session_is_terminated(self):
+        def delete_hold(argv, stdin):
+            if self.phase_record().get('phase') == 'snapshotted' and 'aclexplode' in (stdin or '') and "'tenant_one'" in stdin:
+                (self.locks / 'tenant_one.hold').unlink()
+        self.on_command = delete_hold
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), 'rolled back backup_hold_lost')
+        self.assertFalse(any('pg_terminate_backend' in sql and 'tenant_one' in sql for sql in self.sql))
+
+    def test_a_hold_lost_before_the_rollback_swap_halts_without_terminating(self):
+        self.fail_upgrade_of = 'tenant_one'
+
+        def delete_hold(argv, stdin):
+            if self.phase_record().get('phase') == 'rolling_back' and "datname = 'tenant_one'" in (stdin or ''):
+                (self.locks / 'tenant_one.hold').unlink(missing_ok=True)
+        self.on_command = delete_hold
+        self.assertEqual(self.main(), release.EXIT_ROLLBACK_FAILED)
+        self.assertEqual(self.result(), 'halted backup_hold_lost')
+        self.assertFalse(self.renames())
+        self.assertEqual(self.sql_after_upgrade_terminating(), [])
+
+    def sql_after_upgrade_terminating(self):
+        """Terminating statements issued by the rollback: the swap's, never the snapshot's."""
+        return [sql for sql in self.sql if 'pg_terminate_backend' in sql and 'DROP DATABASE "tenant_one" WITH' in sql]
+
+    def test_an_unusable_lock_directory_refuses_before_anything_stops(self):
+        for value in ('relative/locks', str(self.root / 'no-parent' / 'locks')):
+            with self.subTest(directory=value):
+                self.setUp()
+                environ = {**self.environ, backup_lock.LOCK_DIR_ENV: value}
+                self.assertEqual(self.main(environ=environ), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused backup_lock_dir_unusable')
+                self.assertIn(backup_lock.LOCK_DIR_ENV, self.log_stream.getvalue())
+                self.assertFalse(self.compose_stops())
+                self.assertFalse(any('pg_terminate_backend' in sql for sql in self.sql))
+                self.assertTrue(self.permit.exists() and self.worker_running)
+
+    def test_a_first_deploy_takes_no_hold(self):
+        self.first_deploy()
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertFalse(self.locks.exists() and any(self.locks.iterdir()))
 
     def test_maintenance_marker_set_during_run_and_removed_after_open(self):
         seen = []

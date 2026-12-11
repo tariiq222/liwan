@@ -9,7 +9,8 @@ check runs after the capture, so it reports a tenant whose capture did not produ
 artifact, never the normal hourly gap. The target is one hour of data loss (RPO), with no
 point-in-time recovery.
 
-A tenant that fails does not stop the others. Every failure raises ``backup_failed`` (or
+A tenant whose database a release holds is skipped for that run (the capture exits ``cli.EXIT_HELD``): not a failure,
+no alert, no effect on the exit code. A tenant that fails does not stop the others. Every failure raises ``backup_failed`` (or
 ``backup_stale``) through ``deploy/alerts.py`` with a closed reason, and the run exits 1.
 Configuration is the environment in ``control-plane/tenant-backup.env.example``.
 """
@@ -155,7 +156,11 @@ def run(
         captured = True
         for kind in capture_kinds(current):
             code, _report = invoke(config.capture_arguments(tenant, kind))
-            if code != cli.EXIT_OK:
+            if code == cli.EXIT_HELD:
+                # A release holds this tenant's database. That is no failure and raises no alert; the next run captures it,
+                # and the freshness check below still reports a tenant that stays without a new artifact past the RPO.
+                sys.stderr.write(f'tenant-backup: {tenant}: {kind} capture skipped, held by a release\n')
+            elif code != cli.EXIT_OK:
                 captured = False
                 fail(tenant, f'{kind} capture failed')
         # A failed capture leaves the previous artifacts; the retention rule always keeps the newest of each kind.

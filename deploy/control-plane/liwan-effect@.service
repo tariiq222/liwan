@@ -40,6 +40,9 @@ Environment=PATH=/usr/bin:/bin
 Environment=HOME=/nonexistent
 Environment=DOCKER_CONFIG=/etc/liwan/docker
 Environment=LIWAN_SHARED_RUNTIME_CONFIG=/srv/liwan/control/config/shared-runtime.json
+# This account is no root party: its console backups lock in a directory of their own under the writable state directory, never
+# the host's /run/liwan-backup-locks (deploy/backup/lock.py).
+Environment=LIWAN_BACKUP_LOCK_DIR=/srv/liwan/control/state/backup-locks
 EnvironmentFile=-/etc/liwan/effect.env
 KillMode=control-group
 # Above the gate's KILL_GRACE (60 s), so the unit is not killed mid-cleanup. A backup stops no service, so no restart is part of it.

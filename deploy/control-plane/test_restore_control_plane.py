@@ -114,6 +114,9 @@ class ScriptedTools:
 class RestoreCase(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix='liwan-cp-restore-')).resolve()
+        patcher = mock.patch.dict(os.environ, {'LIWAN_BACKUP_LOCK_DIR': str(self.root / 'locks')})  # the default is root's
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.keyring_dir = self.root / 'keyring'
         self.keyring_dir.mkdir(mode=0o700)
         self.keyring_dir.chmod(0o700)

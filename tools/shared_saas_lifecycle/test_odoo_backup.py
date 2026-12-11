@@ -578,7 +578,8 @@ class ComposeFixture:
         passphrase = keyring / 'k2'
         passphrase.write_text('one console backup passphrase\n', encoding='utf-8')
         passphrase.chmod(0o600)
-        self.environment = patch.dict(os.environ, {'LIWAN_BACKUP_KEYRING_DIR': str(keyring), 'LIWAN_BACKUP_KEY_ID': 'k2'})
+        self.environment = patch.dict(os.environ, {'LIWAN_BACKUP_KEYRING_DIR': str(keyring), 'LIWAN_BACKUP_KEY_ID': 'k2',
+                                                   'LIWAN_BACKUP_LOCK_DIR': str(root / 'locks')})  # the default is root's
 
     def add(self, content, store=True):
         key, sha1, size = attachment(content)

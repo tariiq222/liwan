@@ -47,6 +47,7 @@ from deploy.backup.capture import (
     status,
 )
 from deploy.backup.cli import (
+    EXIT_HELD,
     EXIT_NOT_VERIFIED,
     EXIT_OK,
     EXIT_REFUSED,
@@ -60,7 +61,7 @@ from deploy.backup.dump import (
     pg_restore_beside,
     validate_db_name,
 )
-from deploy.backup.errors import BackupError, PurgeIncompleteError
+from deploy.backup.errors import BackupError, BackupHeldError, PurgeIncompleteError
 from deploy.backup.keyring import (
     KEY_ID_ENVIRONMENT_VARIABLE,
     KEYRING_ENVIRONMENT_VARIABLE,
@@ -68,7 +69,9 @@ from deploy.backup.keyring import (
     keyring_from_environment,
     read_passphrase,
 )
-from deploy.backup.lock import LOCK_DIR_NAME, database_lock, lock_directory
+from deploy.backup.lock import (
+    BACKUP_HOLD_WAIT_SECONDS, DEFAULT_LOCK_DIR, LOCK_DIR_ENV, LOCK_DIR_NAME, ReleaseHold, database_lock, lock_directory,
+)
 from deploy.backup.manifest import (
     BackupManifest,
     STAMP_FORMAT,
@@ -191,6 +194,10 @@ class PipelineCase(unittest.TestCase):
 
     def setUp(self) -> None:
         self.root = Path(tempfile.mkdtemp(prefix='liwan-pipeline-')).resolve()
+        self.locks = self.root / 'locks'  # the default lock directory is root's; a test names its own
+        patcher = mock.patch.dict(os.environ, {LOCK_DIR_ENV: str(self.locks)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.keyring_dir = self.root / 'keyring'
         self.keyring_dir.mkdir(mode=0o700)
         self.keyring_dir.chmod(0o700)
@@ -2411,11 +2418,7 @@ class TestLock(PipelineCase):
 
     def setUp(self) -> None:
         super().setUp()
-        self.locks = self.root / 'locks'
-        self.locks.mkdir()
-        patcher = mock.patch.object(lock_module, 'lock_directory', return_value=self.locks)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.locks.mkdir(mode=0o700)
 
     def lock_path(self) -> Path:
         return self.locks / f'{self.DB}.lock'
@@ -2459,11 +2462,11 @@ class TestLock(PipelineCase):
     def test_a_lock_held_by_another_process_refuses_the_run(self):
         holder = subprocess.Popen(
             [sys.executable, '-B', '-c',
-             'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); '
-             'import deploy.backup.lock as lock; lock.lock_directory = lambda: Path(sys.argv[3]); '
+             'import sys; sys.path.insert(0, sys.argv[1]); '
+             'import deploy.backup.lock as lock; '
              'held = lock.database_lock(sys.argv[2]); held.__enter__(); '
              'print("locked", flush=True); sys.stdin.read()',
-             str(Path(lock_module.__file__).parents[2]), self.DB, str(self.locks)],
+             str(Path(lock_module.__file__).parents[2]), self.DB],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
         )
         try:
@@ -2531,18 +2534,221 @@ class TestLock(PipelineCase):
 
 
 class TestLockDirectory(PipelineCase):
-    def test_the_default_lock_directory_is_private_and_owned_by_this_user(self):
-        with mock.patch('deploy.backup.lock.tempfile.gettempdir', return_value=str(self.root)):
-            directory = lock_directory()
-        self.assertEqual(directory, self.root / LOCK_DIR_NAME)
+    def test_the_default_is_one_fixed_directory_under_run_and_needs_no_temporary_directory(self):
+        self.assertEqual(DEFAULT_LOCK_DIR, Path('/run') / LOCK_DIR_NAME)
+        self.assertFalse(hasattr(lock_module, 'tempfile'))
+
+    def test_the_variable_names_the_directory_and_it_is_created_private(self):
+        directory = lock_directory({LOCK_DIR_ENV: str(self.locks)})
+        self.assertEqual(directory, self.locks)
         self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
 
-    def test_a_default_lock_directory_that_is_a_symlink_is_refused(self):
-        (self.root / 'locks').mkdir()
-        (self.root / LOCK_DIR_NAME).symlink_to(self.root / 'locks', target_is_directory=True)
-        with mock.patch('deploy.backup.lock.tempfile.gettempdir', return_value=str(self.root)):
+    def test_an_unset_variable_uses_the_default_directory(self):
+        with mock.patch.object(lock_module, 'DEFAULT_LOCK_DIR', self.root / LOCK_DIR_NAME):
+            self.assertEqual(lock_directory({}), self.root / LOCK_DIR_NAME)
+
+    def test_an_unusable_default_is_refused_naming_the_variable_and_nothing_falls_back(self):
+        missing = self.root / 'no-parent' / LOCK_DIR_NAME
+        with mock.patch.object(lock_module, 'DEFAULT_LOCK_DIR', missing):
+            with self.assertRaisesRegex(BackupError, f'cannot use the backup lock directory .*{LOCK_DIR_ENV}'):
+                lock_directory({})
+        self.assertFalse(missing.parent.exists())
+
+    def test_a_relative_directory_is_refused(self):
+        with self.assertRaisesRegex(BackupError, f'{LOCK_DIR_ENV} must be an absolute path'):
+            lock_directory({LOCK_DIR_ENV: 'locks'})
+
+    def test_a_directory_that_is_a_symlink_is_refused(self):
+        (self.root / 'real').mkdir()
+        self.locks.symlink_to(self.root / 'real', target_is_directory=True)
+        with self.assertRaisesRegex(BackupError, 'not a directory owned by this user'):
+            lock_directory({LOCK_DIR_ENV: str(self.locks)})
+
+    def test_a_directory_that_another_user_could_write_into_is_refused(self):
+        self.locks.mkdir()
+        for mode in (0o770, 0o707):
+            with self.subTest(mode=oct(mode)):
+                self.locks.chmod(mode)
+                with self.assertRaisesRegex(BackupError, f'without group or other write access.*{LOCK_DIR_ENV}'):
+                    lock_directory({LOCK_DIR_ENV: str(self.locks)})
+
+    def test_a_directory_owned_by_someone_else_is_refused(self):
+        self.locks.mkdir(mode=0o700)
+        with mock.patch('deploy.backup.lock.os.geteuid', return_value=os.geteuid() + 1):
             with self.assertRaisesRegex(BackupError, 'not a directory owned by this user'):
-                lock_directory()
+                lock_directory({LOCK_DIR_ENV: str(self.locks)})
+
+
+class Clock:
+    """A monotonic clock a fake sleep advances, so a wait of minutes runs in no time."""
+
+    def __init__(self, on_sleep=None) -> None:
+        self.now, self.sleeps, self.on_sleep = 0.0, [], on_sleep
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+        if self.on_sleep:
+            self.on_sleep(len(self.sleeps))
+
+
+class TestReleaseHold(PipelineCase):
+    """A release holds every database; a capture yields to it, and it waits (bounded) for a running capture."""
+
+    DB = 'customerdb'
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.hold = ReleaseHold(lock_directory())
+        self.addCleanup(self.hold.release)
+
+    def acquire(self, databases, *, wait: float = 5, clock: Clock | None = None):
+        clock = clock or Clock()
+        return self.hold.acquire(databases, wait_seconds=wait, clock=clock, sleep=clock.sleep)
+
+    def capture_argv(self, source: CaptureSource) -> list[str]:
+        return [
+            'capture', '--tenant', TENANT, '--kind', 'candidate', '--work-root', str(self.work_root),
+            '--db-name', source.db_name, '--filestore', str(self.filestore()),
+            '--pg-dump', str(source.pg_dump), '--store-root', str(self.root / 'bucket'),
+        ]
+
+    def test_a_capture_that_meets_the_hold_yields_and_writes_nothing(self):
+        self.assertEqual(self.acquire([self.DB]), [])
+        with self.assertRaisesRegex(BackupHeldError, f'held by a release: {self.DB}'):
+            with database_lock(self.DB):
+                self.fail('the capture must not start')
+
+    def test_the_command_line_yields_with_exit_75_one_stderr_line_and_empty_stdout(self):
+        source = self.source()
+        self.assertEqual(self.acquire([source.db_name]), [])
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch('sys.stdout', stdout), mock.patch('sys.stderr', stderr), \
+                _environment(self.key_environment()):
+            code = main(self.capture_argv(source), runner=self.runner)
+        self.assertEqual(code, EXIT_HELD)
+        self.assertEqual(EXIT_HELD, 75)
+        self.assertEqual(stderr.getvalue(), f'backup_pipeline: held by a release: {source.db_name}\n')
+        self.assertEqual(stdout.getvalue(), '')
+        self.assertEqual(self.runner.calls, [])
+        self.assertEqual(FilesystemStore(self.root / 'bucket').list(f'{TENANT}/'), [])
+        self.assertFalse(self.work_root.exists() and any(self.work_root.iterdir()))
+
+    def test_a_capture_runs_again_once_the_hold_is_released(self):
+        self.acquire([self.DB])
+        self.hold.release()
+        with database_lock(self.DB):
+            pass
+
+    def test_a_hold_on_one_database_does_not_stop_another(self):
+        self.acquire([self.DB])
+        with database_lock('otherdb'):
+            pass
+
+    def test_a_release_that_meets_a_running_capture_waits_then_names_the_busy_database(self):
+        clock = Clock()
+        with database_lock(self.DB):
+            busy = self.acquire([self.DB], wait=3, clock=clock)
+        self.assertEqual(busy, [self.DB])
+        self.assertEqual(sum(clock.sleeps), 3)
+        with database_lock(self.DB):  # nothing stayed held
+            pass
+
+    def test_a_release_whose_wait_is_bounded_by_the_published_constant(self):
+        self.assertEqual(BACKUP_HOLD_WAIT_SECONDS, 600)
+
+    def test_a_refusal_drops_every_database_it_had_taken(self):
+        with database_lock('busydb'):
+            busy = self.acquire([self.DB, 'busydb'], wait=2)
+            self.assertEqual(busy, ['busydb'])
+            with database_lock(self.DB):  # the first one was dropped again
+                pass
+            with self.assertRaises(BackupError):
+                self.hold.require(self.DB)
+
+    def test_a_capture_that_ends_inside_the_bound_lets_the_release_take_the_hold(self):
+        capture = database_lock(self.DB)
+        capture.__enter__()
+        clock = Clock(on_sleep=lambda count: capture.__exit__(None, None, None) if count == 2 else None)
+        self.assertEqual(self.acquire([self.DB], wait=10, clock=clock), [])
+        self.assertEqual(len(clock.sleeps), 2)
+        self.hold.require(self.DB)
+
+    def test_a_second_acquire_keeps_what_is_held_and_takes_the_rest(self):
+        self.acquire([self.DB])
+        self.assertEqual(self.acquire([self.DB, 'otherdb']), [])
+        self.hold.require(self.DB)
+        self.hold.require('otherdb')
+
+    def test_require_refuses_a_database_that_is_not_held(self):
+        with self.assertRaisesRegex(BackupError, f'hold on database {self.DB} is not held'):
+            self.hold.require(self.DB)
+
+    def test_a_deleted_hold_file_is_a_lost_hold(self):
+        self.acquire([self.DB])
+        (self.locks / f'{self.DB}.hold').unlink()
+        with self.assertRaisesRegex(BackupError, 'is not held'):
+            self.hold.require(self.DB)
+
+    def test_a_replaced_hold_file_is_a_lost_hold(self):
+        self.acquire([self.DB])
+        path = self.locks / f'{self.DB}.hold'
+        path.unlink()
+        path.write_text('', encoding='utf-8')
+        with self.assertRaisesRegex(BackupError, 'is not held'):
+            self.hold.require(self.DB)
+
+    def test_a_lock_file_that_cannot_be_used_drops_every_hold_already_taken(self):
+        self.acquire(['firstdb'])
+        (self.locks / 'seconddb.hold').symlink_to(self.root / 'elsewhere')  # open_lock_file refuses a link
+        with self.assertRaisesRegex(BackupError, 'cannot open the backup lock'):
+            self.acquire(['otherdb', 'seconddb'])
+        for name in ('firstdb', 'otherdb'):
+            with database_lock(name):  # nothing stayed held
+                pass
+        with self.assertRaisesRegex(BackupError, 'is not held'):
+            self.hold.require('firstdb')
+
+    def test_release_frees_every_database_and_may_be_repeated(self):
+        self.acquire([self.DB, 'otherdb'])
+        self.hold.release()
+        self.hold.release()
+        for name in (self.DB, 'otherdb'):
+            with database_lock(name):
+                pass
+
+    def test_the_descriptors_are_not_inheritable(self):
+        self.acquire([self.DB])
+        self.assertFalse(any(os.get_inheritable(descriptor) for descriptor in self.hold._held.values()))
+
+    def test_a_hold_whose_process_was_killed_is_freed_by_the_system(self):
+        holder = subprocess.Popen(
+            [sys.executable, '-B', '-c',
+             'import sys; sys.path.insert(0, sys.argv[1]); '
+             'from deploy.backup.lock import ReleaseHold, lock_directory; '
+             'hold = ReleaseHold(lock_directory()); '
+             'assert hold.acquire([sys.argv[2]], wait_seconds=0) == []; '
+             'print("held", flush=True); sys.stdin.read()',
+             str(Path(lock_module.__file__).parents[2]), self.DB],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), 'held')
+            with self.assertRaises(BackupHeldError):
+                with database_lock(self.DB):
+                    pass
+            holder.kill()
+            holder.wait()
+            with database_lock(self.DB):
+                pass
+        finally:
+            holder.stdout.close()
+            holder.stdin.close()
+            holder.kill()
+            holder.wait()
 
 
 class TestKeysAndStamps(PipelineCase):
