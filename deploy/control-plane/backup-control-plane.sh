@@ -37,15 +37,27 @@ fi
 
 : "${LIWAN_CONTROL_BACKUP_DB_NAME:?}" "${LIWAN_CONTROL_BACKUP_PG_DUMP:?}"
 : "${LIWAN_CONTROL_BACKUP_WORK_ROOT:?}" "${LIWAN_BACKUP_KEYRING_DIR:?}" "${LIWAN_BACKUP_KEY_ID:?}"
-# Exit 75 means a release holds the database (deploy/backup/lock.py): it is skipped, not a failure, and raises no alert. The next
-# run captures it, and `check` still alerts when the newest backup grows older than the RPO.
-rc=0
-pipeline capture --control-plane --kind "$mode" --db-name "$LIWAN_CONTROL_BACKUP_DB_NAME" \
-  --work-root "$LIWAN_CONTROL_BACKUP_WORK_ROOT" --pg-dump "$LIWAN_CONTROL_BACKUP_PG_DUMP" \
-  ${connection[@]+"${connection[@]}"} ${store[@]+"${store[@]}"} > /dev/null || rc=$?
-if [ "$rc" -eq 75 ]; then
-  echo "backup-control-plane: $mode capture skipped, held by a release" >&2
-elif [ "$rc" -ne 0 ]; then
-  fail "$mode capture failed"
-fi
+# Exit 75 means a release holds the database (deploy/backup/lock.py): it is skipped, not a failure, and raises no alert. A held
+# daily is owed: a marker beside the work root (the work root itself is emptied after each run) makes the next hourly run take the
+# daily too, and a daily that succeeds clears it. `check` still alerts when the newest backup grows older than the RPO.
+state_dir="${LIWAN_CONTROL_BACKUP_STATE_DIR:-${LIWAN_CONTROL_BACKUP_WORK_ROOT%/}.state}"
+marker="$state_dir/daily-owed"
+kinds=("$mode")
+if [ "$mode" = hourly ] && [ -e "$marker" ]; then kinds+=(daily); fi
+for kind in "${kinds[@]}"; do
+  rc=0
+  pipeline capture --control-plane --kind "$kind" --db-name "$LIWAN_CONTROL_BACKUP_DB_NAME" \
+    --work-root "$LIWAN_CONTROL_BACKUP_WORK_ROOT" --pg-dump "$LIWAN_CONTROL_BACKUP_PG_DUMP" \
+    ${connection[@]+"${connection[@]}"} ${store[@]+"${store[@]}"} > /dev/null || rc=$?
+  if [ "$rc" -eq 75 ]; then
+    echo "backup-control-plane: $kind capture skipped, held by a release" >&2
+    if [ "$kind" = daily ]; then
+      { mkdir -p "$state_dir" && : > "$marker"; } || fail "daily capture marker could not be written"
+    fi
+  elif [ "$rc" -ne 0 ]; then
+    fail "$kind capture failed"
+  elif [ "$kind" = daily ]; then
+    rm -f "$marker" || fail "daily capture marker could not be removed"
+  fi
+done
 pipeline prune --control-plane ${store[@]+"${store[@]}"} > /dev/null || fail "retention prune failed"

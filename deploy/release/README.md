@@ -346,7 +346,8 @@ capture, and one that finds nobody holding it simply takes the hold itself. The 
 - **A capture that meets the hold** writes nothing (no staging, no upload, no manifest), prints `backup_pipeline: held by a release: <db>`
   on stderr and exits `75`. The timer run counts it as skipped: no `backup_failed` alert and no effect on its exit code. The next
   hour captures; the freshness check still reports a tenant that stays without a new artifact past the one hour RPO. A held daily
-  capture is owed: the run leaves a marker (`<work root>/daily-held/<tenant>`) and takes the daily at the next run that is not held.
+  capture is owed, for tenants and for the control plane alike: the tenant run leaves a marker (`<work root>/daily-held/<tenant>`), the control-plane
+  script one in its state directory (`daily-owed`), and the next run that is not held takes the daily.
 - **A release that meets a running capture** (at the start of `captured`, after the role check and before its own captures) takes all
   the databases or none: it retries each second for `BACKUP_HOLD_WAIT_SECONDS` (600, `deploy/backup/lock.py`; unmeasured: a
   staging drill is to time a real dump), then drops what it took and refuses `backup_in_progress`. Nothing is stopped, the worker is started again and the

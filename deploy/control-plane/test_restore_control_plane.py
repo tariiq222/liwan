@@ -565,42 +565,117 @@ class TestPostgresCatalog(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('bash'), 'the scheduled script is a bash script')
 class TestBackupScript(unittest.TestCase):
-    """backup-control-plane.sh with a stand-in ``python3``: a held capture (exit 75) is skipped, any other failure still alerts."""
+    """backup-control-plane.sh with a stand-in ``python3``: a held capture (exit 75) is skipped, an owed daily is retried."""
 
     SCRIPT = Path(__file__).resolve().parent / 'backup-control-plane.sh'
 
-    def run_script(self, capture_exit: int):
-        with tempfile.TemporaryDirectory() as root:
-            bin_dir = Path(root) / 'bin'
-            bin_dir.mkdir()
-            log = Path(root) / 'calls'
-            (bin_dir / 'python3').write_text(
-                '#!/bin/sh\n'
-                'echo "$*" >> "$CALL_LOG"\n'
-                'case "$*" in *" capture "*) exit "$CAPTURE_EXIT" ;; esac\n'
-                'exit 0\n', encoding='utf-8')
-            (bin_dir / 'python3').chmod(0o755)
-            env = {
-                'PATH': f'{bin_dir}:/usr/bin:/bin', 'CALL_LOG': str(log), 'CAPTURE_EXIT': str(capture_exit),
-                'LIWAN_CONTROL_BACKUP_DB_NAME': 'liwan_control', 'LIWAN_CONTROL_BACKUP_PG_DUMP': '/usr/bin/pg_dump',
-                'LIWAN_CONTROL_BACKUP_WORK_ROOT': f'{root}/work', 'LIWAN_BACKUP_KEYRING_DIR': f'{root}/keys',
-                'LIWAN_BACKUP_KEY_ID': 'k1',
-            }
-            done = subprocess.run(['bash', str(self.SCRIPT), 'hourly'], env=env, capture_output=True, text=True, check=False)
-            return done, log.read_text(encoding='utf-8').splitlines() if log.exists() else []
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / 'bin').mkdir()
+        (self.root / 'bin' / 'python3').write_text(
+            '#!/bin/sh\n'
+            'echo "$*" >> "$CALL_LOG"\n'
+            'case "$*" in\n'
+            '  *" capture "*"--kind daily"*) exit "${DAILY_EXIT:-0}" ;;\n'
+            '  *" capture "*) exit "${HOURLY_EXIT:-0}" ;;\n'
+            'esac\n'
+            'exit 0\n', encoding='utf-8')
+        (self.root / 'bin' / 'python3').chmod(0o755)
+        self.log = self.root / 'calls'
+        self.marker = self.root / 'state' / 'daily-owed'
+
+    def run_script(self, mode='hourly', *, hourly=0, daily=0, state=True):
+        env = {
+            'PATH': f'{self.root}/bin:/usr/bin:/bin', 'CALL_LOG': str(self.log),
+            'HOURLY_EXIT': str(hourly), 'DAILY_EXIT': str(daily),
+            'LIWAN_CONTROL_BACKUP_DB_NAME': 'liwan_control', 'LIWAN_CONTROL_BACKUP_PG_DUMP': '/usr/bin/pg_dump',
+            'LIWAN_CONTROL_BACKUP_WORK_ROOT': f'{self.root}/work', 'LIWAN_BACKUP_KEYRING_DIR': f'{self.root}/keys',
+            'LIWAN_BACKUP_KEY_ID': 'k1',
+        }
+        if state:
+            env['LIWAN_CONTROL_BACKUP_STATE_DIR'] = str(self.marker.parent)
+        self.log.write_text('', encoding='utf-8')
+        done = subprocess.run(['bash', str(self.SCRIPT), mode], env=env, capture_output=True, text=True, check=False)
+        return done, self.log.read_text(encoding='utf-8').splitlines()
+
+    @staticmethod
+    def kinds(calls):
+        return [call.split('--kind ')[1].split()[0] for call in calls if ' capture ' in call]
+
+    @staticmethod
+    def alerts(calls):
+        return [call for call in calls if 'alerts.py' in call]
 
     def test_a_capture_held_by_a_release_is_skipped_without_an_alert(self):
-        done, calls = self.run_script(75)
+        done, calls = self.run_script(hourly=75)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn('hourly capture skipped, held by a release', done.stderr)
-        self.assertFalse([call for call in calls if 'alerts.py' in call])
+        self.assertFalse(self.alerts(calls))
         self.assertTrue([call for call in calls if ' prune ' in call])  # the retention prune still runs
+        self.assertFalse(self.marker.exists())  # only a daily is owed
 
     def test_any_other_capture_failure_still_alerts_and_fails(self):
-        done, calls = self.run_script(2)
+        done, calls = self.run_script(hourly=2)
         self.assertEqual(done.returncode, 1)
         self.assertTrue([call for call in calls if 'alerts.py backup_failed' in call])
         self.assertFalse([call for call in calls if ' prune ' in call])
+
+    def test_a_held_daily_writes_the_marker_and_raises_no_alert(self):
+        done, calls = self.run_script('daily', daily=75)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(self.alerts(calls))
+        self.assertTrue(self.marker.exists())
+
+    def test_the_next_hourly_run_takes_the_owed_daily_too_and_clears_the_marker(self):
+        self.run_script('daily', daily=75)
+        done, calls = self.run_script('hourly')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.kinds(calls), ['hourly', 'daily'])
+        self.assertFalse(self.marker.exists())
+        _done, later = self.run_script('hourly')
+        self.assertEqual(self.kinds(later), ['hourly'])  # nothing is owed any more
+
+    def test_an_owed_daily_that_is_held_again_stays_owed_without_an_alert(self):
+        self.run_script('daily', daily=75)
+        done, calls = self.run_script('hourly', daily=75)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(self.alerts(calls))
+        self.assertTrue(self.marker.exists())
+
+    def test_an_owed_daily_that_fails_keeps_the_marker_and_alerts(self):
+        self.run_script('daily', daily=75)
+        done, calls = self.run_script('hourly', daily=2)
+        self.assertEqual(done.returncode, 1)
+        self.assertTrue([call for call in calls if 'alerts.py backup_failed' in call and 'daily capture failed' in call])
+        self.assertTrue(self.marker.exists())
+
+    def test_a_daily_that_succeeds_clears_a_marker_left_earlier(self):
+        self.run_script('daily', daily=75)
+        done, _calls = self.run_script('daily')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_a_marker_that_cannot_be_written_is_an_alert_not_silence(self):
+        (self.root / 'state').write_text('x', encoding='utf-8')  # the state directory is a file: nothing can be made in it
+        done, calls = self.run_script('daily', daily=75)
+        self.assertEqual(done.returncode, 1)
+        self.assertTrue([call for call in calls if 'alerts.py backup_failed' in call and 'marker could not be written' in call])
+
+    def test_without_a_state_variable_the_marker_sits_beside_the_work_root(self):
+        done, _calls = self.run_script('daily', daily=75, state=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue((self.root / 'work.state' / 'daily-owed').exists())
+        self.assertFalse((self.root / 'work').exists())  # not under the work root, which is emptied after each run
+
+    def test_check_mode_is_not_affected_by_an_owed_daily(self):
+        self.run_script('daily', daily=75)
+        done, calls = self.run_script('check')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.kinds(calls), [])
+        self.assertTrue([call for call in calls if ' age ' in call])
+        self.assertTrue(self.marker.exists())
 
 
 if __name__ == '__main__':
