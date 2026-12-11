@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import type { FinanceInvoiceZatca } from '@liwan/contracts'
 import { useNow } from '@vueuse/core'
-import { ZATCA_STATE_TONE } from './invoiceTones'
+import { isTestDocument, ZATCA_STATE_TONE } from './invoiceTones'
 import { zatcaRetryWaitSeconds } from './zatcaRetryWait'
 
-// The invoice's ZATCA standing. E-invoicing is sandbox-only in this phase, so the panel says so next to the state.
+// The invoice's ZATCA standing. A document created in a test environment (sandbox or simulation) says so next to the state.
 // Sending is the record page's action: this panel only shows the verdict and ZATCA's own messages.
 // A failed document can be sent again by hand; the server counts the retries and spaces them, so the panel says how many were made and when the next is allowed.
 const props = defineProps<{ zatca: FinanceInvoiceZatca }>()
@@ -22,7 +22,7 @@ const nextTime = computed(() => props.zatca.submission.next_retry_at
     <SharedPropertyRow :label="t('financeDocuments.zatca.state')">
       <span class="flex flex-wrap items-center gap-2">
         <SharedStatusBadge size="sm" :tone="ZATCA_STATE_TONE[zatca.submission.state]" :label="t(`financeDocuments.zatcaStates.${zatca.submission.state}`)" data-testid="finance-zatca-state" />
-        <SharedStatusBadge size="sm" tone="info" variant="outline" :label="t('financeDocuments.zatca.sandbox')" data-testid="finance-zatca-sandbox" />
+        <SharedStatusBadge v-if="isTestDocument(zatca.submission.environment)" size="sm" tone="info" variant="outline" :label="t('financeDocuments.zatca.testDocument')" data-testid="finance-zatca-test-document" />
       </span>
     </SharedPropertyRow>
     <SharedPropertyRow v-if="zatca.submission.mode" :label="t('financeDocuments.zatca.mode')" :value="t(`financeDocuments.zatca.modes.${zatca.submission.mode}`)" />

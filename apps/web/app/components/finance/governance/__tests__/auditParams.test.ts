@@ -62,6 +62,7 @@ describe('audit record and outcome text', () => {
     expect(auditOutcome('2026-06-30>2025-01-01')).toEqual({ key: 'lockChange', params: { old: '2026-06-30', new: '2025-01-01' } })
     expect(auditOutcome('>2026-06-30')).toEqual({ key: 'lockChange', params: { old: '', new: '2026-06-30' } })
     expect(auditOutcome('2026-09-30>')).toEqual({ key: 'lockChange', params: { old: '2026-09-30', new: '' } })
+    expect(auditOutcome('4')).toEqual({ key: 'testDocuments', params: { count: '4' } })
     expect(auditOutcome('posted')).toBeNull()
   })
 
@@ -69,7 +70,7 @@ describe('audit record and outcome text', () => {
     for (const audit of [ar.financeGovernance.audit, en.financeGovernance.audit]) {
       const keys = ['invoice', 'entry', 'move', 'other', 'res_partner', 'mis_budget_by_account', 'account_bank_statement']
       for (const key of keys) expect(audit.records).toHaveProperty(key)
-      for (const key of ['linesReconciled', 'lines', 'entries', 'statement', 'soldFor', 'zakatBase', 'zakatAdjustment', 'yearClosed', 'lockChange', 'lockNone']) expect(audit.outcomeShapes).toHaveProperty(key)
+      for (const key of ['linesReconciled', 'lines', 'entries', 'statement', 'soldFor', 'zakatBase', 'zakatAdjustment', 'yearClosed', 'lockChange', 'lockNone', 'testDocuments']) expect(audit.outcomeShapes).toHaveProperty(key)
     }
   })
 })

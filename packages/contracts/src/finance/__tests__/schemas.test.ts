@@ -34,6 +34,7 @@ const INVOICE = {
   amount_tax: 150,
   amount_total: 1150,
   amount_residual: 1150,
+  zatca_environment: null,
 }
 const LINE = {
   id: 11,
@@ -163,7 +164,7 @@ describe('FinanceInvoiceDetailSchema', () => {
 
   it('carries the ZATCA block of a Saudi sale document and is strict about it', () => {
     const detail = { ...INVOICE, ref: '', debit_origin: null, credit_origin: null, lines: [LINE], allowed_actions: [], blocked_actions: [] }
-    const submission = { state: 'accepted', mode: 'clearance', errors: [], warnings: [], qr_present: true, retry_count: 0, last_attempt_at: null, next_retry_at: null }
+    const submission = { state: 'accepted', mode: 'clearance', errors: [], warnings: [], qr_present: true, retry_count: 0, last_attempt_at: null, next_retry_at: null, environment: 'preprod' }
     const zatca = { qr_code: 'AQ==', confirmation_datetime: '2026-10-18T09:30:00Z', submission }
     expect(FinanceInvoiceDetailSchema.parse({ ...detail, zatca })).toEqual({ ...detail, zatca })
     const empty = { qr_code: null, confirmation_datetime: null, submission }
@@ -172,6 +173,15 @@ describe('FinanceInvoiceDetailSchema', () => {
     expect(() => FinanceInvoiceDetailSchema.parse({ ...detail, zatca: { ...empty, qr_code: '' } })).toThrow()
     expect(() => FinanceInvoiceDetailSchema.parse({ ...detail, zatca: { qr_code: null, confirmation_datetime: null } })).toThrow()
     expect(() => FinanceInvoiceDetailSchema.parse(detail)).toThrow()
+  })
+
+  it('carries the ZATCA environment of an invoice row and refuses an unknown or missing one', () => {
+    for (const zatca_environment of ['sandbox', 'preprod', 'prod', null]) {
+      expect(FinanceInvoiceSchema.parse({ ...INVOICE, zatca_environment }).zatca_environment).toBe(zatca_environment)
+    }
+    expect(() => FinanceInvoiceSchema.parse({ ...INVOICE, zatca_environment: 'simulation' })).toThrow()
+    const { zatca_environment: _environment, ...without } = INVOICE
+    expect(() => FinanceInvoiceSchema.parse(without)).toThrow()
   })
 })
 

@@ -183,7 +183,7 @@
       "title": "ZATCA",
       "short": "ZATCA",
       "state": "Submission status",
-      "sandbox": "Sandbox environment",
+      "testDocument": "Test environment document",
       "mode": "Submission type",
       "modes": {
         "clearance": "Clearance (B2B)",
@@ -209,6 +209,7 @@
       "pdfUnavailable": "The PDF could not be produced now. Try again later.",
       "zatcaNotOnboarded": "The sales journal is not onboarded with ZATCA yet.",
       "zatcaNotApplicable": "This document is not a posted e-invoice.",
+      "zatcaTestDocument": "ZATCA never received this invoice as a real one: it was issued in a test environment. No credit or debit note can be made for it.",
       "zatcaRejected": "ZATCA rejected the invoice. Fix the errors and retry.",
       "zatcaUnavailable": "ZATCA did not finish processing. Retry in a moment.",
       "zatcaLocalError": "The invoice could not be processed before reaching ZATCA.",

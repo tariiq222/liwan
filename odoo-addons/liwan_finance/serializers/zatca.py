@@ -27,6 +27,8 @@ UNAUTHORIZED_STATUSES = frozenset({'401', '403'})
 MAX_LOCAL_TEXT = 200
 STATUS_MARKER = re.compile(r'\[(\d{3})\]')
 ZATCA_FORMAT_CODE = 'sa_zatca'
+# The environments whose accepted documents are test data: ZATCA never received them as real invoices.
+TEST_ENVIRONMENTS = ('sandbox', 'preprod')
 EXPIRY_WARNING_DAYS = (1, 7, 30)
 REPORTING_WARNING_HOURS = 12
 # Stock logs one alert box per submission in the chatter; its warning lines read "<b>CODE</b> : message".
@@ -133,6 +135,32 @@ def count_zatca_chain_holders(company):
     return company.env['account.edi.document'].search_count([*waiting_domain(company), ('move_id.l10n_sa_chain_index', '!=', 0)])
 
 
+def count_test_documents(company):
+    """The ZATCA documents of ``company`` that a test environment (sandbox or simulation) accepted.
+
+    They stay accepted and are never sent to a later environment, so a forward switch asks the user to acknowledge them.
+    """
+    return company.env['account.edi.document'].search_count([
+        ('move_id.company_id', '=', company.id), ('edi_format_id.code', '=', ZATCA_FORMAT_CODE),
+        ('state', '=', 'sent'), ('liwan_zatca_environment', 'in', TEST_ENVIRONMENTS),
+    ])
+
+
+def is_sendable_document(document, company):
+    """Whether ``document`` may be sent now: only to the environment it was created in, and never without that stamp."""
+    return bool(document.liwan_zatca_environment) and document.liwan_zatca_environment == company._liwan_zatca_runtime_mode()
+
+
+def is_other_environment_invoice(move):
+    """Whether ``move`` carries a ZATCA document of another environment than its company is in now.
+
+    ZATCA never received such an invoice as a real one, so a credit or debit note of it would be reported against an
+    invoice the authority does not know: no note of it is made.
+    """
+    document = zatca_document(move)
+    return bool(document) and not is_sendable_document(document, move.company_id)
+
+
 def dump_zatca_overdue_reporting(company):
     cutoff = fields.Datetime.now() - timedelta(hours=REPORTING_WARNING_HOURS)
     # Stock ``_l10n_sa_is_simplified``: the commercial partner of the customer is a person (not ``is_company``).
@@ -234,7 +262,9 @@ def dump_zatca_submission(move):
     before any verdict) and ``unauthorized`` (ZATCA refused the journal certificate: onboard again).
     ``mode`` is ``clearance`` for a standard (B2B) invoice and ``reporting`` for a simplified (B2C) one.
     ``retry_count`` counts the manual retries, ``last_attempt_at`` is the last manual send and ``next_retry_at`` is when a
-    retry is next allowed (``null`` before any manual send and once the document is final).
+    retry is next allowed (``null`` before any manual send and once the document is final). ``environment`` is the ZATCA
+    environment the document was created in (``sandbox``, ``preprod`` or ``prod``; ``null`` without a ZATCA document):
+    a document of a test environment is a test document and is never sent to another environment.
     """
     document = zatca_document(move)
     state, errors = _classify(document) if document else ('not_applicable', [])
@@ -248,6 +278,7 @@ def dump_zatca_submission(move):
         'retry_count': document.liwan_zatca_retry_count if document else 0,
         'last_attempt_at': iso(document.liwan_zatca_last_attempt_at) if document else None,
         'next_retry_at': iso(retry_allowed_at(document)) if document and waiting else None,
+        'environment': document.liwan_zatca_environment or None,
     }
 
 

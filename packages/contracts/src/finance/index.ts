@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { FinanceAnalyticShareSchema } from './analytic'
 import { currency, day, FinanceActionBlockReasonSchema, FinanceRefSchema, financeActions, id, list, money, PATCH_MESSAGE, requirePatchField, text } from './shared'
+import { FinanceZatcaModeSchema } from './setup'
 import { FinanceZatcaSubmissionSchema } from './zatca'
 
 export { FinanceActionBlockReasonSchema, FinanceRefSchema }
@@ -36,6 +37,8 @@ export const FinanceInvoiceSchema = z.object({
   amount_tax: z.number(),
   amount_total: z.number(),
   amount_residual: z.number(),
+  /** The ZATCA environment the document was created in; a sandbox or simulation one is a test document. Null for a document with no ZATCA submission. */
+  zatca_environment: FinanceZatcaModeSchema.nullable(),
 }).strict()
 
 export const FinanceInvoiceLineSchema = z.object({

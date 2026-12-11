@@ -13,6 +13,7 @@
         "name": "Al Noor Company"
       },
       "submission": {
+        "environment": "sandbox",
         "errors": [],
         "last_attempt_at": null,
         "mode": "clearance",
@@ -36,6 +37,7 @@
         "name": "Al Noor Company"
       },
       "submission": {
+        "environment": "sandbox",
         "errors": [
           {
             "code": null,
@@ -64,6 +66,7 @@
         "name": "Al Noor Company"
       },
       "submission": {
+        "environment": "sandbox",
         "errors": [
           {
             "code": "BR-KSA-F-06-C01",
@@ -92,6 +95,7 @@
         "name": "Al Noor Company"
       },
       "submission": {
+        "environment": "sandbox",
         "errors": [
           {
             "code": null,
