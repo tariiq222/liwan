@@ -92,6 +92,22 @@ class TestPayrollAudit(PayrollCase):
         self.assertEqual(self._changes(event), {'day_divisor': ('30', '28')})
         self.assertEqual(event.res_model, 'liwan.hr.payroll.settings')
 
+    def test_settings_patch_records_the_old_and_new_unpaid_leave_service_rule(self):
+        self.env['liwan.hr.payroll.settings']._liwan_save(self.env.company, {'day_divisor': 30})
+        self._call(self.config, 'PATCH', '/api/v1/hr/payroll/settings', {
+            'unpaid_leave_service_rule': 'all_days', 'revision': self.payroll_settings_revision(),
+        })
+        event = self._only_event('payroll_settings_changed', self.config)
+        self.assertEqual(self._changes(event), {'unpaid_leave_service_rule': ('beyond_20_per_leave', 'all_days')})
+
+    def test_settings_patch_records_the_old_and_new_absence_service_rule(self):
+        self.env['liwan.hr.payroll.settings']._liwan_save(self.env.company, {'day_divisor': 30})
+        self._call(self.config, 'PATCH', '/api/v1/hr/payroll/settings', {
+            'absence_service_rule': 'none', 'revision': self.payroll_settings_revision(),
+        })
+        event = self._only_event('payroll_settings_changed', self.config)
+        self.assertEqual(self._changes(event), {'absence_service_rule': ('all_days', 'none')})
+
     def test_first_settings_save_records_the_defaults_as_old_values(self):
         self.env['liwan.hr.payroll.settings'].search([]).unlink()
         self._call(self.config, 'PATCH', '/api/v1/hr/payroll/settings', {'day_divisor': 29, 'revision': 0})

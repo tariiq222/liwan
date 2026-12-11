@@ -194,11 +194,17 @@ const dayDivisor = z.number().int().min(28).max(31)
 const storedRevision = z.number().int().positive()
 const baselineRevision = z.number().int().nonnegative()
 
+// How unpaid leave and absence days shorten the service length that end-of-service pay and its monthly provision count.
+export const HR_UNPAID_LEAVE_SERVICE_RULES = ['beyond_20_per_leave', 'all_days', 'none'] as const
+export const HR_ABSENCE_SERVICE_RULES = ['all_days', 'none'] as const
+
 export const HrPayrollSettingsSchema = z.object({
   day_divisor: dayDivisor,
   structure: HrRefSchema.nullable(),
   unpaid_leave_types: z.array(HrRefSchema),
   annual_leave_type: HrRefSchema.nullable(),
+  unpaid_leave_service_rule: z.enum(HR_UNPAID_LEAVE_SERVICE_RULES),
+  absence_service_rule: z.enum(HR_ABSENCE_SERVICE_RULES),
   revision: baselineRevision,
 }).strict()
 
@@ -211,6 +217,8 @@ export const HrPayrollSettingsPatchSchema = z.object({
   structure_id: z.number().int().positive(),
   unpaid_leave_type_ids: z.array(z.number().int().positive()),
   annual_leave_type_id: z.number().int().positive(),
+  unpaid_leave_service_rule: z.enum(HR_UNPAID_LEAVE_SERVICE_RULES),
+  absence_service_rule: z.enum(HR_ABSENCE_SERVICE_RULES),
 }).partial().extend({ revision: baselineRevision }).strict()
   .refine(({ revision: _, ...patch }) => Object.keys(patch).length > 0, 'no settings to update')
 

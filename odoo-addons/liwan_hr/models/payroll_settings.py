@@ -1,7 +1,24 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from odoo import api, fields, models
 
+from .payroll_math import (
+    ABSENCE_ALL_DAYS,
+    ABSENCE_NONE,
+    UNPAID_LEAVE_ALL_DAYS,
+    UNPAID_LEAVE_BEYOND_FREE,
+    UNPAID_LEAVE_NONE,
+)
+
 SAUDI_STRUCTURE_CODE = 'SA_MONTHLY'
+UNPAID_LEAVE_RULE_SELECTION = [
+    (UNPAID_LEAVE_BEYOND_FREE, 'Only the days beyond the free days of each leave'),
+    (UNPAID_LEAVE_ALL_DAYS, 'Every day of each leave'),
+    (UNPAID_LEAVE_NONE, 'No days'),
+]
+ABSENCE_RULE_SELECTION = [
+    (ABSENCE_ALL_DAYS, 'Every absence day'),
+    (ABSENCE_NONE, 'No absence day'),
+]
 DEFAULT_REFS = {
     'unpaid_leave_type_ids': 'hr_holidays.leave_type_unpaid',
     'annual_leave_type_id': 'hr_holidays.leave_type_paid_time_off',
@@ -24,6 +41,17 @@ class LiwanHrPayrollSettings(models.Model):
         'settings_id', 'leave_type_id',
     )
     annual_leave_type_id = fields.Many2one('hr.leave.type', ondelete='restrict')
+    unpaid_leave_service_rule = fields.Selection(
+        UNPAID_LEAVE_RULE_SELECTION, required=True, default=UNPAID_LEAVE_BEYOND_FREE,
+        help='Which days of one validated unpaid leave are taken off the service years of an end-of-service '
+             'computation. It applies to new computations only: a confirmed settlement keeps its figures.',
+    )
+    absence_service_rule = fields.Selection(
+        ABSENCE_RULE_SELECTION, required=True, default=ABSENCE_ALL_DAYS,
+        help='Whether the unpaid absence days of approved payslips are taken off the service years of an '
+             'end-of-service computation. It applies to new computations only: a confirmed settlement keeps '
+             'its figures.',
+    )
     revision = fields.Integer(required=True, default=1)
 
     _company_unique = models.Constraint('UNIQUE(company_id)', 'a company has one payroll settings record')
@@ -48,7 +76,10 @@ class LiwanHrPayrollSettings(models.Model):
         stored = self.search([('company_id', '=', company.id)], limit=1)
         if stored:
             return stored
-        return self.new({'company_id': company.id, 'day_divisor': 30, **self._liwan_defaults(company)})
+        return self.new({
+            'company_id': company.id, 'day_divisor': 30, 'unpaid_leave_service_rule': UNPAID_LEAVE_BEYOND_FREE,
+            'absence_service_rule': ABSENCE_ALL_DAYS, **self._liwan_defaults(company),
+        })
 
     @api.model
     def _liwan_save(self, company, vals):
@@ -64,5 +95,7 @@ class LiwanHrPayrollSettings(models.Model):
             'structure_id': defaults.structure_id.id,
             'unpaid_leave_type_ids': [(6, 0, defaults.unpaid_leave_type_ids.ids)],
             'annual_leave_type_id': defaults.annual_leave_type_id.id,
+            'unpaid_leave_service_rule': defaults.unpaid_leave_service_rule,
+            'absence_service_rule': defaults.absence_service_rule,
         }
         return self.create({**base, **vals})
