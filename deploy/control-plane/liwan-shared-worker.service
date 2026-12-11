@@ -10,17 +10,20 @@
 # Example, not an installer. Paths are shown for production (/srv/liwan); a staging host
 # substitutes /srv/liwan-staging in ReadWritePaths= and keeps the rest. Adjust the
 # /opt/liwan/current prefix and the account to the host; keep the shape. Install the
-# three units together:
+# five units together:
 #   install -m 0644 deploy/control-plane/liwan-shared-worker.service \
-#     deploy/control-plane/liwan-effect.socket deploy/control-plane/liwan-effect@.service /etc/systemd/system/
+#     deploy/control-plane/liwan-effect.socket deploy/control-plane/liwan-effect@.service \
+#     deploy/control-plane/liwan-effect-network.socket deploy/control-plane/liwan-effect-network@.service /etc/systemd/system/
 #   systemctl daemon-reload
-#   systemctl enable --now liwan-effect.socket
+#   systemctl enable --now liwan-effect.socket liwan-effect-network.socket
 #   systemctl enable --now liwan-shared-worker
 # On a fresh host even --now skips the worker; the release starts it after publishing its permit.
 #
 # This process has no docker access. Tenant lifecycle effects run in a separate account
 # through liwan-effect.socket (see liwan-effect@.service); LIWAN_EFFECT_SOCKET below
-# names that socket.
+# names that socket. The two purges that need the network (off-site backups, the telephony
+# cell) run through liwan-effect-network.socket instead (see liwan-effect-network@.service,
+# no docker, its own secrets); LIWAN_EFFECT_NETWORK_SOCKET below names that socket.
 #
 # Prerequisites this unit does not create:
 #   * a `liwan-worker` account that is NOT a member of the docker group (never root);
@@ -52,8 +55,8 @@
 [Unit]
 Description=Liwan shared control-plane worker (commercial scheduler)
 Documentation=file:///opt/liwan/current/docs/operations/saas-commercial-runbook.md
-After=network-online.target liwan-effect.socket
-Wants=network-online.target
+After=network-online.target liwan-effect.socket liwan-effect-network.socket
+Wants=network-online.target liwan-effect-network.socket
 Requires=liwan-effect.socket
 RequiresMountsFor=/var/lib/liwan-release
 ConditionPathExists=/var/lib/liwan-release/worker-permit
@@ -65,6 +68,7 @@ Group=liwan-worker
 WorkingDirectory=/opt/liwan/current
 EnvironmentFile=/etc/liwan/shared-worker.env
 Environment=LIWAN_EFFECT_SOCKET=/run/liwan-effect.sock
+Environment=LIWAN_EFFECT_NETWORK_SOCKET=/run/liwan-effect-network.sock
 UnsetEnvironment=LIWAN_LOCAL_WORKER_PERMIT
 # run-shared-worker.sh refuses to start unless LIWAN_TENANCY_MODE=shared and both
 # shared paths are set, then execs `node --import tsx src/shared-worker-main.ts` in the

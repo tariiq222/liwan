@@ -8,7 +8,8 @@ The final deletion of a tenant's workspace is a set of separate stages. Each one
 | --- | --- |
 | Stages | `tools/shared_saas_lifecycle/tenant_drop_effect.py` |
 | File removal (also run inside the Odoo containers) | `tools/shared_saas_lifecycle/tenant_drop_files.py` |
-| Off-site backup purge | `python3 -B -m deploy.backup purge` |
+| Off-site backup purge | `tools/shared_saas_lifecycle/tenant_offsite_purge_effect.py` (wraps `deploy.backup`'s `purge_tenant`) |
+| Telephony cell purge | `tools/shared_saas_lifecycle/tenant_telephony_effect.py` (`operation: purge`) |
 | Tenant object storage removal | `tools/shared_saas_lifecycle/tenant_storage_effect.py` (`operation: drop`) |
 | Tenant marker written at provisioning | `tools/shared_saas_lifecycle/odoo_effect.py` (`liwan.control.tenant_id`) |
 
@@ -109,9 +110,47 @@ A finished drop also leaves `<tenant-storage>/<tenantId>.dropped` in the effect'
 
 ## Off-site backups
 
-`python3 -B -m deploy.backup purge --tenant <registry id> --settle-seconds <n>` lists current objects under `<id>/` and attempts to delete each one. It waits, repeats the pass, then lists once more and fails (exit 3, `status: incomplete`) unless the prefix is empty. It refuses an empty id, a slash, anything outside `^[a-z][a-z0-9_-]{0,62}$` and `control-plane`. Only the separate prune key (`LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY` and `LIWAN_BACKUP_S3_PRUNE_SECRET_KEY`) can delete completed objects. A missing prune key refuses the purge before any request. Unlike `prune`, `purge` does not deliberately keep any listed objects. The report holds counts only.
+The off-site purge is the gate effect `tenant_offsite_purge_effect` (the control plane never starts `deploy.backup` itself). Request: `{action: 'purge', tenantId: <registry id>, settleSeconds: 0..3600, dryRun?: bool}`. It runs the backup package's `purge_tenant`: it lists current objects under `<id>/` and attempts to delete each one, waits `settleSeconds`, repeats the pass, then lists once more and fails with `offsite_not_empty` unless the prefix is empty. It refuses an empty id, a slash, anything outside `^[a-z][a-z0-9_-]{0,62}$` and `control-plane`. Only the separate prune key can delete completed objects. A missing prune key (the capture key is never a fallback) refuses the purge before any request (`offsite_purge_failed`). Unlike `prune`, `purge` does not deliberately keep any listed objects. The result is `{state: 'empty', first_pass_deleted, second_pass_deleted, delete_errors, remaining}`: counts only.
+
+A real purge is refused with `deletion_disabled` unless the gate's own unit sets `LIWAN_TENANT_DELETION_ENABLED=true`, and asks the control plane for the permit `purge-offsite` once, before the first deletion. A dry run (`dryRun: true`) validates the tenant id and that the bucket settings are complete, then makes one read-only listing request with the prune key (a prefix no object has, under the tenant's own), deletes nothing and returns `{state: 'would_purge'}`; the preflight and the commit check run it, so a missing egress allowance (`offsite_unreachable`) or an incomplete key (`offsite_purge_failed`) stops the deletion before anything is committed. With a drill store root it checks instead that the root is a writable directory (`offsite_store_unwritable`; the network unit can write only in `tenant-telephony` and in the example `offsite-drill` path). If the control plane loses its lease, the connection ends, the gate stops the effect's process group and the effect (which turns SIGTERM into `authority_lost`) stops between two objects or during the settle wait.
 
 The [OCI 7-day retention rule](environment-bringup.md#a44d-backup-bucket-policy) blocks deletion until seven days after each object's last modification, even while the rule is unlocked. The purge can delete objects past that window but leaves younger objects in place. The window's expiry does not delete them: retry the purge and confirm the prefix is empty. PDPL erasure text must not promise immediate off-site erasure or a deadline that the retention rule can prevent.
+
+## Telephony cell purge
+
+`tenant_telephony_effect` with `operation: 'purge'` asks the telephony cell's agent to empty what the company left in the cell: `DELETE <agent>/internal/tenants/<tenantId>?database=<database>` with the cell's admin token. The request always carries `database` (the tenant's database name, `^[a-z][a-z0-9_]{0,62}$`); the schema refuses a purge without it and refuses it on every other operation. Result: `{state: 'purged' | 'absent', cell_rows_deleted, queue_rows_deleted, sessions_deleted, recordings_deleted}`, or `{state: 'not_configured'}` when neither the agent address nor the token is set in the gate's environment (the step is recorded as skipped), or `{state: 'would_purge'}` for a dry run. One of the two missing, a non-http(s) address with credentials, a query or a fragment, or a token under 32 bytes or with whitespace is `telephony_settings_invalid`; an unreachable agent is `telephony_purge_unreachable`; a non-200 answer, a redirect (never followed) or a malformed body is `telephony_purge_failed`.
+
+Like every deletion effect it is refused with `deletion_disabled` unless the flag is set in the gate's own unit (a dry run is not), and it asks the permit `purge-telephony` right before the request. A purge is still allowed after the company's own provisioning record was dropped (`operation: 'drop'`).
+
+## Where the secrets live
+
+The control-plane worker holds none of them, and neither does the docker-capable gate. The two purges run in a second instance of the gate, `liwan-effect-network@.service` (socket `/run/liwan-effect-network.sock`, no docker, no backup keyring), which reads `/etc/liwan/effect-network.env` (root-owned, mode 0600, the `EnvironmentFile=-` of that unit; `deploy/control-plane/effect-network.env.example`). The gate (`effect_gate.py`) passes a named list of its own environment (`EFFECT_ENV`) to the one effect that needs it and to no other, and every other variable stays behind. The deletion flag stays in `/etc/liwan/effect.env`, which both instances read.
+
+| Effect | Variables (network gate environment only) |
+| --- | --- |
+| `tenant_offsite_purge_effect` | `LIWAN_BACKUP_S3_ENDPOINT`, `LIWAN_BACKUP_S3_REGION`, `LIWAN_BACKUP_S3_BUCKET`, the prune key `LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY` and `LIWAN_BACKUP_S3_PRUNE_SECRET_KEY`; for an acceptance drill, `LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT` (a filesystem store instead of the bucket) |
+| `tenant_telephony_effect` | `LIWAN_TELEPHONY_AGENT_URL` (pbx-agent's private port as the host reaches it, never through the public edge) and `LIWAN_TELEPHONY_ADMIN_TOKEN` (equal to the cell's `PBX_ADMIN_TOKEN`) |
+
+`deploy/control-plane/shared-worker.env.example` names none of them, and the deployment test `deploy/test_shared_worker_deployment.py` fails if it does; it also fails if the docker-capable unit names one. A host that still has them in `shared-worker.env` or `effect.env` is refused at the door: the worker (and any control-plane service) stops at startup with a named error, and the docker gate refuses every request with `network_secrets_present`. Move them to `effect-network.env` (A6.1d). **Do this before the release that delivers this change:** the unit installed from the previous release runs the new code as the `local` instance, so a host that still has a prune key in `/etc/liwan/effect.env` answers `network_secrets_present` to every effect (backups, provisioning, usage) from the first release on, until the keys are moved. Run the `grep` of A6.1d first; it must print nothing.
+
+**Residual.** This change takes the secrets out of the worker; it does not take the decision out of the worker. With the deletion flag on, the gate acts on the tenant id and database named in the request, and the permit is answered by the caller, so a compromised worker can still ask for a purge of any tenant and have it run. Closing that is a separate change, and the flag stays off until then. With the flag off a compromised worker can ask for a purge and cannot run one, and it cannot read the prune key or the agent token.
+
+## Which gate serves which effect
+
+The gate's command line says it: `--scope local` in the `ExecStart` of `liwan-effect@.service` and `--scope network` in `liwan-effect-network@.service`; the control-plane worker passes the same argument when it spawns the gate itself (local stack and tests, no `LIWAN_EFFECT_SOCKET`): `network` for the two purges, `local` for everything else. Spawn mode delivers the request and its scope to the gate only: the worker's `effectEnv()` passes none of the purges' settings or secrets (the bucket, the prune key, the drill store root, the telephony agent's address and token), by design, so in that mode the two purges cannot succeed (the off-site one answers `offsite_purge_failed`, the telephony one `not_configured`) and a tenant deletion stops at the preflight. The type of stdin never decides, because a child spawned from Node has a socketpair, not a pipe, and no mode serves every effect. It is an argument and not a variable on purpose: `EnvironmentFile=` wins over `Environment=` in systemd and `effect.env` is shared by both units, so an environment setting could change both. The scope check runs after the request schema check and before the deletion flag, and refuses with `effect_scope_refused`:
+
+| Scope | Serves | Refuses |
+| --- | --- | --- |
+| `network` | `tenant_offsite_purge_effect` and `tenant_telephony_effect` with `operation: purge` | every other effect and every other telephony operation |
+| `local` | every other effect, including the other telephony operations | the two purges |
+| no argument (the unit installed before the scopes existed) | the same as `local` | the same as `local` |
+| any other value | nothing | everything |
+
+The local scope also refuses every request, before any effect, while its environment holds a secret of the two purges with a non-empty value (`network_secrets_present`; an empty `NAME=` line is not a secret, the same test as the worker's own start check). The network instance trusts only the state directories it writes in (`tenant-telephony` and `offsite-drill`, each a real directory owned by the effect account: a link or a foreign owner is `runtime_untrusted`, because systemd follows a link in `ReadWritePaths=`) and its unit hides the others (`credentials`, `backups`, `restore-registry` and the rest), so a request that reaches it cannot read them.
+
+The worker reaches the network instance through `LIWAN_EFFECT_NETWORK_SOCKET` and never falls back to the main socket: with only the main socket configured the two purges fail with `effect_network_socket_missing` and no connection is made. The release drain waits for both instance templates. Before anything is committed, the preflight and the commit check each run a dry run of both purges through this socket (`would_purge`), so a missing network gate, a missing key, a refused scope or a gate holding the secrets defers the deletion with its code while the workspace is still withdrawable.
+
+Network: `liwan-effect@.service` allows only loopback (`IPAddressDeny=any`, `IPAddressAllow=localhost`). The network unit ships the same two lines so a fresh install fails closed; the operator adds what the purges need in a host drop-in `egress.conf` (the bucket region's Object Storage ranges and the telephony agent's address, or `IPAddressAllow=any` on this docker-less unit, an accepted exposure). Add an OCI Audit alarm on object deletion in the backup bucket. Steps: [environment bring-up](environment-bringup.md), A6.1d.
 
 ## What is never touched
 
@@ -138,7 +177,7 @@ A clean dry run of all stages proves: the plan and its digest, every name guard,
 
 ## Order of the steps and what the control plane gates (second review)
 
-The runner calls these stages in this order: the identity gate (`verify`, then a dry run of every destructive stage) in the preflight and again before `commit`; after `commit` the relay purge, then `remove_storage`, then `drop_database`, then the provider card deletion, then `remove_filestore`, `remove_restore_copies`, `purge_local_backups`, the off-site purge and `remove_side_files`. The relay purge, the storage removal and the card deletion are irreversible, so none of them precedes the commit, and the cards never precede the identity checks of `drop_database`.
+The runner calls these stages in this order: the identity gate (`verify`, then a dry run of every destructive stage and of the two network purges) in the preflight and again before `commit`; after `commit` the relay purge, then `remove_storage`, then `drop_database`, then the provider card deletion, then `remove_filestore`, `remove_restore_copies`, `purge_local_backups`, the off-site purge and `remove_side_files`. The relay purge, the storage removal and the card deletion are irreversible, so none of them precedes the commit, and the cards never precede the identity checks of `drop_database`.
 
 `stamp_marker` is called by the runner only for a tenant created before `control_plane_state.marker_required_since` (written by the migration that introduced the marker requirement), only after its own dry run is clean, and its result and the plan digest are written to the audit trail and the step ledger. A newer tenant without a marker is a refusal (`marker_missing_needs_operator`) and nothing is written.
 

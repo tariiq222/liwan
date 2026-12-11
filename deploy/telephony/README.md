@@ -93,8 +93,8 @@ volumes to `10002:10002`, then exits 0. `cell-db` runs as `postgres` with `read_
   and triggers deletion of its audio (local and OCI). FreeSWITCH `mod_json_cdr` files retain call metadata until rotated
   or pruned on the cell host, and `pbx-agent`'s SQLite queue retains acknowledged event bodies for 24 hours after Odoo
   accepts them.
-- **Workspace deletion purge.** On 30-day workspace deletion (`clean_telephony` in the control-plane shared worker, configured
-  via `LIWAN_TELEPHONY_AGENT_URL` and `LIWAN_TELEPHONY_ADMIN_TOKEN`), `pbx-agent` serves `DELETE /internal/tenants/{tenant_id}`
+- **Workspace deletion purge.** On 30-day workspace deletion (`clean_telephony` in the control-plane shared worker, run as an effect of the network effect gate and configured
+  there, in `/etc/liwan/effect-network.env`, via `LIWAN_TELEPHONY_AGENT_URL` and `LIWAN_TELEPHONY_ADMIN_TOKEN`), `pbx-agent` serves `DELETE /internal/tenants/{tenant_id}`
   on its private port (`8601`), authenticated with `X-Liwan-PBX-Admin-Token` against `PBX_ADMIN_TOKEN` (`LIWAN_TELEPHONY_ADMIN_TOKEN`,
   fail-closed when empty). It records a durable `purged_tenants` tombstone in SQLite, stops active recordings and kills Sofia
   gateways, purges the tenant's SQLite queue/sessions/local recordings, and deletes its `cell-db` rows and snapshot cache.

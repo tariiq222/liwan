@@ -21,5 +21,6 @@
   ],
   "onboarded": true,
   "overdue_reporting": 0,
-  "private_key_present": true
+  "private_key_present": true,
+  "test_documents": 0
 }
