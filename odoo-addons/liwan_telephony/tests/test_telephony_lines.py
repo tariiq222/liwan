@@ -80,10 +80,12 @@ class TestTelephonyLines(LiwanTelephonyCase):
             'numbers': [
                 {
                     'number': LINE_NUMBERS[0],
+                    'followBusinessHours': False,
                     'destination': extension_destination(self.extension, self.manager.name),
                 },
                 {
                     'number': LINE_NUMBERS[1],
+                    'followBusinessHours': False,
                     'destination': None,
                 },
             ],
@@ -108,7 +110,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
             'providerPort': 5061,
             'authUsername': '  gw_office  ',
             'numbers': [
-                {'number': '+966500000003', 'destination': to_extension(self.extension.id)},
+                {'number': '+966500000003', 'followBusinessHours': False, 'destination': to_extension(self.extension.id)},
                 {'number': '+966500000004'},
             ],
             'outboundFormat': '9665',
@@ -125,8 +127,8 @@ class TestTelephonyLines(LiwanTelephonyCase):
             ('mobile_gateway', 'b', 5061, 'gw_office'),
         )
         self.assertEqual(line['numbers'], [
-            {'number': '+966500000003', 'destination': extension_destination(self.extension, self.manager.name)},
-            {'number': '+966500000004', 'destination': None},
+            {'number': '+966500000003', 'followBusinessHours': False, 'destination': extension_destination(self.extension, self.manager.name)},
+            {'number': '+966500000004', 'followBusinessHours': False, 'destination': None},
         ])
         self.assertEqual(
             (line['outboundFormat'], line['callerId'], line['maxConcurrent']),
@@ -140,7 +142,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
 
         patched = self.api('PATCH', f"{LINES}/{line['id']}", json={
             'name': 'Site gateway',
-            'numbers': [{'number': '+966500000009', 'destination': to_extension(self.spare_extension.id)}],
+            'numbers': [{'number': '+966500000009', 'followBusinessHours': False, 'destination': to_extension(self.spare_extension.id)}],
             'providerHost': None,
             'authUsername': '',
             'outboundFormat': '',
@@ -151,7 +153,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
         self.assertIsNone(body['provisioning'])
         self.assertEqual(body['name'], 'Site gateway')
         self.assertEqual(body['numbers'], [
-            {'number': '+966500000009', 'destination': extension_destination(self.spare_extension, None)},
+            {'number': '+966500000009', 'followBusinessHours': False, 'destination': extension_destination(self.spare_extension, None)},
         ])
         self.assertEqual((body['providerHost'], body['authUsername'], body['outboundFormat']), (None, None, None))
 
@@ -307,6 +309,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
         self.assertEqual((method, url), ('PUT', f"{AGENT_URL}/lines/{body['id']}"))
         self.assertEqual(payload, {
             'database': self.env.cr.dbname,
+            'company_id': self.company.id,
             'kind': 'sip_trunk',
             'mode': 'a',
             'auth_method': 'credentials',
@@ -320,7 +323,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
             'active': True,
             'is_default_outbound': False,
             'generate_credentials': False,
-            'routes': [{'did': '+966500000010', 'target_type': 'extension', 'target': '1001'}],
+            'routes': [{'did': '+966500000010', 'target_type': 'extension', 'target': '1001', 'follow_business_hours': False}],
         })
         self.assertEqual(headers[DATABASE_HEADER], self.env.cr.dbname)
         self.assertEqual(
@@ -356,7 +359,7 @@ class TestTelephonyLines(LiwanTelephonyCase):
         })
         self.assertEqual(patched.status_code, 200, patched.text)
         payload = self.line._liwan_agent_payload()
-        self.assertEqual(payload['routes'], [{'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001'}])
+        self.assertEqual(payload['routes'], [{'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001', 'follow_business_hours': False}])
 
     def test_mode_b_create_provisions_credentials_once_and_falls_back_when_agent_offline(self):
         self.set_agent()
@@ -835,7 +838,7 @@ class TestTelephonyExtensions(LiwanTelephonyCase):
         self.assertEqual(len(sent), 1)
         method, url, payload, headers = sent[0]
         self.assertEqual((method, url), ('PUT', f'{AGENT_URL}/extensions/1007'))
-        self.assertEqual(json.loads(payload), {'database': self.env.cr.dbname, 'active': True})
+        self.assertEqual(json.loads(payload), {'database': self.env.cr.dbname, 'company_id': self.company.id, 'active': True})
         self.assertEqual(headers[DATABASE_HEADER], self.env.cr.dbname)
         self.assertEqual(
             headers[SIGNATURE_HEADER],
@@ -881,5 +884,5 @@ class TestTelephonyExtensions(LiwanTelephonyCase):
         self.assertEqual(queued_lines, [self.line.id])
         self.assertEqual(
             self.line._liwan_agent_payload()['routes'],
-            [{'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001'}],
+            [{'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001', 'follow_business_hours': False}],
         )

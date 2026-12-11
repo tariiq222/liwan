@@ -87,6 +87,7 @@ class LiwanTelephonyLine(models.Model):
         self.ensure_one()
         return {
             'database': self.env.cr.dbname,
+            'company_id': self.company_id.id,
             'kind': self.kind,
             'mode': self.mode,
             'auth_method': self.auth_method,
@@ -119,9 +120,33 @@ class LiwanTelephonyLine(models.Model):
     def _liwan_queue_agent_push(self):
         """Queue syncing this line to ``pbx-agent`` once this transaction has committed."""
         self.ensure_one()
+        self._liwan_push_routing_dependencies()
         self.env['liwan.telephony.agent']._liwan_request_after_commit(
             'PUT', f'/lines/{self.id}', self._liwan_agent_payload(),
         )
+
+    def _liwan_push_routing_dependencies(self, *, after_commit=True):
+        """Seed older cell snapshots' company ownership before accepting an opted-in DID."""
+        self.ensure_one()
+        followed = self.number_ids.filtered('follow_business_hours')
+        if not followed:
+            return
+        hours = self.env['liwan.telephony.business.hours'].search([('company_id', '=', self.company_id.id)], limit=1)
+        extensions = followed.extension_id
+        queues = followed.queue_id
+        if not after_commit:
+            extensions |= hours.closed_extension_id
+            queues |= hours.closed_queue_id
+        agent = self.env['liwan.telephony.agent']
+        send = agent._liwan_request_after_commit if after_commit else agent._liwan_request
+        for extension in extensions:
+            send('PUT', f'/extensions/{extension.number}', {
+                'database': self.env.cr.dbname, 'company_id': extension.company_id.id, 'active': bool(extension.active),
+            })
+        for queue in queues:
+            send('PUT', f'/queues/{queue.id}', queue._liwan_agent_payload())
+        if after_commit and hours:
+            hours._liwan_queue_agent_push()
 
     @api.model
     def _liwan_queue_agent_delete(self, line_id):
@@ -167,6 +192,7 @@ class LiwanTelephonyLineNumber(models.Model):
 
     line_id = fields.Many2one('liwan.telephony.line', required=True, ondelete='cascade', index=True)
     number = fields.Char(required=True)
+    follow_business_hours = fields.Boolean(default=False)
     destination_type = fields.Selection(DID_DESTINATION_TYPES)
     extension_id = fields.Many2one('liwan.telephony.extension', ondelete='restrict', index=True)
     queue_id = fields.Many2one('liwan.telephony.queue', ondelete='restrict', index='btree_not_null')
@@ -193,6 +219,14 @@ class LiwanTelephonyLineNumber(models.Model):
                         self.env._('The routed destination must belong to the same company as the line.'),
                     )
 
+    @api.constrains('follow_business_hours', 'company_id')
+    def _check_business_hours(self):
+        for row in self.filtered('follow_business_hours'):
+            self.env['liwan.entitlement.service'].require('telephony.ivr')
+            hours = self.env['liwan.telephony.business.hours'].search([('company_id', '=', row.company_id.id)], limit=1)
+            if not hours.closed_type:
+                raise ApiError(422, 'invalid', self.env._('Configure a closed destination before following business hours.'), field='numbers')
+
     @api.constrains('number')
     def _check_number_is_not_a_no_answer_number(self):
         """The other side of the queue's rule: a queue that forwards to this number would call itself back."""
@@ -212,4 +246,4 @@ class LiwanTelephonyLineNumber(models.Model):
             target = str(self.queue_id.id)
         else:
             return None
-        return {'did': self.number, 'target_type': self.destination_type, 'target': target}
+        return {'did': self.number, 'target_type': self.destination_type, 'target': target, 'follow_business_hours': bool(self.follow_business_hours)}

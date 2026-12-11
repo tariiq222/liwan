@@ -29,6 +29,7 @@ from pbx_agent.cell_db import (  # noqa: E402
     UPSERT_SESSION_SQL,
     CellSchemaError,
     CellStoreError,
+    LineRouteRow,
     PostgresCellStore,
     parse_gateway_name,
 )
@@ -137,7 +138,7 @@ class PostgresCellStoreTest(unittest.TestCase):
             max_concurrent=10,
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "extension", "1001")],
+            routes=[LineRouteRow("+966112223333", "extension", "1001")],
         )
         store.upsert_recording_config("acme", policy="always", announce=True)
         store.revoke_extension_sessions("acme", extension="1001", auth_ids=["1001_aaaa"])
@@ -192,7 +193,7 @@ class PostgresCellStoreTest(unittest.TestCase):
             max_concurrent=10,
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "extension", "1001")],
+            routes=[LineRouteRow("+966112223333", "extension", "1001")],
         )
         store.upsert_recording_config("acme", policy="always", announce=True)
 
@@ -254,7 +255,7 @@ class PostgresCellStoreTest(unittest.TestCase):
         replies = {
             "FROM fs_queue_members": [(4, "1001", 1), (4, "1002", 2), (5, "2001", 1)],
             "FROM fs_queues": [
-                ("acme", 4, "Support", "700", "ring_all", 300, 3, 0, "default", False, 45, "policy", "external", "+966500000000", True),
+                ("acme", 4, "Support", "700", "ring_all", 300, 3, 0, "default", False, 45, "policy", "external", "+966500000000", True, None),
             ],
         }
         store = PostgresCellStore("postgresql://u:p@host/db", connect=lambda _dsn, **_kw: _FakeConn([], replies))
@@ -289,7 +290,7 @@ class PostgresCellStoreTest(unittest.TestCase):
             max_concurrent=10,
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "extension", "1001")],
+            routes=[LineRouteRow("+966112223333", "extension", "1001")],
         )
         store.upsert_line(
             "acme",

@@ -187,8 +187,8 @@ class TestTelephonyQueueSchema(LiwanTelephonyQueueCase):
                 self.assert_database_refuses(lambda values=values: number.write(values))
         number.write({'destination_type': 'queue', 'queue_id': self.queue.id})
         self.assertEqual(self.line._liwan_agent_payload()['routes'], [
-            {'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001'},
-            {'did': LINE_NUMBERS[1], 'target_type': 'queue', 'target': str(self.queue.id)},
+            {'did': LINE_NUMBERS[0], 'target_type': 'extension', 'target': '1001', 'follow_business_hours': False},
+            {'did': LINE_NUMBERS[1], 'target_type': 'queue', 'target': str(self.queue.id), 'follow_business_hours': False},
         ])
         self.queue.active = False
         self.assertEqual(
@@ -438,6 +438,7 @@ class TestTelephonyQueueAgentPush(LiwanTelephonyQueueCase):
         self.assertEqual(sent, [
             ('PUT', f'{AGENT_URL}/queues/{self.queue.id}', {
                 'database': self.env.cr.dbname,
+                'company_id': self.company.id,
                 'name': 'Support',
                 'number': '7001',
                 'strategy': 'longest_idle',

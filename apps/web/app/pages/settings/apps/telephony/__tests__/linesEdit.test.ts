@@ -281,6 +281,7 @@ function loadSettingsPage(initialPath: string) {
   const stub = (testId: string) => Vue.defineComponent({ setup() { return () => Vue.h('div', { 'data-testid': testId }) } })
   const page = evalSfc(compiledSettingsPage, {
     vue: Vue,
+    '@/components/telephony/TelephonyBusinessHoursSettingsCard.vue': stub('business-hours-card-stub'),
     '@/components/telephony/TelephonyBreakReasonsCard.vue': stub('break-reasons-card-stub'),
     '@/components/telephony/TelephonyLinesCard.vue': stub('lines-card-stub'),
     '@/components/telephony/TelephonyQueueSettingsCard.vue': stub('queue-settings-card-stub'),

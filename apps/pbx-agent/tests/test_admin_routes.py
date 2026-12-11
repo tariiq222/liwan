@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fakes import FakeCellStore, FakeEsl, Recorder, make_settings, make_tenant, queue_row
+from fakes import FakeCellStore, FakeEsl, LineRouteRow, Recorder, make_settings, make_tenant, queue_row
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -125,7 +125,7 @@ class AdminTenantPurgeTests(unittest.TestCase):
                 max_concurrent=5,
                 active=True,
                 is_default_outbound=True,
-                routes=[("+966112223333", "extension", "1001")],
+                routes=[LineRouteRow("+966112223333", "extension", "1001")],
             )
             store.upsert_recording_config(tenant.tenant_id, policy="always", announce=True)
             store.upsert_queue(queue_row(tenant.tenant_id))
@@ -275,7 +275,7 @@ class AdminTenantPurgeTests(unittest.TestCase):
             max_concurrent=5,
             active=True,
             is_default_outbound=True,
-            routes=[("+966112223333", "extension", "1001")],
+            routes=[LineRouteRow("+966112223333", "extension", "1001")],
         )
         headers = {ADMIN_TOKEN_HEADER: ADMIN_TOKEN}
         fail_resp = client.delete("/internal/tenants/acme?database=liwan_acme", headers=headers)

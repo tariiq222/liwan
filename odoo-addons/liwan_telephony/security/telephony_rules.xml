@@ -71,5 +71,25 @@
             <field name="groups" eval="[Command.set([ref('group_telephony_events')])]"/>
             <field name="domain_force">[(1, '=', 1)]</field>
         </record>
+        <record id="liwan_telephony_business_hours_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.business.hours: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_business_hours"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_hours_weekly_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.hours.weekly: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_hours_weekly"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_hours_exception_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.hours.exception: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_hours_exception"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
+        <record id="liwan_telephony_hours_exception_window_company_rule" model="ir.rule">
+            <field name="name">liwan.telephony.hours.exception.window: current company</field>
+            <field name="model_id" ref="model_liwan_telephony_hours_exception_window"/>
+            <field name="domain_force">[('company_id', '=', company_id)]</field>
+        </record>
     </data>
 </odoo>

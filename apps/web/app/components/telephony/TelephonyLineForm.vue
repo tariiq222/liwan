@@ -51,6 +51,7 @@ const FORM_FIELDS = new Set([
 interface NumberRow {
   key: number
   number: string
+  followBusinessHours: boolean
   destination: DestinationDraft
 }
 
@@ -70,6 +71,7 @@ const { setProvisioning } = useTelephonyProvisioning()
 const isEdit = computed(() => Boolean(props.line))
 
 const extensionsQuery = useTelephonyExtensionsQuery()
+const hoursEnabled = computed(() => hasFeature(me.value, 'telephony.ivr'))
 const queuesEnabled = computed(() => hasFeature(me.value, TELEPHONY_QUEUES_FEATURE))
 const queuesQuery = useTelephonyQueuesQuery(queuesEnabled)
 const hostInfoQuery = useQuery({
@@ -89,6 +91,7 @@ const form = reactive({
   numbers: (props.line?.numbers ?? []).map((entry, index): NumberRow => ({
     key: index + 1,
     number: entry.number,
+    followBusinessHours: entry.followBusinessHours ?? false,
     destination: destinationDraft(entry.destination),
   })),
   callerId: props.line?.callerId ?? '',
@@ -181,7 +184,7 @@ const snapshot = (values: typeof form) => JSON.stringify({
   providerPort: values.providerPort,
   authUsername: values.authUsername.trim(),
   authPassword: values.authPassword,
-  numbers: values.numbers.map(row => ({ number: row.number.trim(), destination: row.destination })),
+  numbers: values.numbers.map(row => ({ number: row.number.trim(), destination: row.destination, followBusinessHours: row.followBusinessHours })),
   callerId: values.callerId.trim(),
   outboundFormat: values.outboundFormat.trim(),
   maxConcurrent: values.maxConcurrent,
@@ -206,7 +209,7 @@ function selectAuthMethod(value: string) {
 
 function addNumberRow() {
   if (locked.value) return
-  form.numbers.push({ key: nextRowKey++, number: '', destination: destinationDraft(null) })
+  form.numbers.push({ key: nextRowKey++, number: '', followBusinessHours: false, destination: destinationDraft(null) })
 }
 
 function removeNumberRow(key: number) {
@@ -232,8 +235,9 @@ async function copyStaticAddress() {
 const filledNumbers = () => form.numbers.filter(row => row.number.trim() !== '' || row.destination.type !== 'none')
 
 function buildPayload() {
-  const numbers = filledNumbers().map(({ number, destination }): TelephonyLineNumberWrite => ({
+  const numbers = filledNumbers().map(({ number, destination, followBusinessHours }): TelephonyLineNumberWrite => ({
     number: number.trim(),
+    followBusinessHours,
     destination: destination.type === 'none' ? null : destinationWrite({ ...destination, type: destination.type }),
   }))
   const base: Record<string, unknown> = {
@@ -551,6 +555,15 @@ async function submit() {
                 :queues="queueOptions"
                 :disabled="locked"
               />
+
+              <SharedSettingRow v-if="hoursEnabled" :label="t('telephony.hours.follow')" :description="t('telephony.hours.followHint')">
+                <USwitch
+                  v-model="row.followBusinessHours"
+                  :aria-label="t('telephony.hours.follow')"
+                  :disabled="locked"
+                  :data-testid="`telephony-line-number-hours-${index}`"
+                />
+              </SharedSettingRow>
 
               <UButton
                 type="button"

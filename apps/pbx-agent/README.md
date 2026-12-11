@@ -30,6 +30,7 @@ It holds no Odoo code, imports nothing from Odoo, never opens an Odoo database, 
 | `/recordings/sweep` | POST | private (Odoo) | Deletes up to 500 local recordings in THAT tenant's directory last written before `older_than` (refuses cutoffs younger than one day with `422`), skipping live calls and recordings still queued/in-flight for OCI upload, and answers `{"deleted": [...], "failed": [...]}` |
 | `/recordings/usage` | GET | private (Odoo) | Answers `{"bytes": n, "files": n}` for THAT tenant's local recordings directory (regular `<call_id>.wav` files only; unreadable directory errors instead of answering zero) |
 | `/lines/info` | GET | private (Odoo) | Returns the tenant's `sip_host`, `sip_port`, and `static_address` |
+| `/routing/hours/{company_id}` | PUT | private (Odoo) | Stores a validated IANA-zone weekly schedule, local-date overrides and same-company closed destination; signed database identity and monotonic revision are enforced |
 | `/lines/{line_id}` | PUT | private (Odoo) | Upserts the tenant's line, inbound DID routes (`{did, target_type: extension\|queue, target}`), and default outbound flag in `cell-db` and rescans external gateways |
 | `/lines/{line_id}` | DELETE | private (Odoo) | Removes the tenant's line and routes from `cell-db` and kills its Sofia gateway |
 | `/lines/{line_id}/test` | POST | private (Odoo) | Checks FreeSWITCH ESL reachability and live Sofia gateway / mode-b registration state |
@@ -74,6 +75,31 @@ Odoo is unreachable. Queues are named `q<id>@<tenant domain>` and agents `<exten
 - **Not yet verified there:** the `ring_all` and other strategies, the `overflow` and `abandoned` outcomes, audible hold
   music and prompts, the automatic break after missed calls, browser (WebRTC) phones, a provider trunk, and a run with
   a real `cell-db` and Odoo.
+
+## Company business hours
+
+Line, extension and queue projections carry optional positive `company_id`. Existing rows keep their direct
+routing; each inbound DID defaults `follow_business_hours` to `false`. Opting in requires a company identity and
+an active destination already synchronized for that company. Hours snapshots contain `database`, a positive
+`revision`, `timezone`, `weekly` (`day` 0 = Monday through 6 = Sunday, `start_minute`, `end_minute`), `exceptions`
+(ISO local `date` and replacement `windows`) and `closed_destination` (`extension`, `queue`, `announcement`, `hangup`).
+Periods include their start and exclude their end; split overnight periods at midnight. An exception replaces the
+whole local day. Empty exception windows close that day. Snapshot validation rejects invalid zones, dates,
+overlaps and destinations without replacing the last valid settings. Bounds are 336 weekly periods, 366 exceptions,
+and 48 periods per exception. A lower or equal revision cannot replace the persisted schedule. A newer snapshot
+with `closed_destination: null` clears the policy while retaining its revision, so an older retry cannot revive it.
+
+The direct SIP and authenticated gateway ingress use one selection function after validating the line and DID.
+An absent or invalid synchronized policy, or a closed destination whose company ownership has changed, preserves
+the original inbound route. The cell uses its trusted clock and local PostgreSQL snapshot without contacting Odoo.
+Startup adds the hours schema transactionally to queue-era volumes; see the deployment upgrade instructions.
+
+Run the focused scratch-database check explicitly (it creates and removes only `test_pbx_hours_*` databases):
+
+```sh
+PBX_TEST_ADMIN_DSN=dbname=postgres PYTHONPATH=apps/pbx-agent/src:apps/pbx-agent/tests \
+  python3 -m unittest integration_hours_postgres
+```
 
 ## Session and storage lifecycle notes
 

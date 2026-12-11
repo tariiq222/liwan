@@ -294,7 +294,7 @@ class TestTelephonyExtensionPatch(LiwanTelephonyCase):
         self.assertEqual(len(sent), 2)
         method, url, payload, headers = sent[1]
         self.assertEqual((method, url), ('PUT', f'{AGENT_URL}/extensions/1002'))
-        self.assertEqual(json.loads(payload), {'database': self.env.cr.dbname, 'active': True})
+        self.assertEqual(json.loads(payload), {'database': self.env.cr.dbname, 'company_id': self.company.id, 'active': True})
         self.assertEqual(
             headers[SIGNATURE_HEADER],
             _liwan_sign_reverse(AGENT_KEY, headers[TIMESTAMP_HEADER], 'PUT', '/extensions/1002', payload),

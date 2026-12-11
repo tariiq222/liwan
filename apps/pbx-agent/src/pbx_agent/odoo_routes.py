@@ -20,8 +20,9 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError, model_validator
 
 from pbx_agent.callcenter import agent_name
-from pbx_agent.cell_db import CellStoreError, QueueMemberRow, QueueRow
+from pbx_agent.cell_db import CellStoreError, LineRouteRow, QueueMemberRow, QueueRow
 from pbx_agent.esl import EslError
+from pbx_agent.hours import BusinessHoursRequest
 from pbx_agent.object_storage import ObjectStorageError, RecordingObjectStore, S3RecordingStore
 from pbx_agent.recordings import (
     delete_tenant_recording,
@@ -94,6 +95,7 @@ class ExtensionUpdateRequest(BaseModel):
 
     database: str = Field(min_length=1, max_length=64)
     active: StrictBool
+    company_id: StrictInt | None = Field(default=None, gt=0)
 
 
 class LinkRequest(BaseModel):
@@ -138,6 +140,7 @@ class LineRouteItem(BaseModel):
     did: str = Field(pattern=E164_PATTERN)
     target_type: Literal["extension", "queue"]
     target: str
+    follow_business_hours: StrictBool = False
 
     @model_validator(mode="after")
     def _target_matches_type(self) -> LineRouteItem:
@@ -166,6 +169,13 @@ class LineSyncRequest(BaseModel):
     is_default_outbound: StrictBool
     generate_credentials: StrictBool = False
     routes: list[LineRouteItem] = Field(default_factory=list, max_length=500)
+    company_id: StrictInt | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def _hours_need_company(self) -> LineSyncRequest:
+        if any(route.follow_business_hours for route in self.routes) and self.company_id is None:
+            raise ValueError("business hours require company identity")
+        return self
 
 
 class LineTestRequest(BaseModel):
@@ -202,6 +212,7 @@ class QueueSyncRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     database: str = Field(min_length=1, max_length=64)
+    company_id: StrictInt | None = Field(default=None, gt=0)
     name: str = Field(min_length=1, max_length=80)
     number: str = Field(pattern=r"^[0-9]{2,10}$")
     strategy: Literal["ring_all", "longest_idle", "round_robin", "sequential"]
@@ -429,7 +440,7 @@ def register_odoo_routes(
         body = _parse_body(raw_body, ExtensionUpdateRequest, tenant)
         ext = _require_extension(extension)
         try:
-            await run_in_threadpool(store.set_extension_active, tenant.tenant_id, extension=ext, active=body.active)
+            await run_in_threadpool(store.set_extension_active, tenant.tenant_id, extension=ext, active=body.active, company_id=body.company_id)
             if not body.active:
                 await run_in_threadpool(sessions.revoke, tenant, ext)
         except CellStoreError as error:
@@ -568,6 +579,23 @@ def register_odoo_routes(
             "static_address": tenant.static_address,
         }
 
+    @app.put("/routing/hours/{company_id}")
+    async def sync_hours(company_id: str, request: Request) -> dict:
+        raw_body, tenant = await _verify_reverse(request, settings, now=clock(), queue=queue)
+        body = _parse_body(raw_body, BusinessHoursRequest, tenant)
+        parsed_id = _require_record_id(company_id)
+        destination = body.closed_destination
+        try:
+            if destination is not None and destination.type in {"extension", "queue"} and not await run_in_threadpool(
+                store.destination_belongs_to_company, tenant.tenant_id, company_id=parsed_id,
+                target_type=destination.type, target=destination.target,
+            ):
+                raise HTTPException(status_code=422, detail="closed destination must be active in the same company")
+            await run_in_threadpool(store.upsert_business_hours, body.snapshot(tenant.tenant_id, parsed_id))
+        except CellStoreError as error:
+            raise HTTPException(status_code=502) from error
+        return {"synced": True, "company_id": parsed_id}
+
     @app.put("/lines/{line_id}")
     async def sync_line(line_id: str, request: Request) -> dict:
         now = clock()
@@ -584,6 +612,12 @@ def register_odoo_routes(
             effective_username = device_username
             effective_password = device_password
         try:
+            for item in body.routes:
+                if item.follow_business_hours and not await run_in_threadpool(
+                    store.destination_belongs_to_company, tenant.tenant_id, company_id=body.company_id,
+                    target_type=item.target_type, target=item.target,
+                ):
+                    raise HTTPException(status_code=422, detail="hours route must target an active destination in the same company")
             await run_in_threadpool(
                 store.upsert_line,
                 tenant.tenant_id,
@@ -600,7 +634,8 @@ def register_odoo_routes(
                 max_concurrent=body.max_concurrent,
                 active=body.active,
                 is_default_outbound=body.is_default_outbound,
-                routes=[(item.did, item.target_type, item.target) for item in body.routes],
+                routes=[LineRouteRow(item.did, item.target_type, item.target, item.follow_business_hours) for item in body.routes],
+                company_id=body.company_id,
             )
         except CellStoreError as error:
             raise HTTPException(status_code=502) from error
@@ -686,6 +721,7 @@ def register_odoo_routes(
         row = QueueRow(
             tenant_id=tenant.tenant_id,
             queue_id=parsed_id,
+            company_id=body.company_id,
             name=body.name,
             number=body.number,
             strategy=body.strategy,

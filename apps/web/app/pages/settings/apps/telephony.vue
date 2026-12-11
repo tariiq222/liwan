@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TelephonyBusinessHoursSettingsCard from '@/components/telephony/TelephonyBusinessHoursSettingsCard.vue'
 import TelephonyBreakReasonsCard from '@/components/telephony/TelephonyBreakReasonsCard.vue'
 import TelephonyExtensionsCard from '@/components/telephony/TelephonyExtensionsCard.vue'
 import TelephonyLinesCard from '@/components/telephony/TelephonyLinesCard.vue'
@@ -30,6 +31,7 @@ const isSubPage = computed(() => /^\/settings\/apps\/telephony\/(?:lines|queues)
       <template v-else>
         <TelephonyLinesCard v-if="shows('lines')" id="lines" :can-edit="canManage" />
         <TelephonyExtensionsCard v-if="shows('extensions')" id="extensions" :can-edit="canManage" />
+        <TelephonyBusinessHoursSettingsCard v-if="shows('businessHours')" id="businessHours" :can-edit="canManage" />
         <TelephonyRecordingSettingsCard v-if="shows('recording')" id="recording" :can-edit="canManage" />
         <TelephonyQueuesCard v-if="shows('queues')" id="queues" :can-edit="canManage" />
         <TelephonyQueueSettingsCard v-if="shows('queueSettings')" id="queueSettings" :can-edit="canManage" />

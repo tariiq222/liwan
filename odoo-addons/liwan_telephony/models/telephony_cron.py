@@ -29,7 +29,10 @@ from odoo import api, fields, models
 from odoo.fields import Domain
 
 from odoo.addons.liwan_api.controllers.common import ApiError
-from odoo.addons.liwan_telephony.models.feature_registry import QUEUES_FEATURE
+from odoo.addons.liwan_telephony.models.feature_registry import (
+    IVR_FEATURE,
+    QUEUES_FEATURE,
+)
 from odoo.addons.liwan_telephony.models.telephony_call import (
     LINKEDID_PATTERN,
     TERMINAL_STATES,
@@ -63,6 +66,16 @@ class LiwanTelephonyCron(models.AbstractModel):
         """
         if not self.env['liwan.telephony.agent']._liwan_is_configured():
             return
+        hours_records = self.env['liwan.telephony.business.hours'].search([])
+        if hours_records and self.env['liwan.entitlement.service']._liwan_feature_included(IVR_FEATURE):
+            for extension in self.env['liwan.telephony.extension'].with_context(active_test=False).search([]):
+                extension._liwan_queue_agent_push()
+            for queue in self.env['liwan.telephony.queue'].with_context(active_test=False).search([]):
+                queue._liwan_queue_agent_push()
+            for hours in hours_records:
+                hours._liwan_queue_agent_push()
+            for line in self.env['liwan.telephony.line'].with_context(active_test=False).search([]):
+                line._liwan_queue_agent_push()
         if not self.env['liwan.entitlement.service']._liwan_feature_included(QUEUES_FEATURE):
             return
         settings = self.env['liwan.telephony.settings']._liwan_current()

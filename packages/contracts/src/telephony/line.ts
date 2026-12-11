@@ -24,12 +24,14 @@ const DID_DESTINATION_MESSAGE = 'a number routes to an extension or a queue'
 /** One assigned DID number on a line and where it routes, if anywhere. */
 export const TelephonyLineNumberSchema = z.strictObject({
   number: TelephonyNumberSchema,
+  followBusinessHours: z.boolean().default(false),
   destination: TelephonyDestinationSchema.refine(isDidDestination, DID_DESTINATION_MESSAGE).nullable(),
 })
 
 /** One entry of `numbers` in a line create or patch body. */
 export const TelephonyLineNumberWriteSchema = z.strictObject({
   number: TelephonyNumberSchema,
+  followBusinessHours: z.boolean().default(false),
   destination: TelephonyDestinationWriteSchema.refine(isDidDestination, DID_DESTINATION_MESSAGE).nullable(),
 })
 

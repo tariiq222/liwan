@@ -57,6 +57,7 @@ const LINE = {
   numbers: [
     {
       number: '+966112223334',
+      followBusinessHours: false,
       destination: {
         type: 'extension',
         extension: { id: 2, number: '1001', userName: 'Agent' },
@@ -225,7 +226,7 @@ describe('the extension and line shapes', () => {
       kind: 'mobile_gateway',
       mode: 'b',
       providerHost: '192.0.2.10',
-      numbers: [{ number: '+966112223334', destination: null }],
+      numbers: [{ number: '+966112223334', destination: null, followBusinessHours: false }],
       state: 'failed',
       stateDetail: '403 Forbidden',
     }).stateDetail).toBe('403 Forbidden')

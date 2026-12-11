@@ -24,6 +24,7 @@ from pbx_agent.cell_db import (  # noqa: E402
     _select_ip_did_match,
     parse_gateway_name,
 )
+from pbx_agent.hours import BusinessHoursRow  # noqa: E402
 from pbx_agent.object_storage import ObjectStorageError  # noqa: E402
 from pbx_agent.settings import Settings  # noqa: E402
 from pbx_agent.tenants import RecordingBucketConfig, TenantConfig, TenantRegistry  # noqa: E402
@@ -101,6 +102,8 @@ class FakeCellStore:
         self.is_reachable = is_reachable
         self.calls: list[tuple[str, dict[str, object]]] = []
         self.tenants: dict[str, dict[str, str]] = {}
+        self.business_hours: dict[tuple[str, int], BusinessHoursRow] = {}
+        self.extension_companies: dict[tuple[str, str], int] = {}
         self.extensions: dict[tuple[str, str], bool] = {}
         self.sessions: dict[tuple[str, str], ExtensionSessionRow] = {}
         self.lines: dict[tuple[str, int], LineRow] = {}
@@ -187,10 +190,12 @@ class FakeCellStore:
             for key in [k for k, v in self.sessions.items() if k[0] == tenant_id and v.extension == extension]:
                 del self.sessions[key]
 
-    def set_extension_active(self, tenant_id: str, *, extension: str, active: bool) -> None:
+    def set_extension_active(self, tenant_id: str, *, extension: str, active: bool, company_id: int | None = None) -> None:
         self.calls.append(("set_extension_active", {"tenant_id": tenant_id, "extension": extension, "active": active}))
         self._check_failure("set_extension_active")
         self.extensions[(tenant_id, extension)] = active
+        if company_id is not None:
+            self.extension_companies[(tenant_id, extension)] = company_id
 
     def is_extension_active(self, tenant_id: str, *, extension: str) -> bool:
         return bool(self.extensions.get((tenant_id, extension), False))
@@ -232,7 +237,8 @@ class FakeCellStore:
         max_concurrent: int,
         active: bool,
         is_default_outbound: bool,
-        routes: Sequence[tuple[str, str, str]],
+        routes: Sequence[LineRouteRow],
+        company_id: int | None = None,
     ) -> None:
         payload: dict[str, object] = {
             "tenant_id": tenant_id,
@@ -273,10 +279,11 @@ class FakeCellStore:
                         active=existing_line.active,
                         is_default_outbound=False,
                         routes=existing_line.routes,
+                        company_id=existing_line.company_id,
                     )
         existing = self.lines.get((tenant_id, line_id))
         kept_pw = auth_password if auth_password is not None else (existing.auth_password if existing else None)
-        route_rows = tuple(LineRouteRow(*route) for route in routes) if active else ()
+        route_rows = tuple(routes) if active else ()
         self.lines[(tenant_id, line_id)] = LineRow(
             tenant_id=tenant_id,
             line_id=line_id,
@@ -293,12 +300,13 @@ class FakeCellStore:
             active=active,
             is_default_outbound=effective_default,
             routes=route_rows,
+            company_id=company_id,
         )
         for key in [k for k, v in self.inbound_routes.items() if k[0] == tenant_id and v[0] == line_id]:
             del self.inbound_routes[key]
         if active:
-            for did, target_type, target_ref in routes:
-                self.inbound_routes[(tenant_id, did)] = (line_id, target_type, target_ref)
+            for route in routes:
+                self.inbound_routes[(tenant_id, route.did)] = (line_id, route.target_type, route.target_ref)
 
     def close(self) -> None:
         self.calls.append(("close", {}))
@@ -324,7 +332,10 @@ class FakeCellStore:
         self._check_failure("purge_tenant")
         line_ids = tuple(sorted(lid for (tid, lid), line in self.lines.items() if tid == tenant_id and line.mode == "a"))
         deleted = 0
-        for mapping in (self.inbound_routes, self.lines, self.sessions, self.extensions, self.queues, self.agent_statuses):
+        for mapping in (
+            self.inbound_routes, self.lines, self.sessions, self.extensions, self.queues,
+            self.agent_statuses, self.business_hours, self.extension_companies,
+        ):
             keys = [k for k in mapping if k[0] == tenant_id]
             for k in keys:
                 del mapping[k]
@@ -402,6 +413,21 @@ class FakeCellStore:
                 static_ip = self.tenants.get(tid, {}).get("static_ip") or None
                 candidates.append((tid, line_id, target_type, target_ref, static_ip))
         return _select_ip_did_match(candidates, local_ip)
+
+    def upsert_business_hours(self, hours: BusinessHoursRow) -> None:
+        self._check_failure("upsert_business_hours")
+        current = self.business_hours.get((hours.tenant_id, hours.company_id))
+        if current is None or hours.revision > current.revision:
+            self.business_hours[(hours.tenant_id, hours.company_id)] = hours
+
+    def get_business_hours(self, tenant_id: str, *, company_id: int) -> BusinessHoursRow | None:
+        return self.business_hours.get((tenant_id, company_id))
+
+    def destination_belongs_to_company(self, tenant_id: str, *, company_id: int, target_type: str, target: str) -> bool:
+        if target_type == "queue":
+            queue = self.get_queue(tenant_id, queue_id=int(target))
+            return queue is not None and queue.active and queue.company_id == company_id
+        return self.extensions.get((tenant_id, target), False) and self.extension_companies.get((tenant_id, target)) == company_id
 
     def upsert_recording_config(self, tenant_id: str, *, policy: str, announce: bool) -> None:
         payload: dict[str, object] = {"tenant_id": tenant_id, "policy": policy, "announce": announce}
