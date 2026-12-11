@@ -559,13 +559,13 @@ test('dedicated edge session routes accept POST on the trusted hop only', async 
 })
 
 // A real upgrade attempt, as raw bytes: the first bytes of the answer (a 101 keeps the socket open, so it is not awaited to its end).
-const upgradeAttempt = (url, { method = 'GET', path = '/websocket', headers = [], body = '' } = {}) => new Promise((resolve, reject) => {
+const upgradeAttempt = (url, { method = 'GET', path = '/websocket', headers = [], body = '', connection = 'Connection: Upgrade', origin = `Origin: https://${binding.host}` } = {}) => new Promise((resolve, reject) => {
   const target = new URL(url); const socket = net.connect(Number(target.port), target.hostname)
   const timer = setTimeout(() => { socket.destroy(); reject(Error('no answer to the upgrade attempt')) }, 3000)
   const settle = raw => { clearTimeout(timer); socket.destroy(); resolve(raw) }
   socket.once('data', bytes => settle(bytes.toString()))
   socket.once('error', reject); socket.once('close', () => settle(''))
-  socket.on('connect', () => socket.write(`${method} ${path} HTTP/1.1\r\nHost: ${binding.host}\r\nOrigin: https://${binding.host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==${headers.map(line => '\r\n' + line).join('')}\r\n\r\n${body}`))
+  socket.on('connect', () => socket.write(`${method} ${path} HTTP/1.1\r\nHost: ${binding.host}\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==${[connection, origin, ...headers].filter(Boolean).map(line => '\r\n' + line).join('')}\r\n\r\n${body}`))
 })
 const session = '__Host-session_id=raw-ws'
 test('dedicated edge bus socket is a signed-in browser GET upgrade of exactly /websocket', async t => {
@@ -588,6 +588,27 @@ test('dedicated edge bus socket is a signed-in browser GET upgrade of exactly /w
   assert.equal(plain.status, 403); assert.equal(plain.body, 'dedicated_boundary_rejected')
   assert.equal((await call(f.url, '/websocket', { ...internal, cookie: 'session_id=raw' })).status, 403)
   assert.equal(f.observed.length, count)
-  // The trusted hop's own upgrade needs no browser origin or prefixed cookie.
-  assert.match(await upgradeAttempt(f.url, { headers: Object.entries(internal).map(([name, value]) => `${name}: ${value}`) }), /^HTTP\/1\.1 101 /)
+  // The trusted hop is held to the same rules: an Origin and a session cookie (under Odoo's own name), then it upgrades.
+  const hop = Object.entries(internal).map(([name, value]) => `${name}: ${value}`)
+  for (const [name, options] of [['no cookie', { headers: hop }], ['no origin', { headers: [...hop, 'Cookie: session_id=raw'], origin: null }], ['foreign origin', { headers: [...hop, 'Cookie: session_id=raw'], origin: 'Origin: https://foreign.test' }], ['two sessions', { headers: [...hop, 'Cookie: session_id=a; session_id=b'] }]]) {
+    assert.match(await upgradeAttempt(f.url, options), /^HTTP\/1\.1 403 /, name)
+  }
+  assert.equal(f.observed.length, count)
+  assert.match(await upgradeAttempt(f.url, { headers: [...hop, 'Cookie: session_id=raw'] }), /^HTTP\/1\.1 101 /)
+  assert.equal(f.observed.at(-1).headers.cookie, 'session_id=raw')
+})
+
+// Node hands a request to the upgrade handler only with `Connection: upgrade`; any other request to the bus is plain HTTP and must never be forwarded.
+test('dedicated edge refuses a plain request to /websocket that only names the Upgrade header', async t => {
+  const f = await fixture(t)
+  const hop = Object.entries(internal).map(([name, value]) => `${name}: ${value}`)
+  for (const connection of ['Connection: keep-alive', 'Connection: close', null]) {
+    for (const [who, headers] of [['browser', ['Cookie: ' + session]], ['trusted hop', [...hop, 'Cookie: session_id=raw']], ['trusted hop without cookie', hop]]) {
+      const reply = await upgradeAttempt(f.url, { connection, headers })
+      assert.match(reply, /^HTTP\/1\.1 403 /, `${who} ${connection}`); assert.match(reply, /dedicated_boundary_rejected/, `${who} ${connection}`)
+    }
+  }
+  assert.equal(f.observed.length, 0)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.deepEqual(readdirSync(join(f.root, 'leases', 'tenant_a')).filter(name => name.endsWith('.json')), [])
 })

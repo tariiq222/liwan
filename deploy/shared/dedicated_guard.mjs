@@ -46,8 +46,9 @@ export function readLocalBinding(path) {
   return Object.freeze(value)
 }
 
-/** A browser's request holds exactly one non-empty session under its `__Host-` name (an unprefixed pair is planted and dropped by hopCookies). */
-const hasSession = cookie => { const sessions = hopCookies(cookie, false).filter(value => value.startsWith('session_id=')); return sessions.length === 1 && sessions[0].length > 'session_id='.length }
+/** Whether the request carries exactly one non-empty session cookie (a browser's under its `__Host-` name; an unprefixed pair from a browser is planted and dropped by hopCookies).
+ * It refuses a socket with no session cookie. It does not validate the value: the dedicated edge has no session codec, Odoo authenticates the session. */
+const hasSession = (cookie, internal) => { const sessions = hopCookies(cookie, internal).filter(value => value.startsWith('session_id=')); return sessions.length === 1 && sessions[0].length > 'session_id='.length }
 // A GET or HEAD never carries a body here: the body checks below run for other methods only, so a body on these would pass them unread.
 const carriesBody = req => req.headers['transfer-encoding'] !== undefined || (req.headers['content-length'] !== undefined && Number(req.headers['content-length']) !== 0)
 function cleanHeaders(headers) {
@@ -142,9 +143,9 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     if (status) return { status: true }
     if (ODOO_SESSION_ROUTES.includes(url.pathname) && method !== 'POST') throw fail()
     const websocket = url.pathname === '/websocket'
-    if (websocket && !internal && req.headers.origin !== `https://${binding.host}`) throw fail()
+    if (websocket && req.headers.origin !== `https://${binding.host}`) throw fail()
     // The bus is a signed-in browser's GET upgrade and nothing else (as on the shared edge): no plain request, no other method, no anonymous socket.
-    if (websocket && (method !== 'GET' || String(req.headers.upgrade).toLowerCase() !== 'websocket' || (!internal && !hasSession(req.headers.cookie)))) throw fail()
+    if (websocket && (method !== 'GET' || String(req.headers.upgrade).toLowerCase() !== 'websocket' || !hasSession(req.headers.cookie, internal))) throw fail()
     // The shared edge's explicit list; any other Odoo prefix is refused before a lease is taken.
     const odoo = admitOdooRoute(req, url, internal)
     const lease = await createReleaseLease(releaseRoutesDir, tenant, pin, websocket ? 'ws' : 'http', internal ? req.headers['x-liwan-release-admission'] : undefined)
@@ -182,6 +183,8 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
       catch { res.writeHead(503); res.end('release_status_unavailable') }
       return
     }
+    // The bus is served by the upgrade handler only: a request that did not upgrade (no `Connection: upgrade`) never reaches Odoo.
+    if (p.websocket) { p.lease.release(); res.writeHead(403); res.end('dedicated_boundary_rejected'); return }
     res.once('finish', p.lease.release); res.once('close', p.lease.release)
     // The lease was written off the event loop: a caller that left meanwhile has already had its `close`.
     if (res.closed || req.socket.destroyed) { p.lease.release(); return }
