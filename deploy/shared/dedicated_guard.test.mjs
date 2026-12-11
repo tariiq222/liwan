@@ -558,10 +558,36 @@ test('dedicated edge session routes accept POST on the trusted hop only', async 
   }
 })
 
-test('dedicated edge bus socket is exactly /websocket', async t => {
+// A real upgrade attempt, as raw bytes: the first bytes of the answer (a 101 keeps the socket open, so it is not awaited to its end).
+const upgradeAttempt = (url, { method = 'GET', path = '/websocket', headers = [], body = '' } = {}) => new Promise((resolve, reject) => {
+  const target = new URL(url); const socket = net.connect(Number(target.port), target.hostname)
+  const timer = setTimeout(() => { socket.destroy(); reject(Error('no answer to the upgrade attempt')) }, 3000)
+  const settle = raw => { clearTimeout(timer); socket.destroy(); resolve(raw) }
+  socket.once('data', bytes => settle(bytes.toString()))
+  socket.once('error', reject); socket.once('close', () => settle(''))
+  socket.on('connect', () => socket.write(`${method} ${path} HTTP/1.1\r\nHost: ${binding.host}\r\nOrigin: https://${binding.host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==${headers.map(line => '\r\n' + line).join('')}\r\n\r\n${body}`))
+})
+const session = '__Host-session_id=raw-ws'
+test('dedicated edge bus socket is a signed-in browser GET upgrade of exactly /websocket', async t => {
   const f = await fixture(t)
-  const origin = { origin: 'https://' + binding.host }
-  assert.notEqual((await call(f.url, '/websocketx', origin)).body, 'odoo')
-  assert.notEqual(f.observed.at(-1)?.kind, 'odoo')
-  assert.equal((await call(f.url, '/websocket', { ...origin, ...internal })).body, 'odoo')
+  assert.match(await upgradeAttempt(f.url, { headers: ['Cookie: ' + session] }), /^HTTP\/1\.1 101 /)
+  assert.equal(f.observed.at(-1).kind, 'ws')
+  const count = f.observed.length
+  // Not exactly /websocket: refused even as a real upgrade, so a startsWith match would show up as an Odoo hit.
+  for (const path of ['/websocketx', '/websocket/', '/websocket/x', '/websocket.']) assert.match(await upgradeAttempt(f.url, { path, headers: ['Cookie: ' + session] }), /^HTTP\/1\.1 403 /, path)
+  // A body on the upgrade, whatever the method, never reaches Odoo.
+  for (const method of ['POST', 'PUT']) assert.match(await upgradeAttempt(f.url, { method, headers: ['Cookie: ' + session, 'Content-Length: 5'], body: 'HELLO' }), /^HTTP\/1\.1 403 /, method)
+  assert.match(await upgradeAttempt(f.url, { headers: ['Cookie: ' + session, 'Content-Length: 5'], body: 'HELLO' }), /^HTTP\/1\.1 403 /)
+  // No anonymous socket: no cookie, an empty, a planted unprefixed or a doubled session.
+  for (const cookie of [undefined, '__Host-session_id=', 'session_id=planted', `${session}; __Host-session_id=second`]) {
+    assert.match(await upgradeAttempt(f.url, { headers: cookie === undefined ? [] : ['Cookie: ' + cookie] }), /^HTTP\/1\.1 403 /, String(cookie))
+  }
+  assert.equal(f.observed.length, count)
+  // A plain request to /websocket is refused with the edge's 403, never forwarded to Odoo.
+  const plain = await call(f.url, '/websocket', { origin: 'https://' + binding.host, cookie: session })
+  assert.equal(plain.status, 403); assert.equal(plain.body, 'dedicated_boundary_rejected')
+  assert.equal((await call(f.url, '/websocket', { ...internal, cookie: 'session_id=raw' })).status, 403)
+  assert.equal(f.observed.length, count)
+  // The trusted hop's own upgrade needs no browser origin or prefixed cookie.
+  assert.match(await upgradeAttempt(f.url, { headers: Object.entries(internal).map(([name, value]) => `${name}: ${value}`) }), /^HTTP\/1\.1 101 /)
 })

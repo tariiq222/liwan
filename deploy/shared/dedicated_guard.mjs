@@ -46,6 +46,8 @@ export function readLocalBinding(path) {
   return Object.freeze(value)
 }
 
+/** A browser's request holds exactly one non-empty session under its `__Host-` name (an unprefixed pair is planted and dropped by hopCookies). */
+const hasSession = cookie => { const sessions = hopCookies(cookie, false).filter(value => value.startsWith('session_id=')); return sessions.length === 1 && sessions[0].length > 'session_id='.length }
 // A GET or HEAD never carries a body here: the body checks below run for other methods only, so a body on these would pass them unread.
 const carriesBody = req => req.headers['transfer-encoding'] !== undefined || (req.headers['content-length'] !== undefined && Number(req.headers['content-length']) !== 0)
 function cleanHeaders(headers) {
@@ -141,6 +143,8 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
     if (ODOO_SESSION_ROUTES.includes(url.pathname) && method !== 'POST') throw fail()
     const websocket = url.pathname === '/websocket'
     if (websocket && !internal && req.headers.origin !== `https://${binding.host}`) throw fail()
+    // The bus is a signed-in browser's GET upgrade and nothing else (as on the shared edge): no plain request, no other method, no anonymous socket.
+    if (websocket && (method !== 'GET' || String(req.headers.upgrade).toLowerCase() !== 'websocket' || (!internal && !hasSession(req.headers.cookie)))) throw fail()
     // The shared edge's explicit list; any other Odoo prefix is refused before a lease is taken.
     const odoo = admitOdooRoute(req, url, internal)
     const lease = await createReleaseLease(releaseRoutesDir, tenant, pin, websocket ? 'ws' : 'http', internal ? req.headers['x-liwan-release-admission'] : undefined)
@@ -229,7 +233,7 @@ export function createDedicatedGuard({ bindingPath, releaseRoutesDir, proxyToken
   })
   server.on('upgrade', async (req, socket, head) => {
     let p
-    try { p = await plan(req); if (!p.websocket || String(req.headers.upgrade).toLowerCase() !== 'websocket') throw fail() }
+    try { p = await plan(req); if (!p.odoo || !p.websocket) throw fail() }
     catch { p?.lease?.release(); socket.end(`HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n`); return }
     socket.once('close', p.lease.release)
     if (socket.destroyed) { p.lease.release(); return }
