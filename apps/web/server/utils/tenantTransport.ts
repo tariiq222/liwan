@@ -3,7 +3,7 @@ import https from 'node:https'
 import { createError, getHeader, type H3Event } from 'h3'
 import { createBodyAdmission, createResponseAdmission, HEAVY_CREDITS, readBodyBytes } from './bufferAdmission.mjs'
 import { BEARER_KEY, isServiceAuthorizedRequest } from './serviceAuthorization'
-import { tenantUpstreamHeaders } from './tenantRequest'
+import { tenantRequest, tenantUpstreamHeaders } from './tenantRequest'
 import { uiLocaleHeaders } from './uiLocale'
 import { HEAVY_TIMEOUT, UPSTREAM_TIMEOUT } from './upstreamDeadlines'
 
@@ -81,52 +81,113 @@ const HEAVY_WRITE_MAX_QUEUED = HEAVY_CREDITS - HEAVY_WRITE_CONCURRENCY
  * request waits for the write gate; `write` selects that gate (heavy reads run concurrently). */
 export type HeavyBudget = { timeoutMs: number; write: boolean }
 
-/** Bounded FIFO admission gate. A released slot is handed directly to the next waiter, so the
- * in-flight count never drifts; a waiter that times out or is cancelled removes itself first. */
-function createGate(limit: number, maxQueued: number) {
+/** The admission lane of every request that has no tenant of its own: a dedicated deployment serves one tenant, and the
+ * heavy write gate is one process-wide lane. It starts with a character no registry tenant id can start with, so it can
+ * never coincide with a real tenant. */
+const UNSCOPED_TENANT = '#unscoped'
+
+type QueuedWaiter = { order: number; resume: () => void; cancel: () => void }
+
+/** Bounded admission gate that shares capacity fairly between tenants. A tenant may use every slot while no one else
+ * waits. A released slot goes to the waiting tenant that holds the fewest slots (ties: the longest-waiting request), so a
+ * tenant above its fair share never takes a slot while another tenant waits. A full queue refuses a newcomer, unless a
+ * tenant holds more than one place beyond the newcomer's own: then that tenant's newest waiter is refused instead.
+ * Within one tenant the order is FIFO. A released slot is handed directly to the next waiter, so the in-flight count
+ * never drifts; a waiter that times out, is cancelled or is refused removes itself first. The tenant keys are the ids the
+ * server resolved, never a client value, and an entry exists only while its tenant holds a slot or waits. */
+export function createGate(limit: number, maxQueued: number) {
   let inFlight = 0
-  const waiters: Array<() => void> = []
-  function acquire(signal: AbortSignal | undefined, waitMs: number): Promise<() => void> {
+  let queued = 0
+  let arrivals = 0
+  const held = new Map<string, number>()
+  const waiting = new Map<string, QueuedWaiter[]>()
+
+  const take = (tenant: string) => { held.set(tenant, (held.get(tenant) ?? 0) + 1) }
+  const drop = (tenant: string) => {
+    const remaining = (held.get(tenant) ?? 0) - 1
+    if (remaining > 0) held.set(tenant, remaining); else held.delete(tenant)
+  }
+  function unqueue(tenant: string, waiter: QueuedWaiter): void {
+    const line = waiting.get(tenant)
+    const index = line ? line.indexOf(waiter) : -1
+    if (!line || index < 0) return
+    line.splice(index, 1)
+    if (!line.length) waiting.delete(tenant)
+    queued--
+  }
+  /** The waiting tenant that is furthest below its fair share. */
+  function nextTenant(): string | undefined {
+    let chosen: string | undefined
+    for (const [tenant, line] of waiting) {
+      if (chosen === undefined) { chosen = tenant; continue }
+      const slots = held.get(tenant) ?? 0
+      const chosenSlots = held.get(chosen) ?? 0
+      if (slots < chosenSlots || (slots === chosenSlots && line[0]!.order < waiting.get(chosen)![0]!.order)) chosen = tenant
+    }
+    return chosen
+  }
+  /** Frees one place in a full queue for `tenant` by refusing the newest waiter of the tenant holding the most places. */
+  function makeRoom(tenant: string): boolean {
+    let longest: QueuedWaiter[] | undefined
+    for (const line of waiting.values()) if (!longest || line.length > longest.length) longest = line
+    if (!longest || longest.length <= (waiting.get(tenant)?.length ?? 0) + 1) return false
+    longest[longest.length - 1]!.cancel()
+    return true
+  }
+  function releaser(tenant: string): () => void {
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      drop(tenant)
+      const next = nextTenant()
+      if (next === undefined) { inFlight--; return }
+      const waiter = waiting.get(next)![0]!
+      unqueue(next, waiter)
+      take(next)
+      waiter.resume()
+    }
+  }
+  function acquire(signal: AbortSignal | undefined, waitMs: number, tenant: string = UNSCOPED_TENANT): Promise<() => void> {
     if (signal?.aborted) return Promise.reject(failure())
-    if (inFlight < limit) { inFlight++; return Promise.resolve(release) }
-    if (waiters.length >= maxQueued) return Promise.reject(failure())
+    if (inFlight < limit) { inFlight++; take(tenant); return Promise.resolve(releaser(tenant)) }
+    if (queued >= maxQueued && !makeRoom(tenant)) return Promise.reject(failure())
     return new Promise<() => void>((resolve, reject) => {
       const cleanup = () => { clearTimeout(timer); signal?.removeEventListener('abort', cancel) }
       const cancel = () => {
-        const index = waiters.indexOf(resume)
-        if (index >= 0) waiters.splice(index, 1)
+        unqueue(tenant, waiter)
         cleanup()
         reject(failure())
       }
+      const resume = () => { cleanup(); resolve(releaser(tenant)) }
       const timer = setTimeout(cancel, waitMs)
-      const resume = () => { cleanup(); resolve(release) }
-      waiters.push(resume)
+      const waiter: QueuedWaiter = { order: arrivals++, resume, cancel }
+      const line = waiting.get(tenant)
+      if (line) line.push(waiter); else waiting.set(tenant, [waiter])
+      queued++
       signal?.addEventListener('abort', cancel, { once: true })
     })
   }
-  function release(): void {
-    const next = waiters.shift()
-    if (next) next(); else inFlight--
-  }
-  return { acquire, release }
+  const stats = () => ({ inFlight, queued, trackedTenants: new Set([...held.keys(), ...waiting.keys()]).size })
+  return { acquire, stats }
 }
 
 const upstreamGate = createGate(UPSTREAM_MAX_CONCURRENCY, UPSTREAM_MAX_QUEUED)
 const heavyWriteGate = createGate(HEAVY_WRITE_CONCURRENCY, HEAVY_WRITE_MAX_QUEUED)
 
-/** Admit one upstream request and return the function that gives its capacity back. A heavy write takes
+/** Admit one upstream request of `tenant` and return the function that gives its capacity back. A heavy write takes
  * the write gate first, then an ordinary slot, so the global limit still applies to it.
  * A heavy read takes only an ordinary slot: concurrent heavy reads may occupy both of Odoo's workers, so
  * the "keep one worker free" guarantee holds for writes only (owner decision); the heavy credit pool and
  * the 32-slot gate are what bound them. */
-function acquireUpstream(signal: AbortSignal, heavy: HeavyBudget | undefined): Promise<() => void> {
-  return heavy?.write ? acquireHeavyWrite(signal, heavy.timeoutMs) : upstreamGate.acquire(signal, UPSTREAM_TIMEOUT)
+function acquireUpstream(signal: AbortSignal, heavy: HeavyBudget | undefined, tenant: string): Promise<() => void> {
+  return heavy?.write ? acquireHeavyWrite(signal, heavy.timeoutMs, tenant) : upstreamGate.acquire(signal, UPSTREAM_TIMEOUT, tenant)
 }
 
-async function acquireHeavyWrite(signal: AbortSignal, waitMs: number): Promise<() => void> {
+async function acquireHeavyWrite(signal: AbortSignal, waitMs: number, tenant: string): Promise<() => void> {
   const releaseWrite = await heavyWriteGate.acquire(signal, waitMs)
   try {
-    const releaseUpstream = await upstreamGate.acquire(signal, UPSTREAM_TIMEOUT)
+    const releaseUpstream = await upstreamGate.acquire(signal, UPSTREAM_TIMEOUT, tenant)
     return () => { releaseUpstream(); releaseWrite() }
   } catch (error) { releaseWrite(); throw error }
 }
@@ -174,6 +235,14 @@ async function boundedResponseBody(body: ReadableStream<Uint8Array>): Promise<Bu
   return Buffer.concat(chunks)
 }
 
+/** The tenant whose share of the upstream gate this request spends: the id the server resolved from the registry
+ * (shared) or from the release route (dedicated release), never a request header, so a client cannot choose its own lane.
+ * Only called after `tenantUpstreamHeaders` accepted the request. A plain dedicated deployment has one tenant. */
+function admissionTenant(event: H3Event): string {
+  const release = event.context?.liwanRelease as { tenantId?: string } | undefined
+  return tenantRequest(event)?.tenantId ?? release?.tenantId ?? UNSCOPED_TENANT
+}
+
 /** Hold one upstream slot, with caller cancellation and a 15s admitted deadline
  * (the heavy budget's deadline, and write gate for a heavy write, on an allowlisted heavy route). */
 export async function withUpstreamSlot<T>(run: (signal: AbortSignal) => Promise<T>, event?: H3Event, heavy?: HeavyBudget): Promise<T> {
@@ -181,7 +250,7 @@ export async function withUpstreamSlot<T>(run: (signal: AbortSignal) => Promise<
   let releaseSlots: (() => void) | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    releaseSlots = await acquireUpstream(cancellation.signal, heavy)
+    releaseSlots = await acquireUpstream(cancellation.signal, heavy, UNSCOPED_TENANT)
     if (cancellation.signal.aborted) throw failure()
     timer = setTimeout(cancellation.cancel, heavy?.timeoutMs ?? UPSTREAM_TIMEOUT)
     // Await native cancellation before releasing capacity; a Promise.race would
@@ -341,7 +410,7 @@ export async function tenantTransport(event: H3Event, configuredUpstream: string
   const cancellation = clientCancellation(event, options)
   let releaseSlots: (() => void) | undefined
   try {
-    releaseSlots = await acquireUpstream(cancellation.signal, options.heavy)
+    releaseSlots = await acquireUpstream(cancellation.signal, options.heavy, admissionTenant(event))
     // Cancellation can win after release grants this slot but before this continuation runs.
     if (cancellation.signal.aborted) throw failure()
     // Admission may have waited across a registry disable/revision publication.
