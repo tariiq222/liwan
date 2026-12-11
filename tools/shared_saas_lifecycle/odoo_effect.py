@@ -309,9 +309,13 @@ class Runner:
 
     def cancel(self):
         # A Compose client exit is not proof its container stopped. Kill only the
-        # deterministic per-attempt name; reservations stay forever on any error.
+        # deterministic per-attempt name, then remove it: `--rm` never removes a container that was created
+        # but not started, which would stay in `Created` and pin its image. Reservations stay forever on any error.
         if self.current_container:
-            subprocess.run(['docker', 'kill', self.current_container], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
+            for action in (['kill'], ['rm', '--force']):
+                # Best effort: the container is usually gone already, and the error the caller reports must not change.
+                with suppress(OSError, subprocess.TimeoutExpired):
+                    subprocess.run(['docker', *action, self.current_container], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)
         if self.child and self.child.poll() is None:
             self.child.kill()
             self.child.wait(timeout=10)

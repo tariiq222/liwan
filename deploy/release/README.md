@@ -196,8 +196,10 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    worker only after `RestartSec=10`, shown as not active until then; `worker_not_ready` otherwise), then sign the release
    when `LIWAN_RELEASE_PROOF_KEY_FILE` is set: `proof/<commit>.json` in the state directory and, atomically and mode 0644,
    `<LIWAN_RELEASE_PROOF_DIR>/<commit>.json`; a failure there is `RESULT: incomplete <commit> release_proof_failed` and the
-   next run re-runs that step. Then drop the snapshots, then prune: tenant templates, images and release folders of every
-   release except the served one and the previous one are removed, with their `runs/<commit>/` folders.
+   next run re-runs that step. Then drop the snapshots, then prune: tenant templates, stale one-off containers, images and
+   release folders of every release except the served one and the previous one are removed, with their `runs/<commit>/`
+   folders ("Image prune"). A failure of the prune is logged and never changes the result: the release still ends
+   `RESULT: committed <commit>`.
 
 A failure from step 5 onward rolls back: the marker is written again, the permit is revoked and the worker is drained,
 every snapshot and filestore copy is swapped back, owners, grants and isolation are restored, and the previous release
@@ -411,6 +413,39 @@ its build and fails). One template alone: `DROP DATABASE "liwan_template_<keys>"
 The release that is served runs the command, so the first release that carries this file is applied by a command that does
 not know it: its template is built by the first provision instead.
 
+## Image prune
+
+`deploy/release/image_prune.py` removes what no kept release needs. The prune keeps every commit a pool serves or is
+upgrading, and the previous one. The release command runs it after `committed`, after the tenant templates (a template is
+named from its image); an operator runs the same function by hand, and a failure of any docker command is logged and never
+raises. When no kept release is known on the host (nothing served, no unfinished run, no release folder), the prune refuses
+before any docker command, removes nothing and reports a failure; the manual command then exits 4.
+
+| Subject | Rule |
+| --- | --- |
+| What may go | Only the release's own builds: the local references and `ghcr.io/tariiq222/liwan-*` names that `deploy/image_pins.py --print-builds` prints for the served checkout. A third-party image (`--print-external`, Openship, anything else) is outside that set and is never named in a command. |
+| Which references | `<build>:<40 hex commit>` of a commit that is not kept, and the untagged `<build>@sha256:...` pull. Another tag of a build (`latest`, a branch) is left and logged; so is a commit-shaped tag of a name that left `image_pins` (it stays on disk). |
+| What protects an image | Any container of `docker ps -a` that uses it, in any state, and every image a kept commit's tag names. An older tag that shares the image of a kept commit stays, together with the record of its release, until that kept commit is no longer kept; then it is a candidate again on the next run. |
+| How | `docker image rm <reference>` one reference at a time, never `--force`, never `docker image prune`, `docker system prune` or a volume command. |
+| Stale containers | `docker rm <name>` (no `--force`) of a container whose status is `created`, that carries the release project's compose project label and `com.docker.compose.oneoff=True`, is named `<LIWAN_RELEASE_PROJECT>-effect-<8 hex>-...` and is older than two hours. Such a container never started and pinned the image of the release that made it. They go before the images. |
+| Release record | `releases/<commit>.json` is deleted only when none of its images is left; one that stays (pinned by a container, a refused removal, or shared with a kept release) keeps its record, so the next release retries it. |
+| Release folder | A folder that cannot be removed is logged (`release folder <commit> was not removed`) and left for the next release; it never ends the release as incomplete. |
+| Known limit | A build name removed from `deploy/image_pins.py` is no longer in the set the prune may delete. Its old images and the release records that name them stay on the host until someone removes them by hand. |
+
+By hand, as the account that runs the release, with `--dry-run` first: it prints exactly what a real run removes and removes
+nothing.
+
+```sh
+python3 -B /opt/liwan/current/deploy/release/image_prune.py --environment <name> --dry-run
+python3 -B /opt/liwan/current/deploy/release/image_prune.py --environment <name>
+```
+
+The command keeps every commit a pool serves (`served.json`), every unfinished run (`run.json` and its previous) and every
+commit that has a folder under `/opt/liwan/releases`, so it removes less than the release does. A real run refuses while a
+release holds the host lock (`RESULT: refused release_running`); a dry run does not. It does not drop tenant templates; the
+next release does. Exit 0 when every step worked, 4 when a docker command failed, 2 when it was refused.
+
+
 ## Result and exit code
 
 The last log line of every run starts with `RESULT:`.
@@ -480,7 +515,7 @@ the permit without listing the state.
 | `halted.json` | set when a rollback failed, the first deploy failed or an unsupported run journal was found; no run proceeds while it exists |
 | `maintenance/active` | this pool's maintenance marker (mode 0644 in a 0755 directory), mounted read-only by its own render at `/srv/liwan-maintenance`: while it exists the pool's edge answers every site with the maintenance 503 ("The fence during a release") |
 | `proof/<commit>.json` | the signed proof of a served release, written at the commit step and kept for good |
-| `releases/<commit>.json` | the images pulled for a release, read by the prune (which keeps the union of every pool's served and previous commit) |
+| `releases/<commit>.json` | the images pulled for a release, read by the prune (which keeps the union of every pool's served and previous commit); the prune deletes it only once none of its images is left on the host |
 | `repo.git` | bare repository of the fetched `main` and release tags |
 | `docker-config/` | the private docker login |
 | `runs/<commit>/` | backup work files and upgrade logs |

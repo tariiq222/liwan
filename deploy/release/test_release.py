@@ -24,6 +24,7 @@ from deploy.backup.errors import BackupHeldError
 from deploy.release import databases, proof, release
 from deploy.stack import render as stack_render
 from deploy.release.common import CommandFailed, Runner, make_log, read_env_file, sensitive_values, unsafe_shared_file
+from deploy.release.test_image_prune import FakeDocker, image_id
 from deploy.release.test_proof import fake_owner_lstat
 
 OLD = 'a' * 40
@@ -3467,7 +3468,16 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.main(), release.EXIT_HALTED)
 
     # --- prune ----------------------------------------------------------------------------------------------------
+    def host_images(self):
+        """A docker daemon that holds the images of the ancient release (by digest) and of the previous one."""
+        daemon = FakeDocker()
+        daemon.image(f'{REGISTRY}/liwan-odoo', '<none>', '1', '1')
+        daemon.image('liwan-odoo', OLD, '2')
+        daemon.attach(self.runner)
+        return daemon
+
     def test_commit_prunes_everything_older_than_the_previous_release(self):
+        daemon = self.host_images()
         (self.paths.releases / ANCIENT).mkdir()
         (self.paths.releases / f'{ANCIENT}.partial').mkdir()
         release.write_json(self.state / f'releases/{ANCIENT}.json', {'images': [f'{REGISTRY}/liwan-odoo@sha256:{"1" * 64}']})
@@ -3479,6 +3489,36 @@ class ReleaseTest(unittest.TestCase):
         self.assertTrue((self.state / f'releases/{OLD}.json').exists() and (self.state / f'releases/{NEW}.json').exists())
         removed = [call for call in self.runner.calls if call[:3] == ['docker', 'image', 'rm']]
         self.assertEqual(removed, [['docker', 'image', 'rm', f'{REGISTRY}/liwan-odoo@sha256:{"1" * 64}']])
+        self.assertEqual(daemon.references(), [f'liwan-odoo:{OLD}'])
+
+    def test_the_record_of_an_old_release_stays_while_an_image_of_it_cannot_be_removed(self):
+        daemon = self.host_images()
+        daemon.fail['image-rm'] = (1, 'Error response from daemon: conflict: image is being used')
+        (self.paths.releases / ANCIENT).mkdir()
+        release.write_json(self.state / f'releases/{ANCIENT}.json', {'images': [f'{REGISTRY}/liwan-odoo@sha256:{"1" * 64}']})
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.result(), f'committed {NEW}')
+        self.assertTrue((self.state / f'releases/{ANCIENT}.json').exists())
+        self.assertFalse((self.paths.releases / ANCIENT).exists())
+        self.assertIn(f'release record {ANCIENT} stays', self.log_stream.getvalue())
+        self.assertIn(f'{REGISTRY}/liwan-odoo@sha256:{"1" * 64}', daemon.references())  # still there for the next release
+
+    def test_a_release_folder_that_cannot_be_removed_never_fails_the_release(self):
+        ancient = self.paths.releases / ANCIENT
+        ancient.mkdir()
+        real_rmtree = shutil.rmtree
+
+        def refuse_the_ancient_folder(path, *args, **kwargs):
+            if Path(path) == ancient:
+                raise PermissionError(13, 'Permission denied', str(path))
+            return real_rmtree(path, *args, **kwargs)
+
+        with mock.patch.object(release.shutil, 'rmtree', side_effect=refuse_the_ancient_folder):
+            self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.result(), f'committed {NEW}')
+        self.assertTrue(ancient.exists())
+        self.assertEqual(self.alerts, [])
+        self.assertIn(f'release folder {ANCIENT} was not removed (PermissionError)', self.log_stream.getvalue())
 
     # --- tenant template ---------------------------------------------------------------------------------
     def template_call(self, action):
@@ -3517,6 +3557,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.template_calls, [])
 
     def test_the_prune_keeps_the_templates_of_the_served_and_the_previous_release(self):
+        FakeDocker().attach(self.runner).image('liwan-odoo', ANCIENT, '1')
         (self.paths.releases / ANCIENT).mkdir()
         release.write_json(self.state / f'releases/{ANCIENT}.json', {'images': [f'liwan-odoo:{ANCIENT}']})
         self.assertEqual(self.main(), release.EXIT_OK)
