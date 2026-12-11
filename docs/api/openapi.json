@@ -53472,6 +53472,13 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "absence_service_rule": {
+            "enum": [
+              "all_days",
+              "none"
+            ],
+            "type": "string"
+          },
           "annual_leave_type_id": {
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991,
@@ -53492,6 +53499,14 @@
             "maximum": 9007199254740991,
             "type": "integer"
           },
+          "unpaid_leave_service_rule": {
+            "enum": [
+              "beyond_20_per_leave",
+              "all_days",
+              "none"
+            ],
+            "type": "string"
+          },
           "unpaid_leave_type_ids": {
             "items": {
               "exclusiveMinimum": 0,
@@ -53510,6 +53525,13 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "absence_service_rule": {
+            "enum": [
+              "all_days",
+              "none"
+            ],
+            "type": "string"
+          },
           "annual_leave_type": {
             "anyOf": [
               {
@@ -53570,6 +53592,14 @@
               }
             ]
           },
+          "unpaid_leave_service_rule": {
+            "enum": [
+              "beyond_20_per_leave",
+              "all_days",
+              "none"
+            ],
+            "type": "string"
+          },
           "unpaid_leave_types": {
             "items": {
               "additionalProperties": false,
@@ -53597,6 +53627,8 @@
           "structure",
           "unpaid_leave_types",
           "annual_leave_type",
+          "unpaid_leave_service_rule",
+          "absence_service_rule",
           "revision"
         ],
         "type": "object"

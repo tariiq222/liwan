@@ -1,0 +1,11 @@
+# Starts liwan-control-backup-check.service every 10 minutes. See the service file for the install steps.
+[Unit]
+Description=Liwan control plane database backup freshness check, every 10 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/10:00
+AccuracySec=30s
+Unit=liwan-control-backup-check.service
+
+[Install]
+WantedBy=timers.target

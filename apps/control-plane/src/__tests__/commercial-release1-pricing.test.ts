@@ -42,7 +42,7 @@ const suite = url ? describe : describe.skip
 suite('release 1 pricing seeds', () => {
   const pool = new Pool({ connectionString: url, max: 6 })
   const api = client(pool)
-  const POLICY = '6f1c3d8e-0000-4000-8000-000000000001'
+  const POLICY = '6f1c3d8e-0000-4000-8000-000000000002'
 
   beforeAll(async () => { await migrate(pool) })
   afterAll(async () => { await pool.end() })
@@ -155,7 +155,7 @@ suite('the 100-user cap', () => {
       prices: [{ cadence: monthly, amount: money(0) }], platform_limits: AI_LIMITS, included_bundle_revision_ids: [], optional_bundle_revision_ids: [],
       included_extra_branches: 0, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
       included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(2900) }], storage_prices: [{ cadence: monthly, amount: money(0) }],
-      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000001', trial_days: 0, grace_days: 0, auto_suspend: true, auto_renew_allowed: true })
+      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, grace_days: 0, auto_suspend: true, auto_renew_allowed: true })
     const validated = await api('POST', `/plans/${draft.body.id}/validate`, { edit_revision: 1, reason: 'Cap acceptance' })
     plan = (await api('POST', `/plans/${draft.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason: 'Cap acceptance' })).body
   })
@@ -201,7 +201,7 @@ suite('a plan whose total is zero', () => {
       included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(0) }], extra_branches_limit: null,
       included_users: 3, included_storage_mb: 20480, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(2900) }], storage_prices: [{ cadence: monthly, amount: money(100) }],
       // B: a plan that costs nothing has no trial; it starts active instead of ending past_due.
-      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000001', trial_days: 0, grace_days: 7, auto_suspend: true, auto_renew_allowed: true })
+      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, grace_days: 7, auto_suspend: true, auto_renew_allowed: true })
     expect(draft.status, JSON.stringify(draft.body)).toBe(201)
     const validated = await api('POST', `/plans/${draft.body.id}/validate`, { edit_revision: 1, reason: 'Free acceptance' })
     expect(validated.status, JSON.stringify(validated.body)).toBe(200)

@@ -160,7 +160,21 @@
       "unpaidLeaveTypes": "Unpaid leave types",
       "unpaidLeaveTypesHint": "Days of these leaves are deducted from the month's pay.",
       "annualLeaveTypeHint": "Required to compute leave encashment at end of service.",
-      "chooseAnnualLeave": "Choose a leave type"
+      "chooseAnnualLeave": "Choose a leave type",
+      "unpaidLeaveServiceRule": "Unpaid leave and length of service",
+      "unpaidLeaveServiceRuleHint": "Sets which unpaid leave days are taken off the length of service when end-of-service pay is computed.",
+      "unpaidLeaveServiceRules": {
+        "beyond_20_per_leave": "Days beyond 20 in a single leave",
+        "all_days": "All days",
+        "none": "Nothing is deducted"
+      },
+      "absenceServiceRule": "Absence and length of service",
+      "absenceServiceRuleHint": "Sets whether absence days are taken off the length of service when end-of-service pay is computed.",
+      "absenceServiceRules": {
+        "all_days": "All days",
+        "none": "Nothing is deducted"
+      },
+      "serviceRuleApplies": "Applies to new computations: estimates, draft settlements at their next save, and the next provision, which books the difference once. Approved settlements and posted entries do not change."
     },
     "gosi": {
       "title": "GOSI contribution rates",

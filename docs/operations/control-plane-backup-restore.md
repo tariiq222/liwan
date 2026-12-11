@@ -16,24 +16,39 @@ Status: a scratch PostgreSQL 16 drill used the filesystem store and a database m
 
 ## Schedule, RPO and retention
 
-Run the script on the host that can reach the control plane database, from the repository root, with the environment described in `deploy/control-plane/env.example`:
+Install the units from `deploy/control-plane/` on the host that can reach the control plane database. They run `/opt/liwan/current/deploy/control-plane/backup-control-plane.sh` with the environment of `/etc/liwan/control-backup.env` (mode 0600, copied from `control-backup.env.example`, whose variables are described in `deploy/control-plane/env.example`):
+
+| Unit | Runs | When |
+| --- | --- | --- |
+| `liwan-control-backup@.service` with `liwan-control-backup.timer` | `backup-control-plane.sh hourly` (kept 7 days) | every 30 minutes |
+| `liwan-control-backup@.service` with `liwan-control-backup-daily.timer` | `backup-control-plane.sh daily` (kept 30 days) | once a day at 02:15 UTC |
+| `liwan-control-backup-check.service` with `liwan-control-backup-check.timer` | `backup-control-plane.sh check` | every 10 minutes |
 
 ```sh
-# every 30 minutes, kind "hourly" (kept 7 days)
-*/30 * * * *  deploy/control-plane/backup-control-plane.sh hourly
-# once a day, kind "daily" (kept 30 days)
-15 2 * * *    deploy/control-plane/backup-control-plane.sh daily
-# a watchdog from a second host or a second scheduler (it needs only the bucket and alert variables): alerts when the newest backup is older than the RPO
-*/10 * * * *  deploy/control-plane/backup-control-plane.sh check
+install -m 0644 deploy/control-plane/liwan-control-backup@.service deploy/control-plane/liwan-control-backup.timer deploy/control-plane/liwan-control-backup-daily.timer /etc/systemd/system/
+install -m 0600 deploy/control-plane/control-backup.env.example /etc/liwan/control-backup.env   # then fill it in
+systemctl daemon-reload
+systemctl enable --now liwan-control-backup.timer liwan-control-backup-daily.timer
 ```
 
-A release holds the control database against this backup only when the backup runs as root on the release host with the default lock directory (`/run/liwan-backup-locks`, no `LIWAN_BACKUP_LOCK_DIR`): it then exits 75 during a release and the script skips that run without an alert, while a scheduler on another host or as another user is not covered by the hold.
+A release holds the control database against this backup: from its backup phase to the point of no return it holds the control-plane backup lock (and every tenant's). A capture that meets the hold exits 75, writes nothing, and the script skips that run without an alert. The hold works only when the backup and the release use the same lock directory, `/run/liwan-backup-locks` by default (no `LIWAN_BACKUP_LOCK_DIR`). `liwan-control-backup@.service` creates it with `RuntimeDirectory=liwan-backup-locks` (mode 0700, `RuntimeDirectoryPreserve=yes`, so it survives between runs and stays visible to the release, which runs as root on the release host). `ProtectSystem=strict` leaves `/run` read-only, and `PrivateTmp` hides only `/tmp`, so the directory has to come from the unit. A scheduler on another host, or one that runs as another user or with another `LIWAN_BACKUP_LOCK_DIR`, is not covered by the hold.
 
-A daily capture that meets a release hold is not lost: the script leaves a marker `daily-owed` in `LIWAN_CONTROL_BACKUP_STATE_DIR` (default: the work root's path plus `.state`; it is not the work root, which is emptied after each run), the next `hourly` run takes the daily too, and a daily that succeeds removes the marker. A marker that cannot be written raises `backup_failed`.
+A daily capture that meets a release hold is not lost: the script leaves a marker `daily-owed` in `LIWAN_CONTROL_BACKUP_STATE_DIR` (default: the work root's path plus `.state`, which lies inside the unit's `StateDirectory=liwan-control-backup`; it is not the work root, which is emptied after each run), the next `hourly` run takes the daily too, and a daily that succeeds removes the marker. A marker that cannot be written raises `backup_failed`. `check` still runs `backup_stale` when the newest backup grows older than the RPO.
+
+The check unit is for a second host: it needs only the bucket variables and the alert channels in the same env file, reads the bucket and writes nothing.
+
+```sh
+install -m 0644 deploy/control-plane/liwan-control-backup-check.service deploy/control-plane/liwan-control-backup-check.timer /etc/systemd/system/
+install -m 0600 deploy/control-plane/control-backup.env.example /etc/liwan/control-backup.env   # then fill in only the bucket and alert variables
+systemctl daemon-reload
+systemctl enable --now liwan-control-backup-check.timer
+```
+
+`deploy/control-plane/test_control_backup_units.py` pins the schedules, the script path and the env file name to this section.
 
 The script captures, then prunes with the pipeline's retention rule (hourly 7 days, daily 30 days, the newest of each kind always kept), and on any failure runs `deploy/alerts.py backup_failed --database control-plane --reason ...` (email and Telegram). `check` runs `python3 -B -m deploy.backup age --control-plane` and runs `backup_stale --database control-plane` when the newest complete backup is older than 3600 seconds.
 
-RPO. The owner's target is one hour. A dump loses everything written after the newest capture started, so the worst case is the cadence plus the capture duration. At an hourly cadence that is more than one hour, and the age (measured from the capture start) crosses 3600 seconds every hour while the next capture is still running, so `backup_stale` would fire. The 30 minute cadence above keeps the worst case near 30 minutes plus the dump time. This is a property of the schedule, not something the code enforces: the cadence is the operator's entry.
+RPO. The owner's target is one hour. A dump loses everything written after the newest capture started, so the worst case is the cadence plus the capture duration. At an hourly cadence that is more than one hour, and the age (measured from the capture start) crosses 3600 seconds every hour while the next capture is still running, so `backup_stale` would fire. The 30 minute cadence of the hourly timer keeps the worst case near 30 minutes plus the dump time. This is a property of the schedule, not something the code enforces: the cadence is the operator's entry.
 
 Is a dump enough? For a one hour RPO, yes, provided the cadence is 30 minutes or less, captures complete, and the alerts are delivered. It gives no point-in-time recovery: the data between the newest dump and the loss is gone. Continuous WAL archiving would be needed for an RPO of seconds or to stop at an exact moment before a bad change. It is not built. It would take `wal_level=replica`, `archive_mode=on` and an `archive_command` that encrypts and uploads each WAL segment to the Riyadh bucket (pgBackRest or WAL-G with an S3-compatible endpoint and client-side encryption, or a small script reusing `openssl` and `deploy/s3_client.py`), periodic base backups with their own retention, a monitored archive lag, a point-in-time restore procedure (`recovery_target_time`) and a drill for it. The bucket, region, encryption and alert rules would stay the same.
 
@@ -138,12 +153,12 @@ python3 -B -m deploy.backup status --record /var/tmp/control-plane-drill-example
 
 `--compare-with` also requires the counts, the sequence and the migration version to equal the source database. Writes since capture can cause differences, so a drill against a live source can report a mismatch. Drop only the scratch database afterwards. The record holds `finished_at`, `backup_age_seconds_at_start`, `elapsed_seconds`, `rpo_ok` and `rto_ok`. `status` reports verified only if the restore passed, the one-hour RPO and four-hour RTO hold, and the record is fresh.
 
-Offline checks: `PYTHONPATH=deploy python3 -B -m unittest deploy/test_backup.py` and `PYTHONPATH=deploy python3 -B -m unittest deploy/control-plane/test_restore_control_plane.py` (both run in the CI `static` stage).
+Offline checks: `PYTHONPATH=deploy python3 -B -m unittest deploy/test_backup.py` and `PYTHONPATH=deploy python3 -B -m unittest deploy/control-plane/test_restore_control_plane.py` (both run in the CI `static` stage). The unit files are checked by `PYTHONPATH=deploy python3 -B -m unittest deploy/control-plane/test_control_backup_units.py`.
 
 ## Not covered and still open
 
-- No schedule is installed and no real bucket has been written; the first production capture, its multipart upload and a restore from the bucket are untested.
+- The repository ships the capture and check units and a test that pins them to this document. Nothing was installed or run on a host, and `systemd-analyze verify` was not run on them. No real bucket has been written; the first production capture, its multipart upload and a restore from the bucket are untested.
 - The restore was timed only on a tiny scratch database. The 4 hour RTO is unmeasured for the production database.
-- The `check` watchdog on the same host as the captures fails with them; it should run elsewhere.
+- The `check` watchdog on the same host as the captures fails with them; install `liwan-control-backup-check.timer` on a second host.
 - No point-in-time recovery (see above).
 - Entitlement drift after a restore (step 4) and payments that left no row (step 2) are manual decisions.

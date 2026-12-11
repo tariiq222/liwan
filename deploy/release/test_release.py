@@ -103,7 +103,7 @@ if {require!r} and {require!r} not in text:
 
 STACK_FILES = ('deploy/__init__.py', 'deploy/odoo_sizing.py', 'deploy/release/__init__.py', 'deploy/release/common.py',
                'deploy/release/pools.py', 'deploy/stack/__init__.py', 'deploy/stack/render.py', 'deploy/stack/compose.yml',
-               'deploy/stack/odoo.conf.template', 'deploy/stack/Caddyfile')
+               'deploy/stack/odoo.conf.template', 'deploy/stack/Caddyfile', 'deploy/control-plane/compose.production.yml')
 
 
 def write_smoke(checkout):

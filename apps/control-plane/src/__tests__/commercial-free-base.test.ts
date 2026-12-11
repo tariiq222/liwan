@@ -38,7 +38,7 @@ vi.mock('../commercial/expiry-push.js', async original => {
   return { ...real, pushCommercialExpiry: vi.fn(real.pushCommercialExpiry) }
 })
 
-const POLICY = '6f1c3d8e-0000-4000-8000-000000000001'
+const POLICY = '6f1c3d8e-0000-4000-8000-000000000002'
 const PAID_KEYS = ['pmo.enabled', 'pmo.change_control', 'pmo.baselines', 'pmo.evm']
 const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS
@@ -336,7 +336,7 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
     await lapse(f)
     await lock(f)
     const [first] = await generateRenewals(pool, { now, subscription_id: f.subscription, returnOrigin: origin })
-    expect(first?.due_now.minor).toBe(Math.round((2 * 2900 + 19900) * 1.15))
+    expect(first?.due_now.minor).toBe(2 * 2900 + 19900)
     expect((await getSubscription(pool, f.customer)).applied?.bundle_revision_ids).toEqual([secondBundle.id])
   })
 
@@ -371,7 +371,7 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
     const paidDays = Math.max(0, Math.min(cycleDays, daysBetween(periodStart, riyadhDate((await row(f.subscription)).trial_ends_at))))
     const unpaidDays = cycleDays - paidDays
     const converted = await convertTrial(pool, { customer_id: f.customer, now: conversionAt, returnOrigin: origin })
-    expect(converted.order?.due_now.minor).toBe(Math.round((19900 + Math.round(5800 * unpaidDays / cycleDays)) * 1.15))
+    expect(converted.order?.due_now.minor).toBe(19900 + Math.round(5800 * unpaidDays / cycleDays))
     expect((await getSubscription(pool, f.customer)).state).toBe('trialing')
     expect((await pool.query("SELECT 1 FROM shared_jobs WHERE control_tenant_id=$1 AND payload->>'origin'='trial-end'", [f.tenant])).rowCount).toBe(0)
     const prior = (await getSubscription(pool, f.customer)).applied!.id
@@ -1044,7 +1044,7 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
     for (let pass = 0; pass < 20 && await day() !== period.next; pass++) await processFulfillmentOutbox(pool, { limit: 100 })
     expect(await day()).toBe(period.next)
     const [next] = await generateRenewals(pool, { now: new Date(`${period.next}T09:00:00+03:00`), subscription_id: f.subscription, returnOrigin: origin })
-    expect(next?.due_now.minor).toBe(Math.round(19900 * 1.15))
+    expect(next?.due_now.minor).toBe(19900)
     const charged = (await pool.query("SELECT key FROM invoice_lines WHERE invoice_id=(SELECT id FROM invoices WHERE order_id=$1) AND kind<>'tax' AND amount_minor>0", [next!.id])).rows
     expect(charged.map(line => line.key)).toEqual([expect.stringContaining(bundle.id)])
   })
@@ -1086,15 +1086,32 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
       const preview = await trialEndPreview(pool, paid.customer, now)
       expect(preview.status).toBe('trialing')
       expect(preview.first_invoice).toBeNull()
-      expect(preview.price_after_trial).toEqual({ currency: 'SAR', exponent: 2, minor: Math.round(19900 * 1.15) })
+      expect(preview.price_after_trial).toEqual({ currency: 'SAR', exponent: 2, minor: 19900 })
       const free = await endedTrial({ bundle_revision_ids: [] }, true, during)
       expect((await trialEndPreview(pool, free.customer, now)).price_after_trial).toBeNull()
+    })
+
+    it('shows no price after the trial, and no price line in the reminder, for a subscription stored on the VAT policy', async () => {
+      const f = await endedTrial({}, true, new Date(now.getTime() - 11 * 86_400_000))
+      expect((await trialEndPreview(pool, f.customer, now)).price_after_trial).toEqual({ currency: 'SAR', exponent: 2, minor: 19900 })
+      // Dev data from before the guard: the applied revision names the 15% policy. Revisions are immutable, so the guard trigger is lifted for the fixture.
+      const revision = (await pool.query('SELECT applied_revision_id FROM subscriptions WHERE customer_id=$1', [f.customer])).rows[0].applied_revision_id
+      await pool.query('ALTER TABLE subscription_revisions DISABLE TRIGGER subscription_revisions_guard')
+      try {
+        await pool.query("UPDATE subscription_revisions SET snapshot=jsonb_set(snapshot,'{policy_revision_id}',to_jsonb($2::text)) WHERE id=$1", [revision, '6f1c3d8e-0000-4000-8000-000000000001'])
+      } finally { await pool.query('ALTER TABLE subscription_revisions ENABLE TRIGGER subscription_revisions_guard') }
+      expect((await trialEndPreview(pool, f.customer, now)).price_after_trial).toBeNull()
+      const { sent, mail } = mailbox()
+      await sendTrialNotices(pool, { now, mail, returnOrigin: origin })
+      const text: string = sent.find(m => m.to === `${f.customer}@example.test`).text
+      expect(text).toContain('الحدود بعد التجربة')
+      expect(text).not.toMatch(/لتستمر تطبيقاتك|To keep your apps|تستمر خطتك مجانًا|continues free/)
     })
 
     it('shows the price the trial checkout charges per period, with every paid quantity', async () => {
       const f = await endedTrial({ requested_users: 5, requested_storage_mb: 40960, requested_extra_branches: 2 }, true, during)
       const preview = await trialEndPreview(pool, f.customer, now)
-      expect(preview.price_after_trial!.minor).toBeGreaterThan(Math.round(19900 * 1.15))
+      expect(preview.price_after_trial!.minor).toBeGreaterThan(19900)
       const converted = await convertTrial(pool, { customer_id: f.customer, now, returnOrigin: origin })
       const checkout = (await pool.query('SELECT payload FROM commercial_quotes WHERE id=(SELECT quote_id FROM orders WHERE id=$1)', [converted.order!.id])).rows[0].payload
       expect(preview.price_after_trial).toEqual(checkout.next_renewal)
@@ -1152,11 +1169,11 @@ suite('trial end keeps the company on the free base (issue 491)', () => {
       const { sent, mail } = mailbox()
       await sendTrialNotices(pool, { now, mail, returnOrigin: origin })
       const text: string = sent.find(m => m.to === `${f.customer}@example.test`).text
-      expect(text).toContain('لتستمر تطبيقاتك بعد التجربة: 228.85 ر.س. شهريًا')
+      expect(text).toContain('لتستمر تطبيقاتك بعد التجربة: 199.00 ر.س. شهريًا')
       expect(text).toContain('«راجع الاشتراك»')
       expect(text).toContain('with "Review subscription"')
       expect(text).not.toContain('ستكون الفاتورة الأولى أقل')
-      expect(text).toContain('To keep your apps after the trial: 228.85 SAR monthly')
+      expect(text).toContain('To keep your apps after the trial: 199.00 SAR monthly')
       expect(text).toContain('3 مستخدمين، 20 جيجابايت للتخزين، فرع إضافي واحد')
       expect(text).not.toMatch(/ميبيبايت|MiB|أول فاتورة|First invoice/)
       expect(text).toMatch(/\((باقي|المتبقي) (3 أيام|يومان|يوم واحد)\)/)

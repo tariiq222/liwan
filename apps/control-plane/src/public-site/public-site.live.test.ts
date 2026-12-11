@@ -68,7 +68,6 @@ describe.skipIf(!url)('public site routes on scratch PostgreSQL', () => {
 
   describe('pricing', () => {
     const api = client(pool)
-    const VAT_POLICY_ID = '6f1c3d8e-0000-4000-8000-000000000001'
     const NONE_POLICY_ID = '6f1c3d8e-0000-4000-8000-000000000002'
 
     async function publishBundle(opts: { appId: string; featureKey: string; monthlyMinor: number; yearlyMinor?: number }) {
@@ -134,20 +133,20 @@ describe.skipIf(!url)('public site routes on scratch PostgreSQL', () => {
       for (const bid of bundleIds) expect(serialized).not.toContain(bid)
     })
 
-    it('supports dynamic apps (projects, people, crm), included bundle in free.apps, non-zero base, vat_exclusive and custom trial_days', async () => {
+    it('supports dynamic apps (projects, people, crm), included bundle in free.apps, non-zero base, the untaxed policy and custom trial_days', async () => {
       const projects = await publishBundle({ appId: 'projects', featureKey: 'pmo.enabled', monthlyMinor: 0, yearlyMinor: 0 })
       const people = await publishBundle({ appId: 'people', featureKey: 'hr.enabled', monthlyMinor: 19900, yearlyMinor: 199000 })
       const crm = await publishBundle({ appId: 'crm', featureKey: 'crm.enabled', monthlyMinor: 9900, yearlyMinor: 99000 })
       const plan = await publishPlan({
         baseMonthlyMinor: 29900, baseYearlyMinor: 299000,
         includedIds: [projects.id], optionalIds: [people.id, crm.id],
-        policyId: VAT_POLICY_ID, trialDays: 30,
+        policyId: NONE_POLICY_ID, trialDays: 30,
       })
       const answer = await post(handler({ planId: plan.plan_id }), PUBLIC_PRICING_PATH, pricingRequest())
       expect(answer.status).toBe(200)
       const parsed = publicPricingSchema.parse(answer.data)
       expect(parsed).toMatchObject({
-        currency: 'SAR', tax: 'vat_exclusive', tax_rate_bps: 1500, trial_days: 30,
+        currency: 'SAR', tax: 'none', trial_days: 30,
         base: { monthly: 299, annual: 2990 },
         free: { apps: ['tasks', 'chat', 'meetings', 'ai', 'documents', 'operations', 'projects'] },
         apps: [
@@ -156,7 +155,7 @@ describe.skipIf(!url)('public site routes on scratch PostgreSQL', () => {
         ],
       })
       const serialized = JSON.stringify(answer.data)
-      for (const secretId of [plan.plan_id, plan.id, projects.id, people.id, crm.id, releaseId, VAT_POLICY_ID]) {
+      for (const secretId of [plan.plan_id, plan.id, projects.id, people.id, crm.id, releaseId, NONE_POLICY_ID]) {
         expect(serialized).not.toContain(secretId)
       }
     })

@@ -51,7 +51,7 @@ function runtime(server: boolean, transport: (url: string, options: any) => unkn
   }
   const asyncData = installed('dist/app/composables/asyncData.js', bindings, server, '({useAsyncData,useNuxtData,refreshNuxtData})')
   const useFetch = installed('dist/app/composables/fetch.js', {
-    ...bindings, ...asyncData, $fetch: transport, useRequestFetch: () => transport,
+    ...bindings, ...asyncData, $fetch$1: transport, useRequestFetch: () => transport,
     alwaysRunFetchOnKeyChange: false, fetchDefaults: {}, routeTypedFetch: false,
   }, server, 'useFetch')
   return { ...asyncData, useFetch, app, cookie }

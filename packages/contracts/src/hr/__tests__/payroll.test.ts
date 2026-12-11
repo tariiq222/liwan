@@ -33,6 +33,8 @@ import {
   HrPayrollRunSchema,
   HrPayrollRunStateSchema,
   HrPayrollRevisionSchema,
+  HR_ABSENCE_SERVICE_RULES,
+  HR_UNPAID_LEAVE_SERVICE_RULES,
   HrPayrollSettingsPatchSchema,
   HrPayrollSettingsSchema,
   HrPayslipInputsPatchSchema,
@@ -201,7 +203,8 @@ describe('payslip schemas', () => {
 
 describe('payroll settings schemas', () => {
   const SETTINGS = {
-    day_divisor: 30, structure: { id: 1, name: 'هيكل' }, unpaid_leave_types: [{ id: 2, name: 'بدون راتب' }], annual_leave_type: null, revision: 0,
+    day_divisor: 30, structure: { id: 1, name: 'هيكل' }, unpaid_leave_types: [{ id: 2, name: 'بدون راتب' }], annual_leave_type: null,
+    unpaid_leave_service_rule: 'beyond_20_per_leave', absence_service_rule: 'all_days', revision: 0,
   }
 
   it('accepts settings, a partial patch, and GOSI rates', () => {
@@ -212,6 +215,24 @@ describe('payroll settings schemas', () => {
     expect(HrGosiRateWriteSchema.safeParse(RATE_WRITE).success).toBe(true)
     expect(HrGosiRatePatchSchema.parse({ employer_rate: 12, revision: 2 })).toEqual({ employer_rate: 12, revision: 2 })
     expect(HrPayrollRevisionSchema.parse({ revision: 2 })).toEqual({ revision: 2 })
+  })
+
+  it('accepts every end-of-service service rule and rejects an unknown one', () => {
+    for (const rule of HR_UNPAID_LEAVE_SERVICE_RULES) {
+      expect(HrPayrollSettingsSchema.safeParse({ ...SETTINGS, unpaid_leave_service_rule: rule }).success).toBe(true)
+      expect(HrPayrollSettingsPatchSchema.safeParse({ unpaid_leave_service_rule: rule, revision: 1 }).success).toBe(true)
+    }
+    for (const rule of HR_ABSENCE_SERVICE_RULES) {
+      expect(HrPayrollSettingsSchema.safeParse({ ...SETTINGS, absence_service_rule: rule }).success).toBe(true)
+      expect(HrPayrollSettingsPatchSchema.safeParse({ absence_service_rule: rule, revision: 1 }).success).toBe(true)
+    }
+    expect(HR_UNPAID_LEAVE_SERVICE_RULES).toEqual(['beyond_20_per_leave', 'all_days', 'none'])
+    expect(HR_ABSENCE_SERVICE_RULES).toEqual(['all_days', 'none'])
+    expect(HrPayrollSettingsSchema.safeParse({ ...SETTINGS, unpaid_leave_service_rule: 'beyond_20' }).success).toBe(false)
+    expect(HrPayrollSettingsSchema.safeParse({ ...SETTINGS, absence_service_rule: 'beyond_20_per_leave' }).success).toBe(false)
+    expect(HrPayrollSettingsSchema.safeParse({ ...SETTINGS, absence_service_rule: undefined }).success).toBe(false)
+    expect(HrPayrollSettingsPatchSchema.safeParse({ unpaid_leave_service_rule: 'x', revision: 1 }).success).toBe(false)
+    expect(HrPayrollSettingsPatchSchema.safeParse({ absence_service_rule: 'beyond_20_per_leave', revision: 1 }).success).toBe(false)
   })
 
   it('requires the revision a settings write read', () => {

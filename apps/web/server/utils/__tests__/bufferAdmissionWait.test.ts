@@ -83,3 +83,20 @@ it('refuses to load with an invalid pool variable instead of falling back to the
   vi.resetModules()
   await expect(import('../bufferAdmission.mjs')).rejects.toThrow('NUXT_ODOO_POOL_HEAVY_ACTIVE must be an integer from 1 to 256')
 })
+
+// A pool is shared fairly: a tenant's flood cannot take the credits or the queue places another tenant waits for.
+it.each(['session', 'heavy'] as const)('shares the %s pool between tenants: a quiet tenant takes a place from a full flood and the next credit', async (pool) => {
+  const acquire = createBodyAdmission(pool)
+  const { POOL_LIMITS } = await import('../bufferAdmission.mjs')
+  const { active, queued } = POOL_LIMITS[pool]
+  const holders = await Promise.all(Array.from({ length: active }, () => acquire(client().req, client().res, 'flood')))
+  const flood = Array.from({ length: queued }, () => { const caller = client(); return { caller, result: outcome(acquire(caller.req, caller.res, 'flood')) } })
+  // The flood's own next request is refused; the quiet tenant's is queued and costs the flood its newest place.
+  expect(await outcome(acquire(client().req, client().res, 'flood'))).toEqual({ refused: 502 })
+  const quiet = outcome(acquire(client().req, client().res, 'quiet'))
+  expect(await flood.at(-1)!.result).toEqual({ refused: 502 })
+  expect(flood.at(-1)!.caller.res.listenerCount('close')).toBe(0)
+  // One completion hands the credit to the quiet tenant, not to the older queued flood requests.
+  holders[0]!()
+  expect(await quiet).toHaveProperty('value')
+})
