@@ -123,14 +123,15 @@ export function createFairQueue(limit, maxQueued) {
     }
     return chosen
   }
-  /** Frees one queue place for `tenant` by refusing the newest waiter of the tenant holding the most places.
+  /** Frees one queue place for `tenant` by refusing the newest non-urgent waiter of the tenant holding the most places.
+   * An urgent waiter is never the victim; when the longest queue holds none, the newcomer is refused instead.
    * @param {string} tenant */
   function makeRoom(tenant) {
     /** @type {{ tenant: string, line: Entry[] } | undefined} */
     let longest
     for (const [owner, line] of waiting) if (!longest || line.length > longest.line.length) longest = { tenant: owner, line }
     if (!longest || longest.line.length <= (waiting.get(tenant)?.length ?? 0) + 1) return false
-    const victim = longest.line[longest.line.length - 1]
+    const victim = longest.line.findLast(entry => !entry.urgent)
     if (!victim) return false
     unqueue(longest.tenant, victim)
     victim.waiter.refused()
@@ -211,7 +212,9 @@ function createAdmission(skipBodyless, pool, waitMs) {
       const result = queue.acquire(tenant, { granted: release => { cleanup(); resolve(release) }, refused: () => { cleanup(); refuse() } })
       if (result.status === 'granted') { resolve(result.release); return }
       if (result.status === 'refused') { refuse(); return }
-      function cancel() { result.cancel(); cleanup(); refuse() }
+      // Taken here, where `result` is narrowed to the queued case: the hoisted `cancel` below cannot rely on that narrowing.
+      const leaveQueue = result.cancel
+      function cancel() { leaveQueue(); cleanup(); refuse() }
       const onClose = () => { if (!res.writableEnded) cancel() }
       const timer = setTimeout(cancel, waitMs)
       req.once('aborted', cancel); req.once('error', cancel); res.once('close', onClose)

@@ -141,6 +141,34 @@ it('serves an urgent waiter before a waiter of a tenant with fewer slots', async
   expect(quiet.state.release).toBeUndefined()
 })
 
+// The urgent waiter already holds the single heavy write place: losing its queue place to a newcomer would waste that wait.
+it('never refuses an urgent waiter to make room, and refuses the newcomer when the longest queue holds only urgent ones', async () => {
+  vi.useFakeTimers()
+  const gate = await loadGate(1, 3)
+  const holder = request(gate, 'flood')
+  const ordinary = [request(gate, 'flood'), request(gate, 'flood')]
+  const urgent = gate.acquire(undefined, WAIT_MS, 'flood', true).then(() => 'granted', (error: { statusCode?: number }) => `refused:${error.statusCode}`)
+  await settle()
+  // The queue is full (two ordinary, then the urgent one last): the newcomer displaces the newest ordinary waiter.
+  const quiet = request(gate, 'quiet')
+  await settle()
+  expect(quiet.state.refused).toBeUndefined()
+  expect(ordinary.map(item => item.state.refused)).toEqual([undefined, 502])
+  holder.state.release!()
+  expect(await Promise.race([urgent, settle().then(() => 'pending')])).toBe('granted')
+
+  // A queue that holds only urgent waiters of the longest tenant has nothing to give: the newcomer is refused.
+  const only = await loadGate(1, 2)
+  const running = request(only, 'flood')
+  const urgentOnly = [only.acquire(undefined, WAIT_MS, 'flood', true), only.acquire(undefined, WAIT_MS, 'flood', true)].map(item => item.then(() => 'granted', () => 'refused'))
+  await settle()
+  const newcomer = request(only, 'quiet')
+  await settle()
+  expect(newcomer.state.refused).toBe(502)
+  running.state.release!()
+  expect(await Promise.race([urgentOnly[0]!, settle().then(() => 'pending')])).toBe('granted')
+})
+
 const TOKEN = 'synthetic-fair-admission-token'.repeat(3)
 const HOSTS = { a: 'a.example.test', b: 'b.example.test' }
 const HEAVY_WRITE = { timeoutMs: 40_000, write: true }
