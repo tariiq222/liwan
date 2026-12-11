@@ -88,12 +88,14 @@ ENV_WATCH_STATE_FILE = 'LIWAN_HOST_WATCH_STATE_FILE'
 
 REASON_TENANT_LIST = 'the list of tenants could not be read'
 REASON_TENANT_BINDING = 'the database of the tenant could not be read from the registry'
+REASON_STATE_FILE = 'the state file was damaged or unreadable, so earlier announcements are forgotten'
 REASON_FRESHNESS = 'the freshness check could not run'
 TARGET_REGISTRY = 'tenant-registry'
 CODE_TENANT_LIST = 'tenant_list'
 CODE_TENANT_BINDING = 'tenant_binding'
 CODE_HTTPS_PROBE = 'https_probe'
 CODE_BACKUP_AGE = 'backup_age'
+CODE_STATE_FILE = 'state_file'
 CHECK_FAILED_PREFIX = f'{alerts.AlertEvent.CHECK_FAILED.value.name}.'
 
 Check = tuple[str, str]
@@ -112,6 +114,16 @@ class StateError(Exception):
 
 class HeartbeatError(Exception):
     """The heartbeat address did not answer; the text never carries the address."""
+
+
+class RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """A 3xx is an answer of its own, never a page to follow: a redirect to a login page or to http is not a healthy address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
+
+
+OPENER = urllib.request.build_opener(RefuseRedirects)
 
 
 class ProbeError(Exception):
@@ -157,6 +169,18 @@ class Announcements:
         self.now = now
         self.entries = entries if entries is not None else {}
         self.dirty = False
+        self.damaged = False
+
+    @classmethod
+    def load_or_reset(cls, path: Path, now: datetime) -> Announcements:
+        """The memory, or an empty one marked damaged (and to be rewritten) when the file cannot be used."""
+        try:
+            return cls.load(path, now)
+        except StateError:
+            memory = cls(path, now)
+            memory.damaged = True
+            memory.dirty = True
+            return memory
 
     @classmethod
     def load(cls, path: Path, now: datetime) -> Announcements:
@@ -194,7 +218,9 @@ class Announcements:
         if entry is None:
             return True
         same = entry['event'] == message.event.value.name and entry['signature'] == self._signature(message)
-        return not same or self.now - datetime.fromisoformat(entry['at']) >= RENOTIFY_AFTER
+        announced_at = datetime.fromisoformat(entry['at'])
+        # An entry stamped in the future (a clock that jumped and was corrected) would mute the alert for good.
+        return not same or announced_at > self.now or self.now - announced_at >= RENOTIFY_AFTER
 
     def settle(self, outcome: alerts.Outcome) -> None:
         """Remember an announcement the owner got, forget a condition that cleared, keep what is still waiting."""
@@ -229,6 +255,8 @@ class Announcements:
             try:
                 with os.fdopen(handle, 'w', encoding='utf-8') as out:
                     json.dump({'version': STATE_VERSION, 'announced': dict(sorted(self.entries.items()))}, out)
+                    out.flush()
+                    os.fsync(out.fileno())
                 os.chmod(temporary, 0o600)
                 os.replace(temporary, self.path)
             except BaseException:
@@ -280,6 +308,11 @@ class Session:
         named = f' ({type(error).__name__})' if error is not None else ''
         sys.stderr.write(f'host-checks: {check_code} {target}: {reason}{named}\n')
         self.check(['check_failed', '--check', check_code, '--target', target, '--reason', reason])
+
+    def report_state(self) -> None:
+        """Say once that the memory was unusable: the run goes on without it and the file is rewritten."""
+        if self.memory.damaged:
+            self.failed(CODE_STATE_FILE, self.memory.path.name, REASON_STATE_FILE)
 
     def passed(self, check_code: str, target: str) -> None:
         self.memory.clear((f'{CHECK_FAILED_PREFIX}{check_code}', target))
@@ -345,7 +378,7 @@ class HostChecksConfig:
 def send_heartbeat(url: str) -> None:
     """Call the heartbeat address once; any answer that is not a success raises, without the address."""
     try:
-        with urllib.request.urlopen(url, timeout=HEARTBEAT_TIMEOUT_SECONDS):  # noqa: S310 (https is enforced above)
+        with OPENER.open(url, timeout=HEARTBEAT_TIMEOUT_SECONDS):
             pass
     except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as error:
         raise HeartbeatError(f'the heartbeat call failed ({type(error).__name__})') from error
@@ -366,6 +399,7 @@ def run(config: HostChecksConfig, dispatch: Dispatch, memory: Announcements, *,
         heartbeat: Callable[[str], None] = send_heartbeat) -> int:
     """Run every check, and call the heartbeat only when all of them ended well."""
     session = Session(dispatch, memory)
+    session.report_state()
     for argv in config.host_commands():
         session.check(argv)
     try:
@@ -431,7 +465,7 @@ class BucketStore:
 def probe_address(url: str) -> None:
     """One HTTPS request with certificate verification; anything but a 2xx answer raises a closed reason."""
     try:
-        with urllib.request.urlopen(url, timeout=PROBE_TIMEOUT_SECONDS) as response:  # noqa: S310 (https is enforced above)
+        with OPENER.open(url, timeout=PROBE_TIMEOUT_SECONDS) as response:
             status = response.status
     except urllib.error.HTTPError as error:
         raise ProbeError(f'the address answered HTTP {error.code}') from error
@@ -451,6 +485,7 @@ def watch(config: WatchConfig, dispatch: Dispatch, memory: Announcements, *,
           invoke: schedule.Invoke = schedule.invoke_cli) -> int:
     """Probe the watched host's addresses and backups; every probe runs whatever the others found."""
     session = Session(dispatch, memory)
+    session.report_state()
     for url in config.urls:
         label = address_label(url)
         try:
@@ -492,8 +527,8 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None, *,
         config = (WatchConfig if watching else HostChecksConfig).from_environment(environment)
         path = state_path(environment, ENV_WATCH_STATE_FILE if watching else ENV_STATE_FILE,
                           'host-watch.json' if watching else 'host-checks.json')
-        memory = Announcements.load(path, now if now is not None else datetime.now(timezone.utc))
-    except (alerts.AlertError, ConfigError, StateError) as error:
+        memory = Announcements.load_or_reset(path, now if now is not None else datetime.now(timezone.utc))
+    except (alerts.AlertError, ConfigError) as error:
         sys.stderr.write(f'host-checks: {error}\n')
         return EXIT_REFUSED
     send = dispatch if dispatch is not None else (lambda command, gate: alerts.dispatch(command, env=environment, gate=gate))

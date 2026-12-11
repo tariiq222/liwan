@@ -65,6 +65,8 @@ DEFAULT_DB_CONNECTIONS_PERCENT = 80
 DEFAULT_STUCK_SECONDS = 3600
 # The Paymob reconciliation starts warning about a checkout a day after it was created, so a day is unresolved, not slow.
 DEFAULT_CHECKOUT_UNRESOLVED_SECONDS = 86400
+# Nothing closes an abandoned checkout by itself, so the count has an upper age: it is announced for its first week and then drops out.
+DEFAULT_CHECKOUT_WINDOW_SECONDS = 7 * 86400
 DEFAULT_PSQL = 'psql'
 MAINTENANCE_DATABASE = 'postgres'
 PROBE_TIMEOUT_SECONDS = 30
@@ -100,6 +102,7 @@ SQL_UNRESOLVED_CHECKOUTS = (
     " WHERE provider.code = 'paymob' AND tx.operation = 'online_redirect' AND tx.source_transaction_id IS NULL"
     " AND tx.provider_reference IS NOT NULL AND tx.state IN ('draft', 'pending', 'error')"
     " AND tx.create_date < (now() AT TIME ZONE 'utc') - make_interval(secs => {seconds})"
+    " AND tx.create_date >= (now() AT TIME ZONE 'utc') - make_interval(secs => {window_seconds})"
 )
 # Docker's own health states; only UNHEALTHY is an alert, STARTING settles by itself.
 DOCKER_HEALTHY = 'healthy'
@@ -927,12 +930,15 @@ def check_crons(probes: Probes, *, psql: str, database: str, timestamp: datetime
 
 
 def check_checkouts(probes: Probes, *, psql: str, database: str, timestamp: datetime,
-                    max_age_seconds: int = DEFAULT_CHECKOUT_UNRESOLVED_SECONDS) -> AlertMessage | None:
+                    max_age_seconds: int = DEFAULT_CHECKOUT_UNRESOLVED_SECONDS,
+                    window_seconds: int = DEFAULT_CHECKOUT_WINDOW_SECONDS) -> AlertMessage | None:
     _require(max_age_seconds > 0, 'the unresolved age must be a positive number of seconds')
+    _require(window_seconds > max_age_seconds, 'the checkout window must be longer than the unresolved age')
     if not _query_numbers(probes, psql, database, SQL_HAS_PAYMENT_TRANSACTIONS)[0]:
         return None
     count = _query_numbers(probes, psql, database,
-                           SQL_UNRESOLVED_CHECKOUTS.format(seconds=max_age_seconds))[0]
+                           SQL_UNRESOLVED_CHECKOUTS.format(seconds=max_age_seconds,
+                                                           window_seconds=window_seconds))[0]
     return _stuck_message(AlertEvent.CHECKOUT_UNRESOLVED, database=database, counts={'paymob_checkout': count},
                           max_age_seconds=max_age_seconds, timestamp=timestamp)
 
@@ -988,8 +994,9 @@ def _checked_message(event: AlertEvent, args: argparse.Namespace, probes: Probes
         return check_db_connections(probes, host=args.host, psql=args.psql, database=args.database,
                                     threshold_percent=args.threshold_percent, timestamp=timestamp)
     check = TENANT_CHECKS[event]
+    window = {'window_seconds': args.window_seconds} if event is AlertEvent.CHECKOUT_UNRESOLVED else {}
     return check(probes, psql=args.psql, database=args.database,
-                 max_age_seconds=args.max_age_seconds, timestamp=timestamp)
+                 max_age_seconds=args.max_age_seconds, timestamp=timestamp, **window)
 
 
 def _message_for(args: argparse.Namespace, probes: Probes, timestamp: datetime) -> AlertMessage | None:
@@ -1125,6 +1132,10 @@ def build_parser() -> argparse.ArgumentParser:
         tenant_check.add_argument('--database', required=True, help='tenant database to inspect')
         tenant_check.add_argument('--max-age-seconds', type=int, default=default_seconds,
                                   help=f'age at which the work counts (default {default_seconds})')
+        if event is AlertEvent.CHECKOUT_UNRESOLVED:
+            tenant_check.add_argument('--window-seconds', type=int, default=DEFAULT_CHECKOUT_WINDOW_SECONDS,
+                                      help='age after which a checkout is no longer counted '
+                                           f'(default {DEFAULT_CHECKOUT_WINDOW_SECONDS})')
         tenant_parsers.append(tenant_check)
     for database_check in (connections, *tenant_parsers):
         database_check.add_argument('--psql', default=DEFAULT_PSQL, help='psql executable; PG* variables connect it')

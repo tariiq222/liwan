@@ -14,6 +14,7 @@ import ssl
 import tempfile
 import unittest
 import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -205,10 +206,11 @@ class TestHeartbeat(HostRunCase):
         self.assertNotIn(HEARTBEAT, stderr)
 
     def test_the_real_call_raises_a_closed_error_whatever_the_library_throws(self):
-        for error in (urllib.error.URLError(HEARTBEAT), http.client.InvalidURL(f"URL can't contain control characters. {HEARTBEAT}"),
+        for error in (urllib.error.HTTPError(HEARTBEAT, 302, 'Found', {}, None), urllib.error.URLError(HEARTBEAT),
+                      http.client.InvalidURL(f"URL can't contain control characters. {HEARTBEAT}"),
                       ValueError(HEARTBEAT), TimeoutError(HEARTBEAT)):
             with self.subTest(error=type(error).__name__), \
-                    mock.patch.object(host_checks.urllib.request, 'urlopen', side_effect=error), \
+                    mock.patch.object(host_checks.OPENER, 'open', side_effect=error), \
                     self.assertRaises(host_checks.HeartbeatError) as raised:
                 host_checks.send_heartbeat(HEARTBEAT)
             self.assertNotIn('ping-1f3a', str(raised.exception))
@@ -265,11 +267,28 @@ class TestNoChannelFailsLoudly(StateCase):
         code, calls, _ = self.main(['probe'], ENV)
         self.assertEqual((code, calls), (host_checks.EXIT_REFUSED, []))
 
-    def test_a_damaged_state_file_refuses_instead_of_alerting_blind(self):
+    def test_a_damaged_state_file_is_told_to_the_owner_the_run_goes_on_and_the_file_is_repaired(self):
         self.state.write_text('{not json', encoding='utf-8')
         code, calls, stderr = self.main([], ENV)
-        self.assertEqual((code, calls), (host_checks.EXIT_REFUSED, []))
-        self.assertIn('damaged', stderr)
+        self.assertEqual(code, host_checks.EXIT_FAILED)
+        self.assertEqual(calls[0][:3], ['check_failed', '--check', 'state_file'])
+        self.assertIn('tls_expiring', [call[0] for call in calls])
+        self.assertIn('state_file', stderr)
+        self.memory()  # the file was rewritten and loads again
+        self.assertEqual(len([call for call in self.main([], ENV)[1] if call[:3] == ['check_failed', '--check', 'state_file']]), 0)
+
+    def test_an_unreadable_state_file_is_treated_the_same_way(self):
+        with mock.patch.object(Path, 'read_text', side_effect=PermissionError):
+            code, calls, _ = self.main([], ENV)
+        self.assertEqual((code, calls[0][:3]), (host_checks.EXIT_FAILED, ['check_failed', '--check', 'state_file']))
+
+    def test_the_watcher_reports_a_damaged_state_file_before_probing(self):
+        recorder = Recorder()
+        memory = host_checks.Announcements.load_or_reset(self.state, NOW)
+        memory.damaged = True
+        self.quietly(lambda: host_checks.watch(WATCH, recorder, memory, probe=lambda url: None,
+                                               invoke=lambda argv: (0, '')))
+        self.assertEqual(recorder.calls[0][:3], ['check_failed', '--check', 'state_file'])
 
 
 def healthy_probes(*, cron: str = '0', error: str | None = None) -> alerts.Probes:
@@ -363,6 +382,24 @@ class TestWhatIsRemembered(HostRunCase):
         with contextlib.redirect_stderr(stderr):
             host_checks.run(CONFIG, Recorder(), memory, tenants=list, heartbeat=lambda url: None)
         self.assertEqual(host_checks.Announcements.load(self.state, NOW).entries, {})
+
+    def test_the_state_is_flushed_to_disk_before_it_replaces_the_old_file(self):
+        memory = self.memory()
+        memory.entries['cron_stuck|db'] = {'event': 'cron_stuck', 'signature': 's', 'at': NOW.isoformat()}
+        memory.dirty = True
+        with mock.patch.object(host_checks.os, 'fsync') as fsync:
+            memory.save()
+        fsync.assert_called_once()
+        self.assertIn('cron_stuck|db', self.memory().entries)
+
+    def test_an_entry_stamped_in_the_future_never_mutes_the_alert(self):
+        memory = self.memory()
+        message = alerts.check_crons(healthy_probes(cron='2'), psql='psql', database='db', timestamp=NOW)
+        memory.entries['cron_stuck|db'] = {'event': 'cron_stuck', 'signature': message.observed,
+                                           'at': (NOW + timedelta(days=30)).isoformat()}
+        self.assertTrue(memory.gate(('cron_stuck', 'db'), message))
+        memory.entries['cron_stuck|db']['at'] = (NOW - timedelta(minutes=5)).isoformat()
+        self.assertFalse(memory.gate(('cron_stuck', 'db'), message))
 
     def test_a_damaged_entry_is_refused(self):
         self.state.write_text(json.dumps({'version': 1, 'announced': {'k|t': {'event': 'x'}}}), encoding='utf-8')
@@ -463,14 +500,24 @@ class TestTheWatcher(StateCase):
             (http.client.InvalidURL(url), 'InvalidURL'),
         )
         for error, words in cases:
-            with self.subTest(words=words), mock.patch.object(host_checks.urllib.request, 'urlopen', side_effect=error), \
+            with self.subTest(words=words), mock.patch.object(host_checks.OPENER, 'open', side_effect=error), \
                     self.assertRaisesRegex(host_checks.ProbeError, words) as raised:
                 host_checks.probe_address(url)
             self.assertNotIn('abc', str(raised.exception))
         response = mock.MagicMock()
         response.__enter__.return_value.status = 204
-        with mock.patch.object(host_checks.urllib.request, 'urlopen', return_value=response):
+        with mock.patch.object(host_checks.OPENER, 'open', return_value=response):
             host_checks.probe_address(url)
+
+    def test_a_redirect_is_a_failure_not_a_followed_page(self):
+        request = urllib.request.Request('https://app.example.test/healthz')
+        with self.assertRaises(urllib.error.HTTPError) as raised:
+            host_checks.RefuseRedirects().redirect_request(request, None, 302, 'Found', {}, 'http://login.example.test/')
+        self.assertEqual(raised.exception.code, 302)
+        with mock.patch.object(host_checks.OPENER, 'open', side_effect=raised.exception), \
+                self.assertRaisesRegex(host_checks.ProbeError, 'HTTP 302'):
+            host_checks.probe_address('https://app.example.test/healthz')
+        self.assertTrue(any(isinstance(handler, host_checks.RefuseRedirects) for handler in host_checks.OPENER.handlers))
 
     def test_the_label_drops_credentials_and_the_query(self):
         self.assertEqual(host_checks.address_label('https://user:pw@app.example.test:8443/healthz?token=abc'),

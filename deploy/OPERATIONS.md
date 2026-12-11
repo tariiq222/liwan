@@ -782,9 +782,13 @@ started by `liwan-host-checks.timer`. One failing check does not stop the others
 when an alert was not delivered, a check could not measure, or no alert channel is configured, so the unit
 shows failed. After a run in which every check ended well it calls the optional
 `LIWAN_HOST_CHECKS_HEARTBEAT_URL` (https, a secret, never printed). The run remembers what it announced
-(the unit's `StateDirectory`): the same alert for the same check and target is sent again only when its
-measured value changes or after 24 hours, and a cleared condition is forgotten, so a standing problem does
-not repeat every five minutes. After the first database timeout the other database checks of that run are
+(the unit's `StateDirectory`): the same alert for the same check and target is sent again only after 24 hours,
+or earlier when its value changes, and a cleared condition is forgotten, so a standing problem does not repeat every
+five minutes. An early re-send on a changed value applies to the counted events (stuck queues, stuck crons, unresolved
+checkouts) and to `check_failed` and `backup_failed`; the certificate days, inode and connection percentages and a
+backup's age change on every run, so their changes are not news (inodes going from 81% to 99% stays silent for up to
+24 hours). A damaged or unreadable state file is announced once as `check_failed` (`state_file`), the run goes on with
+an empty memory and exits non-zero, and the file is rewritten. After the first database timeout the other database checks of that run are
 not run. A damaged or unwritable state file fails the run.
 
 The two Oracle VMs watch each other (owner decision D1, 2026-12-11), with no third server and no hosted
@@ -794,7 +798,8 @@ freshness of its newest tenant and control plane backups in the bucket (the same
 run). It opens no database, reads no registry of the watched host, and alerts through its own
 `LIWAN_ALERT_*` channels. What to probe is in its own env file (`host-watch.env.example`:
 `LIWAN_HOST_WATCH_NAME`, `LIWAN_HOST_WATCH_URLS`, `LIWAN_HOST_WATCH_BACKUP_SOURCES`, plus the bucket read
-key). It does not consume the heartbeat of the watched host and runs no listener: a host whose timer alone
+key). It checks only the backup sources written in that file: a new tenant is not watched until the file is edited.
+A redirect from a health address counts as a failure. It does not consume the heartbeat of the watched host and runs no listener: a host whose timer alone
 stopped, while its endpoints still answer, is not noticed by it. If both hosts go down together (a
 Jeddah-wide outage), nobody watches. Neither timer has been installed on a live host.
 
@@ -834,7 +839,11 @@ section is what an operator does with its warning.
 the owner is the alert event `checkout_unresolved` of the Alerts section above: `deploy/alerts.py` counts,
 per tenant database, the Paymob checkouts the cron still asks about (`online_redirect`, no parent
 transaction, a gateway reference, state `draft`, `pending` or `error`) that were created more than a day
-ago (`--max-age-seconds`, default 86400), reading `payment_transaction` and `payment_provider` only.
+ago (`--max-age-seconds`, default 86400) and less than 7 days ago (`--window-seconds`, default 604800), reading
+`payment_transaction` and `payment_provider` only. The window is there because nothing closes an abandoned checkout
+by itself: it is announced during its first week and then drops out of the count, so a checkout still unresolved
+after a week is no longer reported by this alert (only its hourly log lines remain), and a real stuck one has been
+announced daily by then.
 `liwan-host-checks.timer` runs it for every tenant the registry binds. The alert gives the count; the
 per-checkout detail stays in the log lines described below.
 

@@ -1066,6 +1066,23 @@ class TestRepeatedChecks(unittest.TestCase):
         outcome, _ = self.dispatch(['cron_stuck', '--database', TENANT_DATABASE], fake_probes(error='probe broke'))
         self.assertFalse(outcome.timed_out)
 
+    def test_an_abandoned_checkout_is_counted_only_inside_its_first_week(self):
+        seen: list[str] = []
+        base = fake_probes(answers={'payment_provider': '1'})
+        probes = Probes(tls_expiry=base.tls_expiry, inodes=base.inodes,
+                        query=lambda psql, database, sql: (seen.append(sql), base.query(psql, database, sql))[1])
+        self.dispatch(['checkout_unresolved', '--database', TENANT_DATABASE], probes)
+        sql = seen[-1]
+        self.assertIn(f'make_interval(secs => {alerts.DEFAULT_CHECKOUT_UNRESOLVED_SECONDS})', sql)
+        self.assertIn(f'>= (now() AT TIME ZONE \'utc\') - make_interval(secs => {7 * 86400})', sql)
+        self.dispatch(['checkout_unresolved', '--database', TENANT_DATABASE, '--window-seconds', '1000000'], probes)
+        self.assertIn('secs => 1000000)', seen[-1])
+
+    def test_a_window_not_longer_than_the_age_is_refused(self):
+        outcome, calls = self.dispatch(['checkout_unresolved', '--database', TENANT_DATABASE, '--max-age-seconds', '100',
+                                        '--window-seconds', '100'], fake_probes())
+        self.assertEqual((outcome.code, calls), (alerts.EXIT_REFUSED, []))
+
     def test_the_real_psql_timeout_is_a_timeout_error(self):
         with mock.patch.object(alerts.subprocess, 'run', side_effect=subprocess.TimeoutExpired('psql', 30)), \
                 self.assertRaises(alerts.CheckTimeout):
