@@ -127,7 +127,6 @@ elif "SELECT state" in ' '.join(args): print('installed')
         self.environment.pop('GITHUB_STEP_SUMMARY', None)
         # The odoo stage sets the signatures flag itself; one inherited from the caller must not satisfy its test.
         self.environment.pop('LIWAN_REQUIRE_ODOO_SIGNATURES', None)
-        # The odoo stage sets the signatures flag itself; one inherited from the caller must not satisfy its test.
 
     def fake(self, name, body):
         file = self.bin / name

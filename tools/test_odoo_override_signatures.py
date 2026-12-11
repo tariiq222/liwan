@@ -249,6 +249,14 @@ class TestDetection(Trees):
         self.assertIn('vendored', [e['addon'] for e in found.record['overrides']])
         self.assertEqual(found.outside_release, [])
 
+    def test_a_release_module_without_a_manifest_is_an_error_not_a_traceback(self):
+        self.set_release('liwan_x', 'liwan_missing')
+        with self.assertRaisesRegex(tool.OdooSourceError, 'liwan_missing'):
+            scan(self.root, self.odoo)
+        with contextlib.redirect_stderr(io.StringIO()) as err, mock.patch.object(tool, 'checkout_problem', return_value=None):
+            self.assertEqual(main(['--odoo-root', str(self.odoo)], self.root, self.root / 'record.json'), 2)
+        self.assertIn('liwan_missing', err.getvalue())
+
     def test_a_missing_release_solution_is_an_error(self):
         (self.root / 'deploy/catalog/solutions/platform_v1.json').unlink()
         with self.assertRaisesRegex(tool.OdooSourceError, 'no release solution'):

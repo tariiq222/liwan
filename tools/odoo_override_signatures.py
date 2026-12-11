@@ -384,7 +384,10 @@ def installed_modules(manifests: dict[str, dict], seeds: set[str]) -> set[str]:
 
 def release_modules(root: Path) -> set[str]:
     """The LiwanOS modules of the current release: what `tools/catalog_check.py --release-modules` prints."""
-    current = catalog_check.current_release(root)
+    try:
+        current = catalog_check.current_release(root)
+    except catalog_check.ClosureError as error:
+        raise OdooSourceError(f'the release solution names the module {error} that has no readable manifest under {root / catalog_check.ADDONS_DIR}') from error
     if current is None:
         raise OdooSourceError(f'no release solution under {root / catalog_check.CATALOG_DIR}/solutions')
     return set(current[1])
