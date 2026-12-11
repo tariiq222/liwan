@@ -151,6 +151,16 @@ def is_sendable_document(document, company):
     return bool(document.liwan_zatca_environment) and document.liwan_zatca_environment == company._liwan_zatca_runtime_mode()
 
 
+def is_other_environment_invoice(move):
+    """Whether ``move`` carries a ZATCA document of another environment than its company is in now.
+
+    ZATCA never received such an invoice as a real one, so a credit or debit note of it would be reported against an
+    invoice the authority does not know: no note of it is made.
+    """
+    document = zatca_document(move)
+    return bool(document) and not is_sendable_document(document, move.company_id)
+
+
 def dump_zatca_overdue_reporting(company):
     cutoff = fields.Datetime.now() - timedelta(hours=REPORTING_WARNING_HOURS)
     # Stock ``_l10n_sa_is_simplified``: the commercial partner of the customer is a person (not ``is_company``).

@@ -147,7 +147,7 @@ describe('finance ZATCA contracts', () => {
 
   it('names the stable ZATCA error codes', () => {
     expect(FinanceZatcaErrorCodeSchema.options).toContain('zatca_unavailable')
-    expect(FinanceZatcaErrorCodeSchema.options).toEqual(expect.arrayContaining(['zatca_backlog_pending', 'zatca_responsibility_not_acknowledged', 'zatca_certificate_still_valid', 'zatca_test_documents_not_acknowledged']))
+    expect(FinanceZatcaErrorCodeSchema.options).toEqual(expect.arrayContaining(['zatca_backlog_pending', 'zatca_responsibility_not_acknowledged', 'zatca_certificate_still_valid', 'zatca_test_documents_not_acknowledged', 'zatca_test_document']))
     expect(() => FinanceZatcaErrorCodeSchema.parse('zatca_production_not_released')).toThrow()
     expect(() => FinanceZatcaErrorCodeSchema.parse('zatca_made_up')).toThrow()
   })

@@ -38472,6 +38472,7 @@
           "zatca_certificate_still_valid",
           "zatca_not_onboarded",
           "zatca_not_applicable",
+          "zatca_test_document",
           "company_profile_incomplete",
           "retry_too_soon"
         ],

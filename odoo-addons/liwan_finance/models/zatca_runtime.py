@@ -103,10 +103,16 @@ class AccountEdiFormat(models.Model):
             # environment it was created in. The error keeps the callbacks in place, because stock marks a job that
             # has no callback as sent without sending anything (``account_edi/models/account_edi_document.py:186-189``).
             if not is_sendable_document(zatca_document(invoice), company):
-                return {invoice: {
-                    'error': self.env._('The document belongs to another ZATCA environment and is never sent to this one.'),
-                    'blocking_level': 'error',
-                }}
+                # Without a chain index the invoice was never accepted or answered and returns to draft (a post that
+                # raced the switch left the old stamp): posting it again stamps the new document with this environment.
+                if not invoice.l10n_sa_chain_index:
+                    error = self.env._(
+                        'The document was created in another ZATCA environment and is never sent to this one. '
+                        'Reset the invoice to draft and post it again.',
+                    )
+                else:
+                    error = self.env._('The document belongs to another ZATCA environment and is never sent to this one.')
+                return {invoice: {'error': error, 'blocking_level': 'error'}}
             with _omit_gateway_log_payloads():
                 return post(invoice)
 

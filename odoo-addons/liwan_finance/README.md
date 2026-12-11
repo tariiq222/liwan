@@ -734,7 +734,11 @@ otherwise 422 `zatca_test_documents_not_acknowledged` (field `acknowledge_test_d
 `details {test_documents}`). The switch writes a second audit row, `zatca_test_documents_acknowledged` (the company,
 outcome = the count). The single send point is `guarded_post` in `models/zatca_runtime.py`, which the hourly cron and
 the manual routes both reach: a document whose environment differs from the company's, or has none, gets a blocking
-error and is never sent. A switch to production also needs `acknowledge_responsibility: true`
+error and is never sent; for an invoice that was never accepted (no chain index) that error says to reset the invoice to
+draft and post it again. Stock deletes the waiting document of an invoice that is cancelled or reset to draft (`account.move.button_draft`), so a document posted again is a new one stamped with the company's current environment. An invoice whose document carries another
+environment than the company's offers no `credit_note` or `debit_note` action, and `POST /invoices/<id>/credit-note` and
+`.../debit-note` answer 422 `zatca_test_document`: the note would be reported to ZATCA against an invoice it never received.
+A switch to production also needs `acknowledge_responsibility: true`
 (422 `zatca_responsibility_not_acknowledged`): the
 customer, as taxpayer, owns its FATOORA portal access, OTPs, certificate revocations and the correctness of its
 invoices, and LiwanOS, as solution provider, owns the e-invoicing unit behaviour. Certificates cannot be renewed before

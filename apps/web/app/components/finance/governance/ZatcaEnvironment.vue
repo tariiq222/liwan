@@ -77,6 +77,7 @@ async function submit() {
   <SharedRecordSection variant="panel" :title="t('financeGovernance.zatca.environment.title')" data-testid="finance-zatca-environment">
     <p class="font-semibold" data-testid="finance-zatca-mode">{{ t(`financeGovernance.zatca.environment.modes.${mode}`) }}</p>
     <p class="mt-1 text-sm text-muted">{{ t(mode === 'prod' ? 'financeGovernance.zatca.environment.locked' : 'financeGovernance.zatca.environment.resetNote') }}</p>
+    <p v-if="testDocuments > 0 && !open" class="mt-1 text-sm text-muted" data-testid="finance-zatca-test-documents-note">{{ t('financeGovernance.zatca.environment.testDocuments.count', { count: testDocuments }, testDocuments) }}</p>
     <UButton v-if="canSwitch && !open" class="mt-3" color="neutral" variant="outline" icon="i-lucide-arrow-left-right" :disabled="!hydrated" :label="t('financeGovernance.zatca.environment.change')" data-testid="finance-zatca-mode-open" @click="start" />
     <form v-if="open" class="liwan-form mt-3" data-testid="finance-zatca-mode-form" @submit.prevent="review">
       <UFormField :label="t('financeGovernance.zatca.environment.target')" name="finance-zatca-target">

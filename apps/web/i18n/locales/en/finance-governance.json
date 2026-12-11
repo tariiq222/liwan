@@ -137,6 +137,7 @@
         "zatca_responsibility_not_acknowledged": "Accept the responsibility split before moving to production.",
         "zatca_not_onboarded": "The journal is not connected to ZATCA.",
         "zatca_not_applicable": "This document is not a posted e-invoice.",
+        "zatca_test_document": "ZATCA never received this invoice as a real one: it was issued in a test environment. No credit or debit note can be made for it.",
         "company_profile_incomplete": "Complete the company tax number and address (street and city) in the company profile before linking to ZATCA."
       },
       "setupHint": "The company's full e-invoicing readiness is shown in",

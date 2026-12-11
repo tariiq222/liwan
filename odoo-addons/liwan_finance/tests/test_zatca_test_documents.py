@@ -12,7 +12,7 @@ from pathlib import Path
 from odoo.exceptions import UserError
 from odoo.tests import tagged
 
-from .zatca_common import PRODUCTION_URL, LiwanZatcaCase
+from .zatca_common import PRODUCTION_URL, LiwanZatcaCase, unreachable
 from odoo.addons.liwan_finance.serializers.zatca import zatca_document
 
 MODE = '/api/v1/finance/zatca/mode'
@@ -344,3 +344,108 @@ class TestZatcaDocumentEnvironmentMigration(ZatcaEnvironmentCase):
                 with self.assertRaisesRegex(UserError, rf'{self.company.display_name} \(id {self.company.id}\)'):
                     self._migrate()
                 self.assertFalse(old.liwan_zatca_environment)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestZatcaPostAfterSwitch(ZatcaEnvironmentCase):
+    """An invoice that ZATCA never accepted follows the company's environment when it is posted again."""
+
+    def _route(self, invoice, action):
+        return self.api('POST', f'{INVOICES}/{invoice["id"]}/{action}', json={})
+
+    def test_an_invoice_never_accepted_that_is_posted_again_after_the_switch_is_a_production_document(self):
+        self.onboarded_journal()
+        self.login_as('finance_manager')
+        invoice = self.sale_invoice()
+        document = self._document(invoice)
+        self.assertEqual((document.state, document.liwan_zatca_environment), ('to_send', 'sandbox'))
+        # Stock cancels a posted invoice through ``button_draft``, which deletes the document that waits: nothing of the
+        # sandbox survives to be reused, so the stamp cannot go stale.
+        self.assertEqual(self._route(invoice, 'cancel').status_code, 200)
+        self.assertFalse(document.exists())
+        self.assertEqual(self._status()['test_documents'], 0)
+        self.force_api_mode('prod')
+        self.login_as('finance_manager')
+        self.assertEqual(self._route(invoice, 'reset-to-draft').status_code, 200)
+        self.assertEqual(self._route(invoice, 'post').status_code, 200)
+        self.assertEqual(self._document(invoice).liwan_zatca_environment, 'prod')
+        # It is sent to production and is a real invoice, not a test one.
+        self.zatca.gateways.clear()
+        self.assertEqual(self.submit(invoice).json()['environment'], 'prod')
+        self.assertEqual(self.zatca.gateways, {PRODUCTION_URL})
+        self.assertEqual(self._status()['test_documents'], 0)
+        self.assertEqual(self.api('GET', f'{INVOICES}/{invoice["id"]}').json()['zatca_environment'], 'prod')
+
+    def test_a_cancelled_unsent_invoice_does_not_hold_the_switch_or_enter_its_count(self):
+        self.onboarded_journal()
+        self.login_as('finance_manager')
+        cancelled = self.sale_invoice()
+        self.assertEqual(self._route(cancelled, 'cancel').status_code, 200)
+        response = self._switch('preprod')
+        self.assertEqual(response.json(), {'api_mode': 'preprod', 'changed': True, 'test_documents': 0})
+        self.assertFalse(self._events(ACKNOWLEDGED))
+
+    def test_a_document_stamped_before_the_switch_says_to_post_the_invoice_again_and_that_works(self):
+        self.onboarded_journal()
+        self.login_as('finance_manager')
+        invoice = self.sale_invoice()
+        self.force_api_mode('prod')
+        refused = self.submit(invoice)
+        self.assertRefused(refused, 422, 'zatca_local_error')
+        message = refused.json()['details']['submission']['errors'][0]['message']
+        self.assertIn('Reset the invoice to draft and post it again', message)
+        # Doing what it says: the new document takes the environment of the company and is sent to it.
+        self.assertEqual(self._route(invoice, 'reset-to-draft').status_code, 200)
+        self.assertEqual(self._route(invoice, 'post').status_code, 200)
+        self.assertEqual(self._document(invoice).liwan_zatca_environment, 'prod')
+        self.assertEqual(self.submit(invoice).json()['state'], 'accepted')
+
+    def test_a_document_that_may_have_reached_zatca_is_not_told_to_be_posted_again(self):
+        self.onboarded_journal()
+        invoice = self.sale_invoice()
+        self.zatca.answers['invoices/clearance/single'] = unreachable
+        self.assertRefused(self.submit(invoice), 502, 'zatca_unavailable')
+        self.force_api_mode('prod')
+        self.elapse_retry_spacing(invoice)
+        refused = self.submit(invoice, 'retry')
+        self.assertRefused(refused, 422, 'zatca_local_error')
+        message = refused.json()['details']['submission']['errors'][0]['message']
+        self.assertIn('another ZATCA environment', message)
+        self.assertNotIn('Reset the invoice', message)
+
+
+@tagged('post_install', '-at_install', 'liwan')
+class TestZatcaTestInvoiceNotes(ZatcaEnvironmentCase):
+    """No credit or debit note of an invoice that only a test environment received: ZATCA would get a note of an unknown invoice."""
+
+    NOTES = ('credit-note', 'debit-note')
+
+    def _actions(self, invoice):
+        body = self.api('GET', f'{INVOICES}/{invoice["id"]}').json()
+        return set(body['allowed_actions']) | {item['action'] for item in body['blocked_actions']}
+
+    def _moves(self):
+        return self.env['account.move'].search_count([('company_id', '=', self.company.id)])
+
+    def test_an_invoice_of_an_earlier_environment_offers_and_creates_no_note(self):
+        self.onboarded_journal()
+        invoice = self._accepted()[0]
+        self.assertTrue({'credit_note', 'debit_note'} <= self._actions(invoice))
+        self.force_api_mode('prod')
+        self.login_as('finance_manager')
+        self.assertFalse({'credit_note', 'debit_note'} & self._actions(invoice))
+        before = self._moves()
+        for note in self.NOTES:
+            with self.subTest(note=note):
+                self.assertRefused(self.api('POST', f'{INVOICES}/{invoice["id"]}/{note}', json={}), 422, 'zatca_test_document')
+        self.assertEqual(self._moves(), before)
+
+    def test_an_invoice_of_the_current_environment_keeps_both_notes(self):
+        self.onboarded_journal()
+        self.force_api_mode('prod')
+        self.login_as('finance_manager')
+        invoice = self.sale_invoice()
+        self.assertTrue({'credit_note', 'debit_note'} <= self._actions(invoice))
+        for note in self.NOTES:
+            with self.subTest(note=note):
+                self.assertEqual(self.api('POST', f'{INVOICES}/{invoice["id"]}/{note}', json={}).status_code, 201)

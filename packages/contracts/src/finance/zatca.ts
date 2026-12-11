@@ -104,7 +104,7 @@ export const FinanceZatcaErrorCodeSchema = z.enum([
   'zatca_unavailable', 'zatca_rejected', 'zatca_local_error', 'zatca_unauthorized', 'zatca_mode_not_allowed',
   'zatca_environment_busy', 'zatca_backlog_pending', 'zatca_responsibility_not_acknowledged', 'zatca_test_documents_not_acknowledged',
   'zatca_certificate_still_valid',
-  'zatca_not_onboarded', 'zatca_not_applicable', 'company_profile_incomplete', 'retry_too_soon',
+  'zatca_not_onboarded', 'zatca_not_applicable', 'zatca_test_document', 'company_profile_incomplete', 'retry_too_soon',
 ])
 
 export type FinanceZatcaMessage = z.infer<typeof FinanceZatcaMessageSchema>
