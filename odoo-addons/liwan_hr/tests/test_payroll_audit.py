@@ -33,7 +33,7 @@ PROFILE = {
 COMPENSATION = {
     'basic_wage': 10000, 'housing_allowance': 2500, 'transport_allowance': 1000, 'other_allowance': 0,
     'iban': NEW_IBAN, 'bank_id': None, 'gosi_number': '123456789', 'gosi_registration_date': '2024-01-01',
-    'relationship_type': 'consultant',
+    'relationship_type': 'consultant', 'statutory_benefits_apply': False,
 }
 DEPARTURE = date(2026, 11, 30)
 # Also parsed against HR_PAYROLL_AUDIT_ACTIONS by packages/contracts/src/hr/__tests__/payrollAudit.test.ts.
@@ -164,6 +164,7 @@ class TestPayrollAudit(PayrollCase):
         self.assertLessEqual({'basic_wage', 'housing_allowance', 'iban', 'gosi_number'}, set(changes))
         # Who reclassified the relationship, and to what, stays answerable; pay data stays name-only.
         self.assertEqual(changes.pop('relationship_type'), ('employee', 'consultant'))
+        self.assertEqual(changes.pop('statutory_benefits_apply'), ('true', 'false'))
         self.assertTrue(all(values == (False, False) for values in changes.values()))
         values = self._all_values()
         for secret in (IBAN, NEW_IBAN, '8000', '10000', '123456789'):

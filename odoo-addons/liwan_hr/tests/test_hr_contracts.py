@@ -126,7 +126,7 @@ class TestHrContracts(LiwanHrCase):
         self.assertEqual(res.json()['nationality'], {'id': saudi.id, 'name': saudi.name})
         self.assertEqual(self.hr_emp.current_version_id.country_id, saudi)
         # The GOSI class payroll computes is read from that same nationality.
-        compensation = self.env['liwan.hr.compensation'].new({'gosi_registration_date': '2020-01-01'})
+        compensation = self.env['liwan.hr.compensation'].new({'gosi_registration_date': '2020-01-01', 'statutory_benefits_apply': True})
         self.assertEqual(
             self.env['liwan.hr.payroll.calculator']._liwan_gosi_class(
                 self.hr_emp.current_version_id, compensation, fields.Date.today(),

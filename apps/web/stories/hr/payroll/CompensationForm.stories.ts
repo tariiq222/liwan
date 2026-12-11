@@ -27,6 +27,7 @@ const meta = {
       gosi_registration_date: '2024-01-01',
       nationality: { id: 186, name: 'السعودية', code: 'SA' },
       relationship_type: 'employee',
+      statutory_benefits_apply: true,
       currency: 'SAR',
     },
     backTo: '/hr/employees/3',
@@ -44,3 +45,8 @@ type Story = StoryObj<typeof meta>
 export const Edit: Story = { name: 'تعديل' }
 
 export const New: Story = { name: 'تسجيل أول مرة', args: { compensation: null } }
+
+export const Contractor: Story = {
+  name: 'متعاقد مستقل بلا تأمينات',
+  args: { compensation: { ...meta.args.compensation, relationship_type: 'independent_contractor', statutory_benefits_apply: false } },
+}

@@ -44839,6 +44839,9 @@
             ],
             "type": "string"
           },
+          "statutory_benefits_apply": {
+            "type": "boolean"
+          },
           "transport_allowance": {
             "minimum": 0,
             "type": "number"
@@ -44857,6 +44860,7 @@
           "gosi_registration_date",
           "nationality",
           "relationship_type",
+          "statutory_benefits_apply",
           "currency"
         ],
         "type": "object"
@@ -44926,6 +44930,9 @@
             ],
             "type": "string"
           },
+          "statutory_benefits_apply": {
+            "type": "boolean"
+          },
           "transport_allowance": {
             "minimum": 0,
             "type": "number"
@@ -44940,7 +44947,8 @@
           "bank_id",
           "gosi_number",
           "gosi_registration_date",
-          "relationship_type"
+          "relationship_type",
+          "statutory_benefits_apply"
         ],
         "type": "object"
       },

@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from odoo import fields, models
 
-from odoo.addons.liwan_hr.models.payroll_math import eos_award, money
+from odoo.addons.liwan_hr.models.payroll_math import money
 
 PROVISION_CASE = 'termination'
 
@@ -32,7 +32,7 @@ class LiwanHrPayrollEosAccrual(models.Model):
         settlement = self.env['liwan.hr.payroll.eos.settlement']
         if not (start := settlement._liwan_service_start(employee, month_end)) or start > month_end:
             return money(0)
-        return eos_award(compensation._liwan_fixed_wage(), settlement._liwan_service_years(employee, start, month_end), PROVISION_CASE)
+        return compensation._liwan_eos_award(settlement._liwan_service_years(employee, start, month_end), PROVISION_CASE)
 
     def _liwan_paid_since_accrual(self, run, accruals):
         """``{employee: EOS paid out of the provision since that employee's last remembered accrual}``.
