@@ -8,6 +8,7 @@ from odoo import api, fields, models
 from .eos_case import EOS_CASE_SELECTION
 from .payroll_calculator import ABSENCE_INPUT
 from .payroll_math import (
+    absence_service_days,
     continuous_service_start,
     covered_periods,
     day_amount,
@@ -144,14 +145,18 @@ class LiwanHrPayrollEosSettlement(models.Model):
         for leave in leaves:
             first = max(leave.request_date_from, start)
             last = min(leave.request_date_to, day)
-            for offset in range((last - first).days + 1):
-                current = first + timedelta(days=offset)
-                covered[current] += calculator._liwan_leave_days(leave, current, current)
+            span = (last - first).days + 1
+            if span <= 0:
+                continue
+            # The leave's days inside the window, in the unit the salary deduction uses, spread over its days.
+            share = calculator._liwan_leave_days(leave, first, last) / span
+            for offset in range(span):
+                covered[first + timedelta(days=offset)] += share
         return unpaid_leave_service_days(settings.unpaid_leave_service_rule, covered, start, day)
 
     @api.model
-    def _liwan_absence_service_days(self, employee, leaves, start, day):
-        """Approved payslip unpaid absence days inside ``[start, day]``.
+    def _liwan_absence_service_days(self, employee, leaves, settings, start, day):
+        """Approved payslip unpaid absence days inside ``[start, day]`` that the company's rule takes off the service.
 
         Unpaid absence reads ``WV_ABSENCE_DAYS`` inputs on approved (``done``), non-credit-note, non-refunded
         payslips overlapping ``[start, day]``, clamping each payslip's sum at zero and capping it to the calendar
@@ -184,7 +189,7 @@ class LiwanHrPayrollEosSettlement(models.Model):
                 (calculator._liwan_leave_days(leave, window_start, window_end) for leave in leaves), Decimal(0),
             )
             absence_days += min(absence, max(Decimal(0), window_days - slip_leave_days))
-        return absence_days
+        return absence_service_days(settings.absence_service_rule, absence_days)
 
     @api.model
     def _liwan_service_years(self, employee, start, day, settings=None):
@@ -193,7 +198,7 @@ class LiwanHrPayrollEosSettlement(models.Model):
         leaves = self.env['liwan.hr.payroll.calculator']._liwan_unpaid_leaves(employee, settings, [(start, day)])
         unpaid_days = (
             self._liwan_unpaid_leave_service_days(leaves, settings, start, day)
-            + self._liwan_absence_service_days(employee, leaves, start, day)
+            + self._liwan_absence_service_days(employee, leaves, settings, start, day)
         )
         return service_years(start, day, unpaid_days)
 

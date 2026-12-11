@@ -5,7 +5,8 @@ from odoo.tests import tagged
 from .payroll_common import PayrollCase
 
 SETTINGS_KEYS = {
-    'day_divisor', 'structure', 'unpaid_leave_types', 'annual_leave_type', 'unpaid_leave_service_rule', 'revision',
+    'day_divisor', 'structure', 'unpaid_leave_types', 'annual_leave_type', 'unpaid_leave_service_rule',
+    'absence_service_rule', 'revision',
 }
 RATE_KEYS = {
     'id', 'branch', 'nationality_class', 'date_from', 'employee_rate', 'employer_rate',
@@ -39,6 +40,7 @@ class TestPayrollSettings(PayrollCase):
         self.assertEqual(set(body), SETTINGS_KEYS)
         self.assertEqual((body['day_divisor'], body['revision']), (30, 0))
         self.assertEqual(body['unpaid_leave_service_rule'], 'beyond_20_per_leave')
+        self.assertEqual(body['absence_service_rule'], 'all_days')
         unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
         self.assertIn(unpaid.id, [item['id'] for item in body['unpaid_leave_types']])
         self.assertEqual(body['annual_leave_type']['id'], self.env.ref('hr_holidays.leave_type_paid_time_off').id)
@@ -110,6 +112,43 @@ class TestPayrollSettings(PayrollCase):
                 self.assertEqual((res.status_code, res.json()['code'], res.json()['field']), (422, 'invalid', 'unpaid_leave_service_rule'))
         self.assertEqual(self.api('GET', path).json()['unpaid_leave_service_rule'], 'beyond_20_per_leave')
         self.assertEqual(self.api('GET', path).json()['revision'], revision)
+
+    def test_the_absence_service_rule_reads_writes_each_mode_and_bumps_the_revision(self):
+        path = '/api/v1/hr/payroll/settings'
+        self._login(self.config)
+        revision = self.api('GET', path).json()['revision']
+        for rule in ('none', 'all_days'):
+            with self.subTest(rule=rule):
+                res = self.api('PATCH', path, json={'absence_service_rule': rule, 'revision': revision})
+                self.assertEqual(res.status_code, 200, res.text)
+                self.assertEqual((res.json()['absence_service_rule'], res.json()['revision']), (rule, revision + 1))
+                self.assertEqual(self.api('GET', path).json()['absence_service_rule'], rule)
+                revision = res.json()['revision']
+        # The two rules are written independently: a save of one keeps the other.
+        res = self.api('PATCH', path, json={'unpaid_leave_service_rule': 'none', 'revision': revision})
+        self.assertEqual(
+            (res.json()['unpaid_leave_service_rule'], res.json()['absence_service_rule']), ('none', 'all_days'),
+        )
+
+    def test_an_unknown_absence_service_rule_is_refused_and_changes_nothing(self):
+        path = '/api/v1/hr/payroll/settings'
+        self._login(self.config)
+        revision = self.api('GET', path).json()['revision']
+        # ``beyond_20_per_leave`` is a value of the other rule, not of this one.
+        for bad in ('beyond_20_per_leave', 'everything', '', None, 1, ['none']):
+            with self.subTest(value=bad):
+                res = self.api('PATCH', path, json={'absence_service_rule': bad, 'revision': revision})
+                self.assertEqual((res.status_code, res.json()['code'], res.json()['field']), (422, 'invalid', 'absence_service_rule'))
+        self.assertEqual(self.api('GET', path).json()['absence_service_rule'], 'all_days')
+        self.assertEqual(self.api('GET', path).json()['revision'], revision)
+
+    def test_only_config_writes_the_absence_service_rule(self):
+        path = '/api/v1/hr/payroll/settings'
+        for user in (self.manager, self.reader):
+            self._login(user)
+            res = self.api('PATCH', path, json={'absence_service_rule': 'none', 'revision': 0})
+            self.assertEqual((res.status_code, res.json()['code']), (403, 'forbidden'))
+        self.assertEqual(self.api('GET', path).json()['absence_service_rule'], 'all_days')
 
     def test_only_config_writes_the_unpaid_leave_service_rule(self):
         path = '/api/v1/hr/payroll/settings'

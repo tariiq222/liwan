@@ -28,6 +28,11 @@ UNPAID_LEAVE_NONE = 'none'
 UNPAID_LEAVE_RULES = (UNPAID_LEAVE_BEYOND_FREE, UNPAID_LEAVE_ALL_DAYS, UNPAID_LEAVE_NONE)
 # Calendar days of one unpaid leave that still count as service under ``beyond_20_per_leave``.
 UNPAID_LEAVE_FREE_DAYS = 20
+# Whether unpaid absence days (approved payslip inputs) cut the service years: they share the values of the
+# unpaid leave rule that mean the same thing.
+ABSENCE_ALL_DAYS = UNPAID_LEAVE_ALL_DAYS
+ABSENCE_NONE = UNPAID_LEAVE_NONE
+ABSENCE_RULES = (ABSENCE_ALL_DAYS, ABSENCE_NONE)
 
 
 class PayrollMathError(Exception):
@@ -205,6 +210,13 @@ def unpaid_leave_service_days(rule, covered_days, start, end):
     if rule == UNPAID_LEAVE_ALL_DAYS:
         return sum(inside.values(), Decimal(0))
     return sum((max(total - UNPAID_LEAVE_FREE_DAYS, Decimal(0)) for total in _leave_run_totals(inside)), Decimal(0))
+
+
+def absence_service_days(rule, absence_days):
+    """The unpaid absence days that cut the service under ``rule``: all of them, or none."""
+    if rule not in ABSENCE_RULES:
+        raise ValueError(f'unknown absence service rule: {rule}')
+    return Decimal(0) if rule == ABSENCE_NONE else absence_days
 
 
 def eos_award(wage, years, case):

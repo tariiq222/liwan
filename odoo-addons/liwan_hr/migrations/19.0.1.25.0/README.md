@@ -1,1 +1,1 @@
-The payroll settings gain the unpaid leave service rule column; Odoo fills the default (beyond_20_per_leave) on every existing company row when it creates the column, so no data step is needed.
+The payroll settings gain two columns, the unpaid leave service rule and the absence service rule; Odoo fills their defaults (beyond_20_per_leave and all_days) on every existing company row when it creates the columns, so no data step is needed.
