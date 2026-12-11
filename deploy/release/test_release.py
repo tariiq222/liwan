@@ -110,6 +110,7 @@ def write_smoke(checkout):
     smoke = checkout / 'deploy/odoo/upgrade_smoke.py'
     smoke.parent.mkdir(parents=True, exist_ok=True)
     smoke.write_text("print('UPGRADE_SMOKE_OK')\n")
+    (checkout / release.CANARY_PROBE_SCRIPT).write_text("print('CANARY_PROBE_OK')\n")
     seed_stack(checkout)
 
 
@@ -350,6 +351,10 @@ class FakeRunner:
             return (1, 'shared_config_rejected') if (case.restore_config_invalid if restore else case.odoo_config_invalid) else (0, '')
         if 'config' in argv and '--quiet' in argv:  # the candidate's render check: silent, as the release.env it names says
             env_file = Path(argv[len(argv) - 1 - argv[::-1].index('--env-file') + 1])
+            if env_file.name == 'previous.env':  # the served release's own render, with the env a rollback restores
+                case.previous_renders.append((argv, env_file.read_text()))
+                return (1, 'required variable LIWAN_ONLY_THE_OLD_RELEASE_NEEDS is missing a value: set it') \
+                    if case.fail_previous_render else (0, '')
             case.candidate_renders.append((argv, env_file.read_text()))
             return (1, f'required variable {case.missing_required} is missing a value: set it') \
                 if case.missing_required else (0, '')
@@ -460,7 +465,15 @@ class FakeRunner:
                 return 1, 'odoo: upgrade failed'
             (case.filestore(database) / 'f').write_text('new')
             return 0, ''
+        if 'exec' in argv and 'node' in argv:  # the sign-in probe, run in the candidate's web container
+            case.sign_in_calls.append(argv)
+            return {'passes': (0, 'CANARY_SIGN_IN_OK\n'), 'fails': (1, 'CANARY_SIGN_IN_FAIL status 502\n'),
+                    'silent': (0, '')}[case.sign_in]
         if 'shell' in argv:
+            if release.CANARY_MARKER in stdin:  # the candidate's probe script (the fake one names its marker)
+                return {'passes': (0, 'CANARY_PROBE_API ok\nCANARY_PROBE_CRON ok\nCANARY_PROBE_OK\n'),
+                        'fails': (1, 'CANARY_PROBE_FAIL CRON no cron run within 90 seconds\n'),
+                        'silent': (0, 'Odoo shell closed\n')}[case.canary_probe]
             return 0, 'UPGRADE_SMOKE_OK\n'
         if 'deploy/alerts.py' in joined:
             case.alerts.append(argv)
@@ -644,6 +657,8 @@ class ReleaseTest(unittest.TestCase):
         self.candidate_stack = None  # a hook that dresses the extracted candidate checkout (a stub renderer, say)
         self.fail_render, self.fail_restore_render = False, False
         self.missing_required, self.candidate_renders, self.odoo_config_invalid = None, [], False
+        self.previous_renders, self.fail_previous_render = [], False
+        self.sign_in, self.canary_probe, self.sign_in_calls = 'passes', 'passes', []  # or 'fails', or 'silent': exit 0 without the marker
         self.restore_config_invalid = False
         self.document = document(NEW)
         self.document_raw = None  # the exact bytes of the release document, when a test needs them
@@ -767,6 +782,13 @@ class ReleaseTest(unittest.TestCase):
 
     def product_pulls(self):
         return [call[-1] for call in self.runner.calls if call[:2] == ['docker', 'pull'] and 'liwan-release' not in call[-1]]
+
+    def two_tenants(self, canary='t1'):
+        """Two tenants (the registry ids are t1 and t2); the config names ``canary`` as the one upgraded first, or none."""
+        self.tenant_names = ['tenant_one', 'tenant_two']
+        if canary:
+            config = self.paths.config_root / 'staging.env'
+            config.write_text(config.read_text() + f'{release.CANARY_KEY}={canary}\n')
 
     # --- a clean run -----------------------------------------------------------------------------------
     def test_new_release_is_applied(self):
@@ -1695,7 +1717,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse(self.pool.marker.exists())
 
     def test_failed_upgrade_of_the_second_tenant_rolls_back_code_and_data_of_both(self):
-        self.tenant_names = ['tenant_one', 'tenant_two']
+        self.two_tenants()
         self.fail_upgrade_of = 'tenant_two'
         self.assertEqual(self.main(), release.EXIT_FAILED)
         self.assertEqual(self.result(), 'rolled back upgrade_failed')
@@ -1712,9 +1734,245 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.postgres.acls['tenant_one'],
                          {'': {('TEMPORARY', False)}, 'liwan_ai': {('CONNECT', False)},
                           'odoo': {('CREATE', False), ('TEMPORARY', False), ('CONNECT', False)}})
-        self.assertEqual(self.control_migrations(), [])  # the rollback never migrated the restored control database
+        migrated = [index for index, call in enumerate(self.runner.calls) if call[-1] == 'control-migrate']
+        first_swap = next(index for index, sql in enumerate(self.runner.stdins) if 'RENAME TO' in (sql or ''))
+        # The canary step migrated the control plane once, ahead of the second tenant; the rollback never migrated the restored one.
+        self.assertEqual(len(migrated), 1)
+        self.assertLess(migrated[0], first_swap)
         self.assertEqual(self.alert_events(), ['deploy_failed'])
         self.assertFalse(self.pool.marker.exists())
+
+    # --- the canary tenant ---------------------------------------------------------------------------------
+    def canary_events(self):
+        """What the run did from closing the held-back tenant to upgrading it, as short labels in call order."""
+        labels = []
+        for argv, stdin in zip(self.runner.calls, self.runner.stdins):
+            stdin = stdin or ''
+            label = None
+            if '-u' in argv:
+                label = f'upgrade {argv[argv.index("-d") + 1]}'
+            elif argv[-1] == 'control-migrate':
+                label = 'control'
+            elif 'exec' in argv and 'node' in argv:
+                label = 'sign-in'
+            elif 'shell' in argv and release.CANARY_MARKER in stdin:
+                label = 'probe'
+            elif 'compose' in argv and 'up' in argv and argv[-1] == 'guard':
+                label = 'candidate started'
+            elif 'compose' in argv and 'stop' in argv and 'guard' in argv:
+                label = 'services stopped'
+            elif 'psql' in argv:
+                for name in ('tenant_one', 'tenant_two'):
+                    if stdin == databases.close_sql(name):
+                        label = f'close {name}'
+                    elif stdin == databases.reopen_sql(name):
+                        label = f'reopen {name}'
+            if label and (not labels or labels[-1] != label):
+                labels.append(label)
+        return labels[next((index for index, label in enumerate(labels) if label.startswith('close ')), 0):]
+
+    def assert_rolled_back_with_the_other_tenant_untouched(self, reason='canary_probe_failed'):
+        self.assertEqual(self.main(), release.EXIT_FAILED)
+        self.assertEqual(self.result(), f'rolled back {reason}')
+        upgraded = [call[call.index('-d') + 1] for call in self.commands('-u')]
+        self.assertEqual(upgraded, ['tenant_one'])  # the other tenant was never upgraded
+        self.assertEqual((self.filestore('tenant_two') / 'f').read_text(), 'old')
+        self.assertEqual(self.served(), OLD)
+        self.assertEqual(os.readlink(self.paths.current), str(self.paths.releases / OLD))
+        self.assertEqual(self.alert_events(), ['deploy_failed'])
+        self.assertEqual(json.loads((self.state / 'failed.json').read_text())['reason'], reason)
+        self.assertFalse((self.state / 'run.json').exists() or (self.state / 'halted.json').exists() or self.pool.marker.exists())
+        for name in ('tenant_one', 'tenant_two', 'liwan_control'):  # every database is swapped back and open for connections
+            swap = max(index for index, sql in enumerate(self.sql) if f'RENAME TO "{name}"' in sql)
+            self.assertTrue(any(f'ALTER DATABASE "{name}" ALLOW_CONNECTIONS true' in sql for sql in self.sql[swap:]), name)
+        self.assertFalse([name for name in self.postgres.databases if name.startswith('liwan_pre_')])
+
+    def test_a_failed_canary_probe_rolls_back_before_any_other_tenant_is_upgraded(self):
+        self.two_tenants()
+        self.canary_probe = 'fails'
+        self.assert_rolled_back_with_the_other_tenant_untouched()
+        self.assertIn(databases.close_sql('tenant_two'), self.sql)
+        self.assertEqual(self.canary_events()[:6], ['close tenant_two', 'upgrade tenant_one', 'control', 'candidate started',
+                                                     'sign-in', 'probe'])
+        self.assertIn('CANARY_PROBE_FAIL CRON no cron run within 90 seconds', self.log_stream.getvalue())
+
+    def test_every_failed_part_of_the_canary_probe_rolls_back(self):
+        for sign_in, canary_probe in (('fails', 'passes'), ('silent', 'passes'), ('passes', 'silent')):
+            with self.subTest(sign_in=sign_in, canary_probe=canary_probe):
+                self.setUp()
+                self.two_tenants()
+                self.sign_in, self.canary_probe = sign_in, canary_probe
+                self.assert_rolled_back_with_the_other_tenant_untouched()
+                self.assertEqual(len(self.sign_in_calls), 1)
+
+    def test_a_canary_the_candidate_cannot_start_rolls_back_before_the_probe(self):
+        self.two_tenants()
+        self.fail_health = True  # the guard of the candidate, the first one started after the canary's upgrade
+        self.assert_rolled_back_with_the_other_tenant_untouched('health_check_failed')
+        self.assertEqual(self.sign_in_calls, [])
+
+    def test_a_failure_while_upgrading_the_canary_never_reaches_another_tenant(self):
+        self.two_tenants()
+        self.fail_upgrade_of = 'tenant_one'
+        self.assert_rolled_back_with_the_other_tenant_untouched('upgrade_failed')
+        self.assertEqual(self.sign_in_calls, [])
+
+    def test_a_passing_canary_is_probed_with_the_proxy_down_before_the_rest_are_upgraded(self):
+        self.two_tenants()
+        seen = {}
+
+        def watch(argv, stdin):
+            if 'exec' in argv and 'node' in argv:
+                seen['sign_in'] = (self.pool.marker.exists(), 'proxy' in self.runner.reachable,
+                                   self.phase_record().get('phase'), self.phase_record().get('canaryPassed'))
+            if '-u' in argv and argv[argv.index('-d') + 1] == 'tenant_two':
+                seen['rest'] = (self.pool.marker.exists(), self.phase_record().get('phase'), self.phase_record().get('canaryPassed'))
+
+        self.on_command = watch
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.result(), f'committed {NEW}')
+        self.assertEqual(self.canary_events()[:9], ['close tenant_two', 'upgrade tenant_one', 'control', 'candidate started',
+                                                     'sign-in', 'probe', 'services stopped', 'reopen tenant_two',
+                                                     'upgrade tenant_two'])
+        self.assertEqual(seen['sign_in'], (True, False, 'upgrading', None))  # fenced and unproven while the canary is probed
+        self.assertEqual(seen['rest'], (True, 'upgrading', True))  # recorded inside the same phase, before the rest
+        self.assertEqual(self.served(), NEW)
+        upgraded = [call[call.index('-d') + 1] for call in self.commands('-u')]
+        self.assertEqual(upgraded, ['tenant_one', 'tenant_two'])
+        self.assertEqual(len(self.control_migrations()), 1)  # the control plane is migrated once, with the canary
+
+    def test_the_probe_goes_to_the_canary_tenant_only(self):
+        self.two_tenants(canary='t2')
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual([call[call.index('-d') + 1] for call in self.commands('-u')], ['tenant_two', 'tenant_one'])
+        self.assertEqual(self.sign_in_calls[0][-1], 't2')
+        probe = next(call for call, stdin in zip(self.runner.calls, self.runner.stdins)
+                     if 'shell' in call and release.CANARY_MARKER in (stdin or ''))
+        self.assertEqual(probe[probe.index('-d') + 1], 'tenant_two')
+        self.assertIn('CANARY_PROBE_OK', self.log_stream.getvalue())
+        probe_index = next(index for index, (call, stdin) in enumerate(zip(self.runner.calls, self.runner.stdins))
+                           if 'shell' in call and release.CANARY_MARKER in (stdin or ''))
+        self.assertEqual(self.runner.timeouts[probe_index], release.CANARY_PROBE_TIMEOUT_SECONDS)
+
+    def test_no_canary_with_two_tenants_is_refused_before_anything_stops(self):
+        self.two_tenants(canary=None)
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused canary_required')
+        self.assertIn(release.CANARY_KEY, self.log_stream.getvalue())
+        self.assertEqual(self.compose_stops(), [])
+        self.assertEqual(self.commands('-u') + self.commands('capture'), [])
+        self.assertFalse([sql for sql in self.sql if 'DATABASE' in sql and 'pg_database' not in sql])  # nothing closed or copied
+        self.assertEqual(self.served(), OLD)
+        self.assertEqual(release.read_json(self.permit)['commit'], OLD)  # the worker is permitted and started again
+        self.assertTrue(self.worker_running)
+        self.assertFalse(self.pool.marker.exists())
+
+    def test_an_unknown_canary_is_refused_before_anything_stops(self):
+        for canary in ('t3', 'tenant_one'):  # the registry id, not the database name, names a tenant
+            with self.subTest(canary=canary):
+                self.setUp()
+                self.two_tenants(canary=canary)
+                self.assertEqual(self.main(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused canary_unknown')
+                self.assertEqual(self.compose_stops() + self.commands('-u') + self.commands('capture'), [])
+                self.assertFalse([sql for sql in self.sql if 'DATABASE' in sql and 'pg_database' not in sql])
+                self.assertEqual(self.served(), OLD)
+
+    def test_one_tenant_or_none_runs_as_before_with_no_canary_step(self):
+        for names, canary in ((['tenant_one'], None), (['tenant_one'], 'stale-id'), ([], None)):
+            with self.subTest(tenants=names, canary=canary):
+                self.setUp()
+                self.tenant_names = names
+                if canary:
+                    config = self.paths.config_root / 'staging.env'
+                    config.write_text(config.read_text() + f'{release.CANARY_KEY}={canary}\n')
+                self.assertEqual(self.main(), release.EXIT_OK)
+                self.assertEqual(self.served(), NEW)
+                self.assertEqual(self.sign_in_calls, [])
+                self.assertEqual([call for call, stdin in zip(self.runner.calls, self.runner.stdins)
+                                  if 'shell' in call and release.CANARY_MARKER in (stdin or '')], [])
+                self.assertEqual([call[call.index('-d') + 1] for call in self.commands('-u')], names)
+                self.assertFalse([sql for sql in self.sql if 'ALLOW_CONNECTIONS false' in sql and 'CREATE DATABASE' not in sql])
+
+    def test_a_crash_during_the_canary_step_resumes_into_a_rollback(self):
+        for crash in ('probe', 'rest'):
+            with self.subTest(crash=crash):
+                self.setUp()
+                self.two_tenants()
+
+                def die(argv, stdin):
+                    probing = 'shell' in argv and release.CANARY_MARKER in (stdin or '')
+                    upgrading_rest = '-u' in argv and argv[argv.index('-d') + 1] == 'tenant_two'
+                    if probing if crash == 'probe' else upgrading_rest:
+                        self.on_command = None
+                        raise KeyboardInterrupt  # the process is killed here
+
+                self.on_command = die
+                with self.assertRaises(KeyboardInterrupt):
+                    self.main()
+                journal = self.phase_record()
+                self.assertEqual(journal['phase'], 'upgrading')
+                self.assertEqual(journal['canary'], 't1')
+                self.assertEqual(journal.get('canaryPassed'), True if crash == 'rest' else None)
+                self.runner.calls.clear()
+                self.assertEqual(self.main(), release.EXIT_FAILED)
+                self.assertEqual(self.result(), 'rolled back interrupted')
+                self.assertEqual(self.commands('-u'), [])  # a resume never upgrades again, it swaps back
+                self.assertEqual(self.served(), OLD)
+                for name in ('tenant_one', 'tenant_two'):
+                    self.assertEqual((self.filestore(name) / 'f').read_text(), 'old')
+                self.assertFalse([name for name in self.postgres.databases if name.startswith('liwan_pre_')])
+
+    # --- the gates of prepare ---------------------------------------------------------------------------------
+    def assert_refused_in_prepare(self, reason):
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), f'refused {reason}')
+        self.assertEqual(self.compose_stops(), [])
+        self.assertEqual(self.commands('psql') + self.commands('capture') + self.commands('-u'), [])
+        self.assertEqual(self.worker_mutations(), [])
+        self.assertEqual(self.product_pulls(), [])
+        self.assertFalse((self.state / 'halted.json').exists() or (self.state / 'run.json').exists() or self.pool.marker.exists())
+        self.assertEqual(self.served(), OLD)
+
+    def append_shared_env(self, text):
+        shared = self.root / 'shared.env'
+        shared.write_text(shared.read_text() + text)
+
+    def test_a_malformed_secret_ring_is_refused_before_anything_stops(self):
+        good = base64.urlsafe_b64encode(b'k' * 32).decode()
+        for ring, key_id, expected in (('k1:ring-secret-never-logged', 'k1', 'URL-safe base64'),
+                                       (f'k1:{good}', 'k2', 'must name an id in'),
+                                       (f'k1:{good},k1:{good}', 'k1', 'unique ids')):
+            with self.subTest(ring=ring):
+                self.setUp()
+                self.append_shared_env(f'LIWAN_SECRET_KEYS={ring}\nLIWAN_SECRET_KEY_ID={key_id}\n')
+                self.assert_refused_in_prepare('secret_ring_invalid')
+                self.assertIn(expected, self.log_stream.getvalue())
+                self.assertNotIn('ring-secret-never-logged', self.log_stream.getvalue())
+                self.assertNotIn(good, self.log_stream.getvalue())
+
+    def test_a_well_formed_secret_ring_passes_the_gate(self):
+        good = base64.urlsafe_b64encode(b'k' * 32).decode()
+        self.append_shared_env(f'LIWAN_SECRET_KEYS=k1:{good},k2:{good}\nLIWAN_SECRET_KEY_ID=k2\n')
+        self.assertEqual(self.main(), release.EXIT_OK)
+
+    def test_a_previous_release_that_cannot_render_its_compose_files_is_refused_before_anything_stops(self):
+        self.fail_previous_render = True
+        self.assert_refused_in_prepare('previous_env_unrenderable')
+        self.assertIn(OLD, self.log_stream.getvalue())
+        self.assertEqual(self.candidate_renders, [])  # refused before the candidate's own render and the pulls
+        self.assertFalse((self.state / 'previous.env').exists())
+
+    def test_the_previous_release_renders_with_the_env_a_rollback_restores(self):
+        recorded = release.release_env_text(OLD, 'e' * 40) + 'LIWAN_EXTRA_RELEASE_SETTING=1\n'
+        release.write_atomic(self.state / 'release.env', recorded)
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual({argv[argv.index('-p') + 1] for argv, _ in self.previous_renders}, {'liwan', release.CONTROL_PROJECT})
+        for argv, env_text in self.previous_renders:
+            self.assertEqual(env_text, recorded)  # the recorded env, not one rebuilt from the commit
+            self.assertIn(OLD, ' '.join(argv))
+            self.assertEqual(argv[-1], '--quiet')
+        self.assertFalse((self.state / 'previous.env').exists())
 
     def test_rollback_that_fails_halts_and_keeps_maintenance(self):
         self.interrupted('starting')
@@ -1923,7 +2181,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertTrue(any('DROP DATABASE IF EXISTS "liwan_control_rehearsal"' in sql for sql in self.sql))
 
     def test_insufficient_disk_is_refused_before_anything_stops(self):
-        self.tenant_names = ['tenant_one', 'tenant_two']
+        self.two_tenants()
         need = 5000 + 7000 + 1000 + 6 + release.BACKUP_COPIES * (7000 + 3)  # snapshots, filestores, one capture
         self.free = int(need * release.DISK_MARGIN) - 1
         self.assertEqual(self.main(), release.EXIT_REFUSED)
@@ -3189,7 +3447,7 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(compose.parent.parent, self.state / 'stack')
             self.assertIn(compose.parent.name, (OLD, NEW))
             files = [call[index + 1] for index, word in enumerate(call) if word == '--env-file']
-            self.assertEqual([Path(files[0]), files[1], Path(files[2]).name in ('release.env', 'candidate.env')],
+            self.assertEqual([Path(files[0]), files[1], Path(files[2]).name in ('release.env', 'candidate.env', 'previous.env')],
                              [compose.parent / 'sizing.env', str(self.root / 'shared.env'), True])
         self.assertFalse([call for call in self.runner.calls if call[:2] == ['docker', 'compose'] and '-f' in call
                           and call[call.index('-f') + 1].endswith('.yml') and 'docker-compose' in call[call.index('-f') + 1]])

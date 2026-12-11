@@ -131,7 +131,12 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    Odoo would die after the stop). The same refusal applies to `LIWAN_VENDOR_ADMIN_ENV_FILE`, the vendor console's env file (Compose would fail on it only after the
    stop); only the path is logged, never the content. Both compose projects of the candidate are also rendered with `config --quiet` (its own image
    tag in a temporary env file, nothing activated, nothing printed), so a required key the shared env file lacks (compose names the variable) is refused as
-   `invalid_shared_env` before anything stops. The host's `LIWAN_SHARED_ODOO_CONFIG` is also run through the candidate's `deploy/shared/validate_odoo_config.py` (as the container's launcher will), and a rejection is `RESULT: refused odoo_config_invalid` before anything stops (only the path is logged). When `LIWAN_RESTORE_ODOO_CONFIG` is set, that file is validated the same way as the restore profile (`LIWAN_RESTORE_ROLE=1`, zero cron threads); unset, it is skipped. Then the disk check:
+   `invalid_shared_env` before anything stops. The same two projects of the served release are rendered the same way with the
+   release env a rollback would restore (the one recorded when the run started), and a failure is
+   `RESULT: refused previous_env_unrenderable`: a rollback that cannot render its own stack halts after every database
+   is already swapped back. The Odoo secret ring of the shared env file (`LIWAN_SECRET_KEYS` and `LIWAN_SECRET_KEY_ID`) is
+   checked first of all by the rule of bring-up (`bringup.py`, `odoo_secret_ring_problem`): a ring Odoo would reject is
+   `RESULT: refused secret_ring_invalid` before anything stops, and the log names the rule, never a key. The host's `LIWAN_SHARED_ODOO_CONFIG` is also run through the candidate's `deploy/shared/validate_odoo_config.py` (as the container's launcher will), and a rejection is `RESULT: refused odoo_config_invalid` before anything stops (only the path is logged). When `LIWAN_RESTORE_ODOO_CONFIG` is set, that file is validated the same way as the restore profile (`LIWAN_RESTORE_ROLE=1`, zero cron threads); unset, it is skipped. Then the disk check:
    the run is refused when the free space on `LIWAN_RELEASE_DISK_PATH` is below 1.5 times the size of one snapshot of
    every tenant database, the control-plane database and every filestore (the snapshots all exist at once). Once `prepare`
    has succeeded the worker permit is revoked: the shared worker starts no further job, finishes the one in flight and exits.
@@ -140,7 +145,8 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    deactivating, reloading or in maintenance, no `*-effect-*` container of the project and no
    `<LIWAN_CONTROL_STATE_DIR>/runtime-gate`, all within 310 seconds (the unit
    allows 300 for its stop). `worker_drain_timed_out` or `worker_drain_uncertain` refuses the release before anything else is
-   stopped ("Refusals of the fence"). Then read the tenant list with `deploy/shared/backup-binding.mjs --list`.
+   stopped ("Refusals of the fence"). Then read the tenant list with `deploy/shared/backup-binding.mjs --list`. With two or
+   more tenants the canary is resolved from it ("The canary tenant"); a missing or unknown one is refused here.
 4. Capture: first the database role check (below), then an encrypted `python3 -B -m deploy.backup capture` of every tenant and the control plane. The
    control database's roles are then converged (`deploy/control-plane/ensure-roles.sh`, "Control database roles" below) and the control copy is restored into the scratch database `liwan_control_rehearsal` and the candidate's own `control-migrate` is run on it (below,
    "Rehearsal of the control migration"): a migration that refuses that database, fails or waits too long stops the release here, before maintenance. The first act of the
@@ -158,7 +164,8 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    run's marker until step 8 starts the candidate `proxy`, and visitors get the missing listener for that window instead.
    From the next release on the running proxy carries the gate and answers the 503 from the moment the marker is persisted.
 6. Snapshot every database (`CREATE DATABASE ... TEMPLATE`) and hard-link every filestore.
-7. Upgrade every tenant database (`tools/upgrade_log_guard.py` on its log, then `deploy/odoo/upgrade_smoke.py`), then
+7. Upgrade every tenant database (`tools/upgrade_log_guard.py` on its log, then `deploy/odoo/upgrade_smoke.py`); with two or
+   more tenants the canary goes first and the others wait for its probe ("The canary tenant"). Then
    converge the control roles again (idempotent; a first deploy has no control database before this) and migrate the control plane as the
    owner role (a populated database must sit on a version this build knows: one that is unknown, or newer
    than the build's newest migration, is refused and rolls the release back; only a host's first deploy passes
@@ -231,15 +238,67 @@ salary payment settles only the marked net-salary lines. A payroll run that was 
 carries no mark: its payment is refused, and it needs a controlled accounting review before anything is paid. The owning
 note is `odoo-addons/liwan_hr_finance/migrations/19.0.1.1.0/README.md`.
 
+## The canary tenant
+
+A host with two or more tenants upgrades one of them first and touches no other until the candidate has proven itself on it.
+The config file `/etc/liwan-release/<environment>.env` (not the shared env file) names it:
+
+```
+LIWAN_RELEASE_CANARY_TENANT=<tenantId>
+```
+
+The value is the `tenantId` of the tenant registry, not its database name. Choose a tenant that can best afford a bad
+release (an internal one), and one that is enabled and has a host in the registry: the sign-in probe asks for that host. With fewer than two
+tenants there is no canary step, the key may stay unset (a stale value is ignored) and a run is as it was before.
+
+The order inside `upgrade` (phase `upgrading`, proxy down and marker set from the first line to the last):
+
+1. `quiesce` resolves the canary from the tenant list and stores it in `run.json` (`canary`). With two or more tenants an
+   unset key is `RESULT: refused canary_required` and an id the registry does not hold is `RESULT: refused canary_unknown`.
+   Both are refusals before the snapshot, so the served release keeps serving. Like every refusal after `verified` they
+   record the candidate in `failed.json`: fix the config, run `rollback` once, then start the job again.
+2. After the release env and the checkout are activated, every other tenant database is closed
+   (`ALTER DATABASE ... ALLOW_CONNECTIONS false` and its sessions terminated, under the backup hold). It stays as the
+   snapshot left it until it is reopened or swapped back.
+3. The canary tenant is upgraded (log guard and smoke, as every tenant), then the control roles, the control migration, the AI
+   control tables and the catalog sync.
+4. The candidate starts privately (`db`, the control services, `odoo`, `web`, `ai`, `guard`; never `proxy`) and the probe runs.
+5. When it passes, `run.json` records `canaryPassed: true` inside the same phase, the services stop, each remaining tenant is
+   reopened and upgraded in order, and the run goes on with `starting` as before.
+
+The probe has three parts, run in this order. Each part passes only when its command exits 0 and prints its marker on a line
+of its own; a non-zero exit, a timeout or a silent success is a failure. The scripts print markers and the names of what failed,
+never a value, and the release logs only those lines.
+
+| Part | What is read | Fails when |
+| --- | --- | --- |
+| Sign-in page | `docker compose exec -T web node -e <script> <tenantId>` (30 second guard): inside `web` the script finds the canary's host and revision in the tenant registry, then asks Nitro itself, on `127.0.0.1:3000`, for `/login` with that host, the proxy token and the revision | the tenant is not enabled in the registry, no answer within 20 seconds, a status other than `200`, a content type other than `text/html` |
+| Authenticated API read | `deploy/odoo/canary_probe.py` piped into `odoo shell` on the canary database (like the upgrade smoke; the file comes from the candidate's checkout, 300 second guard): the answer of `GET /api/v1/me` (`dump_me`, the route's own serializer) for the first active internal user, read as that user | the tenant has no active internal user, the answer is not that user, any exception |
+| Cron heartbeat | the same script queues `liwan_core.ir_cron_liwan_login_code_purge` with `ir.cron._trigger()`, commits, and reads `ir_cron.lastcall` every 2 seconds for at most 90 seconds; the running cron worker moves it only after it finished the job | the job is missing or inactive, `lastcall` does not move within 90 seconds, any exception |
+
+Where a failure leaves the host:
+
+| Failure point | Reason | Host left in |
+| --- | --- | --- |
+| key, ring, previous env check | `canary_required`, `canary_unknown`, `secret_ring_invalid`, `previous_env_unrenderable` (`refused`, 2) | the old release serving |
+| canary upgrade, log guard or smoke, control migration, AI control tables, catalog sync | `upgrade_failed`, `upgrade_log_rejected`, `upgrade_smoke_failed`, `control_migrate_failed`, `ai_control_initialization_failed`, `catalog_sync_failed` | rolled back; the other tenants were never upgraded |
+| private start of the candidate | `health_check_failed` | rolled back; the other tenants were never upgraded |
+| probe | `canary_probe_failed` | rolled back; the other tenants were never upgraded |
+| remaining tenants (`canaryPassed` is set) | the failing step's reason | rolled back, every database swapped back |
+| a crash anywhere in `upgrading` | none: the resume rolls back | rolled back, as for any run in `upgrading` |
+
+The rollback is the ordinary one ("What a run does"): it swaps every database and filestore back and reopens each database,
+the closed ones included, so no tenant stays closed. `canary_probe_failed` ends as `RESULT: rolled back canary_probe_failed`,
+exit 4, with a `deploy_failed` alert.
+
 ## Odoo secret keyring cutover
 
 1. Verify the served release is `release/19.0.1.0.19`. If it is older, stop: first upgrade to that pre-keyring
    baseline with `LIWAN_INBOX_SECRET_KEY`. Do not jump across the frozen Inbox and Payments migrations below that
    tag with the new code or ring configuration.
 2. Set `LIWAN_SECRET_KEYS` to `k1:<original master key>` and `LIWAN_SECRET_KEY_ID=k1` in the shared env file.
-   Run `bringup.py --environment <env>` from the candidate checkout with the release job's environment. Require
-   `ok shared-required-values`. Compose's quiet preflight refuses missing inputs; bring-up also validates the ring.
-   Never print key values. Keep `LIWAN_INBOX_SECRET_KEY` unchanged until commit and verification. Rollback uses the
+   The release checks the ring's shape in `prepare`, before anything stops, and refuses `secret_ring_invalid`; compose's
+   quiet preflight refuses missing inputs. Never print key values. Keep `LIWAN_INBOX_SECRET_KEY` unchanged until commit and verification. Rollback uses the
    same shared env file, and only the old image needs that assignment to open its restored database.
 3. Before downtime, verify the SQL logging prerequisite for the candidate's re-seal and upgrade smoke. Fresh
    PostgreSQL 16 volumes grant it at bootstrap. On an existing volume, follow the [rotation prerequisite](../OPERATIONS.md#rotate-odoo-stored-secret-keys)
@@ -285,7 +344,7 @@ note is `odoo-addons/liwan_hr_finance/migrations/19.0.1.1.0/README.md`.
 
 5. Start `release.py run --environment <env>` only after that proof. Keep the old writers fenced for the whole run.
    Before service startup, allow only release-owned connections: backup readers, snapshot administration from
-   `postgres`, and the candidate upgrade and smoke sessions. Leave service start to the driver, including a restored
+   `postgres`, and the candidate upgrade, smoke and canary probe sessions. Leave service start to the driver, including a restored
    old image on rollback.
    The driver does not enforce the source-tag or session gate. It runs snapshot and upgrade without pausing, and
    snapshot reopens each database with `ALLOW_CONNECTIONS true`; neither step replaces the writer fence.
@@ -455,11 +514,11 @@ The last log line of every run starts with `RESULT:`.
 | `RESULT: committed <commit>` | 0 | the commit is served |
 | `RESULT: nothing to do ...` | 0 | already serving it, no release tag yet, or another run holds the lock |
 | `RESULT: nothing to do: <commit> failed before (...)` | 3 | that candidate failed after the stop or in the worker drain; the job stays red until a new candidate or `rollback` |
-| `RESULT: refused <reason>` | 2 | nothing changed (credential, document, older candidate, architecture, disk, worker unit, worker drain, state directory) |
+| `RESULT: refused <reason>` | 2 | nothing changed (credential, document, older candidate, architecture, disk, secret ring, previous release env, canary config, worker unit, worker drain, state directory) |
 | `RESULT: refused staging_proof_missing` | 2 | no proof of the candidate could be fetched; nothing changed |
 | `RESULT: refused staging_proof_invalid` | 2 | a proof arrived but does not sign this tag, commit and document; nothing changed |
 | `RESULT: halted <reason>` | 3, 4 or 5 | stopped; see Halted |
-| `RESULT: rolled back <reason>` | 4 | the previous release is served again |
+| `RESULT: rolled back <reason>` | 4 | the previous release is served again (`canary_probe_failed`: the canary tenant failed its probe and no other tenant was upgraded) |
 | `RESULT: incomplete <commit> <reason>` | 4 | `opened` or later, and a last step failed (for example `worker_not_ready`, `release_proof_failed`), or a resumed run that could not prove the candidate serves (`candidate_ingress_not_ready`): the next run resumes it. Also a resumed run from `stopping`, `snapshotted` or `opening` that could not prove the worker drained: the site then stays in maintenance with no permit until the next run gets past the drain |
 
 The command never waits for input. One lock, `/var/lib/liwan-release/lock`, covers the whole host because the worker and its
@@ -494,6 +553,11 @@ is started again.
 | `fence_persistence_failed` | `failed`, 4 | Wherever a journal, marker or permit write is made. | The log names the path that could not be synced. A marker that could not be removed is written back, a permit that could not be written is removed again, and a failed journal write at `committed` closes the ingress again, so no fence is left open by an unsynced write; `run.json` stays. Fix the disk or filesystem and start the job again: it resumes from the journal on disk. |
 | `candidate_ingress_not_ready` | `incomplete <commit> candidate_ingress_not_ready`, 4 | A run resumed at `opened`, `committed` or `cleanup` could not prove that the candidate serves; it also covers a failed gate, binding or `503` check on such a resume while the marker was put back. Both fences are held: the marker is written again, the permit revoked and the worker stopped; `run.json` stays at that phase and nothing rolls back. | Read why the candidate listener did not answer `200` at `/favicon.ico` (the logs of its `proxy`, `guard` and `web`) and fix it. The next run proves the ingress again before it grants a permit or starts the worker. |
 | `worker_not_ready` | `incomplete <commit> worker_not_ready`, 4 | `committed`, or the end of a rollback. | The worker is not active 5 seconds after `systemctl start`. Read `journalctl -u liwan-shared-worker`: `shared_worker_release_fenced` means the permit is missing or not readable by `liwan-worker`. The next run starts the worker again. |
+| `secret_ring_invalid` | `refused`, 2 | `prepare`, first of all, before anything stops. | `LIWAN_SECRET_KEYS` or `LIWAN_SECRET_KEY_ID` of the shared env file breaks the rule bring-up checks (`id:secret` pairs with unique ids matching `[a-z0-9_-]{1,32}`, URL-safe base64 secrets of at least 32 bytes, the current id in the list). The log names the rule, never a key. Fix the file and start the job again. |
+| `previous_env_unrenderable` | `refused`, 2 | `prepare`, before the candidate is rendered, when a release is served. | The compose files of the served release do not render with the shared env file and the release env a rollback restores, so a rollback would halt after the swap. The real runner logs the compose error that names the variable. Fix the shared env file (the old release still needs what it names) and start the job again. |
+| `canary_required` | `refused`, 2 | `quiesce`, with two or more tenants. The candidate is recorded in `failed.json`. | `LIWAN_RELEASE_CANARY_TENANT` is unset in the release config ("The canary tenant"). Set it, run `rollback` (nothing is unfinished, so it only clears the record) and start the job again. |
+| `canary_unknown` | `refused`, 2 | The same place, the same record. | The key names an id the tenant registry does not hold (the database name is not an id). Correct it, then `rollback` and start again. |
+| `canary_probe_failed` | `rolled back`, 4 | `upgrading`, after the canary was upgraded and the candidate started privately; no other tenant has been upgraded. | The sign-in page, the API read or the cron heartbeat of the canary failed ("The canary tenant"). The job log holds the `CANARY_SIGN_IN_*` or `CANARY_PROBE_*` line that names the part; read the candidate's `web` and `odoo` logs, fix it and release again. |
 
 ## State: one directory per pool
 
@@ -645,6 +709,9 @@ driver resumes the run at `committed`, writes the permit and starts the worker. 
 (`<LIWAN_TENANT_REGISTRY_DIR>/registry.json`, where `LIWAN_TENANT_REGISTRY_DIR` is the shared env file's key of that name) is
 required too: the tenant capture reads the database and filestore binding from it. Other keys in the file reach the backup
 pipeline through its environment.
+
+`LIWAN_RELEASE_CANARY_TENANT` is the one optional key that becomes required: with two or more tenants it names the
+`tenantId` that is upgraded and probed first ("The canary tenant"); below that it may stay unset.
 
 The proof keys are three in this file — `LIWAN_RELEASE_REQUIRE_PROOF_URL`, `LIWAN_RELEASE_PROOF_PUBLIC_KEY` and
 `LIWAN_RELEASE_PROOF_KEY_FILE` — because they configure the release command and no stack service. `LIWAN_RELEASE_PROOF_DIR`

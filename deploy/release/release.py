@@ -33,6 +33,10 @@ A run holds every database against the backup timer (``deploy/backup/lock.py``) 
 records ``opened`` or rolls back, so no other capture runs while it captures, closes, copies or swaps a database, and no
 session of a database it does not hold is ever terminated. Its own captures inherit the hold. A capture of the timer still
 running when the wait (``BACKUP_HOLD_WAIT_SECONDS``) ends is refused as ``backup_in_progress`` before anything stops.
+
+With two or more tenants, the one ``LIWAN_RELEASE_CANARY_TENANT`` names is upgraded and probed alone while the others stay
+closed; a failed probe takes the ordinary rollback (``RESULT: rolled back canary_probe_failed``). The Odoo secret ring and the
+env a rollback would restore are checked before anything stops (``secret_ring_invalid``, ``previous_env_unrenderable``).
 """
 from __future__ import annotations
 
@@ -119,6 +123,29 @@ POST_OPEN_PHASES = ('opened', 'committed', 'cleanup')
 ROLLBACK_PHASES = ('upgrading', 'starting', 'rolling_back')
 CLASSIFICATION_DIR = '/run/liwan-runtime/classifications'
 SMOKE_MARKER = 'UPGRADE_SMOKE_OK'
+# With two or more tenants one of them is upgraded and probed alone before any other is touched (README, "The canary tenant").
+CANARY_KEY = 'LIWAN_RELEASE_CANARY_TENANT'
+CANARY_PROBE_SCRIPT = 'deploy/odoo/canary_probe.py'
+CANARY_MARKER = 'CANARY_PROBE_OK'
+SIGN_IN_MARKER = 'CANARY_SIGN_IN_OK'
+CANARY_PROBE_TIMEOUT_SECONDS = 300  # a guard above Odoo's start and the script's own 90 second wait for the cron worker
+SIGN_IN_TIMEOUT_SECONDS = 30
+# Runs inside the candidate's `web` container with the canary's tenantId as its argument: the proxy is down, so the page is
+# asked of Nitro itself, with the Host, proxy token and revision the registry gives that tenant. Prints a marker or one reason.
+SIGN_IN_PROBE_SCRIPT = (
+    "const fs = require('node:fs'), http = require('node:http');"
+    "const fail = reason => { process.stdout.write('CANARY_SIGN_IN_FAIL ' + reason + '\\n'); process.exit(1); };"
+    "const target = JSON.parse(fs.readFileSync(process.env.LIWAN_TENANT_REGISTRY_PATH, 'utf8')).targets"
+    ".find(row => row.tenantId === process.argv[1] && row.enabled && !row.retired);"
+    "if (!target) fail('the canary is not an enabled tenant of the registry');"
+    "const request = http.get({ host: '127.0.0.1', port: 3000, path: '/login', timeout: 20000, headers: { host: target.host,"
+    " 'x-liwan-proxy-token': process.env.LIWAN_SHARED_PROXY_TOKEN, 'x-liwan-tenant-revision': String(target.registryRevision) } },"
+    " response => { response.resume(); response.on('end', () => {"
+    " if (response.statusCode !== 200) fail('status ' + response.statusCode);"
+    " if (!String(response.headers['content-type']).startsWith('text/html')) fail('not an HTML page');"
+    " process.stdout.write('CANARY_SIGN_IN_OK\\n'); }); });"
+    "request.on('timeout', () => request.destroy(new Error('timeout')));"
+    "request.on('error', () => fail('no answer'));")
 PULL_TIMEOUT_SECONDS = 600  # one attempt; a stuck pull was seen to hang past 7 minutes
 PULL_ATTEMPTS = 3
 PULL_RETRY_PAUSE_SECONDS = 10
@@ -615,6 +642,7 @@ class Releaser:
 
     def prepare(self, run: dict) -> None:
         """Checkout with the worker's dependencies, every image by digest, and the disk checks; nothing running changes."""
+        self.require_secret_ring()  # a ring Odoo refuses would fail every upgrade and every rollback, after the stop
         self.require_proof_target()  # a signing environment publishes at the very last step, after customers write
         self.shared_compose_target()  # a render that can only fail after the stop is refused here
         self.require_config_target(ODOO_CONFIG_KEY)
@@ -624,6 +652,7 @@ class Releaser:
         self.require_classification_dir()
         if run['previous'] is not None:  # a served release that cannot render its own stack cannot be stopped or rolled back to
             self.stack(self.pool.current.resolve(), self.file('release.env'), 'previous_not_stack')
+            self.require_previous_renderable(run)
         target = self.checkout(run['commit'])
         if not target.exists():
             self.extract(run['commit'], target)
@@ -732,7 +761,24 @@ class Releaser:
         run['tenants'] = self.tenants(self.checkout(run['commit']))
         if run['previous'] is None and run['tenants']:
             raise ReleaseError('bootstrap_with_tenants', EXIT_REFUSED)
+        run['canary'] = self.resolve_canary(run['tenants'])
         self.save_run(run)
+
+    def resolve_canary(self, tenants: list[dict]) -> str | None:
+        """The tenantId upgraded and probed alone before any other is touched. A host with fewer than two tenants has nothing
+        to hold back and no canary; with two or more the config must name one that the registry holds."""
+        if len(tenants) < 2:
+            return None
+        config_file = self.paths.config_root / f'{self.environment}.env'
+        canary = self.config.get(CANARY_KEY, '').strip()
+        if not canary:
+            raise ReleaseError('canary_required', EXIT_REFUSED,
+                               f'this host serves {len(tenants)} tenants: set {CANARY_KEY} in {config_file} to the tenantId '
+                               'of the one that is upgraded and probed before the others')
+        if canary not in {tenant['tenantId'] for tenant in tenants}:
+            raise ReleaseError('canary_unknown', EXIT_REFUSED,
+                               f'{CANARY_KEY} in {config_file} names a tenant the registry does not hold')
+        return canary
 
     def tenants(self, checkout: Path) -> list[dict]:
         registry = Path(read_env_file(Path(self.config['LIWAN_SHARED_ENV_FILE']))['LIWAN_TENANT_REGISTRY_DIR'])
@@ -1102,23 +1148,56 @@ class Releaser:
         self.prepare_odoo_config(checkout, check_drift)
         self.adopt_odoo_config()
 
-    def require_renderable(self, run: dict, checkout: Path) -> None:
-        """Both compose projects of the candidate render as later steps run them, with its own image tag (a temporary env file,
-        nothing activated). A required key the shared env file lacks is refused here, not after the stop. ``--quiet`` prints
-        nothing, so no interpolated secret reaches the log; a failure logs the tail, which names the missing variable."""
-        candidate = self.file('candidate.env')
-        write_atomic(candidate, release_env_text(run['commit'], run['document']['release']['odooCommit']))
+    def require_secret_ring(self) -> None:
+        """The Odoo secret ring of the shared env file has the shape Odoo requires (the check of bring-up, so one rule). Only
+        the key names are ever logged."""
+        # Bring-up imports the release constants; load it only when the ring is checked.
+        from deploy.release.bringup import odoo_secret_ring_problem
+
+        problem = odoo_secret_ring_problem(self.shared_env())
+        if problem:
+            raise ReleaseError('secret_ring_invalid', EXIT_REFUSED, f'{self.config["LIWAN_SHARED_ENV_FILE"]}: {problem}')
+
+    def compose_renders(self, checkout: Path, env_text: str, name: str) -> bool:
+        """Whether both compose projects of ``checkout`` render as later steps run them with ``env_text`` as the release env (a
+        temporary ``<name>.env``, nothing activated). ``--quiet`` prints nothing, so no interpolated secret reaches the log; a
+        failure logs the tail, which names the missing variable."""
+        env_file = self.file(f'{name}.env')
+        write_atomic(env_file, env_text)
         try:
-            for command in (self.compose(checkout, candidate) + ['--profile', '*'],
-                            self.control_compose(checkout, candidate) + ['--profile', 'migrate']):
+            for command in (self.compose(checkout, env_file) + ['--profile', '*'],
+                            self.control_compose(checkout, env_file) + ['--profile', 'migrate']):
                 try:
                     self.run_command(command + ['config', '--quiet'], env=self.child_env)
                 except CommandFailed:
-                    raise ReleaseError('invalid_shared_env', EXIT_REFUSED,
-                                       f'{self.config["LIWAN_SHARED_ENV_FILE"]} does not satisfy the compose files of '
-                                       f'{run["commit"]} (see the compose error above)') from None
+                    return False
+            return True
         finally:
-            candidate.unlink(missing_ok=True)
+            env_file.unlink(missing_ok=True)
+
+    def require_renderable(self, run: dict, checkout: Path) -> None:
+        """Both compose projects of the candidate render with its own image tag. A required key the shared env file lacks is
+        refused here, not after the stop."""
+        if not self.compose_renders(checkout, release_env_text(run['commit'], run['document']['release']['odooCommit']),
+                                    'candidate'):
+            raise ReleaseError('invalid_shared_env', EXIT_REFUSED,
+                               f'{self.config["LIWAN_SHARED_ENV_FILE"]} does not satisfy the compose files of '
+                               f'{run["commit"]} (see the compose error above)')
+
+    def require_previous_renderable(self, run: dict) -> None:
+        """A rollback starts the previous release on the env a rollback restores; one that cannot render it halts the rollback
+        after the stop, with every database already swapped. Refused here instead, while the served release still runs."""
+        previous = run['previous']['commit']
+        if not self.compose_renders(self.checkout(previous), self.previous_release_env(run), 'previous'):
+            raise ReleaseError('previous_env_unrenderable', EXIT_REFUSED,
+                               f'{self.config["LIWAN_SHARED_ENV_FILE"]} does not satisfy the compose files of the served '
+                               f'release {previous}, which a rollback would start (see the compose error above)')
+
+    @staticmethod
+    def previous_release_env(run: dict) -> str:
+        """The release env of the served release a rollback puts back: the one recorded at the start, else the one its commit names."""
+        previous = run['previous']
+        return run['previousReleaseEnv'] or release_env_text(previous['commit'], previous['odooCommit'])
 
     def write_shared_compose(self, checkout: Path) -> None:
         """The file ``composeFile`` of shared-runtime.json names: the shared stack of ``checkout`` as one resolved compose file
@@ -1373,12 +1452,44 @@ class Releaser:
         sync_path(current.parent)
 
     def upgrade(self, run: dict) -> None:
-        """Release env and checkout first, then every tenant with the CI-proven flags, then the control plane."""
+        """Release env and checkout first, then every tenant with the CI-proven flags, then the control plane. With a canary
+        the other tenants are closed first and wait: the canary and the control plane are upgraded, the candidate starts
+        privately and is probed, and only a passing probe lets the rest of the tenants be upgraded. A failing step, the probe
+        included, takes the ordinary rollback; the closed tenants are untouched and the swap reopens them."""
         self.activate(run['commit'], run['document']['release']['odooCommit'])
         checkout = self.checkout(run['commit'])
         modules = ','.join(run['document']['release']['upgradeModules'])
-        for tenant in run['tenants']:
+        canary = self.canary_tenant(run)
+        if canary is None:
+            for tenant in run['tenants']:
+                self.upgrade_tenant(run, checkout, tenant['database'], modules)
+            self.migrate_control(run, checkout)
+            return
+        others = [tenant for tenant in run['tenants'] if tenant is not canary]
+        for tenant in others:
+            self.psql_terminating(checkout, databases.close_sql(tenant['database']),
+                                  {'database': tenant['database'], 'control': False})
+        self.upgrade_tenant(run, checkout, canary['database'], modules)
+        self.migrate_control(run, checkout)
+        self.probe_canary(run, checkout, canary)
+        run['canaryPassed'] = True
+        self.save_run(run)
+        self.stop_services(checkout)
+        for tenant in others:
+            self.psql(checkout, databases.reopen_sql(tenant['database']))
             self.upgrade_tenant(run, checkout, tenant['database'], modules)
+
+    def canary_tenant(self, run: dict) -> dict | None:
+        """The tenant of the run's canary, or None when the run has none (fewer than two tenants)."""
+        if not run.get('canary'):
+            return None
+        for tenant in run['tenants']:
+            if tenant['tenantId'] == run['canary']:
+                return tenant
+        raise ReleaseError('canary_unknown', detail='the run names a canary that its own tenant list does not hold')
+
+    def migrate_control(self, run: dict, checkout: Path) -> None:
+        """The control plane after the tenants it serves: roles, migration, the AI control tables and the catalog."""
         self.ensure_control_roles(checkout)
         migrate = self.control_compose(checkout) + ['--profile', 'migrate', 'run', '--rm', '--pull', 'never', '-T']
         if run['previous'] is None:
@@ -1424,11 +1535,13 @@ class Releaser:
         except CommandFailed:
             raise ReleaseError('ai_control_initialization_failed') from None
 
-    def odoo_run(self, checkout: Path, database: str, args: list[str], stdin: str | None = None) -> str:
-        command = self.compose(checkout) + [
+    def odoo_command(self, checkout: Path, database: str, args: list[str]) -> list[str]:
+        return self.compose(checkout) + [
             'run', '--rm', '--no-deps', '--pull', 'never', '-T', '-e', f'LIWAN_COMMERCIAL_CONFIG={CLASSIFICATION_DIR}/{database}.json',
             '--entrypoint', '/usr/local/bin/liwan-odoo', 'odoo', *args]
-        return self.run_command(command, stdin=stdin, env=self.child_env)[1]
+
+    def odoo_run(self, checkout: Path, database: str, args: list[str], stdin: str | None = None) -> str:
+        return self.run_command(self.odoo_command(checkout, database, args), stdin=stdin, env=self.child_env)[1]
 
     def upgrade_tenant(self, run: dict, checkout: Path, database: str, modules: str) -> None:
         log = self.file(f'runs/{run["commit"]}/upgrade-{database}.log')
@@ -1450,6 +1563,45 @@ class Releaser:
             raise ReleaseError('upgrade_smoke_failed') from None
         if SMOKE_MARKER not in output:
             raise ReleaseError('upgrade_smoke_failed')
+
+    def probe_canary(self, run: dict, checkout: Path, canary: dict) -> None:
+        """Start the candidate privately (no proxy: no customer reaches it) and prove it serves the canary tenant: its sign-in
+        page, one authenticated API read and a cron job run by the running cron worker. Any failure, a timeout included, is
+        ``canary_probe_failed``, and the ordinary rollback follows with the other tenants never touched."""
+        self.log(f'canary {canary["tenantId"]} upgraded; probing the candidate before any other tenant is touched')
+        try:
+            self.start_private(checkout, run)
+        except CommandFailed:
+            raise ReleaseError('health_check_failed') from None
+        self.probe_sign_in(checkout, canary)
+        self.probe_api_and_cron(checkout, canary)
+        self.log(f'canary {canary["tenantId"]} passed')
+
+    def probe_sign_in(self, checkout: Path, canary: dict) -> None:
+        """The sign-in page of the canary, asked of the running `web` container: the proxy is down and the marker is set."""
+        command = self.compose(checkout) + ['exec', '-T', 'web', 'node', '-e', SIGN_IN_PROBE_SCRIPT, canary['tenantId']]
+        self.require_probe_marker(command, None, SIGN_IN_MARKER, SIGN_IN_TIMEOUT_SECONDS, 'sign-in page')
+
+    def probe_api_and_cron(self, checkout: Path, canary: dict) -> None:
+        """The candidate's own ``canary_probe.py`` piped into an Odoo shell on the canary database, like the upgrade smoke: it
+        reads the API's ``me`` answer as an internal user and waits for the cron worker to run a job (the script bounds
+        that wait itself). It prints markers and the names of what failed, never a value."""
+        script = (checkout / CANARY_PROBE_SCRIPT).read_text(encoding='utf-8')
+        database = canary['database']
+        command = self.odoo_command(checkout, database, ['shell', '-c', '/etc/odoo/odoo.conf', '-d', database, '--no-http'])
+        self.require_probe_marker(command, script, CANARY_MARKER, CANARY_PROBE_TIMEOUT_SECONDS, 'API and cron probe')
+
+    def require_probe_marker(self, command: list[str], stdin: str | None, marker: str, timeout: float, what: str) -> None:
+        """Run one probe command: it passes only when it exits 0 and prints ``marker`` on a line of its own. A timeout, a
+        failure and a silent success all end the release as ``canary_probe_failed``. Of its output only the marker lines the
+        probe scripts print are logged: they name what failed and never carry a value."""
+        code, output = self.run_command(command, stdin=stdin, env=self.child_env, check=False, timeout=timeout)
+        for line in output.splitlines():
+            if line.startswith(('CANARY_PROBE', 'CANARY_SIGN_IN')):
+                self.log(line)
+        if code != 0 or marker not in output.split():
+            reason = 'timed out' if code == TIMED_OUT else f'exited {code}' if code != 0 else 'printed no success marker'
+            raise ReleaseError('canary_probe_failed', detail=f'the {what} of the canary tenant {reason}')
 
     def start_private(self, checkout: Path, run: dict) -> None:
         command = self.compose(checkout)
@@ -1842,8 +1994,7 @@ class Releaser:
         self.stop_services(self.pool.current.resolve())
         for item in self.databases(run):
             self.swap_back(run, checkout, item)
-        write_atomic(self.file('release.env'), run['previousReleaseEnv']
-                     or release_env_text(previous['commit'], previous['odooCommit']))
+        write_atomic(self.file('release.env'), self.previous_release_env(run))
         self.point_current(checkout)
         self.install_odoo_config(checkout, check_drift=False)
         unlink_synced(self.shared_compose_target())
