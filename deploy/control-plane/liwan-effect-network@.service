@@ -8,8 +8,14 @@
 # and the telephony agent's admin token), which the docker instance and the control-plane worker never see.
 #
 # State: it writes only in <state>/tenant-telephony (the telephony purge's lock directory; init-host.sh creates it) and cannot see the other
-# state directories or the backup keyring, which the gate's trust rule skips for this scope. A drill store root
-# (LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT) is writable only if the host drop-in adds it to ReadWritePaths=.
+# state directories or the backup keyring, which the gate's trust rule skips for this scope. The example drill store root
+# (LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT=/srv/liwan/control/state/offsite-drill, effect-network.env.example) is the one other writable path, with a
+# leading `-` because a drill directory exists only while an operator runs a drill; a drill root anywhere else needs its own ReadWritePaths= line in the host drop-in.
+# The off-site dry run of the preflight checks that the root is writable, so a path this unit cannot write stops the deletion before the commit.
+#
+# Staging: a host that runs /srv/liwan-staging rewrites /srv/liwan in LIWAN_SHARED_RUNTIME_CONFIG, ReadWritePaths= AND InaccessiblePaths= together.
+# Every InaccessiblePaths= entry starts with `-` (a missing path is not an error), so one left on /srv/liwan is ignored without a word and the
+# state directories stay visible: check with `systemctl show liwan-effect-network@.service -p InaccessiblePaths -p ReadWritePaths` (A6.1d).
 #
 # Network: the repository ships `IPAddressDeny=any` and `IPAddressAllow=localhost`, so a fresh install reaches
 # nothing but loopback (the telephony agent's private port, a drill store) and the off-site purge fails closed
@@ -72,7 +78,7 @@ SystemCallFilter=@system-service
 SystemCallFilter=~@privileged
 SystemCallErrorNumber=EPERM
 MemoryDenyWriteExecute=true
-ReadWritePaths=/srv/liwan/control/state/tenant-telephony
+ReadWritePaths=/srv/liwan/control/state/tenant-telephony -/srv/liwan/control/state/offsite-drill
 InaccessiblePaths=-/run/docker.sock -/run/containerd -/etc/liwan/backup-keys -/srv/liwan/control/state/reservations -/srv/liwan/control/state/credentials -/srv/liwan/control/state/classifications -/srv/liwan/control/state/restore-effects -/srv/liwan/control/state/reconfigure -/srv/liwan/control/state/runtime-gate-history -/srv/liwan/control/state/tenant-storage -/srv/liwan/control/state/backups -/srv/liwan/control/state/restore-registry
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 IPAddressDeny=any

@@ -98,15 +98,52 @@ class PurgeTest(Case):
         self.assertEqual('authority_lost', self.code(permit_fn=lost))
         self.assertEqual(['acme/a.tar'], self.keys())
 
-    def test_a_dry_run_changes_nothing_asks_no_permit_and_reaches_no_network(self):
+    def test_a_dry_run_changes_nothing_and_asks_no_permit(self):
         self.put('acme/a.tar')
-        empty_root = self.store / 'drill-root-that-must-not-appear'
-        with patch('tools.shared_saas_lifecycle.tenant_offsite_purge_effect.build_store', side_effect=AssertionError('built a store')):
-            self.assertEqual({'state': 'would_purge'}, self.run_effect(request(dryRun=True)))
-            self.assertEqual({'state': 'would_purge'}, self.run_effect(request(dryRun=True), env=dict(PRUNE_ENV)))
-            self.assertEqual({'state': 'would_purge'}, self.run_effect(request(dryRun=True), env={effect.STORE_ROOT_ENV: str(empty_root)}))
+        self.assertEqual({'state': 'would_purge'}, self.run_effect(request(dryRun=True)))  # the drill root is the temporary directory
         self.assertEqual(['acme/a.tar'], self.keys())
-        self.assertFalse(empty_root.exists())
+        self.assertEqual([], self.permits)
+
+    def test_a_dry_run_makes_one_read_only_request_with_the_prune_key_and_nothing_else(self):
+        class Probe:
+            calls = []
+
+            def list(self, prefix):
+                self.calls.append(('list', prefix))
+                return []
+
+            def __getattr__(self, name):
+                raise AssertionError(f'a dry run called {name}')
+        probe = Probe()
+        seen = []
+
+        def build(root, environ, *, deleting=False):
+            seen.append((root, deleting, sorted(environ)))
+            return probe
+        with patch('tools.shared_saas_lifecycle.tenant_offsite_purge_effect.build_store', build):
+            self.assertEqual({'state': 'would_purge'}, self.run_effect(request(dryRun=True), env=dict(PRUNE_ENV)))
+        self.assertEqual([('list', 'acme/.preflight-probe')], probe.calls)
+        self.assertEqual([(None, True, sorted(PRUNE_ENV))], seen)  # the deleting store: the prune key, never the capture key
+        self.assertEqual([], self.permits)
+
+    def test_a_dry_run_names_a_probe_that_fails_so_a_missing_egress_stops_the_deletion_before_the_commit(self):
+        for failure in (s3_client.StorageError('connection refused'), OSError('network is unreachable'), s3_client.StorageError('403')):
+            class Down:
+                def list(self, _prefix, failure=failure):
+                    raise failure
+            with self.subTest(failure=failure), patch('tools.shared_saas_lifecycle.tenant_offsite_purge_effect.build_store', lambda *_a, **_k: Down()):
+                self.assertEqual('offsite_unreachable', self.code(request(dryRun=True), env=dict(PRUNE_ENV)))
+        self.assertEqual([], self.permits)
+
+    def test_a_dry_run_with_a_drill_root_needs_a_writable_directory(self):
+        missing = self.store / 'missing-drill-root'
+        for env, why in (({effect.STORE_ROOT_ENV: str(missing)}, 'missing'), ({effect.STORE_ROOT_ENV: str(self.store / 'file')}, 'a file')):
+            (self.store / 'file').write_bytes(b'x')
+            with self.subTest(why=why):
+                self.assertEqual('offsite_store_unwritable', self.code(request(dryRun=True), env=env))
+        with patch('os.access', return_value=False):  # a read-only mount, as the narrowed unit leaves any other path
+            self.assertEqual('offsite_store_unwritable', self.code(request(dryRun=True)))
+        self.assertFalse(missing.exists())
         self.assertEqual([], self.permits)
 
     def test_a_dry_run_needs_complete_bucket_settings(self):

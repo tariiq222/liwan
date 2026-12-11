@@ -49,8 +49,9 @@ DELETION_ENV = 'LIWAN_TENANT_DELETION_ENABLED'
 LOCAL_SCOPE = 'local'
 NETWORK_SCOPE = 'network'
 # A gate started by systemd gets its scope from its own command line (`--scope local|network`), never from the environment: an
-# `EnvironmentFile=` shared by both units would otherwise change both. A socket without one serves nothing.
-MISSING_SCOPE = 'missing'
+# `EnvironmentFile=` shared by both units would otherwise change both. A socket without one is the `local` instance (the unit installed
+# before the scopes existed is the docker unit, and `local` is the safe side: it refuses the two purges); an unknown value serves nothing.
+INVALID_SCOPE = 'invalid'
 # The secrets of the two network purges. They belong to the network instance alone; the local instance refuses to run when it holds one.
 NETWORK_ONLY_ENV = ('LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY', 'LIWAN_BACKUP_S3_PRUNE_SECRET_KEY', 'LIWAN_TELEPHONY_AGENT_URL', 'LIWAN_TELEPHONY_ADMIN_TOKEN')
 DROP_EFFECT = 'tenant_drop_effect'
@@ -451,13 +452,14 @@ def _run(state, in_fd, out_fd, env, *, stop, scope=None, effects=EFFECTS, argv=c
 
 
 def scope_from(argv, stdin_fd=0):
-    """The scope of this process: `--scope local|network` gives it; no argument serves everything only for a gate that is spawned
-    (its stdin is a pipe), and a socket (systemd activation) without one, or any other argument, serves nothing."""
+    """The scope of this process: `--scope local|network` gives it. No argument is `local` when stdin is a socket (systemd
+    activation: a unit installed before the scopes existed has no argument and is the docker unit, and `local` refuses the two
+    network purges) and serves everything when stdin is a pipe (a gate spawned by a local stack or a test). Any other argument serves nothing."""
     if not argv:
-        return MISSING_SCOPE if stat.S_ISSOCK(os.fstat(stdin_fd).st_mode) else None
+        return LOCAL_SCOPE if stat.S_ISSOCK(os.fstat(stdin_fd).st_mode) else None
     if len(argv) == 2 and argv[0] == '--scope' and argv[1] in (LOCAL_SCOPE, NETWORK_SCOPE):
         return argv[1]
-    return MISSING_SCOPE
+    return INVALID_SCOPE
 
 
 def main(argv=None):

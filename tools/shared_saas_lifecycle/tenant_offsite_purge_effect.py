@@ -15,12 +15,15 @@ Request (`{"effect": "tenant_offsite_purge_effect"}` first, then, with the gate'
 `{"action": "purge", "tenantId": <registry id>, "settleSeconds": <0..3600>, "dryRun": <bool, optional>}`.
 
 A real purge asks the control plane for the permit `purge-offsite` once, before the first deletion (`odoo_effect.permit`: the control
-plane re-checks that it still owns the request). A dry run asks for none, validates the tenant id and that the bucket settings are
-complete, reaches no network and changes nothing: `{"state": "would_purge"}`. A purge answers
+plane re-checks that it still owns the request). A dry run asks for none and changes nothing: it validates the tenant id and that the
+bucket settings are complete, then makes ONE read-only listing request with the prune key (a prefix no object has, under the tenant's own), so
+the control plane's preflight proves the key and the network path before anything is committed; with a drill store root it checks that the
+root is a writable directory instead. It answers `{"state": "would_purge"}`. A purge answers
 `{"state": "empty", "first_pass_deleted", "second_pass_deleted", "delete_errors", "remaining"}`: counts only, never a key. A refusal is
 `{"error_code": ...}`: `request_invalid`, `offsite_not_empty` (the prefix still held objects after the second pass, for example
 younger than the bucket's retention rule: run it again later), `offsite_purge_failed`, `authority_lost` (the control plane lost the
-request, or the gate stopped the effect) or `script_failed`.
+request, or the gate stopped the effect) or `script_failed`. A dry run adds `offsite_unreachable` (the probe request failed: a missing
+egress allowance, a refused key, a wrong bucket) and `offsite_store_unwritable` (the drill store root is not a writable directory).
 """
 from __future__ import annotations
 
@@ -40,7 +43,9 @@ STORE_ROOT_ENV = 'LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT'
 PURGE_PERMIT = 'purge-offsite'
 MAX_SETTLE_SECONDS = 3600
 REQUEST_KEYS = {'action', 'tenantId', 'settleSeconds', 'config'}
-ERROR_CODES = frozenset({'request_invalid', 'offsite_not_empty', 'offsite_purge_failed', 'authority_lost', 'script_failed'})
+PROBE_NAME = '.preflight-probe'  # no object is named like this, so the listing is one empty page
+ERROR_CODES = frozenset({'request_invalid', 'offsite_not_empty', 'offsite_purge_failed', 'offsite_unreachable', 'offsite_store_unwritable',
+                         'authority_lost', 'script_failed'})
 
 
 def validate_request(request):
@@ -59,6 +64,19 @@ def _store_root(environ):
     return Path(root) if root else None
 
 
+def _dry_run(request, environ, root):
+    """Everything a real purge needs and nothing it changes: a writable drill root, or complete prune settings and one read-only request."""
+    if root is not None:
+        if not (root.is_dir() and os.access(root, os.W_OK | os.X_OK)):
+            raise EffectError('offsite_store_unwritable')
+        return
+    store = build_store(None, environ, deleting=True)  # complete settings with the prune key, or a refusal
+    try:
+        store.list(f"{request['tenantId']}/{PROBE_NAME}")
+    except (BackupError, s3_client.StorageError, OSError):
+        raise EffectError('offsite_unreachable') from None
+
+
 def execute(request, environ=None, permit_fn=permit, sleep=None):
     """Purge the tenant's prefix. `environ`, `permit_fn` and `sleep` are seams for tests."""
     environ = os.environ if environ is None else environ
@@ -66,8 +84,7 @@ def execute(request, environ=None, permit_fn=permit, sleep=None):
     root = _store_root(environ)
     try:
         if request.get('dryRun') is True:
-            if root is None:
-                s3_client.Credentials.from_environment(environ, prune=True)  # complete settings, no request, nothing written
+            _dry_run(request, environ, root)
             return {'state': 'would_purge'}
         permit_fn(PURGE_PERMIT)
         store = build_store(root, environ, deleting=True)

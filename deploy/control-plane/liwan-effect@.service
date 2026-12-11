@@ -6,7 +6,7 @@
 # are the trusted base and the sandbox below is defence in depth.
 #
 # This instance has docker and loopback-only network: it refuses the two purges that need the network
-# (`effect_scope_refused`, scope given by `--scope local` below, never by the environment); liwan-effect-network@.service serves them without docker.
+# (`effect_scope_refused`, scope given by `--scope local` below, never by the environment; a unit installed before the scopes existed has no argument and the gate treats it as `local` too); liwan-effect-network@.service serves them without docker.
 # It also refuses to run while its environment holds a secret of those purges (`network_secrets_present`).
 #
 # Paths are shown for production (/srv/liwan); a staging host substitutes /srv/liwan-staging in

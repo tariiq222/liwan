@@ -411,7 +411,10 @@ class EffectBoundaryUnits(unittest.TestCase):
                 self.assertIn(entry, service)
         self.assertIn(('MemoryDenyWriteExecute', 'true'), service)
         # It writes only in the telephony purge's lock directory (init-host.sh creates it); the other state directories are hidden above.
-        self.assertEqual(['/srv/liwan/control/state/tenant-telephony'], self.values(service, 'ReadWritePaths'))
+        # and in the example drill root of effect-network.env.example, which exists only while an operator runs a drill (hence the `-`).
+        self.assertEqual(['/srv/liwan/control/state/tenant-telephony -/srv/liwan/control/state/offsite-drill'], self.values(service, 'ReadWritePaths'))
+        example = NETWORK_ENV_EXAMPLE.read_text(encoding='utf-8')
+        self.assertIn('# LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT=/srv/liwan/control/state/offsite-drill\n', example)
         self.assertEqual(['AF_UNIX AF_INET AF_INET6'], self.values(service, 'RestrictAddressFamilies'))
         # The repository allows loopback only; the bucket's ranges are a host drop-in, so a fresh install reaches nothing else.
         self.assertEqual(['any'], self.values(service, 'IPAddressDeny'))
@@ -426,7 +429,22 @@ class EffectBoundaryUnits(unittest.TestCase):
                   if path.startswith('-/srv/liwan/control/state/')}
         self.assertEqual({'tenant-telephony'}, used)
         self.assertEqual(names - used, hidden)
-        self.assertEqual(['/srv/liwan/control/state/' + name for name in sorted(used)], self.values(self.network['Service'], 'ReadWritePaths'))
+        writable = [path.lstrip('-') for value in self.values(self.network['Service'], 'ReadWritePaths') for path in value.split()]
+        self.assertEqual(['/srv/liwan/control/state/' + name for name in sorted(used)] + ['/srv/liwan/control/state/offsite-drill'], writable)
+
+    def test_the_staging_instructions_name_every_path_setting_and_the_verification_shows_both(self):
+        # Every InaccessiblePaths= entry starts with `-`, so a staging host that rewrites ReadWritePaths= only ignores the rest without an error.
+        header = NETWORK_UNIT.read_text(encoding='utf-8').split('[Unit]')[0]
+        self.assertRegex(header, r'rewrites /srv/liwan in LIWAN_SHARED_RUNTIME_CONFIG, ReadWritePaths= AND InaccessiblePaths=')
+        self.assertIn('-p InaccessiblePaths -p ReadWritePaths', header)
+        bringup = (ROOT / 'docs' / 'operations' / 'environment-bringup.md').read_text(encoding='utf-8')
+        row = next(line for line in bringup.splitlines() if line.startswith('| A6.1d |'))
+        self.assertIn('-p IPAddressAllow -p IPAddressDeny -p InaccessiblePaths -p ReadWritePaths', row)
+        # The migration check comes first and before the release that delivers the units.
+        self.assertLess(row.index('(0) FIRST, and BEFORE the release'), row.index('(1) Install'))
+        self.assertIn('ReadWritePaths=` AND `InaccessiblePaths=`', row)
+        effects = (ROOT / 'docs' / 'operations' / 'tenant-deletion-effects.md').read_text(encoding='utf-8')
+        self.assertIn('Do this before the release that delivers this change', effects)
 
     def test_the_effect_service_has_no_network_secret_and_no_network_instance_effects(self):
         text = EFFECT_UNIT.read_text(encoding='utf-8')

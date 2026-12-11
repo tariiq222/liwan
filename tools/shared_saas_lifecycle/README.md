@@ -117,8 +117,8 @@ tests spawn it with pipes. Wire protocol, JSON lines on stdin and stdout:
   `EnvironmentFile=` line could override). `network` serves only `tenant_offsite_purge_effect` and the `purge` operation of
   `tenant_telephony_effect` (the two that need the network and hold their own secrets) and trusts only the `tenant-telephony` state
   directory; `local` serves everything else and refuses to run while its environment holds one of those secrets (`network_secrets_present`);
-  no argument serves all for a spawned gate (stdin a pipe, local stacks and tests) and nothing for a socket (systemd activation); any other value
-  serves nothing. A request outside the scope is refused with `effect_scope_refused` after the schema check and before the deletion flag.
+  no argument is `local` for a socket (systemd activation: the unit installed before the scopes existed has none, and it is the docker unit) and serves
+  all for a spawned gate (stdin a pipe, local stacks and tests); any other value serves nothing. A request outside the scope is refused with `effect_scope_refused` after the schema check and before the deletion flag.
   systemd runs the two scopes as two socket-activated instances, `liwan-effect@.service` (docker, loopback only) and
   `liwan-effect-network@.service` (no docker). The two purges' secrets pass from the gate's environment to their own effect only (`EFFECT_ENV`).
 - the effect runs with an explicit minimal environment in its own process group; on hang-up or SIGTERM the group gets

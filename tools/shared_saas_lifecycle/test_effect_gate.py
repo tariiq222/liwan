@@ -7,6 +7,7 @@ import re
 import select
 import socket
 import stat
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -518,7 +519,7 @@ class DeletionSwitchTests(GateCase):
     def test_no_scope_serves_everything_and_an_unknown_one_refuses_everything(self):
         self.reaches_the_effect('tenant_offsite_purge_effect', offsite_request(), env=self.flagged())
         self.reaches_the_effect('tenant_drop_effect', drop_request(), env=self.flagged())
-        for value in ('', 'Network', 'all', 'docker', gate.MISSING_SCOPE):
+        for value in ('', 'Network', 'all', 'docker', gate.INVALID_SCOPE):
             with self.subTest(scope=value):
                 self.refused_as('effect_scope_refused', 'echo', {}, scope=value)
 
@@ -529,18 +530,18 @@ class DeletionSwitchTests(GateCase):
         self.reaches_the_effect('tenant_drop_effect', drop_request(), env=env)
         self.refused_as('effect_scope_refused', 'tenant_drop_effect', drop_request(), env=dict(self.flagged(), LIWAN_EFFECT_SCOPE='local'), scope='network')
 
-    def test_the_command_line_gives_the_scope_and_a_socket_without_one_serves_nothing(self):
+    def test_the_command_line_gives_the_scope_and_a_socket_without_one_is_local(self):
         pipe_r, pipe_w = os.pipe()
         left, right = socket.socketpair()
         self.addCleanup(lambda: [os.close(fd) for fd in (pipe_r, pipe_w)] + [left.close(), right.close()])
         self.assertIsNone(gate.scope_from([], pipe_r))  # a spawned gate: stdin is a pipe
-        self.assertEqual(gate.MISSING_SCOPE, gate.scope_from([], left.fileno()))  # systemd activation: stdin is a socket
+        self.assertEqual(gate.LOCAL_SCOPE, gate.scope_from([], left.fileno()))  # systemd activation of a unit without the argument: the docker instance
         for argv in (['--scope', 'local'], ['--scope', 'network']):
             self.assertEqual(argv[1], gate.scope_from(argv, left.fileno()))
             self.assertEqual(argv[1], gate.scope_from(argv, pipe_r))
         for argv in (['--scope'], ['--scope', 'docker'], ['--scope', ''], ['local'], ['--scope', 'local', 'x'], ['--scope=local'], ['-x']):
             with self.subTest(argv=argv):
-                self.assertEqual(gate.MISSING_SCOPE, gate.scope_from(argv, pipe_r))
+                self.assertEqual(gate.INVALID_SCOPE, gate.scope_from(argv, pipe_r))
 
     def test_the_deletion_flag_still_guards_a_purge_in_the_network_scope(self):
         for effect, request in (('tenant_offsite_purge_effect', offsite_request()), ('tenant_offsite_purge_effect', offsite_request(dryRun=False)),
@@ -1156,6 +1157,61 @@ class EntryPointTests(unittest.TestCase):
 
     def test_grace_default_is_twenty_seconds(self):
         self.assertEqual(gate.KILL_GRACE, 60)
+
+
+class MainScopeWiringTests(unittest.TestCase):
+    """The real entry point, as systemd starts it: the gate's stdin and stdout are one socket, the scope is its command line."""
+
+    def converse(self, args, effect, request, extra_env=None):
+        left, right = socket.socketpair()
+        self.addCleanup(left.close)
+        env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), **(extra_env or {})}  # no runtime config: a request that passes the scope stops at `runtime_unconfigured`
+        child = subprocess.Popen([sys.executable, '-B', '-m', 'tools.shared_saas_lifecycle.effect_gate', *args], stdin=right.fileno(),
+                                 stdout=right.fileno(), stderr=subprocess.DEVNULL, cwd=Path(__file__).resolve().parents[2], env=env)
+        right.close()
+        self.addCleanup(child.kill)
+        left.settimeout(20)
+        left.sendall((json.dumps({'effect': effect}) + '\n' + json.dumps(request) + '\n').encode())
+        data = b''
+        while not data.endswith(b'\n') or b'"exit"' not in data:
+            chunk = left.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+        child.wait(timeout=20)
+        return [json.loads(line) for line in data.splitlines()]
+
+    PURGE = ('tenant_offsite_purge_effect', {'action': 'purge', 'tenantId': 'acme', 'settleSeconds': 0, 'dryRun': True})
+    ORDINARY = ('tenant_telephony_effect', telephony_request(operation='verify'))
+    REFUSED_SCOPE = [{'error_code': 'effect_scope_refused'}, {'exit': 2}]
+    PAST_SCOPE = [{'error_code': 'runtime_unconfigured'}, {'exit': 2}]
+
+    def test_scope_local_refuses_the_off_site_purge_and_serves_an_ordinary_effect(self):
+        self.assertEqual(self.REFUSED_SCOPE, self.converse(['--scope', 'local'], *self.PURGE))
+        self.assertEqual(self.PAST_SCOPE, self.converse(['--scope', 'local'], *self.ORDINARY))
+
+    def test_scope_network_serves_the_purge_and_refuses_an_ordinary_effect(self):
+        self.assertEqual(self.PAST_SCOPE, self.converse(['--scope', 'network'], *self.PURGE))
+        self.assertEqual(self.REFUSED_SCOPE, self.converse(['--scope', 'network'], *self.ORDINARY))
+
+    def test_no_argument_on_a_socket_is_the_local_instance(self):
+        # the unit installed before the scopes existed: it must keep serving everything but the two purges
+        self.assertEqual(self.REFUSED_SCOPE, self.converse([], *self.PURGE))
+        self.assertEqual(self.PAST_SCOPE, self.converse([], *self.ORDINARY))
+
+    def test_a_host_that_still_holds_a_prune_key_answers_every_request_with_a_named_refusal_until_it_is_moved(self):
+        # the old documents put the prune key in effect.env: the unit installed before the scopes existed (no argument) must say so, early and by name
+        held = {'LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY': 'x'}
+        for args in ([], ['--scope', 'local']):
+            for effect, request in (self.PURGE, self.ORDINARY):
+                with self.subTest(args=args, effect=effect):
+                    self.assertEqual([{'error_code': 'network_secrets_present'}, {'exit': 2}], self.converse(args, effect, request, held))
+
+    def test_an_unknown_scope_serves_nothing(self):
+        for args in (['--scope', 'bogus'], ['--scope'], ['local']):
+            with self.subTest(args=args):
+                self.assertEqual(self.REFUSED_SCOPE, self.converse(args, *self.PURGE))
+                self.assertEqual(self.REFUSED_SCOPE, self.converse(args, *self.ORDINARY))
 
 
 class NeverACrashTests(GateCase):
