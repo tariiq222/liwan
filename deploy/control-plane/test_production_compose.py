@@ -88,6 +88,16 @@ class ProductionCompose(unittest.TestCase):
                 self.assertNotIn('privileged', service)
                 self.assertNotIn('network_mode', service)
 
+    def test_the_control_database_is_reserved_whole_and_protected_from_the_oom_killer(self):
+        # The same kill order as the tenant database (deploy/odoo_sizing.py): the kernel takes an Odoo worker, never PostgreSQL.
+        database = self.services['control-db']
+        self.assertEqual(database['mem_reservation'], database['mem_limit'])
+        self.assertEqual(database['oom_score_adj'], -900)
+        for name, service in self.services.items():
+            if name != 'control-db':
+                with self.subTest(service=name):
+                    self.assertNotIn('oom_score_adj', service)
+
     def test_no_service_runs_as_root(self):
         for name, service in self.services.items():
             with self.subTest(service=name):

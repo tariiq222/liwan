@@ -38,6 +38,7 @@ ENDIF_LINE = re.compile(r'^\s*# @endif\s*$')
 PLACEHOLDER = re.compile(r'\{\{([A-Z0-9_]+)\}\}')
 BOOLEANS = {'true': True, 'false': False}
 SIZING_FILE = 'sizing.env'
+SESSION_CHECK_CONCURRENCY = 'NUXT_SESSION_CHECK_CONCURRENCY'
 
 
 class StackError(Exception):
@@ -107,18 +108,28 @@ def render_stack(env: dict[str, str]) -> str:
 
 def sizing_plan(env: dict[str, str]) -> odoo_sizing.Sizing:
     """The sizing plan of one env file: the box profile comes from ``LIWAN_BOX_PROFILE`` and the tenants it may serve
-    from ``LIWAN_TENANT_CAPACITY``; without either key the plan's own default applies."""
+    from ``LIWAN_TENANT_CAPACITY``; ``LIWAN_SIZING_SERVICES`` names the optional containers the plan reserves (tiktok, tenant-storage, restore);
+    without any key the plan's own default applies. A box that cannot serve that many
+    tenants is refused here by name: a plan that quietly serves fewer than the declared capacity is a lie to the signup."""
     try:
         tenants = pools.capacity(env)
-        return odoo_sizing.plan_for_profile(env.get(odoo_sizing.BOX_PROFILE_KEY), tenants=tenants)
+        plan = odoo_sizing.plan_for_profile(env.get(odoo_sizing.BOX_PROFILE_KEY), tenants=tenants,
+                                           sizing_services=env.get(odoo_sizing.SIZING_SERVICES_KEY))
     except ReleaseError as error:
         raise StackError(error.detail or error.reason) from None
     except odoo_sizing.SizingError as error:
         raise StackError(str(error)) from None
+    if plan.tenants_served < tenants:
+        raise StackError(f'plan_serves_fewer_tenants: the {plan.box.name} plan serves {plan.tenants_served} tenants but '
+                         f'{pools.CAPACITY_KEY} declares {tenants}; lower {pools.CAPACITY_KEY} or use a larger box')
+    return plan
 
 
 def sizing_variables(env: dict[str, str]) -> dict[str, str]:
-    return odoo_sizing.compose_variables(sizing_plan(env))
+    """The sizing values the template interpolates, plus the web tier's session-check concurrency: half the HTTP workers
+    (at least 1), so forged cookies cannot hold every worker the real requests need (``MIN_HTTP_WORKERS`` keeps it above 1)."""
+    plan = sizing_plan(env)
+    return {**odoo_sizing.compose_variables(plan), SESSION_CHECK_CONCURRENCY: str(max(1, plan.workers // 2))}
 
 
 def render_placeholders(template: str, values: dict[str, str]) -> str:
