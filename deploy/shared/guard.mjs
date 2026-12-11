@@ -20,6 +20,8 @@ const paymentCallbackApi = '/api/commercial/payment-callback'
 const clientAddressPaths = new Set(['/api/invitations/check', '/api/invitations/accept', paymentCallbackApi, '/api/commercial/v1/deletion/request', '/api/commercial/v1/deletion/confirm', '/api/commercial/v1/deletion/withdraw'])
 const clientAddressRoute = url => clientAddressPaths.has(url?.split('?')[0])
 const forwardingHeader = /^(forwarded$|x-forwarded-)/i
+/** The session routes only the trusted hop may POST to Odoo; no browser reaches them. */
+export const ODOO_SESSION_ROUTES = ['/web/session/authenticate', '/web/session/destroy']
 const forbidden = /^(x-odoo-|x-openerp-|x-liwan-|forwarded$|x-forwarded-)/i
 // The web's double-submit CSRF token (compared with its cookie, never trusted as identity); Nuxt hop only.
 const browserHeaders = new Set(['x-liwan-csrf'])
@@ -207,25 +209,10 @@ export function pipeReplyReleasingLease(reply, res, release) {
   reply.pipe(res, { end: false })
   reply.once('end', async () => { try { await release() } finally { res.end() } })
 }
-export function requestPlan(req, registry, token, codec) {
-  const host = req.headers.host
-  const tenant = resolveTenantHost(host, registry.targets)
-  const internal = equal(req.headers['x-liwan-proxy-token'], token)
-  if (!token || token.length < 32) throw Error('invalid_proxy_token')
-  for (const name of Object.keys(req.headers)) {
-    // Client forwarding headers are dropped silently below with the other routing headers (owner decision 2026-12-08).
-    if (forwardingHeader.test(name)) continue
-    if (forbidden.test(name) && !browserHeaders.has(name) && !(name === CLIENT_ADDRESS_HEADER && clientAddressRoute(req.url) && isIP(req.headers[name])) && !(internal && name === UI_LOCALE_HEADER && uiLocale(req.headers[name])) && !(EXPECTED_ID_HEADERS.has(name) && expectedId(req.headers[name])) && !(internal && ['x-liwan-proxy-token', 'x-liwan-tenant-revision', 'x-liwan-release-pool', 'x-liwan-release-revision', 'x-liwan-release-fence', 'x-liwan-release-admission'].includes(name))) throw Error('forbidden_header')
-  }
-  if (internal && req.headers['x-liwan-tenant-revision'] !== String(tenant.registryRevision)) throw Error('stale_binding')
-  if (!req.url.startsWith('/') || req.url.startsWith('//') || /[\\\r\n]/.test(req.url)) throw Error('invalid_path')
-  const url = new URL(req.url, 'http://boundary.invalid')
-  for (const key of url.searchParams.keys()) if (selectors.test(key)) throw Error('forbidden_selector')
-  if (url.pathname === '/websocket') {
-    // Browser-only HTTPS surface: missing/null Origin is not an authenticated exception.
-    const origins = (req.rawHeaders ?? []).filter((_, i) => i % 2 === 0 && req.rawHeaders[i].toLowerCase() === 'origin')
-    if (origins.length > 1 || req.headers.origin !== `https://${host}`) throw Error('forbidden_origin')
-  }
+/** The one explicit list of requests that reach Odoo, shared by the shared and the dedicated edge: the company favicon, an employee avatar,
+ * the company logo, the bus socket, the two session routes and the API on the trusted hop. Any other Odoo prefix throws (a 403 at the caller);
+ * a malformed image or logo request throws too. Returns whether the request goes to Odoo; false means Nuxt. */
+export function admitOdooRoute(req, url, internal) {
   const favicon = /^\/web\/image\/res\.company\/[1-9][0-9]{0,9}\/logo\/32x32$/.test(url.pathname)
   const avatar = /^\/web\/image\/hr\.employee\/[1-9][0-9]{0,9}\/avatar_128$/.test(url.pathname)
   if (favicon || avatar) {
@@ -245,8 +232,30 @@ export function requestPlan(req, registry, token, codec) {
   }
   // Company ids are scoped to the resolved database, never interpreted as tenant ids.
   // An explicit route allowlist excludes database manager, generic RPC and vendor console.
-  const odoo = favicon || avatar || logo || (internal && url.pathname.startsWith('/api/v1/')) || url.pathname === '/websocket' || (internal && ['/web/session/authenticate', '/web/session/destroy'].includes(url.pathname))
+  const odoo = favicon || avatar || logo || (internal && url.pathname.startsWith('/api/v1/')) || url.pathname === '/websocket' || (internal && ODOO_SESSION_ROUTES.includes(url.pathname))
   if (!odoo && /^(\/web(?:\/|$)|\/odoo|\/jsonrpc|\/xmlrpc|\/json\/|\/report|\/bus|\/mail|\/discuss|\/website|\/base_setup)/.test(url.pathname)) throw Error('forbidden_route')
+  return odoo
+}
+export function requestPlan(req, registry, token, codec) {
+  const host = req.headers.host
+  const tenant = resolveTenantHost(host, registry.targets)
+  const internal = equal(req.headers['x-liwan-proxy-token'], token)
+  if (!token || token.length < 32) throw Error('invalid_proxy_token')
+  for (const name of Object.keys(req.headers)) {
+    // Client forwarding headers are dropped silently below with the other routing headers (owner decision 2026-12-08).
+    if (forwardingHeader.test(name)) continue
+    if (forbidden.test(name) && !browserHeaders.has(name) && !(name === CLIENT_ADDRESS_HEADER && clientAddressRoute(req.url) && isIP(req.headers[name])) && !(internal && name === UI_LOCALE_HEADER && uiLocale(req.headers[name])) && !(EXPECTED_ID_HEADERS.has(name) && expectedId(req.headers[name])) && !(internal && ['x-liwan-proxy-token', 'x-liwan-tenant-revision', 'x-liwan-release-pool', 'x-liwan-release-revision', 'x-liwan-release-fence', 'x-liwan-release-admission'].includes(name))) throw Error('forbidden_header')
+  }
+  if (internal && req.headers['x-liwan-tenant-revision'] !== String(tenant.registryRevision)) throw Error('stale_binding')
+  if (!req.url.startsWith('/') || req.url.startsWith('//') || /[\\\r\n]/.test(req.url)) throw Error('invalid_path')
+  const url = new URL(req.url, 'http://boundary.invalid')
+  for (const key of url.searchParams.keys()) if (selectors.test(key)) throw Error('forbidden_selector')
+  if (url.pathname === '/websocket') {
+    // Browser-only HTTPS surface: missing/null Origin is not an authenticated exception.
+    const origins = (req.rawHeaders ?? []).filter((_, i) => i % 2 === 0 && req.rawHeaders[i].toLowerCase() === 'origin')
+    if (origins.length > 1 || req.headers.origin !== `https://${host}`) throw Error('forbidden_origin')
+  }
+  const odoo = admitOdooRoute(req, url, internal)
   const headers = { ...req.headers }
   for (const key of Object.keys(headers)) if (forbidden.test(key) && (odoo || !browserHeaders.has(key))) delete headers[key]
   delete headers.authorization
