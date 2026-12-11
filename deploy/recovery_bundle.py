@@ -253,7 +253,10 @@ def _signals_raise() -> Iterator[None]:
     - While the handlers are being put back: a signal whose handler is still ours is held and dropped, the
       command being done; one whose original handler is already back meets that handler.
 
-    Every swapped handler is restored whichever way the block ends, and no held signal outlives it.
+    Every swapped handler is restored whichever way the block ends, and no held signal outlives it. A signal held
+    when the command body ends is raised then, before the handlers are put back. A non-zero exit after the success
+    line therefore means the stop arrived after completion, and the written record stays valid (as with a SIGINT that
+    arrives once its own handler is back).
     """
     previous: dict[int, Any] = {}
     try:
@@ -264,6 +267,7 @@ def _signals_raise() -> Iterator[None]:
                 signal.signal(number, _interrupt)
         _raise_first_deferred()
         yield
+        _raise_first_deferred()  # held after the last removal's own clear, while its frame was still on the chain
     finally:
         try:
             _put_back(previous)

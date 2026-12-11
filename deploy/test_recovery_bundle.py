@@ -1221,13 +1221,14 @@ class TestFirstReviewFixes(BundleCase):
 
         with mock.patch.object(sys, 'unraisablehook', unraisable.append), warnings.catch_warnings():
             warnings.simplefilter('ignore', ResourceWarning)
-            with recovery_bundle._signals_raise():
-                leaked = recovery_bundle._UninterruptedTemporaryDirectory(prefix='unpack-', dir=self.work_dir)
-                for index in range(3):
-                    Path(leaked.name, f'secret{index}').write_text('decrypted', encoding='utf-8')
-                with mock.patch.object(os, 'unlink', unlink_with_a_signal):
-                    del leaked
-                    gc.collect()
+            with self.assertRaises(recovery_bundle.InterruptedBySignal):  # held in the finalizer, reported at the end
+                with recovery_bundle._signals_raise():
+                    leaked = recovery_bundle._UninterruptedTemporaryDirectory(prefix='unpack-', dir=self.work_dir)
+                    for index in range(3):
+                        Path(leaked.name, f'secret{index}').write_text('decrypted', encoding='utf-8')
+                    with mock.patch.object(os, 'unlink', unlink_with_a_signal):
+                        del leaked
+                        gc.collect()
         self.assertTrue(sent)
         self.assertEqual(unraisable, [])
         self.assertEqual(list(self.work_dir.iterdir()), [])
@@ -1248,6 +1249,33 @@ class TestFirstReviewFixes(BundleCase):
             code, out, err = self.verify_with(fetched, runner=subprocess.run)
         self.assertTrue(state['sent'])
         self.assert_one_refusal(code, out, err, 'TERM')
+
+    def test_a_signal_held_after_the_last_clear_of_the_removal_is_reported(self):
+        """A SIGTERM noted after the final ``_deferred.clear()`` of ``__exit__`` is raised when the command ends."""
+        fetched = self.make_ready()
+        exit_code = recovery_bundle._UninterruptedTemporaryDirectory.__exit__.__code__
+        clears = []
+
+        class SendAfterTheLastRemoval(list):
+            def clear(self) -> None:
+                super().clear()
+                if sys._getframe(1).f_code is exit_code:
+                    clears.append(True)
+                    if len(clears) == 3:  # verify removes three directories (bundle, unpack, scratch); this is the last
+                        os.kill(os.getpid(), signal.SIGTERM)  # lands while the __exit__ frame is on the chain
+
+        held = SendAfterTheLastRemoval()
+        with mock.patch.object(recovery_bundle, '_deferred', held):
+            code, out, err = self.verify_with(fetched, runner=subprocess.run)
+            self.assertEqual(list(held), [])
+        self.assertEqual(len(clears), 3)
+        self.assertEqual((code, err), (2, 'recovery_bundle: interrupted by SIGTERM\n'))
+        self.assertIn('recovery_bundle: verified the artifact', out)  # the command was done: its record stays valid
+        self.assertTrue(self.record.exists())
+        self.assertEqual(list(self.work_dir.iterdir()), [])
+        self.assertEqual(list(self.memory.iterdir()), [])
+        for number in recovery_bundle.INTERRUPTING_SIGNALS:
+            self.assertNotEqual(signal.getsignal(number), recovery_bundle._interrupt)
 
     def test_a_signal_that_was_ignored_at_the_start_stays_ignored(self):
         fetched = self.make_ready()
