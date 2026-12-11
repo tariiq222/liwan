@@ -446,6 +446,18 @@ class RelayTests(GateCase):
         self.assertEqual(child['PATH'], '/usr/bin:/bin')
 
 
+    def test_the_backup_lock_directory_never_reaches_a_network_effect(self):
+        # The network instance does not check that directory and its unit hides it, so no path to it is handed down, not even the caller's.
+        self.effects['tenant_offsite_purge_effect'] = 'env'
+        for caller in ({}, {'LIWAN_BACKUP_LOCK_DIR': '/tmp/evil-locks'}):
+            with self.subTest(caller=caller):
+                lines, _ = self.converse({'effect': 'tenant_offsite_purge_effect'}, {'dryRun': True}, env=dict(self.env, **caller),
+                                         scope=gate.NETWORK_SCOPE)
+                self.assertNotIn('LIWAN_BACKUP_LOCK_DIR', lines[0]['env'])
+        self.assertEqual({'PATH': '/usr/bin:/bin', 'PYTHONUNBUFFERED': '1'}, gate.child_env({'LIWAN_BACKUP_LOCK_DIR': '/x'}, 'env', '/s', gate.NETWORK_SCOPE))
+        self.assertEqual('/s/backup-locks', gate.child_env({}, 'env', '/s', gate.LOCAL_SCOPE)['LIWAN_BACKUP_LOCK_DIR'])
+
+
     def test_the_off_site_and_telephony_secrets_reach_only_their_own_effect(self):
         secrets = {'LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY': 'pa', 'LIWAN_BACKUP_S3_PRUNE_SECRET_KEY': 'ps', 'LIWAN_BACKUP_S3_BUCKET': 'b',
                    'LIWAN_BACKUP_S3_ENDPOINT': 'https://b.invalid', 'LIWAN_BACKUP_S3_REGION': 'r',

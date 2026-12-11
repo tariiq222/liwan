@@ -70,7 +70,8 @@ ALWAYS_DESTRUCTIVE = (DROP_EFFECT, OFFSITE_EFFECT)
 CHILD_ENV = ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'DOCKER_HOST', 'DOCKER_CONFIG',
              'LIWAN_BACKUP_KEYRING_DIR', 'LIWAN_BACKUP_KEY_ID')
 # The per-database backup locks (deploy/backup/lock.py) of this account, which is no root party: a directory of its own under the
-# state directory the gate has already checked, never a value the unit or the caller supplies.
+# state directory the gate has already checked, never a value the unit or the caller supplies. Only the `local` scope gets it: the
+# network instance neither checks that directory (NETWORK_STATE_DIRS) nor can see it (its unit hides it).
 BACKUP_LOCK_DIR_ENV = 'LIWAN_BACKUP_LOCK_DIR'
 BACKUP_LOCK_DIR_NAME = 'backup-locks'
 # What only one effect may read from the gate's own environment (/etc/liwan/effect.env). The control-plane worker never holds these:
@@ -285,9 +286,10 @@ def check_deletion_switch(effect, request, env):
 # ---- supervision --------------------------------------------------------------------------------------------------
 
 
-def child_env(env, effect, state_dir):
+def child_env(env, effect, state_dir, scope):
     out = {name: env[name] for name in CHILD_ENV + EFFECT_ENV.get(effect, ()) if env.get(name)}
-    out[BACKUP_LOCK_DIR_ENV] = f'{state_dir}/{BACKUP_LOCK_DIR_NAME}'
+    if scope == LOCAL_SCOPE:
+        out[BACKUP_LOCK_DIR_ENV] = f'{state_dir}/{BACKUP_LOCK_DIR_NAME}'
     out.setdefault('PATH', DEFAULT_PATH)
     out['PYTHONUNBUFFERED'] = '1'
     return out
@@ -432,7 +434,7 @@ def _run(state, in_fd, out_fd, env, *, stop, scope, effects=EFFECTS, argv=child_
         request['config'] = load_config(env, euid, lstat, scope)
         try:
             child = subprocess.Popen(argv(effects[effect]), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.DEVNULL, env=child_env(env, effect, request['config']['stateDir']),
+                                     stderr=subprocess.DEVNULL, env=child_env(env, effect, request['config']['stateDir'], scope),
                                      start_new_session=True)
         except OSError:
             raise Refusal('effect_start_failed') from None
