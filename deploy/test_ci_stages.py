@@ -387,12 +387,15 @@ if args[:2] == ['-m','venv']:
                 self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
                 unit_runs = [json.loads(line) for line in self.calls.read_text().splitlines()
                              if json.loads(line)[0] == 'odoo-python' and 'unittest' in json.loads(line)]
-                # The stage's other unittest run is the real-Odoo cases of the shared database selection; the launcher test
-                # is the discover run of deploy/security and must still run exactly once.
+                # The stage's other unittest runs are the real-Odoo cases of the shared database selection and the recorded
+                # stock signatures of our overrides; the launcher test is the discover run of deploy/security and must
+                # still run exactly once.
                 launcher = [run for run in unit_runs if 'deploy/security' in run]
                 database_selection = [run for run in unit_runs if 'deploy/shared/test_dbselect.py' in run]
+                signatures = [run for run in unit_runs if 'test_odoo_override_signatures.py' in run]
                 self.assertEqual(len(database_selection), 1 if expected else 0)
-                self.assertEqual(len(unit_runs), len(launcher) + len(database_selection))
+                self.assertEqual(len(signatures), 1 if expected else 0)
+                self.assertEqual(len(unit_runs), len(launcher) + len(database_selection) + len(signatures))
                 self.assertEqual(len(launcher), 1 if expected else 0)
                 if expected:
                     self.assertEqual(launcher[0][launcher[0].index('-s') + 1], 'deploy/security')

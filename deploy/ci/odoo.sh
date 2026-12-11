@@ -31,6 +31,9 @@ if [ -z "$SHARD" ] || [ "${SHARD%/*}" = 1 ]; then
   # The real-Odoo cases of the shared database selection (liwan_shared_dbselect) need this Python and a throwaway PostgreSQL
   # server (initdb/pg_ctl/psql, which the case skips without); the static stage runs the rest of that file.
   PYTHONPATH="$ODOO_ROOT" "$ODOO_PYTHON" -B -m unittest deploy/shared/test_dbselect.py -v
+  # The stock signatures behind our private-method overrides of stock models (tools/odoo_override_signatures.json) need this
+  # stage's pinned Odoo checkout; the static stage skips that test. With the variable set, a missing or wrong checkout fails.
+  LIWAN_REQUIRE_ODOO_SIGNATURES=1 "$ODOO_PYTHON" -B -m unittest discover -s tools -p 'test_odoo_override_signatures.py' -v
 fi
 SCRATCH_ROOT="$(mktemp -d)"
 mkdir -p "$SCRATCH_ROOT/data" "$SCRATCH_ROOT/logs"

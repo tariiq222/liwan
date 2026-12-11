@@ -351,7 +351,7 @@ The `odoo` stage covers the release modules and is a matrix of six shards (a job
 `ci-result`, so it stays one of the thirteen stages). Besides the release modules it tests `TESTED_DEPENDENCIES` in
 `tools/odoo_shards.py` (the vendored `base_tier_validation`, whose security tests are ours), which the release installs as
 a dependency. Shard 1 also tests `liwan_registry_probe` on a database of its own (it adds a capability and a feature to the
-registries, so it never shares the release database or the release list). Every shard installs the whole release module list on
+registries, so it never shares the release database or the release list). Shard 1 also runs `tools/test_odoo_override_signatures.py` against the pinned Odoo checkout (it skips in `static`, which has none): it fails when the stock signature or body behind one of our private-method overrides of a stock model differs from `tools/odoo_override_signatures.json`, and the record is refreshed, reviewed in the diff, with `python3 -B tools/odoo_override_signatures.py --write`. Every shard installs the whole release module list on
 its own Postgres service and runs only its share of the module tests (`--test-tags`), so cross-module
 behaviour is exercised in each. `tools/odoo_shards.py` splits the release modules by their `def test_`
 counts times `COST_FACTOR` (seconds per test relative to the median module, measured for `liwan_finance`, `liwan_hr`, `liwan_pmo` and five bridges; the comment in `tools/odoo_shards.py` records how) (greedy, heaviest first; refit the factors when the shard times drift apart); `python3 -B tools/odoo_shards.py plan` shows the split and its weights. Run one shard
