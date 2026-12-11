@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""The fifteen owner alerts: which events exist, who receives them, and what a failure must show.
+"""The sixteen owner alerts: which events exist, who receives them, and what a failure must show.
 
 Every assertion here fails when the rule it defends is removed from
 ``deploy/alerts.py``: dropping an event from the enum, letting an unknown name
@@ -97,7 +97,7 @@ def fake_probes(*, days_left: float = 90, inodes: tuple[int, int] = (1000, 900),
                 answers: dict[str, str] | None = None, error: str | None = None) -> Probes:
     """Healthy by default; ``answers`` maps a fragment of the SQL to what psql prints."""
     replies = {'pg_stat_activity': '10|100|1', 'to_regclass': '1', 'ai_knowledge_queue WHERE': '0',
-               'liwan_tenant_export': '0', 'ir_cron': '0', **(answers or {})}
+               'liwan_tenant_export': '0', 'ir_cron': '0', 'payment_provider': '0', **(answers or {})}
 
     def probe(value):
         if error is not None:
@@ -117,6 +117,7 @@ CHECK_COMMANDS = (
     ['db_connections_high', '--host', 'db-1'],
     ['queue_stuck', '--database', TENANT_DATABASE],
     ['cron_stuck', '--database', TENANT_DATABASE],
+    ['checkout_unresolved', '--database', TENANT_DATABASE],
 )
 
 
@@ -157,6 +158,9 @@ def one_message(event: AlertEvent) -> AlertMessage:
     if event is AlertEvent.CRON_STUCK:
         return alerts.check_crons(fake_probes(answers={'ir_cron': '2'}), psql='psql',
                                   database=TENANT_DATABASE, timestamp=NOW)
+    if event is AlertEvent.CHECKOUT_UNRESOLVED:
+        return alerts.check_checkouts(fake_probes(answers={'payment_provider': '3'}), psql='psql',
+                                      database=TENANT_DATABASE, timestamp=NOW)
     if event is AlertEvent.CHECK_FAILED:
         return alerts.check_failed_message(check='cron_stuck', target=TENANT_DATABASE,
                                            reason='psql exited 2', timestamp=NOW)
@@ -168,11 +172,12 @@ def has_arabic(text: str) -> bool:
     return any(letter in text for letter in ARABIC_LETTERS)
 
 
-class TestTheFifteenEvents(unittest.TestCase):
-    def test_exactly_the_fifteen_decided_events_exist_and_no_other(self):
+class TestTheSixteenEvents(unittest.TestCase):
+    def test_exactly_the_sixteen_decided_events_exist_and_no_other(self):
         self.assertEqual(
             sorted(event.value.name for event in AlertEvent),
-            ['backup_failed', 'backup_stale', 'check_failed', 'container_unhealthy', 'cron_stuck',
+            ['backup_failed', 'backup_stale', 'check_failed', 'checkout_unresolved',
+             'container_unhealthy', 'cron_stuck',
              'db_connections_high', 'deploy_failed', 'deploy_rollback_failed', 'disk_high',
              'inodes_high', 'queue_stuck', 'restore_drill_failed', 'service_down',
              'service_recovered', 'tls_expiring'],
@@ -216,7 +221,8 @@ class TestTheFifteenEvents(unittest.TestCase):
                 if event in (AlertEvent.BACKUP_STALE, AlertEvent.DISK_HIGH,
                              AlertEvent.CONTAINER_UNHEALTHY, AlertEvent.TLS_EXPIRING,
                              AlertEvent.INODES_HIGH, AlertEvent.DB_CONNECTIONS_HIGH,
-                             AlertEvent.QUEUE_STUCK, AlertEvent.CRON_STUCK):
+                             AlertEvent.QUEUE_STUCK, AlertEvent.CRON_STUCK,
+                             AlertEvent.CHECKOUT_UNRESOLVED):
                     self.assertIsNotNone(message.threshold)
                     self.assertIn(message.threshold, message.body)
                 else:
@@ -635,6 +641,25 @@ class TestSelfMeasuringChecks(unittest.TestCase):
     def test_a_stuck_cron_alerts(self):
         self.assert_alerts(CHECK_COMMANDS[4], fake_probes(answers={'ir_cron': '1'}), True)
 
+    def test_unresolved_paymob_checkouts_alert_and_are_counted(self):
+        code, stdout, _, _ = self.run_check(CHECK_COMMANDS[5], fake_probes(answers={'payment_provider': '3'}))
+        payload = json.loads(stdout)
+        self.assertEqual((code, payload['event']), (alerts.EXIT_OK, 'checkout_unresolved'))
+        self.assertIn('paymob_checkout: 3', payload['body'])
+        self.assertIn(f'{alerts.DEFAULT_CHECKOUT_UNRESOLVED_SECONDS} ثانية', payload['body'])
+
+    def test_a_database_without_payment_transactions_has_no_checkout_to_report(self):
+        probes = fake_probes(answers={'to_regclass': '0', 'payment_provider': 'not queried'})
+        self.assert_alerts(CHECK_COMMANDS[5], probes, False)
+
+    def test_the_checkout_query_matches_what_the_reconciliation_still_asks(self):
+        sql = alerts.SQL_UNRESOLVED_CHECKOUTS
+        for part in ("provider.code = 'paymob'", "tx.operation = 'online_redirect'",
+                     'tx.source_transaction_id IS NULL', 'tx.provider_reference IS NOT NULL',
+                     "tx.state IN ('draft', 'pending', 'error')", 'tx.create_date <'):
+            with self.subTest(part=part):
+                self.assertIn(part, sql)
+
     def test_a_check_that_cannot_run_alerts_and_does_not_exit_zero(self):
         for argv in CHECK_COMMANDS:
             with self.subTest(command=argv[0]):
@@ -650,7 +675,8 @@ class TestSelfMeasuringChecks(unittest.TestCase):
                 (CHECK_COMMANDS[1], fake_probes(inodes=(0, 0))),
                 (CHECK_COMMANDS[2], fake_probes(answers={'pg_stat_activity': '5|0|1'})),
                 (CHECK_COMMANDS[3], fake_probes(answers={'to_regclass': ''})),
-                (CHECK_COMMANDS[4], fake_probes(answers={'ir_cron': 'ERROR'}))):
+                (CHECK_COMMANDS[4], fake_probes(answers={'ir_cron': 'ERROR'})),
+                (CHECK_COMMANDS[5], fake_probes(answers={'payment_provider': 'ERROR'}))):
             with self.subTest(command=argv[0]):
                 code, stdout, _, _ = self.run_check(argv, probes)
                 self.assertEqual((code, json.loads(stdout)['event']), (alerts.EXIT_CHECK_FAILED, 'check_failed'))
@@ -983,6 +1009,84 @@ class TestCommandLine(unittest.TestCase):
         disabled = json.loads(stdout)['disabled']
         self.assertEqual(list(disabled), [alerts.TELEGRAM_CHANNEL])
         self.assertIn('LIWAN_ALERT_', disabled[alerts.TELEGRAM_CHANNEL])
+
+
+class TestRepeatedChecks(unittest.TestCase):
+    def dispatch(self, argv, probes, gate=None):
+        telegram = FakeTransport()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            outcome = alerts.dispatch(argv, env=without_channel(full_environment(), alerts.EMAIL_VARIABLES),
+                                      transports=Transports(telegram=telegram), now=NOW, probes=probes, gate=gate)
+        return outcome, telegram.calls
+
+    def test_a_database_named_as_the_registry_spells_it_is_checked(self):
+        for name in ('Acme_Prod', 'tenant_acme'):
+            with self.subTest(name=name):
+                outcome, _ = self.dispatch(['cron_stuck', '--database', name], fake_probes())
+                self.assertEqual(outcome.code, alerts.EXIT_OK)
+
+    def test_the_gate_sees_the_check_and_target_and_can_hold_the_message_back(self):
+        seen = []
+
+        def hold(check, message):
+            seen.append((check, message.event))
+            return False
+
+        outcome, calls = self.dispatch(['cron_stuck', '--database', TENANT_DATABASE],
+                                       fake_probes(answers={'ir_cron': '2'}), hold)
+        self.assertEqual(seen, [(('cron_stuck', TENANT_DATABASE), AlertEvent.CRON_STUCK)])
+        self.assertEqual((outcome.code, outcome.suppressed, calls), (alerts.EXIT_OK, True, []))
+        self.assertEqual(outcome.message.event, AlertEvent.CRON_STUCK)
+
+    def test_a_cleared_condition_reports_its_check_and_no_message(self):
+        outcome, calls = self.dispatch(['cron_stuck', '--database', TENANT_DATABASE], fake_probes())
+        self.assertEqual((outcome.check, outcome.message, calls), (('cron_stuck', TENANT_DATABASE), None, []))
+
+    def test_a_check_that_cannot_measure_is_gated_under_its_own_check_and_never_exits_zero_when_held(self):
+        outcome, calls = self.dispatch(['cron_stuck', '--database', TENANT_DATABASE], fake_probes(error='probe broke'),
+                                       lambda check, message: False)
+        self.assertEqual((outcome.code, outcome.check, outcome.message.event, calls),
+                         (alerts.EXIT_CHECK_FAILED, ('cron_stuck', TENANT_DATABASE), AlertEvent.CHECK_FAILED, []))
+
+    def test_backup_and_check_failed_commands_are_keyed_by_their_target(self):
+        outcome, _ = self.dispatch(['backup_stale', '--database', 'acme', '--age-seconds', '7200'], fake_probes())
+        self.assertEqual(outcome.check, ('backup_stale', 'acme'))
+        outcome, _ = self.dispatch(['check_failed', '--check', 'https_probe', '--target', 'prod', '--reason', 'down'],
+                                   fake_probes())
+        self.assertEqual(outcome.check, ('check_failed.https_probe', 'prod'))
+        outcome, _ = self.dispatch(['disk_high', '--host', 'h', '--used-percent', '99'], fake_probes())
+        self.assertIsNone(outcome.check)
+
+    def test_only_a_database_that_did_not_answer_in_time_is_a_timeout(self):
+        timeout = fake_probes()
+        timeout = Probes(tls_expiry=timeout.tls_expiry, inodes=timeout.inodes,
+                         query=lambda *args: (_ for _ in ()).throw(alerts.CheckTimeout('slow')))
+        outcome, _ = self.dispatch(['cron_stuck', '--database', TENANT_DATABASE], timeout)
+        self.assertEqual((outcome.code, outcome.timed_out), (alerts.EXIT_CHECK_FAILED, True))
+        outcome, _ = self.dispatch(['cron_stuck', '--database', TENANT_DATABASE], fake_probes(error='probe broke'))
+        self.assertFalse(outcome.timed_out)
+
+    def test_an_abandoned_checkout_is_counted_only_inside_its_first_week(self):
+        seen: list[str] = []
+        base = fake_probes(answers={'payment_provider': '1'})
+        probes = Probes(tls_expiry=base.tls_expiry, inodes=base.inodes,
+                        query=lambda psql, database, sql: (seen.append(sql), base.query(psql, database, sql))[1])
+        self.dispatch(['checkout_unresolved', '--database', TENANT_DATABASE], probes)
+        sql = seen[-1]
+        self.assertIn(f'make_interval(secs => {alerts.DEFAULT_CHECKOUT_UNRESOLVED_SECONDS})', sql)
+        self.assertIn(f'>= (now() AT TIME ZONE \'utc\') - make_interval(secs => {7 * 86400})', sql)
+        self.dispatch(['checkout_unresolved', '--database', TENANT_DATABASE, '--window-seconds', '1000000'], probes)
+        self.assertIn('secs => 1000000)', seen[-1])
+
+    def test_a_window_not_longer_than_the_age_is_refused(self):
+        outcome, calls = self.dispatch(['checkout_unresolved', '--database', TENANT_DATABASE, '--max-age-seconds', '100',
+                                        '--window-seconds', '100'], fake_probes())
+        self.assertEqual((outcome.code, calls), (alerts.EXIT_REFUSED, []))
+
+    def test_the_real_psql_timeout_is_a_timeout_error(self):
+        with mock.patch.object(alerts.subprocess, 'run', side_effect=subprocess.TimeoutExpired('psql', 30)), \
+                self.assertRaises(alerts.CheckTimeout):
+            Probes().query('psql', TENANT_DATABASE, 'SELECT 1')
 
 
 if __name__ == '__main__':
