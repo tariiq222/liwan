@@ -39,4 +39,5 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 # A full run backs up every tenant in turn; this ceiling is far above the hour the next run starts in, so a hung capture is killed.
+# deploy/backup/schedule.py stops starting captures well before it (UNIT_TIMEOUT_SECONDS, asserted equal to this number by its test).
 TimeoutStartSec=3300

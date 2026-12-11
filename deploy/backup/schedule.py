@@ -10,7 +10,11 @@ artifact, never the normal hourly gap. The target is one hour of data loss (RPO)
 point-in-time recovery.
 
 A tenant whose database a release holds is skipped for that run (the capture exits ``cli.EXIT_HELD``): not a failure,
-no alert, no effect on the exit code. A tenant that fails does not stop the others. Every failure raises ``backup_failed`` (or
+no alert, no effect on the exit code. A tenant that fails does not stop the others.
+Tenants are captured oldest-backup-first, so one a run did not reach (or a release held) is first in the next. The run stops
+starting captures once ``NEW_CAPTURE_DEADLINE_SECONDS`` have passed, and every tenant it did not reach is reported.
+After its captures each tenant's duration and bytes are written to ``runs.py``'s record, which ``status --work-root`` reads.
+The unit's kill time and the code's ceiling have one source: ``UNIT_TIMEOUT_SECONDS``, asserted equal to the unit file. Every failure raises ``backup_failed`` (or
 ``backup_stale``) through ``deploy/alerts.py`` with a closed reason, and the run exits 1.
 Configuration is the environment in ``control-plane/tenant-backup.env.example``.
 """
@@ -21,6 +25,7 @@ import io
 import json
 import os
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -28,7 +33,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from deploy import alerts
-from deploy.backup import cli
+from deploy.backup import cli, runs
 from deploy.backup.capture import RPO_SECONDS
 from deploy.backup.errors import BackupError, require
 from deploy.backup.manifest import KIND_DAILY, KIND_HOURLY
@@ -39,6 +44,11 @@ if TYPE_CHECKING:
 EXIT_OK = 0
 EXIT_FAILED = 1
 
+# ``TimeoutStartSec`` of liwan-tenant-backup.service; test_backup_schedule asserts the unit file holds this same number.
+UNIT_TIMEOUT_SECONDS = 3300
+# The run stops starting captures after this long, leaving the rest of the unit's time for the capture in flight, its prune and
+# the freshness checks.
+NEW_CAPTURE_DEADLINE_SECONDS = UNIT_TIMEOUT_SECONDS - 900
 # The daily artifact is captured in the run that starts in this UTC hour (02:15, as the control plane's).
 DAILY_CAPTURE_HOUR_UTC = 2
 # A daily capture a release held is not lost: a marker per tenant under the work root asks for it again at each later run, until
@@ -60,6 +70,8 @@ REASON_NO_BACKUP = 'no complete backup exists'
 REASON_PRUNE = 'retention prune failed'
 REASON_AGE_CHECK = 'freshness check could not run'
 REASON_DAILY_MARKER = 'daily capture marker could not be written'
+REASON_RUN_RECORD = 'run record could not be written'
+REASON_NOT_REACHED = 'not reached before the run ceiling'
 
 Invoke = Callable[[list[str]], tuple[int, str]]
 Alert = Callable[[list[str]], int]
@@ -140,8 +152,10 @@ def run(
     tenants: Callable[[], list[str]] = cli.registry_tenants,
     invoke: Invoke = invoke_cli,
     alert: Alert = send_alert,
+    clock: Callable[[], float] = time.monotonic,
 ) -> int:
-    """Back up every active tenant once; the exit code is 0 only when every tenant is fresh."""
+    """Back up every active tenant once, oldest backup first; the exit code is 0 only when every tenant is fresh and reached."""
+    started = clock()
     current = now or datetime.now(timezone.utc)
     failures = 0
 
@@ -159,22 +173,42 @@ def run(
         fail(REGISTRY_TARGET, REASON_REGISTRY)
         return EXIT_FAILED
 
-    for tenant in active:
+    ordered = oldest_first(config, active, invoke)
+    for position, (tenant, _age) in enumerate(ordered):
+        if clock() - started >= NEW_CAPTURE_DEADLINE_SECONDS:
+            for unreached, unreached_age in ordered[position:]:
+                report_not_reached(unreached, unreached_age, fail)
+            break
+        tenant_started = clock()
         captured = True
+        outcome = runs.OUTCOME_CAPTURED
+        written: int | None = 0
         marker = config.daily_marker(tenant)
         for kind in capture_kinds(current, marker.exists()):
-            code, _report = invoke(config.capture_arguments(tenant, kind))
+            code, report = invoke(config.capture_arguments(tenant, kind))
             if code == cli.EXIT_HELD:
-                # A release holds this tenant's database. That is no failure and raises no alert; the next run captures it,
-                # and the freshness check below still reports a tenant that stays without a new artifact past the RPO.
+                # A release holds this tenant's database. That is no failure and raises no alert; its backup stays the oldest,
+                # so the next run captures it first, and the freshness check below still reports a tenant that stays without
+                # a new artifact past the RPO.
                 sys.stderr.write(f'tenant-backup: {tenant}: {kind} capture skipped, held by a release\n')
+                outcome = runs.OUTCOME_HELD
                 if kind == KIND_DAILY:
                     mark_daily(marker, fail, tenant, owed=True)
             elif code != cli.EXIT_OK:
                 captured = False
+                outcome = runs.OUTCOME_FAILED
                 fail(tenant, f'{kind} capture failed')
-            elif kind == KIND_DAILY:
-                mark_daily(marker, fail, tenant, owed=False)
+            else:
+                written = add_bytes(written, report)
+                if kind == KIND_DAILY:
+                    mark_daily(marker, fail, tenant, owed=False)
+        try:
+            runs.write_run(config.work_root, tenant, {
+                'run_at': current.isoformat(), 'outcome': outcome,
+                'duration_seconds': round(clock() - tenant_started, 1), 'bytes': written,
+            })
+        except OSError:
+            fail(tenant, REASON_RUN_RECORD)
         # A failed capture leaves the previous artifacts; the retention rule always keeps the newest of each kind.
         code, _report = invoke(['prune', '--tenant', tenant, *config.store_arguments()])
         if code != cli.EXIT_OK:
@@ -182,6 +216,48 @@ def run(
         if captured:
             check_freshness(config, tenant, invoke, fail)
     return EXIT_FAILED if failures else EXIT_OK
+
+
+def oldest_first(config: ScheduleConfig, active: list[str], invoke: Invoke) -> list[tuple[str, float | None]]:
+    """Each tenant with the age of its newest complete artifact, the oldest first.
+
+    A tenant that has no artifact, or whose age cannot be read, sorts first (age ``None``): it is the one most in need. The
+    order among equals is the registry's.
+    """
+    ages = [(tenant, newest_age(config, tenant, invoke)) for tenant in active]
+    return sorted(ages, key=lambda item: float('inf') if item[1] is None else item[1], reverse=True)
+
+
+def newest_age(config: ScheduleConfig, tenant: str, invoke: Invoke) -> float | None:
+    code, report = invoke(['age', '--tenant', tenant, *config.store_arguments()])
+    if code not in (cli.EXIT_OK, cli.EXIT_NOT_VERIFIED):
+        return None
+    try:
+        age = json.loads(report)['age_seconds']
+    except (ValueError, KeyError, TypeError):
+        return None
+    return float(age) if isinstance(age, (int, float)) else None
+
+
+def add_bytes(total: int | None, report: str) -> int | None:
+    """The bytes one capture wrote (its encrypted database and its object copy), added to the run's total."""
+    try:
+        manifest = json.loads(report)
+        return None if total is None else total + int(manifest['ciphertext_bytes']) + int(manifest['contents_object_bytes'])
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def report_not_reached(tenant: str, age: float | None, fail: Callable[..., None]) -> None:
+    """Name a tenant the run left uncaptured: ``backup_stale`` once its newest artifact is past the RPO, else ``backup_failed``.
+
+    ``backup_stale`` raises nothing for an artifact still inside the RPO, and an uncaptured tenant must always be heard.
+    """
+    if age is not None and age > RPO_SECONDS:
+        fail(tenant, f'{REASON_NOT_REACHED}; newest backup is {int(age)} seconds old',
+             ['backup_stale', '--database', tenant, '--age-seconds', str(int(age)), '--rpo-seconds', str(RPO_SECONDS)])
+    else:
+        fail(tenant, REASON_NOT_REACHED)
 
 
 def mark_daily(marker: Path, fail: Callable[..., None], tenant: str, *, owed: bool) -> None:

@@ -7,6 +7,7 @@ replaced by recorders, and the registry list is read by the real resolver from a
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -49,24 +50,103 @@ class Recorder:
         return [(call[0], call[call.index('--tenant') + 1]) for call in self.calls]
 
 
+def age_reply(age):
+    """The ``age`` command's reply for a tenant whose newest artifact is ``age`` seconds old (``None``: it has none)."""
+    stale = age is None or age > schedule.RPO_SECONDS
+    return (cli.EXIT_NOT_VERIFIED if stale else cli.EXIT_OK), json.dumps({'age_seconds': age, 'stale': stale})
+
+
 class TestRun(unittest.TestCase):
-    def run_schedule(self, tenants, invoke, now=NOON, config=CONFIG):
+    def run_schedule(self, tenants, invoke, now=NOON, config=CONFIG, clock=None):
         alert_calls: list[list[str]] = []
         stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
+        extra = {'clock': clock} if clock else {}
+        with tempfile.TemporaryDirectory() as work, contextlib.redirect_stderr(stderr):
+            if config is CONFIG:  # the run records each tenant under its work root, so the shared example gets a real one
+                config = dataclasses.replace(CONFIG, work_root=Path(work))
             code = schedule.run(config, now=now, tenants=lambda: tenants, invoke=invoke,
-                                alert=lambda argv: alert_calls.append(argv) or 0)
+                                alert=lambda argv: alert_calls.append(argv) or 0, **extra)
         return code, alert_calls
 
-    def test_every_listed_tenant_is_captured_pruned_and_checked_in_that_order(self):
+    def captured(self, invoke):
+        return [tenant for command, tenant in invoke.commands() if command == 'capture']
+
+    def test_every_listed_tenant_is_captured_pruned_and_checked_after_its_age_is_read(self):
         invoke = Recorder()
         code, alert_calls = self.run_schedule(['a', 'b'], invoke)
         self.assertEqual((code, alert_calls), (schedule.EXIT_OK, []))
-        self.assertEqual(invoke.commands(), [('capture', 'a'), ('prune', 'a'), ('age', 'a'),
+        # The order is fixed first, from each tenant's newest artifact; equal (unreadable) ages keep the registry order.
+        self.assertEqual(invoke.commands(), [('age', 'a'), ('age', 'b'),
+                                             ('capture', 'a'), ('prune', 'a'), ('age', 'a'),
                                              ('capture', 'b'), ('prune', 'b'), ('age', 'b')])
-        capture = invoke.calls[0]
+        capture = invoke.calls[2]
         self.assertEqual(capture[capture.index('--kind') + 1], 'hourly')
         self.assertIn('--pg-user', capture)
+
+    def test_tenants_are_captured_oldest_backup_first_and_one_with_no_backup_before_all(self):
+        invoke = Recorder({('age', 'a'): age_reply(100), ('age', 'b'): age_reply(3000),
+                           ('age', 'c'): age_reply(None), ('age', 'd'): age_reply(2000)})
+        self.run_schedule(['a', 'b', 'c', 'd'], invoke)
+        self.assertEqual(self.captured(invoke), ['c', 'b', 'd', 'a'])
+
+    def test_a_tenant_whose_age_cannot_be_read_is_captured_first(self):
+        invoke = Recorder({('age', 'a'): age_reply(100), ('age', 'b'): (cli.EXIT_REFUSED, '')})
+        self.run_schedule(['a', 'b'], invoke)
+        self.assertEqual(self.captured(invoke), ['b', 'a'])
+
+    def test_a_tenant_a_release_held_is_first_in_the_next_run(self):
+        # Held, its backup stays the oldest; the other tenant's capture produced a new artifact, so the next run's ages show it.
+        held = Recorder({('capture', 'a', 'hourly'): (cli.EXIT_HELD, '')})
+        self.run_schedule(['a', 'b'], held)
+        self.assertEqual(self.captured(held), ['a', 'b'])
+        later = Recorder({('age', 'a'): age_reply(3000), ('age', 'b'): age_reply(60)})
+        self.run_schedule(['b', 'a'], later)
+        self.assertEqual(self.captured(later), ['a', 'b'])
+
+    def test_the_run_stops_starting_captures_at_the_ceiling_and_names_every_tenant_it_did_not_reach(self):
+        invoke = Recorder({('age', 'a'): age_reply(500), ('age', 'b'): age_reply(4000), ('age', 'c'): age_reply(None),
+                           ('age', 'd'): age_reply(100)})
+        # Clock reads: run start, first deadline check, tenant start, tenant finish, then the second check is past the ceiling.
+        times = [0.0, 0.0, 10.0, 20.0, float(schedule.NEW_CAPTURE_DEADLINE_SECONDS)]
+        clock = lambda: times.pop(0) if len(times) > 1 else times[0]  # noqa: E731
+        code, alert_calls = self.run_schedule(['a', 'b', 'c', 'd'], invoke, clock=clock)
+        self.assertEqual(self.captured(invoke), ['c'])
+        self.assertEqual(code, schedule.EXIT_FAILED)
+        # c was captured; the fake age reply stays "no backup" after it, so c has an alert of its own that is not under test.
+        reasons = {call[call.index('--database') + 1]: call for call in alert_calls if '--database' in call and call[2] != 'c'}
+        self.assertEqual(sorted(reasons), ['a', 'b', 'd'])
+        self.assertEqual(reasons['b'][:1], ['backup_stale'])  # 4000 s old: past the RPO
+        self.assertEqual(reasons['b'][reasons['b'].index('--age-seconds') + 1], '4000')
+        for fresh in ('a', 'd'):  # still inside the RPO: backup_stale would raise nothing, so the failure alert is used
+            self.assertEqual(reasons[fresh], ['backup_failed', '--database', fresh, '--reason', schedule.REASON_NOT_REACHED])
+
+    def test_the_ceiling_leaves_the_unit_time_to_finish_the_capture_in_flight(self):
+        self.assertLess(schedule.NEW_CAPTURE_DEADLINE_SECONDS, schedule.UNIT_TIMEOUT_SECONDS)
+
+    def test_each_tenants_duration_and_bytes_are_recorded_and_status_reads_them(self):
+        report = json.dumps({'ciphertext_bytes': 1000, 'contents_object_bytes': 234})
+        with tempfile.TemporaryDirectory() as work:
+            config = schedule.ScheduleConfig(Path(work), Path('/data'), Path('/usr/bin/pg_dump'), pg_user='postgres')
+            times = iter([0.0, 0.0, 5.0, 12.5, 12.5, 12.5, 12.5, 12.5, 12.5])
+            invoke = Recorder({('capture', 'a', 'hourly'): (cli.EXIT_OK, report), ('capture', 'b', 'hourly'): (cli.EXIT_HELD, '')})
+            self.run_schedule(['a', 'b'], invoke, config=config, clock=lambda: next(times))
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                code = cli.main(['status', '--record', str(Path(work) / 'absent.json'), '--work-root', work])
+            self.assertEqual(code, cli.EXIT_NOT_VERIFIED)  # no drill record: the exit code is the drill's, unchanged
+            tenant_runs = json.loads(stdout.getvalue())['tenant_runs']
+        self.assertEqual(sorted(tenant_runs), ['a', 'b'])
+        self.assertEqual((tenant_runs['a']['outcome'], tenant_runs['a']['bytes']), ('captured', 1234))
+        self.assertEqual(tenant_runs['a']['duration_seconds'], 7.5)
+        self.assertEqual(tenant_runs['b']['outcome'], 'held')
+
+    def test_a_run_record_that_cannot_be_written_is_an_alert(self):
+        with tempfile.TemporaryDirectory() as work:
+            blocked = Path(work) / 'file'
+            blocked.write_text('x', encoding='utf-8')
+            config = schedule.ScheduleConfig(blocked, Path('/data'), Path('/usr/bin/pg_dump'), pg_user='postgres')
+            code, alert_calls = self.run_schedule(['a'], Recorder(), config=config)
+        self.assertEqual((code, alert_calls[0][-1]), (schedule.EXIT_FAILED, schedule.REASON_RUN_RECORD))
 
     def test_the_daily_hour_adds_a_daily_capture(self):
         invoke = Recorder()
@@ -80,15 +160,15 @@ class TestRun(unittest.TestCase):
         self.assertEqual(code, schedule.EXIT_FAILED)
         self.assertEqual(alert_calls, [['backup_failed', '--database', 'a', '--reason', 'hourly capture failed']])
         self.assertIn(('age', 'b'), invoke.commands())
-        self.assertNotIn(('age', 'a'), invoke.commands())
+        self.assertNotIn(('age', 'a'), invoke.commands()[2:])  # no freshness check after the failed capture
 
     def test_a_capture_held_by_a_release_is_skipped_without_an_alert_or_a_failure(self):
         invoke = Recorder({('capture', 'a', 'hourly'): (cli.EXIT_HELD, '')})
         code, alert_calls = self.run_schedule(['a', 'b'], invoke)
         self.assertEqual((code, alert_calls), (schedule.EXIT_OK, []))
         # The retention prune and the freshness check still run for the held tenant.
-        self.assertEqual(invoke.commands(), [('capture', 'a'), ('prune', 'a'), ('age', 'a'),
-                                             ('capture', 'b'), ('prune', 'b'), ('age', 'b')])
+        self.assertEqual(invoke.commands()[2:], [('capture', 'a'), ('prune', 'a'), ('age', 'a'),
+                                                 ('capture', 'b'), ('prune', 'b'), ('age', 'b')])
 
     def test_a_held_daily_capture_does_not_skip_the_hourly_one(self):
         invoke = Recorder({('capture', 'a', 'daily'): (cli.EXIT_HELD, '')})
@@ -254,6 +334,10 @@ class TestUnits(unittest.TestCase):
     def test_the_run_ceiling_is_below_the_hour_between_two_starts(self):
         seconds = int(re.search(r'TimeoutStartSec=(\d+)', self.SERVICE).group(1))
         self.assertLess(seconds, 3600)
+
+    def test_the_code_ceiling_is_derived_from_the_number_the_unit_holds(self):
+        seconds = int(re.search(r'TimeoutStartSec=(\d+)', self.SERVICE).group(1))
+        self.assertEqual(schedule.UNIT_TIMEOUT_SECONDS, seconds)
 
     def test_no_secret_value_is_written_in_a_unit_or_the_example(self):
         for text in (self.SERVICE, self.TIMER, self.EXAMPLE):
