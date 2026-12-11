@@ -13,15 +13,22 @@ Usage (run from the repository root; ODOO_ROOT names the Odoo checkout, as for `
     python3 -B tools/odoo_override_signatures.py --write    refresh the record; the diff is the review
 
 How the stock definition is resolved
-- A model is stock when a class of the stock modules in the addon's dependency closure defines it. The closure follows
-  the `depends` of the LiwanOS addon, then of the stock modules it reaches (`base` always); OCA modules are not
-  followed, so a stock module reached only through an OCA module is not in the closure.
-- The definitions recorded for one override are every `def <method>` in a stock class of that model in the closure,
-  in the classes the model inherits from through their `_inherit` lists (mixins such as `mail.thread`), and in
-  `BaseModel` (`odoo/orm/models.py`) when it defines the method. When several stock modules define it, each of them
-  is recorded. `TransientModel` is not followed. A private method with no stock definition is not an override (it is
-  a helper of ours on a stock model); the tool counts those as unresolved (`--unresolved` lists them) and does not record them.
-- Per stock definition: the module, file, line, class, decorators, parameters (`name?` marks a default, `*`, `/`,
+- The stock modules are the ones a release installs, not the `depends` of one addon: the closure of every addon in
+  `odoo-addons` over `depends` (through stock manifests; OCA manifests are not available to the tool, so an OCA
+  module's own dependencies are not followed), then every stock module with `auto_install` to a fixed point. One with
+  `auto_install: True` joins when all its `depends` are installed, one with a list when all the listed modules are
+  (Odoo's `must_install`); a module that lists `countries` joins only for a country in COMPANY_COUNTRIES (Saudi
+  Arabia), and an `installable: False` module never. The module joins with its own dependencies. This is how
+  `auth_totp`, `auth_passkey` and `sale_project` reach the record.
+- A model is stock when a class of those modules defines it. The definitions recorded for one override are every
+  `def <method>` in the stock classes of that model, in the classes they inherit from through their `_inherit` lists
+  (mixins such as `mail.thread`), in the stock extensions of the `base` model (`_inherit = 'base'`, which every model
+  inherits) and in `BaseModel` (`odoo/orm/models.py`). When several stock modules define it, each of them is recorded.
+  `TransientModel` is not followed. A private method with no stock definition is not an override (it is a helper of
+  ours on a stock model); the tool counts those as unresolved (`--unresolved` lists them) and does not record them. A
+  class with private methods that extends a model neither the stock modules nor our addons define (an OCA model) is
+  counted and listed the same way, since the tool cannot resolve it.
+- Per stock definition: the module, file, line, class, decorators, parameters (`name ~ source` is a default and its source, `*`, `/`,
   `*args`, `**kwargs` as written) and a hash of the body. The hash is SHA-256 (first 16 hex digits) of a canonical
   dump of the body's syntax tree without its docstring; comments, whitespace, line breaks, quote style and the
   parameter list do not change it, any other change to the statements does. The dump does not depend on the Python
@@ -50,7 +57,6 @@ from arch_policy import (
     _read,
     _rel,
     depends_closure,
-    manifest_depends,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -65,6 +71,8 @@ BASE_MODEL_MODULE = 'odoo.orm'
 BASE_MODULE = 'base'
 # Odoo 19 uses syntax that older interpreters reject, so its sources cannot be read below this version.
 MIN_PYTHON = (3, 10)
+# The country codes of the companies of a tenant: a stock module that lists `countries` is auto-installed only for these.
+COMPANY_COUNTRIES = frozenset({'sa'})
 HASH_LENGTH = 16
 REFRESH_COMMAND = 'python3 -B tools/odoo_override_signatures.py --write'
 
@@ -88,6 +96,7 @@ class Scan:
     record: dict
     incompatible: list[str] = field(default_factory=list)
     unresolved: list[str] = field(default_factory=list)
+    foreign: list[str] = field(default_factory=list)
 
 
 def pinned_commit(root: Path = ROOT) -> str:
@@ -118,6 +127,9 @@ def checkout_problem(odoo_root: Path, root: Path = ROOT) -> str | None:
     pin = pinned_commit(root)
     if head != pin:
         return f'the Odoo checkout {odoo_root} is at {head}, not at the pinned commit {pin} (deploy/odoo/ODOO_COMMIT)'
+    status = subprocess.run(['git', '-C', str(odoo_root), 'status', '--porcelain', '--untracked-files=no'], capture_output=True, text=True, check=False)
+    if status.returncode != 0 or status.stdout.strip():
+        return f'the Odoo checkout {odoo_root} has uncommitted changes to tracked files, so its sources are not the pinned commit'
     return None
 
 
@@ -144,22 +156,29 @@ def body_hash(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
 
 
 def parameters(args: ast.arguments) -> list[str]:
-    """The parameter list as written, `name?` marking a default: ['self', 'domain', 'limit?', '*', 'flag', '**kwargs']."""
+    """The parameter list as written, a default as `name ~ source`: ['self', 'domain', 'limit ~ None', '*', 'flag', '**kwargs'].
+
+    The marker is not `=` so that a default such as `access_token` does not read as an assignment to the secret guard.
+    """
     found = []
     positional = args.posonlyargs + args.args
-    first_default = len(positional) - len(args.defaults)
-    for index, arg in enumerate(positional):
-        found.append(arg.arg + ('?' if index >= first_default else ''))
+    defaults: list[ast.expr | None] = [None] * (len(positional) - len(args.defaults)) + list(args.defaults)
+    for index, (arg, default) in enumerate(zip(positional, defaults)):
+        found.append(parameter(arg, default))
         if args.posonlyargs and index == len(args.posonlyargs) - 1:
             found.append('/')
     if args.vararg:
         found.append('*' + args.vararg.arg)
     elif args.kwonlyargs:
         found.append('*')
-    found += [arg.arg + ('?' if default is not None else '') for arg, default in zip(args.kwonlyargs, args.kw_defaults)]
+    found += [parameter(arg, default) for arg, default in zip(args.kwonlyargs, args.kw_defaults)]
     if args.kwarg:
         found.append('**' + args.kwarg.arg)
     return found
+
+
+def parameter(arg: ast.arg, default: ast.expr | None) -> str:
+    return arg.arg if default is None else f'{arg.arg} ~ {ast.unparse(default)}'
 
 
 def class_model(node: ast.ClassDef) -> tuple[str | None, list[str], bool]:
@@ -201,7 +220,8 @@ class StockSource:
             manifest.parent.name: manifest.parent
             for base in STOCK_MODULE_DIRS for manifest in sorted((odoo_root / base).glob('*/__manifest__.py'))
         }
-        self.depends = {module: manifest_depends(_read(path / '__manifest__.py')) for module, path in self.dirs.items()}
+        self.manifests = {module: ast.literal_eval(_read(path / '__manifest__.py')) for module, path in self.dirs.items()}
+        self.depends = {module: list(manifest.get('depends', [])) for module, manifest in self.manifests.items()}
         self._classes: dict[str, list[StockClass]] = {}
         self._base_model: StockClass | None = None
 
@@ -214,9 +234,8 @@ class StockSource:
                 for node in ast.walk(parse(path, self.root)):
                     if isinstance(node, ast.ClassDef):
                         model, parents, _ = class_model(node)
-                        methods = private_methods(node)
-                        if model and methods:
-                            found.append(StockClass(module, _rel(path, self.root), node.name, model, parents, methods))
+                        if model:
+                            found.append(StockClass(module, _rel(path, self.root), node.name, model, parents, private_methods(node)))
             self._classes[module] = found
         return self._classes[module]
 
@@ -240,10 +259,11 @@ class StockSource:
 
 
 def stock_definitions(index: dict[str, list[StockClass]], base_model: StockClass, model: str, method: str) -> list[tuple[StockClass, ast.AST]]:
-    """Every stock `def method` that the stock classes of `model`, the models they inherit from and BaseModel contribute."""
+    """Every stock `def method` that the stock classes of `model`, the models they inherit from, the stock extensions of the
+    `base` model (every model inherits them) and BaseModel contribute."""
     found: list[tuple[StockClass, ast.AST]] = []
     seen: set[str] = set()
-    pending = [model]
+    pending = [model, 'base']
     while pending:
         current = pending.pop()
         if current in seen:
@@ -303,49 +323,88 @@ def incompatibilities(own: ast.arguments, stock: ast.arguments) -> list[str]:
     return problems
 
 
-def liwan_closures(addons_root: Path, stock: StockSource) -> dict[str, set[str]]:
-    addons = sorted(path.parent.name for path in addons_root.glob('*/__manifest__.py'))
-    manifests = {**stock.depends, **{addon: manifest_depends(_read(addons_root / addon / '__manifest__.py')) for addon in addons}}
-    closure = depends_closure(manifests)
-    return {addon: closure[addon] | {BASE_MODULE} for addon in addons}
+def auto_install_triggers(manifest: dict) -> set[str]:
+    """The modules whose presence installs this one by itself: its `depends` for `auto_install: True`, the list otherwise."""
+    value = manifest.get('auto_install', False)
+    if value is True:
+        return set(manifest.get('depends', []))
+    return set(value) if value else set()
+
+
+def installed_modules(manifests: dict[str, dict], seeds: set[str]) -> set[str]:
+    """The modules a release installs: the closure of `seeds` over `depends`, then every auto-install module to a fixed point.
+
+    A stock module with `auto_install` joins, with its own dependencies, once all its triggers are installed (Odoo's
+    `must_install` in `button_install`). A module with `countries` joins only if one of COMPANY_COUNTRIES is listed; an
+    `installable: False` module never does. OCA modules have no manifest here, so their own dependencies are not followed.
+    """
+    closure = depends_closure({module: list(manifest.get('depends', [])) for module, manifest in manifests.items()})
+    installed: set[str] = set()
+
+    def add(module: str) -> None:
+        installed.add(module)
+        installed.update(closure.get(module, ()))
+
+    for seed in seeds:
+        add(seed)
+    changed = True
+    while changed:
+        changed = False
+        for module, manifest in sorted(manifests.items()):
+            triggers = auto_install_triggers(manifest)
+            countries = {country.lower() for country in manifest.get('countries', [])}
+            if (module not in installed and triggers and triggers <= installed and manifest.get('installable', True)
+                    and (not countries or countries & COMPANY_COUNTRIES)):
+                add(module)
+                changed = True
+    return installed
 
 
 def scan(root: Path, odoo_root: Path) -> Scan:
     """The record of every private-method override of a stock model in `root/odoo-addons`, plus the findings."""
     stock = StockSource(odoo_root)
     addons_root = root / 'odoo-addons'
+    addons = sorted(path.parent.name for path in addons_root.glob('*/__manifest__.py'))
+    liwan_manifests = {addon: ast.literal_eval(_read(addons_root / addon / '__manifest__.py')) for addon in addons}
+    installed = installed_modules({**stock.manifests, **liwan_manifests}, set(addons))
+    index = stock.index(installed)
+    base_model = stock.base_model()
+    trees = [(addon, _rel(path, root), ast.parse(_read(path)))
+             for addon in addons for path in _addon_files(addons_root / addon, ('.py',), root) if 'migrations' not in path.parts]
+    own_models = {name for _, _, tree in trees for node in ast.walk(tree) if isinstance(node, ast.ClassDef) for name in _class_strings(node, '_name')}
     result = Scan({'odoo_commit': pinned_commit(root), 'overrides': []})
-    for addon, modules in liwan_closures(addons_root, stock).items():
-        index = stock.index(modules)
-        for path in _addon_files(addons_root / addon, ('.py',), root):
-            if 'migrations' in path.parts:
+    for addon, rel, tree in trees:
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ClassDef):
                 continue
-            rel = _rel(path, root)
-            for node in ast.walk(ast.parse(_read(path))):
-                if not isinstance(node, ast.ClassDef):
+            model, _, extends = class_model(node)
+            methods = private_methods(node)
+            if not extends or not methods:
+                continue
+            if model not in index:
+                if model not in own_models:
+                    result.foreign.append(f'{rel}:{node.lineno} {node.name} extends {model}')
+                continue
+            for name, method in methods.items():
+                definitions = stock_definitions(index, base_model, model, name)
+                where = f'{rel}:{method.lineno} {node.name}.{name} ({model})'
+                if not definitions:
+                    result.unresolved.append(where)
                     continue
-                model, _, extends = class_model(node)
-                if not extends or model not in index:
-                    continue
-                for name, method in private_methods(node).items():
-                    definitions = stock_definitions(index, stock.base_model(), model, name)
-                    where = f'{rel}:{method.lineno} {node.name}.{name} ({model})'
-                    if not definitions:
-                        result.unresolved.append(where)
-                        continue
-                    result.record['overrides'].append({
-                        'addon': addon, 'file': rel, 'line': method.lineno, 'class': node.name, 'model': model, 'method': name,
-                        'stock': [describe(cls, definition) for cls, definition in definitions],
-                    })
-                    for cls, definition in definitions:
-                        issues = incompatibilities(method.args, definition.args)
-                        if issues:
-                            result.incompatible.append(f'{where} vs stock {cls.file}:{definition.lineno}: {"; ".join(issues)}')
+                result.record['overrides'].append({
+                    'addon': addon, 'file': rel, 'line': method.lineno, 'class': node.name, 'model': model, 'method': name,
+                    'stock': [describe(cls, definition) for cls, definition in definitions],
+                })
+                for cls, definition in definitions:
+                    issues = incompatibilities(method.args, definition.args)
+                    if issues:
+                        result.incompatible.append(f'{where} vs stock {cls.file}:{definition.lineno}: {"; ".join(issues)}')
     result.record['overrides'].sort(key=lambda entry: (entry['file'], entry['line'], entry['method']))
     for stock_entry in result.record['overrides']:
         stock_entry['stock'].sort(key=lambda definition: (definition['file'], definition['class']))
     result.incompatible.sort()
     result.unresolved.sort()
+    result.foreign.sort()
     return result
 
 
@@ -426,8 +485,11 @@ def main(argv: list[str] | None = None, root: Path = ROOT, record_file: Path = R
         print(error, file=sys.stderr)
         return 2
     print(f'{len(found.unresolved)} private methods on stock models have no stock definition (helpers of ours, not recorded)')
+    print(f'{len(found.foreign)} classes with private methods extend a model that neither the installed stock modules nor our addons define')
     for line in found.unresolved if args.unresolved else []:
         print(f'no stock definition: {line}')
+    for line in found.foreign if args.unresolved else []:
+        print(f'model not in the index: {line}')
     for line in found.incompatible:
         print(f'incompatible override: {line}')
     if args.write:

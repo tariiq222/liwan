@@ -55,6 +55,24 @@ class MailThread(models.AbstractModel):
 
     def _message_log(self, body, subtype=None):
         return body
+
+
+class Base(models.AbstractModel):
+    _inherit = 'base'
+
+    def _mail_track(self, tracked_fields, initial):
+        return {}
+'''
+STOCK_PARTNER = '''
+from odoo import models
+
+
+class Partner(models.Model):
+    _name = 'res.partner'
+    _inherit = ['mail.thread']
+
+    def name_get(self):
+        return []
 '''
 STOCK_EXTRA = '''
 from odoo import models
@@ -83,10 +101,27 @@ class Users(models.Model):
     def _message_log(self, body, subtype=None):
         return super()._message_log(body, subtype)
 
+    def _mail_track(self, tracked_fields, initial):
+        return super()._mail_track(tracked_fields, initial)
+
     def check_access(self, operation):
         return True
 
     def _liwan_helper(self):
+        return 1
+
+
+class Partner(models.Model):
+    _inherit = 'res.partner'
+
+    def _message_log(self, body, subtype=None):
+        return super()._message_log(body, subtype)
+
+
+class Elsewhere(models.Model):
+    _inherit = 'oca.thing'
+
+    def _thing_helper(self):
         return 1
 
 
@@ -112,8 +147,8 @@ def write(path: Path, text: str) -> None:
     path.write_text(text, encoding='utf-8')
 
 
-def manifest(depends: list[str]) -> str:
-    return HEADER + repr({'name': 'x', 'depends': depends})
+def manifest(depends: list[str], **keys) -> str:
+    return HEADER + repr({'name': 'x', 'depends': depends, **keys})
 
 
 class Trees(unittest.TestCase):
@@ -130,6 +165,7 @@ class Trees(unittest.TestCase):
         write(self.odoo / 'odoo/addons/base/models/res_users.py', STOCK_USERS)
         write(self.odoo / 'addons/mail/__manifest__.py', manifest(['base']))
         write(self.odoo / 'addons/mail/models/mail_thread.py', STOCK_MAIL)
+        write(self.odoo / 'addons/mail/models/res_partner.py', STOCK_PARTNER)
         write(self.odoo / 'addons/extra/__manifest__.py', manifest(['base', 'mail']))
         write(self.odoo / 'addons/extra/models/res_users.py', STOCK_EXTRA)
         write(self.root / 'odoo-addons/liwan_x/__manifest__.py', manifest(['base', 'mail']))
@@ -139,8 +175,14 @@ class Trees(unittest.TestCase):
     def stock_users(self, text: str) -> None:
         write(self.odoo / 'odoo/addons/base/models/res_users.py', text)
 
-    def entry(self, found, method: str) -> dict:
-        return next(e for e in found.record['overrides'] if e['method'] == method)
+    def entry(self, found, method: str, model: str = 'res.users') -> dict:
+        return next(e for e in found.record['overrides'] if e['method'] == method and e['model'] == model)
+
+    def stock_modules(self, method: str = '_check_credentials') -> list[str]:
+        return [d['module'] for d in self.entry(scan(self.root, self.odoo), method)['stock']]
+
+    def set_extra(self, **keys) -> None:
+        write(self.odoo / 'addons/extra/__manifest__.py', manifest(['base', 'mail'], **keys))
 
 
 class TestDetection(Trees):
@@ -178,11 +220,60 @@ class TestDetection(Trees):
         search = self.entry(found, '_search')['stock']
         self.assertEqual([(d['module'], d['file']) for d in search], [('odoo.orm', 'odoo/orm/models.py')])
 
-    def test_only_stock_modules_in_the_dependency_closure_are_recorded(self):
-        self.assertEqual([d['module'] for d in self.entry(scan(self.root, self.odoo), '_check_credentials')['stock']], ['base'])
-        write(self.root / 'odoo-addons/liwan_x/__manifest__.py', manifest(['base', 'mail', 'extra']))
-        stock = self.entry(scan(self.root, self.odoo), '_check_credentials')['stock']
-        self.assertEqual([d['module'] for d in stock], ['extra', 'base'])
+    def test_a_stock_module_the_release_does_not_install_is_not_recorded(self):
+        self.assertEqual(self.stock_modules(), ['base'])
+
+    def test_a_module_in_the_dependency_closure_of_any_addon_is_recorded(self):
+        write(self.root / 'odoo-addons/liwan_y/__manifest__.py', manifest(['extra']))
+        self.assertEqual(self.stock_modules(), ['extra', 'base'])
+
+    def test_an_auto_install_module_is_recorded_without_any_addon_depending_on_it(self):
+        self.set_extra(auto_install=True)
+        self.assertEqual(self.stock_modules(), ['extra', 'base'])
+
+    def test_a_listed_auto_install_needs_every_listed_module(self):
+        self.set_extra(auto_install=['base', 'mail'])
+        self.assertEqual(self.stock_modules(), ['extra', 'base'])
+        self.set_extra(auto_install=['base', 'absent'])
+        self.assertEqual(self.stock_modules(), ['base'])
+
+    def test_an_auto_install_module_waits_for_all_its_depends_and_follows_a_chain(self):
+        self.set_extra(auto_install=True)
+        write(self.odoo / 'addons/chain/__manifest__.py', manifest(['extra', 'absent'], auto_install=True))
+        write(self.odoo / 'addons/chain/models/res_users.py', STOCK_EXTRA.replace('ResUsersExtra', 'ResUsersChain'))
+        self.assertEqual(self.stock_modules(), ['extra', 'base'])
+        write(self.odoo / 'addons/chain/__manifest__.py', manifest(['extra'], auto_install=True))
+        self.assertEqual(self.stock_modules(), ['chain', 'extra', 'base'])
+
+    def test_countries_and_installable_limit_auto_install(self):
+        self.set_extra(auto_install=True, countries=['fr'])
+        self.assertEqual(self.stock_modules(), ['base'])
+        self.set_extra(auto_install=True, countries=['SA', 'fr'])
+        self.assertEqual(self.stock_modules(), ['extra', 'base'])
+        self.set_extra(auto_install=True, installable=False)
+        self.assertEqual(self.stock_modules(), ['base'])
+
+    def test_stock_extensions_of_the_base_model_are_followed(self):
+        entry = self.entry(scan(self.root, self.odoo), '_mail_track')
+        self.assertEqual([(d['module'], d['class']) for d in entry['stock']], [('mail', 'Base')])
+
+    def test_a_mixin_added_by_a_class_without_private_methods_is_followed(self):
+        entry = self.entry(scan(self.root, self.odoo), '_message_log', 'res.partner')
+        self.assertEqual([d['class'] for d in entry['stock']], ['MailThread'])
+
+    def test_a_class_extending_an_unknown_model_is_reported_but_our_own_model_is_not(self):
+        found = scan(self.root, self.odoo)
+        self.assertEqual(len(found.foreign), 1)
+        self.assertIn('Elsewhere extends oca.thing', found.foreign[0])
+
+    def test_defaults_are_recorded_by_source(self):
+        entry = self.entry(scan(self.root, self.odoo), '_search')
+        self.assertEqual(entry['stock'][0]['params'], 'self, domain, offset ~ 0, limit ~ None, order ~ None')
+        self.assertNotIn('=', json.dumps(entry))
+
+    def test_parameters_render_every_kind(self):
+        args = ast.parse("def f(self, a, /, b, c=1, *rest, d, e=(1, 'x'), **kw): pass").body[0].args
+        self.assertEqual(tool.parameters(args), ['self', 'a', '/', 'b', "c ~ 1", '*rest', 'd', "e ~ (1, 'x')", '**kw'])
 
     def test_output_is_deterministic_and_has_no_absolute_paths(self):
         first, second = tool.render(scan(self.root, self.odoo).record), tool.render(scan(self.root, self.odoo).record)
@@ -208,7 +299,7 @@ class TestCompare(Trees):
         self.assertEqual(len(credentials), 1, problems)
         self.assertIn('odoo-addons/liwan_x/models/res_users.py:9 Users._check_credentials', credentials[0])
         self.assertIn('stock odoo/addons/base/models/res_users.py:10 is now odoo/addons/base/models/res_users.py:10', credentials[0])
-        self.assertIn('parameters (self, credential, env) -> (self, credential, env, extra?)', credentials[0])
+        self.assertIn('parameters (self, credential, env) -> (self, credential, env, extra ~ None)', credentials[0])
 
     def test_changed_stock_body_is_detected_and_moved_lines_are_named(self):
         recorded = self.recorded()
@@ -217,6 +308,15 @@ class TestCompare(Trees):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn('odoo/addons/base/models/res_users.py:10 is now odoo/addons/base/models/res_users.py:11', problems[0])
         self.assertIn('body hash', problems[0])
+
+    def test_changed_stock_default_value_is_detected(self):
+        recorded = self.recorded()
+        write(self.odoo / 'odoo/orm/models.py', BASE_MODEL.replace('offset=0', 'offset=10'))
+        problems = compare(recorded, scan(self.root, self.odoo).record)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn('Users._search overrides res.users: stock odoo/orm/models.py:3', problems[0])
+        self.assertIn('offset ~ 0, limit ~ None', problems[0])
+        self.assertIn('offset ~ 10, limit ~ None', problems[0])
 
     def test_changed_decorator_is_detected(self):
         recorded = self.recorded()
@@ -296,6 +396,7 @@ class TestCheckout(Trees):
     def git_repo(self, commit_message: str) -> str:
         env = {**os.environ, 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
         subprocess.run(['git', 'init', '-q', str(self.odoo)], check=True)
+        subprocess.run(['git', '-C', str(self.odoo), 'add', 'odoo/orm/models.py'], check=True)
         subprocess.run(['git', '-C', str(self.odoo), 'commit', '-q', '--allow-empty', '-m', commit_message], check=True, env=env)
         return subprocess.run(['git', '-C', str(self.odoo), 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
 
@@ -307,6 +408,19 @@ class TestCheckout(Trees):
         self.assertIn(f'is at {head}, not at the pinned commit {PIN}', checkout_problem(self.odoo, self.root))
         write(self.root / 'deploy/odoo/ODOO_COMMIT', head + '\n')
         self.assertIsNone(checkout_problem(self.odoo, self.root))
+
+    @unittest.skipIf(tool.sys.version_info < tool.MIN_PYTHON, 'needs the Python that can read Odoo 19')
+    def test_a_checkout_with_changed_tracked_files_is_refused_but_untracked_files_are_not(self):
+        write(self.root / 'deploy/odoo/ODOO_COMMIT', self.git_repo('one') + '\n')
+        write(self.odoo / 'untracked.txt', 'x')
+        self.assertIsNone(checkout_problem(self.odoo, self.root))
+        write(self.odoo / 'odoo/orm/models.py', BASE_MODEL + '\n# local patch\n')
+        self.assertIn('has uncommitted changes to tracked files', checkout_problem(self.odoo, self.root))
+        record = self.root / 'record.json'
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(main(['--odoo-root', str(self.odoo), '--write'], self.root, record), 2)
+        self.assertFalse(record.exists())
+        self.assertIn('uncommitted changes', err.getvalue())
 
     @unittest.skipIf(tool.sys.version_info < tool.MIN_PYTHON, 'needs the Python that can read Odoo 19')
     def test_write_then_check_then_drift(self):
@@ -333,6 +447,29 @@ class TestCheckout(Trees):
     def test_odoo_root_comes_from_the_environment(self):
         with mock.patch.dict(os.environ, {tool.ODOO_ROOT_VARIABLE: '/elsewhere/odoo'}):
             self.assertEqual(tool.default_odoo_root(), Path('/elsewhere/odoo'))
+
+
+class TestRequiredCheckout(unittest.TestCase):
+    """Where CI sets the flag, a missing or wrong checkout fails the test instead of skipping it."""
+
+    def run_setup(self, flag):
+        environment = {REQUIRED_VARIABLE: flag} if flag is not None else {}
+        with mock.patch.dict(os.environ, environment), mock.patch(f'{__name__}.checkout_problem', return_value='no checkout here'):
+            if flag is None:
+                os.environ.pop(REQUIRED_VARIABLE, None)
+            TestPinnedOdoo.setUpClass()
+
+    def test_the_flag_turns_the_skip_into_a_failure(self):
+        with self.assertRaisesRegex(AssertionError, f'{REQUIRED_VARIABLE}=1 and no checkout here'):
+            self.run_setup('1')
+
+    def test_without_the_flag_the_test_skips_with_the_reason(self):
+        with self.assertRaisesRegex(unittest.SkipTest, 'no checkout here'):
+            self.run_setup(None)
+
+    def test_a_flag_other_than_one_still_skips(self):
+        with self.assertRaises(unittest.SkipTest):
+            self.run_setup('0')
 
 
 class TestPinnedOdoo(unittest.TestCase):

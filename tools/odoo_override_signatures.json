@@ -10,6 +10,33 @@
       "method": "_check_credentials",
       "stock": [
         {
+          "module": "auth_passkey",
+          "file": "addons/auth_passkey/models/res_users.py",
+          "line": 49,
+          "class": "ResUsers",
+          "decorators": [],
+          "params": "self, credential, env",
+          "body_sha256": "186ae16b7a926b60"
+        },
+        {
+          "module": "auth_totp",
+          "file": "addons/auth_totp/models/res_users.py",
+          "line": 74,
+          "class": "ResUsers",
+          "decorators": [],
+          "params": "self, credentials, env",
+          "body_sha256": "67a99c3f450b2649"
+        },
+        {
+          "module": "auth_totp_mail",
+          "file": "addons/auth_totp_mail/models/res_users.py",
+          "line": 138,
+          "class": "ResUsers",
+          "decorators": [],
+          "params": "self, credentials, env",
+          "body_sha256": "94f4ffddab48acc1"
+        },
+        {
           "module": "base",
           "file": "odoo/addons/base/models/res_users.py",
           "line": 312,
@@ -29,6 +56,26 @@
       "method": "_load_module_terms",
       "stock": [
         {
+          "module": "account",
+          "file": "addons/account/models/ir_module.py",
+          "line": 86,
+          "class": "IrModuleModule",
+          "decorators": [],
+          "params": "self, modules, langs, overwrite ~ False",
+          "body_sha256": "806295b5e78d42c7"
+        },
+        {
+          "module": "base_import_module",
+          "file": "addons/base_import_module/models/ir_module.py",
+          "line": 55,
+          "class": "IrModuleModule",
+          "decorators": [
+            "api.model"
+          ],
+          "params": "self, modules, langs, overwrite ~ False",
+          "body_sha256": "52666d09e0e10dd2"
+        },
+        {
           "module": "base",
           "file": "odoo/addons/base/models/ir_module.py",
           "line": 973,
@@ -36,7 +83,7 @@
           "decorators": [
             "api.model"
           ],
-          "params": "self, modules, langs, overwrite?",
+          "params": "self, modules, langs, overwrite ~ False",
           "body_sha256": "c9b021142a02bc0c"
         }
       ]
@@ -57,7 +104,7 @@
           "decorators": [
             "contextlib.contextmanager"
           ],
-          "params": "self, user?",
+          "params": "self, user ~ None",
           "body_sha256": "a417f6e4890ae64f"
         }
       ]
@@ -70,6 +117,15 @@
       "model": "res.users",
       "method": "_login",
       "stock": [
+        {
+          "module": "auth_passkey",
+          "file": "addons/auth_passkey/models/res_users.py",
+          "line": 34,
+          "class": "ResUsers",
+          "decorators": [],
+          "params": "self, credential, user_agent_env",
+          "body_sha256": "3b0214d41f27b386"
+        },
         {
           "module": "base",
           "file": "odoo/addons/base/models/res_users.py",
@@ -144,7 +200,7 @@
           "decorators": [
             "api.model"
           ],
-          "params": "self, partners_to, pin?",
+          "params": "self, partners_to, pin ~ True",
           "body_sha256": "b7670fae7e6dac00"
         }
       ]
@@ -165,7 +221,7 @@
           "decorators": [
             "api.model"
           ],
-          "params": "self, domain, offset?, limit?, order?, *, active_test?, bypass_access?",
+          "params": "self, domain, offset ~ 0, limit ~ None, order ~ None, *, active_test ~ True, bypass_access ~ False",
           "body_sha256": "14c3a98b545a6f77"
         },
         {
@@ -176,7 +232,7 @@
           "decorators": [
             "api.model"
           ],
-          "params": "self, domain, offset?, limit?, order?, *, active_test?, bypass_access?",
+          "params": "self, domain, offset ~ 0, limit ~ None, order ~ None, *, active_test ~ True, bypass_access ~ False",
           "body_sha256": "bb9ea6b7945cef2b"
         }
       ]
@@ -217,7 +273,7 @@
             "api.model",
             "tools.conditional('xml' not in config['dev_mode'], tools.ormcache('self.env.uid', 'self.env.su', 'model_name', 'mode', 'tuple(self._compute_domain_context_values())'))"
           ],
-          "params": "self, model_name, mode?",
+          "params": "self, model_name, mode ~ 'read'",
           "body_sha256": "fd8738574076aa8f"
         }
       ]
@@ -252,6 +308,24 @@
       "method": "_get_session_token_fields",
       "stock": [
         {
+          "module": "auth_passkey",
+          "file": "addons/auth_passkey/models/res_users.py",
+          "line": 75,
+          "class": "ResUsers",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "5a6d8a39c9f0ff22"
+        },
+        {
+          "module": "auth_totp",
+          "file": "addons/auth_totp/models/res_users.py",
+          "line": 71,
+          "class": "ResUsers",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "066f04b2b7f4ddd5"
+        },
+        {
           "module": "base",
           "file": "odoo/addons/base/models/res_users.py",
           "line": 829,
@@ -270,6 +344,24 @@
       "model": "res.users",
       "method": "_mfa_type",
       "stock": [
+        {
+          "module": "auth_totp",
+          "file": "addons/auth_totp/models/res_users.py",
+          "line": 47,
+          "class": "ResUsers",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "e27dafff24df9595"
+        },
+        {
+          "module": "auth_totp_mail",
+          "file": "addons/auth_totp_mail/models/res_users.py",
+          "line": 116,
+          "class": "ResUsers",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "1232c77ac2c11f37"
+        },
         {
           "module": "base",
           "file": "odoo/addons/base/models/res_users.py",
@@ -290,6 +382,24 @@
       "method": "_mfa_url",
       "stock": [
         {
+          "module": "auth_totp",
+          "file": "addons/auth_totp/models/res_users.py",
+          "line": 54,
+          "class": "ResUsers",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "4476c584497cab25"
+        },
+        {
+          "module": "auth_totp_mail",
+          "file": "addons/auth_totp_mail/models/res_users.py",
+          "line": 128,
+          "class": "ResUsers",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "5bb609b3a86914a1"
+        },
+        {
           "module": "base",
           "file": "odoo/addons/base/models/res_users.py",
           "line": 1317,
@@ -308,6 +418,24 @@
       "model": "res.users",
       "method": "_rpc_api_keys_only",
       "stock": [
+        {
+          "module": "auth_totp",
+          "file": "addons/auth_totp/models/res_users.py",
+          "line": 66,
+          "class": "ResUsers",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "ba1035cca142f479"
+        },
+        {
+          "module": "auth_totp_mail",
+          "file": "addons/auth_totp_mail/models/res_users.py",
+          "line": 135,
+          "class": "ResUsers",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "b6a8f534bf9246ae"
+        },
         {
           "module": "base",
           "file": "odoo/addons/base/models/res_users.py",
@@ -354,6 +482,25 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "fe84f57d0a12ad75"
+        }
+      ]
+    },
+    {
+      "addon": "liwan_customers",
+      "file": "odoo-addons/liwan_customers/models/res_partner_bank.py",
+      "line": 24,
+      "class": "ResPartnerBank",
+      "model": "res.partner.bank",
+      "method": "_mail_track",
+      "stock": [
+        {
+          "module": "mail",
+          "file": "addons/mail/models/models.py",
+          "line": 226,
+          "class": "Base",
+          "decorators": [],
+          "params": "self, tracked_fields, initial_values",
+          "body_sha256": "79ef59a6d557fd4b"
         }
       ]
     },
@@ -432,7 +579,7 @@
           "line": 5575,
           "class": "AccountMove",
           "decorators": [],
-          "params": "self, soft?",
+          "params": "self, soft ~ True",
           "body_sha256": "614c0ce5b4c1cfed"
         },
         {
@@ -441,7 +588,7 @@
           "line": 233,
           "class": "AccountMove",
           "decorators": [],
-          "params": "self, soft?",
+          "params": "self, soft ~ True",
           "body_sha256": "ef48edb160cf5f5c"
         },
         {
@@ -450,8 +597,17 @@
           "line": 83,
           "class": "AccountMove",
           "decorators": [],
-          "params": "self, soft?",
+          "params": "self, soft ~ True",
           "body_sha256": "92d9d7459bae78e3"
+        },
+        {
+          "module": "sale",
+          "file": "addons/sale/models/account_move.py",
+          "line": 120,
+          "class": "AccountMove",
+          "decorators": [],
+          "params": "self, soft ~ True",
+          "body_sha256": "6f25d525f3ecf3a4"
         }
       ]
     },
@@ -546,7 +702,7 @@
           "line": 2014,
           "class": "MailThread",
           "decorators": [],
-          "params": "self, records_emails, avoid_alias?, ban_emails?, filter_found?, additional_values?, no_create?",
+          "params": "self, records_emails, avoid_alias ~ True, ban_emails ~ None, filter_found ~ None, additional_values ~ None, no_create ~ False",
           "body_sha256": "b13c3621e33de80e"
         }
       ]
@@ -586,6 +742,15 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "ad9030be46c7a948"
+        },
+        {
+          "module": "hr_recruitment_skills",
+          "file": "addons/hr_recruitment_skills/models/hr_applicant.py",
+          "line": 78,
+          "class": "HrApplicant",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "e8f98e1fdc99bb73"
         }
       ]
     },
@@ -605,7 +770,7 @@
           "decorators": [
             "api.model"
           ],
-          "params": "self, domain, offset?, limit?, order?, *, active_test?, bypass_access?",
+          "params": "self, domain, offset ~ 0, limit ~ None, order ~ None, *, active_test ~ True, bypass_access ~ False",
           "body_sha256": "bb9ea6b7945cef2b"
         }
       ]
@@ -626,7 +791,7 @@
           "decorators": [
             "api.model"
           ],
-          "params": "self, domain, offset?, limit?, order?, *, bypass_access?, **kwargs",
+          "params": "self, domain, offset ~ 0, limit ~ None, order ~ None, *, bypass_access ~ False, **kwargs",
           "body_sha256": "6ddfbd17c27be4be"
         },
         {
@@ -637,7 +802,7 @@
           "decorators": [
             "api.model"
           ],
-          "params": "self, domain, offset?, limit?, order?, *, active_test?, bypass_access?",
+          "params": "self, domain, offset ~ 0, limit ~ None, order ~ None, *, active_test ~ True, bypass_access ~ False",
           "body_sha256": "bb9ea6b7945cef2b"
         }
       ]
@@ -688,7 +853,7 @@
           "decorators": [
             "api.model"
           ],
-          "params": "self, domain, offset?, limit?, order?, *, active_test?, bypass_access?",
+          "params": "self, domain, offset ~ 0, limit ~ None, order ~ None, *, active_test ~ True, bypass_access ~ False",
           "body_sha256": "bb9ea6b7945cef2b"
         }
       ]
@@ -709,7 +874,7 @@
           "decorators": [
             "api.model"
           ],
-          "params": "self, domain, offset?, limit?, order?, *, active_test?, bypass_access?",
+          "params": "self, domain, offset ~ 0, limit ~ None, order ~ None, *, active_test ~ True, bypass_access ~ False",
           "body_sha256": "bb9ea6b7945cef2b"
         }
       ]
@@ -730,6 +895,15 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "4f53cda18c2baa0c"
+        },
+        {
+          "module": "sale_project",
+          "file": "addons/sale_project/models/sale_order.py",
+          "line": 138,
+          "class": "SaleOrder",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "55130e77cb21e034"
         }
       ]
     },
@@ -766,7 +940,7 @@
           "line": 250,
           "class": "MailMail",
           "decorators": [],
-          "params": "self, success_pids, success_emails, failure_reason?, failure_type?",
+          "params": "self, success_pids, success_emails, failure_reason ~ False, failure_type ~ None",
           "body_sha256": "7562adc3be279a63"
         }
       ]
@@ -785,7 +959,7 @@
           "line": 263,
           "class": "ResUsers",
           "decorators": [],
-          "params": "self, subject, content, mail_values?, **kwargs",
+          "params": "self, subject, content, mail_values ~ None, **kwargs",
           "body_sha256": "1677e2001a876914"
         }
       ]
@@ -874,7 +1048,7 @@
           "line": 756,
           "class": "PaymentProvider",
           "decorators": [],
-          "params": "self, method, endpoint, *, params?, data?, json?, reference?, **kwargs",
+          "params": "self, method, endpoint, *, params ~ None, data ~ None, json ~ None, reference ~ None, **kwargs",
           "body_sha256": "11cf0d76fcf073e0"
         }
       ]
@@ -893,7 +1067,7 @@
           "line": 853,
           "class": "PaymentProvider",
           "decorators": [],
-          "params": "self, method, url, payload, *, reference?",
+          "params": "self, method, url, payload, *, reference ~ None",
           "body_sha256": "39bd052d67d73f9f"
         }
       ]
@@ -940,7 +1114,7 @@
           "line": 879,
           "class": "PaymentProvider",
           "decorators": [],
-          "params": "self, response, *, reference?",
+          "params": "self, response, *, reference ~ None",
           "body_sha256": "5bcaa80fff3b8064"
         }
       ]
@@ -978,7 +1152,7 @@
           "line": 985,
           "class": "PaymentTransaction",
           "decorators": [],
-          "params": "self, state_message, extra_allowed_states?",
+          "params": "self, state_message, extra_allowed_states ~ ()",
           "body_sha256": "f30acba8ca803393"
         }
       ]
@@ -1063,7 +1237,7 @@
           "line": 23,
           "class": "IrBinary",
           "decorators": [],
-          "params": "self, xmlid?, res_model?, res_id?, access_token?, field?",
+          "params": "self, xmlid ~ None, res_model ~ 'ir.attachment', res_id ~ None, access_token ~ None, field ~ None",
           "body_sha256": "42a2ed949f57c69b"
         }
       ]
@@ -1193,6 +1367,28 @@
       "method": "_pre_dispatch",
       "stock": [
         {
+          "module": "auth_signup",
+          "file": "addons/auth_signup/models/ir_http.py",
+          "line": 12,
+          "class": "IrHttp",
+          "decorators": [
+            "classmethod"
+          ],
+          "params": "cls, rule, args",
+          "body_sha256": "b50edbec8dcec149"
+        },
+        {
+          "module": "html_editor",
+          "file": "addons/html_editor/models/ir_http.py",
+          "line": 20,
+          "class": "IrHttp",
+          "decorators": [
+            "classmethod"
+          ],
+          "params": "cls, rule, args",
+          "body_sha256": "c71022efec1c820a"
+        },
+        {
           "module": "http_routing",
           "file": "addons/http_routing/models/ir_http.py",
           "line": 483,
@@ -1264,7 +1460,7 @@
           "decorators": [
             "api.model"
           ],
-          "params": "self, channels, last?, ignore_ids?",
+          "params": "self, channels, last ~ 0, ignore_ids ~ None",
           "body_sha256": "7c2e00ced9cb32b8"
         }
       ]
@@ -1277,6 +1473,15 @@
       "model": "res.users",
       "method": "_login",
       "stock": [
+        {
+          "module": "auth_passkey",
+          "file": "addons/auth_passkey/models/res_users.py",
+          "line": 34,
+          "class": "ResUsers",
+          "decorators": [],
+          "params": "self, credential, user_agent_env",
+          "body_sha256": "3b0214d41f27b386"
+        },
         {
           "module": "base",
           "file": "odoo/addons/base/models/res_users.py",
@@ -1304,7 +1509,7 @@
           "decorators": [
             "api.model"
           ],
-          "params": "self, domain, offset?, limit?, order?, *, active_test?, bypass_access?",
+          "params": "self, domain, offset ~ 0, limit ~ None, order ~ None, *, active_test ~ True, bypass_access ~ False",
           "body_sha256": "bb9ea6b7945cef2b"
         }
       ]
@@ -1344,7 +1549,7 @@
           "decorators": [
             "api.model"
           ],
-          "params": "self, domain, offset?, limit?, order?, *, active_test?, bypass_access?",
+          "params": "self, domain, offset ~ 0, limit ~ None, order ~ None, *, active_test ~ True, bypass_access ~ False",
           "body_sha256": "bb9ea6b7945cef2b"
         }
       ]
@@ -1576,6 +1781,15 @@
           "decorators": [],
           "params": "self",
           "body_sha256": "80a6359fc456cccb"
+        },
+        {
+          "module": "sale_project",
+          "file": "addons/sale_project/report/sale_report.py",
+          "line": 11,
+          "class": "SaleReport",
+          "decorators": [],
+          "params": "self",
+          "body_sha256": "87d0766210b82f25"
         }
       ]
     },
@@ -1631,7 +1845,7 @@
           "line": 4031,
           "class": "MailThread",
           "decorators": [],
-          "params": "self, message, msg_vals?, **kwargs",
+          "params": "self, message, msg_vals ~ False, **kwargs",
           "body_sha256": "ddb3d59b7857d772"
         }
       ]

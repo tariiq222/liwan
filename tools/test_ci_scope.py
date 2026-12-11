@@ -31,6 +31,8 @@ class StagesForTest(unittest.TestCase):
                      'package-lock.json', '.npmrc', '.nvmrc', '.dockerignore'):
             self.assert_stages(path, ALL)
         self.assert_stages('tools/odoo_shards.py', ('static', 'odoo'))
+        for path in ci_scope.ODOO_SIGNATURE_FILES:
+            self.assert_stages(path, ('static', 'odoo'))
         for path in ('tools/app_isolation.py', 'tools/arch_layers.json'):
             self.assert_stages(path, ('static', 'odoo-app-standalone', 'odoo-bridge'))
         for path in ('README.md', 'apps/web/PRODUCT.md', 'docs/testing.md', 'docs/reports/x.png',
@@ -270,7 +272,7 @@ class PullRequestTest(unittest.TestCase):
 
     def test_a_path_that_feeds_an_odoo_stage_outside_an_addon_affects_every_module(self):
         for path in ('.github/workflows/ci.yml', 'deploy/ci/odoo.sh', 'tools/catalog_check.py', 'tools/odoo_shards.py',
-                     'tools/app_isolation.py', 'tools/arch_layers.json', 'packages/contracts/src/a.ts', 'package.json',
+                     *ci_scope.ODOO_SIGNATURE_FILES, 'tools/app_isolation.py', 'tools/arch_layers.json', 'packages/contracts/src/a.ts', 'package.json',
                      'odoo-addons/README.txt', 'plans/unmapped.txt'):
             with self.subTest(path=path):
                 self.assertIsNone(self.affected('odoo-addons/app_a/a.py', path))
