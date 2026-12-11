@@ -214,6 +214,7 @@ class LiwanFinanceZatca(models.AbstractModel):
         self._liwan_require_certificate_ended(journal)
         elevated = self._liwan_elevated()
         self._liwan_release_refused_documents(journal)
+        saved_next_index = elevated.env['account.journal'].browse(journal.id).l10n_sa_chain_sequence_id.number_next_actual
         # Stock validate uses the wizard fields and journal, so an in-memory transient keeps the OTP out of the database.
         elevated.env['l10n_sa_edi.otp.wizard'].new({'journal_id': journal.id, 'l10n_sa_otp': otp}).validate()
         if not journal._l10n_sa_ready_to_submit_einvoices():
@@ -227,9 +228,30 @@ class LiwanFinanceZatca(models.AbstractModel):
             elif INVALID_OTP.search(text):
                 message = 'Invalid OTP'
             self._liwan_onboarding_failed(journal, 422, 'zatca_rejected', message)
+        self._liwan_continue_chain(journal, saved_next_index)
         _logger.info('finance.zatca.onboarded company=%s journal=%s user=%s', self.env.company.id, journal.id, self.env.uid)
         self.env['liwan.finance.audit.event']._liwan_log('zatca_onboarded', journal)
         return journal
+
+    @api.model
+    def _liwan_continue_chain(self, journal, saved_next_index):
+        """Keep the invoice counter (ICV) of a journal that already had a chain going after it is onboarded again.
+
+        Stock restarts the chain sequence at 1 on every onboarding of a journal that has one
+        (``l10n_sa_edi/models/account_journal.py:402-412``). A journal is one EGS unit, so its counter must go on:
+        stock writes the chain index into the ICV of the XML (``l10n_sa_edi/models/account_edi_xml_ubl_21_zatca.py:192-196``)
+        and finds the chain head, whose answer the next send waits for, by the highest index. A restart would reuse
+        indexes and put the head on an old answered document, so a new unanswered one would no longer hold the next back.
+        The sequence continues at the saved counter or above the head, whichever is higher: a document that ZATCA
+        rejected, or one whose refused certificate was released, gave its index up after the counter had moved past it,
+        so the head alone could take the counter backwards. ``saved_next_index`` is the counter before the onboarding
+        (``False`` for a journal without a chain sequence, which stock creates at 1: nothing to continue).
+        """
+        if not saved_next_index:
+            return
+        elevated_journal = self._liwan_elevated().env['account.journal'].browse(journal.id)
+        head = elevated_journal._l10n_sa_get_last_posted_invoice()
+        elevated_journal.l10n_sa_chain_sequence_id.number_next = max(saved_next_index, head.l10n_sa_chain_index + 1)
 
     @api.model
     def _liwan_submit(self, move_id, retry):
