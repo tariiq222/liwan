@@ -18,9 +18,11 @@ const rejected = new Map<string, { until: number, suspended: boolean }>()
 // The cache only spares a probe: it stores no identity and grants nothing, because every admitted request
 // is forwarded with the caller's own cookie and Odoo authenticates it again. Its size and lifetime, and the
 // number of probes at once, are sized per deployment; unset variables keep these defaults.
+// The UI polls every 30 s (notifications, counts). The default lifetime outlives one polling interval with a margin for
+// timer drift, so a steadily polling session is probed at most once per lifetime instead of on every poll.
 const MAX_VERIFIED = readBoundedInteger(process.env, { name: 'NUXT_SESSION_CHECK_CACHE_SIZE', fallback: 512, min: 64, max: 65_536 })
 const MAX_REJECTED = 128
-const TTL_MS = readBoundedInteger(process.env, { name: 'NUXT_SESSION_CHECK_TTL_MS', fallback: 15_000, min: 1_000, max: 60_000 })
+const TTL_MS = readBoundedInteger(process.env, { name: 'NUXT_SESSION_CHECK_TTL_MS', fallback: 45_000, min: 1_000, max: 60_000 })
 const REJECTED_TTL_MS = 5_000
 // The default assumes two Odoo HTTP workers: one stays available for verified application
 // work even while an unknown session probe stalls. Raise it only below the worker count.
