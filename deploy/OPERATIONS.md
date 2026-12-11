@@ -787,9 +787,11 @@ or earlier when its value changes, and a cleared condition is forgotten, so a st
 five minutes. An early re-send on a changed value applies to the counted events (stuck queues, stuck crons, unresolved
 checkouts) and to `check_failed` and `backup_failed`; the certificate days, inode and connection percentages and a
 backup's age change on every run, so their changes are not news (inodes going from 81% to 99% stays silent for up to
-24 hours). A damaged or unreadable state file is announced once as `check_failed` (`state_file`), the run goes on with
-an empty memory and exits non-zero, and the file is rewritten. After the first database timeout the other database checks of that run are
-not run. A damaged or unwritable state file fails the run.
+24 hours). A damaged or unreadable state file is announced as `check_failed` (`state_file`), the run goes on with
+an empty memory and exits non-zero, and the file is rewritten only after that announcement was delivered (otherwise it
+stays damaged and the next run announces it again). A state file that cannot be written (read-only filesystem, unwritable
+directory) is announced alone: the run withholds every other alert, because nothing could remember them, still runs the
+checks and exits non-zero. After the first database timeout the other database checks of that run are not run.
 
 The two Oracle VMs watch each other (owner decision D1, 2026-12-11), with no third server and no hosted
 service. `python3 -B -m deploy.host_checks watch`, started by `liwan-host-watch.timer` on the OTHER host,

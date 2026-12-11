@@ -23,11 +23,13 @@ Rules, each with a test that fails when it is removed:
 * No alert channel configured is a refusal at the start (exit 2 and a line on stderr), never a run that tells nobody.
 * A run has a memory (the unit's ``StateDirectory``): what was announced for a check and target is announced again only when
   its measured value changed or after ``RENOTIFY_AFTER``, and a cleared condition forgets it, so a standing problem does not
-  repeat every five minutes. A damaged or unwritable state file is a loud failure, never silence.
+  repeat every five minutes. A damaged state file is announced once, the checks run on an empty memory, the run exits 1 and
+  the file is rewritten only after that announcement was delivered. A state file that cannot be written is announced alone:
+  every other alert is withheld for that run (the checks still run and count), because nothing could remember them.
 * After the first database timeout of a run the remaining database checks are not run: a dead database costs one wait.
 
 Environment (names only; see ``host-checks.env.example`` and ``host-watch.env.example``). Exit codes: 0 every check ended
-well, 1 at least one did not (or the heartbeat call failed), 2 refused (configuration or state file).
+well, 1 at least one did not (or the heartbeat call failed), 2 refused (configuration).
 """
 from __future__ import annotations
 
@@ -89,6 +91,7 @@ ENV_WATCH_STATE_FILE = 'LIWAN_HOST_WATCH_STATE_FILE'
 REASON_TENANT_LIST = 'the list of tenants could not be read'
 REASON_TENANT_BINDING = 'the database of the tenant could not be read from the registry'
 REASON_STATE_FILE = 'the state file was damaged or unreadable, so earlier announcements are forgotten'
+REASON_STATE_UNWRITABLE = 'the state file cannot be written, so other alerts are withheld until it can'
 REASON_FRESHNESS = 'the freshness check could not run'
 TARGET_REGISTRY = 'tenant-registry'
 CODE_TENANT_LIST = 'tenant_list'
@@ -97,6 +100,7 @@ CODE_HTTPS_PROBE = 'https_probe'
 CODE_BACKUP_AGE = 'backup_age'
 CODE_STATE_FILE = 'state_file'
 CHECK_FAILED_PREFIX = f'{alerts.AlertEvent.CHECK_FAILED.value.name}.'
+STATE_CHECK = f'{CHECK_FAILED_PREFIX}{CODE_STATE_FILE}'
 
 Check = tuple[str, str]
 # Whatever a check or a registry read can throw (a library error, argparse's SystemExit): the run counts it, names its type and
@@ -162,7 +166,8 @@ def state_path(env: Mapping[str, str], variable: str, filename: str) -> Path:
 
 
 class Announcements:
-    """What earlier runs announced per (check, target); a missing file is an empty memory, a damaged one is refused."""
+    """What earlier runs announced per (check, target); a missing file is an empty memory, a damaged one an empty memory
+    that is rewritten only after its own announcement (``state_file``) was delivered."""
 
     def __init__(self, path: Path, now: datetime, entries: dict[str, dict[str, str]] | None = None) -> None:
         self.path = path
@@ -173,13 +178,12 @@ class Announcements:
 
     @classmethod
     def load_or_reset(cls, path: Path, now: datetime) -> Announcements:
-        """The memory, or an empty one marked damaged (and to be rewritten) when the file cannot be used."""
+        """The memory, or an empty one marked damaged (not rewritten until announced) when the file cannot be used."""
         try:
             return cls.load(path, now)
         except StateError:
             memory = cls(path, now)
             memory.damaged = True
-            memory.dirty = True
             return memory
 
     @classmethod
@@ -229,6 +233,8 @@ class Announcements:
         if outcome.message is None:
             self.clear(outcome.check)
         elif not outcome.suppressed and (outcome.code == alerts.EXIT_OK or outcome.delivered):
+            if outcome.check[0] == STATE_CHECK:
+                self.damaged = False
             self.entries[self._key(outcome.check)] = {
                 'event': outcome.message.event.value.name, 'signature': self._signature(outcome.message),
                 'at': self.now.isoformat(),
@@ -246,8 +252,20 @@ class Announcements:
             del self.entries[key]
             self.dirty = True
 
+    def writable(self) -> bool:
+        """Whether a file can be created next to the state file, tried before the checks so a run knows if it can remember."""
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            handle, temporary = tempfile.mkstemp(dir=self.path.parent, prefix='.state.')
+        except OSError:
+            return False
+        os.close(handle)
+        Path(temporary).unlink(missing_ok=True)
+        return True
+
     def save(self) -> None:
-        if not self.dirty:
+        # A damaged file stays as it is until the announcement of the damage was delivered, so the next run tells it again.
+        if not self.dirty or self.damaged:
             return
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -278,6 +296,13 @@ class Session:
         self.complete = True
         self.database_down = False
         self.skipped = 0
+        self.withholding = False
+
+    def gate(self, check: Check, message: alerts.AlertMessage) -> bool:
+        """The memory's gate, except that a run that cannot keep its memory sends only the state alert."""
+        if self.withholding and check[0] != STATE_CHECK:
+            return False
+        return self.memory.gate(check, message)
 
     def check(self, argv: list[str]) -> None:
         """Run one command: never raises, and counts every way it can end badly."""
@@ -287,7 +312,7 @@ class Session:
             self.complete = False
             return
         try:
-            outcome = self.dispatch(argv, self.memory.gate)
+            outcome = self.dispatch(argv, self.gate)
         except UNEXPECTED_FAILURE as error:
             self.failures += 1
             self.complete = False
@@ -310,8 +335,13 @@ class Session:
         self.check(['check_failed', '--check', check_code, '--target', target, '--reason', reason])
 
     def report_state(self) -> None:
-        """Say once that the memory was unusable: the run goes on without it and the file is rewritten."""
-        if self.memory.damaged:
+        """Say once that the memory is unusable. A damaged file: the run goes on with an empty memory. A file that cannot
+        be written: every other send is withheld, or each run would repeat all of them."""
+        if not self.memory.writable():
+            self.withholding = True
+            sys.stderr.write('host-checks: the state file cannot be written, so the other alerts are withheld in this run\n')
+            self.failed(CODE_STATE_FILE, self.memory.path.name, REASON_STATE_UNWRITABLE)
+        elif self.memory.damaged:
             self.failed(CODE_STATE_FILE, self.memory.path.name, REASON_STATE_FILE)
 
     def passed(self, check_code: str, target: str) -> None:

@@ -242,9 +242,29 @@ class TestConfiguration(unittest.TestCase):
             host_checks.state_path({}, 'X', 'f.json')
 
 
+class Telling(Recorder):
+    """A dispatcher whose ``check_failed`` commands are delivered (or not) and come back with their check and message."""
+
+    def __init__(self, *, delivered: bool = True) -> None:
+        super().__init__()
+        self.delivered = delivered
+
+    def __call__(self, argv, gate) -> alerts.Outcome:
+        super().__call__(argv, gate)
+        if argv[0] != 'check_failed':
+            return alerts.Outcome(alerts.EXIT_OK)
+        check, target = f'check_failed.{argv[argv.index("--check") + 1]}', argv[argv.index('--target') + 1]
+        message = alerts.check_failed_message(check=check, target=target, reason='r', timestamp=NOW)
+        if not gate((check, target), message):
+            return alerts.Outcome(alerts.EXIT_OK, check=(check, target), message=message, suppressed=True)
+        if not self.delivered:
+            return alerts.Outcome(alerts.EXIT_DELIVERY_FAILED, check=(check, target), message=message)
+        return alerts.Outcome(alerts.EXIT_OK, True, (check, target), message)
+
+
 class TestNoChannelFailsLoudly(StateCase):
-    def main(self, argv, env):
-        recorder = Recorder()
+    def main(self, argv, env, recorder=None):
+        recorder = recorder or Telling()
         code, stderr = self.quietly(lambda: host_checks.main(
             argv, {**env, 'LIWAN_HOST_CHECKS_STATE_FILE': str(self.state), 'LIWAN_HOST_WATCH_STATE_FILE': str(self.state)},
             dispatch=recorder, now=NOW))
@@ -274,8 +294,17 @@ class TestNoChannelFailsLoudly(StateCase):
         self.assertEqual(calls[0][:3], ['check_failed', '--check', 'state_file'])
         self.assertIn('tls_expiring', [call[0] for call in calls])
         self.assertIn('state_file', stderr)
-        self.memory()  # the file was rewritten and loads again
+        self.memory()  # the file was rewritten after the announcement and loads again
         self.assertEqual(len([call for call in self.main([], ENV)[1] if call[:3] == ['check_failed', '--check', 'state_file']]), 0)
+
+    def test_a_damaged_file_stays_damaged_until_its_announcement_was_delivered(self):
+        self.state.write_text('{not json', encoding='utf-8')
+        code, calls, _ = self.main([], ENV, Telling(delivered=False))
+        self.assertEqual((code, calls[0][:3]), (host_checks.EXIT_FAILED, ['check_failed', '--check', 'state_file']))
+        self.assertEqual(self.state.read_text(encoding='utf-8'), '{not json')
+        code, calls, _ = self.main([], ENV)
+        self.assertEqual((code, calls[0][:3]), (host_checks.EXIT_FAILED, ['check_failed', '--check', 'state_file']))
+        self.memory()
 
     def test_an_unreadable_state_file_is_treated_the_same_way(self):
         with mock.patch.object(Path, 'read_text', side_effect=PermissionError):
@@ -314,7 +343,7 @@ class TestWhatIsRemembered(HostRunCase):
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 return alerts.dispatch(argv, env=ENV, transports=transports, now=now, probes=probes, gate=gate)
 
-        memory = host_checks.Announcements.load(self.state, now)
+        memory = host_checks.Announcements.load_or_reset(self.state, now)
         code, _ = self.quietly(lambda: host_checks.run(
             CONFIG, dispatch, memory, tenants=lambda: ['acme'], binding=lambda tenant: {'database': 'db_acme'},
             heartbeat=lambda url: None))
@@ -369,10 +398,30 @@ class TestWhatIsRemembered(HostRunCase):
         code, sent = self.real_run(NOW + timedelta(minutes=5), probes)
         self.assertEqual((code, sent), (host_checks.EXIT_FAILED, []))
 
-    def test_a_state_file_that_cannot_be_written_fails_the_run(self):
+    def test_a_state_file_that_cannot_be_written_announces_only_itself_and_fails_the_run(self):
+        for damaged in (False, True):
+            with self.subTest(damaged=damaged):
+                self.state.unlink(missing_ok=True)
+                if damaged:
+                    self.state.write_text('{not json', encoding='utf-8')
+                with mock.patch.object(host_checks.tempfile, 'mkstemp', side_effect=PermissionError):
+                    for minute in (0, 5):
+                        code, sent = self.real_run(NOW + timedelta(minutes=minute), healthy_probes(cron='2'))
+                        self.assertEqual((code, len(sent)), (host_checks.EXIT_FAILED, 1))
+                        self.assertIn('cannot be written', sent[0])
+                        self.assertNotIn('ir_cron', sent[0])
+
+    def test_a_run_that_withholds_its_alerts_says_so_and_still_runs_every_check(self):
+        recorder = Telling()
+        memory = self.memory()
         with mock.patch.object(host_checks.tempfile, 'mkstemp', side_effect=PermissionError):
-            code, sent = self.real_run(NOW, healthy_probes(cron='2'))
-        self.assertEqual((code, len(sent)), (host_checks.EXIT_FAILED, 1))
+            code, stderr = self.quietly(lambda: host_checks.run(
+                CONFIG, recorder, memory, tenants=lambda: ['acme'], binding=lambda tenant: {'database': 'db_acme'},
+                heartbeat=lambda url: None))
+        self.assertEqual(code, host_checks.EXIT_FAILED)
+        self.assertIn('withheld', stderr)
+        self.assertEqual(recorder.commands()[0], 'check_failed')
+        self.assertIn('checkout_unresolved', recorder.commands())
 
     def test_a_retired_tenant_leaves_no_entry_behind(self):
         self.real_run(NOW, healthy_probes(cron='2'))
