@@ -243,6 +243,20 @@ class TestZatcaReonboardChain(LiwanZatcaCase):
         self.assertEqual(self._move(refused).l10n_sa_chain_index, self.ANSWERED + 2)
         self.assertChainContinues()
 
+    def test_a_re_onboarding_lifts_a_counter_below_the_chain_head(self):
+        """Covers a journal damaged before the fix: the old onboarding had reset its counter below the highest index in use."""
+        self.force_api_mode('prod')
+        self.onboarded_journal()
+        self._answer_invoices()
+        self.sale_journal.sudo().l10n_sa_chain_sequence_id.number_next = 1
+        self.assertEqual(self._counter(), 1)
+        self._reonboard_after_expiry()
+        self.assertEqual(self._counter(), self.ANSWERED + 1)
+        fresh = self._accept()
+        self.assertEqual(self._move(fresh).l10n_sa_chain_index, self.ANSWERED + 1)
+        self.assertEqual(self.zatca.sent[-1]['icv'], self.ANSWERED + 1)
+        self.assertChainContinues()
+
     def test_two_re_onboardings_in_a_row_keep_the_counter(self):
         self.force_api_mode('prod')
         self.onboarded_journal()

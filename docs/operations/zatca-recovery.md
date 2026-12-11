@@ -11,7 +11,7 @@ LiwanOS permits ZATCA onboarding and submission in the developer sandbox, the FA
 ## Onboarding a journal again
 
 - A journal is one EGS unit. Onboarding it again, after its certificate ended or ZATCA refused it, keeps the invoice counter (ICV) going: the next document takes the counter the journal had reached, or the number above the last document in the chain if that is higher. The counter never restarts at 1, and no number goes to two documents.
-- The previous-invoice hash also goes on from the last document ZATCA answered. A document that waited for an answer still blocks the next one after the new onboarding, as before.
+- In simulation and production the previous-invoice hash also goes on from the last document ZATCA answered; the sandbox always sends the initial hash. Stock refuses to onboard a journal while a document waits for an answer, so resolve those first. A document sent after the onboarding and left unanswered holds the next one back, as before.
 - Documents released by the onboarding (the ones ZATCA refused for their certificate, 401 or 403) give their number up and take a new one when they are sent again. A document ZATCA rejected with a validation error gave its number up earlier; that number is not handed out again either.
 - Switching the company to a later environment (sandbox to simulation or production) resets the hash, so the first document of the new environment carries the initial hash. The counter still goes on from the journal's last number.
 - LiwanOS onboards the journal again through the full onboarding (new compliance and production certificates). It does not use the renewal call: it cannot follow an environment switch or a revocation.

@@ -239,8 +239,9 @@ class LiwanFinanceZatca(models.AbstractModel):
 
         Stock restarts the chain sequence at 1 on every onboarding of a journal that has one
         (``l10n_sa_edi/models/account_journal.py:402-412``). A journal is one EGS unit, so its counter must go on:
-        stock writes the chain index into the ICV of the XML (``l10n_sa_edi/models/account_edi_xml_ubl_21_zatca.py:192-196``)
-        and finds the chain head, whose answer the next send waits for, by the highest index. A restart would reuse
+        stock writes the chain index into the ICV of the XML (``l10n_sa_edi/models/account_edi_xml_ubl_21_zatca.py:203``;
+        the previous-invoice hash is at ``:192-196``) and finds the chain head, whose answer the next send waits for,
+        by the highest index. A restart would reuse
         indexes and put the head on an old answered document, so a new unanswered one would no longer hold the next back.
         The sequence continues at the saved counter or above the head, whichever is higher: a document that ZATCA
         rejected, or one whose refused certificate was released, gave its index up after the counter had moved past it,
