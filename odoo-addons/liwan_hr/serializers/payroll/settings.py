@@ -3,11 +3,14 @@ import math
 
 from odoo.addons.liwan_api.controllers.common import ApiError, parse_positive_int
 from odoo.addons.liwan_api.serializers.common import ref
+from odoo.addons.liwan_hr.models.payroll_math import UNPAID_LEAVE_RULES
 from odoo.addons.liwan_hr.serializers.assets.common import reject_unknown
 from odoo.addons.liwan_hr.serializers.dates import parse_optional_date
 from odoo.addons.liwan_hr.serializers.payroll.revision import stored_revision
 
-SETTINGS_FIELDS = ('day_divisor', 'structure_id', 'unpaid_leave_type_ids', 'annual_leave_type_id')
+SETTINGS_FIELDS = (
+    'day_divisor', 'structure_id', 'unpaid_leave_type_ids', 'annual_leave_type_id', 'unpaid_leave_service_rule',
+)
 RATE_FIELDS = (
     'branch', 'nationality_class', 'date_from', 'employee_rate', 'employer_rate', 'wage_min', 'wage_max',
 )
@@ -21,6 +24,7 @@ def dump_settings(settings):
         'structure': ref(settings.structure_id),
         'unpaid_leave_types': [ref(leave_type) for leave_type in settings.unpaid_leave_type_ids._origin],
         'annual_leave_type': ref(settings.annual_leave_type_id),
+        'unpaid_leave_service_rule': settings.unpaid_leave_service_rule,
         'revision': stored_revision(settings),
     }
 
@@ -44,6 +48,14 @@ def parse_settings(payload, env):
         vals['annual_leave_type_id'] = _existing_id(
             env, 'hr.leave.type', payload['annual_leave_type_id'], 'annual_leave_type_id',
         )
+    if 'unpaid_leave_service_rule' in payload:
+        rule = payload['unpaid_leave_service_rule']
+        if rule not in UNPAID_LEAVE_RULES:
+            raise ApiError(
+                422, 'invalid', f'unpaid_leave_service_rule must be one of {", ".join(UNPAID_LEAVE_RULES)}',
+                field='unpaid_leave_service_rule',
+            )
+        vals['unpaid_leave_service_rule'] = rule
     if 'unpaid_leave_type_ids' in payload:
         ids = payload['unpaid_leave_type_ids']
         if not isinstance(ids, list):

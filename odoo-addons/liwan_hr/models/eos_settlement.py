@@ -1,6 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from odoo import api, fields, models
@@ -14,6 +14,7 @@ from .payroll_math import (
     eos_award,
     money,
     service_years,
+    unpaid_leave_service_days,
 )
 from odoo.addons.liwan_hr.rules import LiwanHrRule
 
@@ -132,17 +133,31 @@ class LiwanHrPayrollEosSettlement(models.Model):
         return continuous_service_start(periods) or False
 
     @api.model
-    def _liwan_unpaid_service_days(self, employee, settings, start, day):
-        """Validated unpaid leave and approved payslip unpaid absence days inside ``[start, day]``.
+    def _liwan_unpaid_leave_service_days(self, leaves, settings, start, day):
+        """Validated unpaid leave days inside ``[start, day]`` that the company's rule takes off the service.
 
-        Unpaid leave reads validated ``hr.leave`` rows of the company's ``unpaid_leave_type_ids`` clipped to
-        ``[start, day]``. Unpaid absence reads ``WV_ABSENCE_DAYS`` inputs on approved (``done``), non-credit-note,
-        non-refunded payslips overlapping ``[start, day]``, clamping each payslip's sum at zero and capping it to
-        the calendar days of that payslip inside ``[start, day]`` not already covered by unpaid leave.
+        ``leaves`` are the validated ``hr.leave`` rows of the company's ``unpaid_leave_type_ids`` overlapping
+        ``[start, day]``; the rule decides which of their days count (see ``unpaid_leave_service_days``).
         """
         calculator = self.env['liwan.hr.payroll.calculator']
-        leaves = calculator._liwan_unpaid_leaves(employee, settings, [(start, day)])
-        leave_days = sum((calculator._liwan_leave_days(leave, start, day) for leave in leaves), Decimal(0))
+        covered = defaultdict(Decimal)
+        for leave in leaves:
+            first = max(leave.request_date_from, start)
+            last = min(leave.request_date_to, day)
+            for offset in range((last - first).days + 1):
+                current = first + timedelta(days=offset)
+                covered[current] += calculator._liwan_leave_days(leave, current, current)
+        return unpaid_leave_service_days(settings.unpaid_leave_service_rule, covered, start, day)
+
+    @api.model
+    def _liwan_absence_service_days(self, employee, leaves, start, day):
+        """Approved payslip unpaid absence days inside ``[start, day]``.
+
+        Unpaid absence reads ``WV_ABSENCE_DAYS`` inputs on approved (``done``), non-credit-note, non-refunded
+        payslips overlapping ``[start, day]``, clamping each payslip's sum at zero and capping it to the calendar
+        days of that payslip inside ``[start, day]`` not covered by the unpaid ``leaves``, whatever the leave rule.
+        """
+        calculator = self.env['liwan.hr.payroll.calculator']
         inputs = self.env['hr.payslip.input'].search([
             ('code', '=', ABSENCE_INPUT),
             ('amount', '!=', 0),
@@ -169,13 +184,17 @@ class LiwanHrPayrollEosSettlement(models.Model):
                 (calculator._liwan_leave_days(leave, window_start, window_end) for leave in leaves), Decimal(0),
             )
             absence_days += min(absence, max(Decimal(0), window_days - slip_leave_days))
-        return leave_days + absence_days
+        return absence_days
 
     @api.model
     def _liwan_service_years(self, employee, start, day, settings=None):
         """Effective service years of ``employee`` over ``[start, day]``, less unpaid leave and absence days."""
         settings = settings or self.env['liwan.hr.payroll.settings']._liwan_for_company(employee.company_id)
-        unpaid_days = self._liwan_unpaid_service_days(employee, settings, start, day)
+        leaves = self.env['liwan.hr.payroll.calculator']._liwan_unpaid_leaves(employee, settings, [(start, day)])
+        unpaid_days = (
+            self._liwan_unpaid_leave_service_days(leaves, settings, start, day)
+            + self._liwan_absence_service_days(employee, leaves, start, day)
+        )
         return service_years(start, day, unpaid_days)
 
     def _liwan_estimate(self, employee, day, case):
