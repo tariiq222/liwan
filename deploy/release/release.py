@@ -56,7 +56,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from deploy.backup import lock as backup_lock  # noqa: E402 - path set just above
 from deploy.backup.errors import BackupError  # noqa: E402
-from deploy.release import databases, pools, proof  # noqa: E402
+from deploy.release import databases, image_prune, pools, proof  # noqa: E402
 from deploy.release.common import (  # noqa: E402
     EXIT_FAILED, EXIT_HALTED, EXIT_OK, EXIT_REFUSED, EXIT_ROLLBACK_FAILED, FAILURE_TAIL_LINES, TIMED_OUT, CommandFailed, Lock,
     ReleaseError, Runner, free_bytes, make_log, now, read_env_file, read_json, replace_synced, sensitive_values,
@@ -1692,13 +1692,15 @@ class Releaser:
         pool may remove, so a pool held back by a failed release keeps its commit alive for the rest."""
         keep = self.kept_commits(run)
         self.prune_tenant_templates(run, keep)  # before the images go: a template is named from its image
+        outcome = image_prune.prune_images(self.run_command, keep=keep, project=self.config['LIWAN_RELEASE_PROJECT'],
+                                           checkout=self.checkout(run['commit']), dry_run=False, log=self.log)
         for pool in self.plan.ordered_paths():
             for record in sorted((pool.state / 'releases').glob('*.json')):
                 if record.stem in keep:
                     continue
-                images = (read_json(record) or {}).get('images', [])
-                if images:
-                    self.run_command(['docker', 'image', 'rm', *images], env=self.child_env, check=False)
+                if outcome.holds_record((read_json(record) or {}).get('images', [])):  # the only record of the names
+                    self.log(f'release record {record.stem} stays: an image of it is still on the host')
+                    continue
                 record.unlink()
             for runs in sorted((pool.state / 'runs').glob('*')):
                 if runs.name not in keep:
@@ -1709,7 +1711,10 @@ class Releaser:
         for folder in sorted(self.paths.releases.glob('*')):
             match = RELEASE_FOLDER.match(folder.name)
             if match and match.group(1) not in keep:
-                shutil.rmtree(folder) if folder.is_dir() else folder.unlink()
+                try:
+                    shutil.rmtree(folder) if folder.is_dir() else folder.unlink()
+                except OSError as error:  # a folder left over is only disk space; the next release removes it
+                    self.log(f'release folder {folder.name} was not removed ({type(error).__name__}); the next release removes it')
 
     def kept_commits(self, run: dict) -> set[str]:
         """The commits of this run and of every pool's served or unfinished record: the union prune may never remove."""
