@@ -1,0 +1,13 @@
+# Starts the hourly capture of liwan-control-backup@.service every 30 minutes, which keeps the worst case of the one hour RPO near
+# 30 minutes plus the dump time. Persistent=true runs a start missed while the host was off. See the service file for the install steps.
+[Unit]
+Description=Liwan control plane database backup, every 30 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00,30:00
+AccuracySec=1min
+Persistent=true
+Unit=liwan-control-backup@hourly.service
+
+[Install]
+WantedBy=timers.target

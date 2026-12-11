@@ -125,13 +125,16 @@ elif "SELECT state" in ' '.join(args): print('installed')
         self.environment = {**os.environ, **config, 'PATH': str(self.bin) + os.pathsep + os.environ['PATH']}
         # The runner's own job summary file must not capture a stage's output; tests that want it set it.
         self.environment.pop('GITHUB_STEP_SUMMARY', None)
+        # The odoo stage sets the signatures flag itself; one inherited from the caller must not satisfy its test.
+        self.environment.pop('LIWAN_REQUIRE_ODOO_SIGNATURES', None)
 
     def fake(self, name, body):
         file = self.bin / name
         if name == 'odoo-python':
             # `-m unittest` is a unit run of the stage, not an Odoo run: the launcher test (deploy/security) records the checkout it is given; all pass.
-            body = ("if 'unittest' in args:\n if 'deploy/security' in args: Path(%r).write_text(os.environ.get('LIWAN_ODOO_ROOT', ''))\n sys.exit(0)\n"
-                    % str(self.root / 'launcher-root')) + body
+            body = ("if 'unittest' in args:\n if 'deploy/security' in args: Path(%r).write_text(os.environ.get('LIWAN_ODOO_ROOT', ''))\n"
+                    " if 'test_odoo_override_signatures.py' in args: Path(%r).write_text(os.environ.get('LIWAN_REQUIRE_ODOO_SIGNATURES', ''))\n sys.exit(0)\n"
+                    % (str(self.root / 'launcher-root'), str(self.root / 'signatures-required'))) + body
         file.write_text(f'#!{sys.executable}\nimport os,sys,json\nfrom pathlib import Path\n'
                         f'args=sys.argv[1:]\nwith open({str(self.calls)!r}, "a") as out: '
                         f'out.write(json.dumps([{name!r}, *args])+"\\n")\n' + body)
@@ -380,24 +383,33 @@ if args[:2] == ['-m','venv']:
         for shard, expected in ((None, True), ('1/3', True), ('2/3', False), ('3/3', False)):
             with self.subTest(shard=shard):
                 marker = self.root / 'launcher-root'
-                if marker.exists():
-                    marker.unlink()
+                required = self.root / 'signatures-required'
+                for leftover in (marker, required):
+                    if leftover.exists():
+                        leftover.unlink()
                 self.calls.write_text('')
                 process = self.execute('odoo', *(('--shard', shard) if shard else ()))
                 self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
                 unit_runs = [json.loads(line) for line in self.calls.read_text().splitlines()
                              if json.loads(line)[0] == 'odoo-python' and 'unittest' in json.loads(line)]
-                # The stage's other unittest run is the real-Odoo cases of the shared database selection; the launcher test
-                # is the discover run of deploy/security and must still run exactly once.
+                # The stage's other unittest runs are the real-Odoo cases of the shared database selection and the recorded
+                # stock signatures of our overrides; the launcher test is the discover run of deploy/security and must
+                # still run exactly once.
                 launcher = [run for run in unit_runs if 'deploy/security' in run]
                 database_selection = [run for run in unit_runs if 'deploy/shared/test_dbselect.py' in run]
+                signatures = [run for run in unit_runs if 'test_odoo_override_signatures.py' in run]
                 self.assertEqual(len(database_selection), 1 if expected else 0)
-                self.assertEqual(len(unit_runs), len(launcher) + len(database_selection))
+                self.assertEqual(len(signatures), 1 if expected else 0)
+                self.assertEqual(len(unit_runs), len(launcher) + len(database_selection) + len(signatures))
                 self.assertEqual(len(launcher), 1 if expected else 0)
                 if expected:
                     self.assertEqual(launcher[0][launcher[0].index('-s') + 1], 'deploy/security')
                     self.assertEqual(launcher[0][launcher[0].index('-p') + 1], 'test_odoo_secure.py')
                     self.assertEqual(marker.read_text(), str(self.odoo))
+                    # Without the flag a missing or wrong checkout would skip the signatures test and pass the stage.
+                    self.assertEqual(required.read_text(), '1')
+                else:
+                    self.assertFalse(required.exists())
 
     def test_restore_drill_uses_the_isolated_port_in_backup_restore_and_odoo(self):
         self.fake('curl', '')

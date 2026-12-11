@@ -13,7 +13,10 @@ IMMUTABLE = 'audit_is_immutable'
 # file's constant values never leave the second list (owner decisions D-8 and D-9).
 TRACKED_FIELDS = {
     'liwan.hr.payroll.settings': (
-        ('day_divisor', 'structure_id', 'unpaid_leave_type_ids', 'annual_leave_type_id'), (),
+        (
+            'day_divisor', 'structure_id', 'unpaid_leave_type_ids', 'annual_leave_type_id',
+            'unpaid_leave_service_rule', 'absence_service_rule',
+        ), (),
     ),
     'liwan.hr.gosi.rate': (
         ('branch', 'nationality_class', 'date_from', 'employee_rate', 'employer_rate', 'wage_min', 'wage_max'), (),

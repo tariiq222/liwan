@@ -7,6 +7,8 @@ export interface PayrollSettingsDraft {
   annualLeaveType: string | undefined
   /** The picked payroll structure; empty until one is chosen. */
   structure?: string
+  unpaidLeaveServiceRule: HrPayrollSettings['unpaid_leave_service_rule']
+  absenceServiceRule: HrPayrollSettings['absence_service_rule']
 }
 
 const sortedIds = (ids: number[]) => [...ids].sort((a, b) => a - b)
@@ -22,6 +24,8 @@ export function payrollSettingsPatch(settings: HrPayrollSettings, draft: Payroll
   const unpaid = sortedIds(draft.unpaidLeaveTypes.map(Number))
   if (unpaid.join() !== sortedIds(settings.unpaid_leave_types.map(type => type.id)).join()) patch.unpaid_leave_type_ids = unpaid
   if (draft.annualLeaveType && Number(draft.annualLeaveType) !== settings.annual_leave_type?.id) patch.annual_leave_type_id = Number(draft.annualLeaveType)
+  if (draft.unpaidLeaveServiceRule !== settings.unpaid_leave_service_rule) patch.unpaid_leave_service_rule = draft.unpaidLeaveServiceRule
+  if (draft.absenceServiceRule !== settings.absence_service_rule) patch.absence_service_rule = draft.absenceServiceRule
   return patch
 }
 

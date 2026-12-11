@@ -8,7 +8,7 @@ import { computeQuote } from '@liwan/commercial-contracts/server'
 import { transaction } from '../db.js'
 import { latestPublishedBundlePrices, loadQuoteSources, pricingBaseline, pricingOf } from './quote-sources.js'
 import { dateOnly } from './date-only.js'
-import { policyWire } from './policies.js'
+import { assertPolicyIssuable, policyWire } from './policies.js'
 import { issueInvoiceFromQuote } from './invoices.js'
 import { orderView } from './orders.js'
 import { CommercialHttpError, digestOf } from './lifecycle.js'
@@ -78,6 +78,7 @@ export async function buildRenewalOn(client: PoolClient, sub: Record<string, any
   const policy = (await client.query('SELECT * FROM pricing_policy_revisions WHERE id=$1', [snapshot.policy_revision_id])).rows[0]
   if (!policy) throw new Error('pinned_policy_missing')
   sources.policy = policyWire(policy)
+  assertPolicyIssuable(sources.policy)
   const pricing = await pricingOf(client, snapshot)
   const paidThrough = trialCheckout
     ? trialLedger(await paidTrialLines(client, sub.id, now), pricing, sources.plan, pricing.paid_extra_branches).paid_through

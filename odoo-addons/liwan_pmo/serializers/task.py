@@ -108,8 +108,35 @@ def _milestone_ref(milestone):
     return {'id': milestone.id, 'name': milestone.sudo().display_name}
 
 
+class TaskPageCounts(dict):
+    """The `task_counts` map of one page; it also remembers what the caller may do per project.
+
+    `access` maps a project id to the capability answers of that project, so a page
+    resolves them once per project (and once per task state for the transitions), not per row."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.access = {}
+
+
+def _task_access(task, memo):
+    """(can_write, can_approve, allowed_transitions) of `task` for the caller, resolved once per project.
+
+    The answers depend on the caller and the project (its manager, completion approval, company); the
+    transitions also on the task's own state. Every task of a page is already readable by the caller.
+    A task without a project is its own group. The project id is read without project read access,
+    unlike the task's company, which a private project's task may not expose."""
+    group = memo.setdefault(task.project_id.id or -task.id, {'transitions': {}})
+    if 'can_write' not in group:
+        group['can_write'] = task._liwan_can_write()
+        group['can_approve'] = task._liwan_can_approve()
+    if task.state not in group['transitions']:
+        group['transitions'][task.state] = task._liwan_allowed_transitions()
+    return group['can_write'], group['can_approve'], list(group['transitions'][task.state])
+
+
 def task_counts(tasks):
-    """{task_id: {'subtask_count', 'subtask_done_count', 'attachment_count'}} for `tasks`.
+    """{task_id: {'subtask_count', 'subtask_done_count', 'attachment_count'}} for `tasks`, as a `TaskPageCounts`.
 
     A constant number of queries however many tasks are given. The counts follow the
     detail payload's own rules, in the caller's environment: subtasks are `child_ids`
@@ -118,7 +145,7 @@ def task_counts(tasks):
     `_liwan_task_attachments()` (direct binary files, never chatter files or links).
     """
     env = tasks.env
-    counts = {t_id: {'subtask_count': 0, 'subtask_done_count': 0, 'attachment_count': 0} for t_id in tasks.ids}
+    counts = TaskPageCounts({t_id: {'subtask_count': 0, 'subtask_done_count': 0, 'attachment_count': 0} for t_id in tasks.ids})
     child_groups = env['project.task']._read_group(
         [('parent_id', 'in', tasks.ids), ('recurring_task', '=', False),
          '|', ('parent_id.is_template', '=', True), ('is_template', '=', False)],
@@ -144,15 +171,20 @@ def task_counts(tasks):
 
 
 def dump_task(task, today=None, counts=None):
-    """The list shape of one task. `counts` is a `task_counts` map covering `task`;
+    """The list shape of one task. `counts` is a `task_counts` result covering `task`;
     list callers pass it for the whole page, a single dump computes its own."""
     today = _today(task, today)
     days = _days_remaining(task, today)
     stage = task.personal_stage_type_id
+    counts = task_counts(task) if counts is None else counts
+    # The project ref is built first on purpose: it reads the project in sudo, which fills the cache the
+    # access answers read afterwards (a private project is not readable by its task's assignee).
+    project = _project_ref(task.project_id) if task.project_id else None
+    can_write, can_approve, allowed_transitions = _task_access(task, counts.access)
     return {
         'id': task.id,
         'name': task.name,
-        'project': _project_ref(task.project_id) if task.project_id else None,
+        'project': project,
         'description_excerpt': description_excerpt(task),
         'state': STATE_TO_API[task.state],
         'priority': task.priority,
@@ -166,10 +198,10 @@ def dump_task(task, today=None, counts=None):
         'stage': ref(task.stage_id, label='display_name') if task.stage_id else None,
         'assignees': [ref(u, label='display_name') for u in task.user_ids],
         'tags': [{'id': t.id, 'name': t.name, 'color': t.color} for t in task.tag_ids],
-        'can_write': task._liwan_can_write(),
-        'can_approve': task._liwan_can_approve(),
-        'allowed_transitions': task._liwan_allowed_transitions(),
-        **(counts or task_counts(task))[task.id],
+        'can_write': can_write,
+        'can_approve': can_approve,
+        'allowed_transitions': allowed_transitions,
+        **counts[task.id],
     }
 
 

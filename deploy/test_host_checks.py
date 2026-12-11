@@ -1,0 +1,641 @@
+# Part of Odoo. See LICENSE file for full copyright and licensing details.
+"""The host checks run and the watcher: which commands run, how outcomes add up, what is remembered, and the systemd units.
+
+Nothing here opens a socket or starts a database: the dispatcher, the registry, the probes and the heartbeat are replaced by
+recorders, and the end-to-end cases drive the real ``alerts.dispatch`` with injected probes and transports.
+"""
+from __future__ import annotations
+
+import contextlib
+import http.client
+import io
+import json
+import ssl
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+from deploy import alerts, host_checks
+from deploy.backup.errors import BackupError
+
+HERE = Path(__file__).resolve().parent / 'control-plane'
+NOW = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+ENV = {
+    'LIWAN_HOST_CHECKS_HOST': 'app-1',
+    'LIWAN_HOST_CHECKS_TLS_HOST': 'app.example.test',
+    'LIWAN_HOST_CHECKS_INODES_PATH': '/var/lib/docker',
+    'LIWAN_ALERT_TELEGRAM_BOT_TOKEN': '123456:bot-token-7bd2e4',
+    'LIWAN_ALERT_TELEGRAM_CHAT_ID': '42',
+}
+WATCH_ENV = {
+    **{name: value for name, value in ENV.items() if name.startswith('LIWAN_ALERT_')},
+    'LIWAN_HOST_WATCH_NAME': 'production',
+    'LIWAN_HOST_WATCH_URLS': 'https://app.example.test/healthz, https://admin.example.test/healthz',
+    'LIWAN_HOST_WATCH_BACKUP_SOURCES': 'control-plane,acme',
+}
+HEARTBEAT = 'https://heartbeat.example.test/ping-1f3a'
+CONFIG = host_checks.HostChecksConfig.from_environment({**ENV, 'LIWAN_HOST_CHECKS_HEARTBEAT_URL': HEARTBEAT})
+WATCH = host_checks.WatchConfig.from_environment(WATCH_ENV)
+TENANT_COMMANDS = ('queue_stuck', 'cron_stuck', 'checkout_unresolved')
+STALE = json.dumps({'age_seconds': 7200})
+
+
+class Recorder:
+    """A dispatcher that records every command and answers from a script (default: delivered)."""
+
+    def __init__(self, codes: dict[str, int] | None = None, raises: dict[str, BaseException] | None = None,
+                 timed_out: frozenset[str] = frozenset()) -> None:
+        self.calls: list[list[str]] = []
+        self.codes = codes or {}
+        self.raises = raises or {}
+        self.timed_out = timed_out
+
+    def __call__(self, argv, gate) -> alerts.Outcome:
+        self.calls.append(argv)
+        if argv[0] in self.raises:
+            raise self.raises[argv[0]]
+        return alerts.Outcome(self.codes.get(argv[0], alerts.EXIT_OK), timed_out=argv[0] in self.timed_out)
+
+    def commands(self) -> list[str]:
+        return [argv[0] for argv in self.calls]
+
+
+class StateCase(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.state = Path(directory.name) / 'state.json'
+
+    def memory(self, now: datetime = NOW) -> host_checks.Announcements:
+        return host_checks.Announcements.load(self.state, now)
+
+    def quietly(self, call):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            return call(), stderr.getvalue()
+
+
+class HostRunCase(StateCase):
+    def run_host(self, dispatch, *, tenants=lambda: ['acme', 'beta'], heartbeat=None, config=CONFIG,
+                 binding=lambda tenant: {'database': f'db_{tenant}'}):
+        heartbeats: list[str] = []
+        code, stderr = self.quietly(lambda: host_checks.run(
+            config, dispatch, self.memory(), tenants=tenants, binding=binding,
+            heartbeat=heartbeat or heartbeats.append))
+        return code, heartbeats, stderr
+
+
+class TestWhatRuns(HostRunCase):
+    def test_the_host_checks_run_once_and_the_tenant_checks_per_registered_tenant(self):
+        recorder = Recorder()
+        code, _, _ = self.run_host(recorder)
+        self.assertEqual(code, host_checks.EXIT_OK)
+        self.assertEqual(recorder.commands(), ['tls_expiring', 'inodes_high', 'db_connections_high',
+                                               *TENANT_COMMANDS, *TENANT_COMMANDS])
+        databases = [argv[2] for argv in recorder.calls if argv[0] in TENANT_COMMANDS]
+        self.assertEqual(databases, ['db_acme'] * 3 + ['db_beta'] * 3)
+
+    def test_the_commands_name_what_the_environment_configured(self):
+        config = host_checks.HostChecksConfig.from_environment(
+            {**ENV, 'LIWAN_HOST_CHECKS_TLS_PORT': '8443', 'LIWAN_HOST_CHECKS_PSQL': '/opt/psql'})
+        recorder = Recorder()
+        self.run_host(recorder, tenants=lambda: ['acme'], config=config)
+        self.assertEqual(recorder.calls[0], ['tls_expiring', '--host', 'app.example.test', '--port', '8443'])
+        self.assertEqual(recorder.calls[1], ['inodes_high', '--host', 'app-1', '--path', '/var/lib/docker'])
+        self.assertEqual(recorder.calls[2], ['db_connections_high', '--host', 'app-1', '--psql', '/opt/psql'])
+        self.assertEqual(recorder.calls[3], ['queue_stuck', '--database', 'db_acme', '--psql', '/opt/psql'])
+
+    def test_every_tenant_check_the_alerts_module_defines_is_run(self):
+        self.assertEqual(set(TENANT_COMMANDS), alerts.TENANT_CHECK_COMMANDS)
+
+
+class TestOneFailureNeverStopsTheOthers(HostRunCase):
+    def test_a_failing_check_does_not_skip_the_rest_and_the_run_fails(self):
+        for failing, code_of_it in (('tls_expiring', alerts.EXIT_DELIVERY_FAILED),
+                                    ('inodes_high', alerts.EXIT_CHECK_FAILED),
+                                    ('queue_stuck', alerts.EXIT_REFUSED)):
+            with self.subTest(failing=failing):
+                recorder = Recorder({failing: code_of_it})
+                code, heartbeats, stderr = self.run_host(recorder)
+                self.assertEqual(len(recorder.calls), 3 + 2 * len(TENANT_COMMANDS))
+                self.assertEqual((code, heartbeats), (host_checks.EXIT_FAILED, []))
+                self.assertIn('did not end well', stderr)
+
+    def test_an_exception_from_one_check_is_counted_named_by_type_and_the_rest_still_run(self):
+        for error in (RuntimeError('detail-the-owner-must-not-see'), SystemExit(2), http.client.BadStatusLine('x')):
+            with self.subTest(error=type(error).__name__):
+                recorder = Recorder(raises={'inodes_high': error})
+                code, heartbeats, stderr = self.run_host(recorder)
+                self.assertEqual(len(recorder.calls), 3 + 2 * len(TENANT_COMMANDS))
+                self.assertEqual((code, heartbeats), (host_checks.EXIT_FAILED, []))
+                self.assertIn(type(error).__name__, stderr)
+                self.assertNotIn('detail-the-owner', stderr)
+
+    def test_an_unreadable_tenant_list_is_reported_and_the_host_checks_still_ran(self):
+        def broken():
+            message = 'registry unavailable'
+            raise BackupError(message)
+
+        recorder = Recorder()
+        code, heartbeats, stderr = self.run_host(recorder, tenants=broken)
+        self.assertEqual(recorder.commands(), ['tls_expiring', 'inodes_high', 'db_connections_high', 'check_failed'])
+        self.assertIn('tenant-registry', recorder.calls[-1])
+        self.assertEqual((code, heartbeats), (host_checks.EXIT_FAILED, []))
+        self.assertIn('tenant_list', stderr)
+
+    def test_a_registry_file_that_is_not_there_is_not_an_empty_host(self):
+        with mock.patch.dict(host_checks.os.environ, {'LIWAN_TENANT_REGISTRY_PATH': '/no/such/registry.json'}), \
+                self.assertRaises(BackupError):
+            host_checks.registered_tenants()
+        recorder = Recorder()
+        code, _, _ = self.run_host(recorder, tenants=host_checks.registered_tenants)
+        self.assertEqual((code, recorder.commands()[-1]), (host_checks.EXIT_FAILED, 'check_failed'))
+
+    def test_an_unreadable_binding_of_any_kind_skips_only_that_tenant(self):
+        for error in (BackupError('no binding'), TypeError('shape'), AttributeError('shape')):
+            def binding(tenant, error=error):
+                if tenant == 'acme':
+                    raise error
+                return {'database': f'db_{tenant}'}
+
+            with self.subTest(error=type(error).__name__):
+                recorder = Recorder()
+                code, _, _ = self.run_host(recorder, binding=binding)
+                self.assertEqual(code, host_checks.EXIT_FAILED)
+                self.assertEqual(recorder.commands()[3:], ['check_failed', *TENANT_COMMANDS])
+                self.assertEqual(recorder.calls[3][recorder.calls[3].index('--target') + 1], 'acme')
+
+
+class TestADeadDatabaseCostsOneWait(HostRunCase):
+    def test_after_the_first_database_timeout_the_other_database_checks_are_not_run(self):
+        for first, expected in (('db_connections_high', ['db_connections_high']),
+                                ('queue_stuck', ['db_connections_high', 'queue_stuck'])):
+            with self.subTest(first=first):
+                recorder = Recorder({first: alerts.EXIT_CHECK_FAILED}, timed_out=frozenset({first}))
+                code, heartbeats, stderr = self.run_host(recorder)
+                database_calls = [name for name in recorder.commands() if name in host_checks.DATABASE_COMMANDS]
+                self.assertEqual(database_calls, expected)
+                self.assertEqual((code, heartbeats), (host_checks.EXIT_FAILED, []))
+                self.assertIn('were not run', stderr)
+                self.assertEqual(recorder.commands()[:2], ['tls_expiring', 'inodes_high'])
+
+
+class TestHeartbeat(HostRunCase):
+    def test_a_clean_run_calls_the_heartbeat_once(self):
+        code, heartbeats, _ = self.run_host(Recorder())
+        self.assertEqual((code, heartbeats), (host_checks.EXIT_OK, [HEARTBEAT]))
+
+    def test_without_an_address_nothing_is_called(self):
+        config = host_checks.HostChecksConfig.from_environment(ENV)
+        send = mock.Mock()
+        code, _, _ = self.run_host(Recorder(), config=config, heartbeat=send)
+        self.assertEqual(code, host_checks.EXIT_OK)
+        send.assert_not_called()
+
+    def test_a_failed_heartbeat_fails_the_run_without_printing_the_address(self):
+        def refuse(url):
+            message = 'the heartbeat call failed (URLError)'
+            raise host_checks.HeartbeatError(message)
+
+        code, _, stderr = self.run_host(Recorder(), heartbeat=refuse)
+        self.assertEqual(code, host_checks.EXIT_FAILED)
+        self.assertNotIn(HEARTBEAT, stderr)
+
+    def test_the_real_call_raises_a_closed_error_whatever_the_library_throws(self):
+        for error in (urllib.error.HTTPError(HEARTBEAT, 302, 'Found', {}, None), urllib.error.URLError(HEARTBEAT),
+                      http.client.InvalidURL(f"URL can't contain control characters. {HEARTBEAT}"),
+                      ValueError(HEARTBEAT), TimeoutError(HEARTBEAT)):
+            with self.subTest(error=type(error).__name__), \
+                    mock.patch.object(host_checks.OPENER, 'open', side_effect=error), \
+                    self.assertRaises(host_checks.HeartbeatError) as raised:
+                host_checks.send_heartbeat(HEARTBEAT)
+            self.assertNotIn('ping-1f3a', str(raised.exception))
+
+    def test_an_address_with_a_space_or_control_character_is_refused_at_configuration(self):
+        for address in ('https://heartbeat.example.test/ping 1f3a', 'https://heartbeat.example.test/pi\nng', 'https://h.test/\x00'):
+            with self.subTest(address=repr(address)), self.assertRaises(host_checks.ConfigError) as raised:
+                host_checks.HostChecksConfig.from_environment({**ENV, 'LIWAN_HOST_CHECKS_HEARTBEAT_URL': address})
+            self.assertNotIn('ping', str(raised.exception))
+
+
+class TestConfiguration(unittest.TestCase):
+    def test_a_missing_required_value_is_refused(self):
+        for name in ('LIWAN_HOST_CHECKS_HOST', 'LIWAN_HOST_CHECKS_TLS_HOST', 'LIWAN_HOST_CHECKS_INODES_PATH'):
+            with self.subTest(name=name), self.assertRaisesRegex(host_checks.ConfigError, name):
+                host_checks.HostChecksConfig.from_environment({k: v for k, v in ENV.items() if k != name})
+
+    def test_a_heartbeat_that_is_not_https_and_a_bad_port_are_refused(self):
+        for name, value in (('LIWAN_HOST_CHECKS_HEARTBEAT_URL', 'http://heartbeat.example.test/x'),
+                            ('LIWAN_HOST_CHECKS_TLS_PORT', 'https')):
+            with self.subTest(name=name), self.assertRaises(host_checks.ConfigError):
+                host_checks.HostChecksConfig.from_environment({**ENV, name: value})
+
+    def test_the_state_file_comes_from_its_variable_or_the_systemd_directory_or_is_refused(self):
+        self.assertEqual(host_checks.state_path({'X': '/a/b.json'}, 'X', 'f.json'), Path('/a/b.json'))
+        self.assertEqual(host_checks.state_path({'STATE_DIRECTORY': '/var/lib/u:/other'}, 'X', 'f.json'),
+                         Path('/var/lib/u/f.json'))
+        with self.assertRaises(host_checks.ConfigError):
+            host_checks.state_path({}, 'X', 'f.json')
+
+
+class Telling(Recorder):
+    """A dispatcher whose ``check_failed`` commands are delivered (or not) and come back with their check and message."""
+
+    def __init__(self, *, delivered: bool = True) -> None:
+        super().__init__()
+        self.delivered = delivered
+
+    def __call__(self, argv, gate) -> alerts.Outcome:
+        super().__call__(argv, gate)
+        if argv[0] != 'check_failed':
+            return alerts.Outcome(alerts.EXIT_OK)
+        check, target = f'check_failed.{argv[argv.index("--check") + 1]}', argv[argv.index('--target') + 1]
+        message = alerts.check_failed_message(check=check, target=target, reason='r', timestamp=NOW)
+        if not gate((check, target), message):
+            return alerts.Outcome(alerts.EXIT_OK, check=(check, target), message=message, suppressed=True)
+        if not self.delivered:
+            return alerts.Outcome(alerts.EXIT_DELIVERY_FAILED, check=(check, target), message=message)
+        return alerts.Outcome(alerts.EXIT_OK, True, (check, target), message)
+
+
+class TestNoChannelFailsLoudly(StateCase):
+    def main(self, argv, env, recorder=None):
+        recorder = recorder or Telling()
+        code, stderr = self.quietly(lambda: host_checks.main(
+            argv, {**env, 'LIWAN_HOST_CHECKS_STATE_FILE': str(self.state), 'LIWAN_HOST_WATCH_STATE_FILE': str(self.state)},
+            dispatch=recorder, now=NOW))
+        return code, recorder.calls, stderr
+
+    def test_no_channel_refuses_before_any_check_runs_in_both_modes(self):
+        for argv, env in (([], ENV), (['watch'], WATCH_ENV)):
+            stripped = {k: v for k, v in env.items() if not k.startswith('LIWAN_ALERT_')}
+            with self.subTest(argv=argv):
+                code, calls, stderr = self.main(argv, stripped)
+                self.assertEqual((code, calls), (host_checks.EXIT_REFUSED, []))
+                self.assertIn('no alert channel is configured', stderr)
+
+    def test_a_missing_measuring_value_refuses(self):
+        code, calls, stderr = self.main([], {k: v for k, v in ENV.items() if k != 'LIWAN_HOST_CHECKS_HOST'})
+        self.assertEqual((code, calls), (host_checks.EXIT_REFUSED, []))
+        self.assertIn('LIWAN_HOST_CHECKS_HOST', stderr)
+
+    def test_an_unknown_argument_refuses(self):
+        code, calls, _ = self.main(['probe'], ENV)
+        self.assertEqual((code, calls), (host_checks.EXIT_REFUSED, []))
+
+    def test_a_damaged_state_file_is_told_to_the_owner_the_run_goes_on_and_the_file_is_repaired(self):
+        self.state.write_text('{not json', encoding='utf-8')
+        code, calls, stderr = self.main([], ENV)
+        self.assertEqual(code, host_checks.EXIT_FAILED)
+        self.assertEqual(calls[0][:3], ['check_failed', '--check', 'state_file'])
+        self.assertIn('tls_expiring', [call[0] for call in calls])
+        self.assertIn('state_file', stderr)
+        self.memory()  # the file was rewritten after the announcement and loads again
+        self.assertEqual(len([call for call in self.main([], ENV)[1] if call[:3] == ['check_failed', '--check', 'state_file']]), 0)
+
+    def test_a_damaged_file_stays_damaged_until_its_announcement_was_delivered(self):
+        self.state.write_text('{not json', encoding='utf-8')
+        code, calls, _ = self.main([], ENV, Telling(delivered=False))
+        self.assertEqual((code, calls[0][:3]), (host_checks.EXIT_FAILED, ['check_failed', '--check', 'state_file']))
+        self.assertEqual(self.state.read_text(encoding='utf-8'), '{not json')
+        code, calls, _ = self.main([], ENV)
+        self.assertEqual((code, calls[0][:3]), (host_checks.EXIT_FAILED, ['check_failed', '--check', 'state_file']))
+        self.memory()
+
+    def test_an_unreadable_state_file_is_treated_the_same_way(self):
+        with mock.patch.object(Path, 'read_text', side_effect=PermissionError):
+            code, calls, _ = self.main([], ENV)
+        self.assertEqual((code, calls[0][:3]), (host_checks.EXIT_FAILED, ['check_failed', '--check', 'state_file']))
+
+    def test_the_watcher_reports_a_damaged_state_file_before_probing(self):
+        recorder = Recorder()
+        memory = host_checks.Announcements.load_or_reset(self.state, NOW)
+        memory.damaged = True
+        self.quietly(lambda: host_checks.watch(WATCH, recorder, memory, probe=lambda url: None,
+                                               invoke=lambda argv: (0, '')))
+        self.assertEqual(recorder.calls[0][:3], ['check_failed', '--check', 'state_file'])
+
+
+def healthy_probes(*, cron: str = '0', error: str | None = None) -> alerts.Probes:
+    def query(psql, database, sql):
+        if error is not None:
+            raise alerts.CheckError(error)
+        if 'pg_stat_activity' in sql:
+            return '10|100|1'
+        if 'to_regclass' in sql:
+            return '1'
+        return cron if 'ir_cron' in sql else '0'
+
+    return alerts.Probes(tls_expiry=lambda *args: NOW + timedelta(days=90), inodes=lambda path: (1000, 900), query=query)
+
+
+class TestWhatIsRemembered(HostRunCase):
+    def real_run(self, now: datetime, probes: alerts.Probes, *, transport=None):
+        sent: list[str] = []
+        failing = transport
+
+        def dispatch(argv, gate):
+            transports = alerts.Transports(telegram=failing or sent.append)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                return alerts.dispatch(argv, env=ENV, transports=transports, now=now, probes=probes, gate=gate)
+
+        memory = host_checks.Announcements.load_or_reset(self.state, now)
+        code, _ = self.quietly(lambda: host_checks.run(
+            CONFIG, dispatch, memory, tenants=lambda: ['acme'], binding=lambda tenant: {'database': 'db_acme'},
+            heartbeat=lambda url: None))
+        return code, sent
+
+    def test_the_first_alert_is_sent_and_the_same_one_is_held_back_within_the_interval(self):
+        probes = healthy_probes(cron='2')
+        self.assertEqual(len(self.real_run(NOW, probes)[1]), 1)
+        code, sent = self.real_run(NOW + timedelta(minutes=5), probes)
+        self.assertEqual((code, sent), (host_checks.EXIT_OK, []))
+
+    def test_a_changed_value_is_sent_again(self):
+        self.real_run(NOW, healthy_probes(cron='2'))
+        _, sent = self.real_run(NOW + timedelta(minutes=5), healthy_probes(cron='3'))
+        self.assertEqual(len(sent), 1)
+        self.assertIn('ir_cron: 3', sent[0])
+
+    def test_the_same_alert_is_sent_again_once_the_interval_has_passed(self):
+        probes = healthy_probes(cron='2')
+        self.real_run(NOW, probes)
+        self.assertEqual(self.real_run(NOW + host_checks.RENOTIFY_AFTER - timedelta(minutes=1), probes)[1], [])
+        self.assertEqual(len(self.real_run(NOW + host_checks.RENOTIFY_AFTER, probes)[1]), 1)
+
+    def test_a_cleared_condition_is_forgotten_so_the_next_one_is_sent(self):
+        self.real_run(NOW, healthy_probes(cron='2'))
+        self.real_run(NOW + timedelta(minutes=5), healthy_probes(cron='0'))
+        self.assertNotIn('cron_stuck|db_acme', json.loads(self.state.read_text(encoding='utf-8'))['announced'])
+        _, sent = self.real_run(NOW + timedelta(minutes=10), healthy_probes(cron='2'))
+        self.assertEqual(len(sent), 1)
+
+    def test_a_drifting_measurement_does_not_repeat_every_run(self):
+        low_inodes = alerts.Probes(tls_expiry=lambda *args: NOW + timedelta(days=3), inodes=lambda path: (1000, 100),
+                                   query=healthy_probes().query)
+        first = self.real_run(NOW, low_inodes)[1]
+        self.assertEqual(len(first), 2)  # the certificate and the inodes
+        self.assertEqual(self.real_run(NOW + timedelta(minutes=5), low_inodes)[1], [])
+
+    def test_an_alert_nobody_received_is_tried_again_next_run(self):
+        def down(message):
+            reason = 'network down'
+            raise OSError(reason)
+
+        probes = healthy_probes(cron='2')
+        code, _ = self.real_run(NOW, probes, transport=down)
+        self.assertEqual(code, host_checks.EXIT_FAILED)
+        self.assertEqual(len(self.real_run(NOW + timedelta(minutes=5), probes)[1]), 1)
+
+    def test_a_check_that_cannot_measure_is_held_back_but_the_run_still_fails(self):
+        probes = healthy_probes(error='probe broke')
+        code, sent = self.real_run(NOW, probes)
+        self.assertEqual((code, len(sent) > 0), (host_checks.EXIT_FAILED, True))
+        code, sent = self.real_run(NOW + timedelta(minutes=5), probes)
+        self.assertEqual((code, sent), (host_checks.EXIT_FAILED, []))
+
+    def test_a_state_file_that_cannot_be_written_announces_only_itself_and_fails_the_run(self):
+        for damaged in (False, True):
+            with self.subTest(damaged=damaged):
+                self.state.unlink(missing_ok=True)
+                if damaged:
+                    self.state.write_text('{not json', encoding='utf-8')
+                with mock.patch.object(host_checks.tempfile, 'mkstemp', side_effect=PermissionError):
+                    for minute in (0, 5):
+                        code, sent = self.real_run(NOW + timedelta(minutes=minute), healthy_probes(cron='2'))
+                        self.assertEqual((code, len(sent)), (host_checks.EXIT_FAILED, 1))
+                        self.assertIn('cannot be written', sent[0])
+                        self.assertNotIn('ir_cron', sent[0])
+
+    def test_a_run_that_withholds_its_alerts_says_so_and_still_runs_every_check(self):
+        recorder = Telling()
+        memory = self.memory()
+        with mock.patch.object(host_checks.tempfile, 'mkstemp', side_effect=PermissionError):
+            code, stderr = self.quietly(lambda: host_checks.run(
+                CONFIG, recorder, memory, tenants=lambda: ['acme'], binding=lambda tenant: {'database': 'db_acme'},
+                heartbeat=lambda url: None))
+        self.assertEqual(code, host_checks.EXIT_FAILED)
+        self.assertIn('withheld', stderr)
+        self.assertEqual(recorder.commands()[0], 'check_failed')
+        self.assertIn('checkout_unresolved', recorder.commands())
+
+    def test_a_retired_tenant_leaves_no_entry_behind(self):
+        self.real_run(NOW, healthy_probes(cron='2'))
+        memory = host_checks.Announcements.load(self.state, NOW)
+        self.assertIn('cron_stuck|db_acme', memory.entries)
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            host_checks.run(CONFIG, Recorder(), memory, tenants=list, heartbeat=lambda url: None)
+        self.assertEqual(host_checks.Announcements.load(self.state, NOW).entries, {})
+
+    def test_the_state_is_flushed_to_disk_before_it_replaces_the_old_file(self):
+        memory = self.memory()
+        memory.entries['cron_stuck|db'] = {'event': 'cron_stuck', 'signature': 's', 'at': NOW.isoformat()}
+        memory.dirty = True
+        with mock.patch.object(host_checks.os, 'fsync') as fsync:
+            memory.save()
+        fsync.assert_called_once()
+        self.assertIn('cron_stuck|db', self.memory().entries)
+
+    def test_an_entry_stamped_in_the_future_never_mutes_the_alert(self):
+        memory = self.memory()
+        message = alerts.check_crons(healthy_probes(cron='2'), psql='psql', database='db', timestamp=NOW)
+        memory.entries['cron_stuck|db'] = {'event': 'cron_stuck', 'signature': message.observed,
+                                           'at': (NOW + timedelta(days=30)).isoformat()}
+        self.assertTrue(memory.gate(('cron_stuck', 'db'), message))
+        memory.entries['cron_stuck|db']['at'] = (NOW - timedelta(minutes=5)).isoformat()
+        self.assertFalse(memory.gate(('cron_stuck', 'db'), message))
+
+    def test_a_damaged_entry_is_refused(self):
+        self.state.write_text(json.dumps({'version': 1, 'announced': {'k|t': {'event': 'x'}}}), encoding='utf-8')
+        with self.assertRaises(host_checks.StateError):
+            self.memory()
+
+
+class TestTheWatcher(StateCase):
+    def watch(self, *, probe=None, invoke=None, dispatch=None, config=WATCH):
+        recorder = dispatch or Recorder()
+        probed: list[str] = []
+
+        def default_probe(url):
+            probed.append(url)
+
+        code, stderr = self.quietly(lambda: host_checks.watch(
+            config, recorder, self.memory(), probe=probe or default_probe,
+            invoke=invoke or (lambda argv: (0, ''))))
+        return code, recorder, probed, stderr
+
+    def test_configuration_lists_addresses_and_sources_and_refuses_anything_else(self):
+        self.assertEqual(WATCH.urls, ('https://app.example.test/healthz', 'https://admin.example.test/healthz'))
+        self.assertEqual(WATCH.sources, ('control-plane', 'acme'))
+        for name, value in (('LIWAN_HOST_WATCH_URLS', 'http://app.example.test/healthz'),
+                            ('LIWAN_HOST_WATCH_URLS', 'https://app.example.test/a b'),
+                            ('LIWAN_HOST_WATCH_BACKUP_SOURCES', 'Not A Tenant'),
+                            ('LIWAN_HOST_WATCH_URLS', ' , ')):
+            with self.subTest(name=name, value=value), self.assertRaises(host_checks.ConfigError):
+                host_checks.WatchConfig.from_environment({**WATCH_ENV, name: value})
+        for name in ('LIWAN_HOST_WATCH_NAME', 'LIWAN_HOST_WATCH_URLS', 'LIWAN_HOST_WATCH_BACKUP_SOURCES'):
+            with self.subTest(missing=name), self.assertRaisesRegex(host_checks.ConfigError, name):
+                host_checks.WatchConfig.from_environment({k: v for k, v in WATCH_ENV.items() if k != name})
+
+    def test_all_good_is_clean_and_asks_nothing_of_the_channels(self):
+        code, recorder, probed, _ = self.watch()
+        self.assertEqual((code, recorder.calls, probed), (host_checks.EXIT_OK, [], list(WATCH.urls)))
+
+    def test_a_dead_endpoint_alerts_by_label_without_the_address_and_the_rest_still_run(self):
+        def probe(url):
+            if 'app.' in url:
+                message = 'the address did not answer (TimeoutError)'
+                raise host_checks.ProbeError(message)
+
+        code, recorder, _, _ = self.watch(probe=probe)
+        self.assertEqual(code, host_checks.EXIT_FAILED)
+        self.assertEqual(recorder.commands(), ['check_failed'])
+        self.assertEqual(recorder.calls[0][recorder.calls[0].index('--target') + 1], 'production app.example.test/healthz')
+        self.assertEqual(recorder.calls[0][recorder.calls[0].index('--check') + 1], 'https_probe')
+
+    def test_a_stale_backup_alerts_through_the_existing_backup_check(self):
+        def invoke(argv):
+            return (3, STALE) if 'acme' in argv else (0, '')
+
+        code, recorder, _, _ = self.watch(invoke=invoke)
+        self.assertEqual(code, host_checks.EXIT_OK)
+        self.assertEqual(recorder.calls, [['backup_stale', '--database', 'acme', '--age-seconds', '7200',
+                                           '--rpo-seconds', '3600']])
+
+    def test_a_backup_check_that_cannot_run_and_a_missing_backup_alert_too(self):
+        recorder = Recorder()
+        code, _, _, _ = self.watch(dispatch=recorder, invoke=lambda argv: (2, ''))
+        self.assertEqual(code, host_checks.EXIT_OK)
+        self.assertEqual([argv[:3] for argv in recorder.calls],
+                         [['backup_failed', '--database', 'control-plane'], ['backup_failed', '--database', 'acme']])
+        recorder = Recorder()
+        self.watch(dispatch=recorder, invoke=lambda argv: (3, json.dumps({'age_seconds': None})))
+        self.assertEqual(len(recorder.calls), 2)
+
+    def test_one_failing_probe_or_exception_does_not_stop_the_others(self):
+        probed: list[str] = []
+        queried: list[list[str]] = []
+
+        def probe(url):
+            probed.append(url)
+            if len(probed) == 1:
+                message = 'the address answered HTTP 503'
+                raise host_checks.ProbeError(message)
+
+        def invoke(argv):
+            queried.append(argv)
+            if len(queried) == 1:
+                message = 'bucket'
+                raise RuntimeError(message)
+            return 0, ''
+
+        code, recorder, _, stderr = self.watch(probe=probe, invoke=invoke)
+        self.assertEqual((probed, len(queried)), (list(WATCH.urls), 2))
+        self.assertEqual((code, recorder.commands()), (host_checks.EXIT_FAILED, ['check_failed', 'check_failed']))
+        self.assertIn('RuntimeError', stderr)
+
+    def test_the_real_probe_gives_a_closed_reason_without_the_address(self):
+        url = 'https://app.example.test/healthz?token=abc'
+        cases = (
+            (urllib.error.HTTPError(url, 503, 'x', {}, None), 'HTTP 503'),
+            (urllib.error.URLError(ssl.SSLCertVerificationError('expired')), 'certificate did not verify'),
+            (urllib.error.URLError(ConnectionRefusedError()), 'ConnectionRefusedError'),
+            (TimeoutError(url), 'TimeoutError'),
+            (http.client.InvalidURL(url), 'InvalidURL'),
+        )
+        for error, words in cases:
+            with self.subTest(words=words), mock.patch.object(host_checks.OPENER, 'open', side_effect=error), \
+                    self.assertRaisesRegex(host_checks.ProbeError, words) as raised:
+                host_checks.probe_address(url)
+            self.assertNotIn('abc', str(raised.exception))
+        response = mock.MagicMock()
+        response.__enter__.return_value.status = 204
+        with mock.patch.object(host_checks.OPENER, 'open', return_value=response):
+            host_checks.probe_address(url)
+
+    def test_a_redirect_is_a_failure_not_a_followed_page(self):
+        request = urllib.request.Request('https://app.example.test/healthz')
+        with self.assertRaises(urllib.error.HTTPError) as raised:
+            host_checks.RefuseRedirects().redirect_request(request, None, 302, 'Found', {}, 'http://login.example.test/')
+        self.assertEqual(raised.exception.code, 302)
+        with mock.patch.object(host_checks.OPENER, 'open', side_effect=raised.exception), \
+                self.assertRaisesRegex(host_checks.ProbeError, 'HTTP 302'):
+            host_checks.probe_address('https://app.example.test/healthz')
+        self.assertTrue(any(isinstance(handler, host_checks.RefuseRedirects) for handler in host_checks.OPENER.handlers))
+
+    def test_the_label_drops_credentials_and_the_query(self):
+        self.assertEqual(host_checks.address_label('https://user:pw@app.example.test:8443/healthz?token=abc'),
+                         'app.example.test:8443/healthz')
+
+    def test_a_stale_backup_is_sent_once_then_held_back_and_forgotten_when_fresh(self):
+        sent: list[str] = []
+
+        def run_once(now, invoke):
+            def dispatch(argv, gate):
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    return alerts.dispatch(argv, env=WATCH_ENV, transports=alerts.Transports(telegram=sent.append),
+                                           now=now, gate=gate)
+            return host_checks.watch(WATCH, dispatch, host_checks.Announcements.load(self.state, now),
+                                     probe=lambda url: None, invoke=invoke)
+
+        def stale(argv):
+            return (3, STALE) if 'acme' in argv else (0, '')
+
+        self.assertEqual(run_once(NOW, stale), host_checks.EXIT_OK)
+        self.assertEqual(len(sent), 1)
+        run_once(NOW + timedelta(minutes=5), stale)
+        self.assertEqual(len(sent), 1)
+        run_once(NOW + timedelta(minutes=10), lambda argv: (0, ''))
+        self.assertEqual(json.loads(self.state.read_text(encoding='utf-8'))['announced'], {})
+        run_once(NOW + timedelta(minutes=15), stale)
+        self.assertEqual(len(sent), 2)
+
+
+class TestUnits(unittest.TestCase):
+    def read(self, name: str) -> str:
+        return (HERE / name).read_text(encoding='utf-8')
+
+    def test_both_services_follow_the_tenant_backup_shape(self):
+        for name, state, execution in (
+                ('liwan-host-checks.service', 'liwan-host-checks', 'deploy.host_checks'),
+                ('liwan-host-watch.service', 'liwan-host-watch', 'deploy.host_checks watch')):
+            lines = self.read(name).splitlines()
+            for line in ('Type=oneshot', 'WorkingDirectory=/opt/liwan/current',
+                         f'EnvironmentFile=/etc/liwan/{name.removeprefix("liwan-").removesuffix(".service")}.env',
+                         f'ExecStart=/usr/bin/python3 -B -m {execution}', f'StateDirectory={state}',
+                         'NoNewPrivileges=true', 'PrivateTmp=true', 'ProtectHome=true', 'ProtectSystem=strict'):
+                with self.subTest(unit=name, line=line):
+                    self.assertIn(line, lines)
+
+    def test_the_timers_have_the_fixed_names_and_start_their_services(self):
+        for name in ('host-checks', 'host-watch'):
+            text = self.read(f'liwan-{name}.timer')
+            with self.subTest(timer=name):
+                self.assertIn(f'Unit=liwan-{name}.service', text)
+                self.assertIn('Persistent=true', text)
+                self.assertIn('WantedBy=timers.target', text)
+
+    def test_the_example_envs_name_every_variable_the_script_reads_and_hold_no_secret_value(self):
+        wanted = {
+            'host-checks.env.example': (host_checks.ENV_HOST, host_checks.ENV_TLS_HOST, host_checks.ENV_TLS_PORT,
+                                        host_checks.ENV_INODES_PATH, host_checks.ENV_PSQL, host_checks.ENV_HEARTBEAT_URL,
+                                        host_checks.ENV_STATE_FILE, 'LIWAN_TENANT_REGISTRY_PATH', 'PGPASSFILE'),
+            'host-watch.env.example': (host_checks.ENV_WATCH_NAME, host_checks.ENV_WATCH_URLS,
+                                       host_checks.ENV_WATCH_SOURCES, host_checks.ENV_WATCH_STATE_FILE,
+                                       'LIWAN_BACKUP_S3_BUCKET', 'LIWAN_BACKUP_S3_ACCESS_KEY'),
+        }
+        for name, variables in wanted.items():
+            text = self.read(name)
+            for variable in variables:
+                with self.subTest(file=name, variable=variable):
+                    self.assertIn(variable, text)
+            self.assertNotRegex(text, r'(?m)^[A-Z_0-9]*(PASSWORD|TOKEN|SECRET_KEY|HEARTBEAT_URL)=\S')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -706,7 +706,6 @@ describe.skipIf(!url)('public signup on scratch PostgreSQL', () => {
 
   describe('dynamic public signup offers', () => {
     const api = client(pool)
-    const VAT_POLICY_ID = '6f1c3d8e-0000-4000-8000-000000000001'
     const NONE_POLICY_ID = '6f1c3d8e-0000-4000-8000-000000000002'
 
     async function publishBundle(opts: {
@@ -830,13 +829,13 @@ describe.skipIf(!url)('public signup on scratch PostgreSQL', () => {
       expect(featuresWithAddon['hr.enabled']).toBe(false)
     })
 
-    it('exposes vat_exclusive (1500 bps) and custom trial_days (30) on signup offer', async () => {
+    it('exposes the untaxed policy and custom trial_days (30) on signup offer', async () => {
       const crm = await publishBundle({ appId: 'crm', featureKey: 'crm.enabled', priceMinor: 9900 })
-      const plan = await publishPlan({ policyId: VAT_POLICY_ID, trialDays: 30, optionalIds: [crm.id] })
+      const plan = await publishPlan({ policyId: NONE_POLICY_ID, trialDays: 30, optionalIds: [crm.id] })
 
       const f = planFixture(plan.plan_id, plan.id, ['crm'])
       const offer = await f.service.offer()
-      expect(offer).toMatchObject({ trial_days: 30, tax: { kind: 'vat_exclusive', rate_bps: 1500 } })
+      expect(offer).toMatchObject({ trial_days: 30, tax: { kind: 'none' } })
       const features = await f.completeAll()
       expect(features['crm.enabled']).toBe(true)
     })

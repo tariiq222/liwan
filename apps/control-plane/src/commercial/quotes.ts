@@ -9,7 +9,7 @@ import { bundleRevision, loadRelease } from './bundles.js'
 import { loadQuoteSources, pricingOf } from './quote-sources.js'
 import { latestPublishedRelease } from './catalog-releases.js'
 import { planIssues, planRevision } from './plans.js'
-import { getPolicy } from './policies.js'
+import { assertPolicyIssuable, getPolicy } from './policies.js'
 import { assertDowngradeFitsUsage } from './usage.js'
 import { compilePurchasedEntitlement, unresolvedFreeBaseLock } from './free-base.js'
 import { resolveTopupAmount } from './ai-topup.js'
@@ -59,6 +59,7 @@ export async function previewQuote(pool: Pool, value: unknown, now: Date = new D
     const release = releaseId ? await loadRelease(client, releaseId) : await latestPublishedRelease(client)
     if (!release) throw bad('release_missing', 'catalog_release_id')
     const policy = await getPolicy(pool, planRow.policy_revision_id).catch(() => { throw bad('policy_missing', 'policy_revision_id') })
+    assertPolicyIssuable(policy)
     const plan = planRevision(planRow), bundles = bundleRows.map(r => bundleRevision(r))
     try {
       const snapshot = compileEntitlements({ release, plan, bundles, terms: null, quantities: { users: input.requested_users, storage_mb: input.requested_storage_mb } })
@@ -128,6 +129,7 @@ async function quoteForCustomerOn(client: PoolClient, value: QuoteInput, now: Da
   // A change keeps quoting against the revisions the subscription already applied after they are
   // withdrawn from new sales; every other revision, and every revision of a new sale, must be sellable.
   const sources = await loadQuoteSources(client, value.customer_id, input, input.kind === 'change' ? applied : null)
+  assertPolicyIssuable(sources.policy)
   if (value.previewTerms !== undefined) {
     if (value.previewTerms && value.previewTerms.customer_id !== value.customer_id) throw bad('not_found', 'customer_id', 404)
     sources.terms = value.previewTerms

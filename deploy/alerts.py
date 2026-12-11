@@ -1,14 +1,14 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-"""Owner alerts for the fifteen operational events, by email and Telegram, nothing else.
+"""Owner alerts for the sixteen operational events, by email and Telegram, nothing else.
 
-One fact lives here: which fifteen things are worth telling the owner about, what the
+One fact lives here: which sixteen things are worth telling the owner about, what the
 owner is told about each, and over which two channels the message travels. The
 events are fixed, so no module can send an arbitrary text through this file: it
 names one of :class:`AlertEvent` or it does not send. The channels are fixed for
 the same reason (owner decision: email and Telegram, never WhatsApp).
 
-The certificate, inode, connection, queue and cron checks measure their own value
-(standard library, plus ``psql`` for the three database checks, connected through the
+The certificate, inode, connection, queue, cron and checkout checks measure their own value
+(standard library, plus ``psql`` for the four database checks, connected through the
 usual ``PG*`` variables). A check that cannot measure sends ``check_failed`` and exits
 non-zero: it is never read as a pass.
 
@@ -24,7 +24,7 @@ Three rules shape the code, each with a test that fails when the rule is removed
   channel and reported as an undelivered alert — loud, never a quiet drop.
 * A threshold is an argument with a named default, never a literal inside a
   comparison: RPO one hour (owner decision 2026-11-06), a disk threshold the
-  operator sets, and the certificate, inode, connection and stuck-work limits.
+  operator sets, and the certificate, inode, connection, stuck-work and unresolved-checkout limits.
 
 ``deploy/ci/main-alert.sh`` is this repository's earlier alert and keeps its own
 CI job; this module is the operations channel of
@@ -63,6 +63,10 @@ DEFAULT_INODE_USAGE_PERCENT = 80
 DEFAULT_DB_CONNECTIONS_PERCENT = 80
 # The knowledge queue drains every 30 seconds and the export cron runs every 2 minutes, so an hour is stuck, not busy.
 DEFAULT_STUCK_SECONDS = 3600
+# The Paymob reconciliation starts warning about a checkout a day after it was created, so a day is unresolved, not slow.
+DEFAULT_CHECKOUT_UNRESOLVED_SECONDS = 86400
+# Nothing closes an abandoned checkout by itself, so the count has an upper age: it is announced for its first week and then drops out.
+DEFAULT_CHECKOUT_WINDOW_SECONDS = 7 * 86400
 DEFAULT_PSQL = 'psql'
 MAINTENANCE_DATABASE = 'postgres'
 PROBE_TIMEOUT_SECONDS = 30
@@ -90,6 +94,16 @@ SQL_STUCK_CRONS = (
     'SELECT count(*) FROM ir_cron WHERE active AND LEAST(nextcall, first_failure_date)'
     " < (now() AT TIME ZONE 'utc') - make_interval(secs => {seconds})"
 )
+# A tenant database without the stock payment module has no checkouts; that is the other absence that is not a failure.
+SQL_HAS_PAYMENT_TRANSACTIONS = "SELECT (to_regclass('payment_transaction') IS NOT NULL)::int"
+# The checkouts the Paymob reconciliation cron still asks about (liwan_payments PAYMOB_CHECKOUT), old enough to be unresolved.
+SQL_UNRESOLVED_CHECKOUTS = (
+    'SELECT count(*) FROM payment_transaction AS tx JOIN payment_provider AS provider ON provider.id = tx.provider_id'
+    " WHERE provider.code = 'paymob' AND tx.operation = 'online_redirect' AND tx.source_transaction_id IS NULL"
+    " AND tx.provider_reference IS NOT NULL AND tx.state IN ('draft', 'pending', 'error')"
+    " AND tx.create_date < (now() AT TIME ZONE 'utc') - make_interval(secs => {seconds})"
+    " AND tx.create_date >= (now() AT TIME ZONE 'utc') - make_interval(secs => {window_seconds})"
+)
 # Docker's own health states; only UNHEALTHY is an alert, STARTING settles by itself.
 DOCKER_HEALTHY = 'healthy'
 DOCKER_STARTING = 'starting'
@@ -97,6 +111,8 @@ DOCKER_UNHEALTHY = 'unhealthy'
 DOCKER_HEALTH_STATES = frozenset({DOCKER_HEALTHY, DOCKER_STARTING, DOCKER_UNHEALTHY})
 # The deploy events carry closed, short identifiers only: never a path, a URL or a secret.
 DEPLOY_FIELD_PATTERN = re.compile(r'^[a-z0-9][a-z0-9._+-]{0,63}$')
+# A database name as the tenant registry spells it (letters, digits, underscore); anything else would be read by psql as a connection string.
+DATABASE_PATTERN = re.compile(r'^[A-Za-z][A-Za-z0-9_]{0,62}$')
 DEPLOY_CODE_PATTERN = re.compile(r'^[a-z][a-z0-9_]{0,63}$')
 # A service of the vendor console is named by its component code; only these two states are alerted.
 SERVICE_STATE_TEXT = {'stale': 'متوقفة عن الإبلاغ', 'unavailable': 'غير متاحة'}
@@ -158,6 +174,10 @@ class CheckError(Exception):
     """A check could not measure its value; the text is closed and never carries a tool's output."""
 
 
+class CheckTimeout(CheckError):
+    """The database did not answer in time; a caller may stop asking the same server."""
+
+
 class Severity(Enum):
     """How urgent the owner-facing message is; the label is what the owner reads."""
 
@@ -171,7 +191,7 @@ class Severity(Enum):
 
 @dataclass(frozen=True)
 class EventSpec:
-    """One of the fifteen events: its stable machine name and its owner-facing text."""
+    """One of the sixteen events: its stable machine name and its owner-facing text."""
 
     name: str
     title: str
@@ -180,7 +200,7 @@ class EventSpec:
 
 
 class AlertEvent(Enum):
-    """The fifteen events an alert may name. Nothing else can be sent (owner decision)."""
+    """The sixteen events an alert may name. Nothing else can be sent (owner decision)."""
 
     BACKUP_FAILED = EventSpec(
         name='backup_failed',
@@ -270,6 +290,13 @@ class AlertEvent(Enum):
         title='مهام مجدولة متعثرة',
         severity=Severity.CRITICAL,
         first_action='تأكد أن عامل cron في Odoo يعمل، واقرأ في سجله المهمة المتأخرة أو الفاشلة.',
+    )
+    CHECKOUT_UNRESOLVED = EventSpec(
+        name='checkout_unresolved',
+        title='دفعات Paymob لم تُحسم',
+        severity=Severity.WARNING,
+        first_action='افتح قسم مطابقة دفعات Paymob في deploy/OPERATIONS.md، وقارن كل طلب في حساب التاجر '
+                     'في Paymob قبل أن تطلب من العميل الدفع مجددًا.',
     )
     CHECK_FAILED = EventSpec(
         name='check_failed',
@@ -485,7 +512,9 @@ def _run_query(psql: str, database: str, sql: str) -> str:
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=PROBE_TIMEOUT_SECONDS,
                               check=False)
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except subprocess.TimeoutExpired as error:
+        raise CheckTimeout(f'psql did not answer in {PROBE_TIMEOUT_SECONDS} seconds') from error
+    except OSError as error:
         raise CheckError(f'psql did not run ({type(error).__name__})') from error
     if done.returncode != 0:
         raise CheckError(f'psql exited {done.returncode}')
@@ -900,6 +929,30 @@ def check_crons(probes: Probes, *, psql: str, database: str, timestamp: datetime
                           max_age_seconds=max_age_seconds, timestamp=timestamp)
 
 
+def check_checkouts(probes: Probes, *, psql: str, database: str, timestamp: datetime,
+                    max_age_seconds: int = DEFAULT_CHECKOUT_UNRESOLVED_SECONDS,
+                    window_seconds: int = DEFAULT_CHECKOUT_WINDOW_SECONDS) -> AlertMessage | None:
+    _require(max_age_seconds > 0, 'the unresolved age must be a positive number of seconds')
+    _require(window_seconds > max_age_seconds, 'the checkout window must be longer than the unresolved age')
+    if not _query_numbers(probes, psql, database, SQL_HAS_PAYMENT_TRANSACTIONS)[0]:
+        return None
+    count = _query_numbers(probes, psql, database,
+                           SQL_UNRESOLVED_CHECKOUTS.format(seconds=max_age_seconds,
+                                                           window_seconds=window_seconds))[0]
+    return _stuck_message(AlertEvent.CHECKOUT_UNRESOLVED, database=database, counts={'paymob_checkout': count},
+                          max_age_seconds=max_age_seconds, timestamp=timestamp)
+
+
+TENANT_CHECKS = {
+    AlertEvent.QUEUE_STUCK: check_queues,
+    AlertEvent.CRON_STUCK: check_crons,
+    AlertEvent.CHECKOUT_UNRESOLVED: check_checkouts,
+}
+TENANT_CHECK_COMMANDS = frozenset(event.value.name for event in TENANT_CHECKS)
+MEASURING_COMMANDS = TENANT_CHECK_COMMANDS | {AlertEvent.TLS_EXPIRING.value.name, AlertEvent.INODES_HIGH.value.name,
+                                              AlertEvent.DB_CONNECTIONS_HIGH.value.name}
+
+
 def check_failed_message(*, check: str, target: str, reason: str, timestamp: datetime) -> AlertMessage:
     """A check could not measure its target, which is therefore not known to be healthy."""
     return AlertMessage(event=AlertEvent.CHECK_FAILED, target=target, observed=f'{check}: {reason}',
@@ -910,9 +963,20 @@ def _check_target(args: argparse.Namespace) -> str:
     """What a self-measuring check was looking at, as its alerts name it."""
     if args.command == AlertEvent.TLS_EXPIRING.value.name:
         return f'{args.server_name or args.host}:{args.port}'
-    if args.command in (AlertEvent.QUEUE_STUCK.value.name, AlertEvent.CRON_STUCK.value.name):
+    if args.command in TENANT_CHECK_COMMANDS:
         return args.database
     return args.host
+
+
+def _check_key(args: argparse.Namespace) -> tuple[str, str] | None:
+    """What a repeated run of this command is about: the check and its target, for the commands a timer repeats."""
+    if args.command in MEASURING_COMMANDS:
+        return args.command, _check_target(args)
+    if args.command in (AlertEvent.BACKUP_FAILED.value.name, AlertEvent.BACKUP_STALE.value.name):
+        return args.command, args.database
+    if args.command == AlertEvent.CHECK_FAILED.value.name:
+        return f'{args.command}.{args.check}', args.target
+    return None
 
 
 def _checked_message(event: AlertEvent, args: argparse.Namespace, probes: Probes,
@@ -925,14 +989,14 @@ def _checked_message(event: AlertEvent, args: argparse.Namespace, probes: Probes
     if event is AlertEvent.INODES_HIGH:
         return check_inodes(probes, host=args.host, path=args.path,
                             threshold_percent=args.threshold_percent, timestamp=timestamp)
-    # A database name only: anything else would be read by psql as a connection string.
-    _require(bool(DEPLOY_FIELD_PATTERN.fullmatch(args.database)), 'the database is not a short identifier')
+    _require(bool(DATABASE_PATTERN.fullmatch(args.database)), 'the database is not a short identifier')
     if event is AlertEvent.DB_CONNECTIONS_HIGH:
         return check_db_connections(probes, host=args.host, psql=args.psql, database=args.database,
                                     threshold_percent=args.threshold_percent, timestamp=timestamp)
-    check = check_queues if event is AlertEvent.QUEUE_STUCK else check_crons
+    check = TENANT_CHECKS[event]
+    window = {'window_seconds': args.window_seconds} if event is AlertEvent.CHECKOUT_UNRESOLVED else {}
     return check(probes, psql=args.psql, database=args.database,
-                 max_age_seconds=args.max_age_seconds, timestamp=timestamp)
+                 max_age_seconds=args.max_age_seconds, timestamp=timestamp, **window)
 
 
 def _message_for(args: argparse.Namespace, probes: Probes, timestamp: datetime) -> AlertMessage | None:
@@ -963,7 +1027,7 @@ def _message_for(args: argparse.Namespace, probes: Probes, timestamp: datetime) 
         return check_failed_message(check=args.check, target=args.target, reason=args.reason,
                                     timestamp=timestamp)
     if event in (AlertEvent.TLS_EXPIRING, AlertEvent.INODES_HIGH, AlertEvent.DB_CONNECTIONS_HIGH,
-                 AlertEvent.QUEUE_STUCK, AlertEvent.CRON_STUCK):
+                 *TENANT_CHECKS):
         return _checked_message(event, args, probes, timestamp)
     raise AlertError(f'no message is defined for the event {event.value.name!r}')
 
@@ -995,7 +1059,7 @@ def _write_json(payload: dict[str, object]) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='alerts.py',
-        description='Send one owner alert for one of the fifteen operational events.',
+        description='Send one owner alert for one of the sixteen operational events.',
     )
     commands = parser.add_subparsers(dest='command', required=True)
     failed = commands.add_parser(AlertEvent.BACKUP_FAILED.value.name,
@@ -1060,14 +1124,20 @@ def build_parser() -> argparse.ArgumentParser:
                              help=f'database to connect to (default {MAINTENANCE_DATABASE})')
     connections.add_argument('--threshold-percent', type=float, default=DEFAULT_DB_CONNECTIONS_PERCENT,
                              help=f'the alert threshold (default {DEFAULT_DB_CONNECTIONS_PERCENT})')
-    stuck_parsers = []
-    for event in (AlertEvent.QUEUE_STUCK, AlertEvent.CRON_STUCK):
-        stuck = commands.add_parser(event.value.name, help=event.value.title)
-        stuck.add_argument('--database', required=True, help='tenant database to inspect')
-        stuck.add_argument('--max-age-seconds', type=int, default=DEFAULT_STUCK_SECONDS,
-                           help=f'age at which work is stuck (default {DEFAULT_STUCK_SECONDS})')
-        stuck_parsers.append(stuck)
-    for database_check in (connections, *stuck_parsers):
+    tenant_parsers = []
+    for event, default_seconds in ((AlertEvent.QUEUE_STUCK, DEFAULT_STUCK_SECONDS),
+                                   (AlertEvent.CRON_STUCK, DEFAULT_STUCK_SECONDS),
+                                   (AlertEvent.CHECKOUT_UNRESOLVED, DEFAULT_CHECKOUT_UNRESOLVED_SECONDS)):
+        tenant_check = commands.add_parser(event.value.name, help=event.value.title)
+        tenant_check.add_argument('--database', required=True, help='tenant database to inspect')
+        tenant_check.add_argument('--max-age-seconds', type=int, default=default_seconds,
+                                  help=f'age at which the work counts (default {default_seconds})')
+        if event is AlertEvent.CHECKOUT_UNRESOLVED:
+            tenant_check.add_argument('--window-seconds', type=int, default=DEFAULT_CHECKOUT_WINDOW_SECONDS,
+                                      help='age after which a checkout is no longer counted '
+                                           f'(default {DEFAULT_CHECKOUT_WINDOW_SECONDS})')
+        tenant_parsers.append(tenant_check)
+    for database_check in (connections, *tenant_parsers):
         database_check.add_argument('--psql', default=DEFAULT_PSQL, help='psql executable; PG* variables connect it')
     broken = commands.add_parser(AlertEvent.CHECK_FAILED.value.name, help=AlertEvent.CHECK_FAILED.value.title)
     broken.add_argument('--check', required=True, help='code of the check that could not run')
@@ -1086,12 +1156,23 @@ class Outcome:
 
     code: int
     delivered: bool = False
+    # The check and target a timer repeats, the message the run built (None: the condition is clear), whether a ``gate``
+    # held it back, and whether the database did not answer in time.
+    check: tuple[str, str] | None = None
+    message: AlertMessage | None = field(default=None, compare=False)
+    suppressed: bool = False
+    timed_out: bool = False
 
 
 def dispatch(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
              transports: Transports | None = None, now: datetime | None = None,
-             probes: Probes | None = None) -> Outcome:
-    """Fire one event from the command line; JSON on stdout, never a credential."""
+             probes: Probes | None = None,
+             gate: Callable[[tuple[str, str], AlertMessage], bool] | None = None) -> Outcome:
+    """Fire one event from the command line; JSON on stdout, never a credential.
+
+    A ``gate`` is asked before a repeatable check's message is sent and returns False to hold it back (the caller has
+    announced the same thing already); a held message exits like a delivered one.
+    """
     args = build_parser().parse_args(argv)
     timestamp = now if now is not None else datetime.now(timezone.utc)
     try:
@@ -1101,6 +1182,8 @@ def dispatch(argv: list[str] | None = None, *, env: Mapping[str, str] | None = N
         config = AlertConfig.from_environment(env if env is not None else os.environ)
         notifiers = config.build_notifier_set(transports)
         code = EXIT_OK
+        key = _check_key(args)
+        timed_out = False
         try:
             message = _message_for(args, probes if probes is not None else Probes(), timestamp)
         except CheckError as error:
@@ -1108,9 +1191,13 @@ def dispatch(argv: list[str] | None = None, *, env: Mapping[str, str] | None = N
             message = check_failed_message(check=args.command, target=_check_target(args),
                                            reason=str(error), timestamp=timestamp)
             code = EXIT_CHECK_FAILED
+            timed_out = isinstance(error, CheckTimeout)
         if message is None:
             _write_json({'event': args.command, 'alerted': False})
-            return Outcome(EXIT_OK)
+            return Outcome(EXIT_OK, check=key)
+        if gate is not None and key is not None and not gate(key, message):
+            _write_json({'event': args.command, 'alerted': False, 'suppressed': True})
+            return Outcome(code, check=key, message=message, suppressed=True, timed_out=timed_out)
         report = notifiers.notify(message)
     except AlertError as error:
         sys.stderr.write(f'alerts: {error}\n')
@@ -1122,8 +1209,8 @@ def dispatch(argv: list[str] | None = None, *, env: Mapping[str, str] | None = N
         report.raise_for_failures()
     except AlertDeliveryError as error:
         sys.stderr.write(f'alerts: {error}\n')
-        return Outcome(EXIT_DELIVERY_FAILED, delivered)
-    return Outcome(code, delivered)
+        return Outcome(EXIT_DELIVERY_FAILED, delivered, key, message, timed_out=timed_out)
+    return Outcome(code, delivered, key, message, timed_out=timed_out)
 
 
 def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,

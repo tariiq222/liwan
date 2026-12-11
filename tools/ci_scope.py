@@ -45,6 +45,13 @@ STATIC_ONLY_TOOLS = (
     'tools/ui_catalog.mjs', 'tools/ui_inventory.py', 'tools/ui_layer_baseline.mjs',
     'tools/undeclared_imports.py', 'tools/ui_policy.py', 'tools/ui_templates.mjs', 'tools/worktree_lanes.py', 'tools/wt.py',
 )
+# The recorded stock signatures of our private-method overrides are checked against the pinned Odoo checkout in the odoo
+# stage only (deploy/ci/odoo.sh, shard 1); the static stage skips that test. The tool, its record and its test change
+# rarely, so they run the odoo stage. Residual: `tools/arch_policy.py` changes often and stays static-only, so a change to
+# the helpers the tool imports from it is checked on a pull request only by the tool's fixture tests in the static stage;
+# the real-Odoo comparison then runs with the next change that reaches the odoo stage and on main.
+ODOO_SIGNATURE_FILES = ('tools/odoo_override_signatures.py', 'tools/odoo_override_signatures.json',
+                        'tools/test_odoo_override_signatures.py')
 ISOLATION_STAGES = ('odoo-app-standalone', 'odoo-bridge')
 ODOO_STAGES = ('odoo', *ISOLATION_STAGES)
 # Slow, and about the merged result rather than one change: a pull request leaves them to the push to main.
@@ -83,6 +90,7 @@ RULES = (
     ('tools/ci_scope.py', STAGES),
     ('tools/e2e_seed.py', ('e2e-odoo',)),
     ('tools/odoo_shards.py', ('odoo',)),     # splits the odoo stage into its matrix shards
+    *((path, ('odoo',)) for path in ODOO_SIGNATURE_FILES),  # before the static-only `tools/test_*`
     ('tools/app_isolation.py', ISOLATION_STAGES),  # their matrices and isolation check
     ('tools/arch_layers.json', ISOLATION_STAGES),  # its ranks name the applications and bridges of those matrices
     ('tools/catalog_check.py', STAGES),      # odoo, upgrade, restore-drill and image read --release-modules

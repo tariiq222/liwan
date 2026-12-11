@@ -159,7 +159,7 @@ describe.skipIf(!url)('audit filters on PostgreSQL', () => {
     expect(await ids({ customer_id: randomUUID() })).toEqual([])
   })
   it('names a plan revision subject', async () => {
-    await pool.query("INSERT INTO plan_revisions(id,plan_id,version,name,audience,term_months,currency,prices,platform_limits,included_bundle_revision_ids,optional_bundle_revision_ids,included_extra_branches,extra_branch_prices,policy_revision_id,trial_days,grace_days,auto_suspend,auto_renew_allowed,content_digest) VALUES($1,$2,1,'Gold Plan','{}',12,'SAR','[]','{}','[]','[]',0,'[]','6f1c3d8e-0000-4000-8000-000000000001',0,7,true,true,'digest')", [plan, planId])
+    await pool.query("INSERT INTO plan_revisions(id,plan_id,version,name,audience,term_months,currency,prices,platform_limits,included_bundle_revision_ids,optional_bundle_revision_ids,included_extra_branches,extra_branch_prices,policy_revision_id,trial_days,grace_days,auto_suspend,auto_renew_allowed,content_digest) VALUES($1,$2,1,'Gold Plan','{}',12,'SAR','[]','{}','[]','[]',0,'[]','6f1c3d8e-0000-4000-8000-000000000002',0,7,true,true,'digest')", [plan, planId])
     expect((await listAudit(pool, { action: 'plan.created' })).items[0]!.subject_ref).toMatchObject({ kind: 'plan', name: 'Gold Plan' })
     expect(await ids({ q: 'gold' })).toEqual(['Plan draft'])
   })

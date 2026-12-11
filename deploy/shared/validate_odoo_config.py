@@ -8,8 +8,8 @@ import sys
 
 # The runtime gate is copied standalone into the image, so it cannot import the
 # sizing module. It carries the ceilings instead: the largest worker budget and the
-# largest Odoo-side connection count any supported single box may declare, matching
-# `deploy/odoo_sizing.py` for the 4 OCPU / 24 GiB production server and the checks
+# largest Odoo-side connection count one Odoo instance may declare, matching
+# `deploy/odoo_sizing.py` at its ceiling (nine workers, reached at 4 OCPU / 30 GiB) and the checks
 # `deploy/test_odoo_sizing.py` makes. A plan that needs more belongs on a second
 # application server.
 MAX_WORKERS = 9
@@ -97,8 +97,8 @@ def _validate_sizing(options):
     """Bound the worker budget; a production plan must state its whole budget.
 
     The gate used to force ``workers = 2``, which cannot carry a production box: the
-    plan in ``deploy/odoo_sizing.py`` computes 9 workers for the 4 OCPU / 24 GiB
-    server. This gate now accepts any coherent plan inside the ceilings one box
+    plan in ``deploy/odoo_sizing.py`` computes up to 9 workers (the ceiling of one
+    Odoo instance) for a box that holds them. This gate now accepts any coherent plan inside the ceilings one box
     supports and refuses the shapes that would exhaust the pool or the memory.
 
     A local acceptance stack may keep its small two-worker shape without a budget;
@@ -115,7 +115,7 @@ def _validate_sizing(options):
     if not stated:
         # The small local shape. It is safe for a stated reason, not by exemption:
         # two workers plus two cron threads at Odoo's default 64-connection pool is
-        # 256 connections, which still fits the 338 the production plan allows. A
+        # 256 connections, which still fits the `max_connections` the plan reserves (401 or more). A
         # larger count without a budget is 704 and would exhaust the pool, so it is
         # refused. `deploy/test_odoo_sizing.py` pins that arithmetic.
         if workers > 2:

@@ -23,7 +23,7 @@ import { processFreeBaseLocks } from '../commercial/free-base-lock.js'
 import { sendTenantDeletionNotices } from '../commercial/tenant-deletion-notices.js'
 import { TENANT_DELETION_REMINDER_DAYS } from '../commercial/notice-timings.js'
 
-const POLICY = '6f1c3d8e-0000-4000-8000-000000000001'
+const POLICY = '6f1c3d8e-0000-4000-8000-000000000002'
 const suite = url ? describe : describe.skip
 const DAY = 86_400_000
 

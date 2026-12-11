@@ -5,7 +5,7 @@ import { renderToString } from '@vue/server-renderer'
 import ts from 'typescript'
 import * as Vue from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { HrPayrollSettingsPatchSchema } from '@liwan/contracts'
+import { HR_ABSENCE_SERVICE_RULES, HR_UNPAID_LEAVE_SERVICE_RULES, HrPayrollSettingsPatchSchema } from '@liwan/contracts'
 import { DEFAULT_STUBS, fakeT } from '@liwan/ui/test/helpers/renderShared'
 import { ApiError } from '../../../composables/useApi'
 import { useSettingsForm } from '../../../composables/settings/useSettingsForm'
@@ -27,13 +27,13 @@ const transpile = (inlineTemplate: boolean) => ts.transpileModule(compileScript(
 const code = transpile(true)
 const stateCode = transpile(false)
 
-const SETTINGS = { day_divisor: 30, structure: { id: 1, name: 'Saudi' }, unpaid_leave_types: [{ id: 4, name: 'Unpaid' }], annual_leave_type: { id: 3, name: 'Annual' }, revision: 2 }
+const SETTINGS = { day_divisor: 30, structure: { id: 1, name: 'Saudi' }, unpaid_leave_types: [{ id: 4, name: 'Unpaid' }], annual_leave_type: { id: 3, name: 'Annual' }, unpaid_leave_service_rule: 'beyond_20_per_leave', absence_service_rule: 'all_days', revision: 2 }
 const LEAVE_TYPES = [{ id: 3, name: 'Annual' }, { id: 4, name: 'Unpaid' }]
 const STRUCTURES = [{ id: 1, name: 'Saudi', code: 'SA_MONTHLY' }, { id: 9, name: 'Own copy', code: 'SA_MONTHLY' }]
 
 const MODULES: Record<string, unknown> = {
   'vue': Vue,
-  '@liwan/contracts': { HrPayrollSettingsPatchSchema },
+  '@liwan/contracts': { HR_ABSENCE_SERVICE_RULES, HR_UNPAID_LEAVE_SERVICE_RULES, HrPayrollSettingsPatchSchema },
   '@/composables/useApi': { ApiError },
   '@/composables/settings/useSettingsForm': { useSettingsForm },
   '@/utils/formFeedback': { saveErrorMessage },
@@ -91,7 +91,7 @@ beforeEach(() => { vi.stubGlobal('useI18n', () => ({ t: fakeT() })) })
 describe('PayrollGeneralSettingsForm follows canEdit', () => {
   it('a payroll reader without config sees every field disabled and no save of its own', async () => {
     const html = await render(false)
-    for (const testId of ['hr-payroll-divisor', 'hr-payroll-structure', 'hr-payroll-annual', 'hr-payroll-unpaid']) expect(disabled(html, testId), testId).toBe(true)
+    for (const testId of ['hr-payroll-divisor', 'hr-payroll-structure', 'hr-payroll-annual', 'hr-payroll-unpaid', 'hr-payroll-unpaid-rule', 'hr-payroll-absence-rule']) expect(disabled(html, testId), testId).toBe(true)
     // The page's one save bar saves the card; the form has no submit button of its own.
     expect(html).not.toContain('data-testid="hr-payroll-settings-submit"')
     expect(html).toContain('data-can-edit="false"')
@@ -99,7 +99,7 @@ describe('PayrollGeneralSettingsForm follows canEdit', () => {
 
   it('a payroll configurator gets enabled fields, and the card owns the save the page bar runs', async () => {
     const html = await render(true)
-    for (const testId of ['hr-payroll-divisor', 'hr-payroll-structure', 'hr-payroll-annual', 'hr-payroll-unpaid']) expect(disabled(html, testId), testId).toBe(false)
+    for (const testId of ['hr-payroll-divisor', 'hr-payroll-structure', 'hr-payroll-annual', 'hr-payroll-unpaid', 'hr-payroll-unpaid-rule', 'hr-payroll-absence-rule']) expect(disabled(html, testId), testId).toBe(false)
     expect(html).not.toContain('data-testid="hr-payroll-settings-submit"')
     expect(html).toContain('data-can-edit="true"')
     expect(html).toContain('data-has-save="true"')
@@ -114,6 +114,31 @@ function setup(save: (body: unknown) => Promise<unknown>, reloadSettings: () => 
 }
 
 describe('PayrollGeneralSettingsForm sends its baseline revision', () => {
+  it('shows the current service rules and says when a change applies', async () => {
+    const { form } = setup(vi.fn(), vi.fn())
+    expect([form.draft.value.unpaidLeaveServiceRule, form.draft.value.absenceServiceRule]).toEqual(['beyond_20_per_leave', 'all_days'])
+    const html = await render(true)
+    expect(html).toContain('hrPayroll.settings.serviceRuleApplies')
+    expect(html).toContain('data-testid="hr-payroll-unpaid-rule"')
+    expect(html).toContain('data-testid="hr-payroll-absence-rule"')
+  })
+
+  it('sends the unpaid leave rule the user picked', async () => {
+    const save = vi.fn(async (body: unknown) => ({ ...SETTINGS, revision: 3, ...(body as object) }))
+    const { form } = setup(save, vi.fn())
+    form.draft.value.unpaidLeaveServiceRule = 'none'
+    await form.submit()
+    expect(save).toHaveBeenCalledWith({ unpaid_leave_service_rule: 'none', revision: 2 })
+  })
+
+  it('sends the absence rule the user picked', async () => {
+    const save = vi.fn(async (body: unknown) => ({ ...SETTINGS, revision: 3, ...(body as object) }))
+    const { form } = setup(save, vi.fn())
+    form.draft.value.absenceServiceRule = 'none'
+    await form.submit()
+    expect(save).toHaveBeenCalledWith({ absence_service_rule: 'none', revision: 2 })
+  })
+
   it('sends the structure the user picked', async () => {
     const save = vi.fn(async (body: unknown) => ({ ...SETTINGS, structure: { id: 9, name: 'Own copy' }, revision: 3, ...(body as object) }))
     const { form } = setup(save, vi.fn())

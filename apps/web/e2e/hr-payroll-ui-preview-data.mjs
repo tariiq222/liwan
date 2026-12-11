@@ -49,7 +49,7 @@ function seed(finance = true, previewError = false, ibansComplete = false) {
       { id: 2, month: '2026-11', state: 'computed', approvedAt: null, slips: slips(2, 500) },
       { id: 1, month: '2026-10', state: 'approved', approvedAt: '2026-10-28T09:30:00Z', slips: slips(1) },
     ],
-    settings: { revision: 1, day_divisor: 30, structure: { id: 1, name: 'هيكل الرواتب السعودي' }, unpaid_leave_types: [{ id: 3, name: 'إجازة بدون راتب' }], annual_leave_type: { id: 1, name: 'إجازة سنوية' } },
+    settings: { revision: 1, day_divisor: 30, structure: { id: 1, name: 'هيكل الرواتب السعودي' }, unpaid_leave_types: [{ id: 3, name: 'إجازة بدون راتب' }], annual_leave_type: { id: 1, name: 'إجازة سنوية' }, unpaid_leave_service_rule: 'beyond_20_per_leave', absence_service_rule: 'all_days' },
     rates: [
       { id: 1, branch: 'annuities', nationality_class: 'saudi_from_2024', date_from: '2024-07-03', employee_rate: 9.5, employer_rate: 11.5, wage_min: 400, wage_max: 45000, shared: true, revision: 1 },
       { id: 2, branch: 'hazards', nationality_class: 'non_saudi', date_from: '2026-01-01', employee_rate: 0, employer_rate: 2, wage_min: 0, wage_max: 45000, shared: false, revision: 1 },
@@ -335,6 +335,10 @@ export function hrPayrollPreviewWrite(method, route, body) {
     if ('annual_leave_type_id' in body && !(Number.isInteger(body.annual_leave_type_id) && body.annual_leave_type_id > 0)) return invalid('annual_leave_type_id does not reference an existing record', 'annual_leave_type_id')
     if (body.day_divisor !== undefined) state.settings.day_divisor = body.day_divisor
     if (body.annual_leave_type_id !== undefined) state.settings.annual_leave_type = { id: body.annual_leave_type_id, name: 'إجازة' }
+    if (body.unpaid_leave_service_rule !== undefined && !['beyond_20_per_leave', 'all_days', 'none'].includes(body.unpaid_leave_service_rule)) return invalid('unpaid_leave_service_rule must be beyond_20_per_leave, all_days or none', 'unpaid_leave_service_rule')
+    if (body.absence_service_rule !== undefined && !['all_days', 'none'].includes(body.absence_service_rule)) return invalid('absence_service_rule must be all_days or none', 'absence_service_rule')
+    if (body.unpaid_leave_service_rule !== undefined) state.settings.unpaid_leave_service_rule = body.unpaid_leave_service_rule
+    if (body.absence_service_rule !== undefined) state.settings.absence_service_rule = body.absence_service_rule
     if (body.unpaid_leave_type_ids !== undefined) state.settings.unpaid_leave_types = body.unpaid_leave_type_ids.map(id => ({ id, name: 'إجازة' }))
     state.settings.revision += 1
     return ok(state.settings)
