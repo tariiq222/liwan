@@ -50,8 +50,13 @@ class TestPublicImage(LiwanCatalogCase):
 
     def test_an_item_without_a_token_answers_the_same_404_as_a_wrong_token_without_reading_the_image(self):
         wrong = self.fetch(token='wrong')
-        self.item.image_token = ''
+        # A NULL token reads as False (an empty string would not reproduce the 500). The column is NOT NULL, so the
+        # constraint is dropped inside the test transaction; PostgreSQL DDL is transactional, so the rollback restores it.
         self.env.flush_all()
+        self.env.cr.execute('ALTER TABLE liwan_inbox_catalog_item ALTER COLUMN image_token DROP NOT NULL')
+        self.env.cr.execute('UPDATE liwan_inbox_catalog_item SET image_token = NULL WHERE id = %s', [self.item.id])
+        self.item.invalidate_recordset(['image_token'])
+        self.assertFalse(self.item.image_token)
         recorder, statements = record_queries()
         with recorder:
             response = self.fetch(token='anything')
