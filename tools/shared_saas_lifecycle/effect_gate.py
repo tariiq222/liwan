@@ -6,7 +6,8 @@ pipes. One wire protocol either way, JSON lines:
 
     in   line 1  {"effect": "<name>"}      name from EFFECTS
     in   line 2  the effect request, at most MAX_REQUEST bytes, without a `config` field, matching the effect's schema
-             in effect_schema.py (known keys only, strict identifier patterns; refusal code `request_invalid`)
+             in effect_schema.py (known keys only, strict identifier patterns; refusal code `request_invalid`); an effect
+             this instance's LIWAN_EFFECT_SCOPE does not serve is refused with `effect_scope_refused`
     in   later   lines the effect reads itself, such as {"proceed": true}; the peer keeps the connection open
     out  lines   the effect's own lines, relayed unchanged
     out  last    {"exit": <code>}          a socket carries no exit status
@@ -32,7 +33,7 @@ from tools.shared_saas_lifecycle.effect_schema import SchemaError, validate
 
 EFFECTS = {name: 'tools.shared_saas_lifecycle.' + name for name in (
     'odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect', 'tenant_status_effect', 'tenant_drop_effect',
-    'tenant_storage_effect', 'tenant_telephony_effect')}
+    'tenant_storage_effect', 'tenant_telephony_effect', 'tenant_offsite_purge_effect')}
 
 MAX_REQUEST = 65536
 MAX_HEAD_LINE = 1024
@@ -45,15 +46,31 @@ KILL_GRACE = 60
 REFUSED_EXIT = 2
 CONFIG_ENV = 'LIWAN_SHARED_RUNTIME_CONFIG'
 DELETION_ENV = 'LIWAN_TENANT_DELETION_ENABLED'
+SCOPE_ENV = 'LIWAN_EFFECT_SCOPE'
+LOCAL_SCOPE = 'local'
+NETWORK_SCOPE = 'network'
 DROP_EFFECT = 'tenant_drop_effect'
 STORAGE_EFFECT = 'tenant_storage_effect'
 TELEPHONY_EFFECT = 'tenant_telephony_effect'
-# The effects need exactly these; the gate's other variables (the runtime config path, the deletion flag, secrets) stay behind.
+OFFSITE_EFFECT = 'tenant_offsite_purge_effect'
+# The operations that remove something, per effect that has both kinds. The drop effect and the off-site purge have no other kind.
+DESTRUCTIVE_OPERATIONS = {STORAGE_EFFECT: ('drop',), TELEPHONY_EFFECT: ('drop', 'purge')}
+ALWAYS_DESTRUCTIVE = (DROP_EFFECT, OFFSITE_EFFECT)
+# Every effect gets exactly these; the gate's other variables (the runtime config path, the deletion flag, secrets) stay behind
+# unless EFFECT_ENV names them for one effect.
 # LIWAN_BACKUP_KEYRING_DIR is the operator's backup keyring (a 0700 directory the effect account owns, one 0600 key
 # file per key id) and LIWAN_BACKUP_KEY_ID names the key captures use: odoo_backup encrypts and decrypts every
 # artifact file with them, and they are a path and an id, never the secret itself.
 CHILD_ENV = ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'DOCKER_HOST', 'DOCKER_CONFIG',
              'LIWAN_BACKUP_KEYRING_DIR', 'LIWAN_BACKUP_KEY_ID')
+# What only one effect may read from the gate's own environment (/etc/liwan/effect.env). The control-plane worker never holds these:
+# the effect that uses them runs here, behind the deletion flag. The off-site purge gets the bucket, the prune key (the only key that
+# can delete a completed object) and the drill store root; the telephony effect gets its cell agent's address and admin token.
+EFFECT_ENV = {
+    OFFSITE_EFFECT: ('LIWAN_BACKUP_S3_ENDPOINT', 'LIWAN_BACKUP_S3_REGION', 'LIWAN_BACKUP_S3_BUCKET',
+                     'LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY', 'LIWAN_BACKUP_S3_PRUNE_SECRET_KEY', 'LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT'),
+    TELEPHONY_EFFECT: ('LIWAN_TELEPHONY_AGENT_URL', 'LIWAN_TELEPHONY_ADMIN_TOKEN'),
+}
 DEFAULT_PATH = '/usr/bin:/bin'
 EFFECT_STATE_DIRS = ('reservations', 'credentials', 'classifications', 'restore-effects', 'reconfigure',
                      'runtime-gate-history', 'tenant-storage', 'backups', 'tenant-telephony')
@@ -223,11 +240,24 @@ def check_request_schema(effect, request, validator=validate):
         raise Refusal('request_invalid') from None
 
 
+def check_effect_scope(effect, request, env):
+    """Which effects this instance of the gate may serve, set by its own unit (`LIWAN_EFFECT_SCOPE`): the instance with docker
+    (`local`) refuses the two purges that need the network, and the instance with the network (`network`) has no docker and
+    serves only those two. Unset (a gate spawned by the local stack or a test) serves everything; any other value refuses."""
+    scope = env.get(SCOPE_ENV)
+    if scope is None:
+        return
+    network_effect = effect == OFFSITE_EFFECT or (effect == TELEPHONY_EFFECT and request.get('operation') == 'purge')
+    if scope not in (LOCAL_SCOPE, NETWORK_SCOPE) or (scope == NETWORK_SCOPE) != network_effect:
+        raise Refusal('effect_scope_refused')
+
+
 def check_deletion_switch(effect, request, env):
     """A real deletion needs the flag in the gate's own unit; a compromised worker cannot supply it. Dry runs never change anything.
-    The storage effect's `drop` removes a tenant's bucket and IAM resources, and the telephony effect's `drop` removes the
-    company's provisioning record, so both are deletions too."""
-    destructive = effect == DROP_EFFECT or (effect in (STORAGE_EFFECT, TELEPHONY_EFFECT) and request.get('operation') == 'drop')
+    The storage effect's `drop` removes a tenant's bucket and IAM resources, the telephony effect's `drop` removes the
+    company's provisioning record and its `purge` empties the company's state in the telephony cell, and the off-site purge
+    deletes the tenant's backup objects, so all of them are deletions too."""
+    destructive = effect in ALWAYS_DESTRUCTIVE or request.get('operation') in DESTRUCTIVE_OPERATIONS.get(effect, ())
     if destructive and request.get('dryRun') is not True and env.get(DELETION_ENV) != 'true':
         raise Refusal('deletion_disabled')
 
@@ -235,8 +265,8 @@ def check_deletion_switch(effect, request, env):
 # ---- supervision --------------------------------------------------------------------------------------------------
 
 
-def child_env(env):
-    out = {name: env[name] for name in CHILD_ENV if env.get(name)}
+def child_env(env, effect):
+    out = {name: env[name] for name in CHILD_ENV + EFFECT_ENV.get(effect, ()) if env.get(name)}
     out.setdefault('PATH', DEFAULT_PATH)
     out['PYTHONUNBUFFERED'] = '1'
     return out
@@ -352,18 +382,18 @@ def run(in_fd, out_fd, env, *, grace=KILL_GRACE, **kwargs):
         if child is not None:
             try:
                 stop_group(child, grace)
-            except Exception:
-                pass
+            except OSError:
+                pass  # the group is already gone, or cannot be signalled: nothing is left for the gate to stop
             for stream in (child.stdin, child.stdout):
                 try:
                     stream.close()
-                except Exception:
-                    pass
+                except OSError:
+                    pass  # a pipe the effect already closed
         try:
             emit(out_fd, {'error_code': 'gate_internal'})
             emit(out_fd, {'exit': REFUSED_EXIT})
-        except Exception:
-            pass
+        except OSError:
+            pass  # the peer hung up; there is nobody to tell
         return REFUSED_EXIT
 
 
@@ -376,11 +406,12 @@ def _run(state, in_fd, out_fd, env, *, stop, effects=EFFECTS, argv=child_argv, g
         effect = parse_effect(reader.line(MAX_HEAD_LINE), effects)
         request = parse_request(reader.line(MAX_REQUEST))
         check_request_schema(effect, request, validator)
+        check_effect_scope(effect, request, env)
         check_deletion_switch(effect, request, env)
         request['config'] = load_config(env, euid, lstat)
         try:
             child = subprocess.Popen(argv(effects[effect]), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.DEVNULL, env=child_env(env), start_new_session=True)
+                                     stderr=subprocess.DEVNULL, env=child_env(env, effect), start_new_session=True)
         except OSError:
             raise Refusal('effect_start_failed') from None
         state['child'] = child

@@ -268,7 +268,8 @@ TENANT_STORAGE_EFFECT = shape(
 
 # The company's telephony cell assignment: target cell id/host, isolated SIP domain, and an optional dedicated IPv4
 # staticIp (for IP-auth SIP trunks or Option C mode-b exceptions; never loopback or unspecified). `ensure` records it;
-# every other operation reads the record already in the effect's state directory.
+# every other operation reads the record already in the effect's state directory. `purge` asks the telephony cell's agent to
+# empty the company's state there and always names the company's database (`database`); `dryRun` sends nothing.
 CELL_ID = pattern(r'[a-z][a-z0-9-]{0,31}', 32)
 
 
@@ -285,25 +286,31 @@ def _ipv4_static(value):
 
 
 TELEPHONY_ALLOCATION = shape({'cellId': CELL_ID, 'cellHost': HOST, 'domain': HOST}, {'staticIp': nullable(_ipv4_static)})
-_TELEPHONY = shape({'schemaVersion': literal(1), 'operation': literal('ensure', 'verify', 'suspend', 'resume', 'drop'),
-                    'tenantId': TENANT_ID, 'requestId': UUID}, {'allocation': TELEPHONY_ALLOCATION})
+_TELEPHONY = shape({'schemaVersion': literal(1), 'operation': literal('ensure', 'verify', 'suspend', 'resume', 'drop', 'purge'),
+                    'tenantId': TENANT_ID, 'requestId': UUID}, {'allocation': TELEPHONY_ALLOCATION, 'database': RESOURCE, 'dryRun': boolean})
+_TELEPHONY_EXTRA_KEYS = {'ensure': 'allocation', 'purge': 'database'}
 
 
 def tenant_telephony_effect(request):
+    """`ensure` carries its allocation, `purge` its database, every other operation neither; only `purge` has a dry run."""
     _TELEPHONY(request)
-    if request['operation'] == 'ensure':
-        if 'allocation' not in request:
-            raise SchemaError
-    elif 'allocation' in request:
+    required = _TELEPHONY_EXTRA_KEYS.get(request['operation'])
+    if set(request) & {'allocation', 'database'} != ({required} if required else set()) or ('dryRun' in request and request['operation'] != 'purge'):
         raise SchemaError
     return request
+
+
+# The off-site backup purge of one retired tenant: the registry id whose `<id>/` prefix is emptied, and the wait between its two
+# passes. The bucket and the prune key are the gate's own environment, never part of the request.
+TENANT_OFFSITE_PURGE_EFFECT = shape(
+    {'action': literal('purge'), 'tenantId': TENANT_ID, 'settleSeconds': integer(0, 3600)}, {'dryRun': boolean})
 
 
 SCHEMAS = {
     'odoo_effect': ODOO_EFFECT, 'odoo_backup': odoo_backup, 'subscription_effect': subscription_effect,
     'admin_password_effect': ADMIN_PASSWORD_EFFECT, 'tenant_status_effect': TENANT_STATUS_EFFECT,
     'tenant_drop_effect': TENANT_DROP_EFFECT, 'tenant_storage_effect': TENANT_STORAGE_EFFECT,
-    'tenant_telephony_effect': tenant_telephony_effect,
+    'tenant_telephony_effect': tenant_telephony_effect, 'tenant_offsite_purge_effect': TENANT_OFFSITE_PURGE_EFFECT,
 }
 
 

@@ -1190,7 +1190,7 @@ class Releaser:
             while True:
                 _, effects = self.run_command(['systemctl', 'list-units', '--no-legend', '--no-pager', '--plain',
                                                '--state=active,activating,deactivating,reloading,maintenance',
-                                               'liwan-effect@*.service'], timeout=remaining())
+                                               'liwan-effect@*.service', 'liwan-effect-network@*.service'], timeout=remaining())
                 _, containers = self.run_command(['docker', 'ps', '--filter',
                                                   'label=com.docker.compose.project=' + self.config['LIWAN_RELEASE_PROJECT'],
                                                   '--format', '{{.Names}}'], timeout=remaining())

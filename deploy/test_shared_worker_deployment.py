@@ -35,6 +35,9 @@ TENANCY = CONTROL / 'runtime-tenancy.sh'
 UNIT = CONTROL / 'liwan-shared-worker.service'
 EFFECT_SOCKET = CONTROL / 'liwan-effect.socket'
 EFFECT_UNIT = CONTROL / 'liwan-effect@.service'
+NETWORK_SOCKET = CONTROL / 'liwan-effect-network.socket'
+NETWORK_UNIT = CONTROL / 'liwan-effect-network@.service'
+NETWORK_ENV_EXAMPLE = CONTROL / 'effect-network.env.example'
 ENTRYPOINT = CONTROL / 'run-shared-worker.sh'
 WORKER_MAIN = ROOT / 'apps' / 'control-plane' / 'src' / 'shared-worker-main.ts'
 MAIL_ADAPTER = ROOT / 'apps' / 'control-plane' / 'src' / 'commercial' / 'mail-adapter.ts'
@@ -329,6 +332,8 @@ class EffectBoundaryUnits(unittest.TestCase):
         cls.worker = _parse_unit(UNIT)
         cls.socket = _parse_unit(EFFECT_SOCKET)
         cls.effect = _parse_unit(EFFECT_UNIT)
+        cls.network_socket = _parse_unit(NETWORK_SOCKET)
+        cls.network = _parse_unit(NETWORK_UNIT)
 
     @staticmethod
     def values(section: list[tuple[str, str]], key: str) -> list[str]:
@@ -357,7 +362,7 @@ class EffectBoundaryUnits(unittest.TestCase):
         self.assertNotIn('Install', self.effect, 'a template instance is started by its socket, never enabled')
         # The gate reads its runtime config from its own environment and the docker client config from a root-owned directory.
         self.assertEqual(['PATH=/usr/bin:/bin', 'HOME=/nonexistent', 'DOCKER_CONFIG=/etc/liwan/docker',
-                          'LIWAN_SHARED_RUNTIME_CONFIG=/srv/liwan/control/config/shared-runtime.json'],
+                          'LIWAN_SHARED_RUNTIME_CONFIG=/srv/liwan/control/config/shared-runtime.json', 'LIWAN_EFFECT_SCOPE=local'],
                          self.values(self.effect['Service'], 'Environment'))
 
     def test_the_deletion_kill_switch_is_set_for_the_gate_only_by_an_optional_operator_file(self):
@@ -366,6 +371,65 @@ class EffectBoundaryUnits(unittest.TestCase):
         # Disabled by default: the unit never names the flag with a value.
         self.assertNotRegex(text, r'(?m)^(?:Environment=)?LIWAN_TENANT_DELETION_ENABLED=')
         self.assertIn('LIWAN_TENANT_DELETION_ENABLED=true', text)  # the header tells the operator what to put in the file
+
+    def test_the_network_socket_is_root_owned_group_shared_with_the_worker_and_accepts_per_connection(self):
+        self.assertEqual([('ListenStream', '/run/liwan-effect-network.sock'), ('SocketUser', 'root'), ('SocketGroup', 'liwan-worker'),
+                          ('SocketMode', '0660'), ('Accept', 'yes'), ('MaxConnections', '8')], self.network_socket['Socket'])
+        self.assertEqual([('WantedBy', 'sockets.target')], self.network_socket['Install'])
+
+    def test_the_network_service_runs_the_same_gate_without_docker_and_in_the_network_scope(self):
+        service = dict(self.network['Service'])
+        self.assertEqual('liwan-effect', service['User'])
+        self.assertEqual('liwan-worker', service['Group'])
+        self.assertNotIn('SupplementaryGroups', service)
+        self.assertEqual('/usr/bin/python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate', service['ExecStart'])
+        self.assertEqual(dict(self.effect['Service'])['ExecStart'], service['ExecStart'])
+        for key in ('UMask', 'StandardInput', 'StandardOutput', 'StandardError', 'WorkingDirectory', 'KillMode', 'TimeoutStopSec', 'RuntimeMaxSec'):
+            self.assertEqual(dict(self.effect['Service'])[key], service[key], key)
+        # No docker: nothing orders it after docker, it has no docker client config, and the docker and keyring paths are closed to it.
+        self.assertEqual([], self.values(self.network['Unit'], 'After'))
+        self.assertEqual([], [v for k, v in self.network['Unit'] if k in ('After', 'Requires', 'Wants', 'BindsTo')])
+        self.assertNotIn('Install', self.network, 'a template instance is started by its socket, never enabled')
+        self.assertEqual(['PATH=/usr/bin:/bin', 'HOME=/nonexistent', 'LIWAN_SHARED_RUNTIME_CONFIG=/srv/liwan/control/config/shared-runtime.json',
+                          'LIWAN_EFFECT_SCOPE=network'], self.values(self.network['Service'], 'Environment'))
+        self.assertEqual(['-/etc/liwan/effect.env', '-/etc/liwan/effect-network.env'], self.values(self.network['Service'], 'EnvironmentFile'))
+        self.assertEqual(['-/run/docker.sock -/run/containerd -/etc/liwan/backup-keys'], self.values(self.network['Service'], 'InaccessiblePaths'))
+        text = NETWORK_UNIT.read_text(encoding='utf-8')
+        self.assertNotRegex(text, r'(?m)^(?:Environment=)?(?:LIWAN_TENANT_DELETION_ENABLED|LIWAN_BACKUP_S3_\w+|LIWAN_TELEPHONY_\w+)=')
+        self.assertNotIn('DOCKER_CONFIG', [v.split('=')[0] for v in self.values(self.network['Service'], 'Environment')], 'no docker client configuration')
+
+    def test_the_network_service_has_the_common_sandbox_and_fails_closed_on_the_network(self):
+        service = self.network['Service']
+        for entry in COMMON_SANDBOX:
+            with self.subTest(directive=entry):
+                self.assertIn(entry, service)
+        self.assertIn(('MemoryDenyWriteExecute', 'true'), service)
+        self.assertEqual(['/srv/liwan/control/state'], self.values(service, 'ReadWritePaths'))
+        self.assertEqual(['AF_UNIX AF_INET AF_INET6'], self.values(service, 'RestrictAddressFamilies'))
+        # The repository allows loopback only; the bucket's ranges are a host drop-in, so a fresh install reaches nothing else.
+        self.assertEqual(['any'], self.values(service, 'IPAddressDeny'))
+        self.assertEqual(['localhost'], self.values(service, 'IPAddressAllow'))
+
+    def test_the_effect_service_has_no_network_secret_and_no_network_instance_effects(self):
+        text = EFFECT_UNIT.read_text(encoding='utf-8')
+        self.assertNotRegex(text, r'(?m)^(?:Environment=)?(?:LIWAN_BACKUP_S3_\w+|LIWAN_TELEPHONY_\w+)=')
+        self.assertEqual(['-/etc/liwan/effect.env'], self.values(self.effect['Service'], 'EnvironmentFile'))
+
+    def test_every_env_example_names_the_network_secrets_only_where_they_belong(self):
+        secrets = ('LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY', 'LIWAN_BACKUP_S3_PRUNE_SECRET_KEY', 'LIWAN_TELEPHONY_ADMIN_TOKEN')
+        network = NETWORK_ENV_EXAMPLE.read_text(encoding='utf-8')
+        names = set(re.findall(r'(?m)^#?\s*(LIWAN_[A-Z0-9_]+)=', network))
+        self.assertEqual({'LIWAN_BACKUP_S3_ENDPOINT', 'LIWAN_BACKUP_S3_REGION', 'LIWAN_BACKUP_S3_BUCKET', *secrets[:2],
+                          'LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT', 'LIWAN_TELEPHONY_AGENT_URL', 'LIWAN_TELEPHONY_ADMIN_TOKEN'}, names)
+        # No value is written for a secret.
+        self.assertNotRegex(network, r'(?m)^#?\s*[A-Z_]*(?:KEY|SECRET|TOKEN)=\S')
+        worker = (CONTROL / 'shared-worker.env.example').read_text(encoding='utf-8')
+        for name in (*secrets, 'LIWAN_TELEPHONY_AGENT_URL', 'LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT'):
+            with self.subTest(name=name):
+                self.assertNotIn(name, worker)
+        self.assertNotRegex(worker, r'LIWAN_BACKUP_S3_')
+        for path in (EFFECT_UNIT, NETWORK_UNIT):
+            self.assertNotRegex(path.read_text(encoding='utf-8').split('[Unit]')[1], r'(?m)^[^#\n]*LIWAN_BACKUP_S3_PRUNE')
 
     def test_tenant_storage_is_off_by_default_in_the_worker_environment_example(self):
         for name in ('shared-worker.env.example', 'env.production.example'):
@@ -395,6 +459,7 @@ class EffectBoundaryUnits(unittest.TestCase):
         self.assertEqual(['AF_INET AF_INET6 AF_UNIX AF_NETLINK'], self.values(service, 'RestrictAddressFamilies'))
         self.assertNotIn('MemoryDenyWriteExecute', dict(service), 'the V8 JIT needs writable executable memory')
         self.assertIn('Environment=LIWAN_EFFECT_SOCKET=/run/liwan-effect.sock', [f'{k}={v}' for k, v in service])
+        self.assertIn('Environment=LIWAN_EFFECT_NETWORK_SOCKET=/run/liwan-effect-network.sock', [f'{k}={v}' for k, v in service])
         # Kept as before.
         self.assertIn(('User', 'liwan-worker'), service)
         self.assertIn(('Group', 'liwan-worker'), service)
@@ -406,23 +471,29 @@ class EffectBoundaryUnits(unittest.TestCase):
         self.assertIn(('Requires', 'liwan-effect.socket'), unit)
         self.assertIn('liwan-effect.socket', ' '.join(self.values(unit, 'After')))
         self.assertNotIn('docker', ' '.join(v for k, v in unit if k in ('After', 'Requires', 'Wants', 'BindsTo')))
+        # The network socket is wanted, not required: a host without it still runs everything but the two purges, which then fail closed.
+        self.assertIn('liwan-effect-network.socket', ' '.join(self.values(unit, 'After')))
+        self.assertIn('liwan-effect-network.socket', ' '.join(self.values(unit, 'Wants')))
+        self.assertNotIn('liwan-effect-network.socket', ' '.join(self.values(unit, 'Requires')))
 
     def test_docker_access_exists_only_on_the_effect_service(self):
-        for path in (UNIT, EFFECT_SOCKET):
+        for path in (UNIT, EFFECT_SOCKET, NETWORK_SOCKET, NETWORK_UNIT):
             directives = [(k, v) for section in _parse_unit(path).values() for k, v in section]
             with self.subTest(file=path.name):
                 self.assertNotIn('SupplementaryGroups', [k for k, _ in directives])
                 self.assertEqual([], [d for d in directives if 'docker' in d[1].split()], directives)
+        self.assertEqual([('Group', 'liwan-worker')], [(k, v) for k, v in self.network['Service'] if k in ('Group', 'SupplementaryGroups')])
         effect_groups = [(k, v) for k, v in self.effect['Service'] if k in ('Group', 'SupplementaryGroups')]
         self.assertEqual([('Group', 'liwan-worker'), ('SupplementaryGroups', 'docker')], effect_groups)
         self.assertNotIn('shared-worker', EFFECT_UNIT.read_text(encoding='utf-8').split('[Service]')[1])
         self.assertNotIn('liwan-worker', self.values(self.effect['Service'], 'User'))
 
-    def test_the_worker_unit_header_installs_all_three_units(self):
+    def test_the_worker_unit_header_installs_all_five_units(self):
         header = UNIT.read_text(encoding='utf-8').split('[Unit]')[0]
-        for name in ('liwan-shared-worker.service', 'liwan-effect.socket', 'liwan-effect@.service'):
+        for name in ('liwan-shared-worker.service', 'liwan-effect.socket', 'liwan-effect@.service',
+                     'liwan-effect-network.socket', 'liwan-effect-network@.service'):
             self.assertIn(name, header)
-        self.assertIn('systemctl enable --now liwan-effect.socket', header)
+        self.assertIn('systemctl enable --now liwan-effect.socket liwan-effect-network.socket', header)
 
     def test_the_effect_socket_is_documented_where_the_code_reads_it(self):
         self.assertIn('LIWAN_EFFECT_SOCKET', (CONTROL / 'shared-worker.env.example').read_text(encoding='utf-8'))

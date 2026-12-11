@@ -1066,7 +1066,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     for (const h of kept) expect(hits, h).toContain(h)
   })
 
-  it('removes only a backup artifact of this tenant that sits directly under the backup root, refuses links and paths outside, and keeps the off-site purge owned by a heartbeat', async () => {
+  it('removes only a backup artifact of this tenant that sits directly under the backup root, and refuses links and paths outside', async () => {
     const { mkdirSync, writeFileSync, symlinkSync, existsSync } = await import('node:fs')
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'del-backups-'))), outside = realpathSync(mkdtempSync(join(tmpdir(), 'del-outside-')))
     const runtime = { schemaVersion: 1 as const, projectName: 'liwan-shared-test', composeFile: '/x/c.yml', envFile: '/x/.env', stateDir: '/x/state', domainSuffix: 'example.test' }
@@ -1088,20 +1088,6 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     await pool.query('UPDATE tenant_deletion_requests SET state=state WHERE id=$1', [f.request])
     const plan = (await pool.query("SELECT 1 FROM shared_backups WHERE id=$1 AND control_tenant_id=$2", [foreign.backup, f.tenant])).rowCount
     expect(plan).toBe(0)
-    // The off-site purge re-checks ownership on a heartbeat and is stopped when it is lost.
-    let checks = 0
-    let purgeArgs: string[] = []
-    const slow = ((_cmd: string, args: string[]) => {
-      purgeArgs = args
-      const emitter = new EventEmitter(), stdout = new PassThrough()
-      return Object.assign(emitter, { stdout, kill: () => { setImmediate(() => emitter.emit('close', 143)); return true } })
-    }) as any
-    const effectsHeartbeat = createDeletionEffects(config, runtime as any, new AbortController().signal, { spawnChild: slow, heartbeatMs: 20 })
-    const lost = await refused(effectsHeartbeat.purgeOffsite({ tenantId: 'tenant_a', settleSeconds: 1, assertOwned: async () => { checks++; if (checks > 2) throw new Error('lease') } }))
-    expect(lost).toMatchObject({ code: 'deletion_lease_lost' })
-    expect(checks).toBeGreaterThan(2)
-    // The off-site purge is the backup package's own command, not a script the fold removed.
-    expect(purgeArgs.slice(0, 4)).toEqual(['-B', '-m', 'deploy.backup', 'purge'])
   })
 
   it('stops quietly when a withdrawal lands between the relay call and the write that follows, keeps a commit already recorded in place, and leaves the tombstone of a deleted tenant', async () => {

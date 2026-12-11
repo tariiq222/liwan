@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { createServer, type Server } from 'node:net'
+import { connect as netConnect, createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EFFECT_GATE_MODULE, effectEnv, openEffectChannel, spawnGrouped, type EffectName } from './effect-channel.js'
@@ -43,7 +43,7 @@ elif mode == "hang":
 `
 
 let root: string, socketPath: string, server: Server
-const config = (socket?: string) => ({ python: 'python3', repositoryRoot: root, ...(socket ? { effectSocket: socket } : {}) })
+const config = (socket?: string, networkSocket?: string) => ({ python: 'python3', repositoryRoot: root, ...(socket ? { effectSocket: socket } : {}), ...(networkSocket ? { effectNetworkSocket: networkSocket } : {}) })
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'liwan-eff-'))
@@ -91,6 +91,31 @@ describe('effect channel transports', () => {
       const result = await drive(cfg, { mode: 'big' })
       expect(result).toMatchObject({ faulted: true, exit: null })
     }
+  })
+
+  it('sends a network-scope effect to the network socket and never to the main one', async () => {
+    const connected: string[] = []
+    const connect = (path: string): Socket => { connected.push(path); return netConnect(path) }
+    const run = (cfg: ReturnType<typeof config>, scope?: 'network') => new Promise<number | null>(resolve => {
+      const channel = openEffectChannel({ config: cfg, effect: 'tenant_status_effect', ...(scope ? { scope } : {}), request: { mode: 'permit' }, killGraceMs: 200, deps: { connect },
+        onLine: line => { if (JSON.parse(line).permit) channel.send({ proceed: true }) }, onFault: () => {}, onClose: resolve })
+    })
+    // Two different gates behind the two paths: the one that answers proves which path was used.
+    const network = join(root, 'network.sock')
+    const second = createServer(socket => { socket.on('error', () => {}); socket.on('data', () => socket.end(JSON.stringify({ exit: 7 }) + '\n')) })
+    await new Promise<void>(resolve => second.listen(network, resolve))
+    try {
+      expect(await run(config(socketPath, network), 'network')).toBe(7)
+      expect(await run(config(socketPath, network))).toBe(0)
+      expect(connected).toEqual([network, socketPath])
+    } finally { await new Promise(resolve => second.close(resolve)) }
+  })
+
+  it('refuses a network-scope effect when only the main socket is configured and does not fall back to it', () => {
+    const connect = vi.fn()
+    expect(() => openEffectChannel({ config: config(socketPath), effect: 'tenant_status_effect', scope: 'network', request: {}, killGraceMs: 200, deps: { connect: connect as never },
+      onLine: () => {}, onFault: () => {}, onClose: () => {} })).toThrow('effect_network_socket_missing')
+    expect(connect).not.toHaveBeenCalled()
   })
 
   it('hands a spawned gate none of the worker secrets', async () => {
