@@ -128,12 +128,26 @@ it('keeps no entry for thousands of distinct one-request tenants', async () => {
   expect(gate.stats()).toEqual({ inFlight: 0, queued: 0, trackedTenants: 0 })
 })
 
+it('serves an urgent waiter before a waiter of a tenant with fewer slots', async () => {
+  vi.useFakeTimers()
+  const gate = await loadGate(2, 8)
+  const holders = [request(gate, 'a'), request(gate, 'a')]
+  const quiet = request(gate, 'b')
+  const urgent = gate.acquire(undefined, WAIT_MS, 'a', true).then(release => release)
+  await settle()
+  holders[0]!.state.release!()
+  const granted = await Promise.race([urgent.then(() => 'urgent'), settle().then(() => 'none')])
+  expect(granted).toBe('urgent')
+  expect(quiet.state.release).toBeUndefined()
+})
+
 const TOKEN = 'synthetic-fair-admission-token'.repeat(3)
 const HOSTS = { a: 'a.example.test', b: 'b.example.test' }
+const HEAVY_WRITE = { timeoutMs: 40_000, write: true }
 
-// The transport must key the gate by the tenant the registry resolved, not by the Host text the client wrote.
-it('gives a quiet tenant the next slot although the flooding tenant wrote its Host in mixed case', async () => {
-  vi.stubEnv('NUXT_ODOO_MAX_CONCURRENCY', '2')
+/** Shared-mode transport against a two-tenant registry and an upstream that answers only when the test says so. */
+async function twoTenantTransport(concurrency: number) {
+  vi.stubEnv('NUXT_ODOO_MAX_CONCURRENCY', String(concurrency))
   vi.stubEnv('LIWAN_TENANCY_MODE', 'shared')
   vi.stubEnv('LIWAN_SHARED_PROXY_TOKEN', TOKEN)
   const directory = mkdtempSync(join(tmpdir(), 'liwan-fair-wire-'))
@@ -145,6 +159,7 @@ it('gives a quiet tenant the next slot although the flooding tenant wrote its Ho
   vi.stubEnv('LIWAN_TENANT_REGISTRY_PATH', registry)
   vi.resetModules()
   const { tenantTransport } = await import('../tenantTransport')
+  const { tenantRequest } = await import('../tenantRequest')
   const arrivals: string[] = []
   const running: http.ServerResponse[] = []
   const upstream = http.createServer((req, res) => {
@@ -157,31 +172,59 @@ it('gives a quiet tenant the next slot although the flooding tenant wrote its Ho
   const event = (host: string) => {
     const req = Object.assign(new EventEmitter(), { aborted: false, headers: { host, 'x-liwan-proxy-token': TOKEN, 'x-liwan-tenant-revision': '1', cookie: 'session_id=synthetic' } })
     const res = Object.assign(new EventEmitter(), { destroyed: false, writableEnded: false })
-    return { node: { req, res } } as unknown as H3Event
+    const bound = { node: { req, res }, context: {} } as unknown as H3Event
+    // What the tenant-boundary middleware does for every request: the registry's answer, never the Host text.
+    bound.context.tenant = tenantRequest(bound)
+    return bound
   }
-  const send = (host: string, name: string) => tenantTransport(event(host), base, `/api/v1/${name}`)
-  const finishCurrent = async () => {
-    const count = arrivals.length
-    running.shift()!.end('{}')
-    return count
+  return {
+    arrivals,
+    send: (host: string, name: string, heavy?: { timeoutMs: number, write: boolean }) => tenantTransport(event(host), base, `/api/v1/${name}`, { method: heavy?.write ? 'POST' : 'GET', body: heavy?.write ? '{}' : undefined, heavy }),
+    /** Answers the oldest running request and waits for the one that takes its place, if any is queued. */
+    async finishOne() { running.shift()!.end('{}') },
+    async drain(total: number) {
+      while (running.length || arrivals.length < total) {
+        if (running.length) running.shift()!.end('{}')
+        else await new Promise(resolve => setTimeout(resolve, 5))
+      }
+    },
+    async close() {
+      for (const res of running) res.end('{}')
+      upstream.closeAllConnections()
+      await new Promise<void>(resolve => upstream.close(() => resolve()))
+      rmSync(directory, { recursive: true })
+    },
   }
+}
+const names = (arrivals: string[]) => arrivals.map(url => url.replace('/api/v1/', ''))
+
+// The transport must key the gate by the tenant the registry resolved, not by the Host text the client wrote.
+it('gives a quiet tenant the next slot although the flooding tenant wrote its Host in mixed case', async () => {
+  const wire = await twoTenantTransport(2)
   try {
-    const sent = [send(HOSTS.a, 'a1'), send('A.EXAMPLE.TEST', 'a2'), send(HOSTS.a, 'a3'), send('a.Example.test', 'a4'), send(HOSTS.b, 'b1')]
-    await vi.waitFor(() => expect(arrivals).toEqual(['/api/v1/a1', '/api/v1/a2']))
-    const before = await finishCurrent()
+    const sent = [wire.send(HOSTS.a, 'a1'), wire.send('A.EXAMPLE.TEST', 'a2'), wire.send(HOSTS.a, 'a3'), wire.send('a.Example.test', 'a4'), wire.send(HOSTS.b, 'b1')]
+    await vi.waitFor(() => expect(names(wire.arrivals)).toEqual(['a1', 'a2']))
+    await wire.finishOne()
     // One completion later the quiet tenant is running, ahead of two older requests of the flooder.
-    await vi.waitFor(() => expect(arrivals).toHaveLength(before + 1))
-    expect(arrivals).toEqual(['/api/v1/a1', '/api/v1/a2', '/api/v1/b1'])
-    while (running.length || arrivals.length < sent.length) {
-      if (running.length) await finishCurrent()
-      else await new Promise(resolve => setTimeout(resolve, 5))
-    }
+    await vi.waitFor(() => expect(names(wire.arrivals)).toEqual(['a1', 'a2', 'b1']))
+    await wire.drain(sent.length)
     expect((await Promise.all(sent)).map(response => response.status)).toEqual(Array(5).fill(200))
-    expect(arrivals).toEqual(['/api/v1/a1', '/api/v1/a2', '/api/v1/b1', '/api/v1/a3', '/api/v1/a4'])
-  } finally {
-    for (const res of running) res.end('{}')
-    upstream.closeAllConnections()
-    await new Promise<void>(resolve => upstream.close(() => resolve()))
-    rmSync(directory, { recursive: true })
-  }
+    expect(names(wire.arrivals)).toEqual(['a1', 'a2', 'b1', 'a3', 'a4'])
+  } finally { await wire.close() }
+})
+
+// The single write place is held while waiting for a slot. Without priority, a tenant above its fair share would wait for
+// the upstream deadline with the place held, and every other tenant's heavy writes would wait behind it.
+it('gives the holder of the heavy write place the next free slot even when another tenant holds fewer', async () => {
+  const wire = await twoTenantTransport(2)
+  try {
+    const sent = [wire.send(HOSTS.a, 'a1'), wire.send(HOSTS.a, 'a2'), wire.send(HOSTS.a, 'heavy-a', HEAVY_WRITE), wire.send(HOSTS.b, 'b1'), wire.send(HOSTS.b, 'heavy-b', HEAVY_WRITE)]
+    await vi.waitFor(() => expect(names(wire.arrivals)).toEqual(['a1', 'a2']))
+    await wire.finishOne()
+    await vi.waitFor(() => expect(names(wire.arrivals)).toEqual(['a1', 'a2', 'heavy-a']))
+    await wire.drain(sent.length)
+    expect((await Promise.all(sent)).map(response => response.status)).toEqual(Array(5).fill(200))
+    // The other tenant's heavy write follows once the place is free; nothing waits for a deadline.
+    expect(names(wire.arrivals)).toEqual(['a1', 'a2', 'heavy-a', 'b1', 'heavy-b'])
+  } finally { await wire.close() }
 })

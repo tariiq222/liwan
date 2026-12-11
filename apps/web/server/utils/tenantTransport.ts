@@ -1,9 +1,9 @@
 import http from 'node:http'
 import https from 'node:https'
 import { createError, getHeader, type H3Event } from 'h3'
-import { createBodyAdmission, createResponseAdmission, HEAVY_CREDITS, readBodyBytes } from './bufferAdmission.mjs'
+import { createBodyAdmission, createFairQueue, createResponseAdmission, HEAVY_CREDITS, readBodyBytes, UNSCOPED_TENANT } from './bufferAdmission.mjs'
 import { BEARER_KEY, isServiceAuthorizedRequest } from './serviceAuthorization'
-import { tenantRequest, tenantUpstreamHeaders } from './tenantRequest'
+import { tenantUpstreamHeaders } from './tenantRequest'
 import { uiLocaleHeaders } from './uiLocale'
 import { HEAVY_TIMEOUT, UPSTREAM_TIMEOUT } from './upstreamDeadlines'
 
@@ -81,95 +81,30 @@ const HEAVY_WRITE_MAX_QUEUED = HEAVY_CREDITS - HEAVY_WRITE_CONCURRENCY
  * request waits for the write gate; `write` selects that gate (heavy reads run concurrently). */
 export type HeavyBudget = { timeoutMs: number; write: boolean }
 
-/** The admission lane of every request that has no tenant of its own: a dedicated deployment serves one tenant, and the
- * heavy write gate is one process-wide lane. It starts with a character no registry tenant id can start with, so it can
- * never coincide with a real tenant. */
-const UNSCOPED_TENANT = '#unscoped'
-
-type QueuedWaiter = { order: number; resume: () => void; cancel: () => void }
-
-/** Bounded admission gate that shares capacity fairly between tenants. A tenant may use every slot while no one else
- * waits. A released slot goes to the waiting tenant that holds the fewest slots (ties: the longest-waiting request), so a
- * tenant above its fair share never takes a slot while another tenant waits. A full queue refuses a newcomer, unless a
- * tenant holds more than one place beyond the newcomer's own: then that tenant's newest waiter is refused instead.
- * Within one tenant the order is FIFO. A released slot is handed directly to the next waiter, so the in-flight count
- * never drifts; a waiter that times out, is cancelled or is refused removes itself first. The tenant keys are the ids the
- * server resolved, never a client value, and an entry exists only while its tenant holds a slot or waits. */
+/** Bounded admission gate in front of the upstream, with the waiting and cancellation of one request. The places are shared
+ * between tenants by the one fair queue of `bufferAdmission.mjs`. `urgent` marks a request that already holds the heavy write
+ * place, so it is served before the others and the place is never held while an unrelated tenant is served. */
 export function createGate(limit: number, maxQueued: number) {
-  let inFlight = 0
-  let queued = 0
-  let arrivals = 0
-  const held = new Map<string, number>()
-  const waiting = new Map<string, QueuedWaiter[]>()
-
-  const take = (tenant: string) => { held.set(tenant, (held.get(tenant) ?? 0) + 1) }
-  const drop = (tenant: string) => {
-    const remaining = (held.get(tenant) ?? 0) - 1
-    if (remaining > 0) held.set(tenant, remaining); else held.delete(tenant)
-  }
-  function unqueue(tenant: string, waiter: QueuedWaiter): void {
-    const line = waiting.get(tenant)
-    const index = line ? line.indexOf(waiter) : -1
-    if (!line || index < 0) return
-    line.splice(index, 1)
-    if (!line.length) waiting.delete(tenant)
-    queued--
-  }
-  /** The waiting tenant that is furthest below its fair share. */
-  function nextTenant(): string | undefined {
-    let chosen: string | undefined
-    for (const [tenant, line] of waiting) {
-      if (chosen === undefined) { chosen = tenant; continue }
-      const slots = held.get(tenant) ?? 0
-      const chosenSlots = held.get(chosen) ?? 0
-      if (slots < chosenSlots || (slots === chosenSlots && line[0]!.order < waiting.get(chosen)![0]!.order)) chosen = tenant
-    }
-    return chosen
-  }
-  /** Frees one place in a full queue for `tenant` by refusing the newest waiter of the tenant holding the most places. */
-  function makeRoom(tenant: string): boolean {
-    let longest: QueuedWaiter[] | undefined
-    for (const line of waiting.values()) if (!longest || line.length > longest.length) longest = line
-    if (!longest || longest.length <= (waiting.get(tenant)?.length ?? 0) + 1) return false
-    longest[longest.length - 1]!.cancel()
-    return true
-  }
-  function releaser(tenant: string): () => void {
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      drop(tenant)
-      const next = nextTenant()
-      if (next === undefined) { inFlight--; return }
-      const waiter = waiting.get(next)![0]!
-      unqueue(next, waiter)
-      take(next)
-      waiter.resume()
-    }
-  }
-  function acquire(signal: AbortSignal | undefined, waitMs: number, tenant: string = UNSCOPED_TENANT): Promise<() => void> {
+  const queue = createFairQueue(limit, maxQueued)
+  function acquire(signal: AbortSignal | undefined, waitMs: number, tenant: string = UNSCOPED_TENANT, urgent = false): Promise<() => void> {
     if (signal?.aborted) return Promise.reject(failure())
-    if (inFlight < limit) { inFlight++; take(tenant); return Promise.resolve(releaser(tenant)) }
-    if (queued >= maxQueued && !makeRoom(tenant)) return Promise.reject(failure())
     return new Promise<() => void>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined
       const cleanup = () => { clearTimeout(timer); signal?.removeEventListener('abort', cancel) }
-      const cancel = () => {
-        unqueue(tenant, waiter)
-        cleanup()
-        reject(failure())
-      }
-      const resume = () => { cleanup(); resolve(releaser(tenant)) }
-      const timer = setTimeout(cancel, waitMs)
-      const waiter: QueuedWaiter = { order: arrivals++, resume, cancel }
-      const line = waiting.get(tenant)
-      if (line) line.push(waiter); else waiting.set(tenant, [waiter])
-      queued++
+      const result = queue.acquire(tenant, {
+        granted: (release) => { cleanup(); resolve(release) },
+        refused: () => { cleanup(); reject(failure()) },
+      }, urgent)
+      if (result.status === 'granted') { resolve(result.release); return }
+      if (result.status === 'refused') { reject(failure()); return }
+      // Taken here, where `result` is narrowed to the queued case: the hoisted `cancel` below cannot rely on that narrowing.
+      const leaveQueue = result.cancel
+      function cancel() { leaveQueue(); cleanup(); reject(failure()) }
+      timer = setTimeout(cancel, waitMs)
       signal?.addEventListener('abort', cancel, { once: true })
     })
   }
-  const stats = () => ({ inFlight, queued, trackedTenants: new Set([...held.keys(), ...waiting.keys()]).size })
-  return { acquire, stats }
+  return { acquire, stats: queue.stats }
 }
 
 const upstreamGate = createGate(UPSTREAM_MAX_CONCURRENCY, UPSTREAM_MAX_QUEUED)
@@ -187,7 +122,9 @@ function acquireUpstream(signal: AbortSignal, heavy: HeavyBudget | undefined, te
 async function acquireHeavyWrite(signal: AbortSignal, waitMs: number, tenant: string): Promise<() => void> {
   const releaseWrite = await heavyWriteGate.acquire(signal, waitMs)
   try {
-    const releaseUpstream = await upstreamGate.acquire(signal, UPSTREAM_TIMEOUT, tenant)
+    // The write place is held while waiting here, and only one exists: serve this request first, or a tenant with more slots
+    // than the others could delay it, and every other tenant's heavy writes with it, until the upstream deadline.
+    const releaseUpstream = await upstreamGate.acquire(signal, UPSTREAM_TIMEOUT, tenant, true)
     return () => { releaseUpstream(); releaseWrite() }
   } catch (error) { releaseWrite(); throw error }
 }
@@ -235,12 +172,14 @@ async function boundedResponseBody(body: ReadableStream<Uint8Array>): Promise<Bu
   return Buffer.concat(chunks)
 }
 
-/** The tenant whose share of the upstream gate this request spends: the id the server resolved from the registry
- * (shared) or from the release route (dedicated release), never a request header, so a client cannot choose its own lane.
- * Only called after `tenantUpstreamHeaders` accepted the request. A plain dedicated deployment has one tenant. */
+/** The tenant whose share of every admission pool this request spends: the id the server resolved (`tenant-boundary`
+ * stores it in `event.context.tenant`; a dedicated release stores its own in `liwanRelease`), never a request header, so
+ * a client cannot choose its own lane. Nothing here reads or trusts the request; a request the boundary did not bind to a
+ * tenant (the shared public host, a plain dedicated deployment) shares the one unscoped lane. */
 function admissionTenant(event: H3Event): string {
+  const bound = event.context?.tenant as { tenantId?: string } | null | undefined
   const release = event.context?.liwanRelease as { tenantId?: string } | undefined
-  return tenantRequest(event)?.tenantId ?? release?.tenantId ?? UNSCOPED_TENANT
+  return bound?.tenantId ?? release?.tenantId ?? UNSCOPED_TENANT
 }
 
 /** Hold one upstream slot, with caller cancellation and a 15s admitted deadline
@@ -472,7 +411,7 @@ const acquireBody = { session: createBodyAdmission('session'), public: createBod
 export async function withTenantBody<T>(event: H3Event, scope: AdmissionScope, run: () => Promise<T>): Promise<T> {
   let releaseBody: (() => void) | undefined
   try {
-    releaseBody = await acquireBody[scope](event.node.req, event.node.res)
+    releaseBody = await acquireBody[scope](event.node.req, event.node.res, admissionTenant(event))
     return await run()
   } catch (error) { throw createError(error as Error) } finally { releaseBody?.() }
 }
@@ -481,7 +420,7 @@ const responseAdmission = { session: createResponseAdmission('session'), public:
 
 /** Own response capacity until native work and the downstream HTTP output settle. */
 export async function withTenantResponse<T>(event: H3Event, scope: AdmissionScope, run: () => Promise<T>): Promise<T> {
-  try { return await responseAdmission[scope](event.node.req, event.node.res, run) }
+  try { return await responseAdmission[scope](event.node.req, event.node.res, run, admissionTenant(event)) }
   catch (error) { throw createError(error as Error) }
 }
 
