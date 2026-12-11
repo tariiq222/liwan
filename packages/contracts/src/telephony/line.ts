@@ -24,7 +24,7 @@ const DID_DESTINATION_MESSAGE = 'a number routes to an extension or a queue'
 /** One assigned DID number on a line and where it routes, if anywhere. */
 export const TelephonyLineNumberSchema = z.strictObject({
   number: TelephonyNumberSchema,
-  followBusinessHours: z.boolean().default(false),
+  followBusinessHours: z.boolean(),
   destination: TelephonyDestinationSchema.refine(isDidDestination, DID_DESTINATION_MESSAGE).nullable(),
 })
 

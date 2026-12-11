@@ -70,8 +70,9 @@ SELECT_ACTIVE_SESSIONS_BASE_SQL = (
 UPSERT_LINE_SQL = (
     "INSERT INTO fs_lines ("
     "tenant_id, line_id, kind, mode, auth_method, provider_host, provider_port, "
-    "auth_username, auth_password, outbound_format, caller_id, max_concurrent, active, is_default_outbound, company_id"
-    ") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+    "auth_username, auth_password, outbound_format, caller_id, max_concurrent, active, is_default_outbound, company_id, "
+    "gateway_reload_pending, gateway_token"
+    ") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, gen_random_uuid()) "
     "ON CONFLICT (tenant_id, line_id) DO UPDATE SET "
     "kind = EXCLUDED.kind, mode = EXCLUDED.mode, auth_method = EXCLUDED.auth_method, "
     "provider_host = EXCLUDED.provider_host, provider_port = EXCLUDED.provider_port, "
@@ -79,7 +80,14 @@ UPSERT_LINE_SQL = (
     "auth_password = COALESCE(EXCLUDED.auth_password, fs_lines.auth_password), "
     "outbound_format = EXCLUDED.outbound_format, caller_id = EXCLUDED.caller_id, "
     "max_concurrent = EXCLUDED.max_concurrent, active = EXCLUDED.active, "
-    "is_default_outbound = EXCLUDED.is_default_outbound, company_id = EXCLUDED.company_id"
+    "is_default_outbound = EXCLUDED.is_default_outbound, company_id = EXCLUDED.company_id, "
+    "gateway_reload_pending = EXCLUDED.gateway_reload_pending, gateway_token = EXCLUDED.gateway_token "
+    "RETURNING gateway_token"
+)
+# Clears only the write whose token the caller holds: a later write of the line has replaced the token and owns the flag.
+CLEAR_GATEWAY_RELOAD_PENDING_SQL = (
+    "UPDATE fs_lines SET gateway_reload_pending = FALSE "
+    "WHERE tenant_id = %s AND line_id = %s AND gateway_token = %s::uuid"
 )
 CLEAR_OTHER_DEFAULT_OUTBOUND_SQL = (
     "UPDATE fs_lines SET is_default_outbound = FALSE WHERE tenant_id = %s AND line_id <> %s AND is_default_outbound = TRUE"
@@ -99,6 +107,8 @@ SELECT_LINE_SQL = (
     "auth_username, auth_password, outbound_format, caller_id, max_concurrent, active, is_default_outbound, company_id "
     "FROM fs_lines WHERE tenant_id = %s AND line_id = %s"
 )
+# The extra last column is the durable "FreeSWITCH still has to reload this gateway" flag; ``_line_from_row`` ignores it.
+SELECT_LINE_FOR_UPDATE_SQL = SELECT_LINE_SQL.replace(" FROM fs_lines", ", gateway_reload_pending FROM fs_lines") + " FOR UPDATE"
 SELECT_LINE_ROUTES_SQL = (
     "SELECT did, target_type, target_ref, follow_business_hours FROM fs_inbound_routes WHERE tenant_id = %s AND line_id = %s ORDER BY did"
 )
@@ -207,9 +217,12 @@ UPSERT_BUSINESS_HOURS_SQL = (
     "WHERE fs_business_hours.revision < EXCLUDED.revision RETURNING tenant_id, company_id, revision, policy"
 )
 SELECT_BUSINESS_HOURS_SQL = "SELECT tenant_id, company_id, revision, policy FROM fs_business_hours WHERE tenant_id = %s AND company_id = %s"
+SELECT_BUSINESS_HOURS_REVISION_SQL = "SELECT revision FROM fs_business_hours WHERE tenant_id = %s AND company_id = %s"
 SELECT_EXTENSION_COMPANY_SQL = "SELECT active, company_id FROM fs_extensions WHERE tenant_id = %s AND extension = %s"
 HOURS_SCHEMA_UPGRADE = (
     "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)",
+    "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS gateway_reload_pending BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE fs_lines ADD COLUMN IF NOT EXISTS gateway_token UUID NOT NULL DEFAULT gen_random_uuid()",
     "ALTER TABLE fs_extensions ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)",
     "ALTER TABLE fs_queues ADD COLUMN IF NOT EXISTS company_id INTEGER CHECK (company_id > 0)",
     "ALTER TABLE fs_inbound_routes ADD COLUMN IF NOT EXISTS follow_business_hours BOOLEAN NOT NULL DEFAULT FALSE",
@@ -279,6 +292,24 @@ class LineRow:
     @property
     def gateway_name(self) -> str:
         return f"t_{self.tenant_id}_line_{self.line_id}"
+
+    @property
+    def gateway_signature(self) -> tuple[str, int, str, str | None, str | None] | None:
+        """What FreeSWITCH is told about this line's trunk, or ``None`` when no gateway is rendered for it.
+
+        It is the input of ``xml_curl._gateway_xml`` (proxy, registration, credentials) and of the trunk ACL node
+        (provider host and authentication method), so a change here is the only reason to reload them.
+        """
+        if self.mode != "a" or not self.active or not self.provider_host:
+            return None
+        registers = self.auth_method == "credentials" and bool(self.auth_username)
+        return (
+            self.provider_host,
+            self.provider_port,
+            self.auth_method,
+            self.auth_username if registers else None,
+            self.auth_password if registers else None,
+        )
 
     def __repr__(self) -> str:
         return (
@@ -381,7 +412,7 @@ class CellStore(Protocol):
 
     def sync_tenants(self, tenants: Sequence[TenantConfig]) -> None: ...
 
-    def upsert_business_hours(self, hours: BusinessHoursRow) -> None: ...
+    def upsert_business_hours(self, hours: BusinessHoursRow) -> tuple[bool, int]: ...
 
     def get_business_hours(self, tenant_id: str, *, company_id: int) -> BusinessHoursRow | None: ...
 
@@ -439,7 +470,13 @@ class CellStore(Protocol):
         is_default_outbound: bool,
         routes: Sequence[LineRouteRow],
         company_id: int | None = None,
-    ) -> None: ...
+    ) -> str | None:
+        """Store the line; answer the write's token when FreeSWITCH still has to reload its gateway, else ``None``."""
+        ...
+
+    def clear_gateway_reload(self, tenant_id: str, *, line_id: int, token: str) -> None:
+        """Clear the reload owed by the write that answered ``token``; a later write of the line keeps it owed."""
+        ...
 
     def delete_line(self, tenant_id: str, *, line_id: int) -> None: ...
 
@@ -640,18 +677,26 @@ class PostgresCellStore:
 
         self._run(upgrade, write=True)
 
-    def upsert_business_hours(self, hours: BusinessHoursRow) -> None:
-        def write(conn: Any) -> BusinessHoursRow | None:
+    def upsert_business_hours(self, hours: BusinessHoursRow) -> tuple[bool, int]:
+        """Store ``hours`` when its revision is greater; answer ``(applied, revision now stored)``."""
+        def write(conn: Any) -> tuple[BusinessHoursRow | None, int]:
             row = conn.execute(UPSERT_BUSINESS_HOURS_SQL, (hours.tenant_id, hours.company_id, hours.revision,
                                hours.model_dump_json(exclude={"tenant_id", "company_id", "revision"}))).fetchone()
-            return _hours_from_row(row) if row is not None else None
-        saved = self._run(write, write=True)
+            if row is not None:
+                saved = _hours_from_row(row)
+                return saved, saved.revision
+            stored = conn.execute(SELECT_BUSINESS_HOURS_REVISION_SQL, (hours.tenant_id, hours.company_id)).fetchone()
+            if stored is None:
+                raise CellStoreError("cell database operation failed")
+            return None, int(stored[0])
+        saved, revision = self._run(write, write=True)
         if saved is not None:
             with self._cache_lock:
                 snap = self._tenant_cache(saved.tenant_id)
                 current = snap.business_hours.get(saved.company_id)
                 if current is None or saved.revision > current.revision:
                     snap.business_hours[saved.company_id] = saved
+        return saved is not None, revision
 
     def get_business_hours(self, tenant_id: str, *, company_id: int) -> BusinessHoursRow | None:
         try:
@@ -867,13 +912,43 @@ class PostgresCellStore:
         is_default_outbound: bool,
         routes: Sequence[LineRouteRow],
         company_id: int | None = None,
-    ) -> None:
+    ) -> str | None:
+        """Store the line; answer the write's token when FreeSWITCH still has to reload its trunk gateway and ACL entry.
+
+        The durable ``gateway_reload_pending`` flag is set in the same transaction as the write when the rendered
+        gateway changed (a new rendered gateway, a changed one, or one that stops being rendered) and kept until
+        ``clear_gateway_reload``, so a reload that failed is still owed on the next call. Every write replaces the line's
+        random ``gateway_token`` and answers it, so a slow reload of an earlier write cannot clear the flag a later write
+        set (comparing the gateway columns instead would clear it when the row returns to the reloaded values).
+        """
         effective_default = bool(active and is_default_outbound)
 
-        def write(conn: Any) -> None:
+        def write(conn: Any) -> tuple[str | None, LineRow]:
+            existing_row = conn.execute(SELECT_LINE_FOR_UPDATE_SQL, (tenant_id, line_id)).fetchone()
+            existing = _line_from_row(existing_row, ()) if existing_row is not None else None
+            line = LineRow(
+                tenant_id=tenant_id,
+                line_id=line_id,
+                kind=kind,
+                mode=mode,
+                auth_method=auth_method,
+                provider_host=provider_host,
+                provider_port=provider_port,
+                auth_username=auth_username,
+                auth_password=auth_password if auth_password is not None else (existing.auth_password if existing else None),
+                outbound_format=outbound_format,
+                caller_id=caller_id,
+                max_concurrent=max_concurrent,
+                active=active,
+                is_default_outbound=effective_default,
+                routes=tuple(routes) if active else (),
+                company_id=company_id,
+            )
+            before = existing.gateway_signature if existing is not None else None
+            pending = (existing_row is not None and bool(existing_row[15])) or before != line.gateway_signature
             if effective_default:
                 conn.execute(CLEAR_OTHER_DEFAULT_OUTBOUND_SQL, (tenant_id, line_id))
-            conn.execute(
+            token = conn.execute(
                 UPSERT_LINE_SQL,
                 (
                     tenant_id,
@@ -891,48 +966,34 @@ class PostgresCellStore:
                     active,
                     effective_default,
                     company_id,
+                    pending,
                 ),
-            )
+            ).fetchone()[0]
             conn.execute(DELETE_LINE_ROUTES_SQL, (tenant_id, line_id))
             if active:
                 for route in routes:
                     conn.execute(UPSERT_INBOUND_ROUTE_SQL, (
                         tenant_id, route.did, line_id, route.target_type, route.target_ref, route.follow_business_hours,
                     ))
+            return (str(token) if pending else None), line
 
-        self._run(write, write=True)
+        reload_token, line = self._run(write, write=True)
         with self._cache_lock:
             snap = self._tenant_cache(tenant_id)
-            existing = snap.lines.get(line_id)
-            kept_password = auth_password if auth_password is not None else (existing.auth_password if existing else None)
             if effective_default:
                 for other_id, other_line in list(snap.lines.items()):
                     if other_id != line_id and other_line.is_default_outbound:
                         snap.lines[other_id] = _replace_default(other_line, False)
-            route_rows = tuple(routes) if active else ()
-            snap.lines[line_id] = LineRow(
-                tenant_id=tenant_id,
-                line_id=line_id,
-                kind=kind,
-                mode=mode,
-                auth_method=auth_method,
-                provider_host=provider_host,
-                provider_port=provider_port,
-                auth_username=auth_username,
-                auth_password=kept_password,
-                outbound_format=outbound_format,
-                caller_id=caller_id,
-                max_concurrent=max_concurrent,
-                active=active,
-                is_default_outbound=effective_default,
-                routes=route_rows,
-                company_id=company_id,
-            )
+            snap.lines[line_id] = line
             for did in [k for k, v in snap.inbound_routes.items() if v[0] == line_id]:
                 del snap.inbound_routes[did]
             if active:
                 for route in routes:
                     snap.inbound_routes[route.did] = (line_id, route.target_type, route.target_ref)
+        return reload_token
+
+    def clear_gateway_reload(self, tenant_id: str, *, line_id: int, token: str) -> None:
+        self._run(lambda conn: conn.execute(CLEAR_GATEWAY_RELOAD_PENDING_SQL, (tenant_id, line_id, token)), write=True)
 
     def delete_line(self, tenant_id: str, *, line_id: int) -> None:
         def write(conn: Any) -> None:

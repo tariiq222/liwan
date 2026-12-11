@@ -220,6 +220,174 @@ class OdooRoutesTest(unittest.TestCase):
         self.assertEqual(removed.json(), {"deleted": True, "line_id": 7})
         self.assertIn("sofia profile external killgw t_acme_line_7", self.esl.commands)
 
+    RELOAD_COMMANDS = ["sofia profile external killgw t_acme_line_7", "reloadacl", "sofia profile external rescan"]
+
+    def put_trunk(self, line_id: int = 7, **changes: object):
+        """PUT a mode-a trunk; answer the response and the gateway commands FreeSWITCH received for it."""
+        payload = {
+            "database": "liwan_acme", "kind": "sip_trunk", "mode": "a", "auth_method": "credentials",
+            "provider_host": "sip.provider.sa", "provider_port": 5060, "auth_username": "acct7", "auth_password": "pw7",
+            "active": True, "is_default_outbound": False, "routes": [], **changes,
+        }
+        self.esl.commands.clear()
+        response = signed_request(self.client, "PUT", f"/lines/{line_id}", payload=payload)
+        gateway_prefixes = ("sofia profile external killgw", "sofia profile external rescan")
+        return response, [c for c in self.esl.commands if c == "reloadacl" or c.startswith(gateway_prefixes)]
+
+    def sync_trunk(self, line_id: int = 7, **changes: object) -> list[str]:
+        """PUT a mode-a trunk and answer the gateway commands FreeSWITCH received for it."""
+        response, commands = self.put_trunk(line_id, **changes)
+        self.assertEqual(response.status_code, 200)
+        return commands
+
+    def test_a_completed_or_unneeded_reload_answers_not_pending(self) -> None:
+        for changes in ({}, {}, {"reload_gateway": True}):
+            response, _ = self.put_trunk(**changes)
+            self.assertEqual((response.status_code, response.json()["gateway_reload_pending"]), (200, False))
+
+    def test_identical_trunk_sync_does_not_reload_the_gateway(self) -> None:
+        first = self.sync_trunk()
+        self.assertEqual(first, ["sofia profile external killgw t_acme_line_7", "reloadacl", "sofia profile external rescan"])
+        self.assertEqual(self.sync_trunk(), [])
+        # Fields that do not define the gateway never reload it, and a password left out means "unchanged".
+        self.assertEqual(self.sync_trunk(caller_id="+966112223333", max_concurrent=3, is_default_outbound=True), [])
+        self.assertEqual(self.sync_trunk(auth_password=None), [])
+
+    def test_changed_gateway_fields_reload_the_gateway(self) -> None:
+        reload_commands = ["sofia profile external killgw t_acme_line_7", "reloadacl", "sofia profile external rescan"]
+        self.sync_trunk()
+        for changes in ({"provider_host": "sip2.provider.sa"}, {"provider_port": 5070}, {"auth_password": "pw8"},
+                        {"auth_username": "acct8"}, {"auth_method": "ip"}, {"active": False}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.sync_trunk(**changes), reload_commands)
+                self.sync_trunk()
+                self.assertEqual(self.sync_trunk(), [])
+
+    def test_unchanged_trunk_is_reloaded_when_freeswitch_lost_the_gateway(self) -> None:
+        self.sync_trunk()
+        self.esl.answers["sofia status gateway t_acme_line_7"] = "Invalid Gateway!"
+        self.assertEqual(
+            self.sync_trunk(),
+            ["sofia profile external killgw t_acme_line_7", "reloadacl", "sofia profile external rescan"],
+        )
+        # Disabling removes the gateway once; a disabled line has none to repair afterwards.
+        self.assertEqual(len(self.sync_trunk(active=False)), 3)
+        self.assertEqual(self.sync_trunk(active=False), [])
+
+    def test_a_failed_gateway_reload_answers_200_and_stays_pending_until_it_succeeds(self) -> None:
+        first, _ = self.put_trunk()
+        self.assertEqual(first.json()["gateway_reload_pending"], False)
+        for failing in ("sofia profile external killgw t_acme_line_7", "reloadacl", "sofia profile external rescan"):
+            with self.subTest(failing=failing):
+                password = "changed-" + failing[-5:]
+                self.esl.answers[failing] = "-ERR no"
+                response, commands = self.put_trunk(auth_password=password)
+                # The line is stored, so Odoo keeps its save; only the answer says the reload is still owed.
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["gateway_reload_pending"], True)
+                self.assertEqual(self.store.lines[("acme", 7)].auth_password, password)
+                self.assertIn(("acme", 7), self.store.gateway_reload_pending)
+                self.assertEqual(commands[0], self.RELOAD_COMMANDS[0])
+                # The identical request owes the same reload and keeps answering pending while FreeSWITCH refuses.
+                again, retried = self.put_trunk(auth_password=password)
+                self.assertEqual((again.status_code, again.json()["gateway_reload_pending"]), (200, True))
+                self.assertEqual(retried[0], self.RELOAD_COMMANDS[0])
+                del self.esl.answers[failing]
+                healed, healed_commands = self.put_trunk(auth_password=password)
+                self.assertEqual((healed.status_code, healed.json()["gateway_reload_pending"]), (200, False))
+                self.assertEqual(healed_commands, self.RELOAD_COMMANDS)
+                self.assertNotIn(("acme", 7), self.store.gateway_reload_pending)
+                self.assertEqual(self.sync_trunk(auth_password=password), [])
+
+    def test_an_unreachable_freeswitch_answers_200_and_leaves_the_reload_pending(self) -> None:
+        self.sync_trunk()
+        self.esl.answers["sofia profile external killgw t_acme_line_7"] = EslError("ESL down")
+        with self.assertLogs("pbx_agent.odoo_routes", level="WARNING") as logs:
+            response, _ = self.put_trunk(provider_host="sip2.provider.sa")
+        self.assertEqual((response.status_code, response.json()["gateway_reload_pending"]), (200, True))
+        self.assertIn("tenant=acme line=7", logs.output[0])
+        self.assertNotIn("pw7", logs.output[0])
+        self.assertIn(("acme", 7), self.store.gateway_reload_pending)
+        del self.esl.answers["sofia profile external killgw t_acme_line_7"]
+        self.assertEqual(self.sync_trunk(provider_host="sip2.provider.sa"), self.RELOAD_COMMANDS)
+        self.assertEqual(self.sync_trunk(provider_host="sip2.provider.sa"), [])
+
+    def test_an_invalid_gateway_name_is_an_esl_failure_not_a_502(self) -> None:
+        self.sync_trunk()
+        with mock.patch.object(EslClient, "kill_gateway", side_effect=EslError("invalid ESL parameter: gateway")):
+            response, _ = self.put_trunk(auth_password="other")
+        self.assertEqual((response.status_code, response.json()["gateway_reload_pending"]), (200, True))
+        self.assertIn(("acme", 7), self.store.gateway_reload_pending)
+
+    def test_a_store_failure_clearing_the_flag_answers_200_pending_and_keeps_it(self) -> None:
+        self.sync_trunk()
+        self.store.fail_on.add("clear_gateway_reload")
+        response, commands = self.put_trunk(auth_password="other")
+        self.assertEqual((response.status_code, response.json()["gateway_reload_pending"]), (200, True))
+        self.assertEqual(commands, self.RELOAD_COMMANDS)
+        self.assertIn(("acme", 7), self.store.gateway_reload_pending)
+        self.store.fail_on.clear()
+        self.assertEqual(self.sync_trunk(auth_password="other"), self.RELOAD_COMMANDS)
+        self.assertNotIn(("acme", 7), self.store.gateway_reload_pending)
+
+    def test_a_store_failure_writing_the_line_still_answers_502_and_touches_nothing(self) -> None:
+        self.store.fail_on.add("upsert_line")
+        response, commands = self.put_trunk()
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(commands, [])
+        self.assertNotIn(("acme", 7), self.store.lines)
+
+    def test_a_reload_that_finishes_after_a_newer_write_does_not_clear_the_newer_flag(self) -> None:
+        owed = self.store.upsert_line("acme", **self.trunk_row(auth_password="s1"))
+        self.assertIsNotNone(owed)
+        # While the reload of that write runs, another request stores a newer gateway definition.
+        newer = self.store.upsert_line("acme", **self.trunk_row(auth_password="s2"))
+        self.store.clear_gateway_reload("acme", line_id=7, token=owed)
+        self.assertIn(("acme", 7), self.store.gateway_reload_pending)
+        self.store.clear_gateway_reload("acme", line_id=7, token=newer)
+        self.assertNotIn(("acme", 7), self.store.gateway_reload_pending)
+
+    @staticmethod
+    def trunk_row(**changes: object) -> dict:
+        return {"line_id": 7, "kind": "sip_trunk", "mode": "a", "auth_method": "credentials", "provider_host": "sip.provider.sa",
+                "provider_port": 5060, "auth_username": "acct7", "auth_password": "pw7", "outbound_format": None,
+                "caller_id": None, "max_concurrent": 1, "active": True, "is_default_outbound": False, "routes": [], **changes}
+
+    def test_reload_gateway_reloads_an_unchanged_active_trunk_on_request(self) -> None:
+        self.sync_trunk()
+        self.assertEqual(self.sync_trunk(reload_gateway=True), self.RELOAD_COMMANDS)
+        self.assertNotIn(("acme", 7), self.store.gateway_reload_pending)
+        self.assertEqual(self.sync_trunk(), [])
+        # Nothing to reload for a line that renders no gateway.
+        self.assertEqual(len(self.sync_trunk(active=False)), 3)
+        self.assertEqual(self.sync_trunk(active=False, reload_gateway=True), [])
+        self.assertEqual(self.sync_trunk(provider_host=None, reload_gateway=True), [])
+
+    def test_reload_gateway_never_touches_a_mode_b_line(self) -> None:
+        payload = {"database": "liwan_acme", "kind": "analog_gateway", "mode": "b", "auth_method": "credentials",
+                   "active": True, "is_default_outbound": False, "routes": [], "reload_gateway": True}
+        response = signed_request(self.client, "PUT", "/lines/9", payload=payload)
+        self.assertEqual((response.status_code, response.json()["gateway_reload_pending"]), (200, False))
+        self.assertEqual([c for c in self.esl.commands if c == "reloadacl" or c.startswith("sofia profile external")], [])
+        self.assertNotIn(("acme", 9), self.store.gateway_reload_pending)
+
+    def test_a_line_that_stops_rendering_its_gateway_still_kills_it(self) -> None:
+        self.sync_trunk(line_id=9)
+        payload = {"database": "liwan_acme", "kind": "analog_gateway", "mode": "b", "auth_method": "credentials",
+                   "active": True, "is_default_outbound": False, "routes": []}
+        self.esl.commands.clear()
+        self.assertEqual(signed_request(self.client, "PUT", "/lines/9", payload=payload).status_code, 200)
+        self.assertIn("sofia profile external killgw t_acme_line_9", self.esl.commands)
+        self.assertNotIn(("acme", 9), self.store.gateway_reload_pending)
+
+    def test_mode_b_sync_never_touches_the_external_profile(self) -> None:
+        payload = {"database": "liwan_acme", "kind": "analog_gateway", "mode": "b", "auth_method": "credentials",
+                   "active": True, "is_default_outbound": False, "routes": []}
+        for _ in range(2):
+            self.esl.commands.clear()
+            self.assertEqual(signed_request(self.client, "PUT", "/lines/9", payload=payload).status_code, 200)
+            self.assertEqual([c for c in self.esl.commands if c == "reloadacl" or c.startswith("sofia profile external")], [])
+
     def test_line_routes_take_a_typed_target(self) -> None:
         line = {
             "database": "liwan_acme",

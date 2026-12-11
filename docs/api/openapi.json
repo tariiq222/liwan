@@ -121612,7 +121612,6 @@
                         ]
                       },
                       "followBusinessHours": {
-                        "default": false,
                         "type": "boolean"
                       },
                       "number": {
@@ -121840,7 +121839,6 @@
             ]
           },
           "followBusinessHours": {
-            "default": false,
             "type": "boolean"
           },
           "number": {
@@ -122158,7 +122156,6 @@
                   ]
                 },
                 "followBusinessHours": {
-                  "default": false,
                   "type": "boolean"
                 },
                 "number": {
@@ -122452,7 +122449,6 @@
                   ]
                 },
                 "followBusinessHours": {
-                  "default": false,
                   "type": "boolean"
                 },
                 "number": {
@@ -177560,8 +177556,7 @@
           "contract_namespace": "telephony",
           "controller": "TelephonyBusinessHoursController",
           "feature_keys": [
-            "telephony.enabled",
-            "telephony.ivr"
+            "telephony.enabled"
           ],
           "feature_operation": "read",
           "handler": "get_business_hours",
@@ -177604,6 +177599,46 @@
           ],
           "feature_operation": "write",
           "handler": "put_business_hours",
+          "readonly": null,
+          "route_type": "json2"
+        }
+      }
+    },
+    "/api/v1/telephony/business-hours/disable": {
+      "post": {
+        "operationId": "liwan_telephony.TelephonyBusinessHoursController.disable_business_hours.post",
+        "responses": {
+          "200": {
+            "description": "Success (serializer-whitelisted shape)."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/Invalid"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "summary": "Turn the hours off for every number and clear the closed destination; it needs no IVR feature.",
+        "tags": [
+          "liwan_telephony"
+        ],
+        "x-liwan": {
+          "addon": "liwan_telephony",
+          "api_handler": true,
+          "auth": "user",
+          "body": "application/json (JSON-RPC style params)",
+          "contract_namespace": "telephony",
+          "controller": "TelephonyBusinessHoursController",
+          "feature_keys": [
+            "telephony.enabled"
+          ],
+          "feature_operation": "write",
+          "handler": "disable_business_hours",
           "readonly": null,
           "route_type": "json2"
         }

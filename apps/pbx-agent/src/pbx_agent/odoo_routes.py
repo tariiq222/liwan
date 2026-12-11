@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import secrets
 import time
 from typing import TYPE_CHECKING, Literal, TypeVar
@@ -21,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Valida
 
 from pbx_agent.callcenter import agent_name
 from pbx_agent.cell_db import CellStoreError, LineRouteRow, QueueMemberRow, QueueRow
+from pbx_agent.destinations import E164_PATTERN, EXTENSION_NUMBER, TARGET_PATTERNS
 from pbx_agent.esl import EslError
 from pbx_agent.hours import BusinessHoursRequest
 from pbx_agent.object_storage import ObjectStorageError, RecordingObjectStore, S3RecordingStore
@@ -56,15 +56,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-EXTENSION_NUMBER = re.compile(r"[0-9]{2,10}")
-E164_PATTERN = r"^\+[1-9][0-9]{1,14}$"
-# The shape of a destination ``target`` per destination type; ``hangup`` has none.
-TARGET_PATTERNS = {
-    "extension": EXTENSION_NUMBER,
-    "queue": re.compile(r"[1-9][0-9]{0,9}"),
-    "announcement": re.compile(r"unavailable|try_later|closed"),
-    "external": re.compile(E164_PATTERN),
-}
 LINK_SECONDS = 60
 LINK_CLOCK_TOLERANCE_SECONDS = 300
 MAX_RECORDING_DELETIONS = 500
@@ -168,6 +159,8 @@ class LineSyncRequest(BaseModel):
     active: StrictBool
     is_default_outbound: StrictBool
     generate_credentials: StrictBool = False
+    # Odoo's "Test line" asks for a reload even when nothing changed, so an admin can force the trunk to register again.
+    reload_gateway: StrictBool = False
     routes: list[LineRouteItem] = Field(default_factory=list, max_length=500)
     company_id: StrictInt | None = Field(default=None, gt=0)
 
@@ -331,6 +324,14 @@ def _require_record_id(raw: str) -> int:
     if value < 1:
         raise HTTPException(status_code=422)
     return value
+
+
+async def _reload_gateway(esl: EslClient, tenant_id: str, line_id: int) -> bool:
+    """Kill the line's gateway, reload the trunk ACL and rescan the external profile; ``False`` at the first step that fails."""
+    for step, arguments in ((esl.kill_gateway, (tenant_id, line_id)), (esl.reload_acl, ()), (esl.rescan_external, ())):
+        if not await run_in_threadpool(step, *arguments):
+            return False
+    return True
 
 
 def _require_call_ids(linkedids: list[str]) -> list[str]:
@@ -591,10 +592,12 @@ def register_odoo_routes(
                 target_type=destination.type, target=destination.target,
             ):
                 raise HTTPException(status_code=422, detail="closed destination must be active in the same company")
-            await run_in_threadpool(store.upsert_business_hours, body.snapshot(tenant.tenant_id, parsed_id))
+            applied, revision = await run_in_threadpool(
+                store.upsert_business_hours, body.snapshot(tenant.tenant_id, parsed_id),
+            )
         except CellStoreError as error:
             raise HTTPException(status_code=502) from error
-        return {"synced": True, "company_id": parsed_id}
+        return {"applied": applied, "revision": revision, "company_id": parsed_id}
 
     @app.put("/lines/{line_id}")
     async def sync_line(line_id: str, request: Request) -> dict:
@@ -618,7 +621,7 @@ def register_odoo_routes(
                     target_type=item.target_type, target=item.target,
                 ):
                     raise HTTPException(status_code=422, detail="hours route must target an active destination in the same company")
-            await run_in_threadpool(
+            reload_token = await run_in_threadpool(
                 store.upsert_line,
                 tenant.tenant_id,
                 line_id=parsed_id,
@@ -639,10 +642,28 @@ def register_odoo_routes(
             )
         except CellStoreError as error:
             raise HTTPException(status_code=502) from error
-        if body.mode == "a":
-            await run_in_threadpool(esl.kill_gateway, tenant.tenant_id, parsed_id)
-            await run_in_threadpool(esl.reload_acl)
-            await run_in_threadpool(esl.rescan_external)
+        # The line is stored: whatever happens to FreeSWITCH from here, Odoo must see a success, or it rolls back its own
+        # save and the cell keeps a line Odoo does not have. A reload that did not complete stays owed in the durable flag.
+        # A pending reload (a changed or newly unrendered gateway, or one an earlier request failed to reload) always runs;
+        # an unchanged trunk is re-registered only when asked for, or when FreeSWITCH lost its gateway an earlier rescan never loaded.
+        reload_pending = False
+        try:
+            reload_now = reload_token is not None
+            if not reload_now and body.mode == "a" and body.active and body.provider_host:
+                reload_now = body.reload_gateway or await run_in_threadpool(
+                    esl.gateway_state, tenant.tenant_id, parsed_id, auth_method=body.auth_method,
+                ) is None
+            if reload_now:
+                reload_pending = not await _reload_gateway(esl, tenant.tenant_id, parsed_id)
+                if not reload_pending and reload_token is not None:
+                    await run_in_threadpool(
+                        store.clear_gateway_reload, tenant.tenant_id, line_id=parsed_id, token=reload_token,
+                    )
+        except (EslError, CellStoreError):
+            # An ESL step failed, or FreeSWITCH reloaded but the flag could not be cleared: either way it stays set.
+            reload_pending = True
+        if reload_pending:
+            log.warning("gateway reload still pending tenant=%s line=%s", tenant.tenant_id, parsed_id)
         return {
             "synced": True,
             "endpoint": tenant.gateway_name(parsed_id) if body.mode == "a" else f"line_{parsed_id}",
@@ -650,6 +671,7 @@ def register_odoo_routes(
             "device_password": device_password,
             "sip_host": tenant.sip_host,
             "sip_port": tenant.sip_port,
+            "gateway_reload_pending": reload_pending,
         }
 
     @app.delete("/lines/{line_id}")

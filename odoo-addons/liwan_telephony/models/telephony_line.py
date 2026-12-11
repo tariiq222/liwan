@@ -17,6 +17,7 @@ from odoo import api, fields, models
 from odoo.exceptions import ValidationError
 
 from odoo.addons.liwan_api.controllers.common import ApiError
+from odoo.addons.liwan_telephony.models.feature_registry import IVR_FEATURE
 
 KINDS = (
     ('sip_trunk', 'SIP trunk from a provider'),
@@ -121,14 +122,22 @@ class LiwanTelephonyLine(models.Model):
         """Queue syncing this line to ``pbx-agent`` once this transaction has committed."""
         self.ensure_one()
         self._liwan_push_routing_dependencies()
+        line_id = self.id
+
+        def reload_pending(answer):
+            # The write succeeded; the agent retries the trunk's reload on the next push of this line.
+            if answer.get('gateway_reload_pending') is True:
+                return f'line {line_id} was saved but its trunk reload is pending until the next push of the line'
+            return None
+
         self.env['liwan.telephony.agent']._liwan_request_after_commit(
-            'PUT', f'/lines/{self.id}', self._liwan_agent_payload(),
+            'PUT', f'/lines/{line_id}', self._liwan_agent_payload(), check_answer=reload_pending,
         )
 
     def _liwan_push_routing_dependencies(self, *, after_commit=True):
         """Seed older cell snapshots' company ownership before accepting an opted-in DID."""
         self.ensure_one()
-        followed = self.number_ids.filtered('follow_business_hours')
+        followed = self.number_ids.filtered(lambda row: row._liwan_follows_business_hours())
         if not followed:
             return
         hours = self.env['liwan.telephony.business.hours'].search([('company_id', '=', self.company_id.id)], limit=1)
@@ -222,7 +231,6 @@ class LiwanTelephonyLineNumber(models.Model):
     @api.constrains('follow_business_hours', 'company_id')
     def _check_business_hours(self):
         for row in self.filtered('follow_business_hours'):
-            self.env['liwan.entitlement.service'].require('telephony.ivr')
             hours = self.env['liwan.telephony.business.hours'].search([('company_id', '=', row.company_id.id)], limit=1)
             if not hours.closed_type:
                 raise ApiError(422, 'invalid', self.env._('Configure a closed destination before following business hours.'), field='numbers')
@@ -246,4 +254,15 @@ class LiwanTelephonyLineNumber(models.Model):
             target = str(self.queue_id.id)
         else:
             return None
-        return {'did': self.number, 'target_type': self.destination_type, 'target': target, 'follow_business_hours': bool(self.follow_business_hours)}
+        return {
+            'did': self.number, 'target_type': self.destination_type, 'target': target,
+            'follow_business_hours': self._liwan_follows_business_hours(),
+        }
+
+    def _liwan_follows_business_hours(self):
+        """Whether the agent applies the business hours to this number: the stored opt-in while the tenant has the IVR
+        feature. Withdrawing the feature leaves the stored flag as it is, and the agent is told ``false``."""
+        self.ensure_one()
+        return bool(self.follow_business_hours) and self.env['liwan.entitlement.service']._liwan_feature_included(
+            IVR_FEATURE,
+        )

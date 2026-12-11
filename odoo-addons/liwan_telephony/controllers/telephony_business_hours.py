@@ -77,10 +77,10 @@ def parse_business_hours(payload):
         dates.add(value)
         parsed_exceptions.append({'date': value, 'window_ids': [Command.create(window) for window in _windows(item['windows'])]})
     kind, target = (False, None) if payload['closedDestination'] is None else parse_destination(payload['closedDestination'], CLOSED_TYPES, 'closedDestination')
-    if kind in ('extension', 'queue'):
-        model = 'liwan.telephony.extension' if kind == 'extension' else 'liwan.telephony.queue'
-        if not request.env[model].browse(target).active:
-            _refuse('closedDestination', request.env._('The closed destination must be active.'))
+    if kind == 'extension' and not request.env['liwan.telephony.extension'].browse(target).active:
+        _refuse('closedDestination', request.env._('The closed destination must be active.'))
+    if kind == 'queue' and not request.env['liwan.telephony.queue'].browse(target).active:
+        _refuse('closedDestination', request.env._('The closed destination must be active.'))
     return {
         'timezone': timezone,
         'weekly_ids': [Command.clear(), *[Command.create(window) for window in weekly]],
@@ -95,7 +95,7 @@ def parse_business_hours(payload):
 class TelephonyBusinessHoursController(http.Controller):
     @http.route('/api/v1/telephony/business-hours', type='json2', auth='user', methods=['GET'], readonly=True)
     @api_handler
-    @requires_feature(EVENTS_FEATURE, IVR_FEATURE, operation='read')
+    @requires_feature(EVENTS_FEATURE, operation='read')
     @requires_capability('telephony.manage')
     def get_business_hours(self, **_):
         return dump_business_hours(request.env['liwan.telephony.business.hours'].search([('company_id', '=', request.env.company.id)], limit=1))
@@ -114,4 +114,16 @@ class TelephonyBusinessHoursController(http.Controller):
             hours = model.create(values)
         hours.flush_recordset()
         hours._liwan_queue_agent_push()
+        return dump_business_hours(hours)
+
+    @http.route('/api/v1/telephony/business-hours/disable', type='json2', auth='user', methods=['POST'])
+    @api_handler
+    @requires_feature(EVENTS_FEATURE, operation='write')
+    @requires_capability('telephony.manage')
+    def disable_business_hours(self, **payload):
+        """Turn the hours off for every number and clear the closed destination; it needs no IVR feature."""
+        _no_extra_keys(payload, frozenset())
+        hours = request.env['liwan.telephony.business.hours'].search([('company_id', '=', request.env.company.id)], limit=1)
+        if hours:
+            hours._liwan_turn_off()
         return dump_business_hours(hours)

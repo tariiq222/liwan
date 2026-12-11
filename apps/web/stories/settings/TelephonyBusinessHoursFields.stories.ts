@@ -7,7 +7,7 @@ import { storyContext } from '../support/context'
 const meta = {
   title: 'Settings/TelephonyBusinessHoursFields',
   component: TelephonyBusinessHoursFields,
-  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/telephony/TelephonyBusinessHoursSettingsCard.vue:67', 'ساعات العمل: فترات أسبوعية واستثناءات التواريخ ووجهة الإغلاق.') },
+  parameters: { layout: 'padded', a11y: { test: 'error' }, ...storyContext('apps/web/app/components/telephony/TelephonyBusinessHoursSettingsCard.vue:92', 'ساعات العمل: فترات أسبوعية واستثناءات التواريخ ووجهة الإغلاق.') },
   args: {
     modelValue: businessHoursDraft({
       timezone: 'Asia/Riyadh',

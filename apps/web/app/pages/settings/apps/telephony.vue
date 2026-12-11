@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hasFeature } from '@/modules/registry'
 import TelephonyBusinessHoursSettingsCard from '@/components/telephony/TelephonyBusinessHoursSettingsCard.vue'
 import TelephonyBreakReasonsCard from '@/components/telephony/TelephonyBreakReasonsCard.vue'
 import TelephonyExtensionsCard from '@/components/telephony/TelephonyExtensionsCard.vue'
@@ -17,7 +18,9 @@ const route = useRoute()
 const { t } = useI18n()
 const { can } = useAccess()
 const { parts, shows } = useSettingsPage('telephony')
+const { me } = useMe()
 const canManage = computed(() => can('telephony.manage'))
+const hoursWithdrawn = computed(() => canManage.value && !hasFeature(me.value, 'telephony.ivr'))
 const normalizedPath = computed(() => route.path.replace(/\/+$/, '') || '/')
 const isSubPage = computed(() => /^\/settings\/apps\/telephony\/(?:lines|queues)\/(?!new$)[^/]+\/edit(?:\/|$)/.test(normalizedPath.value))
 </script>
@@ -32,6 +35,7 @@ const isSubPage = computed(() => /^\/settings\/apps\/telephony\/(?:lines|queues)
         <TelephonyLinesCard v-if="shows('lines')" id="lines" :can-edit="canManage" />
         <TelephonyExtensionsCard v-if="shows('extensions')" id="extensions" :can-edit="canManage" />
         <TelephonyBusinessHoursSettingsCard v-if="shows('businessHours')" id="businessHours" :can-edit="canManage" />
+        <TelephonyBusinessHoursSettingsCard v-else-if="hoursWithdrawn" id="businessHours" :can-edit="canManage" withdrawn />
         <TelephonyRecordingSettingsCard v-if="shows('recording')" id="recording" :can-edit="canManage" />
         <TelephonyQueuesCard v-if="shows('queues')" id="queues" :can-edit="canManage" />
         <TelephonyQueueSettingsCard v-if="shows('queueSettings')" id="queueSettings" :can-edit="canManage" />

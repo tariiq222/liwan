@@ -374,7 +374,7 @@ def _reject_dialplan(context: str, sound: str, cause: str) -> str:
 
 
 def _tenant_call_actions(
-    tenant: TenantConfig, *, direction: str | None = None, line_id: int | None = None, company_id: int | None = None,
+    tenant: TenantConfig, *, direction: str | None = None, line_id: int | None = None,
 ) -> list[str]:
     """Set accounting identity before the concurrency ceiling can reject the call."""
     actions = [
@@ -386,8 +386,6 @@ def _tenant_call_actions(
         actions.append(_action("export", f"liwan_direction={direction}"))
     if line_id is not None:
         actions.append(_action("set", f"liwan_line_id={line_id}"))
-    if company_id is not None:
-        actions.append(_action("set", f"liwan_company_id={company_id}"))
     return [
         *actions,
         _action("limit", f"hash liwan_co_calls {tenant.tenant_id} {tenant.max_concurrent_calls} !USER_BUSY"),
@@ -601,9 +599,7 @@ def _render_inbound(
             tenant, _find_queue(store, tenant.tenant_id, target), context=context, settings=settings,
             waiting_count=waiting_count, direction="in", line_id=line_id,
         )
-    actions = _tenant_call_actions(
-        tenant, direction="in", line_id=line_id, company_id=line.company_id if line is not None else None,
-    )
+    actions = _tenant_call_actions(tenant, direction="in", line_id=line_id)
     if target_type == "hangup":
         actions.append(_action("hangup", "NORMAL_CLEARING"))
     elif target_type == "announcement":

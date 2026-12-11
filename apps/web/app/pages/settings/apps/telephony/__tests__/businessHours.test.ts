@@ -95,16 +95,19 @@ describe('telephony business-hours editing', () => {
   })
 })
 
-async function mountCard(canEdit = true, initiallyHydrated = true) {
+const STORED_DESTINATION = { type: 'hangup', extension: null, queue: null, announcement: null }
+
+async function mountCard(canEdit = true, initiallyHydrated = true, withdrawn = false, closedDestination: unknown = null) {
   const { useSettingsForm } = await import('../../../../../composables/settings/useSettingsForm')
   const draftModule = await import('../../../../../composables/telephony/businessHoursDraft')
   const destinationModule = await import('../../../../../composables/telephony/destinationDraft')
   const { ApiError } = await import('../../../../../composables/useApi')
-  const saved = { timezone: 'Asia/Riyadh', weekly: [], exceptions: [{ date: '2026-12-25', windows: [] }], closedDestination: null }
-  const $api = vi.fn(async (_path: string, options: { method?: string; body?: unknown }) => options.method === 'PUT' ? options.body : saved)
+  const saved = { timezone: 'Asia/Riyadh', weekly: [], exceptions: [{ date: '2026-12-25', windows: [] }], closedDestination }
+  const $api = vi.fn(async (_path: string, options: { method?: string; body?: unknown }) => options.method === 'PUT' ? options.body : options.method === 'POST' ? { ...saved, closedDestination: null } : saved)
   const hydrated = Vue.ref(initiallyHydrated)
   const source = Vue.ref<unknown>()
   const error = Vue.ref<unknown>(null)
+  const invalidated: unknown[] = []
   const loading = Vue.ref(true)
   const globals = { ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, useApi: () => ({ $api }), useHydrated: () => hydrated, useMe: () => ({ me: Vue.ref({}) }), useI18n: () => ({ t: (key: string) => key }) }
   vi.stubGlobal('useI18n', globals.useI18n)
@@ -118,12 +121,13 @@ async function mountCard(canEdit = true, initiallyHydrated = true) {
         void refetch()
         return { data: source, error, isLoading: loading, refetch }
       },
-      useQueryClient: () => ({ setQueryData: (_key: unknown, value: unknown) => { source.value = value } }),
+      useQueryClient: () => ({ setQueryData: (_key: unknown, value: unknown) => { source.value = value }, invalidateQueries: async (filter: unknown) => { invalidated.push(filter) } }),
     },
     '@/composables/settings/useSettingsForm': { useSettingsForm },
     '@/composables/useApi': { ApiError },
     '@/composables/telephony/businessHoursDraft': draftModule,
     '@/composables/telephony/destinationDraft': destinationModule,
+    '@/composables/telephony/linePresentation': { TELEPHONY_LINES_KEY: ['telephony', 'lines'] },
     '@/modules/registry': { hasFeature: () => true },
     '@/composables/telephony/queuePresentation': {
       TELEPHONY_QUEUES_FEATURE: 'telephony.queues',
@@ -134,7 +138,7 @@ async function mountCard(canEdit = true, initiallyHydrated = true) {
   }
   const exports: { default?: Vue.Component } = {}
   new Function('require', 'exports', ...Object.keys(globals), code)((name: string) => { if (!(name in modules)) throw new Error(`Unexpected ${name}`); return modules[name] }, exports, ...Object.values(globals))
-  const app = renderer.createApp({ render: () => Vue.h(exports.default!, { id: 'businessHours', canEdit }) })
+  const app = renderer.createApp({ render: () => Vue.h(exports.default!, { id: 'businessHours', canEdit, withdrawn }) })
   const container = Vue.defineComponent({ setup(_, { slots }) { return () => Vue.h('div', null, slots.default?.()) } })
   for (const name of ['SharedSettingRow', 'SharedSubCard', 'UFormField', 'UBadge']) app.component(name, container)
   app.component('SharedSettingsCard', Vue.defineComponent({ props: ['message', 'dirty'], emits: ['save'], setup(props, { slots, emit }) { return () => Vue.h('div', { 'data-testid': 'card', 'data-message': props.message, 'data-dirty': props.dirty }, [slots.default?.(), Vue.h('button', { 'data-testid': 'save', onClick: () => emit('save') })]) } }))
@@ -142,11 +146,13 @@ async function mountCard(canEdit = true, initiallyHydrated = true) {
   const input = Vue.defineComponent({ props: ['modelValue', 'disabled'], emits: ['update:modelValue'], setup(props, { attrs, emit }) { return () => Vue.h('input', { ...attrs, value: props.modelValue, disabled: props.disabled, onInput: (value: string) => emit('update:modelValue', value) }) } })
   for (const name of ['UInput', 'USelectMenu', 'SharedDateField']) app.component(name, input)
   app.component('UButton', Vue.defineComponent({ props: ['label', 'disabled'], setup(props, { attrs }) { return () => Vue.h('button', { ...attrs, disabled: props.disabled }, props.label) } }))
+  app.component('UAlert', Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs }) { return () => Vue.h('div', attrs) } }))
+  app.component('SharedInlineConfirm', Vue.defineComponent({ inheritAttrs: false, emits: ['confirm', 'cancel'], setup(_, { emit }) { return () => Vue.h('div', { 'data-testid': 'confirm', onConfirm: () => emit('confirm'), onCancel: () => emit('cancel') }) } }))
   const errors: unknown[] = []; app.config.errorHandler = e => { errors.push(e) }
   const root = node(); app.mount(root)
   for (let i = 0; i < 4; i++) { await new Promise(resolve => setTimeout(resolve)); await Vue.nextTick() }
   expect(errors).toEqual([])
-  return { app, root, $api, hydrated }
+  return { app, root, $api, hydrated, invalidated }
 }
 
 describe('business-hours settings API integration', () => {
@@ -205,6 +211,46 @@ describe('business-hours settings API integration', () => {
     expect(screen.$api.mock.calls.filter(call => call[1].method === 'PUT')).toEqual([])
     screen.hydrated.value = true; await Vue.nextTick()
     expect(field(screen.root, 'telephony-hours-timezone').props.disabled).toBe(false)
+    screen.app.unmount()
+  })
+})
+
+describe('the business-hours card after the feature is withdrawn', () => {
+  it('renders nothing while no closed destination is stored', async () => {
+    const screen = await mountCard(true, true, true, null)
+    expect(byTestId(screen.root, 'telephony-hours-card')).toBeUndefined()
+    expect(byTestId(screen.root, 'telephony-hours-disable')).toBeUndefined()
+    screen.app.unmount()
+  })
+
+  it('shows the stored schedule read-only and turns business hours off after the inline confirmation', async () => {
+    const screen = await mountCard(true, true, true, STORED_DESTINATION)
+    expect(byTestId(screen.root, 'telephony-hours-withdrawn')).toBeTruthy()
+    expect(field(screen.root, 'telephony-hours-timezone').props.disabled).toBe(true)
+    field(screen.root, 'save').props.onClick(); await Vue.nextTick()
+    expect(screen.$api.mock.calls.filter(call => call[1].method === 'PUT')).toEqual([])
+    expect(byTestId(screen.root, 'confirm')).toBeUndefined()
+    field(screen.root, 'telephony-hours-disable').props.onClick(); await Vue.nextTick()
+    expect(screen.$api.mock.calls.some(call => call[1].method === 'POST')).toBe(false)
+    byTestId(screen.root, 'confirm')!.props.onConfirm()
+    for (let i = 0; i < 4; i++) { await new Promise(resolve => setTimeout(resolve)); await Vue.nextTick() }
+    const post = screen.$api.mock.calls.find(call => call[1].method === 'POST')
+    expect(post?.[0]).toBe('/api/v1/telephony/business-hours/disable')
+    expect(post?.[1].body).toEqual({})
+    expect(screen.invalidated).toEqual([{ queryKey: ['telephony', 'lines'] }])
+    expect(byTestId(screen.root, 'telephony-hours-card')).toBeUndefined()
+    screen.app.unmount()
+  })
+
+  it('shows the refusal in the card and keeps the stored schedule when turning off fails', async () => {
+    const { ApiError } = await import('../../../../../composables/useApi')
+    const screen = await mountCard(true, true, true, STORED_DESTINATION)
+    screen.$api.mockRejectedValueOnce(new ApiError(403, 'feature_not_included', 'Not included'))
+    field(screen.root, 'telephony-hours-disable').props.onClick(); await Vue.nextTick()
+    byTestId(screen.root, 'confirm')!.props.onConfirm()
+    for (let i = 0; i < 4; i++) { await new Promise(resolve => setTimeout(resolve)); await Vue.nextTick() }
+    expect(field(screen.root, 'telephony-hours-card').props['data-message']).toBe('Not included')
+    expect(screen.invalidated).toEqual([])
     screen.app.unmount()
   })
 })

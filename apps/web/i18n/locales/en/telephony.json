@@ -406,6 +406,12 @@
       "invalid": "Check the time zone, dates and destination. Every window must start before it ends; windows on the same day must not overlap and dates must be unique.",
       "follow": "Follow business hours",
       "followHint": "Outside the configured hours, calls use the closed destination. Turning this off keeps this number’s regular routing.",
+      "followWithdrawnHint": "Business hours are not part of your current plan. You can only switch this off; switching it back on needs the feature.",
+      "withdrawnNotice": "Business hours are not part of your current plan, so they are not applied to calls. The schedule below is read-only; turn business hours off to remove them from your numbers.",
+      "disable": "Turn off business hours",
+      "disableConfirm": "Confirm turn off",
+      "disableTitle": "Turn off business hours?",
+      "disableDescription": "No number will follow them and the closed destination is cleared. The schedule stays saved.",
       "weekdays": {
         "0": "Monday",
         "1": "Tuesday",

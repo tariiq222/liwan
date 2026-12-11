@@ -72,6 +72,9 @@ const isEdit = computed(() => Boolean(props.line))
 
 const extensionsQuery = useTelephonyExtensionsQuery()
 const hoursEnabled = computed(() => hasFeature(me.value, 'telephony.ivr'))
+/** Without the feature a number may keep its stored opt-in until it is switched off, never gain one. */
+const storedFollowing = computed(() => new Set((props.line?.numbers ?? []).filter(entry => entry.followBusinessHours).map(entry => entry.number)))
+const canFollow = (row: NumberRow) => hoursEnabled.value || storedFollowing.value.has(row.number.trim())
 const queuesEnabled = computed(() => hasFeature(me.value, TELEPHONY_QUEUES_FEATURE))
 const queuesQuery = useTelephonyQueuesQuery(queuesEnabled)
 const hostInfoQuery = useQuery({
@@ -91,7 +94,7 @@ const form = reactive({
   numbers: (props.line?.numbers ?? []).map((entry, index): NumberRow => ({
     key: index + 1,
     number: entry.number,
-    followBusinessHours: entry.followBusinessHours ?? false,
+    followBusinessHours: entry.followBusinessHours,
     destination: destinationDraft(entry.destination),
   })),
   callerId: props.line?.callerId ?? '',
@@ -184,7 +187,7 @@ const snapshot = (values: typeof form) => JSON.stringify({
   providerPort: values.providerPort,
   authUsername: values.authUsername.trim(),
   authPassword: values.authPassword,
-  numbers: values.numbers.map(row => ({ number: row.number.trim(), destination: row.destination, followBusinessHours: row.followBusinessHours })),
+  numbers: values.numbers.map(row => ({ number: row.number.trim(), destination: row.destination, followBusinessHours: row.followBusinessHours && canFollow(row) })),
   callerId: values.callerId.trim(),
   outboundFormat: values.outboundFormat.trim(),
   maxConcurrent: values.maxConcurrent,
@@ -235,10 +238,10 @@ async function copyStaticAddress() {
 const filledNumbers = () => form.numbers.filter(row => row.number.trim() !== '' || row.destination.type !== 'none')
 
 function buildPayload() {
-  const numbers = filledNumbers().map(({ number, destination, followBusinessHours }): TelephonyLineNumberWrite => ({
-    number: number.trim(),
-    followBusinessHours,
-    destination: destination.type === 'none' ? null : destinationWrite({ ...destination, type: destination.type }),
+  const numbers = filledNumbers().map((row): TelephonyLineNumberWrite => ({
+    number: row.number.trim(),
+    followBusinessHours: row.followBusinessHours && canFollow(row),
+    destination: row.destination.type === 'none' ? null : destinationWrite({ ...row.destination, type: row.destination.type }),
   }))
   const base: Record<string, unknown> = {
     name: form.name.trim(),
@@ -556,7 +559,7 @@ async function submit() {
                 :disabled="locked"
               />
 
-              <SharedSettingRow v-if="hoursEnabled" :label="t('telephony.hours.follow')" :description="t('telephony.hours.followHint')">
+              <SharedSettingRow v-if="canFollow(row)" :label="t('telephony.hours.follow')" :description="hoursEnabled ? t('telephony.hours.followHint') : t('telephony.hours.followWithdrawnHint')">
                 <USwitch
                   v-model="row.followBusinessHours"
                   :aria-label="t('telephony.hours.follow')"

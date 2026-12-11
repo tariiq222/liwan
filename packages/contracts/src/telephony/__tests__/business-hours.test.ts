@@ -1,4 +1,4 @@
-import { TelephonyBusinessHoursSchema, TelephonyBusinessHoursWriteSchema, TelephonyLineNumberWriteSchema } from '../index'
+import { TelephonyBusinessHoursSchema, TelephonyBusinessHoursWriteSchema, TelephonyLineNumberSchema, TelephonyLineNumberWriteSchema } from '../index'
 
 const empty = { timezone: 'Asia/Riyadh', weekly: [], exceptions: [], closedDestination: null }
 const configured = { ...empty, weekly: [{ day: 0, startMinute: 480, endMinute: 1020 }], exceptions: [{ date: '2026-12-25', windows: [] }], closedDestination: { type: 'hangup' } }
@@ -36,6 +36,10 @@ describe('company business hours', () => {
         expect(TelephonyBusinessHoursWriteSchema.parse({ ...configured, timezone }).timezone).toBe(timezone)
       }
     } finally { lookup.mockRestore() }
+  })
+  it('rejects a response number without followBusinessHours', () => {
+    expect(() => TelephonyLineNumberSchema.parse({ number: '+966500000001', destination: null })).toThrow()
+    expect(TelephonyLineNumberSchema.parse({ number: '+966500000001', destination: null, followBusinessHours: false }).followBusinessHours).toBe(false)
   })
   it('keeps existing DID opt-out and requires an explicit boolean', () => {
     expect(TelephonyLineNumberWriteSchema.parse({ number: '+966500000001', destination: null }).followBusinessHours).toBe(false)

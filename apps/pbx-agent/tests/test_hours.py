@@ -41,6 +41,19 @@ class HoursRoutesTest(unittest.TestCase):
         self.assertEqual(signed_request(self.client, "PUT", "/routing/hours/1", payload=hours_payload(revision=1, timezone="UTC")).status_code, 200)
         self.assertEqual(self.store.get_business_hours("acme", company_id=1).timezone, "Asia/Riyadh")
 
+    def test_answer_says_whether_the_snapshot_was_applied_and_which_revision_is_stored(self) -> None:
+        def put(revision: int) -> dict:
+            response = signed_request(self.client, "PUT", "/routing/hours/1", payload=hours_payload(revision=revision))
+            self.assertEqual(response.status_code, 200)
+            return response.json()
+
+        microseconds = 1_786_000_000_123_456
+        self.assertEqual(put(microseconds), {"applied": True, "revision": microseconds, "company_id": 1})
+        self.assertEqual(put(microseconds), {"applied": False, "revision": microseconds, "company_id": 1})
+        self.assertEqual(put(microseconds - 1), {"applied": False, "revision": microseconds, "company_id": 1})
+        self.assertEqual(put(microseconds + 1), {"applied": True, "revision": microseconds + 1, "company_id": 1})
+        self.assertEqual(self.store.get_business_hours("acme", company_id=1).revision, microseconds + 1)
+
     def test_newer_null_destination_clears_policy_without_reviving_old_revision(self) -> None:
         self.assertEqual(signed_request(self.client, "PUT", "/routing/hours/1", payload=hours_payload()).status_code, 200)
         cleared = hours_payload(revision=2, weekly=[], exceptions=[], closed_destination=None)

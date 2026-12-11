@@ -151,9 +151,13 @@ SIP TLS is disabled by default (`LIWAN_TELEPHONY_SIP_TLS=false`), so `5061/tcp` 
 
 `postgres/01-schema.sql` initializes a fresh volume. On an existing **call-queue-era** volume, `pbx-agent` startup
 runs a repeatable transaction that adds company ownership to lines, extensions and queues, the DID business-hours
-opt-in (default `false`), and `fs_business_hours`. It preserves existing lines, passwords, sessions, routes, queues
+opt-in (default `false`), the line's durable `gateway_reload_pending` flag (default `false`; `PUT /lines/{id}` sets it
+when the trunk gateway changed and clears it after FreeSWITCH reloaded the gateway, so a failed reload is retried on the
+next request; the line's `gateway_token` UUID, replaced by every write, lets the clear apply only to the write that was
+reloaded), and `fs_business_hours`. It preserves existing lines, passwords, sessions, routes, queues
 and recording policy; do not remove the volume for this upgrade. A schedule is local to `(tenant_id, company_id)`;
-its positive revision prevents an older signed retry from replacing a newer policy.
+its positive revision prevents an older signed retry from replacing a newer policy. `apps/pbx-agent/tests/test_hours_postgres.py`
+runs the upgrade three times on a throwaway PostgreSQL cluster and compares the result with `postgres/01-schema.sql`.
 
 A volume created **before call queues** still has `fs_inbound_routes.target_extension` and lacks queue tables;
 that older unsupported layout is refused before any hours migration. The following reset applies only to that

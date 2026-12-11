@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS fs_lines (
     max_concurrent INTEGER NOT NULL DEFAULT 1,
     active BOOLEAN NOT NULL DEFAULT TRUE,
     is_default_outbound BOOLEAN NOT NULL DEFAULT FALSE,
+    gateway_reload_pending BOOLEAN NOT NULL DEFAULT FALSE,
+    gateway_token UUID NOT NULL DEFAULT gen_random_uuid(),
     PRIMARY KEY (tenant_id, line_id)
 );
 

@@ -7186,8 +7186,7 @@
       "capability_match": "all",
       "capability_source": "decorator",
       "feature_keys": [
-        "telephony.enabled",
-        "telephony.ivr"
+        "telephony.enabled"
       ],
       "handler": "get_business_hours",
       "no_capability_reason": null
@@ -15201,6 +15200,20 @@
         "telephony.queues"
       ],
       "handler": "create_break_reason",
+      "no_capability_reason": null
+    },
+    "POST /api/v1/telephony/business-hours/disable": {
+      "addon": "liwan_telephony",
+      "auth": "user",
+      "capability_keys": [
+        "telephony.manage"
+      ],
+      "capability_match": "all",
+      "capability_source": "decorator",
+      "feature_keys": [
+        "telephony.enabled"
+      ],
+      "handler": "disable_business_hours",
       "no_capability_reason": null
     },
     "POST /api/v1/telephony/events": {

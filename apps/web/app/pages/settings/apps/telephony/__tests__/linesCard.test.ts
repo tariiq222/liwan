@@ -389,7 +389,8 @@ function loadLinesCard($api: ReturnType<typeof vi.fn>, canEdit: boolean, hydrate
   return { app, root, errors, hydrated, setQueryData: query.setQueryData }
 }
 
-function loadLineForm($api: ReturnType<typeof vi.fn>, props: { line?: TelephonyLine; backTo?: string; queues?: boolean; ivr?: boolean } = {}, hydrated = Vue.ref(true)) {
+function loadLineForm($api: ReturnType<typeof vi.fn>, plainProps: { line?: TelephonyLine; backTo?: string; queues?: boolean; ivr?: boolean } = {}, hydrated = Vue.ref(true)) {
+  const props = Vue.reactive(plainProps)
   const query = fakeVueQuery()
   const onSaved = vi.fn()
   const baseGlobals = {
@@ -422,7 +423,7 @@ function loadLineForm($api: ReturnType<typeof vi.fn>, props: { line?: TelephonyL
   registerStubs(app)
   const root = node()
   app.mount(root)
-  return { app, root, errors, hydrated, onSaved, setQueryData: query.setQueryData }
+  return { app, root, errors, hydrated, onSaved, props, setQueryData: query.setQueryData }
 }
 
 const settle = async (screen: { errors: unknown[] }) => {
@@ -691,13 +692,72 @@ describe('the telephony line create and edit form', () => {
     expect($api.mock.calls.filter(call => call[1]?.method === 'PATCH').at(-1)?.[1].body).toMatchObject({ numbers: [{ followBusinessHours: false }] })
     screen.app.unmount()
 
-    const hidden = loadLineForm($api, { line, ivr: false })
-    await settle(hidden)
-    expect(byTestId(hidden.root, 'telephony-line-number-hours-0')).toBeUndefined()
-    byTestId(hidden.root, 'telephony-line-form')!.props.onSubmit({ preventDefault: vi.fn() })
-    await settle(hidden)
+    const withdrawn = loadLineForm($api, { line, ivr: false })
+    await settle(withdrawn)
+    expect(byTestId(withdrawn.root, 'telephony-line-number-hours-0')?.props.checked).toBe(true)
+    byTestId(withdrawn.root, 'telephony-line-form')!.props.onSubmit({ preventDefault: vi.fn() })
+    await settle(withdrawn)
     expect($api.mock.calls.filter(call => call[1]?.method === 'PATCH').at(-1)?.[1].body).toMatchObject({ numbers: [{ followBusinessHours: true }] })
-    hidden.app.unmount()
+    withdrawn.app.unmount()
+  })
+
+  it('without the feature offers the opt-in only on a stored following number and never sends a new one', async () => {
+    const line = { ...TRUNK, numbers: [{ ...TRUNK.numbers[0]!, followBusinessHours: true }] }
+    const $api = vi.fn(async (path: string, options: { method?: string; body?: unknown }) => {
+      if (path === '/api/v1/telephony/extensions') return EXTENSIONS
+      if (path === '/api/v1/telephony/lines/host-info') return HOST_INFO
+      if (options.method === 'PATCH') return { ...line, provisioning: null }
+      throw new Error(`Unexpected call ${path}`)
+    })
+    const patched = () => $api.mock.calls.filter(call => call[1]?.method === 'PATCH').at(-1)?.[1].body
+    const submit = async (screen: ReturnType<typeof loadLineForm>) => {
+      byTestId(screen.root, 'telephony-line-form')!.props.onSubmit({ preventDefault: vi.fn() })
+      await settle(screen)
+    }
+
+    const screen = loadLineForm($api, { line, ivr: false })
+    await settle(screen)
+    byTestId(screen.root, 'telephony-line-number-hours-0')!.props.onToggle(false)
+    await Vue.nextTick()
+    await submit(screen)
+    expect(patched()).toMatchObject({ numbers: [{ followBusinessHours: false }] })
+    screen.app.unmount()
+
+    const retyped = loadLineForm($api, { line, ivr: false })
+    await settle(retyped)
+    byTestId(retyped.root, 'telephony-line-number-input-0')!.props.onInput({ value: '+966115999999' })
+    await Vue.nextTick()
+    expect(byTestId(retyped.root, 'telephony-line-number-hours-0')).toBeUndefined()
+    await submit(retyped)
+    expect(patched()).toMatchObject({ numbers: [{ number: '+966115999999', followBusinessHours: false }] })
+    retyped.app.unmount()
+
+    const created = loadLineForm($api, { ivr: false })
+    await settle(created)
+    expect(byTestId(created.root, 'telephony-line-number-hours-0')).toBeUndefined()
+    created.app.unmount()
+  })
+
+  it('without the feature drops the opt-in toggle once the saved line no longer follows', async () => {
+    const line = { ...TRUNK, numbers: [{ ...TRUNK.numbers[0]!, followBusinessHours: true }] }
+    const saved = { ...TRUNK, numbers: [{ ...TRUNK.numbers[0]!, followBusinessHours: false }] }
+    const $api = vi.fn(async (path: string, options: { method?: string; body?: unknown }) => {
+      if (path === '/api/v1/telephony/extensions') return EXTENSIONS
+      if (path === '/api/v1/telephony/lines/host-info') return HOST_INFO
+      if (options.method === 'PATCH') return { ...saved, provisioning: null }
+      throw new Error(`Unexpected call ${path}`)
+    })
+    const screen = loadLineForm($api, { line, ivr: false })
+    await settle(screen)
+    byTestId(screen.root, 'telephony-line-number-hours-0')!.props.onToggle(false)
+    await Vue.nextTick()
+    byTestId(screen.root, 'telephony-line-form')!.props.onSubmit({ preventDefault: vi.fn() })
+    await settle(screen)
+    // The form stays mounted; the edit page hands it the saved line.
+    screen.props.line = saved
+    await settle(screen)
+    expect(byTestId(screen.root, 'telephony-line-number-hours-0')).toBeUndefined()
+    screen.app.unmount()
   })
 
   it('routes a number to a queue when the tenant has the queues feature', async () => {

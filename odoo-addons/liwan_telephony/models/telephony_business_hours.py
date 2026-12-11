@@ -1,6 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 """Company-owned inbound schedule. Empty settings never opt an existing DID in."""
 import re
+from datetime import datetime, timedelta
 from functools import lru_cache
 from zoneinfo import available_timezones
 
@@ -36,6 +37,11 @@ def default_timezone(env):
     return candidate if valid_timezone(candidate) else 'Asia/Riyadh'
 
 
+def snapshot_revision(write_date):
+    """Integer microseconds since the Unix epoch: the cell applies only a strictly greater revision, so it never goes back."""
+    return (write_date - datetime(1970, 1, 1)) // timedelta(microseconds=1)
+
+
 def check_windows(windows, field, env):
     """The same half-open ranges for weekly and dated windows; adjacent windows are valid."""
     previous_end = -1
@@ -53,7 +59,6 @@ class LiwanTelephonyBusinessHours(models.Model):
 
     company_id = fields.Many2one('res.company', required=True, default=lambda self: self.env.company, index=True)
     timezone = fields.Char(required=True, default=lambda self: default_timezone(self.env))
-    revision = fields.Integer(required=True, default=1)
     weekly_ids = fields.One2many('liwan.telephony.hours.weekly', 'hours_id')
     exception_ids = fields.One2many('liwan.telephony.hours.exception', 'hours_id')
     closed_type = fields.Selection(CLOSED_TYPES)
@@ -62,7 +67,6 @@ class LiwanTelephonyBusinessHours(models.Model):
     closed_announcement = fields.Selection(ANNOUNCEMENTS)
 
     _company_unique = models.Constraint('UNIQUE(company_id)', 'Each company has one telephony schedule.')
-    _revision_positive = models.Constraint('CHECK(revision > 0)', 'A schedule revision is positive.')
     _closed_target = models.Constraint(
         "CHECK((closed_extension_id IS NOT NULL) = (closed_type IS NOT DISTINCT FROM 'extension')"
         " AND (closed_queue_id IS NOT NULL) = (closed_type IS NOT DISTINCT FROM 'queue')"
@@ -83,20 +87,29 @@ class LiwanTelephonyBusinessHours(models.Model):
             ]):
                 raise ApiError(422, 'invalid', self.env._('A number follows these hours. Configure its closed destination first.'), field='closedDestination')
 
-    def write(self, vals):
-        # Odoo's write lock serializes concurrent edits; competing snapshots must not share a revision.
-        for hours in self:
-            hours.lock_for_update()
-            hours.invalidate_recordset(['revision'])
-            super(LiwanTelephonyBusinessHours, hours).write({**vals, 'revision': hours.revision + 1})
-        return True
-
     @api.ondelete(at_uninstall=False)
     def _unlink_except_followed(self):
         if self.env['liwan.telephony.line.number'].search_count([
             ('company_id', 'in', self.company_id.ids), ('follow_business_hours', '=', True),
         ]):
             raise ApiError(422, 'invalid', self.env._('A number follows these business hours. Change the number first.'))
+
+    def _liwan_turn_off(self):
+        """Stop every number of the company following these hours and clear the closed destination, keeping the
+        windows. Every line that had a number with the stored opt-in is pushed, ahead of the hours, whatever the IVR
+        feature says: a line's routes carry the effective flag, so the cell learns ``false`` either way."""
+        self.ensure_one()
+        followed = self.env['liwan.telephony.line.number'].search([
+            ('company_id', '=', self.company_id.id), ('follow_business_hours', '=', True),
+        ])
+        lines = followed.line_id
+        followed.write({'follow_business_hours': False})
+        self.write({'closed_type': False, 'closed_extension_id': False, 'closed_queue_id': False, 'closed_announcement': False})
+        followed.flush_recordset()
+        self.flush_recordset()
+        for line in lines:
+            line._liwan_queue_agent_push()
+        self._liwan_queue_agent_push()
 
     def _liwan_agent_payload(self):
         self.ensure_one()
@@ -108,7 +121,7 @@ class LiwanTelephonyBusinessHours(models.Model):
         elif self.closed_type == 'announcement':
             target = self.closed_announcement
         return {
-            'database': self.env.cr.dbname, 'revision': self.revision, 'timezone': self.timezone,
+            'database': self.env.cr.dbname, 'revision': snapshot_revision(self.write_date), 'timezone': self.timezone,
             'weekly': [{'day': row.day, 'start_minute': row.start_minute, 'end_minute': row.end_minute} for row in self.weekly_ids],
             'exceptions': [{'date': row.date.isoformat(), 'windows': [{'start_minute': window.start_minute, 'end_minute': window.end_minute} for window in row.window_ids]} for row in self.exception_ids],
             'closed_destination': {'type': self.closed_type, 'target': target} if self.closed_type else None,
@@ -120,7 +133,19 @@ class LiwanTelephonyBusinessHours(models.Model):
             self.closed_extension_id._liwan_queue_agent_push()
         if self.closed_queue_id:
             self.closed_queue_id._liwan_queue_agent_push()
-        self.env['liwan.telephony.agent']._liwan_request_after_commit('PUT', f'/routing/hours/{self.company_id.id}', self._liwan_agent_payload())
+        payload = self._liwan_agent_payload()
+        company_id = self.company_id.id
+
+        def refused_newer_revision(answer):
+            # An equal revision is a replay the cell already holds; only a newer one it did not apply is lost.
+            answered = answer.get('revision')
+            if answer.get('applied') is not True and (type(answered) is not int or answered > payload['revision']):
+                return f'company {company_id} schedule revision {payload["revision"]} was not applied, the cell holds {answered!r}'
+            return None
+
+        self.env['liwan.telephony.agent']._liwan_request_after_commit(
+            'PUT', f'/routing/hours/{company_id}', payload, check_answer=refused_newer_revision,
+        )
 
 
 class LiwanTelephonyHoursWeekly(models.Model):

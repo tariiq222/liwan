@@ -107,6 +107,9 @@ class FakeCellStore:
         self.extensions: dict[tuple[str, str], bool] = {}
         self.sessions: dict[tuple[str, str], ExtensionSessionRow] = {}
         self.lines: dict[tuple[str, int], LineRow] = {}
+        self.gateway_reload_pending: set[tuple[str, int]] = set()
+        self.gateway_tokens: dict[tuple[str, int], str] = {}
+        self._token_counter = 0
         self.inbound_routes: dict[tuple[str, str], tuple[int, str, str]] = {}
         self.recording_config: dict[str, RecordingConfigRow] = {}
         self.queues: dict[tuple[str, int], QueueRow] = {}
@@ -239,7 +242,7 @@ class FakeCellStore:
         is_default_outbound: bool,
         routes: Sequence[LineRouteRow],
         company_id: int | None = None,
-    ) -> None:
+    ) -> str | None:
         payload: dict[str, object] = {
             "tenant_id": tenant_id,
             "line_id": line_id,
@@ -284,7 +287,7 @@ class FakeCellStore:
         existing = self.lines.get((tenant_id, line_id))
         kept_pw = auth_password if auth_password is not None else (existing.auth_password if existing else None)
         route_rows = tuple(routes) if active else ()
-        self.lines[(tenant_id, line_id)] = LineRow(
+        line = LineRow(
             tenant_id=tenant_id,
             line_id=line_id,
             kind=kind,
@@ -302,11 +305,25 @@ class FakeCellStore:
             routes=route_rows,
             company_id=company_id,
         )
+        self.lines[(tenant_id, line_id)] = line
         for key in [k for k, v in self.inbound_routes.items() if k[0] == tenant_id and v[0] == line_id]:
             del self.inbound_routes[key]
         if active:
             for route in routes:
                 self.inbound_routes[(tenant_id, route.did)] = (line_id, route.target_type, route.target_ref)
+        key = (tenant_id, line_id)
+        before = existing.gateway_signature if existing is not None else None
+        if before != line.gateway_signature:
+            self.gateway_reload_pending.add(key)
+        self._token_counter += 1
+        self.gateway_tokens[key] = f"token-{self._token_counter}"
+        return self.gateway_tokens[key] if key in self.gateway_reload_pending else None
+
+    def clear_gateway_reload(self, tenant_id: str, *, line_id: int, token: str) -> None:
+        self.calls.append(("clear_gateway_reload", {"tenant_id": tenant_id, "line_id": line_id, "token": token}))
+        self._check_failure("clear_gateway_reload")
+        if self.gateway_tokens.get((tenant_id, line_id)) == token:
+            self.gateway_reload_pending.discard((tenant_id, line_id))
 
     def close(self) -> None:
         self.calls.append(("close", {}))
@@ -343,6 +360,8 @@ class FakeCellStore:
         for per_tenant in (self.recording_config, self.queue_config):
             if per_tenant.pop(tenant_id, None) is not None:
                 deleted += 1
+        self.gateway_reload_pending = {key for key in self.gateway_reload_pending if key[0] != tenant_id}
+        self.gateway_tokens = {key: token for key, token in self.gateway_tokens.items() if key[0] != tenant_id}
         tenant_existed = self.tenants.pop(tenant_id, None) is not None
         if tenant_existed:
             deleted += 1
@@ -352,6 +371,8 @@ class FakeCellStore:
         self.calls.append(("delete_line", {"tenant_id": tenant_id, "line_id": line_id}))
         self._check_failure("delete_line")
         self.lines.pop((tenant_id, line_id), None)
+        self.gateway_reload_pending.discard((tenant_id, line_id))
+        self.gateway_tokens.pop((tenant_id, line_id), None)
         for key in [k for k, v in self.inbound_routes.items() if k[0] == tenant_id and v[0] == line_id]:
             del self.inbound_routes[key]
 
@@ -414,11 +435,13 @@ class FakeCellStore:
                 candidates.append((tid, line_id, target_type, target_ref, static_ip))
         return _select_ip_did_match(candidates, local_ip)
 
-    def upsert_business_hours(self, hours: BusinessHoursRow) -> None:
+    def upsert_business_hours(self, hours: BusinessHoursRow) -> tuple[bool, int]:
         self._check_failure("upsert_business_hours")
         current = self.business_hours.get((hours.tenant_id, hours.company_id))
         if current is None or hours.revision > current.revision:
             self.business_hours[(hours.tenant_id, hours.company_id)] = hours
+            return True, hours.revision
+        return False, current.revision
 
     def get_business_hours(self, tenant_id: str, *, company_id: int) -> BusinessHoursRow | None:
         return self.business_hours.get((tenant_id, company_id))

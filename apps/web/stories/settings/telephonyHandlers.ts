@@ -78,6 +78,7 @@ export function telephonyHandlers(scenario: { queues?: TelephonyQueue[]; breakRe
   return {
     msw: { handlers: { telephony: [
       http.get('/api/v1/telephony/business-hours', read(telephonyBusinessHours)),
+      http.post('/api/v1/telephony/business-hours/disable', () => HttpResponse.json({ ...telephonyBusinessHours, closedDestination: null })),
       http.put('/api/v1/telephony/business-hours', async ({ request }) => {
         const values = await request.json() as TelephonyBusinessHoursWrite
         const destination = values.closedDestination

@@ -266,21 +266,23 @@ function loadEditPage(options: {
   return { app, root, errors, toast, navigateTo, setQueryData: query.setQueryData }
 }
 
-function loadSettingsPage(initialPath: string) {
+function loadSettingsPage(initialPath: string, hoursPlanned = true) {
   const route = Vue.reactive({ path: initialPath })
   const globals = {
     computed: Vue.computed,
     useRoute: () => route,
     useI18n: () => ({ t: (key: string) => key }),
     useAccess: () => ({ can: () => true }),
+    useMe: () => ({ me: Vue.ref({}) }),
     useSettingsPage: () => ({
       parts: Vue.ref([{ id: 'lines' }, { id: 'extensions' }, { id: 'recording' }, { id: 'queues' }]),
-      shows: () => true,
+      shows: (part: string) => part !== 'businessHours' || hoursPlanned,
     }),
   }
-  const stub = (testId: string) => Vue.defineComponent({ setup() { return () => Vue.h('div', { 'data-testid': testId }) } })
+  const stub = (testId: string) => Vue.defineComponent({ inheritAttrs: false, setup(_, { attrs }) { return () => Vue.h('div', { 'data-testid': testId, 'data-withdrawn': 'withdrawn' in attrs }) } })
   const page = evalSfc(compiledSettingsPage, {
     vue: Vue,
+    '@/modules/registry': { hasFeature: () => false },
     '@/components/telephony/TelephonyBusinessHoursSettingsCard.vue': stub('business-hours-card-stub'),
     '@/components/telephony/TelephonyBreakReasonsCard.vue': stub('break-reasons-card-stub'),
     '@/components/telephony/TelephonyLinesCard.vue': stub('lines-card-stub'),
@@ -497,5 +499,17 @@ describe('the telephony settings wrapper page routing', () => {
     expect(byTestId(screen.root, 'settings-shell')).toBeTruthy()
     expect(byTestId(screen.root, 'nuxt-page')).toBeTruthy()
     screen.app.unmount()
+  })
+
+  it('renders the business-hours card as withdrawn only when the feature is gone and the user manages telephony', async () => {
+    const planned = loadSettingsPage('/settings/apps/telephony')
+    await Vue.nextTick()
+    expect(byTestId(planned.root, 'business-hours-card-stub')?.props['data-withdrawn']).toBe(false)
+    planned.app.unmount()
+
+    const withdrawn = loadSettingsPage('/settings/apps/telephony', false)
+    await Vue.nextTick()
+    expect(byTestId(withdrawn.root, 'business-hours-card-stub')?.props['data-withdrawn']).toBe(true)
+    withdrawn.app.unmount()
   })
 })

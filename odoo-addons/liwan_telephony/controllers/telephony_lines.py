@@ -26,6 +26,7 @@ from odoo.addons.liwan_api.controllers.common import (
 from odoo.addons.liwan_telephony.models.agent_client import AGENT_BAD_ANSWER
 from odoo.addons.liwan_telephony.models.feature_registry import (
     EVENTS_FEATURE,
+    IVR_FEATURE,
     QUEUES_FEATURE,
 )
 from odoo.addons.liwan_telephony.models.telephony_extension import EXTENSION_NUMBER
@@ -175,7 +176,12 @@ def parse_destination(value, types, field):
     return kind, target
 
 
-def _numbers(value):
+def _numbers(value, following):
+    """The number entries of a write; ``following`` is the numbers of the line that already follow the business hours.
+
+    Turning the opt-in on needs the IVR feature; keeping or clearing it does not, so a line stays editable once the
+    feature is withdrawn.
+    """
     if not isinstance(value, list):
         _refuse('numbers', f'numbers must be a list of number entries, each in E.164, {E164_EXAMPLE}')
     seen = set()
@@ -192,6 +198,8 @@ def _numbers(value):
         follows = item.get('followBusinessHours', False)
         if type(follows) is not bool:
             _refuse('numbers', request.env._('followBusinessHours must be a boolean'))
+        if follows and number not in following:
+            request.env['liwan.entitlement.service'].require(IVR_FEATURE)
         destination = item.get('destination')
         kind, target = (
             (False, None) if destination is None
@@ -255,9 +263,10 @@ def parse_line(payload, creating, line=None):
     if 'authUsername' in payload:
         values['auth_username'] = _nullable(payload, 'authUsername', _username)
     if 'numbers' in payload:
+        following = frozenset(line.number_ids.filtered('follow_business_hours').mapped('number')) if line else frozenset()
         values['number_ids'] = [
             Command.clear(),
-            *[Command.create(entry) for entry in _numbers(payload['numbers'])],
+            *[Command.create(entry) for entry in _numbers(payload['numbers'], following)],
         ]
     if 'outboundFormat' in payload:
         values['outbound_format'] = _nullable(payload, 'outboundFormat', _dial_prefix) or False
@@ -444,7 +453,7 @@ class TelephonyLinesController(http.Controller):
         line = get_visible_record('liwan.telephony.line', line_id)
         agent = request.env['liwan.telephony.agent']
         line._liwan_push_routing_dependencies(after_commit=False)
-        agent._liwan_request('PUT', f'/lines/{line.id}', line._liwan_agent_payload())
+        agent._liwan_request('PUT', f'/lines/{line.id}', {**line._liwan_agent_payload(), 'reload_gateway': True})
         answer = agent._liwan_request('POST', f'/lines/{line.id}/test', {'database': request.env.cr.dbname})
         state = answer.get('state')
         if state not in TEST_RESULT_STATES:

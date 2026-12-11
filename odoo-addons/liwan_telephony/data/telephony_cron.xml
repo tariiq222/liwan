@@ -13,7 +13,10 @@
         <field name="active" eval="True"/>
     </record>
 
-    <!-- Repairs a push the agent missed: the queue settings, the queues and the agent statuses of every company. -->
+    <!-- Repairs a push the agent missed: for every company with a business-hours record, all its lines and then its
+         schedule (whatever the IVR feature says, so a lost "follow, then not follow" push is repaired), and the queue
+         settings, the queues and the agent statuses of every company. Sending an unchanged line again is safe: the
+         agent reloads a trunk only when its definition changed. A company without a schedule gets no line here. -->
     <record id="ir_cron_liwan_telephony_queue_resync" model="ir.cron">
         <field name="name">Telephony: resend queues and agent statuses</field>
         <field name="model_id" ref="model_liwan_telephony_cron"/>

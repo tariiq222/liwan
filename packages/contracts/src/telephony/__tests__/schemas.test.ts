@@ -260,13 +260,13 @@ describe('the extension and line shapes', () => {
     const number = '+966112223334'
     const empty = { extension: null, queue: null, announcement: null, number: null }
     const queue = { ...empty, type: 'queue', queue: { id: 8, name: 'Support' } }
-    expect(TelephonyLineNumberSchema.parse({ number, destination: queue }).destination?.type).toBe('queue')
+    expect(TelephonyLineNumberSchema.parse({ number, followBusinessHours: false, destination: queue }).destination?.type).toBe('queue')
     for (const destination of [
       { ...empty, type: 'hangup' },
       { ...empty, type: 'announcement', announcement: 'closed' },
       { ...empty, type: 'external', number },
     ]) {
-      expect(() => TelephonyLineNumberSchema.parse({ number, destination })).toThrow()
+      expect(() => TelephonyLineNumberSchema.parse({ number, followBusinessHours: false, destination })).toThrow()
     }
 
     for (const destination of [{ type: 'extension', extensionId: 2 }, { type: 'queue', queueId: 8 }, null]) {

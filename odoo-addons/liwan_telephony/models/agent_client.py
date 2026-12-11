@@ -148,10 +148,11 @@ class LiwanTelephonyAgent(models.AbstractModel):
         return answer
 
     @api.model
-    def _liwan_request_after_commit(self, method, path, body=None):
+    def _liwan_request_after_commit(self, method, path, body=None, *, check_answer=None):
         """Send ``method path`` once this transaction has committed, so the agent never holds what Odoo rolled back.
 
         A deployment with no agent has nothing to tell. A request that fails is a logged warning naming the database.
+        ``check_answer(answer)`` returns the reason the agent's answer is a problem, or ``None``; a reason is logged the same way.
         """
         config = self._liwan_config()
         if not (config[0] and config[1]):
@@ -160,7 +161,10 @@ class LiwanTelephonyAgent(models.AbstractModel):
 
         def send():
             try:
-                self._liwan_request(method, path, body, config=config)
+                answer = self._liwan_request(method, path, body, config=config)
+                reason = check_answer(answer) if check_answer else None
+                if reason:
+                    _log_failed_request(database, method, path, reason)
             except ApiError as error:
                 _log_failed_request(database, method, path, error.message)
             except Exception as error:  # noqa: BLE001 - a postcommit hook must not raise after the commit

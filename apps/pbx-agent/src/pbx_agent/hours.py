@@ -8,6 +8,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
+from pbx_agent.destinations import TARGET_PATTERNS
+
 IANA_TIMEZONES = available_timezones()
 
 
@@ -52,11 +54,10 @@ class ClosedDestination(BaseModel):
 
     @model_validator(mode="after")
     def valid_target(self) -> ClosedDestination:
-        patterns = {"extension": r"[0-9]{2,10}", "queue": r"[1-9][0-9]{0,9}", "announcement": r"unavailable|try_later|closed"}
         if self.type == "hangup":
             if self.target is not None:
                 raise ValueError("hangup takes no target")
-        elif self.target is None or re.fullmatch(patterns[self.type], self.target) is None:
+        elif self.target is None or TARGET_PATTERNS[self.type].fullmatch(self.target) is None:
             raise ValueError("invalid closed destination")
         return self
 
