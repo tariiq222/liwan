@@ -13,7 +13,7 @@ import { signalGroup, terminateGroup } from '../process-group.js'
  * The worker never half-closes before the `exit` line; ending the stream early is the signal to stop the effect.
  *
  * Transport: `LIWAN_EFFECT_SOCKET` set connects to that unix socket (systemd starts the gate as its own account there, and no worker
- * environment crosses); unset spawns the same gate as a child (local stack and tests) with an explicit `--scope local|network`, so a local network-scoped call is served the same way. The two purges that need the network (`scope: 'network'`)
+ * environment crosses); unset spawns the same gate as a child (local stack and tests) with an explicit `--scope local|network`. Spawn mode delivers the request and its scope to the gate only: `effectEnv()` passes none of the purges' settings or secrets (the bucket, the prune key, the drill store root, the telephony agent's address and token), by design, so in this mode the two purges cannot succeed (`offsite_purge_failed`, `not_configured`) and a tenant deletion stops at the preflight. The two purges that need the network (`scope: 'network'`)
  * use `LIWAN_EFFECT_NETWORK_SOCKET` instead, a second instance of the gate without docker; with the main socket set and that one missing they fail
  * with `effect_network_socket_missing` and never reach the docker-capable instance.
  */

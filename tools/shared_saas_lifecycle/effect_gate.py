@@ -1,8 +1,8 @@
 """The only entry to the shared SaaS lifecycle effects (docker boundary).
 
 The control-plane worker has no docker access. systemd starts this gate once per connection as the
-`liwan-effect` account with the socket as stdin and stdout; local stacks and tests spawn it directly with
-pipes and give it `--scope` themselves. One wire protocol either way, JSON lines:
+`liwan-effect` account with the socket as stdin and stdout; a local stack or a test spawns it as a child with its
+own stdio (a pipe or a socketpair) and gives it `--scope` itself. One wire protocol either way, JSON lines:
 
     in   line 1  {"effect": "<name>"}      name from EFFECTS
     in   line 2  the effect request, at most MAX_REQUEST bytes, without a `config` field, matching the effect's schema
