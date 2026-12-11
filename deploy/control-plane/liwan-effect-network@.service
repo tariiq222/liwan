@@ -1,11 +1,15 @@
 # One network tenant lifecycle effect per connection, started by liwan-effect-network.socket (Accept=yes):
 # stdin and stdout are the accepted socket. It runs the same gate as liwan-effect@.service (the gate checks
-# the request, the trust of the runtime files and the deletion flag) with LIWAN_EFFECT_SCOPE=network, so it serves
+# the request, the trust of the runtime files and the deletion flag) with `--scope network` on its command line (never the environment, which an EnvironmentFile= line could override), so it serves
 # only the off-site backup purge and the telephony cell purge and refuses every other effect (`effect_scope_refused`).
 #
 # This instance has NO docker: the account is not in the docker group, and the docker socket, containerd and the
 # backup keyring are unreachable. What it holds instead are the two secrets of the purges (the bucket's prune key
 # and the telephony agent's admin token), which the docker instance and the control-plane worker never see.
+#
+# State: it writes only in <state>/tenant-telephony (the telephony purge's lock directory; init-host.sh creates it) and cannot see the other
+# state directories or the backup keyring, which the gate's trust rule skips for this scope. A drill store root
+# (LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT) is writable only if the host drop-in adds it to ReadWritePaths=.
 #
 # Network: the repository ships `IPAddressDeny=any` and `IPAddressAllow=localhost`, so a fresh install reaches
 # nothing but loopback (the telephony agent's private port, a drill store) and the off-site purge fails closed
@@ -33,11 +37,10 @@ StandardInput=socket
 StandardOutput=socket
 StandardError=journal
 WorkingDirectory=/opt/liwan/current
-ExecStart=/usr/bin/python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate
+ExecStart=/usr/bin/python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate --scope network
 Environment=PATH=/usr/bin:/bin
 Environment=HOME=/nonexistent
 Environment=LIWAN_SHARED_RUNTIME_CONFIG=/srv/liwan/control/config/shared-runtime.json
-Environment=LIWAN_EFFECT_SCOPE=network
 EnvironmentFile=-/etc/liwan/effect.env
 EnvironmentFile=-/etc/liwan/effect-network.env
 KillMode=control-group
@@ -69,8 +72,8 @@ SystemCallFilter=@system-service
 SystemCallFilter=~@privileged
 SystemCallErrorNumber=EPERM
 MemoryDenyWriteExecute=true
-ReadWritePaths=/srv/liwan/control/state
-InaccessiblePaths=-/run/docker.sock -/run/containerd -/etc/liwan/backup-keys
+ReadWritePaths=/srv/liwan/control/state/tenant-telephony
+InaccessiblePaths=-/run/docker.sock -/run/containerd -/etc/liwan/backup-keys -/srv/liwan/control/state/reservations -/srv/liwan/control/state/credentials -/srv/liwan/control/state/classifications -/srv/liwan/control/state/restore-effects -/srv/liwan/control/state/reconfigure -/srv/liwan/control/state/runtime-gate-history -/srv/liwan/control/state/tenant-storage -/srv/liwan/control/state/backups -/srv/liwan/control/state/restore-registry
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 IPAddressDeny=any
 IPAddressAllow=localhost

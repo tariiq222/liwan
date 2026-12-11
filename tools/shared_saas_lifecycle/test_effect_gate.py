@@ -5,6 +5,7 @@ import json
 import os
 import re
 import select
+import socket
 import stat
 import sys
 import tempfile
@@ -107,7 +108,7 @@ class Connection:
         self.buffer = b''
         self.thread = threading.Thread(target=lambda: self.result.append(gate.run(
             self.in_r, self.out_w, env, stop=self.stop, effects=case.effects, argv=case.argv, grace=grace,
-            head_timeout=2, euid=kwargs.get('euid', case.euid), lstat=kwargs.get('lstat', case.lstat), validator=kwargs.get('validator', lambda _effect, request: request))))
+            head_timeout=2, euid=kwargs.get('euid', case.euid), lstat=kwargs.get('lstat', case.lstat), validator=kwargs.get('validator', lambda _effect, request: request), scope=kwargs.get('scope'))))
         self.thread.start()
         if head is not None:
             os.write(self.in_w, head if isinstance(head, bytes) else (json.dumps(head) + '\n').encode())
@@ -270,6 +271,41 @@ class TrustRuleTests(unittest.TestCase):
         # restore-registry: a real directory owned by the gate's account, group-writable for the worker (see RestoreRegistryTests)
         gate.check_state_dir('/srv/s', 700, self.fs(dict(good, **{'/srv/s/restore-registry': (stat.S_IFDIR | 0o775, 700)})))
 
+    def test_the_network_scope_trusts_only_the_state_directory_it_uses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = os.path.join(directory, 'runtime.json')
+            with open(config, 'w') as handle:
+                json.dump({'composeFile': '/srv/c/compose.yml', 'envFile': '/srv/c/stack.env', 'stateDir': '/srv/s'}, handle)
+            entries = {'/': (self.DIR, 0), '/srv': (self.DIR, 0), '/srv/c': (self.DIR, 700), '/srv/c/compose.yml': (self.FILE, 700),
+                       '/srv/c/stack.env': (self.FILE, 700), '/srv/s': (stat.S_IFDIR | 0o3770, 0),
+                       '/srv/s/tenant-telephony': (self.DIR, 700)}
+            for name in gate.EFFECT_STATE_DIRS:
+                entries.setdefault('/srv/s/' + name, (self.DIR, 700))
+            # the files are root-owned here, so the check on the real config path itself is the fake one's
+            entries[config] = (self.FILE, 0)
+            for part in (directory, os.path.dirname(directory)):
+                entries[part] = (self.DIR, 0)
+            env = {gate.CONFIG_ENV: config}
+            hidden = dict(entries, **{'/srv/s/credentials': (stat.S_IFDIR, 0), '/srv/s/restore-registry': (stat.S_IFDIR, 0)})  # an inaccessible node: root-owned, mode 0
+            ancestors = {}
+            current = os.path.dirname(config)
+            while current != '/':
+                ancestors[current] = (self.DIR, 0)
+                current = os.path.dirname(current)
+            for scope, expected in ((gate.NETWORK_SCOPE, None), (gate.LOCAL_SCOPE, 'runtime_untrusted'), (None, 'runtime_untrusted')):
+                with self.subTest(scope=scope):
+                    lstat = self.fs(dict(hidden, **ancestors))
+                    if expected is None:
+                        self.assertEqual('/srv/s', gate.load_config(env, 700, lstat, scope)['stateDir'])
+                    else:
+                        with self.assertRaises(gate.Refusal) as caught:
+                            gate.load_config(env, 700, lstat, scope)
+                        self.assertEqual(expected, caught.exception.code)
+            # the one directory the network instance uses is still held to the rule
+            bad = self.fs(dict(hidden, **ancestors, **{'/srv/s/tenant-telephony': (self.DIR, 999)}))
+            with self.assertRaises(gate.Refusal):
+                gate.load_config(env, 700, bad, gate.NETWORK_SCOPE)
+
 
 class RestoreRegistryTests(unittest.TestCase):
     """restore-registry is bind-mounted into containers; the worker must not be able to swap it for a link."""
@@ -418,8 +454,8 @@ class DeletionSwitchTests(GateCase):
     def flagged(self):
         return dict(self.env, **{gate.DELETION_ENV: 'true'})
 
-    def reaches_the_effect(self, effect, request, env=None):
-        conn = self.connect({'effect': effect}, request, env=env)
+    def reaches_the_effect(self, effect, request, env=None, **kwargs):
+        conn = self.connect({'effect': effect}, request, env=env, **kwargs)
         self.assertIn('request', conn.read_line())
         conn.send({'proceed': True})
         conn.finish()
@@ -442,60 +478,82 @@ class DeletionSwitchTests(GateCase):
         self.reaches_the_effect('tenant_telephony_effect', telephony_purge_request(dryRun=True))
         self.reaches_the_effect('tenant_telephony_effect', telephony_purge_request(), env=self.flagged())
 
-    def scoped(self, scope, **over):
-        return dict(self.env, **{gate.SCOPE_ENV: scope}, **over)
+    def refused_as(self, code, effect, request, **kwargs):
+        lines, _ = self.converse({'effect': effect}, request, **kwargs)
+        self.assertEqual([{'error_code': code}, {'exit': 2}], lines, (effect, request))
 
     def test_the_network_scope_serves_only_the_two_purges(self):
-        network = self.scoped('network', **{gate.DELETION_ENV: 'true'})
         for effect, request in (('tenant_offsite_purge_effect', offsite_request()),
                                 ('tenant_telephony_effect', telephony_purge_request())):
             with self.subTest(effect=effect):
-                self.reaches_the_effect(effect, request, env=network)
+                self.reaches_the_effect(effect, request, env=self.flagged(), scope='network')
         refused = [('tenant_telephony_effect', telephony_request(operation=operation)) for operation in ('ensure', 'verify', 'suspend', 'resume', 'drop')]
         refused += [('tenant_drop_effect', drop_request()), ('tenant_storage_effect', storage_request()), ('echo', {'action': 'x'})]
         for effect, request in refused:
             with self.subTest(effect=effect, request=request):
-                lines, _ = self.converse({'effect': effect}, request, env=network)
-                self.assertEqual([{'error_code': 'effect_scope_refused'}, {'exit': 2}], lines)
+                self.refused_as('effect_scope_refused', effect, request, env=self.flagged(), scope='network')
 
     def test_the_local_scope_refuses_exactly_the_two_purges(self):
-        local = self.scoped('local', **{gate.DELETION_ENV: 'true'})
         for effect, request in (('tenant_offsite_purge_effect', offsite_request()), ('tenant_offsite_purge_effect', offsite_request(dryRun=True)),
                                 ('tenant_telephony_effect', telephony_purge_request()), ('tenant_telephony_effect', telephony_purge_request(dryRun=True))):
             with self.subTest(effect=effect, request=request):
-                lines, _ = self.converse({'effect': effect}, request, env=local)
-                self.assertEqual([{'error_code': 'effect_scope_refused'}, {'exit': 2}], lines)
+                self.refused_as('effect_scope_refused', effect, request, env=self.flagged(), scope='local')
         for effect, request in (('tenant_drop_effect', drop_request()), ('tenant_storage_effect', storage_request(operation='drop')),
                                 ('tenant_telephony_effect', telephony_request(operation='drop')), ('tenant_telephony_effect', telephony_request(operation='verify')),
                                 ('echo', {'action': 'x'})):
             with self.subTest(effect=effect, request=request):
-                self.reaches_the_effect(effect, request, env=local)
+                self.reaches_the_effect(effect, request, env=self.flagged(), scope='local')
 
-    def test_an_unset_scope_serves_everything_and_an_unknown_one_refuses_everything(self):
+    def test_the_local_scope_refuses_to_run_while_its_environment_holds_a_network_secret(self):
+        for name in gate.NETWORK_ONLY_ENV:
+            env = dict(self.flagged(), **{name: 'x'})
+            with self.subTest(name=name):
+                # before any effect, whatever the effect is
+                for effect, request in (('echo', {'action': 'x'}), ('tenant_drop_effect', drop_request()), ('tenant_offsite_purge_effect', offsite_request())):
+                    self.refused_as('network_secrets_present', effect, request, env=env, scope='local')
+                # the network instance and a spawned gate hold them by design
+                self.reaches_the_effect('tenant_offsite_purge_effect', offsite_request(), env=env, scope='network')
+                self.reaches_the_effect('echo', {'action': 'x'}, env=env)
+
+    def test_no_scope_serves_everything_and_an_unknown_one_refuses_everything(self):
         self.reaches_the_effect('tenant_offsite_purge_effect', offsite_request(), env=self.flagged())
         self.reaches_the_effect('tenant_drop_effect', drop_request(), env=self.flagged())
-        for value in ('', 'Network', 'all', 'docker'):
+        for value in ('', 'Network', 'all', 'docker', gate.MISSING_SCOPE):
             with self.subTest(scope=value):
-                lines, _ = self.converse({'effect': 'echo'}, {}, env=self.scoped(value))
-                self.assertEqual([{'error_code': 'effect_scope_refused'}, {'exit': 2}], lines)
+                self.refused_as('effect_scope_refused', 'echo', {}, scope=value)
+
+    def test_the_environment_never_sets_the_scope(self):
+        # an `EnvironmentFile=` line cannot widen or narrow a gate: the variable is not read at all
+        self.assertFalse(hasattr(gate, 'SCOPE_ENV'))
+        env = dict(self.flagged(), LIWAN_EFFECT_SCOPE='network')
+        self.reaches_the_effect('tenant_drop_effect', drop_request(), env=env)
+        self.refused_as('effect_scope_refused', 'tenant_drop_effect', drop_request(), env=dict(self.flagged(), LIWAN_EFFECT_SCOPE='local'), scope='network')
+
+    def test_the_command_line_gives_the_scope_and_a_socket_without_one_serves_nothing(self):
+        pipe_r, pipe_w = os.pipe()
+        left, right = socket.socketpair()
+        self.addCleanup(lambda: [os.close(fd) for fd in (pipe_r, pipe_w)] + [left.close(), right.close()])
+        self.assertIsNone(gate.scope_from([], pipe_r))  # a spawned gate: stdin is a pipe
+        self.assertEqual(gate.MISSING_SCOPE, gate.scope_from([], left.fileno()))  # systemd activation: stdin is a socket
+        for argv in (['--scope', 'local'], ['--scope', 'network']):
+            self.assertEqual(argv[1], gate.scope_from(argv, left.fileno()))
+            self.assertEqual(argv[1], gate.scope_from(argv, pipe_r))
+        for argv in (['--scope'], ['--scope', 'docker'], ['--scope', ''], ['local'], ['--scope', 'local', 'x'], ['--scope=local'], ['-x']):
+            with self.subTest(argv=argv):
+                self.assertEqual(gate.MISSING_SCOPE, gate.scope_from(argv, pipe_r))
 
     def test_the_deletion_flag_still_guards_a_purge_in_the_network_scope(self):
-        network = self.scoped('network')
-        for request in (offsite_request(), offsite_request(dryRun=False)):
-            lines, _ = self.converse({'effect': 'tenant_offsite_purge_effect'}, request, env=network)
-            self.assertEqual([{'error_code': 'deletion_disabled'}, {'exit': 2}], lines)
-        lines, _ = self.converse({'effect': 'tenant_telephony_effect'}, telephony_purge_request(), env=network)
-        self.assertEqual([{'error_code': 'deletion_disabled'}, {'exit': 2}], lines)
-        self.reaches_the_effect('tenant_offsite_purge_effect', offsite_request(dryRun=True), env=network)
-        self.reaches_the_effect('tenant_telephony_effect', telephony_purge_request(dryRun=True), env=network)
+        for effect, request in (('tenant_offsite_purge_effect', offsite_request()), ('tenant_offsite_purge_effect', offsite_request(dryRun=False)),
+                                ('tenant_telephony_effect', telephony_purge_request())):
+            self.refused_as('deletion_disabled', effect, request, scope='network')
+        self.reaches_the_effect('tenant_offsite_purge_effect', offsite_request(dryRun=True), scope='network')
+        self.reaches_the_effect('tenant_telephony_effect', telephony_purge_request(dryRun=True), scope='network')
 
     def test_the_scope_check_runs_after_the_schema_and_before_the_flag(self):
         # a schema-invalid request is request_invalid whatever the scope; a valid one in the wrong scope never reaches the flag check
         self.effects.update({name: 'echo' for name in gate.EFFECTS})
-        lines, _ = self.converse({'effect': 'tenant_offsite_purge_effect'}, {**offsite_request(), 'x': 1}, env=self.scoped('local'), validator=schema.validate)
-        self.assertEqual([{'error_code': 'request_invalid'}, {'exit': 2}], lines)
-        lines, _ = self.converse({'effect': 'tenant_offsite_purge_effect'}, offsite_request(), env=self.scoped('local'), validator=schema.validate)
-        self.assertEqual([{'error_code': 'effect_scope_refused'}, {'exit': 2}], lines)
+        self.refused_as('request_invalid', 'tenant_offsite_purge_effect', {**offsite_request(), 'x': 1}, scope='local', validator=schema.validate)
+        self.refused_as('effect_scope_refused', 'tenant_offsite_purge_effect', offsite_request(), scope='local', validator=schema.validate)
 
     def test_a_telephony_drop_needs_the_flag_and_the_other_operations_do_not(self):
         lines, _ = self.converse({'effect': 'tenant_telephony_effect'}, telephony_request(operation='drop'))

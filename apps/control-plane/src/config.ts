@@ -33,10 +33,16 @@ export type Config = {
   invokeAdapter?: (invocation: import('./worker.js').OperatorInvocation) => Promise<{ code: number; receipt: Record<string, unknown> }>
 }
 
+const NETWORK_EFFECT_SECRET = /^(?:LIWAN_BACKUP_S3_PRUNE_|LIWAN_TELEPHONY_(?:ADMIN_TOKEN|AGENT_URL)$)/
+
 export function getConfig(): Config & { paymentTokenKeyring: Keyring; databaseUrl: string; host: string; port: number; tls?: { key: Buffer; cert: Buffer } } {
   const required = (name: string) => { const value = process.env[name]; if (!value) throw new Error(`${name} is required`); return value }
   // The owner's URL belongs to control-migrate alone; a service that sees it could migrate or reshape the schema.
   if (process.env.CONTROL_MIGRATION_DATABASE_URL) throw new Error('CONTROL_MIGRATION_DATABASE_URL belongs to control-migrate and must not be set for a service')
+  // The secrets of the off-site and telephony purges belong to the network effect gate (/etc/liwan/effect-network.env). A service that holds one
+  // could run what the gate exists to keep out of its reach, so a host that still has them in an old env file stops here, by name, never by value.
+  const heldNetworkSecret = Object.keys(process.env).find(name => NETWORK_EFFECT_SECRET.test(name) && process.env[name])
+  if (heldNetworkSecret) throw new Error(`${heldNetworkSecret} belongs to the network effect gate and must not be set for a service`)
   const installationId = required('CONTROL_INSTALLATION_ID')
   const key = required('CONTROL_SERVICE_KEY')
   if (Buffer.byteLength(key) < 32) throw new Error('CONTROL_SERVICE_KEY must contain at least 32 bytes')

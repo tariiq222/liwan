@@ -91,9 +91,13 @@ export function createDeletionEffects(config: Config, runtime: SharedRuntimeConf
         request: { action: stage satisfies DropStage, dryRun, plan: plan satisfies EffectPlan, planDigest } })
     },
     /** The prune key and the bucket live in the environment of the gate's network instance: this runs its effect and holds neither. */
-    async purgeOffsite({ tenantId, settleSeconds, assertOwned }) {
+    async purgeOffsite({ tenantId, settleSeconds, dryRun, assertOwned }) {
       const result = await runPermitted({ deps, config, effect: 'tenant_offsite_purge_effect', scope: 'network', assertOwned, signal, heartbeatMs: options.heartbeatMs, timeoutMs: OFFSITE_TIMEOUT_MS,
-        request: { action: 'purge', dryRun: false, tenantId, settleSeconds } })
+        request: { action: 'purge', dryRun, tenantId, settleSeconds } })
+      if (dryRun) {
+        if (result.state !== 'would_purge') throw Error('offsite_purge_failed')
+        return { state: 'would_purge' }
+      }
       if (result.state !== 'empty') throw Error('offsite_purge_failed')
       return { state: 'empty', ...countsOnly(result) }
     },
@@ -113,10 +117,14 @@ export function createDeletionEffects(config: Config, runtime: SharedRuntimeConf
       return { state: removed > 0 ? 'unbound' : 'absent' }
     },
     /** The agent address and its admin token live in the environment of the gate's network instance: this runs its effect and holds neither. The request always names the tenant's database. */
-    async cleanTelephony({ tenantId, database, assertOwned }) {
+    async cleanTelephony({ tenantId, database, dryRun, assertOwned }) {
       const body = await runPermitted({ deps, config, effect: 'tenant_telephony_effect', scope: 'network', assertOwned, signal, heartbeatMs: options.heartbeatMs, timeoutMs: TELEPHONY_TIMEOUT_MS,
-        request: { schemaVersion: 1, operation: 'purge', tenantId, database, requestId: randomUUID(), dryRun: false } })
+        request: { schemaVersion: 1, operation: 'purge', tenantId, database, requestId: randomUUID(), dryRun } })
       if (body.state === 'not_configured') return { state: 'not_configured' }
+      if (dryRun) {
+        if (body.state !== 'would_purge') throw Error('telephony_purge_failed')
+        return { state: 'would_purge' }
+      }
       const nonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
       if ((body.state !== 'purged' && body.state !== 'absent')
         || !nonNegInt(body.cell_rows_deleted) || !nonNegInt(body.queue_rows_deleted)

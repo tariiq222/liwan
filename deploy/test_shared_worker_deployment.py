@@ -354,7 +354,7 @@ class EffectBoundaryUnits(unittest.TestCase):
         self.assertEqual('socket', service['StandardOutput'])
         self.assertEqual('journal', service['StandardError'])
         self.assertEqual('/opt/liwan/current', service['WorkingDirectory'])
-        self.assertEqual('/usr/bin/python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate', service['ExecStart'])
+        self.assertEqual('/usr/bin/python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate --scope local', service['ExecStart'])
         self.assertEqual('control-group', service['KillMode'])
         self.assertEqual('90', service['TimeoutStopSec'])
         self.assertEqual('7500', service['RuntimeMaxSec'])
@@ -362,7 +362,7 @@ class EffectBoundaryUnits(unittest.TestCase):
         self.assertNotIn('Install', self.effect, 'a template instance is started by its socket, never enabled')
         # The gate reads its runtime config from its own environment and the docker client config from a root-owned directory.
         self.assertEqual(['PATH=/usr/bin:/bin', 'HOME=/nonexistent', 'DOCKER_CONFIG=/etc/liwan/docker',
-                          'LIWAN_SHARED_RUNTIME_CONFIG=/srv/liwan/control/config/shared-runtime.json', 'LIWAN_EFFECT_SCOPE=local'],
+                          'LIWAN_SHARED_RUNTIME_CONFIG=/srv/liwan/control/config/shared-runtime.json'],
                          self.values(self.effect['Service'], 'Environment'))
 
     def test_the_deletion_kill_switch_is_set_for_the_gate_only_by_an_optional_operator_file(self):
@@ -382,19 +382,25 @@ class EffectBoundaryUnits(unittest.TestCase):
         self.assertEqual('liwan-effect', service['User'])
         self.assertEqual('liwan-worker', service['Group'])
         self.assertNotIn('SupplementaryGroups', service)
-        self.assertEqual('/usr/bin/python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate', service['ExecStart'])
-        self.assertEqual(dict(self.effect['Service'])['ExecStart'], service['ExecStart'])
+        # The same gate, told its scope on the command line: the environment cannot set it, and an EnvironmentFile= line cannot change it.
+        self.assertEqual('/usr/bin/python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate --scope network', service['ExecStart'])
+        self.assertEqual(dict(self.effect['Service'])['ExecStart'].replace('--scope local', '--scope network'), service['ExecStart'])
         for key in ('UMask', 'StandardInput', 'StandardOutput', 'StandardError', 'WorkingDirectory', 'KillMode', 'TimeoutStopSec', 'RuntimeMaxSec'):
             self.assertEqual(dict(self.effect['Service'])[key], service[key], key)
         # No docker: nothing orders it after docker, it has no docker client config, and the docker and keyring paths are closed to it.
         self.assertEqual([], self.values(self.network['Unit'], 'After'))
         self.assertEqual([], [v for k, v in self.network['Unit'] if k in ('After', 'Requires', 'Wants', 'BindsTo')])
         self.assertNotIn('Install', self.network, 'a template instance is started by its socket, never enabled')
-        self.assertEqual(['PATH=/usr/bin:/bin', 'HOME=/nonexistent', 'LIWAN_SHARED_RUNTIME_CONFIG=/srv/liwan/control/config/shared-runtime.json',
-                          'LIWAN_EFFECT_SCOPE=network'], self.values(self.network['Service'], 'Environment'))
+        self.assertEqual(['PATH=/usr/bin:/bin', 'HOME=/nonexistent', 'LIWAN_SHARED_RUNTIME_CONFIG=/srv/liwan/control/config/shared-runtime.json'],
+                         self.values(self.network['Service'], 'Environment'))
         self.assertEqual(['-/etc/liwan/effect.env', '-/etc/liwan/effect-network.env'], self.values(self.network['Service'], 'EnvironmentFile'))
-        self.assertEqual(['-/run/docker.sock -/run/containerd -/etc/liwan/backup-keys'], self.values(self.network['Service'], 'InaccessiblePaths'))
+        state = '/srv/liwan/control/state'
+        hidden = ' '.join(f'-{state}/{name}' for name in ('reservations', 'credentials', 'classifications', 'restore-effects', 'reconfigure',
+                                                         'runtime-gate-history', 'tenant-storage', 'backups', 'restore-registry'))
+        self.assertEqual([f'-/run/docker.sock -/run/containerd -/etc/liwan/backup-keys {hidden}'], self.values(self.network['Service'], 'InaccessiblePaths'))
         text = NETWORK_UNIT.read_text(encoding='utf-8')
+        for unit in (self.network, self.effect):
+            self.assertNotIn('LIWAN_EFFECT_SCOPE', ' '.join(v for k, v in unit['Service']), 'the scope is a command-line argument, not a variable')
         self.assertNotRegex(text, r'(?m)^(?:Environment=)?(?:LIWAN_TENANT_DELETION_ENABLED|LIWAN_BACKUP_S3_\w+|LIWAN_TELEPHONY_\w+)=')
         self.assertNotIn('DOCKER_CONFIG', [v.split('=')[0] for v in self.values(self.network['Service'], 'Environment')], 'no docker client configuration')
 
@@ -404,11 +410,23 @@ class EffectBoundaryUnits(unittest.TestCase):
             with self.subTest(directive=entry):
                 self.assertIn(entry, service)
         self.assertIn(('MemoryDenyWriteExecute', 'true'), service)
-        self.assertEqual(['/srv/liwan/control/state'], self.values(service, 'ReadWritePaths'))
+        # It writes only in the telephony purge's lock directory (init-host.sh creates it); the other state directories are hidden above.
+        self.assertEqual(['/srv/liwan/control/state/tenant-telephony'], self.values(service, 'ReadWritePaths'))
         self.assertEqual(['AF_UNIX AF_INET AF_INET6'], self.values(service, 'RestrictAddressFamilies'))
         # The repository allows loopback only; the bucket's ranges are a host drop-in, so a fresh install reaches nothing else.
         self.assertEqual(['any'], self.values(service, 'IPAddressDeny'))
         self.assertEqual(['localhost'], self.values(service, 'IPAddressAllow'))
+
+    def test_the_hidden_state_directories_are_every_gate_state_directory_but_the_one_the_network_instance_uses(self):
+        gate = (ROOT / 'tools' / 'shared_saas_lifecycle' / 'effect_gate.py').read_text(encoding='utf-8')
+        listed = re.search(r'(?s)EFFECT_STATE_DIRS = \((.*?)\)', gate).group(1)
+        names = set(re.findall(r"'([a-z-]+)'", listed)) | {'restore-registry'}
+        used = set(re.findall(r"'([a-z-]+)'", re.search(r'NETWORK_STATE_DIRS = \((.*?)\)', gate).group(1)))
+        hidden = {path.rsplit('/', 1)[1] for value in self.values(self.network['Service'], 'InaccessiblePaths') for path in value.split()
+                  if path.startswith('-/srv/liwan/control/state/')}
+        self.assertEqual({'tenant-telephony'}, used)
+        self.assertEqual(names - used, hidden)
+        self.assertEqual(['/srv/liwan/control/state/' + name for name in sorted(used)], self.values(self.network['Service'], 'ReadWritePaths'))
 
     def test_the_effect_service_has_no_network_secret_and_no_network_instance_effects(self):
         text = EFFECT_UNIT.read_text(encoding='utf-8')

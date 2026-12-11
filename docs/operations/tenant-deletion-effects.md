@@ -131,19 +131,24 @@ The control-plane worker holds none of them, and neither does the docker-capable
 | `tenant_offsite_purge_effect` | `LIWAN_BACKUP_S3_ENDPOINT`, `LIWAN_BACKUP_S3_REGION`, `LIWAN_BACKUP_S3_BUCKET`, the prune key `LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY` and `LIWAN_BACKUP_S3_PRUNE_SECRET_KEY`; for an acceptance drill, `LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT` (a filesystem store instead of the bucket) |
 | `tenant_telephony_effect` | `LIWAN_TELEPHONY_AGENT_URL` (pbx-agent's private port as the host reaches it, never through the public edge) and `LIWAN_TELEPHONY_ADMIN_TOKEN` (equal to the cell's `PBX_ADMIN_TOKEN`) |
 
-`deploy/control-plane/shared-worker.env.example` names none of them, and a control-plane test fails if it does; the docker-capable unit names none either (a deployment test). A compromised worker can therefore ask for a purge but cannot run one while the gate's flag is off, and cannot read the prune key or the agent token.
+`deploy/control-plane/shared-worker.env.example` names none of them, and the deployment test `deploy/test_shared_worker_deployment.py` fails if it does; it also fails if the docker-capable unit names one. A host that still has them in `shared-worker.env` or `effect.env` is refused at the door: the worker (and any control-plane service) stops at startup with a named error, and the docker gate refuses every request with `network_secrets_present`. Move them to `effect-network.env` (A6.1d).
+
+**Residual.** This change takes the secrets out of the worker; it does not take the decision out of the worker. With the deletion flag on, the gate acts on the tenant id and database named in the request, and the permit is answered by the caller, so a compromised worker can still ask for a purge of any tenant and have it run. Closing that is a separate change, and the flag stays off until then. With the flag off a compromised worker can ask for a purge and cannot run one, and it cannot read the prune key or the agent token.
 
 ## Which gate serves which effect
 
-The gate's own environment says it: `LIWAN_EFFECT_SCOPE=local` in `liwan-effect@.service` and `network` in `liwan-effect-network@.service`. The scope check runs after the request schema check and before the deletion flag, and refuses with `effect_scope_refused`:
+The gate's command line says it: `--scope local` in the `ExecStart` of `liwan-effect@.service` and `--scope network` in `liwan-effect-network@.service`. It is an argument and not a variable on purpose: `EnvironmentFile=` wins over `Environment=` in systemd and `effect.env` is shared by both units, so an environment setting could change both. The scope check runs after the request schema check and before the deletion flag, and refuses with `effect_scope_refused`:
 
 | Scope | Serves | Refuses |
 | --- | --- | --- |
 | `network` | `tenant_offsite_purge_effect` and `tenant_telephony_effect` with `operation: purge` | every other effect and every other telephony operation |
 | `local` | every other effect, including the other telephony operations | the two purges |
-| unset (a gate spawned by a local stack or a test) | everything | nothing |
+| no argument, stdin a pipe (a gate spawned by a local stack or a test) | everything | nothing |
+| no argument, stdin a socket (systemd activation of an old unit), or any other value | nothing | everything |
 
-The worker reaches the network instance through `LIWAN_EFFECT_NETWORK_SOCKET` and never falls back to the main socket: with only the main socket configured the two purges fail with `effect_network_socket_missing` and no connection is made. The release drain waits for both instance templates.
+The local scope also refuses every request, before any effect, while its environment holds a secret of the two purges (`network_secrets_present`). The network instance trusts only the state directory it writes in (`tenant-telephony`) and its unit hides the others (`credentials`, `backups`, `restore-registry` and the rest), so a request that reaches it cannot read them.
+
+The worker reaches the network instance through `LIWAN_EFFECT_NETWORK_SOCKET` and never falls back to the main socket: with only the main socket configured the two purges fail with `effect_network_socket_missing` and no connection is made. The release drain waits for both instance templates. Before anything is committed, the preflight and the commit check each run a dry run of both purges through this socket (`would_purge`), so a missing network gate, a missing key, a refused scope or a gate holding the secrets defers the deletion with its code while the workspace is still withdrawable.
 
 Network: `liwan-effect@.service` allows only loopback (`IPAddressDeny=any`, `IPAddressAllow=localhost`). The network unit ships the same two lines so a fresh install fails closed; the operator adds what the purges need in a host drop-in `egress.conf` (the bucket region's Object Storage ranges and the telephony agent's address, or `IPAddressAllow=any` on this docker-less unit, an accepted exposure). Add an OCI Audit alarm on object deletion in the backup bucket. Steps: [environment bring-up](environment-bringup.md), A6.1d.
 

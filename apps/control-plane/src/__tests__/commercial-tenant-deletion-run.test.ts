@@ -55,9 +55,9 @@ class FakeEffects implements DeletionEffects {
     if (input.stage === 'verify') return (this.verdicts.length > 1 ? this.verdicts.shift() : this.verdicts[0]) ?? { verdict: 'ok', fenced: false, checks: { company: true, marker: 'match' } }
     return input.stage === 'stamp_marker' ? { state: input.dryRun ? 'would_stamp' : 'stamped', checks: { marker: 'match', company: true } } : { state: input.dryRun ? 'would' : 'done' }
   }
-  purgeOffsite: DeletionEffects['purgeOffsite'] = async input => { await input.assertOwned(); await this.hit('purge_offsite'); return { state: 'empty' } }
+  purgeOffsite: DeletionEffects['purgeOffsite'] = async input => { if (!input.dryRun) await input.assertOwned(); await this.hit(input.dryRun ? 'dry:purge_offsite' : 'purge_offsite'); return { state: input.dryRun ? 'would_purge' : 'empty' } }
   unbindRelay: DeletionEffects['unbindRelay'] = async () => { await this.hit('unbind_relay'); return { state: 'not_configured' } }
-  cleanTelephony: DeletionEffects['cleanTelephony'] = async input => { await input.assertOwned(); await this.hit('clean_telephony'); return { state: 'not_configured' } }
+  cleanTelephony: DeletionEffects['cleanTelephony'] = async input => { if (!input.dryRun) await input.assertOwned(); await this.hit(input.dryRun ? 'dry:clean_telephony' : 'clean_telephony'); return { state: input.dryRun ? 'would_purge' : 'not_configured' } }
   removeStorage: DeletionEffects['removeStorage'] = async input => {
     await input.assertOwned(); await this.hit('remove_storage')
     return { operation: 'drop', tenantId: input.tenantId, requestId: input.requestId, state: 'removed', stage: 'resources_removed', objectsDeleted: 0, keysDeleted: 0 }
@@ -191,6 +191,7 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
   it('purges the telephony cell after commit and records counts as step evidence when configured', async () => {
     const f = await fixture()
     effects.cleanTelephony = async input => {
+      if (input.dryRun) return { state: 'would_purge' }
       await input.assertOwned()
       effects.calls.push('clean_telephony')
       expect(input.tenantId).toBe(f.slug)
@@ -817,6 +818,39 @@ suite('the final deletion of a workspace: the runner, its ledger, its guards and
     await run()
     expect(await binding(f)).toMatchObject({ enabled: true, retired: false })
     expect(cardCalls).toEqual([])
+  })
+
+  it('dry-runs the off-site and telephony purges before the plan is frozen and again before the commit, and a refusal stops the deletion before anything is committed', async () => {
+    const f = await fixture({ card: true })
+    // A host without the network gate: the preflight defers with the gate's code, access is untouched, nothing destructive ran.
+    effects.failures.set('dry:purge_offsite', ['effect_network_socket_missing'])
+    await run()
+    expect(await req(f)).toMatchObject({ state: 'due', stuck_code: 'preflight:effect_network_socket_missing' })
+    expect(await binding(f)).toMatchObject({ enabled: true, retired: false })
+    expect((await steps(f)).preflight).toMatchObject({ state: 'pending', error_code: 'effect_network_socket_missing' })
+    expect(noDestructive()).toEqual([]); expect(cardCalls).toEqual([])
+    // The same for the telephony purge (a refused scope or a missing key).
+    effects = new FakeEffects(); effects.failures.set('dry:clean_telephony', ['effect_scope_refused'])
+    await settle(); await run()
+    expect((await steps(f)).preflight).toMatchObject({ state: 'pending', error_code: 'effect_scope_refused' })
+    expect((await req(f)).state).toBe('due'); expect(noDestructive()).toEqual([])
+    // Both pass in the preflight and again in the commit's own check, before the first real stage.
+    effects = new FakeEffects()
+    await settle(); await run()
+    expect((await req(f)).state).toBe('deleted')
+    expect(effects.calls.filter(c => c === 'dry:purge_offsite')).toHaveLength(2)
+    expect(effects.calls.filter(c => c === 'dry:clean_telephony')).toHaveLength(2)
+    expect(effects.calls.lastIndexOf('dry:clean_telephony')).toBeLessThan(effects.calls.indexOf('drop_database'))
+    expect(effects.calls.lastIndexOf('dry:purge_offsite')).toBeLessThan(effects.calls.indexOf('clean_telephony'))
+  })
+
+  it('stops at the commit, not after it, when the network gate disappears between the preflight and the commit', async () => {
+    const f = await fixture({ card: true })
+    effects.after = async name => { if (name === 'dry:verify' && effects.calls.filter(c => c === 'dry:verify').length === 2) effects.failures.set('dry:clean_telephony', ['effect_network_socket_missing']) }
+    await run()
+    expect((await steps(f)).commit).toMatchObject({ state: 'pending', error_code: 'effect_network_socket_missing' })
+    expect((await req(f)).committed_at).toBeNull()
+    expect(noDestructive()).toEqual([]); expect(cardCalls).toEqual([])
   })
 
   it('does not block a deletion because the company was renamed when the marker matches', async () => {

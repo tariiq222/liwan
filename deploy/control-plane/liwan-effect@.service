@@ -6,7 +6,8 @@
 # are the trusted base and the sandbox below is defence in depth.
 #
 # This instance has docker and loopback-only network: it refuses the two purges that need the network
-# (`effect_scope_refused`); liwan-effect-network@.service serves them without docker.
+# (`effect_scope_refused`, scope given by `--scope local` below, never by the environment); liwan-effect-network@.service serves them without docker.
+# It also refuses to run while its environment holds a secret of those purges (`network_secrets_present`).
 #
 # Paths are shown for production (/srv/liwan); a staging host substitutes /srv/liwan-staging in
 # LIWAN_SHARED_RUNTIME_CONFIG and ReadWritePaths=. Adjust the /opt/liwan/current prefix to
@@ -40,12 +41,11 @@ StandardInput=socket
 StandardOutput=socket
 StandardError=journal
 WorkingDirectory=/opt/liwan/current
-ExecStart=/usr/bin/python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate
+ExecStart=/usr/bin/python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate --scope local
 Environment=PATH=/usr/bin:/bin
 Environment=HOME=/nonexistent
 Environment=DOCKER_CONFIG=/etc/liwan/docker
 Environment=LIWAN_SHARED_RUNTIME_CONFIG=/srv/liwan/control/config/shared-runtime.json
-Environment=LIWAN_EFFECT_SCOPE=local
 EnvironmentFile=-/etc/liwan/effect.env
 KillMode=control-group
 # Above the gate's KILL_GRACE (60 s), so the unit is not killed mid-cleanup. A backup stops no service, so no restart is part of it.
