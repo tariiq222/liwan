@@ -2,7 +2,7 @@
 
 A backup artifact is encrypted, and a restored control database is useless without the rings that seal its stored values. If the host is lost, the keys on it are lost too. `deploy/recovery_bundle.py` collects the whole recovery set into one passphrase-encrypted file, kept off the host, and proves that file can open a real backup.
 
-Status: implemented and covered by offline tests (`deploy/test_recovery_bundle.py`, real `openssl`, no server). No automated check reads the verification record yet: the bring-up check that will is a later package, so until then a person runs the steps below and looks at the record. The bring-up checklist points here (`environment-bringup.md`, row A6.1e). It has not been run on a staging or production host, and reading the keys back out of a bundle for a real recovery is not built: `verify` proves the bundle opens a backup, it does not write the keys back to disk.
+Status: implemented and covered by offline tests (`deploy/test_recovery_bundle.py`, real `openssl`, no server). The bring-up item `post-run-recovery-record` reads the verification record and compares its fingerprints with the keys now on the host (`environment-bringup.md`, row A6.1e). It has not been run on a staging or production host, and reading the keys back out of a bundle for a real recovery is not built: `verify` proves the bundle opens a backup, it does not write the keys back to disk.
 
 ## What the bundle holds
 
@@ -55,7 +55,7 @@ Run `verify` on a laptop or a scratch host with `--no-record`. Nothing is writte
 
 ### The verification record
 
-Fixed path: `/var/lib/liwan-release/recovery-key-verification.json` (constant `VERIFICATION_RECORD_PATH` in `deploy/recovery_bundle.py`), mode 0600; it is the only place a record is written. No automated check reads it yet (see Status); it is where a later bring-up check will look. The directory must already exist; `verify` does not create it. The record holds no secret:
+Fixed path: `/var/lib/liwan-release/recovery-key-verification.json` (constant `VERIFICATION_RECORD_PATH` in `deploy/recovery_bundle.py`), mode 0600; it is the only place a record is written, and where the bring-up item `post-run-recovery-record` looks. The directory must already exist; `verify` does not create it. The record holds no secret:
 
 ```json
 {

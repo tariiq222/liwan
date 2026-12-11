@@ -117,7 +117,7 @@ MINIMUM_RING_SECRET_BYTES = 32
 MEMORY_BACKED_DIRECTORY = Path('/dev/shm')
 
 # The one place `verify` writes a record, and only after a fetched artifact was authenticated, decrypted and extracted
-# from the bundle alone. It holds no secret. No automated check reads it yet; a later bring-up check will.
+# from the bundle alone. It holds no secret. The bring-up item `post-run-recovery-record` reads it.
 VERIFICATION_RECORD_PATH = Path('/var/lib/liwan-release/recovery-key-verification.json')
 RECORD_CONTRACT = 2
 RECORD_TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
