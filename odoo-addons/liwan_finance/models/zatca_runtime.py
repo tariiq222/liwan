@@ -6,7 +6,11 @@ from contextvars import ContextVar
 from odoo import models
 from odoo.exceptions import UserError
 
-from odoo.addons.liwan_finance.serializers.zatca import ZATCA_FORMAT_CODE
+from odoo.addons.liwan_finance.serializers.zatca import (
+    ZATCA_FORMAT_CODE,
+    is_sendable_document,
+    zatca_document,
+)
 
 STOCK_JOURNAL_LOGGER = 'odoo.addons.l10n_sa_edi.models.account_journal'
 _REDACT_GATEWAY_PAYLOAD = ContextVar('liwan_finance.zatca.redact_gateway_payload', default=False)
@@ -95,6 +99,14 @@ class AccountEdiFormat(models.Model):
                 return {invoice: {'error': self.env._('The ZATCA journal belongs to a different company.'), 'blocking_level': 'error'}}
             if not company._liwan_try_lock_zatca():
                 return {invoice: {'error': self.env._('Another ZATCA operation is running for this company.'), 'blocking_level': 'warning'}}
+            # The one place every send passes (the hourly cron, the manual routes): a document goes only to the
+            # environment it was created in. The error keeps the callbacks in place, because stock marks a job that
+            # has no callback as sent without sending anything (``account_edi/models/account_edi_document.py:186-189``).
+            if not is_sendable_document(zatca_document(invoice), company):
+                return {invoice: {
+                    'error': self.env._('The document belongs to another ZATCA environment and is never sent to this one.'),
+                    'blocking_level': 'error',
+                }}
             with _omit_gateway_log_payloads():
                 return post(invoice)
 

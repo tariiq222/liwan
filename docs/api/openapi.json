@@ -26714,6 +26714,7 @@
           "fiscal_year_closed",
           "zatca_onboarded",
           "zatca_production_enabled",
+          "zatca_test_documents_acknowledged",
           "zatca_submitted"
         ],
         "type": "string"
@@ -26813,6 +26814,7 @@
                     "fiscal_year_closed",
                     "zatca_onboarded",
                     "zatca_production_enabled",
+                    "zatca_test_documents_acknowledged",
                     "zatca_submitted"
                   ],
                   "type": "string"
@@ -26983,6 +26985,7 @@
               "fiscal_year_closed",
               "zatca_onboarded",
               "zatca_production_enabled",
+              "zatca_test_documents_acknowledged",
               "zatca_submitted"
             ],
             "type": "string"
@@ -31852,6 +31855,21 @@
                   "submission": {
                     "additionalProperties": false,
                     "properties": {
+                      "environment": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "sandbox",
+                              "preprod",
+                              "prod"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "errors": {
                         "items": {
                           "additionalProperties": false,
@@ -31963,7 +31981,8 @@
                       "qr_present",
                       "retry_count",
                       "last_attempt_at",
-                      "next_retry_at"
+                      "next_retry_at",
+                      "environment"
                     ],
                     "type": "object"
                   }
@@ -31974,6 +31993,21 @@
                   "submission"
                 ],
                 "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "zatca_environment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sandbox",
+                  "preprod",
+                  "prod"
+                ],
+                "type": "string"
               },
               {
                 "type": "null"
@@ -31997,6 +32031,7 @@
           "amount_tax",
           "amount_total",
           "amount_residual",
+          "zatca_environment",
           "ref",
           "debit_origin",
           "credit_origin",
@@ -32428,6 +32463,21 @@
                     "cancel"
                   ],
                   "type": "string"
+                },
+                "zatca_environment": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "sandbox",
+                        "preprod",
+                        "prod"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -32445,7 +32495,8 @@
                 "amount_untaxed",
                 "amount_tax",
                 "amount_total",
-                "amount_residual"
+                "amount_residual",
+                "zatca_environment"
               ],
               "type": "object"
             },
@@ -32733,6 +32784,21 @@
               "cancel"
             ],
             "type": "string"
+          },
+          "zatca_environment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sandbox",
+                  "preprod",
+                  "prod"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -32750,7 +32816,8 @@
           "amount_untaxed",
           "amount_tax",
           "amount_total",
-          "amount_residual"
+          "amount_residual",
+          "zatca_environment"
         ],
         "type": "object"
       },
@@ -32817,6 +32884,21 @@
           "submission": {
             "additionalProperties": false,
             "properties": {
+              "environment": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "sandbox",
+                      "preprod",
+                      "prod"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "errors": {
                 "items": {
                   "additionalProperties": false,
@@ -32928,7 +33010,8 @@
               "qr_present",
               "retry_count",
               "last_attempt_at",
-              "next_retry_at"
+              "next_retry_at",
+              "environment"
             ],
             "type": "object"
           }
@@ -38385,6 +38468,7 @@
           "zatca_environment_busy",
           "zatca_backlog_pending",
           "zatca_responsibility_not_acknowledged",
+          "zatca_test_documents_not_acknowledged",
           "zatca_certificate_still_valid",
           "zatca_not_onboarded",
           "zatca_not_applicable",
@@ -38504,6 +38588,9 @@
           "acknowledge_responsibility": {
             "type": "boolean"
           },
+          "acknowledge_test_documents": {
+            "type": "boolean"
+          },
           "confirmation": {
             "type": "string"
           },
@@ -38514,6 +38601,11 @@
               "prod"
             ],
             "type": "string"
+          },
+          "test_documents": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -38536,11 +38628,17 @@
           },
           "changed": {
             "type": "boolean"
+          },
+          "test_documents": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "api_mode",
-          "changed"
+          "changed",
+          "test_documents"
         ],
         "type": "object"
       },
@@ -38802,6 +38900,11 @@
           },
           "private_key_present": {
             "type": "boolean"
+          },
+          "test_documents": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -38810,7 +38913,8 @@
           "journals",
           "onboarded",
           "backlog",
-          "overdue_reporting"
+          "overdue_reporting",
+          "test_documents"
         ],
         "type": "object"
       },
@@ -38818,6 +38922,21 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "environment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sandbox",
+                  "preprod",
+                  "prod"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "errors": {
             "items": {
               "additionalProperties": false,
@@ -38929,7 +39048,8 @@
           "qr_present",
           "retry_count",
           "last_attempt_at",
-          "next_retry_at"
+          "next_retry_at",
+          "environment"
         ],
         "type": "object"
       },
@@ -39017,6 +39137,21 @@
                 "submission": {
                   "additionalProperties": false,
                   "properties": {
+                    "environment": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "sandbox",
+                            "preprod",
+                            "prod"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "errors": {
                       "items": {
                         "additionalProperties": false,
@@ -39128,7 +39263,8 @@
                     "qr_present",
                     "retry_count",
                     "last_attempt_at",
-                    "next_retry_at"
+                    "next_retry_at",
+                    "environment"
                   ],
                   "type": "object"
                 }
@@ -39224,6 +39360,21 @@
           "submission": {
             "additionalProperties": false,
             "properties": {
+              "environment": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "sandbox",
+                      "preprod",
+                      "prod"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "errors": {
                 "items": {
                   "additionalProperties": false,
@@ -39335,7 +39486,8 @@
               "qr_present",
               "retry_count",
               "last_attempt_at",
-              "next_retry_at"
+              "next_retry_at",
+              "environment"
             ],
             "type": "object"
           }

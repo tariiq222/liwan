@@ -45,7 +45,7 @@ statements with reconciliation and the Zakat base come from pinned, unmodified O
 | `GET /budgets` (`state`, `q`), `GET /budgets/<id>`, `GET /reports/budget-vs-actual?budget_id[&date_to]` | `finance.budgets.read` |
 | `POST /budgets` (201), `PATCH /budgets/<id>`, `POST /budgets/<id>/lines/distribute` (201), `POST /budgets/<id>/confirm`, `/cancel`, `/reset-to-draft`, `POST /budgets/<id>/lines` (201), `PATCH` and `DELETE` (204) `/budgets/<id>/lines/<line_id>` | `finance.budgets.manage` |
 | `GET /zatca/status`, `GET /zatca/documents` (`state`), `GET /invoices/<id>/zatca` | `finance.zatca.read` |
-| `POST /zatca/mode` (`{mode, confirmation, acknowledge_responsibility?}`) | `finance.zatca.environment` |
+| `POST /zatca/mode` (`{mode, confirmation, acknowledge_responsibility?, acknowledge_test_documents?, test_documents?}`) | `finance.zatca.environment` |
 | `POST /zatca/journals/<id>/onboard` (`{otp}`) | `finance.zatca.manage` |
 | `POST /invoices/<id>/zatca/submit`, `POST /invoices/<id>/zatca/retry` | `finance.zatca.submit` |
 | `GET /analytic-plans` (`q`), `GET /analytic-plans/<id>`, `GET /analytic-accounts` (`q`, `plan_id`, `archived=true\|false`), `GET /analytic-accounts/<id>`, `GET /reports/analytic?date_from&date_to&plan_id?`, `GET /reports/analytic/lines?account_id&date_from&date_to` | `finance.analytic.read` |
@@ -643,6 +643,8 @@ Log event, then the audit `action` it writes (company, journal and so on in pare
 - `finance.zatca.onboarded`: `zatca_onboarded` (journal)
 - `finance.zatca.onboard_failed` (WARNING; the request rolls back, so only the log survives): none
 - `finance.zatca.submitted` (WARNING unless `accepted`): `zatca_submitted` (invoice, outcome = state)
+- `finance.zatca.mode_changed` (carries `test_documents`): `company_written` or `zatca_production_enabled` (company, outcome = `<old>><new>`), plus
+  `zatca_test_documents_acknowledged` (company, outcome = the acknowledged count) when the count is above zero
 
 Stock also tracks the lock-date change on the company; the audit row is the uniform record. The closing entry has a
 unique index per company and fiscal year (`liwan_closing_year`); a concurrent second close is 422 `already_closed`.
@@ -713,12 +715,26 @@ otherwise.
 **Sandbox, simulation and production.** All three environments are usable (owner decision 2026-12-09). The company
 model refuses unsupported values before stock changes certificates or the hash, and a direct mode write is refused
 before stock resets anything. The native wizard and Saudi EDI post callback check the same company fence.
-`POST /zatca/mode` (`{mode, confirmation, acknowledge_responsibility?}`) requires the independent
+`POST /zatca/mode` (`{mode, confirmation, acknowledge_responsibility?, acknowledge_test_documents?, test_documents?}`) requires the independent
 `finance.zatca.environment` permission and the exact target name. It can confirm the current mode without resetting
 a journal and moves forward only (sandbox, simulation, production), directly if wanted; leaving production is refused.
-Every forward switch needs complete company data (422 `company_profile_incomplete`) and no `rejected`, `blocked` or
-in-flight document (one sent without an answer, which keeps its chain index; 422 `zatca_backlog_pending` with
-`details {rejected, blocked, in_flight}`); a switch to production also needs `acknowledge_responsibility: true`
+Every forward switch needs complete company data (422 `company_profile_incomplete`) and no waiting document: none
+`to_send`, `retry`, `rejected` or `blocked`, and none in flight (one sent without an answer, which keeps its chain index;
+422 `zatca_backlog_pending` with `details {to_send, retry, rejected, blocked, in_flight}`). A waiting document is sent
+now, or returned to draft and posted after the switch, so none of them is sent to the later environment. The answer is
+`{api_mode, changed, test_documents}`.
+
+**Test documents.** Each ZATCA EDI document records the environment it was created in
+(`account.edi.document.liwan_zatca_environment`: `sandbox`, `preprod` or `prod`, stamped once by `create`) and is
+never sent to another one. After the switch the documents a sandbox or simulation accepted stay accepted and are test
+documents: `test_documents` counts them (also in `GET /zatca/status`), and they are not "reported to ZATCA" (that is a
+document in state `sent` whose environment is `prod`). A switch that finds `test_documents > 0` needs
+`acknowledge_test_documents: true` with `test_documents` equal to the count the user saw (a stale count asks again):
+otherwise 422 `zatca_test_documents_not_acknowledged` (field `acknowledge_test_documents`,
+`details {test_documents}`). The switch writes a second audit row, `zatca_test_documents_acknowledged` (the company,
+outcome = the count). The single send point is `guarded_post` in `models/zatca_runtime.py`, which the hourly cron and
+the manual routes both reach: a document whose environment differs from the company's, or has none, gets a blocking
+error and is never sent. A switch to production also needs `acknowledge_responsibility: true`
 (422 `zatca_responsibility_not_acknowledged`): the
 customer, as taxpayer, owns its FATOORA portal access, OTPs, certificate revocations and the correctness of its
 invoices, and LiwanOS, as solution provider, owns the e-invoicing unit behaviour. Certificates cannot be renewed before
@@ -731,7 +747,7 @@ logged as the audit action `zatca_production_enabled`. See the
 [release policy](../../docs/superpowers/specs/2026-10-20-zatca-production-policy.md) and
 [recovery runbook](../../docs/operations/zatca-recovery.md).
 
-- `GET /zatca/status`: `{api_mode, private_key_present, journals: [{journal, onboarded, state, expires_at, expiry_warning_days, renewable}], onboarded, backlog, overdue_reporting}`.
+- `GET /zatca/status`: `{api_mode, private_key_present, journals: [{journal, onboarded, state, expires_at, expiry_warning_days, renewable}], onboarded, backlog, overdue_reporting, test_documents}`.
   The embedded finance setup readiness is unchanged.
   `state` is `not_started`, `compliance_checked` or `onboarded`. `backlog` counts the posted ZATCA documents of the
   current company still waiting (read in the caller's environment, no `sudo()`): `to_send` (no attempt blocked yet),
@@ -754,7 +770,8 @@ logged as the audit action `zatca_production_enabled`. See the
   Stock folds every failure into one text, so the 502/422 split reads that text (a `[NNN]` status marker other than
   400, or connection-error words); a transport failure during the compliance checks is indistinguishable from a rejection and answers 422.
 - `GET /invoices/<id>/zatca` and the `submission` block of the invoice detail `zatca`:
-  `{state, mode, errors, warnings, qr_present, retry_count, last_attempt_at, next_retry_at}`. `state`: `not_applicable` (draft, or no ZATCA document), `pending`
+  `{state, mode, errors, warnings, qr_present, retry_count, last_attempt_at, next_retry_at, environment}` (`environment` is
+  the environment the document was created in, `null` without a ZATCA document; the invoice list and detail rows carry it as `zatca_environment`). `state`: `not_applicable` (draft, or no ZATCA document), `pending`
   (posted, waiting; the stock cron also sends it), `accepted` (`warnings` hold ZATCA's warnings), `rejected` (ZATCA's
   validation errors in `errors: [{code, message}]`), `retry` (no verdict yet: ZATCA unreachable, a 5xx, or warnings
   only; ZATCA's codes are shown when it gave any, else a generic message; stock keeps the chain index only when ZATCA
@@ -776,7 +793,7 @@ logged as the audit action `zatca_production_enabled`. See the
   422 `zatca_unauthorized` (`unauthorized`).
 
 Error codes: `zatca_unavailable` 502, `zatca_rejected` 422, `zatca_local_error` 422, `zatca_unauthorized` 422,
-`zatca_mode_not_allowed` 422, `zatca_backlog_pending` 422, `zatca_responsibility_not_acknowledged` 422,
+`zatca_mode_not_allowed` 422, `zatca_backlog_pending` 422, `zatca_test_documents_not_acknowledged` 422, `zatca_responsibility_not_acknowledged` 422,
 `company_profile_incomplete` 422, `zatca_not_onboarded` 422,
 `zatca_not_applicable` 422, `invalid_state` 422, plus the usual 403 `forbidden`, 404 `not_found` and 422 `invalid`
 (`otp`: exactly six digits, no other key).

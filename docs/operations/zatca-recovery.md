@@ -17,6 +17,14 @@ LiwanOS permits ZATCA onboarding and submission in the developer sandbox, the FA
 - LiwanOS onboards the journal again through the full onboarding (new compliance and production certificates). It does not use the renewal call: it cannot follow an environment switch or a revocation.
 - Before the first production document, confirm the counter continuing past 1 with ZATCA on the simulation environment.
 
+## Documents of an earlier environment
+
+- Each ZATCA document records the environment it was created in and is never sent to any other. The send point refuses a document whose environment differs from the company's, and one without a recorded environment.
+- A company moves to a later environment only while no document waits (never sent, to retry, rejected or blocked): send it, or return it to draft and post it after the switch. Every document at the switch is then an accepted one.
+- The documents a sandbox or simulation accepted stay accepted and are test documents. They were not reported to ZATCA and are not sent to the new environment. The switch shows their count and needs the user to acknowledge it; the audit trail keeps the acknowledged count.
+- Invoices that must reach ZATCA production are issued after the production onboarding. A test invoice stays posted in the books and cannot be cancelled here, because it holds a chain index.
+- Upgrading to 19.0.1.13.0 stamps the documents that predate the marker from the company's switch audit rows. A company whose trail does not explain its environment stops the upgrade and is named; set the environment of its documents by hand, then upgrade again.
+
 ## Recover a tenant after data loss
 
 1. Freeze ZATCA submissions and document generation for the affected EGS units while preserving the current database, filestore and incident logs. Identify the exact tenant, company and sales journal. Keep the original backup read-only. A restored copy must have network submissions disabled.

@@ -25,6 +25,7 @@ from odoo.addons.liwan_api.controllers.common import ApiError
 from odoo.addons.liwan_api.serializers.common import iso
 from odoo.addons.liwan_finance.serializers.zatca import (
     ZATCA_FORMAT_CODE,
+    count_test_documents,
     count_zatca_chain_holders,
     dump_zatca_backlog,
     dump_zatca_submission,
@@ -67,15 +68,17 @@ class LiwanFinanceZatca(models.AbstractModel):
         return self.sudo().with_context(lang='en_US')
 
     @api.model
-    def _liwan_request_environment(self, mode, acknowledged=False):
+    def _liwan_request_environment(self, mode, acknowledged=False, acknowledged_test_documents=None):
         """Switch the current company's ZATCA environment after capability, country and lock checks.
 
         A company only moves forward (sandbox, simulation, production), the sandbox straight to production included,
-        and a move never comes back, so every forward move needs the company profile complete and no rejected,
-        blocked or in-flight document waiting (stock clears the journal certificates on the switch and then refuses
-        a journal that still holds a chain index). Production is final, so stock's credential and hash reset never
-        runs on a production company, and entering it also needs the acknowledgement of responsibility, which the
-        audit trail records with the switch.
+        and a move never comes back, so every forward move needs the company profile complete and no document
+        waiting (stock clears the journal certificates on the switch and then refuses a journal that still holds a
+        chain index, and a document that waits would be sent to the later environment). Every document is then an
+        accepted one: those a test environment accepted stay test documents, are never sent to the later environment,
+        and the user acknowledges them by their count (``acknowledged_test_documents`` is the count the user saw). Production is
+        final, so stock's credential and hash reset never runs on a production company, and entering it also needs the
+        acknowledgement of responsibility, which the audit trail records with the switch.
         """
         self.env['liwan.access.service']._liwan_require_capability(ZATCA_ENVIRONMENT_PERMISSION)
         company = self.env.company
@@ -83,48 +86,61 @@ class LiwanFinanceZatca(models.AbstractModel):
             raise ApiError(422, 'zatca_not_applicable', 'ZATCA applies only to a Saudi company')
         self._liwan_lock_environment(company)
         current = company._liwan_zatca_runtime_mode()
+        test_documents = count_test_documents(company)
         if current == mode:
-            return {'api_mode': current, 'changed': False}
+            return {'api_mode': current, 'changed': False, 'test_documents': test_documents}
         if ZATCA_MODE_LADDER.index(mode) < ZATCA_MODE_LADDER.index(current):
             raise ApiError(
                 422, 'zatca_mode_not_allowed',
                 'a ZATCA environment only moves forward: sandbox, simulation, production; production never changes',
             )
         self._liwan_require_switch_ready(company)
+        self._liwan_require_test_documents_acknowledged(test_documents, acknowledged_test_documents)
         if mode == PRODUCTION_API_MODE:
             self._liwan_require_responsibility_acknowledged(acknowledged)
         self._liwan_elevated().env['res.company'].browse(company.id).with_context(
             **{ZATCA_MODE_CHANGE_CONTEXT: True},
         ).write({ZATCA_MODE_FIELD: mode})
         _logger.info(
-            'finance.zatca.mode_changed company=%s user=%s old=%s new=%s',
-            company.id, self.env.uid, current, mode,
+            'finance.zatca.mode_changed company=%s user=%s old=%s new=%s test_documents=%s',
+            company.id, self.env.uid, current, mode, test_documents,
         )
         # The production row exists only after the acknowledgement was given: it is the record of that acknowledgement.
         action = 'zatca_production_enabled' if mode == PRODUCTION_API_MODE else 'company_written'
-        self.env['liwan.finance.audit.event']._liwan_log(
-            action, company, fields_written=[ZATCA_MODE_FIELD], outcome=f'{current}>{mode}',
-        )
-        return {'api_mode': mode, 'changed': True}
+        audit = self.env['liwan.finance.audit.event']
+        audit._liwan_log(action, company, fields_written=[ZATCA_MODE_FIELD], outcome=f'{current}>{mode}')
+        if test_documents:
+            audit._liwan_log('zatca_test_documents_acknowledged', company, outcome=str(test_documents))
+        return {'api_mode': mode, 'changed': True, 'test_documents': test_documents}
 
     @api.model
     def _liwan_require_switch_ready(self, company):
-        """Refuse a move to a later environment while the company profile is incomplete or documents are stuck.
+        """Refuse a move to a later environment while the company profile is incomplete or a document waits.
 
-        ``in_flight`` counts the waiting documents that kept their chain index (ZATCA may have received them): after the
-        switch stock clears the journal certificates, and onboarding again refuses a journal holding such a document.
+        A document that waits (never sent, to retry, rejected or blocked) is not accepted yet and would be sent to the
+        later environment: it is sent now, or returned to draft and posted after the switch, and the rejected and
+        blocked ones are corrected first. ``in_flight`` counts the waiting documents that kept their chain index (ZATCA
+        may have received them): after the switch stock clears the journal certificates, and onboarding again refuses a
+        journal holding such a document.
         """
         self._liwan_require_company_profile(company)
         backlog = dump_zatca_backlog(company)
-        stuck = {
-            'rejected': backlog['rejected'], 'blocked': backlog['blocked'],
-            'in_flight': count_zatca_chain_holders(company),
-        }
-        if any(stuck.values()):
+        waiting = {**backlog, 'in_flight': count_zatca_chain_holders(company)}
+        if any(waiting.values()):
             raise ApiError(
                 422, 'zatca_backlog_pending',
-                'correct or cancel the rejected and blocked ZATCA documents and wait for the ones sent without an answer',
-                details=stuck,
+                'send the waiting ZATCA documents or return them to draft, and correct the rejected and blocked ones',
+                details=waiting,
+            )
+
+    @api.model
+    def _liwan_require_test_documents_acknowledged(self, test_documents, acknowledged):
+        """The documents a test environment accepted are acknowledged by their count: a count that changed since the user saw it asks again."""
+        if test_documents and acknowledged != test_documents:
+            raise ApiError(
+                422, 'zatca_test_documents_not_acknowledged',
+                'acknowledge that the documents a test environment accepted were not reported to ZATCA and will not be sent to the new environment',
+                field='acknowledge_test_documents', details={'test_documents': test_documents},
             )
 
     @api.model
