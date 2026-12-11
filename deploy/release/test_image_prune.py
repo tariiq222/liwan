@@ -393,6 +393,19 @@ class FailureTest(PruneCase):
                 self.assertTrue(result.holds_record([f'liwan-odoo:{ANCIENT}']))
                 self.assertTrue([line for line in self.lines if 'left for the next run' in line])
 
+    def test_an_empty_keep_set_is_refused_before_any_command(self):
+        self.populate()
+        self.daemon.container('stale', 'f', 'created', age=timedelta(hours=5))
+        self.daemon.container('effect', 'g', 'created', age=timedelta(hours=5))
+        result = self.prune(keep=())
+        self.assertEqual(self.daemon.calls, [])
+        self.assertEqual(self.daemon.removals(), [])
+        self.assertEqual(result.failures, ['no kept release is known on this host'])
+        self.assertEqual((result.removed, result.containers_removed), ([], []))
+        self.assertFalse(result.images_checked)
+        self.assertTrue(result.holds_record([f'liwan-odoo:{ANCIENT}']))
+        self.assertTrue([line for line in self.lines if 'no kept release is known' in line and 'left for the next run' in line])
+
     def test_a_timeout_is_a_recorded_failure(self):
         self.populate()
         self.daemon.fail['image-ls'] = (TIMED_OUT, '')
@@ -522,6 +535,17 @@ class ManualCommandTest(unittest.TestCase):
         self.assertEqual(self.main(), 0)
         self.assertEqual(self.daemon.removals(), [f'liwan-odoo:{ANCIENT}'])
         self.assertIn('RESULT: image prune complete', self.out.getvalue())
+
+    def test_a_host_that_knows_no_kept_release_deletes_nothing(self):
+        (self.paths.state_root / 'staging' / 'pools' / 'default' / 'state' / 'served.json').unlink()
+        (self.paths.releases / NEW).rmdir()
+        (self.paths.releases / OLD).rmdir()
+        self.paths.current.unlink()
+        self.paths.current.symlink_to(self.root)  # the link still resolves, but no pool serves anything
+        self.assertEqual(self.main(), 4)
+        self.assertEqual(self.daemon.calls, [])
+        self.assertEqual(self.daemon.removals(), [])
+        self.assertIn('RESULT: image prune incomplete', self.out.getvalue())
 
     def test_a_dry_run_prints_the_removal_and_runs_none(self):
         self.assertEqual(self.main('--dry-run'), 0)

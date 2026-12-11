@@ -418,7 +418,8 @@ not know it: its template is built by the first provision instead.
 `deploy/release/image_prune.py` removes what no kept release needs. The prune keeps every commit a pool serves or is
 upgrading, and the previous one. The release command runs it after `committed`, after the tenant templates (a template is
 named from its image); an operator runs the same function by hand, and a failure of any docker command is logged and never
-raises.
+raises. When no kept release is known on the host (nothing served, no unfinished run, no release folder), the prune refuses
+before any docker command, removes nothing and reports a failure; the manual command then exits 4.
 
 | Subject | Rule |
 | --- | --- |

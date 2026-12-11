@@ -68,6 +68,8 @@ LEFT_KEPT_RELEASE = 'it is the same image as a kept release'
 LEFT_TAG = 'its tag is not a release commit'
 LEFT_NAME = 'its name is not a build of the served release'
 
+NO_KEPT_RELEASE = 'no kept release is known on this host'
+
 Runnable = Callable[..., tuple]
 
 
@@ -278,9 +280,14 @@ def prune_images(run: Runnable, *, keep: set[str], project: str, checkout: Path,
 
     ``checkout`` is the served release's checkout: its ``image_pins.py`` names the builds that may be removed. Never
     raises. A step that cannot be read stops the run after it and is listed in ``failures``; ``images_checked`` stays
-    False, so the caller keeps whatever record it holds for the images.
+    False, so the caller keeps whatever record it holds for the images. An empty ``keep`` is refused the same way,
+    before any docker command, so nothing is removed.
     """
     result = PruneResult(dry_run)
+    if not keep:  # an empty keep set would make every unused release image a candidate
+        result.failures.append(NO_KEPT_RELEASE)
+        log(f'image prune: {NO_KEPT_RELEASE}; the images are left for the next run')
+        return result
     try:
         containers = list_containers(run)
         remove_stale_containers(run, containers, project, now(), result, log)
