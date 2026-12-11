@@ -7,6 +7,8 @@ import type { Router } from 'vue-router'
 import { ofetch } from 'ofetch'
 
 export { useRoute, useRouter } from 'vue-router'
+// @nuxtjs/i18n wraps useI18n in its own runtime composable; Storybook installs plain vue-i18n (see preview.ts).
+export { useI18n } from 'vue-i18n'
 // Storybook has no head manager; preview.ts applies the <html> attributes and
 // brand theme itself, so a component's useHead() is a no-op here.
 export function useHead(_input?: unknown, _options?: unknown) { return { patch: () => {}, dispose: () => {} } }

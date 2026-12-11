@@ -18,7 +18,7 @@
     "vitest": "4.1.12"
   },
   "peerDependencies": {
-    "@nuxtjs/i18n": "^10.7.0",
-    "vue": "^3.5.46"
+    "@nuxtjs/i18n": "^10.8.0",
+    "vue": "^3.5.47"
   }
 }
