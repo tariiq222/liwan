@@ -48,6 +48,19 @@ class TestPublicImage(LiwanCatalogCase):
             sql for sql in statements if 'product_template' in sql or 'product_product' in sql
         ], 'the product is read only after the token matches')
 
+    def test_an_item_without_a_token_answers_the_same_404_as_a_wrong_token_without_reading_the_image(self):
+        wrong = self.fetch(token='wrong')
+        self.item.image_token = ''
+        self.env.flush_all()
+        recorder, statements = record_queries()
+        with recorder:
+            response = self.fetch(token='anything')
+        self.assertEqual((response.status_code, response.content), (wrong.status_code, wrong.content))
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse([
+            sql for sql in statements if 'image_1024' in sql or 'product_template' in sql or 'product_product' in sql
+        ])
+
     def test_other_formats_are_converted_to_png(self):
         self.product.image_1920 = base64.b64encode(image_bytes(fmt='GIF'))
         self.assertEqual(self.fetch().headers['Content-Type'], 'image/png')
