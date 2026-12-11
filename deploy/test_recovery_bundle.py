@@ -16,6 +16,7 @@ import signal
 import stat
 import subprocess
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1021,7 +1022,8 @@ class TestFirstReviewFixes(BundleCase):
                 self.assertFalse(self.record.exists())
         self.assertEqual({number: signal.getsignal(number) for number in before}, before)
 
-    def test_a_second_signal_during_cleanup_leaves_no_decrypted_file(self):
+    def second_signal_during_cleanup(self):
+        """Terminate the run with the extracted tree in --work-dir, then send a second signal while it is removed."""
         fetched = self.make_ready()
         state = {'first': False, 'second': False}
         real_fetch, real_unlink = recovery_bundle.fetch_artifact, os.unlink
@@ -1033,7 +1035,7 @@ class TestFirstReviewFixes(BundleCase):
             return result
 
         def unlink_with_a_second_signal(*args, **kwargs):
-            if state['first'] and not state['second'] and kwargs.get('dir_fd') is not None:  # rmtree's own unlink
+            if state['first'] and not state['second']:  # the first unlink after the first signal is the tree's own
                 state['second'] = True
                 os.kill(os.getpid(), signal.SIGHUP)  # lands inside the removal of the extracted tree
             return real_unlink(*args, **kwargs)
@@ -1048,6 +1050,65 @@ class TestFirstReviewFixes(BundleCase):
         self.assertEqual(list(self.work_dir.iterdir()), [])
         self.assertEqual(list(self.memory.iterdir()), [])
         self.assertFalse(self.record.exists())
+
+    def test_a_second_signal_during_cleanup_leaves_no_decrypted_file(self):
+        self.second_signal_during_cleanup()
+
+    def test_a_second_signal_during_cleanup_is_held_while_another_thread_is_alive(self):
+        """A signal mask covers one thread; with a second one alive the kernel hands the signal to that thread."""
+        stop = threading.Event()
+        bystander = threading.Thread(target=stop.wait)
+        bystander.start()
+        self.addCleanup(bystander.join)
+        self.addCleanup(stop.set)
+        self.second_signal_during_cleanup()
+
+    def test_a_second_signal_during_cleanup_is_held_on_the_path_without_directory_descriptors(self):
+        """``shutil.rmtree`` removes by path where it has no descriptor-based removal (Windows, old Pythons)."""
+        with mock.patch.object(shutil, '_use_fd_functions', False):
+            self.second_signal_during_cleanup()
+
+    def test_a_signal_that_arrives_as_the_cleanup_starts_does_not_skip_it(self):
+        fetched = self.make_ready()
+        real_held, early = recovery_bundle._signals_held, {'pending': True}
+
+        @contextlib.contextmanager
+        def held_after_an_early_signal():
+            if early['pending']:  # before the hold is in place: the handler raises out of the cleanup's first line
+                early['pending'] = False
+                os.kill(os.getpid(), signal.SIGHUP)
+            with real_held():
+                yield
+
+        with mock.patch.object(recovery_bundle, '_signals_held', held_after_an_early_signal):
+            code, out, err = self.verify_with(fetched, runner=self.interrupting_runner(
+                lambda: os.kill(os.getpid(), signal.SIGTERM)))
+        self.assertEqual(code, 2)
+        self.assertEqual(out, '')
+        self.assertRegex(err, r'^recovery_bundle: interrupted by SIG(TERM|HUP)\n$')
+        self.assertEqual(list(self.work_dir.iterdir()), [])
+        self.assertEqual(list(self.memory.iterdir()), [])
+
+    def test_a_signal_during_a_clean_exit_cleanup_is_reported_afterwards(self):
+        """A signal that arrives while a finished run removes its directories still ends it with exit code 2."""
+        fetched = self.make_ready()
+        state = {'sent': False}
+        real_unlink = os.unlink
+
+        def unlink_with_a_signal(*args, **kwargs):
+            if not state['sent']:
+                state['sent'] = True
+                os.kill(os.getpid(), signal.SIGTERM)
+            return real_unlink(*args, **kwargs)
+
+        with mock.patch.object(os, 'unlink', unlink_with_a_signal):
+            code, out, err = self.verify_with(fetched, runner=subprocess.run)
+        self.assertTrue(state['sent'])
+        self.assertEqual(code, 2)
+        self.assertEqual(out, '')
+        self.assertRegex(err, r'^recovery_bundle: interrupted by SIGTERM\n$')
+        self.assertEqual(list(self.work_dir.iterdir()), [])
+        self.assertEqual(list(self.memory.iterdir()), [])
 
     def test_a_signal_that_was_ignored_at_the_start_stays_ignored(self):
         fetched = self.make_ready()

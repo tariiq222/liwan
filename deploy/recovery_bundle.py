@@ -142,7 +142,7 @@ BACKUP_RING_ENV_FILES = (
 )
 RELEASE_CONFIG_SOURCE = 'release-config'
 INTERRUPTING_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
-# Held back while the temporary directories are removed: the signals above and Ctrl-C.
+# Deferred while the temporary directories are removed: the signals above and Ctrl-C.
 HELD_DURING_CLEANUP = (signal.SIGINT, *INTERRUPTING_SIGNALS)
 TENANT_SOURCE = 'tenant'
 
@@ -192,20 +192,41 @@ def _derive(passphrase: bytes, salt: bytes) -> tuple[str, bytes]:
 
 @contextlib.contextmanager
 def _signals_held() -> Iterator[None]:
-    """Hold SIGINT, SIGTERM and SIGHUP until the block ends; a signal that arrived runs its handler afterwards."""
-    previous = signal.pthread_sigmask(signal.SIG_BLOCK, HELD_DURING_CLEANUP)
+    """Defer SIGINT, SIGTERM and SIGHUP until the block ends, whichever thread the kernel hands them to.
+
+    The Python handlers are swapped for one that only notes the signal. Blocking the signals with a mask would
+    cover the calling thread alone: with any other thread alive the kernel delivers to that one, and the real
+    handler would still run inside the removal. The first signal that arrived is raised again once the old
+    handlers are back, unless an exception is already on its way out, which then reports the interruption.
+    """
+    arrived: list[int] = []
+    previous = {
+        number: signal.signal(number, lambda received, _frame: arrived.append(received))
+        for number in HELD_DURING_CLEANUP if signal.getsignal(number) != signal.SIG_IGN
+    }
     try:
         yield
     finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+    if arrived:
+        os.kill(os.getpid(), arrived[0])
 
 
 class _UninterruptedTemporaryDirectory(tempfile.TemporaryDirectory):
     """A temporary directory whose removal no signal can stop halfway, so no decrypted file stays behind."""
 
     def cleanup(self) -> None:
-        with _signals_held():
-            super().cleanup()
+        interrupted: BaseException | None = None
+        while True:
+            try:
+                with _signals_held():
+                    super().cleanup()
+                break
+            except (InterruptedBySignal, KeyboardInterrupt) as error:  # arrived before the hold was in place
+                interrupted = interrupted or error
+        if interrupted is not None:
+            raise interrupted
 
 
 def _scratch_directory() -> tempfile.TemporaryDirectory:
