@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import gc
 import io
 import json
 import os
@@ -15,9 +16,11 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
+import warnings
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
@@ -53,6 +56,8 @@ ALL_SECRET_VALUES = [*SECRETS.values(), *BACKUP_KEYS.values(), *ENCODED_BACKUP_K
 
 class BundleCase(unittest.TestCase):
     def setUp(self) -> None:
+        handlers = {number: signal.getsignal(number) for number in recovery_bundle.INTERRUPTING_SIGNALS}
+        self.addCleanup(self.assert_handlers_restored, handlers)
         patcher = mock.patch.object(recovery_bundle, 'KDF_ITERATIONS', 1000)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -74,6 +79,12 @@ class BundleCase(unittest.TestCase):
         self.tenant_backup_env = self.root / 'etc-liwan' / 'tenant-backup.env'
         self.effect_env = self.root / 'etc-liwan' / 'effect.env'
         self.build_host()
+
+    def assert_handlers_restored(self, handlers: dict) -> None:
+        now = {number: signal.getsignal(number) for number in handlers}
+        for number, handler in handlers.items():  # a leak must not reach the next test
+            signal.signal(number, handler)
+        self.assertEqual(now, handlers)
 
     # --- fixture host ------------------------------------------------------------------------------------
 
@@ -1006,32 +1017,71 @@ class TestFirstReviewFixes(BundleCase):
             )
         return code, out.getvalue(), err.getvalue()
 
-    def test_sigterm_and_sighup_clean_up_the_work_directory_and_exit_two(self):
+    def assert_one_refusal(self, code: int, out: str, err: str, names: str = 'TERM|HUP|INT') -> None:
+        self.assertEqual(code, 2)
+        self.assertEqual(out, '')
+        self.assertRegex(err, rf'^recovery_bundle: interrupted by SIG({names})\n$')
+        self.assertEqual(list(self.work_dir.iterdir()), [])
+        self.assertEqual(list(self.memory.iterdir()), [])
+        self.assertFalse(self.record.exists())
+
+    def test_each_interrupting_signal_cleans_up_the_work_directory_and_exits_two(self):
         fetched = self.make_ready()
-        before = {number: signal.getsignal(number) for number in recovery_bundle.INTERRUPTING_SIGNALS}
         for number in recovery_bundle.INTERRUPTING_SIGNALS:
             with self.subTest(signal=signal.Signals(number).name):
                 code, out, err = self.verify_with(fetched, self.interrupting_runner(
                     lambda number=number: os.kill(os.getpid(), number)))
-                self.assertEqual(code, 2)
-                self.assertEqual(out, '')
-                self.assertIn(f'interrupted by {signal.Signals(number).name}', err)
-                self.assertEqual(len(err.strip().splitlines()), 1)
-                self.assertEqual(list(self.work_dir.iterdir()), [])
-                self.assertEqual(list(self.memory.iterdir()), [])
-                self.assertFalse(self.record.exists())
-        self.assertEqual({number: signal.getsignal(number) for number in before}, before)
+                self.assert_one_refusal(code, out, err, signal.Signals(number).name[3:])
 
-    def second_signal_during_cleanup(self):
-        """Terminate the run with the extracted tree in --work-dir, then send a second signal while it is removed."""
-        fetched = self.make_ready()
+    def signal_at_entry_of(self, function, number: int):
+        """Arm a one-shot: send ``number`` as ``function`` is entered, when Python runs the pending handler.
+
+        Returns ``(arm, fired)``; the signal is sent at the first entry after ``arm()`` was called.
+        """
+        target, fired = function.__code__, []
+
+        def probe(frame, event, _argument):
+            if event == 'call' and frame.f_code is target and not fired:
+                fired.append(number)
+                sys.setprofile(None)
+                os.kill(os.getpid(), number)
+
+        self.addCleanup(sys.setprofile, None)
+        return (lambda: sys.setprofile(probe)), fired
+
+    @contextlib.contextmanager
+    def path_based_rmtree(self):
+        """``shutil.rmtree`` removing by path, as where it has no descriptor-based removal; records that it did."""
+        real, ran = shutil._rmtree_unsafe, []
+
+        def by_path(*args, **kwargs):
+            ran.append(True)
+            return real(*args, **kwargs)
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(shutil, '_rmtree_unsafe', by_path))
+            if hasattr(shutil, '_rmtree_impl'):  # newer Pythons pick the implementation once, at import
+                stack.enter_context(mock.patch.object(shutil, '_rmtree_impl', by_path))
+            else:
+                stack.enter_context(mock.patch.object(shutil, '_use_fd_functions', False))
+            yield ran
+
+    def second_signal_during_cleanup(self, fetched: Path, entry=None):
+        """Terminate the run with the extracted tree in --work-dir, then send more signals while it is removed.
+
+        ``entry`` is a function whose first instruction receives one more signal, before the removal starts.
+        """
         state = {'first': False, 'second': False}
         real_fetch, real_unlink = recovery_bundle.fetch_artifact, os.unlink
+        arm, fired = self.signal_at_entry_of(entry, signal.SIGINT) if entry else (lambda: None, [True])
 
         def fetch_then_terminate(*args, **kwargs):
             result = real_fetch(*args, **kwargs)  # the extracted tree is now in --work-dir
             state['first'] = True
-            os.kill(os.getpid(), signal.SIGTERM)
+            try:
+                os.kill(os.getpid(), signal.SIGTERM)
+            finally:
+                arm()  # armed once the first signal is raised: the handler would otherwise run inside the probe
             return result
 
         def unlink_with_a_second_signal(*args, **kwargs):
@@ -1044,15 +1094,11 @@ class TestFirstReviewFixes(BundleCase):
                 mock.patch.object(os, 'unlink', unlink_with_a_second_signal):
             code, out, err = self.verify_with(fetched, runner=subprocess.run)
         self.assertTrue(state['second'])
-        self.assertEqual(code, 2)
-        self.assertEqual(out, '')
-        self.assertRegex(err, r'^recovery_bundle: interrupted by SIG(TERM|HUP)\n$')
-        self.assertEqual(list(self.work_dir.iterdir()), [])
-        self.assertEqual(list(self.memory.iterdir()), [])
-        self.assertFalse(self.record.exists())
+        self.assertTrue(fired, 'the signal at the entry of the function was never sent')
+        self.assert_one_refusal(code, out, err)
 
     def test_a_second_signal_during_cleanup_leaves_no_decrypted_file(self):
-        self.second_signal_during_cleanup()
+        self.second_signal_during_cleanup(self.make_ready())
 
     def test_a_second_signal_during_cleanup_is_held_while_another_thread_is_alive(self):
         """A signal mask covers one thread; with a second one alive the kernel hands the signal to that thread."""
@@ -1061,33 +1107,90 @@ class TestFirstReviewFixes(BundleCase):
         bystander.start()
         self.addCleanup(bystander.join)
         self.addCleanup(stop.set)
-        self.second_signal_during_cleanup()
+        self.second_signal_during_cleanup(self.make_ready())
 
     def test_a_second_signal_during_cleanup_is_held_on_the_path_without_directory_descriptors(self):
-        """``shutil.rmtree`` removes by path where it has no descriptor-based removal (Windows, old Pythons)."""
-        with mock.patch.object(shutil, '_use_fd_functions', False):
-            self.second_signal_during_cleanup()
+        with self.path_based_rmtree() as ran:
+            self.second_signal_during_cleanup(self.make_ready())
+        self.assertTrue(ran, 'the path-based removal never ran')
 
-    def test_a_signal_that_arrives_as_the_cleanup_starts_does_not_skip_it(self):
+    def removal_entry_points(self):
+        """Every function the removal of a directory enters, outermost first."""
+        return {
+            'our __exit__': recovery_bundle._UninterruptedTemporaryDirectory.__exit__,
+            'tempfile __exit__': tempfile.TemporaryDirectory.__exit__,
+            'tempfile cleanup': tempfile.TemporaryDirectory.cleanup,
+            'shutil.rmtree': shutil.rmtree,
+        }
+
+    def test_a_signal_at_the_entry_of_each_function_of_the_removal_is_held(self):
+        """The handler runs at a function's first instruction, before any code there could hold it."""
         fetched = self.make_ready()
-        real_held, early = recovery_bundle._signals_held, {'pending': True}
+        for name, function in self.removal_entry_points().items():
+            with self.subTest(entry=name):
+                self.second_signal_during_cleanup(fetched, entry=function)
 
-        @contextlib.contextmanager
-        def held_after_an_early_signal():
-            if early['pending']:  # before the hold is in place: the handler raises out of the cleanup's first line
-                early['pending'] = False
+    def test_a_signal_at_the_entry_of_the_removal_of_a_finished_run_is_reported_afterwards(self):
+        fetched = self.make_ready()
+        for name, function in self.removal_entry_points().items():
+            with self.subTest(entry=name):
+                arm, fired = self.signal_at_entry_of(function, signal.SIGINT)
+                arm()
+                code, out, err = self.verify_with(fetched, runner=subprocess.run)
+                self.assertTrue(fired)
+                self.assert_one_refusal(code, out, err, 'INT')
+
+    def test_a_signal_while_the_handlers_are_installed_or_put_back_loses_none_of_them(self):
+        """Every handler that was swapped is put back, even when a signal lands between two swaps."""
+        fetched = self.make_ready()
+        real_signal = signal.signal
+        # (the signal that is swapped last, the already swapped signal that is sent, its name)
+        phases = {
+            'installed': (signal.SIGTERM, signal.SIGINT),  # SIGHUP is still to be swapped in
+            'put back': (signal.SIGINT, signal.SIGHUP),  # SIGTERM and SIGHUP are still ours
+        }
+        for phase, (swapped, sent_signal) in phases.items():
+            with self.subTest(phase=phase):
+                sent = []
+
+                def spy(number, handler):
+                    previous = real_signal(number, handler)
+                    swapping_in = handler is recovery_bundle._interrupt
+                    if number == swapped and swapping_in == (phase == 'installed') and not sent:
+                        sent.append(sent_signal)
+                        os.kill(os.getpid(), sent_signal)
+                    return previous
+
+                with mock.patch.object(signal, 'signal', spy):
+                    code, out, err = self.verify_with(fetched, runner=subprocess.run)
+                self.assertTrue(sent)
+                if phase == 'installed':  # before the command started: refused, nothing was done
+                    self.assert_one_refusal(code, out, err, 'INT')
+                else:  # the command was done: its result stands, the late signal is dropped
+                    self.assertEqual((code, err), (0, ''))
+                    self.assertTrue(self.record.exists())
+
+    def test_the_finalizer_of_a_directory_nobody_closed_removes_it_under_the_same_protection(self):
+        sent, unraisable, real_unlink = [], [], os.unlink
+
+        def unlink_with_a_signal(*args, **kwargs):
+            if not sent:
+                sent.append(signal.SIGHUP)
                 os.kill(os.getpid(), signal.SIGHUP)
-            with real_held():
-                yield
+            return real_unlink(*args, **kwargs)
 
-        with mock.patch.object(recovery_bundle, '_signals_held', held_after_an_early_signal):
-            code, out, err = self.verify_with(fetched, runner=self.interrupting_runner(
-                lambda: os.kill(os.getpid(), signal.SIGTERM)))
-        self.assertEqual(code, 2)
-        self.assertEqual(out, '')
-        self.assertRegex(err, r'^recovery_bundle: interrupted by SIG(TERM|HUP)\n$')
+        with mock.patch.object(sys, 'unraisablehook', unraisable.append), warnings.catch_warnings():
+            warnings.simplefilter('ignore', ResourceWarning)
+            with recovery_bundle._signals_raise():
+                leaked = recovery_bundle._UninterruptedTemporaryDirectory(prefix='unpack-', dir=self.work_dir)
+                for index in range(3):
+                    Path(leaked.name, f'secret{index}').write_text('decrypted', encoding='utf-8')
+                with mock.patch.object(os, 'unlink', unlink_with_a_signal):
+                    del leaked
+                    gc.collect()
+        self.assertTrue(sent)
+        self.assertEqual(unraisable, [])
         self.assertEqual(list(self.work_dir.iterdir()), [])
-        self.assertEqual(list(self.memory.iterdir()), [])
 
     def test_a_signal_during_a_clean_exit_cleanup_is_reported_afterwards(self):
         """A signal that arrives while a finished run removes its directories still ends it with exit code 2."""
@@ -1104,11 +1207,7 @@ class TestFirstReviewFixes(BundleCase):
         with mock.patch.object(os, 'unlink', unlink_with_a_signal):
             code, out, err = self.verify_with(fetched, runner=subprocess.run)
         self.assertTrue(state['sent'])
-        self.assertEqual(code, 2)
-        self.assertEqual(out, '')
-        self.assertRegex(err, r'^recovery_bundle: interrupted by SIGTERM\n$')
-        self.assertEqual(list(self.work_dir.iterdir()), [])
-        self.assertEqual(list(self.memory.iterdir()), [])
+        self.assert_one_refusal(code, out, err, 'TERM')
 
     def test_a_signal_that_was_ignored_at_the_start_stays_ignored(self):
         fetched = self.make_ready()
@@ -1128,20 +1227,23 @@ class TestFirstReviewFixes(BundleCase):
 
     def test_ctrl_c_is_a_one_line_refusal_and_cleans_up(self):
         fetched = self.make_ready()
-
-        def interrupt():
-            raise KeyboardInterrupt
-
-        code, _, err = self.verify_with(fetched, self.interrupting_runner(interrupt))
-        self.assertEqual((code, err), (2, 'recovery_bundle: interrupted\n'))
-        self.assertEqual(list(self.work_dir.iterdir()), [])
+        code, out, err = self.verify_with(fetched, self.interrupting_runner(
+            lambda: os.kill(os.getpid(), signal.SIGINT)))
+        self.assert_one_refusal(code, out, err, 'INT')
 
     # item 6: no partial file on any exit
     def test_an_interrupt_while_copying_to_a_volume_that_cannot_link_leaves_no_file(self):
+        fsyncs = []
+
+        def interrupt_the_second_fsync(_descriptor):
+            fsyncs.append(True)
+            if len(fsyncs) == 2:
+                os.kill(os.getpid(), signal.SIGINT)
+
         with mock.patch.object(recovery_bundle.os, 'link', side_effect=PermissionError(1, 'Operation not permitted')), \
-                mock.patch.object(recovery_bundle.os, 'fsync', side_effect=[None, KeyboardInterrupt()]):
+                mock.patch.object(recovery_bundle.os, 'fsync', interrupt_the_second_fsync):
             code, _, err = self.export()
-        self.assertEqual((code, err), (2, 'recovery_bundle: interrupted\n'))
+        self.assertEqual((code, err), (2, 'recovery_bundle: interrupted by SIGINT\n'))
         self.assertEqual(list(self.output.parent.iterdir()), [])
 
     # item 7: the record belongs to one environment

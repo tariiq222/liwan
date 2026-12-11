@@ -61,7 +61,7 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from deploy.backup import artifact
 from deploy.backup.cli import EXIT_OK, EXIT_REFUSED
@@ -93,6 +93,7 @@ from deploy.s3_client import FilesystemStore, StorageError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
+    from types import FrameType
 
 MAGIC = b'LIWANREC'
 FORMAT_VERSION = 2
@@ -141,9 +142,7 @@ BACKUP_RING_ENV_FILES = (
     Path('/etc/liwan/control-backup.env'),
 )
 RELEASE_CONFIG_SOURCE = 'release-config'
-INTERRUPTING_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
-# Deferred while the temporary directories are removed: the signals above and Ctrl-C.
-HELD_DURING_CLEANUP = (signal.SIGINT, *INTERRUPTING_SIGNALS)
+INTERRUPTING_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 TENANT_SOURCE = 'tenant'
 
 SHARED_ENV_FILE_KEY = 'LIWAN_SHARED_ENV_FILE'
@@ -190,43 +189,86 @@ def _derive(passphrase: bytes, salt: bytes) -> tuple[str, bytes]:
     return cipher_secret, hmac.new(master, MAC_KEY_LABEL, hashlib.sha256).digest()
 
 
-@contextlib.contextmanager
-def _signals_held() -> Iterator[None]:
-    """Defer SIGINT, SIGTERM and SIGHUP until the block ends, whichever thread the kernel hands them to.
+# Signals that reached a removal in progress, in arrival order; the first of them is raised once the removal is done.
+_deferred: list[int] = []
 
-    The Python handlers are swapped for one that only notes the signal. Blocking the signals with a mask would
-    cover the calling thread alone: with any other thread alive the kernel delivers to that one, and the real
-    handler would still run inside the removal. The first signal that arrived is raised again once the old
-    handlers are back, unless an exception is already on its way out, which then reports the interruption.
+
+def _interruption(number: int) -> InterruptedBySignal:
+    return InterruptedBySignal(f'interrupted by {signal.Signals(number).name}')
+
+
+def _raise_first_deferred() -> None:
+    if _deferred:
+        first = _deferred[0]
+        _deferred.clear()
+        raise _interruption(first)
+
+
+def _interrupt(number: int, frame: FrameType | None) -> None:
+    """Refuse where the program is, unless it is inside a removal or the handlers' own set-up and restore.
+
+    Python runs a pending handler at the first instruction of a function, so a signal can land in the entry of
+    ``__exit__`` before any code of ours has run there. The only reliable test is therefore the interrupted frame
+    chain: it holds one of ``_DEFERRING_CODES`` whatever thread the kernel handed the signal to, and whichever
+    stdlib function (``cleanup``, ``rmtree``, the finalizer's ``_rmtree``) is the one running.
     """
-    arrived: list[int] = []
-    previous = {
-        number: signal.signal(number, lambda received, _frame: arrived.append(received))
-        for number in HELD_DURING_CLEANUP if signal.getsignal(number) != signal.SIG_IGN
-    }
+    while frame is not None:
+        if frame.f_code in _DEFERRING_CODES:
+            _deferred.append(number)
+            return
+        frame = frame.f_back
+    raise _interruption(number)
+
+
+@contextlib.contextmanager
+def _signals_raise() -> Iterator[None]:
+    """Turn SIGINT, SIGTERM and SIGHUP into a refusal raised where the program is, so every cleanup runs.
+
+    Without this a terminated run leaves the unpacked artifact in ``--work-dir``. A signal that was ignored when
+    the command started (``nohup`` ignores SIGHUP) stays ignored. A signal that arrives while the handlers are
+    being installed is held and raised before the command starts; one that arrives while they are put back, when
+    the command is done, is dropped. Either way every handler that was swapped is restored.
+    """
+    _deferred.clear()
+    previous: dict[int, Any] = {}
     try:
+        for number in INTERRUPTING_SIGNALS:
+            original = signal.getsignal(number)
+            if original != signal.SIG_IGN:
+                previous[number] = original
+                signal.signal(number, _interrupt)
+        _raise_first_deferred()
         yield
     finally:
         for number, handler in previous.items():
             signal.signal(number, handler)
-    if arrived:
-        os.kill(os.getpid(), arrived[0])
 
 
 class _UninterruptedTemporaryDirectory(tempfile.TemporaryDirectory):
-    """A temporary directory whose removal no signal can stop halfway, so no decrypted file stays behind."""
+    """A temporary directory whose removal no signal can stop halfway, so no decrypted file stays behind.
 
-    def cleanup(self) -> None:
-        interrupted: BaseException | None = None
-        while True:
-            try:
-                with _signals_held():
-                    super().cleanup()
-                break
-            except (InterruptedBySignal, KeyboardInterrupt) as error:  # arrived before the hold was in place
-                interrupted = interrupted or error
-        if interrupted is not None:
-            raise interrupted
+    ``_interrupt`` holds every signal that lands inside ``__exit__`` or the finalizer's ``_cleanup``. The first one
+    is raised when the removal is done, unless an exception is already on its way out: that one reports it.
+    """
+
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
+        super().__exit__(exc_type, exc, traceback)
+        if exc_type is None:
+            _raise_first_deferred()
+        else:
+            _deferred.clear()
+
+    @classmethod
+    def _cleanup(cls, *args: Any, **kwargs: Any) -> None:
+        """The removal ``weakref.finalize`` runs for a directory nobody closed (its frame is in the held set)."""
+        super()._cleanup(*args, **kwargs)
+
+
+_DEFERRING_CODES = frozenset({
+    _signals_raise.__wrapped__.__code__,
+    _UninterruptedTemporaryDirectory.__exit__.__code__,
+    _UninterruptedTemporaryDirectory._cleanup.__func__.__code__,
+})
 
 
 def _scratch_directory() -> tempfile.TemporaryDirectory:
@@ -821,27 +863,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-@contextlib.contextmanager
-def _signals_raise() -> Iterator[None]:
-    """Turn SIGTERM and SIGHUP into a refusal raised where the program is, so every cleanup on the way out runs.
-
-    Without this a terminated run leaves the unpacked artifact in ``--work-dir``. A signal that was ignored when
-    the command started (``nohup`` ignores SIGHUP) stays ignored.
-    """
-    def raise_interrupted(number: int, _frame: object) -> None:
-        raise InterruptedBySignal(f'interrupted by {signal.Signals(number).name}')
-
-    previous = {
-        number: signal.signal(number, raise_interrupted)
-        for number in INTERRUPTING_SIGNALS if signal.getsignal(number) != signal.SIG_IGN
-    }
-    try:
-        yield
-    finally:
-        for number, handler in previous.items():
-            signal.signal(number, handler)
-
-
 def main(
     argv: list[str] | None = None,
     *,
@@ -860,9 +881,6 @@ def main(
         return EXIT_REFUSED
     except (BackupError, StorageError) as error:
         sys.stderr.write(f'recovery_bundle: {error}\n')
-        return EXIT_REFUSED
-    except KeyboardInterrupt:
-        sys.stderr.write('recovery_bundle: interrupted\n')
         return EXIT_REFUSED
     except OSError as error:
         sys.stderr.write(f'recovery_bundle: {error.strerror or type(error).__name__}: {error.filename or ""}\n')
