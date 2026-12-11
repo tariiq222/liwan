@@ -500,7 +500,7 @@ set `LIWAN_BACKUP_KEY_ID=k2` in every env file that carries it
 (`/etc/liwan-release/<env>.env`, `/etc/liwan/tenant-backup.env`,
 `/etc/liwan/effect.env`, the shared worker env) and restart the services that read
 them. New captures use `k2`; older artifacts stay restorable while `k1` stays in
-the directory. Artifacts are never re-encrypted.
+the directory. Artifacts are never re-encrypted. Then re-export the recovery bundle (`docs/operations/recovery-keys.md`).
 
 ```sh
 python3 -B -m deploy.backup keys --store-root /absolute/storage   # or the bucket variables

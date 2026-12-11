@@ -6,11 +6,13 @@ the bundle lacks is refused by its id, and no secret value reaches stdout, stder
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import io
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import tempfile
@@ -44,7 +46,8 @@ SECRETS = {
     'control-db-app-password': 'app-password-gggggggggggggggggggggggggggg',
 }
 BACKUP_KEYS = {'k1': 'backup-key-one-0123456789abcdef0123', 'k2': 'backup-key-two-fedcba9876543210fedc'}
-ALL_SECRET_VALUES = [*SECRETS.values(), *BACKUP_KEYS.values(), PEM_BODY]
+ENCODED_BACKUP_KEYS = {key_id: base64.b64encode(line.encode()).decode() for key_id, line in BACKUP_KEYS.items()}
+ALL_SECRET_VALUES = [*SECRETS.values(), *BACKUP_KEYS.values(), *ENCODED_BACKUP_KEYS.values(), PEM_BODY]
 
 
 class BundleCase(unittest.TestCase):
@@ -210,7 +213,7 @@ class TestExport(BundleCase):
         self.exported()
         payload = recovery_bundle.open_bundle(self.output, PASSPHRASE.encode())
         self.assertEqual(payload['backup_keyring'], {
-            'current_id': 'k1', 'keys': BACKUP_KEYS,
+            'current_id': 'k1', 'keys': ENCODED_BACKUP_KEYS,
             'sources': [{'name': 'release-config', 'current_id': 'k1', 'key_ids': ['k1', 'k2']}],
         })
         self.assertEqual(payload['environment'], 'production')
@@ -561,7 +564,7 @@ class TestBackupKeyringSources(BundleCase):
         self.name_ring(self.effect_env, other, 'k1')
         self.exported()
         payload = recovery_bundle.open_bundle(self.output, PASSPHRASE.encode())
-        self.assertEqual(payload['backup_keyring']['keys'], BACKUP_KEYS)
+        self.assertEqual(payload['backup_keyring']['keys'], ENCODED_BACKUP_KEYS)
 
     def test_a_ring_file_that_names_a_bad_ring_is_refused(self):
         other = self.second_ring({'k5': 'backup-key-five-0123456789abcdef012'})
@@ -681,12 +684,13 @@ class TestRecordFingerprints(BundleCase):
     def test_the_host_check_can_compare_a_stale_bundle_with_the_current_values(self):
         self.exported()
         self.assertEqual(self.verify(self.make_artifact())[0], 0)
-        recorded = json.loads(self.record.read_text())['fingerprints']
+        record = json.loads(self.record.read_text())
+        recorded, salt = record['fingerprints'], record['fingerprint_salt']
         config = load_config(self.paths, 'production')
 
         def host_now() -> dict[str, str]:
             return recovery_bundle.fingerprints(
-                recovery_bundle.collect(config, 'production', ring_env_files=[]),
+                recovery_bundle.collect(config, 'production', ring_env_files=[]), salt,
             )
 
         self.assertEqual(host_now(), recorded)
@@ -769,6 +773,190 @@ class TestFailuresAreOneLine(BundleCase):
         code, _, err = self.export()
         self.assertEqual(code, 2)
         self.assertIn('is larger than', err)
+
+
+class TestFirstReviewFixes(BundleCase):
+    """The second critical review: more ring sources, raw key bytes, signals, record identity, salted fingerprints."""
+
+    def named_ring_file(self, name: str, directory: Path, current_id: str) -> Path:
+        return self.private_file(
+            self.root / 'etc-liwan' / name,
+            f'LIWAN_BACKUP_KEYRING_DIR={directory}\nLIWAN_BACKUP_KEY_ID={current_id}\n',
+        )
+
+    def ring_with(self, files: dict[str, bytes]) -> Path:
+        directory = self.root / 'host' / 'other-keys'
+        directory.mkdir(parents=True)
+        directory.chmod(0o700)
+        for key_id, content in files.items():
+            (directory / key_id).write_bytes(content + b'\n')
+            (directory / key_id).chmod(0o600)
+        return directory
+
+    def run_with_ring_files(self, files: list[Path], argv: list[str] | None = None) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = recovery_bundle.main(
+                [*(argv or ['export', '--environment', 'production', '--output', str(self.output)]),
+                 '--passphrase-fd', str(self.passphrase_fd())],
+                paths=self.paths, record_path=self.record, ring_env_files=files,
+            )
+        return code, out.getvalue(), err.getvalue()
+
+    # item 2: every file that may carry the ring
+    def test_the_default_sources_name_every_file_the_rotation_steps_list(self):
+        self.assertEqual(
+            [path.name for path in recovery_bundle.BACKUP_RING_ENV_FILES],
+            ['tenant-backup.env', 'effect.env', 'shared-worker.env', 'control-backup.env'],
+        )
+
+    def test_the_shared_worker_and_control_backup_rings_join_the_bundle(self):
+        worker = self.ring_with({'k8': b'backup-key-eight-0123456789abcdef0'})
+        control = self.root / 'host' / 'control-keys'
+        control.mkdir()
+        control.chmod(0o700)
+        (control / 'k9').write_bytes(b'backup-key-nine-0123456789abcdef01\n')
+        (control / 'k9').chmod(0o600)
+        files = [self.named_ring_file('shared-worker.env', worker, 'k8'),
+                 self.named_ring_file('control-backup.env', control, 'k9')]
+        self.assertEqual(self.run_with_ring_files(files)[0], 0)
+        payload = recovery_bundle.open_bundle(self.output, PASSPHRASE.encode())
+        self.assertEqual([source['name'] for source in payload['backup_keyring']['sources']],
+                         ['release-config', 'shared-worker.env', 'control-backup.env'])
+        self.assertEqual(sorted(payload['backup_keyring']['keys']), ['k1', 'k2', 'k8', 'k9'])
+
+    # item 3: key material is bytes
+    def test_a_key_file_that_is_not_utf8_round_trips_and_leaks_no_byte(self):
+        binary = b'binary-\xff\xfe-key-0123456789ab'
+        other = self.ring_with({'k6': binary})
+        files = [self.named_ring_file('tenant-backup.env', other, 'k6')]
+        code, out, err = self.run_with_ring_files(files)
+        self.assertEqual((code, err), (0, ''))
+        payload = recovery_bundle.open_bundle(self.output, PASSPHRASE.encode())
+        self.assertEqual(base64.b64decode(payload['backup_keyring']['keys']['k6']), binary)
+        fetched = self.make_artifact(key_id='k6', ring_dir=other)
+        shutil.rmtree(self.root / 'host')
+        code, _, err = self.verify(fetched)
+        self.assertEqual((code, err), (0, ''))
+
+    def test_a_bundle_whose_key_is_not_base64_is_refused_naming_the_id_only(self):
+        keyring_part = {'current_id': 'k1', 'keys': {'k1': 'not base64 !!'}}
+        with self.assertRaisesRegex(recovery_bundle.BackupError, "backup key 'k1' in the bundle is not valid"):
+            recovery_bundle._decode_key('k1', keyring_part['keys']['k1'])
+
+    # item 4: only a missing file is skipped
+    def test_a_symlinked_ring_file_is_refused_not_skipped(self):
+        other = self.ring_with({'k5': b'backup-key-five-0123456789abcdef012'})
+        real = self.named_ring_file('real.env', other, 'k5')
+        link = self.root / 'etc-liwan' / 'effect.env'
+        link.symlink_to(real)
+        code, _, err = self.run_with_ring_files([link])
+        self.assertEqual(code, 2)
+        self.assertIn('regular file', err)
+
+    @unittest.skipIf(os.geteuid() == 0, 'root can read a file whatever its mode')
+    def test_an_unreadable_ring_file_or_parent_is_refused_not_skipped(self):
+        other = self.ring_with({'k5': b'backup-key-five-0123456789abcdef012'})
+        unreadable = self.named_ring_file('tenant-backup.env', other, 'k5')
+        unreadable.chmod(0)
+        self.addCleanup(unreadable.chmod, 0o600)
+        code, _, err = self.run_with_ring_files([unreadable])
+        self.assertEqual(code, 2)
+        self.assertIn('cannot be read', err)
+        unreadable.chmod(0o600)
+        unreadable.parent.chmod(0)
+        self.addCleanup(unreadable.parent.chmod, 0o700)
+        code, _, err = self.run_with_ring_files([unreadable])
+        self.assertEqual(code, 2)
+        self.assertIn('cannot be inspected', err)
+
+    # item 5: signals
+    def make_ready(self) -> Path:
+        self.assertEqual(self.run_with_ring_files([])[0], 0)
+        return self.make_artifact()
+
+    def interrupting_runner(self, action):
+        def runner(argv, **kwargs):
+            done = subprocess.run(argv, **kwargs)
+            if '-d' in argv and Path(argv[argv.index('-out') + 1]).name == artifact.ARTIFACT_NAME:
+                action()  # the decrypted archive is now in --work-dir
+            return done
+
+        return runner
+
+    def verify_with(self, fetched: Path, runner) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = recovery_bundle.main(
+                ['verify', '--bundle', str(self.output), '--artifact', str(fetched), '--work-dir', str(self.work_dir),
+                 '--passphrase-fd', str(self.passphrase_fd())],
+                paths=self.paths, record_path=self.record, ring_env_files=[], runner=runner,
+            )
+        return code, out.getvalue(), err.getvalue()
+
+    def test_sigterm_and_sighup_clean_up_the_work_directory_and_exit_two(self):
+        fetched = self.make_ready()
+        before = {number: signal.getsignal(number) for number in recovery_bundle.INTERRUPTING_SIGNALS}
+        for number in recovery_bundle.INTERRUPTING_SIGNALS:
+            with self.subTest(signal=signal.Signals(number).name):
+                code, out, err = self.verify_with(fetched, self.interrupting_runner(
+                    lambda number=number: os.kill(os.getpid(), number)))
+                self.assertEqual(code, 2)
+                self.assertEqual(out, '')
+                self.assertIn(f'interrupted by {signal.Signals(number).name}', err)
+                self.assertEqual(len(err.strip().splitlines()), 1)
+                self.assertEqual(list(self.work_dir.iterdir()), [])
+                self.assertEqual(list(self.memory.iterdir()), [])
+                self.assertFalse(self.record.exists())
+        self.assertEqual({number: signal.getsignal(number) for number in before}, before)
+
+    def test_ctrl_c_is_a_one_line_refusal_and_cleans_up(self):
+        fetched = self.make_ready()
+
+        def interrupt():
+            raise KeyboardInterrupt
+
+        code, _, err = self.verify_with(fetched, self.interrupting_runner(interrupt))
+        self.assertEqual((code, err), (2, 'recovery_bundle: interrupted\n'))
+        self.assertEqual(list(self.work_dir.iterdir()), [])
+
+    # item 6: no partial file on any exit
+    def test_an_interrupt_while_copying_to_a_volume_that_cannot_link_leaves_no_file(self):
+        with mock.patch.object(recovery_bundle.os, 'link', side_effect=PermissionError(1, 'Operation not permitted')), \
+                mock.patch.object(recovery_bundle.os, 'fsync', side_effect=[None, KeyboardInterrupt()]):
+            code, _, err = self.export()
+        self.assertEqual((code, err), (2, 'recovery_bundle: interrupted\n'))
+        self.assertEqual(list(self.output.parent.iterdir()), [])
+
+    # item 7: the record belongs to one environment
+    def test_a_bundle_of_another_environment_never_replaces_the_record(self):
+        config = load_config(self.paths, 'production')
+        staging = self.root / 'out' / 'staging.enc'
+        recovery_bundle.export_bundle(config, 'staging', staging, PASSPHRASE.encode(), ring_env_files=[],
+                                      now=datetime(2026, 12, 11, tzinfo=timezone.utc))
+        fetched = self.make_ready()
+        self.assertEqual(self.verify(fetched)[0], 0)
+        before = self.record.read_text()
+        code, _, err = self.verify(fetched, bundle=staging)
+        self.assertEqual(code, 2)
+        self.assertIn("is for environment 'production' and this bundle for 'staging'", err)
+        self.assertEqual(self.record.read_text(), before)
+        self.assertEqual(self.verify(fetched, bundle=staging, extra=['--replace-record'])[0], 0)
+        self.assertEqual(json.loads(self.record.read_text())['environment'], 'staging')
+
+    # item 8: salted fingerprints
+    def test_the_fingerprints_are_salted_per_record(self):
+        fetched = self.make_ready()
+        self.assertEqual(self.verify(fetched)[0], 0)
+        first = json.loads(self.record.read_text())
+        self.assertRegex(first['fingerprint_salt'], r'^[0-9a-f]{32}$')
+        self.assertEqual(self.verify(fetched, extra=['--replace-record'])[0], 0)
+        second = json.loads(self.record.read_text())
+        self.assertNotEqual(first['fingerprint_salt'], second['fingerprint_salt'])
+        self.assertEqual(set(first['fingerprints']), set(second['fingerprints']))
+        for name, value in first['fingerprints'].items():
+            self.assertNotEqual(value, second['fingerprints'][name])
+        self.assert_no_secret(self.record.read_text())
 
 
 class TestNoSecretOutput(BundleCase):
