@@ -2,7 +2,7 @@
 
 The control-plane worker has no docker access. systemd starts this gate once per connection as the
 `liwan-effect` account with the socket as stdin and stdout; local stacks and tests spawn it directly with
-pipes. One wire protocol either way, JSON lines:
+pipes and give it `--scope` themselves. One wire protocol either way, JSON lines:
 
     in   line 1  {"effect": "<name>"}      name from EFFECTS
     in   line 2  the effect request, at most MAX_REQUEST bytes, without a `config` field, matching the effect's schema
@@ -48,9 +48,10 @@ CONFIG_ENV = 'LIWAN_SHARED_RUNTIME_CONFIG'
 DELETION_ENV = 'LIWAN_TENANT_DELETION_ENABLED'
 LOCAL_SCOPE = 'local'
 NETWORK_SCOPE = 'network'
-# A gate started by systemd gets its scope from its own command line (`--scope local|network`), never from the environment: an
-# `EnvironmentFile=` shared by both units would otherwise change both. A socket without one is the `local` instance (the unit installed
-# before the scopes existed is the docker unit, and `local` is the safe side: it refuses the two purges); an unknown value serves nothing.
+# A gate gets its scope from its own command line (`--scope local|network`), never from the environment: an `EnvironmentFile=`
+# shared by both units would otherwise change both, and never from the type of its stdin (a spawned child's pipe is a socketpair).
+# No argument is the `local` instance (the unit installed before the scopes existed is the docker unit, and `local` is the safe side:
+# it refuses the two purges); an unknown value serves nothing. No mode serves every effect.
 INVALID_SCOPE = 'invalid'
 # The secrets of the two network purges. They belong to the network instance alone; the local instance refuses to run when it holds one.
 NETWORK_ONLY_ENV = ('LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY', 'LIWAN_BACKUP_S3_PRUNE_SECRET_KEY', 'LIWAN_TELEPHONY_AGENT_URL', 'LIWAN_TELEPHONY_ADMIN_TOKEN')
@@ -79,7 +80,9 @@ EFFECT_ENV = {
 DEFAULT_PATH = '/usr/bin:/bin'
 EFFECT_STATE_DIRS = ('reservations', 'credentials', 'classifications', 'restore-effects', 'reconfigure',
                      'runtime-gate-history', 'tenant-storage', 'backups', 'tenant-telephony')
-NETWORK_STATE_DIRS = ('tenant-telephony',)  # the only state directory the two network purges use (its lock directory)
+# The state directories the two network purges use: the telephony purge's lock directory and the off-site drill store root. Both are
+# ReadWritePaths= of the network unit, which follows a link, so the trust rule checks them like the others (a missing one is fine).
+NETWORK_STATE_DIRS = ('tenant-telephony', 'offsite-drill')
 
 
 class Refusal(Exception):
@@ -220,7 +223,7 @@ def check_state_dir(path, euid, lstat=os.lstat, subdirectories=EFFECT_STATE_DIRS
         raise Refusal('runtime_untrusted')
 
 
-def load_config(env, euid, lstat=os.lstat, scope=None):
+def load_config(env, euid, lstat=os.lstat, scope=LOCAL_SCOPE):
     """The runtime config from the gate's own file, after the trust rule on every path the effect will use."""
     path = env.get(CONFIG_ENV)
     if not path:
@@ -238,7 +241,7 @@ def load_config(env, euid, lstat=os.lstat, scope=None):
     check_file(config['envFile'], euid, lstat)
     if scope == NETWORK_SCOPE:
         # The network instance never touches the other state directories (its unit cannot see them), so the trust rule covers
-        # only the one it writes in.
+        # only the ones it writes in.
         check_state_dir(config['stateDir'], euid, lstat, NETWORK_STATE_DIRS, registry_checked=False)
     else:
         check_state_dir(config['stateDir'], euid, lstat)
@@ -256,11 +259,9 @@ def check_request_schema(effect, request, validator=validate):
 def check_effect_scope(effect, request, scope, env):
     """Which effects this instance of the gate may serve, given by its own command line: the instance with docker (`local`)
     refuses the two purges that need the network, and the instance with the network (`network`) has no docker and serves only
-    those two. No scope (a gate spawned by the local stack or a test) serves everything; any other value refuses everything.
-    The `local` instance also refuses to run at all while its environment carries a secret of the network purges."""
-    if scope is None:
-        return
-    if scope == LOCAL_SCOPE and any(name in env for name in NETWORK_ONLY_ENV):
+    those two. Any other value refuses everything. The `local` instance also refuses to run at all while its environment
+    carries a (non-empty) secret of the network purges, the same test as the control-plane worker's own."""
+    if scope == LOCAL_SCOPE and any(env.get(name) for name in NETWORK_ONLY_ENV):
         raise Refusal('network_secrets_present')
     network_effect = effect == OFFSITE_EFFECT or (effect == TELEPHONY_EFFECT and request.get('operation') == 'purge')
     if scope not in (LOCAL_SCOPE, NETWORK_SCOPE) or (scope == NETWORK_SCOPE) != network_effect:
@@ -412,7 +413,7 @@ def run(in_fd, out_fd, env, *, grace=KILL_GRACE, **kwargs):
         return REFUSED_EXIT
 
 
-def _run(state, in_fd, out_fd, env, *, stop, scope=None, effects=EFFECTS, argv=child_argv, grace=KILL_GRACE, head_timeout=HEAD_TIMEOUT,
+def _run(state, in_fd, out_fd, env, *, stop, scope, effects=EFFECTS, argv=child_argv, grace=KILL_GRACE, head_timeout=HEAD_TIMEOUT,
         euid=None, lstat=os.lstat, validator=validate):
     """The body of one connection; `state` records the effect process so `run` can stop it on an unexpected error."""
     euid = os.geteuid() if euid is None else euid
@@ -451,12 +452,12 @@ def _run(state, in_fd, out_fd, env, *, stop, scope=None, effects=EFFECTS, argv=c
     return REFUSED_EXIT if code is None else code
 
 
-def scope_from(argv, stdin_fd=0):
-    """The scope of this process: `--scope local|network` gives it. No argument is `local` when stdin is a socket (systemd
-    activation: a unit installed before the scopes existed has no argument and is the docker unit, and `local` refuses the two
-    network purges) and serves everything when stdin is a pipe (a gate spawned by a local stack or a test). Any other argument serves nothing."""
+def scope_from(argv):
+    """The scope of this process: `--scope local|network` gives it. No argument is `local` (a unit installed before the scopes
+    existed has no argument and is the docker unit, and `local` refuses the two network purges), whatever stdin is. Any other
+    argument serves nothing."""
     if not argv:
-        return LOCAL_SCOPE if stat.S_ISSOCK(os.fstat(stdin_fd).st_mode) else None
+        return LOCAL_SCOPE
     if len(argv) == 2 and argv[0] == '--scope' and argv[1] in (LOCAL_SCOPE, NETWORK_SCOPE):
         return argv[1]
     return INVALID_SCOPE

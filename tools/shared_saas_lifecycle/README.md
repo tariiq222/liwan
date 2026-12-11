@@ -93,7 +93,7 @@ never the tenancy root: each tenant's policy is created there, and a tenancy-lev
 
 `python3 -E -s -B -m tools.shared_saas_lifecycle.effect_gate` supervises one effect per connection, so the networked
 worker needs no docker access. systemd starts it per socket connection as the `liwan-effect` account; local stacks and
-tests spawn it with pipes. Wire protocol, JSON lines on stdin and stdout:
+tests spawn it with `--scope local|network` and their own stdin and stdout. Wire protocol, JSON lines on stdin and stdout:
 
 - in line 1 `{"effect": "<module name>"}` from the fixed map of the effects (`EFFECTS` in `effect_gate.py`); in line 2 the request (at most 65536
   bytes, no `config` field, matching the effect's schema in `effect_schema.py`: only the keys the control plane sends,
@@ -115,10 +115,11 @@ tests spawn it with pipes. Wire protocol, JSON lines on stdin and stdout:
   `LIWAN_TENANT_DELETION_ENABLED=true` in the gate's own environment: all destroy a tenant's resources.
 - scope: `--scope local|network` on the gate's command line says which effects this instance serves (never the environment, which an
   `EnvironmentFile=` line could override). `network` serves only `tenant_offsite_purge_effect` and the `purge` operation of
-  `tenant_telephony_effect` (the two that need the network and hold their own secrets) and trusts only the `tenant-telephony` state
-  directory; `local` serves everything else and refuses to run while its environment holds one of those secrets (`network_secrets_present`);
-  no argument is `local` for a socket (systemd activation: the unit installed before the scopes existed has none, and it is the docker unit) and serves
-  all for a spawned gate (stdin a pipe, local stacks and tests); any other value serves nothing. A request outside the scope is refused with `effect_scope_refused` after the schema check and before the deletion flag.
+  `tenant_telephony_effect` (the two that need the network and hold their own secrets) and trusts only the `tenant-telephony` and
+  `offsite-drill` state directories (a link or a foreign owner there is `runtime_untrusted`); `local` serves everything else and refuses to run while its
+  environment holds one of those secrets with a non-empty value (`network_secrets_present`); no argument is `local` (the unit installed before the scopes
+  existed has none, and it is the docker unit), whatever stdin is: a gate the worker spawns gets `--scope` explicitly from `effect-channel.ts`, and no
+  mode serves every effect; any other value serves nothing. A request outside the scope is refused with `effect_scope_refused` after the schema check and before the deletion flag.
   systemd runs the two scopes as two socket-activated instances, `liwan-effect@.service` (docker, loopback only) and
   `liwan-effect-network@.service` (no docker). The two purges' secrets pass from the gate's environment to their own effect only (`EFFECT_ENV`).
 - the effect runs with an explicit minimal environment in its own process group; on hang-up or SIGTERM the group gets

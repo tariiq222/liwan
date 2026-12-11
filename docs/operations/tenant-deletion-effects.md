@@ -137,17 +137,16 @@ The control-plane worker holds none of them, and neither does the docker-capable
 
 ## Which gate serves which effect
 
-The gate's command line says it: `--scope local` in the `ExecStart` of `liwan-effect@.service` and `--scope network` in `liwan-effect-network@.service`. It is an argument and not a variable on purpose: `EnvironmentFile=` wins over `Environment=` in systemd and `effect.env` is shared by both units, so an environment setting could change both. The scope check runs after the request schema check and before the deletion flag, and refuses with `effect_scope_refused`:
+The gate's command line says it: `--scope local` in the `ExecStart` of `liwan-effect@.service` and `--scope network` in `liwan-effect-network@.service`; the control-plane worker passes the same argument when it spawns the gate itself (local stack and tests, no `LIWAN_EFFECT_SOCKET`): `network` for the two purges, `local` for everything else. The type of stdin never decides, because a child spawned from Node has a socketpair, not a pipe, and no mode serves every effect. It is an argument and not a variable on purpose: `EnvironmentFile=` wins over `Environment=` in systemd and `effect.env` is shared by both units, so an environment setting could change both. The scope check runs after the request schema check and before the deletion flag, and refuses with `effect_scope_refused`:
 
 | Scope | Serves | Refuses |
 | --- | --- | --- |
 | `network` | `tenant_offsite_purge_effect` and `tenant_telephony_effect` with `operation: purge` | every other effect and every other telephony operation |
 | `local` | every other effect, including the other telephony operations | the two purges |
-| no argument, stdin a pipe (a gate spawned by a local stack or a test) | everything | nothing |
-| no argument, stdin a socket (systemd activation of the unit installed before the scopes existed) | the same as `local` | the same as `local` |
+| no argument (the unit installed before the scopes existed) | the same as `local` | the same as `local` |
 | any other value | nothing | everything |
 
-The local scope also refuses every request, before any effect, while its environment holds a secret of the two purges (`network_secrets_present`). The network instance trusts only the state directory it writes in (`tenant-telephony`) and its unit hides the others (`credentials`, `backups`, `restore-registry` and the rest), so a request that reaches it cannot read them.
+The local scope also refuses every request, before any effect, while its environment holds a secret of the two purges with a non-empty value (`network_secrets_present`; an empty `NAME=` line is not a secret, the same test as the worker's own start check). The network instance trusts only the state directories it writes in (`tenant-telephony` and `offsite-drill`, each a real directory owned by the effect account: a link or a foreign owner is `runtime_untrusted`, because systemd follows a link in `ReadWritePaths=`) and its unit hides the others (`credentials`, `backups`, `restore-registry` and the rest), so a request that reaches it cannot read them.
 
 The worker reaches the network instance through `LIWAN_EFFECT_NETWORK_SOCKET` and never falls back to the main socket: with only the main socket configured the two purges fail with `effect_network_socket_missing` and no connection is made. The release drain waits for both instance templates. Before anything is committed, the preflight and the commit check each run a dry run of both purges through this socket (`would_purge`), so a missing network gate, a missing key, a refused scope or a gate holding the secrets defers the deletion with its code while the workspace is still withdrawable.
 

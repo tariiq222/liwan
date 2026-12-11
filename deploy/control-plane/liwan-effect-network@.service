@@ -1,16 +1,18 @@
 # One network tenant lifecycle effect per connection, started by liwan-effect-network.socket (Accept=yes):
 # stdin and stdout are the accepted socket. It runs the same gate as liwan-effect@.service (the gate checks
-# the request, the trust of the runtime files and the deletion flag) with `--scope network` on its command line (never the environment, which an EnvironmentFile= line could override), so it serves
+# the request, the trust of the runtime files and the deletion flag) with `--scope network` on its command line (never the environment, which an EnvironmentFile= line could override, and never the type of stdin), so it serves
 # only the off-site backup purge and the telephony cell purge and refuses every other effect (`effect_scope_refused`).
 #
 # This instance has NO docker: the account is not in the docker group, and the docker socket, containerd and the
 # backup keyring are unreachable. What it holds instead are the two secrets of the purges (the bucket's prune key
 # and the telephony agent's admin token), which the docker instance and the control-plane worker never see.
 #
-# State: it writes only in <state>/tenant-telephony (the telephony purge's lock directory; init-host.sh creates it) and cannot see the other
-# state directories or the backup keyring, which the gate's trust rule skips for this scope. The example drill store root
-# (LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT=/srv/liwan/control/state/offsite-drill, effect-network.env.example) is the one other writable path, with a
-# leading `-` because a drill directory exists only while an operator runs a drill; a drill root anywhere else needs its own ReadWritePaths= line in the host drop-in.
+# State: it writes only in <state>/tenant-telephony (the telephony purge's lock directory) and <state>/offsite-drill (the example drill store root,
+# LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT=/srv/liwan/control/state/offsite-drill in effect-network.env.example). init-host.sh creates both as the effect
+# account's own 0700 directories, and the gate refuses either one with `runtime_untrusted` when it is a link or belongs to another account (the worker may
+# create entries in the state directory, and systemd follows a link in ReadWritePaths=). The leading `-` only tolerates a host that init-host.sh has not
+# reached yet. A drill root anywhere else needs its own ReadWritePaths= line in the host drop-in. The unit cannot see the other state directories or the
+# backup keyring, which the gate's trust rule skips for this scope.
 # The off-site dry run of the preflight checks that the root is writable, so a path this unit cannot write stops the deletion before the commit.
 #
 # Staging: a host that runs /srv/liwan-staging rewrites /srv/liwan in LIWAN_SHARED_RUNTIME_CONFIG, ReadWritePaths= AND InaccessiblePaths= together.
@@ -22,7 +24,7 @@
 # until the operator allows the bucket. That allowance is a host drop-in, never this file:
 #   /etc/systemd/system/liwan-effect-network@.service.d/egress.conf
 #   [Service]
-#   IPAddressAllow=<the bucket region's Object Storage ranges> <the telephony agent's address>
+#   IPAddressAllow=<the bucket region's Object Storage ranges> <the telephony agent's address> <the DNS resolver's address, unless it is on loopback>
 # (or `IPAddressAllow=any` on this docker-less unit if the operator accepts that). See
 # docs/operations/environment-bringup.md (A6.1c).
 #

@@ -57,7 +57,7 @@ describe('the off-site purge runs only as an effect of the gate', () => {
     expect(await effectsOf(gate).purgeOffsite(input(async () => { owned++ }))).toEqual(report)
     expect(gate.seen.effect).toBe('tenant_offsite_purge_effect')
     expect(gate.seen.request).toEqual({ action: 'purge', dryRun: false, tenantId: 'tenant_a', settleSeconds: 60 })
-    expect(gate.seen.args).toEqual(['-E', '-s', '-B', '-m', 'tools.shared_saas_lifecycle.effect_gate'])
+    expect(gate.seen.args).toEqual(['-E', '-s', '-B', '-m', 'tools.shared_saas_lifecycle.effect_gate', '--scope', 'network'])
     expect(owned).toBe(1)
   })
 

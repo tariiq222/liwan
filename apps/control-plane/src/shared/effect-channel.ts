@@ -13,7 +13,7 @@ import { signalGroup, terminateGroup } from '../process-group.js'
  * The worker never half-closes before the `exit` line; ending the stream early is the signal to stop the effect.
  *
  * Transport: `LIWAN_EFFECT_SOCKET` set connects to that unix socket (systemd starts the gate as its own account there, and no worker
- * environment crosses); unset spawns the same gate as a child (local stack and tests). The two purges that need the network (`scope: 'network'`)
+ * environment crosses); unset spawns the same gate as a child (local stack and tests) with an explicit `--scope local|network`, so a local network-scoped call is served the same way. The two purges that need the network (`scope: 'network'`)
  * use `LIWAN_EFFECT_NETWORK_SOCKET` instead, a second instance of the gate without docker; with the main socket set and that one missing they fail
  * with `effect_network_socket_missing` and never reach the docker-capable instance.
  */
@@ -112,7 +112,8 @@ export function openEffectChannel(input: {
     write = text => { socket.write(text) }
     halt = () => { socket.destroy() }
   } else {
-    const { child, stop: stopGroup } = spawnGrouped(input.deps?.spawnChild, config.python, ['-E', '-s', '-B', '-m', EFFECT_GATE_MODULE],
+    // The scope is always explicit: a spawned child's stdin is a socketpair on Unix, so the gate cannot tell a spawn from systemd activation by its stdin.
+    const { child, stop: stopGroup } = spawnGrouped(input.deps?.spawnChild, config.python, ['-E', '-s', '-B', '-m', EFFECT_GATE_MODULE, '--scope', input.scope ?? 'local'],
       { cwd: config.repositoryRoot, stdio: ['pipe', 'pipe', 'ignore'], env: effectEnv() }, input.killGraceMs)
     child.stdout?.setEncoding?.('utf8')
     child.on('error', fault); child.stdin?.on('error', fault)

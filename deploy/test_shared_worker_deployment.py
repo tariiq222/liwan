@@ -410,8 +410,8 @@ class EffectBoundaryUnits(unittest.TestCase):
             with self.subTest(directive=entry):
                 self.assertIn(entry, service)
         self.assertIn(('MemoryDenyWriteExecute', 'true'), service)
-        # It writes only in the telephony purge's lock directory (init-host.sh creates it); the other state directories are hidden above.
-        # and in the example drill root of effect-network.env.example, which exists only while an operator runs a drill (hence the `-`).
+        # It writes only in the telephony purge's lock directory and the example drill root of effect-network.env.example (init-host.sh creates both,
+        # the gate refuses a link in either); the other state directories are hidden above. The drill root's `-` tolerates a host init-host.sh has not reached.
         self.assertEqual(['/srv/liwan/control/state/tenant-telephony -/srv/liwan/control/state/offsite-drill'], self.values(service, 'ReadWritePaths'))
         example = NETWORK_ENV_EXAMPLE.read_text(encoding='utf-8')
         self.assertIn('# LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT=/srv/liwan/control/state/offsite-drill\n', example)
@@ -420,17 +420,17 @@ class EffectBoundaryUnits(unittest.TestCase):
         self.assertEqual(['any'], self.values(service, 'IPAddressDeny'))
         self.assertEqual(['localhost'], self.values(service, 'IPAddressAllow'))
 
-    def test_the_hidden_state_directories_are_every_gate_state_directory_but_the_one_the_network_instance_uses(self):
+    def test_the_hidden_state_directories_are_every_gate_state_directory_but_the_ones_the_network_instance_uses(self):
         gate = (ROOT / 'tools' / 'shared_saas_lifecycle' / 'effect_gate.py').read_text(encoding='utf-8')
         listed = re.search(r'(?s)EFFECT_STATE_DIRS = \((.*?)\)', gate).group(1)
         names = set(re.findall(r"'([a-z-]+)'", listed)) | {'restore-registry'}
         used = set(re.findall(r"'([a-z-]+)'", re.search(r'NETWORK_STATE_DIRS = \((.*?)\)', gate).group(1)))
         hidden = {path.rsplit('/', 1)[1] for value in self.values(self.network['Service'], 'InaccessiblePaths') for path in value.split()
                   if path.startswith('-/srv/liwan/control/state/')}
-        self.assertEqual({'tenant-telephony'}, used)
+        self.assertEqual({'tenant-telephony', 'offsite-drill'}, used)
         self.assertEqual(names - used, hidden)
         writable = [path.lstrip('-') for value in self.values(self.network['Service'], 'ReadWritePaths') for path in value.split()]
-        self.assertEqual(['/srv/liwan/control/state/' + name for name in sorted(used)] + ['/srv/liwan/control/state/offsite-drill'], writable)
+        self.assertEqual(['/srv/liwan/control/state/' + name for name in sorted(used)], sorted(writable))
 
     def test_the_staging_instructions_name_every_path_setting_and_the_verification_shows_both(self):
         # Every InaccessiblePaths= entry starts with `-`, so a staging host that rewrites ReadWritePaths= only ignores the rest without an error.
