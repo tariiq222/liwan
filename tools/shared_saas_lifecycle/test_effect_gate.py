@@ -5,7 +5,9 @@ import json
 import os
 import re
 import select
+import socket
 import stat
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -107,7 +109,7 @@ class Connection:
         self.buffer = b''
         self.thread = threading.Thread(target=lambda: self.result.append(gate.run(
             self.in_r, self.out_w, env, stop=self.stop, effects=case.effects, argv=case.argv, grace=grace,
-            head_timeout=2, euid=kwargs.get('euid', case.euid), lstat=kwargs.get('lstat', case.lstat), validator=kwargs.get('validator', lambda _effect, request: request))))
+            head_timeout=2, euid=kwargs.get('euid', case.euid), lstat=kwargs.get('lstat', case.lstat), validator=kwargs.get('validator', lambda _effect, request: request), scope=kwargs.get('scope', gate.LOCAL_SCOPE))))
         self.thread.start()
         if head is not None:
             os.write(self.in_w, head if isinstance(head, bytes) else (json.dumps(head) + '\n').encode())
@@ -270,6 +272,54 @@ class TrustRuleTests(unittest.TestCase):
         # restore-registry: a real directory owned by the gate's account, group-writable for the worker (see RestoreRegistryTests)
         gate.check_state_dir('/srv/s', 700, self.fs(dict(good, **{'/srv/s/restore-registry': (stat.S_IFDIR | 0o775, 700)})))
 
+    def test_the_network_scope_trusts_only_the_state_directory_it_uses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = os.path.join(directory, 'runtime.json')
+            with open(config, 'w') as handle:
+                json.dump({'composeFile': '/srv/c/compose.yml', 'envFile': '/srv/c/stack.env', 'stateDir': '/srv/s'}, handle)
+            entries = {'/': (self.DIR, 0), '/srv': (self.DIR, 0), '/srv/c': (self.DIR, 700), '/srv/c/compose.yml': (self.FILE, 700),
+                       '/srv/c/stack.env': (self.FILE, 700), '/srv/s': (stat.S_IFDIR | 0o3770, 0),
+                       '/srv/s/tenant-telephony': (self.DIR, 700), '/srv/s/offsite-drill': (self.DIR, 700)}
+            for name in gate.EFFECT_STATE_DIRS:
+                entries.setdefault('/srv/s/' + name, (self.DIR, 700))
+            # the files are root-owned here, so the check on the real config path itself is the fake one's
+            entries[config] = (self.FILE, 0)
+            for part in (directory, os.path.dirname(directory)):
+                entries[part] = (self.DIR, 0)
+            env = {gate.CONFIG_ENV: config}
+            hidden = dict(entries, **{'/srv/s/credentials': (stat.S_IFDIR, 0), '/srv/s/restore-registry': (stat.S_IFDIR, 0)})  # an inaccessible node: root-owned, mode 0
+            ancestors = {}
+            current = os.path.dirname(config)
+            while current != '/':
+                ancestors[current] = (self.DIR, 0)
+                current = os.path.dirname(current)
+            for scope, expected in ((gate.NETWORK_SCOPE, None), (gate.LOCAL_SCOPE, 'runtime_untrusted')):
+                with self.subTest(scope=scope):
+                    lstat = self.fs(dict(hidden, **ancestors))
+                    if expected is None:
+                        self.assertEqual('/srv/s', gate.load_config(env, 700, lstat, scope)['stateDir'])
+                    else:
+                        with self.assertRaises(gate.Refusal) as caught:
+                            gate.load_config(env, 700, lstat, scope)
+                        self.assertEqual(expected, caught.exception.code)
+            # the directories the network instance uses are still held to the rule
+            bad = self.fs(dict(hidden, **ancestors, **{'/srv/s/tenant-telephony': (self.DIR, 999)}))
+            with self.assertRaises(gate.Refusal):
+                gate.load_config(env, 700, bad, gate.NETWORK_SCOPE)
+
+    def test_a_planted_link_or_foreign_owner_on_the_drill_directory_is_refused_in_the_network_scope(self):
+        # `offsite-drill` is a ReadWritePaths= of the network unit and systemd follows a link there: the worker can create entries in the
+        # state directory, so the gate refuses a link, a file or a directory another account owns, and accepts a missing one.
+        good = {'/': (self.DIR, 0), '/srv': (self.DIR, 0), '/srv/s': (stat.S_IFDIR | 0o3770, 0), '/srv/s/tenant-telephony': (self.DIR, 700)}
+        gate.check_state_dir('/srv/s', 700, self.fs(good), gate.NETWORK_STATE_DIRS, registry_checked=False)
+        gate.check_state_dir('/srv/s', 700, self.fs(dict(good, **{'/srv/s/offsite-drill': (self.DIR, 700)})), gate.NETWORK_STATE_DIRS, registry_checked=False)
+        for name, entry in (('a link', (stat.S_IFLNK | 0o777, 700)), ('a file', (self.FILE, 700)), ('a foreign owner', (self.DIR, 999)),
+                            ('group-writable', (stat.S_IFDIR | 0o770, 700))):
+            with self.subTest(drill=name):
+                with self.assertRaises(gate.Refusal) as caught:
+                    gate.check_state_dir('/srv/s', 700, self.fs(dict(good, **{'/srv/s/offsite-drill': entry})), gate.NETWORK_STATE_DIRS, registry_checked=False)
+                self.assertEqual('runtime_untrusted', caught.exception.code)
+
 
 class RestoreRegistryTests(unittest.TestCase):
     """restore-registry is bind-mounted into containers; the worker must not be able to swap it for a link."""
@@ -384,11 +434,153 @@ class RelayTests(GateCase):
         self.assertEqual(child['PATH'], '/usr/bin:/bin')
 
 
+    def test_the_off_site_and_telephony_secrets_reach_only_their_own_effect(self):
+        secrets = {'LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY': 'pa', 'LIWAN_BACKUP_S3_PRUNE_SECRET_KEY': 'ps', 'LIWAN_BACKUP_S3_BUCKET': 'b',
+                   'LIWAN_BACKUP_S3_ENDPOINT': 'https://b.invalid', 'LIWAN_BACKUP_S3_REGION': 'r',
+                   'LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT': '/drill', 'LIWAN_TELEPHONY_AGENT_URL': 'http://127.0.0.1:8601',
+                   'LIWAN_TELEPHONY_ADMIN_TOKEN': 'tok', 'LIWAN_BACKUP_S3_ACCESS_KEY': 'capture', 'LIWAN_BACKUP_S3_SECRET_KEY': 'capture-secret'}
+        env = dict(self.env, **secrets)
+        self.effects.update({'tenant_offsite_purge_effect': 'env', 'tenant_telephony_effect': 'env', 'tenant_storage_effect': 'env'})
+        expected = {
+            'tenant_offsite_purge_effect': {name for name in secrets if name.startswith(('LIWAN_BACKUP_S3_PRUNE', 'LIWAN_TENANT_DELETION'))
+                                            or name in ('LIWAN_BACKUP_S3_BUCKET', 'LIWAN_BACKUP_S3_ENDPOINT', 'LIWAN_BACKUP_S3_REGION')},
+            'tenant_telephony_effect': {'LIWAN_TELEPHONY_AGENT_URL', 'LIWAN_TELEPHONY_ADMIN_TOKEN'},
+            'tenant_storage_effect': set(),
+        }
+        # The two purges run in the network instance; any other effect runs in the local one, which cannot even start holding a purge's secret.
+        runs = {'tenant_offsite_purge_effect': ({'dryRun': True}, 'network', env),
+                'tenant_telephony_effect': ({'operation': 'purge', 'dryRun': True}, 'network', env),
+                'tenant_storage_effect': ({'dryRun': True}, 'local', {k: v for k, v in env.items() if k not in gate.NETWORK_ONLY_ENV})}
+        for effect, names in expected.items():
+            with self.subTest(effect=effect):
+                request, scope, effect_env = runs[effect]
+                lines, _ = self.converse({'effect': effect}, request, env=effect_env, scope=scope)
+                child = lines[0]['env']
+                self.assertEqual(names, set(child) & set(secrets))
+        # The capture key can only put and get: it never reaches the purge, and the prune key never reaches another effect.
+        self.assertNotIn('LIWAN_BACKUP_S3_ACCESS_KEY', set(gate.EFFECT_ENV['tenant_offsite_purge_effect']))
+        self.assertEqual({'tenant_offsite_purge_effect', 'tenant_telephony_effect'}, set(gate.EFFECT_ENV))
+
+
 class DeletionSwitchTests(GateCase):
     def setUp(self):
         super().setUp()
         self.effects['tenant_drop_effect'] = 'echo'
         self.effects['tenant_storage_effect'] = 'echo'
+        self.effects['tenant_telephony_effect'] = 'echo'
+        self.effects['tenant_offsite_purge_effect'] = 'echo'
+
+    def flagged(self):
+        return dict(self.env, **{gate.DELETION_ENV: 'true'})
+
+    def reaches_the_effect(self, effect, request, env=None, **kwargs):
+        conn = self.connect({'effect': effect}, request, env=env, **kwargs)
+        self.assertIn('request', conn.read_line())
+        conn.send({'proceed': True})
+        conn.finish()
+
+    def test_an_off_site_purge_is_a_deletion_and_needs_the_flag(self):
+        for request in (offsite_request(), offsite_request(dryRun=False)):
+            lines, _ = self.converse({'effect': 'tenant_offsite_purge_effect'}, request, scope='network')
+            self.assertEqual([{'error_code': 'deletion_disabled'}, {'exit': 2}], lines, request)
+
+    def test_an_off_site_dry_run_needs_no_flag_and_a_real_purge_passes_with_it(self):
+        self.reaches_the_effect('tenant_offsite_purge_effect', offsite_request(dryRun=True), scope='network')
+        self.reaches_the_effect('tenant_offsite_purge_effect', offsite_request(), env=self.flagged(), scope='network')
+
+    def test_a_telephony_purge_is_a_deletion_and_needs_the_flag(self):
+        for request in (telephony_purge_request(), telephony_purge_request(dryRun=False)):
+            lines, _ = self.converse({'effect': 'tenant_telephony_effect'}, request, scope='network')
+            self.assertEqual([{'error_code': 'deletion_disabled'}, {'exit': 2}], lines, request)
+
+    def test_a_telephony_purge_dry_run_needs_no_flag_and_a_real_purge_passes_with_it(self):
+        self.reaches_the_effect('tenant_telephony_effect', telephony_purge_request(dryRun=True), scope='network')
+        self.reaches_the_effect('tenant_telephony_effect', telephony_purge_request(), env=self.flagged(), scope='network')
+
+    def refused_as(self, code, effect, request, **kwargs):
+        lines, _ = self.converse({'effect': effect}, request, **kwargs)
+        self.assertEqual([{'error_code': code}, {'exit': 2}], lines, (effect, request))
+
+    def test_the_network_scope_serves_only_the_two_purges(self):
+        for effect, request in (('tenant_offsite_purge_effect', offsite_request()),
+                                ('tenant_telephony_effect', telephony_purge_request())):
+            with self.subTest(effect=effect):
+                self.reaches_the_effect(effect, request, env=self.flagged(), scope='network')
+        refused = [('tenant_telephony_effect', telephony_request(operation=operation)) for operation in ('ensure', 'verify', 'suspend', 'resume', 'drop')]
+        refused += [('tenant_drop_effect', drop_request()), ('tenant_storage_effect', storage_request()), ('echo', {'action': 'x'})]
+        for effect, request in refused:
+            with self.subTest(effect=effect, request=request):
+                self.refused_as('effect_scope_refused', effect, request, env=self.flagged(), scope='network')
+
+    def test_the_local_scope_refuses_exactly_the_two_purges(self):
+        for effect, request in (('tenant_offsite_purge_effect', offsite_request()), ('tenant_offsite_purge_effect', offsite_request(dryRun=True)),
+                                ('tenant_telephony_effect', telephony_purge_request()), ('tenant_telephony_effect', telephony_purge_request(dryRun=True))):
+            with self.subTest(effect=effect, request=request):
+                self.refused_as('effect_scope_refused', effect, request, env=self.flagged(), scope='local')
+        for effect, request in (('tenant_drop_effect', drop_request()), ('tenant_storage_effect', storage_request(operation='drop')),
+                                ('tenant_telephony_effect', telephony_request(operation='drop')), ('tenant_telephony_effect', telephony_request(operation='verify')),
+                                ('echo', {'action': 'x'})):
+            with self.subTest(effect=effect, request=request):
+                self.reaches_the_effect(effect, request, env=self.flagged(), scope='local')
+
+    def test_the_local_scope_refuses_to_run_while_its_environment_holds_a_network_secret(self):
+        for name in gate.NETWORK_ONLY_ENV:
+            env = dict(self.flagged(), **{name: 'x'})
+            with self.subTest(name=name):
+                # before any effect, whatever the effect is
+                for effect, request in (('echo', {'action': 'x'}), ('tenant_drop_effect', drop_request()), ('tenant_offsite_purge_effect', offsite_request())):
+                    self.refused_as('network_secrets_present', effect, request, env=env, scope='local')
+                # the network instance holds them by design
+                self.reaches_the_effect('tenant_offsite_purge_effect', offsite_request(), env=env, scope='network')
+
+    def test_an_empty_network_secret_line_is_not_a_secret(self):
+        # `NAME=` in effect.env sets the variable to an empty string; the control-plane worker's own check (config.ts) needs a value too
+        for name in gate.NETWORK_ONLY_ENV:
+            with self.subTest(name=name):
+                env = dict(self.flagged(), **{name: ''})
+                self.reaches_the_effect('tenant_drop_effect', drop_request(), env=env, scope='local')
+                self.refused_as('effect_scope_refused', 'tenant_offsite_purge_effect', offsite_request(), env=env, scope='local')
+
+    def test_an_unknown_scope_refuses_everything(self):
+        for value in ('', 'Network', 'all', 'docker', gate.INVALID_SCOPE):
+            with self.subTest(scope=value):
+                self.refused_as('effect_scope_refused', 'echo', {}, scope=value)
+
+    def test_the_environment_never_sets_the_scope(self):
+        # an `EnvironmentFile=` line cannot widen or narrow a gate: the variable is not read at all
+        self.assertFalse(hasattr(gate, 'SCOPE_ENV'))
+        env = dict(self.flagged(), LIWAN_EFFECT_SCOPE='network')
+        self.reaches_the_effect('tenant_drop_effect', drop_request(), env=env, scope='local')
+        self.refused_as('effect_scope_refused', 'tenant_offsite_purge_effect', offsite_request(), env=env, scope='local')
+        self.refused_as('effect_scope_refused', 'tenant_drop_effect', drop_request(), env=dict(self.flagged(), LIWAN_EFFECT_SCOPE='local'), scope='network')
+
+    def test_the_command_line_gives_the_scope_and_no_argument_is_local(self):
+        # no argument is the unit installed before the scopes existed (the docker instance); the type of stdin never matters
+        self.assertEqual(gate.LOCAL_SCOPE, gate.scope_from([]))
+        for argv in (['--scope', 'local'], ['--scope', 'network']):
+            self.assertEqual(argv[1], gate.scope_from(argv))
+        for argv in (['--scope'], ['--scope', 'docker'], ['--scope', ''], ['local'], ['--scope', 'local', 'x'], ['--scope=local'], ['-x']):
+            with self.subTest(argv=argv):
+                self.assertEqual(gate.INVALID_SCOPE, gate.scope_from(argv))
+
+    def test_the_deletion_flag_still_guards_a_purge_in_the_network_scope(self):
+        for effect, request in (('tenant_offsite_purge_effect', offsite_request()), ('tenant_offsite_purge_effect', offsite_request(dryRun=False)),
+                                ('tenant_telephony_effect', telephony_purge_request())):
+            self.refused_as('deletion_disabled', effect, request, scope='network')
+        self.reaches_the_effect('tenant_offsite_purge_effect', offsite_request(dryRun=True), scope='network')
+        self.reaches_the_effect('tenant_telephony_effect', telephony_purge_request(dryRun=True), scope='network')
+
+    def test_the_scope_check_runs_after_the_schema_and_before_the_flag(self):
+        # a schema-invalid request is request_invalid whatever the scope; a valid one in the wrong scope never reaches the flag check
+        self.effects.update({name: 'echo' for name in gate.EFFECTS})
+        self.refused_as('request_invalid', 'tenant_offsite_purge_effect', {**offsite_request(), 'x': 1}, scope='local', validator=schema.validate)
+        self.refused_as('effect_scope_refused', 'tenant_offsite_purge_effect', offsite_request(), scope='local', validator=schema.validate)
+
+    def test_a_telephony_drop_needs_the_flag_and_the_other_operations_do_not(self):
+        lines, _ = self.converse({'effect': 'tenant_telephony_effect'}, telephony_request(operation='drop'))
+        self.assertEqual([{'error_code': 'deletion_disabled'}, {'exit': 2}], lines)
+        for operation in ('verify', 'suspend', 'resume'):
+            self.reaches_the_effect('tenant_telephony_effect', telephony_request(operation=operation))
 
     def test_real_drop_refused_without_the_flag(self):
         for request in ({'action': 'drop_database'}, {'action': 'drop_database', 'dryRun': False}, {'action': 'x', 'dryRun': 'true'},
@@ -625,6 +817,14 @@ def telephony_request(**over):
     return request
 
 
+def telephony_purge_request(**over):
+    return telephony_request(**{'operation': 'purge', 'database': 'liwan_acme', **over})
+
+
+def offsite_request(**over):
+    return {'action': 'purge', 'tenantId': 'acme', 'settleSeconds': 60, **over}
+
+
 def at(request, path, value):
     """A deep copy of the request with the value at `path` replaced (a key of None removes it)."""
     copy = json.loads(json.dumps(request))
@@ -675,6 +875,10 @@ IDENTIFIER_FIELDS = [
     ('tenant_telephony_effect', telephony_request, path) for path in (
         ('tenantId',), ('requestId',), ('operation',), ('schemaVersion',),
         ('allocation', 'cellId'), ('allocation', 'cellHost'), ('allocation', 'domain'), ('allocation', 'staticIp'))
+] + [
+    ('tenant_telephony_effect', telephony_purge_request, path) for path in (('tenantId',), ('requestId',), ('database',))
+] + [
+    ('tenant_offsite_purge_effect', offsite_request, path) for path in (('tenantId',), ('action',))
 ]
 
 VALID = [
@@ -704,7 +908,12 @@ VALID = [
                                                               'domain': 'sip.acme.example.test', 'staticIp': None})),
     ('tenant_telephony_effect', telephony_request(allocation={'cellId': 'cell-1', 'cellHost': 'cell-1.pbx.example.test',
                                                               'domain': 'sip.acme.example.test', 'staticIp': '198.51.100.24'})),
-] + [('tenant_telephony_effect', telephony_request(operation=operation)) for operation in ('verify', 'suspend', 'resume', 'drop')]
+] + [('tenant_telephony_effect', telephony_request(operation=operation)) for operation in ('verify', 'suspend', 'resume', 'drop')] + [
+    ('tenant_telephony_effect', telephony_purge_request()),
+    ('tenant_telephony_effect', telephony_purge_request(dryRun=True)),
+    ('tenant_offsite_purge_effect', offsite_request()),
+    ('tenant_offsite_purge_effect', offsite_request(dryRun=True, settleSeconds=0)),
+]
 
 
 def drop_marked(request):
@@ -772,7 +981,8 @@ class RequestSchemaTests(unittest.TestCase):
         for effect, build in (('odoo_effect', provision_request), ('odoo_backup', backup_request), ('odoo_backup', restore_request),
                               ('subscription_effect', subscription_request), ('admin_password_effect', password_request),
                               ('tenant_status_effect', status_request), ('tenant_drop_effect', drop_request),
-                              ('tenant_storage_effect', storage_request)):
+                              ('tenant_storage_effect', storage_request), ('tenant_telephony_effect', telephony_purge_request),
+                              ('tenant_offsite_purge_effect', offsite_request)):
             with self.subTest(effect=effect):
                 self.refuses(effect, {**build(), 'extra': 1})
                 self.refuses(effect, {**build(), 'config': {}})
@@ -791,7 +1001,10 @@ class RequestSchemaTests(unittest.TestCase):
                                     ('subscription_effect', subscription_request, ('tenant',)), ('subscription_effect', subscription_request, ('attemptId',)),
                                     ('admin_password_effect', password_request, ('password',)), ('tenant_status_effect', status_request, ('reason',)),
                                     ('tenant_drop_effect', drop_request, ('plan',)), ('tenant_storage_effect', storage_request, ('operation',)),
-                                    ('tenant_storage_effect', storage_request, ('requestId',))):
+                                    ('tenant_storage_effect', storage_request, ('requestId',)),
+                                    ('tenant_telephony_effect', telephony_purge_request, ('database',)),
+                                    ('tenant_offsite_purge_effect', offsite_request, ('tenantId',)),
+                                    ('tenant_offsite_purge_effect', offsite_request, ('settleSeconds',))):
             with self.subTest(effect=effect, path=path):
                 self.refuses(effect, at(build(), path, DELETE))
         reconfigure = subscription_request()
@@ -819,7 +1032,15 @@ class RequestSchemaTests(unittest.TestCase):
                 ('tenant_drop_effect', drop_request, ('action',), 'drop_everything'),
                 ('tenant_storage_effect', storage_request, ('operation',), 'destroy'), ('tenant_storage_effect', storage_request, ('schemaVersion',), 2),
                 ('tenant_storage_effect', storage_request, ('tenantId',), '../acme'), ('tenant_storage_effect', storage_request, ('tenantId',), 'Acme'),
-                ('tenant_storage_effect', storage_request, ('requestId',), 'not-a-uuid')):
+                ('tenant_storage_effect', storage_request, ('requestId',), 'not-a-uuid'),
+                ('tenant_telephony_effect', telephony_purge_request, ('dryRun',), 'true'),
+                ('tenant_telephony_effect', telephony_purge_request, ('database',), 'Liwan_Acme'),
+                ('tenant_offsite_purge_effect', offsite_request, ('settleSeconds',), -1),
+                ('tenant_offsite_purge_effect', offsite_request, ('settleSeconds',), 3601),
+                ('tenant_offsite_purge_effect', offsite_request, ('settleSeconds',), True),
+                ('tenant_offsite_purge_effect', offsite_request, ('settleSeconds',), 1.5),
+                ('tenant_offsite_purge_effect', offsite_request, ('dryRun',), 'false'),
+                ('tenant_offsite_purge_effect', offsite_request, ('action',), 'drop')):
             with self.subTest(effect=effect, path=path, value=value):
                 self.refuses(effect, at(build(), path, value))
         self.refuses('odoo_effect', [])
@@ -850,6 +1071,20 @@ class RequestSchemaTests(unittest.TestCase):
                        '198.51.100.24/32', '198.51.100.024', '198.51.100.24 ', '', 123, True):
             with self.subTest(staticIp=bad_ip):
                 self.refuses('tenant_telephony_effect', telephony_request(allocation={**base_alloc, 'staticIp': bad_ip}))
+
+    def test_the_telephony_purge_always_names_a_database_and_no_other_operation_may(self):
+        self.accepts('tenant_telephony_effect', telephony_purge_request())
+        self.refuses('tenant_telephony_effect', at(telephony_purge_request(), ('database',), DELETE))
+        self.refuses('tenant_telephony_effect', telephony_purge_request(allocation=telephony_request()['allocation']))
+        for operation in ('ensure', 'verify', 'suspend', 'resume', 'drop'):
+            with self.subTest(operation=operation):
+                self.refuses('tenant_telephony_effect', telephony_request(operation=operation, database='liwan_acme'))
+                self.refuses('tenant_telephony_effect', telephony_request(operation=operation, dryRun=True))
+
+    def test_the_offsite_purge_request_cannot_name_a_bucket_or_a_key(self):
+        for key in ('bucket', 'endpoint', 'accessKey', 'secretKey', 'storeRoot', 'prefix'):
+            with self.subTest(key=key):
+                self.refuses('tenant_offsite_purge_effect', {**offsite_request(), key: 'x'})
 
     def test_oversize_values_are_refused(self):
         for effect, build, path, value in (
@@ -931,8 +1166,8 @@ class GateRequestSchemaTests(GateCase):
 class EntryPointTests(unittest.TestCase):
     def test_effect_map_is_exactly_the_registered_modules(self):
         self.assertEqual(sorted(gate.EFFECTS), ['admin_password_effect', 'odoo_backup', 'odoo_effect', 'subscription_effect',
-                                                'tenant_drop_effect', 'tenant_status_effect', 'tenant_storage_effect',
-                                                'tenant_telephony_effect'])
+                                                'tenant_drop_effect', 'tenant_offsite_purge_effect', 'tenant_status_effect',
+                                                'tenant_storage_effect', 'tenant_telephony_effect'])
         for name, module in gate.EFFECTS.items():
             self.assertEqual(module, 'tools.shared_saas_lifecycle.' + name)
             self.assertTrue((Path(__file__).parent / (name + '.py')).is_file())
@@ -942,6 +1177,71 @@ class EntryPointTests(unittest.TestCase):
 
     def test_grace_default_is_twenty_seconds(self):
         self.assertEqual(gate.KILL_GRACE, 60)
+
+
+class MainScopeWiringTests(unittest.TestCase):
+    """The real entry point, as systemd starts it (stdin and stdout are one socket) and as the worker spawns it (a pipe on one platform, a
+    socketpair on another): the scope is its command line and nothing else."""
+
+    def converse(self, args, effect, request, extra_env=None):
+        left, right = socket.socketpair()
+        self.addCleanup(left.close)
+        env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), **(extra_env or {})}  # no runtime config: a request that passes the scope stops at `runtime_unconfigured`
+        child = subprocess.Popen([sys.executable, '-B', '-m', 'tools.shared_saas_lifecycle.effect_gate', *args], stdin=right.fileno(),
+                                 stdout=right.fileno(), stderr=subprocess.DEVNULL, cwd=Path(__file__).resolve().parents[2], env=env)
+        right.close()
+        self.addCleanup(child.kill)
+        left.settimeout(20)
+        left.sendall((json.dumps({'effect': effect}) + '\n' + json.dumps(request) + '\n').encode())
+        data = b''
+        while not data.endswith(b'\n') or b'"exit"' not in data:
+            chunk = left.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+        child.wait(timeout=20)
+        return [json.loads(line) for line in data.splitlines()]
+
+    PURGE = ('tenant_offsite_purge_effect', {'action': 'purge', 'tenantId': 'acme', 'settleSeconds': 0, 'dryRun': True})
+    ORDINARY = ('tenant_telephony_effect', telephony_request(operation='verify'))
+    REFUSED_SCOPE = [{'error_code': 'effect_scope_refused'}, {'exit': 2}]
+    PAST_SCOPE = [{'error_code': 'runtime_unconfigured'}, {'exit': 2}]
+
+    def test_scope_local_refuses_the_off_site_purge_and_serves_an_ordinary_effect(self):
+        self.assertEqual(self.REFUSED_SCOPE, self.converse(['--scope', 'local'], *self.PURGE))
+        self.assertEqual(self.PAST_SCOPE, self.converse(['--scope', 'local'], *self.ORDINARY))
+
+    def test_scope_network_serves_the_purge_and_refuses_an_ordinary_effect(self):
+        self.assertEqual(self.PAST_SCOPE, self.converse(['--scope', 'network'], *self.PURGE))
+        self.assertEqual(self.REFUSED_SCOPE, self.converse(['--scope', 'network'], *self.ORDINARY))
+
+    def test_no_argument_is_the_local_instance_on_a_pipe_too(self):
+        # not what the stdin type says: a gate with pipes for stdin and stdout and no argument refuses the purge and serves the ordinary effect
+        for effect, request in (self.PURGE, self.ORDINARY):
+            child = subprocess.Popen([sys.executable, '-B', '-m', 'tools.shared_saas_lifecycle.effect_gate'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, cwd=Path(__file__).resolve().parents[2], env={'PATH': os.environ.get('PATH', '/usr/bin:/bin')})
+            self.addCleanup(child.kill)
+            out, _ = child.communicate((json.dumps({'effect': effect}) + '\n' + json.dumps(request) + '\n').encode(), timeout=20)
+            self.assertEqual(self.REFUSED_SCOPE if effect == self.PURGE[0] else self.PAST_SCOPE, [json.loads(line) for line in out.splitlines()])
+
+    def test_no_argument_on_a_socket_is_the_local_instance(self):
+        # the unit installed before the scopes existed: it must keep serving everything but the two purges
+        self.assertEqual(self.REFUSED_SCOPE, self.converse([], *self.PURGE))
+        self.assertEqual(self.PAST_SCOPE, self.converse([], *self.ORDINARY))
+
+    def test_a_host_that_still_holds_a_prune_key_answers_every_request_with_a_named_refusal_until_it_is_moved(self):
+        # the old documents put the prune key in effect.env: the unit installed before the scopes existed (no argument) must say so, early and by name
+        held = {'LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY': 'x'}
+        for args in ([], ['--scope', 'local']):
+            for effect, request in (self.PURGE, self.ORDINARY):
+                with self.subTest(args=args, effect=effect):
+                    self.assertEqual([{'error_code': 'network_secrets_present'}, {'exit': 2}], self.converse(args, effect, request, held))
+
+    def test_an_unknown_scope_serves_nothing(self):
+        for args in (['--scope', 'bogus'], ['--scope'], ['local']):
+            with self.subTest(args=args):
+                self.assertEqual(self.REFUSED_SCOPE, self.converse(args, *self.PURGE))
+                self.assertEqual(self.REFUSED_SCOPE, self.converse(args, *self.ORDINARY))
 
 
 class NeverACrashTests(GateCase):

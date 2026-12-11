@@ -703,7 +703,7 @@ LIWAN_BACKUP_S3_REGION     # the Object Storage region
 LIWAN_BACKUP_S3_BUCKET     # the backup bucket
 LIWAN_BACKUP_S3_ACCESS_KEY # capture key (Customer Secret Key): put, get and list; it cannot delete
 LIWAN_BACKUP_S3_SECRET_KEY # capture key secret
-LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY # prune key: the only key that may delete; read by prune and purge alone
+LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY # prune key: the only key that may delete; read by prune and by the off-site purge (the network effect gate, /etc/liwan/effect-network.env) alone
 LIWAN_BACKUP_S3_PRUNE_SECRET_KEY # prune key secret; no fallback between the two key sets
 LIWAN_BACKUP_KEYRING_DIR # mode 0700; one file per key id ([a-z0-9_-]{1,32}), each mode 0600 or 0400 with one strong line (for example 32 random bytes as hex)
 LIWAN_BACKUP_KEY_ID # the id of the key new captures use
