@@ -729,12 +729,17 @@ point-in-time recovery. Retention stays 7 days hourly and 30 days daily. Configu
 `deploy/control-plane/tenant-backup.env.example`; install is step A6.4 of `docs/operations/environment-bringup.md`. A daily artifact is missed
 if the 02:15 run itself fails; the newest of each kind is never pruned.
 
-The run captures the tenant with the oldest newest-artifact first (a tenant with none first of all), so a tenant a run missed or a release
-held leads the next one. It stops starting captures 2400 s into the run (`NEW_CAPTURE_DEADLINE_SECONDS`, 900 s under the unit's
-`TimeoutStartSec=3300`, which `schedule.UNIT_TIMEOUT_SECONDS` mirrors and a test pins) and raises `backup_stale` (or `backup_failed` while the
-tenant's newest artifact is still inside the RPO) for every tenant it did not reach, with exit 1. Each run writes the tenant's duration and
-bytes to `<work-root>/tenant-runs/<tenant>.json` (the latest run only); `python3 -B -m deploy.backup status --record <drill record>
---work-root <work root>` lists them under `tenant_runs`, so a growing capture time shows before the ceiling is hit.
+The run captures the tenant with the oldest newest-artifact first (a tenant with none, or whose age cannot be read, first of all), so a tenant a
+run missed or a release held leads the next one; a tenant whose last run failed goes after the others, so a slow failure cannot starve them. It
+stops starting captures (and age reads) 2400 s into the run (`NEW_CAPTURE_DEADLINE_SECONDS`, 900 s under the unit's `TimeoutStartSec=3300`,
+which `schedule.UNIT_TIMEOUT_SECONDS` mirrors and a test pins). For every tenant it did not reach it raises `backup_stale` when the tenant's
+newest artifact is past the RPO, and `backup_failed` otherwise (a tenant with no backup or an unreadable age included), and exits 1. If a
+capture runs past the unit timeout, systemd's SIGTERM makes the run raise the same alerts for the tenant in flight and the rest
+(`TimeoutStopSec=300` leaves it the time). Each run writes the tenant's duration, `database_bytes` (the encrypted database written by that
+run) and `object_bytes` (the total size of all the tenant's objects at the last capture, not what the run copied) to
+`<work-root>/tenant-runs/<tenant>.json` (the latest run only; records of tenants no longer in the registry are removed);
+`python3 -B -m deploy.backup status --record <drill record> --work-root <work root>` lists them under `tenant_runs`, so a growing capture time
+shows before the ceiling is hit.
 
 Run capture from this checkout with the repository's Node version on PATH. The CLI
 uses the tenant's published registry binding to derive the database and filestore.

@@ -8,6 +8,8 @@ back, so the growth of a tenant's capture time is visible long before the run ce
 from __future__ import annotations
 
 import json
+import os
+from collections.abc import Collection
 from pathlib import Path
 
 from deploy.backup.errors import BackupError
@@ -27,8 +29,30 @@ def write_run(work_root: Path, tenant: str, record: dict[str, object]) -> None:
     path = run_record_path(work_root, tenant)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix('.tmp')
-    temporary.write_text(json.dumps(record, sort_keys=True) + '\n', encoding='utf-8')
+    with temporary.open('w', encoding='utf-8') as handle:
+        handle.write(json.dumps(record, sort_keys=True) + '\n')
+        handle.flush()
+        os.fsync(handle.fileno())
     temporary.replace(path)
+
+
+def last_outcome(work_root: Path, tenant: str) -> str | None:
+    """The outcome the tenant's previous run recorded; ``None`` when there is none or it is unreadable (no information)."""
+    try:
+        outcome = json.loads(run_record_path(work_root, tenant).read_text(encoding='utf-8')).get('outcome')
+    except (OSError, ValueError, AttributeError):
+        return None
+    return outcome if isinstance(outcome, str) else None
+
+
+def remove_stale_runs(work_root: Path, active: Collection[str]) -> None:
+    """Delete the records of tenants the registry no longer binds, so ``status`` never shows a removed tenant."""
+    directory = work_root / RUNS_DIRECTORY
+    if not directory.is_dir():
+        return
+    for path in directory.glob('*.json'):
+        if path.stem not in active:
+            path.unlink()
 
 
 def read_runs(work_root: Path) -> dict[str, object]:
