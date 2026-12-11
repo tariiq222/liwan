@@ -500,7 +500,7 @@ set `LIWAN_BACKUP_KEY_ID=k2` in every env file that carries it
 (`/etc/liwan-release/<env>.env`, `/etc/liwan/tenant-backup.env`,
 `/etc/liwan/effect.env`, the shared worker env) and restart the services that read
 them. New captures use `k2`; older artifacts stay restorable while `k1` stays in
-the directory. Artifacts are never re-encrypted.
+the directory. Artifacts are never re-encrypted. Then re-export the recovery bundle (`docs/operations/recovery-keys.md`).
 
 ```sh
 python3 -B -m deploy.backup keys --store-root /absolute/storage   # or the bucket variables
@@ -693,7 +693,7 @@ Storage), and restore is performed by support on request.
 | Encryption | `deploy/backup/artifact.py` (`encrypt_file`/`decrypt_file` through the `openssl` CLI) |
 | Offsite transport | `deploy/s3_client.py` (SigV4; a real S3 store and a filesystem store) |
 | Restore drill | `python3 -B -m deploy.backup drill` (restores the newest artifact into a scratch database) |
-| Alerts | `deploy/alerts.py` (email and Telegram; fifteen events) |
+| Alerts | `deploy/alerts.py` (email and Telegram; sixteen events) |
 
 Every credential is an environment variable, never a repository file:
 
@@ -767,14 +767,43 @@ python3 -B -m deploy.backup drill --tenant <tenant-id> \
 ## Alerts (owner decisions 2026-11-06)
 
 Alerts reach the owner by **email and Telegram** (never WhatsApp). `deploy/alerts.py`
-emits exactly fifteen events: failed backup, backup older than the RPO, disk above the
+emits exactly sixteen events: failed backup, backup older than the RPO, disk above the
 threshold, container unhealthy, restore drill failed, deploy failed (rolled back, deploys
 halted), deploy rollback failed (service left in maintenance), vendor service down and
 recovered, TLS certificate under 14 days, inodes at 80%, PostgreSQL connections at 80%,
-stuck queues, stuck crons, and a check that could not run. Nothing else. A channel
+stuck queues, stuck crons, Paymob checkouts left unresolved for a day, and a check that could not run. Nothing else. A channel
 that fails to deliver is reported, never silently dropped, and one failing channel
 does not stop the other. The bot token, chat id and SMTP credentials are environment
 values the owner provides.
+
+The measuring checks (`tls_expiring`, `inodes_high`, `db_connections_high`, and `queue_stuck`,
+`cron_stuck`, `checkout_unresolved` per tenant) are run together by `python3 -B -m deploy.host_checks`,
+started by `liwan-host-checks.timer`. One failing check does not stop the others. The run exits non-zero
+when an alert was not delivered, a check could not measure, or no alert channel is configured, so the unit
+shows failed. After a run in which every check ended well it calls the optional
+`LIWAN_HOST_CHECKS_HEARTBEAT_URL` (https, a secret, never printed). The run remembers what it announced
+(the unit's `StateDirectory`): the same alert for the same check and target is sent again only after 24 hours,
+or earlier when its value changes, and a cleared condition is forgotten, so a standing problem does not repeat every
+five minutes. An early re-send on a changed value applies to the counted events (stuck queues, stuck crons, unresolved
+checkouts) and to `check_failed` and `backup_failed`; the certificate days, inode and connection percentages and a
+backup's age change on every run, so their changes are not news (inodes going from 81% to 99% stays silent for up to
+24 hours). A damaged or unreadable state file is announced as `check_failed` (`state_file`), the run goes on with
+an empty memory and exits non-zero, and the file is rewritten only after that announcement was delivered (otherwise it
+stays damaged and the next run announces it again). A state file that cannot be written (read-only filesystem, unwritable
+directory) is announced alone: the run withholds every other alert, because nothing could remember them, still runs the
+checks and exits non-zero. After the first database timeout the other database checks of that run are not run.
+
+The two Oracle VMs watch each other (owner decision D1, 2026-12-11), with no third server and no hosted
+service. `python3 -B -m deploy.host_checks watch`, started by `liwan-host-watch.timer` on the OTHER host,
+probes the watched host's public health addresses (HTTPS with a valid certificate, answer 2xx) and the
+freshness of its newest tenant and control plane backups in the bucket (the same age check as the backup
+run). It opens no database, reads no registry of the watched host, and alerts through its own
+`LIWAN_ALERT_*` channels. What to probe is in its own env file (`host-watch.env.example`:
+`LIWAN_HOST_WATCH_NAME`, `LIWAN_HOST_WATCH_URLS`, `LIWAN_HOST_WATCH_BACKUP_SOURCES`, plus the bucket read
+key). It checks only the backup sources written in that file: a new tenant is not watched until the file is edited.
+A redirect from a health address counts as a failure. It does not consume the heartbeat of the watched host and runs no listener: a host whose timer alone
+stopped, while its endpoints still answer, is not noticed by it. If both hosts go down together (a
+Jeddah-wide outage), nobody watches. Neither timer has been installed on a live host.
 
 The operator procedure and the per-alert first action are in
 [operations/saas-commercial-runbook.md](../docs/operations/saas-commercial-runbook.md) §5.
@@ -808,9 +837,17 @@ capture is in the addon's [Reconciliation](../odoo-addons/liwan_payments/README.
 section is what an operator does with its warning.
 
 **Where the warning goes.** One line at `WARNING` in the tenant's Odoo log, logger
-`odoo.addons.liwan_payments.models.payment_transaction`. It is not one of the alert events of the Alerts
-section above: `deploy/alerts.py` does not emit it, and nothing delivers it to a person until routing is
-assigned.
+`odoo.addons.liwan_payments.models.payment_transaction`. That line is not delivered to anyone. What reaches
+the owner is the alert event `checkout_unresolved` of the Alerts section above: `deploy/alerts.py` counts,
+per tenant database, the Paymob checkouts the cron still asks about (`online_redirect`, no parent
+transaction, a gateway reference, state `draft`, `pending` or `error`) that were created more than a day
+ago (`--max-age-seconds`, default 86400) and less than 7 days ago (`--window-seconds`, default 604800), reading
+`payment_transaction` and `payment_provider` only. The window is there because nothing closes an abandoned checkout
+by itself: it is announced during its first week and then drops out of the count, so a checkout still unresolved
+after a week is no longer reported by this alert (only its hourly log lines remain), and a real stuck one has been
+announced daily by then.
+`liwan-host-checks.timer` runs it for every tenant the registry binds. The alert gives the count; the
+per-checkout detail stays in the log lines described below.
 
 **What it says.** The message is a JSON object with exactly five keys and nothing else: no amount, payer,
 merchant reference or gateway text.
@@ -863,7 +900,7 @@ back, not refunded automatically.
 | RTO | Decided: 4 hours. Proven by a drill only when the drill record exists. |
 | Compose volume export procedure | Not implemented; operator must present host paths. |
 | Point-in-time PostgreSQL recovery | Not implemented (`pg_dump -Fc` only). The 1-hour RPO rests on hourly full dumps, not WAL archiving. |
-| Routing of the Paymob reconciliation warning | Not assigned. Nothing delivers the warning to a person; see [Paymob checkout reconciliation](#paymob-checkout-reconciliation). |
+| Routing of the Paymob reconciliation warning | The log line itself is not routed; the `checkout_unresolved` alert counts what stays unresolved past a day and the host-checks timer sends it. Source only, not run against a live tenant; see [Paymob checkout reconciliation](#paymob-checkout-reconciliation). |
 
 ## Verification of these files
 

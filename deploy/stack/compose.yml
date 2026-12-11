@@ -18,6 +18,7 @@ services:
       context: ..
       dockerfile: deploy/proxy/Dockerfile
     restart: unless-stopped
+    mem_limit: ${LIWAN_PROXY_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
     logging: *liwan-logging
     ports:
       # Required, no default: the edge address and ports differ per environment and come from its env file
@@ -110,6 +111,7 @@ services:
       context: ..
       dockerfile: deploy/shared/Dockerfile
     restart: unless-stopped
+    mem_limit: ${LIWAN_GUARD_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
     logging: *liwan-logging
     environment:
       LIWAN_TENANCY_MODE: shared
@@ -159,6 +161,7 @@ services:
       args:
         LIWAN_TENANCY_MODE: shared
     restart: unless-stopped
+    mem_limit: ${LIWAN_WEB_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
     logging: *liwan-logging
     # The AI service is reachable only through the guard network (see `ai` and `ai-egress`).
     networks:
@@ -326,6 +329,11 @@ services:
     security_opt: ["no-new-privileges:true"]
     # The container's memory ceiling and CPU weight come from deploy/odoo_sizing.py (render.py exports the values).
     mem_limit: ${LIWAN_ODOO_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
+    # The reservation is what the plan's fit check counts (each process at the soft limit); the limit leaves room to burst to
+    # the hard limit. A positive score makes Odoo the first container the kernel kills when the host is out of memory,
+    # so an OOM takes a worker, never PostgreSQL (`db`: -900). The bring-up row A3.5 checks it by hand in /proc (rootless Docker cannot set a negative score).
+    mem_reservation: ${LIWAN_ODOO_MEM_RESERVATION:?set by render.py from deploy/odoo_sizing.py}
+    oom_score_adj: 500
     cpu_shares: 1024
     # `relay_odoo` carries the TikTok relay's binding calls (D13). It is internal and reaches only the
     # relay, so Odoo keeps it whether or not this deployment runs the app. `odoo_egress` is internal too and reaches
@@ -351,6 +359,7 @@ services:
     image: liwan-ai-service:${LIWAN_IMAGE_TAG:?set LIWAN_IMAGE_TAG to the built image tag}
     build: { context: ../apps/ai-service }
     restart: unless-stopped
+    mem_limit: ${LIWAN_AI_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
     logging: *liwan-logging
     # No route off the host: the only way out is the ai-egress allowlist proxy below. The tenant registry maps a tenant id
     # to its database; no single tenant database here.
@@ -416,6 +425,7 @@ services:
     image: liwan-ai-egress:${LIWAN_IMAGE_TAG:?set LIWAN_IMAGE_TAG to the built image tag}
     build: { context: ./ai-egress }
     restart: unless-stopped
+    mem_limit: ${LIWAN_EGRESS_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
     logging: *liwan-logging
     # Debian's unprivileged `proxy` user (13:13) on port 3128, no capability, nothing writable beyond a tmpfs.
     user: proxy
@@ -442,6 +452,7 @@ services:
     image: liwan-ai-egress:${LIWAN_IMAGE_TAG:?set LIWAN_IMAGE_TAG to the built image tag}
     build: { context: ./ai-egress }
     restart: unless-stopped
+    mem_limit: ${LIWAN_EGRESS_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
     logging: *liwan-logging
     # Debian's unprivileged `proxy` user (13:13) on port 3128, no capability, nothing writable beyond a tmpfs.
     user: proxy
@@ -503,6 +514,10 @@ services:
     profiles: [tenant-storage]
     image: liwan-odoo:${LIWAN_IMAGE_TAG:?set LIWAN_IMAGE_TAG to the built image tag}
     restart: "no"
+    mem_limit: ${LIWAN_TENANT_STORAGE_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
+    # Retryable provisioning work, not a live customer path: scored above Odoo (500) so it is killed first, whether or not
+    # LIWAN_SIZING_SERVICES reserves it (the score is static), and never PostgreSQL.
+    oom_score_adj: 800
     logging:
       driver: none
     entrypoint: ["python3", "-E", "-s", "-B", "/opt/liwan/oci_provision.py"]
@@ -545,6 +560,10 @@ services:
     image: liwan-ai-egress:${LIWAN_IMAGE_TAG:?set LIWAN_IMAGE_TAG to the built image tag}
     build: { context: ./ai-egress }
     restart: unless-stopped
+    mem_limit: ${LIWAN_EGRESS_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
+    # Retryable provisioning work, not a live customer path: scored above Odoo (500) so it is killed first, whether or not
+    # LIWAN_SIZING_SERVICES reserves it (the score is static), and never PostgreSQL.
+    oom_score_adj: 800
     logging: *liwan-logging
     # Debian's unprivileged `proxy` user (13:13) on port 3128, no capability, nothing writable beyond a tmpfs.
     user: proxy
@@ -611,6 +630,9 @@ services:
       - "-c"
       - "maintenance_work_mem=${LIWAN_PG_MAINTENANCE_WORK_MEM:?}"
     mem_limit: ${LIWAN_DB_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
+    # The whole limit is reserved and the process is protected from the out-of-memory killer (see `odoo`).
+    mem_reservation: ${LIWAN_DB_MEM_RESERVATION:?set by render.py from deploy/odoo_sizing.py}
+    oom_score_adj: -900
     healthcheck:
       # A real login as the admin role, not `pg_isready`, which exits 0 as soon as the postmaster answers, even when the
       # role does not exist. The image trusts 127.0.0.1 in pg_hba.conf, so the check connects to the container's own
@@ -635,6 +657,7 @@ services:
     # and `deploy/image_pins.py` fails the build when a production image is tag-only.
     image: edoburu/pgbouncer:v1.24.1-p0@sha256:53d98b3174b0842c475b9842fb0a733b2d9f7ec9da834ec42252aa553f48c628
     restart: unless-stopped
+    mem_limit: ${LIWAN_PGBOUNCER_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
     logging: *liwan-logging
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -675,6 +698,9 @@ services:
       context: ..
       dockerfile: deploy/shared/Dockerfile
     restart: unless-stopped
+    mem_limit: ${LIWAN_TIKTOK_RELAY_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
+    # No kill score (like web, proxy, guard): it carries a customer channel, killing it frees at most 256 MiB and it
+    # restarts into the same pressure.
     logging: *liwan-logging
     command: ["node", "deploy/shared/tiktok-relay.mjs"]
     environment:
@@ -717,6 +743,9 @@ services:
     # The same pinned image as `db`: the restore runner refuses a Postgres image that differs from the backup's.
     image: pgvector/pgvector:pg16@sha256:0dd3149a06e4579a0d70d8fef9945636cd514005e7237deb27f9b67886f8dc4f
     restart: unless-stopped
+    mem_limit: ${LIWAN_RESTORE_DB_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
+    # Above Odoo's 500: started by the restore effects outside the plan, these are killed first (never PostgreSQL or the live Odoo).
+    oom_score_adj: 800
     logging: *liwan-logging
     networks: [restore_database]
     user: postgres
@@ -748,6 +777,9 @@ services:
     # The same image as `odoo`: the restore runner refuses an Odoo image that differs from the backup's.
     image: liwan-odoo:${LIWAN_IMAGE_TAG:?set LIWAN_IMAGE_TAG}
     restart: unless-stopped
+    mem_limit: ${LIWAN_RESTORE_ODOO_MEM_LIMIT:?set by render.py from deploy/odoo_sizing.py}
+    # Above Odoo's 500: started by the restore effects outside the plan, these are killed first (never PostgreSQL or the live Odoo).
+    oom_score_adj: 800
     logging: *liwan-logging
     entrypoint: ["/opt/venv/bin/python", "/opt/liwan/shared/launch_odoo.py"]
     # No scheduled job runs against a recovered database: the validator refuses any other argument set.

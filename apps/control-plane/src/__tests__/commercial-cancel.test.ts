@@ -33,7 +33,7 @@ import { renderMail } from '../commercial/mail-layout.js'
 const cancellationNotice = (...args: Parameters<typeof cancellationContent>) => renderMail(cancellationContent(...args))
 const overLimitNotice = (...args: Parameters<typeof overLimitContent>) => renderMail(overLimitContent(...args))
 
-const POLICY = '6f1c3d8e-0000-4000-8000-000000000001'
+const POLICY = '6f1c3d8e-0000-4000-8000-000000000002'
 const suite = url ? describe : describe.skip
 
 suite('a tenant cancels its paid subscription at the period end (owner decision 2026-11-13)', () => {

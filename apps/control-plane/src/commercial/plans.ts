@@ -5,6 +5,7 @@ import { transaction } from '../db.js'
 import { audit, CommercialHttpError, customerCountSql, digestOf, iso, lockRevision, lockRevisionParent, nextVersion, pageParams, referenceCount, requireStatus, statusSql, type CommercialActor, type Kind } from './lifecycle.js'
 import { DERIVED_LIMITS, priceIssues, bundleRevision, loadRelease } from './bundles.js'
 import { latestPublishedRelease } from './catalog-releases.js'
+import { vatPolicyIssue } from './policies.js'
 import { compileEntitlements, CommercialError } from '@liwan/commercial-contracts/server'
 
 export const PLAN_KIND: Kind = { table: 'plan_revisions', parent: 'commercial_plans', parentCol: 'plan_id', label: 'plan' }
@@ -123,8 +124,9 @@ export async function planIssues(client: Pool | PoolClient, row: Row): Promise<I
     if (releases.size > 1) issues.push({ code: 'catalog_release_mismatch', field: 'included_bundle_revision_ids' })
     else if (rows.length === ids.length && releases.size === 1) issues.push(...await entitlementIssues(client, row, rows, [...releases][0] as string, inc))
   } else issues.push(...await entitlementIssues(client, row, [], null, inc))
-  const pol = await client.query('SELECT currency FROM pricing_policy_revisions WHERE id=$1', [row.policy_revision_id])
+  const pol = await client.query('SELECT currency, tax_kind FROM pricing_policy_revisions WHERE id=$1', [row.policy_revision_id])
   if (!pol.rowCount) issues.push({ code: 'policy_missing', field: 'policy_revision_id' })
+  else if (vatPolicyIssue(pol.rows[0].tax_kind)) issues.push(vatPolicyIssue(pol.rows[0].tax_kind)!)
   else if (pol.rows[0].currency !== row.currency) issues.push({ code: 'currency_not_supported', field: 'currency' })
   const seen = new Set<string>(); return issues.filter(i => { const k = `${i.code}:${i.field}`; if (seen.has(k)) return false; seen.add(k); return true })
 }
@@ -157,7 +159,10 @@ const insertArgs = (id: string, planId: string, version: number, r: Row) => [id,
   digestOf(planContent({ ...r, id, plan_id: planId, version }))]
 
 async function requirePolicy(client: PoolClient, id: string) {
-  if (!(await client.query('SELECT 1 FROM pricing_policy_revisions WHERE id=$1', [id])).rowCount) throw new CommercialHttpError('invalid', 422, 'policy_revision_id', [{ code: 'policy_missing', field: 'policy_revision_id' }])
+  const policy = (await client.query('SELECT tax_kind FROM pricing_policy_revisions WHERE id=$1', [id])).rows[0]
+  if (!policy) throw new CommercialHttpError('invalid', 422, 'policy_revision_id', [{ code: 'policy_missing', field: 'policy_revision_id' }])
+  const refused = vatPolicyIssue(policy.tax_kind)
+  if (refused) throw new CommercialHttpError(refused.code, 422, refused.field, [refused])
 }
 const STORAGE_STEP_FIELDS = ['storage_step_mb', 'storage_step_threshold_mb', 'storage_large_step_mb']
 type ZodLikeIssue = { path: PropertyKey[]; message: string; code?: string; params?: { code?: unknown } }

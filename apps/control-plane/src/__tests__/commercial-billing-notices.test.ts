@@ -24,7 +24,7 @@ suite('live PostgreSQL billing notices', () => {
     const c = await api('POST', '/plans', { name: `Notice ${randomUUID()}`, audience: { kind: 'public' }, term_months: 12, currency: 'SAR', prices: [{ cadence: monthly, amount: money(price) }], platform_limits: {},
       included_bundle_revision_ids: [], optional_bundle_revision_ids: [], included_extra_branches: 1, extra_branch_prices: [{ cadence: monthly, amount: money(5000) }], extra_branches_limit: null,
       included_users: 1, included_storage_mb: 0, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400, user_prices: [{ cadence: monthly, amount: money(0) }],
-      storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000001', trial_days: 0, grace_days, auto_suspend, auto_renew_allowed: autoRenew })
+      storage_prices: [{ cadence: monthly, amount: money(0) }], policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 0, grace_days, auto_suspend, auto_renew_allowed: autoRenew })
     const v = await api('POST', `/plans/${c.body.id}/validate`, { edit_revision: 1, reason: 'Notice acceptance' })
     return (await api('POST', `/plans/${c.body.id}/publish`, { edit_revision: v.body.edit_revision, reason: 'Notice acceptance' })).body
   }
@@ -173,7 +173,7 @@ suite('live PostgreSQL billing notices', () => {
     const { sent, mail } = mailbox()
     expect(await sendBillingNotices(pool, { now, mail, returnOrigin })).toBe(1)
     expect(sent[0].subject).toBe('استلمنا دفعتك | We received your payment')
-    expect(sent[0].text).toContain('115.00 SAR')
+    expect(sent[0].text).toContain('100.00 SAR')
   })
   /** A subscription with a saved card and automatic renewal on; `card` overrides the card's expiry. */
   async function withCard(renewalAt: string, card: { exp_month?: number; exp_year?: number } = {}, autoRenew = true) {
@@ -192,7 +192,7 @@ suite('live PostgreSQL billing notices', () => {
     const auto = sent.find(m => m.to.startsWith(on.customer))!, manual = sent.find(m => m.to.startsWith(off.customer))!
     expect(auto.text).toContain('visa')
     expect(auto.text).toContain('4242')
-    expect(auto.text).toContain('115.00 SAR')
+    expect(auto.text).toContain('100.00 SAR')
     expect(auto.text).toContain('your visa card ending 4242')
     expect(auto.text).not.toMatch(/token_secret|\b\d{12,19}\b/)
     expect(manual.text).toContain('Automatic renewal is off.')

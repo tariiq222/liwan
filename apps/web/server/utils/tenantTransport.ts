@@ -1,7 +1,7 @@
 import http from 'node:http'
 import https from 'node:https'
 import { createError, getHeader, type H3Event } from 'h3'
-import { createBodyAdmission, createResponseAdmission, HEAVY_CREDITS, readBodyBytes } from './bufferAdmission.mjs'
+import { createBodyAdmission, createFairQueue, createResponseAdmission, HEAVY_CREDITS, readBodyBytes, UNSCOPED_TENANT } from './bufferAdmission.mjs'
 import { BEARER_KEY, isServiceAuthorizedRequest } from './serviceAuthorization'
 import { tenantUpstreamHeaders } from './tenantRequest'
 import { uiLocaleHeaders } from './uiLocale'
@@ -81,52 +81,50 @@ const HEAVY_WRITE_MAX_QUEUED = HEAVY_CREDITS - HEAVY_WRITE_CONCURRENCY
  * request waits for the write gate; `write` selects that gate (heavy reads run concurrently). */
 export type HeavyBudget = { timeoutMs: number; write: boolean }
 
-/** Bounded FIFO admission gate. A released slot is handed directly to the next waiter, so the
- * in-flight count never drifts; a waiter that times out or is cancelled removes itself first. */
-function createGate(limit: number, maxQueued: number) {
-  let inFlight = 0
-  const waiters: Array<() => void> = []
-  function acquire(signal: AbortSignal | undefined, waitMs: number): Promise<() => void> {
+/** Bounded admission gate in front of the upstream, with the waiting and cancellation of one request. The places are shared
+ * between tenants by the one fair queue of `bufferAdmission.mjs`. `urgent` marks a request that already holds the heavy write
+ * place, so it is served before the others and the place is never held while an unrelated tenant is served. */
+export function createGate(limit: number, maxQueued: number) {
+  const queue = createFairQueue(limit, maxQueued)
+  function acquire(signal: AbortSignal | undefined, waitMs: number, tenant: string = UNSCOPED_TENANT, urgent = false): Promise<() => void> {
     if (signal?.aborted) return Promise.reject(failure())
-    if (inFlight < limit) { inFlight++; return Promise.resolve(release) }
-    if (waiters.length >= maxQueued) return Promise.reject(failure())
     return new Promise<() => void>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined
       const cleanup = () => { clearTimeout(timer); signal?.removeEventListener('abort', cancel) }
-      const cancel = () => {
-        const index = waiters.indexOf(resume)
-        if (index >= 0) waiters.splice(index, 1)
-        cleanup()
-        reject(failure())
-      }
-      const timer = setTimeout(cancel, waitMs)
-      const resume = () => { cleanup(); resolve(release) }
-      waiters.push(resume)
+      const result = queue.acquire(tenant, {
+        granted: (release) => { cleanup(); resolve(release) },
+        refused: () => { cleanup(); reject(failure()) },
+      }, urgent)
+      if (result.status === 'granted') { resolve(result.release); return }
+      if (result.status === 'refused') { reject(failure()); return }
+      // Taken here, where `result` is narrowed to the queued case: the hoisted `cancel` below cannot rely on that narrowing.
+      const leaveQueue = result.cancel
+      function cancel() { leaveQueue(); cleanup(); reject(failure()) }
+      timer = setTimeout(cancel, waitMs)
       signal?.addEventListener('abort', cancel, { once: true })
     })
   }
-  function release(): void {
-    const next = waiters.shift()
-    if (next) next(); else inFlight--
-  }
-  return { acquire, release }
+  return { acquire, stats: queue.stats }
 }
 
 const upstreamGate = createGate(UPSTREAM_MAX_CONCURRENCY, UPSTREAM_MAX_QUEUED)
 const heavyWriteGate = createGate(HEAVY_WRITE_CONCURRENCY, HEAVY_WRITE_MAX_QUEUED)
 
-/** Admit one upstream request and return the function that gives its capacity back. A heavy write takes
+/** Admit one upstream request of `tenant` and return the function that gives its capacity back. A heavy write takes
  * the write gate first, then an ordinary slot, so the global limit still applies to it.
  * A heavy read takes only an ordinary slot: concurrent heavy reads may occupy both of Odoo's workers, so
  * the "keep one worker free" guarantee holds for writes only (owner decision); the heavy credit pool and
  * the 32-slot gate are what bound them. */
-function acquireUpstream(signal: AbortSignal, heavy: HeavyBudget | undefined): Promise<() => void> {
-  return heavy?.write ? acquireHeavyWrite(signal, heavy.timeoutMs) : upstreamGate.acquire(signal, UPSTREAM_TIMEOUT)
+function acquireUpstream(signal: AbortSignal, heavy: HeavyBudget | undefined, tenant: string): Promise<() => void> {
+  return heavy?.write ? acquireHeavyWrite(signal, heavy.timeoutMs, tenant) : upstreamGate.acquire(signal, UPSTREAM_TIMEOUT, tenant)
 }
 
-async function acquireHeavyWrite(signal: AbortSignal, waitMs: number): Promise<() => void> {
+async function acquireHeavyWrite(signal: AbortSignal, waitMs: number, tenant: string): Promise<() => void> {
   const releaseWrite = await heavyWriteGate.acquire(signal, waitMs)
   try {
-    const releaseUpstream = await upstreamGate.acquire(signal, UPSTREAM_TIMEOUT)
+    // The write place is held while waiting here, and only one exists: serve this request first, or a tenant with more slots
+    // than the others could delay it, and every other tenant's heavy writes with it, until the upstream deadline.
+    const releaseUpstream = await upstreamGate.acquire(signal, UPSTREAM_TIMEOUT, tenant, true)
     return () => { releaseUpstream(); releaseWrite() }
   } catch (error) { releaseWrite(); throw error }
 }
@@ -174,6 +172,16 @@ async function boundedResponseBody(body: ReadableStream<Uint8Array>): Promise<Bu
   return Buffer.concat(chunks)
 }
 
+/** The tenant whose share of every admission pool this request spends: the id the server resolved (`tenant-boundary`
+ * stores it in `event.context.tenant`; a dedicated release stores its own in `liwanRelease`), never a request header, so
+ * a client cannot choose its own lane. Nothing here reads or trusts the request; a request the boundary did not bind to a
+ * tenant (the shared public host, a plain dedicated deployment) shares the one unscoped lane. */
+function admissionTenant(event: H3Event): string {
+  const bound = event.context?.tenant as { tenantId?: string } | null | undefined
+  const release = event.context?.liwanRelease as { tenantId?: string } | undefined
+  return bound?.tenantId ?? release?.tenantId ?? UNSCOPED_TENANT
+}
+
 /** Hold one upstream slot, with caller cancellation and a 15s admitted deadline
  * (the heavy budget's deadline, and write gate for a heavy write, on an allowlisted heavy route). */
 export async function withUpstreamSlot<T>(run: (signal: AbortSignal) => Promise<T>, event?: H3Event, heavy?: HeavyBudget): Promise<T> {
@@ -181,7 +189,7 @@ export async function withUpstreamSlot<T>(run: (signal: AbortSignal) => Promise<
   let releaseSlots: (() => void) | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    releaseSlots = await acquireUpstream(cancellation.signal, heavy)
+    releaseSlots = await acquireUpstream(cancellation.signal, heavy, UNSCOPED_TENANT)
     if (cancellation.signal.aborted) throw failure()
     timer = setTimeout(cancellation.cancel, heavy?.timeoutMs ?? UPSTREAM_TIMEOUT)
     // Await native cancellation before releasing capacity; a Promise.race would
@@ -341,7 +349,7 @@ export async function tenantTransport(event: H3Event, configuredUpstream: string
   const cancellation = clientCancellation(event, options)
   let releaseSlots: (() => void) | undefined
   try {
-    releaseSlots = await acquireUpstream(cancellation.signal, options.heavy)
+    releaseSlots = await acquireUpstream(cancellation.signal, options.heavy, admissionTenant(event))
     // Cancellation can win after release grants this slot but before this continuation runs.
     if (cancellation.signal.aborted) throw failure()
     // Admission may have waited across a registry disable/revision publication.
@@ -403,7 +411,7 @@ const acquireBody = { session: createBodyAdmission('session'), public: createBod
 export async function withTenantBody<T>(event: H3Event, scope: AdmissionScope, run: () => Promise<T>): Promise<T> {
   let releaseBody: (() => void) | undefined
   try {
-    releaseBody = await acquireBody[scope](event.node.req, event.node.res)
+    releaseBody = await acquireBody[scope](event.node.req, event.node.res, admissionTenant(event))
     return await run()
   } catch (error) { throw createError(error as Error) } finally { releaseBody?.() }
 }
@@ -412,7 +420,7 @@ const responseAdmission = { session: createResponseAdmission('session'), public:
 
 /** Own response capacity until native work and the downstream HTTP output settle. */
 export async function withTenantResponse<T>(event: H3Event, scope: AdmissionScope, run: () => Promise<T>): Promise<T> {
-  try { return await responseAdmission[scope](event.node.req, event.node.res, run) }
+  try { return await responseAdmission[scope](event.node.req, event.node.res, run, admissionTenant(event)) }
   catch (error) { throw createError(error as Error) }
 }
 

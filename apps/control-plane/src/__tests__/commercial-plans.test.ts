@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { transaction } from '../db.js'
 import { url, setup, client, money, monthly } from './commercial-helpers.js'
 
-const POLICY = '6f1c3d8e-0000-4000-8000-000000000001'
+const POLICY = '6f1c3d8e-0000-4000-8000-000000000002'
 const suite = url ? describe : describe.skip
 suite('commercial plans', () => {
   const pool = new Pool({ connectionString: url, max: 5 })

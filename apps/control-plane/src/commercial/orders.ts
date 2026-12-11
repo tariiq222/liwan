@@ -7,6 +7,7 @@ import { CommercialHttpError, digestOf, iso } from './lifecycle.js'
 import { requireCapability } from './authorization.js'
 import { appliedPeriod } from './quotes.js'
 import { loadQuoteSources, pricingBaseline } from './quote-sources.js'
+import { assertPolicyIssuable } from './policies.js'
 import { CATALOG_FOLLOW_KEY_PREFIX } from './catalog-entitlements.js'
 import { compilePurchasedEntitlement, unresolvedFreeBaseLock } from './free-base.js'
 import { issueInvoiceFromQuote } from './invoices.js'
@@ -214,6 +215,7 @@ export async function acceptQuoteOn(client: PoolClient, input: AcceptQuoteReques
   const previous = subscription.applied_revision_id ? (await client.query('SELECT snapshot FROM subscription_revisions WHERE id=$1', [subscription.applied_revision_id])).rows[0]?.snapshot : null
   // Only a new sale needs every revision sellable; a change keeps the revisions the subscription already applied.
   const sources = await loadQuoteSources(client, customer.id, quote, kind === 'new' ? null : previous)
+  assertPolicyIssuable(sources.policy)
   // Null terms in a persisted quote means no terms, not the newest later revision.
   if (!quote.terms_revision_id) sources.terms = null
   const entitlement = compilePurchasedEntitlement({ ...sources, quantities: { users: quote.requested_users, storage_mb: quote.requested_storage_mb },

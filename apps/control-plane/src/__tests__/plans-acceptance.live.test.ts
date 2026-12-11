@@ -23,7 +23,7 @@ if (!ready) {
   throw new Error('plans acceptance needs CONTROL_TEST_DATABASE_URL, LIWAN_PLANS_ACCEPTANCE_DB (liwan_scratch_<32 hex>), LIWAN_PLANS_ACCEPTANCE_URL and LIWAN_SCRATCH_ODOO_SHELL')
 }
 const repo = fileURLToPath(new URL('../../../..', import.meta.url))
-const POLICY = '6f1c3d8e-0000-4000-8000-000000000001'
+const POLICY = '6f1c3d8e-0000-4000-8000-000000000002'
 const HOST = 'accept.plans.test'
 
 function effect(request: Record<string, unknown>) {

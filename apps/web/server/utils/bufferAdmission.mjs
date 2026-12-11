@@ -54,6 +54,121 @@ export const POOL_LIMITS = readPoolLimits(process.env)
 /** Credits that can be held at once by heavy work; it bounds how many heavy requests can run or wait for a gate. */
 export const HEAVY_CREDITS = POOL_LIMITS.heavy.active
 
+/** The admission lane of every request that has no tenant of its own: a dedicated deployment serves one tenant, and the
+ * shared public host and the heavy write gate are single process-wide lanes. It starts with a character no registry tenant
+ * id can start with, so it can never coincide with a real tenant. */
+export const UNSCOPED_TENANT = '#unscoped'
+
+/** @typedef {{ granted: (release: () => void) => void, refused: () => void }} FairWaiter
+ * `granted` receives the one-shot function that gives the place back; `refused` runs when a queued waiter loses its place to a
+ * fairer newcomer (the waiter has already left the queue).
+ * @typedef {{ status: 'granted', release: () => void } | { status: 'queued', cancel: () => void } | { status: 'refused' }} FairAcquisition */
+
+/**
+ * The one fair-queue algorithm of the BFF: a bounded admission count that shares its places between tenants.
+ * A tenant may hold every place while no one else waits. A released place goes to the waiting tenant that holds the
+ * fewest places (ties: the longest-waiting request), so a tenant above its fair share never takes a place while another
+ * tenant waits. A full queue refuses a newcomer, unless a tenant holds more than one queue place beyond the newcomer's own:
+ * then that tenant's newest waiter is refused instead. Within one tenant the order is FIFO. An `urgent` waiter (one that already holds
+ * another scarce resource the rest of the system waits on) is served before any other waiter. A released place is handed
+ * directly to the next waiter, so the count never drifts; a cancelled or refused waiter has left the queue first.
+ * The tenant keys must be ids the server resolved, never a client value; an entry exists only while its tenant holds a
+ * place or waits, so the bookkeeping never outgrows `limit + maxQueued` tenants.
+ * @param {number} limit places that may be held at once
+ * @param {number} maxQueued waiters that may wait for a place
+ */
+export function createFairQueue(limit, maxQueued) {
+  let inFlight = 0
+  let queued = 0
+  let arrivals = 0
+  /** @type {Map<string, number>} */
+  const held = new Map()
+  /** @typedef {{ order: number, urgent: boolean, waiter: FairWaiter }} Entry */
+  /** @type {Map<string, Entry[]>} */
+  const waiting = new Map()
+
+  /** @param {string} tenant */
+  const take = tenant => { held.set(tenant, (held.get(tenant) ?? 0) + 1) }
+  /** @param {string} tenant */
+  const drop = tenant => {
+    const remaining = (held.get(tenant) ?? 0) - 1
+    if (remaining > 0) held.set(tenant, remaining); else held.delete(tenant)
+  }
+  /** @param {string} tenant
+   * @param {Entry} entry
+   * @returns {boolean} whether the entry was still queued */
+  function unqueue(tenant, entry) {
+    const line = waiting.get(tenant)
+    const index = line ? line.indexOf(entry) : -1
+    if (!line || index < 0) return false
+    line.splice(index, 1)
+    if (!line.length) waiting.delete(tenant)
+    queued--
+    return true
+  }
+  /** The waiter that takes the next free place: an urgent one, else the head of the tenant furthest below its fair share.
+   * @returns {{ tenant: string, entry: Entry } | undefined} */
+  function next() {
+    /** @type {{ tenant: string, entry: Entry } | undefined} */
+    let chosen
+    for (const [tenant, line] of waiting) {
+      const urgent = line.find(entry => entry.urgent)
+      if (urgent) return { tenant, entry: urgent }
+      const head = line[0]
+      if (!head) continue
+      if (!chosen) { chosen = { tenant, entry: head }; continue }
+      const slots = held.get(tenant) ?? 0
+      const chosenSlots = held.get(chosen.tenant) ?? 0
+      if (slots < chosenSlots || (slots === chosenSlots && head.order < chosen.entry.order)) chosen = { tenant, entry: head }
+    }
+    return chosen
+  }
+  /** Frees one queue place for `tenant` by refusing the newest non-urgent waiter of the tenant holding the most places.
+   * An urgent waiter is never the victim; when the longest queue holds none, the newcomer is refused instead.
+   * @param {string} tenant */
+  function makeRoom(tenant) {
+    /** @type {{ tenant: string, line: Entry[] } | undefined} */
+    let longest
+    for (const [owner, line] of waiting) if (!longest || line.length > longest.line.length) longest = { tenant: owner, line }
+    if (!longest || longest.line.length <= (waiting.get(tenant)?.length ?? 0) + 1) return false
+    const victim = longest.line.findLast(entry => !entry.urgent)
+    if (!victim) return false
+    unqueue(longest.tenant, victim)
+    victim.waiter.refused()
+    return true
+  }
+  /** @param {string} tenant */
+  function releaser(tenant) {
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      drop(tenant)
+      const chosen = next()
+      if (!chosen) { inFlight--; return }
+      unqueue(chosen.tenant, chosen.entry)
+      take(chosen.tenant)
+      chosen.entry.waiter.granted(releaser(chosen.tenant))
+    }
+  }
+  /** @param {string} tenant
+   * @param {FairWaiter} waiter
+   * @param {boolean} [urgent]
+   * @returns {FairAcquisition} */
+  function acquire(tenant, waiter, urgent = false) {
+    if (inFlight < limit) { inFlight++; take(tenant); return { status: 'granted', release: releaser(tenant) } }
+    if (queued >= maxQueued && !makeRoom(tenant)) return { status: 'refused' }
+    /** @type {Entry} */
+    const entry = { order: arrivals++, urgent, waiter }
+    const line = waiting.get(tenant)
+    if (line) line.push(entry); else waiting.set(tenant, [entry])
+    queued++
+    return { status: 'queued', cancel: () => { unqueue(tenant, entry) } }
+  }
+  const stats = () => ({ inFlight, queued, trackedTenants: new Set([...held.keys(), ...waiting.keys()]).size })
+  return { acquire, stats }
+}
+
 /** How long a caller may wait for a credit of its pool before it is refused. */
 const BUFFER_TIMEOUT = 15_000
 
@@ -73,41 +188,35 @@ const hasObservableOutput = res => res instanceof ServerResponse
 
 /** @typedef {keyof typeof POOL_LIMITS} AdmissionPool */
 
-/** One pool per buffering hop/process, never per tenant. The owner releases only after
+/** One pool per buffering hop/process, shared fairly between the tenants it serves (`createFairQueue`). The owner releases only after
  * its callback/forwarder settles, so completed bodies waiting for work retain credit.
  * @param {boolean} skipBodyless
  * @param {AdmissionPool} pool
  * @param {number} waitMs longest a queued caller waits for a credit before it is refused
- * @returns {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => Promise<() => void>}
+ * @returns {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, tenant?: string) => Promise<() => void>}
  */
 function createAdmission(skipBodyless, pool, waitMs) {
   const { active: maxActive, queued: maxQueued } = POOL_LIMITS[pool]
-  let active = 0
-  /** @type {Array<() => void>} */
-  const waiting = []
-  const release = () => { const next = waiting.shift(); if (next) next(); else active-- }
-  const credit = () => { let held = true; return () => { if (held) { held = false; release() } } }
-  return (req, res) => {
+  const queue = createFairQueue(maxActive, maxQueued)
+  return (req, res, tenant = UNSCOPED_TENANT) => {
     if (skipBodyless && ['GET', 'HEAD'].includes(req.method ?? 'GET')) return Promise.resolve(() => {})
     if (disconnected(req, res)) return Promise.reject(bufferAdmissionFailure())
-    if (active < maxActive) { active++; return Promise.resolve(credit()) }
-    if (waiting.length >= maxQueued) { closeAfterError(res); return Promise.reject(bufferAdmissionFailure()) }
     return new Promise((resolve, reject) => {
+      const refuse = () => { closeAfterError(res); reject(bufferAdmissionFailure()) }
       const cleanup = () => {
         clearTimeout(timer)
         req.removeListener('aborted', cancel)
         req.removeListener('error', cancel)
         res.removeListener('close', onClose)
       }
-      const cancel = () => {
-        const index = waiting.indexOf(resume)
-        if (index < 0) return
-        waiting.splice(index, 1); cleanup(); closeAfterError(res); reject(bufferAdmissionFailure())
-      }
+      const result = queue.acquire(tenant, { granted: release => { cleanup(); resolve(release) }, refused: () => { cleanup(); refuse() } })
+      if (result.status === 'granted') { resolve(result.release); return }
+      if (result.status === 'refused') { refuse(); return }
+      // Taken here, where `result` is narrowed to the queued case: the hoisted `cancel` below cannot rely on that narrowing.
+      const leaveQueue = result.cancel
+      function cancel() { leaveQueue(); cleanup(); refuse() }
       const onClose = () => { if (!res.writableEnded) cancel() }
-      const resume = () => { cleanup(); resolve(credit()) }
       const timer = setTimeout(cancel, waitMs)
-      waiting.push(resume)
       req.once('aborted', cancel); req.once('error', cancel); res.once('close', onClose)
     })
   }
@@ -129,10 +238,11 @@ export function createResponseAdmission(pool, waitMs = BUFFER_TIMEOUT) {
    * @param {import('node:http').IncomingMessage} req
    * @param {import('node:http').ServerResponse} res
    * @param {() => Promise<T>} run
+   * @param {string} [tenant] the tenant the server resolved for this request (default: the unscoped lane)
    * @returns {Promise<T>}
    */
-  return async function withResponse(req, res, run) {
-    const release = await acquire(req, res)
+  return async function withResponse(req, res, run, tenant) {
+    const release = await acquire(req, res, tenant)
     let operationSettled = false
     let outputSettled = !hasObservableOutput(res) || res.writableFinished || res.closed
     /** @type {ReturnType<typeof setTimeout> | undefined} */

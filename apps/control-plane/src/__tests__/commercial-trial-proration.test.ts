@@ -35,7 +35,7 @@ suite('trial purchases are pro-rated by cadence days (spec 0a: L6, L7)', () => {
       included_users: 3, included_storage_mb: 5120, storage_step_mb: 10240, storage_step_threshold_mb: 102400, storage_large_step_mb: 102400,
       user_prices: [{ cadence: monthly, amount: money(10000) }, { cadence: yearly, amount: money(120000) }],
       storage_prices: [{ cadence: monthly, amount: money(0) }, { cadence: yearly, amount: money(0) }],
-      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000001', trial_days: 14, grace_days: 7, auto_suspend: true, auto_renew_allowed: true })
+      policy_revision_id: '6f1c3d8e-0000-4000-8000-000000000002', trial_days: 14, grace_days: 7, auto_suspend: true, auto_renew_allowed: true })
     const validated = await api('POST', `/plans/${created.body.id}/validate`, { edit_revision: 1, reason })
     plan = (await api('POST', `/plans/${created.body.id}/publish`, { edit_revision: validated.body.edit_revision, reason })).body
     const tenant = randomUUID()
@@ -72,7 +72,7 @@ suite('trial purchases are pro-rated by cadence days (spec 0a: L6, L7)', () => {
     const c = await trialing(monthly)
     const q = await changeQuote(c.id, monthly, at(day))
     expect(usersDelta(q)).toBe(minor)
-    expect(q.due_now.minor).toBe(minor + Math.round(minor * 0.15))
+    expect(q.due_now.minor).toBe(minor)
   })
   it.each([
     ['day 1', '2026-10-26', 8548],

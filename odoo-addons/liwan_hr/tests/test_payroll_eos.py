@@ -1,5 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -11,9 +11,16 @@ from odoo.tools import mute_logger
 
 from .payroll_common import PayrollCase
 from odoo.addons.liwan_hr.models.payroll_math import (
+    ABSENCE_ALL_DAYS,
+    ABSENCE_NONE,
+    UNPAID_LEAVE_ALL_DAYS,
+    UNPAID_LEAVE_BEYOND_FREE,
+    UNPAID_LEAVE_NONE,
+    absence_service_days,
     continuous_service_start,
     eos_award,
     service_years,
+    unpaid_leave_service_days,
 )
 
 ESTIMATE_KEYS = {
@@ -426,6 +433,8 @@ class TestPayrollEos(PayrollCase):
         )
 
     def test_validated_unpaid_leave_deducts_service_years_and_crosses_five_year_threshold(self):
+        # #1102 used a 15-day leave; the default rule keeps the first 20 days of a leave as service, so the
+        # leave is now 31 days (June 1 to July 1): 11 days deducted instead of 15.
         unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
         day = date(2026, 12, 10)
         employee = self.make_employee('Eos Five Year', start=date(2021, 12, 1))
@@ -446,9 +455,10 @@ class TestPayrollEos(PayrollCase):
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(res.json()['award'], float(raw_termination))
 
-        # 15 validated unpaid days inside [2021-12-01, 2026-12-10]: drops to 4 + 360/365 (< 5 years, factor 1/3).
-        self._create_leave(employee, unpaid, date(2026, 6, 1), date(2026, 6, 15))
-        deducted_years = 4 + Decimal(360) / Decimal(365)
+        # A 31-day validated unpaid leave inside [2021-12-01, 2026-12-10] deducts its 11 days beyond 20:
+        # 5 years + 10 days drops to 4 + 364/365 (< 5 years, factor 1/3).
+        self._create_leave(employee, unpaid, date(2026, 6, 1), date(2026, 7, 1))
+        deducted_years = 4 + Decimal(364) / Decimal(365)
         deducted_resignation = eos_award(Decimal(12000), deducted_years, 'resignation')
         deducted_termination = eos_award(Decimal(12000), deducted_years, 'termination')
         res = self._estimate(self.reader, employee, f'?date={day}&case=resignation')
@@ -470,9 +480,10 @@ class TestPayrollEos(PayrollCase):
             (round(float(deducted_years), 4), float(deducted_resignation)),
         )
 
-        # A validated unpaid leave straddling the departure date deducts only the days inside [start, day].
-        self._create_leave(employee, unpaid, date(2026, 12, 8), date(2026, 12, 15))
-        straddled_years = 4 + Decimal(357) / Decimal(365)
+        # A validated unpaid leave straddling the departure date counts only the days inside [start, day]:
+        # 21 of its 26 days (November 20 to December 10) are inside, so 1 is beyond 20, not 6.
+        self._create_leave(employee, unpaid, date(2026, 11, 20), date(2026, 12, 15))
+        straddled_years = 4 + Decimal(363) / Decimal(365)
         res = self._estimate(self.reader, employee, f'?date={day}&case=resignation')
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(
@@ -481,6 +492,11 @@ class TestPayrollEos(PayrollCase):
         )
 
     def test_unapproved_refused_and_out_of_window_unpaid_leaves_are_not_deducted(self):
+        # ``all_days`` so that a leave wrongly counted would show: under the default rule these leaves are
+        # short enough to deduct nothing anyway.
+        self.env['liwan.hr.payroll.settings']._liwan_save(self.env.company, {
+            'unpaid_leave_service_rule': UNPAID_LEAVE_ALL_DAYS,
+        })
         unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
         employee = self.make_employee('Eos Ignored Unpaid', start=date(2020, 1, 1))
         employee.version_id.contract_date_end = date(2022, 12, 31)
@@ -547,9 +563,11 @@ class TestPayrollEos(PayrollCase):
         self.assertEqual(res.json()['service_years'], round(float(expected_before), 4))
 
     def test_unpaid_leave_approved_after_draft_blocks_settlement_confirm(self):
+        # #1102 used a 10-day leave, which the default rule leaves as service; a 30-day leave (June 1 to
+        # June 30) deducts the same 10 days beyond 20, so the figures stay 355/365.
         unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
         self.assertEqual(self._put_settlement(self.officer, self.leaver, {'case': 'resignation'}).status_code, 200)
-        self._create_leave(self.leaver, unpaid, date(2026, 6, 1), date(2026, 6, 10), approve=True)
+        self._create_leave(self.leaver, unpaid, date(2026, 6, 1), date(2026, 6, 30), approve=True)
 
         res = self._confirm(self.approver, self.leaver)
         self.assertEqual((res.status_code, res.json()['code']), (422, 'settlement_changed'))
@@ -582,11 +600,13 @@ class TestPayrollEos(PayrollCase):
         # Non-Saudi employee pays zero employee GOSI so a fully unpaid month has zero net (never negative_net).
         employee = self.make_employee('Eos Capped Absence', country='EG', start=date(2023, 12, 1))
         self.set_compensation(employee, 8000, 2000, 500, iban=LEAVER_IBAN)
-        # 20 validated unpaid leave days + 15 approved absence days in 30-day September: capped at 30 days total.
+        # 20 validated unpaid leave days + 15 approved absence days in 30-day September: the absence is capped
+        # at the 10 days the leave leaves free. The 20 leave days are within the free 20 of one leave, so only
+        # the 10 absence days cut the service (#1102 deducted 30, 335/365).
         self._create_leave(employee, unpaid, date(2026, 9, 1), date(2026, 9, 20), approve=True)
         self._approve_month_with_absence(employee, '2026-09', 15)
 
-        capped_years = 2 + Decimal(335) / Decimal(365)
+        capped_years = 2 + Decimal(355) / Decimal(365)
         res = self._estimate(self.reader, employee, f'?date={DEPARTURE}&case=resignation')
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(
@@ -594,9 +614,10 @@ class TestPayrollEos(PayrollCase):
             (round(float(capped_years), 4), float(eos_award(Decimal(10500), capped_years, 'resignation'))),
         )
 
-        # Straddling departure on 2026-09-25: 25 calendar days in window, 20 unpaid leave -> absence capped at 5.
+        # Straddling departure on 2026-09-25: 25 calendar days in window, 20 unpaid leave -> absence capped at 5;
+        # the leave itself deducts nothing, so only those 5 days cut the service.
         mid = date(2026, 9, 25)
-        straddle_years = service_years(date(2023, 12, 1), mid, Decimal(25))
+        straddle_years = service_years(date(2023, 12, 1), mid, Decimal(5))
         res = self._estimate(self.reader, employee, f'?date={mid}&case=resignation')
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(
@@ -652,10 +673,315 @@ class TestPayrollEos(PayrollCase):
         )
 
     def test_empty_unpaid_leave_types_setting_computes_estimate_cleanly(self):
+        # ``all_days`` makes the leave count were its type listed; under the default rule a 10-day leave
+        # deducts nothing, so the empty list would prove nothing.
         unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
-        self.env['liwan.hr.payroll.settings']._liwan_save(self.env.company, {'unpaid_leave_type_ids': [(6, 0, [])]})
+        self.env['liwan.hr.payroll.settings']._liwan_save(self.env.company, {
+            'unpaid_leave_type_ids': [(6, 0, [])], 'unpaid_leave_service_rule': UNPAID_LEAVE_ALL_DAYS,
+        })
         self._create_leave(self.leaver, unpaid, date(2026, 6, 1), date(2026, 6, 10), approve=True)
 
         res = self._estimate(self.reader, self.leaver, f'?date={DEPARTURE}&case=resignation')
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual((res.json()['service_years'], res.json()['award']), (3, 5250))
+
+    # --- the unpaid leave service rule: one leave's days beyond 20, all days or none -----------------------
+
+    def _set_rule(self, rule):
+        self.env['liwan.hr.payroll.settings']._liwan_save(self.env.company, {'unpaid_leave_service_rule': rule})
+
+    def _set_absence_rule(self, rule):
+        self.env['liwan.hr.payroll.settings']._liwan_save(self.env.company, {'absence_service_rule': rule})
+
+    def _rule_employee(self, name):
+        employee = self.make_employee(name, start=date(2023, 12, 1))
+        self.set_compensation(employee, 8000, 2000, 500, iban=LEAVER_IBAN, gosi_registration_date=date(2020, 1, 1))
+        return employee
+
+    def _assert_service_cut_by_rule(self, employee, cut_days, day=DEPARTURE, absence_rule=ABSENCE_ALL_DAYS):
+        """The estimate of ``employee`` on ``day`` is the service from 2023-12-01 less ``cut_days[rule]`` days."""
+        for rule, days in cut_days.items():
+            with self.subTest(rule=rule, absence_rule=absence_rule):
+                self._set_rule(rule)
+                self._set_absence_rule(absence_rule)
+                res = self._estimate(self.reader, employee, f'?date={day}&case=termination')
+                self.assertEqual(res.status_code, 200, res.text)
+                expected = service_years(date(2023, 12, 1), day, Decimal(days))
+                self.assertEqual(
+                    (res.json()['service_years'], res.json()['award']),
+                    (round(float(expected), 4), float(eos_award(Decimal(10500), expected, 'termination'))),
+                )
+
+    def test_unpaid_leave_rule_default_is_beyond_20_per_leave(self):
+        settings = self.env['liwan.hr.payroll.settings']._liwan_for_company(self.env.company)
+        self.assertEqual(settings.unpaid_leave_service_rule, UNPAID_LEAVE_BEYOND_FREE)
+
+    def test_one_25_day_leave_cuts_5_25_or_0_days_by_rule(self):
+        employee = self._rule_employee('Eos Rule 25')
+        self._create_leave(employee, self.env.ref('hr_holidays.leave_type_unpaid'), date(2026, 6, 1), date(2026, 6, 25))
+        self._assert_service_cut_by_rule(employee, {
+            UNPAID_LEAVE_BEYOND_FREE: 5, UNPAID_LEAVE_ALL_DAYS: 25, UNPAID_LEAVE_NONE: 0,
+        })
+
+    def test_two_separate_15_day_leaves_cut_nothing_beyond_20_per_leave(self):
+        unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
+        employee = self._rule_employee('Eos Rule Two Leaves')
+        self._create_leave(employee, unpaid, date(2026, 6, 1), date(2026, 6, 15))
+        self._create_leave(employee, unpaid, date(2026, 8, 3), date(2026, 8, 17))
+        self._assert_service_cut_by_rule(employee, {
+            UNPAID_LEAVE_BEYOND_FREE: 0, UNPAID_LEAVE_ALL_DAYS: 30, UNPAID_LEAVE_NONE: 0,
+        })
+
+    def test_adjacent_leave_records_are_one_leave_and_a_gap_day_makes_two(self):
+        unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
+        adjacent = self._rule_employee('Eos Rule Adjacent')
+        self._create_leave(adjacent, unpaid, date(2026, 6, 1), date(2026, 6, 15))
+        self._create_leave(adjacent, unpaid, date(2026, 6, 16), date(2026, 6, 25))
+        self._assert_service_cut_by_rule(adjacent, {
+            UNPAID_LEAVE_BEYOND_FREE: 5, UNPAID_LEAVE_ALL_DAYS: 25, UNPAID_LEAVE_NONE: 0,
+        })
+        gap = self._rule_employee('Eos Rule Gap')
+        self._create_leave(gap, unpaid, date(2026, 6, 1), date(2026, 6, 15))
+        self._create_leave(gap, unpaid, date(2026, 6, 17), date(2026, 6, 26))
+        self._assert_service_cut_by_rule(gap, {
+            UNPAID_LEAVE_BEYOND_FREE: 0, UNPAID_LEAVE_ALL_DAYS: 25, UNPAID_LEAVE_NONE: 0,
+        })
+
+    def test_a_half_day_counts_half_a_day_in_the_run(self):
+        half_type = self.env['hr.leave.type'].create({
+            'name': 'Eos half-day unpaid', 'request_unit': 'half_day', 'requires_allocation': False,
+        })
+        unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
+        self.env['liwan.hr.payroll.settings']._liwan_save(
+            self.env.company, {'unpaid_leave_type_ids': [(6, 0, [unpaid.id, half_type.id])]},
+        )
+        employee = self._rule_employee('Eos Rule Half Day')
+        half = self.env['hr.leave'].create({
+            'employee_id': employee.id, 'holiday_status_id': half_type.id,
+            'request_date_from': date(2026, 6, 1), 'request_date_to': date(2026, 6, 1),
+            'request_date_from_period': 'am', 'request_date_to_period': 'am',
+        })
+        half.action_approve()
+        self.assertEqual((half.state, half.number_of_days), ('validate', 0.5))
+        self._create_leave(employee, unpaid, date(2026, 6, 2), date(2026, 6, 21))
+        # 0.5 + 20 days in one run: half a day is beyond 20.
+        self._assert_service_cut_by_rule(employee, {
+            UNPAID_LEAVE_BEYOND_FREE: Decimal('0.5'), UNPAID_LEAVE_ALL_DAYS: Decimal('20.5'), UNPAID_LEAVE_NONE: 0,
+        })
+
+    def test_leave_days_after_the_leaving_date_are_not_counted(self):
+        employee = self._rule_employee('Eos Rule Past Departure')
+        # November 20 to December 14 is 25 days, 11 of them up to the leaving date (November 30).
+        self._create_leave(employee, self.env.ref('hr_holidays.leave_type_unpaid'), date(2026, 11, 20), date(2026, 12, 14))
+        self._assert_service_cut_by_rule(employee, {
+            UNPAID_LEAVE_BEYOND_FREE: 0, UNPAID_LEAVE_ALL_DAYS: 11, UNPAID_LEAVE_NONE: 0,
+        })
+        # A later leaving date sees the whole leave.
+        self._assert_service_cut_by_rule(employee, {
+            UNPAID_LEAVE_BEYOND_FREE: 5, UNPAID_LEAVE_ALL_DAYS: 25, UNPAID_LEAVE_NONE: 0,
+        }, day=date(2026, 12, 31))
+
+    def test_absence_days_cut_the_service_the_same_in_every_rule_and_keep_their_cap(self):
+        unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
+        # Non-Saudi: zero employee GOSI keeps a fully unpaid month's net at zero, never negative.
+        employee = self.make_employee('Eos Rule Absence', country='EG', start=date(2023, 12, 1))
+        self.set_compensation(employee, 8000, 2000, 500, iban=LEAVER_IBAN)
+        # 20 leave days and 15 absence days in a 30-day September: the absence is capped at the 10 days left
+        # after the raw leave days, whatever the rule says about the leave itself.
+        self._create_leave(employee, unpaid, date(2026, 9, 1), date(2026, 9, 20))
+        self._approve_month_with_absence(employee, '2026-09', 15)
+        self._assert_service_cut_by_rule(employee, {
+            UNPAID_LEAVE_BEYOND_FREE: 10, UNPAID_LEAVE_ALL_DAYS: 30, UNPAID_LEAVE_NONE: 10,
+        })
+        # Absence alone is the same in all three rules.
+        alone = self.make_employee('Eos Rule Absence Alone', country='EG', start=date(2023, 12, 1))
+        self.set_compensation(alone, 8000, 2000, 500, iban=LEAVER_IBAN)
+        self._approve_month_with_absence(alone, '2026-08', 5)
+        self._assert_service_cut_by_rule(alone, {
+            UNPAID_LEAVE_BEYOND_FREE: 5, UNPAID_LEAVE_ALL_DAYS: 5, UNPAID_LEAVE_NONE: 5,
+        })
+
+    def test_the_monthly_salary_deduction_ignores_the_service_rule(self):
+        employee = self._rule_employee('Eos Rule Monthly')
+        self._create_leave(employee, self.env.ref('hr_holidays.leave_type_unpaid'), date(2026, 9, 1), date(2026, 9, 25))
+        calculator = self.env['liwan.hr.payroll.calculator']
+        for rule in (UNPAID_LEAVE_BEYOND_FREE, UNPAID_LEAVE_ALL_DAYS, UNPAID_LEAVE_NONE):
+            with self.subTest(rule=rule):
+                self._set_rule(rule)
+                settings = self.env['liwan.hr.payroll.settings']._liwan_for_company(self.env.company)
+                self.assertEqual(
+                    calculator._liwan_unpaid_days(employee, settings, [(date(2026, 9, 1), date(2026, 9, 30))]),
+                    Decimal(25),
+                )
+
+    def test_a_rule_change_reaches_a_draft_but_never_a_confirmed_settlement(self):
+        unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
+        self._create_leave(self.leaver, unpaid, date(2026, 6, 1), date(2026, 6, 25))
+        # Default rule: 5 of the 25 days cut the service.
+        draft = self._put_settlement(self.officer, self.leaver, {'case': 'resignation'})
+        self.assertEqual(draft.status_code, 200, draft.text)
+        default_years = service_years(date(2023, 12, 1), DEPARTURE, Decimal(5))
+        self.assertEqual(draft.json()['service_years'], round(float(default_years), 4))
+
+        self._set_rule(UNPAID_LEAVE_ALL_DAYS)
+        res = self._confirm(self.approver, self.leaver)
+        self.assertEqual((res.status_code, res.json()['code']), (422, 'settlement_changed'))
+        all_days_years = service_years(date(2023, 12, 1), DEPARTURE, Decimal(25))
+        self.assertAlmostEqual(res.json()['details']['recomputed']['service_years'], float(all_days_years), places=4)
+        self.assertEqual(self._put_settlement(self.officer, self.leaver, {}).status_code, 200)
+        confirmed = self._confirm(self.approver, self.leaver)
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertEqual(confirmed.json()['service_years'], round(float(all_days_years), 4))
+
+        self._set_rule(UNPAID_LEAVE_NONE)
+        self._login(self.officer)
+        shown = self.api('GET', f'{EOS}/{self.leaver.id}/settlement')
+        self.assertEqual((shown.json()['state'], shown.json()['service_years']), ('confirmed', round(float(all_days_years), 4)))
+        # A new estimate follows the new rule at once.
+        estimate = self._estimate(self.reader, self.leaver, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(estimate.json()['service_years'], round(float(service_years(date(2023, 12, 1), DEPARTURE)), 4))
+
+    def test_the_unpaid_leave_rule_rejects_an_unknown_mode_and_counts_by_rule(self):
+        covered = {date(2026, 6, 1) + timedelta(days=offset): Decimal(1) for offset in range(25)}
+        window = (date(2023, 12, 1), date(2026, 11, 30))
+        self.assertEqual(unpaid_leave_service_days(UNPAID_LEAVE_BEYOND_FREE, covered, *window), Decimal(5))
+        self.assertEqual(unpaid_leave_service_days(UNPAID_LEAVE_ALL_DAYS, covered, *window), Decimal(25))
+        self.assertEqual(unpaid_leave_service_days(UNPAID_LEAVE_NONE, covered, *window), Decimal(0))
+        with self.assertRaises(ValueError):
+            unpaid_leave_service_days('every_second_day', covered, *window)
+
+    def test_the_unpaid_leave_rule_clips_a_leave_to_the_window_before_counting(self):
+        # A 26-day leave from November 15 to December 10 meets a service that starts on December 1:
+        # only its 10 days inside the window count, so nothing is beyond 20 (and all_days counts 10).
+        covered = {date(2026, 11, 15) + timedelta(days=offset): Decimal(1) for offset in range(26)}
+        start, end = date(2026, 12, 1), date(2026, 12, 31)
+        self.assertEqual(unpaid_leave_service_days(UNPAID_LEAVE_BEYOND_FREE, covered, start, end), Decimal(0))
+        self.assertEqual(unpaid_leave_service_days(UNPAID_LEAVE_ALL_DAYS, covered, start, end), Decimal(10))
+        # The window end clips the same way: a provision up to December 5 sees 5 of the 26 days.
+        self.assertEqual(
+            unpaid_leave_service_days(UNPAID_LEAVE_ALL_DAYS, covered, date(2026, 11, 1), date(2026, 11, 20)), Decimal(6),
+        )
+
+    def test_the_unpaid_leave_rule_adds_several_leaves_on_one_day_up_to_one_day(self):
+        covered = {date(2026, 6, 1): Decimal(2), date(2026, 6, 2): Decimal('0.5')}
+        window = (date(2026, 1, 1), date(2026, 12, 31))
+        self.assertEqual(unpaid_leave_service_days(UNPAID_LEAVE_ALL_DAYS, covered, *window), Decimal('1.5'))
+
+    # --- the absence service rule: every absence day or none, independent of the unpaid leave rule -----------
+
+    def test_absence_rule_default_is_all_days(self):
+        settings = self.env['liwan.hr.payroll.settings']._liwan_for_company(self.env.company)
+        self.assertEqual(settings.absence_service_rule, ABSENCE_ALL_DAYS)
+
+    def test_absence_none_deducts_no_absence_day_and_all_days_keeps_today(self):
+        employee = self.make_employee('Eos Absence Rule', country='EG', start=date(2023, 12, 1))
+        self.set_compensation(employee, 8000, 2000, 500, iban=LEAVER_IBAN)
+        self._approve_month_with_absence(employee, '2026-08', 5)
+        for rule, days in ((ABSENCE_ALL_DAYS, 5), (ABSENCE_NONE, 0)):
+            with self.subTest(rule=rule):
+                self._assert_service_cut_by_rule(employee, {UNPAID_LEAVE_BEYOND_FREE: days}, absence_rule=rule)
+
+    def test_absence_none_keeps_the_cap_on_raw_leave_days_out_of_the_service(self):
+        unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
+        employee = self.make_employee('Eos Absence Cap', country='EG', start=date(2023, 12, 1))
+        self.set_compensation(employee, 8000, 2000, 500, iban=LEAVER_IBAN)
+        self._create_leave(employee, unpaid, date(2026, 9, 1), date(2026, 9, 20))
+        self._approve_month_with_absence(employee, '2026-09', 15)
+        # all_days: 20 leave days (none beyond 20) + the 10 absence days left in the month; none: no absence.
+        self._assert_service_cut_by_rule(employee, {UNPAID_LEAVE_BEYOND_FREE: 10}, absence_rule=ABSENCE_ALL_DAYS)
+        self._assert_service_cut_by_rule(employee, {UNPAID_LEAVE_BEYOND_FREE: 0}, absence_rule=ABSENCE_NONE)
+
+    def test_the_leave_rule_and_the_absence_rule_are_independent(self):
+        employee = self.make_employee('Eos Both Rules', country='EG', start=date(2023, 12, 1))
+        self.set_compensation(employee, 8000, 2000, 500, iban=LEAVER_IBAN)
+        self._create_leave(employee, self.env.ref('hr_holidays.leave_type_unpaid'), date(2026, 6, 1), date(2026, 6, 25))
+        self._approve_month_with_absence(employee, '2026-08', 5)
+        leave_cut = {UNPAID_LEAVE_BEYOND_FREE: 5, UNPAID_LEAVE_ALL_DAYS: 25, UNPAID_LEAVE_NONE: 0}
+        for absence_rule, absence_cut in ((ABSENCE_ALL_DAYS, 5), (ABSENCE_NONE, 0)):
+            self._assert_service_cut_by_rule(
+                employee, {rule: days + absence_cut for rule, days in leave_cut.items()}, absence_rule=absence_rule,
+            )
+
+    def test_an_absence_rule_change_reaches_a_draft_but_never_a_confirmed_settlement(self):
+        self._approve_month_with_absence(self.leaver, '2026-09', 5)
+        draft = self._put_settlement(self.officer, self.leaver, {'case': 'resignation'})
+        self.assertEqual(draft.status_code, 200, draft.text)
+        self.assertEqual(draft.json()['service_years'], round(float(service_years(date(2023, 12, 1), DEPARTURE, Decimal(5))), 4))
+
+        self._set_absence_rule(ABSENCE_NONE)
+        res = self._confirm(self.approver, self.leaver)
+        self.assertEqual((res.status_code, res.json()['code']), (422, 'settlement_changed'))
+        full_years = service_years(date(2023, 12, 1), DEPARTURE)
+        self.assertAlmostEqual(res.json()['details']['recomputed']['service_years'], float(full_years), places=4)
+        self.assertEqual(self._put_settlement(self.officer, self.leaver, {}).status_code, 200)
+        confirmed = self._confirm(self.approver, self.leaver)
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertEqual(confirmed.json()['service_years'], round(float(full_years), 4))
+
+        self._set_absence_rule(ABSENCE_ALL_DAYS)
+        self._login(self.officer)
+        shown = self.api('GET', f'{EOS}/{self.leaver.id}/settlement')
+        self.assertEqual((shown.json()['state'], shown.json()['service_years']), ('confirmed', round(float(full_years), 4)))
+
+    def test_the_absence_rule_rejects_an_unknown_mode(self):
+        self.assertEqual(absence_service_days(ABSENCE_ALL_DAYS, Decimal(5)), Decimal(5))
+        self.assertEqual(absence_service_days(ABSENCE_NONE, Decimal(5)), Decimal(0))
+        with self.assertRaises(ValueError):
+            absence_service_days('beyond_20_per_leave', Decimal(5))
+
+    def test_a_multi_day_leave_of_a_half_day_type_counts_like_the_salary_deduction(self):
+        half_type = self.env['hr.leave.type'].create({
+            'name': 'Eos half-day unpaid', 'request_unit': 'half_day', 'requires_allocation': False,
+        })
+        self.env['liwan.hr.payroll.settings']._liwan_save(self.env.company, {
+            'unpaid_leave_type_ids': [(6, 0, [half_type.id])], 'unpaid_leave_service_rule': UNPAID_LEAVE_ALL_DAYS,
+        })
+        employee = self._rule_employee('Eos Rule Half Type')
+        self._create_leave(employee, half_type, date(2026, 6, 1), date(2026, 6, 5))
+        settings = self.env['liwan.hr.payroll.settings']._liwan_for_company(self.env.company)
+        window = (date(2023, 12, 1), DEPARTURE)
+        calculator = self.env['liwan.hr.payroll.calculator']
+        leaves = calculator._liwan_unpaid_leaves(employee, settings, [window])
+        self.assertEqual(
+            self.env['liwan.hr.payroll.eos.settlement']._liwan_unpaid_leave_service_days(leaves, settings, *window),
+            calculator._liwan_unpaid_days(employee, settings, [window]),
+        )
+
+    def test_decimal_residue_of_a_spread_half_day_leave_never_crosses_the_resignation_threshold(self):
+        half_type = self.env['hr.leave.type'].create({
+            'name': 'Eos residue half-day unpaid', 'request_unit': 'half_day', 'requires_allocation': False,
+        })
+        unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
+        self.env['liwan.hr.payroll.settings']._liwan_save(
+            self.env.company, {'unpaid_leave_type_ids': [(6, 0, [unpaid.id, half_type.id])]},
+        )
+        # Exactly 2 years of service on the leaving date; the resignation award jumps at 2 years.
+        employee = self.make_employee('Eos Residue Two Years', start=date(2024, 12, 1))
+        self.set_compensation(employee, 8000, 2000, 500, iban=LEAVER_IBAN, gosi_registration_date=date(2020, 1, 1))
+        # One run of 23 calendar days that holds exactly 20 leave days: 19 full days, a 3-day leave of a
+        # half-day type (0.5 in total, spread as 0.5 / 3 a day) and a single half day.
+        self._create_leave(employee, unpaid, date(2026, 6, 1), date(2026, 6, 19))
+        self._create_leave(employee, half_type, date(2026, 6, 20), date(2026, 6, 22))
+        half = self.env['hr.leave'].create({
+            'employee_id': employee.id, 'holiday_status_id': half_type.id,
+            'request_date_from': date(2026, 6, 23), 'request_date_to': date(2026, 6, 23),
+            'request_date_from_period': 'am', 'request_date_to_period': 'am',
+        })
+        half.action_approve()
+        res = self._estimate(self.reader, employee, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        # Nothing is beyond 20: the service stays 2 years, so the resignation award is a third of the full one.
+        self.assertEqual(
+            (res.json()['service_years'], res.json()['award']),
+            (2, float(eos_award(Decimal(10500), Decimal(2), 'resignation'))),
+        )
+
+    def test_the_unpaid_leave_rule_drops_the_decimal_residue_of_a_spread_part_day(self):
+        # 19 full days, 3 days sharing half a day, then a half day: 20 days, not 20 plus a 28th-digit residue.
+        covered = {date(2026, 6, 1) + timedelta(days=offset): Decimal(1) for offset in range(19)}
+        covered.update({date(2026, 6, 20) + timedelta(days=offset): Decimal('0.5') / 3 for offset in range(3)})
+        covered[date(2026, 6, 23)] = Decimal('0.5')
+        self.assertGreater(sum(covered.values(), Decimal(0)), Decimal(20))
+        window = (date(2024, 12, 1), date(2026, 11, 30))
+        self.assertEqual(unpaid_leave_service_days(UNPAID_LEAVE_BEYOND_FREE, covered, *window), Decimal(0))
+        self.assertEqual(unpaid_leave_service_days(UNPAID_LEAVE_ALL_DAYS, covered, *window), Decimal(20))

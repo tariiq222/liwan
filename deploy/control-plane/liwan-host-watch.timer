@@ -1,0 +1,13 @@
+# Starts liwan-host-watch.service every five minutes. Persistent=true runs a start missed while the host was off. See the service file
+# for the install steps.
+[Unit]
+Description=Liwan watcher of the other host, every five minutes
+
+[Timer]
+OnCalendar=*:2/5
+AccuracySec=30s
+Persistent=true
+Unit=liwan-host-watch.service
+
+[Install]
+WantedBy=timers.target

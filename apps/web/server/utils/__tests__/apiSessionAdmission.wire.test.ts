@@ -298,6 +298,23 @@ it('probes a verified session once inside the default cache lifetime', async () 
   } finally { await wire.close() }
 })
 
+// The UI polls notifications and counts every 30 s: a lifetime shorter than that sends every poll through the probe lane.
+it('probes a session polling every 30 s once per default lifetime, not once per poll', async () => {
+  const POLL_MS = 30_000
+  vi.useFakeTimers({ toFake: ['Date'] })
+  const wire = await fixture()
+  try {
+    const probeCounts: number[] = []
+    for (let poll = 0; poll < 4; poll++) {
+      expect(await (await wire.call('verified-polling')).text()).toBe('application')
+      probeCounts.push(wire.probes.length)
+      vi.setSystemTime(Date.now() + POLL_MS)
+    }
+    // Polls at 0, 30, 60 and 90 s: the second is served from the cache; the entry lapses before the third.
+    expect(probeCounts).toEqual([1, 1, 2, 2])
+  } finally { vi.useRealTimers(); await wire.close() }
+})
+
 it('probes a verified session again once the configured cache lifetime has passed', async () => {
   vi.stubEnv('NUXT_SESSION_CHECK_TTL_MS', '1000')
   const wire = await fixture()

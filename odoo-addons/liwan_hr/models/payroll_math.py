@@ -21,6 +21,21 @@ OPEN_ENDED = date(2100, 1, 1)
 EOS_CASES = ('termination', 'contract_expiry', 'resignation', 'force_majeure', 'marriage_childbirth', 'no_award')
 NATIONALITY_MISSING = 'nationality_missing'
 GOSI_REGISTRATION_MISSING = 'gosi_registration_missing'
+# Which days of one validated unpaid leave cut the service years of an end-of-service computation.
+UNPAID_LEAVE_BEYOND_FREE = 'beyond_20_per_leave'
+UNPAID_LEAVE_ALL_DAYS = 'all_days'
+UNPAID_LEAVE_NONE = 'none'
+UNPAID_LEAVE_RULES = (UNPAID_LEAVE_BEYOND_FREE, UNPAID_LEAVE_ALL_DAYS, UNPAID_LEAVE_NONE)
+# Calendar days of one unpaid leave that still count as service under ``beyond_20_per_leave``.
+UNPAID_LEAVE_FREE_DAYS = 20
+# The precision unpaid leave days are summed to: spreading a part-day total over a leave's days leaves a decimal
+# residue (0.5 / 3 * 3), which must never reach a threshold comparison such as 20 days or an anniversary.
+UNPAID_LEAVE_DAY_PRECISION = Decimal('0.0001')
+# Whether unpaid absence days (approved payslip inputs) cut the service years: they share the values of the
+# unpaid leave rule that mean the same thing.
+ABSENCE_ALL_DAYS = UNPAID_LEAVE_ALL_DAYS
+ABSENCE_NONE = UNPAID_LEAVE_NONE
+ABSENCE_RULES = (ABSENCE_ALL_DAYS, ABSENCE_NONE)
 
 
 class PayrollMathError(Exception):
@@ -166,6 +181,49 @@ def service_years(start, end, unpaid_days=Decimal(0)):
     anniversary = start + relativedelta(years=full)
     year_days = (start + relativedelta(years=full + 1) - anniversary).days
     return Decimal(full) + (Decimal((after - anniversary).days) + extra) / Decimal(year_days)
+
+
+def _leave_days(total):
+    return total.quantize(UNPAID_LEAVE_DAY_PRECISION, rounding=ROUND_HALF_UP)
+
+
+def _leave_run_totals(shares):
+    """Days of each run of consecutive calendar days in ``shares`` (``{day: share of the day}``)."""
+    totals = []
+    previous = None
+    for day in sorted(shares):
+        if previous is not None and (day - previous).days == 1:
+            totals[-1] += shares[day]
+        else:
+            totals.append(shares[day])
+        previous = day
+    return [_leave_days(total) for total in totals]
+
+
+def unpaid_leave_service_days(rule, covered_days, start, end):
+    """The unpaid leave days that cut the service of ``[start, end]`` under ``rule``.
+
+    ``covered_days`` maps a calendar day to the share of it (a half day is 0.5) that validated unpaid leave
+    covers; several leaves on one day add up to at most one day. One unpaid leave is a run of consecutive
+    covered days (Odoo splits a leave into adjacent records when the contract version changes), so a day
+    without leave ends it. Only days inside ``[start, end]`` count: the run is clipped to the window first,
+    and under ``beyond_20_per_leave`` its first ``UNPAID_LEAVE_FREE_DAYS`` days stay service.
+    """
+    if rule not in UNPAID_LEAVE_RULES:
+        raise ValueError(f'unknown unpaid leave service rule: {rule}')
+    if rule == UNPAID_LEAVE_NONE:
+        return Decimal(0)
+    inside = {day: min(share, Decimal(1)) for day, share in covered_days.items() if start <= day <= end and share > 0}
+    if rule == UNPAID_LEAVE_ALL_DAYS:
+        return _leave_days(sum(inside.values(), Decimal(0)))
+    return sum((max(total - UNPAID_LEAVE_FREE_DAYS, Decimal(0)) for total in _leave_run_totals(inside)), Decimal(0))
+
+
+def absence_service_days(rule, absence_days):
+    """The unpaid absence days that cut the service under ``rule``: all of them, or none."""
+    if rule not in ABSENCE_RULES:
+        raise ValueError(f'unknown absence service rule: {rule}')
+    return Decimal(0) if rule == ABSENCE_NONE else absence_days
 
 
 def eos_award(wage, years, case):

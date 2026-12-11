@@ -237,8 +237,52 @@ class RenderedStack(unittest.TestCase):
                 self.assertIsNone(re.search(rf'\b{name}\b', source, re.IGNORECASE))
 
     def test_sizing_variables_are_exactly_the_ones_the_template_requires(self):
-        required = set(re.findall(r'\$\{(LIWAN_(?:ODOO|DB|PG|PGBOUNCER)_[A-Z_]+):\?', (render.STACK / 'compose.yml').read_text()))
-        self.assertEqual(required, set(render.sizing_variables({})))
+        text = (render.STACK / 'compose.yml').read_text()
+        required = set(re.findall(r'\$\{(LIWAN_(?:PG|PGBOUNCER)_[A-Z_]+|LIWAN_[A-Z_]+_MEM_(?:LIMIT|RESERVATION)):\?', text))
+        # The web tier's session-check concurrency is derived from the plan too, and the template reads it with a default.
+        self.assertEqual(required | {render.SESSION_CHECK_CONCURRENCY}, set(render.sizing_variables({})))
+        self.assertIn(f'{render.SESSION_CHECK_CONCURRENCY}: "${{{render.SESSION_CHECK_CONCURRENCY}:-}}"', text)
+
+    def test_session_check_concurrency_is_half_the_http_workers_and_at_least_one(self):
+        key = render.SESSION_CHECK_CONCURRENCY
+        self.assertEqual(render.sizing_variables({})[key], '1')  # the production box: 3 workers
+        self.assertEqual(render.sizing_variables({odoo_sizing.BOX_PROFILE_KEY: 'staging_12g',
+                                                  render.pools.CAPACITY_KEY: '10'})[key], '1')  # 2 workers
+        nine = odoo_sizing.compute(odoo_sizing.BOX_A1_4_32, odoo_sizing.Assumptions())
+        with mock.patch.object(render, 'sizing_plan', return_value=nine):
+            self.assertEqual(render.sizing_variables({})[key], '4')
+
+    def test_the_optional_containers_are_reserved_from_the_sizing_key_of_the_env_file(self):
+        key = odoo_sizing.SIZING_SERVICES_KEY
+        base = {odoo_sizing.BOX_PROFILE_KEY: 'a1_4ocpu_32g', 'COMPOSE_PROFILES': 'tiktok,restore'}
+        names = lambda env: {item['item'] for item in render.sizing_plan(env).memory_plan}
+        # COMPOSE_PROFILES does not switch anything on for sizing: only the explicit key does.
+        self.assertFalse({'tiktok-relay (plan limit)', 'restore-db (plan limit)'} & names(base))
+        self.assertIn('tiktok-relay (plan limit)', names({**base, key: 'tiktok'}))
+        selected = names({**base, key: 'restore, tenant-storage'})
+        self.assertTrue({'restore-db (plan limit)', 'restore-odoo (plan limit)', 'tenant-storage (plan limit)',
+                         'tenant-storage-egress (plan limit)'} <= selected)
+        self.assertNotIn('tiktok-relay (plan limit)', selected)
+
+    def test_an_unknown_sizing_service_is_refused_by_name(self):
+        with self.assertRaisesRegex(render.StackError, r'LIWAN_SIZING_SERVICES names unknown services: tiktok-relay'):
+            render.sizing_plan({'LIWAN_SIZING_SERVICES': 'tiktok-relay'})
+
+    def test_a_host_that_cannot_hold_a_named_service_is_refused_with_the_cause(self):
+        with self.assertRaisesRegex(render.StackError, r'LIWAN_SIZING_SERVICES'):
+            render.sizing_plan({'LIWAN_SIZING_SERVICES': 'restore'})  # the 4 OCPU / 24 GB production box
+        staging = {odoo_sizing.BOX_PROFILE_KEY: 'staging_12g', render.pools.CAPACITY_KEY: '10',
+                   'LIWAN_SIZING_SERVICES': 'tenant-storage'}
+        with self.assertRaisesRegex(render.StackError, r'memory_fits_box.*over-commit.*LIWAN_SIZING_SERVICES'):
+            render.sizing_plan(staging)
+
+    def test_a_plan_that_serves_fewer_tenants_than_declared_is_refused_by_name(self):
+        with self.assertRaisesRegex(render.StackError, r'plan_serves_fewer_tenants: .* serves 10 tenants but '
+                                    r'LIWAN_TENANT_CAPACITY declares 40'):
+            render.sizing_plan({odoo_sizing.BOX_PROFILE_KEY: 'staging_12g'})
+        self.assertEqual(render.sizing_plan({odoo_sizing.BOX_PROFILE_KEY: 'staging_12g', render.pools.CAPACITY_KEY: '10'})
+                         .tenants_served, 10)
+        self.assertEqual(render.sizing_plan({}).tenants_served, odoo_sizing.DEFAULT_TENANT_CAPACITY)
 
     def test_sizing_ceilings_match_the_plan(self):
         plan = odoo_sizing.compute(odoo_sizing.BOX_JEDDAH_A1, odoo_sizing.Assumptions())
@@ -264,9 +308,10 @@ class RenderedStack(unittest.TestCase):
         self.assertEqual(default_vars, render.sizing_variables({odoo_sizing.BOX_PROFILE_KEY: ''}))
         self.assertEqual(default_vars, render.sizing_variables({odoo_sizing.BOX_PROFILE_KEY: 'jeddah_a1'}))
 
-        small_vars = render.sizing_variables({odoo_sizing.BOX_PROFILE_KEY: 'staging_12g'})
-        expected = odoo_sizing.plan_for_profile('staging_12g')
-        self.assertEqual(small_vars, odoo_sizing.compose_variables(expected))
+        staging = {odoo_sizing.BOX_PROFILE_KEY: 'staging_12g', render.pools.CAPACITY_KEY: '10'}
+        small_vars = render.sizing_variables(staging)
+        expected = odoo_sizing.plan_for_profile('staging_12g', tenants=10)
+        self.assertEqual(small_vars, {**odoo_sizing.compose_variables(expected), render.SESSION_CHECK_CONCURRENCY: '1'})
         self.assertEqual(small_vars['LIWAN_ODOO_MEM_LIMIT'], '4096m')
         self.assertEqual(small_vars['LIWAN_DB_MEM_LIMIT'], '5120m')
         self.assertEqual(small_vars['LIWAN_PG_SHARED_BUFFERS'], '1GB')
@@ -279,7 +324,7 @@ class RenderedStack(unittest.TestCase):
         conf = render.odoo_conf({
             'DB_PASSWORD': 'db-secret-value',
             'LIWAN_ODOO_ADMIN_PASSWD': '$pbkdf2-sha512$29000$abc',
-            odoo_sizing.BOX_PROFILE_KEY: 'staging_12g',
+            **staging,
         })
         self.assertIn(f'workers = {expected.workers}\n', conf)
         self.assertIn(f'max_cron_threads = {expected.max_cron_threads}\n', conf)
@@ -366,7 +411,7 @@ class OdooConfigTemplate(unittest.TestCase):
         self.assertNotIn('{{', text)
         self.assertIn('db_password = db-secret-value', text)
         self.assertIn('admin_passwd = $pbkdf2-sha512$29000$abc', text)
-        self.assertIn('workers = 9', text)
+        self.assertIn('workers = 3\n', text)
 
     def test_the_rendered_file_passes_the_shared_validator(self):
         with tempfile.TemporaryDirectory() as directory:

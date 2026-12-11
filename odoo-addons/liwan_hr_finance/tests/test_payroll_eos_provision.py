@@ -9,12 +9,23 @@ from odoo.tests import tagged
 from .common import RUNS, PayrollFinanceCase
 from .test_payroll_posting import race_request
 from odoo.addons.liwan_api.controllers.common import ApiError
-from odoo.addons.liwan_hr.models.payroll_math import eos_award, money
+from odoo.addons.liwan_hr.models.payroll_math import (
+    ABSENCE_ALL_DAYS,
+    ABSENCE_NONE,
+    UNPAID_LEAVE_ALL_DAYS,
+    UNPAID_LEAVE_BEYOND_FREE,
+    UNPAID_LEAVE_NONE,
+    eos_award,
+    money,
+    service_years,
+)
 
 PAYROLL_READ = ('hr.payroll.read', 'hr.employees.read')
 POSTING = ('finance.entries.read', 'finance.entries.manage', 'finance.entries.post')
 PROVISIONS = '/api/v1/hr/payroll/eos-provisions'
 ITEM_KEYS = {'month', 'entry_id', 'entry_name', 'amount'}
+SERVICE_START = date(2021, 12, 1)
+WAGE = Decimal(13500)
 
 
 @tagged('post_install', '-at_install', 'liwan')
@@ -85,6 +96,8 @@ class TestPayrollEosProvision(PayrollFinanceCase):
         self.assertEqual(target, Decimal('13481.56'))
 
     def test_provision_deducts_validated_unpaid_leave_and_approved_absence_like_settlement(self):
+        # #1102 expected 350/365 (10 leave days and 5 absence days). The 10-day leave is within the first 20
+        # days of one leave, which the default rule keeps as service, so only the 5 absence days cut: 360/365.
         unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
         approved_leave = self.env['hr.leave'].with_company(self.company).create({
             'employee_id': self.employee.id,
@@ -121,8 +134,8 @@ class TestPayrollEosProvision(PayrollFinanceCase):
 
         res = self._provision('2026-11')
         self.assertEqual(res.status_code, 201, res.text)
-        # 5 exact years (2021-12-01..2026-11-30) less 10 validated unpaid leave days and 5 approved absence days.
-        expected = eos_award(Decimal(13500), 4 + Decimal(350) / Decimal(365), 'termination')
+        # 5 exact years (2021-12-01..2026-11-30) less 5 approved absence days; the 10 leave days cut nothing.
+        expected = eos_award(Decimal(13500), 4 + Decimal(360) / Decimal(365), 'termination')
         self.assertEqual(res.json()['amount'], float(expected))
         self.assertEqual(self._accrual().amount, float(expected))
         estimate = self.api('GET', f'/api/v1/hr/payroll/eos/{self.employee.id}/estimate?date=2026-11-30&case=termination')
@@ -428,3 +441,258 @@ class TestPayrollEosProvision(PayrollFinanceCase):
             lambda line: line.account_id == self.accounts['eos_expense'] and line.credit,
         )
         self.assertEqual(reversal.analytic_distribution, {str(jeddah.id): 100})
+
+    # --- the unpaid leave service rule on the provision: the same figure as the settlement estimate ------------
+
+    def _set_rule(self, rule):
+        self.env['liwan.hr.payroll.settings']._liwan_save(self.company, {'unpaid_leave_service_rule': rule})
+
+    def _set_absence_rule(self, rule):
+        self.env['liwan.hr.payroll.settings']._liwan_save(self.company, {'absence_service_rule': rule})
+
+    def _approve_absence_run(self, employee, month, absence_days, *, post=False):
+        """The run of ``month`` with ``absence_days`` entered for ``employee``, computed and approved (and posted)."""
+        self.login_as(self.payroll_officer)
+        run = self.api('POST', RUNS, json={'month': month}).json()
+        slip = self.env['hr.payslip'].search([('payslip_run_id', '=', run['id']), ('employee_id', '=', employee.id)])
+        res = self.api('PATCH', f"{RUNS}/{run['id']}/payslips/{slip.id}/inputs", json={'absence_days': absence_days})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(self.api('POST', f"{RUNS}/{run['id']}/compute").status_code, 200)
+        self.login_as(self.payroll_approver)
+        self.assertEqual(self.api('POST', f"{RUNS}/{run['id']}/approve").status_code, 200)
+        if post:
+            self.login_as(self.poster)
+            self.assertEqual(self.api('POST', f"{RUNS}/{run['id']}/post").status_code, 200)
+        return run
+
+    def _leave(self, employee, start, end, leave_type=None, **extra):
+        leave = self.env['hr.leave'].with_company(self.company).create({
+            'employee_id': employee.id,
+            'holiday_status_id': (leave_type or self.env.ref('hr_holidays.leave_type_unpaid')).id,
+            'request_date_from': start,
+            'request_date_to': end,
+            **extra,
+        })
+        leave.action_approve()
+        self.assertEqual(leave.state, 'validate')
+        return leave
+
+    def _target(self, month_end, employee=None):
+        employee = employee or self.employee
+        compensation = self.env['liwan.hr.compensation'].search([('employee_id', '=', employee.id)])
+        return self.env['liwan.hr.payroll.eos.accrual']._liwan_target(
+            employee, compensation, month_end.replace(day=1), month_end,
+        )
+
+    def _assert_provision_cut_by_rule(self, cut_days, month_end, employee=None, absence_rule=ABSENCE_ALL_DAYS):
+        """The provision target and the settlement estimate of ``month_end`` are the award on the service from
+        2021-12-01 less ``cut_days[rule]`` days, for each rule."""
+        employee = employee or self.employee
+        for rule, days in cut_days.items():
+            with self.subTest(rule=rule, absence_rule=absence_rule, month_end=month_end):
+                self._set_rule(rule)
+                self._set_absence_rule(absence_rule)
+                expected = eos_award(WAGE, service_years(SERVICE_START, month_end, Decimal(days)), 'termination')
+                self.assertEqual(self._target(month_end, employee), expected)
+                self.login_as(self.poster)
+                estimate = self.api(
+                    'GET', f'/api/v1/hr/payroll/eos/{employee.id}/estimate?date={month_end}&case=termination',
+                )
+                self.assertEqual(estimate.status_code, 200, estimate.text)
+                self.assertEqual(estimate.json()['award'], float(expected))
+
+    def test_provision_one_25_day_leave_cuts_5_25_or_0_days_by_rule(self):
+        self._leave(self.employee, date(2026, 6, 1), date(2026, 6, 25))
+        self._assert_provision_cut_by_rule({
+            UNPAID_LEAVE_BEYOND_FREE: 5, UNPAID_LEAVE_ALL_DAYS: 25, UNPAID_LEAVE_NONE: 0,
+        }, date(2026, 11, 30))
+
+    def test_provision_two_separate_15_day_leaves_cut_nothing_beyond_20_per_leave(self):
+        self._leave(self.employee, date(2026, 6, 1), date(2026, 6, 15))
+        self._leave(self.employee, date(2026, 8, 3), date(2026, 8, 17))
+        self._assert_provision_cut_by_rule({
+            UNPAID_LEAVE_BEYOND_FREE: 0, UNPAID_LEAVE_ALL_DAYS: 30, UNPAID_LEAVE_NONE: 0,
+        }, date(2026, 11, 30))
+
+    def test_provision_adjacent_leave_records_are_one_leave_and_a_gap_day_makes_two(self):
+        self._leave(self.employee, date(2026, 6, 1), date(2026, 6, 15))
+        self._leave(self.employee, date(2026, 6, 16), date(2026, 6, 25))
+        self._assert_provision_cut_by_rule({
+            UNPAID_LEAVE_BEYOND_FREE: 5, UNPAID_LEAVE_ALL_DAYS: 25, UNPAID_LEAVE_NONE: 0,
+        }, date(2026, 11, 30))
+        gap = self.make_employee('Provision Gap', self.dept)
+        gap.version_id.contract_date_start = SERVICE_START
+        self._leave(gap, date(2026, 6, 1), date(2026, 6, 15))
+        self._leave(gap, date(2026, 6, 17), date(2026, 6, 26))
+        self._assert_provision_cut_by_rule({
+            UNPAID_LEAVE_BEYOND_FREE: 0, UNPAID_LEAVE_ALL_DAYS: 25, UNPAID_LEAVE_NONE: 0,
+        }, date(2026, 11, 30), employee=gap)
+
+    def test_provision_counts_a_half_day_as_half_a_day(self):
+        half_type = self.env['hr.leave.type'].create({
+            'name': 'Provision half-day unpaid', 'request_unit': 'half_day', 'requires_allocation': False,
+        })
+        unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
+        self.env['liwan.hr.payroll.settings']._liwan_save(
+            self.company, {'unpaid_leave_type_ids': [(6, 0, [unpaid.id, half_type.id])]},
+        )
+        self._leave(
+            self.employee, date(2026, 6, 1), date(2026, 6, 1), half_type,
+            request_date_from_period='am', request_date_to_period='am',
+        )
+        self._leave(self.employee, date(2026, 6, 2), date(2026, 6, 21))
+        # 0.5 + 20 days in one run: the half day is beyond 20.
+        self._assert_provision_cut_by_rule({
+            UNPAID_LEAVE_BEYOND_FREE: Decimal('0.5'), UNPAID_LEAVE_ALL_DAYS: Decimal('20.5'), UNPAID_LEAVE_NONE: 0,
+        }, date(2026, 11, 30))
+
+    def test_provision_counts_only_the_leave_days_that_have_happened_at_month_end(self):
+        # November 20 to December 14 is 25 days: 11 up to the end of November, all 25 up to the end of December.
+        self._leave(self.employee, date(2026, 11, 20), date(2026, 12, 14))
+        self._assert_provision_cut_by_rule({
+            UNPAID_LEAVE_BEYOND_FREE: 0, UNPAID_LEAVE_ALL_DAYS: 11, UNPAID_LEAVE_NONE: 0,
+        }, date(2026, 11, 30))
+        self._assert_provision_cut_by_rule({
+            UNPAID_LEAVE_BEYOND_FREE: 5, UNPAID_LEAVE_ALL_DAYS: 25, UNPAID_LEAVE_NONE: 0,
+        }, date(2026, 12, 31))
+
+    def test_provision_and_settlement_ignore_leave_days_after_the_leaving_date(self):
+        # November 20 to December 14 is 25 days; the employee leaves on December 10, inside the leave.
+        self._leave(self.employee, date(2026, 11, 20), date(2026, 12, 14))
+        self.employee.departure_date = date(2026, 12, 10)
+        # The provision of November sees the 11 days that have happened, not the leave's 25.
+        self._assert_provision_cut_by_rule({
+            UNPAID_LEAVE_BEYOND_FREE: 0, UNPAID_LEAVE_ALL_DAYS: 11, UNPAID_LEAVE_NONE: 0,
+        }, date(2026, 11, 30))
+        # The settlement of the leaving date counts the 21 days up to it, not the 4 after it.
+        for rule, days in ((UNPAID_LEAVE_BEYOND_FREE, 1), (UNPAID_LEAVE_ALL_DAYS, 21), (UNPAID_LEAVE_NONE, 0)):
+            with self.subTest(rule=rule):
+                self._set_rule(rule)
+                self.login_as(self.poster)
+                estimate = self.api(
+                    'GET', f'/api/v1/hr/payroll/eos/{self.employee.id}/estimate?date=2026-12-10&case=termination',
+                )
+                self.assertEqual(estimate.status_code, 200, estimate.text)
+                expected = eos_award(WAGE, service_years(SERVICE_START, date(2026, 12, 10), Decimal(days)), 'termination')
+                self.assertEqual(estimate.json()['award'], float(expected))
+
+    def test_provision_books_a_leave_across_a_month_end_as_the_settlement_would_after_it(self):
+        self._leave(self.employee, date(2026, 11, 20), date(2026, 12, 14))
+        self._set_rule(UNPAID_LEAVE_BEYOND_FREE)
+        self._posted_run('2026-11')
+        november = self._provision('2026-11')
+        self.assertEqual(november.status_code, 201, november.text)
+        # Only 11 leave days have happened: none is beyond 20, so November holds the full 5 years.
+        self.assertEqual(november.json()['amount'], 33750.00)
+        self._posted_run('2026-12')
+        december = self._provision('2026-12')
+        self.assertEqual(december.status_code, 201, december.text)
+        december_target = eos_award(WAGE, service_years(SERVICE_START, date(2026, 12, 31), Decimal(5)), 'termination')
+        self.assertEqual(december.json()['amount'], float(money(december_target - Decimal('33750.00'))))
+        self.assertEqual(self._accrual().amount, float(december_target))
+        self.login_as(self.poster)
+        estimate = self.api('GET', f'/api/v1/hr/payroll/eos/{self.employee.id}/estimate?date=2026-12-31&case=termination')
+        self.assertEqual(estimate.json()['award'], float(december_target))
+
+    def test_provision_five_year_boundary_follows_the_rule(self):
+        # 5 years and 31 days at the end of December 2026; a 60-day leave drops the service under 5 years
+        # when its 40 days beyond 20 count, keeps it above when none count.
+        self._leave(self.employee, date(2026, 6, 1), date(2026, 7, 30))
+        self._assert_provision_cut_by_rule({
+            UNPAID_LEAVE_BEYOND_FREE: 40, UNPAID_LEAVE_ALL_DAYS: 60, UNPAID_LEAVE_NONE: 0,
+        }, date(2026, 12, 31))
+        self._set_rule(UNPAID_LEAVE_BEYOND_FREE)
+        self.assertLess(self._target(date(2026, 12, 31)), eos_award(WAGE, 5, 'termination'))
+        self._set_rule(UNPAID_LEAVE_NONE)
+        self.assertGreater(self._target(date(2026, 12, 31)), eos_award(WAGE, 5, 'termination'))
+
+    def test_provision_absence_days_and_their_cap_do_not_depend_on_the_rule(self):
+        # Non-Saudi: zero employee GOSI keeps a fully unpaid month's net at zero, never negative.
+        absent = self.make_employee('Provision Absent', self.dept)
+        absent.version_id.write({'contract_date_start': SERVICE_START, 'country_id': self.env.ref('base.eg').id})
+        # 20 leave days and 15 absence days in a 30-day September: the absence is capped at the 10 days the raw
+        # leave days leave, whatever the rule says about the leave itself.
+        self._leave(absent, date(2026, 9, 1), date(2026, 9, 20))
+        self.login_as(self.payroll_officer)
+        run = self.api('POST', RUNS, json={'month': '2026-09'}).json()
+        slip = self.env['hr.payslip'].search([('payslip_run_id', '=', run['id']), ('employee_id', '=', absent.id)])
+        self.assertEqual(
+            self.api('PATCH', f"{RUNS}/{run['id']}/payslips/{slip.id}/inputs", json={'absence_days': 15}).status_code, 200,
+        )
+        self.assertEqual(self.api('POST', f"{RUNS}/{run['id']}/compute").status_code, 200)
+        self.login_as(self.payroll_approver)
+        self.assertEqual(self.api('POST', f"{RUNS}/{run['id']}/approve").status_code, 200)
+        self._assert_provision_cut_by_rule({
+            UNPAID_LEAVE_BEYOND_FREE: 10, UNPAID_LEAVE_ALL_DAYS: 30, UNPAID_LEAVE_NONE: 10,
+        }, date(2026, 11, 30), employee=absent)
+
+    def test_the_provision_after_a_rule_change_books_the_whole_difference_once(self):
+        # A 45-day leave: 25 days beyond 20, 45 under all_days, 0 under none.
+        self._leave(self.employee, date(2026, 6, 1), date(2026, 7, 15))
+        self._set_rule(UNPAID_LEAVE_BEYOND_FREE)
+        self._posted_run('2026-11')
+        november = self._provision('2026-11')
+        self.assertEqual(november.status_code, 201, november.text)
+        november_target = eos_award(WAGE, service_years(SERVICE_START, date(2026, 11, 30), Decimal(25)), 'termination')
+        self.assertEqual(self._accrual().amount, float(november_target))
+        self.assertEqual(self._provision_account_totals(), (november_target, Decimal(0)))
+
+        # The posted November entry is never edited; December books the difference of the new rule once.
+        self._set_rule(UNPAID_LEAVE_NONE)
+        self._posted_run('2026-12')
+        december = self._provision('2026-12')
+        self.assertEqual(december.status_code, 201, december.text)
+        december_target = eos_award(WAGE, service_years(SERVICE_START, date(2026, 12, 31), Decimal(0)), 'termination')
+        self.assertEqual(december.json()['amount'], float(money(december_target - november_target)))
+        self.assertEqual(self._accrual().amount, float(december_target))
+        self.assertEqual(self._provision_account_totals(), (december_target, Decimal(0)))
+
+        # January books only its own growth plus the new rule's difference, not December's again; here the
+        # stricter rule lowers the target, so the entry reverses part of the provision.
+        self._set_rule(UNPAID_LEAVE_ALL_DAYS)
+        self._posted_run('2027-01')
+        january = self._provision('2027-01')
+        self.assertEqual(january.status_code, 201, january.text)
+        january_target = eos_award(WAGE, service_years(SERVICE_START, date(2027, 1, 31), Decimal(45)), 'termination')
+        self.assertLess(january_target, december_target)
+        self.assertEqual(abs(january.json()['amount']), float(abs(money(january_target - december_target))))
+        self.assertEqual(self._accrual().amount, float(january_target))
+        credited, debited = self._provision_account_totals()
+        self.assertEqual(credited - debited, january_target)
+
+    # --- the absence service rule on the provision --------------------------------------------------------------
+
+    def test_provision_absence_none_deducts_no_absence_day_and_all_days_keeps_today(self):
+        self._approve_absence_run(self.employee, '2026-09', 5)
+        for absence_rule, days in ((ABSENCE_ALL_DAYS, 5), (ABSENCE_NONE, 0)):
+            self._assert_provision_cut_by_rule(
+                {UNPAID_LEAVE_BEYOND_FREE: days}, date(2026, 11, 30), absence_rule=absence_rule,
+            )
+
+    def test_provision_leave_rule_and_absence_rule_are_independent(self):
+        self._leave(self.employee, date(2026, 6, 1), date(2026, 6, 25))
+        self._approve_absence_run(self.employee, '2026-08', 5)
+        leave_cut = {UNPAID_LEAVE_BEYOND_FREE: 5, UNPAID_LEAVE_ALL_DAYS: 25, UNPAID_LEAVE_NONE: 0}
+        for absence_rule, absence_cut in ((ABSENCE_ALL_DAYS, 5), (ABSENCE_NONE, 0)):
+            self._assert_provision_cut_by_rule(
+                {rule: days + absence_cut for rule, days in leave_cut.items()}, date(2026, 11, 30),
+                absence_rule=absence_rule,
+            )
+
+    def test_the_provision_after_an_absence_rule_change_books_the_whole_difference_once(self):
+        self._approve_absence_run(self.employee, '2026-09', 5, post=True)
+        self._set_absence_rule(ABSENCE_ALL_DAYS)
+        self._posted_run('2026-11')
+        november = self._provision('2026-11')
+        self.assertEqual(november.status_code, 201, november.text)
+        november_target = eos_award(WAGE, service_years(SERVICE_START, date(2026, 11, 30), Decimal(5)), 'termination')
+        self.assertEqual(self._accrual().amount, float(november_target))
+
+        self._set_absence_rule(ABSENCE_NONE)
+        self._posted_run('2026-12')
+        december = self._provision('2026-12')
+        self.assertEqual(december.status_code, 201, december.text)
+        december_target = eos_award(WAGE, service_years(SERVICE_START, date(2026, 12, 31)), 'termination')
+        self.assertEqual(december.json()['amount'], float(money(december_target - november_target)))
+        self.assertEqual(self._accrual().amount, float(december_target))
+        self.assertEqual(self._provision_account_totals(), (december_target, Decimal(0)))
