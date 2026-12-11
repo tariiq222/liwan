@@ -55,6 +55,10 @@ for (const locale of ['ar', 'en'] as const) {
       await page.getByPlaceholder('PRODUCTION').fill('PRODUCTION')
       await expect(review).toBeDisabled()
       await page.getByTestId('finance-zatca-acknowledge').click()
+      // The mock status reports test documents, so the responsibility acknowledgement alone is not enough.
+      await expect(page.getByTestId('finance-zatca-test-documents-count')).toBeVisible()
+      await expect(review).toBeDisabled()
+      await page.getByTestId('finance-zatca-test-documents-acknowledge').click()
       await expect(review).toBeEnabled()
     })
 

@@ -2,6 +2,7 @@ import { FinanceZatcaErrorCodeSchema, FinanceZatcaOnboardInputSchema, type Finan
 import { formatDateTime } from '@liwan/ui/app/utils/formatDate'
 import type { StatusTone } from '@liwan/ui/app/utils/statusTone'
 import { financeErrorMessage } from '../financeErrors'
+import { staleTestDocuments } from './zatcaModeSwitch'
 
 export const OTP_LENGTH = 6
 
@@ -30,7 +31,10 @@ export function isOtpValid(value: string): boolean {
 }
 
 /** The message to show for a failed onboarding: the user's language for a known code, else the server's own text. */
-export function zatcaErrorMessage(cause: unknown, t: (key: string, params?: Record<string, unknown>) => string): string {
+export function zatcaErrorMessage(cause: unknown, t: (key: string, params?: Record<string, unknown>, plural?: number) => string): string {
+  const stale = staleTestDocuments(cause)
+  // The refusal names the fresh count, in the plural form of its number.
+  if (stale !== null) return t('financeGovernance.zatca.errors.zatca_test_documents_not_acknowledged', { count: stale }, stale)
   return financeErrorMessage(
     cause,
     code => ERROR_CODES.includes(code) ? `financeGovernance.zatca.errors.${code}` : null,

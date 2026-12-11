@@ -6,6 +6,7 @@ import os
 import tempfile
 import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 from tools.shared_saas_lifecycle import tenant_telephony_effect as effect
@@ -343,7 +344,7 @@ class LockAndRequestTest(Case):
 
     def test_a_valid_request_passes_and_a_bad_one_is_request_invalid(self):
         for operation in effect.OPERATIONS:
-            body = request(operation, stateDir=self.state_dir)
+            body = request(operation, stateDir=self.state_dir, **({'database': 'liwan_acme'} if operation == 'purge' else {}))
             self.assertEqual(operation, effect.validate_request(body)['operation'])
         for valid_alloc in (allocation(staticIp=None), allocation(staticIp=STATIC_IP), allocation(cellId='a')):
             self.assertEqual('ensure', effect.validate_request(request(allocation=valid_alloc, stateDir=self.state_dir))['operation'])
@@ -403,6 +404,142 @@ class LockAndRequestTest(Case):
             out = io.StringIO()
             self.assertEqual(1, effect.main(io.StringIO(json.dumps(request(stateDir=self.state_dir)) + '\n'), out))
         self.assertEqual({'error_code': 'script_failed'}, json.loads(out.getvalue()))
+
+
+TOKEN = 'pbx-admin-test-token-' * 2
+COUNTS = {'cell_rows_deleted': 6, 'queue_rows_deleted': 3, 'sessions_deleted': 2, 'recordings_deleted': 1}
+
+
+class FakeAgent:
+    """A pbx-agent on a loopback port: records every request and answers what `answer` says."""
+
+    def __init__(self):
+        self.calls, self.answer = [], (200, json.dumps({'state': 'purged', **COUNTS}), None)
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_DELETE(self):  # noqa: N802 -- the name http.server dispatches on
+                owner.calls.append((self.path, self.headers.get(effect.AGENT_TOKEN_HEADER)))
+                status, body, location = owner.answer
+                self.send_response(status)
+                if location:
+                    self.send_header('Location', location)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def log_message(self, *_args):
+                pass
+
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = 'http://127.0.0.1:%d/' % self.server.server_address[1]
+
+    def stop(self):
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
+            self.server = None
+
+    def env(self, **over):
+        return {effect.AGENT_URL_ENV: self.url, effect.AGENT_TOKEN_ENV: TOKEN, **over}
+
+
+class PurgeTest(Case):
+    def setUp(self):
+        super().setUp()
+        self.agent = FakeAgent()
+        self.addCleanup(self.agent.stop)
+        self.permits = []
+
+    def purge(self, env=None, permit=None, **over):
+        body = request('purge', stateDir=self.state_dir, **{'database': 'liwan_acme', **over})
+        return effect.execute(body, environ=self.agent.env() if env is None else env,
+                              permit_fn=permit or self.permits.append)
+
+    def code(self, env=None, permit=None, **over):
+        with self.assertRaises(EffectError) as caught:
+            self.purge(env, permit, **over)
+        return str(caught.exception)
+
+    def test_it_calls_the_agent_with_the_token_and_always_names_the_database(self):
+        self.assertEqual({'state': 'purged', **COUNTS}, self.purge())
+        # The request is the tenant id in the path and the tenant's database in the query: the contract package 08 relies on.
+        self.assertEqual([('/internal/tenants/acme?database=liwan_acme', TOKEN)], self.agent.calls)
+        self.assertEqual([effect.PURGE_PERMIT], self.permits)
+        self.agent.answer = (200, json.dumps({'state': 'absent', **{key: 0 for key in COUNTS}}), None)
+        self.assertEqual({'state': 'absent', **{key: 0 for key in COUNTS}}, self.purge(database='liwan_other'))
+        self.assertEqual('/internal/tenants/acme?database=liwan_other', self.agent.calls[-1][0])
+
+    def test_a_purge_request_without_a_database_is_invalid_and_no_other_operation_may_carry_one(self):
+        body = request('purge', stateDir=self.state_dir)
+        for bad in (body, {**body, 'database': ''}, {**body, 'database': 'Liwan_Acme'}, {**body, 'database': 'a/b'},
+                    {**body, 'database': 'liwan_acme', 'allocation': ALLOCATION}, {**body, 'database': 'liwan_acme', 'dryRun': 'yes'}):
+            with self.assertRaises(EffectError) as caught:
+                effect.execute(bad, environ=self.agent.env(), permit_fn=self.permits.append)
+            self.assertEqual('request_invalid', str(caught.exception))
+        for operation in ('ensure', 'verify', 'suspend', 'resume', 'drop'):
+            with self.assertRaises(EffectError) as caught:
+                effect.validate_request(request(operation, stateDir=self.state_dir, database='liwan_acme', dryRun=True))
+            self.assertEqual('request_invalid', str(caught.exception), operation)
+        self.assertEqual([], self.agent.calls + self.permits)
+
+    def test_nothing_configured_is_not_configured_and_asks_for_no_permit(self):
+        self.assertEqual({'state': 'not_configured'}, self.purge(env={}))
+        self.assertEqual([], self.permits)
+
+    def test_a_dry_run_sends_nothing_and_asks_for_no_permit(self):
+        self.assertEqual({'state': 'would_purge'}, self.purge(dryRun=True))
+        self.assertEqual({'state': 'not_configured'}, self.purge(env={}, dryRun=True))
+        self.assertEqual('telephony_settings_invalid', self.code(env={effect.AGENT_URL_ENV: self.agent.url}, dryRun=True))
+        self.assertEqual([], self.agent.calls + self.permits)
+
+    def test_half_set_or_malformed_settings_refuse_before_the_permit(self):
+        for env in ({effect.AGENT_URL_ENV: self.agent.url}, {effect.AGENT_TOKEN_ENV: TOKEN},
+                    self.agent.env(**{effect.AGENT_TOKEN_ENV: 'short'}), self.agent.env(**{effect.AGENT_TOKEN_ENV: TOKEN + ' space'}),
+                    self.agent.env(**{effect.AGENT_URL_ENV: 'ftp://pbx.invalid'}),
+                    self.agent.env(**{effect.AGENT_URL_ENV: 'http://user:pass@127.0.0.1:8601'}),
+                    self.agent.env(**{effect.AGENT_URL_ENV: self.agent.url + '?x=1'}),
+                    self.agent.env(**{effect.AGENT_URL_ENV: 'http://127.0.0.1:99999'}),
+                    self.agent.env(**{effect.AGENT_URL_ENV: 'not a url'})):
+            with self.subTest(env=sorted(env)):
+                self.assertEqual('telephony_settings_invalid', self.code(env=env))
+        self.assertEqual([], self.agent.calls + self.permits)
+
+    def test_a_refused_permit_sends_nothing(self):
+        def lost(_stage):
+            raise EffectError('authority_lost')
+        self.assertEqual('authority_lost', self.code(permit=lost))
+        self.assertEqual([], self.agent.calls)
+
+    def test_an_agent_failure_and_a_malformed_reply_fail_closed(self):
+        for answer in ((403, '{"detail":"Forbidden"}', None), (500, '{}', None), (204, '', None), (200, 'not json', None),
+                       (200, json.dumps({'state': 'purged', **COUNTS, 'cell_rows_deleted': 'bad'}), None),
+                       (200, json.dumps({'state': 'purged', **COUNTS, 'sessions_deleted': -1}), None),
+                       (200, json.dumps({'state': 'purged', **COUNTS, 'sessions_deleted': True}), None),
+                       (200, json.dumps({'state': 'gone', **COUNTS}), None),
+                       (200, json.dumps({'state': 'purged', 'cell_rows_deleted': 1}), None),
+                       (200, ' ' * (effect.MAX_AGENT_REPLY + 1), None)):
+            with self.subTest(answer=answer[:2]):
+                self.agent.answer = answer
+                self.assertEqual('telephony_purge_failed', self.code())
+
+    def test_a_redirect_is_a_failure_and_is_never_followed(self):
+        other = FakeAgent()
+        self.addCleanup(other.stop)
+        self.agent.answer = (307, '', other.url + 'internal/tenants/acme?database=liwan_acme')
+        self.assertEqual('telephony_purge_failed', self.code())
+        self.assertEqual([], other.calls)
+
+    def test_an_unreachable_agent_is_its_own_code(self):
+        self.agent.stop()  # the port is now closed
+        self.assertEqual('telephony_purge_unreachable', self.code())
+
+    def test_a_purge_still_runs_after_the_company_record_was_dropped(self):
+        self.run_op('ensure')
+        self.run_op('drop')
+        self.assertEqual({'state': 'purged', **COUNTS}, self.purge())
+        self.assertEqual(['purge-telephony'], self.permits)
 
 
 if __name__ == '__main__':

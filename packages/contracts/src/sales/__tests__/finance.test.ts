@@ -105,7 +105,7 @@ describe('the source order of a finance invoice', () => {
   const DETAIL = {
     id: 3, name: 'INV/2026/00001', move_type: 'out_invoice', state: 'draft', payment_state: 'not_paid', partner: { id: 4, name: 'مؤسسة النخيل' },
     journal: { id: 1, name: 'Sales' }, invoice_date: null, invoice_date_due: null, payment_term: null, currency: 'SAR',
-    amount_untaxed: 100, amount_tax: 15, amount_total: 115, amount_residual: 115, ref: '', debit_origin: null, credit_origin: null, zatca: null,
+    amount_untaxed: 100, amount_tax: 15, amount_total: 115, amount_residual: 115, zatca_environment: null, ref: '', debit_origin: null, credit_origin: null, zatca: null,
     lines: [], allowed_actions: [], blocked_actions: [],
   }
   it('is optional, null for a caller who cannot read it, and an id and a number otherwise', () => {

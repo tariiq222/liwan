@@ -27,6 +27,7 @@ from .zatca_common import (
 
 CLEARANCE = 'invoices/clearance/single'
 MODE = '/api/v1/finance/zatca/mode'
+STATUS = '/api/v1/finance/zatca/status'
 # Stock's previous-invoice hash for a journal that has no submission hash (``account_edi_xml_ubl_21_zatca.py:192-196``).
 INITIAL_PIH = 'NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjcyOWQ3M2EyN2ZiNTdlOQ=='
 SIMULATION_PATH = '/e-invoicing/simulation/'
@@ -131,9 +132,12 @@ class TestZatcaReonboardChain(LiwanZatcaCase):
         self.assertEqual(sorted(self._chain_indexes(journal)), list(range(1, (count or self.ANSWERED) + 1)))
 
     def _switch(self, mode, **extra):
+        """The environment holder changes the environment and acknowledges the test documents the page shows."""
         confirmations = {'preprod': 'SIMULATION', 'prod': 'PRODUCTION'}
         self.login_as(self.environment_holder.login)
-        response = self.api('POST', MODE, json={'mode': mode, 'confirmation': confirmations[mode], **extra})
+        test_documents = self.api('GET', STATUS).json()['test_documents']
+        acknowledgement = {'acknowledge_test_documents': True, 'test_documents': test_documents} if test_documents else {}
+        response = self.api('POST', MODE, json={'mode': mode, 'confirmation': confirmations[mode], **acknowledgement, **extra})
         self.assertEqual(response.status_code, 200, response.text)
         self.login_as('finance_manager')
 

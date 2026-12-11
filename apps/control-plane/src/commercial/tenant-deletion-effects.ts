@@ -7,18 +7,18 @@ export type DropStage = 'verify' | 'stamp_marker' | 'drop_database' | 'remove_fi
 export type AssertOwned = () => Promise<void>
 
 /**
- * What the runner may ask the outside world to do. The real implementation (`shared/tenant-deletion-effects-runner.ts`) spawns the Python effects under the
+ * What the runner may ask the outside world to do. The real implementation (`shared/tenant-deletion-effects-runner.ts`) runs the Python effects through the effect gate under the
  * permit and heartbeat protocol; tests inject a fake. Every method is idempotent by observation and returns names and counts only, never a secret.
  */
 export interface DeletionEffects {
   stage(input: { stage: DropStage; plan: EffectPlan; planDigest: string; dryRun: boolean; assertOwned: AssertOwned }): Promise<Record<string, unknown>>
-  /** Deletes every off-site object of the tenant and verifies the prefix is empty; throws `offsite_not_empty` otherwise. */
-  purgeOffsite(input: { tenantId: string; settleSeconds: number; assertOwned: AssertOwned }): Promise<Record<string, unknown>>
+  /** Deletes every off-site object of the tenant and verifies the prefix is empty; throws `offsite_not_empty` otherwise. A dry run changes nothing, reaches no bucket and answers `would_purge` once the network gate accepts it. */
+  purgeOffsite(input: { tenantId: string; settleSeconds: number; dryRun: boolean; assertOwned: AssertOwned }): Promise<Record<string, unknown>>
   /** Removes the tenant's bindings from the shared relay. `not_configured` when the control plane has no relay address and token. */
   unbindRelay(input: { tenantId: string; assertOwned: AssertOwned }): Promise<{ state: 'not_configured' | 'unbound' | 'absent' }>
-  /** Purges the tenant's state from the configured telephony cell (`pbx-agent`: cell-db, sessions, queue, local recordings). `not_configured` when the control plane has no telephony agent URL and admin token. */
-  cleanTelephony(input: { tenantId: string; database: string; assertOwned: AssertOwned }): Promise<{
-    state: 'not_configured' | 'purged' | 'absent'
+  /** Purges the tenant's state from the configured telephony cell (`pbx-agent`: cell-db, sessions, queue, local recordings). `not_configured` when the network instance of the effect gate has no telephony agent URL and admin token (the control plane holds neither). */
+  cleanTelephony(input: { tenantId: string; database: string; dryRun: boolean; assertOwned: AssertOwned }): Promise<{
+    state: 'not_configured' | 'purged' | 'absent' | 'would_purge'
     cell_rows_deleted?: number
     queue_rows_deleted?: number
     sessions_deleted?: number

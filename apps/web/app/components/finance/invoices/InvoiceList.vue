@@ -14,7 +14,7 @@ import {
   invoiceFiltersFromQuery,
   invoiceListParams,
 } from './invoiceListParams'
-import { INVOICE_STATE_TONE, PAYMENT_STATE_TONE } from './invoiceTones'
+import { INVOICE_STATE_TONE, isTestDocument, PAYMENT_STATE_TONE } from './invoiceTones'
 import Money from './Money.vue'
 import PartnerPicker from './PartnerPicker.vue'
 
@@ -122,7 +122,12 @@ const label = (invoice: FinanceInvoice) => invoiceTitle(invoice, t('financeDocum
           <template #invoice_date_due-cell="{ row }"><bdi class="tabular-nums">{{ row.original.invoice_date_due ?? dash }}</bdi></template>
           <template #amount_total-cell="{ row }"><Money :amount="row.original.amount_total" :currency="row.original.currency" /></template>
           <template #amount_residual-cell="{ row }"><Money v-if="row.original.state === 'posted'" :amount="row.original.amount_residual" :currency="row.original.currency" /><span v-else class="text-muted">{{ dash }}</span></template>
-          <template #state-cell="{ row }"><SharedStatusBadge size="sm" :tone="INVOICE_STATE_TONE[row.original.state]" :label="t(`financeDocuments.states.${row.original.state}`)" /></template>
+          <template #state-cell="{ row }">
+            <span class="flex flex-wrap items-center gap-1">
+              <SharedStatusBadge size="sm" :tone="INVOICE_STATE_TONE[row.original.state]" :label="t(`financeDocuments.states.${row.original.state}`)" />
+              <SharedStatusBadge v-if="isTestDocument(row.original.zatca_environment)" size="sm" tone="info" variant="outline" :label="t('financeDocuments.zatca.testDocument')" :data-testid="`finance-invoice-test-${row.original.id}`" />
+            </span>
+          </template>
           <template #payment_state-cell="{ row }">
             <SharedStatusBadge v-if="row.original.state === 'posted'" size="sm" :tone="PAYMENT_STATE_TONE[row.original.payment_state]" :label="t(`financeDocuments.paymentStates.${row.original.payment_state}`)" />
             <span v-else class="text-muted">{{ dash }}</span>
@@ -131,7 +136,10 @@ const label = (invoice: FinanceInvoice) => invoiceTitle(invoice, t('financeDocum
             <NuxtLink :to="recordTo(row)" class="flex min-w-0 flex-col gap-2">
               <span class="flex items-center justify-between gap-2">
                 <span class="min-w-0 truncate font-semibold text-highlighted"><bdi>{{ label(row) }}</bdi></span>
-                <SharedStatusBadge size="sm" :tone="INVOICE_STATE_TONE[row.state]" :label="t(`financeDocuments.states.${row.state}`)" />
+                <span class="flex shrink-0 items-center gap-1">
+                  <SharedStatusBadge v-if="isTestDocument(row.zatca_environment)" size="sm" tone="info" variant="outline" :label="t('financeDocuments.zatca.testDocument')" />
+                  <SharedStatusBadge size="sm" :tone="INVOICE_STATE_TONE[row.state]" :label="t(`financeDocuments.states.${row.state}`)" />
+                </span>
               </span>
               <span class="truncate text-sm text-muted">{{ row.partner?.name ?? dash }}</span>
               <span class="flex items-center justify-between gap-2 text-sm">

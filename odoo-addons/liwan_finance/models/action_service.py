@@ -19,6 +19,7 @@ from odoo.addons.liwan_finance.serializers.common import UNSET
 from odoo.addons.liwan_finance.serializers.invoice import WRITABLE_MOVE_TYPES
 from odoo.addons.liwan_finance.serializers.zatca import (
     dump_zatca_submission,
+    is_other_environment_invoice,
     zatca_content_final,
     zatca_document,
 )
@@ -100,9 +101,11 @@ class LiwanFinanceActions(models.AbstractModel):
     @api.model
     def _liwan_posted_invoice_offers(self, invoice):
         offers = [('pdf', 'finance.invoices.read', None)]
-        if invoice.move_type in DEBITABLE_MOVE_TYPES and not invoice.debit_origin_id:
+        # An invoice of another ZATCA environment has no note: the routes refuse it with 422 ``zatca_test_document``.
+        noted = not is_other_environment_invoice(invoice)
+        if noted and invoice.move_type in DEBITABLE_MOVE_TYPES and not invoice.debit_origin_id:
             offers.append(('debit_note', 'finance.invoices.manage', None))
-        if invoice.move_type in CREDITABLE_MOVE_TYPES:
+        if noted and invoice.move_type in CREDITABLE_MOVE_TYPES:
             offers.append(('credit_note', 'finance.invoices.manage', None))
         if invoice.amount_residual > 0 and invoice.payment_state != 'paid':
             offers.append(('register_payment', 'finance.payments.manage', None))

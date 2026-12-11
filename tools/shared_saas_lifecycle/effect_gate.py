@@ -1,12 +1,13 @@
 """The only entry to the shared SaaS lifecycle effects (docker boundary).
 
 The control-plane worker has no docker access. systemd starts this gate once per connection as the
-`liwan-effect` account with the socket as stdin and stdout; local stacks and tests spawn it directly with
-pipes. One wire protocol either way, JSON lines:
+`liwan-effect` account with the socket as stdin and stdout; a local stack or a test spawns it as a child with its
+own stdio (a pipe or a socketpair) and gives it `--scope` itself. One wire protocol either way, JSON lines:
 
     in   line 1  {"effect": "<name>"}      name from EFFECTS
     in   line 2  the effect request, at most MAX_REQUEST bytes, without a `config` field, matching the effect's schema
-             in effect_schema.py (known keys only, strict identifier patterns; refusal code `request_invalid`)
+             in effect_schema.py (known keys only, strict identifier patterns; refusal code `request_invalid`); an effect
+             this instance's `--scope` does not serve is refused with `effect_scope_refused`
     in   later   lines the effect reads itself, such as {"proceed": true}; the peer keeps the connection open
     out  lines   the effect's own lines, relayed unchanged
     out  last    {"exit": <code>}          a socket carries no exit status
@@ -32,7 +33,7 @@ from tools.shared_saas_lifecycle.effect_schema import SchemaError, validate
 
 EFFECTS = {name: 'tools.shared_saas_lifecycle.' + name for name in (
     'odoo_effect', 'odoo_backup', 'subscription_effect', 'admin_password_effect', 'tenant_status_effect', 'tenant_drop_effect',
-    'tenant_storage_effect', 'tenant_telephony_effect')}
+    'tenant_storage_effect', 'tenant_telephony_effect', 'tenant_offsite_purge_effect')}
 
 MAX_REQUEST = 65536
 MAX_HEAD_LINE = 1024
@@ -45,10 +46,24 @@ KILL_GRACE = 60
 REFUSED_EXIT = 2
 CONFIG_ENV = 'LIWAN_SHARED_RUNTIME_CONFIG'
 DELETION_ENV = 'LIWAN_TENANT_DELETION_ENABLED'
+LOCAL_SCOPE = 'local'
+NETWORK_SCOPE = 'network'
+# A gate gets its scope from its own command line (`--scope local|network`), never from the environment: an `EnvironmentFile=`
+# shared by both units would otherwise change both, and never from the type of its stdin (a spawned child's pipe is a socketpair).
+# No argument is the `local` instance (the unit installed before the scopes existed is the docker unit, and `local` is the safe side:
+# it refuses the two purges); an unknown value serves nothing. No mode serves every effect.
+INVALID_SCOPE = 'invalid'
+# The secrets of the two network purges. They belong to the network instance alone; the local instance refuses to run when it holds one.
+NETWORK_ONLY_ENV = ('LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY', 'LIWAN_BACKUP_S3_PRUNE_SECRET_KEY', 'LIWAN_TELEPHONY_AGENT_URL', 'LIWAN_TELEPHONY_ADMIN_TOKEN')
 DROP_EFFECT = 'tenant_drop_effect'
 STORAGE_EFFECT = 'tenant_storage_effect'
 TELEPHONY_EFFECT = 'tenant_telephony_effect'
-# The effects need exactly these; the gate's other variables (the runtime config path, the deletion flag, secrets) stay behind.
+OFFSITE_EFFECT = 'tenant_offsite_purge_effect'
+# The operations that remove something, per effect that has both kinds. The drop effect and the off-site purge have no other kind.
+DESTRUCTIVE_OPERATIONS = {STORAGE_EFFECT: ('drop',), TELEPHONY_EFFECT: ('drop', 'purge')}
+ALWAYS_DESTRUCTIVE = (DROP_EFFECT, OFFSITE_EFFECT)
+# Every effect gets exactly these; the gate's other variables (the runtime config path, the deletion flag, secrets) stay behind
+# unless EFFECT_ENV names them for one effect.
 # LIWAN_BACKUP_KEYRING_DIR is the operator's backup keyring (a 0700 directory the effect account owns, one 0600 key
 # file per key id) and LIWAN_BACKUP_KEY_ID names the key captures use: odoo_backup encrypts and decrypts every
 # artifact file with them, and they are a path and an id, never the secret itself.
@@ -58,9 +73,20 @@ CHILD_ENV = ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'DOCKER_HOST', 'DOCKER_
 # state directory the gate has already checked, never a value the unit or the caller supplies.
 BACKUP_LOCK_DIR_ENV = 'LIWAN_BACKUP_LOCK_DIR'
 BACKUP_LOCK_DIR_NAME = 'backup-locks'
+# What only one effect may read from the gate's own environment (/etc/liwan/effect.env). The control-plane worker never holds these:
+# the effect that uses them runs here, behind the deletion flag. The off-site purge gets the bucket, the prune key (the only key that
+# can delete a completed object) and the drill store root; the telephony effect gets its cell agent's address and admin token.
+EFFECT_ENV = {
+    OFFSITE_EFFECT: ('LIWAN_BACKUP_S3_ENDPOINT', 'LIWAN_BACKUP_S3_REGION', 'LIWAN_BACKUP_S3_BUCKET',
+                     'LIWAN_BACKUP_S3_PRUNE_ACCESS_KEY', 'LIWAN_BACKUP_S3_PRUNE_SECRET_KEY', 'LIWAN_TENANT_DELETION_OFFSITE_STORE_ROOT'),
+    TELEPHONY_EFFECT: ('LIWAN_TELEPHONY_AGENT_URL', 'LIWAN_TELEPHONY_ADMIN_TOKEN'),
+}
 DEFAULT_PATH = '/usr/bin:/bin'
 EFFECT_STATE_DIRS = ('reservations', 'credentials', 'classifications', 'restore-effects', 'reconfigure',
                      'runtime-gate-history', 'tenant-storage', 'backups', 'tenant-telephony', BACKUP_LOCK_DIR_NAME)
+# The state directories the two network purges use: the telephony purge's lock directory and the off-site drill store root. Both are
+# ReadWritePaths= of the network unit, which follows a link, so the trust rule checks them like the others (a missing one is fine).
+NETWORK_STATE_DIRS = ('tenant-telephony', 'offsite-drill')
 
 
 class Refusal(Exception):
@@ -160,7 +186,7 @@ def check_file(path, euid, lstat=os.lstat):
         raise Refusal('runtime_untrusted')
 
 
-def check_state_dir(path, euid, lstat=os.lstat):
+def check_state_dir(path, euid, lstat=os.lstat, subdirectories=EFFECT_STATE_DIRS, registry_checked=True):
     """Ancestors as for a file. The directory may be group-writable only with the sticky bit; its effect
     subdirectories, where they exist, belong to the gate's own account and are writable by it alone (group and
     other may read: `backups` is 0750 so the worker can read manifests, `classifications` 0755 for the containers).
@@ -176,7 +202,7 @@ def check_state_dir(path, euid, lstat=os.lstat):
     if (not stat.S_ISDIR(mode) or not _owned(info, euid) or mode & stat.S_IWOTH
             or (mode & stat.S_IWGRP and not mode & stat.S_ISVTX)):
         raise Refusal('runtime_untrusted')
-    for name in EFFECT_STATE_DIRS:
+    for name in subdirectories:
         try:
             sub = lstat(path + '/' + name)
         except FileNotFoundError:
@@ -189,6 +215,8 @@ def check_state_dir(path, euid, lstat=os.lstat):
     # real directory owned by the gate's account: in the sticky state directory only the owner of an entry (or the
     # directory's owner) may rename or remove it, so a worker-owned one could be swapped for a link dockerd would follow
     # to a host directory of the worker's choosing.
+    if not registry_checked:
+        return
     try:
         registry = lstat(path + '/restore-registry')
     except FileNotFoundError:
@@ -199,7 +227,7 @@ def check_state_dir(path, euid, lstat=os.lstat):
         raise Refusal('runtime_untrusted')
 
 
-def load_config(env, euid, lstat=os.lstat):
+def load_config(env, euid, lstat=os.lstat, scope=LOCAL_SCOPE):
     """The runtime config from the gate's own file, after the trust rule on every path the effect will use."""
     path = env.get(CONFIG_ENV)
     if not path:
@@ -215,7 +243,12 @@ def load_config(env, euid, lstat=os.lstat):
         raise Refusal('runtime_invalid')
     check_file(config['composeFile'], euid, lstat)
     check_file(config['envFile'], euid, lstat)
-    check_state_dir(config['stateDir'], euid, lstat)
+    if scope == NETWORK_SCOPE:
+        # The network instance never touches the other state directories (its unit cannot see them), so the trust rule covers
+        # only the ones it writes in.
+        check_state_dir(config['stateDir'], euid, lstat, NETWORK_STATE_DIRS, registry_checked=False)
+    else:
+        check_state_dir(config['stateDir'], euid, lstat)
     return config
 
 
@@ -227,11 +260,24 @@ def check_request_schema(effect, request, validator=validate):
         raise Refusal('request_invalid') from None
 
 
+def check_effect_scope(effect, request, scope, env):
+    """Which effects this instance of the gate may serve, given by its own command line: the instance with docker (`local`)
+    refuses the two purges that need the network, and the instance with the network (`network`) has no docker and serves only
+    those two. Any other value refuses everything. The `local` instance also refuses to run at all while its environment
+    carries a (non-empty) secret of the network purges, the same test as the control-plane worker's own."""
+    if scope == LOCAL_SCOPE and any(env.get(name) for name in NETWORK_ONLY_ENV):
+        raise Refusal('network_secrets_present')
+    network_effect = effect == OFFSITE_EFFECT or (effect == TELEPHONY_EFFECT and request.get('operation') == 'purge')
+    if scope not in (LOCAL_SCOPE, NETWORK_SCOPE) or (scope == NETWORK_SCOPE) != network_effect:
+        raise Refusal('effect_scope_refused')
+
+
 def check_deletion_switch(effect, request, env):
     """A real deletion needs the flag in the gate's own unit; a compromised worker cannot supply it. Dry runs never change anything.
-    The storage effect's `drop` removes a tenant's bucket and IAM resources, and the telephony effect's `drop` removes the
-    company's provisioning record, so both are deletions too."""
-    destructive = effect == DROP_EFFECT or (effect in (STORAGE_EFFECT, TELEPHONY_EFFECT) and request.get('operation') == 'drop')
+    The storage effect's `drop` removes a tenant's bucket and IAM resources, the telephony effect's `drop` removes the
+    company's provisioning record and its `purge` empties the company's state in the telephony cell, and the off-site purge
+    deletes the tenant's backup objects, so all of them are deletions too."""
+    destructive = effect in ALWAYS_DESTRUCTIVE or request.get('operation') in DESTRUCTIVE_OPERATIONS.get(effect, ())
     if destructive and request.get('dryRun') is not True and env.get(DELETION_ENV) != 'true':
         raise Refusal('deletion_disabled')
 
@@ -239,8 +285,8 @@ def check_deletion_switch(effect, request, env):
 # ---- supervision --------------------------------------------------------------------------------------------------
 
 
-def child_env(env, state_dir):
-    out = {name: env[name] for name in CHILD_ENV if env.get(name)}
+def child_env(env, effect, state_dir):
+    out = {name: env[name] for name in CHILD_ENV + EFFECT_ENV.get(effect, ()) if env.get(name)}
     out[BACKUP_LOCK_DIR_ENV] = f'{state_dir}/{BACKUP_LOCK_DIR_NAME}'
     out.setdefault('PATH', DEFAULT_PATH)
     out['PYTHONUNBUFFERED'] = '1'
@@ -357,22 +403,22 @@ def run(in_fd, out_fd, env, *, grace=KILL_GRACE, **kwargs):
         if child is not None:
             try:
                 stop_group(child, grace)
-            except Exception:
-                pass
+            except OSError:
+                pass  # the group is already gone, or cannot be signalled: nothing is left for the gate to stop
             for stream in (child.stdin, child.stdout):
                 try:
                     stream.close()
-                except Exception:
-                    pass
+                except OSError:
+                    pass  # a pipe the effect already closed
         try:
             emit(out_fd, {'error_code': 'gate_internal'})
             emit(out_fd, {'exit': REFUSED_EXIT})
-        except Exception:
-            pass
+        except OSError:
+            pass  # the peer hung up; there is nobody to tell
         return REFUSED_EXIT
 
 
-def _run(state, in_fd, out_fd, env, *, stop, effects=EFFECTS, argv=child_argv, grace=KILL_GRACE, head_timeout=HEAD_TIMEOUT,
+def _run(state, in_fd, out_fd, env, *, stop, scope, effects=EFFECTS, argv=child_argv, grace=KILL_GRACE, head_timeout=HEAD_TIMEOUT,
         euid=None, lstat=os.lstat, validator=validate):
     """The body of one connection; `state` records the effect process so `run` can stop it on an unexpected error."""
     euid = os.geteuid() if euid is None else euid
@@ -381,11 +427,13 @@ def _run(state, in_fd, out_fd, env, *, stop, effects=EFFECTS, argv=child_argv, g
         effect = parse_effect(reader.line(MAX_HEAD_LINE), effects)
         request = parse_request(reader.line(MAX_REQUEST))
         check_request_schema(effect, request, validator)
+        check_effect_scope(effect, request, scope, env)
         check_deletion_switch(effect, request, env)
-        request['config'] = load_config(env, euid, lstat)
+        request['config'] = load_config(env, euid, lstat, scope)
         try:
             child = subprocess.Popen(argv(effects[effect]), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.DEVNULL, env=child_env(env, request['config']['stateDir']), start_new_session=True)
+                                     stderr=subprocess.DEVNULL, env=child_env(env, effect, request['config']['stateDir']),
+                                     start_new_session=True)
         except OSError:
             raise Refusal('effect_start_failed') from None
         state['child'] = child
@@ -410,12 +458,23 @@ def _run(state, in_fd, out_fd, env, *, stop, effects=EFFECTS, argv=child_argv, g
     return REFUSED_EXIT if code is None else code
 
 
-def main():
+def scope_from(argv):
+    """The scope of this process: `--scope local|network` gives it. No argument is `local` (a unit installed before the scopes
+    existed has no argument and is the docker unit, and `local` refuses the two network purges), whatever stdin is. Any other
+    argument serves nothing."""
+    if not argv:
+        return LOCAL_SCOPE
+    if len(argv) == 2 and argv[0] == '--scope' and argv[1] in (LOCAL_SCOPE, NETWORK_SCOPE):
+        return argv[1]
+    return INVALID_SCOPE
+
+
+def main(argv=None):
     stop = threading.Event()
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, lambda _signum, _frame: stop.set())
     try:
-        return run(0, 1, os.environ, stop=stop)
+        return run(0, 1, os.environ, stop=stop, scope=scope_from(sys.argv[1:] if argv is None else argv))
     except BaseException:  # the stream's last line is written by `run`; never a traceback
         return REFUSED_EXIT
 
