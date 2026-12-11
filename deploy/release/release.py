@@ -28,6 +28,11 @@ The environment name selects the root-only config ``/etc/liwan-release/<name>.en
 to ``run.json`` before it acts, so a killed run resumes from real state: forward up to ``snapshotted``, rollback from
 ``upgrading`` and ``starting``, forward again from ``opening``. Rollback swaps the pre-upgrade database snapshots and
 filestore copies back and restarts the previous release. Arguments never carry a secret.
+
+A run holds every database against the backup timer (``deploy/backup/lock.py``) from the start of its own captures until it
+records ``opened`` or rolls back, so no other capture runs while it captures, closes, copies or swaps a database, and no
+session of a database it does not hold is ever terminated. Its own captures inherit the hold. A capture of the timer still
+running when the wait (``BACKUP_HOLD_WAIT_SECONDS``) ends is refused as ``backup_in_progress`` before anything stops.
 """
 from __future__ import annotations
 
@@ -49,7 +54,9 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from deploy.release import databases, pools, proof  # noqa: E402 - path set just above
+from deploy.backup import lock as backup_lock  # noqa: E402 - path set just above
+from deploy.backup.errors import BackupError  # noqa: E402
+from deploy.release import databases, pools, proof  # noqa: E402
 from deploy.release.common import (  # noqa: E402
     EXIT_FAILED, EXIT_HALTED, EXIT_OK, EXIT_REFUSED, EXIT_ROLLBACK_FAILED, FAILURE_TAIL_LINES, TIMED_OUT, CommandFailed, Lock,
     ReleaseError, Runner, free_bytes, make_log, now, read_env_file, read_json, replace_synced, sensitive_values,
@@ -242,6 +249,7 @@ class Releaser:
         self.platform = ''
         self.source: Source | None = None
         self.bundles: dict = {}
+        self.hold: backup_lock.ReleaseHold | None = None  # taken at the start of `captured`, dropped at `opened` or on any exit
 
     def run_command(self, argv: list[str], *, env: dict | None = None, **options) -> tuple[int, str]:
         """Every subprocess gets an explicit environment: a call that names none gets ``child_env``, which holds no token."""
@@ -543,6 +551,8 @@ class Releaser:
                     if name == 'committed':  # ingress opened, but the permit must still be absent
                         self.enter_maintenance()
                     raise
+                if name == 'opened':  # the point of no rollback: nothing of this run touches a database again
+                    self.release_hold()
             if name in MAINTENANCE_PHASES:
                 self.enter_maintenance()
             try:
@@ -756,6 +766,7 @@ class Releaser:
         if run['previous'] is None:
             return  # first deploy: no stack has run, so there is no data to copy
         self.assert_runtime_role(self.pool.current.resolve(), run)  # refused before anything but the worker stopped
+        self.take_hold(run)  # before the captures: a timer capture running now is waited for, and a later one yields
         work = self.file(f'runs/{run["commit"]}/backup')
         common = ['--kind', 'hourly', '--work-root', str(work), '--pg-dump', self.config['LIWAN_RELEASE_PG_DUMP']]
         if self.config.get('LIWAN_RELEASE_BACKUP_STORE_ROOT'):
@@ -765,18 +776,23 @@ class Releaser:
         env = {**self.child_env, 'PYTHONPATH': str(ROOT)}
         try:
             for tenant in run['tenants']:
-                self.run_command(pipeline + common + [
+                self.run_held_capture(tenant['database'], pipeline + common + [
                     '--tenant', tenant['tenantId'], '--data-dir', self.config['LIWAN_RELEASE_ODOO_DATA_DIR'],
                     '--pg-host', self.config['LIWAN_RELEASE_PG_HOST'], '--pg-port', self.db_port(TENANT_DB_PORT),
-                    '--pg-user', POSTGRES_ADMIN_ROLE], env=env)
-            self.run_command(pipeline + common + [
+                    '--pg-user', POSTGRES_ADMIN_ROLE], env)
+            self.run_held_capture(CONTROL_DB, pipeline + common + [
                 '--control-plane', '--db-name', CONTROL_DB, '--pg-host', self.config['LIWAN_RELEASE_CONTROL_PG_HOST'],
-                '--pg-port', self.db_port(CONTROL_DB_PORT), '--pg-user', CONTROL_DB_USER],
-                env=env)
+                '--pg-port', self.db_port(CONTROL_DB_PORT), '--pg-user', CONTROL_DB_USER], env)
         except CommandFailed:
             raise ReleaseError('backup_failed') from None
         self.ensure_control_roles(self.checkout(run['commit']))  # the rehearsal restores into the owner role
         self.rehearse_control_migration(run)
+
+    def run_held_capture(self, database: str, argv: list[str], env: dict) -> None:
+        """One of this run's own captures: the child inherits this process's hold on ``database``, so it skips the shared step
+        the timer's captures must take, and still takes the exclusive capture lock. See ``backup_lock.holds_exclusively``."""
+        descriptor = self.hold.descriptor(database)
+        self.run_command(argv, env={**env, backup_lock.RELEASE_HOLD_FD_ENV: str(descriptor)}, pass_fds=(descriptor,))
 
     def control_private_dir(self) -> Path:
         """The directory of the control plane's private files (``init-host.sh``), or a refusal: the role passwords are read from it."""
@@ -1252,6 +1268,40 @@ class Releaser:
             self.log('  ' + line)
         raise ReleaseError('runtime_role_check_failed')
 
+    # --- the backup fence --------------------------------------------------------------------------------
+    def take_hold(self, run: dict) -> None:
+        """Hold every database of this run against the backup timer, waiting a bounded time for a capture that is running.
+
+        All or nothing: on a refusal nothing stays held. A database already held is kept, so a run that took the hold at the
+        start of `captured` passes through here at no cost, and a resumed run (a new process, no hold) takes it again."""
+        names = [item['database'] for item in self.databases(run)]
+        try:
+            if self.hold is None:
+                self.hold = backup_lock.ReleaseHold(backup_lock.lock_directory(self.environ))
+            busy = self.hold.acquire(names, wait_seconds=backup_lock.BACKUP_HOLD_WAIT_SECONDS,
+                                     clock=time.monotonic, sleep=time.sleep)
+        except BackupError as error:
+            raise ReleaseError('backup_lock_dir_unusable', EXIT_REFUSED, str(error)) from error
+        if busy:
+            raise ReleaseError('backup_in_progress', EXIT_REFUSED,
+                               f'a backup of {", ".join(busy)} was still running after {backup_lock.BACKUP_HOLD_WAIT_SECONDS} seconds')
+
+    def release_hold(self) -> None:
+        if self.hold is not None:
+            self.hold.release()
+
+    def psql_terminating(self, checkout: Path, sql: str, item: dict) -> None:
+        """The one way a statement that terminates a database's sessions runs: only on a database this process holds, and
+        only while its hold file is still the one it locked (a deleted one means a capture could be running)."""
+        database = item['database']
+        try:
+            if self.hold is None:
+                raise BackupError(f'the backup hold on database {database} was never taken')
+            self.hold.require(database)
+        except BackupError as error:
+            raise ReleaseError('backup_hold_lost', detail=str(error)) from error
+        self.psql(checkout, sql, control=item['control'])
+
     def databases(self, run: dict) -> list[dict]:
         tenants = [{'database': t['database'], 'filestore': t['filestore'], 'control': False} for t in run['tenants']]
         return tenants + [{'database': CONTROL_DB, 'filestore': None, 'control': True}]
@@ -1274,6 +1324,7 @@ class Releaser:
             return  # first deploy: nothing to roll back to
         checkout = self.pool.current.resolve()
         self.require_proxy_down(self.compose(checkout))
+        self.take_hold(run)  # a resumed run starts with no hold; a run that took it at `captured` keeps it
         run.setdefault('access', {})
         run.setdefault('snapshots', {})
         for item in self.databases(run):
@@ -1282,7 +1333,7 @@ class Releaser:
                 continue
             run['access'][database] = self.acl(checkout, database, item['control'])
             self.save_run(run)
-            self.psql(checkout, databases.snapshot_sql(database), control=item['control'])
+            self.psql_terminating(checkout, databases.snapshot_sql(database), item)
             oid = self.database_oid(checkout, databases.snapshot_name(database), item['control'])
             if oid is None:
                 raise ReleaseError('snapshot_missing')
@@ -1782,6 +1833,7 @@ class Releaser:
         """Restore data and runtime config, then verify private readiness without public ingress."""
         previous = run['previous']
         checkout = self.checkout(previous['commit'])
+        self.take_hold(run)  # before anything is stopped: a rollback never swaps a database a capture may be reading
         self.stop_services(self.pool.current.resolve())
         for item in self.databases(run):
             self.swap_back(run, checkout, item)
@@ -1808,7 +1860,7 @@ class Releaser:
         if live != snapshot['oid']:
             if self.database_oid(checkout, snap, control) != snapshot['oid']:
                 raise ReleaseError('rollback_snapshot_missing')
-            self.psql(checkout, databases.swap_sql(database, live is not None), control=control)
+            self.psql_terminating(checkout, databases.swap_sql(database, live is not None), item)
         if self.database_oid(checkout, database, control) != snapshot['oid']:
             raise ReleaseError('rollback_database_missing')
         owner = recorded['owner']
@@ -1883,7 +1935,10 @@ def run_pools(releasers: list[Releaser]) -> int:
         with Lock(releaser.file('lock')) as held:
             if not held:
                 return releaser.finish(EXIT_OK, 'nothing to do: another run holds the lock')
-            code = releaser.run()
+            try:
+                code = releaser.run()
+            finally:
+                releaser.release_hold()
         if code != EXIT_OK:
             return code
     return code
@@ -1942,7 +1997,10 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
             with Lock(releaser.file('lock')) as pool_held:
                 if not pool_held:
                     return releaser.finish(EXIT_OK, 'nothing to do: another run holds the lock')
-                return releaser.rollback()
+                try:
+                    return releaser.rollback()
+                finally:
+                    releaser.release_hold()
     except ReleaseError as error:
         if error.detail:
             log(error.detail)

@@ -3,7 +3,8 @@
 
 ``capture``, ``prune``, ``purge``, ``age``, ``status``, ``fetch``, ``verify``, ``drill`` and ``keys``.
 Exit codes follow the evidence: 0 the command did what it says, 2 refused (nothing was
-written or deleted), 3 not verified (the run finished but did not prove what it reports).
+written or deleted), 3 not verified (the run finished but did not prove what it reports),
+75 held (a release holds the database; the capture wrote nothing and is not a failure).
 A refusal is one line on stderr with the ``backup_pipeline:`` prefix the release and the
 alerts already match on, never a traceback.
 
@@ -34,7 +35,7 @@ from deploy.backup.capture import (
 )
 from deploy.backup.drill import run_drill
 from deploy.backup.dump import validate_db_name
-from deploy.backup.errors import BackupError, PurgeIncompleteError, TenantRetiredError, require
+from deploy.backup.errors import BackupError, BackupHeldError, PurgeIncompleteError, TenantRetiredError, require
 from deploy.backup.keyring import keyring_from_environment
 from deploy.backup.manifest import CAPTURE_KINDS, KIND_CANDIDATE, require_tenant
 from deploy.backup.recover import fetch_artifact, key_census, latest_artifact, newest_of_kind
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
 EXIT_OK = 0
 EXIT_REFUSED = 2
 EXIT_NOT_VERIFIED = 3
+EXIT_HELD = 75  # EX_TEMPFAIL: try again later
 REGISTRY_ENVIRONMENT_VARIABLE = 'LIWAN_TENANT_REGISTRY_PATH'
 REGISTRY_RESOLVER = Path(__file__).resolve().parents[1] / 'shared' / 'backup-binding.mjs'
 REGISTRY_TIMEOUT_SECONDS = 10
@@ -162,6 +164,9 @@ def main(
     except PurgeIncompleteError as error:
         _write_json({**error.report.as_dict(), 'status': 'incomplete'})
         return EXIT_NOT_VERIFIED
+    except BackupHeldError as error:
+        sys.stderr.write(f'backup_pipeline: {error}\n')
+        return EXIT_HELD
     except (BackupError, s3_client.StorageError) as error:
         # s3_client's message carries no credential; this line never adds one.
         sys.stderr.write(f'backup_pipeline: {error}\n')

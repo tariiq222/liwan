@@ -143,7 +143,9 @@ unit systemd has loaded and refuses `worker_unit_unfenced` unless it carries the
    stopped ("Refusals of the fence"). Then read the tenant list with `deploy/shared/backup-binding.mjs --list`.
 4. Capture: first the database role check (below), then an encrypted `python3 -B -m deploy.backup capture` of every tenant and the control plane. The
    control database's roles are then converged (`deploy/control-plane/ensure-roles.sh`, "Control database roles" below) and the control copy is restored into the scratch database `liwan_control_rehearsal` and the candidate's own `control-migrate` is run on it (below,
-   "Rehearsal of the control migration"): a migration that refuses that database, fails or waits too long stops the release here, before maintenance.
+   "Rehearsal of the control migration"): a migration that refuses that database, fails or waits too long stops the release here, before maintenance. The first act of the
+   step, after the role check, is the backup hold ("The backup fence"): every tenant database and `liwan_control`, taken before the
+   captures and kept until `opened` is written or a rollback ends. The release's own captures inherit it. A first deploy takes none.
 5. Stopping: persist `<pool state>/maintenance/active` (while it exists the pool's Caddy answers every site with the
    maintenance 503; the release passes `LIWAN_MAINTENANCE_DIR=<pool state>/maintenance` to every compose invocation, so no
    other pool's edge shows it), then stop `proxy` first, which ends every WebSocket, SSE, upload and telephony connection
@@ -325,6 +327,46 @@ prospect host, so it proves the candidate proxy's gate and, on a rollback, that 
 or a business route. The public path stays with `edge_check.py` ("Edge check"): run it after a release has reopened, because
 in the window it fails on the `503` or on the missing listener.
 
+## The backup fence
+
+The hourly `liwan-tenant-backup.timer` and a release both act on the same databases, and a release closes, copies and swaps
+them. They meet through one directory, `/run/liwan-backup-locks` (`LIWAN_BACKUP_LOCK_DIR` overrides it for a caller that is not
+root; it is created `0700`, never under `/tmp`, and a directory that is not owned by the caller or is group- or world-writable is
+refused). `liwan-tenant-backup.service` provides it (`RuntimeDirectory=liwan-backup-locks`, `RuntimeDirectoryPreserve=yes`), and the
+release creates it when it is absent. For each database there is a `<db>.hold` file: a capture takes it shared and non-blocking, then
+its own `<db>.lock`; a release takes it exclusive. `flock` dies with the process, so a killed release or capture never leaves a
+hold behind.
+
+The release's own captures (step 4) run after it holds the databases, so they skip the shared step. They cannot be told to skip it:
+the release passes the open `<db>.hold` file to the child (`LIWAN_BACKUP_RELEASE_HOLD_FD`), and the child goes on only if a
+non-blocking exclusive `flock` on that descriptor succeeds and the descriptor is the current hold file. That succeeds on the release's own
+open file, which the child shares, and on nothing else: a caller that sets the variable or opens the file itself meets the hold like any
+capture, and one that finds nobody holding it simply takes the hold itself. The child still takes the exclusive `<db>.lock`.
+
+- **A capture that meets the hold** writes nothing (no staging, no upload, no manifest), prints `backup_pipeline: held by a release: <db>`
+  on stderr and exits `75`. The timer run counts it as skipped: no `backup_failed` alert and no effect on its exit code. The next
+  hour captures; the freshness check still reports a tenant that stays without a new artifact past the one hour RPO. A held daily
+  capture is owed, for tenants and for the control plane alike: the tenant run leaves a marker (`<work root>/daily-held/<tenant>`), the control-plane
+  script one in its state directory (`daily-owed`), and the next run that is not held takes the daily.
+- **A release that meets a running capture** (at the start of `captured`, after the role check and before its own captures) takes all
+  the databases or none: it retries each second for `BACKUP_HOLD_WAIT_SECONDS` (600, `deploy/backup/lock.py`; unmeasured: a
+  staging drill is to time a real dump), then drops what it took and refuses `backup_in_progress`. Nothing is stopped, the worker is started again and the
+  candidate is recorded in `failed.json`, as for `worker_drain_timed_out`.
+- **Terminating sessions** (the snapshot's and the rollback swap's `pg_terminate_backend`) runs only on a database the process holds, checked
+  just before each statement; a hold file that was deleted or replaced stops the run as `backup_hold_lost` before any session is touched.
+- **Resume.** A new process holds nothing: `snapshotted` takes the hold again before it closes a database, and a rollback takes it again before it
+  stops a service. A capture still running after the bound halts the run as `backup_in_progress` with the marker on; it never kills the dump.
+- **Release of the hold:** when the journal records `opened` (nothing of the run touches a database after that), and on every other exit
+  (committed, refused, rolled back, halted, an exception) through `run_pools` and `rollback`.
+
+- **What protects `liwan_control`.** The same hold covers the control database only when the control-plane backup runs as root on the release
+  host with the default lock directory (no `LIWAN_BACKUP_LOCK_DIR`): it then meets the hold, exits `75` and
+  `backup-control-plane.sh` skips that run without an alert. A control-plane backup scheduled from another host or as another user locks in
+  a directory the release cannot see and is not covered by the hold.
+
+The unit must be installed again by hand on a host that already runs the timer (`systemctl daemon-reload`), and the first release that
+delivers this fence runs without it, because the job runs the served checkout's driver.
+
 ## Tenant template
 
 A new tenant database is a copy of a prepared template, not a fresh install: `CREATE DATABASE <tenant> TEMPLATE <template>`
@@ -405,6 +447,9 @@ is started again.
 | `worker_drain_timed_out` | `refused`, 2 | In `quiesce`, or on a resume in `captured`, before the backup, the stop and the snapshots. The candidate is recorded in `failed.json`. | The worker did not exit within 310 seconds, usually because a backup, restore or provision was still running. Read `journalctl -u liwan-shared-worker` and wait for it to end, then run `rollback` (nothing is unfinished, so it only clears the record) and start the job again. |
 | `worker_drain_uncertain` | `refused`, 2 | The same place. The candidate is recorded in `failed.json`. | The unit is not `inactive` with `Result=success`, an effect is still running, or `<LIWAN_CONTROL_STATE_DIR>/runtime-gate` exists. Only the gate's owner clears it: find out why (`journalctl -u 'liwan-effect@*' -u 'liwan-effect-network@*'`, and the interrupted-backup paragraph of the bring-up guide), let the effect finish or clear the gate, then run `rollback` and start the job again. |
 | `incomplete <commit> worker_drain_timed_out` or `... worker_drain_uncertain` | `incomplete`, 4 | A resumed run in `stopping`, `snapshotted` or `opening`. The marker stays, no permit is written and `run.json` stays at that phase. The same drain failure at a resumed rollback ending is `halted <reason>`, 5, with the marker on and the `proxy` stopped | Same cause as the two rows above. `status` names the phase; the next run repeats the drain and resumes from there, and `rollback` does so for a halted ending. |
+| `backup_in_progress` | `refused`, 2 | The start of `captured`, before its own captures and before the stop. The candidate is recorded in `failed.json`; the worker is started again. | A capture of a tenant or of `liwan_control` was still running after 600 seconds. Find it (`systemctl status liwan-tenant-backup`, or the control-plane backup's scheduler), let it end, then run `rollback` (it only clears the record) and start the job again. On a resumed run in `snapshotted` or a rollback the result is `halted backup_in_progress`, 5, with the marker on and nothing run against a database; the same recovery, then `rollback`. |
+| `backup_hold_lost` | `rolled back`, 4 (`halted`, 5, in a rollback) | Just before a statement that terminates the sessions of a database, in the snapshot or the rollback swap. | The `<db>.hold` file in the lock directory was deleted or replaced while the release held it, so a capture could be running; no session was terminated. Find who removed it (an operator clearing the directory), then run `rollback` if the run halted. |
+| `backup_lock_dir_unusable` | `refused`, 2 | The start of `captured`, before the stop. | The lock directory could not be created or used: `LIWAN_BACKUP_LOCK_DIR` is not an absolute path, or the directory (default `/run/liwan-backup-locks`) is not owned by the account that runs the job, is writable by group or other, or cannot be created. The log line says which. |
 | `old_proxy_still_running` | `rolled back`, 4 (`halted`, 5 when the proxy also refuses to stop in the rollback) | The stop, the snapshot or the start. No service of the candidate is started. | `docker compose ... ps proxy` with the served release's files: find why the container ignored `stop`. Then `rollback` if the run halted. |
 | `maintenance_binding_invalid` | `rolled back`, 4 | `opening`, before the candidate `proxy` starts. | The candidate's `proxy` does not bind exactly `<pool state>/maintenance` read-only at `/srv/liwan-maintenance`: a stack definition or env problem of the candidate. Fix it and release again. |
 | `maintenance_gate_missing` | `rolled back`, 4 | `opening`, before the candidate `proxy` starts. | The candidate's `proxy` does not mount exactly one read-only Caddyfile, that file cannot be read, or its tenant site (`{$DOMAIN}`) does not import `maintenance_gate` as the first statement of its ordered route: a stack definition of the candidate moved or dropped the gate. Restore it and release again. The check is exact: a comment line or any other statement between `route {` and `import maintenance_gate` in `deploy/stack/Caddyfile` is refused as well, so keep that import the first statement of the tenant site's route (blank lines and indentation are allowed). |

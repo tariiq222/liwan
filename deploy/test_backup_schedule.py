@@ -21,6 +21,7 @@ from unittest import mock
 
 from deploy.backup import cli, schedule
 from deploy.backup.errors import BackupError
+from deploy.backup.lock import DEFAULT_LOCK_DIR, LOCK_DIR_ENV, LOCK_DIR_NAME
 
 HERE = Path(__file__).resolve().parent / 'control-plane'
 NOON = datetime(2026, 12, 8, 12, 15, tzinfo=timezone.utc)
@@ -49,11 +50,11 @@ class Recorder:
 
 
 class TestRun(unittest.TestCase):
-    def run_schedule(self, tenants, invoke, now=NOON):
+    def run_schedule(self, tenants, invoke, now=NOON, config=CONFIG):
         alert_calls: list[list[str]] = []
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
-            code = schedule.run(CONFIG, now=now, tenants=lambda: tenants, invoke=invoke,
+            code = schedule.run(config, now=now, tenants=lambda: tenants, invoke=invoke,
                                 alert=lambda argv: alert_calls.append(argv) or 0)
         return code, alert_calls
 
@@ -80,6 +81,65 @@ class TestRun(unittest.TestCase):
         self.assertEqual(alert_calls, [['backup_failed', '--database', 'a', '--reason', 'hourly capture failed']])
         self.assertIn(('age', 'b'), invoke.commands())
         self.assertNotIn(('age', 'a'), invoke.commands())
+
+    def test_a_capture_held_by_a_release_is_skipped_without_an_alert_or_a_failure(self):
+        invoke = Recorder({('capture', 'a', 'hourly'): (cli.EXIT_HELD, '')})
+        code, alert_calls = self.run_schedule(['a', 'b'], invoke)
+        self.assertEqual((code, alert_calls), (schedule.EXIT_OK, []))
+        # The retention prune and the freshness check still run for the held tenant.
+        self.assertEqual(invoke.commands(), [('capture', 'a'), ('prune', 'a'), ('age', 'a'),
+                                             ('capture', 'b'), ('prune', 'b'), ('age', 'b')])
+
+    def test_a_held_daily_capture_does_not_skip_the_hourly_one(self):
+        invoke = Recorder({('capture', 'a', 'daily'): (cli.EXIT_HELD, '')})
+        with tempfile.TemporaryDirectory() as work:
+            config = schedule.ScheduleConfig(Path(work), Path('/data'), Path('/usr/bin/pg_dump'), pg_user='postgres')
+            code, alert_calls = self.run_schedule(['a'], invoke, now=DAILY_HOUR, config=config)
+        self.assertEqual((code, alert_calls), (schedule.EXIT_OK, []))
+        self.assertEqual([call[call.index('--kind') + 1] for call in invoke.calls if call[0] == 'capture'],
+                         ['hourly', 'daily'])
+
+    def test_a_daily_marker_that_cannot_be_written_is_an_alert_not_a_silent_loss(self):
+        invoke = Recorder({('capture', 'a', 'daily'): (cli.EXIT_HELD, '')})
+        with tempfile.TemporaryDirectory() as work:
+            blocked = Path(work) / 'file'
+            blocked.write_text('x', encoding='utf-8')  # the work root is a file: no directory can be made under it
+            config = schedule.ScheduleConfig(blocked, Path('/data'), Path('/usr/bin/pg_dump'), pg_user='postgres')
+            code, alert_calls = self.run_schedule(['a'], invoke, now=DAILY_HOUR, config=config)
+        self.assertEqual(code, schedule.EXIT_FAILED)
+        self.assertEqual(alert_calls[0][-1], schedule.REASON_DAILY_MARKER)
+
+    def test_a_daily_capture_a_release_held_is_taken_at_the_first_later_run_and_then_no_more(self):
+        with tempfile.TemporaryDirectory() as work:
+            config = schedule.ScheduleConfig(Path(work), Path('/data'), Path('/usr/bin/pg_dump'), pg_user='postgres')
+            held = Recorder({('capture', 'a', 'daily'): (cli.EXIT_HELD, '')})
+            code, alert_calls = self.run_schedule(['a'], held, now=DAILY_HOUR, config=config)
+            self.assertEqual((code, alert_calls), (schedule.EXIT_OK, []))
+            self.assertTrue(config.daily_marker('a').exists())
+            kinds = lambda recorder: [call[call.index('--kind') + 1] for call in recorder.calls if call[0] == 'capture']  # noqa: E731
+            later = Recorder()
+            self.run_schedule(['a'], later, now=NOON, config=config)  # still owed: the daily runs again with the hourly
+            self.assertEqual(kinds(later), ['hourly', 'daily'])
+            self.assertFalse(config.daily_marker('a').exists())
+            after = Recorder()
+            self.run_schedule(['a'], after, now=NOON, config=config)
+            self.assertEqual(kinds(after), ['hourly'])
+
+    def test_a_daily_that_stays_held_stays_owed_without_an_alert(self):
+        with tempfile.TemporaryDirectory() as work:
+            config = schedule.ScheduleConfig(Path(work), Path('/data'), Path('/usr/bin/pg_dump'), pg_user='postgres')
+            held = Recorder({('capture', 'a', 'daily'): (cli.EXIT_HELD, '')})
+            for now in (DAILY_HOUR, NOON, NOON):
+                code, alert_calls = self.run_schedule(['a'], held, now=now, config=config)
+                self.assertEqual((code, alert_calls), (schedule.EXIT_OK, []))
+            self.assertTrue(config.daily_marker('a').exists())
+
+    def test_a_tenant_held_past_the_rpo_is_still_reported_stale(self):
+        invoke = Recorder({('capture', 'a', 'hourly'): (cli.EXIT_HELD, ''),
+                           ('age', 'a'): (cli.EXIT_NOT_VERIFIED, STALE_REPORT)})
+        code, alert_calls = self.run_schedule(['a'], invoke)
+        self.assertEqual(code, schedule.EXIT_FAILED)
+        self.assertEqual(alert_calls[0][0], 'backup_stale')
 
     def test_a_failed_prune_alerts(self):
         code, alert_calls = self.run_schedule(['a'], Recorder({('prune', 'a'): (cli.EXIT_REFUSED, '')}))
@@ -171,6 +231,19 @@ class TestUnits(unittest.TestCase):
         self.assertIn('WorkingDirectory=/opt/liwan/current', self.SERVICE)
         self.assertIn('EnvironmentFile=/etc/liwan/tenant-backup.env', self.SERVICE)
         self.assertIn('NoNewPrivileges=true', self.SERVICE)
+
+    def test_the_service_provides_the_lock_directory_the_package_defaults_to_and_keeps_it_between_runs(self):
+        # RuntimeDirectoryPreserve=yes is what keeps the directory when the oneshot stops; without it a release and the next
+        # capture would meet a different directory. PrivateTmp stays: nothing depends on /tmp any more.
+        for line in (f'RuntimeDirectory={LOCK_DIR_NAME}', 'RuntimeDirectoryMode=0700', 'RuntimeDirectoryPreserve=yes',
+                     'PrivateTmp=true'):
+            with self.subTest(line=line):
+                self.assertRegex(self.SERVICE, rf'(?m)^{re.escape(line)}$')
+        self.assertEqual(DEFAULT_LOCK_DIR, Path('/run') / LOCK_DIR_NAME)
+
+    def test_the_example_documents_the_override_and_leaves_it_unset(self):
+        self.assertRegex(self.EXAMPLE, rf'(?m)^# {LOCK_DIR_ENV}=')
+        self.assertNotRegex(self.EXAMPLE, rf'(?m)^{LOCK_DIR_ENV}=')
 
     def test_the_timer_fires_every_hour_and_starts_that_service(self):
         self.assertRegex(self.TIMER, r'OnCalendar=\*-\*-\* \*:15:00')

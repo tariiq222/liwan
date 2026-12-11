@@ -27,6 +27,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tools.shared_saas_lifecycle import effect_gate
+
 ROOT = Path(__file__).resolve().parents[1]
 CONTROL = ROOT / 'deploy' / 'control-plane'
 RUN_LOCAL = CONTROL / 'run-local.sh'
@@ -396,7 +398,7 @@ class EffectBoundaryUnits(unittest.TestCase):
         self.assertEqual(['-/etc/liwan/effect.env', '-/etc/liwan/effect-network.env'], self.values(self.network['Service'], 'EnvironmentFile'))
         state = '/srv/liwan/control/state'
         hidden = ' '.join(f'-{state}/{name}' for name in ('reservations', 'credentials', 'classifications', 'restore-effects', 'reconfigure',
-                                                         'runtime-gate-history', 'tenant-storage', 'backups', 'restore-registry'))
+                                                         'runtime-gate-history', 'tenant-storage', 'backups', 'restore-registry', 'backup-locks'))
         self.assertEqual([f'-/run/docker.sock -/run/containerd -/etc/liwan/backup-keys {hidden}'], self.values(self.network['Service'], 'InaccessiblePaths'))
         text = NETWORK_UNIT.read_text(encoding='utf-8')
         for unit in (self.network, self.effect):
@@ -421,10 +423,10 @@ class EffectBoundaryUnits(unittest.TestCase):
         self.assertEqual(['localhost'], self.values(service, 'IPAddressAllow'))
 
     def test_the_hidden_state_directories_are_every_gate_state_directory_but_the_ones_the_network_instance_uses(self):
-        gate = (ROOT / 'tools' / 'shared_saas_lifecycle' / 'effect_gate.py').read_text(encoding='utf-8')
-        listed = re.search(r'(?s)EFFECT_STATE_DIRS = \((.*?)\)', gate).group(1)
-        names = set(re.findall(r"'([a-z-]+)'", listed)) | {'restore-registry'}
-        used = set(re.findall(r"'([a-z-]+)'", re.search(r'NETWORK_STATE_DIRS = \((.*?)\)', gate).group(1)))
+        # The gate's own values, not a pattern over its source: a name added to EFFECT_STATE_DIRS (a constant or a literal) must be hidden here too.
+        # `restore-registry` is checked by the gate apart from that list (registry_checked).
+        names = set(effect_gate.EFFECT_STATE_DIRS) | {'restore-registry'}
+        used = set(effect_gate.NETWORK_STATE_DIRS)
         hidden = {path.rsplit('/', 1)[1] for value in self.values(self.network['Service'], 'InaccessiblePaths') for path in value.split()
                   if path.startswith('-/srv/liwan/control/state/')}
         self.assertEqual({'tenant-telephony', 'offsite-drill'}, used)

@@ -564,14 +564,20 @@ whatever its store, is refused at once with `another backup of database
 code 2. Runs for different databases do not wait on each other. The lock is
 released if the process dies.
 
-The lock file lives in `liwan-backup-locks/` under the system temporary
-directory, created `0700`; the directory is refused unless the current user owns
-it, and the lock file itself is created `0644` and opened read-only because
-`flock` needs no write access. Two callers on one host share that path; a
-service with a private `/tmp` (systemd `PrivateTmp`) sees its own, so run every
-capture for a host from the same service or turn that option off. NFS is not
-supported for the lock directory, since an exclusive `flock` on NFS needs a file
-opened for writing.
+The lock file lives in `/run/liwan-backup-locks/` (`LIWAN_BACKUP_LOCK_DIR`
+overrides it for a caller that is not root, and an unset, unusable default is
+refused naming that variable; there is no fallback to `/tmp`). The directory is
+created `0700` when absent and refused unless the current user owns it and no
+group or other can write to it; the lock file itself is created `0644` and
+opened read-only because `flock` needs no write access. The directory sits
+outside `/tmp`, so a service with `PrivateTmp` and a release see the same
+files: `liwan-tenant-backup.service` provides it with `RuntimeDirectory`
+(`RuntimeDirectoryPreserve=yes`, so it survives the oneshot). A release holds
+`<db_name>.hold` exclusively from the start of its own captures until it commits or rolls back,
+and a capture takes the same file shared first: a capture that meets a release
+exits `75` (held), writes nothing and is not an alert. NFS is not supported for
+the lock directory, since an exclusive `flock` on NFS needs a file opened for
+writing.
 
 ### Verifying the copy
 
