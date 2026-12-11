@@ -435,7 +435,8 @@ class FakeRunner:
             case.worker_started_after_served.append((case.state / 'served.json').exists()
                                                     and case.served_commit() == case.expected_worker_commit)
         if argv[0] == 'node':
-            return 0, json.dumps([{'tenantId': f't{index}', 'database': name, 'enabled': True, 'filestore': name}
+            return 0, json.dumps([{'tenantId': f't{index}', 'database': name, 'enabled': f't{index}' not in case.suspended_tenants,
+                                   'filestore': name}
                                   for index, name in enumerate(case.tenant_names, 1)]
                                  if case.tenant_entry is None else [case.tenant_entry])
         if argv[0].endswith(release.ENSURE_ROLES_SCRIPT):  # the checkout's own role script: it reaches psql through compose exec
@@ -689,6 +690,7 @@ class ReleaseTest(unittest.TestCase):
         self.worker_started_after_served = []
         self.expected_worker_commit = NEW
         self.tenant_entry = None
+        self.suspended_tenants = set()  # registry ids the fake registry lists as not enabled
         self.registry_file = root / 'registry/registry.json'
         self.registry_file.parent.mkdir()
         self.registry_file.write_text('{}')
@@ -1824,10 +1826,9 @@ class ReleaseTest(unittest.TestCase):
 
         def watch(argv, stdin):
             if 'exec' in argv and 'node' in argv:
-                seen['sign_in'] = (self.pool.marker.exists(), 'proxy' in self.runner.reachable,
-                                   self.phase_record().get('phase'), self.phase_record().get('canaryPassed'))
+                seen['sign_in'] = (self.pool.marker.exists(), 'proxy' in self.runner.reachable, self.phase_record().get('phase'))
             if '-u' in argv and argv[argv.index('-d') + 1] == 'tenant_two':
-                seen['rest'] = (self.pool.marker.exists(), self.phase_record().get('phase'), self.phase_record().get('canaryPassed'))
+                seen['rest'] = (self.pool.marker.exists(), self.phase_record().get('phase'))
 
         self.on_command = watch
         self.assertEqual(self.main(), release.EXIT_OK)
@@ -1835,8 +1836,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.canary_events()[:9], ['close tenant_two', 'upgrade tenant_one', 'control', 'candidate started',
                                                      'sign-in', 'probe', 'services stopped', 'reopen tenant_two',
                                                      'upgrade tenant_two'])
-        self.assertEqual(seen['sign_in'], (True, False, 'upgrading', None))  # fenced and unproven while the canary is probed
-        self.assertEqual(seen['rest'], (True, 'upgrading', True))  # recorded inside the same phase, before the rest
+        self.assertEqual(seen['sign_in'], (True, False, 'upgrading'))  # fenced while the canary is probed
+        self.assertEqual(seen['rest'], (True, 'upgrading'))  # the rest is upgraded inside the same phase
         self.assertEqual(self.served(), NEW)
         upgraded = [call[call.index('-d') + 1] for call in self.commands('-u')]
         self.assertEqual(upgraded, ['tenant_one', 'tenant_two'])
@@ -1879,6 +1880,25 @@ class ReleaseTest(unittest.TestCase):
                 self.assertFalse([sql for sql in self.sql if 'DATABASE' in sql and 'pg_database' not in sql])
                 self.assertEqual(self.served(), OLD)
 
+    def test_a_suspended_canary_is_refused_before_anything_stops(self):
+        self.two_tenants()
+        self.suspended_tenants = {'t1'}
+        self.assertEqual(self.main(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused canary_disabled')
+        self.assertEqual(self.compose_stops(), [])
+        self.assertEqual(self.commands('-u') + self.commands('capture'), [])
+        self.assertFalse([sql for sql in self.sql if 'DATABASE' in sql and 'pg_database' not in sql])  # nothing closed or copied
+        self.assertEqual(self.served(), OLD)
+        self.assertEqual(release.read_json(self.permit)['commit'], OLD)
+        self.assertTrue(self.worker_running)
+        self.assertFalse(self.pool.marker.exists())
+
+    def test_a_suspended_tenant_that_is_not_the_canary_does_not_stop_the_release(self):
+        self.two_tenants()
+        self.suspended_tenants = {'t2'}
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.served(), NEW)
+
     def test_one_tenant_or_none_runs_as_before_with_no_canary_step(self):
         for names, canary in ((['tenant_one'], None), (['tenant_one'], 'stale-id'), ([], None)):
             with self.subTest(tenants=names, canary=canary):
@@ -1914,7 +1934,6 @@ class ReleaseTest(unittest.TestCase):
                 journal = self.phase_record()
                 self.assertEqual(journal['phase'], 'upgrading')
                 self.assertEqual(journal['canary'], 't1')
-                self.assertEqual(journal.get('canaryPassed'), True if crash == 'rest' else None)
                 self.runner.calls.clear()
                 self.assertEqual(self.main(), release.EXIT_FAILED)
                 self.assertEqual(self.result(), 'rolled back interrupted')
@@ -4541,6 +4560,93 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(json.loads((self.state / 'failed.json').read_text())['commit'], NEW)
         self.assertEqual(self.kept_snapshot_databases(), [])
         self.assertEqual(json.loads(self.permit.read_text())['commit'], OLD)
+
+
+    def delete_tenant_two(self):
+        """What the deletion path does: the live database goes and the registry stops listing the tenant."""
+        self.postgres.databases.discard('tenant_two')
+        self.tenant_names = ['tenant_one']
+
+    def test_a_tenant_deleted_inside_the_period_does_not_stop_the_drop_of_the_kept_snapshots(self):
+        self.two_tenants()
+        self.committed()
+        self.delete_tenant_two()
+        self.pass_hours(24)
+        self.assertEqual(self.prune_snapshots(), release.EXIT_OK)
+        self.assertEqual(self.result(), f'pruned the snapshots of {OLD}')
+        self.assertEqual(self.kept_snapshot_databases(), [])  # the deleted tenant's copy goes with the rest
+        self.assertFalse(self.filestore('tenant_two').with_name('tenant_two.pre').exists())
+        self.assertFalse(self.pool.grace.exists())
+
+    def test_a_tenant_deleted_inside_the_period_does_not_stop_the_next_run(self):
+        self.two_tenants()
+        self.committed()
+        self.delete_tenant_two()
+        self.pass_hours(24)
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.result(), f'nothing to do: serving {NEW}')
+        self.assertEqual(self.kept_snapshot_databases(), [])
+        self.assertFalse(self.pool.grace.exists())
+
+    def test_a_tenant_deleted_inside_the_period_does_not_stop_the_next_release_either(self):
+        self.two_tenants()
+        self.committed()
+        self.delete_tenant_two()
+        self.tags['release/19.0.1.0.8'] = self.THIRD
+        self.document = document(self.THIRD)
+        self.expected_worker_commit = self.THIRD
+        self.assertEqual(self.main(), release.EXIT_OK)
+        self.assertEqual(self.served(), self.THIRD)
+        self.assertEqual(sorted(self.grace()['snapshots']), ['liwan_control', 'tenant_one'])
+        self.assertEqual(self.kept_snapshot_databases(), sorted(databases.snapshot_name(name) for name in ('liwan_control', 'tenant_one')))
+
+    def test_the_emergency_restore_is_refused_when_a_tenant_was_deleted_since_the_commit(self):
+        self.two_tenants()
+        self.committed()
+        self.delete_tenant_two()
+        self.assert_refused_and_untouched('tenant_deleted_since')
+        self.assertIn('the kept snapshots hold t2', self.log_stream.getvalue())
+
+    def test_the_emergency_restore_is_refused_while_a_backup_runs_and_nothing_is_touched(self):
+        self.committed()
+        self.fake_clock()
+        with backup_lock.database_lock('tenant_one'):
+            self.assert_refused_and_untouched('backup_in_progress')
+        self.assertTrue(self.worker_running)
+        self.assertFalse((self.state / 'run.json').exists() or (self.state / 'halted.json').exists())
+        self.assert_all_lockable()  # nothing stayed held
+        self.assertEqual(self.emergency(), release.EXIT_FAILED)  # the same command succeeds once the backup is over
+        self.assertEqual(self.served(), OLD)
+
+    def test_the_emergency_restore_is_refused_when_the_worker_does_not_drain_and_gets_its_permit_back(self):
+        self.committed()
+        self.stop_times_out = True
+        before, sql_before = len(self.runner.calls), len(self.runner.stdins)
+        self.assertEqual(self.emergency(), release.EXIT_REFUSED)
+        self.assertEqual(self.result(), 'refused worker_drain_timed_out')
+        self.assertFalse([call for call in self.runner.calls[before:] if 'compose' in call and 'stop' in call])
+        self.assertFalse([sql for sql in self.runner.stdins[sql_before:]
+                          if sql and ('RENAME TO' in sql or 'DROP DATABASE' in sql or 'ALLOW_CONNECTIONS' in sql)])
+        self.assertEqual(self.served(), NEW)
+        self.assertTrue(self.pool.grace.exists() and self.kept_snapshot_databases())
+        self.assertFalse((self.state / 'run.json').exists() or (self.state / 'halted.json').exists()
+                         or (self.state / 'failed.json').exists() or self.pool.marker.exists())
+        permit = release.read_json(self.permit)
+        self.assertEqual((permit['commit'], permit['state']), (NEW, 'committed'))
+        self.assertTrue(self.worker_running)
+        self.assertNotIn('WARNING', self.log_stream.getvalue())
+        self.assert_all_lockable()
+
+    def test_the_emergency_restore_is_refused_not_skipped_when_another_run_holds_a_lock(self):
+        self.committed()
+        for lock in (self.paths.state_root / 'lock', self.state / 'lock'):
+            with self.subTest(lock=lock.name, where=str(lock.parent.name)):
+                with open(lock, 'a+') as handle:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self.assertEqual(self.emergency(), release.EXIT_REFUSED)
+                self.assertEqual(self.result(), 'refused lock_held')
+                self.assertEqual(self.served(), NEW)
+                self.assertTrue(self.pool.grace.exists())
 
 
 if __name__ == '__main__':

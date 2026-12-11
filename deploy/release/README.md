@@ -259,7 +259,8 @@ tenants there is no canary step, the key may stay unset (a stale value is ignore
 The order inside `upgrade` (phase `upgrading`, proxy down and marker set from the first line to the last):
 
 1. `quiesce` resolves the canary from the tenant list and stores it in `run.json` (`canary`). With two or more tenants an
-   unset key is `RESULT: refused canary_required` and an id the registry does not hold is `RESULT: refused canary_unknown`.
+   unset key is `RESULT: refused canary_required`, an id the registry does not hold is `RESULT: refused canary_unknown` and a
+   tenant the registry has suspended is `RESULT: refused canary_disabled` (its sign-in page could never pass the probe).
    Both are refusals before the snapshot, so the served release keeps serving. Like every refusal after `verified` they
    record the candidate in `failed.json`: fix the config, run `rollback` once, then start the job again.
 2. After the release env and the checkout are activated, every other tenant database is closed
@@ -268,7 +269,7 @@ The order inside `upgrade` (phase `upgrading`, proxy down and marker set from th
 3. The canary tenant is upgraded (log guard and smoke, as every tenant), then the control roles, the control migration, the AI
    control tables and the catalog sync.
 4. The candidate starts privately (`db`, the control services, `odoo`, `web`, `ai`, `guard`; never `proxy`) and the probe runs.
-5. When it passes, `run.json` records `canaryPassed: true` inside the same phase, the services stop, each remaining tenant is
+5. When it passes, inside the same phase, the services stop, each remaining tenant is
    reopened and upgraded in order, and the run goes on with `starting` as before.
 
 The probe has three parts, run in this order. Each part passes only when its command exits 0 and prints its marker on a line
@@ -285,11 +286,11 @@ Where a failure leaves the host:
 
 | Failure point | Reason | Host left in |
 | --- | --- | --- |
-| key, ring, previous env check | `canary_required`, `canary_unknown`, `secret_ring_invalid`, `previous_env_unrenderable` (`refused`, 2) | the old release serving |
+| key, ring, previous env check | `canary_required`, `canary_unknown`, `canary_disabled`, `secret_ring_invalid`, `previous_env_unrenderable` (`refused`, 2) | the old release serving |
 | canary upgrade, log guard or smoke, control migration, AI control tables, catalog sync | `upgrade_failed`, `upgrade_log_rejected`, `upgrade_smoke_failed`, `control_migrate_failed`, `ai_control_initialization_failed`, `catalog_sync_failed` | rolled back; the other tenants were never upgraded |
 | private start of the candidate | `health_check_failed` | rolled back; the other tenants were never upgraded |
 | probe | `canary_probe_failed` | rolled back; the other tenants were never upgraded |
-| remaining tenants (`canaryPassed` is set) | the failing step's reason | rolled back, every database swapped back |
+| remaining tenants, after the probe passed | the failing step's reason | rolled back, every database swapped back |
 | a crash anywhere in `upgrading` | none: the resume rolls back | rolled back, as for any run in `upgrading` |
 
 The rollback is the ordinary one ("What a run does"): it swaps every database and filestore back and reopens each database,
@@ -331,7 +332,8 @@ When they are dropped:
 | `release.py prune-snapshots --environment <env> [--pool <id>]` | the snapshots are dropped when the period has ended; inside it the command says `nothing to do: the snapshots of <commit> are kept until <time>` and drops nothing. It refuses `run_unfinished` while a run is unfinished |
 | an emergency restore | the snapshots become the live databases and the record is deleted |
 
-The record is deleted after the snapshots are dropped, so a crash between the two leaves a record whose snapshots are gone:
+Dropping touches only the snapshot databases and filestore copies, never a live database, so a tenant deleted inside the period
+does not block it: its snapshot is dropped with the rest, and with it the copy of its data. The record is deleted after the snapshots are dropped, so a crash between the two leaves a record whose snapshots are gone:
 `emergency-restore` refuses it (`grace_snapshots_missing`) and the next drop clears it. `status` lists the record of every pool under
 `grace` (`commit`, `previous`, `snapshots`, `committedAt`, `expiresAt`), or `null`.
 
@@ -366,15 +368,20 @@ tag of the release whose snapshots are kept, which is the release being left, no
 | `run_unfinished` | `run.json` exists; finish it with `run` or `rollback` first |
 | `halt_record_present` | `halted.json` exists; fix the cause and run `rollback` first |
 | `tenant_created_since` | the registry holds a tenant the snapshots lack; its database would be swapped away while its registry entry stayed. The log names the tenant ids |
+| `tenant_deleted_since` | the snapshots hold a tenant the registry no longer lists (deleted since the commit); the swap would bring it back, crons included, while the control database returned to before its deletion. The log names the tenant ids |
+| `backup_in_progress`, `worker_drain_timed_out`, `worker_drain_uncertain` | a capture still ran after 600 seconds, or the shared worker did not drain: both waits are made before the restore starts, so the site keeps serving, the worker gets its permit back and nothing is changed. Wait for the backup or the worker, then run the command again |
+| `lock_held` | another run holds the host or the pool lock; unlike the other commands, which answer `nothing to do`, the restore is refused (exit 2) so that it never looks done |
 | `grace_snapshots_missing` | a snapshot database or filestore copy the record names is gone or is not the one it recorded |
 
-**What it does.** It builds a run from the record and takes the rollback path, so everything `rollback` does applies: the
+**What it does.** It builds a run from the record, takes the backup hold and drains the worker (the two waits that can refuse),
+and then takes the rollback path, so everything `rollback` does applies: the
 backup hold is taken, the maintenance marker is set, the worker is fenced and drained, the services stop, every database and
 filestore is swapped back and its owner, grants and isolation are restored, the previous release's env, checkout, Odoo config and
 shared compose file are put back, and the previous release starts in private and then behind its proxy. Once the data and the
 files are back, `served.json` is rewritten to the previous release and `grace.json` is deleted. The ending writes
 `failed.json` for the release it left (`emergency_restore`), so the next `run` answers `nothing to do: <commit> failed before
-(emergency_restore)` (exit 3) instead of applying it again, sends a `deploy_failed` alert and ends
+(emergency_restore)` (exit 3) instead of applying it again, sends a `deploy_failed` alert (it fires on success too: the restore is a rollback of a committed release, and the operator
+should be told) and ends
 `RESULT: rolled back emergency_restore` (exit 4, like any rollback). The job stays red until a newer candidate exists or `rollback`
 clears `failed.json`.
 
@@ -658,10 +665,11 @@ is started again.
 | `secret_ring_invalid` | `refused`, 2 | `prepare`, first of all, before anything stops. | `LIWAN_SECRET_KEYS` or `LIWAN_SECRET_KEY_ID` of the shared env file breaks the rule bring-up checks (`id:secret` pairs with unique ids matching `[a-z0-9_-]{1,32}`, URL-safe base64 secrets of at least 32 bytes, the current id in the list). The log names the rule, never a key. Fix the file and start the job again. |
 | `previous_env_unrenderable` | `refused`, 2 | `prepare`, before the candidate is rendered, when a release is served. | The compose files of the served release do not render with the shared env file and the release env a rollback restores, so a rollback would halt after the swap. The real runner logs the compose error that names the variable. Fix the shared env file (the old release still needs what it names) and start the job again. |
 | `canary_required` | `refused`, 2 | `quiesce`, with two or more tenants. The candidate is recorded in `failed.json`. | `LIWAN_RELEASE_CANARY_TENANT` is unset in the release config ("The canary tenant"). Set it, run `rollback` (nothing is unfinished, so it only clears the record) and start the job again. |
+| `canary_disabled` | `refused`, 2 | The same place, the same record. | The tenant the key names is suspended in the registry (a trial that ended, say). Name an enabled tenant, then `rollback` and start again. |
 | `canary_unknown` | `refused`, 2 | The same place, the same record. | The key names an id the tenant registry does not hold (the database name is not an id). Correct it, then `rollback` and start again. |
 | `invalid_snapshot_grace` | `refused`, 2 | `prepare`, first of all, in phase `verified`: nothing is recorded in `failed.json`. | `LIWAN_RELEASE_SNAPSHOT_GRACE_HOURS` is not a whole number from 0 to 720. Fix the release config and start the job again. |
-| `snapshot_grace_drop_failed` | `failed`, 4 (`rolled back` when it ends a run already in `prepare` or `snapshot`) | Dropping the kept snapshots of an earlier release, at the start of `run`, in `prepare`, in `snapshot` or in `prune-snapshots`. | A `psql` statement failed (the database container is down or restarting). The record stays; the next run retries. |
-| `no_grace_record`, `grace_release_mismatch`, `grace_expired`, `run_unfinished`, `halt_record_present`, `tenant_created_since`, `grace_snapshots_missing`, `release_required` | `refused`, 2 | `emergency-restore`, before anything is stopped. | Each cause and its remedy are in "Emergency restore of a committed release". |
+| `snapshot_grace_drop_failed` | `failed`, 4 (`rolled back` when it ends a run in `prepare`) | Dropping the kept snapshots of an earlier release, at the start of `run`, in `prepare` or in `prune-snapshots`. | A `psql` statement failed (the database container is down or restarting). The record stays; the next run retries. |
+| `no_grace_record`, `grace_release_mismatch`, `grace_expired`, `run_unfinished`, `halt_record_present`, `tenant_created_since`, `tenant_deleted_since`, `grace_snapshots_missing`, `backup_in_progress`, `worker_drain_timed_out`, `worker_drain_uncertain`, `lock_held`, `release_required` | `refused`, 2 | `emergency-restore`, before anything is stopped. | Each cause and its remedy are in "Emergency restore of a committed release". |
 | `canary_probe_failed` | `rolled back`, 4 | `upgrading`, after the canary was upgraded and the candidate started privately; no other tenant has been upgraded. | The sign-in page, the API read or the cron heartbeat of the canary failed ("The canary tenant"). The job log holds the `CANARY_SIGN_IN_*` or `CANARY_PROBE_*` line that names the part; read the candidate's `web` and `odoo` logs, fix it and release again. |
 
 ## State: one directory per pool

@@ -795,9 +795,14 @@ class Releaser:
             raise ReleaseError('canary_required', EXIT_REFUSED,
                                f'this host serves {len(tenants)} tenants: set {CANARY_KEY} in {config_file} to the tenantId '
                                'of the one that is upgraded and probed before the others')
-        if canary not in {tenant['tenantId'] for tenant in tenants}:
+        chosen = next((tenant for tenant in tenants if tenant['tenantId'] == canary), None)
+        if chosen is None:
             raise ReleaseError('canary_unknown', EXIT_REFUSED,
                                f'{CANARY_KEY} in {config_file} names a tenant the registry does not hold')
+        if not chosen['enabled']:
+            raise ReleaseError('canary_disabled', EXIT_REFUSED,
+                               f'{CANARY_KEY} in {config_file} names a tenant the registry has suspended: its sign-in page '
+                               'cannot pass the probe, so name an enabled one')
         return canary
 
     def tenants(self, checkout: Path) -> list[dict]:
@@ -824,7 +829,8 @@ class Releaser:
         if not TENANT_DATABASE.fullmatch(database) or name != database:
             raise ReleaseError('invalid_tenant_registry', EXIT_REFUSED)
         filestore = Path(self.config['LIWAN_RELEASE_ODOO_DATA_DIR']).resolve() / 'filestore' / name
-        return {'tenantId': item['tenantId'], 'database': database, 'filestore': str(filestore)}
+        return {'tenantId': item['tenantId'], 'database': database, 'filestore': str(filestore),
+                'enabled': item.get('enabled') is True}
 
     def capture(self, run: dict) -> None:
         """Encrypted disaster copy of every tenant and the control plane, through the existing pipeline, then the control
@@ -1423,7 +1429,6 @@ class Releaser:
             return  # first deploy: nothing to roll back to
         checkout = self.pool.current.resolve()
         self.require_proxy_down(self.compose(checkout))
-        self.drop_grace('the release being snapshotted replaces it')  # `snapshot_sql` reuses its names
         self.take_hold(run)  # a resumed run starts with no hold; a run that took it at `captured` keeps it
         run.setdefault('access', {})
         run.setdefault('snapshots', {})
@@ -1493,8 +1498,6 @@ class Releaser:
         self.upgrade_tenant(run, checkout, canary['database'], modules)
         self.migrate_control(run, checkout)
         self.probe_canary(run, checkout, canary)
-        run['canaryPassed'] = True
-        self.save_run(run)
         self.stop_services(checkout)
         for tenant in others:
             self.psql(checkout, databases.reopen_sql(tenant['database']))
@@ -1910,10 +1913,11 @@ class Releaser:
         unlink_synced(self.pool.grace)
 
     def drop_snapshots(self, run: dict, checkout: Path) -> None:
+        """Drop the snapshot databases and filestore copies of ``run``. The live databases are never touched: they are open
+        after a commit, and a tenant deleted since may have no live database at all."""
         for item in self.databases(run):
             if not run.get('snapshots', {}).get(item['database']):
                 continue
-            self.psql(checkout, databases.reopen_sql(item['database']), control=item['control'])
             self.psql(checkout, f'DROP DATABASE IF EXISTS {identifier(databases.snapshot_name(item["database"]))} '
                       'WITH (FORCE);\n', control=item['control'])
             copy = Path(item['filestore'] + '.pre') if item['filestore'] else None
@@ -2176,14 +2180,27 @@ class Releaser:
         self.require_no_unfinished_run()
         if self.file('halted.json').exists():
             raise ReleaseError('halt_record_present', EXIT_REFUSED, 'a halt record exists: fix its cause and run "rollback" first')
-        self.require_no_tenant_since(record)
+        self.require_same_tenants(record)
         self.require_worker_fence()
         self.require_kept_snapshots(record)
-        self.log(f'WARNING: restoring {record["previous"]["commit"]} discards everything written since {record["committedAt"]}: '
-                 'the data of every tenant and the control database (subscriptions, tenants created since). It cannot be undone.')
         run = {**{key: record[key] for key in ('commit', 'ref', 'previous', 'previousReleaseEnv', 'tenants', 'snapshots', 'access')},
                'phase': 'committed', 'emergency': True, 'startedAt': now()}
+        self.hold_and_drain(run)
+        self.log(f'WARNING: restoring {record["previous"]["commit"]} discards everything written since {record["committedAt"]}: '
+                 'the data of every tenant and the control database (subscriptions, tenants created since). It cannot be undone.')
         return self.roll_back(run, 'emergency_restore')
+
+    def hold_and_drain(self, run: dict) -> None:
+        """The two waits a rollback makes, made before it starts, so that a capture still running (``backup_in_progress``) or a
+        worker that will not drain is a refusal with the site serving: once the rollback starts only ``rollback`` can end it.
+        A refused drain gives the worker its permit back; the hold is released by the caller on every path."""
+        self.take_hold(run)
+        self.fence_worker()
+        try:
+            self.drain_worker()
+        except ReleaseError:
+            self.permit_worker(run['commit'], 'committed')
+            raise
 
     def require_no_unfinished_run(self) -> None:
         if self.read_run() is not None:
@@ -2202,14 +2219,18 @@ class Releaser:
             raise ReleaseError('grace_expired', EXIT_REFUSED, f'the grace period of {record["commit"]} ended at {record["expiresAt"]}')
         return record
 
-    def require_no_tenant_since(self, record: dict) -> None:
-        """A tenant the registry holds now but the snapshots do not would lose its database to the swap and keep its registry
-        entry: refused, the restore is for a host whose tenants all predate the commit."""
+    def require_same_tenants(self, record: dict) -> None:
+        """The registry holds exactly the tenants of the snapshots. One it holds now and they lack would lose its database to
+        the swap and keep its registry entry; one they hold and it lacks (deleted since) would come back to life, with its
+        crons, while the registry no longer names it."""
         kept = {tenant['tenantId'] for tenant in record['tenants']}
-        added = sorted(tenant['tenantId'] for tenant in self.tenants(self.pool.current.resolve()) if tenant['tenantId'] not in kept)
-        if added:
+        present = {tenant['tenantId'] for tenant in self.tenants(self.pool.current.resolve())}
+        if present - kept:
             raise ReleaseError('tenant_created_since', EXIT_REFUSED,
-                               f'the registry holds {", ".join(added)}, created after the kept snapshots were taken')
+                               f'the registry holds {", ".join(sorted(present - kept))}, created after the kept snapshots were taken')
+        if kept - present:
+            raise ReleaseError('tenant_deleted_since', EXIT_REFUSED,
+                               f'the kept snapshots hold {", ".join(sorted(kept - present))}, deleted since the commit')
 
     def require_kept_snapshots(self, record: dict) -> None:
         """Every snapshot the record names is still there, with the identity it recorded."""
@@ -2267,6 +2288,14 @@ def run_pools(releasers: list[Releaser]) -> int:
     return code
 
 
+def lock_busy(releaser: Releaser, command: str) -> int:
+    """Another run holds a lock: every command but the emergency restore has nothing to do. The restore was asked for by name
+    and must not look done, so it is refused."""
+    if command == 'emergency-restore':
+        raise ReleaseError('lock_held', EXIT_REFUSED, 'another run holds the lock: start the restore when it has ended')
+    return releaser.finish(EXIT_OK, 'nothing to do: another run holds the lock')
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=(__doc__ or '').split('\n', 1)[0])
     parser.add_argument('command', choices=('run', 'status', 'rollback', 'prune-snapshots', 'emergency-restore'))
@@ -2316,7 +2345,7 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
         with Lock(paths.state_root / 'lock') as held:
             if not held:
                 log('another run holds the lock')
-                return releasers[0].finish(EXIT_OK, 'nothing to do: another run holds the lock')
+                return lock_busy(releasers[0], args.command)
             paths.state_root.chmod(0o711)  # the worker can traverse to its permit but not list private state
             sync_path(paths.state_root)
             if args.command == 'run':
@@ -2326,7 +2355,7 @@ def main(argv=None, paths: Paths | None = None, runner=None, log=None, environ: 
                          'emergency-restore': lambda: releaser.emergency_restore(args.release)}[args.command]
             with Lock(releaser.file('lock')) as pool_held:
                 if not pool_held:
-                    return releaser.finish(EXIT_OK, 'nothing to do: another run holds the lock')
+                    return lock_busy(releaser, args.command)
                 try:
                     return operation()
                 finally:
