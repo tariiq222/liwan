@@ -28,6 +28,9 @@ UNPAID_LEAVE_NONE = 'none'
 UNPAID_LEAVE_RULES = (UNPAID_LEAVE_BEYOND_FREE, UNPAID_LEAVE_ALL_DAYS, UNPAID_LEAVE_NONE)
 # Calendar days of one unpaid leave that still count as service under ``beyond_20_per_leave``.
 UNPAID_LEAVE_FREE_DAYS = 20
+# The precision unpaid leave days are summed to: spreading a part-day total over a leave's days leaves a decimal
+# residue (0.5 / 3 * 3), which must never reach a threshold comparison such as 20 days or an anniversary.
+UNPAID_LEAVE_DAY_PRECISION = Decimal('0.0001')
 # Whether unpaid absence days (approved payslip inputs) cut the service years: they share the values of the
 # unpaid leave rule that mean the same thing.
 ABSENCE_ALL_DAYS = UNPAID_LEAVE_ALL_DAYS
@@ -180,6 +183,10 @@ def service_years(start, end, unpaid_days=Decimal(0)):
     return Decimal(full) + (Decimal((after - anniversary).days) + extra) / Decimal(year_days)
 
 
+def _leave_days(total):
+    return total.quantize(UNPAID_LEAVE_DAY_PRECISION, rounding=ROUND_HALF_UP)
+
+
 def _leave_run_totals(shares):
     """Days of each run of consecutive calendar days in ``shares`` (``{day: share of the day}``)."""
     totals = []
@@ -190,7 +197,7 @@ def _leave_run_totals(shares):
         else:
             totals.append(shares[day])
         previous = day
-    return totals
+    return [_leave_days(total) for total in totals]
 
 
 def unpaid_leave_service_days(rule, covered_days, start, end):
@@ -208,7 +215,7 @@ def unpaid_leave_service_days(rule, covered_days, start, end):
         return Decimal(0)
     inside = {day: min(share, Decimal(1)) for day, share in covered_days.items() if start <= day <= end and share > 0}
     if rule == UNPAID_LEAVE_ALL_DAYS:
-        return sum(inside.values(), Decimal(0))
+        return _leave_days(sum(inside.values(), Decimal(0)))
     return sum((max(total - UNPAID_LEAVE_FREE_DAYS, Decimal(0)) for total in _leave_run_totals(inside)), Decimal(0))
 
 

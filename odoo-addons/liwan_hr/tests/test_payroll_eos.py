@@ -946,3 +946,42 @@ class TestPayrollEos(PayrollCase):
             self.env['liwan.hr.payroll.eos.settlement']._liwan_unpaid_leave_service_days(leaves, settings, *window),
             calculator._liwan_unpaid_days(employee, settings, [window]),
         )
+
+    def test_decimal_residue_of_a_spread_half_day_leave_never_crosses_the_resignation_threshold(self):
+        half_type = self.env['hr.leave.type'].create({
+            'name': 'Eos residue half-day unpaid', 'request_unit': 'half_day', 'requires_allocation': False,
+        })
+        unpaid = self.env.ref('hr_holidays.leave_type_unpaid')
+        self.env['liwan.hr.payroll.settings']._liwan_save(
+            self.env.company, {'unpaid_leave_type_ids': [(6, 0, [unpaid.id, half_type.id])]},
+        )
+        # Exactly 2 years of service on the leaving date; the resignation award jumps at 2 years.
+        employee = self.make_employee('Eos Residue Two Years', start=date(2024, 12, 1))
+        self.set_compensation(employee, 8000, 2000, 500, iban=LEAVER_IBAN, gosi_registration_date=date(2020, 1, 1))
+        # One run of 23 calendar days that holds exactly 20 leave days: 19 full days, a 3-day leave of a
+        # half-day type (0.5 in total, spread as 0.5 / 3 a day) and a single half day.
+        self._create_leave(employee, unpaid, date(2026, 6, 1), date(2026, 6, 19))
+        self._create_leave(employee, half_type, date(2026, 6, 20), date(2026, 6, 22))
+        half = self.env['hr.leave'].create({
+            'employee_id': employee.id, 'holiday_status_id': half_type.id,
+            'request_date_from': date(2026, 6, 23), 'request_date_to': date(2026, 6, 23),
+            'request_date_from_period': 'am', 'request_date_to_period': 'am',
+        })
+        half.action_approve()
+        res = self._estimate(self.reader, employee, f'?date={DEPARTURE}&case=resignation')
+        self.assertEqual(res.status_code, 200, res.text)
+        # Nothing is beyond 20: the service stays 2 years, so the resignation award is a third of the full one.
+        self.assertEqual(
+            (res.json()['service_years'], res.json()['award']),
+            (2, float(eos_award(Decimal(10500), Decimal(2), 'resignation'))),
+        )
+
+    def test_the_unpaid_leave_rule_drops_the_decimal_residue_of_a_spread_part_day(self):
+        # 19 full days, 3 days sharing half a day, then a half day: 20 days, not 20 plus a 28th-digit residue.
+        covered = {date(2026, 6, 1) + timedelta(days=offset): Decimal(1) for offset in range(19)}
+        covered.update({date(2026, 6, 20) + timedelta(days=offset): Decimal('0.5') / 3 for offset in range(3)})
+        covered[date(2026, 6, 23)] = Decimal('0.5')
+        self.assertGreater(sum(covered.values(), Decimal(0)), Decimal(20))
+        window = (date(2024, 12, 1), date(2026, 11, 30))
+        self.assertEqual(unpaid_leave_service_days(UNPAID_LEAVE_BEYOND_FREE, covered, *window), Decimal(0))
+        self.assertEqual(unpaid_leave_service_days(UNPAID_LEAVE_ALL_DAYS, covered, *window), Decimal(20))

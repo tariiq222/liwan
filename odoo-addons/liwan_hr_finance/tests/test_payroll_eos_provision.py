@@ -556,6 +556,26 @@ class TestPayrollEosProvision(PayrollFinanceCase):
             UNPAID_LEAVE_BEYOND_FREE: 5, UNPAID_LEAVE_ALL_DAYS: 25, UNPAID_LEAVE_NONE: 0,
         }, date(2026, 12, 31))
 
+    def test_provision_and_settlement_ignore_leave_days_after_the_leaving_date(self):
+        # November 20 to December 14 is 25 days; the employee leaves on December 10, inside the leave.
+        self._leave(self.employee, date(2026, 11, 20), date(2026, 12, 14))
+        self.employee.departure_date = date(2026, 12, 10)
+        # The provision of November sees the 11 days that have happened, not the leave's 25.
+        self._assert_provision_cut_by_rule({
+            UNPAID_LEAVE_BEYOND_FREE: 0, UNPAID_LEAVE_ALL_DAYS: 11, UNPAID_LEAVE_NONE: 0,
+        }, date(2026, 11, 30))
+        # The settlement of the leaving date counts the 21 days up to it, not the 4 after it.
+        for rule, days in ((UNPAID_LEAVE_BEYOND_FREE, 1), (UNPAID_LEAVE_ALL_DAYS, 21), (UNPAID_LEAVE_NONE, 0)):
+            with self.subTest(rule=rule):
+                self._set_rule(rule)
+                self.login_as(self.poster)
+                estimate = self.api(
+                    'GET', f'/api/v1/hr/payroll/eos/{self.employee.id}/estimate?date=2026-12-10&case=termination',
+                )
+                self.assertEqual(estimate.status_code, 200, estimate.text)
+                expected = eos_award(WAGE, service_years(SERVICE_START, date(2026, 12, 10), Decimal(days)), 'termination')
+                self.assertEqual(estimate.json()['award'], float(expected))
+
     def test_provision_books_a_leave_across_a_month_end_as_the_settlement_would_after_it(self):
         self._leave(self.employee, date(2026, 11, 20), date(2026, 12, 14))
         self._set_rule(UNPAID_LEAVE_BEYOND_FREE)
